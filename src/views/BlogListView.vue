@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
-import { blogConfig } from '@/config'
+import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 
@@ -79,6 +79,7 @@ function daysSince(dateStr: string): number {
 }
 
 const runDays = computed(() => daysSince(blogConfig.since))
+const loveDays = computed(() => daysSince(coupleConfig.anniversary))
 
 const latestUpdate = computed(() => {
   if (posts.value.length === 0) return '—'
@@ -260,6 +261,16 @@ const latestUpdate = computed(() => {
         </div>
       </div>
 
+      <!-- 页面最底部：在一起天数收尾 -->
+      <p class="love-line enter" style="--d: 0.5s">
+        <RouterLink to="/love" aria-label="情侣空间">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z" />
+          </svg>
+          在一起 {{ loveDays }} 天
+        </RouterLink>
+      </p>
+
       <PageFooter class="enter" style="--d: 0.5s" />
     </main>
   </div>
@@ -269,16 +280,20 @@ const latestUpdate = computed(() => {
 .blog-page {
   min-height: 100vh;
   min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
   position: relative;
   z-index: 1;
-  padding: 4vh 16px 5vh;
+  padding: 4vh 16px 0;
 }
 
 .shell {
   width: min(1180px, 100%);
   margin: 0 auto;
+  flex: 1;
   display: grid;
   gap: 20px;
+  align-content: start;
 }
 
 /* ---------- 顶栏 ---------- */
@@ -701,6 +716,29 @@ const latestUpdate = computed(() => {
 }
 
 /* ---------- 移动端 ---------- */
+/* ---------- 页面最底部：在一起天数 ---------- */
+.love-line {
+  text-align: center;
+  margin-bottom: 2px;
+}
+
+.love-line a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--text-dim);
+  transition: color 0.2s;
+}
+
+.love-line a svg {
+  color: #f472b6;
+}
+
+.love-line a:hover {
+  color: var(--text-strong);
+}
+
 @media (max-width: 900px) {
   .columns {
     grid-template-columns: 1fr;
