@@ -1,13 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-import {
-  coupleCreateMoment,
-  coupleDeleteMoment,
-  coupleListMoments,
-  coupleUpdateMoment,
-  type CoupleMoment,
-} from '@/lib/api'
+import { coupleListMoments, type CoupleMoment } from '@/lib/api'
 import { siteConfig } from '@/config'
 
 const HEART_PATH =
@@ -61,7 +55,8 @@ const todayQuote = computed(() => {
   return couple.quotes[dayOfYear % couple.quotes.length]
 })
 
-// ---------- 动态（共享口令解锁后增删改） ----------
+// ---------- 动态（只读展示；增删改在 /admin/love 管理台） ----------
+// 口令与 /admin/love 共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
 
 const coupleToken = ref(localStorage.getItem(TOKEN_KEY) ?? '')
@@ -69,12 +64,18 @@ const unlocked = ref(false)
 const moments = ref<CoupleMoment[]>([])
 const lockInput = ref('')
 const lockError = ref('')
-const composerAuthor = ref(couple.names[0] ?? '')
-const composerContent = ref('')
-const composerError = ref('')
-const posting = ref(false)
-const editingId = ref<number | null>(null)
-const editingContent = ref('')
+
+// 有存储口令时自动解锁；失效（换口令）则清掉退回锁屏
+onMounted(async () => {
+  if (!coupleToken.value) return
+  try {
+    moments.value = await coupleListMoments(coupleToken.value)
+    unlocked.value = true
+  } catch {
+    coupleToken.value = ''
+    localStorage.removeItem(TOKEN_KEY)
+  }
+})
 
 async function unlock(): Promise<void> {
   if (!lockInput.value) return
@@ -87,40 +88,6 @@ async function unlock(): Promise<void> {
   } catch {
     lockError.value = '口令不对，再想想'
   }
-}
-
-function lock(): void {
-  unlocked.value = false
-  localStorage.removeItem(TOKEN_KEY)
-  moments.value = []
-}
-
-async function post(): Promise<void> {
-  if (!composerContent.value.trim()) return
-  posting.value = true
-  composerError.value = ''
-  try {
-    await coupleCreateMoment(coupleToken.value, composerAuthor.value, composerContent.value)
-    composerContent.value = ''
-    moments.value = await coupleListMoments(coupleToken.value)
-  } catch (error) {
-    composerError.value = error instanceof Error ? error.message : '发布失败'
-  } finally {
-    posting.value = false
-  }
-}
-
-async function saveEdit(): Promise<void> {
-  if (editingId.value == null || !editingContent.value.trim()) return
-  await coupleUpdateMoment(coupleToken.value, editingId.value, editingContent.value)
-  editingId.value = null
-  moments.value = await coupleListMoments(coupleToken.value)
-}
-
-async function remove(id: number): Promise<void> {
-  if (!window.confirm('删掉这条动态？')) return
-  await coupleDeleteMoment(coupleToken.value, id)
-  moments.value = await coupleListMoments(coupleToken.value)
 }
 
 function timeAgo(ts: number): string {
@@ -180,14 +147,13 @@ function timeAgo(ts: number): string {
         <p class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
 
-      <!-- 我们的动态：口令解锁后才能看和写 -->
+      <!-- 我们的动态：口令解锁后只读展示，增删改在 /admin/love 管理台 -->
       <section class="moments glass enter" style="--d: 0.78s">
         <header class="moments-header">
           <h2 class="moments-title">我们的动态</h2>
-          <button v-if="unlocked" class="unlock-btn" type="button" @click="lock">上锁</button>
+          <RouterLink v-if="unlocked" class="manage-link" to="/admin/love">管理动态 →</RouterLink>
         </header>
 
-        <!-- 未解锁 -->
         <div v-if="!unlocked" class="unlock-row">
           <input
             v-model="lockInput"
@@ -200,53 +166,19 @@ function timeAgo(ts: number): string {
         </div>
         <p v-if="!unlocked && lockError" class="error">{{ lockError }}</p>
 
-        <!-- 已解锁：发布 + 列表 -->
         <template v-if="unlocked">
-          <div class="composer">
-            <div class="composer-row">
-              <select v-model="composerAuthor" class="field author" aria-label="发布身份">
-                <option v-for="name in couple.names" :key="name" :value="name">{{ name }}</option>
-              </select>
-              <button class="btn primary" type="button" :disabled="posting" @click="post">
-                发布
-              </button>
-            </div>
-            <textarea
-              v-model="composerContent"
-              class="field"
-              rows="2"
-              placeholder="记一点小事…"
-              @keyup.enter.exact="post"
-            ></textarea>
-            <p v-if="composerError" class="error">{{ composerError }}</p>
-          </div>
-
-          <p v-if="moments.length === 0" class="empty">还没有动态，写下第一条吧。</p>
-
+          <p v-if="moments.length === 0" class="empty">
+            还没有动态，去
+            <RouterLink to="/admin/love" class="inline-link">管理台</RouterLink>
+            写第一条吧。
+          </p>
           <ul class="moment-list">
             <li v-for="moment in moments" :key="moment.id" class="moment">
               <div class="moment-head">
                 <span class="moment-author">{{ moment.author }}</span>
                 <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
-                <span class="moment-actions">
-                  <button
-                    class="mini"
-                    type="button"
-                    @click="
-                      editingId = editingId === moment.id ? null : moment.id;
-                      editingContent = moment.content
-                    "
-                  >
-                    {{ editingId === moment.id ? '取消' : '编辑' }}
-                  </button>
-                  <button class="mini danger" type="button" @click="remove(moment.id)">删除</button>
-                </span>
               </div>
-              <p v-if="editingId === moment.id" class="moment-content">
-                <textarea v-model="editingContent" class="field" rows="2"></textarea>
-                <button class="btn primary small" type="button" @click="saveEdit">保存</button>
-              </p>
-              <p v-else class="moment-content">{{ moment.content }}</p>
+              <p class="moment-content">{{ moment.content }}</p>
             </li>
           </ul>
         </template>
@@ -420,7 +352,7 @@ function timeAgo(ts: number): string {
   color: var(--text-normal);
 }
 
-/* ---------- 动态区 ---------- */
+/* ---------- 动态区（只读） ---------- */
 .moments {
   padding: 24px 28px;
   display: grid;
@@ -440,16 +372,9 @@ function timeAgo(ts: number): string {
   letter-spacing: 0.08em;
 }
 
-.unlock-btn {
-  border: none;
-  background: none;
+.manage-link {
   font-size: 12.5px;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-
-.unlock-btn:hover {
-  color: var(--text-strong);
+  color: var(--accent);
 }
 
 .unlock-row {
@@ -457,20 +382,18 @@ function timeAgo(ts: number): string {
   gap: 10px;
 }
 
-.composer {
-  display: grid;
-  gap: 10px;
+.error {
+  color: #fca5a5;
+  font-size: 13px;
 }
 
-.composer-row {
-  display: flex;
-  gap: 10px;
+.empty {
+  color: var(--text-dim);
+  font-size: 13.5px;
 }
 
-.composer-row .author {
-  flex: 1;
-  appearance: none;
-  cursor: pointer;
+.inline-link {
+  color: var(--accent);
 }
 
 .moment-list {
@@ -504,27 +427,6 @@ function timeAgo(ts: number): string {
   color: var(--text-dim);
 }
 
-.moment-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.mini {
-  border: none;
-  background: none;
-  font-size: 12px;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-
-.mini:hover {
-  color: var(--text-strong);
-}
-
-.mini.danger:hover {
-  color: #fca5a5;
-}
-
 .moment-content {
   margin-top: 8px;
   font-size: 14.5px;
@@ -532,15 +434,6 @@ function timeAgo(ts: number): string {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.moment-content .field {
-  margin-bottom: 8px;
-}
-
-.btn.small {
-  padding: 5px 14px;
-  font-size: 12.5px;
 }
 
 .hint {
