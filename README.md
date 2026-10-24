@@ -19,7 +19,7 @@ npm run preview    # 本地预览构建产物
 
 常用项：
 
-- **网站列表**：博客目前是占位项（`disabled: true`），上线后填上 `url` 并删掉 `disabled` 字段。
+- **网站列表**：博客目前是占位项（`disabled: true`），上线后填上 `url` 并删掉 `disabled` 字段。每个站点配 `icon` 字段（对应 `SiteList.vue` 的 iconMap），要加新图标先在 iconMap 里注册。
 - **设备状态**：目前是静态数据，之后可以接一个 Cloudflare Worker 上报心跳改成真实状态。
 - **背景**：`bgVideo` 填视频 URL（自动播放/循环/静音，视频优先于图片），`bgImage` 填图片 URL，都留空则用内置渐变；偏暗的星空类素材由 `.bg-video` 的 brightness 滤镜负责提亮。
 - **标语**：`useHitokoto: true` 会从一言接口随机换句子，默认关闭用固定标语。
@@ -53,7 +53,7 @@ npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
 │       ├── SocialLinks.vue    # 社交图标行（主卡内使用）
 │       ├── DevicePanel.vue    # 设备状态卡
 │       ├── TimePanel.vue      # 日期、时钟、天气（Open-Meteo）
-│       ├── SiteList.vue       # 网站列表网格
+│       ├── SiteList.vue       # 网站磁贴（独立小方块：白色图标 + 站名，无卡片外壳）
 │       └── PageFooter.vue     # 页脚版权
 └── wrangler.toml              # Cloudflare Pages 部署配置
 ```

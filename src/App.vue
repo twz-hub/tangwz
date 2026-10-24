@@ -16,10 +16,10 @@ const { minimal, toggle } = useMinimal()
     <main class="container">
       <div class="col-side">
         <HeroCard />
-        <TimePanel />
+        <DevicePanel v-if="!minimal" />
       </div>
       <div class="col-main">
-        <DevicePanel v-if="!minimal" />
+        <TimePanel />
         <SiteList v-if="!minimal" />
       </div>
     </main>

@@ -22,9 +22,8 @@ export interface DeviceItem {
 export interface SiteItem {
   name: string
   url: string
-  desc?: string
-  /** 图标底色（CSS 颜色），缺省时按名称自动取色 */
-  color?: string
+  /** 图标名，见 src/components/SiteList.vue 的 iconMap（白色单色品牌图标） */
+  icon: string
   /** true 时不渲染为链接（如"博客"这种还没上线的占位项） */
   disabled?: boolean
 }
@@ -65,14 +64,14 @@ export const siteConfig = {
     { icon: '📱', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ] as DeviceItem[],
 
-  /** 网站列表：博客是占位项，上线后把 url 填上并删掉 disabled */
+  /** 网站列表：博客是占位项，上线后把 url 填上并去掉 disabled */
   sites: [
-    { name: '博客', desc: '即将上线', disabled: true },
-    { name: 'GitHub', url: 'https://github.com/', desc: '代码仓库' },
-    { name: 'Bilibili', url: 'https://www.bilibili.com/', desc: '视频收藏' },
-    { name: 'Cloudflare', url: 'https://dash.cloudflare.com/', desc: '站点托管' },
-    { name: 'Vercel', url: 'https://vercel.com/', desc: '应用部署' },
-    { name: '网易云音乐', url: 'https://music.163.com/', desc: '听歌' },
+    { name: '博客', icon: 'rss', url: '#', disabled: true },
+    { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
+    { name: 'Bilibili', icon: 'bilibili', url: 'https://www.bilibili.com/' },
+    { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
+    { name: 'Vercel', icon: 'vercel', url: 'https://vercel.com/' },
+    { name: '网易云音乐', icon: 'netease', url: 'https://music.163.com/' },
   ] as SiteItem[],
 
   footer: {

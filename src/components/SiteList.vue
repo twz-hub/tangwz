@@ -1,160 +1,112 @@
 <script setup lang="ts">
-import { siteConfig, type SiteItem } from '@/config'
-import { pickColor } from '@/utils'
+import {
+  siBilibili,
+  siCloudflare,
+  siGithub,
+  siNeteasecloudmusic,
+  siRss,
+  siVercel,
+} from 'simple-icons'
 
-const PALETTE = [
-  '#6366f1',
-  '#8b5cf6',
-  '#ec4899',
-  '#f59e0b',
-  '#10b981',
-  '#06b6d4',
-  '#ef4444',
-  '#3b82f6',
-]
+import { siteConfig } from '@/config'
 
-function tileStyle(item: SiteItem) {
-  const base = item.color ?? pickColor(item.name, PALETTE)
-  // 亮部同色提亮、暗部同色压暗，形成有立体感的双色渐变
-  return {
-    background: `linear-gradient(145deg, color-mix(in srgb, ${base} 78%, #ffffff), ${base} 55%, color-mix(in srgb, ${base} 72%, #000000))`,
-  }
+/**
+ * 图标注册表：站点配置的 icon 字段对应这里的 key。
+ * 全部用白色单色品牌图标，样式仿壁纸引擎磁贴：图标在上、名称在下。
+ * 新增站点时在 iconMap 加一行、config.sites 加一条即可。
+ */
+const iconMap: Record<string, string> = {
+  rss: siRss.path,
+  github: siGithub.path,
+  bilibili: siBilibili.path,
+  cloudflare: siCloudflare.path,
+  vercel: siVercel.path,
+  netease: siNeteasecloudmusic.path,
 }
 </script>
 
 <template>
-  <section class="sites glass">
-    <h2 class="panel-title">网站列表</h2>
-    <ul class="site-grid">
-      <li v-for="site in siteConfig.sites" :key="site.name">
-        <a
-          v-if="!site.disabled"
-          class="site"
-          :href="site.url"
-          target="_blank"
-          rel="noopener"
-        >
-          <span class="tile" :style="tileStyle(site)" aria-hidden="true">{{ site.name[0] }}</span>
-          <span class="site-info">
-            <span class="site-name">{{ site.name }}</span>
-            <span v-if="site.desc" class="site-desc">{{ site.desc }}</span>
-          </span>
-          <span class="arrow" aria-hidden="true">↗</span>
-        </a>
-        <div v-else class="site is-disabled" title="还未上线">
-          <span class="tile" :style="tileStyle(site)" aria-hidden="true">{{ site.name[0] }}</span>
-          <span class="site-info">
-            <span class="site-name">{{ site.name }}</span>
-            <span v-if="site.desc" class="site-desc">{{ site.desc }}</span>
-          </span>
-        </div>
-      </li>
-    </ul>
-  </section>
+  <!-- 无卡片外壳：独立小磁贴直接浮在背景上 -->
+  <nav class="sites" aria-label="网站列表">
+    <template v-for="site in siteConfig.sites" :key="site.name">
+      <a
+        v-if="!site.disabled"
+        class="site-tile"
+        :href="site.url"
+        target="_blank"
+        rel="noopener"
+        :title="site.name"
+      >
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+          <path :d="iconMap[site.icon] ?? ''" />
+        </svg>
+        <span class="site-name">{{ site.name }}</span>
+      </a>
+      <div v-else class="site-tile is-disabled" title="还未上线">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+          <path :d="iconMap[site.icon] ?? ''" />
+        </svg>
+        <span class="site-name">{{ site.name }}</span>
+      </div>
+    </template>
+  </nav>
 </template>
 
 <style scoped>
 .sites {
-  padding: 28px 32px;
-}
-
-.panel-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
-  margin-bottom: 18px;
-}
-
-.site-grid {
-  list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 18px;
 }
 
-.site {
+/* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
+.site-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  height: 100%;
-  padding: 14px 18px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.05);
+  aspect-ratio: 1;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.25),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    0 10px 28px rgba(2, 6, 23, 0.3);
+  color: rgba(255, 255, 255, 0.92);
   transition:
     background 0.25s var(--ease-spring),
     transform 0.25s var(--ease-spring),
-    border-color 0.2s,
     box-shadow 0.25s;
 }
 
-.site:not(.is-disabled):hover {
-  background: var(--glass-hover);
-  border-color: rgba(255, 255, 255, 0.24);
-  transform: translateY(-2px);
+.site-tile:not(.is-disabled):hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: translateY(-3px);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.14),
-    0 10px 24px rgba(2, 6, 23, 0.35);
+    inset 0 1px 1px rgba(255, 255, 255, 0.3),
+    0 16px 36px rgba(2, 6, 23, 0.4);
 }
 
-.site:not(.is-disabled):active {
-  transform: translateY(0) scale(0.98);
+.site-tile:not(.is-disabled):active {
+  transform: translateY(-1px) scale(0.98);
 }
 
 .is-disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-.tile {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border-radius: 12px;
-  color: #fff;
-  font-weight: 700;
-  font-size: 17px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.45),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.18),
-    0 4px 12px rgba(2, 6, 23, 0.35);
-}
-
-.site-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
 .site-name {
-  font-size: 14px;
-  color: var(--text-strong);
+  max-width: 100%;
+  padding: 0 10px;
+  font-size: 15px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.site-desc {
-  font-size: 12px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.arrow {
-  color: var(--text-dim);
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-
-.site:not(.is-disabled):hover .arrow {
-  opacity: 1;
 }
 </style>
