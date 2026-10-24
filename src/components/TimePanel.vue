@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-import { siteConfig } from '@/config'
+import { useSiteConfig } from '@/composables/useSiteConfig'
 import { fetchJson } from '@/utils'
+
+const siteConfig = useSiteConfig()
 
 // ---------- 时钟 ----------
 const now = ref(new Date())

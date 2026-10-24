@@ -4,9 +4,11 @@
 
 ## 项目定位
 
-Tangwz 的个人主页 + 博客。前端 Vue 3 SPA（主页 / 博客列表 / 文章页 / 后台），后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD），部署目标是 Pages（前端）+ Worker（API）。
+Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）+ 博客。前端 Vue 3 SPA，后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD + 情侣动态），部署目标是 Pages（前端）+ Worker（API）。
 
 ## 架构与约定
+
+- **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
 - 情侣空间（/love）页面数据在 `config.couple`（兜底默认值）+ `couple_profile` 单行表（管理台保存后以后端为准，逐字段覆盖）。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 需要 `COUPLE_TOKEN`（两人共享，存 localStorage `tangwz:couple-token`）；**管理入口藏在 /love 两颗头像中间的爱心上**（点击进 /admin/love），页面不放任何可见管理链接或口令框。头像图片由浏览器 canvas 压成 256px data URL 直接存 D1（免对象存储）。

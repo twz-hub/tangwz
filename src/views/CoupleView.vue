@@ -7,7 +7,7 @@ import {
   type CoupleMoment,
   type CoupleProfile,
 } from '@/lib/api'
-import { siteConfig } from '@/config'
+import { coupleConfig } from '@/config'
 
 const HEART_PATH =
   'M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z'
@@ -27,17 +27,17 @@ const profile = ref<CoupleProfile | null>(null)
 const names = computed<[string, string]>(() => {
   const p = profile.value
   if (p?.name1) return [p.name1, p.name2]
-  return [siteConfig.couple.names[0] ?? '', siteConfig.couple.names[1] ?? '']
+  return [coupleConfig.names[0] ?? '', coupleConfig.names[1] ?? '']
 })
 
 const avatars = computed<[string, string]>(() => {
   const p = profile.value
   if (p) return [p.avatar1, p.avatar2]
-  return [siteConfig.couple.avatars[0] ?? '', siteConfig.couple.avatars[1] ?? '']
+  return [coupleConfig.avatars[0] ?? '', coupleConfig.avatars[1] ?? '']
 })
 
 const anniversary = computed<Date>(() => {
-  const raw = profile.value?.anniversary || siteConfig.couple.anniversary
+  const raw = profile.value?.anniversary || coupleConfig.anniversary
   const [y, m, d] = raw.split('-').map(Number)
   return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
 })
@@ -45,7 +45,7 @@ const anniversary = computed<Date>(() => {
 const quotes = computed<string[]>(() => {
   const p = profile.value
   if (p?.quotes) return p.quotes.split('\n').map((s) => s.trim()).filter(Boolean)
-  return siteConfig.couple.quotes
+  return coupleConfig.quotes
 })
 
 const anniversaryText = computed(() => {

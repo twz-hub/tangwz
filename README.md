@@ -21,7 +21,7 @@ npm run dev        # 启动前端（端口 5173，已配置指向本地 API）
 
 ## 个性化修改
 
-所有内容都集中在 [src/config.ts](src/config.ts)：站名、头像（`avatar`，留空显示首字母渐变圆）、标语、天气城市、社交链接、设备状态、网站列表、页脚。改完保存即可，开发服务器会热更新。
+- **Tangwz 与 Lixq 两个主页实例**：配置在 [src/config.ts](src/config.ts) 的 `tangwzConfig` / `lixqConfig`（名字、头像、标语、城市、社交、设备、磁贴、页脚），路由 `/` 与 `/lixq` 复用同一套组件，靠 provide/inject 注入各自实例；`coupleConfig` 是两人共享的情侣空间数据，`backgroundConfig` 是全站背景。**加新实例：复制一份 config + 路由 meta 里写 profile key 即可。**
 
 - **设备状态**：配置 `config.devices` 是 API 不可用时的静态兜底；接了后端后显示真实在线状态/电量/最近在线（60 秒轮询）。设备端心跳见下文。
 - **网站磁贴**：每站一个 `icon` 字段（对应 `SiteList.vue` 的 iconMap），新图标先注册；Blog 磁贴指向站内 `/blog` 路由。

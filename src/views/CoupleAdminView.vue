@@ -12,12 +12,12 @@ import {
   type CoupleMoment,
   type CoupleProfile,
 } from '@/lib/api'
-import { siteConfig } from '@/config'
+import { coupleConfig } from '@/config'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
 
-const couple = siteConfig.couple
+const couple = coupleConfig
 
 const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
 const tokenInput = ref('')
@@ -48,12 +48,12 @@ const profileMessage = ref('')
 async function loadProfileForm(): Promise<void> {
   const p = await fetchCoupleProfile().catch(() => null)
   profileForm.value = {
-    name1: p?.name1 || siteConfig.couple.names[0] || '',
-    name2: p?.name2 || siteConfig.couple.names[1] || '',
-    avatar1: p?.avatar1 || siteConfig.couple.avatars[0] || '',
-    avatar2: p?.avatar2 || siteConfig.couple.avatars[1] || '',
-    anniversary: p?.anniversary || siteConfig.couple.anniversary,
-    quotes: p?.quotes || siteConfig.couple.quotes.join('\n'),
+    name1: p?.name1 || coupleConfig.names[0] || '',
+    name2: p?.name2 || coupleConfig.names[1] || '',
+    avatar1: p?.avatar1 || coupleConfig.avatars[0] || '',
+    avatar2: p?.avatar2 || coupleConfig.avatars[1] || '',
+    anniversary: p?.anniversary || coupleConfig.anniversary,
+    quotes: p?.quotes || coupleConfig.quotes.join('\n'),
   }
 }
 

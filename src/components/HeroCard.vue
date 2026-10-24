@@ -2,10 +2,11 @@
 import { onMounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
-import { siteConfig } from '@/config'
+import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
 import { fetchJson } from '@/utils'
 
+const siteConfig = useSiteConfig()
 const { minimal } = useMinimal()
 
 const quote = ref(siteConfig.quote)

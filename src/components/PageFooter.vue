@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { siteConfig } from '@/config'
+import { useSiteConfig } from '@/composables/useSiteConfig'
+
+const siteConfig = useSiteConfig()
 
 const year = new Date().getFullYear()
 const range = computed(() => {

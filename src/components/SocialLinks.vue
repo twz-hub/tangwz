@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { siBilibili, siDiscord, siGithub, siQq } from 'simple-icons'
 
-import { siteConfig } from '@/config'
+import { useSiteConfig } from '@/composables/useSiteConfig'
+
+const siteConfig = useSiteConfig()
 
 /**
  * 图标注册表：社交链接的 icon 字段对应这里的 key。

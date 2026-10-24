@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { siteConfig } from '@/config'
+import { backgroundConfig } from '@/config'
 
 // 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
-const hasMedia = computed(() => Boolean(siteConfig.bgVideo || siteConfig.bgImage))
+const hasMedia = computed(() => Boolean(backgroundConfig.bgVideo || backgroundConfig.bgImage))
 
 const videoEl = ref<HTMLVideoElement | null>(null)
 
@@ -24,16 +24,16 @@ onMounted(() => {
 <template>
   <div class="backdrop" aria-hidden="true">
     <video
-      v-if="siteConfig.bgVideo"
+      v-if="backgroundConfig.bgVideo"
       ref="videoEl"
       class="bg-video"
-      :src="siteConfig.bgVideo"
+      :src="backgroundConfig.bgVideo"
       autoplay
       loop
       muted
       playsinline
     ></video>
-    <img v-else-if="siteConfig.bgImage" class="bg-image" :src="siteConfig.bgImage" alt="" />
+    <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" />
     <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-b" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-c" :class="{ 'is-dim': hasMedia }"></div>

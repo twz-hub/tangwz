@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
-import { siteConfig } from '@/config'
+import { useSiteConfig } from '@/composables/useSiteConfig'
+
+const siteConfig = useSiteConfig()
 
 /**
  * 图标注册表：设备配置的 icon 字段对应这里的 key。
@@ -79,7 +81,8 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 </script>
 
 <template>
-  <section class="devices glass">
+  <!-- 没有任何设备（配置为空数组且后端无数据）时整卡隐藏 -->
+  <section v-if="displayDevices.length > 0" class="devices glass">
     <h2 class="panel-title">设备状态</h2>
     <ul class="device-list">
       <li v-for="device in displayDevices" :key="device.name" class="device">
