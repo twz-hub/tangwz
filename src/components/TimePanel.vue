@@ -136,19 +136,19 @@ onMounted(async () => {
 
 <style scoped>
 .time {
-  padding: 24px 28px;
+  padding: 30px 32px;
   text-align: center;
 }
 
 .date {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-dim);
   letter-spacing: 0.06em;
 }
 
 .clock {
-  margin-top: 6px;
-  font-size: 34px;
+  margin-top: 8px;
+  font-size: 42px;
   font-weight: 700;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
@@ -156,8 +156,8 @@ onMounted(async () => {
 }
 
 .meta {
-  margin-top: 8px;
-  font-size: 13px;
+  margin-top: 10px;
+  font-size: 14px;
   color: var(--text-normal);
   display: flex;
   justify-content: center;

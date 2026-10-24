@@ -22,7 +22,7 @@ import { siteConfig } from '@/config'
 
 <style scoped>
 .devices {
-  padding: 24px 28px;
+  padding: 28px 32px;
 }
 
 .panel-title {
@@ -34,16 +34,16 @@ import { siteConfig } from '@/config'
 
 .device-list {
   list-style: none;
-  margin-top: 16px;
+  margin-top: 18px;
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .device {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 14px;
+  padding: 14px 18px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -56,7 +56,7 @@ import { siteConfig } from '@/config'
 }
 
 .device-icon {
-  font-size: 20px;
+  font-size: 22px;
 }
 
 .device-info {

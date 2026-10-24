@@ -55,7 +55,7 @@ function tileStyle(item: SiteItem) {
 
 <style scoped>
 .sites {
-  padding: 24px 28px;
+  padding: 28px 32px;
 }
 
 .panel-title {
@@ -63,7 +63,7 @@ function tileStyle(item: SiteItem) {
   font-weight: 600;
   color: var(--text-dim);
   letter-spacing: 0.08em;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .site-grid {
@@ -76,9 +76,9 @@ function tileStyle(item: SiteItem) {
 .site {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   height: 100%;
-  padding: 12px 16px;
+  padding: 14px 18px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -111,13 +111,13 @@ function tileStyle(item: SiteItem) {
 .tile {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border-radius: 12px;
   color: #fff;
   font-weight: 700;
-  font-size: 16px;
+  font-size: 17px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.45),

@@ -43,18 +43,18 @@ onMounted(async () => {
 
 <style scoped>
 .hero {
-  padding: 12px 8px 0;
+  padding: 16px 8px 4px;
   text-align: center;
 }
 
 .avatar {
-  width: 88px;
-  height: 88px;
-  margin: 0 auto 18px;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto 20px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  font-size: 40px;
+  font-size: 44px;
   font-weight: 700;
   color: #fff;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
@@ -68,7 +68,7 @@ onMounted(async () => {
 
 /* 艺术字：渐变填充 + 缓慢流动的光泽 + 柔光晕，呼应液态玻璃主题 */
 .name {
-  font-size: 36px;
+  font-size: 40px;
   font-weight: 800;
   letter-spacing: 0.06em;
   background: linear-gradient(
@@ -99,20 +99,20 @@ onMounted(async () => {
 }
 
 .greeting {
-  margin-top: 8px;
-  font-size: 16px;
+  margin-top: 10px;
+  font-size: 17px;
   color: var(--text-normal);
   text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .quote {
-  margin-top: 18px;
-  font-size: 14px;
+  margin-top: 20px;
+  font-size: 15px;
   color: var(--text-dim);
   text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .hero-socials {
-  margin-top: 26px;
+  margin-top: 28px;
 }
 </style>

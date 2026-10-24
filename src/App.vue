@@ -47,12 +47,12 @@ const { minimal, toggle } = useMinimal()
  */
 .container {
   flex: 1;
-  width: min(1240px, 100% - 32px);
+  width: min(1520px, 100% - 64px);
   margin: 0 auto;
   padding: 24px 0;
   display: grid;
-  grid-template-columns: minmax(340px, 440px) 1fr;
-  gap: 32px;
+  grid-template-columns: minmax(340px, 460px) 1fr;
+  gap: 96px;
   align-content: center;
 }
 
