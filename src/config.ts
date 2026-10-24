@@ -80,7 +80,7 @@ export const siteConfig = {
    * avatar 留空则显示爱心占位；anniversary 是在一起的日期（年-月-日）。
    */
   couple: {
-    names: ['Tangwz', 'TA'],
+    names: ['Tangwz', 'Lixq'],
     avatars: ['/avatar.jpg', ''],
     anniversary: '2024-01-01',
     /** 每日情话按天轮换，失败不影响页面 */
