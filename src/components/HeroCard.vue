@@ -52,8 +52,7 @@ onMounted(async () => {
         stroke-linecap="round"
       />
     </svg>
-    <p class="greeting enter-blur" style="--d: 0.34s">{{ siteConfig.greeting }}</p>
-    <p class="quote enter-blur" style="--d: 0.44s">「{{ quote }}」</p>
+    <p class="quote enter-blur" style="--d: 0.34s">「{{ quote }}」</p>
     <SocialLinks v-if="!minimal" class="hero-socials enter" style="--d: 0.54s" />
   </section>
 </template>
@@ -151,13 +150,6 @@ onMounted(async () => {
   to {
     background-position: 100% 50%;
   }
-}
-
-.greeting {
-  margin-top: 10px;
-  font-size: 17px;
-  color: var(--text-normal);
-  text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .quote {
