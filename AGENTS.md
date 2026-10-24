@@ -9,8 +9,8 @@ Tangwz 的个人主页 + 博客。前端 Vue 3 SPA（主页 / 博客列表 / 文
 ## 架构与约定
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
-- 情侣空间（/love）数据全在 `config.couple`（纪念日/名字/头像/每日情话），纯前端无后端；天数算法是"纪念日当天 = 第 1 天"，里程碑按 100 天步进。
-- 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
+- 情侣空间（/love）页面数据在 `config.couple`（纪念日/名字/头像/每日情话），纯前端无后端；天数算法是"纪念日当天 = 第 1 天"，里程碑按 100 天步进。**动态区走后端**：`/api/couple/moments` 增删改查，共享口令 `COUPLE_TOKEN` 鉴权（两人同一个，解锁后存 localStorage `tangwz:couple-token`），未解锁时动态列表接口 401、页面只显示口令输入框。
+- 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）、`COUPLE_TOKEN`（情侣共享口令）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。

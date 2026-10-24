@@ -26,3 +26,12 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
+
+-- 情侣空间动态：只有两人能读写（共享口令鉴权）
+CREATE TABLE IF NOT EXISTS couple_moments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  author     TEXT NOT NULL,               -- 发布者名字（config.couple.names 之一）
+  content    TEXT NOT NULL,
+  mood       TEXT NOT NULL DEFAULT '',    -- 可选心情
+  created_at INTEGER NOT NULL             -- unix 毫秒
+);

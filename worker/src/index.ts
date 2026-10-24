@@ -20,6 +20,8 @@ export interface Env {
   ADMIN_TOKEN: string
   /** 设备心跳令牌，格式 "pc:令牌1,phone:令牌2" */
   DEVICE_TOKENS: string
+  /** 情侣空间共享口令（两个人用同一个） */
+  COUPLE_TOKEN: string
 }
 
 interface DeviceRow {
@@ -41,6 +43,14 @@ interface PostRow {
   status: string
   created_at: number
   updated_at: number
+}
+
+interface CoupleMomentRow {
+  id: number
+  author: string
+  content: string
+  mood: string
+  created_at: number
 }
 
 /** 在线判定阈值：PC 3 分钟、手机 10 分钟内有心跳即算在线 */
@@ -268,6 +278,60 @@ export default {
       if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = decodeURIComponent(adminSlugMatch[1])
       await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 情侣空间动态（共享口令鉴权，两人可读写） ----------
+    const momentIdMatch = path.match(/^\/api\/couple\/moments\/(\d+)$/)
+    const isCouple = await tokenEquals(bearer(request), env.COUPLE_TOKEN)
+
+    if (path === '/api/couple/moments' && request.method === 'GET') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const { results } = await env.DB.prepare(
+        'SELECT id, author, content, mood, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
+      ).all<CoupleMomentRow>()
+      return json({ moments: results ?? [] }, env, request)
+    }
+
+    if (path === '/api/couple/moments' && request.method === 'POST') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as {
+        author?: string
+        content?: string
+        mood?: string
+      } | null
+      if (!body || !body.author?.trim() || !body.content?.trim()) {
+        return json({ error: 'author 和 content 必填' }, env, request, 400)
+      }
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_moments (author, content, mood, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+        .bind(body.author.trim(), body.content.trim(), body.mood?.trim() ?? '', Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    if (momentIdMatch && request.method === 'PUT') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const id = Number(momentIdMatch[1])
+      const body = (await request.json().catch(() => null)) as {
+        content?: string
+        mood?: string
+      } | null
+      if (!body || !body.content?.trim()) {
+        return json({ error: 'content 必填' }, env, request, 400)
+      }
+      await env.DB.prepare('UPDATE couple_moments SET content = ?1, mood = ?2 WHERE id = ?3')
+        .bind(body.content.trim(), body.mood?.trim() ?? '', id)
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    if (momentIdMatch && request.method === 'DELETE') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      await env.DB.prepare('DELETE FROM couple_moments WHERE id = ?1')
+        .bind(Number(momentIdMatch[1]))
+        .run()
       return json({ ok: true }, env, request)
     }
 

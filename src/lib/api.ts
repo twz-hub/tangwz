@@ -107,3 +107,56 @@ export async function adminDeletePost(token: string, slug: string): Promise<void
   if (res.status === 401) throw new Error('令牌无效')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
+
+// ---------- 情侣空间动态（共享口令鉴权） ----------
+
+export interface CoupleMoment {
+  id: number
+  author: string
+  content: string
+  mood: string
+  created_at: number
+}
+
+export async function coupleListMoments(token: string): Promise<CoupleMoment[]> {
+  const res = await fetch(`${API_BASE}/api/couple/moments`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as { moments: CoupleMoment[] }
+  return data.moments
+}
+
+export async function coupleCreateMoment(
+  token: string,
+  author: string,
+  content: string,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/moments`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ author, content }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+export async function coupleUpdateMoment(token: string, id: number, content: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+export async function coupleDeleteMoment(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}

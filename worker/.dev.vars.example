@@ -3,3 +3,6 @@
 ADMIN_TOKEN=dev-admin-token
 # 设备心跳令牌，格式 "设备id:令牌"，逗号分隔
 DEVICE_TOKENS=pc:dev-pc-token,phone:dev-phone-token
+
+# 情侣空间共享口令（两个人用同一个）
+COUPLE_TOKEN=dev-couple-token
