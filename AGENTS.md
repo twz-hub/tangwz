@@ -8,6 +8,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 
 ## 架构与约定
 
+- **三层页面结构**：`/` 是共同主页（HubView，两人卡片门户 + 快捷入口，数据取 coupleConfig 和两个实例配置）；`/tangwz`、`/lixq` 是并列的个人主页（同一 HomeView 按 meta.profile 注入实例）。路由 meta.title 可覆盖 afterEach 的标题逻辑。
 - **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
