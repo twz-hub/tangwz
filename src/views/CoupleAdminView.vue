@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 
 import {
+  coupleCheckToken,
   coupleCreateMoment,
   coupleDeleteMoment,
   coupleListMoments,
@@ -33,13 +34,18 @@ async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
   if (!candidate) return
   try {
-    moments.value = await coupleListMoments(candidate)
+    const ok = await coupleCheckToken(candidate)
+    if (!ok) {
+      authError.value = '口令不对，再想想'
+      return
+    }
     token.value = candidate
     localStorage.setItem(TOKEN_KEY, candidate)
+    moments.value = await coupleListMoments()
     loggedIn.value = true
     authError.value = ''
   } catch {
-    authError.value = '口令不对，再想想'
+    authError.value = '服务暂时不可用，稍后再试'
   }
 }
 
@@ -57,7 +63,7 @@ async function post(): Promise<void> {
   try {
     await coupleCreateMoment(token.value, composerAuthor.value, composerContent.value)
     composerContent.value = ''
-    moments.value = await coupleListMoments(token.value)
+    moments.value = await coupleListMoments()
   } catch (error) {
     composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
@@ -69,7 +75,7 @@ async function saveEdit(): Promise<void> {
   if (editingId.value == null || !editingContent.value.trim()) return
   await coupleUpdateMoment(token.value, editingId.value, editingContent.value)
   editingId.value = null
-  moments.value = await coupleListMoments(token.value)
+  moments.value = await coupleListMoments()
   message.value = '已保存'
   window.setTimeout(() => (message.value = ''), 2000)
 }
@@ -78,7 +84,7 @@ async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
   await coupleDeleteMoment(token.value, id)
   if (editingId.value === id) editingId.value = null
-  moments.value = await coupleListMoments(token.value)
+  moments.value = await coupleListMoments()
 }
 
 function timeAgo(ts: number): string {

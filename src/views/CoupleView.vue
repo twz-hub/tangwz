@@ -55,40 +55,17 @@ const todayQuote = computed(() => {
   return couple.quotes[dayOfYear % couple.quotes.length]
 })
 
-// ---------- 动态（只读展示；增删改在 /admin/love 管理台） ----------
-// 口令与 /admin/love 共用同一个 localStorage key，一边解锁两边生效
-const TOKEN_KEY = 'tangwz:couple-token'
-
-const coupleToken = ref(localStorage.getItem(TOKEN_KEY) ?? '')
-const unlocked = ref(false)
+// ---------- 动态（公开只读；写入在 /admin/love 管理台） ----------
 const moments = ref<CoupleMoment[]>([])
-const lockInput = ref('')
-const lockError = ref('')
+const loadFailed = ref(false)
 
-// 有存储口令时自动解锁；失效（换口令）则清掉退回锁屏
 onMounted(async () => {
-  if (!coupleToken.value) return
   try {
-    moments.value = await coupleListMoments(coupleToken.value)
-    unlocked.value = true
+    moments.value = await coupleListMoments()
   } catch {
-    coupleToken.value = ''
-    localStorage.removeItem(TOKEN_KEY)
+    loadFailed.value = true
   }
 })
-
-async function unlock(): Promise<void> {
-  if (!lockInput.value) return
-  try {
-    moments.value = await coupleListMoments(lockInput.value)
-    coupleToken.value = lockInput.value
-    localStorage.setItem(TOKEN_KEY, lockInput.value)
-    unlocked.value = true
-    lockError.value = ''
-  } catch {
-    lockError.value = '口令不对，再想想'
-  }
-}
 
 function timeAgo(ts: number): string {
   const minutes = Math.max(0, Math.floor((now.value.getTime() - ts) / 60_000))
@@ -147,41 +124,23 @@ function timeAgo(ts: number): string {
         <p class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
 
-      <!-- 我们的动态：口令解锁后只读展示，增删改在 /admin/love 管理台 -->
+      <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
       <section class="moments glass enter" style="--d: 0.78s">
-        <header class="moments-header">
-          <h2 class="moments-title">我们的动态</h2>
-          <RouterLink v-if="unlocked" class="manage-link" to="/admin/love">管理动态 →</RouterLink>
-        </header>
+        <h2 class="moments-title">我们的动态</h2>
 
-        <div v-if="!unlocked" class="unlock-row">
-          <input
-            v-model="lockInput"
-            class="field"
-            type="password"
-            placeholder="我们的口令"
-            @keyup.enter="unlock"
-          />
-          <button class="btn primary" type="button" @click="unlock">解锁</button>
-        </div>
-        <p v-if="!unlocked && lockError" class="error">{{ lockError }}</p>
+        <p v-if="loadFailed" class="empty">动态加载失败，稍后再来看看。</p>
+        <p v-else-if="moments.length === 0" class="empty">还没有动态。</p>
+        <ul v-else class="moment-list">
+          <li v-for="moment in moments" :key="moment.id" class="moment">
+            <div class="moment-head">
+              <span class="moment-author">{{ moment.author }}</span>
+              <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
+            </div>
+            <p class="moment-content">{{ moment.content }}</p>
+          </li>
+        </ul>
 
-        <template v-if="unlocked">
-          <p v-if="moments.length === 0" class="empty">
-            还没有动态，去
-            <RouterLink to="/admin/love" class="inline-link">管理台</RouterLink>
-            写第一条吧。
-          </p>
-          <ul class="moment-list">
-            <li v-for="moment in moments" :key="moment.id" class="moment">
-              <div class="moment-head">
-                <span class="moment-author">{{ moment.author }}</span>
-                <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
-              </div>
-              <p class="moment-content">{{ moment.content }}</p>
-            </li>
-          </ul>
-        </template>
+        <RouterLink class="manage-link" to="/admin/love">管理动态 →</RouterLink>
       </section>
 
       <p class="hint enter" style="--d: 0.85s">在 config.ts 的 couple 里设置纪念日、名字和头像</p>
@@ -352,17 +311,11 @@ function timeAgo(ts: number): string {
   color: var(--text-normal);
 }
 
-/* ---------- 动态区（只读） ---------- */
+/* ---------- 动态区（公开只读） ---------- */
 .moments {
   padding: 24px 28px;
   display: grid;
   gap: 14px;
-}
-
-.moments-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .moments-title {
@@ -372,28 +325,9 @@ function timeAgo(ts: number): string {
   letter-spacing: 0.08em;
 }
 
-.manage-link {
-  font-size: 12.5px;
-  color: var(--accent);
-}
-
-.unlock-row {
-  display: flex;
-  gap: 10px;
-}
-
-.error {
-  color: #fca5a5;
-  font-size: 13px;
-}
-
 .empty {
   color: var(--text-dim);
   font-size: 13.5px;
-}
-
-.inline-link {
-  color: var(--accent);
 }
 
 .moment-list {
@@ -434,6 +368,17 @@ function timeAgo(ts: number): string {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.manage-link {
+  justify-self: end;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  transition: color 0.2s;
+}
+
+.manage-link:hover {
+  color: var(--accent);
 }
 
 .hint {

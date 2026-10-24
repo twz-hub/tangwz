@@ -108,7 +108,7 @@ export async function adminDeletePost(token: string, slug: string): Promise<void
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-// ---------- 情侣空间动态（共享口令鉴权） ----------
+// ---------- 情侣空间动态：读公开，写需共享口令 ----------
 
 export interface CoupleMoment {
   id: number
@@ -118,13 +118,20 @@ export interface CoupleMoment {
   created_at: number
 }
 
-export async function coupleListMoments(token: string): Promise<CoupleMoment[]> {
-  const res = await fetch(`${API_BASE}/api/couple/moments`, {
+/** 校验共享口令（管理台登录用），有效返回 true */
+export async function coupleCheckToken(token: string): Promise<boolean> {
+  const res = await fetch(`${API_BASE}/api/couple/check`, {
     headers: { Authorization: `Bearer ${token}` },
   })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { moments: CoupleMoment[] }
+  return res.ok
+}
+
+/** 公开只读：任何访客都能看动态 */
+export async function coupleListMoments(): Promise<CoupleMoment[]> {
+  const data = await fetchJson<{ moments: CoupleMoment[] }>(
+    `${API_BASE}/api/couple/moments`,
+    8000,
+  )
   return data.moments
 }
 

@@ -281,12 +281,16 @@ export default {
       return json({ ok: true }, env, request)
     }
 
-    // ---------- 情侣空间动态（共享口令鉴权，两人可读写） ----------
+    // ---------- 情侣空间动态：读公开、写需共享口令 ----------
     const momentIdMatch = path.match(/^\/api\/couple\/moments\/(\d+)$/)
     const isCouple = await tokenEquals(bearer(request), env.COUPLE_TOKEN)
 
+    // 口令校验（管理台登录用）
+    if (path === '/api/couple/check' && request.method === 'GET') {
+      return json({ ok: isCouple }, env, request, isCouple ? 200 : 401)
+    }
+
     if (path === '/api/couple/moments' && request.method === 'GET') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
       const { results } = await env.DB.prepare(
         'SELECT id, author, content, mood, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
       ).all<CoupleMomentRow>()
