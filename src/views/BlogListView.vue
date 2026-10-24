@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
-import { blogConfig, coupleConfig } from '@/config'
+import { blogConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 
@@ -78,7 +78,6 @@ function daysSince(dateStr: string): number {
 }
 
 const runDays = computed(() => daysSince(blogConfig.since))
-const loveDays = computed(() => daysSince(coupleConfig.anniversary))
 
 const latestUpdate = computed(() => {
   if (posts.value.length === 0) return '—'
@@ -196,10 +195,6 @@ const latestUpdate = computed(() => {
             <div class="stat">
               <span class="stat-num">{{ runDays }}</span>
               <span class="stat-label">运行天数</span>
-            </div>
-            <div class="stat">
-              <span class="stat-num">{{ loveDays }}</span>
-              <span class="stat-label">在一起</span>
             </div>
           </section>
 
@@ -544,7 +539,7 @@ const latestUpdate = computed(() => {
 /* ---------- 统计 ---------- */
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   padding: 20px 10px;
 }
 
