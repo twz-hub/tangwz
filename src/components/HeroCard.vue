@@ -66,12 +66,36 @@ onMounted(async () => {
     0 12px 32px rgba(129, 140, 248, 0.5);
 }
 
+/* 艺术字：渐变填充 + 缓慢流动的光泽 + 柔光晕，呼应液态玻璃主题 */
 .name {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--text-strong);
-  letter-spacing: 0.04em;
-  text-shadow: 0 2px 16px rgba(2, 6, 23, 0.5);
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  background: linear-gradient(
+    120deg,
+    #a5b4fc 0%,
+    #818cf8 22%,
+    #c084fc 45%,
+    #e879f9 65%,
+    #f472b6 82%,
+    #c4b5fd 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.4));
+  animation: name-shine 9s ease-in-out infinite alternate;
+}
+
+@keyframes name-shine {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
 }
 
 .greeting {
