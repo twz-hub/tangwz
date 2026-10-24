@@ -29,12 +29,6 @@ export interface SiteItem {
   disabled?: boolean
 }
 
-export interface SearchEngine {
-  name: string
-  /** 搜索词会直接拼接在后面 */
-  url: string
-}
-
 export const siteConfig = {
   /** 站点名称，显示在头像下方和页脚 */
   name: 'Tangwz',
@@ -78,13 +72,6 @@ export const siteConfig = {
     { name: 'Vercel', url: 'https://vercel.com/', desc: '应用部署' },
     { name: '网易云音乐', url: 'https://music.163.com/', desc: '听歌' },
   ] as SiteItem[],
-
-  /** 搜索框可选的搜索引擎，第一个为默认 */
-  searchEngines: [
-    { name: '必应', url: 'https://www.bing.com/search?q=' },
-    { name: '百度', url: 'https://www.baidu.com/s?wd=' },
-    { name: '谷歌', url: 'https://www.google.com/search?q=' },
-  ] as SearchEngine[],
 
   footer: {
     /** 版权起始年份 */

@@ -3,7 +3,6 @@ import Backdrop from '@/components/Backdrop.vue'
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
 import PageFooter from '@/components/PageFooter.vue'
-import SearchPanel from '@/components/SearchPanel.vue'
 import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
 import { useMinimal } from '@/composables/useMinimal'
@@ -20,10 +19,7 @@ const { minimal, toggle } = useMinimal()
         <DevicePanel v-if="!minimal" />
       </div>
       <div class="col-main">
-        <div class="top-row">
-          <SearchPanel />
-          <TimePanel />
-        </div>
+        <TimePanel />
         <SiteList v-if="!minimal" />
       </div>
     </main>
@@ -42,34 +38,26 @@ const { minimal, toggle } = useMinimal()
   flex-direction: column;
 }
 
-/* 仪表盘式双栏：左列个人区，右列工具区，铺满视口不滚动 */
+/*
+ * 卡片按内容自然大小分配，不拉伸；整组在视口内水平垂直居中，
+ * 放不下的剩余空间就留空。正常桌面高度下不会出现滚动条。
+ */
 .container {
   flex: 1;
-  width: min(1440px, 100% - 32px);
+  width: min(1240px, 100% - 32px);
   margin: 0 auto;
-  padding: 24px 0 12px;
+  padding: 16px 0;
   display: grid;
-  grid-template-columns: minmax(300px, 5fr) 8fr;
-  gap: 16px;
+  grid-template-columns: minmax(340px, 440px) minmax(420px, 1fr);
+  gap: 20px;
+  align-content: center;
+  align-items: start;
 }
 
-.col-side {
-  display: grid;
-  gap: 16px;
-  grid-template-rows: auto 1fr;
-}
-
+.col-side,
 .col-main {
   display: grid;
-  gap: 16px;
-  grid-template-rows: auto 1fr;
-  min-height: 0;
-}
-
-.top-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  gap: 20px;
 }
 
 .minimal-toggle {
@@ -90,10 +78,6 @@ const { minimal, toggle } = useMinimal()
 
 @media (max-width: 1023px) {
   .container {
-    grid-template-columns: 1fr;
-  }
-
-  .top-row {
     grid-template-columns: 1fr;
   }
 }

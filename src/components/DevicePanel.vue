@@ -23,8 +23,6 @@ import { siteConfig } from '@/config'
 <style scoped>
 .devices {
   padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
 }
 
 .panel-title {
@@ -37,8 +35,6 @@ import { siteConfig } from '@/config'
 .device-list {
   list-style: none;
   margin-top: 12px;
-  flex: 1;
-  align-content: center;
   display: grid;
   gap: 12px;
 }
