@@ -1,29 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
-
-import { coupleConfig, lixqConfig, tangwzConfig } from '@/config'
+import { lixqConfig, tangwzConfig } from '@/config'
 
 const HEART_PATH =
   'M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z'
-const RSS_PATH =
-  'M6.18 17.82a2.18 2.18 0 1 1-4.36 0 2.18 2.18 0 0 1 4.36 0zM2 8.5a13.5 13.5 0 0 1 13.5 13.5h-3A10.5 10.5 0 0 0 2 11.5v-3zm0-6.5a20 20 0 0 1 20 20h-3A17 17 0 0 0 2 5v-3z'
-const GITHUB_PATH =
-  'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'
-
-const now = ref(new Date())
-let timer: number | undefined
-timer = window.setInterval(() => {
-  now.value = new Date()
-}, 60_000)
-onUnmounted(() => window.clearInterval(timer))
-
-/** 在一起的第 N 天：纪念日当天是第 1 天 */
-const daysTogether = computed(() => {
-  const [y, m, d] = coupleConfig.anniversary.split('-').map(Number)
-  const anniversary = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-  const diff = now.value.setHours(0, 0, 0, 0) - anniversary.setHours(0, 0, 0, 0)
-  return Math.max(1, Math.floor(diff / 86_400_000) + 1)
-})
 
 const profiles = [
   {
@@ -40,12 +19,6 @@ const profiles = [
     quote: lixqConfig.quote,
     url: '/lixq',
   },
-]
-
-const quickLinks = [
-  { name: 'Blog', icon: RSS_PATH, url: '/blog' },
-  { name: '情侣空间', icon: HEART_PATH, url: '/love' },
-  { name: 'GitHub', icon: GITHUB_PATH, url: 'https://github.com/' },
 ]
 </script>
 
@@ -72,13 +45,12 @@ const quickLinks = [
           <p class="profile-quote">「{{ profiles[0]!.quote }}」</p>
         </RouterLink>
 
-        <!-- 两张卡片之间的心，点了就去情侣空间 -->
+        <!-- 两张卡片之间的心：隐藏入口，点了就去情侣空间 -->
         <RouterLink
           class="heart enter-blur"
           style="--d: 0.55s"
           to="/love"
-          :aria-label="`情侣空间 · 在一起 ${daysTogether} 天`"
-          :title="`情侣空间 · 在一起 ${daysTogether} 天`"
+          aria-label="情侣空间"
         >
           <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
             <path :d="HEART_PATH" />
@@ -98,15 +70,6 @@ const quickLinks = [
           <p class="profile-quote">「{{ profiles[1]!.quote }}」</p>
         </RouterLink>
       </div>
-
-      <nav class="quick-links enter" style="--d: 0.68s" aria-label="快捷入口">
-        <RouterLink v-for="link in quickLinks" :key="link.name" class="chip" :to="link.url">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-            <path :d="link.icon" />
-          </svg>
-          <span>{{ link.name }}</span>
-        </RouterLink>
-      </nav>
     </main>
   </div>
 </template>
@@ -286,36 +249,6 @@ const quickLinks = [
   65% {
     transform: scale(1.14);
   }
-}
-
-/* 快捷入口 */
-.quick-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--text-normal);
-  font-size: 13.5px;
-  transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.25s var(--ease-spring);
-}
-
-.chip:hover {
-  background: var(--glass-hover);
-  color: var(--text-strong);
-  transform: translateY(-2px);
 }
 
 @media (max-width: 720px) {
