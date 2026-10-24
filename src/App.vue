@@ -51,8 +51,10 @@ const { minimal, toggle } = useMinimal()
   margin: 0 auto;
   padding: 24px 0;
   display: grid;
-  grid-template-columns: minmax(340px, 460px) 1fr;
+  /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
+  grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
   gap: 96px;
+  justify-content: center;
   align-content: center;
 }
 
