@@ -36,6 +36,9 @@ const { minimal, toggle } = useMinimal()
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  /* 抬到背景层之上（Backdrop 是 fixed z-index:0） */
+  position: relative;
+  z-index: 1;
 }
 
 /*

@@ -1,19 +1,41 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+
 import { siteConfig } from '@/config'
+
+// 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
+const hasMedia = computed(() => Boolean(siteConfig.bgVideo || siteConfig.bgImage))
+
+const videoEl = ref<HTMLVideoElement | null>(null)
+
+// 浏览器自动播放策略：显式把 muted 设为属性后再 play，被拦截则静默停在首帧
+onMounted(() => {
+  const video = videoEl.value
+  if (!video) return
+  video.muted = true
+  video.play().catch(() => {
+    /* 自动播放被拦截时保持静默首帧 */
+  })
+})
 </script>
 
 <template>
   <div class="backdrop" aria-hidden="true">
-    <img
-      v-if="siteConfig.bgImage"
-      class="bg-image"
-      :src="siteConfig.bgImage"
-      alt=""
-    />
-    <div class="blob blob-a"></div>
-    <div class="blob blob-b"></div>
-    <div class="blob blob-c"></div>
-    <div class="noise"></div>
+    <video
+      v-if="siteConfig.bgVideo"
+      ref="videoEl"
+      class="bg-video"
+      :src="siteConfig.bgVideo"
+      autoplay
+      loop
+      muted
+      playsinline
+    ></video>
+    <img v-else-if="siteConfig.bgImage" class="bg-image" :src="siteConfig.bgImage" alt="" />
+    <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
+    <div class="blob blob-b" :class="{ 'is-dim': hasMedia }"></div>
+    <div class="blob blob-c" :class="{ 'is-dim': hasMedia }"></div>
+    <div class="noise" :class="{ 'is-faint': hasMedia }"></div>
   </div>
 </template>
 
@@ -21,9 +43,20 @@ import { siteConfig } from '@/config'
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: -1;
+  /* 不用负 z-index：负值层级里的合成视频层在 Chromium 下可能整层不上屏 */
+  z-index: 0;
   overflow: hidden;
   background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%);
+}
+
+.bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 星空素材普遍录得偏暗，提亮把星星顶出来 */
+  filter: brightness(1.9) contrast(1.12);
 }
 
 .bg-image {
@@ -43,6 +76,17 @@ import { siteConfig } from '@/config'
   border-radius: 50%;
   filter: blur(90px);
   opacity: 0.58;
+  transition: opacity 1.2s;
+}
+
+/* 壁纸在场时光斑退到幕后，只留一点氛围色 */
+.is-dim {
+  opacity: 0.16;
+}
+
+/* 噪点会压暗星点，有壁纸时几乎关掉 */
+.is-faint {
+  opacity: 0.02;
 }
 
 .blob-a {

@@ -21,7 +21,7 @@ npm run preview    # 本地预览构建产物
 
 - **网站列表**：博客目前是占位项（`disabled: true`），上线后填上 `url` 并删掉 `disabled` 字段。
 - **设备状态**：目前是静态数据，之后可以接一个 Cloudflare Worker 上报心跳改成真实状态。
-- **背景**：`bgImage` 填图片 URL 即可换背景，留空用内置渐变。
+- **背景**：`bgVideo` 填视频 URL（自动播放/循环/静音，视频优先于图片），`bgImage` 填图片 URL，都留空则用内置渐变；偏暗的星空类素材由 `.bg-video` 的 brightness 滤镜负责提亮。
 - **标语**：`useHitokoto: true` 会从一言接口随机换句子，默认关闭用固定标语。
 
 ## 部署到 Cloudflare

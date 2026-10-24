@@ -44,6 +44,8 @@ export const siteConfig = {
   city: '北京',
   /** 背景图 URL，留空则使用内置渐变背景 */
   bgImage: '',
+  /** 背景视频 URL（自动播放/循环/静音），设置后优先于 bgImage；置空恢复纯渐变背景 */
+  bgVideo: '/wallpaper.mp4',
 
   /** 社交链接（改成自己的账号，不想要的直接删掉整行） */
   socials: [
