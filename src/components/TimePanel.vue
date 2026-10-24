@@ -136,7 +136,7 @@ onMounted(async () => {
 
 <style scoped>
 .time {
-  padding: 18px 24px;
+  padding: 24px 28px;
   text-align: center;
 }
 
@@ -147,7 +147,7 @@ onMounted(async () => {
 }
 
 .clock {
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 34px;
   font-weight: 700;
   color: var(--text-strong);
@@ -156,7 +156,7 @@ onMounted(async () => {
 }
 
 .meta {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 13px;
   color: var(--text-normal);
   display: flex;

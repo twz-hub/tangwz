@@ -44,12 +44,12 @@ const { minimal, toggle } = useMinimal()
  */
 .container {
   flex: 1;
-  width: min(1180px, 100% - 32px);
+  width: min(1240px, 100% - 32px);
   margin: 0 auto;
-  padding: 16px 0;
+  padding: 24px 0;
   display: grid;
   grid-template-columns: minmax(340px, 440px) 1fr;
-  gap: 20px;
+  gap: 32px;
   align-content: center;
 }
 
@@ -58,7 +58,7 @@ const { minimal, toggle } = useMinimal()
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 20px;
+  gap: 32px;
 }
 
 /* 极简模式下右列整列隐藏，收成居中单列 */

@@ -22,7 +22,7 @@ import { siteConfig } from '@/config'
 
 <style scoped>
 .devices {
-  padding: 18px 20px;
+  padding: 24px 28px;
 }
 
 .panel-title {
@@ -34,16 +34,16 @@ import { siteConfig } from '@/config'
 
 .device-list {
   list-style: none;
-  margin-top: 12px;
+  margin-top: 16px;
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .device {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.07);

@@ -42,7 +42,7 @@ onMounted(async () => {
 
 <style scoped>
 .hero {
-  padding: 36px 24px 28px;
+  padding: 40px 32px 34px;
   text-align: center;
 }
 
@@ -79,12 +79,12 @@ onMounted(async () => {
 }
 
 .quote {
-  margin-top: 14px;
+  margin-top: 18px;
   font-size: 14px;
   color: var(--text-dim);
 }
 
 .hero-socials {
-  margin-top: 20px;
+  margin-top: 26px;
 }
 </style>
