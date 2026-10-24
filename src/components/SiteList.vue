@@ -26,9 +26,14 @@ const iconMap: Record<string, string> = {
 </script>
 
 <template>
-  <!-- 无卡片外壳：独立小磁贴直接浮在背景上 -->
+  <!-- 无卡片外壳：独立小磁贴直接浮在背景上；磁贴逐个错峰弹入（动画在包裹层，不占用磁贴的 hover transform） -->
   <nav class="sites" aria-label="网站列表">
-    <template v-for="site in siteConfig.sites" :key="site.name">
+    <div
+      v-for="(site, index) in siteConfig.sites"
+      :key="site.name"
+      class="cell enter"
+      :style="{ '--d': `${0.72 + index * 0.06}s` }"
+    >
       <a
         v-if="!site.disabled"
         class="site-tile"
@@ -48,7 +53,7 @@ const iconMap: Record<string, string> = {
         </svg>
         <span class="site-name">{{ site.name }}</span>
       </div>
-    </template>
+    </div>
   </nav>
 </template>
 

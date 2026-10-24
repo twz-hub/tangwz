@@ -10,6 +10,8 @@
   --radius-chip: 14px;
   /* 液态玻璃的"回弹"缓动 */
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 入场动画的柔化减速曲线 */
+  --ease-soft: cubic-bezier(0.16, 1, 0.3, 1);
   font-family:
     system-ui,
     -apple-system,
@@ -117,7 +119,47 @@ select {
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -1px 1px rgba(255, 255, 255, 0.04),
-    0 8px 22px rgba(2, 6, 23, 0.25);
+    0 8px 22px rgba(2, 6, 23, 0.28);
+}
+
+/* ---------- 入场动画 ----------
+ * 元素加 .enter / .enter-blur，用 --d 控制错峰延迟：
+ *   <div class="enter" style="--d: 0.3s">
+ * rise-in 用于卡片和容器（不带 blur，避免和 backdrop-filter 叠加渲染异常）；
+ * rise-in-blur 用于文字内容（模糊消散更精致）。
+ * 有 hover transform 的元素（磁贴/社交钮）必须动画包裹层，别动画本体。 */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rise-in-blur {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.enter {
+  animation: rise-in 0.8s var(--ease-soft) both;
+  animation-delay: var(--d, 0s);
+}
+
+.enter-blur {
+  animation: rise-in-blur 0.9s var(--ease-soft) both;
+  animation-delay: var(--d, 0s);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -8,10 +8,12 @@ const hasMedia = computed(() => Boolean(siteConfig.bgVideo || siteConfig.bgImage
 
 const videoEl = ref<HTMLVideoElement | null>(null)
 
-// 浏览器自动播放策略：显式把 muted 设为属性后再 play，被拦截则静默停在首帧
+// 浏览器自动播放策略：显式把 muted 设为属性后再 play，被拦截则静默停在首帧。
+// 系统开了"减少动态效果"时不自动播放，星空保持静止首帧。
 onMounted(() => {
   const video = videoEl.value
   if (!video) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   video.muted = true
   video.play().catch(() => {
     /* 自动播放被拦截时保持静默首帧 */
@@ -55,8 +57,18 @@ onMounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  /* 星空素材普遍录得偏暗，提亮把星星顶出来 */
+  /* 星空素材普遍录得偏暗，提亮把星星顶出来；进场时从渐变底色上缓缓显影 */
   filter: brightness(1.9) contrast(1.12);
+  animation: video-in 1.6s ease-out 0.1s both;
+}
+
+@keyframes video-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .bg-image {

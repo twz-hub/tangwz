@@ -33,11 +33,11 @@ onMounted(async () => {
 <template>
   <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
   <section class="hero">
-    <div class="avatar" aria-hidden="true">T</div>
+    <div class="avatar enter-blur" style="--d: 0.15s" aria-hidden="true">T</div>
     <h1 class="name">{{ siteConfig.name }}</h1>
-    <p class="greeting">{{ siteConfig.greeting }}</p>
-    <p class="quote">「{{ quote }}」</p>
-    <SocialLinks v-if="!minimal" class="hero-socials" />
+    <p class="greeting enter-blur" style="--d: 0.34s">{{ siteConfig.greeting }}</p>
+    <p class="quote enter-blur" style="--d: 0.44s">「{{ quote }}」</p>
+    <SocialLinks v-if="!minimal" class="hero-socials enter" style="--d: 0.54s" />
   </section>
 </template>
 
@@ -86,7 +86,10 @@ onMounted(async () => {
   color: transparent;
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.4));
-  animation: name-shine 9s ease-in-out infinite alternate;
+  /* 入场先模糊浮起（0.28s 进场），站定后渐变才开始流动 */
+  animation:
+    rise-in-blur 0.9s var(--ease-soft) 0.28s both,
+    name-shine 9s ease-in-out 1.4s infinite alternate;
 }
 
 @keyframes name-shine {

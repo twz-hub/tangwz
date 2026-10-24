@@ -16,15 +16,15 @@ const { minimal, toggle } = useMinimal()
     <main class="container">
       <div class="col-side">
         <HeroCard />
-        <DevicePanel v-if="!minimal" />
+        <DevicePanel v-if="!minimal" class="enter" style="--d: 0.62s" />
       </div>
       <div class="col-main">
-        <TimePanel />
+        <TimePanel class="enter" style="--d: 0.62s" />
         <SiteList v-if="!minimal" />
       </div>
     </main>
-    <PageFooter />
-    <button class="minimal-toggle glass" type="button" @click="toggle">
+    <PageFooter class="enter" style="--d: 0.85s" />
+    <button class="minimal-toggle glass enter" style="--d: 0.95s" type="button" @click="toggle">
       {{ minimal ? '退出极简模式' : '进入极简模式' }}
     </button>
   </div>
