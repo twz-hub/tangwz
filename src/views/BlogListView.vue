@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
+import PageFooter from '@/components/PageFooter.vue'
 import { blogConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { fetchPosts, type PostSummary } from '@/lib/api'
@@ -258,6 +259,8 @@ const latestUpdate = computed(() => {
           </section>
         </div>
       </div>
+
+      <PageFooter class="enter" style="--d: 0.5s" />
     </main>
   </div>
 </template>
