@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
+import SocialLinks from '@/components/SocialLinks.vue'
 import { siteConfig } from '@/config'
+import { useMinimal } from '@/composables/useMinimal'
 import { fetchJson } from '@/utils'
+
+const { minimal } = useMinimal()
 
 const quote = ref(siteConfig.quote)
 
@@ -32,6 +36,7 @@ onMounted(async () => {
     <h1 class="name">{{ siteConfig.name }}</h1>
     <p class="greeting">{{ siteConfig.greeting }}</p>
     <p class="quote">「{{ quote }}」</p>
+    <SocialLinks v-if="!minimal" class="hero-socials" />
   </section>
 </template>
 
@@ -77,5 +82,9 @@ onMounted(async () => {
   margin-top: 14px;
   font-size: 14px;
   color: var(--text-dim);
+}
+
+.hero-socials {
+  margin-top: 20px;
 }
 </style>

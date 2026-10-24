@@ -1,6 +1,6 @@
 # Tangwz の主页
 
-个人主页（参考 [doulor.cn](https://www.doulor.cn) 的版式）：毛玻璃卡片 + 动态渐变背景，包含问候语与标语、社交链接、设备状态、搜索框、实时时钟与天气、网站列表、极简模式。静态单页应用，构建产物可直接部署到 Cloudflare Pages。
+个人主页（参考 [doulor.cn](https://www.doulor.cn) 的版式）：液态玻璃卡片 + 动态渐变光斑背景，仪表盘式双栏布局（左列个人区、右列工具区），桌面端一屏铺满、无需上下滚动。包含问候语与标语、社交链接、设备状态、搜索框、实时时钟与天气、网站列表、极简模式。静态单页应用，构建产物可直接部署到 Cloudflare Pages。
 
 技术栈：Vue 3 + Vite + TypeScript，无 UI 框架、无路由（单页），图标用 simple-icons。
 
@@ -42,12 +42,14 @@ npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
 ├── public/favicon.svg         # 站点图标
 ├── src/
 │   ├── config.ts              # ★ 实例配置：改名字、链接都在这里
-│   ├── App.vue                # 页面布局 + 极简模式开关
-│   ├── style.css              # 全局样式与毛玻璃 .glass 基类
+│   ├── App.vue                # 双栏仪表盘布局 + 极简模式开关
+│   ├── style.css              # 全局样式与液态玻璃 .glass / .glass-chip 基类
 │   ├── utils.ts               # fetchJson 超时请求 / 取色工具
+│   ├── composables/
+│   │   └── useMinimal.ts      # 极简模式共享状态（App 与主卡都用）
 │   └── components/
-│       ├── Backdrop.vue       # 渐变背景 + 光斑 + 噪点
-│       ├── HeroCard.vue       # 头像、站名、问候语、标语
+│       ├── Backdrop.vue       # 渐变背景 + 三个光斑 + 噪点
+│       ├── HeroCard.vue       # 头像、站名、问候语、标语、社交图标
 │       ├── SocialLinks.vue    # 社交图标行
 │       ├── DevicePanel.vue    # 设备状态卡
 │       ├── SearchPanel.vue    # 搜索框（多引擎）

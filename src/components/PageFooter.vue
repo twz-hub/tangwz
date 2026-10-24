@@ -15,16 +15,17 @@ const range = computed(() => {
     <p>
       Copyright © {{ range }}
       <strong>{{ siteConfig.name }}</strong>
+      <span class="dot" aria-hidden="true">·</span>
+      {{ siteConfig.footer.extra }}
     </p>
-    <p class="extra">{{ siteConfig.footer.extra }}</p>
   </footer>
 </template>
 
 <style scoped>
 .footer {
-  padding: 28px 16px 20px;
+  padding: 12px 16px;
   text-align: center;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text-dim);
 }
 
@@ -32,8 +33,7 @@ const range = computed(() => {
   color: var(--text-normal);
 }
 
-.extra {
-  margin-top: 4px;
-  font-size: 12px;
+.dot {
+  margin: 0 6px;
 }
 </style>

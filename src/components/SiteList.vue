@@ -56,6 +56,8 @@ function tileStyle(item: SiteItem) {
 <style scoped>
 .sites {
   padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
 }
 
 .panel-title {
@@ -68,9 +70,11 @@ function tileStyle(item: SiteItem) {
 
 .site-grid {
   list-style: none;
+  flex: 1;
+  align-content: space-evenly;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
 }
 
 .site {
