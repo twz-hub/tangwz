@@ -12,6 +12,7 @@ import { siteConfig } from '@/config'
     />
     <div class="blob blob-a"></div>
     <div class="blob blob-b"></div>
+    <div class="blob blob-c"></div>
     <div class="noise"></div>
   </div>
 </template>
@@ -35,13 +36,13 @@ import { siteConfig } from '@/config'
 
 .blob {
   position: absolute;
-  width: 42vw;
-  height: 42vw;
-  min-width: 320px;
-  min-height: 320px;
+  width: 46vw;
+  height: 46vw;
+  min-width: 360px;
+  min-height: 360px;
   border-radius: 50%;
   filter: blur(90px);
-  opacity: 0.45;
+  opacity: 0.58;
 }
 
 .blob-a {
@@ -56,6 +57,13 @@ import { siteConfig } from '@/config'
   right: 8%;
   background: radial-gradient(circle, #d946ef, transparent 70%);
   animation: drift-b 26s ease-in-out infinite alternate;
+}
+
+.blob-c {
+  top: 34%;
+  right: 26%;
+  background: radial-gradient(circle, #06b6d4, transparent 70%);
+  animation: drift-c 30s ease-in-out infinite alternate;
 }
 
 .noise {
@@ -74,6 +82,12 @@ import { siteConfig } from '@/config'
 @keyframes drift-b {
   to {
     transform: translate(-10vw, -8vh) scale(1.1);
+  }
+}
+
+@keyframes drift-c {
+  to {
+    transform: translate(-8vw, 10vh) scale(1.12);
   }
 }
 </style>

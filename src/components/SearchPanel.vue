@@ -50,7 +50,7 @@ function go() {
   background:
     linear-gradient(45deg, transparent 50%, var(--text-dim) 50%) calc(100% - 14px) 55% / 5px 5px no-repeat,
     linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%) calc(100% - 9px) 55% / 5px 5px no-repeat,
-    linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06));
+    linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.25),
     0 4px 12px rgba(2, 6, 23, 0.25);
@@ -66,7 +66,7 @@ function go() {
   background:
     linear-gradient(45deg, transparent 50%, var(--text-dim) 50%) calc(100% - 14px) 55% / 5px 5px no-repeat,
     linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%) calc(100% - 9px) 55% / 5px 5px no-repeat,
-    linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.09));
+    linear-gradient(145deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
 }
 
 .engine:focus-visible {
