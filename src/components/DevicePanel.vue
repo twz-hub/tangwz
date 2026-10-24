@@ -44,9 +44,15 @@ import { siteConfig } from '@/config'
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
+  transition: background 0.25s var(--ease-spring);
+}
+
+.device:hover {
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .device-icon {

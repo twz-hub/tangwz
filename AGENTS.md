@@ -9,7 +9,7 @@ Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，�
 ## 技术栈与约定
 
 - Vue 3 `<script setup>` + TypeScript，构建 Vite 7。没有路由、状态库、UI 组件库——单页用不上，引入前先想清楚。
-- 样式是手写 CSS：全局变量和 `.glass` 毛玻璃基类在 `src/style.css`，组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
+- 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— 大容器用 `.glass`（斜向渐变 + 22px 模糊 + 饱和度提升 + 顶部弧形高光 ::before），小件（图标钮、磁贴、输入框、小按钮）用 `.glass-chip`；输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
 - 图标用 `simple-icons`（品牌图标取 `siXxx.path`），自绘图元直接写 path（如 mail）。
 - **所有可个性化内容都在 `src/config.ts`**，组件只读配置不发请求改内容；新功能先问"能不能只加一个配置字段"。
 - 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。

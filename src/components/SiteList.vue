@@ -14,7 +14,11 @@ const PALETTE = [
 ]
 
 function tileStyle(item: SiteItem) {
-  return { background: item.color ?? pickColor(item.name, PALETTE) }
+  const base = item.color ?? pickColor(item.name, PALETTE)
+  // 亮部同色提亮、暗部同色压暗，形成有立体感的双色渐变
+  return {
+    background: `linear-gradient(145deg, color-mix(in srgb, ${base} 78%, #ffffff), ${base} 55%, color-mix(in srgb, ${base} 72%, #000000))`,
+  }
 }
 </script>
 
@@ -75,19 +79,28 @@ function tileStyle(item: SiteItem) {
   gap: 12px;
   height: 100%;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
   transition:
-    background 0.2s,
-    transform 0.2s,
-    border-color 0.2s;
+    background 0.25s var(--ease-spring),
+    transform 0.25s var(--ease-spring),
+    border-color 0.2s,
+    box-shadow 0.25s;
 }
 
 .site:not(.is-disabled):hover {
   background: var(--glass-hover);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.24);
   transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    0 10px 24px rgba(2, 6, 23, 0.35);
+}
+
+.site:not(.is-disabled):active {
+  transform: translateY(0) scale(0.98);
 }
 
 .is-disabled {
@@ -98,13 +111,18 @@ function tileStyle(item: SiteItem) {
 .tile {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   color: #fff;
   font-weight: 700;
   font-size: 16px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.45),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.18),
+    0 4px 12px rgba(2, 6, 23, 0.35);
 }
 
 .site-info {

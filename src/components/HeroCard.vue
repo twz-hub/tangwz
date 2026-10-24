@@ -51,10 +51,13 @@ onMounted(async () => {
   font-size: 40px;
   font-weight: 700;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #ec4899);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+  background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
   box-shadow:
-    0 0 0 4px rgba(255, 255, 255, 0.12),
-    0 0 24px rgba(129, 140, 248, 0.45);
+    inset 0 2px 5px rgba(255, 255, 255, 0.45),
+    inset 0 -5px 10px rgba(0, 0, 0, 0.2),
+    0 0 0 4px rgba(255, 255, 255, 0.14),
+    0 12px 32px rgba(129, 140, 248, 0.5);
 }
 
 .name {

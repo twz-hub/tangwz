@@ -30,14 +30,14 @@ const iconMap: Record<string, IconGlyph> = {
     <a
       v-for="social in siteConfig.socials"
       :key="social.name"
-      class="social"
+      class="social glass-chip"
       :href="social.url"
       target="_blank"
       rel="noopener"
       :title="social.name"
       :style="{ '--brand': iconMap[social.icon]?.brand ?? '#ffffff' }"
     >
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
         <path :d="iconMap[social.icon]?.path ?? ''" />
       </svg>
     </a>
@@ -55,23 +55,27 @@ const iconMap: Record<string, IconGlyph> = {
 .social {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  color: var(--text-normal);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  width: 48px;
+  height: 48px;
+  color: rgba(255, 255, 255, 0.85);
   transition:
+    transform 0.25s var(--ease-spring),
     color 0.2s,
-    transform 0.2s,
-    border-color 0.2s;
+    border-color 0.2s,
+    box-shadow 0.25s;
 }
 
 .social:hover {
   color: var(--brand);
-  border-color: var(--brand);
-  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--brand) 55%, transparent);
+  transform: translateY(-3px);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.07),
+    0 10px 26px color-mix(in srgb, var(--brand) 38%, rgba(2, 6, 23, 0.4));
+}
+
+.social:active {
+  transform: translateY(-1px) scale(0.97);
 }
 </style>
