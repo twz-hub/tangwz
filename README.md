@@ -49,7 +49,7 @@ npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
 │   │   └── useMinimal.ts      # 极简模式共享状态（App 与主卡都用）
 │   └── components/
 │       ├── Backdrop.vue       # 渐变背景 + 三个光斑 + 噪点
-│       ├── HeroCard.vue       # 头像、站名、问候语、标语、社交图标
+│       ├── HeroCard.vue       # 头像、站名、问候语、标语、社交图标（无外壳，浮在背景上）
 │       ├── SocialLinks.vue    # 社交图标行（主卡内使用）
 │       ├── DevicePanel.vue    # 设备状态卡
 │       ├── TimePanel.vue      # 日期、时钟、天气（Open-Meteo）

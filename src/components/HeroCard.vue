@@ -31,7 +31,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="hero glass">
+  <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
+  <section class="hero">
     <div class="avatar" aria-hidden="true">T</div>
     <h1 class="name">{{ siteConfig.name }}</h1>
     <p class="greeting">{{ siteConfig.greeting }}</p>
@@ -42,7 +43,7 @@ onMounted(async () => {
 
 <style scoped>
 .hero {
-  padding: 40px 32px 34px;
+  padding: 12px 8px 0;
   text-align: center;
 }
 
@@ -70,18 +71,21 @@ onMounted(async () => {
   font-weight: 700;
   color: var(--text-strong);
   letter-spacing: 0.04em;
+  text-shadow: 0 2px 16px rgba(2, 6, 23, 0.5);
 }
 
 .greeting {
   margin-top: 8px;
   font-size: 16px;
   color: var(--text-normal);
+  text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .quote {
   margin-top: 18px;
   font-size: 14px;
   color: var(--text-dim);
+  text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .hero-socials {

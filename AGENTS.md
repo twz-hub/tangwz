@@ -9,7 +9,8 @@ Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，�
 ## 技术栈与约定
 
 - Vue 3 `<script setup>` + TypeScript，构建 Vite 7。没有路由、状态库、UI 组件库——单页用不上，引入前先想清楚。
-- 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— **`.glass` 与 `.glass-chip` 均 `background: transparent`（100% 透明、无填充层），只靠 `blur(28px) saturate(1.8) brightness(1.06)`、半透明白描边、顶部弧形高光 ::before 和流动高光斜带 ::after/glass-sheen 成形；不要往玻璃里加回白色/深色填充**。小件（图标钮、磁贴、小按钮）用 `.glass-chip`；输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。玻璃的透明感依赖 `Backdrop.vue` 的光斑垫在卡片后面（3 个 blob，opacity 0.58）。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
+- 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— **`.glass` 与 `.glass-chip` 均 `background: transparent`（100% 透明、无填充层），边界是极淡描边（0.07/0.1）+ 顶部沿光，刻意向背景里"融"，不要加回实线边框或填充**；成形靠 `blur(28px) saturate(1.8) brightness(1.06)`、::before 顶部弧形高光和 ::after 流动高光斜带（glass-sheen）。输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。玻璃的透明感依赖 `Backdrop.vue` 的光斑垫在卡片后面（3 个 blob，opacity 0.58）。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
+- **HeroCard 没有卡片外壳**：内容（头像/问候/标语/社交图标）直接浮在背景上，文字靠 text-shadow 保可读——用户明确要这个"浮在水上"的效果，别给它套回 `.glass`。
 - 布局疏密约定：卡片间距与列内最小间距 32px，卡内 padding 24~28px——用户反馈过"太密集"，调整时保持宽松，别往下调。
 - 图标用 `simple-icons`（品牌图标取 `siXxx.path`），自绘图元直接写 path（如 mail）。
 - **所有可个性化内容都在 `src/config.ts`**，组件只读配置不发请求改内容；新功能先问"能不能只加一个配置字段"。
