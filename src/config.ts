@@ -83,7 +83,6 @@ export const tangwzConfig: SiteConfig = {
     { name: 'Home', icon: 'home', url: '/' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '情侣空间', icon: 'love', url: '/love' },
-    { name: 'Lixq', icon: 'home', url: '/lixq' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
     { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
     { name: 'Vercel', icon: 'vercel', url: 'https://vercel.com/' },
@@ -104,7 +103,6 @@ export const lixqConfig: SiteConfig = {
   devices: [], // Lixq 的设备心跳，按需添加；留空则不显示设备状态卡
   sites: [
     { name: 'Home', icon: 'home', url: '/' },
-    { name: 'Tangwz', icon: 'home', url: '/tangwz' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
