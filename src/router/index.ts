@@ -12,7 +12,7 @@ export const router = createRouter({
     // 两个个人主页并列
     { path: '/tangwz', name: 'home', component: HomeView, meta: { profile: 'tangwz' } },
     { path: '/lixq', name: 'lixq-home', component: HomeView, meta: { profile: 'lixq' } },
-    { path: '/blog', name: 'blog', component: () => import('@/views/BlogListView.vue') },
+    { path: '/blog', name: 'blog', component: () => import('@/views/BlogListView.vue'), meta: { title: 'Blog' } },
     { path: '/blog/:slug', name: 'blog-post', component: () => import('@/views/BlogPostView.vue') },
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue') },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue') },

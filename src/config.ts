@@ -128,6 +128,20 @@ export const coupleConfig = {
   ],
 }
 
+// ---------- 博客页（/blog）配置 ----------
+export const blogConfig = {
+  /** 建站日期（YYYY-MM-DD），用于"运行天数"统计 */
+  since: '2026-10-24',
+  /** 侧栏"此刻"小卡 */
+  now: '正在慢慢打理这座小岛。',
+  /** 建站历程时间线 */
+  history: [
+    '这里是我记录生活、分享技术、探索未知的一隅。',
+    '站点基于 Vue 3 + Cloudflare Workers + D1 构建，全站跑在免费额度里。',
+    '接下来会慢慢把想写的东西都搬进来。',
+  ],
+}
+
 // ---------- 全站共享背景 ----------
 export const backgroundConfig = {
   /** 背景视频 URL（自动播放/循环/静音），设置后优先于 bgImage；置空恢复纯渐变背景 */
