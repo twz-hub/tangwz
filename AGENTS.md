@@ -17,6 +17,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）、`COUPLE_TOKEN`（情侣共享口令）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
+- **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/建站历程/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻/历程）。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
 
 ## 样式与交互约定
