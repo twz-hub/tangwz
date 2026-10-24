@@ -4,6 +4,7 @@ import { createApp } from 'vue'
 import '@fontsource/pacifico/index.css'
 
 import App from './App.vue'
+import { router } from './router'
 import './style.css'
 
-createApp(App).mount('#app')
+createApp(App).use(router).mount('#app')

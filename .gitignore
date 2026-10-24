@@ -14,6 +14,9 @@ npm-debug.log*
 .env.*
 !.env.example
 
+# Worker 本地机密
+.dev.vars
+
 # 编辑器 / 系统
 .idea/
 .vscode/

@@ -34,8 +34,15 @@ const iconMap: Record<string, string> = {
       class="cell enter"
       :style="{ '--d': `${0.72 + index * 0.06}s` }"
     >
+      <!-- 站内路由（以 / 开头）用 RouterLink 同页跳转 -->
+      <RouterLink v-if="!site.disabled && site.url.startsWith('/')" class="site-tile" :to="site.url">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+          <path :d="iconMap[site.icon] ?? ''" />
+        </svg>
+        <span class="site-name">{{ site.name }}</span>
+      </RouterLink>
       <a
-        v-if="!site.disabled"
+        v-else-if="!site.disabled"
         class="site-tile"
         :href="site.url"
         target="_blank"

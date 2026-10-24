@@ -1,0 +1,109 @@
+import { fetchJson } from '@/utils'
+
+/** 后端 API 地址：开发环境 .env.development 指向本地 wrangler dev；留空表示同源 */
+const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
+
+export interface DeviceStatus {
+  id: string
+  name: string
+  type: string
+  online: boolean
+  battery: number | null
+  charging: boolean
+  lastSeen: number
+}
+
+export interface PostSummary {
+  slug: string
+  title: string
+  summary: string
+  tags: string
+  created_at: number
+  updated_at: number
+}
+
+/** 后台列表接口额外返回 status 字段 */
+export interface AdminPostSummary extends PostSummary {
+  status: string
+}
+
+export interface PostFull extends PostSummary {
+  content_md: string
+  status: string
+}
+
+export interface PostInput {
+  slug?: string
+  title: string
+  summary: string
+  content_md: string
+  tags: string
+  status: 'published' | 'draft'
+}
+
+export const apiConfigured = (): boolean => API_BASE !== ''
+
+export async function fetchDeviceStatus(): Promise<DeviceStatus[]> {
+  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000)
+  return data.devices
+}
+
+export async function fetchPosts(
+  limit = 20,
+  offset = 0,
+): Promise<{ posts: PostSummary[]; hasMore: boolean }> {
+  return fetchJson<{ posts: PostSummary[]; hasMore: boolean }>(
+    `${API_BASE}/api/posts?limit=${limit}&offset=${offset}`,
+    10000,
+  )
+}
+
+export async function fetchPost(slug: string): Promise<PostFull> {
+  const data = await fetchJson<{ post: PostFull }>(
+    `${API_BASE}/api/posts/${encodeURIComponent(slug)}`,
+    10000,
+  )
+  return data.post
+}
+
+// ---------- 后台接口（Bearer 管理令牌） ----------
+
+export async function adminListPosts(token: string): Promise<AdminPostSummary[]> {
+  const res = await fetch(`${API_BASE}/api/admin/posts`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as { posts: AdminPostSummary[] }
+  return data.posts
+}
+
+export async function adminGetPost(token: string, slug: string): Promise<PostFull> {
+  const res = await fetch(`${API_BASE}/api/admin/posts/${encodeURIComponent(slug)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as { post: PostFull }
+  return data.post
+}
+
+export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string }> {
+  const res = await fetch(`${API_BASE}/api/admin/posts`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(post),
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as { slug: string }
+}
+
+export async function adminDeletePost(token: string, slug: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/admin/posts/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}

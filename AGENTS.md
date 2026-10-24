@@ -4,9 +4,17 @@
 
 ## 项目定位
 
-Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，部署目标是 Cloudflare Pages。博客未来作为"网站列表"里的一个入口，可能是独立项目。
+Tangwz 的个人主页 + 博客。前端 Vue 3 SPA（主页 / 博客列表 / 文章页 / 后台），后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD），部署目标是 Pages（前端）+ Worker（API）。
 
-## 技术栈与约定
+## 架构与约定
+
+- 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
+- 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
+- 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
+- Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
+- 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
+
+## 样式与交互约定
 
 - Vue 3 `<script setup>` + TypeScript，构建 Vite 7。没有路由、状态库、UI 组件库——单页用不上，引入前先想清楚。
 - 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— **`.glass` 与 `.glass-chip` 均 `background: transparent`（100% 透明、无填充层），边界是极淡描边（0.07/0.1）+ 顶部沿光，刻意向背景里"融"，不要加回实线边框或填充**；成形靠 `blur(28px) saturate(1.8) brightness(1.06)`、::before 顶部弧形高光和 ::after 流动高光斜带（glass-sheen）。输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。玻璃的透明感依赖 `Backdrop.vue` 的光斑垫在卡片后面（3 个 blob，opacity 0.58；有壁纸时降到 0.16 别盖住壁纸）。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
@@ -25,9 +33,11 @@ Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，�
 
 ## 命令
 
-- `npm run dev` —— 开发服务器（5173）
+- `npm run dev` —— 前端开发服务器（5173）
+- `npm run dev:api` —— 本地 Worker（8787，D1 为本地模拟）
+- `npm run db:init` —— 初始化本地 D1 表
 - `npm run build` —— `vue-tsc --noEmit` 类型检查 + vite 构建；**改完代码必须跑一遍**
-- `npm run deploy` —— 构建并 `wrangler pages deploy dist`（需要 `npx wrangler login` 过）
+- `npm run deploy` / `npm run deploy:api` —— 分别部署前端 Pages 和后端 Worker（需 wrangler 登录）
 
 ## 已知边界
 

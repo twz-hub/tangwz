@@ -1,0 +1,276 @@
+/**
+ * Tangwz API Worker
+ * 设备状态心跳 + 博客文章 API。D1 存储，零运行时依赖，全部跑在 Cloudflare 免费额度内。
+ *
+ * 路由：
+ *   POST /api/heartbeat      设备心跳（Bearer 设备令牌）
+ *   GET  /api/status         设备在线状态（边缘缓存 30s）
+ *   GET  /api/posts          已发布文章列表（分页）
+ *   GET  /api/posts/:slug    单篇文章
+ *   GET  /api/admin/posts    全部文章（含草稿，Bearer 管理令牌）
+ *   POST /api/admin/posts    新建/更新文章（按 slug 判定）
+ *   DELETE /api/admin/posts/:slug
+ */
+
+export interface Env {
+  DB: D1Database
+  /** 逗号分隔的允许跨域来源 */
+  ALLOWED_ORIGINS: string
+  /** 后台管理令牌 */
+  ADMIN_TOKEN: string
+  /** 设备心跳令牌，格式 "pc:令牌1,phone:令牌2" */
+  DEVICE_TOKENS: string
+}
+
+interface DeviceRow {
+  device_id: string
+  name: string
+  device_type: string
+  last_seen: number
+  battery: number | null
+  charging: number | null
+}
+
+interface PostRow {
+  id: number
+  slug: string
+  title: string
+  summary: string
+  content_md: string
+  tags: string
+  status: string
+  created_at: number
+  updated_at: number
+}
+
+/** 在线判定阈值：PC 3 分钟、手机 10 分钟内有心跳即算在线 */
+const ONLINE_THRESHOLD: Record<string, number> = { pc: 3 * 60_000, phone: 10 * 60_000 }
+const DEFAULT_THRESHOLD = 10 * 60_000
+
+const DEVICE_NAMES: Record<string, string> = { pc: 'Desktop - PC', phone: 'Android - Phone' }
+
+const encoder = new TextEncoder()
+
+function corsHeaders(env: Env, request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') ?? ''
+  const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Max-Age': '86400',
+  }
+  if (origin && allowed.includes(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin
+    headers['Vary'] = 'Origin'
+  }
+  return headers
+}
+
+function json(data: unknown, env: Env, request: Request, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(env, request) },
+  })
+}
+
+function bearer(request: Request): string {
+  const header = request.headers.get('Authorization') ?? ''
+  return header.startsWith('Bearer ') ? header.slice(7) : ''
+}
+
+/** 常量时间令牌比较：先哈希再比，避免时序侧信道 */
+async function tokenEquals(actual: string, expected: string): Promise<boolean> {
+  if (!actual || !expected) return false
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(actual)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+  ])
+  return crypto.subtle.timingSafeEqual(a, b)
+}
+
+async function isAdmin(request: Request, env: Env): Promise<boolean> {
+  return tokenEquals(bearer(request), env.ADMIN_TOKEN)
+}
+
+/** 解析 DEVICE_TOKENS，返回 token -> deviceId 的映射 */
+function parseDeviceTokens(raw: string): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim()
+    if (!trimmed) continue
+    const sep = trimmed.lastIndexOf(':')
+    if (sep <= 0) continue
+    map.set(trimmed.slice(sep + 1), trimmed.slice(0, sep))
+  }
+  return map
+}
+
+function slugify(title: string): string {
+  const base = title
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  return base || `post-${Date.now()}`
+}
+
+export default {
+  async fetch(request, env, ctx): Promise<Response> {
+    const url = new URL(request.url)
+    const path = url.pathname
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(env, request) })
+    }
+
+    // ---------- 设备心跳 ----------
+    if (path === '/api/heartbeat' && request.method === 'POST') {
+      const token = bearer(request)
+      const deviceId = parseDeviceTokens(env.DEVICE_TOKENS).get(token)
+      if (!deviceId) return json({ error: 'unauthorized' }, env, request, 401)
+
+      const body = (await request.json().catch(() => ({}))) as {
+        battery?: number | null
+        charging?: boolean | null
+        name?: string
+      }
+      const name = body.name || DEVICE_NAMES[deviceId] || deviceId
+      const battery =
+        typeof body.battery === 'number' ? Math.max(0, Math.min(100, Math.round(body.battery))) : null
+      const charging = typeof body.charging === 'boolean' ? (body.charging ? 1 : 0) : null
+
+      await env.DB.prepare(
+        `INSERT INTO devices (device_id, name, device_type, last_seen, battery, charging)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(device_id) DO UPDATE SET last_seen = ?4, battery = ?5, charging = ?6, name = ?2`,
+      )
+        .bind(deviceId, name, deviceId, Date.now(), battery, charging)
+        .run()
+
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 设备状态（边缘缓存 30s） ----------
+    if (path === '/api/status' && request.method === 'GET') {
+      const cacheKey = new Request(url.toString(), { method: 'GET' })
+      const cached = await caches.default.match(cacheKey)
+      if (cached) return cached
+
+      const { results } = await env.DB.prepare(
+        'SELECT device_id, name, device_type, last_seen, battery, charging FROM devices ORDER BY device_id',
+      ).all<DeviceRow>()
+      const now = Date.now()
+      const devices = (results ?? []).map((row) => {
+        const threshold = ONLINE_THRESHOLD[row.device_type] ?? DEFAULT_THRESHOLD
+        return {
+          id: row.device_id,
+          name: row.name,
+          type: row.device_type,
+          online: now - row.last_seen < threshold,
+          battery: row.battery,
+          charging: row.charging === 1,
+          lastSeen: row.last_seen,
+        }
+      })
+      const response = json({ devices }, env, request)
+      response.headers.set('Cache-Control', 'public, max-age=30')
+      ctx.waitUntil(caches.default.put(cacheKey, response.clone()))
+      return response
+    }
+
+    // ---------- 文章列表（仅已发布） ----------
+    if (path === '/api/posts' && request.method === 'GET') {
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20))
+      const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+      const { results } = await env.DB.prepare(
+        `SELECT slug, title, summary, tags, created_at, updated_at FROM posts
+         WHERE status = 'published' ORDER BY created_at DESC LIMIT ?1 OFFSET ?2`,
+      )
+        .bind(limit, offset)
+        .all<PostRow>()
+      const response = json(
+        { posts: results ?? [], hasMore: (results?.length ?? 0) === limit },
+        env,
+        request,
+      )
+      response.headers.set('Cache-Control', 'public, max-age=60')
+      return response
+    }
+
+    // ---------- 单篇文章 ----------
+    const slugMatch = path.match(/^\/api\/posts\/([^/]+)$/)
+    if (slugMatch && request.method === 'GET') {
+      const slug = decodeURIComponent(slugMatch[1])
+      const post = await env.DB.prepare(
+        'SELECT slug, title, summary, content_md, tags, status, created_at, updated_at FROM posts WHERE slug = ?1',
+      )
+        .bind(slug)
+        .first<PostRow>()
+      if (!post || (post.status !== 'published' && !(await isAdmin(request, env)))) {
+        return json({ error: 'not found' }, env, request, 404)
+      }
+      return json({ post }, env, request)
+    }
+
+    // ---------- 后台：文章管理 ----------
+    if (path === '/api/admin/posts' && request.method === 'GET') {
+      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      const { results } = await env.DB.prepare(
+        `SELECT slug, title, summary, tags, status, created_at, updated_at FROM posts
+         ORDER BY updated_at DESC`,
+      ).all<PostRow>()
+      return json({ posts: results ?? [] }, env, request)
+    }
+
+    if (path === '/api/admin/posts' && request.method === 'POST') {
+      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as {
+        slug?: string
+        title?: string
+        summary?: string
+        content_md?: string
+        tags?: string
+        status?: string
+      } | null
+      if (!body || !body.title?.trim() || !body.content_md?.trim()) {
+        return json({ error: 'title 和 content_md 必填' }, env, request, 400)
+      }
+      const slug = (body.slug?.trim() || slugify(body.title)).toLowerCase()
+      if (!/^[a-z0-9-]+$/.test(slug)) {
+        return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
+      }
+      const status = body.status === 'draft' ? 'draft' : 'published'
+      const summary = body.summary?.trim() ?? ''
+      const tags = body.tags?.trim() ?? ''
+      const now = Date.now()
+
+      const existing = await env.DB.prepare('SELECT id FROM posts WHERE slug = ?1').bind(slug).first<{ id: number }>()
+      if (existing) {
+        await env.DB.prepare(
+          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
+           WHERE slug = ?7`,
+        )
+          .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug)
+          .run()
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO posts (slug, title, summary, content_md, tags, status, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)`,
+        )
+          .bind(slug, body.title.trim(), summary, body.content_md, tags, status, now)
+          .run()
+      }
+      return json({ ok: true, slug }, env, request)
+    }
+
+    const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
+    if (adminSlugMatch && request.method === 'DELETE') {
+      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      const slug = decodeURIComponent(adminSlugMatch[1])
+      await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
+      return json({ ok: true }, env, request)
+    }
+
+    return json({ error: 'not found' }, env, request, 404)
+  },
+} satisfies ExportedHandler<Env>

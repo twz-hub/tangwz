@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
 import { siteConfig } from '@/config'
 
 /**
@@ -14,13 +17,72 @@ const iconMap: Record<string, string> = {
   desktop: DESKTOP_PATH,
   phone: PHONE_PATH,
 }
+
+interface DisplayDevice {
+  icon: string
+  name: string
+  online: boolean
+  note: string
+}
+
+/** 后端拉到的实时设备；null 表示 API 不可用，回退到 config 静态数据 */
+const liveDevices = ref<DeviceStatus[] | null>(null)
+let timer: number | undefined
+
+async function poll(): Promise<void> {
+  try {
+    liveDevices.value = await fetchDeviceStatus()
+  } catch {
+    /* 服务不可用/未配置时保持静态数据，静默降级 */
+  }
+}
+
+onMounted(() => {
+  void poll()
+  timer = window.setInterval(() => void poll(), 60_000)
+})
+
+onUnmounted(() => {
+  window.clearInterval(timer)
+})
+
+function lastSeenText(lastSeen: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - lastSeen) / 60_000))
+  if (minutes < 1) return '刚刚在线'
+  if (minutes < 60) return `${minutes} 分钟前在线`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前在线`
+  return `${Math.floor(hours / 24)} 天前在线`
+}
+
+const displayDevices = computed<DisplayDevice[]>(() => {
+  const live = liveDevices.value
+  if (live && live.length > 0) {
+    return live.map((device) => ({
+      icon: device.type === 'phone' ? 'phone' : 'desktop',
+      name: device.name,
+      online: device.online,
+      note: device.online
+        ? device.battery != null
+          ? `在线${device.charging ? ' · 充电中' : ''} · 电量 ${device.battery}%`
+          : '在线'
+        : `离线 · ${lastSeenText(device.lastSeen)}`,
+    }))
+  }
+  return siteConfig.devices.map((device) => ({
+    icon: device.icon,
+    name: device.name,
+    online: device.online,
+    note: device.note,
+  }))
+})
 </script>
 
 <template>
   <section class="devices glass">
     <h2 class="panel-title">设备状态</h2>
     <ul class="device-list">
-      <li v-for="device in siteConfig.devices" :key="device.name" class="device">
+      <li v-for="device in displayDevices" :key="device.name" class="device">
         <span class="device-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
             <path :d="iconMap[device.icon] ?? ''" />
@@ -31,6 +93,7 @@ const iconMap: Record<string, string> = {
           <span class="device-note">{{ device.note }}</span>
         </span>
         <span class="device-dot" :class="device.online ? 'is-online' : 'is-offline'">
+          <span class="dot-core" :class="{ 'is-pulsing': device.online }"></span>
           {{ device.online ? '在线' : '离线' }}
         </span>
       </li>
@@ -98,9 +161,33 @@ const iconMap: Record<string, string> = {
 }
 
 .device-dot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   padding: 2px 10px;
   border-radius: 999px;
+}
+
+.dot-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.is-pulsing {
+  animation: dot-pulse 2s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .is-online {

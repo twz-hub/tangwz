@@ -1,0 +1,5 @@
+# 本地开发机密（复制为 .dev.vars，已被 git 忽略）
+# 后台管理令牌：/admin 页面里输入的口令
+ADMIN_TOKEN=dev-admin-token
+# 设备心跳令牌，格式 "设备id:令牌"，逗号分隔
+DEVICE_TOKENS=pc:dev-pc-token,phone:dev-phone-token

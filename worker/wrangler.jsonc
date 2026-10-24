@@ -1,0 +1,22 @@
+{
+  // Tangwz API：设备状态 + 博客文章
+  // 首次部署：npx wrangler d1 create tangwz，把返回的 database_id 填到下面
+  "name": "tangwz-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tangwz",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "vars": {
+    // 允许跨域的来源，逗号分隔；部署后把你的 Pages 域名加进来
+    "ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173"
+  }
+  // 机密用 wrangler secret put 设置，不写进配置：
+  //   ADMIN_TOKEN    后台管理令牌
+  //   DEVICE_TOKENS  设备心跳令牌，格式 "pc:令牌1,phone:令牌2"
+  // 本地开发写在 worker/.dev.vars（已被 git 忽略），参考 .dev.vars.example
+}

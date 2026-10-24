@@ -1,59 +1,87 @@
-# Tangwz の主页
+# Tangwz の主页 + 博客
 
-个人主页（参考 [doulor.cn](https://www.doulor.cn) 的版式）：液态玻璃卡片（100% 透明，无填充层，只靠背景模糊、描边与高光成形）+ 星空视频背景。双栏布局：左列个人主卡与设备状态，右列时钟天气与网站磁贴；卡片按内容自然大小分配，两列拉伸等高、四边对齐，高度差落进中缝；桌面端一屏内无需滚动。包含手写签名站名、标语、社交链接、设备状态、实时时钟与天气、网站磁贴、极简模式、入场编排动画。静态单页应用，构建产物可直接部署到 Cloudflare Pages。
+个人主页 + 博客（参考 [doulor.cn](https://www.doulor.cn) 的版式）：星空视频背景 + 液态玻璃卡片（100% 透明）+ 手写签名站名 + 入场编排动画。
 
-技术栈：Vue 3 + Vite + TypeScript，无 UI 框架、无路由（单页），图标用 simple-icons。
+- **主页**：双栏布局（左列主卡+设备状态，右列时钟天气+网站磁贴），一屏无滚动
+- **博客**：文章列表 / Markdown 文章页 / `/admin` 后台（令牌登录、写文章、存草稿）
+- **后端**：Cloudflare Worker + D1——设备心跳、设备状态、博客文章 CRUD，零运行时依赖，全在免费额度
+
+技术栈：Vue 3 + Vite + TypeScript + vue-router（前端）；Cloudflare Workers + D1（后端）；markdown-it 渲染；simple-icons + Material path 图标。
 
 ## 快速开始
 
 ```bash
 npm install
-npm run dev        # 开发服务器，默认 http://localhost:5173
-npm run build      # 类型检查 + 产物构建到 dist/
-npm run preview    # 本地预览构建产物
+npm run db:init    # 初始化本地 D1 表（worker/schema.sql）
+npm run dev:api    # 启动本地 API（wrangler dev，端口 8787）
+npm run dev        # 启动前端（端口 5173，已配置指向本地 API）
 ```
+
+本地开发机密：复制 `worker/.dev.vars.example` 为 `worker/.dev.vars`（后台令牌 `dev-admin-token`）。
 
 ## 个性化修改
 
 所有内容都集中在 [src/config.ts](src/config.ts)：站名、头像（`avatar`，留空显示首字母渐变圆）、标语、天气城市、社交链接、设备状态、网站列表、页脚。改完保存即可，开发服务器会热更新。
 
-常用项：
+- **设备状态**：配置 `config.devices` 是 API 不可用时的静态兜底；接了后端后显示真实在线状态/电量/最近在线（60 秒轮询）。设备端心跳见下文。
+- **网站磁贴**：每站一个 `icon` 字段（对应 `SiteList.vue` 的 iconMap），新图标先注册。
+- **背景**：`bgVideo` 视频优先于 `bgImage` 图片，都留空用内置渐变。
 
-- **网站列表**：博客目前是占位项（`disabled: true`），上线后填上 `url` 并删掉 `disabled` 字段。每个站点配 `icon` 字段（对应 `SiteList.vue` 的 iconMap），要加新图标先在 iconMap 里注册。
-- **设备状态**：目前是静态数据，之后可以接一个 Cloudflare Worker 上报心跳改成真实状态。
-- **背景**：`bgVideo` 填视频 URL（自动播放/循环/静音，视频优先于图片），`bgImage` 填图片 URL，都留空则用内置渐变；偏暗的星空类素材由 `.bg-video` 的 brightness 滤镜负责提亮。
-- **标语**：`useHitokoto: true` 会从一言接口随机换句子，默认关闭用固定标语。
+## 设备端心跳
+
+Windows（任务计划程序，每 2 分钟）：
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://<你的API域名>/api/heartbeat" -Headers @{ Authorization = "Bearer <pc设备令牌>" } -ContentType "application/json" -Body '{"battery": null, "charging": null}'
+```
+
+Android：Tasker / MacroDroid 定时 HTTP POST 同上，body 可带 `{"battery": 80, "charging": true}`。
 
 ## 部署到 Cloudflare
 
-方式一：命令行（需要 Cloudflare 账号）
+**后端（Worker + D1）**：
+
+```bash
+npx wrangler d1 create tangwz          # 把返回的 database_id 填进 worker/wrangler.jsonc
+npx wrangler d1 execute tangwz --remote --file worker/schema.sql
+npx wrangler secret put ADMIN_TOKEN    # 后台令牌
+npx wrangler secret put DEVICE_TOKENS  # 格式 "pc:令牌1,phone:令牌2"
+npm run deploy:api                     # 部署 Worker，得到 *.workers.dev 域名
+```
+
+把 Worker 域名加进 `worker/wrangler.jsonc` 的 `ALLOWED_ORIGINS`，再写进 `.env.production` 的 `VITE_API_BASE`（构建时打进前端）。
+
+**前端（Pages）**：
 
 ```bash
 npx wrangler login
 npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
 ```
 
-方式二：Git 自动部署 —— 把仓库推到 GitHub 后，在 Cloudflare Dashboard → Workers & Pages → 创建 Pages 项目 → 连接仓库，构建命令 `npm run build`，输出目录 `dist`。
+或 Git 连仓库：构建命令 `npm run build`，输出目录 `dist`。Pages 会自动把未匹配路由回退到 index.html（SPA 模式），/blog 直接可访问。
 
 ## 目录结构
 
 ```
-├── index.html                 # 入口 HTML（标题、meta）
-├── public/favicon.svg         # 站点图标
+├── index.html
+├── public/                    # favicon、avatar.jpg、wallpaper.mp4
 ├── src/
 │   ├── config.ts              # ★ 实例配置：改名字、链接都在这里
-│   ├── App.vue                # 双栏布局 + 极简模式开关
-│   ├── style.css              # 全局样式与液态玻璃 .glass / .glass-chip 基类
-│   ├── utils.ts               # fetchJson 超时请求 / 取色工具
-│   ├── composables/
-│   │   └── useMinimal.ts      # 极简模式共享状态（App 与主卡都用）
-│   └── components/
-│       ├── Backdrop.vue       # 渐变背景 + 三个光斑 + 噪点
-│       ├── HeroCard.vue       # 头像、手写签名站名（含飘线）、标语、社交图标（无外壳，浮在背景上）
-│       ├── SocialLinks.vue    # 社交图标行（主卡内使用）
-│       ├── DevicePanel.vue    # 设备状态卡
-│       ├── TimePanel.vue      # 日期、时钟、天气（Open-Meteo）
-│       ├── SiteList.vue       # 网站磁贴（独立小方块：白色图标 + 站名，无卡片外壳）
-│       └── PageFooter.vue     # 页脚版权
-└── wrangler.toml              # Cloudflare Pages 部署配置
+│   ├── App.vue                # 外壳：背景 + RouterView
+│   ├── router/index.ts        # / /blog /blog/:slug /admin
+│   ├── lib/api.ts             # 后端 API 封装（状态/文章/管理）
+│   ├── views/
+│   │   ├── HomeView.vue       # 主页（双栏玻璃布局 + 极简模式）
+│   │   ├── BlogListView.vue   # 博客列表
+│   │   ├── BlogPostView.vue   # 文章详情（Markdown 渲染）
+│   │   └── AdminView.vue      # 后台：令牌登录 + 文章编辑器
+│   ├── components/            # Backdrop/HeroCard/SocialLinks/DevicePanel/TimePanel/SiteList/PageFooter
+│   ├── composables/useMinimal.ts
+│   ├── style.css              # 液态玻璃基类 + 入场动画基类
+│   └── utils.ts
+└── worker/                    # ★ 后端（Cloudflare Worker + D1）
+    ├── src/index.ts           # 路由：heartbeat/status/posts/admin
+    ├── schema.sql             # D1 表结构
+    ├── wrangler.jsonc         # Worker 配置（D1 绑定、CORS 来源）
+    └── .dev.vars.example      # 本地机密模板（.dev.vars 已 gitignore）
 ```

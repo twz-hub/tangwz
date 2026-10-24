@@ -65,9 +65,9 @@ export const siteConfig = {
     { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ] as DeviceItem[],
 
-  /** 网站列表：博客是占位项，上线后把 url 填上并去掉 disabled */
+  /** 网站列表：博客指向站内 /blog 路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
   sites: [
-    { name: '博客', icon: 'rss', url: '#', disabled: true },
+    { name: '博客', icon: 'rss', url: '/blog' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
     { name: 'Bilibili', icon: 'bilibili', url: 'https://www.bilibili.com/' },
     { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
