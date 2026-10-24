@@ -58,10 +58,11 @@ export const siteConfig = {
   /**
    * 设备状态：目前是静态占位数据（参考站该项由后端实时上报）。
    * 以后接一个 Cloudflare Worker 上报心跳即可改成真实在线状态。
+   * icon 字段对应 DevicePanel.vue 的 iconMap。
    */
   devices: [
-    { icon: '💻', name: 'Desktop - PC', online: false, note: '离线 · 4 分钟前在线' },
-    { icon: '📱', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
+    { icon: 'desktop', name: 'Desktop - PC', online: false, note: '离线 · 4 分钟前在线' },
+    { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ] as DeviceItem[],
 
   /** 网站列表：博客是占位项，上线后把 url 填上并去掉 disabled */

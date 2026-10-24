@@ -1,5 +1,19 @@
 <script setup lang="ts">
 import { siteConfig } from '@/config'
+
+/**
+ * 图标注册表：设备配置的 icon 字段对应这里的 key。
+ * 用 Material Design 单色线性图标，和全站白色图标风格一致，别用 emoji。
+ */
+const DESKTOP_PATH =
+  'M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H3V4h18v12z'
+const PHONE_PATH =
+  'M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z'
+
+const iconMap: Record<string, string> = {
+  desktop: DESKTOP_PATH,
+  phone: PHONE_PATH,
+}
 </script>
 
 <template>
@@ -7,7 +21,11 @@ import { siteConfig } from '@/config'
     <h2 class="panel-title">设备状态</h2>
     <ul class="device-list">
       <li v-for="device in siteConfig.devices" :key="device.name" class="device">
-        <span class="device-icon" aria-hidden="true">{{ device.icon }}</span>
+        <span class="device-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+            <path :d="iconMap[device.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="device-info">
           <span class="device-name">{{ device.name }}</span>
           <span class="device-note">{{ device.note }}</span>
@@ -56,7 +74,10 @@ import { siteConfig } from '@/config'
 }
 
 .device-icon {
-  font-size: 22px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .device-info {
