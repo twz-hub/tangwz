@@ -45,15 +45,15 @@ import { siteConfig } from '@/config'
 }
 
 .blob-a {
-  top: -12%;
-  left: -8%;
+  top: -8%;
+  left: 14%;
   background: radial-gradient(circle, #6366f1, transparent 70%);
   animation: drift-a 22s ease-in-out infinite alternate;
 }
 
 .blob-b {
-  bottom: -16%;
-  right: -10%;
+  bottom: -12%;
+  right: 8%;
   background: radial-gradient(circle, #d946ef, transparent 70%);
   animation: drift-b 26s ease-in-out infinite alternate;
 }

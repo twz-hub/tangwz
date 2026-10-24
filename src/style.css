@@ -3,8 +3,8 @@
   --text-strong: rgba(255, 255, 255, 0.92);
   --text-normal: rgba(255, 255, 255, 0.72);
   --text-dim: rgba(255, 255, 255, 0.5);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-hover: rgba(255, 255, 255, 0.16);
+  --glass-border: rgba(255, 255, 255, 0.15);
+  --glass-hover: rgba(255, 255, 255, 0.12);
   --accent: #818cf8;
   --radius: 22px;
   --radius-chip: 14px;
@@ -60,9 +60,9 @@ select {
   position: relative;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.14),
-    rgba(255, 255, 255, 0.06) 45%,
-    rgba(255, 255, 255, 0.03)
+    rgba(255, 255, 255, 0.09),
+    rgba(255, 255, 255, 0.04) 45%,
+    rgba(255, 255, 255, 0.02)
   );
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
@@ -81,14 +81,14 @@ select {
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: radial-gradient(120% 55% at 50% 0%, rgba(255, 255, 255, 0.14), transparent 62%);
+  background: radial-gradient(120% 55% at 50% 0%, rgba(255, 255, 255, 0.1), transparent 62%);
 }
 
 /* 液态玻璃小件：图标按钮、磁贴、输入框、小按钮 */
 .glass-chip {
   position: relative;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.07));
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.045));
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-chip);
   backdrop-filter: blur(16px) saturate(1.5);
   -webkit-backdrop-filter: blur(16px) saturate(1.5);

@@ -80,9 +80,9 @@ function tileStyle(item: SiteItem) {
   height: 100%;
   padding: 10px 14px;
   border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06);
   transition:
     background 0.25s var(--ease-spring),
     transform 0.25s var(--ease-spring),
