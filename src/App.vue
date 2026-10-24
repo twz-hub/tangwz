@@ -16,10 +16,10 @@ const { minimal, toggle } = useMinimal()
     <main class="container">
       <div class="col-side">
         <HeroCard />
-        <DevicePanel v-if="!minimal" />
+        <TimePanel />
       </div>
       <div class="col-main">
-        <TimePanel />
+        <DevicePanel v-if="!minimal" />
         <SiteList v-if="!minimal" />
       </div>
     </main>
@@ -39,16 +39,16 @@ const { minimal, toggle } = useMinimal()
 }
 
 /*
- * 卡片按内容自然大小分配，不拉伸；整组在视口内水平垂直居中，
- * 放不下的剩余空间就留空。正常桌面高度下不会出现滚动条。
+ * 卡片按内容自然大小分配，不拉伸；两列总高接近（左：主卡+时钟，
+ * 右：设备+网站列表），整组在视口内居中，剩余空间留空。
  */
 .container {
   flex: 1;
-  width: min(1240px, 100% - 32px);
+  width: min(1180px, 100% - 32px);
   margin: 0 auto;
   padding: 16px 0;
   display: grid;
-  grid-template-columns: minmax(340px, 440px) minmax(420px, 1fr);
+  grid-template-columns: minmax(340px, 440px) 1fr;
   gap: 20px;
   align-content: center;
   align-items: start;
