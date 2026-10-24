@@ -432,6 +432,92 @@ export default {
       return json({ ok: true }, env, request)
     }
 
+    // ---------- 情侣纪念日/倒数日：读公开，写需共享口令 ----------
+    if (path === '/api/couple/dates' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, title, date, repeat, created_at FROM couple_dates ORDER BY date',
+      ).all<{ id: number; title: string; date: string; repeat: number; created_at: number }>()
+      return json(
+        { dates: (results ?? []).map((r) => ({ ...r, repeat: r.repeat === 1 })) },
+        env,
+        request,
+      )
+    }
+
+    if (path === '/api/couple/dates' && request.method === 'POST') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as {
+        title?: string
+        date?: string
+        repeat?: boolean
+      } | null
+      if (!body || !body.title?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '')) {
+        return json({ error: '标题和日期（YYYY-MM-DD）必填' }, env, request, 400)
+      }
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_dates (title, date, repeat, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+        .bind(body.title.trim().slice(0, 30), body.date, body.repeat ? 1 : 0, Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const dateIdMatch = path.match(/^\/api\/couple\/dates\/(\d+)$/)
+    if (dateIdMatch && request.method === 'DELETE') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      await env.DB.prepare('DELETE FROM couple_dates WHERE id = ?1')
+        .bind(Number(dateIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 情侣心愿清单：读公开，写/切换/删需共享口令 ----------
+    if (path === '/api/couple/wishes' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, content, done, created_at FROM couple_wishes ORDER BY done, created_at DESC',
+      ).all<{ id: number; content: string; done: number; created_at: number }>()
+      return json(
+        { wishes: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
+        env,
+        request,
+      )
+    }
+
+    if (path === '/api/couple/wishes' && request.method === 'POST') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const content = (body?.content ?? '').trim().slice(0, 100)
+      if (!content) return json({ error: 'content 必填' }, env, request, 400)
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_wishes (content, done, created_at) VALUES (?1, 0, ?2)',
+      )
+        .bind(content, Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const wishIdMatch = path.match(/^\/api\/couple\/wishes\/(\d+)$/)
+    if (wishIdMatch && request.method === 'PUT') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const id = Number(wishIdMatch[1])
+      const row = await env.DB.prepare('SELECT done FROM couple_wishes WHERE id = ?1')
+        .bind(id)
+        .first<{ done: number }>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      await env.DB.prepare('UPDATE couple_wishes SET done = ?1 WHERE id = ?2')
+        .bind(row.done === 1 ? 0 : 1, id)
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    if (wishIdMatch && request.method === 'DELETE') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      await env.DB.prepare('DELETE FROM couple_wishes WHERE id = ?1')
+        .bind(Number(wishIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
     return json({ error: 'not found' }, env, request, 404)
   },
 } satisfies ExportedHandler<Env>

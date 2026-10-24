@@ -4,13 +4,22 @@ import { onMounted, ref } from 'vue'
 import {
   coupleCheckToken,
   coupleCreateMoment,
+  coupleCreateWish,
+  coupleCreateDate,
+  coupleDeleteDate,
   coupleDeleteMoment,
+  coupleDeleteWish,
   coupleListMoments,
+  coupleToggleWish,
   coupleUpdateMoment,
   adminSaveCoupleProfile,
+  fetchCoupleDates,
   fetchCoupleProfile,
+  fetchCoupleWishes,
+  type CoupleDate,
   type CoupleMoment,
   type CoupleProfile,
+  type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
 
@@ -91,6 +100,62 @@ async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
   else profileForm.value.avatar2 = dataUrl
 }
 
+// ---------- 纪念日与心愿管理 ----------
+const dates = ref<CoupleDate[]>([])
+const wishes = ref<CoupleWish[]>([])
+const dateForm = ref({ title: '', date: '', repeat: false })
+const wishForm = ref('')
+const dateError = ref('')
+const wishError = ref('')
+
+async function loadDatesWishes(): Promise<void> {
+  const [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+  dates.value = dateList
+  wishes.value = wishList
+}
+
+async function addDate(): Promise<void> {
+  if (!dateForm.value.title.trim() || !dateForm.value.date) {
+    dateError.value = '名称和日期都要填'
+    return
+  }
+  try {
+    await coupleCreateDate(token.value, dateForm.value.title, dateForm.value.date, dateForm.value.repeat)
+    dateForm.value.title = ''
+    dateError.value = ''
+    await loadDatesWishes()
+  } catch (error) {
+    dateError.value = error instanceof Error ? error.message : '添加失败'
+  }
+}
+
+async function removeDate(id: number): Promise<void> {
+  await coupleDeleteDate(token.value, id)
+  await loadDatesWishes()
+}
+
+async function addWish(): Promise<void> {
+  if (!wishForm.value.trim()) return
+  try {
+    await coupleCreateWish(token.value, wishForm.value)
+    wishForm.value = ''
+    wishError.value = ''
+    await loadDatesWishes()
+  } catch (error) {
+    wishError.value = error instanceof Error ? error.message : '添加失败'
+  }
+}
+
+async function toggleWish(id: number): Promise<void> {
+  await coupleToggleWish(token.value, id)
+  await loadDatesWishes()
+}
+
+async function removeWish(id: number): Promise<void> {
+  await coupleDeleteWish(token.value, id)
+  await loadDatesWishes()
+}
+
 onMounted(async () => {
   if (token.value) {
     await login(token.value)
@@ -111,6 +176,7 @@ async function login(preset?: string): Promise<void> {
     localStorage.setItem(TOKEN_KEY, candidate)
     moments.value = await coupleListMoments()
     await loadProfileForm()
+    await loadDatesWishes()
     loggedIn.value = true
     authError.value = ''
   } catch {
@@ -247,8 +313,54 @@ function timeAgo(ts: number): string {
           </div>
         </section>
 
+        <!-- 纪念日管理 -->
+        <section class="manage glass enter" style="--d: 0.22s">
+          <h2 class="section-title">纪念日管理</h2>
+          <div class="row-form">
+            <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" />
+            <input v-model="dateForm.date" class="field date" type="date" />
+            <label class="repeat-label">
+              <input v-model="dateForm.repeat" type="checkbox" />
+              每年
+            </label>
+            <button class="btn primary" type="button" @click="addDate">添加</button>
+          </div>
+          <p v-if="dateError" class="error">{{ dateError }}</p>
+          <p v-if="dates.length === 0" class="side-empty">还没有纪念日</p>
+          <ul class="manage-list">
+            <li v-for="item in dates" :key="item.id" class="manage-item">
+              <span class="item-title">{{ item.title }}</span>
+              <span class="item-meta">{{ item.date }}{{ item.repeat ? ' · 每年重复' : '' }}</span>
+              <button class="mini danger" type="button" @click="removeDate(item.id)">删除</button>
+            </li>
+          </ul>
+        </section>
+
+        <!-- 心愿清单管理 -->
+        <section class="manage glass enter" style="--d: 0.28s">
+          <h2 class="section-title">心愿清单（{{ wishes.filter((w) => w.done).length }}/{{ wishes.length }} 已实现）</h2>
+          <div class="row-form">
+            <input v-model="wishForm" class="field" placeholder="许一个愿" @keyup.enter="addWish" />
+            <button class="btn primary" type="button" @click="addWish">添加</button>
+          </div>
+          <p v-if="wishError" class="error">{{ wishError }}</p>
+          <p v-if="wishes.length === 0" class="side-empty">还没有心愿</p>
+          <ul class="manage-list">
+            <li v-for="wish in wishes" :key="wish.id" class="manage-item">
+              <span class="item-title" :class="{ 'is-done': wish.done }">{{ wish.content }}</span>
+              <span class="item-meta">{{ wish.done ? '已实现' : '待实现' }}</span>
+              <span class="item-actions">
+                <button class="mini" type="button" @click="toggleWish(wish.id)">
+                  {{ wish.done ? '恢复' : '完成' }}
+                </button>
+                <button class="mini danger" type="button" @click="removeWish(wish.id)">删除</button>
+              </span>
+            </li>
+          </ul>
+        </section>
+
         <!-- 动态发布与列表 -->
-        <section class="composer glass enter" style="--d: 0.22s">
+        <section class="composer glass enter" style="--d: 0.34s">
           <div class="composer-row">
             <select v-model="composerAuthor" class="field author" aria-label="发布身份">
               <option v-for="name in couple.names" :key="name" :value="name">{{ name }}</option>
@@ -472,6 +584,83 @@ function timeAgo(ts: number): string {
 .profile-message {
   font-size: 13px;
   color: #6ee7b7;
+}
+
+/* ---------- 纪念日与心愿管理 ---------- */
+.manage {
+  padding: 24px 26px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.row-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.row-form .field {
+  flex: 1;
+  min-width: 140px;
+  width: auto;
+}
+
+.row-form .date {
+  flex: 0 0 auto;
+}
+
+.repeat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-normal);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.manage-list {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.manage-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-title.is-done {
+  text-decoration: line-through;
+  color: var(--text-dim);
+}
+
+.item-meta {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.item-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .composer,

@@ -3,9 +3,13 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   coupleListMoments,
+  fetchCoupleDates,
   fetchCoupleProfile,
+  fetchCoupleWishes,
+  type CoupleDate,
   type CoupleMoment,
   type CoupleProfile,
+  type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
 
@@ -83,15 +87,67 @@ const todayQuote = computed(() => {
 const moments = ref<CoupleMoment[]>([])
 const loadFailed = ref(false)
 
+// ---------- 纪念日与心愿 ----------
+const dates = ref<CoupleDate[]>([])
+const wishes = ref<CoupleWish[]>([])
+
 onMounted(async () => {
   try {
-    const [p, list] = await Promise.all([fetchCoupleProfile(), coupleListMoments()])
+    const [p, list, dateList, wishList] = await Promise.all([
+      fetchCoupleProfile(),
+      coupleListMoments(),
+      fetchCoupleDates(),
+      fetchCoupleWishes(),
+    ])
     if (p) profile.value = p
     moments.value = list
+    dates.value = dateList
+    wishes.value = wishList
   } catch {
     loadFailed.value = true
   }
 })
+
+interface DateDisplay {
+  title: string
+  date: string
+  label: string
+  sortKey: number
+}
+
+/** 倒计时：repeat 的取今年/明年的月日，固定日期可显示"已过去" */
+const dateDisplays = computed<DateDisplay[]>(() => {
+  const today = new Date(now.value)
+  today.setHours(0, 0, 0, 0)
+  return dates.value
+    .map((item) => {
+      const [y, m, d] = item.date.split('-').map(Number)
+      if (item.repeat) {
+        let next = new Date(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
+        if (next < today) next = new Date(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
+        const days = Math.round((next.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+        return {
+          title: item.title,
+          date: `${(m ?? 1)}月${(d ?? 1)}日`,
+          label: days === 0 ? '就是今天！' : `还有 ${days} 天`,
+          sortKey: days,
+        }
+      }
+      const target = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+      const days = Math.round((target.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+      if (days === 0) {
+        return { title: item.title, date: item.date, label: '就是今天！', sortKey: 0 }
+      }
+      if (days > 0) {
+        return { title: item.title, date: item.date, label: `还有 ${days} 天`, sortKey: days }
+      }
+      return { title: item.title, date: item.date, label: `已过去 ${-days} 天`, sortKey: 99_999 + -days }
+    })
+    .sort((a, b) => a.sortKey - b.sortKey)
+})
+
+const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
+const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
 
 function timeAgo(ts: number): string {
   const minutes = Math.max(0, Math.floor((now.value.getTime() - ts) / 60_000))
@@ -169,6 +225,36 @@ function timeAgo(ts: number): string {
               <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
             </div>
             <p class="moment-content">{{ moment.content }}</p>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 纪念日倒数 -->
+      <section class="dates glass enter" style="--d: 0.84s">
+        <h2 class="moments-title">纪念日</h2>
+        <p v-if="dateDisplays.length === 0" class="empty">还没有纪念日，去管理台添加吧。</p>
+        <ul v-else class="date-list">
+          <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row">
+            <span class="date-title">{{ item.title }}</span>
+            <span class="date-info">{{ item.date }}</span>
+            <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
+              {{ item.label }}
+            </span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 心愿清单 -->
+      <section class="wishes glass enter" style="--d: 0.9s">
+        <header class="moments-header">
+          <h2 class="moments-title">心愿清单</h2>
+          <span class="wish-done">已实现 {{ doneWishCount }} 个</span>
+        </header>
+        <p v-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
+        <ul v-else class="wish-list">
+          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item">
+            <span class="wish-marker" aria-hidden="true"></span>
+            <span class="wish-content">{{ wish.content }}</span>
           </li>
         </ul>
       </section>
@@ -402,5 +488,91 @@ function timeAgo(ts: number): string {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ---------- 纪念日 ---------- */
+.dates {
+  padding: 24px 28px;
+  display: grid;
+  gap: 14px;
+}
+
+.date-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.date-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.date-title {
+  flex: 1;
+  font-size: 14px;
+  color: var(--text-strong);
+}
+
+.date-info {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.date-count {
+  font-size: 12.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.date-count.is-today {
+  color: #f472b6;
+  font-weight: 700;
+}
+
+/* ---------- 心愿清单 ---------- */
+.wishes {
+  padding: 24px 28px;
+  display: grid;
+  gap: 14px;
+}
+
+.moments-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wish-done {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.wish-list {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.wish-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14.5px;
+  color: var(--text-normal);
+}
+
+.wish-marker {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #f472b6;
+  transform: translateY(-2px);
 }
 </style>

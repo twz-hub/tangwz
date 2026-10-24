@@ -55,3 +55,20 @@ CREATE TABLE IF NOT EXISTS guestbook (
   ip         TEXT NOT NULL DEFAULT '',    -- 仅用于频率限制，不对外返回
   created_at INTEGER NOT NULL
 );
+
+-- 情侣纪念日/倒数日：repeat=1 表示每年重复（生日、纪念日）
+CREATE TABLE IF NOT EXISTS couple_dates (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  title  TEXT NOT NULL,
+  date   TEXT NOT NULL,                   -- YYYY-MM-DD（首次日期，repeat 时取月日）
+  repeat INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+-- 情侣心愿清单：done=1 表示已实现
+CREATE TABLE IF NOT EXISTS couple_wishes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  content    TEXT NOT NULL,
+  done       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);

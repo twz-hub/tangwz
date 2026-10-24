@@ -146,6 +146,92 @@ export async function adminDeleteGuestbook(token: string, id: number): Promise<v
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+// ---------- 情侣纪念日/倒数日：读公开，写需共享口令 ----------
+
+export interface CoupleDate {
+  id: number
+  title: string
+  date: string
+  repeat: boolean
+}
+
+export async function fetchCoupleDates(): Promise<CoupleDate[]> {
+  const data = await fetchJson<{ dates: CoupleDate[] }>(`${API_BASE}/api/couple/dates`, 8000)
+  return data.dates
+}
+
+export async function coupleCreateDate(
+  token: string,
+  title: string,
+  date: string,
+  repeat: boolean,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/dates`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, date, repeat }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(data?.error ?? `HTTP ${res.status}`)
+  }
+}
+
+export async function coupleDeleteDate(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/dates/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+// ---------- 情侣心愿清单：读公开，写/切换/删需共享口令 ----------
+
+export interface CoupleWish {
+  id: number
+  content: string
+  done: boolean
+  created_at: number
+}
+
+export async function fetchCoupleWishes(): Promise<CoupleWish[]> {
+  const data = await fetchJson<{ wishes: CoupleWish[] }>(`${API_BASE}/api/couple/wishes`, 8000)
+  return data.wishes
+}
+
+export async function coupleCreateWish(token: string, content: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/wishes`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(data?.error ?? `HTTP ${res.status}`)
+  }
+}
+
+export async function coupleToggleWish(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/wishes/${id}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+export async function coupleDeleteWish(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/wishes/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
 // ---------- 情侣空间动态：读公开，写需共享口令 ----------
 
 export interface CoupleMoment {
