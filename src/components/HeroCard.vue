@@ -66,11 +66,16 @@ onMounted(async () => {
     0 12px 32px rgba(129, 140, 248, 0.5);
 }
 
-/* 艺术字：渐变填充 + 缓慢流动的光泽 + 柔光晕，呼应液态玻璃主题 */
+/* 艺术字：手写连笔字体（Pacifico）+ 渐变填充 + 流动光泽 + 柔光晕 */
 .name {
-  font-size: 40px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  margin-top: 10px;
+  font-family: 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive;
+  font-size: 44px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0;
+  /* 独立 rotate 属性，不占用动画/过渡的 transform；微微倾斜更奔放 */
+  rotate: -2deg;
   background: linear-gradient(
     120deg,
     #a5b4fc 0%,
@@ -85,11 +90,16 @@ onMounted(async () => {
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.4));
+  filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.45));
   /* 入场先模糊浮起（0.28s 进场），站定后渐变才开始流动 */
   animation:
     rise-in-blur 0.9s var(--ease-soft) 0.28s both,
     name-shine 9s ease-in-out 1.4s infinite alternate;
+  transition: rotate 0.45s var(--ease-spring);
+}
+
+.name:hover {
+  rotate: 0deg;
 }
 
 @keyframes name-shine {
