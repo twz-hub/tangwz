@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  siBilibili,
   siCloudflare,
   siGithub,
   siNeteasecloudmusic,
@@ -17,8 +16,8 @@ import { siteConfig } from '@/config'
  */
 const iconMap: Record<string, string> = {
   rss: siRss.path,
+  love: 'M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z',
   github: siGithub.path,
-  bilibili: siBilibili.path,
   cloudflare: siCloudflare.path,
   vercel: siVercel.path,
   netease: siNeteasecloudmusic.path,

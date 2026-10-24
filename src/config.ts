@@ -65,15 +65,36 @@ export const siteConfig = {
     { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ] as DeviceItem[],
 
-  /** 网站列表：博客指向站内 /blog 路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
+  /** 网站列表：情侣空间指向站内 /love 路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
   sites: [
     { name: '博客', icon: 'rss', url: '/blog' },
+    { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
-    { name: 'Bilibili', icon: 'bilibili', url: 'https://www.bilibili.com/' },
     { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
     { name: 'Vercel', icon: 'vercel', url: 'https://vercel.com/' },
     { name: '网易云音乐', icon: 'netease', url: 'https://music.163.com/' },
   ] as SiteItem[],
+
+  /**
+   * 情侣空间（/love）：纪念日、两个人的名字和头像。
+   * avatar 留空则显示爱心占位；anniversary 是在一起的日期（年-月-日）。
+   */
+  couple: {
+    names: ['Tangwz', 'TA'],
+    avatars: ['/avatar.jpg', ''],
+    anniversary: '2024-01-01',
+    /** 每日情话按天轮换，失败不影响页面 */
+    quotes: [
+      '今天也是喜欢你的一天。',
+      '星星都摘下来给你。',
+      '你是我的例外和偏爱。',
+      '想和你把日子过成诗。',
+      '世界很大，我的心里只够装你。',
+      '余生的每一页都写你。',
+      '你笑起来，星空都失色。',
+      '慢慢来，反正有你。',
+    ],
+  },
 
   footer: {
     /** 版权起始年份 */
