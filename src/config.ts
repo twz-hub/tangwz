@@ -80,6 +80,7 @@ export const tangwzConfig: SiteConfig = {
     { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ],
   sites: [
+    { name: 'Home', icon: 'home', url: '/' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'Lixq', icon: 'home', url: '/lixq' },
@@ -102,7 +103,8 @@ export const lixqConfig: SiteConfig = {
   socials: [], // Lixq 的社交链接，按需添加
   devices: [], // Lixq 的设备心跳，按需添加；留空则不显示设备状态卡
   sites: [
-    { name: 'Tangwz', icon: 'home', url: '/' },
+    { name: 'Home', icon: 'home', url: '/' },
+    { name: 'Tangwz', icon: 'home', url: '/tangwz' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
