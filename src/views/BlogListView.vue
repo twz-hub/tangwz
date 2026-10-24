@@ -226,19 +226,8 @@ const latestUpdate = computed(() => {
             </div>
           </section>
 
-          <!-- 建站历程 -->
-          <section class="history glass enter" style="--d: 0.34s">
-            <h2 class="section-title">建站历程</h2>
-            <ul class="history-list">
-              <li v-for="(line, index) in blogConfig.history" :key="index" class="history-item">
-                <span class="history-dot" aria-hidden="true"></span>
-                <span class="history-text">{{ line }}</span>
-              </li>
-            </ul>
-          </section>
-
           <!-- 文章列表 -->
-          <section class="posts glass enter" style="--d: 0.4s">
+          <section class="posts glass enter" style="--d: 0.34s">
             <header class="posts-header">
               <h2 class="section-title">全部文章</h2>
               <span class="posts-count">
@@ -619,40 +608,6 @@ const latestUpdate = computed(() => {
   font-weight: 600;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
-}
-
-.history {
-  padding: 22px 26px;
-  display: grid;
-  gap: 14px;
-}
-
-.history-list {
-  list-style: none;
-  display: grid;
-  gap: 12px;
-}
-
-.history-item {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.history-dot {
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(129, 140, 248, 0.6);
-  transform: translateY(-2px);
-}
-
-.history-text {
-  font-size: 14px;
-  color: var(--text-normal);
-  line-height: 1.7;
 }
 
 /* ---------- 文章列表 ---------- */
