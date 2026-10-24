@@ -214,10 +214,6 @@ const latestUpdate = computed(() => {
                 <span class="info-label">运行时间</span>
                 <span class="info-value">{{ runDays }} 天</span>
               </div>
-              <div class="info-cell">
-                <span class="info-label">博客主题</span>
-                <span class="info-value">Tangwz Glass</span>
-              </div>
             </div>
           </section>
 
