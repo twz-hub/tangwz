@@ -33,16 +33,15 @@ function formatTags(tags: string): string {
   <div class="blog-page">
     <main class="container">
       <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
-      <header class="blog-header enter-blur" style="--d: 0.1s">
-        <h1 class="blog-title">Blog</h1>
-        <p class="blog-sub">记录、笔记与随想</p>
-      </header>
+      <!-- 标题即隐藏管理入口：点 Blog 进后台 -->
+      <RouterLink class="blog-title enter-blur" style="--d: 0.1s" to="/admin" aria-label="管理">
+        Blog
+      </RouterLink>
+      <p class="blog-sub enter-blur" style="--d: 0.18s">记录、笔记与随想</p>
 
       <p v-if="loading" class="state glass enter" style="--d: 0.2s">加载中…</p>
       <p v-else-if="errorText" class="state glass enter" style="--d: 0.2s">{{ errorText }}</p>
-      <p v-else-if="posts.length === 0" class="state glass enter" style="--d: 0.2s">
-        还没有文章，去 <RouterLink to="/admin" class="inline-link">/admin</RouterLink> 写第一篇吧。
-      </p>
+      <p v-else-if="posts.length === 0" class="state glass enter" style="--d: 0.2s">还没有文章。</p>
       <ul v-else class="post-list">
         <li
           v-for="(post, index) in posts"
@@ -94,7 +93,7 @@ function formatTags(tags: string): string {
   color: var(--text-strong);
 }
 
-/* 标题与站名同款手写体，渐变填充保持一致 */
+/* 标题与站名同款手写体，渐变填充保持一致；整块是隐藏的管理入口 */
 .blog-title {
   font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 34px;
@@ -105,6 +104,11 @@ function formatTags(tags: string): string {
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
+  transition: filter 0.3s;
+}
+
+.blog-title:hover {
+  filter: brightness(1.25) drop-shadow(0 0 12px rgba(232, 121, 249, 0.4));
 }
 
 .blog-sub {
