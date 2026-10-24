@@ -369,16 +369,16 @@ const latestUpdate = computed(() => {
   display: grid;
   grid-template-columns: 264px minmax(0, 1fr);
   gap: 20px;
-  align-items: start;
+  /* 侧栏与主列等高，底边对齐 */
+  align-items: stretch;
 }
 
 /* ---------- 侧栏 ---------- */
 .sidebar {
   padding: 18px;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 18px;
-  position: sticky;
-  top: 24px;
 }
 
 .side-nav {
@@ -484,6 +484,8 @@ const latestUpdate = computed(() => {
 }
 
 .side-now {
+  /* 钉在侧栏底部，内容少时也和右列对齐 */
+  margin-top: auto;
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
