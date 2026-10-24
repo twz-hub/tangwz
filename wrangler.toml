@@ -1,0 +1,7 @@
+# Cloudflare Pages 配置
+# 命令行部署：npm run deploy（等价于构建后执行 npx wrangler pages deploy dist）
+# 也可以在 Cloudflare 控制台把 Git 仓库连接到 Pages：
+#   构建命令 npm run build，输出目录 dist
+name = "tangwz-home"
+compatibility_date = "2026-10-01"
+pages_build_output_dir = "dist"

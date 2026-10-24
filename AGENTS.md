@@ -1,0 +1,27 @@
+# AGENTS.md
+
+写给后续会话的项目上下文。
+
+## 项目定位
+
+Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，部署目标是 Cloudflare Pages。博客未来作为"网站列表"里的一个入口，可能是独立项目。
+
+## 技术栈与约定
+
+- Vue 3 `<script setup>` + TypeScript，构建 Vite 7。没有路由、状态库、UI 组件库——单页用不上，引入前先想清楚。
+- 样式是手写 CSS：全局变量和 `.glass` 毛玻璃基类在 `src/style.css`，组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
+- 图标用 `simple-icons`（品牌图标取 `siXxx.path`），自绘图元直接写 path（如 mail）。
+- **所有可个性化内容都在 `src/config.ts`**，组件只读配置不发请求改内容；新功能先问"能不能只加一个配置字段"。
+- 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。
+- localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）。
+
+## 命令
+
+- `npm run dev` —— 开发服务器（5173）
+- `npm run build` —— `vue-tsc --noEmit` 类型检查 + vite 构建；**改完代码必须跑一遍**
+- `npm run deploy` —— 构建并 `wrangler pages deploy dist`（需要 `npx wrangler login` 过）
+
+## 已知边界
+
+- 设备状态是静态占位数据（config.devices），真实在线状态需要一个上报心跳的后端（可用 Cloudflare Worker + KV/D1）。
+- 天气用 Open-Meteo（免 key），城市级定位，30 分钟 localStorage 缓存。
