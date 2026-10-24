@@ -83,10 +83,8 @@ export const tangwzConfig: SiteConfig = {
     { name: 'Home', icon: 'home', url: '/' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '情侣空间', icon: 'love', url: '/love' },
-    { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
-    { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
-    { name: 'Vercel', icon: 'vercel', url: 'https://vercel.com/' },
-    { name: '网易云音乐', icon: 'netease', url: 'https://music.163.com/' },
+    { name: '留言板', icon: 'chat', url: '/guestbook' },
+    { name: '关于', icon: 'info', url: '/about' },
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }
@@ -105,7 +103,8 @@ export const lixqConfig: SiteConfig = {
     { name: 'Home', icon: 'home', url: '/' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
-    { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
+    { name: '留言板', icon: 'chat', url: '/guestbook' },
+    { name: '关于', icon: 'info', url: '/about' },
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }

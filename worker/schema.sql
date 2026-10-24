@@ -46,3 +46,12 @@ CREATE TABLE IF NOT EXISTS couple_profile (
   anniversary TEXT NOT NULL DEFAULT '',   -- YYYY-MM-DD
   quotes      TEXT NOT NULL DEFAULT ''    -- 每日情话，每行一句
 );
+
+-- 留言板：访客留言，公开读写（写入有 60s/IP 频率限制），删除需管理令牌
+CREATE TABLE IF NOT EXISTS guestbook (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  nickname   TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  ip         TEXT NOT NULL DEFAULT '',    -- 仅用于频率限制，不对外返回
+  created_at INTEGER NOT NULL
+);

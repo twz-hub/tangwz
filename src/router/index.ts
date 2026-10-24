@@ -14,6 +14,8 @@ export const router = createRouter({
     { path: '/lixq', name: 'lixq-home', component: HomeView, meta: { profile: 'lixq' } },
     { path: '/blog', name: 'blog', component: () => import('@/views/BlogListView.vue'), meta: { title: 'Blog' } },
     { path: '/blog/:slug', name: 'blog-post', component: () => import('@/views/BlogPostView.vue') },
+    { path: '/guestbook', name: 'guestbook', component: () => import('@/views/GuestbookView.vue') },
+    { path: '/about', name: 'about', component: () => import('@/views/AboutView.vue') },
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue') },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue') },
     { path: '/love', name: 'love', component: () => import('@/views/CoupleView.vue') },

@@ -387,6 +387,51 @@ export default {
       return json({ ok: true }, env, request)
     }
 
+    // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
+    if (path === '/api/guestbook' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC LIMIT 200',
+      ).all<{ id: number; nickname: string; content: string; created_at: number }>()
+      return json({ messages: results ?? [] }, env, request)
+    }
+
+    if (path === '/api/guestbook' && request.method === 'POST') {
+      const body = (await request.json().catch(() => null)) as {
+        nickname?: string
+        content?: string
+      } | null
+      const nickname = (body?.nickname ?? '').trim().slice(0, 20) || '匿名'
+      const content = (body?.content ?? '').trim().slice(0, 500)
+      if (!content) return json({ error: '内容不能为空' }, env, request, 400)
+
+      // 每个 IP 60 秒只能留一条，防灌水
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'local'
+      const recent = await env.DB.prepare(
+        'SELECT created_at FROM guestbook WHERE ip = ?1 ORDER BY created_at DESC LIMIT 1',
+      )
+        .bind(ip)
+        .first<{ created_at: number }>()
+      if (recent && Date.now() - recent.created_at < 60_000) {
+        return json({ error: '发布太频繁啦，喝口水休息一下' }, env, request, 429)
+      }
+
+      await env.DB.prepare(
+        'INSERT INTO guestbook (nickname, content, ip, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+        .bind(nickname, content, ip, Date.now())
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    const gbIdMatch = path.match(/^\/api\/guestbook\/(\d+)$/)
+    if (gbIdMatch && request.method === 'DELETE') {
+      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
+        .bind(Number(gbIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
     return json({ error: 'not found' }, env, request, 404)
   },
 } satisfies ExportedHandler<Env>

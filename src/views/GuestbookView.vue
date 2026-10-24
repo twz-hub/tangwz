@@ -1,0 +1,303 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+
+import PageFooter from '@/components/PageFooter.vue'
+import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
+
+const messages = ref<GuestbookMessage[]>([])
+const loading = ref(true)
+const loadFailed = ref(false)
+
+const nickname = ref('')
+const content = ref('')
+const posting = ref(false)
+const composerError = ref('')
+
+const now = ref(new Date())
+let timer: number | undefined
+timer = window.setInterval(() => {
+  now.value = new Date()
+}, 60_000)
+// 页面销毁时清理定时器
+onUnmounted(() => window.clearInterval(timer))
+
+onMounted(async () => {
+  try {
+    messages.value = await fetchGuestbook()
+  } catch {
+    loadFailed.value = true
+  } finally {
+    loading.value = false
+  }
+})
+
+async function submit(): Promise<void> {
+  if (!content.value.trim()) {
+    composerError.value = '写点什么再发布吧'
+    return
+  }
+  posting.value = true
+  composerError.value = ''
+  try {
+    await postGuestbook(nickname.value, content.value)
+    content.value = ''
+    messages.value = await fetchGuestbook()
+  } catch (error) {
+    composerError.value = error instanceof Error ? error.message : '发布失败'
+  } finally {
+    posting.value = false
+  }
+}
+
+function timeAgo(ts: number): string {
+  const minutes = Math.max(0, Math.floor((now.value.getTime() - ts) / 60_000))
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  const d = new Date(ts)
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+}
+</script>
+
+<template>
+  <div class="guestbook-page">
+    <main class="container">
+      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+
+      <header class="gb-header enter-blur" style="--d: 0.1s">
+        <h1 class="gb-title">留言板</h1>
+        <p class="gb-sub">路过就留句话吧，都会被好好收着</p>
+      </header>
+
+      <!-- 发布 -->
+      <section class="composer glass enter" style="--d: 0.16s">
+        <input
+          v-model="nickname"
+          class="field"
+          type="text"
+          maxlength="20"
+          placeholder="怎么称呼你？（留空就是匿名）"
+        />
+        <textarea
+          v-model="content"
+          class="field"
+          rows="3"
+          maxlength="500"
+          placeholder="写点什么…"
+          @keyup.enter.exact="submit"
+        ></textarea>
+        <div class="composer-foot">
+          <span class="count">{{ content.length }}/500</span>
+          <button class="btn primary" type="button" :disabled="posting" @click="submit">
+            发布留言
+          </button>
+        </div>
+        <p v-if="composerError" class="error">{{ composerError }}</p>
+      </section>
+
+      <!-- 留言墙 -->
+      <section class="wall glass enter" style="--d: 0.22s">
+        <h2 class="wall-title">全部留言（{{ messages.length }}）</h2>
+        <p v-if="loading" class="empty">加载中…</p>
+        <p v-else-if="loadFailed" class="empty">留言加载失败，稍后再来看看。</p>
+        <p v-else-if="messages.length === 0" class="empty">还没有留言，来做第一个吧。</p>
+        <ul v-else class="message-list">
+          <li v-for="message in messages" :key="message.id" class="message">
+            <div class="message-head">
+              <span class="message-name">{{ message.nickname }}</span>
+              <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+            </div>
+            <p class="message-content">{{ message.content }}</p>
+          </li>
+        </ul>
+      </section>
+
+      <PageFooter class="enter" style="--d: 0.3s" />
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.guestbook-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 4vh 16px 0;
+}
+
+.container {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  flex: 1;
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+
+.back {
+  justify-self: start;
+  font-size: 13.5px;
+  color: var(--text-dim);
+  transition: color 0.2s;
+}
+
+.back:hover {
+  color: var(--text-strong);
+}
+
+.gb-title {
+  font-size: 30px;
+  font-weight: 700;
+  background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.gb-sub {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--text-dim);
+}
+
+.composer {
+  padding: 20px 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.field {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(2, 6, 23, 0.25);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.35),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
+  color: var(--text-strong);
+}
+
+.field::placeholder {
+  color: var(--text-dim);
+}
+
+.field:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.35),
+    0 0 0 3px rgba(129, 140, 248, 0.25);
+}
+
+textarea.field {
+  resize: vertical;
+  line-height: 1.7;
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.count {
+  font-size: 12px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.btn {
+  padding: 9px 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: linear-gradient(145deg, #818cf8, #6366f1 55%, #d946ef);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    0 6px 18px rgba(99, 102, 241, 0.4);
+  transition:
+    filter 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.error {
+  color: #fca5a5;
+  font-size: 13px;
+}
+
+.wall {
+  padding: 22px 26px;
+  display: grid;
+  gap: 14px;
+}
+
+.wall-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.08em;
+}
+
+.empty {
+  color: var(--text-dim);
+  font-size: 13.5px;
+}
+
+.message-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.message {
+  padding: 12px 16px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.message-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.message-time {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.message-content {
+  margin-top: 6px;
+  font-size: 14.5px;
+  color: var(--text-normal);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

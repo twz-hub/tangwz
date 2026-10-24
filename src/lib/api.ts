@@ -108,6 +108,44 @@ export async function adminDeletePost(token: string, slug: string): Promise<void
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+// ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
+
+export interface GuestbookMessage {
+  id: number
+  nickname: string
+  content: string
+  created_at: number
+}
+
+export async function fetchGuestbook(): Promise<GuestbookMessage[]> {
+  const data = await fetchJson<{ messages: GuestbookMessage[] }>(
+    `${API_BASE}/api/guestbook`,
+    8000,
+  )
+  return data.messages
+}
+
+export async function postGuestbook(nickname: string, content: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/guestbook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nickname, content }),
+  })
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(data?.error ?? `HTTP ${res.status}`)
+  }
+}
+
+export async function adminDeleteGuestbook(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/guestbook/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
 // ---------- 情侣空间动态：读公开，写需共享口令 ----------
 
 export interface CoupleMoment {
