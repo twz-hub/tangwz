@@ -39,8 +39,8 @@ const { minimal, toggle } = useMinimal()
 }
 
 /*
- * 卡片按内容自然大小分配，不拉伸；两列总高接近（左：主卡+时钟，
- * 右：设备+网站列表），整组在视口内居中，剩余空间留空。
+ * 卡片按内容自然大小分配；两列拉伸到同高（四边对齐），
+ * 列内用 space-between，高度差全部落进两卡之间的中缝——"中间可空，四边对齐"。
  */
 .container {
   flex: 1;
@@ -51,13 +51,20 @@ const { minimal, toggle } = useMinimal()
   grid-template-columns: minmax(340px, 440px) 1fr;
   gap: 20px;
   align-content: center;
-  align-items: start;
 }
 
 .col-side,
 .col-main {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 20px;
+}
+
+/* 极简模式下右列整列隐藏，收成居中单列 */
+.is-minimal .container {
+  grid-template-columns: minmax(340px, 440px);
+  justify-content: center;
 }
 
 .minimal-toggle {

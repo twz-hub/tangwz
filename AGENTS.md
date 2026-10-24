@@ -13,7 +13,7 @@ Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，�
 - 图标用 `simple-icons`（品牌图标取 `siXxx.path`），自绘图元直接写 path（如 mail）。
 - **所有可个性化内容都在 `src/config.ts`**，组件只读配置不发请求改内容；新功能先问"能不能只加一个配置字段"。
 - 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。
-- 布局是双栏（`App.vue` 的 grid）：**左列 HeroCard + TimePanel，右列 DevicePanel + SiteList**（这样两列总高接近，页面协调）。卡片按内容自然大小分配、整组在视口内居中（align-content: center），剩余空间留空，不做卡片拉伸；正常桌面高度无滚动条，窄屏（<1024px）回退单列自然滚动。新增内容优先放进现有卡片，并保持两列高度大致平衡。
+- 布局是双栏（`App.vue` 的 grid）：左列 HeroCard + TimePanel，右列 DevicePanel + SiteList。**两列拉伸到同高、四边严格对齐（顶/底边坐标一致），列内 flex + space-between，高度差全部落进中缝（"中间可空，四边对齐"）**；卡片本身保持内容自然大小，不在卡内拉伸。正常桌面高度无滚动条，窄屏（<1024px）回退单列自然滚动，极简模式收成居中单列。新增卡片时把新卡放进高度较短的那一列，维持两列平衡。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 
 ## 命令
