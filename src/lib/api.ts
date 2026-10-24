@@ -232,6 +232,53 @@ export async function coupleDeleteWish(token: string, id: number): Promise<void>
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+// ---------- 共同记账：全部需共享口令（金额隐私） ----------
+
+export interface CoupleExpense {
+  id: number
+  payer: 'tangwz' | 'lixq'
+  amount: number // 单位：分
+  note: string
+  created_at: number
+}
+
+export async function fetchCoupleExpenses(token: string): Promise<CoupleExpense[]> {
+  const res = await fetch(`${API_BASE}/api/couple/expenses`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as { expenses: CoupleExpense[] }
+  return data.expenses
+}
+
+export async function coupleCreateExpense(
+  token: string,
+  payer: 'tangwz' | 'lixq',
+  amountCents: number,
+  note: string,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/expenses`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ payer, amount: amountCents, note }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(data?.error ?? `HTTP ${res.status}`)
+  }
+}
+
+export async function coupleDeleteExpense(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/expenses/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
 // ---------- 情侣空间动态：读公开，写需共享口令 ----------
 
 export interface CoupleMoment {

@@ -518,6 +518,46 @@ export default {
       return json({ ok: true }, env, request)
     }
 
+    // ---------- 共同记账：全部需共享口令（金额隐私） ----------
+    if (path === '/api/couple/expenses' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, payer, amount, note, created_at FROM couple_expenses ORDER BY created_at DESC LIMIT 500',
+      ).all<{ id: number; payer: string; amount: number; note: string; created_at: number }>()
+      return json({ expenses: results ?? [] }, env, request)
+    }
+
+    if (path === '/api/couple/expenses' && request.method === 'POST') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as {
+        payer?: string
+        amount?: number
+        note?: string
+      } | null
+      if (!body || (body.payer !== 'tangwz' && body.payer !== 'lixq')) {
+        return json({ error: 'payer 必须是 tangwz 或 lixq' }, env, request, 400)
+      }
+      const amount = Math.round(Number(body.amount))
+      if (!Number.isFinite(amount) || amount < 1 || amount > 1_000_000_00) {
+        return json({ error: '金额不合法' }, env, request, 400)
+      }
+      const note = (body.note ?? '').trim().slice(0, 60)
+      await env.DB.prepare(
+        'INSERT INTO couple_expenses (payer, amount, note, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+        .bind(body.payer, amount, note, Date.now())
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    const expenseIdMatch = path.match(/^\/api\/couple\/expenses\/(\d+)$/)
+    if (expenseIdMatch && request.method === 'DELETE') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      await env.DB.prepare('DELETE FROM couple_expenses WHERE id = ?1')
+        .bind(Number(expenseIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
     return json({ error: 'not found' }, env, request, 404)
   },
 } satisfies ExportedHandler<Env>

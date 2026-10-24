@@ -72,3 +72,12 @@ CREATE TABLE IF NOT EXISTS couple_wishes (
   done       INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
+
+-- 共同记账：amount 单位为分（避免浮点误差），payer 为 tangwz / lixq
+CREATE TABLE IF NOT EXISTS couple_expenses (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  payer      TEXT NOT NULL,
+  amount     INTEGER NOT NULL,
+  note       TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
