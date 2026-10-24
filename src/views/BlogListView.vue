@@ -34,7 +34,7 @@ function formatTags(tags: string): string {
     <main class="container">
       <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
       <header class="blog-header enter-blur" style="--d: 0.1s">
-        <h1 class="blog-title">博客</h1>
+        <h1 class="blog-title">Blog</h1>
         <p class="blog-sub">记录、笔记与随想</p>
       </header>
 
@@ -94,9 +94,12 @@ function formatTags(tags: string): string {
   color: var(--text-strong);
 }
 
+/* 标题与站名同款手写体，渐变填充保持一致 */
 .blog-title {
+  font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 34px;
-  font-weight: 700;
+  font-weight: 400;
+  letter-spacing: 0;
   background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
   -webkit-background-clip: text;
   background-clip: text;

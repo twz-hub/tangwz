@@ -36,7 +36,7 @@ function formatTags(tags: string): string {
 <template>
   <div class="post-page">
     <main class="container">
-      <RouterLink class="back enter" to="/blog">← 返回博客</RouterLink>
+      <RouterLink class="back enter" to="/blog">← 返回 Blog</RouterLink>
 
       <p v-if="loading" class="state glass enter" style="--d: 0.1s">加载中…</p>
       <p v-else-if="errorText" class="state glass enter" style="--d: 0.1s">{{ errorText }}</p>

@@ -65,9 +65,9 @@ export const siteConfig = {
     { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
   ] as DeviceItem[],
 
-  /** 网站列表：情侣空间指向站内 /love 路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
+  /** 网站列表：Blog/情侣空间指向站内路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
   sites: [
-    { name: '博客', icon: 'rss', url: '/blog' },
+    { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'GitHub', icon: 'github', url: 'https://github.com/' },
     { name: 'Cloudflare', icon: 'cloudflare', url: 'https://dash.cloudflare.com/' },
