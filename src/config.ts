@@ -33,6 +33,8 @@ export const siteConfig = {
   name: 'Tangwz',
   /** 浏览器标签页标题 */
   title: 'Tangwz の主页',
+  /** 头像图片 URL（建议正方形），留空则显示站名首字母的渐变圆 */
+  avatar: '/avatar.jpg',
   /** 固定标语（一言接口失败时的兜底文案） */
   quote: '流逝的，不止是时间，在此处，时间有另一面',
   /** true 时从 hitokoto 一言接口随机换标语，false 时固定用上面的 quote */

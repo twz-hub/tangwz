@@ -33,7 +33,10 @@ onMounted(async () => {
 <template>
   <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
   <section class="hero">
-    <div class="avatar enter-blur" style="--d: 0.15s" aria-hidden="true">T</div>
+    <div class="avatar enter-blur" style="--d: 0.15s" aria-hidden="true">
+      <img v-if="siteConfig.avatar" class="avatar-img" :src="siteConfig.avatar" alt="" />
+      <template v-else>{{ siteConfig.name[0] }}</template>
+    </div>
     <h1 class="name">{{ siteConfig.name }}</h1>
     <!-- 签名飘线：入场时按笔画自我描绘，像落款收笔 -->
     <svg class="name-flourish" viewBox="0 0 220 20" fill="none" aria-hidden="true">
@@ -64,22 +67,40 @@ onMounted(async () => {
 }
 
 .avatar {
+  position: relative;
   width: 96px;
   height: 96px;
   margin: 0 auto 20px;
   display: grid;
   place-items: center;
   border-radius: 50%;
+  overflow: hidden;
   font-size: 44px;
   font-weight: 700;
   color: #fff;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
   background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
   box-shadow:
-    inset 0 2px 5px rgba(255, 255, 255, 0.45),
-    inset 0 -5px 10px rgba(0, 0, 0, 0.2),
     0 0 0 4px rgba(255, 255, 255, 0.14),
     0 12px 32px rgba(129, 140, 248, 0.5);
+}
+
+/* 照片头像：盖住渐变底，顶部加一层玻璃弧光保留"玻璃球"质感 */
+.avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(130% 85% at 50% 0%, rgba(255, 255, 255, 0.28), transparent 58%);
 }
 
 /* 艺术字：手写连笔（Pacifico）+ 液态渐变（内藏一道流动亮带）+ 双层景深光晕 */
