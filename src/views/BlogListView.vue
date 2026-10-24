@@ -259,9 +259,9 @@ const latestUpdate = computed(() => {
           </section>
         </div>
       </div>
-
-      <PageFooter class="enter" style="--d: 0.5s" />
     </main>
+
+    <PageFooter class="enter" style="--d: 0.5s" />
   </div>
 </template>
 
