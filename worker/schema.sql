@@ -35,3 +35,14 @@ CREATE TABLE IF NOT EXISTS couple_moments (
   mood       TEXT NOT NULL DEFAULT '',    -- 可选心情
   created_at INTEGER NOT NULL             -- unix 毫秒
 );
+
+-- 情侣空间设置：单行表（id 恒为 1），管理台保存后 /love 页面以这里为准
+CREATE TABLE IF NOT EXISTS couple_profile (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  name1       TEXT NOT NULL DEFAULT '',
+  name2       TEXT NOT NULL DEFAULT '',
+  avatar1     TEXT NOT NULL DEFAULT '',   -- 头像的 data URL 或图片地址
+  avatar2     TEXT NOT NULL DEFAULT '',
+  anniversary TEXT NOT NULL DEFAULT '',   -- YYYY-MM-DD
+  quotes      TEXT NOT NULL DEFAULT ''    -- 每日情话，每行一句
+);

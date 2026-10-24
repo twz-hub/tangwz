@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-import { coupleListMoments, type CoupleMoment } from '@/lib/api'
+import {
+  coupleListMoments,
+  fetchCoupleProfile,
+  type CoupleMoment,
+  type CoupleProfile,
+} from '@/lib/api'
 import { siteConfig } from '@/config'
 
 const HEART_PATH =
   'M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z'
-
-const couple = siteConfig.couple
 
 const now = ref(new Date())
 // 分钟级刷新即可（天数不会秒变，但跨天时自动更新）
@@ -18,16 +21,41 @@ timer = window.setInterval(() => {
 
 onUnmounted(() => window.clearInterval(timer))
 
-/** 在一起的第 N 天：纪念日当天是第 1 天 */
-function parseAnniversary(): Date {
-  const [y, m, d] = couple.anniversary.split('-').map(Number)
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-}
+// ---------- 数据：后端 profile 优先，config 作为未保存时的兜底 ----------
+const profile = ref<CoupleProfile | null>(null)
 
-const anniversary = parseAnniversary()
+const names = computed<[string, string]>(() => {
+  const p = profile.value
+  if (p?.name1) return [p.name1, p.name2]
+  return [siteConfig.couple.names[0] ?? '', siteConfig.couple.names[1] ?? '']
+})
+
+const avatars = computed<[string, string]>(() => {
+  const p = profile.value
+  if (p) return [p.avatar1, p.avatar2]
+  return [siteConfig.couple.avatars[0] ?? '', siteConfig.couple.avatars[1] ?? '']
+})
+
+const anniversary = computed<Date>(() => {
+  const raw = profile.value?.anniversary || siteConfig.couple.anniversary
+  const [y, m, d] = raw.split('-').map(Number)
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+})
+
+const quotes = computed<string[]>(() => {
+  const p = profile.value
+  if (p?.quotes) return p.quotes.split('\n').map((s) => s.trim()).filter(Boolean)
+  return siteConfig.couple.quotes
+})
+
+const anniversaryText = computed(() => {
+  const a = anniversary.value
+  return `${a.getFullYear()}年${a.getMonth() + 1}月${a.getDate()}日`
+})
 
 const daysTogether = computed(() => {
-  const diff = now.value.setHours(0, 0, 0, 0) - anniversary.setHours(0, 0, 0, 0)
+  const a = new Date(anniversary.value)
+  const diff = now.value.setHours(0, 0, 0, 0) - a.setHours(0, 0, 0, 0)
   return Math.max(1, Math.floor(diff / 86_400_000) + 1)
 })
 
@@ -37,22 +65,18 @@ const nextMilestone = computed(() => {
 })
 
 const milestoneDate = computed(() => {
-  const date = new Date(anniversary.getTime())
+  const date = new Date(anniversary.value.getTime())
   date.setDate(date.getDate() + (nextMilestone.value - 1))
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 })
 
 const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
 
-const anniversaryText = computed(
-  () => `${anniversary.getFullYear()}年${anniversary.getMonth() + 1}月${anniversary.getDate()}日`,
-)
-
 /** 今日情话：按一年中的第几天轮换，每天固定一句 */
 const todayQuote = computed(() => {
   const start = new Date(now.value.getFullYear(), 0, 0)
   const dayOfYear = Math.floor((now.value.getTime() - start.getTime()) / 86_400_000)
-  return couple.quotes[dayOfYear % couple.quotes.length]
+  return quotes.value[dayOfYear % quotes.value.length]
 })
 
 // ---------- 动态（公开只读；写入在 /admin/love 管理台） ----------
@@ -61,7 +85,9 @@ const loadFailed = ref(false)
 
 onMounted(async () => {
   try {
-    moments.value = await coupleListMoments()
+    const [p, list] = await Promise.all([fetchCoupleProfile(), coupleListMoments()])
+    if (p) profile.value = p
+    moments.value = list
   } catch {
     loadFailed.value = true
   }
@@ -86,16 +112,22 @@ function timeAgo(ts: number): string {
       <section class="love-card glass enter" style="--d: 0.1s">
         <div class="avatars">
           <div class="avatar enter-blur" style="--d: 0.2s">
-            <img v-if="couple.avatars[0]" :src="couple.avatars[0]" alt="" />
-            <span v-else>{{ couple.names[0]?.[0] }}</span>
+            <img v-if="avatars[0]" :src="avatars[0]" alt="" />
+            <span v-else>{{ names[0]?.[0] }}</span>
           </div>
-          <div class="heart enter-blur" style="--d: 0.35s" aria-hidden="true">
+          <!-- 管理入口就藏在这颗爱心里：点它进管理台 -->
+          <RouterLink
+            class="heart enter-blur"
+            style="--d: 0.35s"
+            to="/admin/love"
+            aria-label="管理"
+          >
             <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
               <path :d="HEART_PATH" />
             </svg>
-          </div>
+          </RouterLink>
           <div class="avatar enter-blur" style="--d: 0.3s">
-            <img v-if="couple.avatars[1]" :src="couple.avatars[1]" alt="" />
+            <img v-if="avatars[1]" :src="avatars[1]" alt="" />
             <span v-else class="placeholder-heart">
               <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
                 <path :d="HEART_PATH" />
@@ -105,9 +137,9 @@ function timeAgo(ts: number): string {
         </div>
 
         <p class="names enter-blur" style="--d: 0.4s">
-          <span>{{ couple.names[0] }}</span>
+          <span>{{ names[0] }}</span>
           <span class="amp" aria-hidden="true">&</span>
-          <span>{{ couple.names[1] }}</span>
+          <span>{{ names[1] }}</span>
         </p>
 
         <p class="days-label enter-blur" style="--d: 0.5s">已经一起度过</p>
@@ -121,7 +153,7 @@ function timeAgo(ts: number): string {
           <span class="milestone-gap">（还有 {{ daysToMilestone }} 天）</span>
         </p>
 
-        <p class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
+        <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
@@ -139,11 +171,7 @@ function timeAgo(ts: number): string {
             <p class="moment-content">{{ moment.content }}</p>
           </li>
         </ul>
-
-        <RouterLink class="manage-link" to="/admin/love">管理动态 →</RouterLink>
       </section>
-
-      <p class="hint enter" style="--d: 0.85s">在 config.ts 的 couple 里设置纪念日、名字和头像</p>
     </main>
   </div>
 </template>
@@ -227,6 +255,12 @@ function timeAgo(ts: number): string {
   color: #f472b6;
   filter: drop-shadow(0 0 14px rgba(244, 114, 182, 0.65));
   animation: heart-beat 1.6s ease-in-out infinite;
+  cursor: pointer;
+  transition: filter 0.3s;
+}
+
+.heart:hover {
+  filter: drop-shadow(0 0 22px rgba(244, 114, 182, 0.9));
 }
 
 @keyframes heart-beat {
@@ -368,22 +402,5 @@ function timeAgo(ts: number): string {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.manage-link {
-  justify-self: end;
-  font-size: 12.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.manage-link:hover {
-  color: var(--accent);
-}
-
-.hint {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-dim);
 }
 </style>

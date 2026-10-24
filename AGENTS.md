@@ -9,7 +9,8 @@ Tangwz 的个人主页 + 博客。前端 Vue 3 SPA（主页 / 博客列表 / 文
 ## 架构与约定
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
-- 情侣空间（/love）页面数据在 `config.couple`（纪念日/名字/头像/每日情话），纯前端无后端；天数算法是"纪念日当天 = 第 1 天"，里程碑按 100 天步进。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 需要 `COUPLE_TOKEN`（两人共享，存 localStorage `tangwz:couple-token`）；/love 页面不放任何口令输入框，写入全部走 /admin/love 管理台。
+- 情侣空间（/love）页面数据在 `config.couple`（兜底默认值）+ `couple_profile` 单行表（管理台保存后以后端为准，逐字段覆盖）。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 需要 `COUPLE_TOKEN`（两人共享，存 localStorage `tangwz:couple-token`）；**管理入口藏在 /love 两颗头像中间的爱心上**（点击进 /admin/love），页面不放任何可见管理链接或口令框。头像图片由浏览器 canvas 压成 256px data URL 直接存 D1（免对象存储）。
+- **CORS 允许方法必须包含 PUT**——之前漏了导致浏览器 PUT 预检失败、表现为 "Failed to fetch"（curl 不走 CORS 测不出来）。给 Worker 加新写入方法时先检查 corsHeaders。
 - 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）、`COUPLE_TOKEN`（情侣共享口令）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。

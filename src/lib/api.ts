@@ -118,6 +118,37 @@ export interface CoupleMoment {
   created_at: number
 }
 
+export interface CoupleProfile {
+  name1: string
+  name2: string
+  avatar1: string
+  avatar2: string
+  anniversary: string
+  quotes: string
+}
+
+/** 空间设置公开只读；null 表示还没保存过（前端回退到 config 默认值） */
+export async function fetchCoupleProfile(): Promise<CoupleProfile | null> {
+  const data = await fetchJson<{ profile: CoupleProfile | null }>(
+    `${API_BASE}/api/couple/profile`,
+    8000,
+  )
+  return data.profile
+}
+
+export async function adminSaveCoupleProfile(
+  token: string,
+  profile: CoupleProfile,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/profile`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
 /** 校验共享口令（管理台登录用），有效返回 true */
 export async function coupleCheckToken(token: string): Promise<boolean> {
   const res = await fetch(`${API_BASE}/api/couple/check`, {

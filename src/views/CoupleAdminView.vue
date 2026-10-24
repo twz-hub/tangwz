@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import {
   coupleCheckToken,
@@ -7,7 +7,10 @@ import {
   coupleDeleteMoment,
   coupleListMoments,
   coupleUpdateMoment,
+  adminSaveCoupleProfile,
+  fetchCoupleProfile,
   type CoupleMoment,
+  type CoupleProfile,
 } from '@/lib/api'
 import { siteConfig } from '@/config'
 
@@ -30,6 +33,71 @@ const editingId = ref<number | null>(null)
 const editingContent = ref('')
 const message = ref('')
 
+// ---------- 空间设置（名字/头像/纪念日/情话） ----------
+const profileForm = ref<CoupleProfile>({
+  name1: '',
+  name2: '',
+  avatar1: '',
+  avatar2: '',
+  anniversary: '',
+  quotes: '',
+})
+const profileMessage = ref('')
+
+/** 用当前生效值预填表单：后端 profile 优先，没保存过就用 config 默认 */
+async function loadProfileForm(): Promise<void> {
+  const p = await fetchCoupleProfile().catch(() => null)
+  profileForm.value = {
+    name1: p?.name1 || siteConfig.couple.names[0] || '',
+    name2: p?.name2 || siteConfig.couple.names[1] || '',
+    avatar1: p?.avatar1 || siteConfig.couple.avatars[0] || '',
+    avatar2: p?.avatar2 || siteConfig.couple.avatars[1] || '',
+    anniversary: p?.anniversary || siteConfig.couple.anniversary,
+    quotes: p?.quotes || siteConfig.couple.quotes.join('\n'),
+  }
+}
+
+async function saveProfile(): Promise<void> {
+  if (!profileForm.value.name1.trim() || !profileForm.value.name2.trim()) {
+    profileMessage.value = '两个名字都要填'
+    return
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(profileForm.value.anniversary)) {
+    profileMessage.value = '纪念日格式应为 YYYY-MM-DD'
+    return
+  }
+  await adminSaveCoupleProfile(token.value, profileForm.value)
+  profileMessage.value = '空间设置已保存，/love 页面即时生效'
+  window.setTimeout(() => (profileMessage.value = ''), 2500)
+}
+
+/** 头像文件压成 256px 正方形 data URL 直接存库（小头像最省事，免对象存储） */
+async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  const bitmap = await createImageBitmap(file)
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const scale = Math.max(size / bitmap.width, size / bitmap.height)
+  const w = bitmap.width * scale
+  const h = bitmap.height * scale
+  ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+  if (slot === 1) profileForm.value.avatar1 = dataUrl
+  else profileForm.value.avatar2 = dataUrl
+}
+
+onMounted(async () => {
+  if (token.value) {
+    await login(token.value)
+    await loadProfileForm()
+  }
+})
+
 async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
   if (!candidate) return
@@ -42,6 +110,7 @@ async function login(preset?: string): Promise<void> {
     token.value = candidate
     localStorage.setItem(TOKEN_KEY, candidate)
     moments.value = await coupleListMoments()
+    await loadProfileForm()
     loggedIn.value = true
     authError.value = ''
   } catch {
@@ -133,8 +202,53 @@ function timeAgo(ts: number): string {
 
         <p v-if="message" class="message enter">{{ message }}</p>
 
-        <!-- 发布器 -->
-        <section class="composer glass enter" style="--d: 0.16s">
+        <!-- 空间设置：/love 页面的每个数据都能在这里改 -->
+        <section class="settings glass enter" style="--d: 0.16s">
+          <h2 class="section-title">空间设置</h2>
+          <div class="settings-grid">
+            <label class="setting">
+              <span class="setting-label">名字 1</span>
+              <input v-model="profileForm.name1" class="field" placeholder="你的名字" />
+            </label>
+            <label class="setting">
+              <span class="setting-label">名字 2</span>
+              <input v-model="profileForm.name2" class="field" placeholder="TA 的名字" />
+            </label>
+            <label class="setting">
+              <span class="setting-label">在一起的日子</span>
+              <input v-model="profileForm.anniversary" class="field" type="date" />
+            </label>
+          </div>
+
+          <div class="avatar-picks">
+            <label class="avatar-pick">
+              <img v-if="profileForm.avatar1" :src="profileForm.avatar1" alt="" />
+              <span v-else class="pick-empty">头像 1<br />点击上传</span>
+              <input type="file" accept="image/*" @change="onAvatarPick(1, $event)" />
+            </label>
+            <label class="avatar-pick">
+              <img v-if="profileForm.avatar2" :src="profileForm.avatar2" alt="" />
+              <span v-else class="pick-empty">头像 2<br />点击上传</span>
+              <input type="file" accept="image/*" @change="onAvatarPick(2, $event)" />
+            </label>
+            <p class="avatar-tip">上传后会自动裁成 256px 正方形并压缩</p>
+          </div>
+
+          <label class="setting">
+            <span class="setting-label">每日情话（每行一句，按天轮换）</span>
+            <textarea v-model="profileForm.quotes" class="field" rows="5"></textarea>
+          </label>
+
+          <div class="settings-actions">
+            <button class="btn primary" type="button" :disabled="posting" @click="saveProfile">
+              保存设置
+            </button>
+            <span v-if="profileMessage" class="profile-message">{{ profileMessage }}</span>
+          </div>
+        </section>
+
+        <!-- 动态发布与列表 -->
+        <section class="composer glass enter" style="--d: 0.22s">
           <div class="composer-row">
             <select v-model="composerAuthor" class="field author" aria-label="发布身份">
               <option v-for="name in couple.names" :key="name" :value="name">{{ name }}</option>
@@ -270,6 +384,94 @@ function timeAgo(ts: number): string {
 .error {
   color: #fca5a5;
   font-size: 13px;
+}
+
+/* ---------- 空间设置 ---------- */
+.settings {
+  padding: 24px 26px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.08em;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.setting {
+  display: grid;
+  gap: 6px;
+}
+
+.setting-label {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.avatar-picks {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.avatar-pick {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  transition: border-color 0.2s;
+}
+
+.avatar-pick:hover {
+  border-color: var(--accent);
+}
+
+.avatar-pick img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-pick input {
+  display: none;
+}
+
+.pick-empty {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.5;
+}
+
+.avatar-tip {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-message {
+  font-size: 13px;
+  color: #6ee7b7;
 }
 
 .composer,

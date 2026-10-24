@@ -53,6 +53,15 @@ interface CoupleMomentRow {
   created_at: number
 }
 
+interface CoupleProfileRow {
+  name1: string
+  name2: string
+  avatar1: string
+  avatar2: string
+  anniversary: string
+  quotes: string
+}
+
 /** 在线判定阈值：PC 3 分钟、手机 10 分钟内有心跳即算在线 */
 const ONLINE_THRESHOLD: Record<string, number> = { pc: 3 * 60_000, phone: 10 * 60_000 }
 const DEFAULT_THRESHOLD = 10 * 60_000
@@ -65,7 +74,7 @@ function corsHeaders(env: Env, request: Request): Record<string, string> {
   const origin = request.headers.get('Origin') ?? ''
   const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
   const headers: Record<string, string> = {
-    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type,Authorization',
     'Access-Control-Max-Age': '86400',
   }
@@ -288,6 +297,45 @@ export default {
     // 口令校验（管理台登录用）
     if (path === '/api/couple/check' && request.method === 'GET') {
       return json({ ok: isCouple }, env, request, isCouple ? 200 : 401)
+    }
+
+    // 空间设置：读公开，写需口令（单行表）
+    if (path === '/api/couple/profile' && request.method === 'GET') {
+      const profile = await env.DB.prepare(
+        'SELECT name1, name2, avatar1, avatar2, anniversary, quotes FROM couple_profile WHERE id = 1',
+      ).first<CoupleProfileRow>()
+      return json({ profile: profile ?? null }, env, request)
+    }
+
+    if (path === '/api/couple/profile' && request.method === 'PUT') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as {
+        name1?: string
+        name2?: string
+        avatar1?: string
+        avatar2?: string
+        anniversary?: string
+        quotes?: string
+      } | null
+      if (!body || !body.anniversary?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.anniversary.trim())) {
+        return json({ error: '纪念日格式应为 YYYY-MM-DD' }, env, request, 400)
+      }
+      await env.DB.prepare(
+        `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+           name1 = ?1, name2 = ?2, avatar1 = ?3, avatar2 = ?4, anniversary = ?5, quotes = ?6`,
+      )
+        .bind(
+          body.name1?.trim() ?? '',
+          body.name2?.trim() ?? '',
+          body.avatar1?.trim() ?? '',
+          body.avatar2?.trim() ?? '',
+          body.anniversary.trim(),
+          body.quotes?.trim() ?? '',
+        )
+        .run()
+      return json({ ok: true }, env, request)
     }
 
     if (path === '/api/couple/moments' && request.method === 'GET') {
