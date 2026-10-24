@@ -18,7 +18,7 @@ Tangwz 的个人主页（参考 doulor.cn 的版式），单页静态应用，�
 - 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。
 - 布局是双栏（`App.vue` 的 grid）：左列 HeroCard + DevicePanel，右列 TimePanel + SiteList。**两列拉伸到同高、四边严格对齐（顶/底边坐标一致），列内 flex + space-between，高度差全部落进中缝（"中间可空，四边对齐"）**；卡片本身保持内容自然大小，不在卡内拉伸。正常桌面高度无滚动条，窄屏（<1024px）回退单列自然滚动，极简模式收成居中单列。新增卡片时把新卡放进高度较短的那一列，维持两列平衡。
 - 图标体系：全站一律**白色单色 SVG 图标**（品牌类用 simple-icons、通用类用 Material Design path），每个组件有自己的 iconMap 注册表（SocialLinks / SiteList / DevicePanel），配置里的 icon 字段只是 key——**别用 emoji 当图标**。
-- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 index.css）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性（不占用动画/过渡的 transform）。
+- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 index.css）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性（不占用动画/过渡的 transform）。站名下方有一道 SVG 签名飘线（pathLength=100 + dashoffset 描画动画，1.2s 时跟笔），改站名长度时留意飘线宽度是否匹配。
 - 入场动画体系（style.css 的 `.enter` / `.enter-blur` + `--d` 变量控制错峰）：rise-in 用于卡片/容器（不带 blur，避免和 backdrop-filter 叠加出渲染问题），rise-in-blur 用于文字（模糊消散）。**有 hover transform 的元素（磁贴、社交钮）必须动画包裹层（.cell），不能动画本体**，否则 fill-mode 会锁死 hover 位移；多动画元素（站名）要在一条 animation 声明里合并。时序：视频 0.1s 淡入 → 头像 0.15 → 站名 0.28 → 问候/标语 → 社交 0.54 → 两卡 0.62 → 磁贴 0.72 起每 0.06s 一个 → 页脚 0.85 → 极简按钮 0.95。
 - **SiteList 是无外壳的独立磁贴**：仿壁纸引擎样式——磨砂白玻璃方块、白色单色品牌图标在上、站名在下，`aspect-ratio: 1`；没有"网站列表"标题也没有卡片边框。别把它包回卡片、别用彩色字母块。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。

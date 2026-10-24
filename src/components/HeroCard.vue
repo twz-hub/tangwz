@@ -35,6 +35,23 @@ onMounted(async () => {
   <section class="hero">
     <div class="avatar enter-blur" style="--d: 0.15s" aria-hidden="true">T</div>
     <h1 class="name">{{ siteConfig.name }}</h1>
+    <!-- 签名飘线：入场时按笔画自我描绘，像落款收笔 -->
+    <svg class="name-flourish" viewBox="0 0 220 20" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="flourish-gradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#818cf8" />
+          <stop offset="0.5" stop-color="#e879f9" />
+          <stop offset="1" stop-color="#f472b6" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M6 13 C 48 20, 96 3, 132 8 C 166 12, 196 6, 214 11"
+        pathLength="100"
+        stroke="url(#flourish-gradient)"
+        stroke-width="3.5"
+        stroke-linecap="round"
+      />
+    </svg>
     <p class="greeting enter-blur" style="--d: 0.34s">{{ siteConfig.greeting }}</p>
     <p class="quote enter-blur" style="--d: 0.44s">「{{ quote }}」</p>
     <SocialLinks v-if="!minimal" class="hero-socials enter" style="--d: 0.54s" />
@@ -66,23 +83,25 @@ onMounted(async () => {
     0 12px 32px rgba(129, 140, 248, 0.5);
 }
 
-/* 艺术字：手写连笔字体（Pacifico）+ 渐变填充 + 流动光泽 + 柔光晕 */
+/* 艺术字：手写连笔（Pacifico）+ 液态渐变（内藏一道流动亮带）+ 双层景深光晕 */
 .name {
-  margin-top: 10px;
+  margin-top: 12px;
   font-family: 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive;
-  font-size: 44px;
+  font-size: 46px;
   font-weight: 400;
   line-height: 1.5;
   letter-spacing: 0;
   /* 独立 rotate 属性，不占用动画/过渡的 transform；微微倾斜更奔放 */
   rotate: -2deg;
   background: linear-gradient(
-    120deg,
-    #a5b4fc 0%,
-    #818cf8 22%,
-    #c084fc 45%,
-    #e879f9 65%,
-    #f472b6 82%,
+    115deg,
+    #c7d2fe 0%,
+    #a5b4fc 16%,
+    #818cf8 32%,
+    #c084fc 46%,
+    #e879f9 58%,
+    #f5f3ff 63%,
+    #f472b6 80%,
     #c4b5fd 100%
   );
   background-size: 220% 100%;
@@ -90,7 +109,8 @@ onMounted(async () => {
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.45));
+  filter: drop-shadow(0 1px 2px rgba(99, 102, 241, 0.35))
+    drop-shadow(0 8px 26px rgba(167, 139, 250, 0.42));
   /* 入场先模糊浮起（0.28s 进场），站定后渐变才开始流动 */
   animation:
     rise-in-blur 0.9s var(--ease-soft) 0.28s both,
@@ -100,6 +120,28 @@ onMounted(async () => {
 
 .name:hover {
   rotate: 0deg;
+}
+
+/* 签名飘线：随入场按笔画描出，之后静静躺在名字下 */
+.name-flourish {
+  display: block;
+  width: min(230px, 78%);
+  margin: -10px auto 0;
+  rotate: -2deg;
+  overflow: visible;
+}
+
+.name-flourish path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  filter: drop-shadow(0 0 6px rgba(167, 139, 250, 0.5));
+  animation: flourish-draw 1s var(--ease-soft) 1.2s forwards;
+}
+
+@keyframes flourish-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 @keyframes name-shine {
