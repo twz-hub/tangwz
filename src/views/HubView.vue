@@ -70,7 +70,6 @@ const quickLinks = [
           </div>
           <p class="profile-name">{{ profiles[0]!.name }}</p>
           <p class="profile-quote">「{{ profiles[0]!.quote }}」</p>
-          <p class="profile-go">进入主页 →</p>
         </RouterLink>
 
         <!-- 两张卡片之间的心，点了就去情侣空间 -->
@@ -97,7 +96,6 @@ const quickLinks = [
           </div>
           <p class="profile-name">{{ profiles[1]!.name }}</p>
           <p class="profile-quote">「{{ profiles[1]!.quote }}」</p>
-          <p class="profile-go">进入主页 →</p>
         </RouterLink>
       </div>
 
@@ -211,10 +209,6 @@ const quickLinks = [
     0 20px 52px rgba(2, 6, 23, 0.5);
 }
 
-.profile-card:hover .profile-go {
-  color: var(--accent);
-}
-
 .avatar {
   position: relative;
   width: 84px;
@@ -256,13 +250,6 @@ const quickLinks = [
   max-width: 240px;
   font-size: 13px;
   color: var(--text-dim);
-}
-
-.profile-go {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text-dim);
-  transition: color 0.2s;
 }
 
 /* 中间的心：跳动的粉色，点它去情侣空间 */
