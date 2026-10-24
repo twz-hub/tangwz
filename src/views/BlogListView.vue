@@ -184,17 +184,19 @@ const latestUpdate = computed(() => {
 
           <!-- 统计 -->
           <section class="stats glass enter" style="--d: 0.22s">
-            <div class="stat">
-              <span class="stat-num">{{ posts.length }}</span>
-              <span class="stat-label">文章</span>
-            </div>
-            <div class="stat">
-              <span class="stat-num">{{ allTags.length }}</span>
-              <span class="stat-label">标签</span>
-            </div>
-            <div class="stat">
-              <span class="stat-num">{{ runDays }}</span>
-              <span class="stat-label">运行天数</span>
+            <div class="stats-grid">
+              <div class="stat-cell">
+                <span class="stat-num">{{ posts.length }}</span>
+                <span class="stat-label">文章</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-num">{{ allTags.length }}</span>
+                <span class="stat-label">标签</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-num">{{ runDays }}</span>
+                <span class="stat-label">运行天数</span>
+              </div>
             </div>
           </section>
 
@@ -534,24 +536,29 @@ const latestUpdate = computed(() => {
 
 /* ---------- 统计 ---------- */
 .stats {
+  padding: 20px 22px;
+  display: grid;
+  gap: 14px;
+}
+
+.stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  padding: 20px 10px;
+  gap: 12px;
 }
 
-.stat {
+.stat-cell {
   display: grid;
   justify-items: center;
-  gap: 2px;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.stat:last-child {
-  border-right: none;
+  gap: 4px;
+  padding: 18px 14px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .stat-num {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
@@ -700,13 +707,9 @@ const latestUpdate = computed(() => {
     position: static;
   }
 
-  .stats {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 14px 0;
-  }
-
-  .stat:nth-child(2) {
-    border-right: none;
+  .stats-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
   }
 }
 </style>
