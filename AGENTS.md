@@ -8,7 +8,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 
 ## 架构与约定
 
-- **三层页面结构**：`/` 是共同主页（HubView，两人卡片门户 + 快捷入口，数据取 coupleConfig 和两个实例配置）；`/tangwz`、`/lixq` 是并列的个人主页（同一 HomeView 按 meta.profile 注入实例）。路由 meta.title 可覆盖 afterEach 的标题逻辑。
+- **三层页面结构**：`/` 是共同主页（HubView，两人卡片门户）；`/tangwz`、`/lixq` 是并列的个人主页（同一 HomeView 按 meta.profile 注入实例）。路由 meta.title 可覆盖 afterEach 的标题逻辑。
 - **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
@@ -18,6 +18,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
+- **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
 
 ## 样式与交互约定
