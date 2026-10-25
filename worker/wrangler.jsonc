@@ -1,9 +1,15 @@
 {
   // Tangwz API：设备状态 + 博客文章
-  // 首次部署：npx wrangler d1 create tangwz，把返回的 database_id 填到下面
   "name": "tangwz-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  // API 走自有子域（api.tangwz.cn 用户已有服务占用，用 srv）
+  "routes": [
+    {
+      "pattern": "srv.tangwz.cn",
+      "custom_domain": true
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

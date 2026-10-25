@@ -47,6 +47,14 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 未知路径走 catch-all 404（NotFoundView，meta.title '404'）；新增路由记得配 meta.title，否则标题回落到实例主页标题。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 
+## 部署（2026-10-25 已上线）
+
+- **线上地址**：https://www.tangwz.cn（Pages 项目 `tangwz`）；API 走 https://srv.tangwz.cn（Worker `tangwz-api` 的自定义域，`api` 子域被用户既有服务占用故用 srv；workers.dev 在国内被 DNS 污染不可用）。D1 database_id 已填在 wrangler.jsonc。
+- **构建产物 API 地址**：`.env.production`（gitignore 内）写 `VITE_API_BASE=https://srv.tangwz.cn`，改动后要重建部署 Pages。
+- **线上机密**：ADMIN_TOKEN（随机 32 位 hex，已告知用户）、TANGWZ_TOKEN=040610、LIXQ_TOKEN=040801、DEVICE_TOKENS（四个随机设备令牌，格式 `tangwz-pc:xxx,...`，已告知用户）——都在 Cloudflare secrets 里，本地看不到。
+- **部署命令**：改 Worker → `npm run deploy:api`；改前端 → `npm run deploy`（内部 build + pages deploy，需 `.env.production` 存在）。
+- **未完成**：裸域 tangwz.cn → www 的 301 跳转需要在 CF 控制台 Rules → Redirect Rules 手动建（wrangler OAuth 无 rulesets 权限）。
+
 ## 命令
 
 - `npm run dev` —— 前端开发服务器（5173）
