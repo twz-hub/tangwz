@@ -29,13 +29,15 @@ npm run dev        # 启动前端（端口 5173，已配置指向本地 API）
 
 ## 设备端心跳
 
+设备标识为 `{tangwz|lixq}-{pc|phone}`（两人各有电脑和手机），在 Cloudflare 的 `DEVICE_TOKENS` 里为每台设备配一个令牌，格式 `"tangwz-pc:令牌1,tangwz-phone:令牌2,lixq-pc:令牌3,lixq-phone:令牌4"`。
+
 Windows（任务计划程序，每 2 分钟）：
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri "https://<你的API域名>/api/heartbeat" -Headers @{ Authorization = "Bearer <pc设备令牌>" } -ContentType "application/json" -Body '{"battery": null, "charging": null}'
+Invoke-RestMethod -Method Post -Uri "https://<你的API域名>/api/heartbeat" -Headers @{ Authorization = "Bearer <设备令牌>" } -ContentType "application/json" -Body '{"battery": null, "charging": null}'
 ```
 
-Android：Tasker / MacroDroid 定时 HTTP POST 同上，body 可带 `{"battery": 80, "charging": true}`。
+Android：Tasker / MacroDroid 定时 HTTP POST 同上，body 可带 `{"battery": 80, "charging": true}`。心跳自动归属到对应人的主页（/tangwz 或 /lixq 的设备状态卡）。
 
 ## 部署到 Cloudflare
 
