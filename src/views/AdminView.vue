@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   adminDeletePost,
@@ -170,11 +170,6 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
   }
 }
 
-onMounted(() => {
-  if (token.value) void login(token.value)
-  loadSettingsForm()
-})
-
 async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
   if (!candidate) return
@@ -202,7 +197,63 @@ function logout(): void {
 function resetEditor(): void {
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'published' }
   message.value = ''
+  window.localStorage.removeItem(DRAFT_KEY)
 }
+
+// ---------- 写作辅助：Ctrl+S 保存 + 未发布草稿自动暂存（防误关丢稿） ----------
+const DRAFT_KEY = 'tangwz:post-draft'
+
+/** 有实质内容且未在编辑已发布文章时暂存；切换文章/发布成功后清除 */
+watch(
+  editing,
+  (value) => {
+    const hasBody = Boolean(value.title?.trim() || value.content_md?.trim())
+    if (hasBody && !value.slug) {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify(value))
+    }
+  },
+  { deep: true },
+)
+
+/** 进页面时若上次有没发出去的草稿，静默恢复 */
+function restoreDraft(): void {
+  const raw = window.localStorage.getItem(DRAFT_KEY)
+  if (!raw) return
+  try {
+    const draft = JSON.parse(raw) as Partial<PostFull>
+    if (draft.title?.trim() || draft.content_md?.trim()) {
+      editing.value = { ...draft, slug: '' }
+      message.value = '已恢复上次未发布的草稿'
+    }
+  } catch {
+    window.localStorage.removeItem(DRAFT_KEY)
+  }
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
+      void save('published')
+    } else {
+      message.value = '标题和内容齐了才能保存（Ctrl+S）'
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+  if (token.value) {
+    void login(token.value)
+    loadSettingsForm()
+  } else {
+    restoreDraft()
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown)
+})
 
 async function loadEditor(slug: string): Promise<void> {
   try {
@@ -230,6 +281,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
       status,
     })
     editing.value = { ...editing.value, slug: result.slug, status }
+    window.localStorage.removeItem(DRAFT_KEY)
     message.value = `已保存（${status === 'draft' ? '草稿' : '已发布'}）`
     posts.value = await adminListPosts(token.value)
   } catch (error) {

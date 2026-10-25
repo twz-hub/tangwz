@@ -289,6 +289,28 @@ select {
   animation: fresh-pulse 1.8s var(--ease-soft) both;
 }
 
+/* ---------- 骨架屏（数据加载中的占位微光） ---------- */
+@keyframes skeleton-sheen {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+
+.skeleton {
+  border-radius: 10px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.05) 38%,
+    rgba(255, 255, 255, 0.13) 50%,
+    rgba(255, 255, 255, 0.05) 62%
+  );
+  background-size: 220% 100%;
+  animation: skeleton-sheen 1.5s ease-in-out infinite;
+}
+
 /* ---------- 全局质感 ---------- */
 /* 玻璃风细滚动条 */
 ::-webkit-scrollbar {

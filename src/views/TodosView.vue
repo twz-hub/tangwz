@@ -154,7 +154,7 @@ function authorName(key: string): string {
         <!-- 待完成 -->
         <section class="group glass enter" style="--d: 0.22s">
           <h2 class="group-title">还没做的（{{ pending.length }}）</h2>
-          <p v-if="pending.length === 0" class="empty">都做完啦，再想点新花样。</p>
+          <EmptyState v-if="pending.length === 0" text="都做完啦，再想点新花样" />
           <ul class="todo-list">
             <li v-for="todo in pending" :key="todo.id" class="todo-item">
               <button

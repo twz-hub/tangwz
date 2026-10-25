@@ -13,6 +13,7 @@ import {
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
 import BackTop from '@/components/BackTop.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import Lightbox from '@/components/Lightbox.vue'
 
 const HEART_PATH =
@@ -285,8 +286,8 @@ function timeAgo(ts: number): string {
       <section v-reveal class="moments glass">
         <h2 class="moments-title">我们的动态</h2>
 
-        <p v-if="loadFailed" class="empty">动态加载失败，稍后再来看看。</p>
-        <p v-else-if="moments.length === 0" class="empty">还没有动态。</p>
+        <EmptyState v-if="loadFailed" text="动态加载失败，稍后再来看看" />
+        <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
         <ul v-else class="moment-list">
           <li v-for="moment in moments" :key="moment.id" class="moment spotlight">
             <div class="moment-head">

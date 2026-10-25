@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -264,9 +265,18 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               </span>
             </header>
 
-            <p v-if="loading" class="state">加载中…</p>
+            <div v-if="loading" class="post-list" aria-hidden="true">
+              <div v-for="n in 3" :key="n" class="post-card is-ghost">
+                <span class="skeleton sk-title"></span>
+                <span class="skeleton sk-line"></span>
+                <span class="skeleton sk-line is-short"></span>
+              </div>
+            </div>
             <p v-else-if="errorText" class="state">{{ errorText }}</p>
-            <p v-else-if="filteredPosts.length === 0" class="state">没有匹配的文章。</p>
+            <EmptyState
+              v-else-if="filteredPosts.length === 0"
+              :text="search || activeTag ? '没有匹配的文章，换个词试试' : '还没有文章——点左上角的站名进后台，写下第一篇吧'"
+            />
             <ul v-else class="post-list">
               <li v-for="(post, i) in filteredPosts" :key="post.slug">
                 <RouterLink
@@ -726,6 +736,28 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   background: var(--glass-hover);
   transform: translateY(-2px);
   box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
+}
+
+/* 加载中的骨架卡 */
+.post-card.is-ghost {
+  display: grid;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.sk-title {
+  width: 45%;
+  height: 16px;
+}
+
+.sk-line {
+  width: 92%;
+  height: 12px;
+}
+
+.sk-line.is-short {
+  width: 30%;
+  height: 11px;
 }
 
 .post-title {

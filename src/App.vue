@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted } from 'vue'
 
 import Backdrop from '@/components/Backdrop.vue'
+import ErrorBoundary from '@/components/ErrorBoundary.vue'
 import { loadSiteSettings } from '@/composables/useSiteSettings'
 
 // 系统设置（头像/公告等）在挂载时拉取，全站页面共享
@@ -28,9 +29,11 @@ onUnmounted(() => {
 
 <template>
   <Backdrop />
-  <RouterView v-slot="{ Component }">
-    <Transition name="page" mode="out-in">
-      <component :is="Component" />
-    </Transition>
-  </RouterView>
+  <ErrorBoundary>
+    <RouterView v-slot="{ Component }">
+      <Transition name="page" mode="out-in">
+        <component :is="Component" />
+      </Transition>
+    </RouterView>
+  </ErrorBoundary>
 </template>

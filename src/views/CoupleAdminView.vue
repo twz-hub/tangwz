@@ -474,8 +474,9 @@ function timeAgo(ts: number): string {
             v-model="composerContent"
             class="field"
             rows="3"
-            placeholder="记一点小事…（可直接粘贴截图、拖图片进来）"
-            @keyup.enter.exact="post"
+            placeholder="记一点小事…（粘贴截图、拖图都行，Ctrl+Enter 发布）"
+            @keydown.enter.ctrl.prevent="post"
+            @keydown.enter.meta.prevent="post"
             @paste="onComposerPaste"
           ></textarea>
           <div v-if="composerImages.length" class="image-strip">

@@ -36,7 +36,8 @@ async function poll(): Promise<void> {
   try {
     liveDevices.value = await fetchDeviceStatus()
   } catch {
-    /* 服务不可用/未配置时保持静态数据，静默降级 */
+    // 服务不可用：置空走 config 静态兜底（不能停在骨架屏）
+    liveDevices.value = []
   }
 }
 
@@ -85,10 +86,23 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 </script>
 
 <template>
-  <!-- 没有任何设备（配置为空数组且后端无数据）时整卡隐藏 -->
-  <section v-if="displayDevices.length > 0" class="devices glass">
+  <!-- 有设备可显示时整卡渲染：加载中（有兜底配置的主页）先出骨架，Lixq 无兜底则等数据 -->
+  <section
+    v-if="displayDevices.length > 0 || (liveDevices === null && siteConfig.devices.length > 0)"
+    class="devices glass"
+  >
     <h2 class="panel-title">设备状态</h2>
-    <ul class="device-list">
+    <!-- 首次拉取中的骨架占位 -->
+    <ul v-if="liveDevices === null" class="device-list" aria-hidden="true">
+      <li v-for="n in 2" :key="n" class="device is-ghost">
+        <span class="skeleton sk-icon"></span>
+        <span class="device-info">
+          <span class="skeleton sk-name"></span>
+          <span class="skeleton sk-note"></span>
+        </span>
+      </li>
+    </ul>
+    <ul v-else class="device-list">
       <li v-for="device in displayDevices" :key="device.name" class="device">
         <span class="device-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
@@ -141,6 +155,24 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 
 .device:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* 骨架占位行 */
+.sk-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.sk-name {
+  width: 110px;
+  height: 13px;
+}
+
+.sk-note {
+  width: 150px;
+  height: 11px;
+  margin-top: 6px;
 }
 
 .device-icon {

@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 
@@ -107,7 +108,7 @@ function timeAgo(ts: number): string {
         <h2 class="wall-title">全部留言（{{ messages.length }}）</h2>
         <p v-if="loading" class="empty">加载中…</p>
         <p v-else-if="loadFailed" class="empty">留言加载失败，稍后再来看看。</p>
-        <p v-else-if="messages.length === 0" class="empty">还没有留言，来做第一个吧。</p>
+        <EmptyState v-else-if="messages.length === 0" text="还没有留言，来做第一个吧" />
         <ul v-else class="message-list">
           <li
             v-for="(message, i) in messages"
