@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
@@ -98,6 +98,15 @@ function formatDate(ts: number): string {
 function formatTags(tags: string): string {
   return tags.split(',').map((t) => t.trim()).filter(Boolean).join(' / ')
 }
+
+/** 中文按字、英文按词的粗略阅读时长（分钟） */
+const readMinutes = computed(() => {
+  if (!post.value) return 0
+  const text = post.value.content_md.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/[#*`>\-\[\]]/g, ' ')
+  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length
+  const words = (text.replace(/[\u4e00-\u9fff]/g, ' ').match(/[a-zA-Z0-9]+/g) ?? []).length
+  return Math.max(1, Math.round((cjk + words * 1.8) / 400))
+})
 </script>
 
 <template>
@@ -117,6 +126,8 @@ function formatTags(tags: string): string {
               <span class="meta-dot" aria-hidden="true">·</span>
               <span>{{ formatTags(post.tags) }}</span>
             </template>
+            <span class="meta-dot" aria-hidden="true">·</span>
+            <span>约 {{ readMinutes }} 分钟</span>
           </p>
         </header>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->

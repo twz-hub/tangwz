@@ -126,7 +126,7 @@ onUnmounted(() => {
 }
 
 .lb-close {
-  top: 22px;
+  top: calc(22px + env(safe-area-inset-top, 0px));
   right: 26px;
 }
 
@@ -149,7 +149,7 @@ onUnmounted(() => {
 
 .lb-count {
   position: absolute;
-  bottom: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   font-size: 13px;

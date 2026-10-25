@@ -57,7 +57,7 @@ function backToTop(): void {
 .back-top {
   position: fixed;
   right: 26px;
-  bottom: 30px;
+  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
   z-index: 50;
   width: 44px;
   height: 44px;
