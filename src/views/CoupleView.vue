@@ -12,6 +12,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import Lightbox from '@/components/Lightbox.vue'
 
 const HEART_PATH =
   'M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z'
@@ -164,6 +165,13 @@ const dateDisplays = computed<DateDisplay[]>(() => {
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
 const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
 
+// ---------- 图片查看器 ----------
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
+
+function openLightbox(images: string[], index: number): void {
+  lightbox.value = { images, index }
+}
+
 function timeAgo(ts: number): string {
   const minutes = Math.max(0, Math.floor((now.value.getTime() - ts) / 60_000))
   if (minutes < 1) return '刚刚'
@@ -244,9 +252,8 @@ function timeAgo(ts: number): string {
               <a
                 v-for="(img, i) in moment.images"
                 :key="i"
-                :href="img"
-                target="_blank"
-                rel="noopener"
+                href="#"
+                @click.prevent="openLightbox(moment.images, i)"
               >
                 <img :src="img" alt="" loading="lazy" />
               </a>
@@ -283,6 +290,13 @@ function timeAgo(ts: number): string {
           </li>
         </ul>
       </section>
+
+      <Lightbox
+        v-if="lightbox"
+        :images="lightbox.images"
+        :index="lightbox.index"
+        @close="lightbox = null"
+      />
     </main>
   </div>
 </template>

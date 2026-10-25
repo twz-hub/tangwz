@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
 import HubView from '@/views/HubView.vue'
+import NotFoundView from '@/views/NotFoundView.vue'
 import { resolveProfile } from '@/composables/useSiteConfig'
 
 export const router = createRouter({
@@ -20,6 +21,8 @@ export const router = createRouter({
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue'), meta: { title: '情侣空间管理' } },
     { path: '/love', name: 'love', component: () => import('@/views/CoupleView.vue'), meta: { title: '情侣空间' } },
     { path: '/todos', name: 'todos', component: () => import('@/views/TodosView.vue'), meta: { title: '想做的事' } },
+    // 兜底 404：未知路径给一个友好的迷路页
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: '404' } },
   ],
   scrollBehavior: () => ({ top: 0 }),
 })

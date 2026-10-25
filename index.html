@@ -22,14 +22,6 @@
   </head>
   <body>
     <div id="app"></div>
-    <script>
-      // 临时调试：捕获全局错误（定位 /lixq 白屏用，之后移除）
-      window.__errors = []
-      window.addEventListener('error', (e) => window.__errors.push(String(e.message)))
-      window.addEventListener('unhandledrejection', (e) =>
-        window.__errors.push('rejection: ' + String(e.reason && e.reason.stack ? e.reason.stack : e.reason)),
-      )
-    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

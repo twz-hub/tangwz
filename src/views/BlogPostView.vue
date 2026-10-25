@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
 import { fetchPost, type PostFull } from '@/lib/api'
+import Lightbox from '@/components/Lightbox.vue'
 
 const route = useRoute()
 const post = ref<PostFull | null>(null)
@@ -12,6 +13,14 @@ const loading = ref(true)
 const errorText = ref('')
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+// 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
+const defaultImageRender = md.renderer.rules.image
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  tokens[idx].attrSet('loading', 'lazy')
+  return defaultImageRender
+    ? defaultImageRender(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options)
+}
 
 onMounted(async () => {
   try {
@@ -23,6 +32,43 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+// ---------- 文内图片点击放大（Lightbox） ----------
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
+
+function onMarkdownClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement
+  if (target.tagName !== 'IMG') return
+  const src = target.getAttribute('src')
+  if (!src) return
+  const images = Array.from(document.querySelectorAll('.markdown img'))
+    .map((img) => img.getAttribute('src'))
+    .filter((s): s is string => Boolean(s))
+  lightbox.value = { images, index: Math.max(0, images.indexOf(src)) }
+}
+
+// ---------- 回到顶部 ----------
+const topSentinel = ref<HTMLElement>()
+const showTop = ref(false)
+let topObserver: IntersectionObserver | undefined
+
+// 顶部哨兵离开视口 = 已向下滚。用 IntersectionObserver 而不是 scroll 事件：
+// 部分内嵌浏览器不为程序化滚动派发 scroll 事件，观察器不受影响。
+onMounted(() => {
+  if (!topSentinel.value) return
+  topObserver = new IntersectionObserver(([entry]) => {
+    showTop.value = !entry.isIntersecting
+  })
+  topObserver.observe(topSentinel.value)
+})
+
+onUnmounted(() => {
+  topObserver?.disconnect()
+})
+
+function backToTop(): void {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
 function formatDate(ts: number): string {
   const d = new Date(ts)
@@ -36,6 +82,7 @@ function formatTags(tags: string): string {
 
 <template>
   <div class="post-page">
+    <div ref="topSentinel" class="top-sentinel" aria-hidden="true"></div>
     <main class="container">
       <RouterLink class="back enter" to="/blog">← 返回 Blog</RouterLink>
 
@@ -54,8 +101,30 @@ function formatTags(tags: string): string {
           </p>
         </header>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
-        <div class="markdown" v-html="md.render(post.content_md)"></div>
+        <div class="markdown" v-html="md.render(post.content_md)" @click="onMarkdownClick"></div>
       </article>
+
+      <Lightbox
+        v-if="lightbox"
+        :images="lightbox.images"
+        :index="lightbox.index"
+        @close="lightbox = null"
+      />
+
+      <!-- 回到顶部：滚过一屏后出现 -->
+      <Transition name="top-btn">
+        <button
+          v-if="showTop"
+          class="back-top"
+          type="button"
+          aria-label="回到顶部"
+          @click="backToTop"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5M5 12l7-7 7 7" />
+          </svg>
+        </button>
+      </Transition>
     </main>
   </div>
 </template>
@@ -202,6 +271,60 @@ function formatTags(tags: string): string {
 .markdown :deep(img) {
   max-width: 100%;
   border-radius: 12px;
+  cursor: zoom-in;
+}
+
+/* ---------- 回到顶部 ---------- */
+.top-sentinel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.back-top {
+  position: fixed;
+  right: 26px;
+  bottom: 30px;
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  color: var(--text-normal);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 10px 26px rgba(2, 6, 23, 0.45);
+  transition:
+    background 0.2s,
+    color 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.back-top:hover {
+  background: rgba(129, 140, 248, 0.25);
+  color: var(--text-strong);
+  transform: translateY(-3px);
+}
+
+.top-btn-enter-active,
+.top-btn-leave-active {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s var(--ease-spring);
+}
+
+.top-btn-enter-from,
+.top-btn-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
 }
 
 .markdown :deep(hr) {

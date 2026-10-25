@@ -43,6 +43,8 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
 - **日期输入统一用 `components/DatePicker.vue`**：原生 `input[type=date]` 的显示格式跟浏览器区域走（2026/10/26），改不了文字——DatePicker 把它藏在底下，表面渲染"2026 年 10 月 26 日"，点击 `showPicker()` 唤起原生日历；从父组件传 `class="field"`/`"field is-compact"` 接管样式（组件根会继承父作用域 id）。
 - **图片入库路线**：照片/截图一律 `utils.fileToPhotoDataUrl` 等比压成 JPEG data URL（≤350KB）直接嵌进 D1（动态 images 列 / 博客正文 Markdown `![](data:...)`），发布端支持选图、粘贴截图（ClipboardEvent clipboardData.files）、拖拽（DragEvent dataTransfer.files）三种入口；博客正文服务端兜底 ≤1.5MB（D1 单行 2MB 上限）。头像仍走 `fileToSquircleDataUrl` 居中裁剪。
+- **图片查看器统一用 `components/Lightbox.vue`**（暗色蒙层、ESC/点蒙层关、左右键与箭头切换、锁定背景滚动）：/love 动态图和博客文内图都已接入；博客正文图片经 markdown-it renderer 加 `loading="lazy"` 且 cursor: zoom-in。文章页回到顶部按钮用 IntersectionObserver 顶部哨兵（不是 scroll 事件——部分内嵌浏览器不为程序化滚动派发 scroll，且无渲染帧时 rAF/IO 回调会挂起，自动化验证需先截图强制渲染一帧）。
+- 未知路径走 catch-all 404（NotFoundView，meta.title '404'）；新增路由记得配 meta.title，否则标题回落到实例主页标题。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 
 ## 命令
