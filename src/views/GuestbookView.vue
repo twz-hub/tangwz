@@ -72,13 +72,6 @@ function timeAgo(ts: number): string {
 
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s">
-        <input
-          v-model="nickname"
-          class="field"
-          type="text"
-          maxlength="20"
-          placeholder="怎么称呼你？（留空就是匿名）"
-        />
         <textarea
           v-model="content"
           class="field"
@@ -87,7 +80,14 @@ function timeAgo(ts: number): string {
           placeholder="写点什么…"
           @keyup.enter.exact="submit"
         ></textarea>
-        <div class="composer-foot">
+        <div class="form-row">
+          <input
+            v-model="nickname"
+            class="field"
+            type="text"
+            maxlength="20"
+            placeholder="怎么称呼你？（留空就是匿名）"
+          />
           <span class="count">{{ content.length }}/500</span>
           <button class="btn primary" type="button" :disabled="posting" @click="submit">
             发布留言
@@ -200,13 +200,9 @@ textarea.field {
   line-height: 1.7;
 }
 
-.composer-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
 .count {
+  align-self: center;
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;

@@ -122,8 +122,20 @@ interface DateDisplay {
 const dateDisplays = computed<DateDisplay[]>(() => {
   const today = new Date(now.value)
   today.setHours(0, 0, 0, 0)
-  return dates.value
-    .map((item) => {
+  // 恋爱纪念日与"在一起天数"同源（anniversary），自动倒数、无需手动添加
+  const a = anniversary.value
+  let annivNext = new Date(today.getFullYear(), a.getMonth(), a.getDate())
+  if (annivNext < today) annivNext = new Date(today.getFullYear() + 1, a.getMonth(), a.getDate())
+  const annivDays = Math.round((annivNext.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+  const anniversaryEntry: DateDisplay = {
+    title: '恋爱纪念日',
+    date: `${a.getMonth() + 1}月${a.getDate()}日`,
+    label: annivDays === 0 ? '就是今天！' : `还有 ${annivDays} 天`,
+    sortKey: annivDays,
+  }
+  return [
+    anniversaryEntry,
+    ...dates.value.map((item) => {
       const [y, m, d] = item.date.split('-').map(Number)
       if (item.repeat) {
         let next = new Date(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
@@ -145,8 +157,8 @@ const dateDisplays = computed<DateDisplay[]>(() => {
         return { title: item.title, date: item.date, label: `还有 ${days} 天`, sortKey: days }
       }
       return { title: item.title, date: item.date, label: `已过去 ${-days} 天`, sortKey: 99_999 + -days }
-    })
-    .sort((a, b) => a.sortKey - b.sortKey)
+    }),
+  ].sort((a, b) => a.sortKey - b.sortKey)
 })
 
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
@@ -232,11 +244,10 @@ function timeAgo(ts: number): string {
         </ul>
       </section>
 
-      <!-- 纪念日倒数 -->
+      <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
       <section class="dates glass enter" style="--d: 0.84s">
         <h2 class="moments-title">纪念日</h2>
-        <p v-if="dateDisplays.length === 0" class="empty">还没有纪念日，去管理台添加吧。</p>
-        <ul v-else class="date-list">
+        <ul class="date-list">
           <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row">
             <span class="date-title">{{ item.title }}</span>
             <span class="date-info">{{ item.date }}</span>

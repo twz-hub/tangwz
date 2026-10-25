@@ -22,7 +22,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
 - **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像各自只能写自己的（Lixq 口令写 tangwz_avatar 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像上传框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
 - **想做的事（/todos）**：couple_todos 表，全部接口需口令（页面有口令门，双人各自口令，条目归属作者、只能管理自己的）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
-- **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需口令，条目归属作者）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 展示按临近排序，管理在 /admin/love 的两个区块（各自只管理自己的）。
+- **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需口令，条目归属作者）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 纪念日列表**第一项恒为"恋爱纪念日"**——由 couple_profile.anniversary 自动推导（和"在一起天数"同源同步，改空间设置里的日期两边一起变），用户手动添加的生日/节日排在后面按临近排序；管理在 /admin/love 的两个区块（各自只管理自己的）。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
 
 ## 样式与交互约定
@@ -40,6 +40,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 index.css）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性（不占用动画/过渡的 transform）。站名下方有一道 SVG 签名飘线（pathLength=100 + dashoffset 描画动画，1.2s 时跟笔），改站名长度时留意飘线宽度是否匹配。
 - 入场动画体系（style.css 的 `.enter` / `.enter-blur` + `--d` 变量控制错峰）：rise-in 用于卡片/容器（不带 blur，避免和 backdrop-filter 叠加出渲染问题），rise-in-blur 用于文字（模糊消散）。**有 hover transform 的元素（磁贴、社交钮）必须动画包裹层（.cell），不能动画本体**，否则 fill-mode 会锁死 hover 位移；多动画元素（站名）要在一条 animation 声明里合并。时序：视频 0.1s 淡入 → 头像 0.15 → 站名 0.28 → 标语 0.34 → 社交 0.54 → 两卡 0.62 → 磁贴 0.72 起每 0.06s 一个 → 页脚 0.85 → 极简按钮 0.95。
 - **SiteList 是无外壳的独立磁贴**：仿壁纸引擎样式——磨砂白玻璃方块、白色单色品牌图标在上、站名在下，`aspect-ratio: 1`；没有"网站列表"标题也没有卡片边框。别把它包回卡片、别用彩色字母块。
+- **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 
 ## 命令

@@ -138,14 +138,16 @@ function authorName(key: string): string {
 
         <!-- 添加 -->
         <section class="composer glass enter" style="--d: 0.16s">
-          <input
-            v-model="content"
-            class="field"
-            maxlength="100"
-            placeholder="想去做什么？比如：一起去看一次极光"
-            @keyup.enter="add"
-          />
-          <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
+          <div class="form-row">
+            <input
+              v-model="content"
+              class="field"
+              maxlength="100"
+              placeholder="想去做什么？比如：一起去看一次极光"
+              @keyup.enter="add"
+            />
+            <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
+          </div>
         </section>
         <p v-if="composerError" class="error enter">{{ composerError }}</p>
 
@@ -275,13 +277,9 @@ function authorName(key: string): string {
 
 .composer {
   padding: 18px 20px;
-  display: flex;
-  gap: 10px;
 }
 
 .field {
-  flex: 1;
-  min-width: 0;
   padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);

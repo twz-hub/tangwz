@@ -162,6 +162,81 @@ select {
   animation-delay: var(--d, 0s);
 }
 
+/* ---------- 表单行（全站统一）：输入 + 附加控件 + 主按钮一行排开 ----------
+ * <div class="form-row"> 内放 .field（自动 flex:1）、.field.is-compact（定宽，
+ * 如日期）、.check-chip（勾选开关）、.btn —— 所有子项默认等高对齐。 */
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.form-row .field {
+  flex: 1;
+  min-width: 160px;
+  width: auto;
+}
+
+.form-row .field.is-compact {
+  flex: 0 0 auto;
+  width: 160px;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.form-row.end {
+  justify-content: flex-end;
+}
+
+/* 勾选开关 chip：隐藏原生框，点整体切换，选中点亮品牌色圆点 */
+.check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(2, 6, 23, 0.25);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.35),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
+  font-size: 13.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.check-chip input {
+  display: none;
+}
+
+.check-chip .dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  transition:
+    background 0.25s,
+    border-color 0.25s,
+    box-shadow 0.25s;
+}
+
+.check-chip.on {
+  color: var(--text-strong);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.check-chip.on .dot {
+  border-color: transparent;
+  background: linear-gradient(145deg, #818cf8, #6366f1);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.5);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

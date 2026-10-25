@@ -340,12 +340,13 @@ function timeAgo(ts: number): string {
         <!-- 纪念日管理 -->
         <section class="manage glass enter" style="--d: 0.22s">
           <h2 class="section-title">纪念日管理</h2>
-          <div class="row-form">
+          <p class="section-hint">恋爱纪念日跟随空间设置里的「在一起的日子」自动倒数，这里添加生日、节日等其他日子</p>
+          <div class="form-row">
             <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" />
-            <input v-model="dateForm.date" class="field date" type="date" />
-            <label class="repeat-label">
+            <input v-model="dateForm.date" class="field is-compact" type="date" />
+            <label class="check-chip" :class="{ on: dateForm.repeat }">
               <input v-model="dateForm.repeat" type="checkbox" />
-              每年
+              <span class="dot" aria-hidden="true"></span>每年
             </label>
             <button class="btn primary" type="button" @click="addDate">添加</button>
           </div>
@@ -363,7 +364,7 @@ function timeAgo(ts: number): string {
         <!-- 心愿清单管理（只显示自己添加的） -->
         <section class="manage glass enter" style="--d: 0.28s">
           <h2 class="section-title">心愿清单（{{ myWishes.filter((w) => w.done).length }}/{{ myWishes.length }} 已实现）</h2>
-          <div class="row-form">
+          <div class="form-row">
             <input v-model="wishForm" class="field" placeholder="许一个愿" @keyup.enter="addWish" />
             <button class="btn primary" type="button" @click="addWish">添加</button>
           </div>
@@ -385,11 +386,6 @@ function timeAgo(ts: number): string {
 
         <!-- 动态发布与列表（作者 = 登录身份） -->
         <section class="composer glass enter" style="--d: 0.34s">
-          <div class="composer-row">
-            <button class="btn primary" type="button" :disabled="posting" @click="post">
-              发布
-            </button>
-          </div>
           <textarea
             v-model="composerContent"
             class="field"
@@ -397,6 +393,11 @@ function timeAgo(ts: number): string {
             placeholder="记一点小事…"
             @keyup.enter.exact="post"
           ></textarea>
+          <div class="form-row end">
+            <button class="btn primary" type="button" :disabled="posting" @click="post">
+              发布
+            </button>
+          </div>
           <p v-if="composerError" class="error">{{ composerError }}</p>
         </section>
 
@@ -621,32 +622,6 @@ function timeAgo(ts: number): string {
   align-content: start;
 }
 
-.row-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.row-form .field {
-  flex: 1;
-  min-width: 140px;
-  width: auto;
-}
-
-.row-form .date {
-  flex: 0 0 auto;
-}
-
-.repeat-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-normal);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
 .manage-list {
   list-style: none;
   display: grid;
@@ -696,17 +671,6 @@ function timeAgo(ts: number): string {
   display: grid;
   gap: 12px;
   align-content: start;
-}
-
-.composer-row {
-  display: flex;
-  gap: 10px;
-}
-
-.composer-row .author {
-  flex: 1;
-  appearance: none;
-  cursor: pointer;
 }
 
 .field {
