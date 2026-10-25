@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
@@ -31,7 +31,49 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  await decorateCodeBlocks()
 })
+
+// ---------- 代码块复制按钮（v-html 渲染后手动装饰） ----------
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // 非安全上下文兜底
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  }
+}
+
+async function decorateCodeBlocks(): Promise<void> {
+  await nextTick()
+  document.querySelectorAll('.markdown pre').forEach((pre) => {
+    if (pre.querySelector('.code-copy')) return
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'code-copy'
+    btn.textContent = '复制'
+    btn.addEventListener('click', async () => {
+      const code = pre.querySelector('code')?.textContent ?? ''
+      const ok = await copyText(code)
+      btn.textContent = ok ? '已复制' : '复制失败'
+      btn.classList.toggle('is-done', ok)
+      window.setTimeout(() => {
+        btn.textContent = '复制'
+        btn.classList.remove('is-done')
+      }, 1600)
+    })
+    pre.appendChild(btn)
+  })
+}
 
 // ---------- 文内图片点击放大（Lightbox） ----------
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
@@ -253,6 +295,7 @@ function formatTags(tags: string): string {
 }
 
 .markdown :deep(pre) {
+  position: relative;
   margin: 16px 0;
   padding: 16px 18px;
   background: rgba(2, 6, 23, 0.5);
@@ -260,6 +303,42 @@ function formatTags(tags: string): string {
   border-radius: 12px;
   overflow-x: auto;
   line-height: 1.7;
+}
+
+/* 代码块右上角复制按钮（v-html 后 JS 装饰） */
+.markdown :deep(.code-copy) {
+  position: sticky;
+  float: right;
+  top: 0;
+  margin: -4px -6px 0 12px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    color 0.2s,
+    background 0.2s;
+}
+
+.markdown :deep(pre:hover .code-copy),
+.markdown :deep(.code-copy:focus-visible),
+.markdown :deep(.code-copy.is-done) {
+  opacity: 1;
+}
+
+.markdown :deep(.code-copy:hover) {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.markdown :deep(.code-copy.is-done) {
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.4);
 }
 
 .markdown :deep(pre code) {

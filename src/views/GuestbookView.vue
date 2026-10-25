@@ -8,7 +8,7 @@ const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
 
-const nickname = ref('')
+const nickname = ref(localStorage.getItem('tangwz:gb-nick') ?? '')
 const content = ref('')
 const posting = ref(false)
 const composerError = ref('')
@@ -41,6 +41,8 @@ async function submit(): Promise<void> {
   try {
     await postGuestbook(nickname.value, content.value)
     content.value = ''
+    // 记住昵称，下次路过不用再填
+    localStorage.setItem('tangwz:gb-nick', nickname.value.trim())
     messages.value = await fetchGuestbook()
   } catch (error) {
     composerError.value = error instanceof Error ? error.message : '发布失败'
