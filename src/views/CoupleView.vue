@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
-  coupleListMoments,
+  coupleListMomentsPaged,
   fetchCoupleDates,
   fetchCoupleProfile,
   fetchCoupleWishes,
@@ -88,9 +88,27 @@ const todayQuote = computed(() => {
   return quotes.value[dayOfYear % quotes.value.length]
 })
 
-// ---------- 动态（公开只读；写入在 /admin/love 管理台） ----------
+// ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
 const moments = ref<CoupleMoment[]>([])
 const loadFailed = ref(false)
+const PAGE_SIZE = 20
+const hasMore = ref(false)
+const loadingMore = ref(false)
+
+async function loadMoreMoments(): Promise<void> {
+  const oldest = moments.value[moments.value.length - 1]?.id
+  if (!oldest) return
+  loadingMore.value = true
+  try {
+    const older = await coupleListMomentsPaged(PAGE_SIZE, oldest)
+    moments.value.push(...older)
+    hasMore.value = older.length === PAGE_SIZE
+  } catch {
+    /* 翻页失败静默，按钮还在可重试 */
+  } finally {
+    loadingMore.value = false
+  }
+}
 
 // ---------- 纪念日与心愿 ----------
 const dates = ref<CoupleDate[]>([])
@@ -100,12 +118,13 @@ onMounted(async () => {
   try {
     const [p, list, dateList, wishList] = await Promise.all([
       fetchCoupleProfile(),
-      coupleListMoments(),
+      coupleListMomentsPaged(PAGE_SIZE),
       fetchCoupleDates(),
       fetchCoupleWishes(),
     ])
     if (p) profile.value = p
     moments.value = list
+    hasMore.value = list.length === PAGE_SIZE
     dates.value = dateList
     wishes.value = wishList
   } catch {
@@ -261,6 +280,11 @@ function timeAgo(ts: number): string {
             </div>
           </li>
         </ul>
+        <div v-if="hasMore" class="load-more">
+          <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMoreMoments">
+            {{ loadingMore ? '加载中…' : '加载更早的动态' }}
+          </button>
+        </div>
       </section>
 
       <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
@@ -565,6 +589,30 @@ function timeAgo(ts: number): string {
 
 .moment-images a:hover img {
   transform: scale(1.04);
+}
+
+/* ---------- 加载更早的动态 ---------- */
+.load-more {
+  display: flex;
+  justify-content: center;
+}
+
+.btn.ghost {
+  padding: 9px 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  color: var(--text-normal);
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--glass-hover);
+  color: var(--text-strong);
+  transform: translateY(-1px);
 }
 
 /* ---------- 纪念日 ---------- */

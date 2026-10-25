@@ -210,8 +210,12 @@ async function addDate(): Promise<void> {
 }
 
 async function removeDate(id: number): Promise<void> {
-  await coupleDeleteDate(token.value, id)
-  await loadDatesWishes()
+  try {
+    await coupleDeleteDate(token.value, id)
+    await loadDatesWishes()
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '删除失败'
+  }
 }
 
 async function addWish(): Promise<void> {
@@ -227,13 +231,21 @@ async function addWish(): Promise<void> {
 }
 
 async function toggleWish(id: number): Promise<void> {
-  await coupleToggleWish(token.value, id)
-  await loadDatesWishes()
+  try {
+    await coupleToggleWish(token.value, id)
+    await loadDatesWishes()
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '操作失败'
+  }
 }
 
 async function removeWish(id: number): Promise<void> {
-  await coupleDeleteWish(token.value, id)
-  await loadDatesWishes()
+  try {
+    await coupleDeleteWish(token.value, id)
+    await loadDatesWishes()
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '删除失败'
+  }
 }
 
 onMounted(async () => {

@@ -212,6 +212,20 @@ export async function coupleListMoments(): Promise<CoupleMoment[]> {
   return data.moments
 }
 
+/** 分页拉动态（/love 用）：首页 limit 条，向后翻用 before_id = 上一页最小 id */
+export async function coupleListMomentsPaged(
+  limit = 20,
+  beforeId?: number,
+): Promise<CoupleMoment[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (beforeId) params.set('before_id', String(beforeId))
+  const data = await fetchJson<{ moments: CoupleMoment[] }>(
+    `${API_BASE}/api/couple/moments?${params}`,
+    8000,
+  )
+  return data.moments
+}
+
 /** images：0~4 张 data URL（前端已压缩），内容和图片至少一样 */
 export async function coupleCreateMoment(
   token: string,

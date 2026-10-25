@@ -242,12 +242,14 @@ function safeParseImages(raw: string | null | undefined): string[] {
 }
 
 function slugify(title: string): string {
+  // 只保留 ASCII 字母数字（中文标题生成不出合法 slug，剥掉后用时间戳兜底），
+  // 汉字不转写：URL 百分号编码太丑，不如短随机串
   const base = title
     .trim()
     .toLowerCase()
-    .replace(/[^\p{Letter}\p{Number}]+/gu, '-')
+    .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-  return base || `post-${Date.now()}`
+  return base || `post-${Date.now().toString(36)}`
 }
 
 export default {
@@ -383,9 +385,20 @@ export default {
       }
       const author = await manageAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const slug = (body.slug?.trim() || slugify(body.title)).toLowerCase()
+      const wantedSlug = body.slug?.trim() ?? ''
+      let slug = (wantedSlug || slugify(body.title)).toLowerCase()
       if (!/^[a-z0-9-]+$/.test(slug)) {
         return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
+      }
+      // 自动生成的 slug 撞车时加随机尾缀，避免 upsert 语义覆盖掉旧文
+      if (!wantedSlug) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const clash = await env.DB.prepare('SELECT id FROM posts WHERE slug = ?1')
+            .bind(slug)
+            .first<{ id: number }>()
+          if (!clash) break
+          slug = `${slug}-${Math.random().toString(36).slice(2, 6)}`
+        }
       }
       const status = body.status === 'draft' ? 'draft' : 'published'
       const summary = body.summary?.trim() ?? ''
@@ -498,9 +511,20 @@ export default {
 
     // ---------- 情侣动态：读公开，写入作者 = 令牌身份 ----------
     if (path === '/api/couple/moments' && request.method === 'GET') {
+      // 分页：?limit=20&before_id=<上一页最后一条id>；不带参数保持旧行为（最近 200 条）
+      const limitParam = Number(url.searchParams.get('limit') ?? '')
+      const beforeParam = Number(url.searchParams.get('before_id') ?? '')
+      const limit =
+        Number.isFinite(limitParam) && limitParam > 0 ? Math.min(100, Math.floor(limitParam)) : 200
+      const beforeId =
+        Number.isFinite(beforeParam) && beforeParam > 0 ? Math.floor(beforeParam) : null
       const { results } = await env.DB.prepare(
-        'SELECT id, author, content, images, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
-      ).all<CoupleMomentRow>()
+        beforeId
+          ? 'SELECT id, author, content, images, created_at FROM couple_moments WHERE id < ?1 ORDER BY id DESC LIMIT ?2'
+          : 'SELECT id, author, content, images, created_at FROM couple_moments ORDER BY id DESC LIMIT ?1',
+      )
+        .bind(...(beforeId ? [beforeId, limit] : [limit]))
+        .all<CoupleMomentRow>()
       return json(
         {
           moments: (results ?? []).map((r) => ({
