@@ -167,8 +167,12 @@ async function tokenEquals(actual: string, expected: string): Promise<boolean> {
   return crypto.subtle.timingSafeEqual(a, b)
 }
 
-async function isAdmin(request: Request, env: Env): Promise<boolean> {
-  return tokenEquals(bearer(request), env.ADMIN_TOKEN)
+/** 后台管理权限：管理令牌或任一情侣口令（两个人都有后台权限，内容归属各自独立） */
+async function hasManageAccess(request: Request, env: Env): Promise<boolean> {
+  const token = bearer(request)
+  if (await tokenEquals(token, env.ADMIN_TOKEN)) return true
+  if (await tokenEquals(token, env.TANGWZ_TOKEN)) return true
+  return tokenEquals(token, env.LIXQ_TOKEN)
 }
 
 /** 情侣双人令牌 → 作者身份；无效返回 null */
@@ -291,7 +295,7 @@ export default {
       )
         .bind(slug)
         .first<PostRow>()
-      if (!post || (post.status !== 'published' && !(await isAdmin(request, env)))) {
+      if (!post || (post.status !== 'published' && !(await hasManageAccess(request, env)))) {
         return json({ error: 'not found' }, env, request, 404)
       }
       return json({ post }, env, request)
@@ -299,7 +303,7 @@ export default {
 
     // ---------- 后台：文章管理 ----------
     if (path === '/api/admin/posts' && request.method === 'GET') {
-      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const { results } = await env.DB.prepare(
         `SELECT slug, title, summary, tags, status, created_at, updated_at FROM posts
          ORDER BY updated_at DESC`,
@@ -308,7 +312,7 @@ export default {
     }
 
     if (path === '/api/admin/posts' && request.method === 'POST') {
-      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const body = (await request.json().catch(() => null)) as {
         slug?: string
         title?: string
@@ -350,7 +354,7 @@ export default {
 
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
     if (adminSlugMatch && request.method === 'DELETE') {
-      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = decodeURIComponent(adminSlugMatch[1])
       await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
       return json({ ok: true }, env, request)
@@ -617,7 +621,7 @@ export default {
 
     const gbIdMatch = path.match(/^\/api\/guestbook\/(\d+)$/)
     if (gbIdMatch && request.method === 'DELETE') {
-      if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
         .bind(Number(gbIdMatch[1]))
         .run()
