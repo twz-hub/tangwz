@@ -38,6 +38,8 @@ onMounted(() => {
     <div class="blob blob-b" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-c" :class="{ 'is-dim': hasMedia }"></div>
     <div class="noise" :class="{ 'is-faint': hasMedia }"></div>
+    <!-- 四角轻压暗，把视线收进画面中心，卡片更有"浮"的纵深 -->
+    <div class="vignette"></div>
   </div>
 </template>
 
@@ -127,6 +129,12 @@ onMounted(() => {
   inset: 0;
   opacity: 0.05;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 42%, transparent 52%, rgba(2, 6, 23, 0.42) 100%);
 }
 
 @keyframes drift-a {

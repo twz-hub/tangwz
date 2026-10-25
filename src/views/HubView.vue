@@ -32,18 +32,17 @@ const profiles = [
       <p class="sub enter-blur" style="--d: 0.22s">欢迎来到我们的小小角落</p>
 
       <div class="profiles">
-        <RouterLink
-          class="profile-card glass enter-blur"
-          style="--d: 0.34s"
-          :to="profiles[0]!.url"
-        >
-          <div class="avatar">
-            <img v-if="profiles[0]!.avatar" :src="profiles[0]!.avatar" alt="" />
-            <span v-else>{{ profiles[0]!.letter }}</span>
-          </div>
-          <p class="profile-name">{{ profiles[0]!.name }}</p>
-          <p class="profile-quote">「{{ profiles[0]!.quote }}」</p>
-        </RouterLink>
+        <!-- 入场动画放包裹层，hover 位移放卡片本体：fill-mode 动画会锁死同元素的 hover transform -->
+        <div class="cell enter-blur" style="--d: 0.34s">
+          <RouterLink class="profile-card glass" :to="profiles[0]!.url">
+            <div class="avatar">
+              <img v-if="profiles[0]!.avatar" :src="profiles[0]!.avatar" alt="" />
+              <span v-else>{{ profiles[0]!.letter }}</span>
+            </div>
+            <p class="profile-name">{{ profiles[0]!.name }}</p>
+            <p class="profile-quote">「{{ profiles[0]!.quote }}」</p>
+          </RouterLink>
+        </div>
 
         <!-- 两张卡片之间的心：隐藏入口，点了就去情侣空间 -->
         <RouterLink
@@ -57,18 +56,16 @@ const profiles = [
           </svg>
         </RouterLink>
 
-        <RouterLink
-          class="profile-card glass enter-blur"
-          style="--d: 0.46s"
-          :to="profiles[1]!.url"
-        >
-          <div class="avatar">
-            <img v-if="profiles[1]!.avatar" :src="profiles[1]!.avatar" alt="" />
-            <span v-else>{{ profiles[1]!.letter }}</span>
-          </div>
-          <p class="profile-name">{{ profiles[1]!.name }}</p>
-          <p class="profile-quote">「{{ profiles[1]!.quote }}」</p>
-        </RouterLink>
+        <div class="cell enter-blur" style="--d: 0.46s">
+          <RouterLink class="profile-card glass" :to="profiles[1]!.url">
+            <div class="avatar">
+              <img v-if="profiles[1]!.avatar" :src="profiles[1]!.avatar" alt="" />
+              <span v-else>{{ profiles[1]!.letter }}</span>
+            </div>
+            <p class="profile-name">{{ profiles[1]!.name }}</p>
+            <p class="profile-quote">「{{ profiles[1]!.quote }}」</p>
+          </RouterLink>
+        </div>
       </div>
     </main>
   </div>
@@ -151,6 +148,11 @@ const profiles = [
   margin-top: 6px;
 }
 
+/* 入场动画包裹层（见模板注释） */
+.cell {
+  display: grid;
+}
+
 .profile-card {
   display: grid;
   justify-items: center;
@@ -187,6 +189,11 @@ const profiles = [
   box-shadow:
     0 0 0 4px rgba(255, 255, 255, 0.14),
     0 10px 28px rgba(129, 140, 248, 0.45);
+  transition: transform 0.3s var(--ease-spring);
+}
+
+.profile-card:hover .avatar {
+  transform: scale(1.06);
 }
 
 .avatar img {
@@ -233,6 +240,7 @@ const profiles = [
 
 .heart:hover {
   background: rgba(244, 114, 182, 0.22);
+  animation-duration: 0.9s;
 }
 
 @keyframes hub-heart {

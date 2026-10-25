@@ -16,6 +16,7 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 onMounted(async () => {
   try {
     post.value = await fetchPost(String(route.params.slug))
+    document.title = `${post.value.title} · Blog`
   } catch {
     errorText.value = '文章不存在或服务暂时不可用。'
   } finally {

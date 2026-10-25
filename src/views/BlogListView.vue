@@ -713,12 +713,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition:
     background 0.25s var(--ease-spring),
-    transform 0.25s var(--ease-spring);
+    transform 0.25s var(--ease-spring),
+    box-shadow 0.25s;
 }
 
 .post-card:hover {
   background: var(--glass-hover);
   transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
 }
 
 .post-title {

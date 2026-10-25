@@ -410,9 +410,26 @@ function authorName(key: string): string {
   border-color: #f472b6;
 }
 
+.check:active {
+  transform: scale(0.88);
+}
+
 .check.checked {
   background: linear-gradient(145deg, #818cf8, #ec4899);
   border-color: transparent;
+  animation: check-pop 0.35s var(--ease-spring);
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .todo-content {

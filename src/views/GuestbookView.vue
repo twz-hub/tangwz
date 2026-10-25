@@ -268,6 +268,14 @@ textarea.field {
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  transition:
+    background 0.25s,
+    border-color 0.25s;
+}
+
+.message:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .message-head {
