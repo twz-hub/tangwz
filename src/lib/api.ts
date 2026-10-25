@@ -3,6 +3,8 @@ import { fetchJson } from '@/utils'
 /** 后端 API 地址：开发环境 .env.development 指向本地 wrangler dev；留空表示同源 */
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
 
+// ---------- 设备状态 ----------
+
 export interface DeviceStatus {
   id: string
   name: string
@@ -13,6 +15,13 @@ export interface DeviceStatus {
   lastSeen: number
 }
 
+export async function fetchDeviceStatus(): Promise<DeviceStatus[]> {
+  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000)
+  return data.devices
+}
+
+// ---------- 博客文章 ----------
+
 export interface PostSummary {
   slug: string
   title: string
@@ -22,30 +31,9 @@ export interface PostSummary {
   updated_at: number
 }
 
-/** 后台列表接口额外返回 status 字段 */
-export interface AdminPostSummary extends PostSummary {
-  status: string
-}
-
 export interface PostFull extends PostSummary {
   content_md: string
   status: string
-}
-
-export interface PostInput {
-  slug?: string
-  title: string
-  summary: string
-  content_md: string
-  tags: string
-  status: 'published' | 'draft'
-}
-
-export const apiConfigured = (): boolean => API_BASE !== ''
-
-export async function fetchDeviceStatus(): Promise<DeviceStatus[]> {
-  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000)
-  return data.devices
 }
 
 export async function fetchPosts(
@@ -67,6 +55,19 @@ export async function fetchPost(slug: string): Promise<PostFull> {
 }
 
 // ---------- 后台接口（Bearer 管理令牌） ----------
+
+export interface AdminPostSummary extends PostSummary {
+  status: string
+}
+
+export interface PostInput {
+  slug?: string
+  title: string
+  summary: string
+  content_md: string
+  tags: string
+  status: 'published' | 'draft'
+}
 
 export async function adminListPosts(token: string): Promise<AdminPostSummary[]> {
   const res = await fetch(`${API_BASE}/api/admin/posts`, {
@@ -146,13 +147,92 @@ export async function adminDeleteGuestbook(token: string, id: number): Promise<v
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-// ---------- 情侣纪念日/倒数日：读公开，写需共享口令 ----------
+// ---------- 情侣空间：读公开，写需双人口令（作者身份由后端按口令解析） ----------
+
+export type CoupleAuthor = 'tangwz' | 'lixq'
+
+/** 口令校验：有效返回作者身份，无效返回 null */
+export async function coupleCheckAuth(token: string): Promise<CoupleAuthor | null> {
+  const res = await fetch(`${API_BASE}/api/couple/check`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) return null
+  const data = (await res.json()) as { author: CoupleAuthor }
+  return data.author
+}
+
+export interface CoupleProfile {
+  name1: string
+  name2: string
+  avatar1: string
+  avatar2: string
+  anniversary: string
+  quotes: string
+}
+
+/** 空间设置公开只读；null 表示还没保存过（前端回退到 config 默认值） */
+export async function fetchCoupleProfile(): Promise<CoupleProfile | null> {
+  const data = await fetchJson<{ profile: CoupleProfile | null }>(
+    `${API_BASE}/api/couple/profile`,
+    8000,
+  )
+  return data.profile
+}
+
+/** 空间设置两人都可保存 */
+export async function adminSaveCoupleProfile(
+  token: string,
+  profile: CoupleProfile,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/profile`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+export interface CoupleMoment {
+  id: number
+  author: string
+  content: string
+  created_at: number
+}
+
+export async function coupleListMoments(): Promise<CoupleMoment[]> {
+  const data = await fetchJson<{ moments: CoupleMoment[] }>(
+    `${API_BASE}/api/couple/moments`,
+    8000,
+  )
+  return data.moments
+}
+
+export async function coupleCreateMoment(token: string, content: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/moments`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+export async function coupleDeleteMoment(token: string, id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
 
 export interface CoupleDate {
   id: number
   title: string
   date: string
   repeat: boolean
+  author: string
 }
 
 export async function fetchCoupleDates(): Promise<CoupleDate[]> {
@@ -187,12 +267,11 @@ export async function coupleDeleteDate(token: string, id: number): Promise<void>
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-// ---------- 情侣心愿清单：读公开，写/切换/删需共享口令 ----------
-
 export interface CoupleWish {
   id: number
   content: string
   done: boolean
+  author: string
   created_at: number
 }
 
@@ -232,12 +311,11 @@ export async function coupleDeleteWish(token: string, id: number): Promise<void>
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-// ---------- 共同清单（购物/待办）：全部需共享口令 ----------
-
 export interface CoupleTodo {
   id: number
   content: string
   done: boolean
+  author: string
   created_at: number
 }
 
@@ -275,97 +353,6 @@ export async function coupleToggleTodo(token: string, id: number): Promise<void>
 
 export async function coupleDeleteTodo(token: string, id: number): Promise<void> {
   const res = await fetch(`${API_BASE}/api/couple/todos/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-}
-
-// ---------- 情侣空间动态：读公开，写需共享口令 ----------
-
-export interface CoupleMoment {
-  id: number
-  author: string
-  content: string
-  mood: string
-  created_at: number
-}
-
-export interface CoupleProfile {
-  name1: string
-  name2: string
-  avatar1: string
-  avatar2: string
-  anniversary: string
-  quotes: string
-}
-
-/** 空间设置公开只读；null 表示还没保存过（前端回退到 config 默认值） */
-export async function fetchCoupleProfile(): Promise<CoupleProfile | null> {
-  const data = await fetchJson<{ profile: CoupleProfile | null }>(
-    `${API_BASE}/api/couple/profile`,
-    8000,
-  )
-  return data.profile
-}
-
-export async function adminSaveCoupleProfile(
-  token: string,
-  profile: CoupleProfile,
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/profile`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(profile),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-}
-
-/** 校验共享口令（管理台登录用），有效返回 true */
-export async function coupleCheckToken(token: string): Promise<boolean> {
-  const res = await fetch(`${API_BASE}/api/couple/check`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  return res.ok
-}
-
-/** 公开只读：任何访客都能看动态 */
-export async function coupleListMoments(): Promise<CoupleMoment[]> {
-  const data = await fetchJson<{ moments: CoupleMoment[] }>(
-    `${API_BASE}/api/couple/moments`,
-    8000,
-  )
-  return data.moments
-}
-
-export async function coupleCreateMoment(
-  token: string,
-  author: string,
-  content: string,
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/moments`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ author, content }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-}
-
-export async function coupleUpdateMoment(token: string, id: number, content: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-}
-
-export async function coupleDeleteMoment(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   })

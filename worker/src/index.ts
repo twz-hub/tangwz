@@ -1,15 +1,40 @@
 /**
  * Tangwz API Worker
- * 设备状态心跳 + 博客文章 API。D1 存储，零运行时依赖，全部跑在 Cloudflare 免费额度内。
+ * 设备状态心跳 + 博客文章 API + 情侣空间（动态/纪念日/心愿/清单/记账已移除）。
+ * D1 存储，零运行时依赖，全部跑在 Cloudflare 免费额度内。
+ *
+ * 鉴权模型：
+ *   - 管理令牌（ADMIN_TOKEN）：博客文章管理 + 留言板清理
+ *   - 情侣双人令牌：TANGWZ_TOKEN（Tangwz）/ LIXQ_TOKEN（Lixq），
+ *     登录后解析出作者身份，只能管理自己发布的内容；空间设置两人都可改
  *
  * 路由：
- *   POST /api/heartbeat      设备心跳（Bearer 设备令牌）
- *   GET  /api/status         设备在线状态（边缘缓存 30s）
- *   GET  /api/posts          已发布文章列表（分页）
- *   GET  /api/posts/:slug    单篇文章
- *   GET  /api/admin/posts    全部文章（含草稿，Bearer 管理令牌）
- *   POST /api/admin/posts    新建/更新文章（按 slug 判定）
+ *   POST /api/heartbeat            设备心跳（Bearer 设备令牌）
+ *   GET  /api/status               设备在线状态（边缘缓存 30s）
+ *   GET  /api/posts                已发布文章列表（分页）
+ *   GET  /api/posts/:slug          单篇文章
+ *   GET  /api/admin/posts          全部文章（含草稿，Bearer 管理令牌）
+ *   POST /api/admin/posts          新建/更新文章（按 slug 判定）
  *   DELETE /api/admin/posts/:slug
+ *   GET  /api/couple/check         情侣口令校验（返回登录身份）
+ *   GET  /api/couple/profile       空间设置（公开读）
+ *   PUT  /api/couple/profile       空间设置（双人令牌均可写）
+ *   GET  /api/couple/moments       动态（公开读）
+ *   POST /api/couple/moments       发动态（作者=令牌身份）
+ *   GET  /api/couple/dates         纪念日（公开读）
+ *   POST /api/couple/dates         添加纪念日
+ *   DELETE /api/couple/dates/:id   仅作者本人
+ *   GET  /api/couple/wishes        心愿（公开读）
+ *   POST /api/couple/wishes        添加心愿
+ *   PUT  /api/couple/wishes/:id    翻转完成状态（仅作者本人）
+ *   DELETE /api/couple/wishes/:id  仅作者本人
+ *   GET  /api/couple/todos         想做的事（口令门内）
+ *   POST /api/couple/todos         添加（作者=令牌身份）
+ *   PUT  /api/couple/todos/:id     翻转完成状态（仅作者本人）
+ *   DELETE /api/couple/todos/:id   仅作者本人
+ *   GET  /api/guestbook            留言板（公开读）
+ *   POST /api/guestbook            留言（60s/IP 频控）
+ *   DELETE /api/guestbook/:id      管理令牌清理
  */
 
 export interface Env {
@@ -18,11 +43,15 @@ export interface Env {
   ALLOWED_ORIGINS: string
   /** 后台管理令牌 */
   ADMIN_TOKEN: string
+  /** Tangwz 的情侣空间口令 */
+  TANGWZ_TOKEN: string
+  /** Lixq 的情侣空间口令 */
+  LIXQ_TOKEN: string
   /** 设备心跳令牌，格式 "pc:令牌1,phone:令牌2" */
   DEVICE_TOKENS: string
-  /** 情侣空间共享口令（两个人用同一个） */
-  COUPLE_TOKEN: string
 }
+
+type CoupleAuthor = 'tangwz' | 'lixq'
 
 interface DeviceRow {
   device_id: string
@@ -45,14 +74,6 @@ interface PostRow {
   updated_at: number
 }
 
-interface CoupleMomentRow {
-  id: number
-  author: string
-  content: string
-  mood: string
-  created_at: number
-}
-
 interface CoupleProfileRow {
   name1: string
   name2: string
@@ -60,6 +81,45 @@ interface CoupleProfileRow {
   avatar2: string
   anniversary: string
   quotes: string
+}
+
+interface CoupleMomentRow {
+  id: number
+  author: string
+  content: string
+  created_at: number
+}
+
+interface CoupleDateRow {
+  id: number
+  title: string
+  date: string
+  repeat: number
+  author: string
+  created_at: number
+}
+
+interface CoupleWishRow {
+  id: number
+  content: string
+  done: number
+  author: string
+  created_at: number
+}
+
+interface CoupleTodoRow {
+  id: number
+  content: string
+  done: number
+  author: string
+  created_at: number
+}
+
+interface GuestbookRow {
+  id: number
+  nickname: string
+  content: string
+  created_at: number
 }
 
 /** 在线判定阈值：PC 3 分钟、手机 10 分钟内有心跳即算在线 */
@@ -111,6 +171,14 @@ async function isAdmin(request: Request, env: Env): Promise<boolean> {
   return tokenEquals(bearer(request), env.ADMIN_TOKEN)
 }
 
+/** 情侣双人令牌 → 作者身份；无效返回 null */
+async function resolveCoupleAuthor(request: Request, env: Env): Promise<CoupleAuthor | null> {
+  const token = bearer(request)
+  if (token && (await tokenEquals(token, env.TANGWZ_TOKEN))) return 'tangwz'
+  if (token && (await tokenEquals(token, env.LIXQ_TOKEN))) return 'lixq'
+  return null
+}
+
 /** 解析 DEVICE_TOKENS，返回 token -> deviceId 的映射 */
 function parseDeviceTokens(raw: string): Map<string, string> {
   const map = new Map<string, string>()
@@ -151,9 +219,7 @@ export default {
       const body = (await request.json().catch(() => ({}))) as {
         battery?: number | null
         charging?: boolean | null
-        name?: string
       }
-      const name = body.name || DEVICE_NAMES[deviceId] || deviceId
       const battery =
         typeof body.battery === 'number' ? Math.max(0, Math.min(100, Math.round(body.battery))) : null
       const charging = typeof body.charging === 'boolean' ? (body.charging ? 1 : 0) : null
@@ -161,9 +227,9 @@ export default {
       await env.DB.prepare(
         `INSERT INTO devices (device_id, name, device_type, last_seen, battery, charging)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(device_id) DO UPDATE SET last_seen = ?4, battery = ?5, charging = ?6, name = ?2`,
+         ON CONFLICT(device_id) DO UPDATE SET last_seen = ?4, battery = ?5, charging = ?6`,
       )
-        .bind(deviceId, name, deviceId, Date.now(), battery, charging)
+        .bind(deviceId, DEVICE_NAMES[deviceId] ?? deviceId, deviceId, Date.now(), battery, charging)
         .run()
 
       return json({ ok: true }, env, request)
@@ -290,16 +356,14 @@ export default {
       return json({ ok: true }, env, request)
     }
 
-    // ---------- 情侣空间动态：读公开、写需共享口令 ----------
-    const momentIdMatch = path.match(/^\/api\/couple\/moments\/(\d+)$/)
-    const isCouple = await tokenEquals(bearer(request), env.COUPLE_TOKEN)
-
-    // 口令校验（管理台登录用）
+    // ---------- 情侣口令校验（返回登录身份） ----------
     if (path === '/api/couple/check' && request.method === 'GET') {
-      return json({ ok: isCouple }, env, request, isCouple ? 200 : 401)
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      return json({ ok: true, author }, env, request)
     }
 
-    // 空间设置：读公开，写需口令（单行表）
+    // ---------- 空间设置：读公开，双人令牌均可写（单行表） ----------
     if (path === '/api/couple/profile' && request.method === 'GET') {
       const profile = await env.DB.prepare(
         'SELECT name1, name2, avatar1, avatar2, anniversary, quotes FROM couple_profile WHERE id = 1',
@@ -308,7 +372,8 @@ export default {
     }
 
     if (path === '/api/couple/profile' && request.method === 'PUT') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = (await request.json().catch(() => null)) as {
         name1?: string
         name2?: string
@@ -338,52 +403,179 @@ export default {
       return json({ ok: true }, env, request)
     }
 
+    // ---------- 情侣动态：读公开，写入作者 = 令牌身份 ----------
     if (path === '/api/couple/moments' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        'SELECT id, author, content, mood, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
+        'SELECT id, author, content, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
       ).all<CoupleMomentRow>()
       return json({ moments: results ?? [] }, env, request)
     }
 
     if (path === '/api/couple/moments' && request.method === 'POST') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        author?: string
-        content?: string
-        mood?: string
-      } | null
-      if (!body || !body.author?.trim() || !body.content?.trim()) {
-        return json({ error: 'author 和 content 必填' }, env, request, 400)
-      }
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const content = (body?.content ?? '').trim().slice(0, 500)
+      if (!content) return json({ error: 'content 必填' }, env, request, 400)
       const result = await env.DB.prepare(
-        'INSERT INTO couple_moments (author, content, mood, created_at) VALUES (?1, ?2, ?3, ?4)',
+        'INSERT INTO couple_moments (author, content, created_at) VALUES (?1, ?2, ?3)',
       )
-        .bind(body.author.trim(), body.content.trim(), body.mood?.trim() ?? '', Date.now())
+        .bind(author, content, Date.now())
         .run()
       return json({ ok: true, id: result.meta.last_row_id }, env, request)
     }
 
-    if (momentIdMatch && request.method === 'PUT') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const id = Number(momentIdMatch[1])
+    // ---------- 情侣纪念日：读公开，写作者 = 令牌身份，删除仅本人 ----------
+    if (path === '/api/couple/dates' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, title, date, repeat, author, created_at FROM couple_dates ORDER BY date',
+      ).all<CoupleDateRow>()
+      return json(
+        { dates: (results ?? []).map((r) => ({ ...r, repeat: r.repeat === 1 })) },
+        env,
+        request,
+      )
+    }
+
+    if (path === '/api/couple/dates' && request.method === 'POST') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = (await request.json().catch(() => null)) as {
-        content?: string
-        mood?: string
+        title?: string
+        date?: string
+        repeat?: boolean
       } | null
-      if (!body || !body.content?.trim()) {
-        return json({ error: 'content 必填' }, env, request, 400)
+      if (!body || !body.title?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '')) {
+        return json({ error: '标题和日期（YYYY-MM-DD）必填' }, env, request, 400)
       }
-      await env.DB.prepare('UPDATE couple_moments SET content = ?1, mood = ?2 WHERE id = ?3')
-        .bind(body.content.trim(), body.mood?.trim() ?? '', id)
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_dates (title, date, repeat, author, created_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+      )
+        .bind(body.title.trim().slice(0, 30), body.date, body.repeat ? 1 : 0, author, Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const dateIdMatch = path.match(/^\/api\/couple\/dates\/(\d+)$/)
+    if (dateIdMatch && request.method === 'DELETE') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const row = await env.DB.prepare('SELECT author FROM couple_dates WHERE id = ?1')
+        .bind(Number(dateIdMatch[1]))
+        .first<{ author: string }>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('DELETE FROM couple_dates WHERE id = ?1').bind(Number(dateIdMatch[1])).run()
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 情侣心愿：读公开，写作者 = 令牌身份，翻转/删除仅本人 ----------
+    if (path === '/api/couple/wishes' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, content, done, author, created_at FROM couple_wishes ORDER BY done, created_at DESC',
+      ).all<CoupleWishRow>()
+      return json(
+        { wishes: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
+        env,
+        request,
+      )
+    }
+
+    if (path === '/api/couple/wishes' && request.method === 'POST') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const content = (body?.content ?? '').trim().slice(0, 100)
+      if (!content) return json({ error: 'content 必填' }, env, request, 400)
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_wishes (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
+      )
+        .bind(content, author, Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const wishIdMatch = path.match(/^\/api\/couple\/wishes\/(\d+)$/)
+    if (wishIdMatch && request.method === 'PUT') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const id = Number(wishIdMatch[1])
+      const row = await env.DB.prepare('SELECT done, author FROM couple_wishes WHERE id = ?1')
+        .bind(id)
+        .first<CoupleWishRow>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('UPDATE couple_wishes SET done = ?1 WHERE id = ?2')
+        .bind(row.done === 1 ? 0 : 1, id)
         .run()
       return json({ ok: true }, env, request)
     }
 
-    if (momentIdMatch && request.method === 'DELETE') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      await env.DB.prepare('DELETE FROM couple_moments WHERE id = ?1')
-        .bind(Number(momentIdMatch[1]))
+    if (wishIdMatch && request.method === 'DELETE') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const row = await env.DB.prepare('SELECT author FROM couple_wishes WHERE id = ?1')
+        .bind(Number(wishIdMatch[1]))
+        .first<CoupleWishRow>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('DELETE FROM couple_wishes WHERE id = ?1').bind(Number(wishIdMatch[1])).run()
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 想做的事（清单）：口令门内读写，作者 = 令牌身份，翻转/删除仅本人 ----------
+    if (path === '/api/couple/todos' && request.method === 'GET') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const { results } = await env.DB.prepare(
+        'SELECT id, content, done, author, created_at FROM couple_todos ORDER BY done, created_at DESC',
+      ).all<CoupleTodoRow>()
+      return json(
+        { todos: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
+        env,
+        request,
+      )
+    }
+
+    if (path === '/api/couple/todos' && request.method === 'POST') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const content = (body?.content ?? '').trim().slice(0, 100)
+      if (!content) return json({ error: 'content 必填' }, env, request, 400)
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_todos (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
+      )
+        .bind(content, author, Date.now())
         .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const todoIdMatch = path.match(/^\/api\/couple\/todos\/(\d+)$/)
+    if (todoIdMatch && request.method === 'PUT') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const id = Number(todoIdMatch[1])
+      const row = await env.DB.prepare('SELECT done, author FROM couple_todos WHERE id = ?1')
+        .bind(id)
+        .first<CoupleTodoRow>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('UPDATE couple_todos SET done = ?1 WHERE id = ?2')
+        .bind(row.done === 1 ? 0 : 1, id)
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    if (todoIdMatch && request.method === 'DELETE') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const row = await env.DB.prepare('SELECT author FROM couple_todos WHERE id = ?1')
+        .bind(Number(todoIdMatch[1]))
+        .first<CoupleTodoRow>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('DELETE FROM couple_todos WHERE id = ?1').bind(Number(todoIdMatch[1])).run()
       return json({ ok: true }, env, request)
     }
 
@@ -391,7 +583,7 @@ export default {
     if (path === '/api/guestbook' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
         'SELECT id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC LIMIT 200',
-      ).all<{ id: number; nickname: string; content: string; created_at: number }>()
+      ).all<GuestbookRow>()
       return json({ messages: results ?? [] }, env, request)
     }
 
@@ -428,139 +620,6 @@ export default {
       if (!(await isAdmin(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
         .bind(Number(gbIdMatch[1]))
-        .run()
-      return json({ ok: true }, env, request)
-    }
-
-    // ---------- 情侣纪念日/倒数日：读公开，写需共享口令 ----------
-    if (path === '/api/couple/dates' && request.method === 'GET') {
-      const { results } = await env.DB.prepare(
-        'SELECT id, title, date, repeat, created_at FROM couple_dates ORDER BY date',
-      ).all<{ id: number; title: string; date: string; repeat: number; created_at: number }>()
-      return json(
-        { dates: (results ?? []).map((r) => ({ ...r, repeat: r.repeat === 1 })) },
-        env,
-        request,
-      )
-    }
-
-    if (path === '/api/couple/dates' && request.method === 'POST') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        title?: string
-        date?: string
-        repeat?: boolean
-      } | null
-      if (!body || !body.title?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '')) {
-        return json({ error: '标题和日期（YYYY-MM-DD）必填' }, env, request, 400)
-      }
-      const result = await env.DB.prepare(
-        'INSERT INTO couple_dates (title, date, repeat, created_at) VALUES (?1, ?2, ?3, ?4)',
-      )
-        .bind(body.title.trim().slice(0, 30), body.date, body.repeat ? 1 : 0, Date.now())
-        .run()
-      return json({ ok: true, id: result.meta.last_row_id }, env, request)
-    }
-
-    const dateIdMatch = path.match(/^\/api\/couple\/dates\/(\d+)$/)
-    if (dateIdMatch && request.method === 'DELETE') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      await env.DB.prepare('DELETE FROM couple_dates WHERE id = ?1')
-        .bind(Number(dateIdMatch[1]))
-        .run()
-      return json({ ok: true }, env, request)
-    }
-
-    // ---------- 情侣心愿清单：读公开，写/切换/删需共享口令 ----------
-    if (path === '/api/couple/wishes' && request.method === 'GET') {
-      const { results } = await env.DB.prepare(
-        'SELECT id, content, done, created_at FROM couple_wishes ORDER BY done, created_at DESC',
-      ).all<{ id: number; content: string; done: number; created_at: number }>()
-      return json(
-        { wishes: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
-        env,
-        request,
-      )
-    }
-
-    if (path === '/api/couple/wishes' && request.method === 'POST') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as { content?: string } | null
-      const content = (body?.content ?? '').trim().slice(0, 100)
-      if (!content) return json({ error: 'content 必填' }, env, request, 400)
-      const result = await env.DB.prepare(
-        'INSERT INTO couple_wishes (content, done, created_at) VALUES (?1, 0, ?2)',
-      )
-        .bind(content, Date.now())
-        .run()
-      return json({ ok: true, id: result.meta.last_row_id }, env, request)
-    }
-
-    const wishIdMatch = path.match(/^\/api\/couple\/wishes\/(\d+)$/)
-    if (wishIdMatch && request.method === 'PUT') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const id = Number(wishIdMatch[1])
-      const row = await env.DB.prepare('SELECT done FROM couple_wishes WHERE id = ?1')
-        .bind(id)
-        .first<{ done: number }>()
-      if (!row) return json({ error: 'not found' }, env, request, 404)
-      await env.DB.prepare('UPDATE couple_wishes SET done = ?1 WHERE id = ?2')
-        .bind(row.done === 1 ? 0 : 1, id)
-        .run()
-      return json({ ok: true }, env, request)
-    }
-
-    if (wishIdMatch && request.method === 'DELETE') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      await env.DB.prepare('DELETE FROM couple_wishes WHERE id = ?1')
-        .bind(Number(wishIdMatch[1]))
-        .run()
-      return json({ ok: true }, env, request)
-    }
-
-    // ---------- 共同清单（购物/待办）：全部需共享口令 ----------
-    if (path === '/api/couple/todos' && request.method === 'GET') {
-      const { results } = await env.DB.prepare(
-        'SELECT id, content, done, created_at FROM couple_todos ORDER BY done, created_at DESC LIMIT 200',
-      ).all<{ id: number; content: string; done: number; created_at: number }>()
-      return json(
-        { todos: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
-        env,
-        request,
-      )
-    }
-
-    if (path === '/api/couple/todos' && request.method === 'POST') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as { content?: string } | null
-      const content = (body?.content ?? '').trim().slice(0, 100)
-      if (!content) return json({ error: 'content 必填' }, env, request, 400)
-      const result = await env.DB.prepare(
-        'INSERT INTO couple_todos (content, done, created_at) VALUES (?1, 0, ?2)',
-      )
-        .bind(content, Date.now())
-        .run()
-      return json({ ok: true, id: result.meta.last_row_id }, env, request)
-    }
-
-    const todoIdMatch = path.match(/^\/api\/couple\/todos\/(\d+)$/)
-    if (todoIdMatch && request.method === 'PUT') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const id = Number(todoIdMatch[1])
-      const row = await env.DB.prepare('SELECT done FROM couple_todos WHERE id = ?1')
-        .bind(id)
-        .first<{ done: number }>()
-      if (!row) return json({ error: 'not found' }, env, request, 404)
-      await env.DB.prepare('UPDATE couple_todos SET done = ?1 WHERE id = ?2')
-        .bind(row.done === 1 ? 0 : 1, id)
-        .run()
-      return json({ ok: true }, env, request)
-    }
-
-    if (todoIdMatch && request.method === 'DELETE') {
-      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      await env.DB.prepare('DELETE FROM couple_todos WHERE id = ?1')
-        .bind(Number(todoIdMatch[1]))
         .run()
       return json({ ok: true }, env, request)
     }

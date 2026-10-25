@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import {
-  coupleCheckToken,
+  coupleCheckAuth,
   coupleCreateMoment,
   coupleCreateWish,
   coupleCreateDate,
@@ -11,11 +11,11 @@ import {
   coupleDeleteWish,
   coupleListMoments,
   coupleToggleWish,
-  coupleUpdateMoment,
   adminSaveCoupleProfile,
   fetchCoupleDates,
   fetchCoupleProfile,
   fetchCoupleWishes,
+  type CoupleAuthor,
   type CoupleDate,
   type CoupleMoment,
   type CoupleProfile,
@@ -25,22 +25,24 @@ import { coupleConfig } from '@/config'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
-
-const couple = coupleConfig
+const AUTHOR_KEY = 'tangwz:couple-author'
 
 const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const author = ref<CoupleAuthor | null>(
+  localStorage.getItem(AUTHOR_KEY) as CoupleAuthor | null,
+)
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
 
 const moments = ref<CoupleMoment[]>([])
-const composerAuthor = ref(couple.names[0] ?? '')
 const composerContent = ref('')
 const composerError = ref('')
 const posting = ref(false)
-const editingId = ref<number | null>(null)
-const editingContent = ref('')
 const message = ref('')
+
+/** 我的动态：只管理自己发布的 */
+const myMoments = computed(() => moments.value.filter((m) => m.author === author.value))
 
 // ---------- 空间设置（名字/头像/纪念日/情话） ----------
 const profileForm = ref<CoupleProfile>({
@@ -114,6 +116,12 @@ async function loadDatesWishes(): Promise<void> {
   wishes.value = wishList
 }
 
+/** 我的纪念日：只管理自己添加的 */
+const myDates = computed(() => dates.value.filter((d) => d.author === author.value))
+
+/** 我的心愿：只管理自己添加的 */
+const myWishes = computed(() => wishes.value.filter((w) => w.author === author.value))
+
 async function addDate(): Promise<void> {
   if (!dateForm.value.title.trim() || !dateForm.value.date) {
     dateError.value = '名称和日期都要填'
@@ -167,13 +175,15 @@ async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
   if (!candidate) return
   try {
-    const ok = await coupleCheckToken(candidate)
-    if (!ok) {
+    const who = await coupleCheckAuth(candidate)
+    if (!who) {
       authError.value = '口令不对，再想想'
       return
     }
     token.value = candidate
+    author.value = who
     localStorage.setItem(TOKEN_KEY, candidate)
+    localStorage.setItem(AUTHOR_KEY, who)
     moments.value = await coupleListMoments()
     await loadProfileForm()
     await loadDatesWishes()
@@ -186,7 +196,9 @@ async function login(preset?: string): Promise<void> {
 
 function logout(): void {
   token.value = ''
+  author.value = null
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(AUTHOR_KEY)
   loggedIn.value = false
   moments.value = []
 }
@@ -196,7 +208,7 @@ async function post(): Promise<void> {
   posting.value = true
   composerError.value = ''
   try {
-    await coupleCreateMoment(token.value, composerAuthor.value, composerContent.value)
+    await coupleCreateMoment(token.value, composerContent.value)
     composerContent.value = ''
     moments.value = await coupleListMoments()
   } catch (error) {
@@ -206,19 +218,9 @@ async function post(): Promise<void> {
   }
 }
 
-async function saveEdit(): Promise<void> {
-  if (editingId.value == null || !editingContent.value.trim()) return
-  await coupleUpdateMoment(token.value, editingId.value, editingContent.value)
-  editingId.value = null
-  moments.value = await coupleListMoments()
-  message.value = '已保存'
-  window.setTimeout(() => (message.value = ''), 2000)
-}
-
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
   await coupleDeleteMoment(token.value, id)
-  if (editingId.value === id) editingId.value = null
   moments.value = await coupleListMoments()
 }
 
@@ -326,9 +328,9 @@ function timeAgo(ts: number): string {
             <button class="btn primary" type="button" @click="addDate">添加</button>
           </div>
           <p v-if="dateError" class="error">{{ dateError }}</p>
-          <p v-if="dates.length === 0" class="side-empty">还没有纪念日</p>
+          <p v-if="myDates.length === 0" class="side-empty">你还没有添加纪念日</p>
           <ul class="manage-list">
-            <li v-for="item in dates" :key="item.id" class="manage-item">
+            <li v-for="item in myDates" :key="item.id" class="manage-item">
               <span class="item-title">{{ item.title }}</span>
               <span class="item-meta">{{ item.date }}{{ item.repeat ? ' · 每年重复' : '' }}</span>
               <button class="mini danger" type="button" @click="removeDate(item.id)">删除</button>
@@ -336,17 +338,17 @@ function timeAgo(ts: number): string {
           </ul>
         </section>
 
-        <!-- 心愿清单管理 -->
+        <!-- 心愿清单管理（只显示自己添加的） -->
         <section class="manage glass enter" style="--d: 0.28s">
-          <h2 class="section-title">心愿清单（{{ wishes.filter((w) => w.done).length }}/{{ wishes.length }} 已实现）</h2>
+          <h2 class="section-title">心愿清单（{{ myWishes.filter((w) => w.done).length }}/{{ myWishes.length }} 已实现）</h2>
           <div class="row-form">
             <input v-model="wishForm" class="field" placeholder="许一个愿" @keyup.enter="addWish" />
             <button class="btn primary" type="button" @click="addWish">添加</button>
           </div>
           <p v-if="wishError" class="error">{{ wishError }}</p>
-          <p v-if="wishes.length === 0" class="side-empty">还没有心愿</p>
+          <p v-if="myWishes.length === 0" class="side-empty">还没有心愿</p>
           <ul class="manage-list">
-            <li v-for="wish in wishes" :key="wish.id" class="manage-item">
+            <li v-for="wish in myWishes" :key="wish.id" class="manage-item">
               <span class="item-title" :class="{ 'is-done': wish.done }">{{ wish.content }}</span>
               <span class="item-meta">{{ wish.done ? '已实现' : '待实现' }}</span>
               <span class="item-actions">
@@ -359,12 +361,9 @@ function timeAgo(ts: number): string {
           </ul>
         </section>
 
-        <!-- 动态发布与列表 -->
+        <!-- 动态发布与列表（作者 = 登录身份） -->
         <section class="composer glass enter" style="--d: 0.34s">
           <div class="composer-row">
-            <select v-model="composerAuthor" class="field author" aria-label="发布身份">
-              <option v-for="name in couple.names" :key="name" :value="name">{{ name }}</option>
-            </select>
             <button class="btn primary" type="button" :disabled="posting" @click="post">
               发布
             </button>
@@ -379,33 +378,19 @@ function timeAgo(ts: number): string {
           <p v-if="composerError" class="error">{{ composerError }}</p>
         </section>
 
-        <!-- 全量列表 -->
+        <!-- 全量列表（只显示自己发布的） -->
         <section class="moment-list glass enter" style="--d: 0.24s">
-          <p v-if="moments.length === 0" class="empty">还没有动态</p>
+          <p v-if="myMoments.length === 0" class="empty">还没有动态</p>
           <ul>
-            <li v-for="moment in moments" :key="moment.id" class="moment">
+            <li v-for="moment in myMoments" :key="moment.id" class="moment">
               <div class="moment-head">
                 <span class="moment-author">{{ moment.author }}</span>
                 <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
                 <span class="moment-actions">
-                  <button
-                    class="mini"
-                    type="button"
-                    @click="
-                      editingId = editingId === moment.id ? null : moment.id;
-                      editingContent = moment.content
-                    "
-                  >
-                    {{ editingId === moment.id ? '取消' : '编辑' }}
-                  </button>
                   <button class="mini danger" type="button" @click="remove(moment.id)">删除</button>
                 </span>
               </div>
-              <p v-if="editingId === moment.id" class="moment-content">
-                <textarea v-model="editingContent" class="field" rows="2"></textarea>
-                <button class="btn primary small" type="button" @click="saveEdit">保存</button>
-              </p>
-              <p v-else class="moment-content">{{ moment.content }}</p>
+              <p class="moment-content">{{ moment.content }}</p>
             </li>
           </ul>
         </section>

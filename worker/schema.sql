@@ -56,27 +56,30 @@ CREATE TABLE IF NOT EXISTS guestbook (
   created_at INTEGER NOT NULL
 );
 
--- 情侣纪念日/倒数日：repeat=1 表示每年重复（生日、纪念日）
+-- 情侣纪念日/倒数日：repeat=1 表示每年重复（生日、纪念日）；author 只能管理自己添加的
 CREATE TABLE IF NOT EXISTS couple_dates (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,
   title  TEXT NOT NULL,
   date   TEXT NOT NULL,                   -- YYYY-MM-DD（首次日期，repeat 时取月日）
   repeat INTEGER NOT NULL DEFAULT 0,
+  author TEXT NOT NULL DEFAULT 'tangwz',
   created_at INTEGER NOT NULL
 );
 
--- 情侣心愿清单：done=1 表示已实现
+-- 情侣心愿清单：done=1 表示已实现；author 只能管理自己添加的
 CREATE TABLE IF NOT EXISTS couple_wishes (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   content    TEXT NOT NULL,
   done       INTEGER NOT NULL DEFAULT 0,
+  author     TEXT NOT NULL DEFAULT 'tangwz',
   created_at INTEGER NOT NULL
 );
 
--- 共同清单：购物/待办，done=1 已完成
+-- 共同清单（想做的事）：done=1 已完成；author 只能管理自己添加的
 CREATE TABLE IF NOT EXISTS couple_todos (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   content    TEXT NOT NULL,
   done       INTEGER NOT NULL DEFAULT 0,
+  author     TEXT NOT NULL DEFAULT 'tangwz',
   created_at INTEGER NOT NULL
 );

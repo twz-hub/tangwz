@@ -3,17 +3,22 @@ import { computed, onMounted, ref } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import {
-  coupleCheckToken,
+  coupleCheckAuth,
   coupleCreateTodo,
   coupleDeleteTodo,
   coupleToggleTodo,
   fetchCoupleTodos,
+  type CoupleAuthor,
   type CoupleTodo,
 } from '@/lib/api'
 
 const TOKEN_KEY = 'tangwz:couple-token'
+const AUTHOR_KEY = 'tangwz:couple-author'
 
 const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const author = ref<CoupleAuthor | null>(
+  localStorage.getItem(AUTHOR_KEY) as CoupleAuthor | null,
+)
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
@@ -26,6 +31,11 @@ const adding = ref(false)
 const pending = computed(() => todos.value.filter((t) => !t.done))
 const done = computed(() => todos.value.filter((t) => t.done))
 
+const payerNames = computed(() => ({
+  tangwz: 'Tangwz',
+  lixq: 'Lixq',
+}))
+
 onMounted(async () => {
   if (token.value) await login(token.value)
 })
@@ -34,13 +44,15 @@ async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
   if (!candidate) return
   try {
-    const ok = await coupleCheckToken(candidate)
-    if (!ok) {
+    const who = await coupleCheckAuth(candidate)
+    if (!who) {
       authError.value = '口令不对，再想想'
       return
     }
     token.value = candidate
+    author.value = who
     localStorage.setItem(TOKEN_KEY, candidate)
+    localStorage.setItem(AUTHOR_KEY, who)
     todos.value = await fetchCoupleTodos(candidate)
     loggedIn.value = true
     authError.value = ''
@@ -51,7 +63,9 @@ async function login(preset?: string): Promise<void> {
 
 function lock(): void {
   token.value = ''
+  author.value = null
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(AUTHOR_KEY)
   loggedIn.value = false
   todos.value = []
 }
@@ -71,6 +85,11 @@ async function add(): Promise<void> {
   }
 }
 
+/** 只能管理自己的条目 */
+function isMine(todo: CoupleTodo): boolean {
+  return todo.author === author.value
+}
+
 async function toggle(id: number): Promise<void> {
   await coupleToggleTodo(token.value, id)
   todos.value = await fetchCoupleTodos(token.value)
@@ -80,6 +99,10 @@ async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这一条？')) return
   await coupleDeleteTodo(token.value, id)
   todos.value = await fetchCoupleTodos(token.value)
+}
+
+function authorName(key: string): string {
+  return key === 'lixq' ? payerNames.value.lixq : payerNames.value.tangwz
 }
 </script>
 
@@ -133,13 +156,17 @@ async function remove(id: number): Promise<void> {
           <ul class="todo-list">
             <li v-for="todo in pending" :key="todo.id" class="todo-item">
               <button
+                v-if="isMine(todo)"
                 class="check"
                 type="button"
                 :aria-label="'标记完成：' + todo.content"
                 @click="toggle(todo.id)"
               ></button>
               <span class="todo-content">{{ todo.content }}</span>
-              <button class="mini danger" type="button" @click="remove(todo.id)">删除</button>
+              <span class="todo-author">{{ authorName(todo.author) }}</span>
+              <button v-if="isMine(todo)" class="mini danger" type="button" @click="remove(todo.id)">
+                删除
+              </button>
             </li>
           </ul>
         </section>
@@ -150,6 +177,7 @@ async function remove(id: number): Promise<void> {
           <ul class="todo-list">
             <li v-for="todo in done" :key="todo.id" class="todo-item is-done">
               <button
+                v-if="isMine(todo)"
                 class="check checked"
                 type="button"
                 aria-label="恢复未完成"
@@ -158,7 +186,10 @@ async function remove(id: number): Promise<void> {
                 ✓
               </button>
               <span class="todo-content">{{ todo.content }}</span>
-              <button class="mini danger" type="button" @click="remove(todo.id)">删除</button>
+              <span class="todo-author">{{ authorName(todo.author) }}</span>
+              <button v-if="isMine(todo)" class="mini danger" type="button" @click="remove(todo.id)">
+                删除
+              </button>
             </li>
           </ul>
         </section>
@@ -392,6 +423,12 @@ async function remove(id: number): Promise<void> {
   font-size: 14.5px;
   color: var(--text-normal);
   line-height: 1.6;
+}
+
+.todo-author {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex-shrink: 0;
 }
 
 .mini {
