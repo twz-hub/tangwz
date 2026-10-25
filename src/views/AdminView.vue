@@ -763,4 +763,15 @@ textarea.field {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 560px) {
+  /* 手机上 slug/标签两框各占整行，正文编辑器少留内边距 */
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+
+  .editor .field.content {
+    font-size: 12.5px;
+  }
+}
 </style>
