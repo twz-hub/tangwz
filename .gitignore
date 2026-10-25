@@ -29,3 +29,6 @@ Thumbs.db
 # 临时调试文件
 probe.txt
 patch-*.cjs
+probe.mjs
+probe-token.txt
+deploy-secrets.tmp
