@@ -412,8 +412,35 @@ export default {
         anniversary?: string
         quotes?: string
       } | null
-      if (!body || !body.anniversary?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.anniversary.trim())) {
+      if (!body) return json({ error: 'invalid body' }, env, request, 400)
+      // data URL 体积保护：超过约 300KB 拒绝
+      for (const key of ['avatar1', 'avatar2'] as const) {
+        if ((body[key]?.length ?? 0) > 400_000) {
+          return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
+        }
+      }
+      if (body.anniversary !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(body.anniversary.trim())) {
         return json({ error: '纪念日格式应为 YYYY-MM-DD' }, env, request, 400)
+      }
+      // 字段级归属：名字/头像各自只能写自己的（槽位 1=Tangwz，2=Lixq），纪念日/情话共同维护
+      const existing = await env.DB.prepare(
+        'SELECT name1, name2, avatar1, avatar2, anniversary, quotes FROM couple_profile WHERE id = 1',
+      ).first<CoupleProfileRow>()
+      const next = {
+        name1: author === 'tangwz' && body.name1 !== undefined
+          ? body.name1
+          : existing?.name1 ?? '',
+        name2: author === 'lixq' && body.name2 !== undefined
+          ? body.name2
+          : existing?.name2 ?? '',
+        avatar1: author === 'tangwz' && body.avatar1 !== undefined
+          ? body.avatar1
+          : existing?.avatar1 ?? '',
+        avatar2: author === 'lixq' && body.avatar2 !== undefined
+          ? body.avatar2
+          : existing?.avatar2 ?? '',
+        anniversary: body.anniversary !== undefined ? body.anniversary : existing?.anniversary ?? '',
+        quotes: body.quotes !== undefined ? body.quotes : existing?.quotes ?? '',
       }
       await env.DB.prepare(
         `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
@@ -422,12 +449,12 @@ export default {
            name1 = ?1, name2 = ?2, avatar1 = ?3, avatar2 = ?4, anniversary = ?5, quotes = ?6`,
       )
         .bind(
-          body.name1?.trim() ?? '',
-          body.name2?.trim() ?? '',
-          body.avatar1?.trim() ?? '',
-          body.avatar2?.trim() ?? '',
-          body.anniversary.trim(),
-          body.quotes?.trim() ?? '',
+          next.name1.trim(),
+          next.name2.trim(),
+          next.avatar1.trim(),
+          next.avatar2.trim(),
+          next.anniversary.trim(),
+          next.quotes.trim(),
         )
         .run()
       return json({ ok: true }, env, request)

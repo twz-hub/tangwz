@@ -182,10 +182,10 @@ export async function fetchCoupleProfile(): Promise<CoupleProfile | null> {
   return data.profile
 }
 
-/** 空间设置两人都可保存 */
+/** 空间设置两人都可保存；只提交允许管理的字段，服务端按口令身份过滤 */
 export async function adminSaveCoupleProfile(
   token: string,
-  profile: CoupleProfile,
+  profile: Partial<CoupleProfile>,
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/couple/profile`, {
     method: 'PUT',

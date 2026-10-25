@@ -36,8 +36,11 @@ const names = computed<[string, string]>(() => {
 
 const avatars = computed<[string, string]>(() => {
   const p = profile.value
-  if (p) return [p.avatar1, p.avatar2]
-  return [coupleConfig.avatars[0] ?? '', coupleConfig.avatars[1] ?? '']
+  // 逐字段兜底：后端存了空头像时回落 config 默认，避免保存空值把头像顶掉
+  return [
+    p?.avatar1 || coupleConfig.avatars[0] || '',
+    p?.avatar2 || coupleConfig.avatars[1] || '',
+  ]
 })
 
 const anniversary = computed<Date>(() => {

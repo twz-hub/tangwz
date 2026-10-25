@@ -45,6 +45,8 @@ const message = ref('')
 /** 我的动态：只管理自己发布的 */
 const myMoments = computed(() => moments.value.filter((m) => m.author === author.value))
 
+const whoLabel = computed(() => (author.value === 'lixq' ? 'Lixq' : 'Tangwz'))
+
 // ---------- 空间设置（名字/头像/纪念日/情话） ----------
 const profileForm = ref<CoupleProfile>({
   name1: '',
@@ -70,17 +72,35 @@ async function loadProfileForm(): Promise<void> {
 }
 
 async function saveProfile(): Promise<void> {
-  if (!profileForm.value.name1.trim() || !profileForm.value.name2.trim()) {
-    profileMessage.value = '两个名字都要填'
+  const isTangwz = author.value === 'tangwz'
+  const myName = isTangwz ? profileForm.value.name1 : profileForm.value.name2
+  if (!myName.trim()) {
+    profileMessage.value = '自己的名字要填'
     return
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(profileForm.value.anniversary)) {
     profileMessage.value = '纪念日格式应为 YYYY-MM-DD'
     return
   }
-  await adminSaveCoupleProfile(token.value, profileForm.value)
-  profileMessage.value = '空间设置已保存，/love 页面即时生效'
-  window.setTimeout(() => (profileMessage.value = ''), 2500)
+  // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护
+  const payload: Partial<CoupleProfile> = {
+    anniversary: profileForm.value.anniversary,
+    quotes: profileForm.value.quotes,
+  }
+  if (isTangwz) {
+    payload.name1 = profileForm.value.name1
+    payload.avatar1 = profileForm.value.avatar1
+  } else {
+    payload.name2 = profileForm.value.name2
+    payload.avatar2 = profileForm.value.avatar2
+  }
+  try {
+    await adminSaveCoupleProfile(token.value, payload)
+    profileMessage.value = '空间设置已保存，/love 页面即时生效'
+    window.setTimeout(() => (profileMessage.value = ''), 2500)
+  } catch (error) {
+    profileMessage.value = error instanceof Error ? error.message : '保存失败'
+  }
 }
 
 /** 头像文件压成 256px 正方形 data URL 直接存库（小头像最省事，免对象存储） */
@@ -236,8 +256,8 @@ function timeAgo(ts: number): string {
 
       <!-- 登录前 -->
       <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">
-        <h1 class="login-title">情侣动态管理</h1>
-        <p class="login-sub">输入你们共享的口令</p>
+        <h1 class="login-title">情侣空间管理</h1>
+        <p class="login-sub">输入自己的口令进入</p>
         <input
           v-model="tokenInput"
           class="field"
@@ -253,7 +273,10 @@ function timeAgo(ts: number): string {
       <template v-else>
         <header class="admin-header enter" style="--d: 0.1s">
           <div>
-            <h1 class="admin-title">情侣动态管理</h1>
+            <h1 class="admin-title">
+              情侣空间管理
+              <span class="who-chip">{{ whoLabel }}</span>
+            </h1>
             <p class="admin-sub">共 {{ moments.length }} 条 · 修改会实时同步到 /love 页面</p>
           </div>
           <div class="header-actions">
@@ -264,17 +287,22 @@ function timeAgo(ts: number): string {
 
         <p v-if="message" class="message enter">{{ message }}</p>
 
-        <!-- 空间设置：/love 页面的每个数据都能在这里改 -->
+        <!-- 空间设置：名字/头像按登录身份只显示自己的，纪念日/情话共同维护 -->
         <section class="settings glass enter" style="--d: 0.16s">
           <h2 class="section-title">空间设置</h2>
+          <p class="section-hint">
+            已登录 {{ whoLabel }}，名字和头像只能改自己的；纪念日与情话两个人共同维护
+          </p>
           <div class="settings-grid">
             <label class="setting">
-              <span class="setting-label">名字 1</span>
-              <input v-model="profileForm.name1" class="field" placeholder="你的名字" />
-            </label>
-            <label class="setting">
-              <span class="setting-label">名字 2</span>
-              <input v-model="profileForm.name2" class="field" placeholder="TA 的名字" />
+              <span class="setting-label">我的名字</span>
+              <input
+                v-if="author === 'tangwz'"
+                v-model="profileForm.name1"
+                class="field"
+                placeholder="你的名字"
+              />
+              <input v-else v-model="profileForm.name2" class="field" placeholder="你的名字" />
             </label>
             <label class="setting">
               <span class="setting-label">在一起的日子</span>
@@ -283,14 +311,14 @@ function timeAgo(ts: number): string {
           </div>
 
           <div class="avatar-picks">
-            <label class="avatar-pick">
+            <label v-if="author === 'tangwz'" class="avatar-pick">
               <img v-if="profileForm.avatar1" :src="profileForm.avatar1" alt="" />
-              <span v-else class="pick-empty">头像 1<br />点击上传</span>
+              <span v-else class="pick-empty">我的头像<br />点击上传</span>
               <input type="file" accept="image/*" @change="onAvatarPick(1, $event)" />
             </label>
-            <label class="avatar-pick">
+            <label v-else class="avatar-pick">
               <img v-if="profileForm.avatar2" :src="profileForm.avatar2" alt="" />
-              <span v-else class="pick-empty">头像 2<br />点击上传</span>
+              <span v-else class="pick-empty">我的头像<br />点击上传</span>
               <input type="file" accept="image/*" @change="onAvatarPick(2, $event)" />
             </label>
             <p class="avatar-tip">上传后会自动裁成 256px 正方形并压缩</p>
@@ -483,6 +511,26 @@ function timeAgo(ts: number): string {
   display: grid;
   gap: 16px;
   align-content: start;
+}
+
+.section-hint {
+  margin-top: -8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.who-chip {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 10px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: rgba(129, 140, 248, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.3);
 }
 
 .section-title {
