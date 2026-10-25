@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import {
   adminDeletePost,
@@ -9,6 +9,7 @@ import {
   type AdminPostSummary,
   type PostFull,
 } from '@/lib/api'
+import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, tangwzConfig } from '@/config'
@@ -25,6 +26,12 @@ const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'published' })
 const saving = ref(false)
 const message = ref('')
+
+/** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
+const myAuthor = ref<CoupleAuthor | 'all'>('all')
+const myPosts = computed(() =>
+  myAuthor.value === 'all' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
+)
 
 // ---------- 系统设置（头像/公告/此刻） ----------
 const siteSettings = useSiteSettings()
@@ -89,6 +96,9 @@ async function login(preset?: string): Promise<void> {
   if (!candidate) return
   try {
     posts.value = await adminListPosts(candidate)
+    // 解析登录身份：情侣口令只管理自己的文章，管理令牌看全部
+    const who = await coupleCheckAuth(candidate).catch(() => null)
+    myAuthor.value = who ?? 'all'
     token.value = candidate
     localStorage.setItem(TOKEN_KEY, candidate)
     loggedIn.value = true
@@ -274,12 +284,12 @@ function formatDate(ts: number): string {
             </div>
           </section>
 
-          <!-- 文章列表 -->
+          <!-- 文章列表（按登录身份过滤） -->
           <aside class="post-list glass enter" style="--d: 0.24s">
-            <h2 class="list-title">全部文章（{{ posts.length }}）</h2>
-            <p v-if="posts.length === 0" class="list-empty">还没有文章</p>
+            <h2 class="list-title">全部文章（{{ myPosts.length }}）</h2>
+            <p v-if="myPosts.length === 0" class="list-empty">还没有文章</p>
             <ul>
-              <li v-for="post in posts" :key="post.slug" class="list-item">
+              <li v-for="post in myPosts" :key="post.slug" class="list-item">
                 <div class="item-info">
                   <span class="item-title">{{ post.title }}</span>
                   <span class="item-meta">

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 
 import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
-import { useSiteConfig } from '@/composables/useSiteConfig'
+import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
 
 const siteConfig = useSiteConfig()
+const profileKey = inject(PROFILE_KEY, 'tangwz')
 
 /**
  * 图标注册表：设备配置的 icon 字段对应这里的 key。
@@ -58,9 +59,10 @@ function lastSeenText(lastSeen: number): string {
 }
 
 const displayDevices = computed<DisplayDevice[]>(() => {
-  const live = liveDevices.value
-  if (live && live.length > 0) {
-    return live.map((device) => ({
+  // 只显示属于这个主页主人的设备
+  const mine = liveDevices.value?.filter((d) => d.author === profileKey)
+  if (mine && mine.length > 0) {
+    return mine.map((device) => ({
       icon: device.type === 'phone' ? 'phone' : 'desktop',
       name: device.name,
       online: device.online,
@@ -71,6 +73,8 @@ const displayDevices = computed<DisplayDevice[]>(() => {
         : `离线 · ${lastSeenText(device.lastSeen)}`,
     }))
   }
+  // 静态兜底：只在自己主页显示，别人的主页不显示兜底数据
+  if (profileKey === 'lixq') return []
   return siteConfig.devices.map((device) => ({
     icon: device.icon,
     name: device.name,

@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
-import { blogConfig } from '@/config'
+import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { fetchPosts, type PostSummary } from '@/lib/api'
@@ -71,6 +71,15 @@ function toggleTag(name: string): void {
 function formatDate(ts: number): string {
   const d = new Date(ts)
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+function formatTags(tags: string): string {
+  return tags.split(',').map((t) => t.trim()).filter(Boolean).join(' / ')
+}
+
+/** 文章作者显示名 */
+function authorName(key: string): string {
+  return key === 'lixq' ? (coupleConfig.names[1] ?? 'Lixq') : (coupleConfig.names[0] ?? 'Tangwz')
 }
 
 function daysSince(dateStr: string): number {
@@ -264,10 +273,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   <h3 class="post-title">{{ post.title }}</h3>
                   <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
                   <p class="post-meta">
+                    <span class="post-author">{{ authorName(post.author) }}</span>
+                    <span class="meta-dot" aria-hidden="true">·</span>
                     <span>{{ formatDate(post.created_at) }}</span>
-                    <template v-if="post.tags">
+                    <template v-if="formatTags(post.tags)">
                       <span class="meta-dot" aria-hidden="true">·</span>
-                      <span>{{ post.tags.split(',').map((t) => t.trim()).filter(Boolean).join(' / ') }}</span>
+                      <span>{{ formatTags(post.tags) }}</span>
                     </template>
                   </p>
                 </RouterLink>
@@ -720,6 +731,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: 6px;
   font-size: 13.5px;
   color: var(--text-normal);
+}
+
+.post-author {
+  color: var(--text-strong);
+  font-weight: 600;
 }
 
 .post-meta {

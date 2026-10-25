@@ -9,6 +9,7 @@ export interface DeviceStatus {
   id: string
   name: string
   type: string
+  author: string
   online: boolean
   battery: number | null
   charging: boolean
@@ -27,6 +28,7 @@ export interface PostSummary {
   title: string
   summary: string
   tags: string
+  author: string
   created_at: number
   updated_at: number
 }
@@ -58,6 +60,7 @@ export async function fetchPost(slug: string): Promise<PostFull> {
 
 export interface AdminPostSummary extends PostSummary {
   status: string
+  author: string
 }
 
 export interface PostInput {

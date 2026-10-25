@@ -57,6 +57,7 @@ interface DeviceRow {
   device_id: string
   name: string
   device_type: string
+  author: string
   last_seen: number
   battery: number | null
   charging: number | null
@@ -70,6 +71,7 @@ interface PostRow {
   content_md: string
   tags: string
   status: string
+  author: string
   created_at: number
   updated_at: number
 }
@@ -176,10 +178,16 @@ async function tokenEquals(actual: string, expected: string): Promise<boolean> {
 
 /** 后台管理权限：管理令牌或任一情侣口令（两个人都有后台权限，内容归属各自独立） */
 async function hasManageAccess(request: Request, env: Env): Promise<boolean> {
+  return (await manageAuthor(request, env)) !== null
+}
+
+/** 管理者身份：管理令牌视作站长 tangwz，情侣口令解析出各自身份 */
+async function manageAuthor(request: Request, env: Env): Promise<CoupleAuthor | null> {
   const token = bearer(request)
-  if (await tokenEquals(token, env.ADMIN_TOKEN)) return true
-  if (await tokenEquals(token, env.TANGWZ_TOKEN)) return true
-  return tokenEquals(token, env.LIXQ_TOKEN)
+  if (await tokenEquals(token, env.ADMIN_TOKEN)) return 'tangwz'
+  if (await tokenEquals(token, env.TANGWZ_TOKEN)) return 'tangwz'
+  if (await tokenEquals(token, env.LIXQ_TOKEN)) return 'lixq'
+  return null
 }
 
 /** 情侣双人令牌 → 作者身份；无效返回 null */
@@ -236,11 +244,19 @@ export default {
       const charging = typeof body.charging === 'boolean' ? (body.charging ? 1 : 0) : null
 
       await env.DB.prepare(
-        `INSERT INTO devices (device_id, name, device_type, last_seen, battery, charging)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(device_id) DO UPDATE SET last_seen = ?4, battery = ?5, charging = ?6`,
+        `INSERT INTO devices (device_id, name, device_type, author, last_seen, battery, charging)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(device_id) DO UPDATE SET last_seen = ?5, battery = ?6, charging = ?7`,
       )
-        .bind(deviceId, DEVICE_NAMES[deviceId] ?? deviceId, deviceId, Date.now(), battery, charging)
+        .bind(
+          deviceId,
+          DEVICE_NAMES[deviceId] ?? deviceId,
+          deviceId,
+          deviceId === 'phone' ? 'lixq' : 'tangwz',
+          Date.now(),
+          battery,
+          charging,
+        )
         .run()
 
       return json({ ok: true }, env, request)
@@ -253,7 +269,7 @@ export default {
       if (cached) return cached
 
       const { results } = await env.DB.prepare(
-        'SELECT device_id, name, device_type, last_seen, battery, charging FROM devices ORDER BY device_id',
+        'SELECT device_id, name, device_type, author, last_seen, battery, charging FROM devices ORDER BY device_id',
       ).all<DeviceRow>()
       const now = Date.now()
       const devices = (results ?? []).map((row) => {
@@ -262,6 +278,7 @@ export default {
           id: row.device_id,
           name: row.name,
           type: row.device_type,
+          author: row.author,
           online: now - row.last_seen < threshold,
           battery: row.battery,
           charging: row.charging === 1,
@@ -279,7 +296,7 @@ export default {
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20))
       const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
       const { results } = await env.DB.prepare(
-        `SELECT slug, title, summary, tags, created_at, updated_at FROM posts
+        `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
          WHERE status = 'published' ORDER BY created_at DESC LIMIT ?1 OFFSET ?2`,
       )
         .bind(limit, offset)
@@ -298,7 +315,7 @@ export default {
     if (slugMatch && request.method === 'GET') {
       const slug = decodeURIComponent(slugMatch[1])
       const post = await env.DB.prepare(
-        'SELECT slug, title, summary, content_md, tags, status, created_at, updated_at FROM posts WHERE slug = ?1',
+        'SELECT slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
       )
         .bind(slug)
         .first<PostRow>()
@@ -312,7 +329,7 @@ export default {
     if (path === '/api/admin/posts' && request.method === 'GET') {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const { results } = await env.DB.prepare(
-        `SELECT slug, title, summary, tags, status, created_at, updated_at FROM posts
+        `SELECT slug, title, summary, tags, author, status, created_at, updated_at FROM posts
          ORDER BY updated_at DESC`,
       ).all<PostRow>()
       return json({ posts: results ?? [] }, env, request)
@@ -331,6 +348,8 @@ export default {
       if (!body || !body.title?.trim() || !body.content_md?.trim()) {
         return json({ error: 'title 和 content_md 必填' }, env, request, 400)
       }
+      const author = await manageAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = (body.slug?.trim() || slugify(body.title)).toLowerCase()
       if (!/^[a-z0-9-]+$/.test(slug)) {
         return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
@@ -340,7 +359,10 @@ export default {
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
 
-      const existing = await env.DB.prepare('SELECT id FROM posts WHERE slug = ?1').bind(slug).first<{ id: number }>()
+      const existing = await env.DB.prepare('SELECT id, author FROM posts WHERE slug = ?1').bind(slug).first<{ id: number; author: string }>()
+      if (existing && existing.author !== author) {
+        return json({ error: '只能管理自己的文章' }, env, request, 403)
+      }
       if (existing) {
         await env.DB.prepare(
           `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
@@ -350,10 +372,10 @@ export default {
           .run()
       } else {
         await env.DB.prepare(
-          `INSERT INTO posts (slug, title, summary, content_md, tags, status, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)`,
+          `INSERT INTO posts (slug, title, summary, content_md, tags, status, author, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
         )
-          .bind(slug, body.title.trim(), summary, body.content_md, tags, status, now)
+          .bind(slug, body.title.trim(), summary, body.content_md, tags, status, author, now)
           .run()
       }
       return json({ ok: true, slug }, env, request)
