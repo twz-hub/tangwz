@@ -55,7 +55,6 @@ function onInput(event: Event): void {
       type="date"
       :value="modelValue"
       @input="onInput"
-      @click.stop
     />
   </div>
 </template>
