@@ -19,7 +19,7 @@ export const router = createRouter({
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue') },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue') },
     { path: '/love', name: 'love', component: () => import('@/views/CoupleView.vue') },
-    { path: '/expenses', name: 'expenses', component: () => import('@/views/ExpensesView.vue'), meta: { title: '共同记账' } },
+    { path: '/todos', name: 'todos', component: () => import('@/views/TodosView.vue'), meta: { title: '想做的事' } },
   ],
   scrollBehavior: () => ({ top: 0 }),
 })

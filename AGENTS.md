@@ -21,6 +21,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **情侣空间动态**：`/api/couple/moments` 读公开、写需共享口令，两人用同一个 COUPLE_TOKEN；/love 只读展示，写入在 /admin/love。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
 - **共同记账**：`/expenses`（口令门，与 /admin/love 同一 COUPLE_TOKEN）。金额一律以**分**存 D1（couple_expenses 表），前端元↔分转换；AA 结算 = |两人垫付差| / 2，按自然月统计。/love 的"在一起"行与 /blog 统计行是仅有的两处天数展示，别再重复。
+- **想做的事（/todos）**：couple_todos 表，全部接口需共享口令（页面有口令门）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
 - **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需共享口令）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 展示按临近排序，管理在 /admin/love 的两个区块。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
 

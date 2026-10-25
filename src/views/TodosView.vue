@@ -1,0 +1,413 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+
+import PageFooter from '@/components/PageFooter.vue'
+import {
+  coupleCheckToken,
+  coupleCreateTodo,
+  coupleDeleteTodo,
+  coupleToggleTodo,
+  fetchCoupleTodos,
+  type CoupleTodo,
+} from '@/lib/api'
+
+const TOKEN_KEY = 'tangwz:couple-token'
+
+const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const tokenInput = ref('')
+const authError = ref('')
+const loggedIn = ref(false)
+
+const todos = ref<CoupleTodo[]>([])
+const content = ref('')
+const composerError = ref('')
+const adding = ref(false)
+
+const pending = computed(() => todos.value.filter((t) => !t.done))
+const done = computed(() => todos.value.filter((t) => t.done))
+
+onMounted(async () => {
+  if (token.value) await login(token.value)
+})
+
+async function login(preset?: string): Promise<void> {
+  const candidate = preset ?? tokenInput.value
+  if (!candidate) return
+  try {
+    const ok = await coupleCheckToken(candidate)
+    if (!ok) {
+      authError.value = '口令不对，再想想'
+      return
+    }
+    token.value = candidate
+    localStorage.setItem(TOKEN_KEY, candidate)
+    todos.value = await fetchCoupleTodos(candidate)
+    loggedIn.value = true
+    authError.value = ''
+  } catch {
+    authError.value = '服务暂时不可用，稍后再试'
+  }
+}
+
+function lock(): void {
+  token.value = ''
+  localStorage.removeItem(TOKEN_KEY)
+  loggedIn.value = false
+  todos.value = []
+}
+
+async function add(): Promise<void> {
+  if (!content.value.trim()) return
+  adding.value = true
+  composerError.value = ''
+  try {
+    await coupleCreateTodo(token.value, content.value)
+    content.value = ''
+    todos.value = await fetchCoupleTodos(token.value)
+  } catch (error) {
+    composerError.value = error instanceof Error ? error.message : '添加失败'
+  } finally {
+    adding.value = false
+  }
+}
+
+async function toggle(id: number): Promise<void> {
+  await coupleToggleTodo(token.value, id)
+  todos.value = await fetchCoupleTodos(token.value)
+}
+
+async function remove(id: number): Promise<void> {
+  if (!window.confirm('删掉这一条？')) return
+  await coupleDeleteTodo(token.value, id)
+  todos.value = await fetchCoupleTodos(token.value)
+}
+</script>
+
+<template>
+  <div class="todos-page">
+    <main class="container">
+      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+
+      <!-- 登录门 -->
+      <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">
+        <h1 class="login-title">想做的事</h1>
+        <p class="login-sub">两个人的愿望清单，输入口令解锁</p>
+        <input
+          v-model="tokenInput"
+          class="field"
+          type="password"
+          placeholder="我们的口令"
+          @keyup.enter="login()"
+        />
+        <p v-if="authError" class="error">{{ authError }}</p>
+        <button class="btn primary" type="button" @click="login()">解锁</button>
+      </section>
+
+      <!-- 清单 -->
+      <template v-else>
+        <header class="page-header enter" style="--d: 0.1s">
+          <div>
+            <h1 class="page-title">想做的事</h1>
+            <p class="page-sub">两个人一起，一件一件去实现 · 已完成 {{ done.length }}</p>
+          </div>
+          <button class="btn ghost" type="button" @click="lock">上锁</button>
+        </header>
+
+        <!-- 添加 -->
+        <section class="composer glass enter" style="--d: 0.16s">
+          <input
+            v-model="content"
+            class="field"
+            maxlength="100"
+            placeholder="想去做什么？比如：一起去看一次极光"
+            @keyup.enter="add"
+          />
+          <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
+        </section>
+        <p v-if="composerError" class="error enter">{{ composerError }}</p>
+
+        <!-- 待完成 -->
+        <section class="group glass enter" style="--d: 0.22s">
+          <h2 class="group-title">还没做的（{{ pending.length }}）</h2>
+          <p v-if="pending.length === 0" class="empty">都做完啦，再想点新花样。</p>
+          <ul class="todo-list">
+            <li v-for="todo in pending" :key="todo.id" class="todo-item">
+              <button
+                class="check"
+                type="button"
+                :aria-label="'标记完成：' + todo.content"
+                @click="toggle(todo.id)"
+              ></button>
+              <span class="todo-content">{{ todo.content }}</span>
+              <button class="mini danger" type="button" @click="remove(todo.id)">删除</button>
+            </li>
+          </ul>
+        </section>
+
+        <!-- 已完成 -->
+        <section v-if="done.length > 0" class="group glass done-group enter" style="--d: 0.28s">
+          <h2 class="group-title">已经做了的（{{ done.length }}）</h2>
+          <ul class="todo-list">
+            <li v-for="todo in done" :key="todo.id" class="todo-item is-done">
+              <button
+                class="check checked"
+                type="button"
+                aria-label="恢复未完成"
+                @click="toggle(todo.id)"
+              >
+                ✓
+              </button>
+              <span class="todo-content">{{ todo.content }}</span>
+              <button class="mini danger" type="button" @click="remove(todo.id)">删除</button>
+            </li>
+          </ul>
+        </section>
+
+        <PageFooter class="enter" style="--d: 0.34s" />
+      </template>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.todos-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 4vh 16px 0;
+}
+
+.container {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  flex: 1;
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+
+.back {
+  justify-self: start;
+  font-size: 13.5px;
+  color: var(--text-dim);
+  transition: color 0.2s;
+}
+
+.back:hover {
+  color: var(--text-strong);
+}
+
+.login {
+  width: min(420px, 100%);
+  margin: 8vh auto 0;
+  padding: 36px 32px;
+  display: grid;
+  gap: 14px;
+  text-align: center;
+}
+
+.login-title {
+  font-size: 24px;
+  color: var(--text-strong);
+}
+
+.login-sub {
+  font-size: 13.5px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.page-title {
+  font-size: 30px;
+  font-weight: 700;
+  background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.page-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.composer {
+  padding: 18px 20px;
+  display: flex;
+  gap: 10px;
+}
+
+.field {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(2, 6, 23, 0.25);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.35),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
+  color: var(--text-strong);
+}
+
+.field::placeholder {
+  color: var(--text-dim);
+}
+
+.field:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.35),
+    0 0 0 3px rgba(129, 140, 248, 0.25);
+}
+
+.btn {
+  padding: 9px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  color: var(--text-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--glass-hover);
+  transform: translateY(-1px);
+}
+
+.btn.primary {
+  background: linear-gradient(145deg, #818cf8, #6366f1 55%, #d946ef);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    0 6px 18px rgba(99, 102, 241, 0.4);
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn.ghost {
+  font-size: 13px;
+  padding: 8px 14px;
+}
+
+.error {
+  color: #fca5a5;
+  font-size: 13px;
+}
+
+.group {
+  padding: 22px 26px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.group-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.06em;
+}
+
+.empty {
+  color: var(--text-dim);
+  font-size: 13.5px;
+}
+
+.todo-list {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.todo-item.is-done {
+  opacity: 0.6;
+}
+
+.todo-item.is-done .todo-content {
+  text-decoration: line-through;
+}
+
+/* 圆形勾选按钮：点击切换完成状态 */
+.check {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: none;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+
+.check:hover {
+  border-color: #f472b6;
+}
+
+.check.checked {
+  background: linear-gradient(145deg, #818cf8, #ec4899);
+  border-color: transparent;
+}
+
+.todo-content {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  color: var(--text-normal);
+  line-height: 1.6;
+}
+
+.mini {
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mini:hover {
+  color: var(--text-strong);
+}
+
+.mini.danger:hover {
+  color: #fca5a5;
+}
+</style>

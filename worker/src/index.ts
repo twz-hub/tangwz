@@ -518,42 +518,49 @@ export default {
       return json({ ok: true }, env, request)
     }
 
-    // ---------- 共同记账：全部需共享口令（金额隐私） ----------
-    if (path === '/api/couple/expenses' && request.method === 'GET') {
+    // ---------- 共同清单（购物/待办）：全部需共享口令 ----------
+    if (path === '/api/couple/todos' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        'SELECT id, payer, amount, note, created_at FROM couple_expenses ORDER BY created_at DESC LIMIT 500',
-      ).all<{ id: number; payer: string; amount: number; note: string; created_at: number }>()
-      return json({ expenses: results ?? [] }, env, request)
+        'SELECT id, content, done, created_at FROM couple_todos ORDER BY done, created_at DESC LIMIT 200',
+      ).all<{ id: number; content: string; done: number; created_at: number }>()
+      return json(
+        { todos: (results ?? []).map((r) => ({ ...r, done: r.done === 1 })) },
+        env,
+        request,
+      )
     }
 
-    if (path === '/api/couple/expenses' && request.method === 'POST') {
+    if (path === '/api/couple/todos' && request.method === 'POST') {
       if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        payer?: string
-        amount?: number
-        note?: string
-      } | null
-      if (!body || (body.payer !== 'tangwz' && body.payer !== 'lixq')) {
-        return json({ error: 'payer 必须是 tangwz 或 lixq' }, env, request, 400)
-      }
-      const amount = Math.round(Number(body.amount))
-      if (!Number.isFinite(amount) || amount < 1 || amount > 1_000_000_00) {
-        return json({ error: '金额不合法' }, env, request, 400)
-      }
-      const note = (body.note ?? '').trim().slice(0, 60)
-      await env.DB.prepare(
-        'INSERT INTO couple_expenses (payer, amount, note, created_at) VALUES (?1, ?2, ?3, ?4)',
+      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const content = (body?.content ?? '').trim().slice(0, 100)
+      if (!content) return json({ error: 'content 必填' }, env, request, 400)
+      const result = await env.DB.prepare(
+        'INSERT INTO couple_todos (content, done, created_at) VALUES (?1, 0, ?2)',
       )
-        .bind(body.payer, amount, note, Date.now())
+        .bind(content, Date.now())
+        .run()
+      return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const todoIdMatch = path.match(/^\/api\/couple\/todos\/(\d+)$/)
+    if (todoIdMatch && request.method === 'PUT') {
+      if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
+      const id = Number(todoIdMatch[1])
+      const row = await env.DB.prepare('SELECT done FROM couple_todos WHERE id = ?1')
+        .bind(id)
+        .first<{ done: number }>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      await env.DB.prepare('UPDATE couple_todos SET done = ?1 WHERE id = ?2')
+        .bind(row.done === 1 ? 0 : 1, id)
         .run()
       return json({ ok: true }, env, request)
     }
 
-    const expenseIdMatch = path.match(/^\/api\/couple\/expenses\/(\d+)$/)
-    if (expenseIdMatch && request.method === 'DELETE') {
+    if (todoIdMatch && request.method === 'DELETE') {
       if (!isCouple) return json({ error: 'unauthorized' }, env, request, 401)
-      await env.DB.prepare('DELETE FROM couple_expenses WHERE id = ?1')
-        .bind(Number(expenseIdMatch[1]))
+      await env.DB.prepare('DELETE FROM couple_todos WHERE id = ?1')
+        .bind(Number(todoIdMatch[1]))
         .run()
       return json({ ok: true }, env, request)
     }
