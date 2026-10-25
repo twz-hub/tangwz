@@ -20,7 +20,8 @@
  *   GET  /api/couple/profile       空间设置（公开读）
  *   PUT  /api/couple/profile       空间设置（双人令牌均可写）
  *   GET  /api/couple/moments       动态（公开读）
- *   POST /api/couple/moments       发动态（作者=令牌身份）
+ *   POST /api/couple/moments       发动态（作者=令牌身份，可带≤4张图）
+ *   DELETE /api/couple/moments/:id 删动态（仅作者本人）
  *   GET  /api/couple/dates         纪念日（公开读）
  *   POST /api/couple/dates         添加纪念日
  *   DELETE /api/couple/dates/:id   仅作者本人
@@ -89,6 +90,7 @@ interface CoupleMomentRow {
   id: number
   author: string
   content: string
+  images: string
   created_at: number
 }
 
@@ -207,6 +209,17 @@ function parseDeviceTokens(raw: string): Map<string, string> {
     map.set(trimmed.slice(sep + 1), trimmed.slice(0, sep))
   }
   return map
+}
+
+/** 动态图片列是 data URL 的 JSON 数组，容错解析（坏数据当空数组） */
+function safeParseImages(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
 }
 
 function slugify(title: string): string {
@@ -345,6 +358,10 @@ export default {
       if (!body || !body.title?.trim() || !body.content_md?.trim()) {
         return json({ error: 'title 和 content_md 必填' }, env, request, 400)
       }
+      // 正文内嵌图片 data URL 时会变大，D1 单行上限 2MB，留余量
+      if (body.content_md.length > 1_500_000) {
+        return json({ error: '正文过大，请减少或压缩图片' }, env, request, 400)
+      }
       const author = await manageAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = (body.slug?.trim() || slugify(body.title)).toLowerCase()
@@ -463,23 +480,63 @@ export default {
     // ---------- 情侣动态：读公开，写入作者 = 令牌身份 ----------
     if (path === '/api/couple/moments' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        'SELECT id, author, content, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
+        'SELECT id, author, content, images, created_at FROM couple_moments ORDER BY created_at DESC LIMIT 200',
       ).all<CoupleMomentRow>()
-      return json({ moments: results ?? [] }, env, request)
+      return json(
+        {
+          moments: (results ?? []).map((r) => ({
+            id: r.id,
+            author: r.author,
+            content: r.content,
+            created_at: r.created_at,
+            images: safeParseImages(r.images),
+          })),
+        },
+        env,
+        request,
+      )
     }
 
     if (path === '/api/couple/moments' && request.method === 'POST') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as { content?: string } | null
+      const body = (await request.json().catch(() => null)) as {
+        content?: string
+        images?: unknown
+      } | null
       const content = (body?.content ?? '').trim().slice(0, 500)
-      if (!content) return json({ error: 'content 必填' }, env, request, 400)
+      if (!content && (!Array.isArray(body?.images) || body.images.length === 0)) {
+        return json({ error: '内容和图片至少要有一样' }, env, request, 400)
+      }
+      // 图片：data URL 数组，最多 4 张、每张 ≤400KB（前端已压缩，这里兜底）
+      const rawImages = Array.isArray(body?.images) ? body.images : []
+      const images = rawImages
+        .filter((v): v is string => typeof v === 'string' && v.startsWith('data:image/'))
+        .slice(0, 4)
+      if (images.some((v) => v.length > 400_000)) {
+        return json({ error: '图片过大，请换小一点的' }, env, request, 400)
+      }
       const result = await env.DB.prepare(
-        'INSERT INTO couple_moments (author, content, created_at) VALUES (?1, ?2, ?3)',
+        'INSERT INTO couple_moments (author, content, images, created_at) VALUES (?1, ?2, ?3, ?4)',
       )
-        .bind(author, content, Date.now())
+        .bind(author, content, JSON.stringify(images), Date.now())
         .run()
       return json({ ok: true, id: result.meta.last_row_id }, env, request)
+    }
+
+    const momentIdMatch = path.match(/^\/api\/couple\/moments\/(\d+)$/)
+    if (momentIdMatch && request.method === 'DELETE') {
+      const author = await resolveCoupleAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const row = await env.DB.prepare('SELECT author FROM couple_moments WHERE id = ?1')
+        .bind(Number(momentIdMatch[1]))
+        .first<{ author: string }>()
+      if (!row) return json({ error: 'not found' }, env, request, 404)
+      if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
+      await env.DB.prepare('DELETE FROM couple_moments WHERE id = ?1')
+        .bind(Number(momentIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
     }
 
     // ---------- 情侣纪念日：读公开，写作者 = 令牌身份，删除仅本人 ----------

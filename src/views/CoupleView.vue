@@ -239,7 +239,18 @@ function timeAgo(ts: number): string {
               <span class="moment-author">{{ moment.author }}</span>
               <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
             </div>
-            <p class="moment-content">{{ moment.content }}</p>
+            <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
+            <div v-if="moment.images?.length" class="moment-images">
+              <a
+                v-for="(img, i) in moment.images"
+                :key="i"
+                :href="img"
+                target="_blank"
+                rel="noopener"
+              >
+                <img :src="img" alt="" loading="lazy" />
+              </a>
+            </div>
           </li>
         </ul>
       </section>
@@ -502,6 +513,33 @@ function timeAgo(ts: number): string {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ---------- 动态配图 ---------- */
+.moment-images {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.moment-images a {
+  display: block;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.moment-images img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  transition: transform 0.3s var(--ease-spring);
+}
+
+.moment-images a:hover img {
+  transform: scale(1.04);
 }
 
 /* ---------- 纪念日 ---------- */

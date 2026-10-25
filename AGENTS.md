@@ -18,7 +18,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
-- **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。
+- **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。动态可带图：`images` 列存 data URL 的 JSON 数组（≤4 张、每张≤400KB，前端 `fileToPhotoDataUrl` 等比压缩到≤350KB），支持选图/直接粘贴截图/拖拽；纯图无文字也能发。`DELETE /api/couple/moments/:id` 仅作者本人（此前一直缺失，后台删除按钮 404 静默失败，已补）。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
 - **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像各自只能写自己的（Lixq 口令写 tangwz_avatar 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像上传框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
 - **想做的事（/todos）**：couple_todos 表，全部接口需口令（页面有口令门，双人各自口令，条目归属作者、只能管理自己的）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
@@ -41,6 +41,8 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 入场动画体系（style.css 的 `.enter` / `.enter-blur` + `--d` 变量控制错峰）：rise-in 用于卡片/容器（不带 blur，避免和 backdrop-filter 叠加出渲染问题），rise-in-blur 用于文字（模糊消散）。**有 hover transform 的元素（磁贴、社交钮）必须动画包裹层（.cell），不能动画本体**，否则 fill-mode 会锁死 hover 位移；多动画元素（站名）要在一条 animation 声明里合并。时序：视频 0.1s 淡入 → 头像 0.15 → 站名 0.28 → 标语 0.34 → 社交 0.54 → 两卡 0.62 → 磁贴 0.72 起每 0.06s 一个 → 页脚 0.85 → 极简按钮 0.95。
 - **SiteList 是无外壳的独立磁贴**：仿壁纸引擎样式——磨砂白玻璃方块、白色单色品牌图标在上、站名在下，`aspect-ratio: 1`；没有"网站列表"标题也没有卡片边框。别把它包回卡片、别用彩色字母块。
 - **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
+- **日期输入统一用 `components/DatePicker.vue`**：原生 `input[type=date]` 的显示格式跟浏览器区域走（2026/10/26），改不了文字——DatePicker 把它藏在底下，表面渲染"2026 年 10 月 26 日"，点击 `showPicker()` 唤起原生日历；从父组件传 `class="field"`/`"field is-compact"` 接管样式（组件根会继承父作用域 id）。
+- **图片入库路线**：照片/截图一律 `utils.fileToPhotoDataUrl` 等比压成 JPEG data URL（≤350KB）直接嵌进 D1（动态 images 列 / 博客正文 Markdown `![](data:...)`），发布端支持选图、粘贴截图（ClipboardEvent clipboardData.files）、拖拽（DragEvent dataTransfer.files）三种入口；博客正文服务端兜底 ≤1.5MB（D1 单行 2MB 上限）。头像仍走 `fileToSquircleDataUrl` 居中裁剪。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 
 ## 命令

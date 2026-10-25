@@ -22,7 +22,8 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
-import { fileToSquircleDataUrl } from '@/utils'
+import DatePicker from '@/components/DatePicker.vue'
+import { fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
@@ -38,9 +39,54 @@ const loggedIn = ref(false)
 
 const moments = ref<CoupleMoment[]>([])
 const composerContent = ref('')
+const composerImages = ref<string[]>([])
+const imageInput = ref<HTMLInputElement>()
 const composerError = ref('')
 const posting = ref(false)
+const imageBusy = ref(false)
 const message = ref('')
+
+/** 选图/粘贴/拖拽共用的入口：压缩后进待发列表（最多 4 张） */
+async function addImages(files: File[]): Promise<void> {
+  if (files.length === 0) return
+  imageBusy.value = true
+  try {
+    for (const file of files) {
+      if (composerImages.value.length >= 4) {
+        composerError.value = '一条动态最多带 4 张图'
+        break
+      }
+      composerImages.value.push(await fileToPhotoDataUrl(file))
+    }
+  } catch {
+    composerError.value = '图片读取失败'
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+function onImagePick(event: Event): void {
+  void addImages(imageFilesFrom((event.target as HTMLInputElement).files))
+  ;(event.target as HTMLInputElement).value = ''
+}
+
+/** 直接粘贴截图 */
+function onComposerPaste(event: ClipboardEvent): void {
+  const files = imageFilesFrom(event.clipboardData?.files)
+  if (files.length > 0) {
+    event.preventDefault()
+    void addImages(files)
+  }
+}
+
+/** 拖图片进来 */
+function onComposerDrop(event: DragEvent): void {
+  const files = imageFilesFrom(event.dataTransfer?.files)
+  if (files.length > 0) {
+    event.preventDefault()
+    void addImages(files)
+  }
+}
 
 /** 我的动态：只管理自己发布的 */
 const myMoments = computed(() => moments.value.filter((m) => m.author === author.value))
@@ -218,12 +264,13 @@ function logout(): void {
 }
 
 async function post(): Promise<void> {
-  if (!composerContent.value.trim()) return
+  if (!composerContent.value.trim() && composerImages.value.length === 0) return
   posting.value = true
   composerError.value = ''
   try {
-    await coupleCreateMoment(token.value, composerContent.value)
+    await coupleCreateMoment(token.value, composerContent.value, composerImages.value)
     composerContent.value = ''
+    composerImages.value = []
     moments.value = await coupleListMoments()
   } catch (error) {
     composerError.value = error instanceof Error ? error.message : '发布失败'
@@ -234,8 +281,12 @@ async function post(): Promise<void> {
 
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
-  await coupleDeleteMoment(token.value, id)
-  moments.value = await coupleListMoments()
+  try {
+    await coupleDeleteMoment(token.value, id)
+    moments.value = await coupleListMoments()
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '删除失败'
+  }
 }
 
 function timeAgo(ts: number): string {
@@ -306,7 +357,7 @@ function timeAgo(ts: number): string {
             </label>
             <label class="setting">
               <span class="setting-label">在一起的日子</span>
-              <input v-model="profileForm.anniversary" class="field" type="date" />
+              <DatePicker v-model="profileForm.anniversary" class="field" />
             </label>
           </div>
 
@@ -343,7 +394,7 @@ function timeAgo(ts: number): string {
           <p class="section-hint">恋爱纪念日跟随空间设置里的「在一起的日子」自动倒数，这里添加生日、节日等其他日子</p>
           <div class="form-row">
             <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" />
-            <input v-model="dateForm.date" class="field is-compact" type="date" />
+            <DatePicker v-model="dateForm.date" class="field is-compact" />
             <label class="check-chip" :class="{ on: dateForm.repeat }">
               <input v-model="dateForm.repeat" type="checkbox" />
               <span class="dot" aria-hidden="true"></span>每年
@@ -385,19 +436,49 @@ function timeAgo(ts: number): string {
         </section>
 
         <!-- 动态发布与列表（作者 = 登录身份） -->
-        <section class="composer glass enter" style="--d: 0.34s">
+        <section
+          class="composer glass enter"
+          style="--d: 0.34s"
+          @dragover.prevent
+          @drop.prevent="onComposerDrop"
+        >
           <textarea
             v-model="composerContent"
             class="field"
             rows="3"
-            placeholder="记一点小事…"
+            placeholder="记一点小事…（可直接粘贴截图、拖图片进来）"
             @keyup.enter.exact="post"
+            @paste="onComposerPaste"
           ></textarea>
+          <div v-if="composerImages.length" class="image-strip">
+            <div v-for="(img, i) in composerImages" :key="i" class="image-thumb">
+              <img :src="img" alt="" />
+              <button
+                class="thumb-remove"
+                type="button"
+                aria-label="移除"
+                @click="composerImages.splice(i, 1)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
           <div class="form-row end">
+            <button class="btn ghost" type="button" :disabled="imageBusy" @click="imageInput?.click()">
+              {{ imageBusy ? '处理中…' : '图片' }}
+            </button>
             <button class="btn primary" type="button" :disabled="posting" @click="post">
               发布
             </button>
           </div>
+          <input
+            ref="imageInput"
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            @change="onImagePick"
+          />
           <p v-if="composerError" class="error">{{ composerError }}</p>
         </section>
 
@@ -413,7 +494,10 @@ function timeAgo(ts: number): string {
                   <button class="mini danger" type="button" @click="remove(moment.id)">删除</button>
                 </span>
               </div>
-              <p class="moment-content">{{ moment.content }}</p>
+              <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
+              <div v-if="moment.images?.length" class="moment-images">
+                <img v-for="(img, i) in moment.images" :key="i" :src="img" alt="" />
+              </div>
             </li>
           </ul>
         </section>
@@ -732,6 +816,73 @@ textarea.field {
 
 .btn.primary:hover:not(:disabled) {
   filter: brightness(1.08);
+}
+
+.btn.ghost {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--glass-hover);
+  transform: translateY(-1px);
+}
+
+/* ---------- 待发图片条 ---------- */
+.image-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.image-thumb {
+  position: relative;
+  width: 76px;
+  height: 76px;
+}
+
+.image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.thumb-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(2, 6, 23, 0.85);
+  color: var(--text-normal);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.thumb-remove:hover {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+/* ---------- 动态配图网格 ---------- */
+.moment-images {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.moment-images img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .btn.small {

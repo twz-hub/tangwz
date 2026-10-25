@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import {
   adminDeletePost,
@@ -13,7 +13,7 @@ import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, tangwzConfig } from '@/config'
-import { fileToSquircleDataUrl } from '@/utils'
+import { fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
 const TOKEN_KEY = 'tangz-admin-token'
 
@@ -26,6 +26,65 @@ const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'published' })
 const saving = ref(false)
 const message = ref('')
+
+// ---------- 正文插图：选图 / 粘贴截图 / 拖拽，压成 data URL 插到光标处 ----------
+const contentRef = ref<HTMLTextAreaElement>()
+const imageInputRef = ref<HTMLInputElement>()
+const imageBusy = ref(false)
+
+function insertAtCursor(snippet: string): void {
+  const ta = contentRef.value
+  const md = editing.value.content_md ?? ''
+  if (!ta) {
+    editing.value.content_md = md + snippet
+    return
+  }
+  const start = ta.selectionStart ?? md.length
+  const end = ta.selectionEnd ?? start
+  editing.value.content_md = md.slice(0, start) + snippet + md.slice(end)
+  void nextTick(() => {
+    ta.focus()
+    const pos = start + snippet.length
+    ta.setSelectionRange(pos, pos)
+  })
+}
+
+async function insertImages(files: File[]): Promise<void> {
+  if (files.length === 0) return
+  imageBusy.value = true
+  message.value = ''
+  try {
+    for (const file of files) {
+      const url = await fileToPhotoDataUrl(file)
+      insertAtCursor(`\n![图片](${url})\n`)
+    }
+  } catch {
+    message.value = '图片读取失败'
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+function onImageInput(event: Event): void {
+  void insertImages(imageFilesFrom((event.target as HTMLInputElement).files))
+  ;(event.target as HTMLInputElement).value = ''
+}
+
+function onContentPaste(event: ClipboardEvent): void {
+  const files = imageFilesFrom(event.clipboardData?.files)
+  if (files.length > 0) {
+    event.preventDefault()
+    void insertImages(files)
+  }
+}
+
+function onEditorDrop(event: DragEvent): void {
+  const files = imageFilesFrom(event.dataTransfer?.files)
+  if (files.length > 0) {
+    event.preventDefault()
+    void insertImages(files)
+  }
+}
 
 /** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
 const myAuthor = ref<CoupleAuthor | 'all'>('all')
@@ -265,7 +324,12 @@ function formatDate(ts: number): string {
 
         <div class="workspace">
           <!-- 编辑器 -->
-          <section class="editor glass enter" style="--d: 0.16s">
+          <section
+            class="editor glass enter"
+            style="--d: 0.16s"
+            @dragover.prevent
+            @drop.prevent="onEditorDrop"
+          >
             <input v-model="editing.title" class="field" placeholder="标题" />
             <div class="field-row">
               <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" />
@@ -273,11 +337,21 @@ function formatDate(ts: number): string {
             </div>
             <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）"></textarea>
             <textarea
+              ref="contentRef"
               v-model="editing.content_md"
               class="field content"
-              placeholder="正文，支持 Markdown"
+              placeholder="正文，支持 Markdown（可粘贴截图、拖图片进来）"
+              @paste="onContentPaste"
             ></textarea>
             <div class="editor-actions">
+              <button
+                class="btn ghost"
+                type="button"
+                :disabled="imageBusy"
+                @click="imageInputRef?.click()"
+              >
+                {{ imageBusy ? '处理中…' : '图片' }}
+              </button>
               <button class="btn ghost" type="button" :disabled="saving" @click="save('draft')">
                 存草稿
               </button>
@@ -286,6 +360,14 @@ function formatDate(ts: number): string {
               </button>
               <span v-if="editing.slug" class="slug-hint">/blog/{{ editing.slug }}</span>
             </div>
+            <input
+              ref="imageInputRef"
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              @change="onImageInput"
+            />
           </section>
 
           <!-- 文章列表（按登录身份过滤） -->

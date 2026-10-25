@@ -27,3 +27,41 @@ export async function fileToSquircleDataUrl(file: File, size = 256): Promise<str
   ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
   return canvas.toDataURL('image/jpeg', 0.85)
 }
+
+/** 从 File 里筛出图片文件（选图/粘贴/拖拽共用） */
+export function imageFilesFrom(list: FileList | File[] | null | undefined): File[] {
+  if (!list) return []
+  return Array.from(list).filter((f) => f.type.startsWith('image/'))
+}
+
+/**
+ * 照片/截图压成等比缩放的 JPEG data URL（不裁剪），直接嵌进动态/正文存库。
+ * 逐级降尺寸降质量直到不超过 targetBytes（data URL 字符数），尽力而为不抛错。
+ */
+export async function fileToPhotoDataUrl(
+  file: File,
+  targetBytes = 350_000,
+): Promise<string> {
+  const bitmap = await createImageBitmap(file)
+  const attempts: Array<[number, number]> = [
+    [1280, 0.8],
+    [1080, 0.72],
+    [900, 0.62],
+    [720, 0.5],
+  ]
+  let last = ''
+  for (const [edge, quality] of attempts) {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
+    const w = Math.max(1, Math.round(bitmap.width * scale))
+    const h = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('canvas 不可用')
+    ctx.drawImage(bitmap, 0, 0, w, h)
+    last = canvas.toDataURL('image/jpeg', quality)
+    if (last.length <= targetBytes) break
+  }
+  return last
+}

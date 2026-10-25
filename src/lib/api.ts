@@ -200,6 +200,7 @@ export interface CoupleMoment {
   id: number
   author: string
   content: string
+  images: string[]
   created_at: number
 }
 
@@ -211,11 +212,16 @@ export async function coupleListMoments(): Promise<CoupleMoment[]> {
   return data.moments
 }
 
-export async function coupleCreateMoment(token: string, content: string): Promise<void> {
+/** images：0~4 张 data URL（前端已压缩），内容和图片至少一样 */
+export async function coupleCreateMoment(
+  token: string,
+  content: string,
+  images: string[] = [],
+): Promise<void> {
   const res = await fetch(`${API_BASE}/api/couple/moments`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, images }),
   })
   if (res.status === 401) throw new Error('口令无效')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)

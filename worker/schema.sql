@@ -29,11 +29,12 @@ CREATE TABLE IF NOT EXISTS posts (
 
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
 
--- 情侣空间动态：只有两人能读写（共享口令鉴权）
+-- 情侣空间动态：只有两人能读写（口令鉴权，发布归属口令身份）
 CREATE TABLE IF NOT EXISTS couple_moments (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  author     TEXT NOT NULL,               -- 发布者名字（config.couple.names 之一）
+  author     TEXT NOT NULL,               -- 发布者（tangwz / lixq）
   content    TEXT NOT NULL,
+  images     TEXT NOT NULL DEFAULT '[]',  -- 图片 data URL 的 JSON 数组（最多 4 张，前端压缩）
   mood       TEXT NOT NULL DEFAULT '',    -- 可选心情
   created_at INTEGER NOT NULL             -- unix 毫秒
 );
