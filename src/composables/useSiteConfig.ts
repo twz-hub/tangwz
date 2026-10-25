@@ -5,6 +5,7 @@ import { lixqConfig, tangwzConfig, type SiteConfig } from '@/config'
 export type ProfileKey = 'tangwz' | 'lixq'
 
 const SITE_CONFIG_KEY: InjectionKey<SiteConfig> = Symbol('site-config')
+export const PROFILE_KEY: InjectionKey<string> = Symbol('profile-key')
 
 /** 按路由 meta 里的 profile key 解析对应实例配置 */
 export function resolveProfile(key: unknown): SiteConfig {

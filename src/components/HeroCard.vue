@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
-import { useSiteConfig } from '@/composables/useSiteConfig'
+import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
+import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useMinimal } from '@/composables/useMinimal'
 import { fetchJson } from '@/utils'
 
 const siteConfig = useSiteConfig()
+const siteSettings = useSiteSettings()
+const profileKey = inject(PROFILE_KEY, 'tangwz')
 const { minimal } = useMinimal()
+
+/** 头像：系统设置里保存过的优先，否则用 config 默认 */
+const avatarImg = computed(() => {
+  const s = siteSettings.value
+  if (profileKey === 'lixq') return s?.lixq_avatar || siteConfig.avatar
+  return s?.tangwz_avatar || siteConfig.avatar
+})
 
 const quote = ref(siteConfig.quote)
 
@@ -35,7 +45,7 @@ onMounted(async () => {
   <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
   <section class="hero">
     <div class="avatar enter-blur" style="--d: 0.15s" aria-hidden="true">
-      <img v-if="siteConfig.avatar" class="avatar-img" :src="siteConfig.avatar" alt="" />
+      <img v-if="avatarImg" class="avatar-img" :src="avatarImg" alt="" />
       <template v-else>{{ siteConfig.name[0] }}</template>
     </div>
     <h1 class="name">{{ siteConfig.name }}</h1>

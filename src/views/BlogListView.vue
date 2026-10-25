@@ -5,9 +5,11 @@ import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { blogConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
+import { useSiteSettings } from '@/composables/useSiteSettings'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 
 const siteConfig = useSiteConfig()
+const siteSettings = useSiteSettings()
 
 const posts = ref<PostSummary[]>([])
 const loading = ref(true)
@@ -85,6 +87,11 @@ const latestUpdate = computed(() => {
   const latest = Math.max(...posts.value.map((p) => p.updated_at))
   return formatDate(latest)
 })
+
+/** 系统设置里保存过的覆盖 config 默认值 */
+const brandAvatar = computed(() => siteSettings.value?.tangwz_avatar || siteConfig.avatar)
+const notice = computed(() => siteSettings.value?.notice || blogConfig.notice)
+const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </script>
 
 <template>
@@ -93,7 +100,7 @@ const latestUpdate = computed(() => {
       <!-- 顶栏：品牌（隐藏管理入口）+ 搜索 + 回主页/情侣空间 -->
       <header class="topbar glass enter" style="--d: 0.05s">
         <RouterLink class="brand" to="/admin" aria-label="管理">
-          <img v-if="siteConfig.avatar" class="brand-avatar" :src="siteConfig.avatar" alt="" />
+          <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" />
           <span class="brand-name">Blog</span>
         </RouterLink>
         <input
@@ -140,7 +147,7 @@ const latestUpdate = computed(() => {
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
             <h3 class="side-title">公告</h3>
-            <p class="notice-text">{{ blogConfig.notice }}</p>
+            <p class="notice-text">{{ notice }}</p>
           </div>
 
           <div class="side-section">
@@ -177,7 +184,7 @@ const latestUpdate = computed(() => {
 
           <div class="side-now">
             <h3 class="side-title">此刻</h3>
-            <p class="now-text">{{ blogConfig.now }}</p>
+            <p class="now-text">{{ nowText }}</p>
           </div>
         </aside>
 

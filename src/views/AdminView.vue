@@ -9,6 +9,10 @@ import {
   type AdminPostSummary,
   type PostFull,
 } from '@/lib/api'
+import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
+import { saveSiteSettings, type SiteSettings } from '@/lib/api'
+import { blogConfig, tangwzConfig } from '@/config'
+import { fileToSquircleDataUrl } from '@/utils'
 
 const TOKEN_KEY = 'tangz-admin-token'
 
@@ -22,8 +26,62 @@ const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', conte
 const saving = ref(false)
 const message = ref('')
 
+// ---------- 系统设置（头像/公告/此刻） ----------
+const siteSettings = useSiteSettings()
+const settingsForm = ref<SiteSettings>({
+  tangwz_avatar: '',
+  lixq_avatar: '',
+  notice: '',
+  now_text: '',
+})
+const settingsMessage = ref('')
+const settingsSaving = ref(false)
+
+/** 用当前生效值预填：后端设置优先，没保存过用 config 默认 */
+function loadSettingsForm(): void {
+  settingsForm.value = {
+    tangwz_avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
+    lixq_avatar: siteSettings.value?.lixq_avatar || '',
+    notice: siteSettings.value?.notice || blogConfig.notice,
+    now_text: siteSettings.value?.now_text || blogConfig.now,
+  }
+}
+
+async function saveSettings(): Promise<void> {
+  settingsSaving.value = true
+  settingsMessage.value = ''
+  try {
+    await saveSiteSettings(token.value, settingsForm.value)
+    applySiteSettings(settingsForm.value)
+    settingsMessage.value = '系统设置已保存，全站即时生效'
+    window.setTimeout(() => (settingsMessage.value = ''), 2500)
+  } catch (error) {
+    settingsMessage.value = error instanceof Error ? error.message : '保存失败'
+  } finally {
+    settingsSaving.value = false
+  }
+}
+
+async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  try {
+    const dataUrl = await fileToSquircleDataUrl(file)
+    if (slot === 'tangwz') settingsForm.value.tangwz_avatar = dataUrl
+    else settingsForm.value.lixq_avatar = dataUrl
+  } catch {
+    settingsMessage.value = '图片读取失败'
+  }
+}
+
+function clearAvatar(slot: 'tangwz' | 'lixq'): void {
+  if (slot === 'tangwz') settingsForm.value.tangwz_avatar = ''
+  else settingsForm.value.lixq_avatar = ''
+}
+
 onMounted(() => {
   if (token.value) void login(token.value)
+  loadSettingsForm()
 })
 
 async function login(preset?: string): Promise<void> {
@@ -136,6 +194,61 @@ function formatDate(ts: number): string {
 
         <p v-if="message" class="message enter">{{ message }}</p>
 
+        <!-- 系统设置：头像/公告/此刻 -->
+        <section class="settings glass enter" style="--d: 0.16s">
+          <h2 class="section-title">系统设置</h2>
+          <div class="settings-avatars">
+            <div class="avatar-pick">
+              <img v-if="settingsForm.tangwz_avatar" :src="settingsForm.tangwz_avatar" alt="" />
+              <span v-else class="pick-empty">Tangwz 头像<br />点击上传</span>
+              <label class="pick-actions">
+                <input type="file" accept="image/*" @change="onAvatarPick('tangwz', $event)" />
+                更换
+              </label>
+              <button
+                v-if="settingsForm.tangwz_avatar"
+                class="mini"
+                type="button"
+                @click="clearAvatar('tangwz')"
+              >
+                还原
+              </button>
+            </div>
+            <div class="avatar-pick">
+              <img v-if="settingsForm.lixq_avatar" :src="settingsForm.lixq_avatar" alt="" />
+              <span v-else class="pick-empty">Lixq 头像<br />点击上传</span>
+              <label class="pick-actions">
+                <input type="file" accept="image/*" @change="onAvatarPick('lixq', $event)" />
+                更换
+              </label>
+              <button
+                v-if="settingsForm.lixq_avatar"
+                class="mini"
+                type="button"
+                @click="clearAvatar('lixq')"
+              >
+                还原
+              </button>
+            </div>
+            <div class="settings-fields">
+              <label class="setting">
+                <span class="setting-label">博客侧栏公告</span>
+                <input v-model="settingsForm.notice" class="field" placeholder="欢迎来到我的小世界" />
+              </label>
+              <label class="setting">
+                <span class="setting-label">此刻</span>
+                <input v-model="settingsForm.now_text" class="field" placeholder="正在慢慢打理这座小岛。" />
+              </label>
+            </div>
+          </div>
+          <div class="settings-actions">
+            <button class="btn primary" type="button" :disabled="settingsSaving" @click="saveSettings">
+              保存系统设置
+            </button>
+            <span v-if="settingsMessage" class="settings-message">{{ settingsMessage }}</span>
+          </div>
+        </section>
+
         <div class="workspace">
           <!-- 编辑器 -->
           <section class="editor glass enter" style="--d: 0.16s">
@@ -237,6 +350,86 @@ function formatDate(ts: number): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* ---------- 系统设置 ---------- */
+.settings {
+  padding: 22px 26px;
+  display: grid;
+  gap: 16px;
+}
+
+.settings-avatars {
+  display: flex;
+  align-items: flex-start;
+  gap: 30px;
+}
+
+.avatar-pick {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.avatar-pick img {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.pick-empty {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.5;
+}
+
+.pick-actions {
+  position: relative;
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.pick-actions input {
+  display: none;
+}
+
+.settings-fields {
+  flex: 1;
+  display: grid;
+  gap: 12px;
+  min-width: 220px;
+}
+
+.setting {
+  display: grid;
+  gap: 6px;
+}
+
+.setting-label {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-message {
+  font-size: 13px;
+  color: #6ee7b7;
 }
 
 .admin-title {

@@ -22,6 +22,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import { fileToSquircleDataUrl } from '@/utils'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
@@ -86,20 +87,13 @@ async function saveProfile(): Promise<void> {
 async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
-  const bitmap = await createImageBitmap(file)
-  const size = 256
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const scale = Math.max(size / bitmap.width, size / bitmap.height)
-  const w = bitmap.width * scale
-  const h = bitmap.height * scale
-  ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
-  if (slot === 1) profileForm.value.avatar1 = dataUrl
-  else profileForm.value.avatar2 = dataUrl
+  try {
+    const dataUrl = await fileToSquircleDataUrl(file)
+    if (slot === 1) profileForm.value.avatar1 = dataUrl
+    else profileForm.value.avatar2 = dataUrl
+  } catch {
+    profileMessage.value = '图片读取失败'
+  }
 }
 
 // ---------- 纪念日与心愿管理 ----------

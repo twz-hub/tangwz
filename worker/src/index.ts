@@ -122,6 +122,13 @@ interface GuestbookRow {
   created_at: number
 }
 
+interface SiteSettingsRow {
+  tangwz_avatar: string
+  lixq_avatar: string
+  notice: string
+  now_text: string
+}
+
 /** 在线判定阈值：PC 3 分钟、手机 10 分钟内有心跳即算在线 */
 const ONLINE_THRESHOLD: Record<string, number> = { pc: 3 * 60_000, phone: 10 * 60_000 }
 const DEFAULT_THRESHOLD = 10 * 60_000
@@ -624,6 +631,47 @@ export default {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
         .bind(Number(gbIdMatch[1]))
+        .run()
+      return json({ ok: true }, env, request)
+    }
+
+    // ---------- 系统设置：读公开，写需管理权限（单行表） ----------
+    if (path === '/api/site/settings' && request.method === 'GET') {
+      const settings = await env.DB.prepare(
+        'SELECT tangwz_avatar, lixq_avatar, notice, now_text FROM site_settings WHERE id = 1',
+      ).first<SiteSettingsRow>()
+      return json({ settings: settings ?? null }, env, request)
+    }
+
+    if (path === '/api/site/settings' && request.method === 'PUT') {
+      if (!(await hasManageAccess(request, env))) {
+        return json({ error: 'unauthorized' }, env, request, 401)
+      }
+      const body = (await request.json().catch(() => null)) as {
+        tangwz_avatar?: string
+        lixq_avatar?: string
+        notice?: string
+        now_text?: string
+      } | null
+      if (!body) return json({ error: 'invalid body' }, env, request, 400)
+      // data URL 体积保护：超过约 300KB 拒绝
+      for (const key of ['tangwz_avatar', 'lixq_avatar'] as const) {
+        if ((body[key]?.length ?? 0) > 400_000) {
+          return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
+        }
+      }
+      await env.DB.prepare(
+        `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, notice, now_text)
+         VALUES (1, ?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET
+           tangwz_avatar = ?1, lixq_avatar = ?2, notice = ?3, now_text = ?4`,
+      )
+        .bind(
+          body.tangwz_avatar?.trim() ?? '',
+          body.lixq_avatar?.trim() ?? '',
+          body.notice?.trim() ?? '',
+          body.now_text?.trim() ?? '',
+        )
         .run()
       return json({ ok: true }, env, request)
     }

@@ -20,6 +20,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
 - **情侣空间动态**：`/api/couple/moments` 读公开、写需共享口令，两人用同一个 COUPLE_TOKEN；/love 只读展示，写入在 /admin/love。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
+- **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
 - **共同记账**：`/expenses`（口令门，与 /admin/love 同一 COUPLE_TOKEN）。金额一律以**分**存 D1（couple_expenses 表），前端元↔分转换；AA 结算 = |两人垫付差| / 2，按自然月统计。/love 的"在一起"行与 /blog 统计行是仅有的两处天数展示，别再重复。
 - **想做的事（/todos）**：couple_todos 表，全部接口需共享口令（页面有口令门）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
 - **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需共享口令）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 展示按临近排序，管理在 /admin/love 的两个区块。

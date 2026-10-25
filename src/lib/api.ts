@@ -359,3 +359,31 @@ export async function coupleDeleteTodo(token: string, id: number): Promise<void>
   if (res.status === 401) throw new Error('口令无效')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
+
+// ---------- 系统设置：读公开，写需管理权限 ----------
+
+export interface SiteSettings {
+  tangwz_avatar: string
+  lixq_avatar: string
+  notice: string
+  now_text: string
+}
+
+/** null 表示没保存过（前端回退到 config 默认值） */
+export async function fetchSiteSettings(): Promise<SiteSettings | null> {
+  const data = await fetchJson<{ settings: SiteSettings | null }>(
+    `${API_BASE}/api/site/settings`,
+    8000,
+  )
+  return data.settings
+}
+
+export async function saveSiteSettings(token: string, settings: SiteSettings): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/site/settings`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (res.status === 401) throw new Error('令牌无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}

@@ -7,12 +7,14 @@ import HeroCard from '@/components/HeroCard.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
-import { SITE_CONFIG_KEY, resolveProfile } from '@/composables/useSiteConfig'
+import { PROFILE_KEY, SITE_CONFIG_KEY, resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
 
 const route = useRoute()
-// 同一个 HomeView 服务两个主页实例（/ = Tangwz，/lixq = Lixq），向子组件注入对应配置
-provide(SITE_CONFIG_KEY, resolveProfile(route.meta.profile))
+// 同一个 HomeView 服务两个主页实例（/tangwz = Tangwz，/lixq = Lixq），向子组件注入对应配置
+const profileKey = String(route.meta.profile ?? 'tangwz')
+provide(SITE_CONFIG_KEY, resolveProfile(profileKey))
+provide(PROFILE_KEY, profileKey)
 
 const { minimal, toggle } = useMinimal()
 </script>
