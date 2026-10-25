@@ -296,12 +296,16 @@ async function post(): Promise<void> {
     composerContent.value = ''
     composerImages.value = []
     moments.value = await coupleListMoments()
+    freshMomentId.value = moments.value[0]?.id ?? null
   } catch (error) {
     composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
     posting.value = false
   }
 }
+
+/** 刚发布成功的动态 id：列表里高亮一次 */
+const freshMomentId = ref<number | null>(null)
 
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
@@ -510,7 +514,12 @@ function timeAgo(ts: number): string {
         <section class="moment-list glass enter" style="--d: 0.24s">
           <p v-if="myMoments.length === 0" class="empty">还没有动态</p>
           <ul>
-            <li v-for="moment in myMoments" :key="moment.id" class="moment">
+            <li
+              v-for="moment in myMoments"
+              :key="moment.id"
+              class="moment spotlight"
+              :class="{ 'is-fresh': moment.id === freshMomentId }"
+            >
               <div class="moment-head">
                 <span class="moment-author">{{ moment.author }}</span>
                 <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>

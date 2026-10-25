@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
@@ -90,6 +90,22 @@ function onMarkdownClick(event: MouseEvent): void {
   lightbox.value = { images, index: Math.max(0, images.indexOf(src)) }
 }
 
+// ---------- 阅读进度条：滚到底时恰好满格 ----------
+const progress = ref(0)
+
+function onScrollProgress(): void {
+  const doc = document.documentElement
+  const max = doc.scrollHeight - window.innerHeight
+  progress.value = max > 0 ? Math.min(1, window.scrollY / max) : 0
+}
+
+onMounted(() => {
+  window.addEventListener('scroll', onScrollProgress, { passive: true })
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', onScrollProgress)
+})
+
 function formatDate(ts: number): string {
   const d = new Date(ts)
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
@@ -111,6 +127,8 @@ const readMinutes = computed(() => {
 
 <template>
   <div class="post-page">
+    <!-- 阅读进度条 -->
+    <div class="read-progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
     <main class="container">
       <RouterLink class="back enter" to="/blog">← 返回 Blog</RouterLink>
 
@@ -326,6 +344,19 @@ const readMinutes = computed(() => {
   max-width: 100%;
   border-radius: 12px;
   cursor: zoom-in;
+}
+
+/* ---------- 阅读进度条 ---------- */
+.read-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2.5px;
+  z-index: 60;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, #818cf8, #e879f9, #f472b6);
+  box-shadow: 0 0 10px rgba(129, 140, 248, 0.6);
 }
 
 .markdown :deep(hr) {

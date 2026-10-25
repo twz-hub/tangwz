@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, type Directive } from 'vue'
 
 // 站名手写字体（自托管，OFL 许可，随构建部署）
 import '@fontsource/pacifico/index.css'
@@ -7,4 +7,53 @@ import App from './App.vue'
 import { router } from './router'
 import './style.css'
 
-createApp(App).use(router).mount('#app')
+/**
+ * v-reveal：滚动显现。元素进入视口时从下 18px 淡入浮起。
+ * 列表错峰用 style="--rd: 0.1s"。系统"减少动态效果"时 CSS 侧直接取消。
+ */
+interface RevealElement extends HTMLElement {
+  _revealIO?: IntersectionObserver
+  _revealShow?: () => void
+}
+
+const reveal: Directive<RevealElement> = {
+  mounted(el) {
+    el.classList.add('reveal')
+    let shown = false
+    const show = (): void => {
+      if (shown) return
+      shown = true
+      el.classList.add('is-visible')
+      el._revealIO?.disconnect()
+    }
+    el._revealShow = show
+
+    // 首屏内元素：等两帧让初始态渲染好再浮现（保留过渡）
+    if (el.getBoundingClientRect().top < window.innerHeight) {
+      requestAnimationFrame(() => requestAnimationFrame(show))
+      window.setTimeout(show, 150)
+      return
+    }
+    if (!('IntersectionObserver' in window)) {
+      show()
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) show()
+        }
+      },
+      { rootMargin: '0px 0px -6% 0px' },
+    )
+    io.observe(el)
+    el._revealIO = io
+    // 极端兜底：IO 长时间未回调（如后台标签页）也保证内容可见
+    window.setTimeout(show, 6000)
+  },
+  unmounted(el) {
+    el._revealIO?.disconnect()
+  },
+}
+
+createApp(App).use(router).directive('reveal', reveal).mount('#app')

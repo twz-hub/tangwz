@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   coupleListMomentsPaged,
@@ -67,6 +67,32 @@ const daysTogether = computed(() => {
   const diff = now.value.setHours(0, 0, 0, 0) - a.setHours(0, 0, 0, 0)
   return Math.max(1, Math.floor(diff / 86_400_000) + 1)
 })
+
+/** 天数进场从 0 数上来：缓出曲线 1.1s，只跑一次；rAF 被挂起时定时器兜底 */
+const animatedDays = ref(0)
+let daysAnimated = false
+watch(daysTogether, (target) => {
+  if (daysAnimated || target <= 0) return
+  daysAnimated = true
+  const duration = 1100
+  const start = performance.now()
+  const finish = (): void => {
+    animatedDays.value = target
+  }
+  // 兜底：后台标签页等 rAF 暂停的场景，到点直接落定
+  const safety = window.setTimeout(finish, duration + 600)
+  const tick = (t: number): void => {
+    const p = Math.min(1, (t - start) / duration)
+    const eased = 1 - Math.pow(1 - p, 3)
+    animatedDays.value = Math.round(target * eased)
+    if (p < 1) requestAnimationFrame(tick)
+    else {
+      window.clearTimeout(safety)
+      finish()
+    }
+  }
+  requestAnimationFrame(tick)
+}, { immediate: true })
 
 const nextMilestone = computed(() => {
   const current = daysTogether.value
@@ -243,7 +269,7 @@ function timeAgo(ts: number): string {
 
         <p class="days-label enter-blur" style="--d: 0.5s">已经一起度过</p>
         <p class="days enter-blur" style="--d: 0.55s">
-          <span class="days-number">{{ daysTogether }}</span>
+          <span class="days-number">{{ animatedDays }}</span>
           <span class="days-unit">天</span>
         </p>
 
@@ -256,13 +282,13 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
-      <section class="moments glass enter" style="--d: 0.78s">
+      <section v-reveal class="moments glass">
         <h2 class="moments-title">我们的动态</h2>
 
         <p v-if="loadFailed" class="empty">动态加载失败，稍后再来看看。</p>
         <p v-else-if="moments.length === 0" class="empty">还没有动态。</p>
         <ul v-else class="moment-list">
-          <li v-for="moment in moments" :key="moment.id" class="moment">
+          <li v-for="moment in moments" :key="moment.id" class="moment spotlight">
             <div class="moment-head">
               <span class="moment-author">{{ moment.author }}</span>
               <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
@@ -288,10 +314,10 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
-      <section class="dates glass enter" style="--d: 0.84s">
+      <section v-reveal class="dates glass">
         <h2 class="moments-title">纪念日</h2>
         <ul class="date-list">
-          <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row">
+          <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
             <span class="date-title">{{ item.title }}</span>
             <span class="date-info">{{ item.date }}</span>
             <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
@@ -302,14 +328,14 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 心愿清单 -->
-      <section class="wishes glass enter" style="--d: 0.9s">
+      <section v-reveal class="wishes glass">
         <header class="moments-header">
           <h2 class="moments-title">心愿清单</h2>
           <span class="wish-done">已实现 {{ doneWishCount }} 个</span>
         </header>
         <p v-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
         <ul v-else class="wish-list">
-          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item">
+          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
             <span class="wish-marker" aria-hidden="true"></span>
             <span class="wish-content">{{ wish.content }}</span>
           </li>

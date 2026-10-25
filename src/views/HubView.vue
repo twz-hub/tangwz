@@ -34,7 +34,7 @@ const profiles = [
       <div class="profiles">
         <!-- 入场动画放包裹层，hover 位移放卡片本体：fill-mode 动画会锁死同元素的 hover transform -->
         <div class="cell enter-blur" style="--d: 0.34s">
-          <RouterLink class="profile-card glass" :to="profiles[0]!.url">
+          <RouterLink class="profile-card glass spotlight" :to="profiles[0]!.url">
             <div class="avatar">
               <img v-if="profiles[0]!.avatar" :src="profiles[0]!.avatar" alt="" />
               <span v-else>{{ profiles[0]!.letter }}</span>
@@ -57,7 +57,7 @@ const profiles = [
         </RouterLink>
 
         <div class="cell enter-blur" style="--d: 0.46s">
-          <RouterLink class="profile-card glass" :to="profiles[1]!.url">
+          <RouterLink class="profile-card glass spotlight" :to="profiles[1]!.url">
             <div class="avatar">
               <img v-if="profiles[1]!.avatar" :src="profiles[1]!.avatar" alt="" />
               <span v-else>{{ profiles[1]!.letter }}</span>

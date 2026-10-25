@@ -237,6 +237,58 @@ select {
   box-shadow: 0 2px 8px rgba(99, 102, 241, 0.5);
 }
 
+/* ---------- 滚动显现（v-reveal 指令挂 .reveal，进视口加 .is-visible） ---------- */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.6s var(--ease-soft),
+    transform 0.6s var(--ease-soft);
+  transition-delay: var(--rd, 0s);
+}
+
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- 指针光泽跟随（元素加 .spotlight，App 全局监听写 --mx/--my） ---------- */
+.spotlight::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    220px circle at var(--mx, 50%) var(--my, 30%),
+    rgba(255, 255, 255, 0.13),
+    transparent 65%
+  );
+  transition: opacity 0.35s;
+  z-index: 1;
+}
+
+.spotlight:hover::before {
+  opacity: 1;
+}
+
+/* ---------- 新发布内容的一次性高亮（.is-fresh 由页面点加，动画完自动静止） ---------- */
+@keyframes fresh-pulse {
+  0% {
+    background: rgba(129, 140, 248, 0.22);
+    border-color: rgba(129, 140, 248, 0.5);
+  }
+  100% {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+}
+
+.is-fresh {
+  animation: fresh-pulse 1.8s var(--ease-soft) both;
+}
+
 /* ---------- 全局质感 ---------- */
 /* 玻璃风细滚动条 */
 ::-webkit-scrollbar {
@@ -299,6 +351,12 @@ a.btn:active:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
 
   *,

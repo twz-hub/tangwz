@@ -41,7 +41,7 @@ const iconMap: Record<string, string> = {
     >
       <!-- 站内路由（以 / 开头）用 RouterLink 同页跳转 -->
       <RouterLink v-if="!site.disabled && site.url.startsWith('/')" class="site-tile" :to="site.url">
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
         <span class="site-name">{{ site.name }}</span>
@@ -54,13 +54,13 @@ const iconMap: Record<string, string> = {
         rel="noopener"
         :title="site.name"
       >
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
         <span class="site-name">{{ site.name }}</span>
       </a>
       <div v-else class="site-tile is-disabled" title="还未上线">
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
+        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
         <span class="site-name">{{ site.name }}</span>
@@ -98,6 +98,15 @@ const iconMap: Record<string, string> = {
     background 0.25s var(--ease-spring),
     transform 0.25s var(--ease-spring),
     box-shadow 0.25s;
+}
+
+/* 图标随磁贴悬停轻轻弹大 */
+.tile-icon {
+  transition: transform 0.35s var(--ease-spring);
+}
+
+.site-tile:not(.is-disabled):hover .tile-icon {
+  transform: scale(1.16) translateY(-1px);
 }
 
 .site-tile:not(.is-disabled):hover {

@@ -268,8 +268,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-else-if="errorText" class="state">{{ errorText }}</p>
             <p v-else-if="filteredPosts.length === 0" class="state">没有匹配的文章。</p>
             <ul v-else class="post-list">
-              <li v-for="post in filteredPosts" :key="post.slug">
-                <RouterLink class="post-card" :to="`/blog/${post.slug}`">
+              <li v-for="(post, i) in filteredPosts" :key="post.slug">
+                <RouterLink
+                  v-reveal
+                  class="post-card spotlight"
+                  :to="`/blog/${post.slug}`"
+                  :style="{ '--rd': `${(i % 6) * 0.06}s` }"
+                >
                   <h3 class="post-title">{{ post.title }}</h3>
                   <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
                   <p class="post-meta">

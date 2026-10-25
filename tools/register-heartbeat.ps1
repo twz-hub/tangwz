@@ -1,4 +1,5 @@
 # Register a per-user scheduled task that runs heartbeat.ps1 every 2 minutes.
+# The task launches a VBS wrapper via wscript.exe so NO console window flashes.
 # Usage: powershell -File register-heartbeat.ps1 -Token <device-token> [-TaskName 'Tangwz Heartbeat']
 param(
   [Parameter(Mandatory = $true)]
@@ -11,16 +12,19 @@ param(
 if (-not $ScriptDir) { $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $script = Join-Path $ScriptDir "heartbeat.ps1"
 
-# Prefer PowerShell 7 (pwsh) when available
-$shell = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
-if (-not $shell) { $shell = "powershell.exe" }
+# wscript wrapper: running powershell.exe directly from Task Scheduler flashes a
+# console window every run; wscript (GUI subsystem) stays fully hidden.
+$cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$script`" -Token $Token"
+$vbs = Join-Path $ScriptDir "heartbeat-hidden.vbs"
+$vbsLine = 'CreateObject("WScript.Shell").Run "' + ($cmd -replace '"', '""') + '", 0, False'
+# write as UTF-16 so non-ASCII install paths survive
+[System.IO.File]::WriteAllText($vbs, $vbsLine, [System.Text.Encoding]::Unicode)
 
-$action = New-ScheduledTaskAction -Execute $shell `
-  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Token $Token"
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$vbs`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(30) `
   -RepetitionInterval (New-TimeSpan -Minutes 2) `
   -RepetitionDuration (New-TimeSpan -Days 3650)
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Force | Out-Null
-Write-Host "OK: task '$TaskName' registered ($shell), heartbeat every 2 minutes."
+Write-Host "OK: task '$TaskName' registered, heartbeat every 2 minutes, fully hidden."
 Write-Host "Remove with: Unregister-ScheduledTask -TaskName '$TaskName' -Confirm:`$false"

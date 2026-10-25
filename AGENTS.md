@@ -43,7 +43,9 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
 - **日期输入统一用 `components/DatePicker.vue`**：原生 `input[type=date]` 的显示格式跟浏览器区域走（2026/10/26），改不了文字——DatePicker 把它藏在底下，表面渲染"2026 年 10 月 26 日"，点击 `showPicker()` 唤起原生日历；从父组件传 `class="field"`/`"field is-compact"` 接管样式（组件根会继承父作用域 id）。
 - **图片入库路线**：照片/截图一律 `utils.fileToPhotoDataUrl` 等比压成 JPEG data URL（≤350KB）直接嵌进 D1（动态 images 列 / 博客正文 Markdown `![](data:...)`），发布端支持选图、粘贴截图（ClipboardEvent clipboardData.files）、拖拽（DragEvent dataTransfer.files）三种入口；博客正文服务端兜底 ≤1.5MB（D1 单行 2MB 上限）。头像仍走 `fileToSquircleDataUrl` 居中裁剪。
-- **图片查看器统一用 `components/Lightbox.vue`**（暗色蒙层、ESC/点蒙层关、左右键与箭头切换、锁定背景滚动）：/love 动态图和博客文内图都已接入；博客正文图片经 markdown-it renderer 加 `loading="lazy"` 且 cursor: zoom-in。文章页回到顶部按钮用 IntersectionObserver 顶部哨兵（不是 scroll 事件——部分内嵌浏览器不为程序化滚动派发 scroll，且无渲染帧时 rAF/IO 回调会挂起，自动化验证需先截图强制渲染一帧）。
+- **图片查看器统一用 `components/Lightbox.vue`**（暗色蒙层、ESC/点蒙层关、左右键与箭头切换、图片间滑动过渡、锁定背景滚动）：/love 动态图和博客文内图都已接入；博客正文图片经 markdown-it renderer 加 `loading="lazy"` 且 cursor: zoom-in。回到顶部用 `components/BackTop.vue`（IntersectionObserver 顶部哨兵，页面根需 position: relative）。
+- **动效体系（动效都走这些全局设施，别在组件里另起炉灶）**：滚动显现用 `v-reveal` 指令（main.ts 注册，IntersectionObserver + 首屏 rect 快路径 + 6s 兜底三层保险，列表错峰传 `--rd`）；指针光泽给元素加 `.spotlight`（App.vue 全局 pointermove 写 `--mx/--my`，hover 时 ::before 径向高光跟随）；新发布内容一次性高亮加 `.is-fresh`（fresh-pulse 动画）。卡片本身的入场仍是 `.enter`/`.enter-blur` + `--d`，hover transform 元素必须动画包裹层。/love 天数有 count-up（rAF + 定时器双保险防挂起环境卡 0）。文章页顶部有阅读进度条（.read-progress，scroll 监听）。
+- **设备心跳（Windows）**：`tools/register-heartbeat.ps1 -Token <设备令牌>` 一键注册每 2 分钟计划任务；任务经 wscript + `heartbeat-hidden.vbs` 包装**完全无窗口**（直接跑 powershell.exe 会闪 cmd 框——VBS 由注册脚本按安装路径动态生成，UTF-16 编码防中文路径乱码）。
 - 未知路径走 catch-all 404（NotFoundView，meta.title '404'）；新增路由记得配 meta.title，否则标题回落到实例主页标题。
 - localStorage key 统一前缀 `tangwz:`（极简模式 `tangwz:minimal`、天气缓存 `tangwz:weather`）；极简状态是模块级共享 ref（`src/composables/useMinimal.ts`），别在组件里另起 localStorage 读写。
 

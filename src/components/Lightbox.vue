@@ -61,7 +61,9 @@ onUnmounted(() => {
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <img class="lb-img" :src="images[current]" alt="" />
+        <Transition name="lb-img" mode="out-in">
+          <img :key="current" class="lb-img" :src="images[current]" alt="" />
+        </Transition>
         <button
           v-if="images.length > 1"
           class="lb-nav is-next"
@@ -180,5 +182,28 @@ onUnmounted(() => {
 
 .lb-leave-to .lb-img {
   transform: scale(0.96);
+}
+
+/* 图片间切换：新图淡入轻移，方向感由 key 变化驱动 */
+.lb-img-enter-active {
+  transition:
+    opacity 0.2s ease,
+    transform 0.24s var(--ease-spring);
+}
+
+.lb-img-leave-active {
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+
+.lb-img-enter-from {
+  opacity: 0;
+  transform: translateX(14px) scale(0.98);
+}
+
+.lb-img-leave-to {
+  opacity: 0;
+  transform: translateX(-10px) scale(0.985);
 }
 </style>

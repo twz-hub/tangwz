@@ -13,6 +13,8 @@ const nickname = ref(localStorage.getItem('tangwz:gb-nick') ?? '')
 const content = ref('')
 const posting = ref(false)
 const composerError = ref('')
+/** 刚发布成功的留言 id：列表里高亮一次 */
+const freshId = ref<number | null>(null)
 
 const now = ref(new Date())
 let timer: number | undefined
@@ -45,6 +47,7 @@ async function submit(): Promise<void> {
     // 记住昵称，下次路过不用再填
     localStorage.setItem('tangwz:gb-nick', nickname.value.trim())
     messages.value = await fetchGuestbook()
+    freshId.value = messages.value[0]?.id ?? null
   } catch (error) {
     composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
@@ -100,13 +103,20 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 留言墙 -->
-      <section class="wall glass enter" style="--d: 0.22s">
+      <section v-reveal class="wall glass">
         <h2 class="wall-title">全部留言（{{ messages.length }}）</h2>
         <p v-if="loading" class="empty">加载中…</p>
         <p v-else-if="loadFailed" class="empty">留言加载失败，稍后再来看看。</p>
         <p v-else-if="messages.length === 0" class="empty">还没有留言，来做第一个吧。</p>
         <ul v-else class="message-list">
-          <li v-for="message in messages" :key="message.id" class="message">
+          <li
+            v-for="(message, i) in messages"
+            :key="message.id"
+            v-reveal
+            class="message spotlight"
+            :class="{ 'is-fresh': message.id === freshId }"
+            :style="{ '--rd': `${(i % 6) * 0.05}s` }"
+          >
             <div class="message-head">
               <span class="message-name">{{ message.nickname }}</span>
               <span class="message-time">{{ timeAgo(message.created_at) }}</span>
