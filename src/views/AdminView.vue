@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   adminDeletePost,
@@ -32,6 +32,9 @@ const myAuthor = ref<CoupleAuthor | 'all'>('all')
 const myPosts = computed(() =>
   myAuthor.value === 'all' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
 )
+const whoLabel = computed(() =>
+  myAuthor.value === 'all' ? '管理员' : myAuthor.value === 'tangwz' ? 'Tangwz' : 'Lixq',
+)
 
 // ---------- 系统设置（头像/公告/此刻） ----------
 const siteSettings = useSiteSettings()
@@ -54,12 +57,28 @@ function loadSettingsForm(): void {
   }
 }
 
+// 直开 /admin 时站点设置可能晚于本组件加载，到达后重预填
+watch(siteSettings, () => loadSettingsForm())
+
 async function saveSettings(): Promise<void> {
   settingsSaving.value = true
   settingsMessage.value = ''
   try {
-    await saveSiteSettings(token.value, settingsForm.value)
-    applySiteSettings(settingsForm.value)
+    // 按登录身份提交：头像各自只能改自己的，公告/此刻全站共用
+    const payload: Partial<SiteSettings> = {
+      notice: settingsForm.value.notice,
+      now_text: settingsForm.value.now_text,
+    }
+    if (myAuthor.value !== 'lixq') payload.tangwz_avatar = settingsForm.value.tangwz_avatar
+    if (myAuthor.value !== 'tangwz') payload.lixq_avatar = settingsForm.value.lixq_avatar
+    await saveSiteSettings(token.value, payload)
+    const merged: SiteSettings = {
+      tangwz_avatar: payload.tangwz_avatar ?? siteSettings.value?.tangwz_avatar ?? '',
+      lixq_avatar: payload.lixq_avatar ?? siteSettings.value?.lixq_avatar ?? '',
+      notice: payload.notice ?? '',
+      now_text: payload.now_text ?? '',
+    }
+    applySiteSettings(merged)
     settingsMessage.value = '系统设置已保存，全站即时生效'
     window.setTimeout(() => (settingsMessage.value = ''), 2500)
   } catch (error) {
@@ -195,7 +214,10 @@ function formatDate(ts: number): string {
       <!-- 登录后 -->
       <template v-else>
         <header class="admin-header enter" style="--d: 0.1s">
-          <h1 class="admin-title">文章管理</h1>
+          <h1 class="admin-title">
+            文章管理
+            <span class="who-chip">{{ whoLabel }}</span>
+          </h1>
           <div class="header-actions">
             <button class="btn ghost" type="button" @click="resetEditor">新建</button>
             <button class="btn ghost" type="button" @click="logout">退出</button>
@@ -204,11 +226,14 @@ function formatDate(ts: number): string {
 
         <p v-if="message" class="message enter">{{ message }}</p>
 
-        <!-- 系统设置：头像/公告/此刻 -->
+        <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
         <section class="settings glass enter" style="--d: 0.16s">
           <h2 class="section-title">系统设置</h2>
+          <p v-if="myAuthor !== 'all'" class="section-hint">
+            已登录 {{ whoLabel }}，只能更换自己的头像；公告与此刻为全站共用
+          </p>
           <div class="settings-avatars">
-            <div class="avatar-pick">
+            <div v-if="myAuthor !== 'lixq'" class="avatar-pick">
               <img v-if="settingsForm.tangwz_avatar" :src="settingsForm.tangwz_avatar" alt="" />
               <span v-else class="pick-empty">Tangwz 头像<br />点击上传</span>
               <label class="pick-actions">
@@ -224,7 +249,7 @@ function formatDate(ts: number): string {
                 还原
               </button>
             </div>
-            <div class="avatar-pick">
+            <div v-if="myAuthor !== 'tangwz'" class="avatar-pick">
               <img v-if="settingsForm.lixq_avatar" :src="settingsForm.lixq_avatar" alt="" />
               <span v-else class="pick-empty">Lixq 头像<br />点击上传</span>
               <label class="pick-actions">
@@ -286,7 +311,9 @@ function formatDate(ts: number): string {
 
           <!-- 文章列表（按登录身份过滤） -->
           <aside class="post-list glass enter" style="--d: 0.24s">
-            <h2 class="list-title">全部文章（{{ myPosts.length }}）</h2>
+            <h2 class="list-title">
+              {{ myAuthor === 'all' ? '全部文章' : '我的文章' }}（{{ myPosts.length }}）
+            </h2>
             <p v-if="myPosts.length === 0" class="list-empty">还没有文章</p>
             <ul>
               <li v-for="post in myPosts" :key="post.slug" class="list-item">
@@ -367,6 +394,26 @@ function formatDate(ts: number): string {
   padding: 22px 26px;
   display: grid;
   gap: 16px;
+}
+
+.section-hint {
+  margin-top: -8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.who-chip {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 10px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: rgba(129, 140, 248, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.3);
 }
 
 .settings-avatars {

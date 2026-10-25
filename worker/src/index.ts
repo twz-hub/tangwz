@@ -663,7 +663,11 @@ export default {
     }
 
     if (path === '/api/site/settings' && request.method === 'PUT') {
-      if (!(await hasManageAccess(request, env))) {
+      // 字段级权限：头像各自只能改自己的（管理令牌两个都能改），公告/此刻全站共用
+      const token = bearer(request)
+      const isAdmin = token ? await tokenEquals(token, env.ADMIN_TOKEN) : false
+      const author = await manageAuthor(request, env)
+      if (!isAdmin && !author) {
         return json({ error: 'unauthorized' }, env, request, 401)
       }
       const body = (await request.json().catch(() => null)) as {
@@ -679,6 +683,22 @@ export default {
           return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
         }
       }
+      const canTangwz = isAdmin || author === 'tangwz'
+      const canLixq = isAdmin || author === 'lixq'
+      // 部分更新：只写有权限且已提交的字段，其余保留库中现值
+      const existing = await env.DB.prepare(
+        'SELECT tangwz_avatar, lixq_avatar, notice, now_text FROM site_settings WHERE id = 1',
+      ).first<SiteSettingsRow>()
+      const next = {
+        tangwz_avatar: canTangwz && body.tangwz_avatar !== undefined
+          ? body.tangwz_avatar
+          : existing?.tangwz_avatar ?? '',
+        lixq_avatar: canLixq && body.lixq_avatar !== undefined
+          ? body.lixq_avatar
+          : existing?.lixq_avatar ?? '',
+        notice: body.notice !== undefined ? body.notice : existing?.notice ?? '',
+        now_text: body.now_text !== undefined ? body.now_text : existing?.now_text ?? '',
+      }
       await env.DB.prepare(
         `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, notice, now_text)
          VALUES (1, ?1, ?2, ?3, ?4)
@@ -686,10 +706,10 @@ export default {
            tangwz_avatar = ?1, lixq_avatar = ?2, notice = ?3, now_text = ?4`,
       )
         .bind(
-          body.tangwz_avatar?.trim() ?? '',
-          body.lixq_avatar?.trim() ?? '',
-          body.notice?.trim() ?? '',
-          body.now_text?.trim() ?? '',
+          next.tangwz_avatar.trim(),
+          next.lixq_avatar.trim(),
+          next.notice.trim(),
+          next.now_text.trim(),
         )
         .run()
       return json({ ok: true }, env, request)

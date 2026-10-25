@@ -12,18 +12,17 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
 - 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。
-- 情侣空间（/love）页面数据在 `config.couple`（兜底默认值）+ `couple_profile` 单行表（管理台保存后以后端为准，逐字段覆盖）。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 需要 `COUPLE_TOKEN`（两人共享，存 localStorage `tangwz:couple-token`）；**管理入口藏在 /love 两颗头像中间的爱心上**（点击进 /admin/love），页面不放任何可见管理链接或口令框。头像图片由浏览器 canvas 压成 256px data URL 直接存 D1（免对象存储）。
+- 情侣空间（/love）页面数据在 `config.couple`（兜底默认值）+ `couple_profile` 单行表（管理台保存后以后端为准，逐字段覆盖）。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 接受**双人各自口令**（TANGWZ_TOKEN / LIXQ_TOKEN，写入归属口令身份，存 localStorage `tangwz:couple-token`）；**管理入口藏在 /love 两颗头像中间的爱心上**（点击进 /admin/love），页面不放任何可见管理链接或口令框。头像图片由浏览器 canvas 压成 256px data URL 直接存 D1（免对象存储）。
 - **CORS 允许方法必须包含 PUT**——之前漏了导致浏览器 PUT 预检失败、表现为 "Failed to fetch"（curl 不走 CORS 测不出来）。给 Worker 加新写入方法时先检查 corsHeaders。
-- 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`DEVICE_TOKENS`（格式 "设备id:令牌"）、`COUPLE_TOKEN`（情侣共享口令）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
+- 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`TANGWZ_TOKEN`（Tangwz 口令）、`LIXQ_TOKEN`（Lixq 口令）、`DEVICE_TOKENS`（格式 "设备id:令牌"，设备 id 为 `{tangwz|lixq}-{pc|phone}`）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
-- **情侣空间动态**：`/api/couple/moments` 读公开、写需共享口令，两人用同一个 COUPLE_TOKEN；/love 只读展示，写入在 /admin/love。
+- **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
-- **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
-- **共同记账**：`/expenses`（口令门，与 /admin/love 同一 COUPLE_TOKEN）。金额一律以**分**存 D1（couple_expenses 表），前端元↔分转换；AA 结算 = |两人垫付差| / 2，按自然月统计。/love 的"在一起"行与 /blog 统计行是仅有的两处天数展示，别再重复。
-- **想做的事（/todos）**：couple_todos 表，全部接口需共享口令（页面有口令门）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
-- **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需共享口令）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 展示按临近排序，管理在 /admin/love 的两个区块。
+- **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像各自只能写自己的（Lixq 口令写 tangwz_avatar 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像上传框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
+- **想做的事（/todos）**：couple_todos 表，全部接口需口令（页面有口令门，双人各自口令，条目归属作者、只能管理自己的）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
+- **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需口令，条目归属作者）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 展示按临近排序，管理在 /admin/love 的两个区块（各自只管理自己的）。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
 
 ## 样式与交互约定

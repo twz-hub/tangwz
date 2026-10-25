@@ -381,7 +381,11 @@ export async function fetchSiteSettings(): Promise<SiteSettings | null> {
   return data.settings
 }
 
-export async function saveSiteSettings(token: string, settings: SiteSettings): Promise<void> {
+/** 只提交允许管理的字段：服务端按口令身份过滤，未提交的字段保留原值 */
+export async function saveSiteSettings(
+  token: string,
+  settings: Partial<SiteSettings>,
+): Promise<void> {
   const res = await fetch(`${API_BASE}/api/site/settings`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
