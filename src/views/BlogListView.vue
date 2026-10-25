@@ -137,6 +137,12 @@ const latestUpdate = computed(() => {
             </RouterLink>
           </nav>
 
+          <!-- 公告 -->
+          <div class="side-notice enter" style="--d: 0.08s">
+            <h3 class="side-title">公告</h3>
+            <p class="notice-text">{{ blogConfig.notice }}</p>
+          </div>
+
           <div class="side-section">
             <h3 class="side-title">分类</h3>
             <p v-if="allTags.length === 0" class="side-empty">暂无</p>
@@ -406,6 +412,20 @@ const latestUpdate = computed(() => {
 .side-link:hover {
   background: var(--glass-hover);
   color: var(--text-strong);
+}
+
+.side-notice {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(129, 140, 248, 0.1);
+  border: 1px solid rgba(129, 140, 248, 0.22);
+}
+
+.notice-text {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-normal);
+  line-height: 1.7;
 }
 
 .side-section {

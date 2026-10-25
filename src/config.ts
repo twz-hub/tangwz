@@ -133,6 +133,8 @@ export const coupleConfig = {
 export const blogConfig = {
   /** 建站日期（YYYY-MM-DD），用于"运行天数"统计 */
   since: '2026-10-24',
+  /** 侧栏公告 */
+  notice: '欢迎来到我的小世界',
   /** 侧栏"此刻"小卡 */
   now: '正在慢慢打理这座小岛。',
 }
