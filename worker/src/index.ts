@@ -38,7 +38,17 @@
  *   DELETE /api/guestbook/:id      管理令牌清理
  */
 
-export interface Env {
+export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
+interface R2Like {
+  put(
+    key: string,
+    value: ArrayBuffer,
+    options?: { httpMetadata?: { contentType: string; cacheControl: string } },
+  ): Promise<unknown>
+  head(key: string): Promise<unknown | null>
+}
+
+interface Env {
   DB: D1Database
   /** 逗号分隔的允许跨域来源 */
   ALLOWED_ORIGINS: string
@@ -50,6 +60,10 @@ export interface Env {
   LIXQ_TOKEN: string
   /** 设备心跳令牌，格式 "pc:令牌1,phone:令牌2" */
   DEVICE_TOKENS: string
+  /** R2 图床绑定（桶未创建/未绑定时为 undefined，上传接口自动 503，前端降级 data URL） */
+  IMAGES?: R2Like
+  /** 图床公开访问域名，如 https://img.tangwz.cn */
+  PUBLIC_IMG_BASE?: string
 }
 
 type CoupleAuthor = 'tangwz' | 'lixq'
@@ -802,6 +816,43 @@ export default {
         )
         .run()
       return json({ ok: true }, env, request)
+    }
+
+    // ---------- 图床上传：双人任一口令或管理令牌，原图进 R2、返回公开 URL ----------
+    if (path === '/api/upload' && request.method === 'POST') {
+      const author = await manageAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      if (!env.IMAGES) {
+        return json({ error: '图床未启用' }, env, request, 503)
+      }
+      const contentType = request.headers.get('Content-Type') ?? ''
+      if (!contentType.startsWith('image/')) {
+        return json({ error: '只接受图片' }, env, request, 400)
+      }
+      const body = await request.arrayBuffer()
+      if (body.byteLength === 0) return json({ error: '空文件' }, env, request, 400)
+      if (body.byteLength > 4_000_000) {
+        return json({ error: '图片过大（>4MB）' }, env, request, 400)
+      }
+      // 内容哈希做键：同一张图永远同一条 URL，天然去重 + 可长缓存
+      const digest = await crypto.subtle.digest('SHA-256', body)
+      const hash = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .slice(0, 32)
+      const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg'
+      const key = `img/${hash}.${ext}`
+      const exists = await env.IMAGES.head(key)
+      if (!exists) {
+        await env.IMAGES.put(key, body, {
+          httpMetadata: {
+            contentType,
+            cacheControl: 'public, max-age=31536000, immutable',
+          },
+        })
+      }
+      const base = (env.PUBLIC_IMG_BASE ?? '').replace(/\/+$/, '')
+      return json({ url: `${base}/${key}` }, env, request)
     }
 
     return json({ error: 'not found' }, env, request, 404)

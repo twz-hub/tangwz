@@ -22,8 +22,10 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import BackTop from '@/components/BackTop.vue'
 import DatePicker from '@/components/DatePicker.vue'
-import { fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
+import { uploadImage } from '@/lib/api'
+import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
@@ -46,6 +48,16 @@ const posting = ref(false)
 const imageBusy = ref(false)
 const message = ref('')
 
+/** 单张图：优先走 R2 图床（高质量、返回 URL、CDN 长缓存），未启用时降级压缩 data URL 入库 */
+async function toStorableImage(file: File): Promise<string> {
+  try {
+    const blob = await fileToPhotoBlob(file)
+    return await uploadImage(token.value, blob)
+  } catch {
+    return fileToPhotoDataUrl(file)
+  }
+}
+
 /** 选图/粘贴/拖拽共用的入口：压缩后进待发列表（最多 4 张） */
 async function addImages(files: File[]): Promise<void> {
   if (files.length === 0) return
@@ -56,7 +68,7 @@ async function addImages(files: File[]): Promise<void> {
         composerError.value = '一条动态最多带 4 张图'
         break
       }
-      composerImages.value.push(await fileToPhotoDataUrl(file))
+      composerImages.value.push(await toStorableImage(file))
     }
   } catch {
     composerError.value = '图片读取失败'
@@ -501,6 +513,8 @@ function timeAgo(ts: number): string {
             </li>
           </ul>
         </section>
+
+        <BackTop />
       </template>
     </main>
   </div>

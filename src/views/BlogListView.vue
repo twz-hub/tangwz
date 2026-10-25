@@ -161,7 +161,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <div class="side-section">
             <h3 class="side-title">分类</h3>
-            <p v-if="allTags.length === 0" class="side-empty">暂无</p>
+            <p v-if="allTags.length === 0" class="side-empty">还没有文章——点左上角的站名进后台，写下第一篇吧</p>
             <button
               v-for="tag in allTags"
               :key="tag.name"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 
+import BackTop from '@/components/BackTop.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 
@@ -116,6 +117,7 @@ function timeAgo(ts: number): string {
       </section>
 
       <PageFooter class="enter" style="--d: 0.3s" />
+      <BackTop />
     </main>
   </div>
 </template>

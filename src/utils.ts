@@ -35,7 +35,45 @@ export function imageFilesFrom(list: FileList | File[] | null | undefined): File
 }
 
 /**
- * 照片/截图压成等比缩放的 JPEG data URL（不裁剪），直接嵌进动态/正文存库。
+ * 照片/截图等比压成 JPEG Blob（R2 上传用，质量优先，比 data URL 档位大）。
+ * 逐级降参直到不超过 targetBytes，尽力而为。
+ */
+export async function fileToPhotoBlob(
+  file: File,
+  maxEdge = 2048,
+  targetBytes = 1_500_000,
+): Promise<Blob> {
+  const bitmap = await createImageBitmap(file)
+  const attempts: Array<[number, number]> = [
+    [maxEdge, 0.85],
+    [Math.round(maxEdge * 0.8), 0.78],
+    [Math.round(maxEdge * 0.65), 0.68],
+  ]
+  let last: Blob | null = null
+  for (const [edge, quality] of attempts) {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
+    const w = Math.max(1, Math.round(bitmap.width * scale))
+    const h = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('canvas 不可用')
+    ctx.drawImage(bitmap, 0, 0, w, h)
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', quality),
+    )
+    if (blob) {
+      last = blob
+      if (blob.size <= targetBytes) break
+    }
+  }
+  if (!last) throw new Error('图片压缩失败')
+  return last
+}
+
+/**
+ * 照片/截图压成等比缩放的 JPEG data URL（不裁剪），R2 不可用时的降级路线。
  * 逐级降尺寸降质量直到不超过 targetBytes（data URL 字符数），尽力而为不抛错。
  */
 export async function fileToPhotoDataUrl(

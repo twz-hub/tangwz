@@ -236,6 +236,21 @@ export async function coupleDeleteMoment(token: string, id: number): Promise<voi
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+// ---------- 图床上传（R2）：返回公开 URL；503 = 未启用，调用方降级 data URL ----------
+
+export async function uploadImage(token: string, blob: Blob): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/upload`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' },
+    body: blob,
+  })
+  if (res.status === 503) throw new Error('图床未启用')
+  if (res.status === 401) throw new Error('口令无效')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as { url: string }
+  return data.url
+}
+
 export interface CoupleDate {
   id: number
   title: string

@@ -12,6 +12,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 
 const HEART_PATH =
@@ -297,6 +298,8 @@ function timeAgo(ts: number): string {
         :index="lightbox.index"
         @close="lightbox = null"
       />
+
+      <BackTop />
     </main>
   </div>
 </template>

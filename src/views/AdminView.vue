@@ -13,7 +13,8 @@ import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, tangwzConfig } from '@/config'
-import { fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
+import { uploadImage } from '@/lib/api'
+import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
 const TOKEN_KEY = 'tangz-admin-token'
 
@@ -49,13 +50,23 @@ function insertAtCursor(snippet: string): void {
   })
 }
 
+/** 单张图：优先 R2 图床返回 URL，未启用时降级压缩 data URL 直接嵌正文 */
+async function toImageUrl(file: File): Promise<string> {
+  try {
+    const blob = await fileToPhotoBlob(file)
+    return await uploadImage(token.value, blob)
+  } catch {
+    return fileToPhotoDataUrl(file)
+  }
+}
+
 async function insertImages(files: File[]): Promise<void> {
   if (files.length === 0) return
   imageBusy.value = true
   message.value = ''
   try {
     for (const file of files) {
-      const url = await fileToPhotoDataUrl(file)
+      const url = await toImageUrl(file)
       insertAtCursor(`\n![图片](${url})\n`)
     }
   } catch {
