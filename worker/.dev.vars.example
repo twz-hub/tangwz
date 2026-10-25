@@ -4,5 +4,5 @@ ADMIN_TOKEN=dev-admin-token
 # 情侣双人口令：各自登录后只能管理自己发布的内容
 TANGWZ_TOKEN=040610
 LIXQ_TOKEN=040801
-# 设备心跳令牌，格式 "设备id:令牌"，逗号分隔
-DEVICE_TOKENS=pc:dev-pc-token,phone:dev-phone-token
+# 设备心跳令牌，格式 "设备id:令牌"；设备id 为 {tangwz|lixq}-{pc|phone}
+DEVICE_TOKENS=tangwz-pc:dev-pc-token,tangwz-phone:dev-tangwz-phone,lixq-pc:dev-lixq-pc,lixq-phone:dev-phone-token

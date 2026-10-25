@@ -135,8 +135,6 @@ interface SiteSettingsRow {
 const ONLINE_THRESHOLD: Record<string, number> = { pc: 3 * 60_000, phone: 10 * 60_000 }
 const DEFAULT_THRESHOLD = 10 * 60_000
 
-const DEVICE_NAMES: Record<string, string> = { pc: 'Desktop - PC', phone: 'Android - Phone' }
-
 const encoder = new TextEncoder()
 
 function corsHeaders(env: Env, request: Request): Record<string, string> {
@@ -235,6 +233,13 @@ export default {
       const deviceId = parseDeviceTokens(env.DEVICE_TOKENS).get(token)
       if (!deviceId) return json({ error: 'unauthorized' }, env, request, 401)
 
+      // 设备标识格式 "{author}-{type}"，如 tangwz-pc / lixq-phone：两人各有电脑+手机
+      const idMatch = deviceId.match(/^(tangwz|lixq)-(pc|phone)$/)
+      if (!idMatch) return json({ error: 'unknown device' }, env, request, 400)
+      const deviceAuthor = idMatch[1] ?? 'tangwz'
+      const deviceType = idMatch[2] ?? 'pc'
+      const deviceName = `${deviceAuthor === 'tangwz' ? 'Tangwz' : 'Lixq'} - ${deviceType === 'pc' ? 'PC' : 'Phone'}`
+
       const body = (await request.json().catch(() => ({}))) as {
         battery?: number | null
         charging?: boolean | null
@@ -248,15 +253,7 @@ export default {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(device_id) DO UPDATE SET last_seen = ?5, battery = ?6, charging = ?7`,
       )
-        .bind(
-          deviceId,
-          DEVICE_NAMES[deviceId] ?? deviceId,
-          deviceId,
-          deviceId === 'phone' ? 'lixq' : 'tangwz',
-          Date.now(),
-          battery,
-          charging,
-        )
+        .bind(deviceId, deviceName, deviceType, deviceAuthor, Date.now(), battery, charging)
         .run()
 
       return json({ ok: true }, env, request)
