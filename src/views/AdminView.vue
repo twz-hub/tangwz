@@ -100,11 +100,6 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
   }
 }
 
-function clearAvatar(slot: 'tangwz' | 'lixq'): void {
-  if (slot === 'tangwz') settingsForm.value.tangwz_avatar = ''
-  else settingsForm.value.lixq_avatar = ''
-}
-
 onMounted(() => {
   if (token.value) void login(token.value)
   loadSettingsForm()
@@ -240,14 +235,6 @@ function formatDate(ts: number): string {
                 <input type="file" accept="image/*" @change="onAvatarPick('tangwz', $event)" />
                 更换
               </label>
-              <button
-                v-if="settingsForm.tangwz_avatar"
-                class="mini"
-                type="button"
-                @click="clearAvatar('tangwz')"
-              >
-                还原
-              </button>
             </div>
             <div v-if="myAuthor !== 'tangwz'" class="avatar-pick">
               <img v-if="settingsForm.lixq_avatar" :src="settingsForm.lixq_avatar" alt="" />
@@ -256,14 +243,6 @@ function formatDate(ts: number): string {
                 <input type="file" accept="image/*" @change="onAvatarPick('lixq', $event)" />
                 更换
               </label>
-              <button
-                v-if="settingsForm.lixq_avatar"
-                class="mini"
-                type="button"
-                @click="clearAvatar('lixq')"
-              >
-                还原
-              </button>
             </div>
             <div class="settings-fields">
               <label class="setting">
