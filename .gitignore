@@ -25,3 +25,7 @@ Thumbs.db
 
 # Cloudflare 本地状态
 .wrangler/
+
+# 临时调试文件
+probe.txt
+patch-*.cjs
