@@ -5,17 +5,22 @@
       <stop offset="0.5" stop-color="#f2599e"/>
       <stop offset="1" stop-color="#d946ef"/>
     </linearGradient>
-    <radialGradient id="shine" cx="0.36" cy="0.28" r="0.5">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.8"/>
+    <radialGradient id="shine" cx="0.35" cy="0.3" r="0.55">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <!-- 奶白圆角底 + 极细描边（浅色标签栏不融） -->
+  <!-- 奶白圆角底 + 极细描边 -->
   <rect width="64" height="64" rx="15" fill="#fdfcff"/>
   <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#1e293b" stroke-opacity="0.1" stroke-width="1.5"/>
-  <!-- 渐变爱心 + 左上玻璃高光 -->
-  <g transform="translate(5.2 6.5) scale(2.2)">
-    <path fill="url(#heart)" d="M12 21.35l-1.45-1.32C5.4 15.36 3 12.28 3 8.5 3 5.42 5.42 3 8.5 3c1.74 0 3.41.81 4.5 2.09C13.91 3.81 15.58 3 17.32 3 20.4 3 22.9 5.42 22.9 8.5c0 3.78-2.4 6.86-7.55 11.54L12 21.35z"/>
-    <ellipse cx="9.2" cy="7.6" rx="4.4" ry="2.9" fill="url(#shine)" transform="rotate(-24 9.2 7.6)"/>
-  </g>
+  <!-- 完整饱满的心形：圆瓣浅凹、底部圆润收尖 -->
+  <path fill="url(#heart)" d="M32 54
+    C 26 48, 8 38, 8 24
+    C 8 15, 15 9, 22.5 9
+    C 27 9, 30.5 11.5, 32 15
+    C 33.5 11.5, 37 9, 41.5 9
+    C 49 9, 56 15, 56 24
+    C 56 38, 38 48, 32 54 Z"/>
+  <!-- 左上瓣玻璃高光 -->
+  <ellipse cx="20" cy="21" rx="9" ry="6" fill="url(#shine)" transform="rotate(-22 20 21)"/>
 </svg>
