@@ -165,6 +165,7 @@ onMounted(async () => {
   justify-content: center;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .divider {
@@ -173,5 +174,21 @@ onMounted(async () => {
 
 .weather-failed {
   color: var(--text-dim);
+}
+
+@media (max-width: 540px) {
+  .time {
+    padding: 24px 20px;
+  }
+
+  .clock {
+    font-size: clamp(32px, 11vw, 42px);
+    letter-spacing: 0;
+  }
+
+  .meta {
+    font-size: 13px;
+    row-gap: 2px;
+  }
 }
 </style>

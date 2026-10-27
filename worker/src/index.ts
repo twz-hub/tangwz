@@ -160,10 +160,19 @@ function corsHeaders(env: Env, request: Request): Record<string, string> {
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type,Authorization',
     'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
   }
-  if (origin && allowed.includes(origin)) {
+  let isAllowed = allowed.includes(origin)
+  if (!isAllowed && origin) {
+    try {
+      const parsed = new URL(origin)
+      isAllowed = parsed.protocol === 'https:' && parsed.hostname.endsWith('.tangwz.pages.dev')
+    } catch {
+      isAllowed = false
+    }
+  }
+  if (origin && isAllowed) {
     headers['Access-Control-Allow-Origin'] = origin
-    headers['Vary'] = 'Origin'
   }
   return headers
 }
@@ -175,6 +184,7 @@ function json(data: unknown, env: Env, request: Request, status = 200): Response
       'Content-Type': 'application/json; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
+      'Cache-Control': status >= 400 ? 'no-store' : 'no-cache',
       ...corsHeaders(env, request),
     },
   })
@@ -183,6 +193,14 @@ function json(data: unknown, env: Env, request: Request, status = 200): Response
 function bearer(request: Request): string {
   const header = request.headers.get('Authorization') ?? ''
   return header.startsWith('Bearer ') ? header.slice(7) : ''
+}
+
+function decodePathSegment(value: string): string | null {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
 }
 
 /** 常量时间令牌比较：先哈希再比，避免时序侧信道 */
@@ -257,9 +275,10 @@ export default {
     const url = new URL(request.url)
     const path = url.pathname
 
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(env, request) })
-    }
+    try {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: corsHeaders(env, request) })
+      }
 
     // ---------- 设备心跳 ----------
     if (path === '/api/heartbeat' && request.method === 'POST') {
@@ -295,7 +314,11 @@ export default {
 
     // ---------- 设备状态（边缘缓存 30s） ----------
     if (path === '/api/status' && request.method === 'GET') {
-      const cacheKey = new Request(url.toString(), { method: 'GET' })
+      // The response contains CORS headers that vary by request origin; keep a
+      // cache entry per origin instead of serving the first origin's headers.
+      const cacheUrl = new URL(url)
+      cacheUrl.searchParams.set('__cors_origin', request.headers.get('Origin') ?? '')
+      const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
       if (cached) return cached
 
@@ -330,10 +353,11 @@ export default {
         `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
          WHERE status = 'published' ORDER BY created_at DESC LIMIT ?1 OFFSET ?2`,
       )
-        .bind(limit, offset)
+        .bind(limit + 1, offset)
         .all<PostRow>()
+      const rows = results ?? []
       const response = json(
-        { posts: results ?? [], hasMore: (results?.length ?? 0) === limit },
+        { posts: rows.slice(0, limit), hasMore: rows.length > limit },
         env,
         request,
       )
@@ -344,7 +368,8 @@ export default {
     // ---------- 单篇文章 ----------
     const slugMatch = path.match(/^\/api\/posts\/([^/]+)$/)
     if (slugMatch && request.method === 'GET') {
-      const slug = decodeURIComponent(slugMatch[1])
+      const slug = decodePathSegment(slugMatch[1])
+      if (slug === null) return json({ error: 'not found' }, env, request, 404)
       const post = await env.DB.prepare(
         'SELECT slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
       )
@@ -430,7 +455,8 @@ export default {
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
     if (adminSlugMatch && request.method === 'DELETE') {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
-      const slug = decodeURIComponent(adminSlugMatch[1])
+      const slug = decodePathSegment(adminSlugMatch[1])
+      if (slug === null) return json({ error: 'not found' }, env, request, 404)
       await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
       return json({ ok: true }, env, request)
     }
@@ -879,6 +905,10 @@ export default {
       return json({ url: `${base}/${key}` }, env, request)
     }
 
-    return json({ error: 'not found' }, env, request, 404)
+      return json({ error: 'not found' }, env, request, 404)
+    } catch (error) {
+      console.error('Unhandled API error', error)
+      return json({ error: '服务暂时不可用' }, env, request, 500)
+    }
   },
 } satisfies ExportedHandler<Env>

@@ -33,8 +33,10 @@ const profile = ref<CoupleProfile | null>(null)
 
 const names = computed<[string, string]>(() => {
   const p = profile.value
-  if (p?.name1) return [p.name1, p.name2]
-  return [coupleConfig.names[0] ?? '', coupleConfig.names[1] ?? '']
+  return [
+    p?.name1 || coupleConfig.names[0] || '',
+    p?.name2 || coupleConfig.names[1] || '',
+  ]
 })
 
 const avatars = computed<[string, string]>(() => {
@@ -64,8 +66,11 @@ const anniversaryText = computed(() => {
 })
 
 const daysTogether = computed(() => {
+  const today = new Date(now.value)
+  today.setHours(0, 0, 0, 0)
   const a = new Date(anniversary.value)
-  const diff = now.value.setHours(0, 0, 0, 0) - a.setHours(0, 0, 0, 0)
+  a.setHours(0, 0, 0, 0)
+  const diff = today.getTime() - a.getTime()
   return Math.max(1, Math.floor(diff / 86_400_000) + 1)
 })
 
@@ -112,7 +117,8 @@ const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
 const todayQuote = computed(() => {
   const start = new Date(now.value.getFullYear(), 0, 0)
   const dayOfYear = Math.floor((now.value.getTime() - start.getTime()) / 86_400_000)
-  return quotes.value[dayOfYear % quotes.value.length]
+  const list = quotes.value
+  return list.length > 0 ? list[dayOfYear % list.length] : ''
 })
 
 // ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
@@ -128,8 +134,10 @@ async function loadMoreMoments(): Promise<void> {
   loadingMore.value = true
   try {
     const older = await coupleListMomentsPaged(PAGE_SIZE, oldest)
-    moments.value.push(...older)
-    hasMore.value = older.length === PAGE_SIZE
+    const existing = new Set(moments.value.map((moment) => moment.id))
+    const uniqueOlder = older.filter((moment) => !existing.has(moment.id))
+    moments.value.push(...uniqueOlder)
+    hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
   } catch {
     /* 翻页失败静默，按钮还在可重试 */
   } finally {
@@ -142,21 +150,21 @@ const dates = ref<CoupleDate[]>([])
 const wishes = ref<CoupleWish[]>([])
 
 onMounted(async () => {
-  try {
-    const [p, list, dateList, wishList] = await Promise.all([
-      fetchCoupleProfile(),
-      coupleListMomentsPaged(PAGE_SIZE),
-      fetchCoupleDates(),
-      fetchCoupleWishes(),
-    ])
-    if (p) profile.value = p
-    moments.value = list
-    hasMore.value = list.length === PAGE_SIZE
-    dates.value = dateList
-    wishes.value = wishList
-  } catch {
+  const [profileResult, momentsResult, datesResult, wishesResult] = await Promise.allSettled([
+    fetchCoupleProfile(),
+    coupleListMomentsPaged(PAGE_SIZE),
+    fetchCoupleDates(),
+    fetchCoupleWishes(),
+  ])
+  if (profileResult.status === 'fulfilled' && profileResult.value) profile.value = profileResult.value
+  if (momentsResult.status === 'fulfilled') {
+    moments.value = momentsResult.value
+    hasMore.value = momentsResult.value.length === PAGE_SIZE
+  } else {
     loadFailed.value = true
   }
+  if (datesResult.status === 'fulfilled') dates.value = datesResult.value
+  if (wishesResult.status === 'fulfilled') wishes.value = wishesResult.value
 })
 
 interface DateDisplay {
@@ -181,9 +189,7 @@ const dateDisplays = computed<DateDisplay[]>(() => {
     label: annivDays === 0 ? '就是今天！' : `还有 ${annivDays} 天`,
     sortKey: annivDays,
   }
-  return [
-    anniversaryEntry,
-    ...dates.value.map((item) => {
+  const manualEntries = dates.value.map((item) => {
       const [y, m, d] = item.date.split('-').map(Number)
       if (item.repeat) {
         let next = new Date(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
@@ -205,8 +211,9 @@ const dateDisplays = computed<DateDisplay[]>(() => {
         return { title: item.title, date: item.date, label: `还有 ${days} 天`, sortKey: days }
       }
       return { title: item.title, date: item.date, label: `已过去 ${-days} 天`, sortKey: 99_999 + -days }
-    }),
-  ].sort((a, b) => a.sortKey - b.sortKey)
+    })
+  manualEntries.sort((a, b) => a.sortKey - b.sortKey)
+  return [anniversaryEntry, ...manualEntries]
 })
 
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
@@ -395,6 +402,7 @@ function timeAgo(ts: number): string {
 }
 
 .avatar {
+  position: relative;
   width: 92px;
   height: 92px;
   display: grid;
@@ -734,5 +742,37 @@ function timeAgo(ts: number): string {
   border-radius: 50%;
   background: #f472b6;
   transform: translateY(-2px);
+}
+
+@media (max-width: 560px) {
+  .love-card,
+  .moments,
+  .dates,
+  .wishes {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .avatars {
+    gap: 18px;
+  }
+
+  .avatar {
+    width: 78px;
+    height: 78px;
+  }
+
+  .days-number {
+    font-size: 54px;
+  }
+
+  .date-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .date-count {
+    width: 100%;
+  }
 }
 </style>

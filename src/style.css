@@ -1,11 +1,18 @@
 :root {
   color-scheme: dark;
+  --surface-0: #080b18;
+  --surface-1: rgba(13, 18, 42, 0.62);
+  --surface-2: rgba(255, 255, 255, 0.055);
   --text-strong: rgba(255, 255, 255, 0.92);
   --text-normal: rgba(255, 255, 255, 0.72);
   --text-dim: rgba(255, 255, 255, 0.5);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-hover: rgba(255, 255, 255, 0.08);
   --accent: #818cf8;
+  --accent-soft: #c4b5fd;
+  --accent-pink: #f472b6;
+  --success: #6ee7b7;
+  --danger: #fca5a5;
   --radius: 24px;
   --radius-chip: 14px;
   /* 液态玻璃的"回弹"缓动 */
@@ -34,11 +41,23 @@ body {
 }
 
 body {
-  background: #0f172a;
+  background: var(--surface-0);
   color: var(--text-normal);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:disabled {
+  cursor: not-allowed;
 }
 
 a {
@@ -48,6 +67,7 @@ a {
 
 button,
 input,
+textarea,
 select {
   font: inherit;
   color: inherit;
@@ -69,6 +89,7 @@ select {
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05),
     0 16px 48px rgba(2, 6, 23, 0.35);
+  isolation: isolate;
 }
 
 /* 顶部弧形高光，模拟玻璃反光 */
@@ -97,6 +118,7 @@ select {
   );
   background-size: 220% 220%;
   animation: glass-sheen 14s ease-in-out infinite alternate;
+  z-index: -1;
 }
 
 @keyframes glass-sheen {
@@ -120,6 +142,25 @@ select {
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -1px 1px rgba(255, 255, 255, 0.04),
     0 8px 22px rgba(2, 6, 23, 0.28);
+}
+
+/* 细小的结构性提示：让页面在大屏有稳定的视觉呼吸，在小屏不增加噪声。 */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-soft);
+}
+
+.eyebrow::before {
+  content: '';
+  width: 22px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), transparent);
 }
 
 /* ---------- 入场动画 ----------
@@ -343,6 +384,18 @@ html {
   outline: 2px solid rgba(129, 140, 248, 0.65);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+@media (max-width: 680px) {
+  :root {
+    --radius: 20px;
+    --radius-chip: 12px;
+  }
+
+  .glass {
+    backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
+    -webkit-backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
+  }
 }
 
 /* ---------- 按钮按压反馈（全站 .btn 通用） ----------

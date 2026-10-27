@@ -9,7 +9,7 @@
     "db:init": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/schema.sql",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "deploy": "npm run build && wrangler pages deploy dist",
+    "deploy": "npm run build && wrangler pages deploy dist --project-name tangwz --force --commit-dirty=true",
     "deploy:api": "wrangler deploy --config worker/wrangler.jsonc"
   },
   "dependencies": {

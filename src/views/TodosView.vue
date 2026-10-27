@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import {
   coupleCheckAuth,
   coupleCreateTodo,
@@ -27,6 +28,7 @@ const todos = ref<CoupleTodo[]>([])
 const content = ref('')
 const composerError = ref('')
 const adding = ref(false)
+const actionError = ref('')
 
 const pending = computed(() => todos.value.filter((t) => !t.done))
 const done = computed(() => todos.value.filter((t) => t.done))
@@ -46,6 +48,10 @@ async function login(preset?: string): Promise<void> {
   try {
     const who = await coupleCheckAuth(candidate)
     if (!who) {
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem(AUTHOR_KEY)
+      token.value = ''
+      author.value = null
       authError.value = '口令不对，再想想'
       return
     }
@@ -91,14 +97,24 @@ function isMine(todo: CoupleTodo): boolean {
 }
 
 async function toggle(id: number): Promise<void> {
-  await coupleToggleTodo(token.value, id)
-  todos.value = await fetchCoupleTodos(token.value)
+  actionError.value = ''
+  try {
+    await coupleToggleTodo(token.value, id)
+    todos.value = await fetchCoupleTodos(token.value)
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
+  }
 }
 
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这一条？')) return
-  await coupleDeleteTodo(token.value, id)
-  todos.value = await fetchCoupleTodos(token.value)
+  actionError.value = ''
+  try {
+    await coupleDeleteTodo(token.value, id)
+    todos.value = await fetchCoupleTodos(token.value)
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
+  }
 }
 
 function authorName(key: string): string {
@@ -122,7 +138,7 @@ function authorName(key: string): string {
           placeholder="我们的口令"
           @keyup.enter="login()"
         />
-        <p v-if="authError" class="error">{{ authError }}</p>
+        <p v-if="authError" class="error" role="alert">{{ authError }}</p>
         <button class="btn primary" type="button" @click="login()">解锁</button>
       </section>
 
@@ -149,7 +165,8 @@ function authorName(key: string): string {
             <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
           </div>
         </section>
-        <p v-if="composerError" class="error enter">{{ composerError }}</p>
+        <p v-if="composerError" class="error enter" role="alert">{{ composerError }}</p>
+        <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
         <!-- 待完成 -->
         <section class="group glass enter" style="--d: 0.22s">
@@ -461,5 +478,40 @@ function authorName(key: string): string {
 
 .mini.danger:hover {
   color: #fca5a5;
+}
+
+@media (max-width: 560px) {
+  .login {
+    padding: 28px 20px;
+  }
+
+  .page-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .page-title {
+    font-size: 27px;
+  }
+
+  .composer,
+  .group {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .todo-item {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .todo-content {
+    flex-basis: calc(100% - 34px);
+  }
+
+  .todo-author {
+    margin-left: 32px;
+  }
 }
 </style>

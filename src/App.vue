@@ -10,13 +10,25 @@ onMounted(() => {
   void loadSiteSettings()
 })
 
-// 指针光泽跟随：一个全局监听给 hover 中的 .spotlight 元素写坐标变量
+// 指针光泽跟随：限制到每帧一次，避免高频 pointermove 触发重复布局计算。
+let pointerFrame: number | undefined
+let pendingPointer: PointerEvent | null = null
+
 function onPointerMove(event: PointerEvent): void {
-  const target = (event.target as HTMLElement | null)?.closest?.('.spotlight')
-  if (!(target instanceof HTMLElement)) return
-  const rect = target.getBoundingClientRect()
-  target.style.setProperty('--mx', `${event.clientX - rect.left}px`)
-  target.style.setProperty('--my', `${event.clientY - rect.top}px`)
+  if (event.pointerType === 'touch') return
+  pendingPointer = event
+  if (pointerFrame !== undefined) return
+  pointerFrame = window.requestAnimationFrame(() => {
+    pointerFrame = undefined
+    const current = pendingPointer
+    pendingPointer = null
+    if (!current) return
+    const target = (current.target as HTMLElement | null)?.closest?.('.spotlight')
+    if (!(target instanceof HTMLElement)) return
+    const rect = target.getBoundingClientRect()
+    target.style.setProperty('--mx', `${current.clientX - rect.left}px`)
+    target.style.setProperty('--my', `${current.clientY - rect.top}px`)
+  })
 }
 
 onMounted(() => {
@@ -24,6 +36,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('pointermove', onPointerMove)
+  if (pointerFrame !== undefined) window.cancelAnimationFrame(pointerFrame)
 })
 </script>
 

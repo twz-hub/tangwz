@@ -2,16 +2,16 @@
 import { onErrorCaptured, ref } from 'vue'
 
 /** 捕获子树渲染错误，给出兜底 UI 而不是整页白屏 */
-const error = ref<Error | null>(null)
+const error = ref(false)
 
 onErrorCaptured((err: unknown) => {
   console.error('[view error]', err)
-  error.value = err instanceof Error ? err : new Error(String(err))
+  error.value = true
   return false
 })
 
 function reload(): void {
-  error.value = null
+  error.value = false
   window.location.reload()
 }
 </script>
@@ -19,7 +19,7 @@ function reload(): void {
 <template>
   <div v-if="error" class="crash glass">
     <p class="crash-title">这一页出了点小问题</p>
-    <p class="crash-sub">{{ error.message }}</p>
+    <p class="crash-sub">页面暂时无法正常显示，请刷新后重试。</p>
     <div class="crash-actions">
       <button class="crash-btn" type="button" @click="reload">刷新页面</button>
       <RouterLink class="crash-btn" to="/">回主页</RouterLink>

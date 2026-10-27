@@ -9,6 +9,9 @@ const props = defineProps<{ images: string[]; index: number }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const current = ref(props.index)
+const closeButton = ref<HTMLButtonElement>()
+let previousFocus: HTMLElement | null = null
+let previousOverflow = ''
 
 watch(
   () => props.index,
@@ -29,23 +32,40 @@ function onKey(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
   else if (event.key === 'ArrowLeft') prev()
   else if (event.key === 'ArrowRight') next()
+  else if (event.key === 'Tab') {
+    const focusable = Array.from(document.querySelectorAll<HTMLButtonElement>('.lightbox button'))
+    if (focusable.length === 0) return
+    const first = focusable[0]!
+    const last = focusable[focusable.length - 1]!
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 }
 
 onMounted(() => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  previousOverflow = document.body.style.overflow
   window.addEventListener('keydown', onKey)
   document.body.style.overflow = 'hidden'
+  requestAnimationFrame(() => closeButton.value?.focus())
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
-  document.body.style.overflow = ''
+  document.body.style.overflow = previousOverflow
+  previousFocus?.focus()
 })
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="lb">
-      <div class="lightbox" @click.self="emit('close')">
-        <button class="lb-close" type="button" aria-label="关闭" @click="emit('close')">
+      <div class="lightbox" role="dialog" aria-modal="true" aria-label="图片查看器" @click.self="emit('close')">
+        <button ref="closeButton" class="lb-close" type="button" aria-label="关闭" @click="emit('close')">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
@@ -62,7 +82,7 @@ onUnmounted(() => {
           </svg>
         </button>
         <Transition name="lb-img" mode="out-in">
-          <img :key="current" class="lb-img" :src="images[current]" alt="" />
+          <img :key="current" class="lb-img" :src="images[current]" :alt="`图片 ${current + 1}`" />
         </Transition>
         <button
           v-if="images.length > 1"
@@ -75,7 +95,7 @@ onUnmounted(() => {
             <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
-        <span v-if="images.length > 1" class="lb-count">{{ current + 1 }} / {{ images.length }}</span>
+        <span v-if="images.length > 1" class="lb-count" aria-live="polite">{{ current + 1 }} / {{ images.length }}</span>
       </div>
     </Transition>
   </Teleport>

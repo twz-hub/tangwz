@@ -14,6 +14,7 @@ import './style.css'
 interface RevealElement extends HTMLElement {
   _revealIO?: IntersectionObserver
   _revealShow?: () => void
+  _revealTimer?: number
 }
 
 const reveal: Directive<RevealElement> = {
@@ -25,13 +26,14 @@ const reveal: Directive<RevealElement> = {
       shown = true
       el.classList.add('is-visible')
       el._revealIO?.disconnect()
+      if (el._revealTimer !== undefined) window.clearTimeout(el._revealTimer)
     }
     el._revealShow = show
 
     // 首屏内元素：等两帧让初始态渲染好再浮现（保留过渡）
     if (el.getBoundingClientRect().top < window.innerHeight) {
       requestAnimationFrame(() => requestAnimationFrame(show))
-      window.setTimeout(show, 150)
+      el._revealTimer = window.setTimeout(show, 150)
       return
     }
     if (!('IntersectionObserver' in window)) {
@@ -49,10 +51,11 @@ const reveal: Directive<RevealElement> = {
     io.observe(el)
     el._revealIO = io
     // 极端兜底：IO 长时间未回调（如后台标签页）也保证内容可见
-    window.setTimeout(show, 6000)
+    el._revealTimer = window.setTimeout(show, 6000)
   },
   unmounted(el) {
     el._revealIO?.disconnect()
+    if (el._revealTimer !== undefined) window.clearTimeout(el._revealTimer)
   },
 }
 

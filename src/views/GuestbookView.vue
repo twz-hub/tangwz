@@ -17,6 +17,13 @@ const composerError = ref('')
 /** 刚发布成功的留言 id：列表里高亮一次 */
 const freshId = ref<number | null>(null)
 
+function onComposerKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault()
+    void submit()
+  }
+}
+
 const now = ref(new Date())
 let timer: number | undefined
 timer = window.setInterval(() => {
@@ -85,7 +92,8 @@ function timeAgo(ts: number): string {
           rows="3"
           maxlength="500"
           placeholder="写点什么…"
-          @keyup.enter.exact="submit"
+          aria-label="留言内容"
+          @keydown="onComposerKeydown"
         ></textarea>
         <div class="form-row">
           <input
@@ -94,13 +102,14 @@ function timeAgo(ts: number): string {
             type="text"
             maxlength="20"
             placeholder="怎么称呼你？（留空就是匿名）"
+            aria-label="昵称"
           />
           <span class="count">{{ content.length }}/500</span>
           <button class="btn primary" type="button" :disabled="posting" @click="submit">
             发布留言
           </button>
         </div>
-        <p v-if="composerError" class="error">{{ composerError }}</p>
+        <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
       </section>
 
       <!-- 留言墙 -->
@@ -318,5 +327,25 @@ textarea.field {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+@media (max-width: 560px) {
+  .composer,
+  .wall {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .form-row {
+    gap: 8px;
+  }
+
+  .form-row .field {
+    min-width: min(100%, 180px);
+  }
+
+  .form-row .btn {
+    flex: 1;
+  }
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
@@ -12,6 +12,10 @@ const route = useRoute()
 const post = ref<PostFull | null>(null)
 const loading = ref(true)
 const errorText = ref('')
+const markdownRef = ref<HTMLElement>()
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
+const progress = ref(0)
+let loadId = 0
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
@@ -23,17 +27,34 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
     : self.renderToken(tokens, idx, options)
 }
 
-onMounted(async () => {
+async function loadPost(slug: string): Promise<void> {
+  const id = ++loadId
+  loading.value = true
+  post.value = null
+  errorText.value = ''
+  lightbox.value = null
+  progress.value = 0
   try {
-    post.value = await fetchPost(String(route.params.slug))
-    document.title = `${post.value.title} · Blog`
+    const nextPost = await fetchPost(slug)
+    if (id !== loadId) return
+    post.value = nextPost
+    document.title = `${nextPost.title} · Blog`
   } catch {
+    if (id !== loadId) return
     errorText.value = '文章不存在或服务暂时不可用。'
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
-  await decorateCodeBlocks()
-})
+  if (id === loadId) await decorateCodeBlocks()
+}
+
+watch(
+  () => String(route.params.slug ?? ''),
+  (slug) => {
+    if (slug) void loadPost(slug)
+  },
+  { immediate: true },
+)
 
 // ---------- 代码块复制按钮（v-html 渲染后手动装饰） ----------
 async function copyText(text: string): Promise<boolean> {
@@ -56,7 +77,7 @@ async function copyText(text: string): Promise<boolean> {
 
 async function decorateCodeBlocks(): Promise<void> {
   await nextTick()
-  document.querySelectorAll('.markdown pre').forEach((pre) => {
+  markdownRef.value?.querySelectorAll('pre').forEach((pre) => {
     if (pre.querySelector('.code-copy')) return
     const btn = document.createElement('button')
     btn.type = 'button'
@@ -77,22 +98,18 @@ async function decorateCodeBlocks(): Promise<void> {
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
-const lightbox = ref<{ images: string[]; index: number } | null>(null)
-
 function onMarkdownClick(event: MouseEvent): void {
   const target = event.target as HTMLElement
   if (target.tagName !== 'IMG') return
   const src = target.getAttribute('src')
   if (!src) return
-  const images = Array.from(document.querySelectorAll('.markdown img'))
+  const images = Array.from(markdownRef.value?.querySelectorAll('img') ?? [])
     .map((img) => img.getAttribute('src'))
     .filter((s): s is string => Boolean(s))
   lightbox.value = { images, index: Math.max(0, images.indexOf(src)) }
 }
 
 // ---------- 阅读进度条：滚到底时恰好满格 ----------
-const progress = ref(0)
-
 function onScrollProgress(): void {
   const doc = document.documentElement
   const max = doc.scrollHeight - window.innerHeight
@@ -149,7 +166,7 @@ const readMinutes = computed(() => {
           </p>
         </header>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
-        <div class="markdown" v-html="md.render(post.content_md)" @click="onMarkdownClick"></div>
+        <div ref="markdownRef" class="markdown" v-html="md.render(post.content_md)" @click="onMarkdownClick"></div>
       </article>
 
       <Lightbox
@@ -368,6 +385,14 @@ const readMinutes = computed(() => {
 @media (max-width: 560px) {
   .post {
     padding: 24px 20px 30px;
+  }
+
+  .post-title {
+    font-size: 24px;
+  }
+
+  .markdown {
+    font-size: 14.5px;
   }
 }
 </style>

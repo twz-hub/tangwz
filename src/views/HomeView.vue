@@ -57,11 +57,11 @@ const { minimal, toggle } = useMinimal()
   flex: 1;
   width: min(1520px, 100% - 64px);
   margin: 0 auto;
-  padding: 24px 0;
+  padding: clamp(28px, 7vh, 78px) 0 30px;
   display: grid;
   /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
   grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
-  gap: 96px;
+  gap: clamp(48px, 7vw, 96px);
   justify-content: center;
   align-content: center;
 }
@@ -99,6 +99,28 @@ const { minimal, toggle } = useMinimal()
 @media (max-width: 1023px) {
   .container {
     grid-template-columns: 1fr;
+    width: min(620px, 100% - 32px);
+    align-content: start;
+    padding-top: 34px;
+  }
+
+  .col-side,
+  .col-main {
+    gap: 28px;
+  }
+}
+
+@media (max-width: 540px) {
+  .container {
+    width: min(100% - 24px, 440px);
+    padding-top: 22px;
+  }
+
+  .minimal-toggle {
+    right: 12px;
+    bottom: 18px;
+    padding: 7px 10px;
+    font-size: 12px;
   }
 }
 </style>

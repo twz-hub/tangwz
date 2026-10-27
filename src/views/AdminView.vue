@@ -16,9 +16,10 @@ import { blogConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
-const TOKEN_KEY = 'tangz-admin-token'
+const TOKEN_KEY = 'tangwz:admin-token'
+const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
-const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const token = ref(localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(LEGACY_TOKEN_KEY) ?? '')
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
@@ -180,9 +181,15 @@ async function login(preset?: string): Promise<void> {
     myAuthor.value = who ?? 'all'
     token.value = candidate
     localStorage.setItem(TOKEN_KEY, candidate)
+    localStorage.removeItem(LEGACY_TOKEN_KEY)
     loggedIn.value = true
     authError.value = ''
   } catch (error) {
+    if (error instanceof Error && error.message === '令牌无效') {
+      token.value = ''
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem(LEGACY_TOKEN_KEY)
+    }
     authError.value = error instanceof Error ? error.message : '登录失败'
   }
 }
@@ -190,6 +197,7 @@ async function login(preset?: string): Promise<void> {
 function logout(): void {
   token.value = ''
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(LEGACY_TOKEN_KEY)
   loggedIn.value = false
   posts.value = []
 }
@@ -324,7 +332,7 @@ function formatDate(ts: number): string {
           placeholder="管理令牌"
           @keyup.enter="login()"
         />
-        <p v-if="authError" class="error">{{ authError }}</p>
+        <p v-if="authError" class="error" role="alert">{{ authError }}</p>
         <button class="btn primary" type="button" @click="login()">进入后台</button>
       </section>
 
@@ -341,7 +349,7 @@ function formatDate(ts: number): string {
           </div>
         </header>
 
-        <p v-if="message" class="message enter">{{ message }}</p>
+        <p v-if="message" class="message enter" role="status">{{ message }}</p>
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
         <section class="settings glass enter" style="--d: 0.16s">
@@ -817,6 +825,32 @@ textarea.field {
 }
 
 @media (max-width: 560px) {
+  .admin-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .admin-title {
+    font-size: 24px;
+  }
+
+  .settings,
+  .editor,
+  .post-list {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .settings-avatars {
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+
+  .settings-actions,
+  .header-actions {
+    flex-wrap: wrap;
+  }
+
   /* 手机上 slug/标签两框各占整行，正文编辑器少留内边距 */
   .field-row {
     grid-template-columns: 1fr;

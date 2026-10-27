@@ -232,6 +232,11 @@ const profiles = [
 }
 
 @media (max-width: 560px) {
+  .card {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
   .us-grid {
     grid-template-columns: 1fr;
   }

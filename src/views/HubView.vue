@@ -30,6 +30,7 @@ const profiles = [
         {{ lixqConfig.name }}
       </h1>
       <p class="sub enter-blur" style="--d: 0.22s">欢迎来到我们的小小角落</p>
+      <p class="hint enter-blur" style="--d: 0.28s">选择一个主页，或从中间的心进入我们的共同空间</p>
 
       <div class="profiles">
         <!-- 入场动画放包裹层，hover 位移放卡片本体：fill-mode 动画会锁死同元素的 hover transform -->
@@ -135,6 +136,13 @@ const profiles = [
   font-size: 14.5px;
   color: var(--text-dim);
   letter-spacing: 0.14em;
+}
+
+.hint {
+  margin-top: -14px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.42);
+  text-align: center;
 }
 
 /* 两张个人主页卡片并列，心在中间 */
@@ -246,16 +254,16 @@ const profiles = [
 @keyframes hub-heart {
   0%,
   100% {
-    transform: scale(1);
+    transform: var(--heart-rotation, rotate(0deg)) scale(1);
   }
   25% {
-    transform: scale(1.18);
+    transform: var(--heart-rotation, rotate(0deg)) scale(1.18);
   }
   45% {
-    transform: scale(1.04);
+    transform: var(--heart-rotation, rotate(0deg)) scale(1.04);
   }
   65% {
-    transform: scale(1.14);
+    transform: var(--heart-rotation, rotate(0deg)) scale(1.14);
   }
 }
 
@@ -267,11 +275,30 @@ const profiles = [
 
   .heart {
     justify-self: center;
-    transform: rotate(90deg);
+    --heart-rotation: rotate(90deg);
   }
 
   .heart:hover {
     transform: rotate(90deg) scale(1.05);
+  }
+}
+
+@media (max-width: 480px) {
+  .hub-page {
+    padding: 28px 12px;
+  }
+
+  .signature {
+    font-size: clamp(34px, 11vw, 46px);
+  }
+
+  .hint {
+    max-width: 270px;
+    line-height: 1.7;
+  }
+
+  .profile-card {
+    padding: 28px 20px 24px;
   }
 }
 </style>

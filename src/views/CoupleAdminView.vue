@@ -251,7 +251,6 @@ async function removeWish(id: number): Promise<void> {
 onMounted(async () => {
   if (token.value) {
     await login(token.value)
-    await loadProfileForm()
   }
 })
 
@@ -261,6 +260,10 @@ async function login(preset?: string): Promise<void> {
   try {
     const who = await coupleCheckAuth(candidate)
     if (!who) {
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem(AUTHOR_KEY)
+      token.value = ''
+      author.value = null
       authError.value = '口令不对，再想想'
       return
     }
@@ -344,7 +347,7 @@ function timeAgo(ts: number): string {
           placeholder="我们的口令"
           @keyup.enter="login()"
         />
-        <p v-if="authError" class="error">{{ authError }}</p>
+        <p v-if="authError" class="error" role="alert">{{ authError }}</p>
         <button class="btn primary" type="button" @click="login()">进入管理</button>
       </section>
 
@@ -364,7 +367,7 @@ function timeAgo(ts: number): string {
           </div>
         </header>
 
-        <p v-if="message" class="message enter">{{ message }}</p>
+        <p v-if="message" class="message enter" role="status">{{ message }}</p>
 
         <!-- 空间设置：名字/头像按登录身份只显示自己的，纪念日/情话共同维护 -->
         <section class="settings glass enter" style="--d: 0.16s">
@@ -385,7 +388,7 @@ function timeAgo(ts: number): string {
             </label>
             <label class="setting">
               <span class="setting-label">在一起的日子</span>
-              <DatePicker v-model="profileForm.anniversary" class="field" />
+              <DatePicker v-model="profileForm.anniversary" class="field" label="恋爱纪念日" />
             </label>
           </div>
 
@@ -422,14 +425,14 @@ function timeAgo(ts: number): string {
           <p class="section-hint">恋爱纪念日跟随空间设置里的「在一起的日子」自动倒数，这里添加生日、节日等其他日子</p>
           <div class="form-row">
             <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" />
-            <DatePicker v-model="dateForm.date" class="field is-compact" />
+            <DatePicker v-model="dateForm.date" class="field is-compact" label="纪念日日期" />
             <label class="check-chip" :class="{ on: dateForm.repeat }">
               <input v-model="dateForm.repeat" type="checkbox" />
               <span class="dot" aria-hidden="true"></span>每年
             </label>
             <button class="btn primary" type="button" @click="addDate">添加</button>
           </div>
-          <p v-if="dateError" class="error">{{ dateError }}</p>
+          <p v-if="dateError" class="error" role="alert">{{ dateError }}</p>
           <p v-if="myDates.length === 0" class="side-empty">你还没有添加纪念日</p>
           <ul class="manage-list">
             <li v-for="item in myDates" :key="item.id" class="manage-item">
@@ -447,7 +450,7 @@ function timeAgo(ts: number): string {
             <input v-model="wishForm" class="field" placeholder="许一个愿" @keyup.enter="addWish" />
             <button class="btn primary" type="button" @click="addWish">添加</button>
           </div>
-          <p v-if="wishError" class="error">{{ wishError }}</p>
+          <p v-if="wishError" class="error" role="alert">{{ wishError }}</p>
           <p v-if="myWishes.length === 0" class="side-empty">还没有心愿</p>
           <ul class="manage-list">
             <li v-for="wish in myWishes" :key="wish.id" class="manage-item">
@@ -508,7 +511,7 @@ function timeAgo(ts: number): string {
             hidden
             @change="onImagePick"
           />
-          <p v-if="composerError" class="error">{{ composerError }}</p>
+          <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
         </section>
 
         <!-- 全量列表（只显示自己发布的） -->
@@ -976,6 +979,40 @@ textarea.field {
 
 .mini.danger:hover {
   color: #fca5a5;
+}
+
+@media (max-width: 560px) {
+  .admin-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .admin-title {
+    font-size: 24px;
+  }
+
+  .settings,
+  .manage {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .avatar-picks {
+    flex-wrap: wrap;
+  }
+
+  .form-row .field {
+    min-width: min(100%, 180px);
+  }
+
+  .manage-item {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
 }
 
 .moment-content {

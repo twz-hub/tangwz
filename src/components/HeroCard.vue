@@ -73,7 +73,8 @@ onMounted(async () => {
 
 <style scoped>
 .hero {
-  padding: 16px 8px 4px;
+  position: relative;
+  padding: 16px 8px 10px;
   text-align: center;
 }
 
@@ -185,13 +186,31 @@ onMounted(async () => {
 }
 
 .quote {
-  margin-top: 20px;
+  max-width: 360px;
+  margin: 20px auto 0;
   font-size: 15px;
   color: var(--text-dim);
+  line-height: 1.8;
   text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
 }
 
 .hero-socials {
   margin-top: 28px;
+}
+
+@media (max-width: 540px) {
+  .avatar {
+    width: 82px;
+    height: 82px;
+    font-size: 36px;
+  }
+
+  .name {
+    font-size: 40px;
+  }
+
+  .hero-socials {
+    margin-top: 22px;
+  }
 }
 </style>

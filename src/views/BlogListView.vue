@@ -14,6 +14,9 @@ const siteSettings = useSiteSettings()
 
 const posts = ref<PostSummary[]>([])
 const loading = ref(true)
+const loadingMore = ref(false)
+const hasMore = ref(false)
+const loadMoreError = ref('')
 const errorText = ref('')
 const search = ref('')
 const activeTag = ref('')
@@ -27,13 +30,33 @@ onUnmounted(() => window.clearInterval(timer))
 
 onMounted(async () => {
   try {
-    posts.value = (await fetchPosts(50)).posts
+    const page = await fetchPosts(50)
+    posts.value = page.posts
+    hasMore.value = page.hasMore
   } catch {
     errorText.value = '文章服务暂时不可用，稍后再来看看。'
   } finally {
     loading.value = false
   }
 })
+
+async function loadMore(): Promise<void> {
+  if (loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
+  loadMoreError.value = ''
+  try {
+    const page = await fetchPosts(50, posts.value.length)
+    const existing = new Set(posts.value.map((post) => post.slug))
+    const nextPosts = page.posts.filter((post) => !existing.has(post.slug))
+    posts.value.push(...nextPosts)
+    // Guard against an API that returns the same page forever.
+    hasMore.value = page.hasMore && nextPosts.length > 0
+  } catch {
+    loadMoreError.value = '更多文章暂时加载失败，请稍后再试。'
+  } finally {
+    loadingMore.value = false
+  }
+}
 
 /** 展开后的标签计数 */
 const allTags = computed(() => {
@@ -299,6 +322,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 </RouterLink>
               </li>
             </ul>
+            <p v-if="loadMoreError" class="state" role="alert">{{ loadMoreError }}</p>
+            <div v-if="!loading && !errorText && hasMore" class="load-more" :aria-busy="loadingMore">
+              <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
+                {{ loadingMore ? '加载中…' : '加载更多文章' }}
+              </button>
+            </div>
           </section>
         </div>
       </div>
@@ -330,10 +359,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 /* ---------- 顶栏 ---------- */
 .topbar {
+  position: sticky;
+  top: 16px;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 12px 16px;
+  background: rgba(13, 18, 42, 0.72);
 }
 
 .brand {
@@ -414,6 +447,16 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 20px;
   /* 侧栏与主列等高，底边对齐 */
   align-items: stretch;
+}
+
+/* 侧栏在长文章列表旁保持可见，移动端回到自然流。 */
+@media (min-width: 901px) {
+  .sidebar {
+    position: sticky;
+    top: 92px;
+    max-height: calc(100vh - 118px);
+    overflow: auto;
+  }
 }
 
 /* ---------- 侧栏 ---------- */
@@ -786,12 +829,46 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.btn.ghost {
+  padding: 9px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, transform 0.25s var(--ease-spring);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--glass-hover);
+  color: var(--text-strong);
+  transform: translateY(-1px);
+}
+
 .meta-dot {
   color: var(--text-dim);
 }
 
 /* ---------- 移动端 ---------- */
 @media (max-width: 900px) {
+  .topbar {
+    top: 10px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .search {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
   .columns {
     grid-template-columns: 1fr;
   }
@@ -803,6 +880,46 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .stats-grid {
     grid-template-columns: repeat(3, 1fr);
     gap: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .brand-name {
+    font-size: 19px;
+  }
+
+  .profile,
+  .stats,
+  .info,
+  .posts {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .profile-socials {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .stats-grid {
+    gap: 7px;
+  }
+
+  .stat-cell {
+    padding: 13px 6px;
+  }
+
+  .stat-num {
+    font-size: 23px;
+  }
+
+  .info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .post-meta {
+    flex-wrap: wrap;
+    row-gap: 3px;
   }
 }
 </style>

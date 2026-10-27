@@ -13,7 +13,10 @@ const videoEl = ref<HTMLVideoElement | null>(null)
 onMounted(() => {
   const video = videoEl.value
   if (!video) return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    video.pause()
+    return
+  }
   video.muted = true
   video.play().catch(() => {
     /* 自动播放被拦截时保持静默首帧 */
@@ -28,7 +31,6 @@ onMounted(() => {
       ref="videoEl"
       class="bg-video"
       :src="backgroundConfig.bgVideo"
-      autoplay
       loop
       muted
       playsinline

@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+let datePickerUid = 0
+
 /**
  * 站内统一日期控件：原生 date input 的显示格式改不了（浏览器按区域显示 2026/10/26），
  * 这里把它藏起来，表面渲染"2026 年 10 月 26 日"，点击用 showPicker() 唤起原生日历。
  * 根元素会从父组件接收 .field 等作用域样式（Vue 会把父作用域 id 挂到组件根上）。
  */
-const props = defineProps<{ modelValue: string; placeholder?: string }>()
+const props = defineProps<{ modelValue: string; placeholder?: string; id?: string; label?: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
 
 const inputRef = ref<HTMLInputElement>()
+const inputId = props.id ?? `date-picker-${++datePickerUid}`
+const inputLabel = computed(() => props.label || props.placeholder || '选择日期')
 
 const display = computed(() => {
   if (!props.modelValue) return ''
@@ -51,8 +55,10 @@ function onInput(event: Event): void {
     </svg>
     <input
       ref="inputRef"
+      :id="inputId"
       class="dp-native"
       type="date"
+      :aria-label="inputLabel"
       :value="modelValue"
       @input="onInput"
     />
@@ -65,6 +71,12 @@ function onInput(event: Event): void {
   display: flex;
   align-items: center;
   cursor: pointer;
+}
+
+.date-picker:focus-within {
+  outline: 2px solid rgba(129, 140, 248, 0.65);
+  outline-offset: 2px;
+  border-radius: inherit;
 }
 
 .dp-display {
