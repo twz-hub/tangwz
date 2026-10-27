@@ -12,7 +12,7 @@ import {
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
-import { blogConfig, tangwzConfig } from '@/config'
+import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
@@ -107,11 +107,13 @@ const whoLabel = computed(() =>
   myAuthor.value === 'all' ? '管理员' : myAuthor.value === 'tangwz' ? 'Tangwz' : 'Lixq',
 )
 
-// ---------- 系统设置（头像/公告/此刻） ----------
+// ---------- 系统设置（头像/城市/公告/此刻） ----------
 const siteSettings = useSiteSettings()
 const settingsForm = ref<SiteSettings>({
   tangwz_avatar: '',
   lixq_avatar: '',
+  tangwz_city: '',
+  lixq_city: '',
   notice: '',
   now_text: '',
 })
@@ -123,6 +125,8 @@ function loadSettingsForm(): void {
   settingsForm.value = {
     tangwz_avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
     lixq_avatar: siteSettings.value?.lixq_avatar || '',
+    tangwz_city: siteSettings.value?.tangwz_city || tangwzConfig.city,
+    lixq_city: siteSettings.value?.lixq_city || lixqConfig.city,
     notice: siteSettings.value?.notice || blogConfig.notice,
     now_text: siteSettings.value?.now_text || blogConfig.now,
   }
@@ -135,17 +139,25 @@ async function saveSettings(): Promise<void> {
   settingsSaving.value = true
   settingsMessage.value = ''
   try {
-    // 按登录身份提交：头像各自只能改自己的，公告/此刻全站共用
+    // 按登录身份提交：头像/城市各自只能改自己的，公告/此刻全站共用
     const payload: Partial<SiteSettings> = {
       notice: settingsForm.value.notice,
       now_text: settingsForm.value.now_text,
     }
-    if (myAuthor.value !== 'lixq') payload.tangwz_avatar = settingsForm.value.tangwz_avatar
-    if (myAuthor.value !== 'tangwz') payload.lixq_avatar = settingsForm.value.lixq_avatar
+    if (myAuthor.value !== 'lixq') {
+      payload.tangwz_avatar = settingsForm.value.tangwz_avatar
+      payload.tangwz_city = settingsForm.value.tangwz_city
+    }
+    if (myAuthor.value !== 'tangwz') {
+      payload.lixq_avatar = settingsForm.value.lixq_avatar
+      payload.lixq_city = settingsForm.value.lixq_city
+    }
     await saveSiteSettings(token.value, payload)
     const merged: SiteSettings = {
       tangwz_avatar: payload.tangwz_avatar ?? siteSettings.value?.tangwz_avatar ?? '',
       lixq_avatar: payload.lixq_avatar ?? siteSettings.value?.lixq_avatar ?? '',
+      tangwz_city: payload.tangwz_city ?? siteSettings.value?.tangwz_city ?? '',
+      lixq_city: payload.lixq_city ?? siteSettings.value?.lixq_city ?? '',
       notice: payload.notice ?? '',
       now_text: payload.now_text ?? '',
     }
@@ -375,6 +387,16 @@ function formatDate(ts: number): string {
               </label>
             </div>
             <div class="settings-fields">
+              <label class="setting">
+                <span class="setting-label">天气城市（各自主页显示各自的）</span>
+                <input
+                  v-if="myAuthor !== 'lixq'"
+                  v-model="settingsForm.tangwz_city"
+                  class="field"
+                  placeholder="如：北京"
+                />
+                <input v-else v-model="settingsForm.lixq_city" class="field" placeholder="如：上海" />
+              </label>
               <label class="setting">
                 <span class="setting-label">博客侧栏公告</span>
                 <input v-model="settingsForm.notice" class="field" placeholder="欢迎来到我的小世界" />

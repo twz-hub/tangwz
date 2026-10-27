@@ -403,6 +403,8 @@ export async function coupleDeleteTodo(token: string, id: number): Promise<void>
 export interface SiteSettings {
   tangwz_avatar: string
   lixq_avatar: string
+  tangwz_city: string
+  lixq_city: string
   notice: string
   now_text: string
 }

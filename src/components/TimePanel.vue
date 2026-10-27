@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 
-import { useSiteConfig } from '@/composables/useSiteConfig'
+import { useSiteConfig, PROFILE_KEY } from '@/composables/useSiteConfig'
+import { useSiteSettings } from '@/composables/useSiteSettings'
 import { fetchJson } from '@/utils'
 
 const siteConfig = useSiteConfig()
+const profileKey = inject(PROFILE_KEY, 'tangwz')
+const siteSettings = useSiteSettings()
+
+/** 天气城市：系统设置里各自保存的优先，没保存用 config 默认 */
+const city = computed(
+  () =>
+    (siteSettings.value?.[profileKey === 'lixq' ? 'lixq_city' : 'tangwz_city'] ||
+      siteConfig.city) as string,
+)
 
 // ---------- 时钟 ----------
 const now = ref(new Date())
@@ -39,7 +49,6 @@ interface WeatherInfo {
   temp: number
 }
 
-const WEATHER_CACHE_KEY = 'tangwz:weather'
 const WEATHER_CACHE_MS = 30 * 60 * 1000
 
 const WMO_CODES: Array<{ codes: number[]; emoji: string; text: string }> = [
@@ -60,9 +69,9 @@ function codeToInfo(code: number): { emoji: string; text: string } {
   return WMO_CODES.find((entry) => entry.codes.includes(code)) ?? { emoji: '🌍', text: '未知' }
 }
 
-function readCache(): WeatherInfo | null {
+function readCache(city: string): WeatherInfo | null {
   try {
-    const raw = localStorage.getItem(WEATHER_CACHE_KEY)
+    const raw = localStorage.getItem(`tangwz:weather:${city}`)
     if (!raw) return null
     const data = JSON.parse(raw) as WeatherInfo & { ts: number }
     if (Date.now() - data.ts > WEATHER_CACHE_MS) return null
@@ -75,10 +84,12 @@ function readCache(): WeatherInfo | null {
 const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
 
-onMounted(async () => {
-  const cached = readCache()
+/** 按城市拉天气：缓存 30 分钟（键按城市隔离，改城市立查新城） */
+async function loadWeather(target: string): Promise<void> {
+  const cached = readCache(target)
   if (cached) {
     weather.value = cached
+    weatherFailed.value = false
     return
   }
   try {
@@ -86,7 +97,7 @@ onMounted(async () => {
       results?: Array<{ latitude: number; longitude: number }>
     }
     const geo = await fetchJson<GeoResponse>(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(siteConfig.city)}&count=1&language=zh&format=json`,
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(target)}&count=1&language=zh&format=json`,
     )
     const location = geo.results?.[0]
     if (!location) throw new Error('城市未找到')
@@ -106,9 +117,10 @@ onMounted(async () => {
       text: info.text,
       temp: Math.round(current.temperature),
     }
+    weatherFailed.value = false
     try {
       localStorage.setItem(
-        WEATHER_CACHE_KEY,
+        `tangwz:weather:${target}`,
         JSON.stringify({ ...weather.value, ts: Date.now() }),
       )
     } catch {
@@ -117,7 +129,16 @@ onMounted(async () => {
   } catch {
     weatherFailed.value = true
   }
-})
+}
+
+// 城市变化（含首次）自动重拉天气
+watch(
+  city,
+  (target) => {
+    if (target) void loadWeather(target)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -128,7 +149,7 @@ onMounted(async () => {
       <span>{{ weekText }}</span>
       <span class="divider" aria-hidden="true">·</span>
       <span v-if="weather" class="weather">
-        {{ weather.emoji }} {{ siteConfig.city }} {{ weather.text }} {{ weather.temp }}°C
+        {{ weather.emoji }} {{ city }} {{ weather.text }} {{ weather.temp }}°C
       </span>
       <span v-else-if="weatherFailed" class="weather-failed">天气查询失败</span>
       <span v-else class="weather">天气加载中…</span>

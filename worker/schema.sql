@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS site_settings (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   tangwz_avatar TEXT NOT NULL DEFAULT '',   -- Tangwz 主页头像（data URL 或地址），空 = 用 config
   lixq_avatar   TEXT NOT NULL DEFAULT '',   -- Lixq 主页头像，空 = 用首字母占位
+  tangwz_city   TEXT NOT NULL DEFAULT '',   -- Tangwz 主页天气城市，空 = 用 config
+  lixq_city     TEXT NOT NULL DEFAULT '',   -- Lixq 主页天气城市，空 = 用 config
   notice        TEXT NOT NULL DEFAULT '',   -- 博客侧栏公告，空 = 用 config
   now_text      TEXT NOT NULL DEFAULT ''    -- 博客侧栏"此刻"，空 = 用 config
 );

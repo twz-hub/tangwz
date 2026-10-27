@@ -143,6 +143,8 @@ interface GuestbookRow {
 interface SiteSettingsRow {
   tangwz_avatar: string
   lixq_avatar: string
+  tangwz_city: string
+  lixq_city: string
   notice: string
   now_text: string
 }
@@ -810,7 +812,7 @@ export default {
     // ---------- 系统设置：读公开，写需管理权限（单行表） ----------
     if (path === '/api/site/settings' && request.method === 'GET') {
       const settings = await env.DB.prepare(
-        'SELECT tangwz_avatar, lixq_avatar, notice, now_text FROM site_settings WHERE id = 1',
+        'SELECT tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text FROM site_settings WHERE id = 1',
       ).first<SiteSettingsRow>()
       return json({ settings: settings ?? null }, env, request)
     }
@@ -826,6 +828,8 @@ export default {
       const body = (await request.json().catch(() => null)) as {
         tangwz_avatar?: string
         lixq_avatar?: string
+        tangwz_city?: string
+        lixq_city?: string
         notice?: string
         now_text?: string
       } | null
@@ -836,11 +840,17 @@ export default {
           return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
         }
       }
+      // 城市长度保护
+      for (const key of ['tangwz_city', 'lixq_city'] as const) {
+        if ((body[key]?.length ?? 0) > 30) {
+          return json({ error: '城市名太长了' }, env, request, 400)
+        }
+      }
       const canTangwz = isAdmin || author === 'tangwz'
       const canLixq = isAdmin || author === 'lixq'
       // 部分更新：只写有权限且已提交的字段，其余保留库中现值
       const existing = await env.DB.prepare(
-        'SELECT tangwz_avatar, lixq_avatar, notice, now_text FROM site_settings WHERE id = 1',
+        'SELECT tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text FROM site_settings WHERE id = 1',
       ).first<SiteSettingsRow>()
       const next = {
         tangwz_avatar: canTangwz && body.tangwz_avatar !== undefined
@@ -849,18 +859,26 @@ export default {
         lixq_avatar: canLixq && body.lixq_avatar !== undefined
           ? body.lixq_avatar
           : existing?.lixq_avatar ?? '',
+        tangwz_city: canTangwz && body.tangwz_city !== undefined
+          ? body.tangwz_city
+          : existing?.tangwz_city ?? '',
+        lixq_city: canLixq && body.lixq_city !== undefined
+          ? body.lixq_city
+          : existing?.lixq_city ?? '',
         notice: body.notice !== undefined ? body.notice : existing?.notice ?? '',
         now_text: body.now_text !== undefined ? body.now_text : existing?.now_text ?? '',
       }
       await env.DB.prepare(
-        `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, notice, now_text)
-         VALUES (1, ?1, ?2, ?3, ?4)
+        `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
-           tangwz_avatar = ?1, lixq_avatar = ?2, notice = ?3, now_text = ?4`,
+           tangwz_avatar = ?1, lixq_avatar = ?2, tangwz_city = ?3, lixq_city = ?4, notice = ?5, now_text = ?6`,
       )
         .bind(
           next.tangwz_avatar.trim(),
           next.lixq_avatar.trim(),
+          next.tangwz_city.trim(),
+          next.lixq_city.trim(),
           next.notice.trim(),
           next.now_text.trim(),
         )
