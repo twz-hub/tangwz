@@ -273,13 +273,17 @@ const profiles = [
     gap: 16px;
   }
 
+  /* 竖排时爱心保持直立（旋转 90° 会像歪的），略缩一号 */
   .heart {
     justify-self: center;
-    --heart-rotation: rotate(90deg);
+    --heart-rotation: rotate(0deg);
+    width: 50px;
+    height: 50px;
   }
 
-  .heart:hover {
-    transform: rotate(90deg) scale(1.05);
+  .heart svg {
+    width: 26px;
+    height: 26px;
   }
 }
 
@@ -295,10 +299,6 @@ const profiles = [
   .hint {
     max-width: 270px;
     line-height: 1.7;
-  }
-
-  .profile-card {
-    padding: 28px 20px 24px;
   }
 }
 </style>
