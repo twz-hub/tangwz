@@ -36,7 +36,7 @@ Windows PC（本项目已带脚本，一次注册永久生效）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/register-heartbeat.ps1 -Token <设备令牌>
-# 例如 Tangwz 的电脑：-Token 2066eb196c828675610ef052
+# 例如 Tangwz 的电脑：-Token <设备令牌>
 # 脚本自动读电量/充电状态，注册每 2 分钟的计划任务（-TaskName 可自定义）
 ```
 
