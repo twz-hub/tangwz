@@ -76,6 +76,22 @@ const iconMap: Record<string, string> = {
   gap: 18px;
 }
 
+@media (max-width: 540px) {
+  .sites {
+    gap: 12px;
+  }
+
+  .site-tile {
+    border-radius: 16px;
+    gap: 10px;
+  }
+
+  .tile-icon {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 /* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
 .site-tile {
   display: flex;

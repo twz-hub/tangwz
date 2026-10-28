@@ -153,6 +153,16 @@ const displayDevices = computed<DisplayDevice[]>(() => {
   transition: background 0.25s var(--ease-spring);
 }
 
+@media (max-width: 540px) {
+  .devices {
+    padding: 20px 16px;
+  }
+
+  .device {
+    padding: 12px 14px;
+  }
+}
+
 .device:hover {
   background: rgba(255, 255, 255, 0.06);
 }

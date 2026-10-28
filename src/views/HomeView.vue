@@ -23,12 +23,12 @@ const { minimal, toggle } = useMinimal()
   <div class="page" :class="{ 'is-minimal': minimal }">
     <main class="container">
       <div class="col-side">
-        <HeroCard />
-        <DevicePanel v-if="!minimal" class="enter" style="--d: 0.62s" />
+        <HeroCard class="m-hero" />
+        <DevicePanel v-if="!minimal" class="enter m-device" style="--d: 0.62s" />
       </div>
       <div class="col-main">
-        <TimePanel class="enter" style="--d: 0.62s" />
-        <SiteList v-if="!minimal" />
+        <TimePanel class="enter m-time" style="--d: 0.62s" />
+        <SiteList v-if="!minimal" class="m-sites" />
       </div>
     </main>
     <PageFooter class="enter" style="--d: 0.85s" />
@@ -102,11 +102,28 @@ const { minimal, toggle } = useMinimal()
     width: min(620px, 100% - 32px);
     align-content: start;
     padding-top: 34px;
+    /* 手机上改成"身份 → 时间 → 设备 → 磁贴"的自然浏览顺序 */
+    display: flex;
+    flex-direction: column;
+    row-gap: 28px;
   }
 
+  /* 列容器退场，让四张卡直接参与 container 的排序 */
   .col-side,
   .col-main {
-    gap: 28px;
+    display: contents;
+  }
+
+  .m-time {
+    order: 2;
+  }
+
+  .m-device {
+    order: 3;
+  }
+
+  .m-sites {
+    order: 4;
   }
 }
 
@@ -114,6 +131,7 @@ const { minimal, toggle } = useMinimal()
   .container {
     width: min(100% - 24px, 440px);
     padding-top: 22px;
+    row-gap: 24px;
   }
 
   .minimal-toggle {
