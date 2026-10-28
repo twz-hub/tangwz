@@ -6,6 +6,7 @@ import {
   adminGetPost,
   adminListPosts,
   adminSavePost,
+  ApiError,
   type AdminPostSummary,
   type PostFull,
 } from '@/lib/api'
@@ -185,11 +186,18 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
 
 async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
-  if (!candidate) return
+  if (!candidate) {
+    authError.value = '请输入管理令牌'
+    return
+  }
+  authError.value = ''
   try {
-    posts.value = await adminListPosts(candidate)
+    const [nextPosts, who] = await Promise.all([
+      adminListPosts(candidate),
+      coupleCheckAuth(candidate),
+    ])
+    posts.value = nextPosts
     // 解析登录身份：情侣口令只管理自己的文章，管理令牌看全部
-    const who = await coupleCheckAuth(candidate).catch(() => null)
     myAuthor.value = who ?? 'all'
     token.value = candidate
     localStorage.setItem(TOKEN_KEY, candidate)
@@ -197,12 +205,17 @@ async function login(preset?: string): Promise<void> {
     loggedIn.value = true
     authError.value = ''
   } catch (error) {
-    if (error instanceof Error && error.message === '令牌无效') {
+    if (error instanceof ApiError && error.status === 401) {
+      // 凭据失效：清干净本地状态，让用户重新输入
       token.value = ''
+      myAuthor.value = 'all'
+      posts.value = []
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem(LEGACY_TOKEN_KEY)
+      authError.value = error.message
+    } else {
+      authError.value = error instanceof Error ? error.message : '登录失败'
     }
-    authError.value = error instanceof Error ? error.message : '登录失败'
   }
 }
 
@@ -212,6 +225,8 @@ function logout(): void {
   localStorage.removeItem(LEGACY_TOKEN_KEY)
   loggedIn.value = false
   posts.value = []
+  myAuthor.value = 'all'
+  tokenInput.value = ''
 }
 
 function resetEditor(): void {

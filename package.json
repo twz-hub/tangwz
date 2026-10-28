@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:api": "wrangler dev --config worker/wrangler.jsonc --port 8787",
     "db:init": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/schema.sql",
+    "db:migrate:site-city": "wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file worker/migrations/0002_site_city.sql",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler pages deploy dist --project-name tangwz --force --commit-dirty=true",

@@ -11,11 +11,11 @@ let loaded = false
 
 export async function loadSiteSettings(): Promise<void> {
   if (loaded) return
-  loaded = true
   try {
     settings.value = await fetchSiteSettings()
+    loaded = true
   } catch {
-    /* 加载失败用 config 默认值 */
+    /* 加载失败允许后续重试，期间继续用 config 默认值 */
   }
 }
 

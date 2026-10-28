@@ -20,7 +20,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
 - **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。动态可带图：`images` 列存 data URL 的 JSON 数组（≤4 张、每张≤400KB，前端 `fileToPhotoDataUrl` 等比压缩到≤350KB），支持选图/直接粘贴截图/拖拽；纯图无文字也能发。`DELETE /api/couple/moments/:id` 仅作者本人（此前一直缺失，后台删除按钮 404 静默失败，已补）。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
-- **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像各自只能写自己的（Lixq 口令写 tangwz_avatar 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像上传框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。
+- **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、天气城市、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像和城市各自只能写自己的（Lixq 口令写 tangwz_avatar/tangwz_city 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像和城市输入框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。数据库新增字段不能只改 `CREATE TABLE IF NOT EXISTS`（已有表不会自动补列），同步在 `worker/migrations/` 放可执行迁移。
 - **想做的事（/todos）**：couple_todos 表，全部接口需口令（页面有口令门，双人各自口令，条目归属作者、只能管理自己的）。待完成/已完成两组展示，圆点点击翻转 done（PUT toggle），已完成划线置灰。磁贴名"想做的事"，加进两边主页配置。
 - **纪念日与心愿清单**：`/api/couple/dates` 和 `/api/couple/wishes`（读公开，写/切换需口令，条目归属作者）。纪念日 repeat=1 表示每年重复（倒计时取今年/明年的月日）；心愿 toggle 接口翻转 done。/love 纪念日列表**第一项恒为"恋爱纪念日"**——由 couple_profile.anniversary 自动推导（和"在一起天数"同源同步，改空间设置里的日期两边一起变），用户手动添加的生日/节日排在后面按临近排序；管理在 /admin/love 的两个区块（各自只管理自己的）。
 - 前端 API 调用失败必须静默降级：DevicePanel 失败回退 config.devices 静态数据，博客页显示友好错误文案。
@@ -68,4 +68,4 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 ## 已知边界
 
 - 设备状态是静态占位数据（config.devices），真实在线状态需要一个上报心跳的后端（可用 Cloudflare Worker + KV/D1）。
-- 天气用 Open-Meteo（免 key），城市级定位，30 分钟 localStorage 缓存。
+- 天气用 Open-Meteo（免 key），城市级定位；系统设置中可按主页分别覆盖 `config.city`；缓存 key 按城市隔离，30 分钟。

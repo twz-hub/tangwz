@@ -3,6 +3,63 @@ import { fetchJson } from '@/utils'
 /** 后端 API 地址：开发环境 .env.development 指向本地 wrangler dev；留空表示同源 */
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
 
+interface RequestOptions {
+  method?: string
+  token?: string
+  body?: unknown
+  timeoutMs?: number
+  contentType?: string
+}
+
+/** 带 status 的 API 错误：调用方可用 err.status === 401 判断凭据失效 */
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function apiError(status: number, data: unknown): ApiError {
+  if (status === 401) return new ApiError(401, '口令或令牌无效')
+  const detail =
+    data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+      ? data.error
+      : ''
+  return new ApiError(status, detail || `HTTP ${status}`)
+}
+
+async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? 10000
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options.token) headers.Authorization = `Bearer ${options.token}`
+  if (options.body !== undefined) headers['Content-Type'] = options.contentType ?? 'application/json'
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined
+        ? undefined
+        : options.contentType && options.contentType !== 'application/json'
+          ? (options.body as BodyInit)
+          : JSON.stringify(options.body),
+      signal: controller.signal,
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) throw apiError(response.status, data)
+    return data as T
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('请求超时，请稍后再试')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 // ---------- 设备状态 ----------
 
 export interface DeviceStatus {
@@ -73,43 +130,24 @@ export interface PostInput {
 }
 
 export async function adminListPosts(token: string): Promise<AdminPostSummary[]> {
-  const res = await fetch(`${API_BASE}/api/admin/posts`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { posts: AdminPostSummary[] }
+  const data = await requestJson<{ posts: AdminPostSummary[] }>('/api/admin/posts', { token })
   return data.posts
 }
 
 export async function adminGetPost(token: string, slug: string): Promise<PostFull> {
-  const res = await fetch(`${API_BASE}/api/admin/posts/${encodeURIComponent(slug)}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { post: PostFull }
+  const data = await requestJson<{ post: PostFull }>(
+    `/api/admin/posts/${encodeURIComponent(slug)}`,
+    { token },
+  )
   return data.post
 }
 
 export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string }> {
-  const res = await fetch(`${API_BASE}/api/admin/posts`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(post),
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return (await res.json()) as { slug: string }
+  return requestJson<{ slug: string }>('/api/admin/posts', { method: 'POST', token, body: post })
 }
 
 export async function adminDeletePost(token: string, slug: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/admin/posts/${encodeURIComponent(slug)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/admin/posts/${encodeURIComponent(slug)}`, { method: 'DELETE', token })
 }
 
 // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
@@ -130,24 +168,11 @@ export async function fetchGuestbook(): Promise<GuestbookMessage[]> {
 }
 
 export async function postGuestbook(nickname: string, content: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/guestbook`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nickname, content }),
-  })
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error ?? `HTTP ${res.status}`)
-  }
+  await requestJson('/api/guestbook', { method: 'POST', body: { nickname, content } })
 }
 
 export async function adminDeleteGuestbook(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/guestbook/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/guestbook/${id}`, { method: 'DELETE', token })
 }
 
 // ---------- 情侣空间：读公开，写需双人口令（作者身份由后端按口令解析） ----------
@@ -156,12 +181,12 @@ export type CoupleAuthor = 'tangwz' | 'lixq'
 
 /** 口令校验：有效返回作者身份，无效返回 null */
 export async function coupleCheckAuth(token: string): Promise<CoupleAuthor | null> {
-  const res = await fetch(`${API_BASE}/api/couple/check`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok) return null
-  const data = (await res.json()) as { author: CoupleAuthor }
-  return data.author
+  try {
+    const data = await requestJson<{ author: CoupleAuthor }>('/api/couple/check', { token })
+    return data.author
+  } catch {
+    return null
+  }
 }
 
 export interface CoupleProfile {
@@ -187,13 +212,7 @@ export async function adminSaveCoupleProfile(
   token: string,
   profile: Partial<CoupleProfile>,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/profile`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(profile),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson('/api/couple/profile', { method: 'PUT', token, body: profile })
 }
 
 export interface CoupleMoment {
@@ -232,36 +251,23 @@ export async function coupleCreateMoment(
   content: string,
   images: string[] = [],
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/moments`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, images }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson('/api/couple/moments', { method: 'POST', token, body: { content, images } })
 }
 
 export async function coupleDeleteMoment(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/moments/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/moments/${id}`, { method: 'DELETE', token })
 }
 
 // ---------- 图床上传（R2）：返回公开 URL；503 = 未启用，调用方降级 data URL ----------
 
 export async function uploadImage(token: string, blob: Blob): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/upload`, {
+  const data = await requestJson<{ url: string }>('/api/upload', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' },
+    token,
     body: blob,
+    contentType: 'image/jpeg',
+    timeoutMs: 30000,
   })
-  if (res.status === 503) throw new Error('图床未启用')
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { url: string }
   return data.url
 }
 
@@ -284,25 +290,11 @@ export async function coupleCreateDate(
   date: string,
   repeat: boolean,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/dates`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, date, repeat }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error ?? `HTTP ${res.status}`)
-  }
+  await requestJson('/api/couple/dates', { method: 'POST', token, body: { title, date, repeat } })
 }
 
 export async function coupleDeleteDate(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/dates/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/dates/${id}`, { method: 'DELETE', token })
 }
 
 export interface CoupleWish {
@@ -319,34 +311,15 @@ export async function fetchCoupleWishes(): Promise<CoupleWish[]> {
 }
 
 export async function coupleCreateWish(token: string, content: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/wishes`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error ?? `HTTP ${res.status}`)
-  }
+  await requestJson('/api/couple/wishes', { method: 'POST', token, body: { content } })
 }
 
 export async function coupleToggleWish(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/wishes/${id}`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/wishes/${id}`, { method: 'PUT', token })
 }
 
 export async function coupleDeleteWish(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/wishes/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/wishes/${id}`, { method: 'DELETE', token })
 }
 
 export interface CoupleTodo {
@@ -358,44 +331,20 @@ export interface CoupleTodo {
 }
 
 export async function fetchCoupleTodos(token: string): Promise<CoupleTodo[]> {
-  const res = await fetch(`${API_BASE}/api/couple/todos`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { todos: CoupleTodo[] }
+  const data = await requestJson<{ todos: CoupleTodo[] }>('/api/couple/todos', { token })
   return data.todos
 }
 
 export async function coupleCreateTodo(token: string, content: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/todos`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error ?? `HTTP ${res.status}`)
-  }
+  await requestJson('/api/couple/todos', { method: 'POST', token, body: { content } })
 }
 
 export async function coupleToggleTodo(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/todos/${id}`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/todos/${id}`, { method: 'PUT', token })
 }
 
 export async function coupleDeleteTodo(token: string, id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/couple/todos/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (res.status === 401) throw new Error('口令无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson(`/api/couple/todos/${id}`, { method: 'DELETE', token })
 }
 
 // ---------- 系统设置：读公开，写需管理权限 ----------
@@ -423,11 +372,5 @@ export async function saveSiteSettings(
   token: string,
   settings: Partial<SiteSettings>,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/site/settings`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(settings),
-  })
-  if (res.status === 401) throw new Error('令牌无效')
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await requestJson('/api/site/settings', { method: 'PUT', token, body: settings })
 }

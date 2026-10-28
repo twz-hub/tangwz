@@ -83,13 +83,16 @@ function readCache(city: string): WeatherInfo | null {
 
 const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
+let weatherRequestId = 0
 
 /** 按城市拉天气：缓存 30 分钟（键按城市隔离，改城市立查新城） */
 async function loadWeather(target: string): Promise<void> {
+  const requestId = ++weatherRequestId
+  weather.value = null
+  weatherFailed.value = false
   const cached = readCache(target)
   if (cached) {
     weather.value = cached
-    weatherFailed.value = false
     return
   }
   try {
@@ -111,13 +114,13 @@ async function loadWeather(target: string): Promise<void> {
     const current = forecast.current_weather
     if (!current) throw new Error('无天气数据')
 
+    if (requestId !== weatherRequestId) return
     const info = codeToInfo(current.weathercode)
     weather.value = {
       emoji: info.emoji,
       text: info.text,
       temp: Math.round(current.temperature),
     }
-    weatherFailed.value = false
     try {
       localStorage.setItem(
         `tangwz:weather:${target}`,
@@ -127,7 +130,7 @@ async function loadWeather(target: string): Promise<void> {
       /* 存不了缓存也无妨，下次直接现查 */
     }
   } catch {
-    weatherFailed.value = true
+    if (requestId === weatherRequestId) weatherFailed.value = true
   }
 }
 

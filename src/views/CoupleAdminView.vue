@@ -256,7 +256,11 @@ onMounted(async () => {
 
 async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
-  if (!candidate) return
+  if (!candidate) {
+    authError.value = '请输入口令'
+    return
+  }
+  authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
     if (!who) {
@@ -271,10 +275,14 @@ async function login(preset?: string): Promise<void> {
     author.value = who
     localStorage.setItem(TOKEN_KEY, candidate)
     localStorage.setItem(AUTHOR_KEY, who)
-    moments.value = await coupleListMoments()
-    await loadProfileForm()
-    await loadDatesWishes()
+    const [nextMoments] = await Promise.all([
+      coupleListMoments(),
+      loadProfileForm(),
+      loadDatesWishes(),
+    ])
+    moments.value = nextMoments
     loggedIn.value = true
+    tokenInput.value = ''
     authError.value = ''
   } catch {
     authError.value = '服务暂时不可用，稍后再试'
@@ -288,6 +296,7 @@ function logout(): void {
   localStorage.removeItem(AUTHOR_KEY)
   loggedIn.value = false
   moments.value = []
+  tokenInput.value = ''
 }
 
 async function post(): Promise<void> {

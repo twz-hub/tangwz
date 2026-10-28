@@ -44,7 +44,11 @@ onMounted(async () => {
 
 async function login(preset?: string): Promise<void> {
   const candidate = preset ?? tokenInput.value
-  if (!candidate) return
+  if (!candidate) {
+    authError.value = '请输入口令'
+    return
+  }
+  authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
     if (!who) {
@@ -61,6 +65,7 @@ async function login(preset?: string): Promise<void> {
     localStorage.setItem(AUTHOR_KEY, who)
     todos.value = await fetchCoupleTodos(candidate)
     loggedIn.value = true
+    tokenInput.value = ''
     authError.value = ''
   } catch {
     authError.value = '服务暂时不可用，稍后再试'
@@ -74,6 +79,7 @@ function lock(): void {
   localStorage.removeItem(AUTHOR_KEY)
   loggedIn.value = false
   todos.value = []
+  tokenInput.value = ''
 }
 
 async function add(): Promise<void> {

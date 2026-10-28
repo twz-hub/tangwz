@@ -26,6 +26,7 @@ npm run dev        # 启动前端（端口 5173，已配置指向本地 API）
 - **设备状态**：配置 `config.devices` 是 API 不可用时的静态兜底；接了后端后显示真实在线状态/电量/最近在线（60 秒轮询）。设备端心跳见下文。
 - **网站磁贴**：每站一个 `icon` 字段（对应 `SiteList.vue` 的 iconMap），新图标先注册；Blog 磁贴指向站内 `/blog` 路由。
 - **背景**：`bgVideo` 视频优先于 `bgImage` 图片，都留空用内置渐变。
+- **系统设置**：`/admin` 可按登录身份修改自己的头像和天气城市；城市为空时回退到 `src/config.ts`，公告和“此刻”是全站共享值。
 
 ## 设备端心跳
 
@@ -47,7 +48,9 @@ Android：Tasker / MacroDroid 定时 HTTP POST 同上，body 可带 `{"battery":
 
 ```bash
 npx wrangler d1 create tangwz          # 把返回的 database_id 填进 worker/wrangler.jsonc
-npx wrangler d1 execute tangwz --remote --file worker/schema.sql
+npx wrangler d1 execute tangwz --remote --file worker/schema.sql          # 新数据库初始化
+# 已有站点只执行迁移（已执行过就不要重复执行）
+npx wrangler d1 execute tangwz --remote --file worker/migrations/0002_site_city.sql
 npx wrangler secret put ADMIN_TOKEN    # 后台令牌
 npx wrangler secret put DEVICE_TOKENS  # 格式 "pc:令牌1,phone:令牌2"
 npm run deploy:api                     # 部署 Worker，得到 *.workers.dev 域名
@@ -59,7 +62,7 @@ npm run deploy:api                     # 部署 Worker，得到 *.workers.dev �
 
 ```bash
 npx wrangler login
-npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
+npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz
 ```
 
 或 Git 连仓库：构建命令 `npm run build`，输出目录 `dist`。Pages 会自动把未匹配路由回退到 index.html（SPA 模式），/blog 直接可访问。
@@ -85,7 +88,8 @@ npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz-home
 │   └── utils.ts
 └── worker/                    # ★ 后端（Cloudflare Worker + D1）
     ├── src/index.ts           # 路由：heartbeat/status/posts/admin
-    ├── schema.sql             # D1 表结构
+    ├── schema.sql             # D1 表结构（新库）
+    ├── migrations/             # 已有 D1 数据库的增量迁移
     ├── wrangler.jsonc         # Worker 配置（D1 绑定、CORS 来源）
     └── .dev.vars.example      # 本地机密模板（.dev.vars 已 gitignore）
 ```

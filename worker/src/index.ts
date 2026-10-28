@@ -353,7 +353,7 @@ export default {
       const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
       const { results } = await env.DB.prepare(
         `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
-         WHERE status = 'published' ORDER BY created_at DESC LIMIT ?1 OFFSET ?2`,
+         WHERE status = 'published' ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2`,
       )
         .bind(limit + 1, offset)
         .all<PostRow>()
@@ -455,6 +455,25 @@ export default {
     }
 
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
+    if (adminSlugMatch && request.method === 'GET') {
+      const token = bearer(request)
+      const isAdmin = token ? await tokenEquals(token, env.ADMIN_TOKEN) : false
+      const author = await manageAuthor(request, env)
+      if (!isAdmin && !author) return json({ error: 'unauthorized' }, env, request, 401)
+      const slug = decodePathSegment(adminSlugMatch[1])
+      if (slug === null) return json({ error: 'not found' }, env, request, 404)
+      const post = await env.DB.prepare(
+        'SELECT slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
+      )
+        .bind(slug)
+        .first<PostRow>()
+      if (!post) return json({ error: 'not found' }, env, request, 404)
+      // 草稿只有作者本人（或管理令牌）能读，已发布文章任何管理身份可读
+      if (!isAdmin && post.status !== 'published' && post.author !== author) {
+        return json({ error: '只能管理自己的内容' }, env, request, 403)
+      }
+      return json({ post }, env, request)
+    }
     if (adminSlugMatch && request.method === 'DELETE') {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = decodePathSegment(adminSlugMatch[1])
@@ -854,16 +873,16 @@ export default {
       ).first<SiteSettingsRow>()
       const next = {
         tangwz_avatar: canTangwz && body.tangwz_avatar !== undefined
-          ? body.tangwz_avatar
+          ? body.tangwz_avatar.trim()
           : existing?.tangwz_avatar ?? '',
         lixq_avatar: canLixq && body.lixq_avatar !== undefined
-          ? body.lixq_avatar
+          ? body.lixq_avatar.trim()
           : existing?.lixq_avatar ?? '',
         tangwz_city: canTangwz && body.tangwz_city !== undefined
-          ? body.tangwz_city
+          ? body.tangwz_city.trim()
           : existing?.tangwz_city ?? '',
         lixq_city: canLixq && body.lixq_city !== undefined
-          ? body.lixq_city
+          ? body.lixq_city.trim()
           : existing?.lixq_city ?? '',
         notice: body.notice !== undefined ? body.notice : existing?.notice ?? '',
         now_text: body.now_text !== undefined ? body.now_text : existing?.now_text ?? '',
