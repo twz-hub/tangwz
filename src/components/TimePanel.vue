@@ -85,7 +85,19 @@ const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
 let weatherRequestId = 0
 
-/** 按城市拉天气：缓存 30 分钟（键按城市隔离，改城市立查新城） */
+/** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
+function readGeo(city: string): { latitude: number; longitude: number } | null {
+  try {
+    const raw = localStorage.getItem(`tangwz:geo:${city}`)
+    if (!raw) return null
+    const data = JSON.parse(raw) as { latitude: number; longitude: number }
+    return typeof data.latitude === 'number' && typeof data.longitude === 'number' ? data : null
+  } catch {
+    return null
+  }
+}
+
+/** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；坐标缓存永久省一次 geocoding */
 async function loadWeather(target: string): Promise<void> {
   const requestId = ++weatherRequestId
   weather.value = null
@@ -96,14 +108,23 @@ async function loadWeather(target: string): Promise<void> {
     return
   }
   try {
-    interface GeoResponse {
-      results?: Array<{ latitude: number; longitude: number }>
+    let location = readGeo(target)
+    if (!location) {
+      interface GeoResponse {
+        results?: Array<{ latitude: number; longitude: number }>
+      }
+      const geo = await fetchJson<GeoResponse>(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(target)}&count=1&language=zh&format=json`,
+      )
+      const found = geo.results?.[0]
+      if (!found) throw new Error('城市未找到')
+      location = { latitude: found.latitude, longitude: found.longitude }
+      try {
+        localStorage.setItem(`tangwz:geo:${target}`, JSON.stringify(location))
+      } catch {
+        /* 存不了也无妨 */
+      }
     }
-    const geo = await fetchJson<GeoResponse>(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(target)}&count=1&language=zh&format=json`,
-    )
-    const location = geo.results?.[0]
-    if (!location) throw new Error('城市未找到')
 
     interface ForecastResponse {
       current_weather?: { temperature: number; weathercode: number }
