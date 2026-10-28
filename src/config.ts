@@ -76,8 +76,9 @@ export const tangwzConfig: SiteConfig = {
     { icon: 'mail', name: '邮箱', url: 'mailto:me@example.com' },
   ],
   devices: [
-    { icon: 'desktop', name: 'Desktop - PC', online: false, note: '离线 · 4 分钟前在线' },
-    { icon: 'phone', name: 'Android - Phone', online: false, note: '离线 · 充电中' },
+    // 静态兜底：仅在 API 不可用时显示；真实状态以心跳上报为准（名称与设备令牌的设备 id 对应）
+    { icon: 'desktop', name: 'Tangwz - PC', online: false, note: '等待心跳' },
+    { icon: 'phone', name: 'Tangwz - Phone', online: false, note: '等待心跳' },
   ],
   sites: [
     { name: 'Home', icon: 'home', url: '/' },
@@ -99,7 +100,11 @@ export const lixqConfig: SiteConfig = {
   useHitokoto: false,
   city: '北京',
   socials: [], // Lixq 的社交链接，按需添加
-  devices: [], // Lixq 的设备心跳，按需添加；留空则不显示设备状态卡
+  devices: [
+    // 静态兜底：仅在 API 不可用时显示；真实状态以心跳上报为准
+    { icon: 'desktop', name: 'Lixq - PC', online: false, note: '等待心跳' },
+    { icon: 'phone', name: 'Lixq - Phone', online: false, note: '等待心跳' },
+  ],
   sites: [
     { name: 'Home', icon: 'home', url: '/' },
     { name: '情侣空间', icon: 'love', url: '/love' },
