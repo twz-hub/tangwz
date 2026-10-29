@@ -24,6 +24,7 @@ import {
 import { coupleConfig } from '@/config'
 import BackTop from '@/components/BackTop.vue'
 import DatePicker from '@/components/DatePicker.vue'
+import Lightbox from '@/components/Lightbox.vue'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
 
@@ -319,6 +320,13 @@ async function post(): Promise<void> {
 /** 刚发布成功的动态 id：列表里高亮一次 */
 const freshMomentId = ref<number | null>(null)
 
+/** 动态配图点开大图（与 /love 展示页同一 Lightbox） */
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
+
+function openLightbox(images: string[], index: number): void {
+  lightbox.value = { images, index }
+}
+
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
   try {
@@ -542,11 +550,25 @@ function timeAgo(ts: number): string {
               </div>
               <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
               <div v-if="moment.images?.length" class="moment-images">
-                <img v-for="(img, i) in moment.images" :key="i" :src="img" alt="" />
+                <a
+                  v-for="(img, i) in moment.images"
+                  :key="i"
+                  href="#"
+                  @click.prevent="openLightbox(moment.images, i)"
+                >
+                  <img :src="img" alt="" loading="lazy" />
+                </a>
               </div>
             </li>
           </ul>
         </section>
+
+        <Lightbox
+          v-if="lightbox"
+          :images="lightbox.images"
+          :index="lightbox.index"
+          @close="lightbox = null"
+        />
 
         <BackTop />
       </template>

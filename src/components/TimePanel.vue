@@ -28,6 +28,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.clearInterval(timer)
+  window.clearTimeout(weatherRetryTimer)
 })
 
 const dateText = computed(
@@ -84,6 +85,7 @@ function readCache(city: string): WeatherInfo | null {
 const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
 let weatherRequestId = 0
+let weatherRetryTimer: number | undefined
 
 /** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
 function readGeo(city: string): { latitude: number; longitude: number } | null {
@@ -100,6 +102,7 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
 /** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；坐标缓存永久省一次 geocoding */
 async function loadWeather(target: string): Promise<void> {
   const requestId = ++weatherRequestId
+  window.clearTimeout(weatherRetryTimer)
   weather.value = null
   weatherFailed.value = false
   const cached = readCache(target)
@@ -151,7 +154,11 @@ async function loadWeather(target: string): Promise<void> {
       /* 存不了缓存也无妨，下次直接现查 */
     }
   } catch {
-    if (requestId === weatherRequestId) weatherFailed.value = true
+    if (requestId === weatherRequestId) {
+      weatherFailed.value = true
+      // 60 秒后自动重试一次（网络抖动恢复即自愈；换城/新请求会使 requestId 失效）
+      weatherRetryTimer = window.setTimeout(() => void loadWeather(target), 60_000)
+    }
   }
 }
 
