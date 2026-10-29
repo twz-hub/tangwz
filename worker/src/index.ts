@@ -277,6 +277,40 @@ export default {
     const url = new URL(request.url)
     const path = url.pathname
 
+    // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 1 小时） ----------
+    if (path === '/sitemap.xml' && request.method === 'GET') {
+      const cacheKey = new Request(url.toString(), { method: 'GET' })
+      const cached = await caches.default.match(cacheKey)
+      if (cached) return cached
+
+      const { results } = await env.DB.prepare(
+        `SELECT slug, updated_at FROM posts WHERE status = 'published' ORDER BY updated_at DESC LIMIT 500`,
+      ).all<{ slug: string; updated_at: number }>()
+
+      const base = 'https://www.tangwz.cn'
+      const today = new Date().toISOString().slice(0, 10)
+      const staticPaths = ['', '/tangwz', '/lixq', '/love', '/blog', '/guestbook', '/todos', '/about']
+      const items = [
+        ...staticPaths.map((p) =>
+          `  <url><loc>${base}${p || '/'}</loc><lastmod>${today}</lastmod><priority>${p === '' ? '1.0' : '0.8'}</priority></url>`,
+        ),
+        ...(results ?? []).map(
+          (r) =>
+            `  <url><loc>${base}/blog/${r.slug}</loc><lastmod>${new Date(r.updated_at).toISOString().slice(0, 10)}</lastmod><priority>0.6</priority></url>`,
+        ),
+      ]
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${items.join('\n')}\n</urlset>`
+      const response = new Response(xml, {
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      })
+      ctx?.waitUntil(caches.default.put(cacheKey, response.clone()))
+      return response
+    }
+
     try {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: corsHeaders(env, request) })
