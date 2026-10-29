@@ -195,8 +195,9 @@ const myDates = computed(() => dates.value.filter((d) => d.author === author.val
 /** 我的心愿：只管理自己添加的 */
 const myWishes = computed(() => wishes.value.filter((w) => w.author === author.value))
 
-const dateAdding = ref(false)
 const wishAdding = ref(false)
+const togglingWishes = ref<Set<number>>(new Set())
+const dateAdding = ref(false)
 
 async function addDate(): Promise<void> {
   if (dateAdding.value || !dateForm.value.title.trim() || !dateForm.value.date) {
@@ -241,11 +242,15 @@ async function addWish(): Promise<void> {
 }
 
 async function toggleWish(id: number): Promise<void> {
+  if (togglingWishes.value.has(id)) return
+  togglingWishes.value.add(id)
   try {
     await coupleToggleWish(token.value, id)
     await loadDatesWishes()
   } catch (error) {
     message.value = error instanceof Error ? error.message : '操作失败'
+  } finally {
+    togglingWishes.value.delete(id)
   }
 }
 
@@ -483,7 +488,12 @@ function timeAgo(ts: number): string {
               <span class="item-title" :class="{ 'is-done': wish.done }">{{ wish.content }}</span>
               <span class="item-meta">{{ wish.done ? '已实现' : '待实现' }}</span>
               <span class="item-actions">
-                <button class="mini" type="button" @click="toggleWish(wish.id)">
+                <button
+                  class="mini"
+                  type="button"
+                  :disabled="togglingWishes.has(wish.id)"
+                  @click="toggleWish(wish.id)"
+                >
                   {{ wish.done ? '恢复' : '完成' }}
                 </button>
                 <button class="mini danger" type="button" @click="removeWish(wish.id)">删除</button>

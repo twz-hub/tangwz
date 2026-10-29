@@ -28,6 +28,8 @@ const todos = ref<CoupleTodo[]>([])
 const content = ref('')
 const composerError = ref('')
 const adding = ref(false)
+/** 正在翻转的待办 id：防连点翻转两次 */
+const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
 
 const pending = computed(() => todos.value.filter((t) => !t.done))
@@ -103,12 +105,16 @@ function isMine(todo: CoupleTodo): boolean {
 }
 
 async function toggle(id: number): Promise<void> {
+  if (toggling.value.has(id)) return
+  toggling.value.add(id)
   actionError.value = ''
   try {
     await coupleToggleTodo(token.value, id)
     todos.value = await fetchCoupleTodos(token.value)
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
+  } finally {
+    toggling.value.delete(id)
   }
 }
 
@@ -184,6 +190,7 @@ function authorName(key: string): string {
                 v-if="isMine(todo)"
                 class="check"
                 type="button"
+                :disabled="toggling.has(todo.id)"
                 :aria-label="'标记完成：' + todo.content"
                 @click="toggle(todo.id)"
               ></button>
@@ -205,6 +212,7 @@ function authorName(key: string): string {
                 v-if="isMine(todo)"
                 class="check checked"
                 type="button"
+                :disabled="toggling.has(todo.id)"
                 aria-label="恢复未完成"
                 @click="toggle(todo.id)"
               >
