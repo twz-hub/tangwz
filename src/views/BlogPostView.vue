@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
-import { fetchPost, type PostFull } from '@/lib/api'
+import { fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 
@@ -36,9 +36,17 @@ async function loadPost(slug: string): Promise<void> {
   progress.value = 0
   try {
     const nextPost = await fetchPost(slug)
+    // 并行拉列表算"上一篇/下一篇"（列表只含标题摘要，开销小）
+    const listPromise = fetchPosts(50).catch(() => null)
     if (id !== loadId) return
     post.value = nextPost
     document.title = `${nextPost.title} · Blog`
+    const list = await listPromise
+    if (id === loadId && list) {
+      const idx = list.posts.findIndex((p) => p.slug === slug)
+      prevPost.value = idx >= 0 && idx > 0 ? list.posts[idx - 1] ?? null : null
+      nextPostNav.value = idx >= 0 && idx < list.posts.length - 1 ? list.posts[idx + 1] ?? null : null
+    }
   } catch {
     if (id !== loadId) return
     errorText.value = '文章不存在或服务暂时不可用。'
@@ -47,6 +55,10 @@ async function loadPost(slug: string): Promise<void> {
   }
   if (id === loadId) await decorateCodeBlocks()
 }
+
+/** 上一篇（更新的）/下一篇（更旧的），列表按 created_at DESC */
+const prevPost = ref<PostSummary | null>(null)
+const nextPostNav = ref<PostSummary | null>(null)
 
 watch(
   () => String(route.params.slug ?? ''),
@@ -175,6 +187,19 @@ const readMinutes = computed(() => {
         :index="lightbox.index"
         @close="lightbox = null"
       />
+
+      <!-- 上一篇 / 下一篇导航 -->
+      <nav v-if="prevPost || nextPostNav" class="pn-nav glass enter" style="--d: 0.16s">
+        <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
+          <span class="pn-dir">← 上一篇</span>
+          <span class="pn-title">{{ prevPost.title }}</span>
+        </RouterLink>
+        <span v-else class="pn-spacer" aria-hidden="true"></span>
+        <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="`/blog/${nextPostNav.slug}`">
+          <span class="pn-dir">下一篇 →</span>
+          <span class="pn-title">{{ nextPostNav.title }}</span>
+        </RouterLink>
+      </nav>
 
       <BackTop />
     </main>
@@ -361,6 +386,65 @@ const readMinutes = computed(() => {
   max-width: 100%;
   border-radius: 12px;
   cursor: zoom-in;
+}
+
+/* ---------- 上一篇 / 下一篇 ---------- */
+.pn-nav {
+  display: flex;
+  gap: 12px;
+}
+
+.pn-link {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition:
+    background 0.25s var(--ease-spring),
+    border-color 0.25s,
+    transform 0.25s var(--ease-spring);
+}
+
+.pn-link.is-next {
+  text-align: right;
+}
+
+.pn-link:hover {
+  background: var(--glass-hover);
+  border-color: rgba(255, 255, 255, 0.18);
+  transform: translateY(-2px);
+}
+
+.pn-dir {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.pn-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 560px) {
+  .pn-nav {
+    flex-direction: column;
+  }
+
+  .pn-link.is-next {
+    text-align: left;
+  }
+
+  .pn-spacer {
+    display: none;
+  }
 }
 
 /* ---------- 阅读进度条 ---------- */
