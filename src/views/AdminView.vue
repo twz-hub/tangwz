@@ -204,6 +204,7 @@ async function login(preset?: string): Promise<void> {
     localStorage.removeItem(LEGACY_TOKEN_KEY)
     loggedIn.value = true
     authError.value = ''
+    restoreDraft()
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       // 凭据失效：清干净本地状态，让用户重新输入
@@ -279,10 +280,9 @@ function onKeyDown(event: KeyboardEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   if (token.value) {
+    // 自动登录成功后由 login() 尾部恢复草稿；此处仅预填系统设置
     void login(token.value)
     loadSettingsForm()
-  } else {
-    restoreDraft()
   }
 })
 
