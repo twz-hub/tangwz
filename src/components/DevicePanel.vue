@@ -41,13 +41,23 @@ async function poll(): Promise<void> {
   }
 }
 
+function onVisibility(): void {
+  // 后台标签页跳过 60s 轮询，回到前台立即补一次
+  if (document.hidden) return
+  void poll()
+}
+
 onMounted(() => {
   void poll()
-  timer = window.setInterval(() => void poll(), 60_000)
+  document.addEventListener('visibilitychange', onVisibility)
+  timer = window.setInterval(() => {
+    if (!document.hidden) void poll()
+  }, 60_000)
 })
 
 onUnmounted(() => {
   window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 
 function lastSeenText(lastSeen: number): string {

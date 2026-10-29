@@ -20,15 +20,29 @@ const city = computed(
 const now = ref(new Date())
 let timer: number | undefined
 
-onMounted(() => {
+// 页面隐藏时暂停秒级时钟（后台标签页没必要每秒重渲染），回到前台立即补一次
+function startClock(): void {
+  window.clearInterval(timer)
+  now.value = new Date()
   timer = window.setInterval(() => {
     now.value = new Date()
   }, 1000)
+}
+
+onMounted(() => {
+  startClock()
+  document.addEventListener('visibilitychange', onVisibility)
 })
+
+function onVisibility(): void {
+  if (document.hidden) window.clearInterval(timer)
+  else startClock()
+}
 
 onUnmounted(() => {
   window.clearInterval(timer)
   window.clearTimeout(weatherRetryTimer)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 
 const dateText = computed(
