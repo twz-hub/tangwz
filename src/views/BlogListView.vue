@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 
 const siteConfig = useSiteConfig()
@@ -22,11 +23,9 @@ const search = ref('')
 const activeTag = ref('')
 
 const now = ref(new Date())
-let timer: number | undefined
-timer = window.setInterval(() => {
+usePausableInterval(() => {
   now.value = new Date()
 }, 60_000)
-onUnmounted(() => window.clearInterval(timer))
 
 onMounted(async () => {
   try {

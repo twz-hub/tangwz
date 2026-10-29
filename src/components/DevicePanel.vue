@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 
 import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
+import { usePausableInterval } from '@/composables/usePausableInterval'
 
 const siteConfig = useSiteConfig()
 const profileKey = inject(PROFILE_KEY, 'tangwz')
@@ -30,7 +31,6 @@ interface DisplayDevice {
 
 /** 后端拉到的实时设备；null 表示 API 不可用，回退到 config 静态数据 */
 const liveDevices = ref<DeviceStatus[] | null>(null)
-let timer: number | undefined
 
 async function poll(): Promise<void> {
   try {
@@ -41,24 +41,8 @@ async function poll(): Promise<void> {
   }
 }
 
-function onVisibility(): void {
-  // 后台标签页跳过 60s 轮询，回到前台立即补一次
-  if (document.hidden) return
-  void poll()
-}
-
-onMounted(() => {
-  void poll()
-  document.addEventListener('visibilitychange', onVisibility)
-  timer = window.setInterval(() => {
-    if (!document.hidden) void poll()
-  }, 60_000)
-})
-
-onUnmounted(() => {
-  window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', onVisibility)
-})
+// 可暂停的 60s 轮询：后台标签页自动暂停，回前台立即补一次
+usePausableInterval(poll, 60_000)
 
 function lastSeenText(lastSeen: number): string {
   const minutes = Math.max(0, Math.floor((Date.now() - lastSeen) / 60_000))

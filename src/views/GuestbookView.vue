@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageFooter from '@/components/PageFooter.vue'
+import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 
 const messages = ref<GuestbookMessage[]>([])
@@ -25,12 +26,9 @@ function onComposerKeydown(event: KeyboardEvent): void {
 }
 
 const now = ref(new Date())
-let timer: number | undefined
-timer = window.setInterval(() => {
+usePausableInterval(() => {
   now.value = new Date()
 }, 60_000)
-// 页面销毁时清理定时器
-onUnmounted(() => window.clearInterval(timer))
 
 onMounted(async () => {
   try {

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onUnmounted, ref, watch } from 'vue'
 
 import { useSiteConfig, PROFILE_KEY } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchJson } from '@/utils'
 
 const siteConfig = useSiteConfig()
@@ -18,32 +19,10 @@ const city = computed(
 
 // ---------- 时钟 ----------
 const now = ref(new Date())
-let timer: number | undefined
-
-// 页面隐藏时暂停秒级时钟（后台标签页没必要每秒重渲染），回到前台立即补一次
-function startClock(): void {
-  window.clearInterval(timer)
+// 页面隐藏时自动暂停秒级时钟（后台标签页无需每秒重渲染），回前台立即补一次
+usePausableInterval(() => {
   now.value = new Date()
-  timer = window.setInterval(() => {
-    now.value = new Date()
-  }, 1000)
-}
-
-onMounted(() => {
-  startClock()
-  document.addEventListener('visibilitychange', onVisibility)
-})
-
-function onVisibility(): void {
-  if (document.hidden) window.clearInterval(timer)
-  else startClock()
-}
-
-onUnmounted(() => {
-  window.clearInterval(timer)
-  window.clearTimeout(weatherRetryTimer)
-  document.removeEventListener('visibilitychange', onVisibility)
-})
+}, 1000)
 
 const dateText = computed(
   () => `${now.value.getFullYear()}年${now.value.getMonth() + 1}月${now.value.getDate()}日`,
@@ -184,6 +163,10 @@ watch(
   },
   { immediate: true },
 )
+
+onUnmounted(() => {
+  window.clearTimeout(weatherRetryTimer)
+})
 </script>
 
 <template>

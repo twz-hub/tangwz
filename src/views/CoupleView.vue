@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   coupleListMomentsPaged,
@@ -12,6 +12,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Lightbox from '@/components/Lightbox.vue'
@@ -21,12 +22,9 @@ const HEART_PATH =
 
 const now = ref(new Date())
 // 分钟级刷新即可（天数不会秒变，但跨天时自动更新）
-let timer: number | undefined
-timer = window.setInterval(() => {
+usePausableInterval(() => {
   now.value = new Date()
 }, 60_000)
-
-onUnmounted(() => window.clearInterval(timer))
 
 // ---------- 数据：后端 profile 优先，config 作为未保存时的兜底 ----------
 const profile = ref<CoupleProfile | null>(null)
