@@ -366,6 +366,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 14px;
   padding: 12px 16px;
   background: rgba(13, 18, 42, 0.72);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-chip);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 30px rgba(2, 6, 23, 0.35);
 }
 
 .brand {
