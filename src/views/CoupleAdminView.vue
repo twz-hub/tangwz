@@ -195,11 +195,15 @@ const myDates = computed(() => dates.value.filter((d) => d.author === author.val
 /** 我的心愿：只管理自己添加的 */
 const myWishes = computed(() => wishes.value.filter((w) => w.author === author.value))
 
+const dateAdding = ref(false)
+const wishAdding = ref(false)
+
 async function addDate(): Promise<void> {
-  if (!dateForm.value.title.trim() || !dateForm.value.date) {
-    dateError.value = '名称和日期都要填'
+  if (dateAdding.value || !dateForm.value.title.trim() || !dateForm.value.date) {
+    if (!dateAdding.value) dateError.value = '名称和日期都要填'
     return
   }
+  dateAdding.value = true
   try {
     await coupleCreateDate(token.value, dateForm.value.title, dateForm.value.date, dateForm.value.repeat)
     dateForm.value.title = ''
@@ -207,6 +211,8 @@ async function addDate(): Promise<void> {
     await loadDatesWishes()
   } catch (error) {
     dateError.value = error instanceof Error ? error.message : '添加失败'
+  } finally {
+    dateAdding.value = false
   }
 }
 
@@ -220,7 +226,8 @@ async function removeDate(id: number): Promise<void> {
 }
 
 async function addWish(): Promise<void> {
-  if (!wishForm.value.trim()) return
+  if (wishAdding.value || !wishForm.value.trim()) return
+  wishAdding.value = true
   try {
     await coupleCreateWish(token.value, wishForm.value)
     wishForm.value = ''
@@ -228,6 +235,8 @@ async function addWish(): Promise<void> {
     await loadDatesWishes()
   } catch (error) {
     wishError.value = error instanceof Error ? error.message : '添加失败'
+  } finally {
+    wishAdding.value = false
   }
 }
 
@@ -441,13 +450,13 @@ function timeAgo(ts: number): string {
           <h2 class="section-title">纪念日管理</h2>
           <p class="section-hint">恋爱纪念日跟随空间设置里的「在一起的日子」自动倒数，这里添加生日、节日等其他日子</p>
           <div class="form-row">
-            <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" />
+            <input v-model="dateForm.title" class="field" placeholder="名称，如 Lixq 的生日" @keyup.enter="addDate" />
             <DatePicker v-model="dateForm.date" class="field is-compact" label="纪念日日期" />
             <label class="check-chip" :class="{ on: dateForm.repeat }">
               <input v-model="dateForm.repeat" type="checkbox" />
               <span class="dot" aria-hidden="true"></span>每年
             </label>
-            <button class="btn primary" type="button" @click="addDate">添加</button>
+            <button class="btn primary" type="button" :disabled="dateAdding" @click="addDate">添加</button>
           </div>
           <p v-if="dateError" class="error" role="alert">{{ dateError }}</p>
           <p v-if="myDates.length === 0" class="side-empty">你还没有添加纪念日</p>
@@ -465,7 +474,7 @@ function timeAgo(ts: number): string {
           <h2 class="section-title">心愿清单（{{ myWishes.filter((w) => w.done).length }}/{{ myWishes.length }} 已实现）</h2>
           <div class="form-row">
             <input v-model="wishForm" class="field" placeholder="许一个愿" @keyup.enter="addWish" />
-            <button class="btn primary" type="button" @click="addWish">添加</button>
+            <button class="btn primary" type="button" :disabled="wishAdding" @click="addWish">添加</button>
           </div>
           <p v-if="wishError" class="error" role="alert">{{ wishError }}</p>
           <p v-if="myWishes.length === 0" class="side-empty">还没有心愿</p>
