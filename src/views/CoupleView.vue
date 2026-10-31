@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   coupleListMomentsPaged,
@@ -72,31 +72,53 @@ const daysTogether = computed(() => {
   return Math.max(1, Math.floor(diff / 86_400_000) + 1)
 })
 
-/** 天数进场从 0 数上来：缓出曲线 1.1s，只跑一次；rAF 被挂起时定时器兜底 */
+/** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
-let daysAnimated = false
-watch(daysTogether, (target) => {
-  if (daysAnimated || target <= 0) return
-  daysAnimated = true
+let daysRafId = 0
+let daysSafetyTimer = 0
+
+function animateDaysTo(target: number): void {
+  if (target <= 0) return
+  cancelAnimationFrame(daysRafId)
+  window.clearTimeout(daysSafetyTimer)
+  const from = animatedDays.value
   const duration = 1100
   const start = performance.now()
   const finish = (): void => {
     animatedDays.value = target
   }
-  // 兜底：后台标签页等 rAF 暂停的场景，到点直接落定
-  const safety = window.setTimeout(finish, duration + 600)
   const tick = (t: number): void => {
     const p = Math.min(1, (t - start) / duration)
     const eased = 1 - Math.pow(1 - p, 3)
-    animatedDays.value = Math.round(target * eased)
-    if (p < 1) requestAnimationFrame(tick)
-    else {
-      window.clearTimeout(safety)
-      finish()
-    }
+    animatedDays.value = Math.round(from + (target - from) * eased)
+    if (p < 1) daysRafId = requestAnimationFrame(tick)
+    else finish()
   }
-  requestAnimationFrame(tick)
-}, { immediate: true })
+  daysRafId = requestAnimationFrame(tick)
+  // 兜底：后台标签页等 rAF 暂停的场景，到点直接落定
+  daysSafetyTimer = window.setTimeout(finish, duration + 600)
+}
+
+watch(daysTogether, (target) => animateDaysTo(target), { immediate: true })
+
+// 冻结自愈：回前台时若数字与真实值不符（手机切后台冻结过动画），立即落定
+function onDaysVisibility(): void {
+  if (!document.hidden && animatedDays.value !== daysTogether.value) {
+    cancelAnimationFrame(daysRafId)
+    window.clearTimeout(daysSafetyTimer)
+    animatedDays.value = daysTogether.value
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onDaysVisibility)
+})
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(daysRafId)
+  window.clearTimeout(daysSafetyTimer)
+  document.removeEventListener('visibilitychange', onDaysVisibility)
+})
 
 const nextMilestone = computed(() => {
   const current = daysTogether.value
