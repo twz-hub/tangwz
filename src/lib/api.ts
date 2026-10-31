@@ -105,12 +105,19 @@ export async function fetchPosts(
   )
 }
 
-export async function fetchPost(slug: string): Promise<PostFull> {
-  const data = await fetchJson<{ post: PostFull }>(
+export async function fetchPost(slug: string): Promise<{
+  post: PostFull
+  previous: PostSummary | null
+  next: PostSummary | null
+}> {
+  return fetchJson<{
+    post: PostFull
+    previous: PostSummary | null
+    next: PostSummary | null
+  }>(
     `${API_BASE}/api/posts/${encodeURIComponent(slug)}`,
     10000,
   )
-  return data.post
 }
 
 // ---------- 后台接口（Bearer 管理令牌） ----------

@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /admin/love
 
-Sitemap: https://www.tangwz.cn/sitemap.xml
+Sitemap: https://srv.tangwz.cn/sitemap.xml

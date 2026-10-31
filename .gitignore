@@ -32,3 +32,4 @@ patch-*.cjs
 probe.mjs
 probe-token.txt
 deploy-secrets.tmp
+.playwright-cli/

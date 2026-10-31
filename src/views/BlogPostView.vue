@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
-import { fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
+import { fetchPost, type PostFull, type PostSummary } from '@/lib/api'
 import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 
@@ -32,21 +32,17 @@ async function loadPost(slug: string): Promise<void> {
   loading.value = true
   post.value = null
   errorText.value = ''
+  prevPost.value = null
+  nextPostNav.value = null
   lightbox.value = null
   progress.value = 0
   try {
-    const nextPost = await fetchPost(slug)
-    // 并行拉列表算"上一篇/下一篇"（列表只含标题摘要，开销小）
-    const listPromise = fetchPosts(50).catch(() => null)
+    const result = await fetchPost(slug)
     if (id !== loadId) return
-    post.value = nextPost
-    document.title = `${nextPost.title} · Blog`
-    const list = await listPromise
-    if (id === loadId && list) {
-      const idx = list.posts.findIndex((p) => p.slug === slug)
-      prevPost.value = idx >= 0 && idx > 0 ? list.posts[idx - 1] ?? null : null
-      nextPostNav.value = idx >= 0 && idx < list.posts.length - 1 ? list.posts[idx + 1] ?? null : null
-    }
+    post.value = result.post
+    prevPost.value = result.previous
+    nextPostNav.value = result.next
+    document.title = `${result.post.title} · Blog`
   } catch {
     if (id !== loadId) return
     errorText.value = '文章不存在或服务暂时不可用。'

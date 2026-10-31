@@ -91,6 +91,11 @@ interface PostRow {
   updated_at: number
 }
 
+type PostSummaryRow = Pick<
+  PostRow,
+  'slug' | 'title' | 'summary' | 'tags' | 'author' | 'created_at' | 'updated_at'
+>
+
 interface CoupleProfileRow {
   name1: string
   name2: string
@@ -205,6 +210,11 @@ function decodePathSegment(value: string): string | null {
   }
 }
 
+function invalidateSitemap(request: Request, ctx: ExecutionContext): void {
+  const cacheKey = new Request(new URL('/sitemap.xml', request.url).toString(), { method: 'GET' })
+  ctx.waitUntil(caches.default.delete(cacheKey))
+}
+
 /** 常量时间令牌比较：先哈希再比，避免时序侧信道 */
 async function tokenEquals(actual: string, expected: string): Promise<boolean> {
   if (!actual || !expected) return false
@@ -279,7 +289,7 @@ export default {
 
     // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 1 小时） ----------
     if (path === '/sitemap.xml' && request.method === 'GET') {
-      const cacheKey = new Request(url.toString(), { method: 'GET' })
+      const cacheKey = new Request(`${url.origin}/sitemap.xml`, { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
       if (cached) return cached
 
@@ -303,7 +313,7 @@ export default {
       const response = new Response(xml, {
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': 'public, max-age=300',
           'X-Content-Type-Options': 'nosniff',
         },
       })
@@ -407,14 +417,28 @@ export default {
       const slug = decodePathSegment(slugMatch[1])
       if (slug === null) return json({ error: 'not found' }, env, request, 404)
       const post = await env.DB.prepare(
-        'SELECT slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
+        'SELECT id, slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
       )
         .bind(slug)
         .first<PostRow>()
       if (!post || (post.status !== 'published' && !(await hasManageAccess(request, env)))) {
         return json({ error: 'not found' }, env, request, 404)
       }
-      return json({ post }, env, request)
+      const [previous, next] = post.status === 'published'
+        ? await Promise.all([
+            env.DB.prepare(
+              `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
+               WHERE status = 'published' AND (created_at > ?1 OR (created_at = ?1 AND id > ?2))
+               ORDER BY created_at ASC, id ASC LIMIT 1`,
+            ).bind(post.created_at, post.id).first<PostSummaryRow>(),
+            env.DB.prepare(
+              `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
+               WHERE status = 'published' AND (created_at < ?1 OR (created_at = ?1 AND id < ?2))
+               ORDER BY created_at DESC, id DESC LIMIT 1`,
+            ).bind(post.created_at, post.id).first<PostSummaryRow>(),
+          ])
+        : [null, null]
+      return json({ post, previous: previous ?? null, next: next ?? null }, env, request)
     }
 
     // ---------- 后台：文章管理 ----------
@@ -485,6 +509,7 @@ export default {
           .bind(slug, body.title.trim(), summary, body.content_md, tags, status, author, now)
           .run()
       }
+      invalidateSitemap(request, ctx)
       return json({ ok: true, slug }, env, request)
     }
 
@@ -513,6 +538,7 @@ export default {
       const slug = decodePathSegment(adminSlugMatch[1])
       if (slug === null) return json({ error: 'not found' }, env, request, 404)
       await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
+      invalidateSitemap(request, ctx)
       return json({ ok: true }, env, request)
     }
 
