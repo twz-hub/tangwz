@@ -45,7 +45,7 @@ export function buildRoomDecor(): RoomDecor {
       new THREE.MeshBasicMaterial({
         color: fireColors[i],
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.85,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -87,11 +87,11 @@ export function buildRoomDecor(): RoomDecor {
         ctx.fillRect(0, 0, w, h)
         ctx.fillStyle = 'rgba(255,225,180,0.95)'
         ctx.beginPath()
-        ctx.arc(w * 0.72, h * 0.3, 22, 0, Math.PI * 2)
+        ctx.arc(w * 0.72, h * 0.3, 44, 0, Math.PI * 2)
         ctx.fill()
         ctx.fillStyle = 'rgba(255,225,180,0.25)'
         ctx.beginPath()
-        ctx.arc(w * 0.72, h * 0.3, 34, 0, Math.PI * 2)
+        ctx.arc(w * 0.72, h * 0.3, 66, 0, Math.PI * 2)
         ctx.fill()
         ctx.fillStyle = '#0a0e24'
         ctx.beginPath()
@@ -105,18 +105,21 @@ export function buildRoomDecor(): RoomDecor {
         ctx.closePath()
         ctx.fill()
         ctx.fillStyle = '#fff'
-        for (const [x, y, r] of [
-          [30, 36, 2.4],
-          [90, 22, 2],
-          [150, 44, 2.6],
-          [210, 30, 2],
-          [240, 70, 2.2],
+        for (const [fx, fy, r] of [
+          [0.09, 0.2, 4.6],
+          [0.28, 0.12, 4],
+          [0.47, 0.24, 5],
+          [0.62, 0.15, 4],
+          [0.9, 0.2, 4.4],
+          [0.36, 0.38, 3.6],
+          [0.18, 0.42, 3.4],
+          [0.55, 0.4, 3.2],
         ]) {
           ctx.beginPath()
-          ctx.arc(x, y, r, 0, Math.PI * 2)
+          ctx.arc(w * fx, h * fy, r, 0, Math.PI * 2)
           ctx.fill()
         }
-      }, 320, 180),
+      }, 640, 360),
     }),
   )
   tvScreen.position.set(1.7, 1.72, -2.915)
@@ -125,27 +128,61 @@ export function buildRoomDecor(): RoomDecor {
   tvLight.position.set(1.7, 1.6, -2.5)
   g.add(tvBezel, tvScreen, tvLight)
 
-  // 壁画：星空 + T♥L
+  // 壁画：星空 + T♥L（512 级纹理重绘，星云/月亮/山脊）
   const starArtTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h)
-    grad.addColorStop(0, '#101636')
-    grad.addColorStop(1, '#2b1e4e')
+    grad.addColorStop(0, '#141a3e')
+    grad.addColorStop(0.6, '#312558')
+    grad.addColorStop(1, '#1b1536')
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, w, h)
+    const neb = ctx.createRadialGradient(w * 0.68, h * 0.32, 4, w * 0.68, h * 0.32, w * 0.42)
+    neb.addColorStop(0, 'rgba(236,120,180,0.32)')
+    neb.addColorStop(1, 'rgba(236,120,180,0)')
+    ctx.fillStyle = neb
+    ctx.fillRect(0, 0, w, h)
+    const neb2 = ctx.createRadialGradient(w * 0.24, h * 0.6, 4, w * 0.24, h * 0.6, w * 0.34)
+    neb2.addColorStop(0, 'rgba(120,140,255,0.28)')
+    neb2.addColorStop(1, 'rgba(120,140,255,0)')
+    ctx.fillStyle = neb2
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#ffe6b8'
+    ctx.beginPath()
+    ctx.arc(w * 0.2, h * 0.24, 22, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#141a3e'
+    ctx.beginPath()
+    ctx.arc(w * 0.2 - 10, h * 0.24 - 6, 19, 0, Math.PI * 2)
+    ctx.fill()
     ctx.fillStyle = '#fff'
-    for (const [x, y, r] of [
-      [40, 46, 3],
-      [110, 78, 2.2],
-      [76, 130, 2.6],
-      [170, 52, 2.4],
-      [190, 120, 2],
-      [30, 150, 2.2],
+    for (const [fx, fy, r] of [
+      [0.16, 0.12, 3.4],
+      [0.36, 0.2, 2.6],
+      [0.55, 0.1, 3],
+      [0.72, 0.55, 2.4],
+      [0.46, 0.38, 2.2],
+      [0.12, 0.32, 2.6],
+      [0.82, 0.14, 2.8],
+      [0.3, 0.52, 2.2],
+      [0.6, 0.5, 2.4],
+      [0.78, 0.44, 2],
     ]) {
       ctx.beginPath()
-      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.arc(w * fx, h * fy, r, 0, Math.PI * 2)
       ctx.fill()
     }
-  })
+    ctx.fillStyle = '#0c0a1e'
+    ctx.beginPath()
+    ctx.moveTo(0, h * 0.82)
+    ctx.lineTo(w * 0.22, h * 0.64)
+    ctx.lineTo(w * 0.5, h * 0.78)
+    ctx.lineTo(w * 0.74, h * 0.6)
+    ctx.lineTo(w, h * 0.76)
+    ctx.lineTo(w, h)
+    ctx.lineTo(0, h)
+    ctx.closePath()
+    ctx.fill()
+  }, 512, 384)
   const starArt = new THREE.Mesh(
     new THREE.PlaneGeometry(0.92, 0.68),
     new THREE.MeshStandardMaterial({ map: starArtTex, roughness: 0.9 }),
@@ -156,16 +193,30 @@ export function buildRoomDecor(): RoomDecor {
 
   const heartArtTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h)
-    grad.addColorStop(0, '#2b1e4e')
-    grad.addColorStop(1, '#101636')
+    grad.addColorStop(0, '#332457')
+    grad.addColorStop(1, '#141a3e')
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, w, h)
-    ctx.font = '600 64px system-ui, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
+    ctx.shadowColor = 'rgba(251,125,192,0.75)'
+    ctx.shadowBlur = 30
+    ctx.font = '600 128px system-ui, sans-serif'
     ctx.fillStyle = '#fb7dc0'
-    ctx.fillText('T ♥ L', w / 2, h / 2 - 6)
-  })
+    ctx.fillText('T ♥ L', w / 2, h / 2)
+    ctx.shadowBlur = 0
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'
+    for (const [x, y, r] of [
+      [72, 84, 4],
+      [444, 104, 3],
+      [92, 424, 3],
+      [432, 412, 4],
+    ]) {
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }, 512, 512)
   const heartArt = new THREE.Mesh(
     new THREE.PlaneGeometry(0.7, 0.7),
     new THREE.MeshStandardMaterial({ map: heartArtTex, roughness: 0.9 }),
@@ -177,19 +228,19 @@ export function buildRoomDecor(): RoomDecor {
   const clockTex = makeCanvasTexture((ctx, w, h) => {
     ctx.fillStyle = '#f6f1e4'
     ctx.beginPath()
-    ctx.arc(w / 2, h / 2, w / 2 - 6, 0, Math.PI * 2)
+    ctx.arc(w / 2, h / 2, w / 2 - 10, 0, Math.PI * 2)
     ctx.fill()
     ctx.strokeStyle = '#3a3358'
-    ctx.lineWidth = 8
+    ctx.lineWidth = 14
     ctx.stroke()
     ctx.fillStyle = '#3a3358'
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2
       ctx.beginPath()
-      ctx.arc(w / 2 + Math.sin(a) * (w / 2 - 26), h / 2 - Math.cos(a) * (h / 2 - 26), i % 3 === 0 ? 5 : 2.6, 0, Math.PI * 2)
+      ctx.arc(w / 2 + Math.sin(a) * (w / 2 - 52), h / 2 - Math.cos(a) * (h / 2 - 52), i % 3 === 0 ? 10 : 5, 0, Math.PI * 2)
       ctx.fill()
     }
-  })
+  }, 512, 512)
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.34, 32),
     new THREE.MeshStandardMaterial({ map: clockTex, roughness: 0.6 }),
@@ -290,7 +341,7 @@ export function buildRoomDecor(): RoomDecor {
   cord.position.y = 3.0
   const bulb = new THREE.Mesh(
     new THREE.SphereGeometry(0.09, 14, 12),
-    new THREE.MeshStandardMaterial({ color: 0xffe9c0, emissive: 0xffd9a0, emissiveIntensity: 2.2 }),
+    new THREE.MeshStandardMaterial({ color: 0xffe9c0, emissive: 0xffd9a0, emissiveIntensity: 1.6 }),
   )
   bulb.position.y = 2.5
   const shadeCap = new THREE.Mesh(
@@ -300,8 +351,14 @@ export function buildRoomDecor(): RoomDecor {
   shadeCap.position.y = 2.62
   pendant.add(cord, bulb, shadeCap)
   g.add(pendant)
-  const roomWarm = new THREE.PointLight(0xffd9b0, 2.4, 9)
+  const roomWarm = new THREE.PointLight(0xffd9b0, 1.6, 9)
   roomWarm.position.set(0, 2.45, 0.4)
+  // 主暖光开软阴影：家具在地面/墙面上投出真实影子
+  roomWarm.castShadow = true
+  roomWarm.shadow.mapSize.set(1024, 1024)
+  roomWarm.shadow.bias = -0.006
+  roomWarm.shadow.camera.near = 0.4
+  roomWarm.shadow.camera.far = 11
   g.add(roomWarm)
 
   // 串灯（沿背墙一排暖光小球）

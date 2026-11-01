@@ -40,6 +40,8 @@ export class NestScene {
   private lampShade: THREE.Mesh
   private hourHand: THREE.Mesh
   private minuteHand: THREE.Mesh
+  private moonLight: THREE.DirectionalLight
+  private hemiLight: THREE.HemisphereLight
   private leaves: THREE.Mesh[]
   private dust: THREE.Points
   private tvChannel = 2
@@ -66,7 +68,10 @@ export class NestScene {
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.reducedMotion = reducedMotion
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // dpr=1 的屏也强制 1.5x 超采样，上限 2（低画质反馈的主因之一）
+    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 0.68
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -80,16 +85,11 @@ export class NestScene {
     this.world = new THREE.Group()
     this.scene.add(this.world)
 
-    this.scene.add(new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.5))
-    const moon = new THREE.DirectionalLight(0xbcd0ff, 1.15)
-    moon.position.set(-6, 8, 6)
-    moon.castShadow = true
-    moon.shadow.mapSize.set(2048, 2048)
-    moon.shadow.camera.left = -7
-    moon.shadow.camera.right = 7
-    moon.shadow.camera.top = 7
-    moon.shadow.camera.bottom = -4
-    this.scene.add(moon)
+    this.scene.add(this.hemiLight = new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.2))
+    // 月光不投影：屋顶阴影锥会吞掉远观屋身，吊顶漏光还会在屋内墙上打出锐利三角斑
+    this.moonLight = new THREE.DirectionalLight(0xbcd0ff, 1.15)
+    this.moonLight.position.set(-6, 8, 6)
+    this.scene.add(this.moonLight)
 
     this.houseGroup = buildHouse()
     this.world.add(this.houseGroup)
@@ -278,6 +278,12 @@ export class NestScene {
     this.houseGroup.visible = this.phase !== 'inside' && this.phase !== 'leaving'
     this.roomGroup.visible = this.phase === 'inside'
 
+    // 照明随阶段过渡：远观月光为主，屋内纯暖光
+    const wantMoon = this.phase === 'inside' ? 0 : 3.2
+    const wantHemi = this.phase === 'inside' ? 0.2 : 0.62
+    this.moonLight.intensity += (wantMoon - this.moonLight.intensity) * 0.05
+    this.hemiLight.intensity += (wantHemi - this.hemiLight.intensity) * 0.05
+
     const bob = this.phase === 'far' && !this.reducedMotion ? Math.sin(t / 900) * 0.07 : 0
     this.houseGroup.position.y = bob
 
@@ -303,7 +309,7 @@ export class NestScene {
     // 壁炉火光摇曳（点击后火苗窜高 1 秒）
     const flaring = nowMs < this.fireFlareUntil
     const flareK = flaring ? 1.5 : 1
-    this.fireLight.intensity = (2.2 + Math.sin(t / 130) * 0.5 + Math.sin(t / 47) * 0.3) * flareK
+    this.fireLight.intensity = (1.6 + Math.sin(t / 130) * 0.35 + Math.sin(t / 47) * 0.2) * flareK
     this.firePlanes.forEach((f, i) => {
       f.scale.y = (1 + Math.sin(t / 180 + i * 2.1) * 0.16) * flareK
       f.rotation.z = Math.sin(t / 260 + i * 1.4) * 0.08
@@ -323,7 +329,7 @@ export class NestScene {
     this.tvLight.intensity += (tvTarget * (1 + Math.sin(t / 240) * 0.22) - this.tvLight.intensity) * 0.14
 
     const lampOn = this.lightsOn && this.phase === 'inside'
-    const lampTarget = lampOn ? 2.8 : 0
+    const lampTarget = lampOn ? 2.0 : 0
     this.lampLight.intensity += (lampTarget - this.lampLight.intensity) * 0.12
     const shadeMat = this.lampShade.material as THREE.MeshStandardMaterial
     shadeMat.color.setHex(lampOn ? 0xf6d794 : 0x8d7f5f)

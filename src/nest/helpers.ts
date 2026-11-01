@@ -13,6 +13,7 @@ export function makeCanvasTexture(
   draw(ctx, w, h)
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
   return tex
 }
 
@@ -38,7 +39,19 @@ export function woodTexture(base: string, dark: string): THREE.CanvasTexture {
       ctx.bezierCurveTo(x + 12, Math.random() * h, x - 10, Math.random() * h, x + 4, Math.random() * h)
       ctx.stroke()
     }
-  }, 512, 512)
+  }, 1024, 1024)
+}
+
+/** 柔和接触阴影贴图（家具脚下的暗斑，把物件"压"回地面） */
+export function shadowBlobTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
+    grad.addColorStop(0, 'rgba(0,0,0,0.5)')
+    grad.addColorStop(0.55, 'rgba(0,0,0,0.2)')
+    grad.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 128)
 }
 
 /** 标准 Box 网格（默认投影+受影） */

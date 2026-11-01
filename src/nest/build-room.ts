@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { box, makeCanvasTexture, woodTexture } from './helpers'
+import { box, makeCanvasTexture, shadowBlobTexture, woodTexture } from './helpers'
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
@@ -43,6 +43,36 @@ export function buildRoom(): RoomCore {
   skirtLeft.position.set(-3.96, 0.09, 0)
   g.add(skirtLeft)
 
+  // 吊顶（封住屋顶开口，屋内更完整）
+  const ceiling = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 0.14, 6),
+    new THREE.MeshStandardMaterial({ color: 0xeadbc0, roughness: 0.96 }),
+  )
+  ceiling.position.set(0, 3.2, 0)
+  ceiling.receiveShadow = true
+  g.add(ceiling)
+
+  // 接触阴影：家具脚下压一圈柔影，物件不再"飘"
+  const blob = shadowBlobTexture()
+  const contact = (w: number, d: number, x: number, z: number, y = 0.012) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false }),
+    )
+    m.rotation.x = -Math.PI / 2
+    m.position.set(x, y, z)
+    m.renderOrder = 1
+    g.add(m)
+  }
+  contact(3.1, 1.7, -0.9, 0.9, 0.022)
+  contact(1.5, 0.9, -0.9, -0.5, 0.022)
+  contact(1.9, 2.9, 3.05, -1.5)
+  contact(0.75, 1.9, -3.55, 1.6)
+  contact(0.6, 0.6, 3.3, -2.2)
+  contact(0.7, 0.7, -2.75, 2.0)
+  contact(2.0, 1.0, -2.35, -2.55)
+  contact(0.9, 0.9, 3.6, -2.5)
+
   const rugTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2)
     grad.addColorStop(0, '#d97a5a')
@@ -52,10 +82,25 @@ export function buildRoom(): RoomCore {
     ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = 'rgba(255,235,200,0.3)'
     ctx.lineWidth = 7
-    ctx.beginPath()
-    ctx.arc(w / 2, h / 2, w / 2 - 16, 0, Math.PI * 2)
-    ctx.stroke()
-  })
+      ctx.beginPath()
+      ctx.arc(w / 2, h / 2, w / 2 - 16, 0, Math.PI * 2)
+      ctx.stroke()
+      // 内圈细环 + 边缘菱形纹，地毯不再是一张纯色圆片
+      ctx.strokeStyle = 'rgba(255,235,200,0.18)'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.arc(w / 2, h / 2, w / 2 - 34, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = 'rgba(255,235,200,0.22)'
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2
+        ctx.save()
+        ctx.translate(w / 2 + Math.cos(a) * (w / 2 - 25), h / 2 + Math.sin(a) * (h / 2 - 25))
+        ctx.rotate(a)
+        ctx.fillRect(-4, -4, 8, 8)
+        ctx.restore()
+      }
+    }, 512, 512)
   const rug = new THREE.Mesh(
     new THREE.CircleGeometry(1.6, 44),
     new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }),
@@ -94,7 +139,10 @@ export function buildRoom(): RoomCore {
   g.add(sofa)
 
   const cat = new THREE.Group()
-  const catBody = box(0.46, 0.16, 0.24, 0xf0b26a, { roughness: 0.9 })
+  const catBody = new THREE.Mesh(
+    new RoundedBoxGeometry(0.46, 0.16, 0.24, 3, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0xf0b26a, roughness: 0.9 }),
+  )
   cat.add(catBody)
   const catHead = new THREE.Mesh(
     new THREE.SphereGeometry(0.11, 18, 14),
@@ -181,7 +229,7 @@ export function buildRoom(): RoomCore {
   )
   nsShade.position.set(3.6, 0.98, -2.5)
   g.add(nsShade)
-  const nsGlow = new THREE.PointLight(0xffd9a0, 0.7, 2.2)
+  const nsGlow = new THREE.PointLight(0xffd9a0, 0.45, 2.2)
   nsGlow.position.set(3.5, 1.05, -2.35)
   g.add(nsGlow)
 
