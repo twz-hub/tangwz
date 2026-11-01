@@ -129,7 +129,12 @@ export class NestScene {
     this.velYaw = 0
     this.velPitch = 0
     this.dragging = true
-    el.setPointerCapture(event.pointerId)
+    // setPointerCapture 在极端时序下会抛 NotFoundError（不影响拖动数学），兜住
+    try {
+      el.setPointerCapture(event.pointerId)
+    } catch {
+      /* 捕获失败仅影响指针越界跟踪 */
+    }
   }
 
   pointerMove(event: PointerEvent): void {
@@ -217,10 +222,13 @@ export class NestScene {
 
     if (!this.dragging && (Math.abs(this.velYaw) > 0.0001 || Math.abs(this.velPitch) > 0.0001)) {
       this.yaw += this.velYaw
-      this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + this.velPitch))
+      this.pitch = Math.max(-0.1, Math.min(0.24, this.pitch + this.velPitch))
       this.velYaw *= 0.93
       this.velPitch *= 0.9
     }
+    // 环视限位：屋内 ±37°、远观 ±69°，保证房间不转出画面
+    const maxYaw = this.phase === 'inside' ? 0.65 : 1.2
+    this.yaw = Math.max(-maxYaw, Math.min(maxYaw, this.yaw))
     this.world.rotation.y = this.yaw
     this.world.rotation.x = this.pitch
 
