@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
@@ -21,48 +21,75 @@ const loadMoreError = ref('')
 const errorText = ref('')
 const search = ref('')
 const activeTag = ref('')
+const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
+let nextOffset = 0
+let disposed = false
+const requests = new AbortController()
 
 const now = ref(new Date())
 usePausableInterval(() => {
   now.value = new Date()
 }, 60_000)
 
-onMounted(async () => {
+async function loadInitial(): Promise<void> {
+  loading.value = true
+  errorText.value = ''
   try {
-    const page = await fetchPosts(50)
+    const page = await fetchPosts(50, 0, requests.signal)
+    if (disposed) return
     posts.value = page.posts
     hasMore.value = page.hasMore
+    nextOffset = page.posts.length
   } catch {
+    if (disposed) return
     errorText.value = '文章服务暂时不可用，稍后再来看看。'
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
+  if (filtering.value && !disposed) void loadMore()
+}
+
+onMounted(() => void loadInitial())
+onUnmounted(() => {
+  disposed = true
+  requests.abort()
 })
 
 async function loadMore(): Promise<void> {
-  if (loadingMore.value || !hasMore.value) return
+  if (disposed || loading.value || loadingMore.value || !hasMore.value) return
   loadingMore.value = true
   loadMoreError.value = ''
   try {
-    const page = await fetchPosts(50, posts.value.length)
-    const existing = new Set(posts.value.map((post) => post.slug))
-    const nextPosts = page.posts.filter((post) => !existing.has(post.slug))
-    posts.value.push(...nextPosts)
-    // Guard against an API that returns the same page forever.
-    hasMore.value = page.hasMore && nextPosts.length > 0
+    do {
+      const page = await fetchPosts(50, nextOffset, requests.signal)
+      if (disposed) return
+      const existing = new Set(posts.value.map((post) => post.slug))
+      const nextPosts = page.posts.filter((post) => !existing.has(post.slug))
+      posts.value.push(...nextPosts)
+      // 分页偏移按服务端返回数量前进，避免去重后反复读取重叠页。
+      nextOffset += page.posts.length
+      // 异常重复页停止自动循环，并保留重试入口，不能把未完成搜索当作无结果。
+      if (page.hasMore && nextPosts.length === 0) throw new Error('重复分页')
+      hasMore.value = page.hasMore
+    } while (filtering.value && hasMore.value)
   } catch {
+    if (disposed) return
     loadMoreError.value = '更多文章暂时加载失败，请稍后再试。'
   } finally {
-    loadingMore.value = false
+    if (!disposed) loadingMore.value = false
   }
 }
+
+// 搜索和标签筛选覆盖全部文章；普通浏览仍按需分页。
+watch([search, activeTag], () => {
+  if (filtering.value) void loadMore()
+})
 
 /** 展开后的标签计数 */
 const allTags = computed(() => {
   const counts = new Map<string, number>()
   for (const post of posts.value) {
-    for (const tag of post.tags.split(',')) {
-      const name = tag.trim()
+    for (const name of new Set(post.tags.split(',').map((tag) => tag.trim()))) {
       if (!name) continue
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
@@ -107,8 +134,9 @@ function authorName(key: string): string {
 
 function daysSince(dateStr: string): number {
   const [y, m, d] = dateStr.split('-').map(Number)
-  const since = new Date(y ?? 2026, (m ?? 1) - 1, d ?? 1)
-  const diff = now.value.setHours(0, 0, 0, 0) - since.setHours(0, 0, 0, 0)
+  const since = Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1)
+  const today = Date.UTC(now.value.getFullYear(), now.value.getMonth(), now.value.getDate())
+  const diff = today - since
   return Math.max(1, Math.floor(diff / 86_400_000) + 1)
 }
 
@@ -184,12 +212,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <div class="side-section">
             <h3 class="side-title">分类</h3>
-            <p v-if="allTags.length === 0" class="side-empty">还没有文章——点左上角的站名进后台，写下第一篇吧</p>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
             <button
               v-for="tag in allTags"
               :key="tag.name"
               class="cat-row"
               :class="{ 'is-active': activeTag === tag.name }"
+              :aria-pressed="activeTag === tag.name"
               type="button"
               @click="toggleTag(tag.name)"
             >
@@ -206,6 +235,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 :key="tag.name"
                 class="tag-chip"
                 :class="{ 'is-active': activeTag === tag.name }"
+                :aria-pressed="activeTag === tag.name"
                 type="button"
                 @click="toggleTag(tag.name)"
               >
@@ -224,7 +254,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
         <div class="main">
           <!-- 个人卡 -->
           <section class="profile glass enter" style="--d: 0.16s">
-            <img v-if="siteConfig.avatar" class="profile-avatar" :src="siteConfig.avatar" alt="" />
+            <img v-if="brandAvatar" class="profile-avatar" :src="brandAvatar" alt="" />
             <div class="profile-text">
               <h1 class="profile-name">{{ siteConfig.name }} の Blog</h1>
               <p class="profile-motto">「{{ siteConfig.quote }}」</p>
@@ -236,11 +266,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <section class="stats glass enter" style="--d: 0.22s">
             <div class="stats-grid">
               <div class="stat-cell">
-                <span class="stat-num">{{ posts.length }}</span>
+                <span class="stat-num">{{ posts.length }}{{ hasMore ? '+' : '' }}</span>
                 <span class="stat-label">文章</span>
               </div>
               <div class="stat-cell">
-                <span class="stat-num">{{ allTags.length }}</span>
+                <span class="stat-num">{{ allTags.length }}{{ hasMore ? '+' : '' }}</span>
                 <span class="stat-label">标签</span>
               </div>
               <div class="stat-cell">
@@ -270,11 +300,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
 
           <!-- 文章列表 -->
-          <section class="posts glass enter" style="--d: 0.34s">
+          <section class="posts glass enter" style="--d: 0.34s" :aria-busy="loading || loadingMore">
             <header class="posts-header">
               <h2 class="section-title">全部文章</h2>
               <span class="posts-count">
-                {{ filteredPosts.length }} 篇
+                {{ filteredPosts.length }}{{ hasMore ? '+' : '' }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <button
                   v-if="activeTag || search"
@@ -294,7 +324,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 <span class="skeleton sk-line is-short"></span>
               </div>
             </div>
-            <p v-else-if="errorText" class="state">{{ errorText }}</p>
+            <div v-else-if="errorText" class="state" role="alert">
+              <p>{{ errorText }}</p>
+              <button class="btn ghost" type="button" @click="loadInitial">重试</button>
+            </div>
+            <p v-else-if="filteredPosts.length === 0 && filtering && hasMore" class="state" role="status">
+              {{ loadingMore ? '正在搜索更多文章…' : '搜索尚未完成，请继续加载。' }}
+            </p>
             <EmptyState
               v-else-if="filteredPosts.length === 0"
               :text="search || activeTag ? '没有匹配的文章，换个词试试' : '还没有文章——点左上角的站名进后台，写下第一篇吧'"
@@ -324,7 +360,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-if="loadMoreError" class="state" role="alert">{{ loadMoreError }}</p>
             <div v-if="!loading && !errorText && hasMore" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? '加载中…' : '加载更多文章' }}
+                {{ loadingMore ? (filtering ? '搜索中…' : '加载中…') : (loadMoreError ? '重试加载' : '加载更多文章') }}
               </button>
             </div>
           </section>
@@ -398,6 +434,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .search {
   flex: 1;
+  min-width: 0;
   max-width: 460px;
   margin: 0 auto;
   padding: 9px 16px;
@@ -467,6 +504,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 /* ---------- 侧栏 ---------- */
 .sidebar {
+  min-width: 0;
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -628,7 +666,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .profile-text {
   flex: 1;
-  min-width: 200px;
+  min-width: min(200px, 100%);
 }
 
 .profile-name {
@@ -734,6 +772,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -742,6 +781,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   color: var(--text-dim);
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -758,6 +798,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .state {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
   padding: 20px;
   text-align: center;
   color: var(--text-dim);
@@ -766,6 +809,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .post-list {
   list-style: none;
   display: grid;
+  min-width: 0;
   gap: 14px;
 }
 
@@ -815,6 +859,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   color: var(--text-strong);
 }
 
+.post-title,
+.post-summary,
+.profile-name,
+.profile-motto,
+.notice-text,
+.now-text,
+.cat-name,
+.tag-chip {
+  overflow-wrap: anywhere;
+}
+
 .post-summary {
   margin-top: 6px;
   font-size: 13.5px;
@@ -832,6 +887,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   color: var(--text-dim);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   gap: 8px;
 }
 

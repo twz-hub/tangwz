@@ -63,13 +63,18 @@ function codeToInfo(code: number): { emoji: string; text: string } {
   return WMO_CODES.find((entry) => entry.codes.includes(code)) ?? { emoji: '🌍', text: '未知' }
 }
 
-function readCache(city: string): WeatherInfo | null {
+function readCache(city: string): (WeatherInfo & { ts: number }) | null {
   try {
     const raw = localStorage.getItem(`tangwz:weather:${city}`)
     if (!raw) return null
     const data = JSON.parse(raw) as WeatherInfo & { ts: number }
-    if (Date.now() - data.ts > WEATHER_CACHE_MS) return null
-    return { emoji: data.emoji, text: data.text, temp: data.temp }
+    const age = Date.now() - data.ts
+    if (
+      !Number.isFinite(data.ts) || age < 0 || age >= WEATHER_CACHE_MS ||
+      !Number.isFinite(data.temp) || typeof data.text !== 'string' ||
+      typeof data.emoji !== 'string'
+    ) return null
+    return data
   } catch {
     return null
   }
@@ -78,7 +83,11 @@ function readCache(city: string): WeatherInfo | null {
 const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
 let weatherRequestId = 0
-let weatherRetryTimer: number | undefined
+let weatherExpiresAt = 0
+let weatherRetryAt = 0
+let weatherLoading = false
+let disposed = false
+let weatherController: AbortController | undefined
 
 /** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
 function readGeo(city: string): { latitude: number; longitude: number } | null {
@@ -86,7 +95,8 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
     const raw = localStorage.getItem(`tangwz:geo:${city}`)
     if (!raw) return null
     const data = JSON.parse(raw) as { latitude: number; longitude: number }
-    return typeof data.latitude === 'number' && typeof data.longitude === 'number' ? data : null
+    return Number.isFinite(data.latitude) && Math.abs(data.latitude) <= 90 &&
+      Number.isFinite(data.longitude) && Math.abs(data.longitude) <= 180 ? data : null
   } catch {
     return null
   }
@@ -95,14 +105,16 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
 /** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；坐标缓存永久省一次 geocoding */
 async function loadWeather(target: string): Promise<void> {
   const requestId = ++weatherRequestId
-  window.clearTimeout(weatherRetryTimer)
-  weather.value = null
-  weatherFailed.value = false
   const cached = readCache(target)
   if (cached) {
     weather.value = cached
+    weatherExpiresAt = cached.ts + WEATHER_CACHE_MS
+    weatherFailed.value = false
     return
   }
+  weatherLoading = true
+  const controller = new AbortController()
+  weatherController = controller
   try {
     let location = readGeo(target)
     if (!location) {
@@ -111,9 +123,15 @@ async function loadWeather(target: string): Promise<void> {
       }
       const geo = await fetchJson<GeoResponse>(
         `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(target)}&count=1&language=zh&format=json`,
+        5000,
+        { signal: controller.signal },
       )
+      if (disposed || requestId !== weatherRequestId) return
       const found = geo.results?.[0]
-      if (!found) throw new Error('城市未找到')
+      if (
+        !found || !Number.isFinite(found.latitude) || Math.abs(found.latitude) > 90 ||
+        !Number.isFinite(found.longitude) || Math.abs(found.longitude) > 180
+      ) throw new Error('城市未找到')
       location = { latitude: found.latitude, longitude: found.longitude }
       try {
         localStorage.setItem(`tangwz:geo:${target}`, JSON.stringify(location))
@@ -127,17 +145,24 @@ async function loadWeather(target: string): Promise<void> {
     }
     const forecast = await fetchJson<ForecastResponse>(
       `https://api.open-meteo.com/v1/forecast?latitude=${location.latitude}&longitude=${location.longitude}&current_weather=true&timezone=auto`,
+      5000,
+      { signal: controller.signal },
     )
     const current = forecast.current_weather
-    if (!current) throw new Error('无天气数据')
+    if (
+      !current || !Number.isFinite(current.temperature) ||
+      !Number.isFinite(current.weathercode)
+    ) throw new Error('无天气数据')
 
-    if (requestId !== weatherRequestId) return
+    if (disposed || requestId !== weatherRequestId) return
     const info = codeToInfo(current.weathercode)
     weather.value = {
       emoji: info.emoji,
       text: info.text,
       temp: Math.round(current.temperature),
     }
+    weatherExpiresAt = Date.now() + WEATHER_CACHE_MS
+    weatherFailed.value = false
     try {
       localStorage.setItem(
         `tangwz:weather:${target}`,
@@ -147,25 +172,48 @@ async function loadWeather(target: string): Promise<void> {
       /* 存不了缓存也无妨，下次直接现查 */
     }
   } catch {
-    if (requestId === weatherRequestId) {
+    if (!disposed && requestId === weatherRequestId) {
+      weather.value = null
       weatherFailed.value = true
-      // 60 秒后自动重试一次（网络抖动恢复即自愈；换城/新请求会使 requestId 失效）
-      weatherRetryTimer = window.setTimeout(() => void loadWeather(target), 60_000)
+      weatherRetryAt = Date.now() + 60_000
+    }
+  } finally {
+    if (requestId === weatherRequestId) {
+      weatherLoading = false
+      weatherController = undefined
     }
   }
 }
 
-// 城市变化（含首次）自动重拉天气
+async function refreshWeather(): Promise<void> {
+  if (disposed || document.hidden || weatherLoading || !city.value) return
+  const time = Date.now()
+  if (time >= weatherExpiresAt && time >= weatherRetryAt) await loadWeather(city.value)
+}
+
+// 长期开着页面也刷新过期天气，后台暂停，回前台重新检查有效期。
+usePausableInterval(refreshWeather, 60_000)
+
 watch(
   city,
-  (target) => {
-    if (target) void loadWeather(target)
+  () => {
+    weatherRequestId += 1
+    weatherController?.abort()
+    weatherController = undefined
+    weatherLoading = false
+    weatherExpiresAt = 0
+    weatherRetryAt = 0
+    weather.value = null
+    weatherFailed.value = false
+    void refreshWeather()
   },
   { immediate: true },
 )
 
 onUnmounted(() => {
-  window.clearTimeout(weatherRetryTimer)
+  disposed = true
+  weatherRequestId += 1
+  weatherController?.abort()
 })
 </script>
 

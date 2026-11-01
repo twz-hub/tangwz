@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { onErrorCaptured, ref } from 'vue'
+import { onErrorCaptured, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 /** 捕获子树渲染错误，给出兜底 UI 而不是整页白屏 */
 const error = ref(false)
+const route = useRoute()
+watch(() => route.fullPath, () => { error.value = false })
 
 onErrorCaptured((err: unknown) => {
   console.error('[view error]', err)

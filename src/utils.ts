@@ -1,26 +1,68 @@
-/** 带超时的 fetch，超时或网络错误都会 reject */
-export async function fetchJson<T>(url: string, timeoutMs = 5000): Promise<T> {
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+  }
+}
+
+/** 共用 JSON 请求：保留 HTTP 状态，超时与调用方取消分别处理。 */
+export async function fetchJson<T>(
+  url: string,
+  timeoutMs = 5000,
+  options: RequestInit = {},
+): Promise<T> {
   const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const cancel = (): void => controller.abort(options.signal?.reason)
+  if (options.signal?.aborted) cancel()
+  else options.signal?.addEventListener('abort', cancel, { once: true })
+  let timedOut = false
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const headers = new Headers(options.headers)
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   try {
     const response = await fetch(url, {
+      ...options,
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers,
+    })
+    if (response.status === 204) return undefined as T
+    const data: unknown = await response.json().catch((error: unknown) => {
+      if (controller.signal.aborted) throw error
+      return undefined
     })
     if (!response.ok) {
-      let detail = ''
-      try {
-        const body = (await response.json()) as { error?: string }
-        detail = body.error ? `: ${body.error}` : ''
-      } catch {
-        /* 非 JSON 错误响应仍然按状态码处理 */
-      }
-      throw new Error(`HTTP ${response.status}${detail}`)
+      const detail = data && typeof data === 'object' && 'error' in data &&
+        typeof data.error === 'string' ? data.error : ''
+      throw new HttpError(response.status, detail || `HTTP ${response.status}`)
     }
-    return (await response.json()) as T
+    if (data === undefined) throw new Error('服务返回了无效数据，请稍后再试')
+    return data as T
+  } catch (error) {
+    if (timedOut) throw new Error('请求超时，请稍后再试')
+    throw error
   } finally {
-    window.clearTimeout(timer)
+    globalThis.clearTimeout(timer)
+    options.signal?.removeEventListener('abort', cancel)
   }
+}
+
+/** 禁用存储或空间不足时仍允许当前页面继续使用。 */
+export const safeStorage = {
+  get(key: string): string | null {
+    try { return localStorage.getItem(key) } catch { return null }
+  },
+  set(key: string, value: string): boolean {
+    try { localStorage.setItem(key, value); return true } catch { return false }
+  },
+  remove(key: string): void {
+    try { localStorage.removeItem(key) } catch { /* 存储可能被浏览器禁用 */ }
+  },
 }
 
 /** 头像文件压成 size×size 正方形 data URL（居中裁剪），小图直接存库最省事 */

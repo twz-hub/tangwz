@@ -28,13 +28,15 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_status_created ON posts (status, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_status_updated ON posts (status, updated_at DESC);
 
--- 情侣空间动态：只有两人能读写（口令鉴权，发布归属口令身份）
+-- 情侣空间动态：公开读，双人口令写，发布归属口令身份
 CREATE TABLE IF NOT EXISTS couple_moments (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   author     TEXT NOT NULL,               -- 发布者（tangwz / lixq）
   content    TEXT NOT NULL,
-  images     TEXT NOT NULL DEFAULT '[]',  -- 图片 data URL 的 JSON 数组（最多 4 张，前端压缩）
+  images     TEXT NOT NULL DEFAULT '[]',  -- 图片 data URL / 本站图床 URL 的 JSON 数组（最多 4 张）
   mood       TEXT NOT NULL DEFAULT '',    -- 可选心情
   created_at INTEGER NOT NULL             -- unix 毫秒
 );
@@ -58,6 +60,9 @@ CREATE TABLE IF NOT EXISTS guestbook (
   ip         TEXT NOT NULL DEFAULT '',    -- 仅用于频率限制，不对外返回
   created_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_guestbook_ip_created ON guestbook (ip, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_guestbook_created ON guestbook (created_at DESC, id DESC);
 
 -- 情侣纪念日/倒数日：repeat=1 表示每年重复（生日、纪念日）；author 只能管理自己添加的
 CREATE TABLE IF NOT EXISTS couple_dates (

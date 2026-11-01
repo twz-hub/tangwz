@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { readonly, ref } from 'vue'
 
 import { fetchSiteSettings, type SiteSettings } from '@/lib/api'
 
@@ -7,23 +7,41 @@ import { fetchSiteSettings, type SiteSettings } from '@/lib/api'
  * App 挂载时 load 一次；/admin 保存后 apply 让全站立即生效。
  */
 const settings = ref<SiteSettings | null>(null)
-let loaded = false
+const loaded = ref(false)
+let pending: Promise<void> | null = null
+let revision = 0
 
 export async function loadSiteSettings(): Promise<void> {
-  if (loaded) return
-  try {
-    settings.value = await fetchSiteSettings()
-    loaded = true
-  } catch {
-    /* 加载失败允许后续重试，期间继续用 config 默认值 */
-  }
+  if (loaded.value) return
+  if (pending) return pending
+  const startedAtRevision = revision
+  pending = (async () => {
+    try {
+      const result = await fetchSiteSettings()
+      // 后台保存后的本地值优先于此前发出的 GET。
+      if (revision === startedAtRevision) {
+        settings.value = result
+        loaded.value = true
+      }
+    } catch {
+      /* 加载失败允许后续重试，期间继续用 config 默认值 */
+    } finally {
+      pending = null
+    }
+  })()
+  return pending
 }
 
 export function applySiteSettings(s: SiteSettings): void {
+  revision += 1
   settings.value = s
-  loaded = true
+  loaded.value = true
 }
 
 export function useSiteSettings() {
   return settings
+}
+
+export function useSiteSettingsReady() {
+  return readonly(loaded)
 }

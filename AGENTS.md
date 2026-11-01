@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）+ 博客。前端 Vue 3 SPA，后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD + 情侣动态），部署目标是 Pages（前端）+ Worker（API）。
+Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`）+ 博客。前端 Vue 3 SPA，后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD + 情侣动态），部署目标是 Pages（前端）+ Worker（API）。
 
 ## 架构与约定
 
@@ -17,7 +17,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`TANGWZ_TOKEN`（Tangwz 口令）、`LIXQ_TOKEN`（Lixq 口令）、`DEVICE_TOKENS`（格式 "设备id:令牌"，设备 id 为 `{tangwz|lixq}-{pc|phone}`）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
 - Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
-- **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。搜索和标签筛选都是**前端过滤**（一次拉 50 篇），博客页数据在 `blogConfig`（建站日期/此刻）。
+- **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。普通浏览每页 50 篇，搜索/标签激活时串行补齐后续摘要页再前端过滤；失败保留已加载结果并允许重试，离页取消请求，offset 按服务端返回条数累计。
 - **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。动态可带图：`images` 列存 data URL 的 JSON 数组（≤4 张、每张≤400KB，前端 `fileToPhotoDataUrl` 等比压缩到≤350KB），支持选图/直接粘贴截图/拖拽；纯图无文字也能发。`DELETE /api/couple/moments/:id` 仅作者本人（此前一直缺失，后台删除按钮 404 静默失败，已补）。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。
 - **系统设置（/api/site/settings）**：单行表存全站覆盖值（Tangwz/Lixq 主页头像、天气城市、博客公告、此刻）。读公开、写需管理权限（三令牌皆可），但**字段级归属**：头像和城市各自只能写自己的（Lixq 口令写 tangwz_avatar/tangwz_city 会被忽略，反之亦然），公告/此刻全站共用都可写；PUT 是**部分更新**——没提交的字段保留库中现值，前端按登录身份只提交可写字段（/admin 系统设置卡也只显示自己的头像和城市输入框，管理令牌显示两个）。前端共享副本在 `useSiteSettings`（App 挂载时加载一次，/admin 保存后 apply 即时生效），组件读它**覆盖 config 默认值**；头像上传走 `utils.fileToSquircleDataUrl`（256px data URL 直接存库，>400KB 拒绝）。数据库新增字段不能只改 `CREATE TABLE IF NOT EXISTS`（已有表不会自动补列），同步在 `worker/migrations/` 放可执行迁移。
@@ -27,7 +27,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 
 ## 样式与交互约定
 
-- Vue 3 `<script setup>` + TypeScript，构建 Vite 7。没有路由、状态库、UI 组件库——单页用不上，引入前先想清楚。
+- Vue 3 `<script setup>` + TypeScript，构建 Vite，已有 vue-router。没有额外状态库或 UI 组件库，优先使用项目已有组件和模式。
 - 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— **`.glass` 与 `.glass-chip` 均 `background: transparent`（100% 透明、无填充层），边界是极淡描边（0.07/0.1）+ 顶部沿光，刻意向背景里"融"，不要加回实线边框或填充**；成形靠 `blur(28px) saturate(1.8) brightness(1.06)`、::before 顶部弧形高光和 ::after 流动高光斜带（glass-sheen）。输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。玻璃的透明感依赖 `Backdrop.vue` 的光斑垫在卡片后面（3 个 blob，opacity 0.58；有壁纸时降到 0.16 别盖住壁纸）。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
 - **Backdrop 不用负 z-index**：`.backdrop` 是 `fixed; z-index: 0`，`.page` 是 `relative; z-index: 1`——负 z-index 层里的合成视频在 Chromium 下会整层不上屏（星空视频踩过）。背景视频走 `config.bgVideo`，自动播放兜底（显式设 muted 属性再 play）在 Backdrop 的 onMounted 里；偏暗的星空素材靠 `.bg-video` 的 brightness 滤镜提亮。
 - **HeroCard 没有卡片外壳**：内容（头像/签名站名/标语/社交图标）直接浮在背景上，文字靠 text-shadow 保可读——用户明确要这个"浮在水上"的效果，别给它套回 `.glass`。问候语（Hello World）已按用户要求删除，别加回来。
@@ -37,7 +37,7 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。
 - 布局是双栏（`App.vue` 的 grid）：左列 HeroCard + DevicePanel，右列 TimePanel + SiteList。**两列拉伸到同高、四边严格对齐（顶/底边坐标一致），列内 flex + space-between，高度差全部落进中缝（"中间可空，四边对齐"）**；卡片本身保持内容自然大小，不在卡内拉伸。正常桌面高度无滚动条，窄屏（<1024px）回退单列自然滚动，极简模式收成居中单列。新增卡片时把新卡放进高度较短的那一列，维持两列平衡。
 - 图标体系：全站一律**白色单色 SVG 图标**（品牌类用 simple-icons、通用类用 Material Design path），每个组件有自己的 iconMap 注册表（SocialLinks / SiteList / DevicePanel），配置里的 icon 字段只是 key——**别用 emoji 当图标**。
-- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 index.css）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性（不占用动画/过渡的 transform）。站名下方有一道 SVG 签名飘线（pathLength=100 + dashoffset 描画动画，1.2s 时跟笔），改站名长度时留意飘线宽度是否匹配。
+- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 latin.css，仅打包实际使用的 Latin 子集）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性。保留站名下方 SVG 签名飘线，改站名长度时注意宽度。
 - 入场动画体系（style.css 的 `.enter` / `.enter-blur` + `--d` 变量控制错峰）：rise-in 用于卡片/容器（不带 blur，避免和 backdrop-filter 叠加出渲染问题），rise-in-blur 用于文字（模糊消散）。**有 hover transform 的元素（磁贴、社交钮）必须动画包裹层（.cell），不能动画本体**，否则 fill-mode 会锁死 hover 位移；多动画元素（站名）要在一条 animation 声明里合并。时序：视频 0.1s 淡入 → 头像 0.15 → 站名 0.28 → 标语 0.34 → 社交 0.54 → 两卡 0.62 → 磁贴 0.72 起每 0.06s 一个 → 页脚 0.85 → 极简按钮 0.95。
 - **SiteList 是无外壳的独立磁贴**：仿壁纸引擎样式——磨砂白玻璃方块、白色单色品牌图标在上、站名在下，`aspect-ratio: 1`；没有"网站列表"标题也没有卡片边框。别把它包回卡片、别用彩色字母块。
 - **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
@@ -64,6 +64,22 @@ Tangwz 与 Lixq 的个人主页（同项目双实例：路由 `/` 和 `/lixq`）
 - `npm run db:init` —— 初始化本地 D1 表
 - `npm run build` —— `vue-tsc --noEmit` 类型检查 + vite 构建；**改完代码必须跑一遍**
 - `npm run deploy` / `npm run deploy:api` —— 分别部署前端 Pages 和后端 Worker（需 wrangler 登录）
+- `npm run test` —— Node.js 24 内置测试，使用内存 SQLite，不访问真实站点/数据库
+- `npm run typecheck:api` —— Worker TypeScript 检查
+- `npm run check` —— 测试 + Worker 类型检查 + 前端构建
+- `npm run db:migrate:indexes:local` —— 旧本地数据库增加查询索引，迁移可重复执行
+
+## 2026-11-01 优化约定
+
+- 主页交互保持原视觉：Hub 双人入口和磁贴可用 `v-tilt`（`src/directives/tilt.ts`），只对精细鼠标且未开启 reduced-motion 时逐帧更新 `--tilt-x/--tilt-y`，最大 3 度；离开/隐藏/卸载清理。入场放外层 `.enter`，不要在玻璃卡片祖先用 blur 动画。
+- 个人主页顶部放共同主页入口、双人分段导航、带提示和 `aria-pressed` 的极简图标开关；头像通过统一 Lightbox 查看。Hub 头像读取系统设置。交互需兼顾 hover、focus-visible、active 和触屏，图标保持白色。
+- App 的路由实例 key 包含 profile，避免 `/tangwz` 与 `/lixq` 复用旧注入值。视频随可见性和实时 reduced-motion 暂停；天气长期打开自动刷新、卸载取消请求，定时器禁止异步重叠。
+- `fetchJson(url, timeoutMs, options)` 是统一请求入口，支持 AbortSignal，HttpError 保留 HTTP status；`coupleCheckAuth` 只有 401 返回 null，网络故障抛错，不能清除有效保存口令。
+- 博客 Markdown 使用 computed，滚动进度更新不能重新解析正文。文章卸载作废回包，宽表格/代码内部滚动，图片键盘可打开查看器。
+- 管理页新稿暂存按身份分键，显式区分新稿与已有文章，自定义 slug 不代表已经保存。`Ctrl+S` 保持草稿状态；操作成功与列表刷新失败分开反馈，提交中新输入不能被回包清空。
+- 后台文章列表和草稿正文按作者隔离，管理员可查看全部；原有文章删除权限保持。正文按 UTF-8 字节限制 1,500,000，输入类型/真实日期检查失败返回 400，创建时 slug 冲突返回 409。
+- 设置 PUT 在 SQL 内原子部分更新，遗漏/越权字段保留；合法空串清空，null 拒绝。清单翻转与留言 60s/IP 频控使用原子 SQL。`0003_query_indexes.sql` 为旧库增加索引，生产部署需另行执行。
+- 动态图片允许受限位图 data URL 或 `PUBLIC_IMG_BASE` 下 `/img/` URL；拒绝非法图片而非静默丢失。图床上传缺 IMAGES/有效 HTTPS 域名返回 503，前端仅此时降级 data URL。
 
 ## 已知边界
 

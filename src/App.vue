@@ -43,9 +43,9 @@ onUnmounted(() => {
 <template>
   <Backdrop />
   <ErrorBoundary>
-    <RouterView v-slot="{ Component }">
+    <RouterView v-slot="{ Component, route }">
       <Transition name="page" mode="out-in">
-        <component :is="Component" />
+        <component :is="Component" :key="String(route.meta.profile ?? route.name ?? route.path)" />
       </Transition>
     </RouterView>
   </ErrorBoundary>

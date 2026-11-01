@@ -21,12 +21,42 @@ npm run dev        # 启动前端（端口 5173，已配置指向本地 API）
 
 ## 个性化修改
 
-- **Tangwz 与 Lixq 两个主页实例**：配置在 [src/config.ts](src/config.ts) 的 `tangwzConfig` / `lixqConfig`（名字、头像、标语、城市、社交、设备、磁贴、页脚），路由 `/` 与 `/lixq` 复用同一套组件，靠 provide/inject 注入各自实例；`coupleConfig` 是两人共享的情侣空间数据，`backgroundConfig` 是全站背景。**加新实例：复制一份 config + 路由 meta 里写 profile key 即可。**
+- **Tangwz 与 Lixq 两个主页实例**：配置在 [src/config.ts](src/config.ts) 的 `tangwzConfig` / `lixqConfig`（名字、头像、标语、城市、社交、设备、磁贴、页脚）。`/` 是共同门户，`/tangwz` 与 `/lixq` 复用个人主页，通过 provide/inject 注入各自配置；路由实例按 profile 隔离，顶部导航可直接切换。`coupleConfig` 是共享情侣空间数据，`backgroundConfig` 是全站背景。
 
 - **设备状态**：配置 `config.devices` 是 API 不可用时的静态兜底；接了后端后显示真实在线状态/电量/最近在线（60 秒轮询）。设备端心跳见下文。
 - **网站磁贴**：每站一个 `icon` 字段（对应 `SiteList.vue` 的 iconMap），新图标先注册；Blog 磁贴指向站内 `/blog` 路由。
 - **背景**：`bgVideo` 视频优先于 `bgImage` 图片，都留空用内置渐变。
 - **系统设置**：`/admin` 可按登录身份修改自己的头像和天气城市；城市为空时回退到 `src/config.ts`，公告和“此刻”是全站共享值。
+
+## 开发检查
+
+使用 Node.js 24 运行内置 SQLite 回归测试，无需额外测试依赖：
+
+```bash
+npm run test          # HTTP 请求与 Worker/SQLite 回归测试
+npm run typecheck:api # Worker 类型检查
+npm run build         # 前端类型检查及生产构建
+npm run check         # 以上全部检查
+```
+
+`worker/migrations/0003_query_indexes.sql` 为文章分页和留言频控增加索引，可重复执行，不修改业务数据。新建库已包含索引；已有本地库使用 `npm run db:migrate:indexes:local`，线上发布前单独执行：
+
+```bash
+npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file worker/migrations/0003_query_indexes.sql
+```
+
+## 交互与数据约定
+
+- 主页保留星空与透明玻璃。入口卡片、头像、磁贴的倾斜仅对鼠标启用，触屏提供按压反馈，键盘提供焦点和提示。系统开启“减少动态效果”时取消倾斜、入场等待和视频播放。
+- 个人主页顶部可切换两人主页及极简模式；头像可打开统一图片查看器。共同主页与个人主页读取相同的系统头像覆盖值。
+- 博客普通浏览每页 50 篇；搜索或选择标签时自动顺序补齐剩余摘要页。文章 Markdown 按正文缓存渲染，离页取消请求，表格与代码允许内部横向滚动。
+- 管理员可查看所有文章；情侣口令的后台列表和草稿正文按作者隔离。情侣身份仅编辑、删除自己的文章，管理员保留删除全部文章的权限，编辑仍沿用原作者规则。
+- 新稿按登录身份自动暂存，存储被禁用时不阻断编辑。`Ctrl+S` 保存新稿或草稿时保持草稿状态，只有明确点击“发布”才首次发布。保存期间阻止重复提交，图片处理中禁止发布。
+- JSON 写入校验对象和字段类型，日期必须真实有效。正文上限为 1,500,000 个 UTF-8 字节；非法输入返回 400，新增文章地址并发冲突返回 409。
+- `PUT /api/site/settings`、`PUT /api/couple/profile` 为原子部分更新：缺省或越权字段保留，空字符串清空，`null` 不接受。设置未成功加载前禁止保存，避免默认值覆盖已有内容。
+- 动态最多 4 张图片，接受位图 data URL（每张不超过 400,000 字符）或配置的 `PUBLIC_IMG_BASE` 下 `/img/` 地址。`POST /api/upload` 需要 `IMAGES` 和有效 HTTPS 图床地址；未配置时返回 503，前端才降级为内嵌图片。
+- 心愿、待办状态在数据库内原子翻转；留言 60 秒/IP 限制原子执行，超限返回 429 和 `Retry-After: 60`。发布成功后的列表刷新失败单独提示，不误报发布失败。
+- 天气缓存 30 分钟并自动刷新；隐藏标签页暂停视频与定时轮询。系统设置请求合并并发加载，旧请求不会覆盖刚保存的值。所有请求统一通过 `fetchJson` 处理超时、取消与 HTTP 错误。
 
 ## 设备端心跳
 

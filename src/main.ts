@@ -1,9 +1,10 @@
 import { createApp, type Directive } from 'vue'
 
 // 站名手写字体（自托管，OFL 许可，随构建部署）
-import '@fontsource/pacifico/index.css'
+import '@fontsource/pacifico/latin.css'
 
 import App from './App.vue'
+import { tilt } from './directives/tilt'
 import { router } from './router'
 import './style.css'
 
@@ -13,7 +14,7 @@ import './style.css'
  */
 interface RevealElement extends HTMLElement {
   _revealIO?: IntersectionObserver
-  _revealShow?: () => void
+  _revealFrame?: number
   _revealTimer?: number
 }
 
@@ -28,11 +29,11 @@ const reveal: Directive<RevealElement> = {
       el._revealIO?.disconnect()
       if (el._revealTimer !== undefined) window.clearTimeout(el._revealTimer)
     }
-    el._revealShow = show
-
     // 首屏内元素：等两帧让初始态渲染好再浮现（保留过渡）
     if (el.getBoundingClientRect().top < window.innerHeight) {
-      requestAnimationFrame(() => requestAnimationFrame(show))
+      el._revealFrame = requestAnimationFrame(() => {
+        el._revealFrame = requestAnimationFrame(show)
+      })
       el._revealTimer = window.setTimeout(show, 150)
       return
     }
@@ -56,7 +57,8 @@ const reveal: Directive<RevealElement> = {
   unmounted(el) {
     el._revealIO?.disconnect()
     if (el._revealTimer !== undefined) window.clearTimeout(el._revealTimer)
+    if (el._revealFrame !== undefined) window.cancelAnimationFrame(el._revealFrame)
   },
 }
 
-createApp(App).use(router).directive('reveal', reveal).mount('#app')
+createApp(App).use(router).directive('reveal', reveal).directive('tilt', tilt).mount('#app')

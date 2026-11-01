@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide } from 'vue'
+import { nextTick, onUnmounted, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
@@ -17,24 +17,121 @@ provide(SITE_CONFIG_KEY, resolveProfile(profileKey))
 provide(PROFILE_KEY, profileKey)
 
 const { minimal, toggle } = useMinimal()
+const profiles = [
+  { key: 'tangwz', name: resolveProfile('tangwz').name },
+  { key: 'lixq', name: resolveProfile('lixq').name },
+]
+const identity = ref<HTMLElement>()
+const clock = ref<HTMLElement>()
+const devices = ref<HTMLElement>()
+const sites = ref<HTMLElement>()
+let layoutRevision = 0
+let layoutAnimations: Animation[] = []
+
+function clearLayoutAnimations(): void {
+  for (const animation of layoutAnimations) animation.cancel()
+  layoutAnimations = []
+}
+
+async function toggleLayout(): Promise<void> {
+  const revision = ++layoutRevision
+  const elements = [identity.value, clock.value].filter((el): el is HTMLElement => Boolean(el))
+  const positions = elements.map((el) => el.getBoundingClientRect())
+  clearLayoutAnimations()
+  toggle()
+  await nextTick()
+  if (revision !== layoutRevision || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+  // 只移动外层，保留头像和卡片自己的 hover 动画及已加载数据。
+  elements.forEach((el, index) => {
+    const before = positions[index]!
+    const after = el.getBoundingClientRect()
+    layoutAnimations.push(el.animate(
+      [
+        { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)` },
+        { transform: 'translate(0, 0)' },
+      ],
+      { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    ))
+  })
+  if (!minimal.value) {
+    for (const el of [devices.value, sites.value]) {
+      if (!el) continue
+      layoutAnimations.push(el.animate(
+        [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 280, easing: 'ease-out' },
+      ))
+    }
+  }
+}
+
+onUnmounted(() => {
+  layoutRevision += 1
+  clearLayoutAnimations()
+})
 </script>
 
 <template>
   <div class="page" :class="{ 'is-minimal': minimal }">
+    <header class="home-toolbar enter" style="--d: 0s">
+      <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
+        </svg>
+        <span class="control-tooltip" aria-hidden="true">共同主页</span>
+      </RouterLink>
+      <nav class="profile-switch glass-chip" aria-label="个人主页">
+        <span class="switch-indicator" :class="{ 'is-second': profileKey === 'lixq' }" aria-hidden="true"></span>
+        <RouterLink
+          v-for="profile in profiles"
+          :key="profile.key"
+          class="profile-option"
+          :class="{ 'is-current': profileKey === profile.key }"
+          :to="`/${profile.key}`"
+          :aria-current="profileKey === profile.key ? 'page' : undefined"
+        >
+          {{ profile.name }}
+        </RouterLink>
+      </nav>
+      <button
+        class="toolbar-button minimal-toggle glass-chip"
+        type="button"
+        aria-label="极简模式"
+        :aria-pressed="minimal"
+        @click="toggleLayout"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path
+            v-if="minimal"
+            d="M3 3h7v7H3V3zm11 0h7v7h-7V3zM3 14h7v7H3v-7zm11 0h7v7h-7v-7z"
+          />
+          <path
+            v-else
+            d="M3 7V3h4v2H5v2H3zm14-4h4v4h-2V5h-2V3zM3 17h2v2h2v2H3v-4zm16 0h2v4h-4v-2h2v-2zM9 9h6v6H9V9z"
+          />
+        </svg>
+        <span class="control-tooltip" aria-hidden="true">{{ minimal ? '完整视图' : '极简视图' }}</span>
+      </button>
+    </header>
     <main class="container">
       <div class="col-side">
-        <HeroCard class="m-hero" />
-        <DevicePanel v-if="!minimal" class="enter m-device" style="--d: 0.62s" />
+        <div ref="identity" class="m-hero">
+          <HeroCard />
+        </div>
+        <div v-show="!minimal" ref="devices" class="m-device">
+          <DevicePanel class="enter" style="--d: 0.18s" />
+        </div>
       </div>
       <div class="col-main">
-        <TimePanel class="enter m-time" style="--d: 0.62s" />
-        <SiteList v-if="!minimal" class="m-sites" />
+        <div ref="clock" class="m-time">
+          <TimePanel class="enter" style="--d: 0.16s" />
+        </div>
+        <div v-show="!minimal" ref="sites" class="m-sites">
+          <SiteList />
+        </div>
       </div>
     </main>
-    <PageFooter class="enter" style="--d: 0.85s" />
-    <button class="minimal-toggle glass enter" style="--d: 0.95s" type="button" @click="toggle">
-      {{ minimal ? '退出极简模式' : '进入极简模式' }}
-    </button>
+    <PageFooter class="enter" style="--d: 0.3s" />
   </div>
 </template>
 
@@ -57,11 +154,11 @@ const { minimal, toggle } = useMinimal()
   flex: 1;
   width: min(1520px, 100% - 64px);
   margin: 0 auto;
-  padding: clamp(28px, 7vh, 78px) 0 30px;
+  padding: clamp(20px, 4vh, 44px) 0 24px;
   display: grid;
   /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
   grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
-  gap: clamp(48px, 7vw, 96px);
+  gap: 96px;
   justify-content: center;
   align-content: center;
 }
@@ -72,28 +169,161 @@ const { minimal, toggle } = useMinimal()
   flex-direction: column;
   justify-content: space-between;
   gap: 32px;
+  min-width: 0;
 }
 
-/* 极简模式下右列整列隐藏，收成居中单列 */
+.m-hero,
+.m-device,
+.m-time,
+.m-sites {
+  min-width: 0;
+}
+
 .is-minimal .container {
-  grid-template-columns: minmax(340px, 440px);
+  grid-template-columns: minmax(0, 440px);
+  gap: 24px;
   justify-content: center;
 }
 
-.minimal-toggle {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
+.home-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: max(20px, env(safe-area-inset-top, 0px)) auto 0;
+  position: relative;
   z-index: 10;
-  padding: 8px 14px;
-  font-size: 13px;
-  color: var(--text-normal);
-  cursor: pointer;
-  transition: background 0.2s;
+  animation-duration: 0.45s;
 }
 
-.minimal-toggle:hover {
-  background: var(--glass-hover);
+.toolbar-button {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text-normal);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.2s, background 0.2s, transform 0.25s var(--ease-spring), box-shadow 0.25s;
+}
+
+.toolbar-button[aria-pressed='true'] {
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3), 0 6px 20px rgba(2, 6, 23, 0.25);
+}
+
+.toolbar-button:active {
+  transform: scale(0.92);
+}
+
+.profile-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 212px;
+  height: 44px;
+  padding: 4px;
+  border-radius: 999px;
+}
+
+.switch-indicator {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / 2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 2px 8px rgba(2, 6, 23, 0.12);
+  pointer-events: none;
+}
+
+.switch-indicator.is-second {
+  transform: translateX(100%);
+}
+
+.profile-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0;
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+  transition: color 0.2s, transform 0.2s;
+}
+
+.profile-option.is-current {
+  color: #fff;
+}
+
+.profile-option:active {
+  transform: scale(0.95);
+}
+
+.control-tooltip {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translate(-50%, -4px);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(8, 11, 24, 0.94);
+  font-size: 11px;
+  color: var(--text-strong);
+  transition: opacity 0.18s, transform 0.18s;
+}
+
+.toolbar-button:focus-visible .control-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toolbar-button:hover {
+    color: #fff;
+    background: var(--glass-hover);
+    transform: translateY(-2px);
+  }
+
+  .toolbar-button:hover .control-tooltip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .profile-option:hover {
+    color: #fff;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 850px) {
+  .home-toolbar {
+    margin-top: 14px;
+  }
+
+  .container {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .m-device :deep(.devices) {
+    padding: 20px 24px;
+  }
+
+  .m-device :deep(.device) {
+    padding: 10px 14px;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -101,7 +331,7 @@ const { minimal, toggle } = useMinimal()
     grid-template-columns: 1fr;
     width: min(620px, 100% - 32px);
     align-content: start;
-    padding-top: 34px;
+    padding-top: 26px;
     /* 手机上改成"身份 → 时间 → 设备 → 磁贴"的自然浏览顺序 */
     display: flex;
     flex-direction: column;
@@ -112,6 +342,10 @@ const { minimal, toggle } = useMinimal()
   .col-side,
   .col-main {
     display: contents;
+  }
+
+  .m-hero {
+    order: 1;
   }
 
   .m-time {
@@ -125,6 +359,10 @@ const { minimal, toggle } = useMinimal()
   .m-sites {
     order: 4;
   }
+
+  .is-minimal .container {
+    justify-content: center;
+  }
 }
 
 @media (max-width: 540px) {
@@ -134,11 +372,12 @@ const { minimal, toggle } = useMinimal()
     row-gap: 24px;
   }
 
-  .minimal-toggle {
-    right: 12px;
-    bottom: 18px;
-    padding: 7px 10px;
-    font-size: 12px;
+  .home-toolbar {
+    gap: 10px;
+  }
+
+  .profile-switch {
+    width: 190px;
   }
 }
 </style>

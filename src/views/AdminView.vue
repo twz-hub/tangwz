@@ -11,22 +11,26 @@ import {
   type PostFull,
 } from '@/lib/api'
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
-import { applySiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
+import { applySiteSettings, loadSiteSettings, useSiteSettings, useSiteSettingsReady } from '@/composables/useSiteSettings'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
-import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
+import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
 
 const TOKEN_KEY = 'tangwz:admin-token'
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
-const token = ref(localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(LEGACY_TOKEN_KEY) ?? '')
+const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY) ?? '')
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
+const authenticating = ref(false)
+let sessionId = 0
+let editorRequestId = 0
 
 const posts = ref<AdminPostSummary[]>([])
-const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'published' })
+const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
+const editingExisting = ref(false)
 const saving = ref(false)
 const message = ref('')
 
@@ -57,22 +61,25 @@ async function toImageUrl(file: File): Promise<string> {
   try {
     const blob = await fileToPhotoBlob(file)
     return await uploadImage(token.value, blob)
-  } catch {
-    return fileToPhotoDataUrl(file)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) return fileToPhotoDataUrl(file)
+    throw error
   }
 }
 
 async function insertImages(files: File[]): Promise<void> {
-  if (files.length === 0) return
+  if (files.length === 0 || imageBusy.value || saving.value) return
+  const currentSession = sessionId
   imageBusy.value = true
   message.value = ''
   try {
     for (const file of files) {
       const url = await toImageUrl(file)
+      if (currentSession !== sessionId) return
       insertAtCursor(`\n![图片](${url})\n`)
     }
-  } catch {
-    message.value = '图片读取失败'
+  } catch (error) {
+    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '图片读取失败'
   } finally {
     imageBusy.value = false
   }
@@ -110,6 +117,8 @@ const whoLabel = computed(() =>
 
 // ---------- 系统设置（头像/城市/公告/此刻） ----------
 const siteSettings = useSiteSettings()
+const settingsReady = useSiteSettingsReady()
+const settingsLoading = ref(false)
 const settingsForm = ref<SiteSettings>({
   tangwz_avatar: '',
   lixq_avatar: '',
@@ -120,6 +129,7 @@ const settingsForm = ref<SiteSettings>({
 })
 const settingsMessage = ref('')
 const settingsSaving = ref(false)
+let settingsBaseline = ''
 
 /** 用当前生效值预填：后端设置优先，没保存过用 config 默认 */
 function loadSettingsForm(): void {
@@ -131,12 +141,29 @@ function loadSettingsForm(): void {
     notice: siteSettings.value?.notice || blogConfig.notice,
     now_text: siteSettings.value?.now_text || blogConfig.now,
   }
+  settingsBaseline = JSON.stringify(settingsForm.value)
 }
 
 // 直开 /admin 时站点设置可能晚于本组件加载，到达后重预填
-watch(siteSettings, () => loadSettingsForm())
+watch(siteSettings, () => {
+  if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
+})
+
+async function prepareSettings(): Promise<void> {
+  if (settingsLoading.value) return
+  settingsLoading.value = true
+  await loadSiteSettings()
+  settingsLoading.value = false
+  if (!settingsReady.value) settingsMessage.value = '系统设置加载失败，请重试后再保存'
+  else {
+    if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
+    settingsMessage.value = ''
+  }
+}
 
 async function saveSettings(): Promise<void> {
+  if (settingsSaving.value || !settingsReady.value) return
+  const formAtSave = { ...settingsForm.value }
   settingsSaving.value = true
   settingsMessage.value = ''
   try {
@@ -163,8 +190,8 @@ async function saveSettings(): Promise<void> {
       now_text: payload.now_text ?? '',
     }
     applySiteSettings(merged)
+    settingsBaseline = JSON.stringify(formAtSave)
     settingsMessage.value = '系统设置已保存，全站即时生效'
-    window.setTimeout(() => (settingsMessage.value = ''), 2500)
   } catch (error) {
     settingsMessage.value = error instanceof Error ? error.message : '保存失败'
   } finally {
@@ -185,92 +212,143 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
 }
 
 async function login(preset?: string): Promise<void> {
-  const candidate = preset ?? tokenInput.value
+  if (authenticating.value) return
+  const candidate = (preset ?? tokenInput.value).trim()
   if (!candidate) {
     authError.value = '请输入管理令牌'
     return
   }
+  authenticating.value = true
+  const currentSession = ++sessionId
   authError.value = ''
   try {
     const [nextPosts, who] = await Promise.all([
       adminListPosts(candidate),
       coupleCheckAuth(candidate),
     ])
+    if (currentSession !== sessionId) return
     posts.value = nextPosts
     // 解析登录身份：情侣口令只管理自己的文章，管理令牌看全部
     myAuthor.value = who ?? 'all'
     token.value = candidate
-    localStorage.setItem(TOKEN_KEY, candidate)
-    localStorage.removeItem(LEGACY_TOKEN_KEY)
+    safeStorage.set(TOKEN_KEY, candidate)
+    safeStorage.remove(LEGACY_TOKEN_KEY)
     loggedIn.value = true
+    tokenInput.value = ''
     authError.value = ''
     restoreDraft()
   } catch (error) {
+    if (currentSession !== sessionId) return
     if (error instanceof ApiError && error.status === 401) {
       // 凭据失效：清干净本地状态，让用户重新输入
       token.value = ''
       myAuthor.value = 'all'
       posts.value = []
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem(LEGACY_TOKEN_KEY)
+      safeStorage.remove(TOKEN_KEY)
+      safeStorage.remove(LEGACY_TOKEN_KEY)
       authError.value = error.message
     } else {
       authError.value = error instanceof Error ? error.message : '登录失败'
     }
+  } finally {
+    authenticating.value = false
   }
 }
 
 function logout(): void {
+  persistDraft()
+  sessionId++
+  editorRequestId++
+  window.clearTimeout(draftTimer)
   token.value = ''
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(LEGACY_TOKEN_KEY)
+  safeStorage.remove(TOKEN_KEY)
+  safeStorage.remove(LEGACY_TOKEN_KEY)
   loggedIn.value = false
   posts.value = []
   myAuthor.value = 'all'
   tokenInput.value = ''
+  editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
+  editingExisting.value = false
+  message.value = ''
 }
 
 function resetEditor(): void {
-  editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'published' }
+  if (saving.value || imageBusy.value) return
+  const leavingExisting = editingExisting.value
+  editorRequestId++
+  editingExisting.value = false
+  editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   message.value = ''
-  window.localStorage.removeItem(DRAFT_KEY)
+  window.clearTimeout(draftTimer)
+  if (leavingExisting) restoreDraft()
+  else safeStorage.remove(draftKey.value)
 }
 
 // ---------- 写作辅助：Ctrl+S 保存 + 未发布草稿自动暂存（防误关丢稿） ----------
 const DRAFT_KEY = 'tangwz:post-draft'
+const draftKey = computed(() => `${DRAFT_KEY}:${myAuthor.value}`)
+let draftTimer: number | undefined
 
-/** 有实质内容且未在编辑已发布文章时暂存；切换文章/发布成功后清除 */
+function persistDraft(): void {
+  window.clearTimeout(draftTimer)
+  const value = editing.value
+  if (!loggedIn.value || editingExisting.value) return
+  if (!value.title?.trim() && !value.content_md?.trim()) {
+    safeStorage.remove(draftKey.value)
+    return
+  }
+  if (!safeStorage.set(draftKey.value, JSON.stringify(value))) {
+    message.value = '浏览器无法暂存草稿，请及时保存到服务器'
+  }
+}
+
+/** 新稿按身份暂存；自定义 slug 不代表已经保存到服务器。 */
 watch(
   editing,
-  (value) => {
-    const hasBody = Boolean(value.title?.trim() || value.content_md?.trim())
-    if (hasBody && !value.slug) {
-      window.localStorage.setItem(DRAFT_KEY, JSON.stringify(value))
-    }
+  () => {
+    window.clearTimeout(draftTimer)
+    if (loggedIn.value) draftTimer = window.setTimeout(persistDraft, 400)
   },
   { deep: true },
 )
 
 /** 进页面时若上次有没发出去的草稿，静默恢复 */
 function restoreDraft(): void {
-  const raw = window.localStorage.getItem(DRAFT_KEY)
+  const raw = safeStorage.get(draftKey.value) ??
+    (myAuthor.value === 'all' ? safeStorage.get(DRAFT_KEY) : null)
   if (!raw) return
   try {
-    const draft = JSON.parse(raw) as Partial<PostFull>
-    if (draft.title?.trim() || draft.content_md?.trim()) {
-      editing.value = { ...draft, slug: '' }
+    const draft: unknown = JSON.parse(raw)
+    if (!draft || typeof draft !== 'object') return
+    const fields = draft as Record<string, unknown>
+    if (typeof fields.title === 'string' && typeof fields.content_md === 'string' &&
+      (fields.title.trim() || fields.content_md.trim())) {
+      editing.value = {
+        slug: typeof fields.slug === 'string' ? fields.slug : '',
+        title: fields.title,
+        content_md: fields.content_md,
+        summary: typeof fields.summary === 'string' ? fields.summary : '',
+        tags: typeof fields.tags === 'string' ? fields.tags : '',
+        status: 'draft',
+      }
+      editingExisting.value = false
       message.value = '已恢复上次未发布的草稿'
+      if (safeStorage.set(draftKey.value, JSON.stringify(editing.value)) && myAuthor.value === 'all') {
+        safeStorage.remove(DRAFT_KEY)
+      }
     }
   } catch {
-    window.localStorage.removeItem(DRAFT_KEY)
+    safeStorage.remove(draftKey.value)
   }
 }
 
 function onKeyDown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    if (!loggedIn.value) return
     event.preventDefault()
+    if (event.repeat || saving.value || imageBusy.value) return
     if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
-      void save('published')
+      void save(editing.value.slug && editing.value.status === 'published' ? 'published' : 'draft')
     } else {
       message.value = '标题和内容齐了才能保存（Ctrl+S）'
     }
@@ -279,32 +357,51 @@ function onKeyDown(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('pagehide', persistDraft)
+  loadSettingsForm()
+  void prepareSettings()
   if (token.value) {
     // 自动登录成功后由 login() 尾部恢复草稿；此处仅预填系统设置
     void login(token.value)
-    loadSettingsForm()
   }
 })
 
 onUnmounted(() => {
+  persistDraft()
+  sessionId++
+  editorRequestId++
+  window.clearTimeout(draftTimer)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('pagehide', persistDraft)
 })
 
 async function loadEditor(slug: string): Promise<void> {
+  if (saving.value || imageBusy.value) return
+  const requestId = ++editorRequestId
+  persistDraft()
   try {
-    editing.value = await adminGetPost(token.value, slug)
+    const post = await adminGetPost(token.value, slug)
+    if (requestId !== editorRequestId) return
+    editingExisting.value = true
+    editing.value = post
     message.value = ''
   } catch (error) {
+    if (requestId !== editorRequestId) return
     message.value = error instanceof Error ? error.message : '加载失败'
   }
 }
 
 async function save(status: 'published' | 'draft'): Promise<void> {
+  if (!loggedIn.value || saving.value || imageBusy.value) return
   if (!editing.value.title?.trim() || !editing.value.content_md?.trim()) {
     message.value = '标题和内容不能为空'
     return
   }
   saving.value = true
+  editorRequestId++
+  const currentSession = sessionId
+  const savedDraftKey = draftKey.value
+  const savingNewDraft = !editingExisting.value
   message.value = ''
   try {
     const result = await adminSavePost(token.value, {
@@ -315,11 +412,20 @@ async function save(status: 'published' | 'draft'): Promise<void> {
       tags: editing.value.tags ?? '',
       status,
     })
+    if (currentSession !== sessionId) return
+    editingExisting.value = true
     editing.value = { ...editing.value, slug: result.slug, status }
-    window.localStorage.removeItem(DRAFT_KEY)
+    window.clearTimeout(draftTimer)
+    if (savingNewDraft) safeStorage.remove(savedDraftKey)
     message.value = `已保存（${status === 'draft' ? '草稿' : '已发布'}）`
-    posts.value = await adminListPosts(token.value)
+    try {
+      const refreshed = await adminListPosts(token.value)
+      if (currentSession === sessionId) posts.value = refreshed
+    } catch {
+      if (currentSession === sessionId) message.value += '，文章列表刷新失败，请稍后重新进入后台'
+    }
   } catch (error) {
+    if (currentSession !== sessionId) return
     message.value = error instanceof Error ? error.message : '保存失败'
   } finally {
     saving.value = false
@@ -327,6 +433,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
 }
 
 async function remove(slug: string): Promise<void> {
+  if (saving.value || imageBusy.value) return
   if (!window.confirm(`确定删除「${slug}」？`)) return
   try {
     await adminDeletePost(token.value, slug)
@@ -356,11 +463,16 @@ function formatDate(ts: number): string {
           v-model="tokenInput"
           class="field"
           type="password"
+          autocomplete="current-password"
+          aria-label="管理令牌"
+          :disabled="authenticating"
           placeholder="管理令牌"
           @keyup.enter="login()"
         />
         <p v-if="authError" class="error" role="alert">{{ authError }}</p>
-        <button class="btn primary" type="button" @click="login()">进入后台</button>
+        <button class="btn primary" type="button" :disabled="authenticating" @click="login()">
+          {{ authenticating ? '登录中…' : '进入后台' }}
+        </button>
       </section>
 
       <!-- 登录后 -->
@@ -371,8 +483,8 @@ function formatDate(ts: number): string {
             <span class="who-chip">{{ whoLabel }}</span>
           </h1>
           <div class="header-actions">
-            <button class="btn ghost" type="button" @click="resetEditor">新建</button>
-            <button class="btn ghost" type="button" @click="logout">退出</button>
+            <button class="btn ghost" type="button" :disabled="saving || imageBusy" @click="resetEditor">新建</button>
+            <button class="btn ghost" type="button" :disabled="saving || imageBusy || settingsSaving" @click="logout">退出</button>
           </div>
         </header>
 
@@ -389,7 +501,7 @@ function formatDate(ts: number): string {
               <img v-if="settingsForm.tangwz_avatar" :src="settingsForm.tangwz_avatar" alt="" />
               <span v-else class="pick-empty">Tangwz 头像<br />点击上传</span>
               <label class="pick-actions">
-                <input type="file" accept="image/*" @change="onAvatarPick('tangwz', $event)" />
+                <input type="file" accept="image/*" :disabled="!settingsReady" @change="onAvatarPick('tangwz', $event)" />
                 更换
               </label>
             </div>
@@ -397,7 +509,7 @@ function formatDate(ts: number): string {
               <img v-if="settingsForm.lixq_avatar" :src="settingsForm.lixq_avatar" alt="" />
               <span v-else class="pick-empty">Lixq 头像<br />点击上传</span>
               <label class="pick-actions">
-                <input type="file" accept="image/*" @change="onAvatarPick('lixq', $event)" />
+                <input type="file" accept="image/*" :disabled="!settingsReady" @change="onAvatarPick('lixq', $event)" />
                 更换
               </label>
             </div>
@@ -408,23 +520,27 @@ function formatDate(ts: number): string {
                   v-if="myAuthor !== 'lixq'"
                   v-model="settingsForm.tangwz_city"
                   class="field"
+                  :disabled="!settingsReady"
                   placeholder="如：北京"
                 />
-                <input v-else v-model="settingsForm.lixq_city" class="field" placeholder="如：上海" />
+                <input v-else v-model="settingsForm.lixq_city" class="field" :disabled="!settingsReady" placeholder="如：上海" />
               </label>
               <label class="setting">
                 <span class="setting-label">博客侧栏公告</span>
-                <input v-model="settingsForm.notice" class="field" placeholder="欢迎来到我的小世界" />
+                <input v-model="settingsForm.notice" class="field" :disabled="!settingsReady" placeholder="欢迎来到我的小世界" />
               </label>
               <label class="setting">
                 <span class="setting-label">此刻</span>
-                <input v-model="settingsForm.now_text" class="field" placeholder="正在慢慢打理这座小岛。" />
+                <input v-model="settingsForm.now_text" class="field" :disabled="!settingsReady" placeholder="正在慢慢打理这座小岛。" />
               </label>
             </div>
           </div>
           <div class="settings-actions">
-            <button class="btn primary" type="button" :disabled="settingsSaving" @click="saveSettings">
+            <button class="btn primary" type="button" :disabled="settingsSaving || !settingsReady" @click="saveSettings">
               保存系统设置
+            </button>
+            <button v-if="!settingsReady" class="btn ghost" type="button" :disabled="settingsLoading" @click="prepareSettings">
+              {{ settingsLoading ? '加载中…' : '重试加载' }}
             </button>
             <span v-if="settingsMessage" class="settings-message">{{ settingsMessage }}</span>
           </div>
@@ -438,16 +554,17 @@ function formatDate(ts: number): string {
             @dragover.prevent
             @drop.prevent="onEditorDrop"
           >
-            <input v-model="editing.title" class="field" placeholder="标题" />
+            <input v-model="editing.title" class="field" placeholder="标题" :disabled="saving" />
             <div class="field-row">
-              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" />
-              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" />
+              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" :disabled="saving" />
+              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" :disabled="saving" />
             </div>
-            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）"></textarea>
+            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）" :disabled="saving"></textarea>
             <textarea
               ref="contentRef"
               v-model="editing.content_md"
               class="field content"
+              :disabled="saving"
               placeholder="正文，支持 Markdown（可粘贴截图、拖图片进来）"
               @paste="onContentPaste"
             ></textarea>
@@ -455,15 +572,15 @@ function formatDate(ts: number): string {
               <button
                 class="btn ghost"
                 type="button"
-                :disabled="imageBusy"
+                :disabled="imageBusy || saving"
                 @click="imageInputRef?.click()"
               >
                 {{ imageBusy ? '处理中…' : '图片' }}
               </button>
-              <button class="btn ghost" type="button" :disabled="saving" @click="save('draft')">
+              <button class="btn ghost" type="button" :disabled="saving || imageBusy" @click="save('draft')">
                 存草稿
               </button>
-              <button class="btn primary" type="button" :disabled="saving" @click="save('published')">
+              <button class="btn primary" type="button" :disabled="saving || imageBusy" @click="save('published')">
                 发布
               </button>
               <span v-if="editing.slug" class="slug-hint">/blog/{{ editing.slug }}</span>
@@ -493,8 +610,8 @@ function formatDate(ts: number): string {
                   </span>
                 </div>
                 <div class="item-actions">
-                  <button class="btn tiny" type="button" @click="loadEditor(post.slug)">编辑</button>
-                  <button class="btn tiny danger" type="button" @click="remove(post.slug)">删除</button>
+                  <button class="btn tiny" type="button" :disabled="saving || imageBusy" @click="loadEditor(post.slug)">编辑</button>
+                  <button class="btn tiny danger" type="button" :disabled="saving || imageBusy" @click="remove(post.slug)">删除</button>
                 </div>
               </li>
             </ul>

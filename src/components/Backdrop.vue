@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { backgroundConfig } from '@/config'
 
@@ -7,25 +7,46 @@ import { backgroundConfig } from '@/config'
 const hasMedia = computed(() => Boolean(backgroundConfig.bgVideo || backgroundConfig.bgImage))
 
 const videoEl = ref<HTMLVideoElement | null>(null)
+const paused = ref(false)
+let motionPreference: MediaQueryList | undefined
+let active = false
 
 // 浏览器自动播放策略：显式把 muted 设为属性后再 play，被拦截则静默停在首帧。
-// 系统开了"减少动态效果"时不自动播放，星空保持静止首帧。
-onMounted(() => {
+// 隐藏页面和减少动态效果时暂停，回到前台或关闭该偏好后恢复。
+function syncPlayback(): void {
+  paused.value = document.hidden || Boolean(motionPreference?.matches)
   const video = videoEl.value
-  if (!video) return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!video || !active) return
+  if (paused.value) {
     video.pause()
     return
   }
   video.muted = true
-  video.play().catch(() => {
+  void video.play().then(() => {
+    if (!active || document.hidden || motionPreference?.matches) video.pause()
+  }).catch(() => {
     /* 自动播放被拦截时保持静默首帧 */
   })
+}
+
+onMounted(() => {
+  active = true
+  motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+  motionPreference.addEventListener('change', syncPlayback)
+  document.addEventListener('visibilitychange', syncPlayback)
+  syncPlayback()
+})
+
+onUnmounted(() => {
+  active = false
+  document.removeEventListener('visibilitychange', syncPlayback)
+  motionPreference?.removeEventListener('change', syncPlayback)
+  videoEl.value?.pause()
 })
 </script>
 
 <template>
-  <div class="backdrop" aria-hidden="true">
+  <div class="backdrop" :class="{ 'is-paused': paused }" aria-hidden="true">
     <video
       v-if="backgroundConfig.bgVideo"
       ref="videoEl"
@@ -34,6 +55,7 @@ onMounted(() => {
       loop
       muted
       playsinline
+      preload="metadata"
     ></video>
     <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" />
     <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
@@ -95,13 +117,17 @@ onMounted(() => {
   transition: opacity 1.2s;
 }
 
+.is-paused .blob {
+  animation-play-state: paused;
+}
+
 /* 壁纸在场时光斑退到幕后，只留一点氛围色 */
 .is-dim {
   opacity: 0.16;
 }
 
 /* 噪点会压暗星点，有壁纸时几乎关掉 */
-.is-faint {
+.noise.is-faint {
   opacity: 0.02;
 }
 

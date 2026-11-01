@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { safeStorage } from '@/utils'
 
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -16,13 +17,15 @@ import {
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 
-const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
 const author = ref<CoupleAuthor | null>(
-  localStorage.getItem(AUTHOR_KEY) as CoupleAuthor | null,
+  safeStorage.get(AUTHOR_KEY) as CoupleAuthor | null,
 )
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
+const authenticating = ref(false)
+let sessionId = 0
 
 const todos = ref<CoupleTodo[]>([])
 const content = ref('')
@@ -31,6 +34,8 @@ const adding = ref(false)
 /** 正在翻转的待办 id：防连点翻转两次 */
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
+let refreshId = 0
+let listRevision = 0
 
 const pending = computed(() => todos.value.filter((t) => !t.done))
 const done = computed(() => todos.value.filter((t) => t.done))
@@ -43,19 +48,24 @@ const payerNames = computed(() => ({
 onMounted(async () => {
   if (token.value) await login(token.value)
 })
+onUnmounted(() => { sessionId++ })
 
 async function login(preset?: string): Promise<void> {
-  const candidate = preset ?? tokenInput.value
+  if (authenticating.value) return
+  const candidate = (preset ?? tokenInput.value).trim()
   if (!candidate) {
     authError.value = '请输入口令'
     return
   }
+  authenticating.value = true
+  const currentSession = ++sessionId
   authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
+    if (currentSession !== sessionId) return
     if (!who) {
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem(AUTHOR_KEY)
+      safeStorage.remove(TOKEN_KEY)
+      safeStorage.remove(AUTHOR_KEY)
       token.value = ''
       author.value = null
       authError.value = '口令不对，再想想'
@@ -63,37 +73,65 @@ async function login(preset?: string): Promise<void> {
     }
     token.value = candidate
     author.value = who
-    localStorage.setItem(TOKEN_KEY, candidate)
-    localStorage.setItem(AUTHOR_KEY, who)
-    todos.value = await fetchCoupleTodos(candidate)
+    safeStorage.set(TOKEN_KEY, candidate)
+    safeStorage.set(AUTHOR_KEY, who)
+    const nextTodos = await fetchCoupleTodos(candidate)
+    if (currentSession !== sessionId) return
+    todos.value = nextTodos
     loggedIn.value = true
     tokenInput.value = ''
     authError.value = ''
   } catch {
-    authError.value = '服务暂时不可用，稍后再试'
+    if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
+  } finally {
+    authenticating.value = false
   }
 }
 
 function lock(): void {
+  sessionId++
+  refreshId++
   token.value = ''
   author.value = null
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(AUTHOR_KEY)
+  safeStorage.remove(TOKEN_KEY)
+  safeStorage.remove(AUTHOR_KEY)
   loggedIn.value = false
   todos.value = []
   tokenInput.value = ''
+  content.value = ''
+  composerError.value = ''
+  actionError.value = ''
+}
+
+async function refreshTodos(currentSession: number): Promise<void> {
+  const id = ++refreshId
+  while (currentSession === sessionId && id === refreshId) {
+    const revision = listRevision
+    const result = await fetchCoupleTodos(token.value)
+    if (currentSession !== sessionId || id !== refreshId) return
+    if (revision !== listRevision) continue
+    todos.value = result
+    return
+  }
 }
 
 async function add(): Promise<void> {
-  if (!content.value.trim()) return
+  if (adding.value || !content.value.trim()) return
+  const currentSession = sessionId
+  const submitted = content.value
   adding.value = true
   composerError.value = ''
   try {
-    await coupleCreateTodo(token.value, content.value)
-    content.value = ''
-    todos.value = await fetchCoupleTodos(token.value)
+    await coupleCreateTodo(token.value, submitted)
+    if (currentSession !== sessionId) return
+    if (content.value === submitted) content.value = ''
+    try {
+      await refreshTodos(currentSession)
+    } catch {
+      if (currentSession === sessionId) actionError.value = '已添加，列表刷新失败，请重新解锁后查看'
+    }
   } catch (error) {
-    composerError.value = error instanceof Error ? error.message : '添加失败'
+    if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
     adding.value = false
   }
@@ -106,13 +144,18 @@ function isMine(todo: CoupleTodo): boolean {
 
 async function toggle(id: number): Promise<void> {
   if (toggling.value.has(id)) return
+  const currentSession = sessionId
+  const todo = todos.value.find((item) => item.id === id)
+  if (!todo) return
   toggling.value.add(id)
   actionError.value = ''
   try {
     await coupleToggleTodo(token.value, id)
-    todos.value = await fetchCoupleTodos(token.value)
+    if (currentSession !== sessionId) return
+    ++listRevision
+    todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
+    if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
   } finally {
     toggling.value.delete(id)
   }
@@ -120,12 +163,15 @@ async function toggle(id: number): Promise<void> {
 
 async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这一条？')) return
+  const currentSession = sessionId
   actionError.value = ''
   try {
     await coupleDeleteTodo(token.value, id)
-    todos.value = await fetchCoupleTodos(token.value)
+    if (currentSession !== sessionId) return
+    ++listRevision
+    todos.value = todos.value.filter((todo) => todo.id !== id)
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
+    if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
   }
 }
 
@@ -147,11 +193,16 @@ function authorName(key: string): string {
           v-model="tokenInput"
           class="field"
           type="password"
+          autocomplete="current-password"
+          aria-label="清单口令"
+          :disabled="authenticating"
           placeholder="我们的口令"
           @keyup.enter="login()"
         />
         <p v-if="authError" class="error" role="alert">{{ authError }}</p>
-        <button class="btn primary" type="button" @click="login()">解锁</button>
+        <button class="btn primary" type="button" :disabled="authenticating" @click="login()">
+          {{ authenticating ? '解锁中…' : '解锁' }}
+        </button>
       </section>
 
       <!-- 清单 -->

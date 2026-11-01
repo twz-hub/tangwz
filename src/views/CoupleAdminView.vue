@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   coupleCheckAuth,
+  ApiError,
   coupleCreateMoment,
   coupleCreateWish,
   coupleCreateDate,
@@ -26,19 +27,21 @@ import BackTop from '@/components/BackTop.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import { uploadImage } from '@/lib/api'
-import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom } from '@/utils'
+import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 
-const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
 const author = ref<CoupleAuthor | null>(
-  localStorage.getItem(AUTHOR_KEY) as CoupleAuthor | null,
+  safeStorage.get(AUTHOR_KEY) as CoupleAuthor | null,
 )
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
+const authenticating = ref(false)
+let sessionId = 0
 
 const moments = ref<CoupleMoment[]>([])
 const composerContent = ref('')
@@ -54,14 +57,16 @@ async function toStorableImage(file: File): Promise<string> {
   try {
     const blob = await fileToPhotoBlob(file)
     return await uploadImage(token.value, blob)
-  } catch {
-    return fileToPhotoDataUrl(file)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) return fileToPhotoDataUrl(file)
+    throw error
   }
 }
 
 /** 选图/粘贴/拖拽共用的入口：压缩后进待发列表（最多 4 张） */
 async function addImages(files: File[]): Promise<void> {
-  if (files.length === 0) return
+  if (files.length === 0 || imageBusy.value || posting.value) return
+  const currentSession = sessionId
   imageBusy.value = true
   try {
     for (const file of files) {
@@ -69,10 +74,12 @@ async function addImages(files: File[]): Promise<void> {
         composerError.value = '一条动态最多带 4 张图'
         break
       }
-      composerImages.value.push(await toStorableImage(file))
+      const image = await toStorableImage(file)
+      if (currentSession !== sessionId) return
+      composerImages.value.push(image)
     }
-  } catch {
-    composerError.value = '图片读取失败'
+  } catch (error) {
+    if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '图片读取失败'
   } finally {
     imageBusy.value = false
   }
@@ -116,10 +123,12 @@ const profileForm = ref<CoupleProfile>({
   quotes: '',
 })
 const profileMessage = ref('')
+const profileSaving = ref(false)
 
 /** 用当前生效值预填表单：后端 profile 优先，没保存过就用 config 默认 */
-async function loadProfileForm(): Promise<void> {
-  const p = await fetchCoupleProfile().catch(() => null)
+async function loadProfileForm(currentSession: number): Promise<void> {
+  const p = await fetchCoupleProfile()
+  if (currentSession !== sessionId) return
   profileForm.value = {
     name1: p?.name1 || coupleConfig.names[0] || '',
     name2: p?.name2 || coupleConfig.names[1] || '',
@@ -131,6 +140,7 @@ async function loadProfileForm(): Promise<void> {
 }
 
 async function saveProfile(): Promise<void> {
+  if (profileSaving.value) return
   const isTangwz = author.value === 'tangwz'
   const myName = isTangwz ? profileForm.value.name1 : profileForm.value.name2
   if (!myName.trim()) {
@@ -153,12 +163,14 @@ async function saveProfile(): Promise<void> {
     payload.name2 = profileForm.value.name2
     payload.avatar2 = profileForm.value.avatar2
   }
+  profileSaving.value = true
   try {
     await adminSaveCoupleProfile(token.value, payload)
     profileMessage.value = '空间设置已保存，/love 页面即时生效'
-    window.setTimeout(() => (profileMessage.value = ''), 2500)
   } catch (error) {
     profileMessage.value = error instanceof Error ? error.message : '保存失败'
+  } finally {
+    profileSaving.value = false
   }
 }
 
@@ -182,11 +194,21 @@ const dateForm = ref({ title: '', date: '', repeat: false })
 const wishForm = ref('')
 const dateError = ref('')
 const wishError = ref('')
+let listRequestId = 0
+let listRevision = 0
 
-async function loadDatesWishes(): Promise<void> {
-  const [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
-  dates.value = dateList
-  wishes.value = wishList
+async function loadDatesWishes(currentSession = sessionId): Promise<void> {
+  const requestId = ++listRequestId
+  while (currentSession === sessionId && requestId === listRequestId) {
+    const revision = listRevision
+    const [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+    if (currentSession !== sessionId || requestId !== listRequestId) return
+    // 读取期间完成了写入时重新读取，不能用旧快照撤销已经确认的操作。
+    if (revision !== listRevision) continue
+    dates.value = dateList
+    wishes.value = wishList
+    return
+  }
 }
 
 /** 我的纪念日：只管理自己添加的 */
@@ -204,38 +226,55 @@ async function addDate(): Promise<void> {
     if (!dateAdding.value) dateError.value = '名称和日期都要填'
     return
   }
+  const currentSession = sessionId
+  const submitted = { ...dateForm.value }
   dateAdding.value = true
+  dateError.value = ''
   try {
-    await coupleCreateDate(token.value, dateForm.value.title, dateForm.value.date, dateForm.value.repeat)
-    dateForm.value.title = ''
-    dateError.value = ''
-    await loadDatesWishes()
+    await coupleCreateDate(token.value, submitted.title, submitted.date, submitted.repeat)
+    if (currentSession !== sessionId) return
+    if (dateForm.value.title === submitted.title) dateForm.value.title = ''
+    try {
+      await loadDatesWishes(currentSession)
+    } catch {
+      if (currentSession === sessionId) message.value = '纪念日已添加，列表刷新失败，请稍后重新进入管理'
+    }
   } catch (error) {
-    dateError.value = error instanceof Error ? error.message : '添加失败'
+    if (currentSession === sessionId) dateError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
     dateAdding.value = false
   }
 }
 
 async function removeDate(id: number): Promise<void> {
+  const currentSession = sessionId
   try {
     await coupleDeleteDate(token.value, id)
-    await loadDatesWishes()
+    if (currentSession !== sessionId) return
+    ++listRevision
+    dates.value = dates.value.filter((date) => date.id !== id)
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
   }
 }
 
 async function addWish(): Promise<void> {
   if (wishAdding.value || !wishForm.value.trim()) return
+  const currentSession = sessionId
+  const submitted = wishForm.value
   wishAdding.value = true
+  wishError.value = ''
   try {
-    await coupleCreateWish(token.value, wishForm.value)
-    wishForm.value = ''
-    wishError.value = ''
-    await loadDatesWishes()
+    await coupleCreateWish(token.value, submitted)
+    if (currentSession !== sessionId) return
+    if (wishForm.value === submitted) wishForm.value = ''
+    try {
+      await loadDatesWishes(currentSession)
+    } catch {
+      if (currentSession === sessionId) message.value = '心愿已添加，列表刷新失败，请稍后重新进入管理'
+    }
   } catch (error) {
-    wishError.value = error instanceof Error ? error.message : '添加失败'
+    if (currentSession === sessionId) wishError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
     wishAdding.value = false
   }
@@ -243,23 +282,32 @@ async function addWish(): Promise<void> {
 
 async function toggleWish(id: number): Promise<void> {
   if (togglingWishes.value.has(id)) return
+  const currentSession = sessionId
+  const wish = wishes.value.find((item) => item.id === id)
+  if (!wish) return
   togglingWishes.value.add(id)
+  message.value = ''
   try {
     await coupleToggleWish(token.value, id)
-    await loadDatesWishes()
+    if (currentSession !== sessionId) return
+    ++listRevision
+    wishes.value = wishes.value.map((item) => item.id === id ? { ...item, done: !wish.done } : item)
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '操作失败'
+    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '操作失败'
   } finally {
     togglingWishes.value.delete(id)
   }
 }
 
 async function removeWish(id: number): Promise<void> {
+  const currentSession = sessionId
   try {
     await coupleDeleteWish(token.value, id)
-    await loadDatesWishes()
+    if (currentSession !== sessionId) return
+    ++listRevision
+    wishes.value = wishes.value.filter((wish) => wish.id !== id)
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
   }
 }
 
@@ -268,19 +316,24 @@ onMounted(async () => {
     await login(token.value)
   }
 })
+onUnmounted(() => { sessionId++ })
 
 async function login(preset?: string): Promise<void> {
-  const candidate = preset ?? tokenInput.value
+  if (authenticating.value) return
+  const candidate = (preset ?? tokenInput.value).trim()
   if (!candidate) {
     authError.value = '请输入口令'
     return
   }
+  authenticating.value = true
+  const currentSession = ++sessionId
   authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
+    if (currentSession !== sessionId) return
     if (!who) {
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem(AUTHOR_KEY)
+      safeStorage.remove(TOKEN_KEY)
+      safeStorage.remove(AUTHOR_KEY)
       token.value = ''
       author.value = null
       authError.value = '口令不对，再想想'
@@ -288,44 +341,66 @@ async function login(preset?: string): Promise<void> {
     }
     token.value = candidate
     author.value = who
-    localStorage.setItem(TOKEN_KEY, candidate)
-    localStorage.setItem(AUTHOR_KEY, who)
+    safeStorage.set(TOKEN_KEY, candidate)
+    safeStorage.set(AUTHOR_KEY, who)
     const [nextMoments] = await Promise.all([
       coupleListMoments(),
-      loadProfileForm(),
-      loadDatesWishes(),
+      loadProfileForm(currentSession),
+      loadDatesWishes(currentSession),
     ])
+    if (currentSession !== sessionId) return
     moments.value = nextMoments
     loggedIn.value = true
     tokenInput.value = ''
     authError.value = ''
   } catch {
-    authError.value = '服务暂时不可用，稍后再试'
+    if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
+  } finally {
+    authenticating.value = false
   }
 }
 
 function logout(): void {
+  sessionId++
+  listRequestId++
   token.value = ''
   author.value = null
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(AUTHOR_KEY)
+  safeStorage.remove(TOKEN_KEY)
+  safeStorage.remove(AUTHOR_KEY)
   loggedIn.value = false
   moments.value = []
+  dates.value = []
+  wishes.value = []
+  dateForm.value = { title: '', date: '', repeat: false }
+  wishForm.value = ''
   tokenInput.value = ''
+  composerContent.value = ''
+  composerImages.value = []
 }
 
 async function post(): Promise<void> {
-  if (!composerContent.value.trim() && composerImages.value.length === 0) return
+  if (posting.value || imageBusy.value ||
+    (!composerContent.value.trim() && composerImages.value.length === 0)) return
+  const currentSession = sessionId
+  const submittedContent = composerContent.value
+  const submittedImages = [...composerImages.value]
   posting.value = true
   composerError.value = ''
   try {
-    await coupleCreateMoment(token.value, composerContent.value, composerImages.value)
-    composerContent.value = ''
-    composerImages.value = []
-    moments.value = await coupleListMoments()
-    freshMomentId.value = moments.value[0]?.id ?? null
+    await coupleCreateMoment(token.value, submittedContent, submittedImages)
+    if (currentSession !== sessionId) return
+    if (composerContent.value === submittedContent) composerContent.value = ''
+    if (JSON.stringify(composerImages.value) === JSON.stringify(submittedImages)) composerImages.value = []
+    try {
+      const nextMoments = await coupleListMoments()
+      if (currentSession !== sessionId) return
+      moments.value = nextMoments
+      freshMomentId.value = moments.value[0]?.id ?? null
+    } catch {
+      if (currentSession === sessionId) message.value = '动态已发布，列表刷新失败，请稍后重新进入管理'
+    }
   } catch (error) {
-    composerError.value = error instanceof Error ? error.message : '发布失败'
+    if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
     posting.value = false
   }
@@ -375,11 +450,16 @@ function timeAgo(ts: number): string {
           v-model="tokenInput"
           class="field"
           type="password"
+          autocomplete="current-password"
+          aria-label="情侣空间口令"
+          :disabled="authenticating"
           placeholder="我们的口令"
           @keyup.enter="login()"
         />
         <p v-if="authError" class="error" role="alert">{{ authError }}</p>
-        <button class="btn primary" type="button" @click="login()">进入管理</button>
+        <button class="btn primary" type="button" :disabled="authenticating" @click="login()">
+          {{ authenticating ? '登录中…' : '进入管理' }}
+        </button>
       </section>
 
       <!-- 登录后 -->
@@ -394,7 +474,7 @@ function timeAgo(ts: number): string {
           </div>
           <div class="header-actions">
             <RouterLink class="btn ghost" to="/love">去看展示页</RouterLink>
-            <button class="btn ghost" type="button" @click="logout">退出</button>
+            <button class="btn ghost" type="button" :disabled="posting || imageBusy || profileSaving" @click="logout">退出</button>
           </div>
         </header>
 
@@ -443,7 +523,7 @@ function timeAgo(ts: number): string {
           </label>
 
           <div class="settings-actions">
-            <button class="btn primary" type="button" :disabled="posting" @click="saveProfile">
+            <button class="btn primary" type="button" :disabled="profileSaving" @click="saveProfile">
               保存设置
             </button>
             <span v-if="profileMessage" class="profile-message">{{ profileMessage }}</span>
@@ -532,10 +612,10 @@ function timeAgo(ts: number): string {
             </div>
           </div>
           <div class="form-row end">
-            <button class="btn ghost" type="button" :disabled="imageBusy" @click="imageInput?.click()">
+            <button class="btn ghost" type="button" :disabled="imageBusy || posting" @click="imageInput?.click()">
               {{ imageBusy ? '处理中…' : '图片' }}
             </button>
-            <button class="btn primary" type="button" :disabled="posting" @click="post">
+            <button class="btn primary" type="button" :disabled="posting || imageBusy" @click="post">
               发布
             </button>
           </div>

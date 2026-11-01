@@ -37,10 +37,16 @@ const iconMap: Record<string, string> = {
       v-for="(site, index) in siteConfig.sites"
       :key="site.name"
       class="cell enter"
-      :style="{ '--d': `${0.72 + index * 0.06}s` }"
+      :style="{ '--d': `${Math.min(0.48, 0.24 + index * 0.035)}s` }"
     >
       <!-- 站内路由（以 / 开头）用 RouterLink 同页跳转 -->
-      <RouterLink v-if="!site.disabled && site.url.startsWith('/')" class="site-tile" :to="site.url">
+      <RouterLink
+        v-if="!site.disabled && site.url.startsWith('/')"
+        v-tilt
+        class="site-tile spotlight"
+        :to="site.url"
+        :aria-label="site.name"
+      >
         <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
@@ -48,18 +54,27 @@ const iconMap: Record<string, string> = {
       </RouterLink>
       <a
         v-else-if="!site.disabled"
-        class="site-tile"
+        v-tilt
+        class="site-tile spotlight"
         :href="site.url"
         target="_blank"
         rel="noopener"
-        :title="site.name"
+        :aria-label="`${site.name}（在新标签页打开）`"
+        :title="`${site.name}（在新标签页打开）`"
       >
         <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
         <span class="site-name">{{ site.name }}</span>
       </a>
-      <div v-else class="site-tile is-disabled" title="还未上线">
+      <div
+        v-else
+        class="site-tile is-disabled"
+        role="link"
+        aria-disabled="true"
+        :aria-label="`${site.name}（还未上线）`"
+        title="还未上线"
+      >
         <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
           <path :d="iconMap[site.icon] ?? ''" />
         </svg>
@@ -72,8 +87,100 @@ const iconMap: Record<string, string> = {
 <style scoped>
 .sites {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
+  min-width: 0;
+}
+
+.cell {
+  min-width: 0;
+}
+
+/* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
+.site-tile {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 12px 8px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.25),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    0 10px 28px rgba(2, 6, 23, 0.3);
+  color: rgba(255, 255, 255, 0.92);
+  touch-action: manipulation;
+  transform: perspective(680px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition:
+    background 0.25s var(--ease-spring),
+    border-color 0.2s,
+    transform 0.25s var(--ease-spring),
+    box-shadow 0.25s;
+}
+
+/* 图标随磁贴悬停轻轻弹大 */
+.tile-icon {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  transition: transform 0.35s var(--ease-spring);
+}
+
+.site-tile:not(.is-disabled):focus-visible {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.42);
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 4px;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.3),
+    0 16px 36px rgba(2, 6, 23, 0.4);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .site-tile:not(.is-disabled):hover .tile-icon {
+    transform: scale(1.1) translateY(-1px);
+  }
+
+  .site-tile:not(.is-disabled):hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.3);
+    transform: perspective(680px) translateY(-3px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.3),
+      0 16px 36px rgba(2, 6, 23, 0.4);
+  }
+}
+
+.site-tile:not(.is-disabled):active {
+  background: rgba(255, 255, 255, 0.23);
+  transform: perspective(680px) scale(0.97);
+  transition-duration: 0.12s;
+}
+
+.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.site-name {
+  position: relative;
+  z-index: 2;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 540px) {
@@ -92,63 +199,24 @@ const iconMap: Record<string, string> = {
   }
 }
 
-/* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
-.site-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  aspect-ratio: 1;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(20px) saturate(1.5);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.25),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
-    0 10px 28px rgba(2, 6, 23, 0.3);
-  color: rgba(255, 255, 255, 0.92);
-  transition:
-    background 0.25s var(--ease-spring),
-    transform 0.25s var(--ease-spring),
-    box-shadow 0.25s;
+@media (max-width: 359px) {
+  .sites {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-/* 图标随磁贴悬停轻轻弹大 */
-.tile-icon {
-  transition: transform 0.35s var(--ease-spring);
+@media (hover: none), (pointer: coarse) {
+  .site-tile.spotlight::before {
+    opacity: 0;
+  }
 }
 
-.site-tile:not(.is-disabled):hover .tile-icon {
-  transform: scale(1.16) translateY(-1px);
-}
-
-.site-tile:not(.is-disabled):hover {
-  background: rgba(255, 255, 255, 0.22);
-  transform: translateY(-3px);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.3),
-    0 16px 36px rgba(2, 6, 23, 0.4);
-}
-
-.site-tile:not(.is-disabled):active {
-  transform: translateY(-1px) scale(0.98);
-}
-
-.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.site-name {
-  max-width: 100%;
-  padding: 0 10px;
-  font-size: 15px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+@media (prefers-reduced-motion: reduce) {
+  .site-tile,
+  .site-tile:not(.is-disabled):hover,
+  .site-tile:not(.is-disabled):active,
+  .site-tile:not(.is-disabled):hover .tile-icon {
+    transform: none;
+  }
 }
 </style>

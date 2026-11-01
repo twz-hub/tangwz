@@ -1,4 +1,4 @@
-import { fetchJson } from '@/utils'
+import { fetchJson, HttpError } from '@/utils'
 
 /** 后端 API 地址：开发环境 .env.development 指向本地 wrangler dev；留空表示同源 */
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
@@ -11,33 +11,15 @@ interface RequestOptions {
   contentType?: string
 }
 
-/** 带 status 的 API 错误：调用方可用 err.status === 401 判断凭据失效 */
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-function apiError(status: number, data: unknown): ApiError {
-  if (status === 401) return new ApiError(401, '口令或令牌无效')
-  const detail =
-    data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
-      ? data.error
-      : ''
-  return new ApiError(status, detail || `HTTP ${status}`)
-}
+/** 保持调用方的 ApiError 名称，公开读与鉴权写共用同一套 HTTP 错误。 */
+export { HttpError as ApiError }
 
 async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const controller = new AbortController()
-  const timeoutMs = options.timeoutMs ?? 10000
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (options.token) headers.Authorization = `Bearer ${options.token}`
   if (options.body !== undefined) headers['Content-Type'] = options.contentType ?? 'application/json'
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
+    return await fetchJson<T>(`${API_BASE}${path}`, options.timeoutMs ?? 10000, {
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined
@@ -45,18 +27,12 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
         : options.contentType && options.contentType !== 'application/json'
           ? (options.body as BodyInit)
           : JSON.stringify(options.body),
-      signal: controller.signal,
     })
-    const data = await response.json().catch(() => null)
-    if (!response.ok) throw apiError(response.status, data)
-    return data as T
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error('请求超时，请稍后再试')
+    if (error instanceof HttpError && error.status === 401) {
+      throw new HttpError(401, '口令或令牌无效')
     }
     throw error
-  } finally {
-    window.clearTimeout(timer)
   }
 }
 
@@ -73,8 +49,8 @@ export interface DeviceStatus {
   lastSeen: number
 }
 
-export async function fetchDeviceStatus(): Promise<DeviceStatus[]> {
-  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000)
+export async function fetchDeviceStatus(signal?: AbortSignal): Promise<DeviceStatus[]> {
+  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000, { signal })
   return data.devices
 }
 
@@ -98,14 +74,16 @@ export interface PostFull extends PostSummary {
 export async function fetchPosts(
   limit = 20,
   offset = 0,
+  signal?: AbortSignal,
 ): Promise<{ posts: PostSummary[]; hasMore: boolean }> {
   return fetchJson<{ posts: PostSummary[]; hasMore: boolean }>(
     `${API_BASE}/api/posts?limit=${limit}&offset=${offset}`,
     10000,
+    { signal },
   )
 }
 
-export async function fetchPost(slug: string): Promise<{
+export async function fetchPost(slug: string, signal?: AbortSignal): Promise<{
   post: PostFull
   previous: PostSummary | null
   next: PostSummary | null
@@ -117,6 +95,7 @@ export async function fetchPost(slug: string): Promise<{
   }>(
     `${API_BASE}/api/posts/${encodeURIComponent(slug)}`,
     10000,
+    { signal },
   )
 }
 
@@ -186,13 +165,14 @@ export async function adminDeleteGuestbook(token: string, id: number): Promise<v
 
 export type CoupleAuthor = 'tangwz' | 'lixq'
 
-/** 口令校验：有效返回作者身份，无效返回 null */
+/** 无效口令返回 null；网络故障抛错，避免把暂时断网误判成凭据失效。 */
 export async function coupleCheckAuth(token: string): Promise<CoupleAuthor | null> {
   try {
     const data = await requestJson<{ author: CoupleAuthor }>('/api/couple/check', { token })
     return data.author
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) return null
+    throw error
   }
 }
 
@@ -366,10 +346,11 @@ export interface SiteSettings {
 }
 
 /** null 表示没保存过（前端回退到 config 默认值） */
-export async function fetchSiteSettings(): Promise<SiteSettings | null> {
+export async function fetchSiteSettings(signal?: AbortSignal): Promise<SiteSettings | null> {
   const data = await fetchJson<{ settings: SiteSettings | null }>(
     `${API_BASE}/api/site/settings`,
     8000,
+    { signal },
   )
   return data.settings
 }

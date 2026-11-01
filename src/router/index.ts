@@ -28,7 +28,7 @@ export const router = createRouter({
     // 兜底 404：未知路径给一个友好的迷路页
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: '404' } },
   ],
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (_to, _from, savedPosition) => savedPosition ?? { top: 0 },
 })
 
 // 个人主页按实例设置标题；共同主页用 meta.title

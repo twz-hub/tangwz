@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onUnmounted, ref } from 'vue'
 
 import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
@@ -29,20 +29,27 @@ interface DisplayDevice {
   note: string
 }
 
-/** 后端拉到的实时设备；null 表示 API 不可用，回退到 config 静态数据 */
+/** null 表示首次加载，空数组触发 config 静态兜底。 */
 const liveDevices = ref<DeviceStatus[] | null>(null)
+let disposed = false
+const requestController = new AbortController()
 
 async function poll(): Promise<void> {
   try {
-    liveDevices.value = await fetchDeviceStatus()
+    const devices = await fetchDeviceStatus(requestController.signal)
+    if (!disposed) liveDevices.value = devices
   } catch {
     // 服务不可用：置空走 config 静态兜底（不能停在骨架屏）
-    liveDevices.value = []
+    if (!disposed) liveDevices.value = []
   }
 }
 
 // 可暂停的 60s 轮询：后台标签页自动暂停，回前台立即补一次
 usePausableInterval(poll, 60_000)
+onUnmounted(() => {
+  disposed = true
+  requestController.abort()
+})
 
 function lastSeenText(lastSeen: number): string {
   const minutes = Math.max(0, Math.floor((Date.now() - lastSeen) / 60_000))

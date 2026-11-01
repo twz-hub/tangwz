@@ -16,19 +16,36 @@ const markdownRef = ref<HTMLElement>()
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
 let loadId = 0
+let loadController: AbortController | undefined
+let progressFrame: number | undefined
+const copyTimers = new Set<number>()
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
 const defaultImageRender = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   tokens[idx].attrSet('loading', 'lazy')
+  tokens[idx].attrSet('decoding', 'async')
+  tokens[idx].attrSet('tabindex', '0')
+  tokens[idx].attrSet('role', 'button')
+  tokens[idx].attrSet('aria-label', `查看图片：${tokens[idx].content || '文章图片'}`)
   return defaultImageRender
     ? defaultImageRender(tokens, idx, options, env, self)
     : self.renderToken(tokens, idx, options)
 }
 
+const renderedMarkdown = computed(() => post.value ? md.render(post.value.content_md) : '')
+
+function clearCopyTimers(): void {
+  for (const timer of copyTimers) window.clearTimeout(timer)
+  copyTimers.clear()
+}
+
 async function loadPost(slug: string): Promise<void> {
   const id = ++loadId
+  loadController?.abort()
+  loadController = new AbortController()
+  clearCopyTimers()
   loading.value = true
   post.value = null
   errorText.value = ''
@@ -37,7 +54,7 @@ async function loadPost(slug: string): Promise<void> {
   lightbox.value = null
   progress.value = 0
   try {
-    const result = await fetchPost(slug)
+    const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
     post.value = result.post
     prevPost.value = result.previous
@@ -49,7 +66,10 @@ async function loadPost(slug: string): Promise<void> {
   } finally {
     if (id === loadId) loading.value = false
   }
-  if (id === loadId) await decorateCodeBlocks()
+  if (id === loadId) {
+    await decorateCodeBlocks(id)
+    if (id === loadId) queueProgressUpdate()
+  }
 }
 
 /** 上一篇（更新的）/下一篇（更旧的），列表按 created_at DESC */
@@ -60,6 +80,11 @@ watch(
   () => String(route.params.slug ?? ''),
   (slug) => {
     if (slug) void loadPost(slug)
+    else {
+      ++loadId
+      loadController?.abort()
+      lightbox.value = null
+    }
   },
   { immediate: true },
 )
@@ -76,41 +101,53 @@ async function copyText(text: string): Promise<boolean> {
     ta.style.position = 'fixed'
     ta.style.opacity = '0'
     document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand('copy')
-    ta.remove()
-    return ok
+    try {
+      ta.select()
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      ta.remove()
+    }
   }
 }
 
-async function decorateCodeBlocks(): Promise<void> {
+async function decorateCodeBlocks(id: number): Promise<void> {
   await nextTick()
+  if (id !== loadId) return
   markdownRef.value?.querySelectorAll('pre').forEach((pre) => {
     if (pre.querySelector('.code-copy')) return
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'code-copy'
     btn.textContent = '复制'
+    btn.setAttribute('aria-label', '复制代码')
     btn.addEventListener('click', async () => {
       const code = pre.querySelector('code')?.textContent ?? ''
       const ok = await copyText(code)
+      if (id !== loadId) return
       btn.textContent = ok ? '已复制' : '复制失败'
       btn.classList.toggle('is-done', ok)
-      window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
         btn.textContent = '复制'
         btn.classList.remove('is-done')
+        copyTimers.delete(timer)
       }, 1600)
+      copyTimers.add(timer)
     })
     pre.appendChild(btn)
   })
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
-function onMarkdownClick(event: MouseEvent): void {
-  const target = event.target as HTMLElement
-  if (target.tagName !== 'IMG') return
+function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
+  const target = event.target
+  if (!(target instanceof HTMLImageElement)) return
+  if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return
   const src = target.getAttribute('src')
   if (!src) return
+  event.preventDefault()
+  target.focus({ preventScroll: true })
   const images = Array.from(markdownRef.value?.querySelectorAll('img') ?? [])
     .map((img) => img.getAttribute('src'))
     .filter((s): s is string => Boolean(s))
@@ -118,17 +155,26 @@ function onMarkdownClick(event: MouseEvent): void {
 }
 
 // ---------- 阅读进度条：滚到底时恰好满格 ----------
-function onScrollProgress(): void {
-  const doc = document.documentElement
-  const max = doc.scrollHeight - window.innerHeight
-  progress.value = max > 0 ? Math.min(1, window.scrollY / max) : 0
+function queueProgressUpdate(): void {
+  if (progressFrame !== undefined) return
+  progressFrame = window.requestAnimationFrame(() => {
+    progressFrame = undefined
+    const max = document.documentElement.scrollHeight - window.innerHeight
+    progress.value = post.value ? (max > 0 ? Math.max(0, Math.min(1, window.scrollY / max)) : 1) : 0
+  })
 }
 
 onMounted(() => {
-  window.addEventListener('scroll', onScrollProgress, { passive: true })
+  window.addEventListener('scroll', queueProgressUpdate, { passive: true })
+  window.addEventListener('resize', queueProgressUpdate, { passive: true })
 })
 onUnmounted(() => {
-  window.removeEventListener('scroll', onScrollProgress)
+  ++loadId
+  loadController?.abort()
+  clearCopyTimers()
+  window.removeEventListener('scroll', queueProgressUpdate)
+  window.removeEventListener('resize', queueProgressUpdate)
+  if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
 })
 
 function formatDate(ts: number): string {
@@ -174,7 +220,14 @@ const readMinutes = computed(() => {
           </p>
         </header>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
-        <div ref="markdownRef" class="markdown" v-html="md.render(post.content_md)" @click="onMarkdownClick"></div>
+        <div
+          ref="markdownRef"
+          class="markdown"
+          v-html="renderedMarkdown"
+          @click="onMarkdownImage"
+          @keydown="onMarkdownImage"
+          @load.capture="queueProgressUpdate"
+        ></div>
       </article>
 
       <Lightbox
@@ -215,6 +268,7 @@ const readMinutes = computed(() => {
   width: min(760px, 100%);
   margin: 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -236,6 +290,7 @@ const readMinutes = computed(() => {
 }
 
 .post {
+  min-width: 0;
   padding: 32px 36px 38px;
 }
 
@@ -244,6 +299,7 @@ const readMinutes = computed(() => {
   font-weight: 700;
   color: var(--text-strong);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .post-meta {
@@ -254,6 +310,8 @@ const readMinutes = computed(() => {
   color: var(--text-dim);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   gap: 8px;
 }
 
@@ -263,9 +321,11 @@ const readMinutes = computed(() => {
 
 /* ---------- 阅读排版 ---------- */
 .markdown {
+  min-width: 0;
   margin-top: 22px;
   font-size: 15px;
   color: var(--text-normal);
+  overflow-wrap: anywhere;
 }
 
 .markdown :deep(h1),
@@ -333,6 +393,7 @@ const readMinutes = computed(() => {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
   overflow-x: auto;
+  overflow-wrap: normal;
   line-height: 1.7;
 }
 
@@ -382,6 +443,38 @@ const readMinutes = computed(() => {
   max-width: 100%;
   border-radius: 12px;
   cursor: zoom-in;
+}
+
+.markdown :deep(img:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.markdown :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 16px 0;
+}
+
+.markdown :deep(th),
+.markdown :deep(td) {
+  min-width: 96px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: start;
+}
+
+.markdown :deep(th) {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+@media (hover: none) {
+  .markdown :deep(.code-copy) {
+    opacity: 1;
+  }
 }
 
 /* ---------- 上一篇 / 下一篇 ---------- */

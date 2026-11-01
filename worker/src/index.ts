@@ -13,7 +13,7 @@
  *   GET  /api/status               设备在线状态（边缘缓存 30s）
  *   GET  /api/posts                已发布文章列表（分页）
  *   GET  /api/posts/:slug          单篇文章
- *   GET  /api/admin/posts          全部文章（含草稿，Bearer 管理令牌）
+ *   GET  /api/admin/posts          自己的文章（含草稿；管理令牌可读全部）
  *   POST /api/admin/posts          新建/更新文章（按 slug 判定）
  *   DELETE /api/admin/posts/:slug
  *   GET  /api/couple/check         情侣口令校验（返回登录身份）
@@ -160,6 +160,86 @@ const DEFAULT_THRESHOLD = 10 * 60_000
 
 const encoder = new TextEncoder()
 
+class RequestError extends Error {
+  status: number
+
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function readJsonBody<T extends string>(
+  request: Request,
+  stringFields: readonly T[],
+): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
+  const body: unknown = await request.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new RequestError('请求内容必须是 JSON 对象')
+  }
+  const fields = body as Record<string, unknown>
+  for (const key of stringFields) {
+    if (fields[key] !== undefined && typeof fields[key] !== 'string') {
+      throw new RequestError(`${key} 必须是字符串`)
+    }
+  }
+  return fields as Partial<Record<T, string>> & Record<string, unknown>
+}
+
+function pageInteger(value: string | null, fallback: number, min: number, max: number): number {
+  if (value === null || value.trim() === '') return fallback
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.floor(parsed))) : fallback
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function imageBase(env: Env): URL | null {
+  try {
+    const base = new URL(env.PUBLIC_IMG_BASE ?? '')
+    return base.protocol === 'https:' && !base.username && !base.password && !base.search && !base.hash
+      ? base
+      : null
+  } catch {
+    return null
+  }
+}
+
+function momentImages(value: unknown, env: Env): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 4) {
+    throw new RequestError('图片必须是数组，最多 4 张')
+  }
+  return value.map((image: unknown) => {
+    if (typeof image !== 'string') throw new RequestError('图片地址无效')
+    if (image.startsWith('data:')) {
+      if (image.length > 400_000) throw new RequestError('图片过大，请换小一点的')
+      if (!/^data:image\/(?:jpeg|png|gif|webp|avif);base64,[a-z0-9+/=\r\n]+$/i.test(image)) {
+        throw new RequestError('图片格式无效')
+      }
+    } else {
+      let url: URL
+      try {
+        url = new URL(image)
+      } catch {
+        throw new RequestError('图片地址无效')
+      }
+      const base = imageBase(env)
+      if (
+        !base || url.origin !== base.origin || url.username || url.password ||
+        !url.pathname.startsWith(`${base.pathname.replace(/\/+$/, '')}/img/`) || image.length > 2048
+      ) {
+        throw new RequestError('图片地址必须来自本站图床')
+      }
+    }
+    return image
+  })
+}
+
 function corsHeaders(env: Env, request: Request): Record<string, string> {
   const origin = request.headers.get('Origin') ?? ''
   const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
@@ -191,7 +271,7 @@ function json(data: unknown, env: Env, request: Request, status = 200): Response
       'Content-Type': 'application/json; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'Cache-Control': status >= 400 ? 'no-store' : 'no-cache',
+      'Cache-Control': status >= 400 || bearer(request) ? 'no-store' : 'no-cache',
       ...corsHeaders(env, request),
     },
   })
@@ -287,7 +367,8 @@ export default {
     const url = new URL(request.url)
     const path = url.pathname
 
-    // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 1 小时） ----------
+    try {
+    // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 5 分钟） ----------
     if (path === '/sitemap.xml' && request.method === 'GET') {
       const cacheKey = new Request(`${url.origin}/sitemap.xml`, { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
@@ -306,7 +387,7 @@ export default {
         ),
         ...(results ?? []).map(
           (r) =>
-            `  <url><loc>${base}/blog/${r.slug}</loc><lastmod>${new Date(r.updated_at).toISOString().slice(0, 10)}</lastmod><priority>0.6</priority></url>`,
+            `  <url><loc>${base}/blog/${encodeURIComponent(r.slug)}</loc><lastmod>${new Date(r.updated_at).toISOString().slice(0, 10)}</lastmod><priority>0.6</priority></url>`,
         ),
       ]
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${items.join('\n')}\n</urlset>`
@@ -321,7 +402,6 @@ export default {
       return response
     }
 
-    try {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: corsHeaders(env, request) })
       }
@@ -339,9 +419,12 @@ export default {
       const deviceType = idMatch[2] ?? 'pc'
       const deviceName = `${deviceAuthor === 'tangwz' ? 'Tangwz' : 'Lixq'} - ${deviceType === 'pc' ? 'PC' : 'Phone'}`
 
-      const body = (await request.json().catch(() => ({}))) as {
-        battery?: number | null
-        charging?: boolean | null
+      const body: Record<string, unknown> = request.body ? await readJsonBody(request, []) : {}
+      if (
+        (body.battery != null && (typeof body.battery !== 'number' || !Number.isFinite(body.battery))) ||
+        (body.charging != null && typeof body.charging !== 'boolean')
+      ) {
+        return json({ error: '电量必须是数字，充电状态必须是布尔值' }, env, request, 400)
       }
       const battery =
         typeof body.battery === 'number' ? Math.max(0, Math.min(100, Math.round(body.battery))) : null
@@ -393,8 +476,8 @@ export default {
 
     // ---------- 文章列表（仅已发布） ----------
     if (path === '/api/posts' && request.method === 'GET') {
-      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20))
-      const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+      const limit = pageInteger(url.searchParams.get('limit'), 20, 1, 50)
+      const offset = pageInteger(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
       const { results } = await env.DB.prepare(
         `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
          WHERE status = 'published' ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2`,
@@ -421,8 +504,15 @@ export default {
       )
         .bind(slug)
         .first<PostRow>()
-      if (!post || (post.status !== 'published' && !(await hasManageAccess(request, env)))) {
+      if (!post) {
         return json({ error: 'not found' }, env, request, 404)
+      }
+      if (post.status !== 'published') {
+        const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
+        const author = await manageAuthor(request, env)
+        if (!isAdmin && (!author || post.author !== author)) {
+          return json({ error: 'not found' }, env, request, 404)
+        }
       }
       const [previous, next] = post.status === 'published'
         ? await Promise.all([
@@ -443,71 +533,77 @@ export default {
 
     // ---------- 后台：文章管理 ----------
     if (path === '/api/admin/posts' && request.method === 'GET') {
-      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
-      const { results } = await env.DB.prepare(
+      const author = await manageAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
+      const statement = env.DB.prepare(
         `SELECT slug, title, summary, tags, author, status, created_at, updated_at FROM posts
-         ORDER BY updated_at DESC`,
-      ).all<PostRow>()
+         ${isAdmin ? '' : 'WHERE author = ?1'}
+         ORDER BY updated_at DESC, id DESC`,
+      )
+      const { results } = await (isAdmin ? statement : statement.bind(author)).all<PostRow>()
       return json({ posts: results ?? [] }, env, request)
     }
 
     if (path === '/api/admin/posts' && request.method === 'POST') {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        slug?: string
-        title?: string
-        summary?: string
-        content_md?: string
-        tags?: string
-        status?: string
-      } | null
-      if (!body || !body.title?.trim() || !body.content_md?.trim()) {
+      const body = await readJsonBody(request, ['slug', 'title', 'summary', 'content_md', 'tags', 'status'])
+      if (!body.title?.trim() || !body.content_md?.trim()) {
         return json({ error: 'title 和 content_md 必填' }, env, request, 400)
       }
       // 正文内嵌图片 data URL 时会变大，D1 单行上限 2MB，留余量
-      if (body.content_md.length > 1_500_000) {
+      if (encoder.encode(body.content_md).byteLength > 1_500_000) {
         return json({ error: '正文过大，请减少或压缩图片' }, env, request, 400)
+      }
+      if (body.title.length > 200 || (body.summary?.length ?? 0) > 2000 || (body.tags?.length ?? 0) > 1000) {
+        return json({ error: '标题、摘要或标签过长' }, env, request, 400)
+      }
+      if (body.status !== undefined && body.status !== 'draft' && body.status !== 'published') {
+        return json({ error: '文章状态无效' }, env, request, 400)
       }
       const author = await manageAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const wantedSlug = body.slug?.trim() ?? ''
       let slug = (wantedSlug || slugify(body.title)).toLowerCase()
-      if (!/^[a-z0-9-]+$/.test(slug)) {
+      if (!/^[a-z0-9-]{1,200}$/.test(slug)) {
         return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
-      }
-      // 自动生成的 slug 撞车时加随机尾缀，避免 upsert 语义覆盖掉旧文
-      if (!wantedSlug) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const clash = await env.DB.prepare('SELECT id FROM posts WHERE slug = ?1')
-            .bind(slug)
-            .first<{ id: number }>()
-          if (!clash) break
-          slug = `${slug}-${Math.random().toString(36).slice(2, 6)}`
-        }
       }
       const status = body.status === 'draft' ? 'draft' : 'published'
       const summary = body.summary?.trim() ?? ''
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
 
-      const existing = await env.DB.prepare('SELECT id, author FROM posts WHERE slug = ?1').bind(slug).first<{ id: number; author: string }>()
+      const existing = wantedSlug
+        ? await env.DB.prepare('SELECT id, author FROM posts WHERE slug = ?1').bind(slug).first<{ id: number; author: string }>()
+        : null
       if (existing && existing.author !== author) {
         return json({ error: '只能管理自己的文章' }, env, request, 403)
       }
       if (existing) {
         await env.DB.prepare(
           `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
-           WHERE slug = ?7`,
+           WHERE slug = ?7 AND author = ?8`,
         )
-          .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug)
+          .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug, author)
           .run()
       } else {
-        await env.DB.prepare(
-          `INSERT INTO posts (slug, title, summary, content_md, tags, status, author, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
-        )
-          .bind(slug, body.title.trim(), summary, body.content_md, tags, status, author, now)
-          .run()
+        const baseSlug = slug.slice(0, 190)
+        let inserted = false
+        for (let attempt = 0; attempt < (wantedSlug ? 1 : 4); attempt++) {
+          if (attempt > 0) slug = `${baseSlug}-${crypto.randomUUID().slice(0, 8)}`
+          const result = await env.DB.prepare(
+            `INSERT INTO posts (slug, title, summary, content_md, tags, status, author, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+             ON CONFLICT(slug) DO NOTHING`,
+          )
+            .bind(slug, body.title.trim(), summary, body.content_md, tags, status, author, now)
+            .run()
+          if (result.meta.changes > 0) {
+            inserted = true
+            break
+          }
+        }
+        if (!inserted) return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
       }
       invalidateSitemap(request, ctx)
       return json({ ok: true, slug }, env, request)
@@ -534,11 +630,27 @@ export default {
       return json({ post }, env, request)
     }
     if (adminSlugMatch && request.method === 'DELETE') {
-      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      const token = bearer(request)
+      const isAdmin = token ? await tokenEquals(token, env.ADMIN_TOKEN) : false
+      const author = await manageAuthor(request, env)
+      if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const slug = decodePathSegment(adminSlugMatch[1])
       if (slug === null) return json({ error: 'not found' }, env, request, 404)
-      await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
-      invalidateSitemap(request, ctx)
+
+      if (!isAdmin) {
+        const post = await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1')
+          .bind(slug)
+          .first<{ author: string }>()
+        if (!post) return json({ error: 'not found' }, env, request, 404)
+        if (post.author !== author) return json({ error: '只能管理自己的文章' }, env, request, 403)
+      }
+
+      const deleted = isAdmin
+        ? await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
+        : await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND author = ?2')
+            .bind(slug, author)
+            .run()
+      if (deleted.meta.changes > 0) invalidateSitemap(request, ctx)
       return json({ ok: true }, env, request)
     }
 
@@ -560,57 +672,36 @@ export default {
     if (path === '/api/couple/profile' && request.method === 'PUT') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        name1?: string
-        name2?: string
-        avatar1?: string
-        avatar2?: string
-        anniversary?: string
-        quotes?: string
-      } | null
-      if (!body) return json({ error: 'invalid body' }, env, request, 400)
+      const body = await readJsonBody(request, ['name1', 'name2', 'avatar1', 'avatar2', 'anniversary', 'quotes'])
       // data URL 体积保护：超过约 300KB 拒绝
       for (const key of ['avatar1', 'avatar2'] as const) {
         if ((body[key]?.length ?? 0) > 400_000) {
           return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
         }
       }
-      if (body.anniversary !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(body.anniversary.trim())) {
+      if (body.anniversary?.trim() && !isCalendarDate(body.anniversary.trim())) {
         return json({ error: '纪念日格式应为 YYYY-MM-DD' }, env, request, 400)
       }
-      // 字段级归属：名字/头像各自只能写自己的（槽位 1=Tangwz，2=Lixq），纪念日/情话共同维护
-      const existing = await env.DB.prepare(
-        'SELECT name1, name2, avatar1, avatar2, anniversary, quotes FROM couple_profile WHERE id = 1',
-      ).first<CoupleProfileRow>()
-      const next = {
-        name1: author === 'tangwz' && body.name1 !== undefined
-          ? body.name1
-          : existing?.name1 ?? '',
-        name2: author === 'lixq' && body.name2 !== undefined
-          ? body.name2
-          : existing?.name2 ?? '',
-        avatar1: author === 'tangwz' && body.avatar1 !== undefined
-          ? body.avatar1
-          : existing?.avatar1 ?? '',
-        avatar2: author === 'lixq' && body.avatar2 !== undefined
-          ? body.avatar2
-          : existing?.avatar2 ?? '',
-        anniversary: body.anniversary !== undefined ? body.anniversary : existing?.anniversary ?? '',
-        quotes: body.quotes !== undefined ? body.quotes : existing?.quotes ?? '',
+      if ((body.name1?.length ?? 0) > 50 || (body.name2?.length ?? 0) > 50 || (body.quotes?.length ?? 0) > 20_000) {
+        return json({ error: '名字或情话过长' }, env, request, 400)
       }
+      // 字段级归属：名字/头像各自只能写自己的（槽位 1=Tangwz，2=Lixq），纪念日/情话共同维护
+      // null 表示不更新；SQL 直接保留当前值，避免两人同时保存互相覆盖。
       await env.DB.prepare(
         `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+         VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
          ON CONFLICT(id) DO UPDATE SET
-           name1 = ?1, name2 = ?2, avatar1 = ?3, avatar2 = ?4, anniversary = ?5, quotes = ?6`,
+           name1 = COALESCE(?1, name1), name2 = COALESCE(?2, name2),
+           avatar1 = COALESCE(?3, avatar1), avatar2 = COALESCE(?4, avatar2),
+           anniversary = COALESCE(?5, anniversary), quotes = COALESCE(?6, quotes)`,
       )
         .bind(
-          next.name1.trim(),
-          next.name2.trim(),
-          next.avatar1.trim(),
-          next.avatar2.trim(),
-          next.anniversary.trim(),
-          next.quotes.trim(),
+          author === 'tangwz' ? body.name1?.trim() ?? null : null,
+          author === 'lixq' ? body.name2?.trim() ?? null : null,
+          author === 'tangwz' ? body.avatar1?.trim() ?? null : null,
+          author === 'lixq' ? body.avatar2?.trim() ?? null : null,
+          body.anniversary?.trim() ?? null,
+          body.quotes?.trim() ?? null,
         )
         .run()
       return json({ ok: true }, env, request)
@@ -619,12 +710,8 @@ export default {
     // ---------- 情侣动态：读公开，写入作者 = 令牌身份 ----------
     if (path === '/api/couple/moments' && request.method === 'GET') {
       // 分页：?limit=20&before_id=<上一页最后一条id>；不带参数保持旧行为（最近 200 条）
-      const limitParam = Number(url.searchParams.get('limit') ?? '')
-      const beforeParam = Number(url.searchParams.get('before_id') ?? '')
-      const limit =
-        Number.isFinite(limitParam) && limitParam > 0 ? Math.min(100, Math.floor(limitParam)) : 200
-      const beforeId =
-        Number.isFinite(beforeParam) && beforeParam > 0 ? Math.floor(beforeParam) : null
+      const limit = pageInteger(url.searchParams.get('limit'), 200, 1, 100)
+      const beforeId = pageInteger(url.searchParams.get('before_id'), 0, 0, Number.MAX_SAFE_INTEGER)
       const { results } = await env.DB.prepare(
         beforeId
           ? 'SELECT id, author, content, images, created_at FROM couple_moments WHERE id < ?1 ORDER BY id DESC LIMIT ?2'
@@ -650,21 +737,11 @@ export default {
     if (path === '/api/couple/moments' && request.method === 'POST') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        content?: string
-        images?: unknown
-      } | null
-      const content = (body?.content ?? '').trim().slice(0, 500)
-      if (!content && (!Array.isArray(body?.images) || body.images.length === 0)) {
+      const body = await readJsonBody(request, ['content'])
+      const content = (body.content ?? '').trim().slice(0, 500)
+      const images = momentImages(body.images, env)
+      if (!content && images.length === 0) {
         return json({ error: '内容和图片至少要有一样' }, env, request, 400)
-      }
-      // 图片：data URL 数组，最多 4 张、每张 ≤400KB（前端已压缩，这里兜底）
-      const rawImages = Array.isArray(body?.images) ? body.images : []
-      const images = rawImages
-        .filter((v): v is string => typeof v === 'string' && v.startsWith('data:image/'))
-        .slice(0, 4)
-      if (images.some((v) => v.length > 400_000)) {
-        return json({ error: '图片过大，请换小一点的' }, env, request, 400)
       }
       const result = await env.DB.prepare(
         'INSERT INTO couple_moments (author, content, images, created_at) VALUES (?1, ?2, ?3, ?4)',
@@ -704,12 +781,8 @@ export default {
     if (path === '/api/couple/dates' && request.method === 'POST') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as {
-        title?: string
-        date?: string
-        repeat?: boolean
-      } | null
-      if (!body || !body.title?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '')) {
+      const body = await readJsonBody(request, ['title', 'date'])
+      if (!body.title?.trim() || !isCalendarDate(body.date ?? '') || (body.repeat !== undefined && typeof body.repeat !== 'boolean')) {
         return json({ error: '标题和日期（YYYY-MM-DD）必填' }, env, request, 400)
       }
       const result = await env.DB.prepare(
@@ -748,8 +821,8 @@ export default {
     if (path === '/api/couple/wishes' && request.method === 'POST') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as { content?: string } | null
-      const content = (body?.content ?? '').trim().slice(0, 100)
+      const body = await readJsonBody(request, ['content'])
+      const content = (body.content ?? '').trim().slice(0, 100)
       if (!content) return json({ error: 'content 必填' }, env, request, 400)
       const result = await env.DB.prepare(
         'INSERT INTO couple_wishes (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
@@ -769,8 +842,8 @@ export default {
         .first<CoupleWishRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('UPDATE couple_wishes SET done = ?1 WHERE id = ?2')
-        .bind(row.done === 1 ? 0 : 1, id)
+      await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
+        .bind(id, author)
         .run()
       return json({ ok: true }, env, request)
     }
@@ -804,8 +877,8 @@ export default {
     if (path === '/api/couple/todos' && request.method === 'POST') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = (await request.json().catch(() => null)) as { content?: string } | null
-      const content = (body?.content ?? '').trim().slice(0, 100)
+      const body = await readJsonBody(request, ['content'])
+      const content = (body.content ?? '').trim().slice(0, 100)
       if (!content) return json({ error: 'content 必填' }, env, request, 400)
       const result = await env.DB.prepare(
         'INSERT INTO couple_todos (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
@@ -825,8 +898,8 @@ export default {
         .first<CoupleTodoRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('UPDATE couple_todos SET done = ?1 WHERE id = ?2')
-        .bind(row.done === 1 ? 0 : 1, id)
+      await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
+        .bind(id, author)
         .run()
       return json({ ok: true }, env, request)
     }
@@ -846,36 +919,33 @@ export default {
     // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
     if (path === '/api/guestbook' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        'SELECT id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC LIMIT 200',
+        'SELECT id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC, id DESC LIMIT 200',
       ).all<GuestbookRow>()
       return json({ messages: results ?? [] }, env, request)
     }
 
     if (path === '/api/guestbook' && request.method === 'POST') {
-      const body = (await request.json().catch(() => null)) as {
-        nickname?: string
-        content?: string
-      } | null
-      const nickname = (body?.nickname ?? '').trim().slice(0, 20) || '匿名'
-      const content = (body?.content ?? '').trim().slice(0, 500)
+      const body = await readJsonBody(request, ['nickname', 'content'])
+      const nickname = (body.nickname ?? '').trim().slice(0, 20) || '匿名'
+      const content = (body.content ?? '').trim().slice(0, 500)
       if (!content) return json({ error: '内容不能为空' }, env, request, 400)
 
       // 每个 IP 60 秒只能留一条，防灌水
       const ip = request.headers.get('CF-Connecting-IP') ?? 'local'
-      const recent = await env.DB.prepare(
-        'SELECT created_at FROM guestbook WHERE ip = ?1 ORDER BY created_at DESC LIMIT 1',
+      const now = Date.now()
+      // 检查与写入放在同一条语句，防止两个并发请求同时通过频控。
+      const inserted = await env.DB.prepare(
+        `INSERT INTO guestbook (nickname, content, ip, created_at)
+         SELECT ?1, ?2, ?3, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?5)`,
       )
-        .bind(ip)
-        .first<{ created_at: number }>()
-      if (recent && Date.now() - recent.created_at < 60_000) {
-        return json({ error: '发布太频繁啦，喝口水休息一下' }, env, request, 429)
-      }
-
-      await env.DB.prepare(
-        'INSERT INTO guestbook (nickname, content, ip, created_at) VALUES (?1, ?2, ?3, ?4)',
-      )
-        .bind(nickname, content, ip, Date.now())
+        .bind(nickname, content, ip, now, now - 60_000)
         .run()
+      if (inserted.meta.changes === 0) {
+        const response = json({ error: '发布太频繁啦，喝口水休息一下' }, env, request, 429)
+        response.headers.set('Retry-After', '60')
+        return response
+      }
       return json({ ok: true }, env, request)
     }
 
@@ -904,15 +974,7 @@ export default {
       if (!isAdmin && !author) {
         return json({ error: 'unauthorized' }, env, request, 401)
       }
-      const body = (await request.json().catch(() => null)) as {
-        tangwz_avatar?: string
-        lixq_avatar?: string
-        tangwz_city?: string
-        lixq_city?: string
-        notice?: string
-        now_text?: string
-      } | null
-      if (!body) return json({ error: 'invalid body' }, env, request, 400)
+      const body = await readJsonBody(request, ['tangwz_avatar', 'lixq_avatar', 'tangwz_city', 'lixq_city', 'notice', 'now_text'])
       // data URL 体积保护：超过约 300KB 拒绝
       for (const key of ['tangwz_avatar', 'lixq_avatar'] as const) {
         if ((body[key]?.length ?? 0) > 400_000) {
@@ -925,41 +987,27 @@ export default {
           return json({ error: '城市名太长了' }, env, request, 400)
         }
       }
+      if ((body.notice?.length ?? 0) > 5000 || (body.now_text?.length ?? 0) > 5000) {
+        return json({ error: '公告或此刻内容过长' }, env, request, 400)
+      }
       const canTangwz = isAdmin || author === 'tangwz'
       const canLixq = isAdmin || author === 'lixq'
       // 部分更新：只写有权限且已提交的字段，其余保留库中现值
-      const existing = await env.DB.prepare(
-        'SELECT tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text FROM site_settings WHERE id = 1',
-      ).first<SiteSettingsRow>()
-      const next = {
-        tangwz_avatar: canTangwz && body.tangwz_avatar !== undefined
-          ? body.tangwz_avatar.trim()
-          : existing?.tangwz_avatar ?? '',
-        lixq_avatar: canLixq && body.lixq_avatar !== undefined
-          ? body.lixq_avatar.trim()
-          : existing?.lixq_avatar ?? '',
-        tangwz_city: canTangwz && body.tangwz_city !== undefined
-          ? body.tangwz_city.trim()
-          : existing?.tangwz_city ?? '',
-        lixq_city: canLixq && body.lixq_city !== undefined
-          ? body.lixq_city.trim()
-          : existing?.lixq_city ?? '',
-        notice: body.notice !== undefined ? body.notice : existing?.notice ?? '',
-        now_text: body.now_text !== undefined ? body.now_text : existing?.now_text ?? '',
-      }
       await env.DB.prepare(
         `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+         VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
          ON CONFLICT(id) DO UPDATE SET
-           tangwz_avatar = ?1, lixq_avatar = ?2, tangwz_city = ?3, lixq_city = ?4, notice = ?5, now_text = ?6`,
+           tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar),
+           tangwz_city = COALESCE(?3, tangwz_city), lixq_city = COALESCE(?4, lixq_city),
+           notice = COALESCE(?5, notice), now_text = COALESCE(?6, now_text)`,
       )
         .bind(
-          next.tangwz_avatar.trim(),
-          next.lixq_avatar.trim(),
-          next.tangwz_city.trim(),
-          next.lixq_city.trim(),
-          next.notice.trim(),
-          next.now_text.trim(),
+          canTangwz ? body.tangwz_avatar?.trim() ?? null : null,
+          canLixq ? body.lixq_avatar?.trim() ?? null : null,
+          canTangwz ? body.tangwz_city?.trim() ?? null : null,
+          canLixq ? body.lixq_city?.trim() ?? null : null,
+          body.notice?.trim() ?? null,
+          body.now_text?.trim() ?? null,
         )
         .run()
       return json({ ok: true }, env, request)
@@ -969,12 +1017,18 @@ export default {
     if (path === '/api/upload' && request.method === 'POST') {
       const author = await manageAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
-      if (!env.IMAGES) {
+      const base = imageBase(env)
+      if (!env.IMAGES || !base) {
         return json({ error: '图床未启用' }, env, request, 503)
       }
-      const contentType = request.headers.get('Content-Type') ?? ''
-      if (!contentType.startsWith('image/')) {
-        return json({ error: '只接受图片' }, env, request, 400)
+      const contentType = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase()
+      const extensions: Record<string, string> = {
+        'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif',
+        'image/webp': 'webp', 'image/avif': 'avif',
+      }
+      const ext = extensions[contentType]
+      if (!ext) {
+        return json({ error: '只接受 JPEG、PNG、GIF、WebP 或 AVIF 图片' }, env, request, 400)
       }
       const body = await request.arrayBuffer()
       if (body.byteLength === 0) return json({ error: '空文件' }, env, request, 400)
@@ -987,7 +1041,6 @@ export default {
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('')
         .slice(0, 32)
-      const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg'
       const key = `img/${hash}.${ext}`
       const exists = await env.IMAGES.head(key)
       if (!exists) {
@@ -998,12 +1051,14 @@ export default {
           },
         })
       }
-      const base = (env.PUBLIC_IMG_BASE ?? '').replace(/\/+$/, '')
-      return json({ url: `${base}/${key}` }, env, request)
+      return json({ url: `${base.href.replace(/\/+$/, '')}/${key}` }, env, request)
     }
 
       return json({ error: 'not found' }, env, request, 404)
     } catch (error) {
+      if (error instanceof RequestError) {
+        return json({ error: error.message }, env, request, error.status)
+      }
       console.error('Unhandled API error', error)
       return json({ error: '服务暂时不可用' }, env, request, 500)
     }

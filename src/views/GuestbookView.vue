@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -10,11 +10,23 @@ import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
+const refreshing = ref(false)
 
-const nickname = ref(localStorage.getItem('tangwz:gb-nick') ?? '')
+function savedNickname(): string {
+  try {
+    return localStorage.getItem('tangwz:gb-nick') ?? ''
+  } catch {
+    return ''
+  }
+}
+
+const nickname = ref(savedNickname())
 const content = ref('')
 const posting = ref(false)
 const composerError = ref('')
+const composerSuccess = ref('')
+let disposed = false
+let loadId = 0
 /** 刚发布成功的留言 id：列表里高亮一次 */
 const freshId = ref<number | null>(null)
 
@@ -30,34 +42,68 @@ usePausableInterval(() => {
   now.value = new Date()
 }, 60_000)
 
-onMounted(async () => {
+async function loadMessages(): Promise<boolean> {
+  const id = ++loadId
+  loading.value = messages.value.length === 0
+  refreshing.value = true
   try {
-    messages.value = await fetchGuestbook()
+    const result = await fetchGuestbook()
+    if (disposed || id !== loadId) return false
+    messages.value = result
+    loadFailed.value = false
+    return true
   } catch {
-    loadFailed.value = true
+    if (!disposed && id === loadId) loadFailed.value = true
+    return false
   } finally {
-    loading.value = false
+    if (!disposed && id === loadId) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
+}
+
+onMounted(() => void loadMessages())
+onUnmounted(() => {
+  disposed = true
+  ++loadId
 })
 
 async function submit(): Promise<void> {
+  if (posting.value) return
+  composerSuccess.value = ''
   if (!content.value.trim()) {
     composerError.value = '写点什么再发布吧'
     return
   }
   posting.value = true
   composerError.value = ''
+  const submittedContent = content.value
+  const submittedNickname = nickname.value.trim()
+  const previousIds = new Set(messages.value.map((message) => message.id))
   try {
-    await postGuestbook(nickname.value, content.value)
-    content.value = ''
-    // 记住昵称，下次路过不用再填
-    localStorage.setItem('tangwz:gb-nick', nickname.value.trim())
-    messages.value = await fetchGuestbook()
-    freshId.value = messages.value[0]?.id ?? null
+    await postGuestbook(submittedNickname, submittedContent)
+    if (disposed) return
+    if (content.value === submittedContent) content.value = ''
+    composerSuccess.value = '留言已发布'
+    try {
+      localStorage.setItem('tangwz:gb-nick', submittedNickname)
+    } catch {
+      /* 禁用本地存储不影响发布结果。 */
+    }
+    if (await loadMessages()) {
+      freshId.value = messages.value.find((message) =>
+        !previousIds.has(message.id) &&
+        message.content === submittedContent.trim() &&
+        message.nickname === (submittedNickname || '匿名'),
+      )?.id ?? null
+    } else if (!disposed) {
+      composerSuccess.value = '留言已发布，列表暂未刷新。'
+    }
   } catch (error) {
-    composerError.value = error instanceof Error ? error.message : '发布失败'
+    if (!disposed) composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
-    posting.value = false
+    if (!disposed) posting.value = false
   }
 }
 
@@ -83,7 +129,7 @@ function timeAgo(ts: number): string {
       </header>
 
       <!-- 发布 -->
-      <section class="composer glass enter" style="--d: 0.16s">
+      <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
         <textarea
           v-model="content"
           class="field"
@@ -104,19 +150,23 @@ function timeAgo(ts: number): string {
           />
           <span class="count">{{ content.length }}/500</span>
           <button class="btn primary" type="button" :disabled="posting" @click="submit">
-            发布留言
+            {{ posting ? '发布中…' : '发布留言' }}
           </button>
         </div>
         <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
+        <p v-if="composerSuccess" class="success" role="status">{{ composerSuccess }}</p>
       </section>
 
       <!-- 留言墙 -->
-      <section v-reveal class="wall glass">
+      <section v-reveal class="wall glass" :aria-busy="refreshing">
         <h2 class="wall-title">全部留言（{{ messages.length }}）</h2>
         <p v-if="loading" class="empty">加载中…</p>
-        <p v-else-if="loadFailed" class="empty">留言加载失败，稍后再来看看。</p>
-        <EmptyState v-else-if="messages.length === 0" text="还没有留言，来做第一个吧" />
-        <ul v-else class="message-list">
+        <div v-if="!loading && loadFailed" class="empty" role="alert">
+          {{ messages.length ? '留言刷新失败。' : '留言加载失败。' }}
+          <button class="retry-btn" type="button" :disabled="refreshing" @click="loadMessages">重试</button>
+        </div>
+        <EmptyState v-if="!loading && !loadFailed && messages.length === 0" text="还没有留言，来做第一个吧" />
+        <ul v-if="messages.length > 0" class="message-list">
           <li
             v-for="(message, i) in messages"
             :key="message.id"
@@ -261,6 +311,20 @@ textarea.field {
   font-size: 13px;
 }
 
+.success {
+  color: var(--success);
+  font-size: 13px;
+}
+
+.retry-btn {
+  border: none;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .wall {
   padding: 22px 26px;
   display: grid;
@@ -303,6 +367,8 @@ textarea.field {
 .message-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   gap: 10px;
 }
 

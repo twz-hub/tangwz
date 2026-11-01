@@ -1,0 +1,390 @@
+import assert from 'node:assert/strict'
+import { timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+
+import worker from '../worker/src/index.ts'
+
+// Node has Web Crypto, but this constant-time helper is a Workers extension.
+Object.defineProperty(crypto.subtle, 'timingSafeEqual', {
+  value: (a, b) => timingSafeEqual(new Uint8Array(a), new Uint8Array(b)),
+  configurable: true,
+})
+globalThis.caches = {
+  default: {
+    async match() { return undefined },
+    async put() {},
+    async delete() { return true },
+  },
+}
+
+const schema = readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8')
+const indexMigration = readFileSync(new URL('../worker/migrations/0003_query_indexes.sql', import.meta.url), 'utf8')
+
+function fixture(t, gatedSelect) {
+  const sqlite = new DatabaseSync(':memory:')
+  sqlite.exec(schema)
+  t.after(() => sqlite.close())
+  let releaseReads
+  let waiting = 0
+  const readGate = new Promise((resolve) => { releaseReads = resolve })
+  const DB = {
+    prepare(sql) {
+      let parameters = {}
+      return {
+        bind(...args) {
+          parameters = Object.fromEntries(args.map((value, i) => [`?${i + 1}`, value]))
+          return this
+        },
+        async first() {
+          const row = sqlite.prepare(sql).get(parameters) ?? null
+          // Hold both old read-modify-write snapshots to make lost updates deterministic.
+          if (gatedSelect?.test(sql)) {
+            if (++waiting === 2) releaseReads()
+            await readGate
+          }
+          return row
+        },
+        async all() {
+          return { results: sqlite.prepare(sql).all(parameters), success: true }
+        },
+        async run() {
+          const result = sqlite.prepare(sql).run(parameters)
+          return {
+            success: true,
+            meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) },
+          }
+        },
+      }
+    },
+  }
+  const env = {
+    DB,
+    ALLOWED_ORIGINS: 'https://site.test',
+    ADMIN_TOKEN: 'test-admin',
+    TANGWZ_TOKEN: 'test-tangwz',
+    LIXQ_TOKEN: 'test-lixq',
+    DEVICE_TOKENS: 'tangwz-pc:test-device',
+    PUBLIC_IMG_BASE: 'https://images.test/gallery',
+  }
+  async function request(path, { method = 'GET', body, token, headers = {} } = {}) {
+    const pending = []
+    const response = await worker.fetch(new Request(`https://api.test${path}`, {
+      method,
+      headers: {
+        Origin: 'https://site.test',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    }), env, { waitUntil: (promise) => pending.push(promise) })
+    await Promise.all(pending)
+    return response
+  }
+  return { sqlite, env, request }
+}
+
+function seedPost(sqlite, slug, author = 'tangwz', status = 'published', createdAt = 1) {
+  sqlite.prepare(
+    'INSERT INTO posts (slug, title, content_md, author, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(slug, slug, 'Example body', author, status, createdAt, createdAt)
+}
+
+test('invalid JSON shapes and field types return 400 without writes', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const cases = [
+    ['/api/guestbook', { content: 42 }],
+    ['/api/guestbook', []],
+    ['/api/admin/posts', { title: 42, content_md: 'body' }],
+    ['/api/couple/moments', { content: {} }],
+    ['/api/couple/wishes', { content: false }],
+    ['/api/couple/todos', { content: ['todo'] }],
+    ['/api/couple/dates', { title: 'date', date: 123 }],
+    ['/api/couple/profile', { avatar1: null }, 'PUT'],
+    ['/api/site/settings', { tangwz_city: 42 }, 'PUT'],
+  ]
+  for (const [path, body, method = 'POST'] of cases) {
+    const response = await request(path, { method, body, token: 'test-tangwz' })
+    assert.equal(response.status, 400, path)
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://site.test')
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+})
+
+test('post pagination normalizes fractional and non-finite parameters', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'first', 'tangwz', 'published', 1)
+  seedPost(sqlite, 'second', 'tangwz', 'published', 2)
+  seedPost(sqlite, 'third', 'tangwz', 'published', 3)
+  const fractional = await request('/api/posts?limit=1.9&offset=1.2')
+  assert.equal(fractional.status, 200)
+  assert.deepEqual((await fractional.json()).posts.map((p) => p.slug), ['second'])
+  const infinite = await request('/api/posts?limit=Infinity&offset=Infinity')
+  assert.equal(infinite.status, 200)
+  assert.equal((await infinite.json()).posts.length, 3)
+})
+
+test('heartbeat keeps the optional-body contract and validates supplied battery data', async (t) => {
+  const { request, sqlite } = fixture(t)
+  assert.equal((await request('/api/heartbeat', { method: 'POST', token: 'test-device' })).status, 200)
+  assert.equal(sqlite.prepare('SELECT battery FROM devices').get().battery, null)
+  assert.equal((await request('/api/heartbeat', {
+    method: 'POST', token: 'test-device', body: { battery: 101.8, charging: true },
+  })).status, 200)
+  assert.equal(sqlite.prepare('SELECT battery FROM devices').get().battery, 100)
+  assert.equal((await request('/api/heartbeat', {
+    method: 'POST', token: 'test-device', body: { battery: '100' },
+  })).status, 400)
+})
+
+test('CORS still supports PUT and never reflects an unrelated origin', async (t) => {
+  const { request } = fixture(t)
+  const allowed = await request('/api/couple/profile', { method: 'OPTIONS' })
+  assert.equal(allowed.status, 204)
+  assert.ok(allowed.headers.get('Access-Control-Allow-Methods').split(',').includes('PUT'))
+  const denied = await request('/api/couple/profile', { method: 'OPTIONS', headers: { Origin: 'https://unrelated.test' } })
+  assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null)
+})
+
+test('draft content stays private on both article routes', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'private', 'lixq', 'draft')
+  assert.equal((await request('/api/posts/private')).status, 404)
+  assert.equal((await request('/api/posts/private', { token: 'test-tangwz' })).status, 404)
+  assert.equal((await request('/api/admin/posts/private', { token: 'test-tangwz' })).status, 403)
+  for (const token of ['test-lixq', 'test-admin']) {
+    const response = await request('/api/posts/private', { token })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  }
+})
+
+test('admin listing filters every author at the server while retaining the admin overview', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'tangwz-draft', 'tangwz', 'draft', 1)
+  seedPost(sqlite, 'lixq-draft', 'lixq', 'draft', 2)
+  seedPost(sqlite, 'tangwz-public', 'tangwz', 'published', 3)
+  seedPost(sqlite, 'lixq-public', 'lixq', 'published', 4)
+  assert.equal((await request('/api/admin/posts')).status, 401)
+  assert.equal((await request('/api/admin/posts', { token: 'wrong-token' })).status, 401)
+  for (const author of ['tangwz', 'lixq']) {
+    const response = await request('/api/admin/posts', { token: `test-${author}` })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    const { posts } = await response.json()
+    assert.equal(posts.length, 2)
+    assert.ok(posts.every((post) => post.author === author))
+    assert.deepEqual(new Set(posts.map((post) => post.status)), new Set(['draft', 'published']))
+  }
+  const admin = await request('/api/admin/posts', { token: 'test-admin' })
+  assert.equal(admin.status, 200)
+  assert.equal((await admin.json()).posts.length, 4)
+})
+
+test('existing delete ownership rule and admin override remain intact', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'owned-by-lixq', 'lixq')
+  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz' })).status, 403)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
+  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-admin' })).status, 200)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 0)
+})
+
+test('UTF-8 body limit counts Chinese bytes, not JavaScript characters', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const response = await request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { title: 'Large body', content_md: '\u4e2d'.repeat(500_001) },
+  })
+  assert.equal(response.status, 400)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 0)
+})
+
+test('simultaneous automatic slugs create separate posts and never overwrite', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const responses = await Promise.all(['first body', 'second body'].map((content_md) =>
+    request('/api/admin/posts', {
+      method: 'POST', token: 'test-tangwz',
+      body: { title: 'Same title', content_md },
+    }),
+  ))
+  assert.deepEqual(responses.map((r) => r.status), [200, 200])
+  const posts = sqlite.prepare('SELECT slug, content_md FROM posts').all()
+  assert.equal(posts.length, 2)
+  assert.equal(new Set(posts.map((post) => post.slug)).size, 2)
+  assert.deepEqual(new Set(posts.map((post) => post.content_md)), new Set(['first body', 'second body']))
+})
+
+test('moment pictures preserve inline data and configured R2 URLs', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const images = ['data:image/jpeg;base64,aGVsbG8=', 'https://images.test/gallery/img/photo.jpg']
+  const response = await request('/api/couple/moments', {
+    method: 'POST', token: 'test-tangwz', body: { content: '', images },
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(JSON.parse(sqlite.prepare('SELECT images FROM couple_moments').get().images), images)
+  for (const invalid of [
+    [], [42], ['javascript:alert(1)'], ['https://images.test.evil/gallery/img/x.jpg'],
+    ['https://images.test/other/img/x.jpg'], ['data:image/svg+xml;base64,PHN2Zy8+'],
+  ]) {
+    const rejected = await request('/api/couple/moments', {
+      method: 'POST', token: 'test-tangwz', body: { content: '', images: invalid },
+    })
+    assert.equal(rejected.status, 400)
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM couple_moments').get().n, 1)
+})
+
+test('upload requires a usable public image base and accepts only raster MIME types', async (t) => {
+  const { request, env } = fixture(t)
+  env.IMAGES = { async head() { return null }, async put() {} }
+  env.PUBLIC_IMG_BASE = ''
+  assert.equal((await request('/api/upload', {
+    method: 'POST', token: 'test-tangwz', body: 'image', headers: { 'Content-Type': 'image/jpeg' },
+  })).status, 503)
+  env.PUBLIC_IMG_BASE = 'https://images.test/gallery'
+  assert.equal((await request('/api/upload', {
+    method: 'POST', token: 'test-tangwz', body: '<svg/>', headers: { 'Content-Type': 'image/svg+xml' },
+  })).status, 400)
+})
+
+test('calendar dates reject impossible days and permit leap days', async (t) => {
+  const { request } = fixture(t)
+  for (const date of ['2026-02-29', '2026-02-31', '2026-13-01']) {
+    assert.equal((await request('/api/couple/dates', {
+      method: 'POST', token: 'test-tangwz', body: { title: 'Date', date },
+    })).status, 400)
+  }
+  assert.equal((await request('/api/couple/dates', {
+    method: 'POST', token: 'test-tangwz', body: { title: 'Date', date: '2028-02-29', repeat: true },
+  })).status, 200)
+  assert.equal((await request('/api/couple/profile', {
+    method: 'PUT', token: 'test-tangwz', body: { anniversary: '2026-02-30' },
+  })).status, 400)
+})
+
+test('simultaneous settings patches keep both changes and respect field ownership', async (t) => {
+  const { request, sqlite } = fixture(t, /SELECT .* FROM site_settings/)
+  sqlite.exec("INSERT INTO site_settings (id, lixq_city, notice, now_text) VALUES (1, 'Original city', 'Old notice', 'Old now')")
+  const responses = await Promise.all([
+    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { notice: 'New notice', lixq_city: 'Not allowed' } }),
+    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { now_text: 'New now' } }),
+  ])
+  assert.deepEqual(responses.map((r) => r.status), [200, 200])
+  const row = sqlite.prepare('SELECT * FROM site_settings').get()
+  assert.equal(row.notice, 'New notice')
+  assert.equal(row.now_text, 'New now')
+  assert.equal(row.lixq_city, 'Original city')
+})
+
+test('simultaneous profile patches retain disjoint fields and allow explicit clearing', async (t) => {
+  const { request, sqlite } = fixture(t, /SELECT .* FROM couple_profile/)
+  sqlite.exec("INSERT INTO couple_profile (id, name1, name2, quotes) VALUES (1, 'Old name', 'Lixq', 'Old quote')")
+  const responses = await Promise.all([
+    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { name1: 'New name', name2: 'Not allowed' } }),
+    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { quotes: '' } }),
+  ])
+  assert.deepEqual(responses.map((r) => r.status), [200, 200])
+  const row = sqlite.prepare('SELECT * FROM couple_profile').get()
+  assert.equal(row.name1, 'New name')
+  assert.equal(row.name2, 'Lixq')
+  assert.equal(row.quotes, '')
+})
+
+test('first profile and settings inserts ignore the other author fields and preserve partial updates', async (t) => {
+  const { request, sqlite } = fixture(t)
+  for (const author of ['tangwz', 'lixq']) {
+    sqlite.exec('DELETE FROM site_settings; DELETE FROM couple_profile')
+    const other = author === 'tangwz' ? 'lixq' : 'tangwz'
+    const ownName = author === 'tangwz' ? 'name1' : 'name2'
+    const otherName = author === 'tangwz' ? 'name2' : 'name1'
+    const otherAvatar = author === 'tangwz' ? 'avatar2' : 'avatar1'
+    const token = `test-${author}`
+    const put = (path, body) => request(path, { method: 'PUT', token, body })
+    assert.equal((await put('/api/site/settings', {
+      [`${other}_city`]: 'Forbidden city',
+      [`${other}_avatar`]: 'Forbidden avatar',
+    })).status, 200)
+    let settings = sqlite.prepare('SELECT * FROM site_settings').get()
+    assert.equal(settings[`${other}_city`], '')
+    assert.equal(settings[`${other}_avatar`], '')
+    assert.equal((await put('/api/site/settings', { [`${author}_city`]: 'Own city', notice: 'Keep notice' })).status, 200)
+    assert.equal((await put('/api/site/settings', { [`${author}_city`]: '' })).status, 200)
+    settings = sqlite.prepare('SELECT * FROM site_settings').get()
+    assert.equal(settings[`${author}_city`], '')
+    assert.equal(settings.notice, 'Keep notice')
+    assert.equal((await put('/api/site/settings', { notice: null })).status, 400)
+    assert.equal(sqlite.prepare('SELECT notice FROM site_settings').get().notice, 'Keep notice')
+
+    assert.equal((await put('/api/couple/profile', {
+      [otherName]: 'Forbidden name', [otherAvatar]: 'Forbidden avatar',
+    })).status, 200)
+    let profile = sqlite.prepare('SELECT * FROM couple_profile').get()
+    assert.equal(profile[otherName], '')
+    assert.equal(profile[otherAvatar], '')
+    assert.equal((await put('/api/couple/profile', { [ownName]: 'Own name', quotes: 'Keep quote' })).status, 200)
+    assert.equal((await put('/api/couple/profile', { [ownName]: '' })).status, 200)
+    profile = sqlite.prepare('SELECT * FROM couple_profile').get()
+    assert.equal(profile[ownName], '')
+    assert.equal(profile.quotes, 'Keep quote')
+  }
+})
+
+for (const resource of ['wishes', 'todos']) {
+  test(`two concurrent ${resource} toggles are both applied`, async (t) => {
+    const table = `couple_${resource}`
+    const { request, sqlite } = fixture(t, new RegExp(`SELECT done, author FROM ${table}`))
+    sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    const responses = await Promise.all([1, 2].map(() =>
+      request(`/api/couple/${resource}/1`, { method: 'PUT', token: 'test-tangwz' }),
+    ))
+    assert.deepEqual(responses.map((r) => r.status), [200, 200])
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 0)
+    assert.equal((await request(`/api/couple/${resource}/1`, { method: 'PUT', token: 'test-lixq' })).status, 403)
+  })
+}
+
+test('parallel guestbook requests share one atomic per-IP rate limit', async (t) => {
+  const { request, sqlite } = fixture(t, /SELECT created_at FROM guestbook/)
+  const responses = await Promise.all(['First', 'Second'].map((content) =>
+    request('/api/guestbook', { method: 'POST', body: { content }, headers: { 'CF-Connecting-IP': '192.0.2.1' } }),
+  ))
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 429])
+  assert.equal(responses.find((r) => r.status === 429).headers.get('Retry-After'), '60')
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 1)
+  assert.equal((await request('/api/guestbook', {
+    method: 'POST', body: { content: 'Different visitor' }, headers: { 'CF-Connecting-IP': '192.0.2.2' },
+  })).status, 200)
+})
+
+test('sitemap failures use the normal error envelope', async (t) => {
+  const { request, env } = fixture(t)
+  const original = console.error
+  console.error = () => {}
+  t.after(() => { console.error = original })
+  env.DB = { prepare() { throw new Error('database unavailable') } }
+  const response = await request('/sitemap.xml')
+  assert.equal(response.status, 500)
+  assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  assert.ok((await response.json()).error)
+})
+
+test('query-index migration is idempotent and query plans use its indexes', (t) => {
+  const { sqlite } = fixture(t)
+  seedPost(sqlite, 'existing-post')
+  for (const index of ['idx_posts_status_created', 'idx_posts_status_updated', 'idx_guestbook_ip_created', 'idx_guestbook_created']) {
+    sqlite.exec(`DROP INDEX ${index}`)
+  }
+  sqlite.exec(indexMigration)
+  sqlite.exec(indexMigration)
+  assert.equal(sqlite.prepare('SELECT slug FROM posts').get().slug, 'existing-post')
+  const plans = [
+    ["SELECT slug FROM posts WHERE status = 'published' ORDER BY created_at DESC, id DESC LIMIT 20", 'idx_posts_status_created'],
+    ["SELECT 1 FROM guestbook WHERE ip = '192.0.2.1' AND created_at > 0", 'idx_guestbook_ip_created'],
+  ]
+  for (const [sql, index] of plans) {
+    assert.ok(sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().some((row) => row.detail.includes(index)))
+  }
+})
