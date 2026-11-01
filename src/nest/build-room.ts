@@ -54,7 +54,7 @@ export function buildRoom(): RoomCore {
     new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }),
   )
   rug.rotation.x = -Math.PI / 2
-  rug.position.set(-0.2, 0.015, 0.9)
+  rug.position.set(-0.85, 0.015, 0.2)
   rug.receiveShadow = true
   g.add(rug)
 
@@ -78,7 +78,8 @@ export function buildRoom(): RoomCore {
   pillowB.position.set(0.72, 0.86, -0.2)
   pillowB.rotation.z = -0.12
   sofa.add(sofaBase, sofaBack, armL, armR, cushL, cushR, pillowA, pillowB)
-  sofa.position.set(-1.2, 0.07, -1.75)
+  sofa.position.set(-0.9, 0.07, 0.9)
+  sofa.rotation.y = Math.PI
   g.add(sofa)
 
   const cat = new THREE.Group()
@@ -105,7 +106,8 @@ export function buildRoom(): RoomCore {
   tail.position.set(-0.28, 0.05, 0.06)
   tail.rotation.y = Math.PI / 2
   cat.add(tail)
-  cat.position.set(-0.35, 0.74, -1.5)
+  cat.position.set(-1.4, 0.8, 0.95)
+  cat.rotation.y = Math.PI
   g.add(cat)
 
   const table = new THREE.Group()
@@ -124,13 +126,13 @@ export function buildRoom(): RoomCore {
     leg.castShadow = true
     table.add(leg)
   }
-  table.position.set(-0.2, 0.07, 0.6)
+  table.position.set(-0.9, 0.07, -0.5)
   g.add(table)
   const cup = new THREE.Mesh(
     new THREE.CylinderGeometry(0.05, 0.04, 0.1, 10),
     new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.7 }),
   )
-  cup.position.set(-0.35, 0.5, 0.55)
+  cup.position.set(-1.05, 0.49, -0.45)
   g.add(cup)
 
   const bed = new THREE.Group()
@@ -143,12 +145,34 @@ export function buildRoom(): RoomCore {
   const blanket = box(1.22, 0.1, 1.4, 0xf472b6, { roughness: 0.95 })
   blanket.position.set(0, 0.55, 0.38)
   bed.add(bedFrame, mattress, pillow, blanket)
-  bed.position.set(-3.05, 0.07, 0.6)
+  bed.position.set(-3.05, 0.07, -1.5)
   g.add(bed)
 
   const nightstand = box(0.5, 0.5, 0.5, 0x9e6a42)
-  nightstand.position.set(-3.35, 0.31, -1.1)
+  nightstand.position.set(-3.45, 0.31, -2.85)
   g.add(nightstand)
+  // 床头小灯（暖光常亮）
+  const nsPole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.035, 0.34, 8),
+    new THREE.MeshStandardMaterial({ color: 0xc9b28a, roughness: 0.5 }),
+  )
+  nsPole.position.set(-3.45, 0.73, -2.85)
+  g.add(nsPole)
+  const nsShade = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.15, 0.18, 12, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: 0xf6d794,
+      roughness: 0.7,
+      side: THREE.DoubleSide,
+      emissive: 0xffd9a0,
+      emissiveIntensity: 0.55,
+    }),
+  )
+  nsShade.position.set(-3.45, 0.98, -2.85)
+  g.add(nsShade)
+  const nsGlow = new THREE.PointLight(0xffd9a0, 1.1, 2.6)
+  nsGlow.position.set(-3.35, 1.05, -2.7)
+  g.add(nsGlow)
 
   return { group: g, cat }
 }

@@ -94,6 +94,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.MeshStandardMaterial({ map: starArtTex, roughness: 0.9 }),
   )
   starArt.position.set(-0.5, 1.9, -2.985)
+  starArt.rotation.z = 0.015
   g.add(starArt)
 
   const heartArtTex = makeCanvasTexture((ctx, w, h) => {
@@ -272,15 +273,15 @@ export function buildRoomDecor(): RoomDecor {
   const positions = new Float32Array(dustCount * 3)
   for (let i = 0; i < dustCount; i++) {
     positions[i * 3] = (Math.random() - 0.5) * 7.4
-    positions[i * 3 + 1] = Math.random() * 2.8
+    positions[i * 3 + 1] = 0.8 + Math.random() * 2.0
     positions[i * 3 + 2] = (Math.random() - 0.5) * 5.4
   }
   dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   const dustMat = new THREE.PointsMaterial({
     color: 0xffe9c0,
-    size: 0.022,
+    size: 0.016,
     transparent: true,
-    opacity: 0.5,
+    opacity: 0.35,
     depthWrite: false,
   })
   const dust = new THREE.Points(dustGeo, dustMat)
