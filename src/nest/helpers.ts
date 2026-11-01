@@ -176,6 +176,30 @@ export function yarnTexture(): THREE.CanvasTexture {
   }, 128, 128)
 }
 
+/** 烟雾蓬松贴图（烟囱冒烟） */
+export function smokeTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2)
+    grad.addColorStop(0, 'rgba(210,215,235,0.5)')
+    grad.addColorStop(0.6, 'rgba(200,205,230,0.22)')
+    grad.addColorStop(1, 'rgba(200,205,230,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 128)
+}
+
+/** 流星拖尾贴图（头亮尾淡） */
+export function meteorTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, w, 0)
+    grad.addColorStop(0, 'rgba(255,255,255,0)')
+    grad.addColorStop(0.75, 'rgba(215,228,255,0.65)')
+    grad.addColorStop(1, 'rgba(255,255,255,0.95)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 16)
+}
+
 /** 标准 Box 网格（默认投影+受影） */
 export function box(
   w: number,

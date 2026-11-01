@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { buildHouse } from './build-house'
 import { buildRoom } from './build-room'
 import { buildRoomDecor } from './build-room-decor'
+import { meteorTexture } from './helpers'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
 
@@ -27,6 +28,16 @@ export class NestScene {
   private camera: THREE.PerspectiveCamera
   private world: THREE.Group
   private houseGroup: THREE.Group
+  private smoke: THREE.Sprite[]
+  private fireflies: THREE.Sprite[]
+  private meteor: THREE.Sprite
+  private meteorActiveUntil = 0
+  private meteorStart = new THREE.Vector3()
+  private meteorDir = new THREE.Vector3()
+  private nextMeteorAt = 2500
+  private wobbleTarget: THREE.Object3D | null = null
+  private wobbleBaseZ = 0
+  private wobbleUntil = 0
   private roomGroup: THREE.Group
   private cat: THREE.Group
   private catHead: THREE.Mesh
@@ -71,8 +82,9 @@ export class NestScene {
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.reducedMotion = reducedMotion
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
-    // dpr=1 的屏也强制 1.5x 超采样，上限 2（低画质反馈的主因之一）
-    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
+    // 桌面 dpr=1 屏强制 1.5x 超采样（上限 2）；触屏设备降采样保帧率
+    const coarse = window.matchMedia('(pointer: coarse)').matches
+    this.renderer.setPixelRatio(coarse ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.74
     this.renderer.shadowMap.enabled = true
@@ -94,7 +106,27 @@ export class NestScene {
     this.moonLight.position.set(-6, 8, 6)
     this.scene.add(this.moonLight)
 
-    this.houseGroup = buildHouse()
+    // 流星：偶发划过夜空（挂 scene 空间不随环视转）
+    this.meteor = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: meteorTexture(),
+        color: 0xdde6ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        rotation: -0.65,
+      }),
+    )
+    this.meteor.scale.set(2.6, 0.16, 1)
+    this.meteor.visible = false
+    this.scene.add(this.meteor)
+
+    const house = buildHouse()
+    this.houseGroup = house.group
+    this.smoke = house.smoke
+    this.fireflies = house.fireflies
     this.world.add(this.houseGroup)
     const room = buildRoom()
     this.roomGroup = room.group
@@ -219,6 +251,11 @@ export class NestScene {
       } else if (kind === 'yarn') {
         // 点毛线球：滚起来逗猫
         this.yarnSpinUntil = performance.now() + 1600
+      } else if (kind === 'art' && hit) {
+        // 点挂画：晃一晃再回正
+        this.wobbleTarget = hit.object
+        this.wobbleBaseZ = hit.object.rotation.z
+        this.wobbleUntil = performance.now() + 1300
       }
     }
   }
@@ -295,6 +332,41 @@ export class NestScene {
     const bob = this.phase === 'far' && !this.reducedMotion ? Math.sin(t / 900) * 0.07 : 0
     this.houseGroup.position.y = bob
 
+    // 远观氛围：炊烟 / 萤火虫 / 流星
+    if (this.phase !== 'inside') {
+      this.smoke.forEach((p) => {
+        const ph = (((t / 5200 + (p.userData.phase as number)) % 1) + 1) % 1
+        p.position.set(0.95 + Math.sin(ph * 9 + (p.userData.phase as number) * 9) * 0.14 * ph, 3.25 + ph * 1.9, -0.5)
+        const s = 0.25 + ph * 0.8
+        p.scale.set(s, s, 1)
+        ;(p.material as THREE.SpriteMaterial).opacity = 0.36 * (1 - ph) * Math.min(1, ph * 6)
+      })
+      this.fireflies.forEach((f) => {
+        const sd = f.userData.seed as { a: number; r: number; y: number; sp: number }
+        const a = sd.a + (t / 1000) * sd.sp
+        f.position.set(Math.cos(a) * sd.r, -0.2 + sd.y + Math.sin(t / 700 + sd.a * 3) * 0.18, Math.sin(a) * sd.r)
+        ;(f.material as THREE.SpriteMaterial).opacity = 0.4 + Math.sin(t / 300 + sd.a * 7) * 0.32
+      })
+      if (!this.meteor.visible && nowMs > this.nextMeteorAt) {
+        this.meteorStart.set(-8 - Math.random() * 3, 6.5 + Math.random() * 2, -11 + Math.random() * 4)
+        this.meteorDir.set(1.15, -0.5, 0.55).normalize()
+        this.meteor.visible = true
+        this.meteorActiveUntil = nowMs + 950
+      }
+      if (this.meteor.visible) {
+        const p = 1 - (this.meteorActiveUntil - nowMs) / 950
+        if (p >= 1) {
+          this.meteor.visible = false
+          this.nextMeteorAt = nowMs + 7000 + Math.random() * 9000
+        } else {
+          this.meteor.position.copy(this.meteorStart).addScaledVector(this.meteorDir, p * 6.5)
+          ;(this.meteor.material as THREE.SpriteMaterial).opacity = Math.sin(p * Math.PI) * 0.9
+        }
+      }
+    } else {
+      this.meteor.visible = false
+    }
+
     const catS = 1 + Math.sin(t / 520) * 0.035
     this.cat.scale.set(1, catS, 1)
     // 点沙发：猫抬头张望 + 尾巴快摇；平时慢摇
@@ -302,6 +374,14 @@ export class NestScene {
     this.catHead.rotation.z += ((meowing ? 0.5 : 0) - this.catHead.rotation.z) * 0.16
     this.catHead.position.y = 0.05 + this.catHead.rotation.z * 0.06
     this.catTail.rotation.z = meowing ? Math.sin(t / 130) * 0.6 : Math.sin(t / 700) * 0.35
+    // 点挂画：晃动衰减回正
+    if (this.wobbleTarget && nowMs < this.wobbleUntil) {
+      const p = 1 - (this.wobbleUntil - nowMs) / 1300
+      this.wobbleTarget.rotation.z = this.wobbleBaseZ + Math.sin(p * 22) * 0.09 * (1 - p)
+    } else if (this.wobbleTarget) {
+      this.wobbleTarget.rotation.z = this.wobbleBaseZ
+      this.wobbleTarget = null
+    }
 
     const now = new Date()
     const hA = ((now.getHours() % 12) / 12 + now.getMinutes() / 720) * Math.PI * 2

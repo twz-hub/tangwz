@@ -415,6 +415,7 @@ export function buildRoomDecor(): RoomDecor {
   )
   starArt.position.set(0.55, 1.9, -2.958)
   starArt.rotation.z = 0.015
+  starArt.userData = { interactive: true, kind: 'art' }
   g.add(starArt)
 
   const heartArtTex = makeCanvasTexture((ctx, w, h) => {
@@ -450,8 +451,9 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.PlaneGeometry(0.7, 0.7),
     new THREE.MeshStandardMaterial({ map: heartArtTex, roughness: 0.9 }),
   )
-  // T♥L 画挂在壁炉上方
+  // T♥L 画挂在壁炉上方（点击会晃）
   heartArt.position.set(-3.1, 2.06, -2.958)
+  heartArt.userData = { interactive: true, kind: 'art' }
   g.add(heartArt)
 
   // 挂钟（真走时）

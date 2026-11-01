@@ -1,8 +1,14 @@
 import * as THREE from 'three'
-import { box, makeCanvasTexture, woodTexture } from './helpers'
+import { box, makeCanvasTexture, moonPatchTexture, smokeTexture, woodTexture } from './helpers'
 
-/** 远观：悬浮小岛上的小屋（小岛 + 小屋 + 树 + 岩石 + 光圈） */
-export function buildHouse(): THREE.Group {
+export interface HouseScene {
+  group: THREE.Group
+  smoke: THREE.Sprite[]
+  fireflies: THREE.Sprite[]
+}
+
+/** 远观：悬浮小岛上的小屋（小岛 + 小屋 + 树 + 岩石 + 光圈 + 炊烟 + 萤火虫） */
+export function buildHouse(): HouseScene {
   const g = new THREE.Group()
 
   const platform = new THREE.Mesh(
@@ -106,5 +112,43 @@ export function buildHouse(): THREE.Group {
   innerLight.position.set(0, 1.1, 0.6)
   g.add(innerLight)
 
-  return g
+  // 炊烟：烟囱口 7 团循环上升的烟
+  const smokeTex = smokeTexture()
+  const smoke: THREE.Sprite[] = []
+  for (let i = 0; i < 7; i++) {
+    const p = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: smokeTex, color: 0xbfc6de, transparent: true, depthWrite: false }),
+    )
+    p.position.set(0.95, 3.25, -0.5)
+    p.scale.set(0.3, 0.3, 1)
+    p.userData.phase = i / 7
+    smoke.push(p)
+    g.add(p)
+  }
+
+  // 萤火虫：绕岛漂浮的小光点
+  const fireflyTex = moonPatchTexture()
+  const fireflies: THREE.Sprite[] = []
+  for (let i = 0; i < 8; i++) {
+    const s = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: fireflyTex,
+        color: 0xd8f27a,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    s.scale.set(0.1, 0.1, 1)
+    s.userData.seed = {
+      a: Math.random() * Math.PI * 2,
+      r: 2.2 + Math.random() * 1.5,
+      y: 0.15 + Math.random() * 1.2,
+      sp: 0.35 + Math.random() * 0.5,
+    }
+    fireflies.push(s)
+    g.add(s)
+  }
+
+  return { group: g, smoke, fireflies }
 }
