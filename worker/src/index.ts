@@ -380,7 +380,7 @@ export default {
 
       const base = 'https://www.tangwz.cn'
       const today = new Date().toISOString().slice(0, 10)
-      const staticPaths = ['', '/tangwz', '/lixq', '/love', '/blog', '/guestbook', '/todos', '/about']
+      const staticPaths = ['', '/tangwz', '/lixq', '/love', '/nest', '/blog', '/guestbook', '/todos', '/about']
       const items = [
         ...staticPaths.map((p) =>
           `  <url><loc>${base}${p || '/'}</loc><lastmod>${today}</lastmod><priority>${p === '' ? '1.0' : '0.8'}</priority></url>`,

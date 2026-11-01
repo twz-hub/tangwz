@@ -73,6 +73,7 @@ export const router = createRouter({
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { title: '后台管理' } },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue'), meta: { title: '情侣空间管理' } },
     { path: '/love', name: 'love', component: CoupleView, meta: { title: '情侣空间' } },
+    { path: '/nest', name: 'nest', component: () => import('@/views/NestView.vue'), meta: { title: '我们的小窝' } },
     { path: '/todos', name: 'todos', component: lazyViews.todos, meta: { title: '想做的事' } },
     // 兜底 404：未知路径给一个友好的迷路页
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: '404' } },

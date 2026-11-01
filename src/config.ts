@@ -81,7 +81,7 @@ export const tangwzConfig: SiteConfig = {
     { icon: 'phone', name: 'Tangwz - Phone', online: false, note: '等待心跳' },
   ],
   sites: [
-    { name: 'Home', icon: 'home', url: '/' },
+    { name: '小窝', icon: 'home', url: '/nest' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: '想做的事', icon: 'todo', url: '/todos' },
@@ -106,7 +106,7 @@ export const lixqConfig: SiteConfig = {
     { icon: 'phone', name: 'Lixq - Phone', online: false, note: '等待心跳' },
   ],
   sites: [
-    { name: 'Home', icon: 'home', url: '/' },
+    { name: '小窝', icon: 'home', url: '/nest' },
     { name: '情侣空间', icon: 'love', url: '/love' },
     { name: 'Blog', icon: 'rss', url: '/blog' },
     { name: '想做的事', icon: 'todo', url: '/todos' },
