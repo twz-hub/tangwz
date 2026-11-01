@@ -1,0 +1,280 @@
+import * as THREE from 'three'
+import { buildHouse } from './build-house'
+import { buildRoom } from './build-room'
+import { buildRoomDecor } from './build-room-decor'
+
+export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
+
+const FAR_CAM = new THREE.Vector3(7.6, 3.4, 10.6)
+const FAR_TARGET = new THREE.Vector3(0, 1.2, 0)
+const INSIDE_CAM = new THREE.Vector3(1.3, 1.9, 5.9)
+const INSIDE_TARGET = new THREE.Vector3(-0.2, 1.15, -0.8)
+
+export class NestScene {
+  phase: NestPhase = 'far'
+  lightsOn = true
+  tvOn = true
+  dragging = false
+
+  private renderer: THREE.WebGLRenderer
+  private scene: THREE.Scene
+  private camera: THREE.PerspectiveCamera
+  private world: THREE.Group
+  private houseGroup: THREE.Group
+  private roomGroup: THREE.Group
+  private cat: THREE.Group
+  private tvScreen: THREE.Mesh
+  private tvLight: THREE.PointLight
+  private fireLight: THREE.PointLight
+  private firePlanes: THREE.Mesh[]
+  private lampLight: THREE.PointLight
+  private lampShade: THREE.Mesh
+  private hourHand: THREE.Mesh
+  private minuteHand: THREE.Mesh
+  private leaves: THREE.Mesh[]
+  private dust: THREE.Points
+  private clock = new THREE.Clock()
+  private rafId = 0
+  private disposed = false
+  private reducedMotion: boolean
+
+  private camPos = FAR_CAM.clone()
+  private camTarget = FAR_TARGET.clone()
+  private camTween: { from: THREE.Vector3; to: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3; start: number; dur: number; onDone?: () => void } | null = null
+  private yaw = 0
+  private pitch = 0.04
+  private velYaw = 0
+  private velPitch = 0
+  private pointerId: number | null = null
+  private lastX = 0
+  private lastY = 0
+  private moved = 0
+
+  constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
+    this.reducedMotion = reducedMotion
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+    this.scene = new THREE.Scene()
+    this.scene.fog = new THREE.Fog(0x0b1020, 17, 36)
+
+    this.camera = new THREE.PerspectiveCamera(46, 1, 0.1, 100)
+    this.camera.position.copy(this.camPos)
+    this.camera.lookAt(this.camTarget)
+
+    this.world = new THREE.Group()
+    this.scene.add(this.world)
+
+    this.scene.add(new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.5))
+    const moon = new THREE.DirectionalLight(0xbcd0ff, 1.15)
+    moon.position.set(-6, 8, 6)
+    moon.castShadow = true
+    moon.shadow.mapSize.set(2048, 2048)
+    moon.shadow.camera.left = -7
+    moon.shadow.camera.right = 7
+    moon.shadow.camera.top = 7
+    moon.shadow.camera.bottom = -4
+    this.scene.add(moon)
+
+    this.houseGroup = buildHouse()
+    this.world.add(this.houseGroup)
+    const room = buildRoom()
+    this.roomGroup = room.group
+    this.cat = room.cat
+    this.world.add(this.roomGroup)
+    const decor = buildRoomDecor()
+    this.tvScreen = decor.tvScreen
+    this.tvLight = decor.tvLight
+    this.fireLight = decor.fireLight
+    this.firePlanes = decor.firePlanes
+    this.lampLight = decor.lampLight
+    this.lampShade = decor.lampShade
+    this.hourHand = decor.hourHand
+    this.minuteHand = decor.minuteHand
+    this.leaves = decor.leaves
+    this.dust = decor.dust
+    this.roomGroup.add(decor.group)
+  }
+
+  enterNest(): void {
+    if (this.phase !== 'far') return
+    this.phase = 'entering'
+    this.tweenCamera(new THREE.Vector3(0, 1.5, 5.2), new THREE.Vector3(0, 1.25, 0), 1100, () => {
+      this.phase = 'inside'
+      this.yaw = 0
+      this.pitch = 0.05
+      this.velYaw = 0
+      this.velPitch = 0
+      this.world.rotation.set(0, 0, 0)
+      this.tweenCamera(INSIDE_CAM, INSIDE_TARGET, 1000)
+    })
+  }
+
+  leaveNest(): void {
+    if (this.phase !== 'inside') return
+    this.phase = 'leaving'
+    this.tweenCamera(FAR_CAM.clone(), FAR_TARGET.clone(), 1050, () => {
+      this.phase = 'far'
+    })
+  }
+
+  pointerDown(event: PointerEvent, el: HTMLElement): void {
+    if (this.phase === 'entering' || this.phase === 'leaving') return
+    this.pointerId = event.pointerId
+    this.lastX = event.clientX
+    this.lastY = event.clientY
+    this.moved = 0
+    this.velYaw = 0
+    this.velPitch = 0
+    this.dragging = true
+    el.setPointerCapture(event.pointerId)
+  }
+
+  pointerMove(event: PointerEvent): void {
+    if (this.pointerId !== event.pointerId) return
+    const dx = event.clientX - this.lastX
+    const dy = event.clientY - this.lastY
+    this.lastX = event.clientX
+    this.lastY = event.clientY
+    this.moved += Math.abs(dx) + Math.abs(dy)
+    this.yaw += dx * 0.0045
+    this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + dy * 0.0022))
+    this.velYaw = dx * 0.0032
+    this.velPitch = dy * 0.0012
+  }
+
+  pointerUp(event: PointerEvent, el: HTMLElement): void {
+    if (this.pointerId !== event.pointerId) return
+    this.pointerId = null
+    this.dragging = false
+    if (this.moved < 8) {
+      const rect = el.getBoundingClientRect()
+      const ndc = new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      )
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(ndc, this.camera)
+      const hits = ray.intersectObjects(this.world.children, true)
+      const hit = hits.find((h) => (h.object as THREE.Mesh).userData?.interactive)
+      if (hit) {
+        const kind = (hit.object as THREE.Mesh).userData.kind as string
+        if (kind === 'tv') this.tvOn = !this.tvOn
+        if (kind === 'fireplace') this.fireLight.intensity = this.fireLight.intensity > 1 ? 0.6 : 2.6
+      }
+    }
+  }
+
+  get draggingNow(): boolean {
+    return this.dragging
+  }
+
+  resize(w: number, h: number): void {
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+  }
+
+  start(): void {
+    const loop = (nowMs: number): void => {
+      if (this.disposed) return
+      this.frame(nowMs)
+      this.rafId = requestAnimationFrame(loop)
+    }
+    this.rafId = requestAnimationFrame(loop)
+  }
+
+  private tweenCamera(to: THREE.Vector3, toT: THREE.Vector3, dur: number, onDone?: () => void): void {
+    this.camTween = {
+      from: this.camPos.clone(),
+      to: to.clone(),
+      fromT: this.camTarget.clone(),
+      toT: toT.clone(),
+      start: performance.now(),
+      dur,
+      onDone,
+    }
+  }
+
+  private stepCamera(now: number): void {
+    if (!this.camTween) return
+    const p = Math.min(1, (now - this.camTween.start) / this.camTween.dur)
+    const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2
+    this.camPos.lerpVectors(this.camTween.from, this.camTween.to, eased)
+    this.camTarget.lerpVectors(this.camTween.fromT, this.camTween.toT, eased)
+    if (p >= 1) {
+      const done = this.camTween.onDone
+      this.camTween = null
+      done?.()
+    }
+  }
+
+  private frame(nowMs: number): void {
+    const t = this.clock.getElapsedTime() * 1000
+    this.stepCamera(nowMs)
+
+    if (!this.dragging && (Math.abs(this.velYaw) > 0.0001 || Math.abs(this.velPitch) > 0.0001)) {
+      this.yaw += this.velYaw
+      this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + this.velPitch))
+      this.velYaw *= 0.93
+      this.velPitch *= 0.9
+    }
+    this.world.rotation.y = this.yaw
+    this.world.rotation.x = this.pitch
+
+    this.houseGroup.visible = this.phase !== 'inside' && this.phase !== 'leaving'
+    this.roomGroup.visible = this.phase === 'inside'
+
+    const bob = this.phase === 'far' && !this.reducedMotion ? Math.sin(t / 900) * 0.07 : 0
+    this.houseGroup.position.y = bob
+
+    const catS = 1 + Math.sin(t / 520) * 0.035
+    this.cat.scale.set(1, catS, 1)
+    this.cat.children.forEach((c) => {
+      if (c instanceof THREE.Mesh && c.geometry instanceof THREE.TorusGeometry) {
+        c.rotation.z = Math.sin(t / 700) * 0.35
+      }
+    })
+
+    const now = new Date()
+    const hA = ((now.getHours() % 12) / 12 + now.getMinutes() / 720) * Math.PI * 2
+    const mA = (now.getMinutes() / 60 + now.getSeconds() / 3600) * Math.PI * 2
+    this.hourHand.rotation.z = -hA
+    this.minuteHand.rotation.z = -mA
+
+    this.leaves.forEach((m, i) => {
+      m.rotation.z = (i - 1) * 0.45 + Math.sin(t / 1400 + i * 1.8) * 0.07
+    })
+    this.dust.rotation.y = t / 24000
+
+    // 壁炉火光摇曳
+    this.fireLight.intensity = 2.2 + Math.sin(t / 130) * 0.5 + Math.sin(t / 47) * 0.3
+    this.firePlanes.forEach((f, i) => {
+      f.scale.y = 1 + Math.sin(t / 180 + i * 2.1) * 0.16
+      f.rotation.z = Math.sin(t / 260 + i * 1.4) * 0.08
+    })
+
+    const tvOn = this.tvOn && this.phase === 'inside'
+    const tvMat = this.tvScreen.material as THREE.MeshBasicMaterial
+    tvMat.color.setHex(tvOn ? 0x9aa8ff : 0x0a0d1f)
+    this.tvLight.intensity = tvOn ? 1.5 + Math.sin(t / 240) * 0.4 : 0
+
+    const lampOn = this.lightsOn && this.phase === 'inside'
+    const lampTarget = lampOn ? 2.8 : 0
+    this.lampLight.intensity += (lampTarget - this.lampLight.intensity) * 0.12
+    const shadeMat = this.lampShade.material as THREE.MeshStandardMaterial
+    shadeMat.color.setHex(lampOn ? 0xf6d794 : 0x8d7f5f)
+
+    this.camera.position.copy(this.camPos)
+    this.camera.lookAt(this.camTarget)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  dispose(): void {
+    this.disposed = true
+    cancelAnimationFrame(this.rafId)
+    this.renderer.dispose()
+  }
+}
