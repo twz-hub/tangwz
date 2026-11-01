@@ -145,18 +145,18 @@ export function buildRoom(): RoomCore {
   const blanket = box(1.22, 0.1, 1.4, 0xf472b6, { roughness: 0.95 })
   blanket.position.set(0, 0.55, 0.38)
   bed.add(bedFrame, mattress, pillow, blanket)
-  bed.position.set(-3.05, 0.07, -1.5)
+  bed.position.set(3.05, 0.07, -1.5)
   g.add(bed)
 
   const nightstand = box(0.5, 0.5, 0.5, 0x9e6a42)
-  nightstand.position.set(-3.45, 0.31, -2.85)
+  nightstand.position.set(3.6, 0.31, -2.5)
   g.add(nightstand)
   // 床头小灯（暖光常亮）
   const nsPole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.025, 0.035, 0.34, 8),
     new THREE.MeshStandardMaterial({ color: 0xc9b28a, roughness: 0.5 }),
   )
-  nsPole.position.set(-3.45, 0.73, -2.85)
+  nsPole.position.set(3.6, 0.73, -2.5)
   g.add(nsPole)
   const nsShade = new THREE.Mesh(
     new THREE.CylinderGeometry(0.1, 0.15, 0.18, 12, 1, true),
@@ -168,10 +168,10 @@ export function buildRoom(): RoomCore {
       emissiveIntensity: 0.32,
     }),
   )
-  nsShade.position.set(-3.45, 0.98, -2.85)
+  nsShade.position.set(3.6, 0.98, -2.5)
   g.add(nsShade)
   const nsGlow = new THREE.PointLight(0xffd9a0, 0.7, 2.2)
-  nsGlow.position.set(-3.35, 1.05, -2.7)
+  nsGlow.position.set(3.5, 1.05, -2.35)
   g.add(nsGlow)
 
   return { group: g, cat }
