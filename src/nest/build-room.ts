@@ -64,14 +64,15 @@ export function buildRoom(): RoomCore {
     m.renderOrder = 1
     g.add(m)
   }
-  contact(3.1, 1.7, -0.9, 0.9, 0.022)
-  contact(1.5, 0.9, -0.9, -0.5, 0.022)
-  contact(1.9, 2.9, 3.05, -1.5)
+  contact(3.1, 1.7, -0.9, 0.8, 0.022)
+  contact(1.5, 0.9, -0.9, -0.35, 0.022)
+  contact(1.9, 2.9, 3.0, -1.7)
   contact(0.75, 1.9, -3.55, 1.6)
-  contact(0.6, 0.6, 3.3, -2.2)
+  contact(0.6, 0.6, 3.3, 2.3)
   contact(0.7, 0.7, -2.75, 2.0)
-  contact(2.0, 1.0, -2.35, -2.55)
-  contact(0.9, 0.9, 3.6, -2.5)
+  contact(2.0, 1.0, -3.1, -2.72)
+  contact(0.9, 0.9, 3.7, -2.55)
+  contact(2.1, 0.9, -0.9, -2.72)
 
   const rugTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2)
@@ -106,7 +107,7 @@ export function buildRoom(): RoomCore {
     new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }),
   )
   rug.rotation.x = -Math.PI / 2
-  rug.position.set(-0.85, 0.015, 0.2)
+  rug.position.set(-0.9, 0.015, 0.25)
   rug.receiveShadow = true
   g.add(rug)
 
@@ -134,7 +135,7 @@ export function buildRoom(): RoomCore {
   sofa.children.forEach((c) => {
     c.userData = { interactive: true, kind: 'sofa' }
   })
-  sofa.position.set(-0.9, 0.07, 0.9)
+  sofa.position.set(-0.9, 0.07, 0.8)
   sofa.rotation.y = Math.PI
   g.add(sofa)
 
@@ -165,7 +166,7 @@ export function buildRoom(): RoomCore {
   tail.position.set(-0.28, 0.05, 0.06)
   tail.rotation.y = Math.PI / 2
   cat.add(tail)
-  cat.position.set(-1.4, 0.8, 0.95)
+  cat.position.set(-1.4, 0.87, 0.85)
   cat.rotation.y = Math.PI
   g.add(cat)
 
@@ -185,13 +186,13 @@ export function buildRoom(): RoomCore {
     leg.castShadow = true
     table.add(leg)
   }
-  table.position.set(-0.9, 0.07, -0.5)
+  table.position.set(-0.9, 0.07, -0.35)
   g.add(table)
   const cup = new THREE.Mesh(
     new THREE.CylinderGeometry(0.05, 0.04, 0.1, 10),
     new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.7 }),
   )
-  cup.position.set(-1.05, 0.49, -0.45)
+  cup.position.set(-1.05, 0.49, -0.3)
   g.add(cup)
 
   const bed = new THREE.Group()
@@ -204,18 +205,18 @@ export function buildRoom(): RoomCore {
   const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.1, 1.4, 3, 0.05), mat(0xf472b6, 0.95))
   blanket.position.set(0, 0.55, 0.38)
   bed.add(bedFrame, mattress, pillow, blanket)
-  bed.position.set(3.05, 0.07, -1.5)
+  bed.position.set(3.0, 0.07, -1.7)
   g.add(bed)
 
   const nightstand = box(0.5, 0.5, 0.5, 0x9e6a42)
-  nightstand.position.set(3.6, 0.31, -2.5)
+  nightstand.position.set(3.7, 0.31, -2.55)
   g.add(nightstand)
   // 床头小灯（暖光常亮）
   const nsPole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.025, 0.035, 0.34, 8),
     new THREE.MeshStandardMaterial({ color: 0xc9b28a, roughness: 0.5 }),
   )
-  nsPole.position.set(3.6, 0.73, -2.5)
+  nsPole.position.set(3.7, 0.73, -2.55)
   g.add(nsPole)
   const nsShade = new THREE.Mesh(
     new THREE.CylinderGeometry(0.1, 0.15, 0.18, 12, 1, true),
@@ -227,10 +228,10 @@ export function buildRoom(): RoomCore {
       emissiveIntensity: 0.32,
     }),
   )
-  nsShade.position.set(3.6, 0.98, -2.5)
+  nsShade.position.set(3.7, 0.98, -2.55)
   g.add(nsShade)
-  const nsGlow = new THREE.PointLight(0xffd9a0, 0.45, 2.2)
-  nsGlow.position.set(3.5, 1.05, -2.35)
+  const nsGlow = new THREE.PointLight(0xffd9a0, 0.6, 2.4)
+  nsGlow.position.set(3.6, 1.05, -2.4)
   g.add(nsGlow)
 
   return { group: g, cat, catHead, catTail: tail }

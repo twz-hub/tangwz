@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { box, makeCanvasTexture } from './helpers'
+import { box, flameTexture, makeCanvasTexture, moonPatchTexture } from './helpers'
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
@@ -9,7 +9,7 @@ function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
 export interface RoomDecor {
   group: THREE.Group
   fireGroup: THREE.Group
-  firePlanes: THREE.Mesh[]
+  firePlanes: THREE.Sprite[]
   fireLight: THREE.PointLight
   tvScreen: THREE.Mesh
   tvLight: THREE.PointLight
@@ -24,11 +24,11 @@ export interface RoomDecor {
 /** 屋内：壁炉（火光摇曳）/ 电视 / 壁画 / 挂钟 / 书架 / 台灯 / 吊灯 / 串灯 / 尘埃 */
 export function buildRoomDecor(): RoomDecor {
   const g = new THREE.Group()
-  const firePlanes: THREE.Mesh[] = []
+  const firePlanes: THREE.Sprite[] = []
   const fireGroup = new THREE.Group()
   const leaves: THREE.Mesh[] = []
 
-  // 壁炉 + 火光
+  // 壁炉 + 火光（左墙，火口朝客厅）
   const fireplace = new THREE.Group()
   const fpBody = new THREE.Mesh(new RoundedBoxGeometry(1.5, 1.3, 0.5, 3, 0.05), mat(0x6e4a30))
   fpBody.castShadow = true
@@ -38,19 +38,21 @@ export function buildRoomDecor(): RoomDecor {
   const fpMantel = box(1.7, 0.12, 0.6, 0xb98a5e)
   fpMantel.position.set(0, 1.36, 0)
   fireplace.add(fpBody, fpHole, fpMantel)
-  const fireColors = [0xffb347, 0xff8c42, 0xffd27a]
+  // 火苗：泪滴贴图 Sprite（永远面向相机，任何角度都看得见火焰）
+  const flameTex = flameTexture()
+  const flameTints = [0xffffff, 0xffd27a, 0xff8c42]
   for (let i = 0; i < 3; i++) {
-    const flame = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.55, 0.5),
-      new THREE.MeshBasicMaterial({
-        color: fireColors[i],
+    const flame = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: flameTex,
+        color: flameTints[i],
         transparent: true,
-        opacity: 0.85,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     )
-    flame.position.set((i - 1) * 0.16, 0, 0.1 + i * 0.01)
+    flame.position.set((i - 1) * 0.17, 0, 0.12 + i * 0.015)
+    flame.scale.set(0.55, 0.62, 1)
     firePlanes.push(flame)
     fireGroup.add(flame)
   }
@@ -67,13 +69,13 @@ export function buildRoomDecor(): RoomDecor {
   fireHit.position.set(0, 0.45, 0.25)
   fireHit.userData = { interactive: true, kind: 'fire' }
   fireGroup.add(fireHit)
-  fireplace.position.set(-2.35, 0.07, -2.75)
+  fireplace.position.set(-3.1, 0.07, -2.75)
   g.add(fireplace)
 
-  // 电视（背墙右段）
+  // 电视（背墙客厅段）+ 电视柜 + 摆件
   const tvBezel = new THREE.Mesh(new RoundedBoxGeometry(1.9, 1.1, 0.07, 2, 0.02), mat(0x15131f, 0.5))
   tvBezel.castShadow = true
-  tvBezel.position.set(1.7, 1.72, -2.96)
+  tvBezel.position.set(-0.9, 1.72, -2.96)
   const tvScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(1.76, 0.98),
     new THREE.MeshBasicMaterial({
@@ -122,11 +124,100 @@ export function buildRoomDecor(): RoomDecor {
       }, 640, 360),
     }),
   )
-  tvScreen.position.set(1.7, 1.72, -2.915)
+  tvScreen.position.set(-0.9, 1.72, -2.915)
   tvScreen.userData = { interactive: true, kind: 'tv' }
   const tvLight = new THREE.PointLight(0x8b9dff, 0, 4.2)
-  tvLight.position.set(1.7, 1.6, -2.5)
+  tvLight.position.set(-0.9, 1.6, -2.5)
   g.add(tvBezel, tvScreen, tvLight)
+
+  // 电视柜（低柜 + 机顶盒 + 小盆栽）
+  const tvStand = new THREE.Mesh(new RoundedBoxGeometry(1.7, 0.4, 0.42, 3, 0.05), mat(0x8a5c3a, 0.7))
+  tvStand.position.set(-0.9, 0.28, -2.7)
+  tvStand.castShadow = true
+  tvStand.receiveShadow = true
+  g.add(tvStand)
+  const setTop = box(0.3, 0.055, 0.18, 0x15131f)
+  setTop.position.set(-1.38, 0.51, -2.72)
+  g.add(setTop)
+  const vase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.075, 0.2, 10),
+    new THREE.MeshStandardMaterial({ color: 0xd9e2f1, roughness: 0.4 }),
+  )
+  vase.position.set(-0.5, 0.58, -2.72)
+  g.add(vase)
+  const twig = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.09, 0),
+    new THREE.MeshStandardMaterial({ color: 0x6cbf80, roughness: 0.8, flatShading: true }),
+  )
+  twig.position.set(-0.5, 0.76, -2.72)
+  twig.scale.set(1, 1.5, 1)
+  g.add(twig)
+
+  // 窗户（背墙右段）：木框 + 十字棂 + 夜空月色
+  const nightTex = makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h)
+    grad.addColorStop(0, '#0a1030')
+    grad.addColorStop(0.55, '#232052')
+    grad.addColorStop(1, '#3d3268')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = 'rgba(255,230,180,0.95)'
+    ctx.beginPath()
+    ctx.arc(w * 0.68, h * 0.3, 26, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(255,230,180,0.22)'
+    ctx.beginPath()
+    ctx.arc(w * 0.68, h * 0.3, 42, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#fff'
+    for (const [fx, fy, r] of [
+      [0.15, 0.18, 3],
+      [0.32, 0.4, 2.4],
+      [0.5, 0.14, 3.2],
+      [0.82, 0.55, 2.6],
+      [0.2, 0.6, 2.2],
+      [0.62, 0.42, 2],
+    ]) {
+      ctx.beginPath()
+      ctx.arc(w * fx, h * fy, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = '#0a0e24'
+    ctx.beginPath()
+    ctx.moveTo(0, h * 0.8)
+    ctx.lineTo(w * 0.3, h * 0.62)
+    ctx.lineTo(w * 0.62, h * 0.78)
+    ctx.lineTo(w, h * 0.6)
+    ctx.lineTo(w, h)
+    ctx.lineTo(0, h)
+    ctx.closePath()
+    ctx.fill()
+  }, 256, 320)
+  const winFrame = new THREE.Mesh(new RoundedBoxGeometry(1.0, 1.3, 0.1, 2, 0.03), mat(0x6e4a30, 0.7))
+  winFrame.position.set(2.4, 1.85, -2.98)
+  g.add(winFrame)
+  const winGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.8, 1.12),
+    new THREE.MeshBasicMaterial({ map: nightTex }),
+  )
+  winGlass.position.set(2.4, 1.85, -2.92)
+  g.add(winGlass)
+  const mullV = box(0.04, 1.12, 0.03, 0x6e4a30)
+  mullV.position.set(2.4, 1.85, -2.91)
+  g.add(mullV)
+  const mullH = box(0.8, 0.04, 0.03, 0x6e4a30)
+  mullH.position.set(2.4, 1.85, -2.91)
+  g.add(mullH)
+  // 地板上的月光斑
+  const moonPatch = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 1.1),
+    new THREE.MeshBasicMaterial({ map: moonPatchTexture(), transparent: true, depthWrite: false, opacity: 0.55 }),
+  )
+  moonPatch.rotation.x = -Math.PI / 2
+  moonPatch.rotation.z = -0.3
+  moonPatch.position.set(2.4, 0.013, -1.55)
+  moonPatch.renderOrder = 1
+  g.add(moonPatch)
 
   // 壁画：星空 + T♥L（512 级纹理重绘，星云/月亮/山脊）
   const starArtTex = makeCanvasTexture((ctx, w, h) => {
@@ -187,7 +278,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.PlaneGeometry(0.92, 0.68),
     new THREE.MeshStandardMaterial({ map: starArtTex, roughness: 0.9 }),
   )
-  starArt.position.set(-0.5, 1.9, -2.985)
+  starArt.position.set(0.55, 1.9, -2.985)
   starArt.rotation.z = 0.015
   g.add(starArt)
 
@@ -221,7 +312,8 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.PlaneGeometry(0.7, 0.7),
     new THREE.MeshStandardMaterial({ map: heartArtTex, roughness: 0.9 }),
   )
-  heartArt.position.set(-2.35, 2.02, -2.985)
+  // T♥L 画挂在壁炉上方
+  heartArt.position.set(-3.1, 2.06, -2.985)
   g.add(heartArt)
 
   // 挂钟（真走时）
@@ -245,7 +337,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.CircleGeometry(0.34, 32),
     new THREE.MeshStandardMaterial({ map: clockTex, roughness: 0.6 }),
   )
-  clockFace.position.set(3.05, 2.05, -2.985)
+  clockFace.position.set(1.5, 2.05, -2.985)
   g.add(clockFace)
   const hourHand = new THREE.Mesh(
     new THREE.BoxGeometry(0.035, 0.17, 0.015),
@@ -255,8 +347,8 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.BoxGeometry(0.022, 0.25, 0.015),
     new THREE.MeshBasicMaterial({ color: 0x2c2850 }),
   )
-  hourHand.position.set(3.05, 2.05, -2.975)
-  minuteHand.position.set(3.05, 2.05, -2.965)
+  hourHand.position.set(1.5, 2.05, -2.975)
+  minuteHand.position.set(1.5, 2.05, -2.965)
   g.add(hourHand, minuteHand)
 
   // 书架（左墙前段）+ 彩色书
@@ -329,7 +421,7 @@ export function buildRoomDecor(): RoomDecor {
     leaves.push(leaf)
     plant.add(leaf)
   }
-  plant.position.set(3.3, 0.07, -2.2)
+  plant.position.set(3.3, 0.07, 2.3)
   g.add(plant)
 
   // 吊灯 + 主暖光
@@ -350,9 +442,10 @@ export function buildRoomDecor(): RoomDecor {
   )
   shadeCap.position.y = 2.62
   pendant.add(cord, bulb, shadeCap)
+  pendant.position.set(-0.3, 0, 0.2)
   g.add(pendant)
   const roomWarm = new THREE.PointLight(0xffd9b0, 1.6, 9)
-  roomWarm.position.set(0, 2.45, 0.4)
+  roomWarm.position.set(-0.3, 2.45, 0.2)
   // 主暖光开软阴影：家具在地面/墙面上投出真实影子
   roomWarm.castShadow = true
   roomWarm.shadow.mapSize.set(1024, 1024)
@@ -378,7 +471,7 @@ export function buildRoomDecor(): RoomDecor {
     new RoundedBoxGeometry(0.55, 0.18, 0.55, 3, 0.06),
     mat(0xf2c99a, 0.95),
   )
-  cushion1.position.set(2.6, 0.1, 1.25)
+  cushion1.position.set(0.45, 0.1, 0.95)
   cushion1.rotation.y = 0.5
   cushion1.castShadow = true
   g.add(cushion1)
@@ -386,7 +479,7 @@ export function buildRoomDecor(): RoomDecor {
     new RoundedBoxGeometry(0.5, 0.16, 0.5, 3, 0.055),
     mat(0xf0a5c0, 0.95),
   )
-  cushion2.position.set(3.15, 0.09, 1.8)
+  cushion2.position.set(0.95, 0.09, 0.65)
   cushion2.rotation.y = -0.25
   cushion2.castShadow = true
   g.add(cushion2)

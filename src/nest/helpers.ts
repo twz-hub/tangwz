@@ -54,6 +54,34 @@ export function shadowBlobTexture(): THREE.CanvasTexture {
   }, 128, 128)
 }
 
+/** 火苗贴图：泪滴形白心→黄→橙→透明，配加性混合 */
+export function flameTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, w, h) => {
+    ctx.translate(w / 2, h / 2)
+    ctx.scale(0.62, 1)
+    ctx.translate(-w / 2, -h / 2)
+    const grad = ctx.createRadialGradient(w / 2, h * 0.68, 3, w / 2, h * 0.6, h * 0.52)
+    grad.addColorStop(0, 'rgba(255,252,230,1)')
+    grad.addColorStop(0.25, 'rgba(255,210,120,0.95)')
+    grad.addColorStop(0.55, 'rgba(255,140,60,0.7)')
+    grad.addColorStop(1, 'rgba(255,90,40,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 128)
+}
+
+/** 冷色月光地面光斑（窗外月光洒进来） */
+export function moonPatchTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2)
+    grad.addColorStop(0, 'rgba(200,215,255,0.55)')
+    grad.addColorStop(0.6, 'rgba(190,205,255,0.18)')
+    grad.addColorStop(1, 'rgba(190,205,255,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 128)
+}
+
 /** 标准 Box 网格（默认投影+受影） */
 export function box(
   w: number,

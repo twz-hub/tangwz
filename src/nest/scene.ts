@@ -34,7 +34,7 @@ export class NestScene {
   private tvScreen: THREE.Mesh
   private tvLight: THREE.PointLight
   private screenMap: THREE.Texture | null = null
-  private firePlanes: THREE.Mesh[]
+  private firePlanes: THREE.Sprite[]
   private fireLight: THREE.PointLight
   private lampLight: THREE.PointLight
   private lampShade: THREE.Mesh
@@ -311,8 +311,8 @@ export class NestScene {
     const flareK = flaring ? 1.5 : 1
     this.fireLight.intensity = (1.6 + Math.sin(t / 130) * 0.35 + Math.sin(t / 47) * 0.2) * flareK
     this.firePlanes.forEach((f, i) => {
-      f.scale.y = (1 + Math.sin(t / 180 + i * 2.1) * 0.16) * flareK
-      f.rotation.z = Math.sin(t / 260 + i * 1.4) * 0.08
+      f.scale.y = (0.62 + Math.sin(t / 180 + i * 2.1) * 0.1) * flareK
+      ;(f.material as THREE.SpriteMaterial).rotation = Math.sin(t / 260 + i * 1.4) * 0.08
     })
 
     // 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
