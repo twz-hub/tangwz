@@ -165,12 +165,12 @@ export function buildRoom(): RoomCore {
       roughness: 0.7,
       side: THREE.DoubleSide,
       emissive: 0xffd9a0,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.32,
     }),
   )
   nsShade.position.set(-3.45, 0.98, -2.85)
   g.add(nsShade)
-  const nsGlow = new THREE.PointLight(0xffd9a0, 1.1, 2.6)
+  const nsGlow = new THREE.PointLight(0xffd9a0, 0.7, 2.2)
   nsGlow.position.set(-3.35, 1.05, -2.7)
   g.add(nsGlow)
 

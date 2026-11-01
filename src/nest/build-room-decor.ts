@@ -60,7 +60,48 @@ export function buildRoomDecor(): RoomDecor {
   tvBezel.position.set(1.7, 1.72, -2.96)
   const tvScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(1.76, 0.98),
-    new THREE.MeshBasicMaterial({ color: 0x0a0d1f }),
+    new THREE.MeshBasicMaterial({
+      map: makeCanvasTexture((ctx, w, h) => {
+        // 屏保：夜色山峦 + 月亮（静帧好看，开灯也不刺眼）
+        const grad = ctx.createLinearGradient(0, 0, 0, h)
+        grad.addColorStop(0, '#0c1230')
+        grad.addColorStop(0.62, '#2b2a55')
+        grad.addColorStop(1, '#4a3a6e')
+        ctx.fillStyle = grad
+        ctx.fillRect(0, 0, w, h)
+        ctx.fillStyle = 'rgba(255,225,180,0.95)'
+        ctx.beginPath()
+        ctx.arc(w * 0.72, h * 0.3, 22, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = 'rgba(255,225,180,0.25)'
+        ctx.beginPath()
+        ctx.arc(w * 0.72, h * 0.3, 34, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#0a0e24'
+        ctx.beginPath()
+        ctx.moveTo(0, h * 0.72)
+        ctx.lineTo(w * 0.24, h * 0.5)
+        ctx.lineTo(w * 0.46, h * 0.68)
+        ctx.lineTo(w * 0.68, h * 0.52)
+        ctx.lineTo(w, h * 0.7)
+        ctx.lineTo(w, h)
+        ctx.lineTo(0, h)
+        ctx.closePath()
+        ctx.fill()
+        ctx.fillStyle = '#fff'
+        for (const [x, y, r] of [
+          [30, 36, 2.4],
+          [90, 22, 2],
+          [150, 44, 2.6],
+          [210, 30, 2],
+          [240, 70, 2.2],
+        ]) {
+          ctx.beginPath()
+          ctx.arc(x, y, r, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }, 320, 180),
+    }),
   )
   tvScreen.position.set(1.7, 1.72, -2.915)
   tvScreen.userData = { interactive: true, kind: 'tv' }
@@ -113,7 +154,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.PlaneGeometry(0.7, 0.7),
     new THREE.MeshStandardMaterial({ map: heartArtTex, roughness: 0.9 }),
   )
-  heartArt.position.set(0.7, 1.9, -2.985)
+  heartArt.position.set(-2.35, 2.02, -2.985)
   g.add(heartArt)
 
   // 挂钟（真走时）
@@ -137,7 +178,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.CircleGeometry(0.34, 32),
     new THREE.MeshStandardMaterial({ map: clockTex, roughness: 0.6 }),
   )
-  clockFace.position.set(2.9, 2.05, -2.985)
+  clockFace.position.set(3.05, 2.05, -2.985)
   g.add(clockFace)
   const hourHand = new THREE.Mesh(
     new THREE.BoxGeometry(0.035, 0.17, 0.015),
@@ -147,8 +188,8 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.BoxGeometry(0.022, 0.25, 0.015),
     new THREE.MeshBasicMaterial({ color: 0x2c2850 }),
   )
-  hourHand.position.set(2.9, 2.05, -2.975)
-  minuteHand.position.set(2.9, 2.05, -2.965)
+  hourHand.position.set(3.05, 2.05, -2.975)
+  minuteHand.position.set(3.05, 2.05, -2.965)
   g.add(hourHand, minuteHand)
 
   // 书架（左墙前段）+ 彩色书
@@ -272,9 +313,9 @@ export function buildRoomDecor(): RoomDecor {
   const dustCount = 70
   const positions = new Float32Array(dustCount * 3)
   for (let i = 0; i < dustCount; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * 7.4
+    positions[i * 3] = (Math.random() - 0.5) * 5.6
     positions[i * 3 + 1] = 0.8 + Math.random() * 2.0
-    positions[i * 3 + 2] = (Math.random() - 0.5) * 5.4
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 3.8
   }
   dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   const dustMat = new THREE.PointsMaterial({
