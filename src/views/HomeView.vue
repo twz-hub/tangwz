@@ -1,20 +1,18 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, provide, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
 import PageFooter from '@/components/PageFooter.vue'
+import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
-import { PROFILE_KEY, SITE_CONFIG_KEY, resolveProfile } from '@/composables/useSiteConfig'
+import { resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
 
 const route = useRoute()
-// 同一个 HomeView 服务两个主页实例（/tangwz = Tangwz，/lixq = Lixq），向子组件注入对应配置
-const profileKey = String(route.meta.profile ?? 'tangwz')
-provide(SITE_CONFIG_KEY, resolveProfile(profileKey))
-provide(PROFILE_KEY, profileKey)
+const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
 const profiles = [
@@ -27,6 +25,15 @@ const devices = ref<HTMLElement>()
 const sites = ref<HTMLElement>()
 let layoutRevision = 0
 let layoutAnimations: Animation[] = []
+const profileDirection = ref('profile-next')
+const changingProfile = ref(false)
+
+watch(profileKey, (next) => {
+  changingProfile.value = true
+  profileDirection.value = next === 'lixq' ? 'profile-next' : 'profile-previous'
+  layoutRevision += 1
+  clearLayoutAnimations()
+})
 
 function clearLayoutAnimations(): void {
   for (const animation of layoutAnimations) animation.cancel()
@@ -44,6 +51,7 @@ async function toggleLayout(): Promise<void> {
 
   // 只移动外层，保留头像和卡片自己的 hover 动画及已加载数据。
   elements.forEach((el, index) => {
+    if (!el.isConnected) return
     const before = positions[index]!
     const after = el.getBoundingClientRect()
     layoutAnimations.push(el.animate(
@@ -72,7 +80,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page" :class="{ 'is-minimal': minimal }">
+  <div class="page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
     <header class="home-toolbar enter" style="--d: 0s">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
@@ -113,25 +121,29 @@ onUnmounted(() => {
         <span class="control-tooltip" aria-hidden="true">{{ minimal ? '完整视图' : '极简视图' }}</span>
       </button>
     </header>
-    <main class="container">
-      <div class="col-side">
-        <div ref="identity" class="m-hero">
-          <HeroCard />
-        </div>
-        <div v-show="!minimal" ref="devices" class="m-device">
-          <DevicePanel class="enter" style="--d: 0.18s" />
-        </div>
-      </div>
-      <div class="col-main">
-        <div ref="clock" class="m-time">
-          <TimePanel class="enter" style="--d: 0.16s" />
-        </div>
-        <div v-show="!minimal" ref="sites" class="m-sites">
-          <SiteList />
-        </div>
-      </div>
-    </main>
-    <PageFooter class="enter" style="--d: 0.3s" />
+    <Transition :name="profileDirection" mode="out-in" @after-enter="changingProfile = false">
+      <ProfileScope :key="profileKey" :profile="profileKey">
+        <main class="container">
+          <div class="col-side">
+            <div ref="identity" class="m-hero">
+              <HeroCard />
+            </div>
+            <div v-show="!minimal" ref="devices" class="m-device">
+              <DevicePanel class="enter" style="--d: 0.18s" />
+            </div>
+          </div>
+          <div class="col-main">
+            <div ref="clock" class="m-time">
+              <TimePanel class="enter" style="--d: 0.16s" />
+            </div>
+            <div v-show="!minimal" ref="sites" class="m-sites">
+              <SiteList />
+            </div>
+          </div>
+        </main>
+        <PageFooter class="enter" style="--d: 0.3s" />
+      </ProfileScope>
+    </Transition>
   </div>
 </template>
 
@@ -161,6 +173,35 @@ onUnmounted(() => {
   gap: 96px;
   justify-content: center;
   align-content: center;
+}
+
+.profile-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.profile-next-enter-active,
+.profile-previous-enter-active {
+  transition: opacity 0.2s ease, transform 0.2s var(--ease-soft);
+}
+
+.profile-next-leave-active,
+.profile-previous-leave-active {
+  transition: opacity 0.1s ease, transform 0.1s ease;
+}
+
+.profile-next-enter-from,
+.profile-previous-leave-to {
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+.profile-next-leave-to,
+.profile-previous-enter-from {
+  opacity: 0;
+  transform: translateX(-12px);
 }
 
 .col-side,
@@ -238,6 +279,7 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.13);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 2px 8px rgba(2, 6, 23, 0.12);
   pointer-events: none;
+  transition: transform 0.3s var(--ease-spring);
 }
 
 .switch-indicator.is-second {
@@ -322,7 +364,7 @@ onUnmounted(() => {
   }
 
   .m-device :deep(.device) {
-    padding: 10px 14px;
+    padding: 10px 0;
   }
 }
 
@@ -332,7 +374,7 @@ onUnmounted(() => {
     width: min(620px, 100% - 32px);
     align-content: start;
     padding-top: 26px;
-    /* 手机上改成"身份 → 时间 → 设备 → 磁贴"的自然浏览顺序 */
+    /* 常用入口紧随身份，减少手机访客到达内容所需的滚动。 */
     display: flex;
     flex-direction: column;
     row-gap: 28px;
@@ -349,15 +391,15 @@ onUnmounted(() => {
   }
 
   .m-time {
-    order: 2;
-  }
-
-  .m-device {
     order: 3;
   }
 
-  .m-sites {
+  .m-device {
     order: 4;
+  }
+
+  .m-sites {
+    order: 2;
   }
 
   .is-minimal .container {

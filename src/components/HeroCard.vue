@@ -83,7 +83,7 @@ onUnmounted(() => quoteController.abort())
         d="M6 13 C 48 20, 96 3, 132 8 C 166 12, 196 6, 214 11"
         pathLength="100"
         :stroke="`url(#flourish-gradient-${profileKey})`"
-        stroke-width="3.5"
+        stroke-width="2.2"
         stroke-linecap="round"
       />
     </svg>
@@ -119,16 +119,17 @@ onUnmounted(() => quoteController.abort())
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
   overflow: hidden;
+  font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 44px;
-  font-weight: 700;
+  font-weight: 400;
   color: #fff;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
-  background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
+  background: linear-gradient(145deg, rgba(199, 210, 254, 0.16), rgba(251, 207, 232, 0.06));
   box-shadow:
-    0 0 0 4px rgba(255, 255, 255, 0.14),
-    0 12px 32px rgba(129, 140, 248, 0.5);
+    0 0 0 5px rgba(255, 255, 255, 0.045),
+    0 14px 34px rgba(2, 6, 23, 0.4);
 }
 
 .hero-avatar {
@@ -176,6 +177,7 @@ onUnmounted(() => quoteController.abort())
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.45s var(--ease-soft);
 }
 
 .avatar::after {
@@ -184,14 +186,15 @@ onUnmounted(() => quoteController.abort())
   inset: 0;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(130% 85% at 50% 0%, rgba(255, 255, 255, 0.28), transparent 58%);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
 }
 
 /* 艺术字：手写连笔（Pacifico）+ 液态渐变（内藏一道流动亮带）+ 双层景深光晕 */
 .name {
   margin-top: 12px;
+  max-width: 100%;
   font-family: 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive;
-  font-size: 46px;
+  font-size: 50px;
   font-weight: 400;
   line-height: 1.5;
   letter-spacing: 0;
@@ -199,22 +202,22 @@ onUnmounted(() => quoteController.abort())
   rotate: -2deg;
   background: linear-gradient(
     115deg,
-    #c7d2fe 0%,
-    #a5b4fc 16%,
-    #818cf8 32%,
-    #c084fc 46%,
-    #e879f9 58%,
-    #f5f3ff 63%,
-    #f472b6 80%,
-    #c4b5fd 100%
+    #e0e7ff 0%,
+    #c7d2fe 22%,
+    #c4b5fd 40%,
+    #f5d0fe 58%,
+    #fff 66%,
+    #fbcfe8 82%,
+    #ddd6fe 100%
   );
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 2px rgba(99, 102, 241, 0.35))
-    drop-shadow(0 8px 26px rgba(167, 139, 250, 0.42));
+  filter: drop-shadow(0 2px 6px rgba(2, 6, 23, 0.6))
+    drop-shadow(0 6px 20px rgba(199, 210, 254, 0.2));
+  overflow-wrap: anywhere;
   /* 签名先落定，再缓慢流动，切换主页时不必等长时间空场。 */
   animation:
     rise-in-blur 0.6s var(--ease-soft) 0.08s both,
@@ -234,7 +237,8 @@ onUnmounted(() => quoteController.abort())
 .name-flourish path {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
-  filter: drop-shadow(0 0 6px rgba(167, 139, 250, 0.5));
+  opacity: 0.82;
+  filter: drop-shadow(0 1px 4px rgba(167, 139, 250, 0.25));
   animation: flourish-draw 0.8s var(--ease-soft) 0.35s forwards;
 }
 
@@ -255,25 +259,30 @@ onUnmounted(() => quoteController.abort())
 
 .quote {
   max-width: 360px;
-  margin: 20px auto 0;
+  margin: 18px auto 0;
   font-size: 15px;
-  color: var(--text-dim);
-  line-height: 1.8;
-  text-shadow: 0 1px 10px rgba(2, 6, 23, 0.45);
+  color: rgba(255, 255, 255, 0.76);
+  line-height: 1.9;
+  text-wrap: balance;
+  text-shadow: 0 2px 8px #000, 0 0 24px rgba(0, 0, 0, 0.5);
   overflow-wrap: anywhere;
   animation-duration: 0.6s;
 }
 
 .hero-socials {
-  margin-top: 28px;
+  margin-top: 24px;
   animation-duration: 0.6s;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .hero-avatar:hover {
     box-shadow:
-      0 0 0 5px rgba(255, 255, 255, 0.22),
-      0 16px 38px rgba(129, 140, 248, 0.48);
+      0 0 0 6px rgba(255, 255, 255, 0.09),
+      0 16px 38px rgba(2, 6, 23, 0.45);
+  }
+
+  .hero-avatar:hover .avatar-img {
+    transform: scale(1.045);
   }
 
   .hero-avatar:hover .avatar-hint {
@@ -335,7 +344,7 @@ onUnmounted(() => quoteController.abort())
   }
 
   .name {
-    font-size: 40px;
+    font-size: 42px;
   }
 
   .hero-socials {
@@ -344,7 +353,8 @@ onUnmounted(() => quoteController.abort())
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-avatar {
+  .hero-avatar,
+  .hero-avatar:hover .avatar-img {
     transform: none;
   }
 }

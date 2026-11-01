@@ -10,20 +10,15 @@ const siteConfig = useSiteConfig()
  * 品牌图标来自 simple-icons；mail 用的是 Material Design 的信封图标。
  * 新增图标时在 iconMap 加一行即可。
  */
-interface IconGlyph {
-  path: string
-  brand: string
-}
-
 const MAIL_PATH =
   'M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z'
 
-const iconMap: Record<string, IconGlyph> = {
-  github: { path: siGithub.path, brand: `#${siGithub.hex}` },
-  bilibili: { path: siBilibili.path, brand: `#${siBilibili.hex}` },
-  discord: { path: siDiscord.path, brand: `#${siDiscord.hex}` },
-  qq: { path: siQq.path, brand: `#${siQq.hex}` },
-  mail: { path: MAIL_PATH, brand: '#818cf8' },
+const iconMap: Record<string, string> = {
+  github: siGithub.path,
+  bilibili: siBilibili.path,
+  discord: siDiscord.path,
+  qq: siQq.path,
+  mail: MAIL_PATH,
 }
 </script>
 
@@ -37,10 +32,9 @@ const iconMap: Record<string, IconGlyph> = {
       :target="social.url.startsWith('mailto:') ? undefined : '_blank'"
       rel="noopener"
       :aria-label="social.name"
-      :style="{ '--brand': iconMap[social.icon]?.brand ?? '#ffffff' }"
     >
       <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-        <path :d="iconMap[social.icon]?.path ?? ''" />
+        <path :d="iconMap[social.icon] ?? ''" />
       </svg>
       <span class="social-tooltip" aria-hidden="true">{{ social.name }}</span>
     </a>
@@ -62,25 +56,36 @@ const iconMap: Record<string, IconGlyph> = {
   width: 48px;
   height: 48px;
   flex: 0 0 48px;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(255, 255, 255, 0.1);
+  border-top-color: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 6px 18px rgba(2, 6, 23, 0.22);
   touch-action: manipulation;
   transition:
+    background 0.2s,
     transform 0.25s var(--ease-spring),
     color 0.2s,
     border-color 0.2s,
     box-shadow 0.25s;
 }
 
+.social > svg {
+  filter: drop-shadow(0 1px 3px rgba(2, 6, 23, 0.25));
+  transition: transform 0.25s var(--ease-spring);
+}
+
 .social:focus-visible {
   color: #fff;
   border-radius: var(--radius-chip);
-  outline: 2px solid var(--accent-soft);
+  outline: 2px solid rgba(255, 255, 255, 0.72);
   outline-offset: 4px;
   border-color: rgba(255, 255, 255, 0.3);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.32),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.07),
-    0 10px 26px color-mix(in srgb, var(--brand) 38%, rgba(2, 6, 23, 0.4));
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 18px rgba(255, 255, 255, 0.035),
+    0 8px 20px rgba(2, 6, 23, 0.28);
 }
 
 .social-tooltip {
@@ -127,12 +132,18 @@ const iconMap: Record<string, IconGlyph> = {
 @media (hover: hover) and (pointer: fine) {
   .social:hover {
     color: #fff;
-    border-color: rgba(255, 255, 255, 0.3);
-    transform: translateY(-3px);
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.2);
+    border-top-color: rgba(255, 255, 255, 0.36);
+    transform: translateY(-2px);
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.32),
-      inset 0 -1px 1px rgba(255, 255, 255, 0.07),
-      0 10px 26px color-mix(in srgb, var(--brand) 38%, rgba(2, 6, 23, 0.4));
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      0 0 18px rgba(255, 255, 255, 0.035),
+      0 10px 22px rgba(2, 6, 23, 0.28);
+  }
+
+  .social:hover > svg {
+    transform: scale(1.05);
   }
 
   .social:hover .social-tooltip {
@@ -143,13 +154,19 @@ const iconMap: Record<string, IconGlyph> = {
 }
 
 .social:active {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.065);
   transform: scale(0.95);
+  box-shadow:
+    inset 0 2px 5px rgba(2, 6, 23, 0.2),
+    0 3px 10px rgba(2, 6, 23, 0.2);
   transition-duration: 0.12s;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .social:hover,
-  .social:active {
+  .social:active,
+  .social:hover > svg {
     transform: none;
   }
 

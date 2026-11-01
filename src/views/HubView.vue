@@ -38,6 +38,9 @@ const profiles = computed(() => [
           <span class="amp" aria-hidden="true">&</span>
           <span>{{ lixqConfig.name }}</span>
         </h1>
+        <svg class="signature-flourish" viewBox="0 0 220 20" fill="none" aria-hidden="true">
+          <path d="M6 13 C48 20 96 3 132 8 C166 12 196 6 214 11" pathLength="100" />
+        </svg>
         <p class="sub">欢迎来到我们的小小角落</p>
       </header>
 
@@ -116,10 +119,11 @@ const profiles = computed(() => [
 }
 
 .heading {
+  position: relative;
   width: 100%;
   display: grid;
   justify-items: center;
-  gap: 12px;
+  gap: 8px;
   text-align: center;
 }
 
@@ -131,7 +135,7 @@ const profiles = computed(() => [
   flex-wrap: wrap;
   column-gap: 18px;
   font-family: 'Pacifico', 'Segoe Script', cursive;
-  font-size: 54px;
+  font-size: 56px;
   font-weight: 400;
   letter-spacing: 0;
   line-height: 1.6;
@@ -152,6 +156,28 @@ const profiles = computed(() => [
 
 .amp {
   font-size: 0.6em;
+  opacity: 0.75;
+}
+
+.signature-flourish {
+  width: 176px;
+  height: 16px;
+  margin: -12px 0 2px;
+  overflow: visible;
+  color: rgba(233, 213, 255, 0.7);
+}
+
+.signature-flourish path {
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: hub-sign 0.9s var(--ease-soft) 0.32s forwards;
+}
+
+@keyframes hub-sign {
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes hub-shine {
@@ -161,7 +187,7 @@ const profiles = computed(() => [
 
 .sub {
   font-size: 14px;
-  color: var(--text-normal);
+  color: rgba(255, 255, 255, 0.76);
   letter-spacing: 0;
   text-shadow: 0 2px 10px rgba(2, 6, 23, 0.7);
 }
@@ -185,12 +211,12 @@ const profiles = computed(() => [
   --card-scale: 1;
   position: relative;
   min-width: 0;
-  min-height: 286px;
+  min-height: 302px;
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 20px;
-  padding: 34px 28px 30px;
+  gap: 22px;
+  padding: 34px 28px;
   cursor: pointer;
   touch-action: manipulation;
   transform: perspective(1000px) translateY(var(--card-lift))
@@ -199,6 +225,17 @@ const profiles = computed(() => [
     transform 0.4s var(--ease-spring),
     border-color 0.3s,
     box-shadow 0.3s;
+}
+
+.profile-card::after {
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.055),
+    transparent 38%,
+    transparent 70%,
+    rgba(255, 255, 255, 0.025)
+  );
+  animation: none;
 }
 
 .profile-card:focus-visible {
@@ -210,17 +247,18 @@ const profiles = computed(() => [
 
 .avatar {
   position: relative;
-  width: 94px;
-  height: 94px;
+  width: 96px;
+  height: 96px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   overflow: hidden;
-  font-size: 36px;
-  font-weight: 600;
+  font-family: 'Pacifico', 'Segoe Script', cursive;
+  font-size: 38px;
+  font-weight: 400;
   color: #fff;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: linear-gradient(145deg, rgba(199, 210, 254, 0.16), rgba(251, 207, 232, 0.06));
+  border: 1px solid rgba(255, 255, 255, 0.25);
   box-shadow:
     0 0 0 5px rgba(255, 255, 255, 0.045),
     0 12px 30px rgba(2, 6, 23, 0.38);
@@ -231,6 +269,15 @@ const profiles = computed(() => [
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.avatar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
+  pointer-events: none;
 }
 
 .profile-copy {
@@ -244,7 +291,7 @@ const profiles = computed(() => [
 .profile-name {
   max-width: 100%;
   font-family: 'Pacifico', 'Segoe Script', cursive;
-  font-size: 27px;
+  font-size: 30px;
   font-weight: 400;
   letter-spacing: 0;
   line-height: 1.5;
@@ -254,11 +301,13 @@ const profiles = computed(() => [
 }
 
 .profile-quote {
-  max-width: 248px;
+  max-width: 260px;
   min-height: 48px;
   font-size: 13px;
   line-height: 1.85;
-  color: var(--text-normal);
+  color: rgba(255, 255, 255, 0.76);
+  text-wrap: balance;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
   overflow-wrap: anywhere;
 }
 
@@ -266,12 +315,14 @@ const profiles = computed(() => [
   position: absolute;
   top: 20px;
   right: 20px;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   color: rgba(255, 255, 255, 0.46);
-  transition: transform 0.35s var(--ease-spring), color 0.25s;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: transform 0.35s var(--ease-spring), color 0.25s, box-shadow 0.25s;
 }
 
 .profile-card:focus-visible .avatar {
@@ -281,11 +332,33 @@ const profiles = computed(() => [
 .profile-card:focus-visible .profile-arrow {
   color: #fff;
   transform: translateX(3px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.26);
 }
 
 .heart-cell {
+  position: relative;
   align-self: center;
   justify-self: center;
+}
+
+.heart-cell::before,
+.heart-cell::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24));
+  pointer-events: none;
+}
+
+.heart-cell::before {
+  right: calc(100% + 1px);
+}
+
+.heart-cell::after {
+  left: calc(100% + 1px);
+  rotate: 180deg;
 }
 
 .heart {
@@ -331,6 +404,7 @@ const profiles = computed(() => [
 }
 
 .quick-links a {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -342,9 +416,27 @@ const profiles = computed(() => [
   transition: color 0.2s, transform 0.25s var(--ease-spring);
 }
 
+.quick-links a::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  left: 8px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0;
+  transform: scaleX(0.5);
+  transition: opacity 0.2s, transform 0.25s var(--ease-soft);
+}
+
 .quick-links a:focus-visible {
   color: #fff;
   outline-offset: 3px;
+}
+
+.quick-links a:focus-visible::after {
+  opacity: 0.55;
+  transform: scaleX(1);
 }
 
 .link-divider {
@@ -371,6 +463,7 @@ const profiles = computed(() => [
   .profile-card:hover .profile-arrow {
     color: #fff;
     transform: translateX(3px);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.26);
   }
 
   .heart:hover {
@@ -386,6 +479,11 @@ const profiles = computed(() => [
   .quick-links a:hover {
     color: #fff;
     transform: translateY(-2px);
+  }
+
+  .quick-links a:hover::after {
+    opacity: 0.55;
+    transform: scaleX(1);
   }
 }
 
@@ -454,6 +552,25 @@ const profiles = computed(() => [
     position: static;
     width: 24px;
     height: 24px;
+    box-shadow: none;
+  }
+
+  .heart-cell::before,
+  .heart-cell::after {
+    left: 50%;
+    width: 1px;
+    height: 12px;
+    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.24));
+  }
+
+  .heart-cell::before {
+    top: auto;
+    right: auto;
+    bottom: calc(100% + 1px);
+  }
+
+  .heart-cell::after {
+    top: calc(100% + 1px);
   }
 
   .heart {
@@ -477,12 +594,19 @@ const profiles = computed(() => [
   }
 
   .heading {
-    gap: 8px;
+    gap: 6px;
   }
 
   .signature {
     font-size: 36px;
     column-gap: 12px;
+  }
+
+  .signature-flourish {
+    width: 132px;
+    height: 12px;
+    margin-top: -8px;
+    margin-bottom: 0;
   }
 
   .sub {
@@ -540,6 +664,11 @@ const profiles = computed(() => [
 
   .signature,
   .heart svg {
+    animation: none;
+  }
+
+  .signature-flourish path {
+    stroke-dashoffset: 0;
     animation: none;
   }
 }

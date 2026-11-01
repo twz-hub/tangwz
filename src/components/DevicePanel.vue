@@ -75,8 +75,7 @@ const displayDevices = computed<DisplayDevice[]>(() => {
         : `离线 · ${lastSeenText(device.lastSeen)}`,
     }))
   }
-  // 静态兜底：只在自己主页显示，别人的主页不显示兜底数据
-  if (profileKey === 'lixq') return []
+  // 各实例只使用自己注入的配置兜底。
   return siteConfig.devices.map((device) => ({
     icon: device.icon,
     name: device.name,
@@ -87,7 +86,7 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 </script>
 
 <template>
-  <!-- 有设备可显示时整卡渲染：加载中（有兜底配置的主页）先出骨架，Lixq 无兜底则等数据 -->
+  <!-- 有设备可显示时整卡渲染，加载中按当前主页的配置显示骨架。 -->
   <section
     v-if="displayDevices.length > 0 || (liveDevices === null && siteConfig.devices.length > 0)"
     class="devices glass"
@@ -95,7 +94,7 @@ const displayDevices = computed<DisplayDevice[]>(() => {
     <h2 class="panel-title">设备状态</h2>
     <!-- 首次拉取中的骨架占位 -->
     <ul v-if="liveDevices === null" class="device-list" aria-hidden="true">
-      <li v-for="n in 2" :key="n" class="device is-ghost">
+      <li v-for="n in siteConfig.devices.length" :key="n" class="device is-ghost">
         <span class="skeleton sk-icon"></span>
         <span class="device-info">
           <span class="skeleton sk-name"></span>
@@ -115,7 +114,7 @@ const displayDevices = computed<DisplayDevice[]>(() => {
           <span class="device-note">{{ device.note }}</span>
         </span>
         <span class="device-dot" :class="device.online ? 'is-online' : 'is-offline'">
-          <span class="dot-core" :class="{ 'is-pulsing': device.online }"></span>
+          <span class="dot-core" aria-hidden="true"></span>
           {{ device.online ? '在线' : '离线' }}
         </span>
       </li>
@@ -129,43 +128,39 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 }
 
 .panel-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-normal);
+  letter-spacing: 0;
 }
 
 .device-list {
   list-style: none;
-  margin-top: 18px;
+  margin-top: 12px;
   display: grid;
-  gap: 16px;
 }
 
 .device {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 18px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.05);
-  transition: background 0.25s var(--ease-spring);
+  min-height: 64px;
+  padding: 14px 0;
+}
+
+.device + .device {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 @media (max-width: 540px) {
   .devices {
-    padding: 20px 16px;
+    padding: 20px 24px;
   }
 
   .device {
-    padding: 12px 14px;
+    gap: 12px;
+    padding: 14px 0;
   }
-}
-
-.device:hover {
-  background: rgba(255, 255, 255, 0.06);
 }
 
 /* 骨架占位行 */
@@ -176,12 +171,12 @@ const displayDevices = computed<DisplayDevice[]>(() => {
 }
 
 .sk-name {
-  width: 110px;
+  width: min(110px, 100%);
   height: 13px;
 }
 
 .sk-note {
-  width: 150px;
+  width: min(150px, 100%);
   height: 11px;
   margin-top: 6px;
 }
@@ -190,6 +185,7 @@ const displayDevices = computed<DisplayDevice[]>(() => {
   display: grid;
   place-items: center;
   width: 28px;
+  flex-shrink: 0;
   color: rgba(255, 255, 255, 0.85);
 }
 
@@ -198,57 +194,43 @@ const displayDevices = computed<DisplayDevice[]>(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 
 .device-name {
   font-size: 14px;
   color: var(--text-strong);
+  overflow-wrap: anywhere;
 }
 
 .device-note {
   font-size: 12px;
   color: var(--text-dim);
+  overflow-wrap: anywhere;
 }
 
 .device-dot {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  padding: 2px 10px;
-  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .dot-core {
   width: 6px;
   height: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: currentColor;
 }
 
-.is-pulsing {
-  animation: dot-pulse 2s ease-in-out infinite;
-}
-
-@keyframes dot-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
 .is-online {
   color: #6ee7b7;
-  background: rgba(16, 185, 129, 0.15);
-  border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
 .is-offline {
   color: var(--text-dim);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 </style>

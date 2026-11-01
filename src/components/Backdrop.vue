@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 
 import { backgroundConfig } from '@/config'
 
@@ -7,40 +7,82 @@ import { backgroundConfig } from '@/config'
 const hasMedia = computed(() => Boolean(backgroundConfig.bgVideo || backgroundConfig.bgImage))
 
 const videoEl = ref<HTMLVideoElement | null>(null)
-const paused = ref(false)
+const videoSource = ref<string>()
+const paused = ref(true)
 let motionPreference: MediaQueryList | undefined
+let connection: (EventTarget & { saveData?: boolean }) | undefined
+let startFrame: number | undefined
+let startIdle: number | undefined
+let startTimer: number | undefined
 let active = false
 
-// 浏览器自动播放策略：显式把 muted 设为属性后再 play，被拦截则静默停在首帧。
-// 隐藏页面和减少动态效果时暂停，回到前台或关闭该偏好后恢复。
-function syncPlayback(): void {
-  paused.value = document.hidden || Boolean(motionPreference?.matches)
-  const video = videoEl.value
-  if (!video || !active) return
-  if (paused.value) {
-    video.pause()
-    return
+function cancelStart(): void {
+  if (startFrame !== undefined) window.cancelAnimationFrame(startFrame)
+  if (startIdle !== undefined) window.cancelIdleCallback(startIdle)
+  if (startTimer !== undefined) window.clearTimeout(startTimer)
+  startFrame = startIdle = startTimer = undefined
+}
+
+async function playVideo(): Promise<void> {
+  if (!active || paused.value) return
+  if (!videoSource.value) {
+    videoSource.value = backgroundConfig.bgVideo
+    await nextTick()
   }
+  const video = videoEl.value
+  if (!video || !active || paused.value) return
   video.muted = true
-  void video.play().then(() => {
-    if (!active || document.hidden || motionPreference?.matches) video.pause()
-  }).catch(() => {
-    /* 自动播放被拦截时保持静默首帧 */
-  })
+  try {
+    await video.play()
+    if (!active || paused.value) video.pause()
+  } catch {
+    /* 自动播放被拦截时保留静态星空。 */
+  }
+}
+
+function syncPlayback(): void {
+  paused.value = document.hidden || Boolean(motionPreference?.matches || connection?.saveData)
+  cancelStart()
+  if (!backgroundConfig.bgVideo) return
+  if (paused.value) {
+    videoEl.value?.pause()
+  } else if (videoSource.value) {
+    void playVideo()
+  } else {
+    // 先呈现轻量静帧，首屏绘制后再下载视频；省流和减少动态效果不请求视频。
+    startFrame = window.requestAnimationFrame(() => {
+      startFrame = undefined
+      if (typeof window.requestIdleCallback === 'function') {
+        startIdle = window.requestIdleCallback(() => {
+          startIdle = undefined
+          void playVideo()
+        }, { timeout: 1200 })
+      } else {
+        startTimer = window.setTimeout(() => {
+          startTimer = undefined
+          void playVideo()
+        }, 0)
+      }
+    })
+  }
 }
 
 onMounted(() => {
   active = true
   motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+  connection = (navigator as Navigator & { connection?: typeof connection }).connection
   motionPreference.addEventListener('change', syncPlayback)
+  connection?.addEventListener('change', syncPlayback)
   document.addEventListener('visibilitychange', syncPlayback)
   syncPlayback()
 })
 
 onUnmounted(() => {
   active = false
+  cancelStart()
   document.removeEventListener('visibilitychange', syncPlayback)
   motionPreference?.removeEventListener('change', syncPlayback)
+  connection?.removeEventListener('change', syncPlayback)
   videoEl.value?.pause()
 })
 </script>
@@ -51,11 +93,12 @@ onUnmounted(() => {
       v-if="backgroundConfig.bgVideo"
       ref="videoEl"
       class="bg-video"
-      :src="backgroundConfig.bgVideo"
+      :src="videoSource"
+      :poster="backgroundConfig.bgPoster || backgroundConfig.bgImage || undefined"
       loop
       muted
       playsinline
-      preload="metadata"
+      preload="none"
     ></video>
     <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" />
     <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
@@ -74,6 +117,7 @@ onUnmounted(() => {
   /* 不用负 z-index：负值层级里的合成视频层在 Chromium 下可能整层不上屏 */
   z-index: 0;
   overflow: hidden;
+  pointer-events: none;
   background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%);
 }
 
@@ -85,7 +129,7 @@ onUnmounted(() => {
   object-fit: cover;
   /* 星空素材普遍录得偏暗，提亮把星星顶出来；进场时从渐变底色上缓缓显影 */
   filter: brightness(1.9) contrast(1.12);
-  animation: video-in 1.6s ease-out 0.1s both;
+  animation: video-in 0.8s ease-out both;
 }
 
 @keyframes video-in {

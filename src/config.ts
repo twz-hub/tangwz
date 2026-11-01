@@ -148,6 +148,8 @@ export const blogConfig = {
 export const backgroundConfig = {
   /** 背景视频 URL（自动播放/循环/静音），设置后优先于 bgImage；置空恢复纯渐变背景 */
   bgVideo: '/wallpaper.mp4',
+  /** 与视频匹配的静帧：视频加载前、减少动态或省流模式下显示 */
+  bgPoster: '/wallpaper-poster.webp',
   /** 背景图 URL，留空则使用内置渐变背景 */
   bgImage: '',
 }

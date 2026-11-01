@@ -38,43 +38,56 @@ const timeText = computed(() => {
 
 // ---------- 天气（Open-Meteo，免 API key） ----------
 interface WeatherInfo {
-  emoji: string
+  code: number
   text: string
   temp: number
 }
 
 const WEATHER_CACHE_MS = 30 * 60 * 1000
+const WEATHER_STALE_MS = 24 * 60 * 60 * 1000
 
-const WMO_CODES: Array<{ codes: number[]; emoji: string; text: string }> = [
-  { codes: [0], emoji: '☀️', text: '晴' },
-  { codes: [1], emoji: '🌤️', text: '基本晴' },
-  { codes: [2], emoji: '⛅', text: '多云' },
-  { codes: [3], emoji: '☁️', text: '阴' },
-  { codes: [45, 48], emoji: '🌫️', text: '雾' },
-  { codes: [51, 53, 55, 56, 57], emoji: '🌦️', text: '毛毛雨' },
-  { codes: [61, 63, 65, 66, 67], emoji: '🌧️', text: '雨' },
-  { codes: [71, 73, 75, 77], emoji: '🌨️', text: '雪' },
-  { codes: [80, 81, 82], emoji: '🌧️', text: '阵雨' },
-  { codes: [85, 86], emoji: '🌨️', text: '阵雪' },
-  { codes: [95, 96, 99], emoji: '⛈️', text: '雷阵雨' },
+const WEATHER_ICONS = {
+  sun: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM3.51 4.93l1.42-1.42 2.12 2.12-1.42 1.42zm13.44 13.44 1.42-1.42 2.12 2.12-1.42 1.42zM3.51 19.07l2.12-2.12 1.42 1.42-2.12 2.12zM16.95 5.63l2.12-2.12 1.42 1.42-2.12 2.12z',
+  cloud: 'M19.35 10.04A7.49 7.49 0 0 0 5.26 8C2.27 8.32 0 10.85 0 13.92A6.08 6.08 0 0 0 6.08 20H19a5 5 0 0 0 .35-9.96zM19 18H6.08A4.08 4.08 0 0 1 2 13.92a4.1 4.1 0 0 1 3.89-4.08l.82-.05.32-.76a5.5 5.5 0 0 1 10.48 1.54l.16 1.34 1.35.09A3 3 0 0 1 19 18z',
+  rain: 'M7 18h2l-2 4H5zm5 0h2l-2 4h-2zm5 0h2l-2 4h-2zM19 8h-.5a6.5 6.5 0 0 0-12.2-2A5 5 0 0 0 6 16h13a4 4 0 0 0 0-8z',
+  snow: 'm20 9.5-1-1.73-2.5 1.44V6.5h-2v3.87L13 11.23V7.5L16.35 5.57l-1-1.73L13 5.19V2h-2v3.19L8.65 3.84l-1 1.73L11 7.5v3.73l-1.5-.86V6.5h-2v2.71L5 7.77 4 9.5l2.76 1.59L3.5 13l1 1.73L7.5 13v1.73L4.15 16.66l1 1.73L7.5 17.04V20h2v-4.12l1.5-.87v3.74l-3.35 1.93 1 1.73L11 21.06V24h2v-2.94l2.35 1.35 1-1.73L13 18.75v-3.74l1.5.87V20h2v-2.96l2.35 1.35 1-1.73L16.5 14.73V13l3 1.73 1-1.73-3.26-1.91z',
+  fog: 'M3 14h18v2H3zm2 4h14v2H5zm-2 4h18v2H3zM19 6h-.5a6.5 6.5 0 0 0-12.2-2A5 5 0 0 0 6 14h13a4 4 0 0 0 0-8z',
+  storm: 'M19 7h-.5a6.5 6.5 0 0 0-12.2-2A5 5 0 0 0 6 15h3l-1 5h4l-1 4 7-10h-5l2-4H9l-1 5h11a4 4 0 0 0 0-8z',
+} as const
+
+const WMO_CODES: Array<{ codes: number[]; icon: keyof typeof WEATHER_ICONS; text: string }> = [
+  { codes: [0], icon: 'sun', text: '晴' },
+  { codes: [1], icon: 'sun', text: '基本晴' },
+  { codes: [2], icon: 'cloud', text: '多云' },
+  { codes: [3], icon: 'cloud', text: '阴' },
+  { codes: [45, 48], icon: 'fog', text: '雾' },
+  { codes: [51, 53, 55, 56, 57], icon: 'rain', text: '毛毛雨' },
+  { codes: [61, 63, 65, 66, 67], icon: 'rain', text: '雨' },
+  { codes: [71, 73, 75, 77], icon: 'snow', text: '雪' },
+  { codes: [80, 81, 82], icon: 'rain', text: '阵雨' },
+  { codes: [85, 86], icon: 'snow', text: '阵雪' },
+  { codes: [95, 96, 99], icon: 'storm', text: '雷阵雨' },
 ]
 
-function codeToInfo(code: number): { emoji: string; text: string } {
-  return WMO_CODES.find((entry) => entry.codes.includes(code)) ?? { emoji: '🌍', text: '未知' }
+function codeToInfo(code: number): { icon: keyof typeof WEATHER_ICONS; text: string } {
+  return WMO_CODES.find((entry) => entry.codes.includes(code)) ?? { icon: 'cloud', text: '未知' }
 }
 
 function readCache(city: string): (WeatherInfo & { ts: number }) | null {
   try {
     const raw = localStorage.getItem(`tangwz:weather:${city}`)
     if (!raw) return null
-    const data = JSON.parse(raw) as WeatherInfo & { ts: number }
+    const data = JSON.parse(raw) as Partial<WeatherInfo> & { ts: number }
     const age = Date.now() - data.ts
     if (
-      !Number.isFinite(data.ts) || age < 0 || age >= WEATHER_CACHE_MS ||
-      !Number.isFinite(data.temp) || typeof data.text !== 'string' ||
-      typeof data.emoji !== 'string'
+      !Number.isFinite(data.ts) || age < 0 || age >= WEATHER_STALE_MS ||
+      typeof data.temp !== 'number' || !Number.isFinite(data.temp) ||
+      typeof data.text !== 'string'
     ) return null
-    return data
+    const code = typeof data.code === 'number' && Number.isFinite(data.code)
+      ? data.code
+      : WMO_CODES.find((entry) => entry.text === data.text)?.codes[0] ?? -1
+    return { code, temp: data.temp, text: codeToInfo(code).text, ts: data.ts }
   } catch {
     return null
   }
@@ -82,12 +95,22 @@ function readCache(city: string): (WeatherInfo & { ts: number }) | null {
 
 const weather = ref<WeatherInfo | null>(null)
 const weatherFailed = ref(false)
+const weatherIcon = computed(() => WEATHER_ICONS[codeToInfo(weather.value?.code ?? -1).icon])
 let weatherRequestId = 0
+let weatherUpdatedAt = 0
 let weatherExpiresAt = 0
 let weatherRetryAt = 0
 let weatherLoading = false
 let disposed = false
 let weatherController: AbortController | undefined
+
+function discardExpiredWeather(): void {
+  const age = Date.now() - weatherUpdatedAt
+  if (weather.value && (age < 0 || age >= WEATHER_STALE_MS)) {
+    weather.value = null
+    weatherUpdatedAt = 0
+  }
+}
 
 /** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
 function readGeo(city: string): { latitude: number; longitude: number } | null {
@@ -108,9 +131,12 @@ async function loadWeather(target: string): Promise<void> {
   const cached = readCache(target)
   if (cached) {
     weather.value = cached
+    weatherUpdatedAt = cached.ts
     weatherExpiresAt = cached.ts + WEATHER_CACHE_MS
-    weatherFailed.value = false
-    return
+    if (Date.now() < weatherExpiresAt) {
+      weatherFailed.value = false
+      return
+    }
   }
   weatherLoading = true
   const controller = new AbortController()
@@ -157,23 +183,24 @@ async function loadWeather(target: string): Promise<void> {
     if (disposed || requestId !== weatherRequestId) return
     const info = codeToInfo(current.weathercode)
     weather.value = {
-      emoji: info.emoji,
+      code: current.weathercode,
       text: info.text,
       temp: Math.round(current.temperature),
     }
-    weatherExpiresAt = Date.now() + WEATHER_CACHE_MS
+    weatherUpdatedAt = Date.now()
+    weatherExpiresAt = weatherUpdatedAt + WEATHER_CACHE_MS
     weatherFailed.value = false
     try {
       localStorage.setItem(
         `tangwz:weather:${target}`,
-        JSON.stringify({ ...weather.value, ts: Date.now() }),
+        JSON.stringify({ ...weather.value, ts: weatherUpdatedAt }),
       )
     } catch {
       /* 存不了缓存也无妨，下次直接现查 */
     }
   } catch {
     if (!disposed && requestId === weatherRequestId) {
-      weather.value = null
+      discardExpiredWeather()
       weatherFailed.value = true
       weatherRetryAt = Date.now() + 60_000
     }
@@ -187,6 +214,7 @@ async function loadWeather(target: string): Promise<void> {
 
 async function refreshWeather(): Promise<void> {
   if (disposed || document.hidden || weatherLoading || !city.value) return
+  discardExpiredWeather()
   const time = Date.now()
   if (time >= weatherExpiresAt && time >= weatherRetryAt) await loadWeather(city.value)
 }
@@ -201,6 +229,7 @@ watch(
     weatherController?.abort()
     weatherController = undefined
     weatherLoading = false
+    weatherUpdatedAt = 0
     weatherExpiresAt = 0
     weatherRetryAt = 0
     weather.value = null
@@ -219,44 +248,91 @@ onUnmounted(() => {
 
 <template>
   <section class="time glass">
-    <p class="date">{{ dateText }}</p>
-    <p class="clock">{{ timeText }}</p>
-    <p class="meta">
-      <span>{{ weekText }}</span>
-      <span class="divider" aria-hidden="true">·</span>
-      <span v-if="weather" class="weather">
-        {{ weather.emoji }} {{ city }} {{ weather.text }} {{ weather.temp }}°C
+    <p class="date">
+      <span>{{ dateText }}</span>
+      <span class="weekday">{{ weekText }}</span>
+    </p>
+    <time class="clock" :datetime="timeText" aria-live="off"><span class="clock-main">{{ timeText.slice(0, 5) }}</span><span class="clock-seconds">{{ timeText.slice(5) }}</span></time>
+    <p v-if="city" class="meta">
+      <span
+        v-if="weather"
+        class="weather"
+        :title="weatherFailed ? '天气更新暂时失败，显示上次结果' : undefined"
+      >
+        <svg class="weather-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <path :d="weatherIcon" />
+        </svg>
+        <span>
+          {{ city }} {{ weather.text }} {{ weather.temp }}°C
+          <span v-if="weatherFailed" class="weather-stale">（上次）</span>
+        </span>
       </span>
       <span v-else-if="weatherFailed" class="weather-failed">天气查询失败</span>
-      <span v-else class="weather">天气加载中…</span>
+      <span v-else-if="city" class="weather">天气加载中…</span>
     </p>
   </section>
 </template>
 
 <style scoped>
 .time {
-  padding: 30px 32px;
+  padding: 28px 32px;
   text-align: center;
 }
 
 .date {
-  font-size: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-normal);
+  letter-spacing: 0;
+}
+
+.weekday {
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.15);
   color: var(--text-dim);
-  letter-spacing: 0.06em;
 }
 
 .clock {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  height: 62px;
   margin-top: 8px;
-  font-size: 42px;
-  font-weight: 700;
+  font-size: 56px;
+  font-weight: 500;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.clock-main {
+  width: 5ch;
+  flex: 0 0 auto;
+}
+
+.clock-seconds {
+  width: 3ch;
+  flex: 0 0 auto;
+  font-size: 24px;
+  font-weight: 400;
+  text-align: left;
+  color: var(--text-normal);
 }
 
 .meta {
   margin-top: 10px;
-  font-size: 14px;
+  padding-top: 10px;
+  min-height: 29px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--text-normal);
   display: flex;
   justify-content: center;
@@ -265,27 +341,56 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 
-.divider {
-  color: var(--text-dim);
-}
-
 .weather-failed {
   color: var(--text-dim);
 }
 
+.weather-stale {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.weather {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.weather-icon {
+  flex: 0 0 16px;
+  color: var(--text-strong);
+}
+
 @media (max-width: 540px) {
   .time {
-    padding: 24px 20px;
+    padding: 24px;
   }
 
   .clock {
-    font-size: clamp(32px, 11vw, 42px);
-    letter-spacing: 0;
+    height: 56px;
+    font-size: 50px;
+  }
+
+  .clock-seconds {
+    font-size: 22px;
   }
 
   .meta {
-    font-size: 13px;
     row-gap: 2px;
+  }
+}
+
+@media (max-width: 359px) {
+  .clock {
+    height: 52px;
+    font-size: 46px;
+  }
+
+  .clock-seconds {
+    font-size: 20px;
   }
 }
 </style>

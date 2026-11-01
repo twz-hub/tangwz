@@ -73,7 +73,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 
 - 主页交互保持原视觉：Hub 双人入口和磁贴可用 `v-tilt`（`src/directives/tilt.ts`），只对精细鼠标且未开启 reduced-motion 时逐帧更新 `--tilt-x/--tilt-y`，最大 3 度；离开/隐藏/卸载清理。入场放外层 `.enter`，不要在玻璃卡片祖先用 blur 动画。
 - 个人主页顶部放共同主页入口、双人分段导航、带提示和 `aria-pressed` 的极简图标开关；头像通过统一 Lightbox 查看。Hub 头像读取系统设置。交互需兼顾 hover、focus-visible、active 和触屏，图标保持白色。
-- App 的路由实例 key 包含 profile，避免 `/tangwz` 与 `/lixq` 复用旧注入值。视频随可见性和实时 reduced-motion 暂停；天气长期打开自动刷新、卸载取消请求，定时器禁止异步重叠。
+- App 的个人主页外层共用 key 以保留导航和键盘焦点，内层 `ProfileScope` 按 profile 重建并注入，避免 `/tangwz` 与 `/lixq` 串用身份。视频随可见性和实时 reduced-motion 暂停；天气长期打开自动刷新、卸载取消请求，定时器禁止异步重叠。
 - `fetchJson(url, timeoutMs, options)` 是统一请求入口，支持 AbortSignal，HttpError 保留 HTTP status；`coupleCheckAuth` 只有 401 返回 null，网络故障抛错，不能清除有效保存口令。
 - 博客 Markdown 使用 computed，滚动进度更新不能重新解析正文。文章卸载作废回包，宽表格/代码内部滚动，图片键盘可打开查看器。
 - 管理页新稿暂存按身份分键，显式区分新稿与已有文章，自定义 slug 不代表已经保存。`Ctrl+S` 保持草稿状态；操作成功与列表刷新失败分开反馈，提交中新输入不能被回包清空。
@@ -81,7 +81,18 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 设置 PUT 在 SQL 内原子部分更新，遗漏/越权字段保留；合法空串清空，null 拒绝。清单翻转与留言 60s/IP 频控使用原子 SQL。`0003_query_indexes.sql` 为旧库增加索引，生产部署需另行执行。
 - 动态图片允许受限位图 data URL 或 `PUBLIC_IMG_BASE` 下 `/img/` URL；拒绝非法图片而非静默丢失。图床上传缺 IMAGES/有效 HTTPS 域名返回 503，前端仅此时降级 data URL。
 
+## 2026-11-01 深层前端优化
+
+- 部署核查见 `DEPLOYMENT_REVIEW.md`：上一轮前端、Worker、D1 迁移均已确认上线，裸域 HTTPS/到 www 的跳转仍遗留。本轮仅改前端，未部署，无新增数据库迁移。
+- HomeView 保留导航，ProfileScope 按身份重建；内部身份过渡期间 `data-page-loading=true`，路由恢复滚动需等内部过渡结束。手机将常用磁贴放身份之后，再时钟、设备；桌面保留等宽双列和 96px 间距。
+- 背景 `bgPoster` 是原视频导出的 WebP，减少动态/省流初始不设置视频 src；普通模式首屏呈现后才加载视频。Lixq 设备失败/空结果回退自己的 config.devices，不再被历史硬编码屏蔽。
+- 博客 `q/tag` 与 URL 同步，`blogBrowseCache` 仅在文章阅读链中保存两分钟列表快照，经过后台等其他路由清除；移动筛选面板可展开。根 `data-page-loading` 用于导航等待，不能省略。
+- router 在 DOM/数据及过渡完成后恢复滚动，同路径 query 同步不能取消正在等待的位置恢复。文章 hash 在首次加载时优先于旧刷新位置，普通前后退优先 savedPosition；文章等待锚点前图片，标题 id 重复加数字后缀。
+- Lightbox 支持触屏横滑，纵滑不切图，滑动后的合成 click 不关闭；背景 #app 临时 inert，关闭还原焦点/滚动。图片失败可重试，旧图片回包不更新新图状态。
+- `v-reveal` 在 `src/directives/reveal.ts` 中共用 IO、双帧队列和单个兜底 timer，focus 与 reduced-motion 立即显现，卸载清理。公开懒加载页面仅按链接意图预取代码，省流/慢速网络跳过；后台和数据不预取。
+- `index.html` 预载自托管 Latin woff2，由 Vite 重写为构建资源 URL；替换字体时保持与 main.ts 的字体导入一致。
+
 ## 已知边界
 
-- 设备状态是静态占位数据（config.devices），真实在线状态需要一个上报心跳的后端（可用 Cloudflare Worker + KV/D1）。
+- 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。
 - 天气用 Open-Meteo（免 key），城市级定位；系统设置中可按主页分别覆盖 `config.city`；缓存 key 按城市隔离，30 分钟。

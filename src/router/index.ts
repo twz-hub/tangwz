@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
@@ -6,6 +7,54 @@ import BlogListView from '@/views/BlogListView.vue'
 import CoupleView from '@/views/CoupleView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 import { resolveProfile } from '@/composables/useSiteConfig'
+
+const lazyViews = {
+  'blog-post': () => import('@/views/BlogPostView.vue'),
+  guestbook: () => import('@/views/GuestbookView.vue'),
+  about: () => import('@/views/AboutView.vue'),
+  todos: () => import('@/views/TodosView.vue'),
+}
+
+const preloaded = new Map<string, Promise<unknown>>()
+
+/** 只预取公开页面的代码，不请求个人数据；失败后下一次导航仍可重试。 */
+export function preloadRoute(href: string): void {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? '')) return
+  let url: URL
+  try { url = new URL(href, window.location.href) } catch { return }
+  if (url.origin !== window.location.origin) return
+  const name = String(router.resolve(url.pathname).name ?? '')
+  if (!(name in lazyViews) || preloaded.has(name)) return
+  const load = lazyViews[name as keyof typeof lazyViews]()
+  preloaded.set(name, load)
+  void load.catch(() => preloaded.delete(name))
+}
+
+async function waitForPage(path: string, hash: string): Promise<void> {
+  await nextTick()
+  const started = performance.now()
+  await new Promise<void>((resolve) => {
+    let frame = 0
+    const done = (): void => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const timer = window.setTimeout(done, 15_000)
+    const check = (): void => {
+      const page = document.querySelector<HTMLElement>('[data-route-path]')
+      const ready = page?.dataset.routePath === path
+        && !page.matches('.page-enter-active, .page-leave-active')
+        && !page.querySelector('.profile-next-enter-active, .profile-next-leave-active, .profile-previous-enter-active, .profile-previous-leave-active')
+        && page.dataset.pageLoading !== 'true'
+      const movedAway = router.currentRoute.value.path !== path || router.currentRoute.value.hash !== hash
+      if (ready || movedAway || performance.now() - started > 15_000) done()
+      else frame = requestAnimationFrame(check)
+    }
+    frame = requestAnimationFrame(check)
+  })
+}
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -18,21 +67,37 @@ export const router = createRouter({
     // /blog 与 /love 是最高频入口，直接打进首包（都很小），导航零加载；
     // 文章页（markdown-it ~100KB）和后台仍懒加载
     { path: '/blog', name: 'blog', component: BlogListView, meta: { title: 'Blog' } },
-    { path: '/blog/:slug', name: 'blog-post', component: () => import('@/views/BlogPostView.vue'), meta: { title: 'Blog' } },
-    { path: '/guestbook', name: 'guestbook', component: () => import('@/views/GuestbookView.vue'), meta: { title: '留言板' } },
-    { path: '/about', name: 'about', component: () => import('@/views/AboutView.vue'), meta: { title: '关于' } },
+    { path: '/blog/:slug', name: 'blog-post', component: lazyViews['blog-post'], meta: { title: 'Blog' } },
+    { path: '/guestbook', name: 'guestbook', component: lazyViews.guestbook, meta: { title: '留言板' } },
+    { path: '/about', name: 'about', component: lazyViews.about, meta: { title: '关于' } },
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { title: '后台管理' } },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue'), meta: { title: '情侣空间管理' } },
     { path: '/love', name: 'love', component: CoupleView, meta: { title: '情侣空间' } },
-    { path: '/todos', name: 'todos', component: () => import('@/views/TodosView.vue'), meta: { title: '想做的事' } },
+    { path: '/todos', name: 'todos', component: lazyViews.todos, meta: { title: '想做的事' } },
     // 兜底 404：未知路径给一个友好的迷路页
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: '404' } },
   ],
-  scrollBehavior: (_to, _from, savedPosition) => savedPosition ?? { top: 0 },
+  async scrollBehavior(to, from, savedPosition) {
+    if (to.path === from.path && to.hash === from.hash && !savedPosition) return false
+    await waitForPage(to.path, to.hash)
+    if (router.currentRoute.value.path !== to.path || router.currentRoute.value.hash !== to.hash) return false
+    window.dispatchEvent(new Event('site:page-ready'))
+    if (savedPosition && from.matched.length > 0) return { ...savedPosition, behavior: 'instant' }
+    if (to.hash) {
+      let id: string
+      try { id = decodeURIComponent(to.hash.slice(1)) } catch { return false }
+      const el = document.getElementById(id)
+      // 异步正文和锚点前的图片均由页面就绪状态协调。
+      return el ? { el, top: 24, behavior: 'instant' } : false
+    }
+    if (savedPosition) return { ...savedPosition, behavior: 'instant' }
+    return { top: 0, behavior: 'instant' }
+  },
 })
 
 // 个人主页按实例设置标题；共同主页用 meta.title
-router.afterEach((to) => {
+router.afterEach((to, from) => {
+  if (to.path === from.path) return
   document.title = to.meta.title
     ? String(to.meta.title)
     : resolveProfile(to.meta.profile).title

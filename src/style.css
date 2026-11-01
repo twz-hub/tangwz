@@ -253,7 +253,17 @@ select {
 }
 
 .check-chip input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.check-chip:has(input:focus-visible) {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 3px;
 }
 
 .check-chip .dot {
@@ -291,6 +301,12 @@ select {
 .reveal.is-visible {
   opacity: 1;
   transform: none;
+}
+
+.reveal:focus-within {
+  opacity: 1;
+  transform: none;
+  transition: none;
 }
 
 /* ---------- 指针光泽跟随（元素加 .spotlight，App 全局监听写 --mx/--my） ---------- */
@@ -394,6 +410,26 @@ html {
   outline: 2px solid rgba(129, 140, 248, 0.65);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+.skip-link {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  z-index: 1000;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--surface-0);
+  color: var(--text-strong);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+[tabindex='-1']:focus {
+  outline: none;
 }
 
 @media (max-width: 680px) {

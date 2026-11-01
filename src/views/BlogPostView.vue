@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
@@ -9,16 +9,21 @@ import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 
 const route = useRoute()
+const router = useRouter()
 const post = ref<PostFull | null>(null)
 const loading = ref(true)
+const preparingAnchor = ref(false)
 const errorText = ref('')
 const markdownRef = ref<HTMLElement>()
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
+const copyStatus = ref('')
 let loadId = 0
 let loadController: AbortController | undefined
 let progressFrame: number | undefined
-const copyTimers = new Set<number>()
+const copyTimers = new Map<HTMLButtonElement, number>()
+const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2zm0 16H8V7h11v14z'
+const CHECK_PATH = 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
@@ -34,11 +39,34 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
     : self.renderToken(tokens, idx, options)
 }
 
-const renderedMarkdown = computed(() => post.value ? md.render(post.value.content_md) : '')
+const renderedArticle = computed(() => {
+  if (!post.value) return { html: '', headings: [] as Array<{ id: string; title: string; level: number }> }
+  const tokens = md.parse(post.value.content_md, {})
+  const headings: Array<{ id: string; title: string; level: number }> = []
+  const usedIds = new Set(['app', 'main-content'])
+  for (const [index, token] of tokens.entries()) {
+    if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
+    const inline = tokens[index + 1]
+    const title = (inline?.children?.filter((child) =>
+      child.type === 'text' || child.type === 'code_inline' || child.type === 'image',
+    ).map((child) => child.content).join('') || inline?.content || '').trim()
+    const base = title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-') || 'section'
+    let id = base
+    let suffix = 2
+    while (usedIds.has(id)) id = `${base}-${suffix++}`
+    usedIds.add(id)
+    token.attrSet('id', id)
+    token.attrSet('tabindex', '-1')
+    const level = Number(token.tag.slice(1))
+    if (level === 2 || level === 3) headings.push({ id, title, level })
+  }
+  return { html: md.renderer.render(tokens, md.options, {}), headings }
+})
 
 function clearCopyTimers(): void {
-  for (const timer of copyTimers) window.clearTimeout(timer)
+  for (const timer of copyTimers.values()) window.clearTimeout(timer)
   copyTimers.clear()
+  copyStatus.value = ''
 }
 
 async function loadPost(slug: string): Promise<void> {
@@ -47,6 +75,7 @@ async function loadPost(slug: string): Promise<void> {
   loadController = new AbortController()
   clearCopyTimers()
   loading.value = true
+  preparingAnchor.value = Boolean(route.hash)
   post.value = null
   errorText.value = ''
   prevPost.value = null
@@ -68,7 +97,12 @@ async function loadPost(slug: string): Promise<void> {
   }
   if (id === loadId) {
     await decorateCodeBlocks(id)
-    if (id === loadId) queueProgressUpdate()
+    if (id === loadId) {
+      if (route.hash) await prepareAnchorImages(id)
+      if (id !== loadId) return
+      preparingAnchor.value = false
+      queueProgressUpdate()
+    }
   }
 }
 
@@ -96,8 +130,10 @@ async function copyText(text: string): Promise<boolean> {
     return true
   } catch {
     // 非安全上下文兜底
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const ta = document.createElement('textarea')
     ta.value = text
+    ta.readOnly = true
     ta.style.position = 'fixed'
     ta.style.opacity = '0'
     document.body.appendChild(ta)
@@ -107,7 +143,9 @@ async function copyText(text: string): Promise<boolean> {
     } catch {
       return false
     } finally {
+      const restoreFocus = document.activeElement === ta
       ta.remove()
+      if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
     }
   }
 }
@@ -120,38 +158,95 @@ async function decorateCodeBlocks(id: number): Promise<void> {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'code-copy'
-    btn.textContent = '复制'
     btn.setAttribute('aria-label', '复制代码')
+    btn.title = '复制代码'
+    btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="${COPY_PATH}" /></svg>`
     btn.addEventListener('click', async () => {
+      if (btn.disabled) return
+      const previousTimer = copyTimers.get(btn)
+      if (previousTimer !== undefined) window.clearTimeout(previousTimer)
+      copyTimers.delete(btn)
+      btn.disabled = true
+      copyStatus.value = ''
       const code = pre.querySelector('code')?.textContent ?? ''
       const ok = await copyText(code)
       if (id !== loadId) return
-      btn.textContent = ok ? '已复制' : '复制失败'
+      btn.disabled = false
+      const label = ok ? '代码已复制' : '复制失败，请重试'
+      copyStatus.value = label
+      btn.setAttribute('aria-label', label)
+      btn.title = label
+      btn.querySelector('path')?.setAttribute('d', ok ? CHECK_PATH : COPY_PATH)
       btn.classList.toggle('is-done', ok)
       const timer = window.setTimeout(() => {
-        btn.textContent = '复制'
+        btn.querySelector('path')?.setAttribute('d', COPY_PATH)
+        btn.setAttribute('aria-label', '复制代码')
+        btn.title = '复制代码'
         btn.classList.remove('is-done')
-        copyTimers.delete(timer)
+        copyTimers.delete(btn)
       }, 1600)
-      copyTimers.add(timer)
+      copyTimers.set(btn, timer)
     })
-    pre.appendChild(btn)
+    pre.prepend(btn)
   })
+}
+
+function headingForHash(hash: string): HTMLElement | null {
+  try {
+    const target = document.getElementById(decodeURIComponent(hash.slice(1)))
+    return target && markdownRef.value?.contains(target) ? target : null
+  } catch {
+    return null
+  }
+}
+
+async function prepareAnchorImages(id: number): Promise<void> {
+  const target = headingForHash(route.hash)
+  if (!target) return
+  const images = Array.from(markdownRef.value?.querySelectorAll('img') ?? []).filter((image) =>
+    Boolean(image.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
+  if (!images.length) return
+  await Promise.race([
+    Promise.all(images.map((image) => {
+      image.loading = 'eager'
+      return image.decode().catch(() => {})
+    })),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
+  ])
+  if (id === loadId && target.isConnected) target.focus({ preventScroll: true })
+}
+
+async function onHeadingLink(event: MouseEvent): Promise<void> {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]')
+  if (!link) return
+  const hash = link.getAttribute('href') ?? ''
+  const target = headingForHash(hash)
+  if (!target) return
+  event.preventDefault()
+  if (route.hash !== hash) await router.replace({ hash })
+  else {
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    target.scrollIntoView({ block: 'start', behavior })
+  }
+  if (target.isConnected) target.focus({ preventScroll: true })
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
 function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
   const target = event.target
-  if (!(target instanceof HTMLImageElement)) return
+  if (!(target instanceof HTMLImageElement)) {
+    if (event instanceof MouseEvent) void onHeadingLink(event)
+    return
+  }
   if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return
   const src = target.getAttribute('src')
   if (!src) return
   event.preventDefault()
   target.focus({ preventScroll: true })
-  const images = Array.from(markdownRef.value?.querySelectorAll('img') ?? [])
-    .map((img) => img.getAttribute('src'))
-    .filter((s): s is string => Boolean(s))
-  lightbox.value = { images, index: Math.max(0, images.indexOf(src)) }
+  const imageElements = Array.from(markdownRef.value?.querySelectorAll('img[src]') ?? [])
+  const images = imageElements.map((img) => img.getAttribute('src')!)
+  lightbox.value = { images, index: Math.max(0, imageElements.indexOf(target)) }
 }
 
 // ---------- 阅读进度条：滚到底时恰好满格 ----------
@@ -197,7 +292,7 @@ const readMinutes = computed(() => {
 </script>
 
 <template>
-  <div class="post-page">
+  <div class="post-page" :data-page-loading="loading || preparingAnchor">
     <!-- 阅读进度条 -->
     <div class="read-progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
     <main class="container">
@@ -206,9 +301,9 @@ const readMinutes = computed(() => {
       <p v-if="loading" class="state glass enter" style="--d: 0.1s">加载中…</p>
       <p v-else-if="errorText" class="state glass enter" style="--d: 0.1s">{{ errorText }}</p>
 
-      <article v-else-if="post" class="post glass enter" style="--d: 0.1s">
+      <article v-else-if="post" class="post glass enter" :class="{ 'has-anchor': Boolean(route.hash) }" style="--d: 0.1s">
         <header class="post-header">
-          <h1 class="post-title">{{ post.title }}</h1>
+          <h1 class="post-title" tabindex="-1">{{ post.title }}</h1>
           <p class="post-meta">
             <span>{{ formatDate(post.created_at) }}</span>
             <template v-if="formatTags(post.tags)">
@@ -219,15 +314,27 @@ const readMinutes = computed(() => {
             <span>约 {{ readMinutes }} 分钟</span>
           </p>
         </header>
+        <details v-if="renderedArticle.headings.length >= 3" class="post-outline" @toggle="queueProgressUpdate">
+          <summary>目录 <span>{{ renderedArticle.headings.length }}</span></summary>
+          <nav aria-label="文章目录" @click="onHeadingLink">
+            <a
+              v-for="heading in renderedArticle.headings"
+              :key="heading.id"
+              :href="`#${encodeURIComponent(heading.id)}`"
+              :class="{ 'is-nested': heading.level === 3 }"
+            >{{ heading.title }}</a>
+          </nav>
+        </details>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
         <div
           ref="markdownRef"
           class="markdown"
-          v-html="renderedMarkdown"
+          v-html="renderedArticle.html"
           @click="onMarkdownImage"
           @keydown="onMarkdownImage"
           @load.capture="queueProgressUpdate"
         ></div>
+        <p class="copy-status" role="status">{{ copyStatus }}</p>
       </article>
 
       <Lightbox
@@ -238,7 +345,7 @@ const readMinutes = computed(() => {
       />
 
       <!-- 上一篇 / 下一篇导航 -->
-      <nav v-if="prevPost || nextPostNav" class="pn-nav glass enter" style="--d: 0.16s">
+      <nav v-if="prevPost || nextPostNav" class="pn-nav enter" style="--d: 0.16s" aria-label="相邻文章">
         <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
           <span class="pn-dir">← 上一篇</span>
           <span class="pn-title">{{ prevPost.title }}</span>
@@ -294,6 +401,10 @@ const readMinutes = computed(() => {
   padding: 32px 36px 38px;
 }
 
+.post.has-anchor {
+  animation: none;
+}
+
 .post-title {
   font-size: 28px;
   font-weight: 700;
@@ -319,6 +430,61 @@ const readMinutes = computed(() => {
   color: var(--text-dim);
 }
 
+.post-outline {
+  padding: 16px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-normal);
+  font-size: 13px;
+}
+
+.post-outline summary {
+  cursor: pointer;
+  min-height: 28px;
+  line-height: 28px;
+}
+
+.post-outline summary span {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.post-outline nav {
+  display: grid;
+  margin-top: 8px;
+}
+
+.post-outline a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  transition: background 0.2s, color 0.2s;
+}
+
+.post-outline a.is-nested {
+  padding-left: 24px;
+  color: var(--text-dim);
+}
+
+.post-outline a:hover,
+.post-outline a:focus-visible {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- 阅读排版 ---------- */
 .markdown {
   min-width: 0;
@@ -335,6 +501,7 @@ const readMinutes = computed(() => {
   margin: 28px 0 12px;
   color: var(--text-strong);
   line-height: 1.4;
+  scroll-margin-top: 24px;
 }
 
 .markdown :deep(h1) {
@@ -401,16 +568,22 @@ const readMinutes = computed(() => {
 .markdown :deep(.code-copy) {
   position: sticky;
   float: right;
+  right: 0;
   top: 0;
-  margin: -4px -6px 0 12px;
-  padding: 4px 12px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -4px -6px 4px 12px;
+  padding: 0;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.07);
   color: var(--text-dim);
   font-size: 12px;
   cursor: pointer;
-  opacity: 0;
+  touch-action: manipulation;
+  opacity: 0.6;
   transition:
     opacity 0.2s,
     color 0.2s,
@@ -434,6 +607,8 @@ const readMinutes = computed(() => {
 }
 
 .markdown :deep(pre code) {
+  display: block;
+  clear: both;
   background: none;
   border: none;
   padding: 0;
@@ -473,6 +648,8 @@ const readMinutes = computed(() => {
 
 @media (hover: none) {
   .markdown :deep(.code-copy) {
+    width: 44px;
+    height: 44px;
     opacity: 1;
   }
 }
@@ -489,7 +666,7 @@ const readMinutes = computed(() => {
   display: grid;
   gap: 4px;
   padding: 14px 18px;
-  border-radius: var(--radius-chip);
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition:
@@ -517,9 +694,12 @@ const readMinutes = computed(() => {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-strong);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
 @media (max-width: 560px) {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
@@ -8,23 +9,86 @@ import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
+import {
+  clearBlogBrowseSnapshot,
+  saveBlogBrowseSnapshot,
+  takeBlogBrowseSnapshot,
+  trackBlogBrowseNavigation,
+} from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 
 const siteConfig = useSiteConfig()
 const siteSettings = useSiteSettings()
+const route = useRoute()
+const router = useRouter()
+trackBlogBrowseNavigation(router)
+const restored = takeBlogBrowseSnapshot()
 
-const posts = ref<PostSummary[]>([])
-const loading = ref(true)
+function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value) ?? ''
+}
+
+const restoreFilters = restored && (route.fullPath === restored.listPath
+  || (!('q' in route.query) && !('tag' in route.query)))
+const posts = ref<PostSummary[]>(restored?.posts ?? [])
+const loading = ref(!restored)
 const loadingMore = ref(false)
-const hasMore = ref(false)
-const loadMoreError = ref('')
+const hasMore = ref(restored?.hasMore ?? false)
+const loadMoreError = ref(restored?.loadMoreError ?? '')
 const errorText = ref('')
-const search = ref('')
-const activeTag = ref('')
+const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.query.q))
+const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
+const filtersOpen = ref(restored?.filtersOpen ?? false)
+const searchInput = ref<HTMLInputElement>()
 const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
-let nextOffset = 0
+let nextOffset = restored?.nextOffset ?? 0
 let disposed = false
+let queryTimer: ReturnType<typeof setTimeout> | undefined
+let syncingQuery: { q: string; tag: string } | undefined
 const requests = new AbortController()
+
+function cancelQueryTimer(): void {
+  clearTimeout(queryTimer)
+  queryTimer = undefined
+}
+
+async function syncQuery(): Promise<void> {
+  cancelQueryTimer()
+  if (disposed || route.name !== 'blog') return
+  const next = { q: search.value, tag: activeTag.value }
+  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag)) return
+  syncingQuery = next
+  try {
+    await router.replace({
+      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined },
+      hash: route.hash,
+    })
+  } catch {
+    // 地址同步失败不影响当前筛选或清空用户输入。
+  } finally {
+    if (syncingQuery === next) syncingQuery = undefined
+  }
+}
+
+function scheduleQuery(): void {
+  cancelQueryTimer()
+  queryTimer = setTimeout(() => void syncQuery(), 180)
+}
+
+watch(() => [route.query.q, route.query.tag], () => {
+  if (route.name !== 'blog') return
+  const q = queryText(route.query.q)
+  const tag = queryText(route.query.tag)
+  if (syncingQuery?.q === q && syncingQuery.tag === tag) return
+  cancelQueryTimer()
+  search.value = q
+  activeTag.value = tag
+})
+
+function clearSearch(): void {
+  search.value = ''
+  searchInput.value?.focus()
+}
 
 const now = ref(new Date())
 usePausableInterval(() => {
@@ -49,9 +113,29 @@ async function loadInitial(): Promise<void> {
   if (filtering.value && !disposed) void loadMore()
 }
 
-onMounted(() => void loadInitial())
+onMounted(() => {
+  if (!restored) void loadInitial()
+  else if (filtering.value && !loadMoreError.value) void loadMore()
+  if (restoreFilters) void syncQuery()
+})
+onBeforeRouteLeave((to, from) => {
+  cancelQueryTimer()
+  if (to.name === 'blog-post' && !loading.value && !errorText.value) {
+    saveBlogBrowseSnapshot({
+      listPath: from.fullPath,
+      posts: posts.value,
+      nextOffset,
+      hasMore: hasMore.value,
+      search: search.value,
+      activeTag: activeTag.value,
+      filtersOpen: filtersOpen.value,
+      loadMoreError: loadMoreError.value,
+    })
+  } else clearBlogBrowseSnapshot()
+})
 onUnmounted(() => {
   disposed = true
+  cancelQueryTimer()
   requests.abort()
 })
 
@@ -82,6 +166,7 @@ async function loadMore(): Promise<void> {
 
 // 搜索和标签筛选覆盖全部文章；普通浏览仍按需分页。
 watch([search, activeTag], () => {
+  scheduleQuery()
   if (filtering.value) void loadMore()
 })
 
@@ -155,7 +240,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </script>
 
 <template>
-  <div class="blog-page">
+  <div class="blog-page" :data-page-loading="loading">
     <main class="shell">
       <!-- 顶栏：品牌（隐藏管理入口）+ 搜索 + 回主页/情侣空间 -->
       <header class="topbar glass enter" style="--d: 0.05s">
@@ -163,13 +248,42 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" />
           <span class="brand-name">Blog</span>
         </RouterLink>
-        <input
-          v-model="search"
-          class="search"
-          type="search"
-          placeholder="搜索文章…"
-          aria-label="搜索文章"
-        />
+        <div class="search-field">
+          <input
+            ref="searchInput"
+            v-model="search"
+            class="search"
+            type="search"
+            placeholder="搜索文章…"
+            aria-label="搜索文章"
+          />
+          <button
+            v-if="search"
+            class="search-clear"
+            type="button"
+            aria-label="清空搜索"
+            title="清空搜索"
+            @click="clearSearch"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+            </svg>
+          </button>
+        </div>
+        <button
+          class="icon-btn filter-toggle"
+          :class="{ 'is-active': activeTag }"
+          type="button"
+          aria-label="筛选文章"
+          title="筛选文章"
+          :aria-expanded="filtersOpen"
+          aria-controls="blog-filters"
+          @click="filtersOpen = !filtersOpen"
+        >
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+            <path d="M3 4v2l7 8v6l4 2v-8l7-8V4H3zm2.7 2h12.6L12 13.2 5.7 6z" />
+          </svg>
+        </button>
         <RouterLink class="icon-btn" to="/love" aria-label="情侣空间" title="情侣空间">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
             <path d="M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z" />
@@ -184,7 +298,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
       <div class="columns">
         <!-- 侧栏 -->
-        <aside class="sidebar glass enter" style="--d: 0.12s">
+        <aside
+          id="blog-filters"
+          class="sidebar glass enter"
+          :class="{ 'is-open': filtersOpen }"
+          style="--d: 0.12s"
+          aria-label="文章筛选与导航"
+        >
           <nav class="side-nav">
             <RouterLink class="side-link" to="/tangwz">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
@@ -262,48 +382,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <SocialLinks class="profile-socials" />
           </section>
 
-          <!-- 统计 -->
-          <section class="stats glass enter" style="--d: 0.22s">
-            <div class="stats-grid">
-              <div class="stat-cell">
-                <span class="stat-num">{{ posts.length }}{{ hasMore ? '+' : '' }}</span>
-                <span class="stat-label">文章</span>
-              </div>
-              <div class="stat-cell">
-                <span class="stat-num">{{ allTags.length }}{{ hasMore ? '+' : '' }}</span>
-                <span class="stat-label">标签</span>
-              </div>
-              <div class="stat-cell">
-                <span class="stat-num">{{ runDays }}</span>
-                <span class="stat-label">运行天数</span>
-              </div>
-            </div>
-          </section>
-
-          <!-- 站点信息 -->
-          <section class="info glass enter" style="--d: 0.28s">
-            <h2 class="section-title">站点信息</h2>
-            <div class="info-grid">
-              <div class="info-cell">
-                <span class="info-label">建站日期</span>
-                <span class="info-value">{{ blogConfig.since }}</span>
-              </div>
-              <div class="info-cell">
-                <span class="info-label">最近更新</span>
-                <span class="info-value">{{ latestUpdate }}</span>
-              </div>
-              <div class="info-cell">
-                <span class="info-label">运行时间</span>
-                <span class="info-value">{{ runDays }} 天</span>
-              </div>
-            </div>
-          </section>
-
           <!-- 文章列表 -->
-          <section class="posts glass enter" style="--d: 0.34s" :aria-busy="loading || loadingMore">
+          <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header class="posts-header">
               <h2 class="section-title">全部文章</h2>
-              <span class="posts-count">
+              <span class="posts-count" aria-live="polite" aria-atomic="true">
                 {{ filteredPosts.length }}{{ hasMore ? '+' : '' }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <button
@@ -362,6 +445,43 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
                 {{ loadingMore ? (filtering ? '搜索中…' : '加载中…') : (loadMoreError ? '重试加载' : '加载更多文章') }}
               </button>
+            </div>
+          </section>
+
+          <!-- 统计 -->
+          <section class="stats glass enter" style="--d: 0.28s">
+            <div class="stats-grid">
+              <div class="stat-cell">
+                <span class="stat-num">{{ posts.length }}{{ hasMore ? '+' : '' }}</span>
+                <span class="stat-label">文章</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-num">{{ allTags.length }}{{ hasMore ? '+' : '' }}</span>
+                <span class="stat-label">标签</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-num">{{ runDays }}</span>
+                <span class="stat-label">运行天数</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 站点信息 -->
+          <section class="info glass enter" style="--d: 0.34s">
+            <h2 class="section-title">站点信息</h2>
+            <div class="info-grid">
+              <div class="info-cell">
+                <span class="info-label">建站日期</span>
+                <span class="info-value">{{ blogConfig.since }}</span>
+              </div>
+              <div class="info-cell">
+                <span class="info-label">最近更新</span>
+                <span class="info-value">{{ latestUpdate }}</span>
+              </div>
+              <div class="info-cell">
+                <span class="info-label">运行时间</span>
+                <span class="info-value">{{ runDays }} 天</span>
+              </div>
             </div>
           </section>
         </div>
@@ -432,12 +552,19 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   color: var(--text-strong);
 }
 
-.search {
+.search-field {
+  position: relative;
   flex: 1;
   min-width: 0;
   max-width: 460px;
   margin: 0 auto;
-  padding: 9px 16px;
+}
+
+.search {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 9px 44px 9px 16px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(2, 6, 23, 0.25);
@@ -463,24 +590,60 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   -webkit-appearance: none;
 }
 
+.search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-normal);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.search-clear:focus-visible {
+  outline-offset: -5px;
+}
+
 .icon-btn {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-normal);
+  cursor: pointer;
+  touch-action: manipulation;
   transition:
     background 0.2s,
     color 0.2s;
 }
 
-.icon-btn:hover {
+.icon-btn:focus-visible,
+.icon-btn.is-active,
+.icon-btn[aria-expanded='true'] {
   background: var(--glass-hover);
   color: var(--text-strong);
+}
+
+.filter-toggle {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover,
+  .search-clear:hover {
+    background: var(--glass-hover);
+    color: var(--text-strong);
+  }
 }
 
 /* ---------- 双栏 ---------- */
@@ -520,6 +683,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   padding: 8px 12px;
   border-radius: 10px;
   font-size: 13.5px;
@@ -559,7 +723,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-dim);
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
 }
 
 .side-empty {
@@ -571,6 +735,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 44px;
   padding: 6px 10px;
   border: none;
   border-radius: 9px;
@@ -605,6 +770,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .tag-chip {
+  min-height: 44px;
   padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -725,7 +891,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 14px;
   font-weight: 600;
   color: var(--text-dim);
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
 }
 
 .info {
@@ -786,6 +952,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .clear-btn {
+  min-height: 44px;
+  padding: 6px 4px;
   border: none;
   background: none;
   font-size: 12.5px;
@@ -899,6 +1067,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .btn.ghost {
+  min-height: 44px;
   padding: 9px 18px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -923,13 +1092,31 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .topbar {
     top: 10px;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
   }
 
-  .search {
+  .brand {
+    margin-right: auto;
+    gap: 8px;
+  }
+
+  .brand-avatar {
+    width: 36px;
+    height: 36px;
+  }
+
+  .search-field {
     order: 3;
     flex-basis: 100%;
     max-width: none;
+  }
+
+  .search {
+    font-size: 16px;
+  }
+
+  .filter-toggle {
+    display: grid;
   }
 
   .columns {
@@ -938,6 +1125,42 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
   .sidebar {
     position: static;
+    display: none;
+  }
+
+  .sidebar.is-open {
+    display: flex;
+  }
+
+  .profile {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 16px;
+    padding-top: 18px;
+    padding-bottom: 18px;
+  }
+
+  .profile-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+  }
+
+  .profile-text {
+    min-width: 0;
+  }
+
+  .profile-socials {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .profile-name {
+    font-size: 19px;
+  }
+
+  .profile-motto {
+    line-height: 1.65;
   }
 
   .stats-grid {
@@ -947,6 +1170,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 @media (max-width: 520px) {
+  .blog-page {
+    padding-top: 16px;
+  }
+
   .brand-name {
     font-size: 19px;
   }
@@ -983,6 +1210,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .post-meta {
     flex-wrap: wrap;
     row-gap: 3px;
+  }
+
+  .post-card {
+    padding: 16px;
   }
 }
 </style>
