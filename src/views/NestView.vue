@@ -85,7 +85,7 @@ onBeforeUnmount(() => {
     >
       <canvas ref="canvasRef" class="nest-canvas"></canvas>
       <p class="hint" aria-hidden="true">
-        {{ phase === 'far' ? '拖动环视 · 它就悬浮在这片星空里' : '拖动环视 · 点壁炉、电视和灯试试' }}
+        {{ phase === 'far' ? '拖动环视 · 它就悬浮在这片星空里' : '拖动环视 · 电视能换台，壁炉、灯和猫都能点' }}
       </p>
     </div>
 

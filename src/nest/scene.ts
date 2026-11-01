@@ -5,6 +5,13 @@ import { buildRoomDecor } from './build-room-decor'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
 
+// 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
+const TV_CHANNELS: Array<{ color: number; light: number; bright: number }> = [
+  { color: 0x0a0d1f, light: 0x8b9dff, bright: 0 },
+  { color: 0xffc9a0, light: 0xffc98a, bright: 1.35 },
+  { color: 0xffffff, light: 0x8b9dff, bright: 1.5 },
+]
+
 const FAR_CAM = new THREE.Vector3(7.6, 3.4, 10.6)
 const FAR_TARGET = new THREE.Vector3(0, 1.2, 0)
 const INSIDE_CAM = new THREE.Vector3(1.3, 1.9, 5.9)
@@ -13,7 +20,6 @@ const INSIDE_TARGET = new THREE.Vector3(-0.2, 1.15, -0.8)
 export class NestScene {
   phase: NestPhase = 'far'
   lightsOn = true
-  tvOn = true
   dragging = false
 
   private renderer: THREE.WebGLRenderer
@@ -23,16 +29,23 @@ export class NestScene {
   private houseGroup: THREE.Group
   private roomGroup: THREE.Group
   private cat: THREE.Group
+  private catHead: THREE.Mesh
+  private catTail: THREE.Mesh
   private tvScreen: THREE.Mesh
   private tvLight: THREE.PointLight
-  private fireLight: THREE.PointLight
+  private screenMap: THREE.Texture | null = null
   private firePlanes: THREE.Mesh[]
+  private fireLight: THREE.PointLight
   private lampLight: THREE.PointLight
   private lampShade: THREE.Mesh
   private hourHand: THREE.Mesh
   private minuteHand: THREE.Mesh
   private leaves: THREE.Mesh[]
   private dust: THREE.Points
+  private tvChannel = 2
+  private catMeowUntil = 0
+  private fireFlareUntil = 0
+  private hoverCheckAt = 0
   private clock = new THREE.Clock()
   private rafId = 0
   private disposed = false
@@ -83,6 +96,8 @@ export class NestScene {
     const room = buildRoom()
     this.roomGroup = room.group
     this.cat = room.cat
+    this.catHead = room.catHead
+    this.catTail = room.catTail
     this.world.add(this.roomGroup)
     const decor = buildRoomDecor()
     this.tvScreen = decor.tvScreen
@@ -95,6 +110,7 @@ export class NestScene {
     this.minuteHand = decor.minuteHand
     this.leaves = decor.leaves
     this.dust = decor.dust
+    this.screenMap = (decor.tvScreen.material as THREE.MeshBasicMaterial).map
     this.roomGroup.add(decor.group)
   }
 
@@ -138,16 +154,35 @@ export class NestScene {
   }
 
   pointerMove(event: PointerEvent): void {
-    if (this.pointerId !== event.pointerId) return
-    const dx = event.clientX - this.lastX
-    const dy = event.clientY - this.lastY
-    this.lastX = event.clientX
-    this.lastY = event.clientY
-    this.moved += Math.abs(dx) + Math.abs(dy)
-    this.yaw += dx * 0.0045
-    this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + dy * 0.0022))
-    this.velYaw = dx * 0.0032
-    this.velPitch = dy * 0.0012
+    if (this.pointerId !== null) {
+      if (this.pointerId !== event.pointerId) return
+      const dx = event.clientX - this.lastX
+      const dy = event.clientY - this.lastY
+      this.lastX = event.clientX
+      this.lastY = event.clientY
+      this.moved += Math.abs(dx) + Math.abs(dy)
+      this.yaw += dx * 0.0045
+      this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + dy * 0.0022))
+      this.velYaw = dx * 0.0032
+      this.velPitch = dy * 0.0012
+      return
+    }
+    // 悬停探测（节流 90ms）：命中互动件变手型
+    if (this.phase !== 'inside') return
+    const now = performance.now()
+    if (now - this.hoverCheckAt < 90) return
+    this.hoverCheckAt = now
+    const el = this.renderer.domElement
+    const rect = el.getBoundingClientRect()
+    const ndc = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    )
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(ndc, this.camera)
+    const hits = ray.intersectObjects(this.world.children, true)
+    const hit = hits.find((h) => (h.object as THREE.Mesh).userData?.interactive)
+    el.style.cursor = hit ? 'pointer' : ''
   }
 
   pointerUp(event: PointerEvent, el: HTMLElement): void {
@@ -164,10 +199,18 @@ export class NestScene {
       ray.setFromCamera(ndc, this.camera)
       const hits = ray.intersectObjects(this.world.children, true)
       const hit = hits.find((h) => (h.object as THREE.Mesh).userData?.interactive)
-      if (hit) {
-        const kind = (hit.object as THREE.Mesh).userData.kind as string
-        if (kind === 'tv') this.tvOn = !this.tvOn
-        if (kind === 'fireplace') this.fireLight.intensity = this.fireLight.intensity > 1 ? 0.6 : 2.6
+      const kind = hit ? ((hit.object as THREE.Mesh).userData.kind as string) : ''
+      if (kind === 'tv') {
+        // 换台循环：关屏 → 暖色电影 → 夜色山月
+        this.tvChannel = (this.tvChannel + 1) % TV_CHANNELS.length
+      } else if (kind === 'lamp') {
+        this.lightsOn = !this.lightsOn
+      } else if (kind === 'sofa') {
+        // 点沙发：猫抬头看 0.9 秒
+        this.catMeowUntil = performance.now() + 900
+      } else if (kind === 'fire') {
+        // 点壁炉：火苗窜高 1 秒
+        this.fireFlareUntil = performance.now() + 1000
       }
     }
   }
@@ -240,11 +283,11 @@ export class NestScene {
 
     const catS = 1 + Math.sin(t / 520) * 0.035
     this.cat.scale.set(1, catS, 1)
-    this.cat.children.forEach((c) => {
-      if (c instanceof THREE.Mesh && c.geometry instanceof THREE.TorusGeometry) {
-        c.rotation.z = Math.sin(t / 700) * 0.35
-      }
-    })
+    // 点沙发：猫抬头张望 + 尾巴快摇；平时慢摇
+    const meowing = nowMs < this.catMeowUntil
+    this.catHead.rotation.z += ((meowing ? 0.5 : 0) - this.catHead.rotation.z) * 0.16
+    this.catHead.position.y = 0.05 + this.catHead.rotation.z * 0.06
+    this.catTail.rotation.z = meowing ? Math.sin(t / 130) * 0.6 : Math.sin(t / 700) * 0.35
 
     const now = new Date()
     const hA = ((now.getHours() % 12) / 12 + now.getMinutes() / 720) * Math.PI * 2
@@ -257,17 +300,27 @@ export class NestScene {
     })
     this.dust.rotation.y = t / 24000
 
-    // 壁炉火光摇曳
-    this.fireLight.intensity = 2.2 + Math.sin(t / 130) * 0.5 + Math.sin(t / 47) * 0.3
+    // 壁炉火光摇曳（点击后火苗窜高 1 秒）
+    const flaring = nowMs < this.fireFlareUntil
+    const flareK = flaring ? 1.5 : 1
+    this.fireLight.intensity = (2.2 + Math.sin(t / 130) * 0.5 + Math.sin(t / 47) * 0.3) * flareK
     this.firePlanes.forEach((f, i) => {
-      f.scale.y = 1 + Math.sin(t / 180 + i * 2.1) * 0.16
+      f.scale.y = (1 + Math.sin(t / 180 + i * 2.1) * 0.16) * flareK
       f.rotation.z = Math.sin(t / 260 + i * 1.4) * 0.08
     })
 
-    const tvOn = this.tvOn && this.phase === 'inside'
+    // 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
+    const ch = TV_CHANNELS[this.tvChannel]
     const tvMat = this.tvScreen.material as THREE.MeshBasicMaterial
-    tvMat.color.setHex(tvOn ? 0x9aa8ff : 0x0a0d1f)
-    this.tvLight.intensity = tvOn ? 1.5 + Math.sin(t / 240) * 0.4 : 0
+    const wantMap = this.tvChannel === 2 ? this.screenMap : null
+    if (tvMat.map !== wantMap) {
+      tvMat.map = wantMap
+      tvMat.needsUpdate = true
+    }
+    tvMat.color.setHex(ch.color)
+    this.tvLight.color.setHex(ch.light)
+    const tvTarget = this.phase === 'inside' ? ch.bright : 0
+    this.tvLight.intensity += (tvTarget * (1 + Math.sin(t / 240) * 0.22) - this.tvLight.intensity) * 0.14
 
     const lampOn = this.lightsOn && this.phase === 'inside'
     const lampTarget = lampOn ? 2.8 : 0

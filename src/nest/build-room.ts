@@ -1,9 +1,16 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { box, makeCanvasTexture, woodTexture } from './helpers'
+
+function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
+}
 
 export interface RoomCore {
   group: THREE.Group
   cat: THREE.Group
+  catHead: THREE.Mesh
+  catTail: THREE.Mesh
 }
 
 /** 屋内：暖色壳 + 沙发/猫/茶几/床/床头柜 */
@@ -59,25 +66,29 @@ export function buildRoom(): RoomCore {
   g.add(rug)
 
   const sofa = new THREE.Group()
-  const sofaBase = box(2.4, 0.44, 1.0, 0xe8b98a)
+  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.44, 1.0, 3, 0.09), mat(0xe8b98a))
   sofaBase.position.set(0, 0.32, 0)
-  const sofaBack = box(2.4, 0.7, 0.3, 0xdba06a)
+  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.7, 0.3, 3, 0.09), mat(0xdba06a))
   sofaBack.position.set(0, 0.8, -0.4)
-  const armL = box(0.3, 0.62, 1.0, 0xe2ad78)
+  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.62, 1.0, 3, 0.08), mat(0xe2ad78))
   armL.position.set(-1.36, 0.4, 0)
   const armR = armL.clone()
   armR.position.x = 1.36
-  const cushL = box(1.06, 0.18, 0.9, 0xf2c99a)
+  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.18, 0.9, 3, 0.07), mat(0xf2c99a))
   cushL.position.set(-0.55, 0.62, 0.03)
   const cushR = cushL.clone()
   cushR.position.x = 0.55
-  const pillowA = box(0.42, 0.38, 0.13, 0xf472b6)
+  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), mat(0xf472b6))
   pillowA.position.set(-0.78, 0.86, -0.2)
   pillowA.rotation.z = 0.16
-  const pillowB = box(0.42, 0.38, 0.13, 0xa78bfa)
+  const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), mat(0xa78bfa))
   pillowB.position.set(0.72, 0.86, -0.2)
   pillowB.rotation.z = -0.12
   sofa.add(sofaBase, sofaBack, armL, armR, cushL, cushR, pillowA, pillowB)
+  // 沙发可点击：猫会抬头看
+  sofa.children.forEach((c) => {
+    c.userData = { interactive: true, kind: 'sofa' }
+  })
   sofa.position.set(-0.9, 0.07, 0.9)
   sofa.rotation.y = Math.PI
   g.add(sofa)
@@ -96,8 +107,8 @@ export function buildRoom(): RoomCore {
       new THREE.ConeGeometry(0.035, 0.07, 4),
       new THREE.MeshStandardMaterial({ color: 0xd98f3e }),
     )
-    ear.position.set(0.26 + ex, 0.15, 0)
-    cat.add(ear)
+    ear.position.set(ex, 0.1, 0)
+    catHead.add(ear)
   }
   const tail = new THREE.Mesh(
     new THREE.TorusGeometry(0.11, 0.03, 8, 16, Math.PI * 1.2),
@@ -111,7 +122,7 @@ export function buildRoom(): RoomCore {
   g.add(cat)
 
   const table = new THREE.Group()
-  const tableTop = box(1.1, 0.07, 0.62, 0xb98a5e, { roughness: 0.6 })
+  const tableTop = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.07, 0.62, 2, 0.025), mat(0xb98a5e, 0.6))
   tableTop.position.y = 0.42
   table.add(tableTop)
   const legMat = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8 })
@@ -136,13 +147,13 @@ export function buildRoom(): RoomCore {
   g.add(cup)
 
   const bed = new THREE.Group()
-  const bedFrame = box(1.3, 0.28, 2.3, 0x9e6a42)
+  const bedFrame = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.28, 2.3, 3, 0.05), mat(0x9e6a42))
   bedFrame.position.y = 0.17
-  const mattress = box(1.2, 0.22, 2.16, 0xfff4e0, { roughness: 0.95 })
+  const mattress = new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.22, 2.16, 3, 0.07), mat(0xfff4e0, 0.95))
   mattress.position.y = 0.42
   const pillow = box(0.78, 0.14, 0.46, 0xffffff, { roughness: 0.95 })
   pillow.position.set(0, 0.58, -0.78)
-  const blanket = box(1.22, 0.1, 1.4, 0xf472b6, { roughness: 0.95 })
+  const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.1, 1.4, 3, 0.05), mat(0xf472b6, 0.95))
   blanket.position.set(0, 0.55, 0.38)
   bed.add(bedFrame, mattress, pillow, blanket)
   bed.position.set(3.05, 0.07, -1.5)
@@ -174,5 +185,5 @@ export function buildRoom(): RoomCore {
   nsGlow.position.set(3.5, 1.05, -2.35)
   g.add(nsGlow)
 
-  return { group: g, cat }
+  return { group: g, cat, catHead, catTail: tail }
 }

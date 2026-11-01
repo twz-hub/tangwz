@@ -1,12 +1,18 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { box, makeCanvasTexture } from './helpers'
+
+function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
+}
 
 export interface RoomDecor {
   group: THREE.Group
+  fireGroup: THREE.Group
+  firePlanes: THREE.Mesh[]
+  fireLight: THREE.PointLight
   tvScreen: THREE.Mesh
   tvLight: THREE.PointLight
-  fireLight: THREE.PointLight
-  firePlanes: THREE.Mesh[]
   lampLight: THREE.PointLight
   lampShade: THREE.Mesh
   hourHand: THREE.Mesh
@@ -24,7 +30,8 @@ export function buildRoomDecor(): RoomDecor {
 
   // 壁炉 + 火光
   const fireplace = new THREE.Group()
-  const fpBody = box(1.5, 1.3, 0.5, 0x6e4a30)
+  const fpBody = new THREE.Mesh(new RoundedBoxGeometry(1.5, 1.3, 0.5, 3, 0.05), mat(0x6e4a30))
+  fpBody.castShadow = true
   fpBody.position.set(0, 0.65, 0)
   const fpHole = box(0.9, 0.7, 0.2, 0x1a0f08)
   fpHole.position.set(0, 0.42, 0.16)
@@ -52,11 +59,20 @@ export function buildRoomDecor(): RoomDecor {
   const fireLight = new THREE.PointLight(0xff9a4d, 2.6, 5.5)
   fireLight.position.set(0, 0.5, 0.55)
   fireplace.add(fireLight)
+  // 火口可点击（点击火苗窜高）
+  const fireHit = new THREE.Mesh(
+    new THREE.BoxGeometry(1.0, 0.8, 0.3),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  )
+  fireHit.position.set(0, 0.45, 0.25)
+  fireHit.userData = { interactive: true, kind: 'fire' }
+  fireGroup.add(fireHit)
   fireplace.position.set(-2.35, 0.07, -2.75)
   g.add(fireplace)
 
   // 电视（背墙右段）
-  const tvBezel = box(1.9, 1.1, 0.07, 0x15131f)
+  const tvBezel = new THREE.Mesh(new RoundedBoxGeometry(1.9, 1.1, 0.07, 2, 0.02), mat(0x15131f, 0.5))
+  tvBezel.castShadow = true
   tvBezel.position.set(1.7, 1.72, -2.96)
   const tvScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(1.76, 0.98),
@@ -194,7 +210,9 @@ export function buildRoomDecor(): RoomDecor {
 
   // 书架（左墙前段）+ 彩色书
   const shelf = new THREE.Group()
-  const shelfBody = box(0.34, 1.9, 1.5, 0x9e6a42)
+  const shelfBody = new THREE.Mesh(new RoundedBoxGeometry(0.34, 1.9, 1.5, 3, 0.04), mat(0x9e6a42))
+  shelfBody.castShadow = true
+  shelfBody.receiveShadow = true
   shelfBody.position.y = 0.95
   shelf.add(shelfBody)
   const bookColors = [0xd946ef, 0x818cf8, 0xf472b6, 0x34d399, 0xfbbf24, 0x60a5fa, 0xe879f9]
@@ -298,14 +316,22 @@ export function buildRoomDecor(): RoomDecor {
   }
   g.add(stringLights)
 
-  // 落地枕
-  const cushion1 = box(0.55, 0.18, 0.55, 0xf2c99a)
-  cushion1.position.set(1.6, 0.1, 1.9)
-  cushion1.rotation.y = 0.4
+  // 落地枕（圆角软垫，放地毯边）
+  const cushion1 = new THREE.Mesh(
+    new RoundedBoxGeometry(0.55, 0.18, 0.55, 3, 0.06),
+    mat(0xf2c99a, 0.95),
+  )
+  cushion1.position.set(2.6, 0.1, 1.25)
+  cushion1.rotation.y = 0.5
+  cushion1.castShadow = true
   g.add(cushion1)
-  const cushion2 = box(0.5, 0.16, 0.5, 0xf0a5c0)
-  cushion2.position.set(2.2, 0.09, 2.2)
-  cushion2.rotation.y = -0.3
+  const cushion2 = new THREE.Mesh(
+    new RoundedBoxGeometry(0.5, 0.16, 0.5, 3, 0.055),
+    mat(0xf0a5c0, 0.95),
+  )
+  cushion2.position.set(3.15, 0.09, 1.8)
+  cushion2.rotation.y = -0.25
+  cushion2.castShadow = true
   g.add(cushion2)
 
   // 尘埃粒子
@@ -330,10 +356,11 @@ export function buildRoomDecor(): RoomDecor {
 
   return {
     group: g,
+    fireGroup,
+    firePlanes,
+    fireLight,
     tvScreen,
     tvLight,
-    fireLight,
-    firePlanes,
     lampLight,
     lampShade,
     hourHand,
