@@ -86,7 +86,7 @@ export class NestScene {
     const coarse = window.matchMedia('(pointer: coarse)').matches
     this.renderer.setPixelRatio(coarse ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.74
+    this.renderer.toneMappingExposure = 0.9
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -100,7 +100,7 @@ export class NestScene {
     this.world = new THREE.Group()
     this.scene.add(this.world)
 
-    this.scene.add(this.hemiLight = new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.2))
+    this.scene.add(this.hemiLight = new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.3))
     // 月光不投影：屋顶阴影锥会吞掉远观屋身，吊顶漏光还会在屋内墙上打出锐利三角斑
     this.moonLight = new THREE.DirectionalLight(0xbcd0ff, 1.15)
     this.moonLight.position.set(-6, 8, 6)
@@ -325,7 +325,7 @@ export class NestScene {
 
     // 照明随阶段过渡：远观月光为主，屋内纯暖光
     const wantMoon = this.phase === 'inside' ? 0 : 3.2
-    const wantHemi = this.phase === 'inside' ? 0.2 : 0.62
+    const wantHemi = this.phase === 'inside' ? 0.3 : 0.62
     this.moonLight.intensity += (wantMoon - this.moonLight.intensity) * 0.05
     this.hemiLight.intensity += (wantHemi - this.hemiLight.intensity) * 0.05
 

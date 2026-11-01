@@ -94,30 +94,7 @@ export function buildRoomDecor(): RoomDecor {
   firePatch.position.set(-3.1, 0.016, -1.95)
   firePatch.renderOrder = 1
   g.add(firePatch)
-  // 壁炉台摆件：相框、两支蜡烛、迷你盆栽
-  const miniPhotoTex = makeCanvasTexture((ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h)
-    grad.addColorStop(0, '#332457')
-    grad.addColorStop(1, '#141a3e')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#fb7dc0'
-    ctx.font = '600 46px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('T♥L', w / 2, h / 2)
-  }, 128, 96)
-  const photoPlate = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.18, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
-  photoPlate.position.set(-3.42, 1.6, -2.78)
-  photoPlate.rotation.y = 0.3
-  g.add(photoPlate)
-  const photoFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.19, 0.14),
-    new THREE.MeshBasicMaterial({ map: miniPhotoTex }),
-  )
-  photoFace.position.set(-3.37, 1.6, -2.743)
-  photoFace.rotation.y = 0.3
-  g.add(photoFace)
+  // 壁炉台摆件：两支蜡烛 + 迷你盆栽
   const candleWax = new THREE.MeshStandardMaterial({ color: 0xf6ecd8, roughness: 0.6 })
   const candle = (x: number, z: number, h: number) => {
     const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, h, 10), candleWax)
@@ -351,73 +328,7 @@ export function buildRoomDecor(): RoomDecor {
   knob.position.set(3.92, 1.02, 1.18)
   g.add(knob)
 
-  // 壁画：星空 + T♥L（512 级纹理重绘，星云/月亮/山脊）
-  const starArtTex = makeCanvasTexture((ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h)
-    grad.addColorStop(0, '#141a3e')
-    grad.addColorStop(0.6, '#312558')
-    grad.addColorStop(1, '#1b1536')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, w, h)
-    const neb = ctx.createRadialGradient(w * 0.68, h * 0.32, 4, w * 0.68, h * 0.32, w * 0.42)
-    neb.addColorStop(0, 'rgba(236,120,180,0.32)')
-    neb.addColorStop(1, 'rgba(236,120,180,0)')
-    ctx.fillStyle = neb
-    ctx.fillRect(0, 0, w, h)
-    const neb2 = ctx.createRadialGradient(w * 0.24, h * 0.6, 4, w * 0.24, h * 0.6, w * 0.34)
-    neb2.addColorStop(0, 'rgba(120,140,255,0.28)')
-    neb2.addColorStop(1, 'rgba(120,140,255,0)')
-    ctx.fillStyle = neb2
-    ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#ffe6b8'
-    ctx.beginPath()
-    ctx.arc(w * 0.2, h * 0.24, 22, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#141a3e'
-    ctx.beginPath()
-    ctx.arc(w * 0.2 - 10, h * 0.24 - 6, 19, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#fff'
-    for (const [fx, fy, r] of [
-      [0.16, 0.12, 3.4],
-      [0.36, 0.2, 2.6],
-      [0.55, 0.1, 3],
-      [0.72, 0.55, 2.4],
-      [0.46, 0.38, 2.2],
-      [0.12, 0.32, 2.6],
-      [0.82, 0.14, 2.8],
-      [0.3, 0.52, 2.2],
-      [0.6, 0.5, 2.4],
-      [0.78, 0.44, 2],
-    ]) {
-      ctx.beginPath()
-      ctx.arc(w * fx, h * fy, r, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.fillStyle = '#0c0a1e'
-    ctx.beginPath()
-    ctx.moveTo(0, h * 0.82)
-    ctx.lineTo(w * 0.22, h * 0.64)
-    ctx.lineTo(w * 0.5, h * 0.78)
-    ctx.lineTo(w * 0.74, h * 0.6)
-    ctx.lineTo(w, h * 0.76)
-    ctx.lineTo(w, h)
-    ctx.lineTo(0, h)
-    ctx.closePath()
-    ctx.fill()
-  }, 512, 384)
-  const starArtPlate = new THREE.Mesh(new RoundedBoxGeometry(1.02, 0.78, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
-  starArtPlate.position.set(0.55, 1.9, -2.977)
-  g.add(starArtPlate)
-  const starArt = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.92, 0.68),
-    new THREE.MeshStandardMaterial({ map: starArtTex, roughness: 0.9 }),
-  )
-  starArt.position.set(0.55, 1.9, -2.958)
-  starArt.rotation.z = 0.015
-  starArt.userData = { interactive: true, kind: 'art' }
-  g.add(starArt)
-
+  // T♥L 画（壁炉上方，点击会晃）
   const heartArtTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h)
     grad.addColorStop(0, '#332457')
@@ -616,7 +527,7 @@ export function buildRoomDecor(): RoomDecor {
   bulbHalo.position.set(-0.3, 2.5, 0.2)
   bulbHalo.scale.set(0.95, 0.95, 1)
   g.add(bulbHalo)
-  const roomWarm = new THREE.PointLight(0xffd9b0, 1.6, 9)
+  const roomWarm = new THREE.PointLight(0xffd9b0, 1.9, 9)
   roomWarm.position.set(-0.3, 2.45, 0.2)
   // 主暖光开软阴影：家具在地面/墙面上投出真实影子
   roomWarm.castShadow = true
