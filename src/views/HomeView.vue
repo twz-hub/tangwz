@@ -266,7 +266,7 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 212px;
-  height: 44px;
+  min-height: 44px;
   padding: 4px;
   border-radius: 999px;
 }
@@ -291,7 +291,8 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   min-width: 0;
-  padding: 0 8px;
+  min-height: 34px;
+  padding: 6px 8px;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
@@ -420,6 +421,14 @@ onUnmounted(() => {
 
   .profile-switch {
     width: 190px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbar-button:hover,
+  .toolbar-button:active,
+  .profile-option:active {
+    transform: none;
   }
 }
 </style>

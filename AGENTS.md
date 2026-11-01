@@ -92,6 +92,13 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - `v-reveal` 在 `src/directives/reveal.ts` 中共用 IO、双帧队列和单个兜底 timer，focus 与 reduced-motion 立即显现，卸载清理。公开懒加载页面仅按链接意图预取代码，省流/慢速网络跳过；后台和数据不预取。
 - `index.html` 预载自托管 Latin woff2，由 Vite 重写为构建资源 URL；替换字体时保持与 main.ts 的字体导入一致。
 
+## 2026-11-01 视觉精修
+
+- `.enter` / `.enter-blur` 使用 `animation-fill-mode: backwards`，保留延迟期间的初始帧，但入场后释放 opacity/filter 合成状态。不要改回 `both`/`forwards`：Chromium 中祖先残留的动画层会使子磁贴、双人入口和社交按钮无法模糊星空；浏览器截图已对比验证。
+- 共同主页与个人页统一浅色签名、细飘线和透明头像边缘；无照片时用 Pacifico 首字母。个人 Hero 仍无卡片，磁贴仍为独立方形，桌面等宽双栏与 96px 间距保留。
+- 时钟主显示时分、较小秒数，等宽数字和固定高度避免跳位，`.clock` 文本仍是完整 `HH:MM:SS`。设备列表使用同一玻璃面板内的分隔行，不添加内嵌卡片。
+- `prefers-reduced-motion` 需覆盖 `:hover` / `:focus-visible` / `:active` 的相同优先级选择器，包括子头像与箭头。个人导航采用最小高度，长姓名可换行撑高，不遮挡下方内容。
+
 ## 已知边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。

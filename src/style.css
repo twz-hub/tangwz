@@ -194,12 +194,13 @@ select {
 }
 
 .enter {
-  animation: rise-in 0.8s var(--ease-soft) both;
+  /* 结束后释放 opacity 合成层，让子元素的 backdrop-filter 继续采样背景。 */
+  animation: rise-in 0.8s var(--ease-soft) backwards;
   animation-delay: var(--d, 0s);
 }
 
 .enter-blur {
-  animation: rise-in-blur 0.9s var(--ease-soft) both;
+  animation: rise-in-blur 0.9s var(--ease-soft) backwards;
   animation-delay: var(--d, 0s);
 }
 

@@ -354,8 +354,13 @@ onUnmounted(() => quoteController.abort())
 
 @media (prefers-reduced-motion: reduce) {
   .hero-avatar,
+  .hero-avatar:active,
   .hero-avatar:hover .avatar-img {
     transform: none;
+  }
+
+  .name:hover {
+    rotate: -2deg;
   }
 }
 </style>

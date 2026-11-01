@@ -656,8 +656,16 @@ const profiles = computed(() => [
   .profile-card,
   .profile-card .avatar,
   .profile-card .profile-arrow,
+  .profile-card:hover .avatar,
+  .profile-card:hover .profile-arrow,
+  .profile-card:focus-visible .avatar,
+  .profile-card:focus-visible .profile-arrow,
   .heart,
-  .quick-links a {
+  .heart:hover,
+  .heart:active,
+  .quick-links a,
+  .quick-links a:hover,
+  .quick-links a:active {
     transform: none;
     transition: none;
   }
