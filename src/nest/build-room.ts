@@ -1,9 +1,21 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { box, makeCanvasTexture, shadowBlobTexture, woodTexture } from './helpers'
+import {
+  box,
+  fabricTexture,
+  makeCanvasTexture,
+  plasterTexture,
+  shadowBlobTexture,
+  woodTexture,
+  yarnTexture,
+} from './helpers'
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
+}
+
+function fab(color: number, roughness = 0.95): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02, map: fabricTexture() })
 }
 
 export interface RoomCore {
@@ -11,6 +23,7 @@ export interface RoomCore {
   cat: THREE.Group
   catHead: THREE.Mesh
   catTail: THREE.Mesh
+  yarn: THREE.Mesh
 }
 
 /** 屋内：暖色壳 + 沙发/猫/茶几/床/床头柜 */
@@ -26,7 +39,7 @@ export function buildRoom(): RoomCore {
   floor.receiveShadow = true
   g.add(floor)
 
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xd9c3a3, roughness: 0.95 })
+  const wallMat = new THREE.MeshStandardMaterial({ map: plasterTexture(), roughness: 0.95 })
   const wallBack = new THREE.Mesh(new THREE.BoxGeometry(8, 3.2, 0.14), wallMat)
   wallBack.position.set(0, 1.53, -3.07)
   wallBack.receiveShadow = true
@@ -46,7 +59,7 @@ export function buildRoom(): RoomCore {
   // 吊顶（封住屋顶开口，屋内更完整）
   const ceiling = new THREE.Mesh(
     new THREE.BoxGeometry(8, 0.14, 6),
-    new THREE.MeshStandardMaterial({ color: 0xeadbc0, roughness: 0.96 }),
+    new THREE.MeshStandardMaterial({ map: plasterTexture(), roughness: 0.96 }),
   )
   ceiling.position.set(0, 3.2, 0)
   ceiling.receiveShadow = true
@@ -73,6 +86,7 @@ export function buildRoom(): RoomCore {
   contact(2.0, 1.0, -3.1, -2.72)
   contact(0.9, 0.9, 3.7, -2.55)
   contact(2.1, 0.9, -0.9, -2.72)
+  contact(0.45, 0.45, 0.45, 1.1)
 
   const rugTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2)
@@ -112,25 +126,29 @@ export function buildRoom(): RoomCore {
   g.add(rug)
 
   const sofa = new THREE.Group()
-  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.44, 1.0, 3, 0.09), mat(0xe8b98a))
+  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.44, 1.0, 3, 0.09), fab(0xe8b98a))
   sofaBase.position.set(0, 0.32, 0)
-  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.7, 0.3, 3, 0.09), mat(0xdba06a))
+  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.7, 0.3, 3, 0.09), fab(0xdba06a))
   sofaBack.position.set(0, 0.8, -0.4)
-  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.62, 1.0, 3, 0.08), mat(0xe2ad78))
+  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.62, 1.0, 3, 0.08), fab(0xe2ad78))
   armL.position.set(-1.36, 0.4, 0)
   const armR = armL.clone()
   armR.position.x = 1.36
-  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.18, 0.9, 3, 0.07), mat(0xf2c99a))
+  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.18, 0.9, 3, 0.07), fab(0xf2c99a))
   cushL.position.set(-0.55, 0.62, 0.03)
   const cushR = cushL.clone()
   cushR.position.x = 0.55
-  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), mat(0xf472b6))
+  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), fab(0xf472b6))
   pillowA.position.set(-0.78, 0.86, -0.2)
   pillowA.rotation.z = 0.16
-  const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), mat(0xa78bfa))
+  const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), fab(0xa78bfa))
   pillowB.position.set(0.72, 0.86, -0.2)
   pillowB.rotation.z = -0.12
-  sofa.add(sofaBase, sofaBack, armL, armR, cushL, cushR, pillowA, pillowB)
+  // 左扶手搭毯
+  const sofaThrow = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.045, 0.55, 3, 0.015), fab(0xf0a5c0))
+  sofaThrow.position.set(-1.36, 0.735, 0)
+  sofaThrow.rotation.z = 0.04
+  sofa.add(sofaBase, sofaBack, armL, armR, cushL, cushR, pillowA, pillowB, sofaThrow)
   // 沙发可点击：猫会抬头看
   sofa.children.forEach((c) => {
     c.userData = { interactive: true, kind: 'sofa' }
@@ -188,6 +206,36 @@ export function buildRoom(): RoomCore {
   }
   table.position.set(-0.9, 0.07, -0.35)
   g.add(table)
+  // 茶几上：托盘 + 茶壶 + 两本书 + 茶杯
+  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.022, 20), mat(0x8a5c3a, 0.55))
+  tray.position.set(-0.72, 0.465, -0.3)
+  g.add(tray)
+  const pot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.08, 0.1, 14),
+    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
+  )
+  pot.position.set(-0.72, 0.528, -0.3)
+  g.add(pot)
+  const potLid = new THREE.Mesh(
+    new THREE.SphereGeometry(0.034, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
+  )
+  potLid.position.set(-0.72, 0.585, -0.3)
+  g.add(potLid)
+  const potSpout = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.018, 0.026, 0.09, 8),
+    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
+  )
+  potSpout.rotation.z = 0.9
+  potSpout.position.set(-0.64, 0.545, -0.3)
+  g.add(potSpout)
+  const bookA = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.03, 0.16, 2, 0.008), mat(0x818cf8, 0.7))
+  bookA.position.set(-1.12, 0.485, -0.42)
+  bookA.rotation.y = 0.3
+  const bookB = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.026, 0.15, 2, 0.008), mat(0x34d399, 0.7))
+  bookB.position.set(-1.12, 0.512, -0.42)
+  bookB.rotation.y = 0.14
+  g.add(bookA, bookB)
   const cup = new THREE.Mesh(
     new THREE.CylinderGeometry(0.05, 0.04, 0.1, 10),
     new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.7 }),
@@ -195,16 +243,31 @@ export function buildRoom(): RoomCore {
   cup.position.set(-1.05, 0.49, -0.3)
   g.add(cup)
 
+  // 毛线球（点击后滚动，猫会看）
+  const yarn = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 16, 12),
+    new THREE.MeshStandardMaterial({ map: yarnTexture(), roughness: 0.9 }),
+  )
+  yarn.position.set(0.45, 0.09, 1.1)
+  yarn.castShadow = true
+  yarn.userData = { interactive: true, kind: 'yarn' }
+  g.add(yarn)
+
   const bed = new THREE.Group()
   const bedFrame = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.28, 2.3, 3, 0.05), mat(0x9e6a42))
   bedFrame.position.y = 0.17
-  const mattress = new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.22, 2.16, 3, 0.07), mat(0xfff4e0, 0.95))
+  const mattress = new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.22, 2.16, 3, 0.07), fab(0xfff4e0))
   mattress.position.y = 0.42
-  const pillow = box(0.78, 0.14, 0.46, 0xffffff, { roughness: 0.95 })
+  const pillow = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.14, 0.46, 3, 0.05), fab(0xffffff))
   pillow.position.set(0, 0.58, -0.78)
-  const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.1, 1.4, 3, 0.05), mat(0xf472b6, 0.95))
+  const pillow2 = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.15, 0.3, 3, 0.05), fab(0xf6d7e0))
+  pillow2.position.set(0.14, 0.62, -0.72)
+  pillow2.rotation.z = -0.07
+  const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.1, 1.4, 3, 0.05), fab(0xf472b6))
   blanket.position.set(0, 0.55, 0.38)
-  bed.add(bedFrame, mattress, pillow, blanket)
+  const throwBlanket = new THREE.Mesh(new RoundedBoxGeometry(1.24, 0.05, 0.5, 3, 0.02), fab(0xb8a1cf))
+  throwBlanket.position.set(0, 0.545, 0.85)
+  bed.add(bedFrame, mattress, pillow, pillow2, blanket, throwBlanket)
   bed.position.set(3.0, 0.07, -1.7)
   g.add(bed)
 
@@ -234,5 +297,5 @@ export function buildRoom(): RoomCore {
   nsGlow.position.set(3.6, 1.05, -2.4)
   g.add(nsGlow)
 
-  return { group: g, cat, catHead, catTail: tail }
+  return { group: g, cat, catHead, catTail: tail, yarn }
 }

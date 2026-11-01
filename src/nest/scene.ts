@@ -36,6 +36,8 @@ export class NestScene {
   private screenMap: THREE.Texture | null = null
   private firePlanes: THREE.Sprite[]
   private fireLight: THREE.PointLight
+  private firePatch: THREE.Mesh
+  private yarn: THREE.Mesh
   private lampLight: THREE.PointLight
   private lampShade: THREE.Mesh
   private hourHand: THREE.Mesh
@@ -47,6 +49,7 @@ export class NestScene {
   private tvChannel = 2
   private catMeowUntil = 0
   private fireFlareUntil = 0
+  private yarnSpinUntil = 0
   private hoverCheckAt = 0
   private clock = new THREE.Clock()
   private rafId = 0
@@ -71,7 +74,7 @@ export class NestScene {
     // dpr=1 的屏也强制 1.5x 超采样，上限 2（低画质反馈的主因之一）
     this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.68
+    this.renderer.toneMappingExposure = 0.74
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -98,8 +101,10 @@ export class NestScene {
     this.cat = room.cat
     this.catHead = room.catHead
     this.catTail = room.catTail
+    this.yarn = room.yarn
     this.world.add(this.roomGroup)
     const decor = buildRoomDecor()
+    this.firePatch = decor.firePatch
     this.tvScreen = decor.tvScreen
     this.tvLight = decor.tvLight
     this.fireLight = decor.fireLight
@@ -211,6 +216,9 @@ export class NestScene {
       } else if (kind === 'fire') {
         // 点壁炉：火苗窜高 1 秒
         this.fireFlareUntil = performance.now() + 1000
+      } else if (kind === 'yarn') {
+        // 点毛线球：滚起来逗猫
+        this.yarnSpinUntil = performance.now() + 1600
       }
     }
   }
@@ -306,14 +314,26 @@ export class NestScene {
     })
     this.dust.rotation.y = t / 24000
 
-    // 壁炉火光摇曳（点击后火苗窜高 1 秒）
+    // 壁炉火光摇曳（点击后火苗窜高 1 秒，地面光斑同步）
     const flaring = nowMs < this.fireFlareUntil
     const flareK = flaring ? 1.5 : 1
     this.fireLight.intensity = (1.6 + Math.sin(t / 130) * 0.35 + Math.sin(t / 47) * 0.2) * flareK
+    const patchMat = this.firePatch.material as THREE.MeshBasicMaterial
+    patchMat.opacity = (0.4 + Math.sin(t / 130) * 0.1 + Math.sin(t / 47) * 0.06) * (flaring ? 1.6 : 1)
     this.firePlanes.forEach((f, i) => {
       f.scale.y = (0.62 + Math.sin(t / 180 + i * 2.1) * 0.1) * flareK
       ;(f.material as THREE.SpriteMaterial).rotation = Math.sin(t / 260 + i * 1.4) * 0.08
     })
+    // 毛线球：点击后滚动 1.6 秒
+    if (nowMs < this.yarnSpinUntil) {
+      this.yarn.rotation.x += 0.22
+      this.yarn.rotation.y += 0.09
+      this.yarn.position.y = 0.09 + Math.abs(Math.sin(t / 90)) * 0.05
+    } else {
+      this.yarn.rotation.x *= 0.9
+      this.yarn.rotation.y *= 0.9
+      this.yarn.position.y += (0.09 - this.yarn.position.y) * 0.1
+    }
 
     // 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
     const ch = TV_CHANNELS[this.tvChannel]

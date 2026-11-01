@@ -1,6 +1,15 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { box, flameTexture, makeCanvasTexture, moonPatchTexture } from './helpers'
+import {
+  box,
+  fabricTexture,
+  firePatchTexture,
+  flameTexture,
+  haloTexture,
+  makeCanvasTexture,
+  moonPatchTexture,
+  woodTexture,
+} from './helpers'
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
@@ -11,6 +20,7 @@ export interface RoomDecor {
   fireGroup: THREE.Group
   firePlanes: THREE.Sprite[]
   fireLight: THREE.PointLight
+  firePatch: THREE.Mesh
   tvScreen: THREE.Mesh
   tvLight: THREE.PointLight
   lampLight: THREE.PointLight
@@ -69,6 +79,78 @@ export function buildRoomDecor(): RoomDecor {
   fireHit.position.set(0, 0.45, 0.25)
   fireHit.userData = { interactive: true, kind: 'fire' }
   fireGroup.add(fireHit)
+  // 火光在壁炉前地板上的摇曳光斑
+  const firePatch = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.0, 1.3),
+    new THREE.MeshBasicMaterial({
+      map: firePatchTexture(),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      opacity: 0.5,
+    }),
+  )
+  firePatch.rotation.x = -Math.PI / 2
+  firePatch.position.set(-3.1, 0.016, -1.95)
+  firePatch.renderOrder = 1
+  g.add(firePatch)
+  // 壁炉台摆件：相框、两支蜡烛、迷你盆栽
+  const miniPhotoTex = makeCanvasTexture((ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h)
+    grad.addColorStop(0, '#332457')
+    grad.addColorStop(1, '#141a3e')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#fb7dc0'
+    ctx.font = '600 46px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('T♥L', w / 2, h / 2)
+  }, 128, 96)
+  const photoPlate = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.18, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
+  photoPlate.position.set(-3.42, 1.6, -2.78)
+  photoPlate.rotation.y = 0.3
+  g.add(photoPlate)
+  const photoFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.19, 0.14),
+    new THREE.MeshBasicMaterial({ map: miniPhotoTex }),
+  )
+  photoFace.position.set(-3.37, 1.6, -2.743)
+  photoFace.rotation.y = 0.3
+  g.add(photoFace)
+  const candleWax = new THREE.MeshStandardMaterial({ color: 0xf6ecd8, roughness: 0.6 })
+  const candle = (x: number, z: number, h: number) => {
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, h, 10), candleWax)
+    stick.position.set(x, 1.49 + h / 2, z)
+    g.add(stick)
+    const fire = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: flameTex,
+        color: 0xffcf8a,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    fire.position.set(x, 1.54 + h, z)
+    fire.scale.set(0.09, 0.13, 1)
+    g.add(fire)
+  }
+  candle(-2.86, -2.92, 0.15)
+  candle(-2.72, -2.6, 0.1)
+  const miniPot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.036, 0.075, 10),
+    new THREE.MeshStandardMaterial({ color: 0xc96f4a, roughness: 0.85 }),
+  )
+  miniPot.position.set(-2.56, 1.528, -2.88)
+  g.add(miniPot)
+  const miniLeaf = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.055, 0),
+    new THREE.MeshStandardMaterial({ color: 0x6cbf80, roughness: 0.8, flatShading: true }),
+  )
+  miniLeaf.position.set(-2.56, 1.6, -2.88)
+  miniLeaf.scale.set(1, 1.4, 1)
+  g.add(miniLeaf)
   fireplace.position.set(-3.1, 0.07, -2.75)
   g.add(fireplace)
 
@@ -82,9 +164,9 @@ export function buildRoomDecor(): RoomDecor {
       map: makeCanvasTexture((ctx, w, h) => {
         // 屏保：夜色山峦 + 月亮（静帧好看，开灯也不刺眼）
         const grad = ctx.createLinearGradient(0, 0, 0, h)
-        grad.addColorStop(0, '#0c1230')
-        grad.addColorStop(0.62, '#2b2a55')
-        grad.addColorStop(1, '#4a3a6e')
+        grad.addColorStop(0, '#182048')
+        grad.addColorStop(0.62, '#3d3a6e')
+        grad.addColorStop(1, '#5c4a86')
         ctx.fillStyle = grad
         ctx.fillRect(0, 0, w, h)
         ctx.fillStyle = 'rgba(255,225,180,0.95)'
@@ -219,6 +301,56 @@ export function buildRoomDecor(): RoomDecor {
   moonPatch.renderOrder = 1
   g.add(moonPatch)
 
+  // 窗帘：两侧褶皱帘 + 金属帘杆
+  const curtainMat = new THREE.MeshStandardMaterial({ map: fabricTexture(), color: 0xe8d5b5, roughness: 0.95 })
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const fold = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1.45, 8), curtainMat)
+      fold.position.set(2.4 + side * (0.53 + i * 0.058), 1.93, -2.9)
+      fold.castShadow = true
+      g.add(fold)
+    }
+  }
+  const rodMat = new THREE.MeshStandardMaterial({ color: 0x8a7a5a, roughness: 0.35, metalness: 0.5 })
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.62, 8), rodMat)
+  rod.rotation.z = Math.PI / 2
+  rod.position.set(2.4, 2.7, -2.9)
+  g.add(rod)
+  for (const side of [-1, 1]) {
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), rodMat)
+    finial.position.set(2.4 + side * 0.82, 2.7, -2.9)
+    g.add(finial)
+  }
+
+  // 门（右墙）：门板 + 门框 + 把手
+  const doorPanel = new THREE.Mesh(
+    new RoundedBoxGeometry(0.07, 2.0, 0.88, 2, 0.015),
+    new THREE.MeshStandardMaterial({ map: woodTexture('#9a6a42', '#7a5230'), roughness: 0.75 }),
+  )
+  doorPanel.position.set(3.98, 1.03, 1.5)
+  g.add(doorPanel)
+  const jambTop = box(0.1, 0.1, 1.04, 0x5e4028)
+  jambTop.position.set(3.97, 2.1, 1.5)
+  const jambL = box(0.1, 2.14, 0.1, 0x5e4028)
+  jambL.position.set(3.97, 1.05, 0.99)
+  const jambR = jambL.clone()
+  jambR.position.z = 2.01
+  g.add(jambTop, jambL, jambR)
+  for (const yy of [1.48, 0.72]) {
+    const groove = new THREE.Mesh(
+      new THREE.BoxGeometry(0.015, 0.52, 0.68),
+      new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 0.8 }),
+    )
+    groove.position.set(3.935, yy, 1.5)
+    g.add(groove)
+  }
+  const knob = new THREE.Mesh(
+    new THREE.SphereGeometry(0.038, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xc9a86a, roughness: 0.3, metalness: 0.6 }),
+  )
+  knob.position.set(3.92, 1.02, 1.18)
+  g.add(knob)
+
   // 壁画：星空 + T♥L（512 级纹理重绘，星云/月亮/山脊）
   const starArtTex = makeCanvasTexture((ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h)
@@ -274,11 +406,14 @@ export function buildRoomDecor(): RoomDecor {
     ctx.closePath()
     ctx.fill()
   }, 512, 384)
+  const starArtPlate = new THREE.Mesh(new RoundedBoxGeometry(1.02, 0.78, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
+  starArtPlate.position.set(0.55, 1.9, -2.977)
+  g.add(starArtPlate)
   const starArt = new THREE.Mesh(
     new THREE.PlaneGeometry(0.92, 0.68),
     new THREE.MeshStandardMaterial({ map: starArtTex, roughness: 0.9 }),
   )
-  starArt.position.set(0.55, 1.9, -2.985)
+  starArt.position.set(0.55, 1.9, -2.958)
   starArt.rotation.z = 0.015
   g.add(starArt)
 
@@ -308,12 +443,15 @@ export function buildRoomDecor(): RoomDecor {
       ctx.fill()
     }
   }, 512, 512)
+  const heartArtPlate = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.8, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
+  heartArtPlate.position.set(-3.1, 2.06, -2.977)
+  g.add(heartArtPlate)
   const heartArt = new THREE.Mesh(
     new THREE.PlaneGeometry(0.7, 0.7),
     new THREE.MeshStandardMaterial({ map: heartArtTex, roughness: 0.9 }),
   )
   // T♥L 画挂在壁炉上方
-  heartArt.position.set(-3.1, 2.06, -2.985)
+  heartArt.position.set(-3.1, 2.06, -2.958)
   g.add(heartArt)
 
   // 挂钟（真走时）
@@ -373,6 +511,24 @@ export function buildRoomDecor(): RoomDecor {
   }
   shelf.position.set(-3.55, 0.07, 1.6)
   g.add(shelf)
+  // 书架顶摆件：小盆栽 + 斜靠相框
+  const shelfPot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.036, 0.075, 10),
+    new THREE.MeshStandardMaterial({ color: 0xc96f4a, roughness: 0.85 }),
+  )
+  shelfPot.position.set(-3.55, 2.04, 1.15)
+  g.add(shelfPot)
+  const shelfLeaf = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.055, 0),
+    new THREE.MeshStandardMaterial({ color: 0x6cbf80, roughness: 0.8, flatShading: true }),
+  )
+  shelfLeaf.position.set(-3.55, 2.11, 1.15)
+  shelfLeaf.scale.set(1, 1.4, 1)
+  g.add(shelfLeaf)
+  const shelfFrame = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.15, 0.02, 2, 0.008), mat(0x4a3524, 0.6))
+  shelfFrame.position.set(-3.55, 2.06, 2.05)
+  shelfFrame.rotation.x = -0.12
+  g.add(shelfFrame)
 
   // 落地灯（沙发旁）
   const lamp = new THREE.Group()
@@ -444,6 +600,20 @@ export function buildRoomDecor(): RoomDecor {
   pendant.add(cord, bulb, shadeCap)
   pendant.position.set(-0.3, 0, 0.2)
   g.add(pendant)
+  // 吊灯光晕
+  const bulbHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: haloTexture(),
+      color: 0xffe0b0,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  bulbHalo.position.set(-0.3, 2.5, 0.2)
+  bulbHalo.scale.set(0.95, 0.95, 1)
+  g.add(bulbHalo)
   const roomWarm = new THREE.PointLight(0xffd9b0, 1.6, 9)
   roomWarm.position.set(-0.3, 2.45, 0.2)
   // 主暖光开软阴影：家具在地面/墙面上投出真实影子
@@ -509,6 +679,7 @@ export function buildRoomDecor(): RoomDecor {
     fireGroup,
     firePlanes,
     fireLight,
+    firePatch,
     tvScreen,
     tvLight,
     lampLight,
