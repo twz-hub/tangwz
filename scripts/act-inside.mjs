@@ -4,31 +4,30 @@
   const nest = scene.nest ?? scene
   nest.inspectRoom()
   return new Promise((resolve) => {
-    setTimeout(() => {
-      const renderer = nest.renderer
-      const s = nest.getScene()
+    // 等相机位置连续多帧再返回。
+    // 视角过渡走的是阻尼插值，固定等 3 秒有时截到的是过渡中途的机位，
+    // 和基线对不上。等稳定后机位才是可复现的。
+    let last = null
+    let stable = 0
+    const check = () => {
       const camera = nest.getCamera()
-      // 强制渲染一帧，避免截到按需渲染留下的旧帧
-      renderer.render(s, camera)
-      // 再读一次画布像素，确认画面的主色（判断是庭院还是室内）
-      const canvas = renderer.domElement
-      const probe = document.createElement('canvas')
-      probe.width = 40
-      probe.height = 24
-      const cx = probe.getContext('2d')
-      cx.drawImage(canvas, 0, 0, 40, 24)
-      const d = cx.getImageData(0, 0, 40, 24).data
-      let r = 0, gg = 0, b = 0
-      for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2] }
-      const n = d.length / 4
-      resolve(JSON.stringify({
-        rendererFound: !!renderer,
-        avgRGB: [Math.round(r / n), Math.round(gg / n), Math.round(b / n)],
-        canvasSize: [canvas.width, canvas.height],
-        cam: camera.position.toArray().map((v) => +v.toFixed(2)),
-        houseVisible: nest.house?.group?.visible,
-        roomVisible: nest.room?.group?.visible,
-      }))
-    }, 3000)
+      const key = camera.position.toArray().map((n) => n.toFixed(3)).join(',')
+      if (key === last) stable++
+      else { stable = 0; last = key }
+      if (stable >= 8) {
+        document.querySelectorAll('div,nav,header,footer,aside,button').forEach((el) => {
+          if (!el.contains(document.querySelector('canvas'))) el.style.visibility = 'hidden'
+        })
+        resolve(JSON.stringify({
+          view: nest.view,
+          mode: nest.mode,
+          cam: camera.position.toArray().map((n) => +n.toFixed(2)),
+          stableFrames: stable,
+        }))
+        return
+      }
+      setTimeout(check, 120)
+    }
+    setTimeout(check, 500)
   })
 })()

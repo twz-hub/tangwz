@@ -4,7 +4,22 @@
   const nest = scene.nest ?? scene
   nest.inspectRoom()
   return new Promise((resolve) => {
-    setTimeout(() => {
+    // 先等视角过渡真正结束，再强制摆机位。
+    // 过渡没结束就改相机，controls 的阻尼会把位置拉回去，截到的画面就不确定。
+    const waitStable = (done) => {
+      let last = null
+      let stable = 0
+      const check = () => {
+        const camera = nest.getCamera()
+        const key = camera.position.toArray().map((n) => n.toFixed(3)).join(',')
+        if (key === last) stable++
+        else { stable = 0; last = key }
+        if (stable >= 8) { done(); return }
+        setTimeout(check, 120)
+      }
+      setTimeout(check, 500)
+    }
+    waitStable(() => {
       const camera = nest.getCamera()
       const controls = nest.controls
       controls.enabled = false
@@ -17,6 +32,6 @@
         if (!el.contains(document.querySelector('canvas'))) el.style.visibility = 'hidden'
       })
       resolve(JSON.stringify({ ok: true, cam: camera.position.toArray().map((n) => +n.toFixed(2)) }))
-    }, 3000)
+    })
   })
 })()
