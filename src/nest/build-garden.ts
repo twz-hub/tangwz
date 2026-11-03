@@ -278,5 +278,43 @@ export function buildGarden(): GardenScene {
     group.add(pool)
     lightPools.push(pool)
   }
+
+  // 秋千
+  const swing = new THREE.Group()
+  swing.name = 'nest-swing'
+  swing.position.set(-2.3, -0.5, 1.2)
+  swing.userData = { interactive: true, kind: 'swing' }
+  group.add(swing)
+
+  const swingFrame = new THREE.Group()
+  const frameMat = material(0x8b7355, 0.7)
+  const post1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.2, 12), frameMat)
+  post1.position.set(-0.7, 1.1, 0)
+  const post2 = post1.clone()
+  post2.position.set(0.7, 1.1, 0)
+  const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.5, 12), frameMat)
+  crossbar.rotation.z = Math.PI / 2
+  crossbar.position.y = 2.2
+  swingFrame.add(post1, post2, crossbar)
+  swing.add(swingFrame)
+
+  const seat = new THREE.Mesh(rounded(0.5, 0.04, 0.35, 0.015), cedar)
+  seat.position.y = 0.6
+  seat.userData = { interactive: true, kind: 'swing', dynamic: true }
+  swing.add(seat)
+
+  for (const x of [-0.18, 0.18]) {
+    const chain = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 1.6, 8),
+      material(0x505050, 0.3)
+    )
+    chain.position.set(x, 1.4, 0)
+    swing.add(chain)
+  }
+
+  swing.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.castShadow = obj.receiveShadow = true
+  })
+
   return { group, lamps, lights, lightPools }
 }

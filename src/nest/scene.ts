@@ -8,8 +8,7 @@ import { batchStaticMeshes } from './batch-static.ts'
 import { RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain'
-  | 'door' | 'gardenLight' | 'chime'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing'
 export type NestMode = 'overview' | 'walk'
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
@@ -131,6 +130,12 @@ export class NestScene {
     this.fill.position.set(7, 5, -2)
     this.indoorTop.position.set(0, 2.95, 0)
     this.scene.add(this.hemi, this.key, this.fill, this.indoorTop)
+
+    // 根据真实时间设置庭院灯光亮度
+    const now = new Date()
+    const hour = now.getHours()
+    if (hour >= 6 && hour < 18) this.gardenLightLevel = 0.3
+    else this.gardenLightLevel = 1
 
     this.house = buildHouse()
     this.room = buildRoom()
@@ -387,11 +392,17 @@ export class NestScene {
     this.requestRender()
   }
 
-  activate(kind: NestInteraction): void {
-    const outdoor = kind === 'door' || kind === 'gardenLight' || kind === 'chime'
-    if (outdoor) {
+activate(kind: NestInteraction): void {
+    // 户外交互
+    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing') {
       if (this.view !== 'far' || this.transition) return
-      if (kind === 'door') { this.enterNest(); return }
+      if (kind === 'swing') {
+        this.feedback = '在秋千上轻轻摇晃'
+        this.feedbackTime = 2.8
+        this.emitState()
+        this.requestRender()
+        return
+      }
       if (kind === 'gardenLight') {
         this.gardenLightsOn = !this.gardenLightsOn
         this.feedback = this.gardenLightsOn ? '庭院的灯亮了' : '庭院的灯已关上'
@@ -404,11 +415,28 @@ export class NestScene {
       this.requestRender()
       return
     }
+
+    // 门的交互
+    if (kind === 'door') {
+      if (this.view === 'far' && !this.transition) {
+        this.enterNest()
+        return
+      }
+      if (this.view === 'inside' && !this.transition) {
+        this.visit('garden')
+        this.feedback = '走出房间,来到院子里'
+        this.feedbackTime = 2.8
+        this.emitState()
+        this.requestRender()
+      }
+      return
+    }
+
+    // 室内交互
     if (this.view !== 'inside' && this.transition?.target !== 'inside') return
-    if (this.transition) { this.pendingInteraction = kind; return }
-    if (kind === 'tv') this.tvChannel = (this.tvChannel + 1) % TV_CHANNELS.length
-    if (kind === 'lamp') this.lightsOn = !this.lightsOn
+    if (this.transition) { this.pendingInteraction = kind; return }    if (kind === 'lamp') this.lightsOn = !this.lightsOn
     if (kind === 'sofa') { this.visit('sofa'); this.feedback = '在沙发上坐一会儿' }
+    if (kind === 'bed') { this.visit('bed'); this.feedback = '躺在柔软的床上' }
     if (kind === 'cat') { this.activity.cat = 2.4; this.feedback = '猫咪蹭了蹭你的手' }
     if (kind === 'fire') this.activity.fire = 1.1
     if (kind === 'yarn') { this.activity.yarn = 1.6; this.activity.cat = 1.5 }

@@ -27,12 +27,15 @@ const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
   tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
+  bed: '躺在床上', swing: '荡秋千',
 }
 const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
   { value: 'cat', label: '猫咪身边' }, { value: 'window', label: '窗边' },
   { value: 'fire', label: '壁炉旁' },
   { value: 'table', label: '茶几旁' },
+  { value: 'bed', label: '床上' },
+  { value: 'garden', label: '院子里' },
 ]
 const directions = [
   { id: 'forward', label: '向前走', forward: 1, sideways: 0, turn: 0 },

@@ -1,22 +1,25 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table'
+export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden'
 
 const EYE_HEIGHT = 1.52
+const LYING_HEIGHT = 0.72
 const LOOK_RADIUS = 0.02
 const WALK_SPEED = 1.65
 const WALK_RESPONSE = 22
 const STAND_DURATION = 0.24
 const BODY_RADIUS = 0.23
 
-const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [number, number, number] }> = {
+const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [number, number, number]; lying?: boolean }> = {
   entry: { position: [1.32, EYE_HEIGHT, 2.45], lookAt: [-1.05, 1.05, -1.45] },
   sofa: { position: [-1.5, 1.12, 1.48], lookAt: [-0.86, 1.64, -2.9] },
   cat: { position: [0.18, 1.15, 0.64], lookAt: [-0.58, 0.98, 1.42] },
   window: { position: [1.55, EYE_HEIGHT, -1.05], lookAt: [2.55, 1.97, -2.85] },
   fire: { position: [-2.55, 1.28, -1.35], lookAt: [-3.05, 0.7, -2.62] },
   table: { position: [-0.78, 1.17, 0.76], lookAt: [-1.0, 0.63, -0.18] },
+  bed: { position: [3.2, LYING_HEIGHT, -1.8], lookAt: [3.2, 2.4, -2.6], lying: true },
+  garden: { position: [0, EYE_HEIGHT, 0], lookAt: [0, 1.2, -2.5] },
 }
 
 /** The same OrbitControls handles mouse/touch looking around a tiny eye-level pivot. */
@@ -30,6 +33,7 @@ export class RoomWalkthrough {
   private eye = new THREE.Vector3()
   private active = false
   private seated = false
+  private lying = false
   private reducedMotion = false
   private posture: { from: number; elapsed: number } | null = null
   private obstacles: THREE.Box2[]
@@ -55,7 +59,8 @@ export class RoomWalkthrough {
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
     if (!reduced || !this.posture) return
-    this.delta.set(0, EYE_HEIGHT - this.camera.position.y, 0)
+    const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+    this.delta.set(0, targetHeight - this.camera.position.y, 0)
     this.translate(this.delta)
     this.posture = null
   }
@@ -72,7 +77,7 @@ export class RoomWalkthrough {
     this.controls.maxPolarAngle = Math.PI - 0.3
     this.controls.minAzimuthAngle = -Infinity
     this.controls.maxAzimuthAngle = Infinity
-    this.controls.rotateSpeed = 0.38
+    this.controls.rotateSpeed = 0.65
     this.camera.fov = this.camera.aspect < 1 ? 76 : 68
     this.camera.near = 0.04
     this.camera.updateProjectionMatrix()
@@ -83,6 +88,7 @@ export class RoomWalkthrough {
     this.controls.target.copy(this.camera.position).addScaledVector(this.forward, LOOK_RADIUS)
     this.controls.update()
     this.seated = spot === 'sofa'
+    this.lying = station.lying === true
   }
 
   setMovement(forward: number, sideways: number): void {
@@ -99,9 +105,16 @@ export class RoomWalkthrough {
       this.translate(this.delta)
       this.seated = false
     }
-    if (!this.posture && Math.abs(this.camera.position.y - EYE_HEIGHT) > 1e-6) {
+    if (this.lying) {
+      // Stand up from lying position
+      this.delta.set(3.2 - this.camera.position.x, 0, -1.2 - this.camera.position.z)
+      this.translate(this.delta)
+      this.lying = false
+    }
+    const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+    if (!this.posture && Math.abs(this.camera.position.y - targetHeight) > 1e-6) {
       if (this.reducedMotion) {
-        this.delta.set(0, EYE_HEIGHT - this.camera.position.y, 0)
+        this.delta.set(0, targetHeight - this.camera.position.y, 0)
         this.translate(this.delta)
       } else {
         this.posture = { from: this.camera.position.y, elapsed: 0 }
@@ -140,7 +153,8 @@ export class RoomWalkthrough {
       this.posture.elapsed = Math.min(STAND_DURATION, this.posture.elapsed + dt)
       const progress = this.posture.elapsed / STAND_DURATION
       const eased = progress * progress * (3 - 2 * progress)
-      const height = this.posture.from + (EYE_HEIGHT - this.posture.from) * eased
+      const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+      const height = this.posture.from + (targetHeight - this.posture.from) * eased
       this.delta.set(0, height - this.camera.position.y, 0)
       changed = this.delta.y !== 0
       this.translate(this.delta)

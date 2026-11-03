@@ -544,10 +544,85 @@ export function buildRoom(): RoomCore {
     }
   }
   bed.traverse((object) => {
-    if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
+    if (object instanceof THREE.Mesh) {
+      object.castShadow = object.receiveShadow = true
+      object.userData = { interactive: true, kind: 'bed' }
+    }
   })
   bed.position.set(3, 0, -1.7)
   g.add(bed)
+
+  // 落地窗和雪山景观
+  const windowFrame = new THREE.Mesh(
+    new RoundedBoxGeometry(2.8, 2.6, 0.08, 2, 0.02),
+    mat(0xe8ebe0, 0.85)
+  )
+  windowFrame.position.set(3.9, 1.3, 0.5)
+  windowFrame.receiveShadow = true
+  g.add(windowFrame)
+
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(2.5, 2.3, 0.02),
+    new THREE.MeshStandardMaterial({
+      color: 0xd8e8f0,
+      transparent: true,
+      opacity: 0.3,
+      roughness: 0.1,
+      metalness: 0.1
+    })
+  )
+  glass.position.set(3.9, 1.3, 0.5)
+  g.add(glass)
+
+  // 雪山背景画(通过窗户看到)
+  const mountainCanvas = makeCanvasTexture((ctx, w, h) => {
+    const sky = ctx.createLinearGradient(0, 0, 0, h)
+    sky.addColorStop(0, '#b8d4e8')
+    sky.addColorStop(0.6, '#d4e4f0')
+    sky.addColorStop(1, '#e8f0f5')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, w, h)
+
+    // 远山
+    ctx.fillStyle = '#8fa8b8'
+    ctx.beginPath()
+    ctx.moveTo(0, h * 0.7)
+    for (let i = 0; i <= 20; i++) {
+      const x = i * w / 20
+      const y = h * 0.7 - Math.abs(Math.sin(i * 0.5)) * h * 0.15
+      ctx.lineTo(x, y)
+    }
+    ctx.lineTo(w, h)
+    ctx.lineTo(0, h)
+    ctx.fill()
+
+    // 雪山主峰
+    ctx.fillStyle = '#c8d8e5'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.3, h)
+    ctx.lineTo(w * 0.45, h * 0.35)
+    ctx.lineTo(w * 0.55, h * 0.25)
+    ctx.lineTo(w * 0.65, h * 0.4)
+    ctx.lineTo(w * 0.8, h)
+    ctx.fill()
+
+    // 雪顶
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.52, h * 0.25)
+    ctx.lineTo(w * 0.55, h * 0.25)
+    ctx.lineTo(w * 0.58, h * 0.35)
+    ctx.lineTo(w * 0.48, h * 0.38)
+    ctx.fill()
+  }, 512, 512)
+
+  const mountain = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 2.2),
+    new THREE.MeshBasicMaterial({ map: mountainCanvas })
+  )
+  mountain.position.set(3.88, 1.3, 0.5)
+  mountain.rotation.y = Math.PI
+  g.add(mountain)
 
   const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
   nightstand.position.set(3.7, 0.24, -2.55)
