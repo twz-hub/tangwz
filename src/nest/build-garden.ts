@@ -282,7 +282,7 @@ export function buildGarden(): GardenScene {
   // 秋千
   const swing = new THREE.Group()
   swing.name = 'nest-swing'
-  swing.position.set(-2.3, -0.5, 1.2)
+  swing.position.set(-2.3, -1.0, 1.2)
   swing.userData = { interactive: true, kind: 'swing' }
   group.add(swing)
 
