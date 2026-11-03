@@ -22,6 +22,7 @@ export interface NestState {
   bookOpen: boolean
   curtainsOpen: boolean
   gardenLightsOn: boolean
+  lying: boolean
 }
 
 const TV_CHANNELS = [
@@ -234,7 +235,7 @@ export class NestScene {
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
       mode: this.mode, spot: this.spot, feedback: this.feedback,
       bookOpen: this.bookOpen, curtainsOpen: this.curtainsOpen,
-      gardenLightsOn: this.gardenLightsOn,
+      gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying,
     })
   }
 

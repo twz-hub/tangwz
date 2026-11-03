@@ -18,7 +18,7 @@ const actionsButton = ref<HTMLButtonElement | null>(null)
 const state = ref<NestState>({
   phase: 'far', lightsOn: true, tvChannel: 2, hovered: null,
   mode: 'overview', spot: 'entry', feedback: null,
-  bookOpen: false, curtainsOpen: true, gardenLightsOn: true,
+  bookOpen: false, curtainsOpen: true, gardenLightsOn: true, lying: false,
 })
 const busy = computed(() => state.value.phase === 'entering' || state.value.phase === 'leaving')
 const inside = computed(() => settledInside.value)
@@ -45,6 +45,11 @@ const directions = [
 ] as const
 type Direction = typeof directions[number]
 const activeDirections = ref<string[]>([])
+const joystickRef = ref<HTMLElement | null>(null)
+const joystickX = ref(0)
+const joystickY = ref(0)
+let joystickPointerId: number | null = null
+const JOYSTICK_RADIUS = 40
 const icons = {
   back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
   reset: 'M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
@@ -73,13 +78,49 @@ let disposed = false
 let readyFrame = 0
 const heldKeys = new Set<string>()
 const heldPointers = new Map<number, Direction>()
-let heldPadKey: Direction | null = null
+
+function joystickDown(event: PointerEvent): void {
+  if (busy.value || !walking.value || event.button !== 0) return
+  event.preventDefault()
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  joystickPointerId = event.pointerId
+  updateJoystick(event)
+}
+
+function updateJoystick(event: PointerEvent): void {
+  if (joystickRef.value && joystickPointerId === event.pointerId) {
+    const rect = joystickRef.value.getBoundingClientRect()
+    const x = event.clientX - rect.left - rect.width / 2
+    const y = event.clientY - rect.top - rect.height / 2
+    const dist = Math.hypot(x, y)
+    const ratio = Math.min(1, dist / JOYSTICK_RADIUS)
+    const angle = Math.atan2(y, x)
+    joystickX.value = Math.cos(angle) * ratio * JOYSTICK_RADIUS
+    joystickY.value = Math.sin(angle) * ratio * JOYSTICK_RADIUS
+    const forward = Math.cos(angle) * ratio
+    const sideways = Math.sin(angle) * ratio
+    scene?.setMovement(forward, sideways)
+  }
+}
+
+function joystickMove(event: PointerEvent): void {
+  if (joystickPointerId === event.pointerId) updateJoystick(event)
+}
+
+function joystickUp(event: PointerEvent): void {
+  if (joystickPointerId === event.pointerId) {
+    joystickPointerId = null
+    joystickX.value = 0
+    joystickY.value = 0
+    scene?.stopMoving()
+  }
+}
 
 function syncMovement(): void {
   let forward = Number(heldKeys.has('KeyW')) - Number(heldKeys.has('KeyS'))
   let sideways = Number(heldKeys.has('KeyD')) - Number(heldKeys.has('KeyA'))
   const active = new Set<string>()
-  for (const direction of [...heldPointers.values(), ...(heldPadKey ? [heldPadKey] : [])]) {
+  for (const direction of heldPointers.values()) {
     forward += direction.forward
     sideways += direction.sideways
     active.add(direction.id)
@@ -95,46 +136,15 @@ function syncMovement(): void {
 function stopMoving(): void {
   heldKeys.clear()
   heldPointers.clear()
-  heldPadKey = null
+  joystickPointerId = null
+  joystickX.value = 0
+  joystickY.value = 0
   activeDirections.value = []
   scene?.stopMoving()
 }
 
 function releaseKeys(): void {
   heldKeys.clear()
-  syncMovement()
-}
-
-function startMove(event: PointerEvent, direction: Direction): void {
-  if (busy.value || !walking.value || event.button !== 0) return
-  event.preventDefault()
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-  heldPointers.set(event.pointerId, direction)
-  syncMovement()
-}
-
-function endMove(event: PointerEvent): void {
-  heldPointers.delete(event.pointerId)
-  syncMovement()
-}
-
-function padKeyDown(event: KeyboardEvent, direction: Direction): void {
-  if (event.key !== ' ' && event.key !== 'Enter') return
-  event.preventDefault()
-  if (busy.value || !walking.value) return
-  heldPadKey = direction
-  syncMovement()
-}
-
-function padKeyUp(event: KeyboardEvent): void {
-  if (event.key !== ' ' && event.key !== 'Enter') return
-  event.preventDefault()
-  heldPadKey = null
-  syncMovement()
-}
-
-function releasePadKey(): void {
-  heldPadKey = null
   syncMovement()
 }
 
@@ -227,7 +237,7 @@ async function initialize(): Promise<void> {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       (next) => {
         if (next.phase !== 'inside') actionsOpen.value = false
-        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || heldPointers.size || heldPadKey)) stopMoving()
+        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || heldPointers.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
       },
@@ -391,27 +401,10 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <div v-if="ready && walking" class="walk-pad" role="group" aria-label="室内移动">
-      <button
-        v-for="direction in directions"
-        :key="direction.id"
-        class="nest-icon move-button"
-        :class="[direction.id, { 'is-held': activeDirections.includes(direction.id) }]"
-        type="button"
-        :aria-label="direction.label"
-        :disabled="busy"
-        @pointerdown="startMove($event, direction)"
-        @pointerup="endMove"
-        @pointercancel="endMove"
-        @lostpointercapture="endMove"
-        @keydown="padKeyDown($event, direction)"
-        @keyup="padKeyUp"
-        @blur="releasePadKey"
-        @contextmenu.prevent
-      >
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" :style="{ transform: `rotate(${direction.turn}deg)` }"><path :d="icons.arrow" /></svg>
-        <span class="nest-tooltip">{{ direction.label }}</span>
-      </button>
+    <div v-if="ready && walking" class="walk-joystick" role="application" aria-label="虚拟摇杆">
+      <div class="joystick-bg" ref="joystickRef" @pointerdown="joystickDown" @pointermove="joystickMove" @pointerup="joystickUp" @pointercancel="joystickUp" @lostpointercapture="joystickUp">
+        <div class="joystick-knob" :style="{ transform: `translate(${joystickX}px, ${joystickY}px)` }"></div>
+      </div>
     </div>
 
     <div v-if="ready && inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
@@ -488,6 +481,10 @@ onBeforeUnmount(() => {
           <button class="nest-icon" type="button" aria-label="添一把火" :disabled="busy" @click="scene?.activate('fire')">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>
             <span class="nest-tooltip">添一把火</span>
+          </button>
+          <button class="nest-icon" type="button" :aria-label="state.lying ? '起身' : '躺在床上'" :aria-pressed="state.lying" :disabled="busy" @click="scene?.activate('bed')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19 7H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm0 12H5V9h14v10z" /></svg>
+            <span class="nest-tooltip">{{ state.lying ? '起身' : '躺在床上' }}</span>
           </button>
           <span class="tool-divider" aria-hidden="true"></span>
         </div>
@@ -796,6 +793,47 @@ onBeforeUnmount(() => {
   font-size: 12px;
   pointer-events: none;
   white-space: nowrap;
+}
+
+.walk-joystick {
+  position: absolute;
+  z-index: 3;
+  left: max(28px, env(safe-area-inset-left));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  width: 120px;
+  height: 120px;
+}
+
+.joystick-bg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgba(19, 29, 31, 0.83);
+  border: 1px solid rgba(237, 243, 240, 0.22);
+  backdrop-filter: blur(12px);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.joystick-bg:active {
+  cursor: grabbing;
+}
+
+.joystick-knob {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(180, 214, 200, 0.3);
+  border: 2px solid rgba(180, 214, 200, 0.6);
+  left: 50%;
+  top: 50%;
+  margin-left: -22px;
+  margin-top: -22px;
+  transition: transform 0.05s linear;
 }
 
 .walk-pad {

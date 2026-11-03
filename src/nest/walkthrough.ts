@@ -55,6 +55,7 @@ export class RoomWalkthrough {
   }
 
   get moving(): boolean { return this.movement.lengthSq() > 0 || this.posture !== null }
+  get isLying(): boolean { return this.lying }
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
