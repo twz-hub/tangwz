@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { buildCat } from './build-cat.ts'
 import {
   box,
   fabricTexture,
@@ -8,294 +9,573 @@ import {
   shadowBlobTexture,
   woodTexture,
   yarnTexture,
-} from './helpers'
+} from './helpers.ts'
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 })
-}
-
-function fab(color: number, roughness = 0.95): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02, map: fabricTexture() })
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 })
 }
 
 export interface RoomCore {
   group: THREE.Group
+  enclosure: THREE.Group
+  obstacles: THREE.Box3[]
   cat: THREE.Group
   catHead: THREE.Mesh
   catTail: THREE.Mesh
+  catEyes: THREE.Group[]
+  catPaw: THREE.Group
+  catEars: THREE.Mesh[]
+  teaGroup: THREE.Group
+  teaSteam: THREE.Points
+  bookCover: THREE.Group
   yarn: THREE.Mesh
+  sofa: THREE.Group
 }
 
-/** 屋内：暖色壳 + 沙发/猫/茶几/床/床头柜 */
+/** 微缩剖面与完整室内共用陈设，客厅右侧保留步行通道。 */
 export function buildRoom(): RoomCore {
   const g = new THREE.Group()
-
-  const floorTex = woodTexture('#a07850', '#7e5a38')
+  const fabric = fabricTexture()
+  const fab = (color: number) => new THREE.MeshStandardMaterial({
+    color, roughness: 0.96, map: fabric,
+  })
   const floor = new THREE.Mesh(
-    new THREE.BoxGeometry(8, 0.14, 6),
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }),
+    new THREE.BoxGeometry(8.12, 0.24, 6.12),
+    new THREE.MeshStandardMaterial({ map: woodTexture('#c2aa88', '#968266'), roughness: 0.9 }),
   )
-  floor.position.set(0, -0.07, 0)
+  floor.position.y = -0.12
   floor.receiveShadow = true
   g.add(floor)
+  const foundation = new THREE.Mesh(
+    new RoundedBoxGeometry(8.22, 0.16, 6.22, 2, 0.045),
+    mat(0x697c78),
+  )
+  foundation.position.y = -0.30
+  g.add(foundation)
 
-  const wallMat = new THREE.MeshStandardMaterial({ map: plasterTexture(), roughness: 0.95 })
-  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(8, 3.2, 0.14), wallMat)
+  const plaster = plasterTexture()
+  const wallBack = new THREE.Mesh(
+    new THREE.BoxGeometry(8.12, 3.2, 0.16),
+    new THREE.MeshStandardMaterial({ map: plaster, color: 0xe1e9e5, roughness: 0.95 }),
+  )
   wallBack.position.set(0, 1.53, -3.07)
-  wallBack.receiveShadow = true
-  g.add(wallBack)
-  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.2, 6), wallMat.clone())
+  const wallLeft = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 3.2, 6.12),
+    new THREE.MeshStandardMaterial({ map: plaster, color: 0xc1d1ca, roughness: 0.95 }),
+  )
   wallLeft.position.set(-4.07, 1.53, 0)
-  wallLeft.receiveShadow = true
-  g.add(wallLeft)
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x8a6242, roughness: 0.9 })
-  const skirtBack = new THREE.Mesh(new THREE.BoxGeometry(8, 0.18, 0.05), skirtMat)
-  skirtBack.position.set(0, 0.09, -2.96)
-  g.add(skirtBack)
-  const skirtLeft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 6), skirtMat)
-  skirtLeft.position.set(-3.96, 0.09, 0)
-  g.add(skirtLeft)
+  wallBack.receiveShadow = wallLeft.receiveShadow = true
+  g.add(wallBack, wallLeft)
 
-  // 吊顶（封住屋顶开口，屋内更完整）
-  const ceiling = new THREE.Mesh(
-    new THREE.BoxGeometry(8, 0.14, 6),
-    new THREE.MeshStandardMaterial({ map: plasterTexture(), roughness: 0.96 }),
-  )
-  ceiling.position.set(0, 3.2, 0)
-  ceiling.receiveShadow = true
-  g.add(ceiling)
-
-  // 接触阴影：家具脚下压一圈柔影，物件不再"飘"
-  const blob = shadowBlobTexture()
-  const contact = (w: number, d: number, x: number, z: number, y = 0.012) => {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, d),
-      new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false }),
-    )
-    m.rotation.x = -Math.PI / 2
-    m.position.set(x, y, z)
-    m.renderOrder = 1
-    g.add(m)
+  const trim = mat(0xe1e5da)
+  for (const [w, h, d, x, y, z] of [
+    [8.12, 0.12, 0.06, 0, 0.06, -2.96],
+    [0.06, 0.12, 6.12, -3.96, 0.06, 0],
+    [8.2, 0.06, 0.22, 0, 3.15, -3.07],
+    [0.22, 0.06, 6.2, -4.07, 3.15, 0],
+    [0.06, 3.2, 0.19, -3.97, 1.53, 3.0],
+  ]) {
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trim)
+    edge.position.set(x, y, z)
+    g.add(edge)
   }
-  contact(3.1, 1.7, -0.9, 0.8, 0.022)
-  contact(1.5, 0.9, -0.9, -0.35, 0.022)
-  contact(1.9, 2.9, 3.0, -1.7)
-  contact(0.75, 1.9, -3.55, 1.6)
-  contact(0.6, 0.6, 3.3, 2.3)
-  contact(0.7, 0.7, -2.75, 2.0)
-  contact(2.0, 1.0, -3.1, -2.72)
-  contact(0.9, 0.9, 3.7, -2.55)
-  contact(2.1, 0.9, -0.9, -2.72)
-  contact(0.45, 0.45, 0.45, 1.1)
 
-  const rugTex = makeCanvasTexture((ctx, w, h) => {
-    const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2)
-    grad.addColorStop(0, '#d97a5a')
-    grad.addColorStop(0.75, '#c05a48')
-    grad.addColorStop(1, '#9e4638')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = 'rgba(255,235,200,0.3)'
-    ctx.lineWidth = 7
-      ctx.beginPath()
-      ctx.arc(w / 2, h / 2, w / 2 - 16, 0, Math.PI * 2)
-      ctx.stroke()
-      // 内圈细环 + 边缘菱形纹，地毯不再是一张纯色圆片
-      ctx.strokeStyle = 'rgba(255,235,200,0.18)'
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      ctx.arc(w / 2, h / 2, w / 2 - 34, 0, Math.PI * 2)
-      ctx.stroke()
-      ctx.fillStyle = 'rgba(255,235,200,0.22)'
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2
-        ctx.save()
-        ctx.translate(w / 2 + Math.cos(a) * (w / 2 - 25), h / 2 + Math.sin(a) * (h / 2 - 25))
-        ctx.rotate(a)
-        ctx.fillRect(-4, -4, 8, 8)
-        ctx.restore()
-      }
-    }, 512, 512)
-  const rug = new THREE.Mesh(
-    new THREE.CircleGeometry(1.6, 44),
-    new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }),
+  const enclosure = new THREE.Group()
+  enclosure.name = 'nest-room-enclosure'
+  enclosure.visible = false
+  const rightWall = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 3.2, 6.12),
+    new THREE.MeshStandardMaterial({ map: plaster, color: 0xd0ddd6, roughness: 0.95 }),
   )
-  rug.rotation.x = -Math.PI / 2
-  rug.position.set(-0.9, 0.015, 0.25)
+  rightWall.position.set(4.07, 1.53, 0)
+  const frontWall = new THREE.Mesh(
+    new THREE.BoxGeometry(8.12, 3.2, 0.16),
+    new THREE.MeshStandardMaterial({ map: plaster, color: 0xe1e9e5, roughness: 0.95 }),
+  )
+  frontWall.position.set(0, 1.53, 3.07)
+  const ceiling = new THREE.Mesh(new THREE.BoxGeometry(8.12, 0.14, 6.12), mat(0xe6ebe3, 0.96))
+  ceiling.position.y = 3.2
+  enclosure.add(rightWall, frontWall, ceiling)
+  for (const [w, h, d, x, y, z] of [
+    [8.12, 0.12, 0.06, 0, 0.06, 2.96],
+    [0.06, 0.12, 6.12, 3.96, 0.06, 0],
+    [8.12, 0.07, 0.12, 0, 3.095, 2.96],
+    [0.12, 0.07, 6.12, 3.96, 3.095, 0],
+  ]) {
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trim)
+    edge.position.set(x, y, z)
+    enclosure.add(edge)
+  }
+  const door = new THREE.Mesh(
+    new RoundedBoxGeometry(0.98, 2.24, 0.06, 2, 0.012),
+    new THREE.MeshStandardMaterial({ map: woodTexture('#b7a691', '#a18f78'), roughness: 0.86 }),
+  )
+  door.position.set(1.1, 1.12, 2.95)
+  enclosure.add(door)
+  for (const x of [0.54, 1.66]) {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.085, 2.34, 0.12), trim)
+    frame.position.set(x, 1.17, 2.92)
+    enclosure.add(frame)
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.205, 0.085, 0.12), trim)
+  lintel.position.set(1.1, 2.3, 2.92)
+  enclosure.add(lintel)
+  for (const [y, h] of [[0.63, 0.78], [1.7, 0.6]]) {
+    const panel = new THREE.Mesh(new RoundedBoxGeometry(0.73, h, 0.018, 2, 0.008), mat(0xc5b6a2))
+    panel.position.set(1.1, y, 2.91)
+    enclosure.add(panel)
+  }
+  const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), mat(0x717d76, 0.4))
+  doorKnob.position.set(1.45, 1.06, 2.865)
+  enclosure.add(doorKnob)
+  enclosure.traverse((object) => {
+    if (object instanceof THREE.Mesh) object.receiveShadow = true
+  })
+  g.add(enclosure)
+
+  const shadow = shadowBlobTexture()
+  const contact = (w: number, d: number, x: number, z: number, y = 0.012) => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({ map: shadow, transparent: true, depthWrite: false, opacity: 0.65 }),
+    )
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(x, y, z)
+    g.add(mesh)
+  }
+  contact(3.2, 1.4, -0.86, 1.55, 0.05)
+  contact(1.9, 1.3, -0.86, -0.18, 0.05)
+  contact(1.9, 2.8, 3, -1.7)
+  contact(0.7, 1.8, -3.55, 1.6)
+  contact(0.7, 0.7, -2.75, 2)
+  contact(1.9, 0.9, -3.1, -2.72)
+  contact(0.7, 0.7, 3.7, -2.55)
+  contact(2.0, 0.9, -0.9, -2.72)
+
+  const rugMap = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#d6dcd3'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#a3b6ae'
+    ctx.lineWidth = 9
+    ctx.strokeRect(23, 23, w - 46, h - 46)
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(38, 38, w - 76, h - 76)
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillStyle = 'rgba(49,72,63,0.035)'
+      ctx.fillRect(0, y, w, 1)
+    }
+  }, 512, 512)
+  const rug = new THREE.Mesh(
+    new RoundedBoxGeometry(3.35, 0.035, 3.1, 3, 0.015),
+    new THREE.MeshStandardMaterial({ map: rugMap, roughness: 1 }),
+  )
+  rug.position.set(-0.86, 0.025, 0.35)
   rug.receiveShadow = true
   g.add(rug)
 
   const sofa = new THREE.Group()
-  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.44, 1.0, 3, 0.09), fab(0xe8b98a))
-  sofaBase.position.set(0, 0.32, 0)
-  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.7, 0.3, 3, 0.09), fab(0xdba06a))
-  sofaBack.position.set(0, 0.8, -0.4)
-  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.62, 1.0, 3, 0.08), fab(0xe2ad78))
-  armL.position.set(-1.36, 0.4, 0)
+  sofa.name = 'nest-sofa'
+  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.28, 1.0, 3, 0.07), fab(0x739a8d))
+  sofaBase.position.y = 0.28
+  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.64, 0.26, 3, 0.08), fab(0x87ac9e))
+  sofaBack.position.set(0, 0.67, -0.4)
+  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.5, 1.0, 3, 0.075), fab(0x85aa9c))
+  armL.position.set(-1.30, 0.42, 0)
   const armR = armL.clone()
-  armR.position.x = 1.36
-  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.18, 0.9, 3, 0.07), fab(0xf2c99a))
-  cushL.position.set(-0.55, 0.62, 0.03)
+  armR.position.x = 1.30
+  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.07, 0.16, 0.84, 3, 0.06), fab(0x9cbbac))
+  cushL.position.set(-0.55, 0.50, 0.06)
   const cushR = cushL.clone()
   cushR.position.x = 0.55
-  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), fab(0xf472b6))
-  pillowA.position.set(-0.78, 0.86, -0.2)
-  pillowA.rotation.z = 0.16
-  const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.38, 0.13, 3, 0.05), fab(0xa78bfa))
-  pillowB.position.set(0.72, 0.86, -0.2)
+  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.37, 0.15, 3, 0.055), fab(0xd9a18e))
+  pillowA.position.set(-0.78, 0.76, -0.18)
+  pillowA.rotation.z = 0.14
+  const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.35, 0.15, 3, 0.05), fab(0xe7e9df))
+  pillowB.position.set(0.72, 0.75, -0.18)
   pillowB.rotation.z = -0.12
-  // 左扶手搭毯
-  const sofaThrow = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.045, 0.55, 3, 0.015), fab(0xf0a5c0))
-  sofaThrow.position.set(-1.36, 0.735, 0)
-  sofaThrow.rotation.z = 0.04
+  const sofaThrow = new THREE.Mesh(new RoundedBoxGeometry(0.29, 0.045, 0.62, 3, 0.015), fab(0x9eb9ca))
+  sofaThrow.position.set(-1.3, 0.685, 0.08)
   sofa.add(sofaBase, sofaBack, armL, armR, cushL, cushR, pillowA, pillowB, sofaThrow)
-  // 沙发可点击：猫会抬头看
-  sofa.children.forEach((c) => {
-    c.userData = { interactive: true, kind: 'sofa' }
+  const sofaPiping = mat(0x5f8177, 0.9)
+  const backPiping = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.LineCurve3(
+      new THREE.Vector3(-1.08, 0.95, -0.52),
+      new THREE.Vector3(1.08, 0.95, -0.52),
+    ), 12, 0.0045, 8, false),
+    sofaPiping,
+  )
+  const armPiping = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.63, -0.38),
+    new THREE.Vector3(0, 0.63, 0.36),
+    new THREE.Vector3(0, 0.59, 0.425),
+    new THREE.Vector3(0, 0.3, 0.425),
+  ])
+  for (const x of [-1.42, 1.42]) {
+    const piping = new THREE.Mesh(new THREE.TubeGeometry(armPiping, 32, 0.004, 8, false), sofaPiping)
+    piping.position.x = x
+    sofa.add(piping)
+  }
+  const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), sofaPiping)
+  for (const x of [-0.68, 0, 0.68]) {
+    const button = tuft.clone()
+    button.position.set(x, 0.73, -0.268)
+    button.scale.z = 0.45
+    sofa.add(button)
+  }
+  sofa.add(backPiping)
+  const cushionSeam = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.46, 0, -0.405),
+    new THREE.Vector3(0.46, 0, -0.405),
+    new THREE.Vector3(0.52, 0, -0.345),
+    new THREE.Vector3(0.52, 0, 0.345),
+    new THREE.Vector3(0.46, 0, 0.405),
+    new THREE.Vector3(-0.46, 0, 0.405),
+    new THREE.Vector3(-0.52, 0, 0.345),
+    new THREE.Vector3(-0.52, 0, -0.345),
+  ], true, 'catmullrom', 0.05), 48, 0.0035, 4, true)
+  const seamMaterial = mat(0x78998b)
+  for (const x of [-0.55, 0.55]) {
+    const seam = new THREE.Mesh(cushionSeam, seamMaterial)
+    seam.position.set(x, 0.55, 0.06)
+    sofa.add(seam)
+  }
+  const legMat = mat(0x6f6555)
+  for (const x of [-1.08, 1.08]) {
+    for (const z of [-0.32, 0.32]) {
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.027, 0.16, 10), legMat)
+      foot.position.set(x, 0.08, z)
+      sofa.add(foot)
+    }
+  }
+  sofa.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return
+    object.castShadow = object.receiveShadow = true
+    object.userData = { interactive: true, kind: 'sofa' }
   })
-  sofa.position.set(-0.9, 0.07, 0.8)
+  sofa.position.set(-0.86, 0.02, 1.55)
   sofa.rotation.y = Math.PI
   g.add(sofa)
 
-  const cat = new THREE.Group()
-  const catBody = new THREE.Mesh(
-    new RoundedBoxGeometry(0.46, 0.16, 0.24, 3, 0.06),
-    new THREE.MeshStandardMaterial({ color: 0xf0b26a, roughness: 0.9 }),
-  )
-  cat.add(catBody)
-  const catHead = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 18, 14),
-    new THREE.MeshStandardMaterial({ color: 0xf6c07d, roughness: 0.9 }),
-  )
-  catHead.position.set(0.26, 0.05, 0)
-  cat.add(catHead)
-  for (const ex of [-0.03, 0.03]) {
-    const ear = new THREE.Mesh(
-      new THREE.ConeGeometry(0.035, 0.07, 4),
-      new THREE.MeshStandardMaterial({ color: 0xd98f3e }),
-    )
-    ear.position.set(ex, 0.1, 0)
-    catHead.add(ear)
-  }
-  const tail = new THREE.Mesh(
-    new THREE.TorusGeometry(0.11, 0.03, 8, 16, Math.PI * 1.2),
-    new THREE.MeshStandardMaterial({ color: 0xd98f3e, roughness: 0.9 }),
-  )
-  tail.position.set(-0.28, 0.05, 0.06)
-  tail.rotation.y = Math.PI / 2
-  cat.add(tail)
-  cat.position.set(-1.4, 0.87, 0.85)
-  cat.rotation.y = Math.PI
-  g.add(cat)
+  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars } = buildCat()
+  cat.position.set(-0.3, 0.59, 0.06)
+  sofa.add(cat)
 
+  // 桌面小物全部使用桌子的局部坐标，移动桌子时不会悬空或陷入台面。
   const table = new THREE.Group()
-  const tableTop = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.07, 0.62, 2, 0.025), mat(0xb98a5e, 0.6))
-  tableTop.position.y = 0.42
+  table.name = 'nest-coffee-table'
+  const tableWood = new THREE.MeshStandardMaterial({
+    map: makeCanvasTexture((ctx, w, h) => {
+      ctx.fillStyle = '#c7b296'
+      ctx.fillRect(0, 0, w, h)
+      for (let i = 0; i < 110; i++) {
+        const y = i * h / 110
+        const curve = Math.sin(i * 0.27) * 8
+        ctx.strokeStyle = i % 4 === 0 ? 'rgba(102,77,49,0.1)' : 'rgba(102,77,49,0.055)'
+        ctx.lineWidth = i % 3 === 0 ? 1.2 : 0.6
+        ctx.beginPath()
+        ctx.moveTo(0, y)
+        ctx.bezierCurveTo(w * 0.24, y + curve, w * 0.72, y - curve * 0.6, w, y + Math.sin(i) * 2)
+        ctx.stroke()
+      }
+    }, 1024, 512),
+    roughness: 0.76,
+  })
+  const tableTop = new THREE.Mesh(new RoundedBoxGeometry(1.4, 0.10, 0.82, 3, 0.045), tableWood)
+  tableTop.position.y = 0.49
   table.add(tableTop)
-  const legMat = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8 })
-  for (const [lx, lz] of [
-    [-0.46, -0.24],
-    [0.46, -0.22],
-    [-0.46, 0.24],
-    [0.46, 0.22],
-  ]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.4, 0.06), legMat)
-    leg.position.set(lx, 0.2, lz)
-    leg.castShadow = true
-    table.add(leg)
+  const tableApron = tableWood.clone()
+  tableApron.color.setHex(0xd8bba1)
+  tableApron.roughness = 0.82
+  for (const [w, d, x, z] of [
+    [1.06, 0.045, 0, -0.34],
+    [1.06, 0.045, 0, 0.34],
+    [0.045, 0.55, -0.57, 0],
+    [0.045, 0.55, 0.57, 0],
+  ] as const) {
+    const rail = new THREE.Mesh(new RoundedBoxGeometry(w, 0.075, d, 2, 0.012), tableApron)
+    rail.position.set(x, 0.38, z)
+    table.add(rail)
   }
-  table.position.set(-0.9, 0.07, -0.35)
+  for (const x of [-0.51, 0.51]) {
+    for (const z of [-0.26, 0.26]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.025, 0.44, 10), legMat)
+      leg.position.set(x, 0.22, z)
+      table.add(leg)
+    }
+  }
+  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.022, 64), mat(0x879e96, 0.55))
+  tray.position.set(0.23, 0.551, 0.02)
+  tray.userData = { interactive: true, kind: 'tea' }
+  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.163, 0.009, 12, 64), mat(0x6f8d84, 0.58))
+  trayRim.rotation.x = Math.PI / 2
+  trayRim.position.set(0.23, 0.568, 0.02)
+  trayRim.userData = { interactive: true, kind: 'tea' }
+  table.add(tray, trayRim)
+  const porcelain = mat(0xf1eee5, 0.4)
+  const teapot = new THREE.Group()
+  teapot.name = 'nest-teapot'
+  const pot = new THREE.Mesh(new THREE.SphereGeometry(0.075, 24, 16), porcelain)
+  pot.scale.y = 0.8
+  pot.position.set(0.25, 0.622, 0.01)
+  const potLid = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), porcelain)
+  potLid.scale.y = 0.4
+  potLid.position.set(0.25, 0.684, 0.01)
+  const potKnob = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), porcelain)
+  potKnob.position.set(0.25, 0.702, 0.01)
+  const potSpout = new THREE.Mesh(new THREE.LatheGeometry([
+    new THREE.Vector2(0.025, -0.04),
+    new THREE.Vector2(0.019, 0.01),
+    new THREE.Vector2(0.016, 0.04),
+    new THREE.Vector2(0.012, 0.04),
+    new THREE.Vector2(0.012, 0.03),
+    new THREE.Vector2(0.021, -0.04),
+  ], 24), porcelain)
+  potSpout.rotation.z = -0.8
+  potSpout.position.set(0.315, 0.639, 0.01)
+  const potSpoutInside = new THREE.Mesh(new THREE.CircleGeometry(0.013, 24), mat(0x7c827a, 0.7))
+  potSpoutInside.rotation.x = -Math.PI / 2
+  potSpoutInside.position.y = 0.029
+  potSpout.add(potSpoutInside)
+  const potHandle = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.009, 12, 32), porcelain)
+  potHandle.position.set(0.173, 0.632, 0.01)
+  teapot.add(pot, potLid, potKnob, potSpout, potHandle)
+  teapot.traverse((object) => {
+    object.userData = { interactive: true, kind: 'tea' }
+  })
+  table.add(teapot)
+  const pageEdges = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#efeee4'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = 'rgba(117,115,102,0.15)'
+    for (let y = 5; y < h; y += 12) ctx.fillRect(0, y, w, 1)
+  }, 128, 128)
+  const pageMaterial = new THREE.MeshStandardMaterial({ map: pageEdges, roughness: 0.95 })
+  const stackedBook = new THREE.Group()
+  stackedBook.name = 'nest-stacked-book'
+  stackedBook.position.set(-0.29, 0.54, -0.11)
+  stackedBook.rotation.y = 0.18
+  const bookCloth = fab(0x668c9e)
+  const bookA = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.006, 0.21, 2, 0.002), bookCloth)
+  bookA.position.y = 0.003
+  const bookTopA = bookA.clone()
+  bookTopA.position.y = 0.031
+  const bookPagesA = new THREE.Mesh(
+    new RoundedBoxGeometry(0.27, 0.022, 0.18, 2, 0.004),
+    pageMaterial,
+  )
+  bookPagesA.position.y = 0.017
+  const bookSpineA = new THREE.Mesh(new RoundedBoxGeometry(0.014, 0.034, 0.21, 2, 0.003), bookCloth)
+  bookSpineA.position.set(-0.143, 0.017, 0)
+  stackedBook.add(bookA, bookTopA, bookPagesA, bookSpineA)
+  stackedBook.traverse((object) => {
+    object.userData = { interactive: true, kind: 'book' }
+  })
+  const notebook = new THREE.Group()
+  notebook.name = 'nest-notebook'
+  notebook.position.set(-0.29, 0.575, -0.11)
+  notebook.rotation.y = -0.08
+  notebook.userData.dynamic = true
+  const coverMaterial = fab(0xc99a87)
+  const bottomCover = new THREE.Mesh(new RoundedBoxGeometry(0.274, 0.006, 0.194, 2, 0.002), coverMaterial)
+  bottomCover.position.y = 0.003
+  const paper = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#f4f1e7'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = 'rgba(129,151,151,0.24)'
+    ctx.lineWidth = 1
+    for (let y = 30; y < h - 18; y += 18) {
+      ctx.beginPath()
+      ctx.moveTo(20, y)
+      ctx.lineTo(w - 20, y)
+      ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(87,105,99,0.6)'
+    ctx.lineWidth = 1.5
+    for (let row = 0; row < 4; row++) {
+      ctx.beginPath()
+      ctx.moveTo(28, 27 + row * 18)
+      for (let x = 30; x < 160 - row * 14; x += 5) {
+        ctx.lineTo(x, 26 + row * 18 + Math.sin(x * 1.7 + row) * 2)
+      }
+      ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(166,122,116,0.6)'
+    ctx.beginPath()
+    ctx.moveTo(185, 126)
+    ctx.bezierCurveTo(153, 106, 160, 147, 185, 157)
+    ctx.bezierCurveTo(212, 142, 214, 108, 185, 126)
+    ctx.stroke()
+  }, 256, 192)
+  const paperMaterial = new THREE.MeshStandardMaterial({ map: paper, roughness: 0.95 })
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(0.254, 0.019, 0.176), [
+    pageMaterial, pageMaterial, paperMaterial, pageMaterial, pageMaterial, pageMaterial,
+  ])
+  pages.position.set(0.003, 0.0155, 0)
+  const spine = new THREE.Mesh(new RoundedBoxGeometry(0.012, 0.027, 0.194, 2, 0.003), coverMaterial)
+  spine.position.set(-0.131, 0.0165, 0)
+  const bookmark = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.001, 0.08), mat(0x889e94))
+  bookmark.position.set(0.067, 0.0255, 0.081)
+  const bookCover = new THREE.Group()
+  bookCover.name = 'nest-book-cover'
+  bookCover.position.set(-0.137, 0.028, 0)
+  bookCover.userData.dynamic = true
+  // The local Z hinge opens upward from 0 to a positive angle.
+  bookCover.userData.openRotationZ = 2.05
+  const cover = new THREE.Mesh(new RoundedBoxGeometry(0.274, 0.006, 0.194, 2, 0.002), coverMaterial)
+  cover.position.x = 0.137
+  const coverLabel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.001, 0.022), mat(0xe6cbb0, 0.8))
+  coverLabel.position.set(0.137, 0.0035, -0.035)
+  bookCover.add(cover, coverLabel)
+  notebook.add(bottomCover, pages, spine, bookmark, bookCover)
+  notebook.traverse((object) => {
+    object.userData = { ...object.userData, interactive: true, kind: 'book', dynamic: true }
+  })
+  table.add(stackedBook, notebook)
+  const saucer = new THREE.Mesh(new THREE.LatheGeometry([
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.06, 0),
+    new THREE.Vector2(0.077, 0.006),
+    new THREE.Vector2(0.078, 0.011),
+    new THREE.Vector2(0.07, 0.014),
+    new THREE.Vector2(0.046, 0.009),
+    new THREE.Vector2(0, 0.009),
+  ], 48), porcelain)
+  saucer.position.set(-0.16, 0.54, 0.18)
+  saucer.userData = { interactive: true, kind: 'tea' }
+  table.add(saucer)
+  const teaGroup = new THREE.Group()
+  teaGroup.name = 'nest-tea-cup'
+  teaGroup.position.set(-0.16, 0.549, 0.18)
+  teaGroup.userData.baseY = teaGroup.position.y
+  const cup = new THREE.Mesh(new THREE.LatheGeometry([
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.028, 0),
+    new THREE.Vector2(0.034, 0.006),
+    new THREE.Vector2(0.043, 0.071),
+    new THREE.Vector2(0.043, 0.08),
+    new THREE.Vector2(0.037, 0.08),
+    new THREE.Vector2(0.037, 0.073),
+    new THREE.Vector2(0.03, 0.012),
+    new THREE.Vector2(0, 0.012),
+  ], 40), porcelain)
+  const cupHandle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.006, 12, 32), porcelain)
+  cupHandle.position.set(0.047, 0.044, 0)
+  const tea = new THREE.Mesh(new THREE.CircleGeometry(0.0365, 24), mat(0x786342, 0.24))
+  tea.rotation.x = -Math.PI / 2
+  tea.position.y = 0.071
+  const steamMap = makeCanvasTexture((ctx, w, h) => {
+    const gradient = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
+    gradient.addColorStop(0, 'rgba(255,255,255,0.6)')
+    gradient.addColorStop(0.35, 'rgba(255,255,255,0.2)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, w, h)
+  }, 64, 64)
+  const steamPositions = new Float32Array(30)
+  for (let i = 0; i < 10; i++) {
+    steamPositions[i * 3] = Math.sin(i * 1.4) * 0.013
+    steamPositions[i * 3 + 1] = i * 0.025
+    steamPositions[i * 3 + 2] = Math.cos(i * 1.1) * 0.009
+  }
+  const steamGeometry = new THREE.BufferGeometry()
+  steamGeometry.setAttribute('position', new THREE.BufferAttribute(steamPositions, 3))
+  const teaSteam = new THREE.Points(steamGeometry, new THREE.PointsMaterial({
+    map: steamMap, size: 0.055, transparent: true, opacity: 0.28, depthWrite: false,
+  }))
+  teaSteam.name = 'nest-tea-steam'
+  teaSteam.position.y = 0.079
+  teaSteam.visible = false
+  teaSteam.raycast = () => {}
+  teaGroup.add(cup, cupHandle, tea, teaSteam)
+  teaGroup.traverse((object) => {
+    object.userData = { ...object.userData, interactive: true, kind: 'tea', dynamic: true }
+  })
+  table.add(teaGroup)
+  table.traverse((object) => {
+    if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
+  })
+  table.position.set(-0.86, 0.045, -0.18)
   g.add(table)
-  // 茶几上：托盘 + 茶壶 + 两本书 + 茶杯
-  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.022, 20), mat(0x8a5c3a, 0.55))
-  tray.position.set(-0.72, 0.465, -0.3)
-  g.add(tray)
-  const pot = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065, 0.08, 0.1, 14),
-    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
-  )
-  pot.position.set(-0.72, 0.528, -0.3)
-  g.add(pot)
-  const potLid = new THREE.Mesh(
-    new THREE.SphereGeometry(0.034, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
-  )
-  potLid.position.set(-0.72, 0.585, -0.3)
-  g.add(potLid)
-  const potSpout = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.026, 0.09, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.5 }),
-  )
-  potSpout.rotation.z = 0.9
-  potSpout.position.set(-0.64, 0.545, -0.3)
-  g.add(potSpout)
-  const bookA = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.03, 0.16, 2, 0.008), mat(0x818cf8, 0.7))
-  bookA.position.set(-1.12, 0.485, -0.42)
-  bookA.rotation.y = 0.3
-  const bookB = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.026, 0.15, 2, 0.008), mat(0x34d399, 0.7))
-  bookB.position.set(-1.12, 0.512, -0.42)
-  bookB.rotation.y = 0.14
-  g.add(bookA, bookB)
-  const cup = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.05, 0.04, 0.1, 10),
-    new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.7 }),
-  )
-  cup.position.set(-1.05, 0.49, -0.3)
-  g.add(cup)
 
-  // 毛线球（点击后滚动，猫会看）
   const yarn = new THREE.Mesh(
-    new THREE.SphereGeometry(0.075, 16, 12),
-    new THREE.MeshStandardMaterial({ map: yarnTexture(), roughness: 0.9 }),
+    new THREE.SphereGeometry(0.095, 18, 14),
+    new THREE.MeshStandardMaterial({ map: yarnTexture(), color: 0xd9c9d0, roughness: 0.95 }),
   )
-  yarn.position.set(0.45, 0.09, 1.1)
+  yarn.position.set(-1.9, 0.14, 0.55)
   yarn.castShadow = true
-  yarn.userData = { interactive: true, kind: 'yarn' }
+  yarn.userData = { interactive: true, kind: 'yarn', baseY: yarn.position.y, dynamic: true }
   g.add(yarn)
+  const looseThread = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.83, 0.08, 0.58),
+      new THREE.Vector3(-1.73, 0.055, 0.69),
+      new THREE.Vector3(-1.60, 0.055, 0.64),
+      new THREE.Vector3(-1.47, 0.055, 0.78),
+      new THREE.Vector3(-1.31, 0.055, 0.73),
+    ]), 32, 0.008, 6, false),
+    mat(0xb994a7),
+  )
+  looseThread.userData = { interactive: true, kind: 'yarn' }
+  g.add(looseThread)
 
   const bed = new THREE.Group()
-  const bedFrame = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.28, 2.3, 3, 0.05), mat(0x9e6a42))
-  bedFrame.position.y = 0.17
-  const mattress = new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.22, 2.16, 3, 0.07), fab(0xfff4e0))
-  mattress.position.y = 0.42
-  const pillow = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.14, 0.46, 3, 0.05), fab(0xffffff))
-  pillow.position.set(0, 0.58, -0.78)
-  const pillow2 = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.15, 0.3, 3, 0.05), fab(0xf6d7e0))
-  pillow2.position.set(0.14, 0.62, -0.72)
-  pillow2.rotation.z = -0.07
-  const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.1, 1.4, 3, 0.05), fab(0xf472b6))
-  blanket.position.set(0, 0.55, 0.38)
-  const throwBlanket = new THREE.Mesh(new RoundedBoxGeometry(1.24, 0.05, 0.5, 3, 0.02), fab(0xb8a1cf))
-  throwBlanket.position.set(0, 0.545, 0.85)
-  bed.add(bedFrame, mattress, pillow, pillow2, blanket, throwBlanket)
-  bed.position.set(3.0, 0.07, -1.7)
+  const bedFrame = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.25, 2.3, 3, 0.055), mat(0xab927b))
+  bedFrame.position.y = 0.22
+  const headboard = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.92, 0.12, 3, 0.05), fab(0xc5a7a4))
+  headboard.position.set(0, 0.49, -1.11)
+  const mattress = new THREE.Mesh(new RoundedBoxGeometry(1.25, 0.22, 2.16, 3, 0.07), fab(0xeaece6))
+  mattress.position.y = 0.43
+  const pillow = new THREE.Mesh(new RoundedBoxGeometry(0.85, 0.15, 0.46, 3, 0.06), fab(0xf5f4ec))
+  pillow.position.set(-0.05, 0.615, -0.75)
+  const pillow2 = new THREE.Mesh(new RoundedBoxGeometry(0.43, 0.14, 0.29, 3, 0.05), fab(0xb6c8c4))
+  pillow2.position.set(0.20, 0.70, -0.72)
+  pillow2.rotation.z = -0.06
+  const blanket = new THREE.Mesh(new RoundedBoxGeometry(1.26, 0.10, 1.4, 3, 0.04), fab(0xcba5a3))
+  blanket.position.set(0, 0.58, 0.37)
+  const throwBlanket = new THREE.Mesh(new RoundedBoxGeometry(1.28, 0.05, 0.45, 3, 0.02), fab(0x7d9ea5))
+  throwBlanket.position.set(0, 0.65, 0.82)
+  bed.add(bedFrame, headboard, mattress, pillow, pillow2, blanket, throwBlanket)
+  for (const x of [-0.50, 0.50]) {
+    for (const z of [-0.91, 0.91]) {
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.12, 10), legMat)
+      foot.position.set(x, 0.06, z)
+      bed.add(foot)
+    }
+  }
+  bed.traverse((object) => {
+    if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
+  })
+  bed.position.set(3, 0, -1.7)
   g.add(bed)
 
-  const nightstand = box(0.5, 0.5, 0.5, 0x9e6a42)
-  nightstand.position.set(3.7, 0.31, -2.55)
+  const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
+  nightstand.position.set(3.7, 0.24, -2.55)
+  nightstand.castShadow = true
   g.add(nightstand)
-  // 床头小灯（暖光常亮）
-  const nsPole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.035, 0.34, 8),
-    new THREE.MeshStandardMaterial({ color: 0xc9b28a, roughness: 0.5 }),
-  )
-  nsPole.position.set(3.7, 0.73, -2.55)
-  g.add(nsPole)
+  const drawer = box(0.41, 0.21, 0.018, 0xc7b7a4)
+  drawer.position.set(3.7, 0.30, -2.292)
+  const handle = box(0.1, 0.018, 0.025, 0x78887e)
+  handle.position.set(3.7, 0.31, -2.275)
+  g.add(drawer, handle)
+  const nsPole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.27, 10), mat(0xa69b7d, 0.5))
+  nsPole.position.set(3.7, 0.615, -2.55)
   const nsShade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.1, 0.15, 0.18, 12, 1, true),
+    new THREE.CylinderGeometry(0.11, 0.16, 0.18, 16, 1, true),
     new THREE.MeshStandardMaterial({
-      color: 0xf6d794,
-      roughness: 0.7,
-      side: THREE.DoubleSide,
-      emissive: 0xffd9a0,
-      emissiveIntensity: 0.32,
+      color: 0xebe9da, roughness: 0.8, side: THREE.DoubleSide,
+      emissive: 0xffdeb0, emissiveIntensity: 0.18,
     }),
   )
-  nsShade.position.set(3.7, 0.98, -2.55)
-  g.add(nsShade)
-  const nsGlow = new THREE.PointLight(0xffd9a0, 0.6, 2.4)
-  nsGlow.position.set(3.6, 1.05, -2.4)
-  g.add(nsGlow)
+  nsShade.position.set(3.7, 0.8, -2.55)
+  const nsGlow = new THREE.PointLight(0xffe3bd, 0.7, 2.4)
+  nsGlow.position.set(3.6, 0.86, -2.4)
+  g.add(nsPole, nsShade, nsGlow)
 
-  return { group: g, cat, catHead, catTail: tail, yarn }
+  g.updateWorldMatrix(true, true)
+  const obstacles = [sofa, table, bed, nightstand].map((object) => new THREE.Box3().setFromObject(object))
+  return {
+    group: g, enclosure, obstacles, cat, catHead, catTail: tail,
+    catEyes, catPaw, catEars, teaGroup, teaSteam, bookCover, yarn, sofa,
+  }
 }

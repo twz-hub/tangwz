@@ -4,6 +4,7 @@
 
 - **主页**：双栏布局（左列主卡+设备状态，右列时钟天气+网站磁贴），一屏无滚动
 - **博客**：文章列表 / Markdown 文章页 / `/admin` 后台（令牌登录、写文章、存草稿）
+- **小窝**：`/nest` 支持庭院、室内全景和人物视线高度的室内漫游；可走动、入座、摸猫、喝茶、翻手账、拉窗帘，以及切换电视和灯光。猫咪会眨眼、抬爪回应；走动、起身和缩放采用平滑过渡，支持键盘、触屏和减少动态效果。
 - **后端**：Cloudflare Worker + D1——设备心跳、设备状态、博客文章 CRUD，零运行时依赖，全在免费额度
 
 技术栈：Vue 3 + Vite + TypeScript + vue-router（前端）；Cloudflare Workers + D1（后端）；markdown-it 渲染；simple-icons + Material path 图标。

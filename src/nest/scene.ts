@@ -1,447 +1,892 @@
 import * as THREE from 'three'
-import { buildHouse } from './build-house'
-import { buildRoom } from './build-room'
-import { buildRoomDecor } from './build-room-decor'
-import { meteorTexture } from './helpers'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+
+import { buildHouse } from './build-house.ts'
+import { buildRoom } from './build-room.ts'
+import { buildRoomDecor } from './build-room-decor.ts'
+import { batchStaticMeshes } from './batch-static.ts'
+import { RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain'
+  | 'door' | 'gardenLight' | 'chime'
+export type NestMode = 'overview' | 'walk'
+export type { NestSpot } from './walkthrough.ts'
+export interface NestState {
+  phase: NestPhase
+  lightsOn: boolean
+  tvChannel: number
+  hovered: NestInteraction | null
+  mode: NestMode
+  spot: NestSpot | null
+  feedback: string | null
+  bookOpen: boolean
+  curtainsOpen: boolean
+  gardenLightsOn: boolean
+}
 
-// 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
-const TV_CHANNELS: Array<{ color: number; light: number; bright: number }> = [
-  { color: 0x0a0d1f, light: 0x8b9dff, bright: 0 },
-  { color: 0xffc9a0, light: 0xffc98a, bright: 1.35 },
-  { color: 0xffffff, light: 0x8b9dff, bright: 1.5 },
+const TV_CHANNELS = [
+  { color: 0x172224, light: 0xbedad7, bright: 0 },
+  { color: 0xffffff, light: 0xffd8ae, bright: 0.45 },
+  { color: 0xffffff, light: 0xc8dce2, bright: 0.55 },
 ]
+const HOVER_GLOW = new THREE.Color(0xa8c8bb).multiplyScalar(0.16)
 
-const FAR_CAM = new THREE.Vector3(7.6, 3.4, 10.6)
-const FAR_TARGET = new THREE.Vector3(0, 1.2, 0)
-const INSIDE_CAM = new THREE.Vector3(1.3, 1.9, 5.9)
-const INSIDE_TARGET = new THREE.Vector3(-0.2, 1.15, -0.8)
+type View = 'far' | 'inside'
+type CameraTransition = { target: View; mode: NestMode; spot: NestSpot; elapsed: number; switched: boolean; duration: number }
+type PickedInteraction = { kind: NestInteraction; object: THREE.Mesh | null }
 
 export class NestScene {
   phase: NestPhase = 'far'
   lightsOn = true
-  dragging = false
+  private gardenLightsOn = true
+  private gardenLightLevel = 1
 
   private renderer: THREE.WebGLRenderer
-  private scene: THREE.Scene
-  private camera: THREE.PerspectiveCamera
-  private world: THREE.Group
-  private houseGroup: THREE.Group
-  private smoke: THREE.Sprite[]
-  private fireflies: THREE.Sprite[]
-  private meteor: THREE.Sprite
-  private meteorActiveUntil = 0
-  private meteorStart = new THREE.Vector3()
-  private meteorDir = new THREE.Vector3()
-  private nextMeteorAt = 2500
-  private wobbleTarget: THREE.Object3D | null = null
-  private wobbleBaseZ = 0
-  private wobbleUntil = 0
-  private roomGroup: THREE.Group
-  private cat: THREE.Group
-  private catHead: THREE.Mesh
-  private catTail: THREE.Mesh
-  private tvScreen: THREE.Mesh
-  private tvLight: THREE.PointLight
-  private screenMap: THREE.Texture | null = null
-  private firePlanes: THREE.Sprite[]
-  private fireLight: THREE.PointLight
-  private firePatch: THREE.Mesh
-  private yarn: THREE.Mesh
-  private lampLight: THREE.PointLight
-  private lampShade: THREE.Mesh
-  private hourHand: THREE.Mesh
-  private minuteHand: THREE.Mesh
-  private moonLight: THREE.DirectionalLight
-  private hemiLight: THREE.HemisphereLight
-  private leaves: THREE.Mesh[]
-  private dust: THREE.Points
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100)
+  private controls: OrbitControls
+  private walk: RoomWalkthrough
+  private house: ReturnType<typeof buildHouse>
+  private courtyardFitPoints: THREE.Vector3[] = []
+  private room: ReturnType<typeof buildRoom>
+  private decor: ReturnType<typeof buildRoomDecor>
+  private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
+  private key = new THREE.DirectionalLight(0xffefdc, 2.28)
+  private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
+  private view: View = 'far'
+  private mode: NestMode = 'overview'
+  private spot: NestSpot | null = 'entry'
+  private feedback: string | null = null
+  private feedbackTime = 0
+  private transition: CameraTransition | null = null
   private tvChannel = 2
-  private catMeowUntil = 0
-  private fireFlareUntil = 0
-  private yarnSpinUntil = 0
-  private hoverCheckAt = 0
-  private clock = new THREE.Clock()
-  private rafId = 0
+  private hovered: NestInteraction | null = null
+  private hoverMesh: THREE.Mesh | null = null
+  private hoverMaterials: THREE.Material | THREE.Material[] | null = null
+  private ray = new THREE.Raycaster()
+  private pointer = new THREE.Vector2()
+  private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
+  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0 }
+  private bookOpen = false
+  private curtainsOpen = true
+  private curtainProgress = 0
+  private teaRest = new THREE.Vector3()
+  private pendingInteraction: NestInteraction | null = null
+  private catAttention = 0
+  private fovTarget = 68
+  private shadowElapsed = 0
+  private shadowsDirty = false
+  private artwork: THREE.Object3D | null = null
+  private catHeadY = 0
+  private yarnY = 0
+  private elapsed = 0
+  private lastFrame = 0
+  private frameId = 0
+  private idleTimer = 0
+  private running = false
   private disposed = false
   private reducedMotion: boolean
+  private motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
 
-  private camPos = FAR_CAM.clone()
-  private camTarget = FAR_TARGET.clone()
-  private camTween: { from: THREE.Vector3; to: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3; start: number; dur: number; onDone?: () => void } | null = null
-  private yaw = 0
-  private pitch = 0.04
-  private velYaw = 0
-  private velPitch = 0
-  private pointerId: number | null = null
-  private lastX = 0
-  private lastY = 0
-  private moved = 0
+  private onState: (state: NestState) => void
+  /** 每帧回调，用于叠加增强表现层；参数为帧间隔秒数。 */
+  private onFrame: (deltaTime: number) => void
 
-  constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    reducedMotion: boolean,
+    onState: (state: NestState) => void = () => {},
+    onFrame: (deltaTime: number) => void = () => {},
+  ) {
+    this.onState = onState
+    this.onFrame = onFrame
     this.reducedMotion = reducedMotion
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
-    // 桌面 dpr=1 屏强制 1.5x 超采样（上限 2）；触屏设备降采样保帧率
-    const coarse = window.matchMedia('(pointer: coarse)').matches
-    this.renderer.setPixelRatio(coarse ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2))
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' })
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.9
+    this.renderer.toneMappingExposure = 0.99
+    this.renderer.setClearColor(0x000000, 0)
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // Orbit gestures can reuse shadows because the light positions stay fixed.
+    this.renderer.shadowMap.autoUpdate = false
+    this.key.position.set(-3, 8, 6)
+    this.key.castShadow = true
+    this.key.shadow.autoUpdate = false
+    const shadowSize = Math.min(this.renderer.capabilities.maxTextureSize,
+      window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096)
+    this.key.shadow.mapSize.set(shadowSize, shadowSize)
+    this.key.shadow.radius = 2
+    this.key.shadow.camera.left = this.key.shadow.camera.bottom = -6
+    this.key.shadow.camera.right = this.key.shadow.camera.top = 6
+    this.key.shadow.camera.near = 0.5
+    this.key.shadow.camera.far = 24
+    this.key.shadow.bias = -0.0003
+    this.key.shadow.normalBias = 0.025
+    this.fill.position.set(7, 5, -2)
+    this.scene.add(this.hemi, this.key, this.fill)
 
-    this.scene = new THREE.Scene()
-    this.scene.fog = new THREE.Fog(0x0b1020, 17, 36)
+    this.house = buildHouse()
+    this.room = buildRoom()
+    this.decor = buildRoomDecor()
+    this.decor.roomWarm.shadow.autoUpdate = false
+    this.room.group.add(this.decor.group)
+    this.scene.add(this.house.group, this.room.group)
+    const anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy())
+    this.decor.tvMaps.forEach((texture) => { texture.anisotropy = anisotropy })
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if ('map' in material && material.map instanceof THREE.Texture) {
+          material.map.anisotropy = anisotropy
+        }
+      }
+    })
+    this.catHeadY = this.room.catHead.position.y
+    this.teaRest.copy(this.room.teaGroup.position)
+    this.yarnY = this.room.yarn.position.y
+    this.room.cat.traverse((object) => { object.userData = { ...object.userData, interactive: true, kind: 'cat' } })
+    this.decor.lampShade.userData = { ...this.decor.lampShade.userData, interactive: true, kind: 'lamp' }
+    this.decor.group.traverse((object) => {
+      if (object.userData.kind === 'art') this.artwork = object
+    })
+    // Keep independent visibility and all animated/hit-test objects outside static batches.
+    for (const object of [
+      this.room.cat, this.room.yarn, this.decor.tvScreen, this.decor.lampShade,
+      this.decor.hourHand, this.decor.minuteHand, ...this.decor.leaves,
+    ]) object.userData.dynamic = true
+    if (this.artwork) this.artwork.userData.dynamic = true
+    this.house.group.updateWorldMatrix(true, true)
+    const instance = new THREE.Matrix4()
+    const world = new THREE.Matrix4()
+    this.house.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      const geometry = object.geometry
+      geometry.computeBoundingBox()
+      const bounds = geometry.boundingBox!
+      const addBounds = (matrix: THREE.Matrix4): void => {
+        for (const x of [bounds.min.x, bounds.max.x]) {
+          for (const y of [bounds.min.y, bounds.max.y]) {
+            for (const z of [bounds.min.z, bounds.max.z]) {
+              this.courtyardFitPoints.push(new THREE.Vector3(x, y, z).applyMatrix4(matrix))
+            }
+          }
+        }
+      }
+      if (object instanceof THREE.InstancedMesh) {
+        for (let i = 0; i < object.count; i++) {
+          object.getMatrixAt(i, instance)
+          addBounds(world.multiplyMatrices(object.matrixWorld, instance))
+        }
+      } else if (geometry instanceof THREE.CylinderGeometry && bounds.max.x - bounds.min.x > 3) {
+        // Preserve the circular island outline instead of fitting empty square corners.
+        const positions = geometry.getAttribute('position')
+        for (let i = 0; i < positions.count; i++) {
+          this.courtyardFitPoints.push(new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld))
+        }
+      } else addBounds(object.matrixWorld)
+    })
+    batchStaticMeshes(this.room.group)
+    batchStaticMeshes(this.house.group)
 
-    this.camera = new THREE.PerspectiveCamera(46, 1, 0.1, 100)
-    this.camera.position.copy(this.camPos)
-    this.camera.lookAt(this.camTarget)
-
-    this.world = new THREE.Group()
-    this.scene.add(this.world)
-
-    this.scene.add(this.hemiLight = new THREE.HemisphereLight(0x8b96cc, 0x2a2438, 0.3))
-    // 月光不投影：屋顶阴影锥会吞掉远观屋身，吊顶漏光还会在屋内墙上打出锐利三角斑
-    this.moonLight = new THREE.DirectionalLight(0xbcd0ff, 1.15)
-    this.moonLight.position.set(-6, 8, 6)
-    this.scene.add(this.moonLight)
-
-    // 流星：偶发划过夜空（挂 scene 空间不随环视转）
-    this.meteor = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: meteorTexture(),
-        color: 0xdde6ff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-        rotation: -0.65,
-      }),
-    )
-    this.meteor.scale.set(2.6, 0.16, 1)
-    this.meteor.visible = false
-    this.scene.add(this.meteor)
-
-    const house = buildHouse()
-    this.houseGroup = house.group
-    this.smoke = house.smoke
-    this.fireflies = house.fireflies
-    this.world.add(this.houseGroup)
-    const room = buildRoom()
-    this.roomGroup = room.group
-    this.cat = room.cat
-    this.catHead = room.catHead
-    this.catTail = room.catTail
-    this.yarn = room.yarn
-    this.world.add(this.roomGroup)
-    const decor = buildRoomDecor()
-    this.firePatch = decor.firePatch
-    this.tvScreen = decor.tvScreen
-    this.tvLight = decor.tvLight
-    this.fireLight = decor.fireLight
-    this.firePlanes = decor.firePlanes
-    this.lampLight = decor.lampLight
-    this.lampShade = decor.lampShade
-    this.hourHand = decor.hourHand
-    this.minuteHand = decor.minuteHand
-    this.leaves = decor.leaves
-    this.dust = decor.dust
-    this.screenMap = (decor.tvScreen.material as THREE.MeshBasicMaterial).map
-    this.roomGroup.add(decor.group)
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.enablePan = false
+    this.controls.enableDamping = !reducedMotion
+    this.controls.dampingFactor = 0.085
+    this.controls.rotateSpeed = 0.55
+    this.controls.zoomSpeed = 0.65
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE }
+    this.controls.addEventListener('change', this.requestRender)
+    const furniture = [
+      [-3.95, -2.19, -2.98, -2.16], // Fireplace.
+      [-1.88, 0.16, -2.98, -2.35], // TV cabinet.
+      [-3.95, -3.38, 0.56, 2.12], // Bookshelf.
+      [-2.98, -2.52, 1.77, 2.23], // Floor lamp.
+      [3.02, 3.48, 1.87, 2.33], // Plant.
+    ]
+    const obstacles = furniture.map(([left, right, back, front]) => new THREE.Box3(
+      new THREE.Vector3(left, 0, back), new THREE.Vector3(right, 3, front),
+    ))
+    this.walk = new RoomWalkthrough(this.camera, this.controls, [...this.room.obstacles, ...obstacles])
+    this.walk.setReducedMotion(reducedMotion)
+    this.applyView('far')
+    this.motionPreference.addEventListener('change', this.onMotionChange)
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+    window.addEventListener('blur', this.stopMoving)
+    canvas.addEventListener('wheel', this.onWheel, { passive: false })
+    this.emitState()
   }
 
-  enterNest(): void {
-    if (this.phase !== 'far') return
-    this.phase = 'entering'
-    this.tweenCamera(new THREE.Vector3(0, 1.5, 5.2), new THREE.Vector3(0, 1.25, 0), 1100, () => {
-      this.phase = 'inside'
-      this.yaw = 0
-      this.pitch = 0.05
-      this.velYaw = 0
-      this.velPitch = 0
-      this.world.rotation.set(0, 0, 0)
-      this.tweenCamera(INSIDE_CAM, INSIDE_TARGET, 1000)
+  private emitState(): void {
+    this.onState({
+      phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
+      mode: this.mode, spot: this.spot, feedback: this.feedback,
+      bookOpen: this.bookOpen, curtainsOpen: this.curtainsOpen,
+      gardenLightsOn: this.gardenLightsOn,
     })
   }
 
-  leaveNest(): void {
-    if (this.phase !== 'inside') return
-    this.phase = 'leaving'
-    this.tweenCamera(FAR_CAM.clone(), FAR_TARGET.clone(), 1050, () => {
-      this.phase = 'far'
-    })
+  private applyView(view: View, mode: NestMode = 'overview', spot: NestSpot = 'entry'): void {
+    this.walk.leave()
+    this.view = view
+    this.mode = mode
+    this.spot = spot
+    this.house.group.visible = view === 'far'
+    this.room.group.visible = view === 'inside'
+    this.room.enclosure.visible = view === 'inside' && mode === 'walk'
+    this.scene.background = view === 'inside' && mode === 'walk' ? new THREE.Color(0xb6c5bf) : null
+    this.hemi.intensity = view === 'inside' ? 0.98 : 1.12
+    this.key.intensity = view === 'inside' ? 1.68 : 2.02
+    this.fill.intensity = view === 'inside' ? 0.84 : 0.98
+    this.resetView()
+    this.refreshShadows()
   }
 
-  pointerDown(event: PointerEvent, el: HTMLElement): void {
-    if (this.phase === 'entering' || this.phase === 'leaving') return
-    this.pointerId = event.pointerId
-    this.lastX = event.clientX
-    this.lastY = event.clientY
-    this.moved = 0
-    this.velYaw = 0
-    this.velPitch = 0
-    this.dragging = true
-    // setPointerCapture 在极端时序下会抛 NotFoundError（不影响拖动数学），兜住
-    try {
-      el.setPointerCapture(event.pointerId)
-    } catch {
-      /* 捕获失败仅影响指针越界跟踪 */
-    }
+  private refreshShadows(): void {
+    this.key.shadow.needsUpdate = true
+    this.decor.roomWarm.shadow.needsUpdate = true
+    this.renderer.shadowMap.needsUpdate = true
+    this.shadowsDirty = false
+    this.shadowElapsed = 0
   }
 
-  pointerMove(event: PointerEvent): void {
-    if (this.pointerId !== null) {
-      if (this.pointerId !== event.pointerId) return
-      const dx = event.clientX - this.lastX
-      const dy = event.clientY - this.lastY
-      this.lastX = event.clientX
-      this.lastY = event.clientY
-      this.moved += Math.abs(dx) + Math.abs(dy)
-      this.yaw += dx * 0.0045
-      this.pitch = Math.max(-0.1, Math.min(0.26, this.pitch + dy * 0.0022))
-      this.velYaw = dx * 0.0032
-      this.velPitch = dy * 0.0012
+  resetView(): void {
+    this.pointerCancel()
+    const damping = this.controls.enableDamping
+    this.controls.enableDamping = false
+    this.controls.update()
+    this.walk.stop()
+    if (this.view === 'inside' && this.mode === 'walk') {
+      this.spot ??= 'entry'
+      this.walk.enter(this.spot)
+      this.fovTarget = this.camera.fov
+      this.controls.enableDamping = damping
+      this.emitState()
+      this.requestRender()
       return
     }
-    // 悬停探测（节流 90ms）：命中互动件变手型
-    if (this.phase !== 'inside') return
-    const now = performance.now()
-    if (now - this.hoverCheckAt < 90) return
-    this.hoverCheckAt = now
-    const el = this.renderer.domElement
-    const rect = el.getBoundingClientRect()
-    const ndc = new THREE.Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    )
-    const ray = new THREE.Raycaster()
-    ray.setFromCamera(ndc, this.camera)
-    const hits = ray.intersectObjects(this.world.children, true)
-    const hit = hits.find((h) => (h.object as THREE.Mesh).userData?.interactive)
-    el.style.cursor = hit ? 'pointer' : ''
-  }
-
-  pointerUp(event: PointerEvent, el: HTMLElement): void {
-    if (this.pointerId !== event.pointerId) return
-    this.pointerId = null
-    this.dragging = false
-    if (this.moved < 8) {
-      const rect = el.getBoundingClientRect()
-      const ndc = new THREE.Vector2(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      )
-      const ray = new THREE.Raycaster()
-      ray.setFromCamera(ndc, this.camera)
-      const hits = ray.intersectObjects(this.world.children, true)
-      const hit = hits.find((h) => (h.object as THREE.Mesh).userData?.interactive)
-      const kind = hit ? ((hit.object as THREE.Mesh).userData.kind as string) : ''
-      if (kind === 'tv') {
-        // 换台循环：关屏 → 暖色电影 → 夜色山月
-        this.tvChannel = (this.tvChannel + 1) % TV_CHANNELS.length
-      } else if (kind === 'lamp') {
-        this.lightsOn = !this.lightsOn
-      } else if (kind === 'sofa') {
-        // 点沙发：猫抬头看 0.9 秒
-        this.catMeowUntil = performance.now() + 900
-      } else if (kind === 'fire') {
-        // 点壁炉：火苗窜高 1 秒
-        this.fireFlareUntil = performance.now() + 1000
-      } else if (kind === 'yarn') {
-        // 点毛线球：滚起来逗猫
-        this.yarnSpinUntil = performance.now() + 1600
-      } else if (kind === 'art' && hit) {
-        // 点挂画：晃一晃再回正
-        this.wobbleTarget = hit.object
-        this.wobbleBaseZ = hit.object.rotation.z
-        this.wobbleUntil = performance.now() + 1300
-      }
-    }
-  }
-
-  get draggingNow(): boolean {
-    return this.dragging
-  }
-
-  resize(w: number, h: number): void {
-    this.renderer.setSize(w, h, false)
-    this.camera.aspect = w / h
+    this.controls.enableZoom = true
+    this.controls.rotateSpeed = 0.55
+    this.camera.fov = 36
+    this.fovTarget = 36
+    this.camera.near = 0.1
     this.camera.updateProjectionMatrix()
-  }
-
-  start(): void {
-    const loop = (nowMs: number): void => {
-      if (this.disposed) return
-      this.frame(nowMs)
-      this.rafId = requestAnimationFrame(loop)
+    const inside = this.view === 'inside'
+    const target = new THREE.Vector3(0, inside ? 0.65 : 0, inside ? -0.15 : 0)
+    const direction = new THREE.Vector3(inside ? 8.7 : 7, inside ? 7.6 : 6, 11).normalize()
+    const fitDirection = direction.clone()
+    const worldUp = new THREE.Vector3(0, 1, 0)
+    const right = new THREE.Vector3().crossVectors(worldUp, fitDirection).normalize()
+    const up = new THREE.Vector3().crossVectors(fitDirection, right)
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+    const tanH = tanV * this.camera.aspect
+    let distance = 0
+    const fitPoint = (point: THREE.Vector3): void => {
+      point.sub(target)
+      distance = Math.max(distance, point.dot(fitDirection)
+        + Math.max(Math.abs(point.dot(right)) / tanH, Math.abs(point.dot(up)) / tanV) * 1.1)
     }
-    this.rafId = requestAnimationFrame(loop)
-  }
-
-  private tweenCamera(to: THREE.Vector3, toT: THREE.Vector3, dur: number, onDone?: () => void): void {
-    this.camTween = {
-      from: this.camPos.clone(),
-      to: to.clone(),
-      fromT: this.camTarget.clone(),
-      toT: toT.clone(),
-      start: performance.now(),
-      dur,
-      onDone,
-    }
-  }
-
-  private stepCamera(now: number): void {
-    if (!this.camTween) return
-    const p = Math.min(1, (now - this.camTween.start) / this.camTween.dur)
-    const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2
-    this.camPos.lerpVectors(this.camTween.from, this.camTween.to, eased)
-    this.camTarget.lerpVectors(this.camTween.fromT, this.camTween.toT, eased)
-    if (p >= 1) {
-      const done = this.camTween.onDone
-      this.camTween = null
-      done?.()
-    }
-  }
-
-  private frame(nowMs: number): void {
-    const t = this.clock.getElapsedTime() * 1000
-    this.stepCamera(nowMs)
-
-    if (!this.dragging && (Math.abs(this.velYaw) > 0.0001 || Math.abs(this.velPitch) > 0.0001)) {
-      this.yaw += this.velYaw
-      this.pitch = Math.max(-0.1, Math.min(0.24, this.pitch + this.velPitch))
-      this.velYaw *= 0.93
-      this.velPitch *= 0.9
-    }
-    // 环视限位：屋内 ±37°、远观 ±69°，保证房间不转出画面
-    const maxYaw = this.phase === 'inside' ? 0.65 : 1.2
-    this.yaw = Math.max(-maxYaw, Math.min(maxYaw, this.yaw))
-    this.world.rotation.y = this.yaw
-    this.world.rotation.x = this.pitch
-
-    this.houseGroup.visible = this.phase !== 'inside' && this.phase !== 'leaving'
-    this.roomGroup.visible = this.phase === 'inside'
-
-    // 照明随阶段过渡：远观月光为主，屋内纯暖光
-    const wantMoon = this.phase === 'inside' ? 0 : 3.2
-    const wantHemi = this.phase === 'inside' ? 0.3 : 0.62
-    this.moonLight.intensity += (wantMoon - this.moonLight.intensity) * 0.05
-    this.hemiLight.intensity += (wantHemi - this.hemiLight.intensity) * 0.05
-
-    const bob = this.phase === 'far' && !this.reducedMotion ? Math.sin(t / 900) * 0.07 : 0
-    this.houseGroup.position.y = bob
-
-    // 远观氛围：炊烟 / 萤火虫 / 流星
-    if (this.phase !== 'inside') {
-      this.smoke.forEach((p) => {
-        const ph = (((t / 5200 + (p.userData.phase as number)) % 1) + 1) % 1
-        p.position.set(0.95 + Math.sin(ph * 9 + (p.userData.phase as number) * 9) * 0.14 * ph, 3.25 + ph * 1.9, -0.5)
-        const s = 0.25 + ph * 0.8
-        p.scale.set(s, s, 1)
-        ;(p.material as THREE.SpriteMaterial).opacity = 0.36 * (1 - ph) * Math.min(1, ph * 6)
-      })
-      this.fireflies.forEach((f) => {
-        const sd = f.userData.seed as { a: number; r: number; y: number; sp: number }
-        const a = sd.a + (t / 1000) * sd.sp
-        f.position.set(Math.cos(a) * sd.r, -0.2 + sd.y + Math.sin(t / 700 + sd.a * 3) * 0.18, Math.sin(a) * sd.r)
-        ;(f.material as THREE.SpriteMaterial).opacity = 0.4 + Math.sin(t / 300 + sd.a * 7) * 0.32
-      })
-      if (!this.meteor.visible && nowMs > this.nextMeteorAt) {
-        this.meteorStart.set(-8 - Math.random() * 3, 6.5 + Math.random() * 2, -11 + Math.random() * 4)
-        this.meteorDir.set(1.15, -0.5, 0.55).normalize()
-        this.meteor.visible = true
-        this.meteorActiveUntil = nowMs + 950
+    const fitBox = (bounds: THREE.Box3): void => {
+      for (const x of [bounds.min.x, bounds.max.x]) {
+        for (const y of [bounds.min.y, bounds.max.y]) {
+          for (const z of [bounds.min.z, bounds.max.z]) {
+            fitPoint(new THREE.Vector3(x, y, z))
+          }
+        }
       }
-      if (this.meteor.visible) {
-        const p = 1 - (this.meteorActiveUntil - nowMs) / 950
-        if (p >= 1) {
-          this.meteor.visible = false
-          this.nextMeteorAt = nowMs + 7000 + Math.random() * 9000
-        } else {
-          this.meteor.position.copy(this.meteorStart).addScaledVector(this.meteorDir, p * 6.5)
-          ;(this.meteor.material as THREE.SpriteMaterial).opacity = Math.sin(p * Math.PI) * 0.9
+    }
+    if (inside) {
+      const bounds = new THREE.Box3(new THREE.Vector3(-4.2, -0.4, -3.2), new THREE.Vector3(4.2, 3.4, 3.2))
+      // Reserve the full orbit envelope so tilting the room cannot crop its floor.
+      for (let i = 0; i <= 8; i++) {
+        for (const polar of [0.85, 0.99, 1.13]) {
+          fitDirection.setFromSphericalCoords(1, polar, 0.12 + i * (1.05 - 0.12) / 8)
+          right.crossVectors(worldUp, fitDirection).normalize()
+          up.crossVectors(fitDirection, right)
+          fitBox(bounds)
         }
       }
     } else {
-      this.meteor.visible = false
+      // Fit every permitted orbit using the unbatched silhouettes and instance locations.
+      const point = new THREE.Vector3()
+      for (let i = 0; i <= 8; i++) {
+        for (const polar of [0.65, 0.9, 1.15, 1.4]) {
+          fitDirection.setFromSphericalCoords(1, polar, -0.75 + i * 2.1 / 8)
+          right.crossVectors(worldUp, fitDirection).normalize()
+          up.crossVectors(fitDirection, right)
+          for (const position of this.courtyardFitPoints) fitPoint(point.copy(position))
+        }
+      }
     }
+    if (inside) distance *= this.camera.aspect < 1 ? 0.95 : 0.92
+    this.camera.position.copy(target).addScaledVector(direction, distance)
+    this.camera.lookAt(target)
+    this.controls.target.copy(target)
+    this.controls.minDistance = distance * (inside ? 0.8 : 0.72)
+    this.controls.maxDistance = distance * 1.35
+    this.controls.minPolarAngle = inside ? 0.85 : 0.65
+    this.controls.maxPolarAngle = inside ? 1.13 : 1.4
+    this.controls.minAzimuthAngle = inside ? 0.12 : -0.75
+    this.controls.maxAzimuthAngle = inside ? 1.05 : 1.35
+    this.controls.update()
+    this.controls.enableDamping = damping
+    this.requestRender()
+  }
 
-    const catS = 1 + Math.sin(t / 520) * 0.035
-    this.cat.scale.set(1, catS, 1)
-    // 点沙发：猫抬头张望 + 尾巴快摇；平时慢摇
-    const meowing = nowMs < this.catMeowUntil
-    this.catHead.rotation.z += ((meowing ? 0.5 : 0) - this.catHead.rotation.z) * 0.16
-    this.catHead.position.y = 0.05 + this.catHead.rotation.z * 0.06
-    this.catTail.rotation.z = meowing ? Math.sin(t / 130) * 0.6 : Math.sin(t / 700) * 0.35
-    // 点挂画：晃动衰减回正
-    if (this.wobbleTarget && nowMs < this.wobbleUntil) {
-      const p = 1 - (this.wobbleUntil - nowMs) / 1300
-      this.wobbleTarget.rotation.z = this.wobbleBaseZ + Math.sin(p * 22) * 0.09 * (1 - p)
-    } else if (this.wobbleTarget) {
-      this.wobbleTarget.rotation.z = this.wobbleBaseZ
-      this.wobbleTarget = null
-    }
+  enterNest(): void { this.changeView('inside', 'walk') }
+  inspectRoom(): void { this.changeView('inside', 'overview') }
+  leaveNest(): void { this.changeView('far') }
+  setMode(mode: NestMode): void { this.changeView('inside', mode) }
 
-    const now = new Date()
-    const hA = ((now.getHours() % 12) / 12 + now.getMinutes() / 720) * Math.PI * 2
-    const mA = (now.getMinutes() / 60 + now.getSeconds() / 3600) * Math.PI * 2
-    this.hourHand.rotation.z = -hA
-    this.minuteHand.rotation.z = -mA
+  visit(spot: NestSpot): void {
+    if (this.phase === 'inside' && this.mode === 'walk' && this.spot === spot) return
+    this.changeView('inside', 'walk', spot, true)
+  }
 
-    this.leaves.forEach((m, i) => {
-      m.rotation.z = (i - 1) * 0.45 + Math.sin(t / 1400 + i * 1.8) * 0.07
-    })
-    this.dust.rotation.y = t / 24000
+  setMovement(forward: number, sideways: number): void {
+    if (this.phase !== 'inside' || this.mode !== 'walk') return
+    this.walk.setMovement(forward, sideways)
+    if (forward || sideways) this.pointerCancel()
+    this.requestRender()
+  }
 
-    // 壁炉火光摇曳（点击后火苗窜高 1 秒，地面光斑同步）
-    const flaring = nowMs < this.fireFlareUntil
-    const flareK = flaring ? 1.5 : 1
-    this.fireLight.intensity = (1.6 + Math.sin(t / 130) * 0.35 + Math.sin(t / 47) * 0.2) * flareK
-    const patchMat = this.firePatch.material as THREE.MeshBasicMaterial
-    patchMat.opacity = (0.4 + Math.sin(t / 130) * 0.1 + Math.sin(t / 47) * 0.06) * (flaring ? 1.6 : 1)
-    this.firePlanes.forEach((f, i) => {
-      f.scale.y = (0.62 + Math.sin(t / 180 + i * 2.1) * 0.1) * flareK
-      ;(f.material as THREE.SpriteMaterial).rotation = Math.sin(t / 260 + i * 1.4) * 0.08
-    })
-    // 毛线球：点击后滚动 1.6 秒
-    if (nowMs < this.yarnSpinUntil) {
-      this.yarn.rotation.x += 0.22
-      this.yarn.rotation.y += 0.09
-      this.yarn.position.y = 0.09 + Math.abs(Math.sin(t / 90)) * 0.05
+  stopMoving = (): void => { this.walk?.stop() }
+
+  private changeView(target: View, mode: NestMode = 'overview', spot: NestSpot = 'entry', force = false): void {
+    if (this.transition || (!force && this.view === target && this.mode === mode)) return
+    this.walk.stop()
+    this.pendingInteraction = null
+    this.clearHover()
+    this.hovered = null
+    this.feedback = null
+    this.feedbackTime = 0
+    this.pointerStart = null
+    if (this.reducedMotion) {
+      this.applyView(target, mode, spot)
+      this.phase = target
     } else {
-      this.yarn.rotation.x *= 0.9
-      this.yarn.rotation.y *= 0.9
-      this.yarn.position.y += (0.09 - this.yarn.position.y) * 0.1
+      this.phase = target === 'inside' ? 'entering' : 'leaving'
+      this.controls.enabled = false
+      const duration = this.view === 'inside' && target === 'inside' ? 0.42 : 0.6
+      this.transition = { target, mode, spot, elapsed: 0, switched: false, duration }
     }
+    this.emitState()
+    this.requestRender()
+  }
 
-    // 电视频道：0 关屏 / 1 暖色电影 / 2 夜色山月（屏保纹理）
-    const ch = TV_CHANNELS[this.tvChannel]
-    const tvMat = this.tvScreen.material as THREE.MeshBasicMaterial
-    const wantMap = this.tvChannel === 2 ? this.screenMap : null
-    if (tvMat.map !== wantMap) {
-      tvMat.map = wantMap
-      tvMat.needsUpdate = true
+  activate(kind: NestInteraction): void {
+    const outdoor = kind === 'door' || kind === 'gardenLight' || kind === 'chime'
+    if (outdoor) {
+      if (this.view !== 'far' || this.transition) return
+      if (kind === 'door') { this.enterNest(); return }
+      if (kind === 'gardenLight') {
+        this.gardenLightsOn = !this.gardenLightsOn
+        this.feedback = this.gardenLightsOn ? '庭院的灯亮了' : '庭院的灯已关上'
+      } else {
+        this.activity.chime = this.reducedMotion ? 0 : 3.8
+        this.feedback = '风铃轻轻摇了摇'
+      }
+      this.feedbackTime = 2.8
+      this.emitState()
+      this.requestRender()
+      return
     }
-    tvMat.color.setHex(ch.color)
-    this.tvLight.color.setHex(ch.light)
-    const tvTarget = this.phase === 'inside' ? ch.bright : 0
-    this.tvLight.intensity += (tvTarget * (1 + Math.sin(t / 240) * 0.22) - this.tvLight.intensity) * 0.14
+    if (this.view !== 'inside' && this.transition?.target !== 'inside') return
+    if (this.transition) { this.pendingInteraction = kind; return }
+    if (kind === 'tv') this.tvChannel = (this.tvChannel + 1) % TV_CHANNELS.length
+    if (kind === 'lamp') this.lightsOn = !this.lightsOn
+    if (kind === 'sofa') { this.visit('sofa'); this.feedback = '在沙发上坐一会儿' }
+    if (kind === 'cat') { this.activity.cat = 2.4; this.feedback = '猫咪蹭了蹭你的手' }
+    if (kind === 'fire') this.activity.fire = 1.1
+    if (kind === 'yarn') { this.activity.yarn = 1.6; this.activity.cat = 1.5 }
+    if (kind === 'art') this.activity.art = 1.2
+    if (kind === 'tea' && this.activity.tea === 0) this.activity.tea = 3.2
+    if (kind === 'book') this.bookOpen = !this.bookOpen
+    if (kind === 'curtain') this.curtainsOpen = !this.curtainsOpen
+    if (kind === 'tv') this.feedback = ['电视已关闭', '暖色放映', '山间暮色'][this.tvChannel]!
+    if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
+    if (kind === 'fire') this.feedback = '炉火更暖了'
+    if (kind === 'yarn') this.feedback = '猫咪注意到了毛线球'
+    if (kind === 'art') this.feedback = '属于我们的角落'
+    if (kind === 'tea') this.feedback = '茶还是温热的'
+    if (kind === 'book') this.feedback = this.bookOpen ? '翻到今天这一页' : '把今天收好'
+    if (kind === 'curtain') this.feedback = this.curtainsOpen ? '月光透进来了' : '留一室温柔的灯光'
+    this.feedbackTime = 2.8
+    this.emitState()
+    this.requestRender()
+  }
 
-    const lampOn = this.lightsOn && this.phase === 'inside'
-    const lampTarget = lampOn ? 2.0 : 0
-    this.lampLight.intensity += (lampTarget - this.lampLight.intensity) * 0.12
-    const shadeMat = this.lampShade.material as THREE.MeshStandardMaterial
-    shadeMat.color.setHex(lampOn ? 0xf6d794 : 0x8d7f5f)
+  rotate(horizontal: number, vertical = 0): void {
+    if (this.transition) return
+    this.pointerCancel()
+    this.controls.rotateLeft(horizontal)
+    this.controls.rotateUp(vertical)
+    this.controls.update()
+    this.requestRender()
+  }
 
-    this.camera.position.copy(this.camPos)
-    this.camera.lookAt(this.camTarget)
+  zoom(closer: boolean): void {
+    if (this.transition) return
+    this.pointerCancel()
+    if (this.mode === 'walk') {
+      this.fovTarget = THREE.MathUtils.clamp(this.fovTarget + (closer ? -5 : 5), 44, 82)
+      if (this.reducedMotion) {
+        this.camera.fov = this.fovTarget
+        this.camera.updateProjectionMatrix()
+      }
+      this.requestRender()
+      return
+    }
+    if (closer) this.controls.dollyIn(0.9)
+    else this.controls.dollyOut(0.9)
+    this.controls.update()
+    this.requestRender()
+  }
+
+  private onWheel = (event: WheelEvent): void => {
+    if (this.mode !== 'walk' || this.transition) return
+    event.preventDefault()
+    this.zoom(event.deltaY < 0)
+  }
+
+  pointerDown(event: PointerEvent): void {
+    if (!event.isPrimary) { this.pointerStart = null; return }
+    if (this.transition || event.button !== 0) return
+    this.pointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+  }
+
+  pointerMove(event: PointerEvent): void {
+    if (this.pointerStart) {
+      if (Math.hypot(event.clientX - this.pointerStart.x, event.clientY - this.pointerStart.y) > 6) {
+        this.pointerStart.moved = true
+        if (this.hovered || this.hoverMesh) {
+          this.clearHover()
+          this.hovered = null
+          this.emitState()
+        }
+      }
+      return
+    }
+    if (event.pointerType !== 'mouse' || this.transition || this.walk.moving) return
+    const hit = this.pick(event)
+    const next = hit?.kind ?? null
+    if (next !== this.hovered || (hit?.object ?? null) !== this.hoverMesh) {
+      this.setHover(hit?.object ?? null)
+      this.hovered = next
+      this.emitState()
+    }
+  }
+
+  pointerUp(event: PointerEvent): void {
+    const gesture = this.pointerStart
+    if (gesture?.id !== event.pointerId) return
+    this.pointerStart = null
+    if (!gesture.moved && event.type !== 'pointercancel') {
+      const hit = this.pick(event)
+      if (hit) this.activate(hit.kind)
+    }
+  }
+
+  pointerCancel(): void {
+    this.pointerStart = null
+    if (this.hovered || this.hoverMesh) {
+      this.clearHover()
+      this.hovered = null
+      this.emitState()
+    }
+  }
+
+  private pick(event: PointerEvent): PickedInteraction | null {
+    if (this.transition) return null
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1)
+    this.ray.setFromCamera(this.pointer, this.camera)
+    const hits = this.ray.intersectObject(this.view === 'inside' ? this.room.group : this.house.group, true)
+    for (const hit of hits) {
+      let object: THREE.Object3D | null = hit.object
+      let visible = true
+      let kind: NestInteraction | null = null
+      let visual: THREE.Mesh | null = null
+      while (object) {
+        if (!object.visible) { visible = false; break }
+        if (!kind && object.userData.interactive) kind = object.userData.kind as NestInteraction
+        if (!visual && object instanceof THREE.Mesh && object.material) {
+          const materials = Array.isArray(object.material) ? object.material : [object.material]
+          if (materials.some((material) => material.visible)) visual = object
+        }
+        object = object.parent
+      }
+      if (!visible) continue
+      if (kind) return {
+        kind,
+        object: visual ?? (kind === 'lamp' ? this.decor.lampShade : kind === 'chime' ? this.house.chimeCap : null),
+      }
+      const mesh = hit.object as THREE.Mesh
+      if (!mesh.isMesh) continue
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      if (materials.some((material) => material.visible && !material.transparent)) return null
+    }
+    return null
+  }
+
+  private setHover(mesh: THREE.Mesh | null): void {
+    if (mesh === this.hoverMesh) return
+    this.clearHover()
+    if (!mesh) return
+    const original = mesh.material
+    const materials = (Array.isArray(original) ? original : [original]).map((material) => material.clone())
+    mesh.material = Array.isArray(original) ? materials : materials[0]!
+    this.hoverMesh = mesh
+    this.hoverMaterials = original
+    this.refreshHover()
+    this.requestRender()
+  }
+
+  private refreshHover(): void {
+    if (!this.hoverMesh || !this.hoverMaterials) return
+    const sources = Array.isArray(this.hoverMaterials) ? this.hoverMaterials : [this.hoverMaterials]
+    const current = this.hoverMesh.material
+    const materials = Array.isArray(current) ? current : [current]
+    materials.forEach((material, index) => {
+      const source = sources[index]!
+      const mapChanged = 'map' in material && 'map' in source && material.map !== source.map
+      material.copy(source)
+      if (mapChanged) material.needsUpdate = true
+      if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhongMaterial) {
+        material.emissive.multiplyScalar(material.emissiveIntensity).add(HOVER_GLOW)
+        material.emissiveIntensity = 1
+      } else if ('color' in material && material.color instanceof THREE.Color) {
+        material.color.multiplyScalar(1.18)
+      }
+    })
+  }
+
+  private clearHover(): void {
+    if (!this.hoverMesh || !this.hoverMaterials) {
+      this.hoverMesh = null
+      this.hoverMaterials = null
+      return
+    }
+    const current = this.hoverMesh.material
+    for (const material of Array.isArray(current) ? current : [current]) material.dispose()
+    this.hoverMesh.material = this.hoverMaterials
+    this.hoverMesh = null
+    this.hoverMaterials = null
+    this.requestRender()
+  }
+
+  resize(width: number, height: number): void {
+    if (!width || !height || this.disposed) return
+    // Supersample small displays, but keep ultrawide/4K buffers within a fixed pixel budget.
+    const preferredRatio = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1))
+    const pixelRatio = Math.min(preferredRatio, Math.sqrt(8_000_000 / (width * height)),
+      this.renderer.capabilities.maxTextureSize / Math.max(width, height))
+    this.renderer.setPixelRatio(pixelRatio)
+    this.renderer.setSize(width, height, false)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    if (this.mode !== 'walk') this.resetView()
+    this.requestRender()
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return
+    this.running = true
+    this.lastFrame = 0
+    this.requestRender()
+  }
+
+  /** 暂停渲染循环，保留场景状态以便之后继续。 */
+  stop(): void {
+    if (!this.running) return
+    this.running = false
+    cancelAnimationFrame(this.frameId)
+    this.frameId = 0
+    window.clearTimeout(this.idleTimer)
+    this.idleTimer = 0
+  }
+
+  /** 当前是否处于运行状态。 */
+  isRunning(): boolean { return this.running }
+
+  private requestRender = (): void => {
+    if (!this.running || this.disposed || document.hidden || this.frameId) return
+    window.clearTimeout(this.idleTimer)
+    this.idleTimer = 0
+    this.frameId = requestAnimationFrame(this.frame)
+  }
+
+  private frame = (now: number): void => {
+    this.frameId = 0
+    if (this.disposed || document.hidden || !this.running) return
+    const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, 0.05) : 0
+    this.lastFrame = now
+    if (!this.reducedMotion) this.elapsed += dt
+    const t = this.elapsed
+    if (this.feedbackTime > 0) {
+      this.feedbackTime = Math.max(0, this.feedbackTime - dt)
+      if (!this.feedbackTime) { this.feedback = null; this.emitState() }
+    }
+    if (this.transition) {
+      this.transition.elapsed += dt
+      const p = Math.min(1, this.transition.elapsed / this.transition.duration)
+      this.renderer.domElement.style.opacity = String(1 - Math.sin(p * Math.PI) * 0.96)
+      if (p >= 0.5 && !this.transition.switched) {
+        this.transition.switched = true
+        this.applyView(this.transition.target, this.transition.mode, this.transition.spot)
+      }
+      if (p === 1) {
+        this.phase = this.transition.target
+        this.transition = null
+        this.controls.enabled = true
+        this.renderer.domElement.style.opacity = '1'
+        this.emitState()
+        if (this.pendingInteraction) {
+          const kind = this.pendingInteraction
+          this.pendingInteraction = null
+          this.activate(kind)
+        }
+      }
+    }
+    if (this.mode === 'walk' && !this.transition && this.walk.update(dt) && this.spot !== null) {
+      this.spot = null
+      this.hovered = null
+      this.emitState()
+    }
+    this.controls.dampingFactor = 1 - Math.exp(-Math.max(dt, 1 / 240) / 0.075)
+    this.controls.update(dt)
+    if (Math.abs(this.camera.fov - this.fovTarget) > 0.01) {
+      this.camera.fov = this.reducedMotion ? this.fovTarget : THREE.MathUtils.damp(this.camera.fov, this.fovTarget, 16, dt)
+      this.camera.updateProjectionMatrix()
+    }
+    const motion = !this.reducedMotion
+    for (const key of Object.keys(this.activity) as Array<keyof typeof this.activity>) {
+      this.activity[key] = Math.max(0, this.activity[key] - dt)
+    }
+    const chimeTime = 3.8 - this.activity.chime
+    const chimeStrength = motion && this.view === 'far' ? this.activity.chime / 3.8 : 0
+    const chimeAngle = Math.sin(chimeTime * 8) * chimeStrength * 0.17
+    if (this.house.chime.rotation.z !== chimeAngle) this.shadowsDirty = true
+    this.house.chime.rotation.z = chimeAngle
+    this.house.chime.rotation.x = Math.sin(chimeTime * 6) * chimeStrength * 0.09
+    this.house.chimeTubes.forEach((tube, index) => {
+      tube.rotation.x = Math.sin(chimeTime * (9 + index * 0.5)) * chimeStrength * 0.16
+      tube.rotation.z = Math.sin(chimeTime * 11 + index) * chimeStrength * 0.1
+    })
+    this.house.smoke.forEach((sprite) => {
+      const offset = Number(sprite.userData.phase ?? 0)
+      const p = (t / 6 + offset) % 1
+      const origin = sprite.userData.origin as THREE.Vector3 | undefined
+      if (origin) sprite.position.copy(origin)
+      sprite.position.x += Math.sin(p * 4 + offset) * p * 0.2
+      sprite.position.y += p * 1.2
+      sprite.scale.setScalar(0.16 + p * 0.45)
+      sprite.material.opacity = 0.2 * Math.sin(p * Math.PI)
+    })
+    this.house.fireflies.forEach((sprite) => {
+      const seed = sprite.userData.seed as { a: number; r: number; y: number; sp: number }
+      const angle = seed.a + t * seed.sp * 0.3
+      sprite.position.set(Math.cos(angle) * seed.r, seed.y - 0.5 + Math.sin(t * 0.7 + seed.a) * 0.08, Math.sin(angle) * seed.r)
+      sprite.material.opacity = 0.3 + Math.sin(t + seed.a) * 0.12
+    })
+    const attention = motion && this.activity.cat > 0
+    const previousAttention = this.catAttention
+    this.catAttention = motion ? THREE.MathUtils.damp(this.catAttention, attention ? 1 : 0, attention ? 9 : 6, dt) : 0
+    if (!attention && this.catAttention < 0.0005) this.catAttention = 0
+    this.room.cat.scale.y = motion ? 1 + Math.sin(t * 2) * 0.012 : 1
+    this.room.catHead.rotation.z = this.catAttention * (0.24 + Math.sin(t * 3) * 0.035)
+    this.room.catHead.position.y = this.catHeadY + this.room.catHead.rotation.z * 0.06
+    this.room.catTail.rotation.z = motion ? Math.sin(t * 2) * (0.08 + this.catAttention * 0.17) : 0
+    const blinkTime = t % 5.2
+    const blink = motion && blinkTime > 4.88 ? Math.sin((blinkTime - 4.88) / 0.32 * Math.PI) ** 2 : 0
+    for (const eye of this.room.catEyes) eye.scale.y = Math.max(0.06, 1 - blink * 0.94 - this.catAttention * 0.48)
+    this.room.catPaw.rotation.x = -this.catAttention * (0.9 + Math.sin(t * 4) * 0.12)
+    this.room.catPaw.rotation.z = this.catAttention * Math.sin(t * 5) * 0.09
+    this.room.catEars.forEach((ear, index) => {
+      ear.rotation.z = Number(ear.userData.baseRotationZ)
+        + this.catAttention * Math.sin(t * 2.8 + index) * 0.08
+    })
+    if (motion && (this.catAttention > 0 || previousAttention > 0)) this.shadowsDirty = true
+    const approach = (current: number, target: number, response: number): number => {
+      if (!motion || Math.abs(current - target) < 0.0005) return target
+      return THREE.MathUtils.damp(current, target, response, dt)
+    }
+    this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? 1 : 0, 12)
+    this.house.garden.lights.forEach((light) => {
+      light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
+    })
+    this.house.garden.lamps.forEach((lamp) => {
+      const material = (this.hoverMesh === lamp ? this.hoverMaterials : lamp.material) as THREE.MeshStandardMaterial
+      material.emissiveIntensity = this.gardenLightLevel * 0.9
+    })
+    this.house.garden.lightPools.forEach((pool) => { pool.material.opacity = this.gardenLightLevel * 0.6 })
+    const cover = this.room.bookCover
+    const coverAngle = approach(cover.rotation.z, this.bookOpen ? Number(cover.userData.openRotationZ) : 0, 10)
+    const curtains = approach(this.curtainProgress, this.curtainsOpen ? 0 : 1, 7)
+    if (coverAngle !== cover.rotation.z || curtains !== this.curtainProgress) this.shadowsDirty = true
+    cover.rotation.z = coverAngle
+    this.curtainProgress = curtains
+    ;(this.decor.moonPatch.material as THREE.MeshBasicMaterial).opacity = 0.2 * (1 - curtains)
+    this.decor.curtains.forEach((panel) => {
+      const { openX, closedX, openScaleX, closedScaleX } = panel.userData
+      panel.position.x = THREE.MathUtils.lerp(openX, closedX, curtains)
+      panel.scale.x = THREE.MathUtils.lerp(openScaleX, closedScaleX, curtains)
+    })
+    const teaProgress = 1 - this.activity.tea / 3.2
+    const teaLift = motion && this.activity.tea > 0
+      ? THREE.MathUtils.smoothstep(teaProgress, 0, 0.28) * (1 - THREE.MathUtils.smoothstep(teaProgress, 0.65, 1))
+      : 0
+    if (this.room.teaGroup.position.y !== this.teaRest.y + teaLift * 0.29) this.shadowsDirty = true
+    this.room.teaGroup.position.copy(this.teaRest)
+    this.room.teaGroup.position.y += teaLift * 0.29
+    this.room.teaGroup.position.z += teaLift * 0.12
+    this.room.teaGroup.rotation.x = teaLift * 0.13
+    this.room.teaSteam.visible = this.activity.tea > 0
+    const steamMaterial = this.room.teaSteam.material as THREE.PointsMaterial
+    steamMaterial.opacity = 0.28 * THREE.MathUtils.smoothstep(this.activity.tea, 0, 0.5)
+    if (motion && this.activity.tea > 0) {
+      const positions = this.room.teaSteam.geometry.getAttribute('position')
+      for (let i = 0; i < positions.count; i++) {
+        const p = (t * 0.3 + i / positions.count) % 1
+        positions.setXYZ(i, Math.sin(p * 6 + i) * 0.018 * p, p * 0.24, Math.cos(i * 1.1) * 0.012)
+      }
+      positions.needsUpdate = true
+    }
+    const yarnTurn = motion && this.activity.yarn > 0 ? Math.sin(t * 9) * this.activity.yarn : 0
+    const yarnHeight = this.yarnY + (motion && this.activity.yarn > 0 ? Math.abs(Math.sin(t * 7)) * 0.025 : 0)
+    if (this.room.yarn.rotation.z !== yarnTurn || this.room.yarn.position.y !== yarnHeight) this.shadowsDirty = true
+    this.room.yarn.rotation.z = yarnTurn
+    this.room.yarn.position.y = yarnHeight
+    if (this.artwork) {
+      const artTurn = motion && this.activity.art > 0 ? Math.sin(this.activity.art * 16) * this.activity.art * 0.035 : 0
+      if (this.artwork.rotation.z !== artTurn) this.shadowsDirty = true
+      this.artwork.rotation.z = artTurn
+    }
+    this.decor.leaves.forEach((leaf, index) => {
+      leaf.userData.restZ ??= leaf.rotation.z
+      leaf.rotation.z = Number(leaf.userData.restZ) + (motion ? Math.sin(t * 0.8 + index) * 0.025 : 0)
+    })
+    this.decor.dust.visible = motion
+    this.decor.dust.rotation.y = t * 0.012
+    const flare = motion && this.activity.fire > 0 ? 1 + Math.sin(this.activity.fire * Math.PI / 1.1) * 0.22 : 1
+    this.decor.fireLight.intensity = (1.35 + (motion ? Math.sin(t * 4.5) * 0.09 : 0)) * flare
+    ;(this.decor.firePatch.material as THREE.MeshBasicMaterial).opacity = 0.18 * flare
+    this.decor.firePlanes.forEach((sprite, index) => {
+      sprite.userData.restHeight ??= sprite.scale.y
+      sprite.scale.y = Number(sprite.userData.restHeight) * flare * (1 + (motion ? Math.sin(t * 5 + index) * 0.07 : 0))
+    })
+    const channel = TV_CHANNELS[this.tvChannel]!
+    // Animate the source material so clearing hover keeps the current channel and light state.
+    const tv = (this.hoverMesh === this.decor.tvScreen ? this.hoverMaterials : this.decor.tvScreen.material) as THREE.MeshBasicMaterial
+    const map = this.tvChannel === 0 ? null : this.decor.tvMaps[this.tvChannel]!
+    if (tv.map !== map) { tv.map = map; tv.needsUpdate = true }
+    tv.color.setHex(channel.color)
+    this.decor.tvLight.color.setHex(channel.light)
+    this.decor.tvLight.intensity = channel.bright
+    this.decor.lampLight.intensity = approach(this.decor.lampLight.intensity, this.lightsOn ? 1.8 : 0, 14)
+    const shade = (this.hoverMesh === this.decor.lampShade ? this.hoverMaterials : this.decor.lampShade.material) as THREE.MeshStandardMaterial
+    shade.emissive.setHex(0xe2b676)
+    shade.emissiveIntensity = this.decor.lampLight.intensity / 1.8 * 0.22
+    const date = new Date()
+    this.decor.hourHand.rotation.z = -(date.getHours() % 12 + date.getMinutes() / 60) * Math.PI / 6
+    this.decor.minuteHand.rotation.z = -date.getMinutes() * Math.PI / 30
+    this.refreshHover()
+    this.shadowElapsed += dt
+    if (this.shadowsDirty && (this.reducedMotion || this.shadowElapsed >= 1 / 24)) this.refreshShadows()
+    // 增强层回调放在动画计算之后，保证叠加的姿态不会被主循环覆盖。
+    this.onFrame(dt)
     this.renderer.render(this.scene, this.camera)
+    if (!this.reducedMotion || this.transition || this.walk.moving || this.feedbackTime > 0
+      || Object.values(this.activity).some((remaining) => remaining > 0)) this.requestRender()
+    else if (this.view === 'inside' && !this.frameId) {
+      this.idleTimer = window.setTimeout(this.requestRender, 60_000 - Date.now() % 60_000 + 20)
+    }
+  }
+
+  private onMotionChange = (): void => {
+    this.reducedMotion = this.motionPreference.matches
+    this.shadowsDirty = true
+    this.walk.setReducedMotion(this.reducedMotion)
+    this.controls.enableDamping = !this.reducedMotion
+    if (this.reducedMotion && this.transition) {
+      const { target, mode, spot } = this.transition
+      this.transition = null
+      this.applyView(target, mode, spot)
+      this.phase = target
+      this.controls.enabled = true
+      this.renderer.domElement.style.opacity = '1'
+      this.emitState()
+      if (this.pendingInteraction) {
+        const kind = this.pendingInteraction
+        this.pendingInteraction = null
+        this.activate(kind)
+      }
+    }
+    this.lastFrame = 0
+    this.requestRender()
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.walk.stop()
+      cancelAnimationFrame(this.frameId)
+      this.frameId = 0
+      window.clearTimeout(this.idleTimer)
+      this.idleTimer = 0
+    } else {
+      this.lastFrame = 0
+      this.requestRender()
+    }
   }
 
   dispose(): void {
     this.disposed = true
-    cancelAnimationFrame(this.rafId)
+    this.running = false
+    cancelAnimationFrame(this.frameId)
+    window.clearTimeout(this.idleTimer)
+    this.idleTimer = 0
+    this.motionPreference.removeEventListener('change', this.onMotionChange)
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    window.removeEventListener('blur', this.stopMoving)
+    this.renderer.domElement.removeEventListener('wheel', this.onWheel)
+    this.clearHover()
+    this.walk.dispose()
+    this.controls.removeEventListener('change', this.requestRender)
+    this.controls.dispose()
+    const geometries = new Set<THREE.BufferGeometry>()
+    const materials = new Set<THREE.Material>()
+    const textures = new Set<THREE.Texture>()
+    this.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (mesh.geometry) geometries.add(mesh.geometry)
+      if (mesh.material) {
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          materials.add(material)
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value)
+        }
+      }
+      if (object instanceof THREE.Light && 'shadow' in object) {
+        (object as THREE.PointLight | THREE.DirectionalLight).shadow?.dispose()
+      }
+      if (object instanceof THREE.InstancedMesh) object.dispose()
+    })
+    this.decor.tvMaps.forEach((texture) => textures.add(texture))
+    geometries.forEach((geometry) => geometry.dispose())
+    materials.forEach((material) => material.dispose())
+    textures.forEach((texture) => texture.dispose())
     this.renderer.dispose()
   }
+
+  // Public accessors for enhanced scene integration
+  getScene(): THREE.Scene { return this.scene }
+  getRenderer(): THREE.WebGLRenderer { return this.renderer }
+  getCamera(): THREE.PerspectiveCamera { return this.camera }
+  getHouse(): ReturnType<typeof buildHouse> { return this.house }
+  getRoom(): ReturnType<typeof buildRoom> { return this.room }
+  getDecor(): ReturnType<typeof buildRoomDecor> { return this.decor }
+  getView(): View { return this.view }
+  getMode(): NestMode { return this.mode }
 }

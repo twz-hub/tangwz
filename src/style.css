@@ -422,7 +422,7 @@ html {
   border-radius: 6px;
   background: var(--surface-0);
   color: var(--text-strong);
-  transform: translateY(-200%);
+  transform: translateY(calc(-100% - max(12px, env(safe-area-inset-top)) - 1px));
 }
 
 .skip-link:focus {

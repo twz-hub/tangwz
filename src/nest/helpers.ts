@@ -17,36 +17,31 @@ export function makeCanvasTexture(
   return tex
 }
 
-/** 木纹纹理（横条 + 随机纹理线） */
+/** 长木板错缝铺贴，低对比纹理避免远看变成棋盘格。 */
 export function woodTexture(base: string, dark: string): THREE.CanvasTexture {
   return makeCanvasTexture((ctx, w, h) => {
     ctx.fillStyle = base
     ctx.fillRect(0, 0, w, h)
-    for (let i = 0; i < 9; i++) {
-      ctx.fillStyle = i % 2 ? dark : base
-      ctx.fillRect(0, (i * h) / 9, w, h / 9)
-      ctx.strokeStyle = 'rgba(0,0,0,0.22)'
-      ctx.beginPath()
-      ctx.moveTo(0, (i * h) / 9)
-      ctx.lineTo(w, (i * h) / 9)
-      ctx.stroke()
-    }
-    for (let i = 0; i < 46; i++) {
-      ctx.strokeStyle = `rgba(0,0,0,${0.04 + Math.random() * 0.06})`
-      const x = Math.random() * w
-      ctx.beginPath()
-      ctx.moveTo(x, Math.random() * h)
-      ctx.bezierCurveTo(x + 12, Math.random() * h, x - 10, Math.random() * h, x + 4, Math.random() * h)
-      ctx.stroke()
-    }
-    // 地板拼缝（8 块竖板）
-    for (let i = 0; i <= 8; i++) {
-      ctx.strokeStyle = 'rgba(0,0,0,0.3)'
-      ctx.lineWidth = 2.5
-      ctx.beginPath()
-      ctx.moveTo((i * w) / 8, 0)
-      ctx.lineTo((i * w) / 8, h)
-      ctx.stroke()
+    const plankH = h / 12
+    for (let row = 0; row < 12; row++) {
+      const y = row * plankH
+      ctx.globalAlpha = 0.08 + (row % 4) * 0.035
+      ctx.fillStyle = dark
+      ctx.fillRect(0, y, w, plankH)
+      ctx.globalAlpha = 1
+      ctx.fillStyle = 'rgba(58,52,41,0.13)'
+      ctx.fillRect(0, y, w, 1.5)
+      const jointX = ((row * 0.37) % 1) * w
+      ctx.fillRect(jointX, y, 1.5, plankH)
+      for (let grain = 0; grain < 6; grain++) {
+        const grainY = y + (grain + 1) * plankH / 7
+        ctx.lineWidth = 1
+        ctx.strokeStyle = `rgba(73,61,43,${0.018 + (grain % 3) * 0.008})`
+        ctx.beginPath()
+        ctx.moveTo(0, grainY)
+        ctx.bezierCurveTo(w * 0.28, grainY - 5, w * 0.68, grainY + 5, w, grainY + 1)
+        ctx.stroke()
+      }
     }
   }, 1024, 1024)
 }
@@ -94,15 +89,15 @@ export function moonPatchTexture(): THREE.CanvasTexture {
 /** 石膏墙纹理：颗粒噪点 + 抹刀痕 */
 export function plasterTexture(): THREE.CanvasTexture {
   return makeCanvasTexture((ctx, w, h) => {
-    ctx.fillStyle = '#d9c3a3'
+    ctx.fillStyle = '#e2e8e4'
     ctx.fillRect(0, 0, w, h)
     for (let i = 0; i < 2600; i++) {
-      const a = Math.random() * 0.05
-      ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,244,224,${a})` : `rgba(90,70,50,${a})`
+      const a = Math.random() * 0.035
+      ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(60,80,74,${a})`
       ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2)
     }
     for (let i = 0; i < 14; i++) {
-      ctx.strokeStyle = `rgba(255,240,220,${0.03 + Math.random() * 0.03})`
+      ctx.strokeStyle = `rgba(255,255,255,${0.02 + Math.random() * 0.02})`
       ctx.lineWidth = 6 + Math.random() * 10
       ctx.beginPath()
       const y = Math.random() * h
@@ -116,16 +111,20 @@ export function plasterTexture(): THREE.CanvasTexture {
 /** 织物纹理：近白底细织纹，配合材质 color 染色 */
 export function fabricTexture(): THREE.CanvasTexture {
   return makeCanvasTexture((ctx, w, h) => {
-    ctx.fillStyle = '#f2efe9'
+    ctx.fillStyle = '#f5f5f2'
     ctx.fillRect(0, 0, w, h)
     for (let y = 0; y < h; y += 3) {
-      ctx.fillStyle = 'rgba(0,0,0,0.05)'
+      ctx.fillStyle = 'rgba(0,0,0,0.025)'
       ctx.fillRect(0, y, w, 1)
-      ctx.fillStyle = 'rgba(255,255,255,0.05)'
+      ctx.fillStyle = 'rgba(255,255,255,0.1)'
       ctx.fillRect(0, y + 1, w, 1)
     }
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`
+    for (let x = 0; x < w; x += 4) {
+      ctx.fillStyle = 'rgba(0,0,0,0.018)'
+      ctx.fillRect(x, 0, 1, h)
+    }
+    for (let i = 0; i < 500; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.025})`
       ctx.fillRect(Math.random() * w, Math.random() * h, 2, 1)
     }
   }, 256, 256)

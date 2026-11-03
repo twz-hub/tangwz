@@ -34,3 +34,6 @@ probe-token.txt
 deploy-secrets.tmp
 .playwright-cli/
 output/
+
+# 自动化视觉验证的截图产物
+/shots/

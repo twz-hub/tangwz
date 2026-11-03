@@ -1,0 +1,282 @@
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { makeCanvasTexture, shadowBlobTexture } from './helpers.ts'
+
+export interface GardenScene {
+  group: THREE.Group
+  lamps: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]
+  lights: THREE.PointLight[]
+  lightPools: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[]
+}
+
+/** Ground level stays at -1 so the cottage, paths and planting share one surface. */
+export function buildGarden(): GardenScene {
+  const group = new THREE.Group()
+  group.name = 'nest-garden'
+  const lamps: GardenScene['lamps'] = []
+  const lights: THREE.PointLight[] = []
+  const lightPools: GardenScene['lightPools'] = []
+  let seed = 607
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  const material = (color: number, roughness = 0.9) => new THREE.MeshStandardMaterial({ color, roughness })
+  const stone = material(0xabb4ad)
+  const darkMetal = material(0x3d5051, 0.55)
+  const soil = material(0x615f50)
+  const leafMaterial = material(0x759076)
+  const terracotta = material(0xb77d6c)
+  const cedar = new THREE.MeshStandardMaterial({
+    map: makeCanvasTexture((ctx, w, h) => {
+      ctx.fillStyle = '#bb9b78'
+      ctx.fillRect(0, 0, w, h)
+      for (let i = 0; i < 50; i++) {
+        const y = i * h / 50
+        ctx.strokeStyle = `rgba(80,61,41,${0.04 + random() * 0.08})`
+        ctx.beginPath()
+        ctx.moveTo(0, y)
+        ctx.bezierCurveTo(w * 0.3, y + 3, w * 0.7, y - 4, w, y)
+        ctx.stroke()
+      }
+    }, 512, 256),
+    roughness: 0.86,
+  })
+  const add = (geometry: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent = group) => {
+    const mesh = new THREE.Mesh(geometry, mat)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = mesh.receiveShadow = true
+    parent.add(mesh)
+    return mesh
+  }
+  const rounded = (w: number, h: number, d: number, radius = 0.02) => new RoundedBoxGeometry(w, h, d, 2, radius)
+
+  const grassMap = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#82967b'
+    ctx.fillRect(0, 0, w, h)
+    for (let i = 0; i < 25000; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(47,73,47,0.06)' : 'rgba(208,218,166,0.1)'
+      ctx.fillRect(random() * w, random() * h, 1 + random() * 3, 1 + random() * 2)
+    }
+  }, 1024, 1024)
+  add(new THREE.CylinderGeometry(3.34, 3.14, 0.28, 96), soil, 0, -1.22, 0)
+  add(new THREE.CylinderGeometry(3.14, 2.96, 0.18, 64), material(0x647574), 0, -1.45, 0)
+  add(new THREE.CylinderGeometry(3.34, 3.36, 0.1, 96),
+    new THREE.MeshStandardMaterial({ map: grassMap, roughness: 1 }), 0, -1.05, 0)
+
+  const contactTexture = shadowBlobTexture()
+  const contact = (x: number, z: number, w: number, d: number, opacity: number) => {
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({ map: contactTexture, transparent: true, depthWrite: false, opacity }))
+    patch.rotation.x = -Math.PI / 2
+    patch.position.set(x, -0.992, z)
+    group.add(patch)
+  }
+  contact(0, -0.35, 3.7, 3.35, 0.45)
+  contact(2.14, 0.45, 1.65, 1.15, 0.45)
+  contact(-2.4, 0.48, 1.65, 1.65, 0.38)
+
+  // The path opens toward the visitor, leaving clear grass between both flower borders.
+  const pathStone = new THREE.MeshStandardMaterial({
+    map: makeCanvasTexture((ctx, w, h) => {
+      ctx.fillStyle = '#bec1b4'
+      ctx.fillRect(0, 0, w, h)
+      for (let i = 0; i < 2400; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.1)' : 'rgba(64,76,71,0.07)'
+        ctx.fillRect(random() * w, random() * h, 2, 2)
+      }
+    }, 256, 256),
+    roughness: 0.98,
+  })
+  for (let i = 0; i < 5; i++) {
+    const paver = add(rounded(0.59 + i * 0.025, 0.055, 0.29, 0.025), pathStone,
+      -Math.sin(i * 0.55) * 0.19, -0.979, 1.8 + i * 0.3)
+    paver.rotation.y = -Math.sin(i * 0.7) * 0.1
+  }
+  const patio = add(new THREE.CylinderGeometry(1, 1.015, 0.045, 64), pathStone, 2.16, -0.985, 0.34)
+  patio.scale.set(0.83, 1, 1.12)
+  for (const [x, z] of [[0.62, 1.85], [1.05, 1.63], [1.45, 1.33]]) {
+    const paver = add(rounded(0.34, 0.04, 0.26), pathStone, x, -0.976, z)
+    paver.rotation.y = -0.48
+  }
+
+  const pebbleGeometry = new THREE.IcosahedronGeometry(1, 1)
+  const transform = new THREE.Object3D()
+  const pebbles = new THREE.InstancedMesh(pebbleGeometry, stone, 110)
+  pebbles.name = 'nest-border-stones'
+  for (let i = 0; i < pebbles.count; i++) {
+    let x: number, z: number, size: number
+    if (i < 62) {
+      const angle = i / 62 * Math.PI * 2
+      x = 2.16 + Math.cos(angle) * 0.84
+      z = 0.34 + Math.sin(angle) * 1.13
+      size = 0.048 + random() * 0.016
+    } else {
+      const angle = (i - 62) / 48 * Math.PI * 2
+      x = -1.58 + Math.cos(angle) * 0.72
+      z = 1.78 + Math.sin(angle) * 0.7
+      size = 0.07 + random() * 0.022
+    }
+    transform.position.set(x, -0.98, z)
+    transform.scale.set(size * 1.3, size * 0.65, size)
+    transform.rotation.set(0, random() * 6, 0)
+    transform.updateMatrix()
+    pebbles.setMatrixAt(i, transform.matrix)
+  }
+  pebbles.castShadow = pebbles.receiveShadow = true
+  pebbles.computeBoundingBox()
+  group.add(pebbles)
+  const bed = add(new THREE.CylinderGeometry(1, 1, 0.04, 48), soil, -1.58, -0.977, 1.78)
+  bed.scale.set(0.7, 1, 0.68)
+
+  // Repeated blades and flower petals are instanced, keeping the garden inexpensive to draw.
+  const blades = new THREE.InstancedMesh(new THREE.ConeGeometry(0.026, 0.22, 4), leafMaterial, 210)
+  blades.name = 'nest-grass-clumps'
+  for (let i = 0; i < blades.count; i++) {
+    const cluster = Math.floor(i / 7)
+    const angle = cluster * 2.4
+    const r = 2.75 + Math.sin(cluster * 3.1) * 0.25
+    let x = Math.cos(angle) * r, z = Math.sin(angle) * r
+    if (z > 1.5 && Math.abs(x) < 0.6) x += 0.88
+    const height = 0.5 + random() * 0.6
+    transform.position.set(x + (random() - 0.5) * 0.18, -1 + height * 0.1, z + (random() - 0.5) * 0.18)
+    transform.scale.set(0.7, height, 1)
+    transform.rotation.set((random() - 0.5) * 0.5, random() * 6, (random() - 0.5) * 0.4)
+    transform.updateMatrix()
+    blades.setMatrixAt(i, transform.matrix)
+    blades.setColorAt(i, new THREE.Color().setHSL(0.22 + random() * 0.07, 0.2, 0.48 + random() * 0.12))
+  }
+  blades.receiveShadow = true
+  blades.computeBoundingBox()
+  group.add(blades)
+
+  const flowers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), material(0xffffff), 36 * 5)
+  const centers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 8, 6), material(0xd9b76e), 36)
+  const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.007, 0.009, 1, 5), leafMaterial, 36)
+  const leaves = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), material(0x6c8972), 72)
+  flowers.name = 'nest-flower-petals'
+  const palette = [0xd9a397, 0xc5bbd4, 0xf1e7c6]
+  for (let i = 0; i < 36; i++) {
+    const angle = i * 2.399, radius = 0.57 * Math.sqrt((i + 0.5) / 36)
+    const x = -1.58 + Math.cos(angle) * radius, z = 1.78 + Math.sin(angle) * radius
+    const height = 0.18 + random() * 0.23
+    transform.position.set(x, -0.96 + height / 2, z)
+    transform.rotation.set(0, 0, 0)
+    transform.scale.set(1, height, 1)
+    transform.updateMatrix()
+    stems.setMatrixAt(i, transform.matrix)
+    transform.position.y = -0.96 + height
+    transform.scale.set(1, 0.5, 1)
+    transform.updateMatrix()
+    centers.setMatrixAt(i, transform.matrix)
+    for (let p = 0; p < 5; p++) {
+      const a = p / 5 * Math.PI * 2 + i
+      transform.position.set(x + Math.cos(a) * 0.035, -0.96 + height, z + Math.sin(a) * 0.035)
+      transform.rotation.set(0, -a, 0.13)
+      transform.scale.set(0.04, 0.012, 0.022)
+      transform.updateMatrix()
+      flowers.setMatrixAt(i * 5 + p, transform.matrix)
+      flowers.setColorAt(i * 5 + p, new THREE.Color(palette[i % palette.length]))
+    }
+    for (const side of [0, 1]) {
+      transform.position.set(x + (side ? 0.025 : -0.025), -0.96 + height * (side ? 0.6 : 0.35), z)
+      transform.rotation.set(0.2, i, side ? 0.6 : -0.6)
+      transform.scale.set(0.055, 0.012, 0.024)
+      transform.updateMatrix()
+      leaves.setMatrixAt(i * 2 + side, transform.matrix)
+    }
+  }
+  for (const mesh of [flowers, centers, stems, leaves]) {
+    mesh.castShadow = mesh.receiveShadow = true
+    mesh.computeBoundingBox()
+    group.add(mesh)
+  }
+
+  const bench = new THREE.Group()
+  bench.name = 'nest-garden-bench'
+  bench.position.set(2.12, -0.96, 0.1)
+  bench.rotation.y = -0.65
+  group.add(bench)
+  for (const x of [-0.46, 0.46]) {
+    for (const z of [-0.18, 0.18]) add(rounded(0.045, 0.4, 0.045, 0.008), darkMetal, x, 0.2, z, bench)
+    add(rounded(0.05, 0.31, 0.05, 0.008), darkMetal, x, 0.52, -0.19, bench)
+    add(rounded(0.05, 0.04, 0.5, 0.01), darkMetal, x, 0.35, 0, bench)
+    add(rounded(0.07, 0.045, 0.48, 0.01), cedar, x * 1.1, 0.57, 0, bench)
+    add(rounded(0.035, 0.2, 0.035, 0.006), darkMetal, x * 1.1, 0.46, 0.18, bench)
+  }
+  for (let i = 0; i < 4; i++) add(rounded(1.14, 0.045, 0.09, 0.012), cedar, 0, 0.39, -0.16 + i * 0.105, bench)
+  for (let i = 0; i < 3; i++) {
+    const slat = add(rounded(1.14, 0.075, 0.04, 0.012), cedar, 0, 0.49 + i * 0.09, -0.21 - i * 0.02, bench)
+    slat.rotation.x = -0.15
+  }
+
+  // A low, broken fence frames the back edge without hiding the cottage.
+  const fence = material(0xd3d5c6)
+  for (const [x, z, turn, width] of [[0, -2.47, 0, 2.9], [2.68, -1.1, Math.PI / 2, 1.2]]) {
+    const section = new THREE.Group()
+    section.position.set(x, -1, z)
+    section.rotation.y = turn
+    group.add(section)
+    for (const y of [0.18, 0.4]) add(rounded(width + 0.05, 0.045, 0.045, 0.008), fence, 0, y, 0, section)
+    const count = Math.floor(width / 0.21)
+    for (let i = 0; i <= count; i++) {
+      const x = -width / 2 + i * width / count
+      add(rounded(0.075, 0.52, 0.06, 0.012), fence, x, 0.26, 0.025, section)
+    }
+  }
+
+  const pot = add(new THREE.CylinderGeometry(0.18, 0.13, 0.27, 24), terracotta, 2.62, -0.84, 1.28)
+  const rim = add(new THREE.TorusGeometry(0.177, 0.018, 8, 32), terracotta, pot.position.x, -0.7, pot.position.z)
+  rim.rotation.x = Math.PI / 2
+  add(new THREE.CylinderGeometry(0.16, 0.16, 0.018, 24), soil, pot.position.x, -0.704, pot.position.z)
+  for (let i = 0; i < 9; i++) {
+    const leaf = add(new THREE.SphereGeometry(1, 10, 7), leafMaterial,
+      pot.position.x + Math.sin(i * 2.4) * 0.08, -0.58 + (i % 3) * 0.035, pot.position.z + Math.cos(i * 2.4) * 0.08)
+    leaf.scale.set(0.045, 0.19, 0.032)
+    leaf.rotation.set(Math.cos(i * 2.4) * 0.55, 0, -Math.sin(i * 2.4) * 0.55)
+  }
+
+  const poolMap = makeCanvasTexture((ctx, w, h) => {
+    const gradient = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
+    gradient.addColorStop(0, 'rgba(255,220,149,0.5)')
+    gradient.addColorStop(0.4, 'rgba(255,211,132,0.14)')
+    gradient.addColorStop(1, 'rgba(255,211,132,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, w, h)
+  }, 128, 128)
+  for (const [x, z] of [[-0.67, 2.62], [0.75, 1.65], [2.56, -0.82]]) {
+    const lantern = new THREE.Group()
+    lantern.name = 'nest-path-lantern'
+    lantern.position.set(x, -1, z)
+    lantern.userData = { interactive: true, kind: 'gardenLight' }
+    group.add(lantern)
+    add(new THREE.CylinderGeometry(0.085, 0.105, 0.04, 16), darkMetal, 0, 0.02, 0, lantern)
+    add(new THREE.CylinderGeometry(0.025, 0.034, 0.26, 12), darkMetal, 0, 0.15, 0, lantern)
+    add(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 16), darkMetal, 0, 0.29, 0, lantern)
+    add(new THREE.ConeGeometry(0.14, 0.065, 4), darkMetal, 0, 0.51, 0, lantern).rotation.y = Math.PI / 4
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.17, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf2dfac, emissive: 0xffc47b, emissiveIntensity: 0.9, roughness: 0.5 }))
+    glow.name = 'nest-lantern-glass'
+    glow.position.y = 0.39
+    glow.userData = { interactive: true, kind: 'gardenLight', dynamic: true }
+    lantern.add(glow)
+    lamps.push(glow)
+    for (const dx of [-0.075, 0.075]) for (const dz of [-0.075, 0.075]) {
+      add(rounded(0.012, 0.18, 0.012, 0.003), darkMetal, dx, 0.39, dz, lantern)
+    }
+    lantern.traverse((object) => { object.userData = { ...object.userData, interactive: true, kind: 'gardenLight' } })
+    const light = new THREE.PointLight(0xffd09b, 0.4, 1.3, 2)
+    light.position.set(x, -0.6, z)
+    group.add(light)
+    lights.push(light)
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({
+      map: poolMap, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending,
+    }))
+    pool.rotation.x = -Math.PI / 2
+    pool.position.set(x, -0.963, z)
+    pool.raycast = () => {}
+    group.add(pool)
+    lightPools.push(pool)
+  }
+  return { group, lamps, lights, lightPools }
+}

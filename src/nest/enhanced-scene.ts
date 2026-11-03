@@ -1,0 +1,481 @@
+import * as THREE from 'three'
+
+import {
+  AdaptivePerformanceGovernor,
+  createPerformanceMonitor,
+  detectDeviceCapabilities,
+  selectPreset,
+  type PerformanceMonitor,
+} from './device-detection.ts'
+import { haloTexture, shadowBlobTexture } from './helpers.ts'
+import type { RoomCore } from './build-room.ts'
+import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
+import { TrackedResources } from './resource-manager.ts'
+import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
+
+/** 增强系统的可选启动参数。 */
+export interface EnhancedOptions {
+  /** 依据设备能力自动套用性能档位。 */
+  autoConfig?: boolean
+  /** 帧率过低时自动降级增强效果。 */
+  adaptivePerformance?: boolean
+  /** 输出调试信息到控制台。 */
+  debug?: boolean
+}
+
+/** 增强系统的性能统计快照。 */
+export interface EnhancedPerformanceStats {
+  fps: number
+  avgFps: number
+  minFps: number
+  preset: 'low' | 'medium' | 'high'
+}
+
+/** 一个可交互物件的提示标记。 */
+interface Marker {
+  sprite: THREE.Sprite
+  anchor: THREE.Object3D
+  offset: THREE.Vector3
+  phase: number
+}
+
+/** 猫咪状态机的一条行为定义。 */
+interface CatAction {
+  behavior: CatBehavior
+  mood: CatMood
+  duration: number
+}
+
+const DEFAULT_CONFIG: EnhancedSceneConfig = {
+  enhancedFurniture: true,
+  interactiveItems: true,
+  postEffects: true,
+  enhancedCatAnimation: true,
+  enhancedExterior: true,
+  aoIntensity: 1,
+  dustParticleCount: 180,
+  interactionMarkers: true,
+  debug: false,
+}
+
+/** 猫的行为池，idle 权重最高以便多数时间保持自然待机。 */
+const CAT_ACTIONS: CatAction[] = [
+  { behavior: 'idle', mood: 'calm', duration: 4.5 },
+  { behavior: 'idle', mood: 'calm', duration: 6 },
+  { behavior: 'lookAround', mood: 'curious', duration: 3.2 },
+  { behavior: 'groom', mood: 'calm', duration: 3.6 },
+  { behavior: 'stretch', mood: 'playful', duration: 2.4 },
+  { behavior: 'sleep', mood: 'sleepy', duration: 7 },
+  { behavior: 'play', mood: 'playful', duration: 3 },
+]
+
+/**
+ * 在 NestScene 之上叠加增强表现层：交互提示、猫咪状态机、尘埃粒子与接触阴影。
+ * 所有新增资源都登记在 TrackedResources 中，dispose 时统一释放。
+ */
+export class EnhancedNestScene {
+  private readonly nest: NestScene
+  private readonly resources = new TrackedResources()
+  private readonly options: Required<EnhancedOptions>
+  private config: EnhancedSceneConfig
+  private presetName: 'low' | 'medium' | 'high' = 'high'
+  private readonly monitor: PerformanceMonitor = createPerformanceMonitor()
+  private readonly governor: AdaptivePerformanceGovernor
+  private readonly markers: Marker[] = []
+  private dust: THREE.Points | null = null
+  private dustPositions: Float32Array | null = null
+  private readonly contactShadows: THREE.Mesh[] = []
+  private catBehavior: CatBehavior = 'idle'
+  private catMood: CatMood = 'calm'
+  private catTimer = 0
+  private catBlend = 0
+  private elapsed = 0
+  private disposed = false
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    reducedMotion: boolean,
+    onState: (state: NestState) => void = () => {},
+    options: EnhancedOptions = {},
+  ) {
+    this.options = { autoConfig: false, adaptivePerformance: false, debug: false, ...options }
+    this.nest = new NestScene(canvas, reducedMotion, onState, (deltaTime) => this.update(deltaTime))
+    this.config = { ...DEFAULT_CONFIG }
+
+    if (this.options.autoConfig) {
+      const preset = selectPreset(detectDeviceCapabilities())
+      this.presetName = preset.name
+      this.config = { ...this.config, ...preset.config }
+    }
+
+    this.governor = new AdaptivePerformanceGovernor(
+      { name: this.presetName, config: this.config },
+      {
+        onDowngrade: (step) => {
+          this.config = { ...this.config, ...step }
+          this.refreshEffects()
+        },
+      },
+    )
+
+    this.buildContactShadows()
+    this.buildDust()
+    this.buildMarkers()
+    this.refreshEffects()
+
+    if (this.options.debug) {
+      console.info('[nest] enhanced scene ready', this.config, this.resources.getStats())
+    }
+  }
+
+  /** 暴露内部场景，供渲染循环或调试使用。 */
+  getScene(): THREE.Scene { return this.nest.getScene() }
+  getCamera(): THREE.PerspectiveCamera { return this.nest.getCamera() }
+  getRenderer(): THREE.WebGLRenderer { return this.nest.getRenderer() }
+  getNestScene(): NestScene { return this.nest }
+
+  start(): void { this.nest.start() }
+  stop(): void { this.nest.stop() }
+
+  // 以下方法直接透传给内部 NestScene，方便调用方只依赖增强版类型。
+  enterNest(): void { this.nest.enterNest() }
+  inspectRoom(): void { this.nest.inspectRoom() }
+  leaveNest(): void { this.nest.leaveNest() }
+  setMode(mode: NestMode): void { this.nest.setMode(mode) }
+  visit(spot: NestSpot): void { this.nest.visit(spot) }
+  setMovement(forward: number, sideways: number): void { this.nest.setMovement(forward, sideways) }
+  stopMoving(): void { this.nest.stopMoving() }
+  activate(kind: NestInteraction): void { this.nest.activate(kind) }
+  rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
+  zoom(closer: boolean): void { this.nest.zoom(closer) }
+  pointerDown(event: PointerEvent): void { this.nest.pointerDown(event) }
+  pointerMove(event: PointerEvent): void { this.nest.pointerMove(event) }
+  pointerUp(event: PointerEvent): void { this.nest.pointerUp(event) }
+  pointerCancel(): void { this.nest.pointerCancel() }
+  resize(width: number, height: number): void { this.nest.resize(width, height) }
+  resetView(): void { this.nest.resetView() }
+
+  /** 每帧调用，驱动增强动画与性能统计。 */
+  update(deltaTime: number): void {
+    if (this.disposed) return
+    const dt = Number.isFinite(deltaTime) && deltaTime > 0 ? deltaTime : 0
+    this.monitor.update(dt)
+    if (this.options.adaptivePerformance) {
+      this.governor.update(this.monitor.fps)
+      this.presetName = this.governor.currentPreset.name
+    }
+    this.elapsed += dt
+    this.updateCat(dt)
+    this.updateDust(dt)
+    this.updateMarkers(dt)
+  }
+
+  getPerformanceStats(): EnhancedPerformanceStats {
+    return {
+      fps: this.monitor.fps,
+      avgFps: this.monitor.avgFps,
+      minFps: this.monitor.minFps,
+      preset: this.presetName,
+    }
+  }
+
+  /** 当前猫咪情绪，供 UI 展示。 */
+  getCatMood(): CatMood { return this.catMood }
+
+  /** 当前猫咪行为，供 UI 展示。 */
+  getCatBehavior(): CatBehavior { return this.catBehavior }
+
+  /** 手动覆盖配置，替代自动档位。 */
+  applyConfig(config: Partial<EnhancedSceneConfig>): void {
+    this.config = { ...this.config, ...config }
+    this.refreshEffects()
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.markers.forEach((marker) => marker.sprite.removeFromParent())
+    this.markers.length = 0
+    this.contactShadows.forEach((shadow) => shadow.removeFromParent())
+    this.contactShadows.length = 0
+    this.dust?.removeFromParent()
+    this.dust = null
+    this.dustPositions = null
+    this.resources.dispose()
+    this.nest.dispose()
+  }
+
+  // ---- 配置应用 -------------------------------------------------------
+
+  private refreshEffects(): void {
+    const showShadows = this.config.enhancedFurniture && this.config.aoIntensity > 0
+    for (const shadow of this.contactShadows) {
+      shadow.visible = showShadows
+      const material = shadow.material as THREE.MeshBasicMaterial
+      material.opacity = 0.42 * this.config.aoIntensity
+    }
+    this.setDustCount(this.config.dustParticleCount)
+    for (const marker of this.markers) marker.sprite.visible = this.config.interactionMarkers
+  }
+
+  // ---- 接触阴影 -------------------------------------------------------
+
+  /** 在主要家具下方铺设柔和径向渐变，增强落地感。 */
+  private buildContactShadows(): void {
+    const room = this.nest.getRoom()
+    const texture = shadowBlobTexture()
+    this.resources.trackTexture(texture)
+    const geometry = new THREE.PlaneGeometry(1, 1)
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    })
+    this.resources.trackMaterial(material)
+
+    const spots: Array<[THREE.Object3D, number, number]> = [
+      [room.sofa, 2.9, 1.5],
+    ]
+    for (const [anchor, width, depth] of spots) {
+      const shadow = new THREE.Mesh(geometry, material)
+      shadow.rotation.x = -Math.PI / 2
+      shadow.position.copy(anchor.position)
+      shadow.position.y = 0.035
+      shadow.scale.set(width, depth, 1)
+      shadow.renderOrder = 1
+      shadow.userData.dynamic = true
+      anchor.parent?.add(shadow)
+      this.contactShadows.push(shadow)
+      this.resources.track(shadow)
+    }
+  }
+
+  // ---- 尘埃粒子 -------------------------------------------------------
+
+  /** 生成室内飘浮的尘埃点云。 */
+  private buildDust(): void {
+    const count = Math.max(0, Math.round(this.config.dustParticleCount))
+    if (!count) return
+    const geometry = new THREE.BufferGeometry()
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 7.2
+      positions[i * 3 + 1] = Math.random() * 2.6 + 0.15
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 5.4
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const material = new THREE.PointsMaterial({
+      color: 0xf3ead6,
+      size: 0.028,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      sizeAttenuation: true,
+    })
+    const points = new THREE.Points(geometry, material)
+    points.userData.dynamic = true
+    points.frustumCulled = false
+    this.nest.getRoom().group.add(points)
+    this.dust = points
+    this.dustPositions = positions
+    this.resources.track(points)
+  }
+
+  /** 按配置调整可见的尘埃数量（通过 drawRange 而不重建缓冲）。 */
+  private setDustCount(count: number): void {
+    if (!this.dust) return
+    const total = this.dustPositions ? this.dustPositions.length / 3 : 0
+    const visible = Math.min(total, Math.max(0, Math.round(count)))
+    const geometry = this.dust.geometry as THREE.BufferGeometry
+    geometry.setDrawRange(0, visible)
+    this.dust.visible = visible > 0
+  }
+
+  private updateDust(dt: number): void {
+    if (!this.dust || !this.dustPositions || !this.config.postEffects) return
+    const positions = this.dustPositions
+    const count = positions.length / 3
+    for (let i = 0; i < count; i++) {
+      const y = positions[i * 3 + 1]! + dt * 0.05
+      positions[i * 3 + 1] = y > 2.9 ? 0.15 : y
+      positions[i * 3] = positions[i * 3]! + Math.sin(this.elapsed * 0.4 + i) * dt * 0.012
+    }
+    const attribute = this.dust.geometry.getAttribute('position') as THREE.BufferAttribute
+    attribute.needsUpdate = true
+  }
+
+  // ---- 交互提示标记 ---------------------------------------------------
+
+  /** 为可交互物件创建脉动的提示标记。 */
+  private buildMarkers(): void {
+    const texture = haloTexture()
+    this.resources.trackTexture(texture)
+    const room = this.nest.getRoom()
+    const decor = this.nest.getDecor()
+    const house = this.nest.getHouse()
+
+    // 每个可交互种类只保留一个标记，避免猫身上十几块部件各挂一个光点。
+    const byKind = new Map<string, { anchor: THREE.Object3D; offset: [number, number, number] }>()
+    const collect = (root: THREE.Object3D, offset: [number, number, number]): void => {
+      root.traverse((object) => {
+        const kind = object.userData.kind
+        if (!object.userData.interactive || typeof kind !== 'string') return
+        if (byKind.has(kind)) return
+        byKind.set(kind, { anchor: object, offset })
+      })
+    }
+    collect(room.cat, [0, 0.5, 0])
+    collect(decor.lampShade, [0, 0.34, 0])
+    collect(decor.tvScreen, [0, 0.3, 0])
+    collect(decor.fireHit, [0, 0.34, 0])
+    collect(house.chime, [0, 0.3, 0])
+    collect(house.porchLantern, [0, 0.28, 0])
+
+    for (const { anchor, offset } of byKind.values()) {
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        color: 0xbfe6d8,
+        transparent: true,
+        opacity: 0,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+      const sprite = new THREE.Sprite(material)
+      sprite.scale.setScalar(0.16)
+      sprite.renderOrder = 20
+      sprite.userData.dynamic = true
+      this.nest.getScene().add(sprite)
+      this.resources.track(sprite)
+      this.markers.push({
+        sprite,
+        anchor,
+        offset: new THREE.Vector3(...offset),
+        phase: Math.random() * Math.PI * 2,
+      })
+    }
+  }
+
+  /** 沿父链判断锚点当前是否真的可见（远景时室内组会整体隐藏）。 */
+  private isAnchorVisible(anchor: THREE.Object3D): boolean {
+    let object: THREE.Object3D | null = anchor
+    while (object) {
+      if (!object.visible) return false
+      object = object.parent
+    }
+    return true
+  }
+
+  private updateMarkers(dt: number): void {
+    if (!this.config.interactionMarkers) return
+    const cameraPosition = this.nest.getCamera().position
+    for (const marker of this.markers) {
+      if (!this.isAnchorVisible(marker.anchor)) {
+        marker.sprite.visible = false
+        continue
+      }
+      const world = marker.anchor.getWorldPosition(new THREE.Vector3()).add(marker.offset)
+      const distance = cameraPosition.distanceTo(world)
+      // 标记只在靠近时淡入，远处的标记保持隐藏以免干扰画面。
+      const target = distance < 3.4 ? 1 : 0
+      const material = marker.sprite.material as THREE.SpriteMaterial
+      const speed = target > material.opacity ? 6 : 2.4
+      material.opacity = THREE.MathUtils.damp(material.opacity, target, speed, dt)
+      const pulse = 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
+      marker.sprite.scale.setScalar(0.16 * pulse)
+      marker.sprite.position.copy(world)
+      marker.sprite.visible = material.opacity > 0.02
+    }
+  }
+
+  // ---- 猫咪状态机 -----------------------------------------------------
+
+  /** 按状态机切换猫的行为，并用叠加偏移驱动局部骨骼。 */
+  private updateCat(dt: number): void {
+    if (!this.config.enhancedCatAnimation) return
+    const room = this.nest.getRoom()
+    this.catTimer -= dt
+    if (this.catTimer <= 0) {
+      const action = CAT_ACTIONS[Math.floor(Math.random() * CAT_ACTIONS.length)]!
+      this.catBehavior = action.behavior
+      this.catMood = action.mood
+      this.catTimer = action.duration
+      this.catBlend = 0
+    }
+    this.catBlend = Math.min(1, this.catBlend + dt)
+    applyCatPose(room, this.catBehavior, this.catBlend, this.elapsed)
+  }
+}
+
+/**
+ * 把某个行为对应的姿态写到猫身上。
+ *
+ * 主循环每帧重算猫的呼吸、注意力与甩尾，但它不碰 rotation.y/x，
+ * 所以这里对 rotation 用赋值、对主循环也写的量用叠加，避免逐帧累积。
+ *
+ * 关键：rotation.y/x 这类"主循环不管、只有行为状态机管"的通道，
+ * 每个行为都必须显式写全——否则切换行为时会残留上一段的姿势
+ * （例如从 lookAround 切到 sleep，猫会歪着头睡觉）。
+ *
+ * 眼睛除外：主循环每帧都会按眨眼和注意力重算 eye.scale.y，
+ * 这里绝不能覆写，否则猫就永远不眨眼了。
+ */
+export function applyCatPose(
+  room: RoomCore,
+  behavior: CatBehavior,
+  blend: number,
+  t: number,
+): void {
+  const head = room.catHead
+
+  switch (behavior) {
+    case 'groom': {
+      head.rotation.y = Math.sin(t * 2.4) * 0.3 * blend
+      head.rotation.x = 0
+      room.catEars.forEach((ear, index) => {
+        ear.rotation.x = -0.18 * blend * (index === 0 ? 1 : 0.6)
+      })
+      break
+    }
+    case 'stretch': {
+      const arc = Math.sin(Math.min(1, blend) * Math.PI)
+      room.cat.scale.y += arc * 0.1
+      head.position.y += arc * 0.06
+      head.rotation.y = 0
+      head.rotation.x = 0
+      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      break
+    }
+    case 'lookAround': {
+      head.rotation.y = Math.sin(t * 1.1) * 0.45 * blend
+      head.rotation.x = Math.sin(t * 0.7) * 0.1 * blend
+      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      break
+    }
+    case 'sleep': {
+      room.cat.scale.y -= 0.08 * blend
+      head.rotation.y = 0
+      head.rotation.x = 0
+      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      // 在主循环算出的眼睛尺度上继续收窄，睡着时几乎完全闭眼。
+      room.catEyes.forEach((eye) => { eye.scale.y = Math.max(0.06, eye.scale.y * (1 - 0.95 * blend)) })
+      break
+    }
+    case 'play': {
+      room.catPaw.rotation.x += -Math.sin(t * 6) * 0.45 * blend
+      room.catTail.rotation.z += Math.sin(t * 5) * 0.35 * blend
+      head.rotation.y = 0
+      head.rotation.x = 0
+      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      break
+    }
+    default: {
+      // 回到待机时把独占的姿态归零，否则会保留上一段行为的残留角度。
+      head.rotation.y = 0
+      head.rotation.x = 0
+      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      break
+    }
+  }
+}

@@ -1,221 +1,996 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { NestScene } from '@/nest/scene'
+import { coupleConfig } from '@/config'
+import { EnhancedNestScene } from '@/nest/enhanced-scene'
+import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const phase = ref<'far' | 'entering' | 'inside' | 'leaving'>('far')
+const stageRef = ref<HTMLElement | null>(null)
+const canvasKey = ref(0)
+const ready = ref(false)
+const error = ref(false)
 const dragging = ref(false)
-
-let scene: NestScene | null = null
-let reduced = false
-let syncTimer = 0
-
-function syncPhase(): void {
-  if (scene) phase.value = scene.phase
+const settledInside = ref(false)
+const actionsOpen = ref(false)
+const actionsRef = ref<HTMLElement | null>(null)
+const actionsButton = ref<HTMLButtonElement | null>(null)
+const state = ref<NestState>({
+  phase: 'far', lightsOn: true, tvChannel: 2, hovered: null,
+  mode: 'overview', spot: 'entry', feedback: null,
+  bookOpen: false, curtainsOpen: true, gardenLightsOn: true,
+})
+const busy = computed(() => state.value.phase === 'entering' || state.value.phase === 'leaving')
+const inside = computed(() => settledInside.value)
+const walking = computed(() => inside.value && state.value.mode === 'walk')
+const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
+const labels: Record<NestInteraction, string> = {
+  tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
+  tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
+}
+const spots: Array<{ value: NestSpot; label: string }> = [
+  { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
+  { value: 'cat', label: '猫咪身边' }, { value: 'window', label: '窗边' },
+  { value: 'fire', label: '壁炉旁' },
+  { value: 'table', label: '茶几旁' },
+]
+const directions = [
+  { id: 'forward', label: '向前走', forward: 1, sideways: 0, turn: 0 },
+  { id: 'left', label: '向左走', forward: 0, sideways: -1, turn: -90 },
+  { id: 'backward', label: '向后走', forward: -1, sideways: 0, turn: 180 },
+  { id: 'right', label: '向右走', forward: 0, sideways: 1, turn: 90 },
+] as const
+type Direction = typeof directions[number]
+const activeDirections = ref<string[]>([])
+const icons = {
+  back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+  reset: 'M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
+  home: 'M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3zm5 16h-2v-6H9v6H7v-8l5-4.5 5 4.5V19z',
+  room: 'M4 3h16v18h-2v-2H6v2H4V3zm2 2v12h12V5H6zm8 6h2v2h-2v-2z',
+  overview: 'm12 3 10 6-10 6L2 9l10-6zm-7.8 6 7.8 4.68L19.8 9 12 4.32 4.2 9zM2 13l10 6 10-6v2l-10 6-10-6v-2z',
+  arrow: 'm12 4-8 8 1.41 1.41L11 7.83V21h2V7.83l5.59 5.58L20 12l-8-8z',
+  chevron: 'm7 10 5 5 5-5H7z',
+  tv: 'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2h4v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
+  lamp: 'M9 2h6l5 12h-7v6h4v2H7v-2h4v-6H4L9 2zm1.33 2L7 12h10L13.67 4h-3.34z',
+  heart: 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.59 3.81 15.26 3 17 3c3.08 0 5.5 2.42 5.5 5.5 0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
+  fire: 'M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04C16.51 16.85 14.36 19 11.71 19z',
+  plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z',
+  minus: 'M5 11h14v2H5v-2z',
+  more: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  tea: 'M18 3H4v12a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-1h1a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3h-1zm0 2h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1V5zM6 5h10v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5zM2 21h20v2H2v-2z',
+  book: 'M21 3H3a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h7a2 2 0 0 1 2 2 2 2 0 0 1 2-2h7a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1zM4 5h7v13H4V5zm16 13h-7V5h7v13z',
+  curtain: 'M2 3h20v2h-1v16h-7l-2-7-2 7H3V5H2V3zm3 2v14h3.5L11 10V5H5zm8 0v5l2.5 9H19V5h-6z',
+  gardenLight: 'M9 21h6v-1H9v1zm3-20a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3.26A7 7 0 0 0 12 1zm2.85 11.1-.85.6V16h-4v-3.3l-.85-.6A5 5 0 1 1 14.85 12.1z',
+  chime: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
 }
 
-function enterNest(): void {
-  scene?.enterNest()
-  window.clearTimeout(syncTimer)
-  syncTimer = window.setTimeout(syncPhase, 1150)
+let scene: EnhancedNestScene | null = null
+let observer: ResizeObserver | null = null
+let disposed = false
+let readyFrame = 0
+const heldKeys = new Set<string>()
+const heldPointers = new Map<number, Direction>()
+let heldPadKey: Direction | null = null
+
+function syncMovement(): void {
+  let forward = Number(heldKeys.has('KeyW')) - Number(heldKeys.has('KeyS'))
+  let sideways = Number(heldKeys.has('KeyD')) - Number(heldKeys.has('KeyA'))
+  const active = new Set<string>()
+  for (const direction of [...heldPointers.values(), ...(heldPadKey ? [heldPadKey] : [])]) {
+    forward += direction.forward
+    sideways += direction.sideways
+    active.add(direction.id)
+  }
+  if (heldKeys.has('KeyW')) active.add('forward')
+  if (heldKeys.has('KeyS')) active.add('backward')
+  if (heldKeys.has('KeyA')) active.add('left')
+  if (heldKeys.has('KeyD')) active.add('right')
+  activeDirections.value = [...active]
+  scene?.setMovement(Math.max(-1, Math.min(1, forward)), Math.max(-1, Math.min(1, sideways)))
 }
 
-function leaveNest(): void {
-  scene?.leaveNest()
-  window.clearTimeout(syncTimer)
-  syncTimer = window.setTimeout(syncPhase, 1150)
+function stopMoving(): void {
+  heldKeys.clear()
+  heldPointers.clear()
+  heldPadKey = null
+  activeDirections.value = []
+  scene?.stopMoving()
 }
 
-function onDown(event: PointerEvent): void {
-  const el = event.currentTarget as HTMLElement
-  scene?.pointerDown(event, el)
-  dragging.value = scene?.draggingNow ?? false
+function releaseKeys(): void {
+  heldKeys.clear()
+  syncMovement()
 }
 
-function onMove(event: PointerEvent): void {
-  scene?.pointerMove(event)
+function startMove(event: PointerEvent, direction: Direction): void {
+  if (busy.value || !walking.value || event.button !== 0) return
+  event.preventDefault()
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  heldPointers.set(event.pointerId, direction)
+  syncMovement()
 }
 
-function onUp(event: PointerEvent): void {
-  const el = event.currentTarget as HTMLElement
-  scene?.pointerUp(event, el)
-  dragging.value = scene?.draggingNow ?? false
+function endMove(event: PointerEvent): void {
+  heldPointers.delete(event.pointerId)
+  syncMovement()
+}
+
+function padKeyDown(event: KeyboardEvent, direction: Direction): void {
+  if (event.key !== ' ' && event.key !== 'Enter') return
+  event.preventDefault()
+  if (busy.value || !walking.value) return
+  heldPadKey = direction
+  syncMovement()
+}
+
+function padKeyUp(event: KeyboardEvent): void {
+  if (event.key !== ' ' && event.key !== 'Enter') return
+  event.preventDefault()
+  heldPadKey = null
+  syncMovement()
+}
+
+function releasePadKey(): void {
+  heldPadKey = null
+  syncMovement()
+}
+
+function changeView(view: 'far' | 'overview' | 'walk'): void {
+  actionsOpen.value = false
+  stopMoving()
+  if (view === 'far') scene?.leaveNest()
+  else if (view === 'overview') scene?.inspectRoom()
+  else scene?.enterNest()
+}
+
+function visit(event: Event): void {
+  stopMoving()
+  scene?.visit((event.target as HTMLSelectElement).value as NestSpot)
+}
+
+function petCat(): void {
+  stopMoving()
+  if (walking.value) scene?.visit('cat')
+  scene?.activate('cat')
+}
+
+function resetView(): void {
+  actionsOpen.value = false
+  stopMoving()
+  scene?.resetView()
+}
+
+function visibilityChanged(): void {
+  if (document.hidden) { stopMoving(); actionsOpen.value = false }
+}
+
+async function toggleActions(): Promise<void> {
+  stopMoving()
+  actionsOpen.value = !actionsOpen.value
+  if (actionsOpen.value) {
+    await nextTick()
+    actionsRef.value?.querySelector<HTMLButtonElement>('.actions-panel button')?.focus()
+  }
+}
+
+function closeActions(event: Event): void {
+  if (event.target instanceof Node && !actionsRef.value?.contains(event.target)) actionsOpen.value = false
+}
+
+function actionsKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    actionsOpen.value = false
+    actionsButton.value?.focus()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const buttons = [...(actionsRef.value?.querySelectorAll<HTMLButtonElement>('.actions-panel button') ?? [])]
+  if (!buttons.length) return
+  event.preventDefault()
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[next]?.focus()
+}
+
+function performAction(kind: 'tea' | 'book' | 'curtain'): void {
+  stopMoving()
+  actionsOpen.value = false
+  if (walking.value) scene?.visit(kind === 'curtain' ? 'window' : 'table')
+  scene?.activate(kind)
+  canvasRef.value?.focus({ preventScroll: true })
 }
 
 function resize(): void {
-  const el = canvasRef.value?.parentElement
+  const el = stageRef.value
   if (el) scene?.resize(el.clientWidth, el.clientHeight)
 }
 
-function onResize(): void {
-  resize()
+async function initialize(): Promise<void> {
+  stopMoving()
+  ready.value = false
+  error.value = false
+  dragging.value = false
+  settledInside.value = false
+  scene?.dispose()
+  scene = null
+  canvasKey.value += 1
+  await nextTick()
+  if (disposed || !canvasRef.value) return
+  try {
+    scene = new EnhancedNestScene(
+      canvasRef.value,
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      (next) => {
+        if (next.phase !== 'inside') actionsOpen.value = false
+        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || heldPointers.size || heldPadKey)) stopMoving()
+        if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
+        state.value = next
+      },
+      { autoConfig: true, adaptivePerformance: true },
+    )
+    resize()
+    scene.start()
+    readyFrame = requestAnimationFrame(() => { ready.value = true })
+    // 开发期调试出口：让自动化脚本能取到场景实例，用于截图与内省。
+    if (import.meta.env.DEV) {
+      ;(window as unknown as { __nest?: unknown }).__nest = scene
+    }
+  } catch {
+    error.value = true
+    scene?.dispose()
+    scene = null
+  }
+}
+
+function contextLost(event: Event): void {
+  event.preventDefault()
+  stopMoving()
+  cancelAnimationFrame(readyFrame)
+  scene?.dispose()
+  scene = null
+  ready.value = false
+  error.value = true
+}
+
+function onDown(event: PointerEvent): void {
+  scene?.pointerDown(event)
+  if (event.isPrimary && event.button === 0 && !busy.value) dragging.value = true
+}
+
+function onUp(event: PointerEvent): void {
+  scene?.pointerUp(event)
+  dragging.value = false
+}
+
+function cancelPointer(): void {
+  scene?.pointerCancel()
+  dragging.value = false
+}
+
+function onKey(event: KeyboardEvent): void {
+  if (event.ctrlKey || event.metaKey || event.altKey || busy.value) return
+  if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
+    event.preventDefault()
+    heldKeys.add(event.code)
+    syncMovement()
+    return
+  }
+  const moves: Record<string, [number, number]> = {
+    ArrowLeft: [0.12, 0], ArrowRight: [-0.12, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1],
+  }
+  const move = moves[event.key]
+  if (move) {
+    event.preventDefault()
+    scene?.rotate(...move)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    resetView()
+  } else if (event.key === '+' || event.key === '-' || event.key === '=') {
+    event.preventDefault()
+    scene?.zoom(event.key !== '-')
+  }
+}
+
+function onKeyUp(event: KeyboardEvent): void {
+  if (!heldKeys.delete(event.code)) return
+  event.preventDefault()
+  syncMovement()
+}
+
+function onPageKey(event: KeyboardEvent): void {
+  if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
+  if (actionsOpen.value) return
+  if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
+  if (event.target.closest('select, input, textarea, [contenteditable="true"]')) return
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) onKey(event)
 }
 
 onMounted(() => {
-  reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (canvasRef.value) scene = new NestScene(canvasRef.value, reduced)
-  resize()
-  window.addEventListener('resize', onResize)
-  scene?.start()
+  window.addEventListener('blur', stopMoving)
+  window.addEventListener('keydown', onPageKey)
+  window.addEventListener('keyup', onKeyUp)
+  document.addEventListener('visibilitychange', visibilityChanged)
+  document.addEventListener('pointerdown', closeActions)
+  observer = new ResizeObserver(resize)
+  if (stageRef.value) observer.observe(stageRef.value)
+  void initialize()
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
+  disposed = true
+  stopMoving()
+  window.removeEventListener('blur', stopMoving)
+  window.removeEventListener('keydown', onPageKey)
+  window.removeEventListener('keyup', onKeyUp)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  document.removeEventListener('pointerdown', closeActions)
+  cancelAnimationFrame(readyFrame)
+  observer?.disconnect()
   scene?.dispose()
   scene = null
 })
 </script>
 
 <template>
-  <div class="nest-page" :data-phase="phase">
+  <div class="nest-page" :class="{ 'is-inside': inside, 'is-walk': walking }" :data-phase="state.phase" :data-mode="state.mode">
     <header class="nest-top">
-      <RouterLink class="back-link glass-chip" to="/" aria-label="返回主页">← 主页</RouterLink>
-      <span class="nest-title">我们的小窝</span>
-      <span class="top-spacer" aria-hidden="true"></span>
+      <RouterLink class="nest-icon back-link" to="/" aria-label="返回主页">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.back" /></svg>
+        <span class="nest-tooltip">返回主页</span>
+      </RouterLink>
+      <div class="nest-heading">
+        <h1>我们的小窝</h1>
+        <div v-if="walking" class="spot-picker">
+          <select aria-label="室内位置" :value="state.spot ?? ''" :disabled="busy" @change="visit">
+            <option v-if="state.spot === null" value="" disabled>当前位置</option>
+            <option v-for="spot in spots" :key="spot.value" :value="spot.value">{{ spot.label }}</option>
+          </select>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.chevron" /></svg>
+        </div>
+        <p v-else>{{ coupleConfig.names.join(' & ') }}</p>
+      </div>
+      <button class="nest-icon" type="button" aria-label="还原视角" :disabled="!ready || busy" @click="resetView">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.reset" /></svg>
+        <span class="nest-tooltip">还原视角</span>
+      </button>
     </header>
 
-    <div
-      class="nest-stage"
-      :class="{ 'is-dragging': dragging }"
-      @pointerdown="onDown"
-      @pointermove="onMove"
-      @pointerup="onUp"
-      @pointercancel="onUp"
-    >
-      <canvas ref="canvasRef" class="nest-canvas"></canvas>
-      <p class="hint" aria-hidden="true">
-        {{ phase === 'far' ? '拖动环视 · 它就悬浮在这片星空里' : '拖动环视 · 电视能换台，壁炉、灯和猫都能点' }}
-      </p>
+    <main ref="stageRef" class="nest-stage" :class="{ 'is-dragging': dragging, 'has-hover': state.hovered }" :aria-busy="(!ready && !error) || busy">
+      <canvas
+        :key="canvasKey"
+        ref="canvasRef"
+        class="nest-canvas"
+        :class="{ 'is-ready': ready }"
+        :tabindex="ready ? 0 : -1"
+        :aria-hidden="!ready"
+        aria-label="小窝三维场景"
+        @pointerdown="onDown"
+        @pointermove="scene?.pointerMove($event)"
+        @pointerup="onUp"
+        @pointercancel="cancelPointer"
+        @lostpointercapture="cancelPointer"
+        @pointerleave="!dragging && scene?.pointerCancel()"
+        @keydown="onKey"
+        @blur="releaseKeys"
+        @webglcontextlost="contextLost"
+      ></canvas>
+      <div v-if="!ready" class="scene-state" :role="error ? 'alert' : 'status'">
+        <template v-if="error">
+          <p>小窝暂时未能打开</p>
+          <button class="retry-button" type="button" @click="initialize">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.reset" /></svg>
+            重新加载
+          </button>
+        </template>
+        <template v-else><span class="loading-mark" aria-hidden="true"></span><p>小窝准备中</p></template>
+      </div>
+    </main>
+
+    <div v-if="ready && walking" class="walk-pad" role="group" aria-label="室内移动">
+      <button
+        v-for="direction in directions"
+        :key="direction.id"
+        class="nest-icon move-button"
+        :class="[direction.id, { 'is-held': activeDirections.includes(direction.id) }]"
+        type="button"
+        :aria-label="direction.label"
+        :disabled="busy"
+        @pointerdown="startMove($event, direction)"
+        @pointerup="endMove"
+        @pointercancel="endMove"
+        @lostpointercapture="endMove"
+        @keydown="padKeyDown($event, direction)"
+        @keyup="padKeyUp"
+        @blur="releasePadKey"
+        @contextmenu.prevent
+      >
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" :style="{ transform: `rotate(${direction.turn}deg)` }"><path :d="icons.arrow" /></svg>
+        <span class="nest-tooltip">{{ direction.label }}</span>
+      </button>
     </div>
 
-    <button v-if="phase === 'far'" class="enter-btn glass" type="button" @click="enterNest">进入小窝</button>
-    <button v-if="phase === 'inside'" class="exit-btn glass" type="button" @click="leaveNest">← 远观</button>
+    <div v-if="ready && inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
+      <button
+        ref="actionsButton"
+        class="nest-icon actions-toggle"
+        type="button"
+        aria-label="更多互动"
+        aria-controls="nest-object-actions"
+        :aria-expanded="actionsOpen"
+        :disabled="busy"
+        @click="toggleActions"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path :d="icons.more" /></svg>
+        <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
+      </button>
+      <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
+        <button type="button" @click="performAction('tea')">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tea" /></svg>
+          <span>喝杯热茶</span>
+        </button>
+        <button type="button" :aria-pressed="state.bookOpen" @click="performAction('book')">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
+          <span>{{ state.bookOpen ? '合上手账' : '翻开手账' }}</span>
+        </button>
+        <button type="button" :aria-pressed="!state.curtainsOpen" @click="performAction('curtain')">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.curtain" /></svg>
+          <span>{{ state.curtainsOpen ? '拉上窗帘' : '拉开窗帘' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <footer v-if="ready" class="nest-controls">
+      <div class="view-switch" role="group" aria-label="小窝视角">
+        <button type="button" :aria-pressed="!inside" :disabled="busy" @click="changeView('far')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.home" /></svg>
+          <span>庭院</span>
+        </button>
+        <button type="button" :aria-pressed="inside && !walking" :disabled="busy" @click="changeView('overview')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.overview" /></svg>
+          <span>全景</span>
+        </button>
+        <button type="button" :aria-pressed="walking" :disabled="busy" @click="changeView('walk')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
+          <span>进屋</span>
+        </button>
+      </div>
+      <div class="interaction-row">
+        <div v-if="!inside" class="garden-tools" role="group" aria-label="庭院互动">
+          <button class="nest-icon" type="button" aria-label="庭院灯" :aria-pressed="state.gardenLightsOn" :disabled="busy" @click="scene?.activate('gardenLight')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.gardenLight" /></svg>
+            <span class="nest-tooltip">{{ state.gardenLightsOn ? '关庭院灯' : '开庭院灯' }}</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="轻碰风铃" :disabled="busy" @click="scene?.activate('chime')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.chime" /></svg>
+            <span class="nest-tooltip">轻碰风铃</span>
+          </button>
+          <span class="tool-divider" aria-hidden="true"></span>
+        </div>
+        <div v-if="inside" class="room-tools" role="group" aria-label="小窝互动">
+          <button class="nest-icon" type="button" :aria-label="`切换电视：${channelNames[state.tvChannel]}`" :disabled="busy" @click="scene?.activate('tv')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tv" /></svg>
+            <span class="nest-tooltip">{{ channelNames[state.tvChannel] }}</span>
+            <span class="state-dot" :class="{ 'is-on': state.tvChannel > 0 }" aria-hidden="true"></span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="落地灯" :aria-pressed="state.lightsOn" :disabled="busy" @click="scene?.activate('lamp')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.lamp" /></svg>
+            <span class="nest-tooltip">{{ state.lightsOn ? '关灯' : '开灯' }}</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="摸摸猫" :disabled="busy" @click="petCat">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.heart" /></svg>
+            <span class="nest-tooltip">摸摸猫</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="添一把火" :disabled="busy" @click="scene?.activate('fire')">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>
+            <span class="nest-tooltip">添一把火</span>
+          </button>
+          <span class="tool-divider" aria-hidden="true"></span>
+        </div>
+        <button class="nest-icon" type="button" aria-label="缩小" :disabled="busy" @click="scene?.zoom(false)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.minus" /></svg>
+          <span class="nest-tooltip">缩小</span>
+        </button>
+        <button class="nest-icon" type="button" aria-label="放大" :disabled="busy" @click="scene?.zoom(true)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.plus" /></svg>
+          <span class="nest-tooltip">放大</span>
+        </button>
+      </div>
+      <span v-if="state.hovered" class="object-label">{{ labels[state.hovered] }}</span>
+    </footer>
+    <div class="nest-feedback" role="status" aria-live="polite" aria-atomic="true">
+      <span v-if="ready && state.feedback">{{ state.feedback }}</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .nest-page {
-  min-height: 100vh;
-  min-height: 100dvh;
+  --nest-surface: rgba(19, 29, 31, 0.75);
   position: relative;
   z-index: 1;
-  display: flex;
-  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 420px;
   overflow: hidden;
+  background: rgba(4, 9, 12, 0.65);
+  color: #edf3f0;
+  letter-spacing: 0;
 }
 
 .nest-top {
-  display: flex;
+  position: absolute;
+  z-index: 3;
+  top: max(28px, env(safe-area-inset-top));
+  left: max(40px, env(safe-area-inset-left));
+  right: max(40px, env(safe-area-inset-right));
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
-  gap: 14px;
-  padding: 16px 20px;
+  gap: 20px;
+}
+
+.nest-heading {
+  text-align: center;
+}
+
+.nest-heading h1 {
+  font-size: 24px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.nest-heading p {
+  margin-top: 4px;
+  color: rgba(227, 237, 231, 0.55);
+  font-size: 13px;
+}
+
+.spot-picker {
   position: relative;
-  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 5px;
+  color: #f1f4ee;
 }
 
-.back-link {
-  padding: 8px 16px;
-  font-size: 13.5px;
-  color: var(--text-normal);
-  text-decoration: none;
+.spot-picker select {
+  appearance: none;
+  min-width: 116px;
+  min-height: 44px;
+  padding: 7px 32px 7px 14px;
+  border: 1px solid rgba(237, 243, 240, 0.2);
+  border-radius: 6px;
+  background: rgba(18, 27, 29, 0.78);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
 }
 
-.nest-title {
-  font-family: 'Pacifico', cursive;
-  font-size: 21px;
-  color: var(--text-strong);
-  text-shadow: 0 2px 14px rgba(2, 6, 23, 0.55);
-}
-
-.top-spacer {
-  flex: 1;
-}
+.spot-picker option { background: #192522; color: #edf3f0; }
+.spot-picker svg { position: absolute; right: 8px; pointer-events: none; }
 
 .nest-stage {
-  flex: 1;
-  position: relative;
+  position: absolute;
+  inset: calc(max(28px, env(safe-area-inset-top)) + 84px) 0 calc(max(28px, env(safe-area-inset-bottom)) + 124px);
+  outline-offset: -8px;
+}
+
+.nest-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
   touch-action: none;
   cursor: grab;
+  outline-offset: -6px;
+}
+
+.nest-canvas.is-ready {
+  opacity: 1;
+}
+
+.has-hover .nest-canvas {
+  cursor: pointer;
+}
+
+.is-dragging .nest-canvas {
+  cursor: grabbing;
+}
+
+.scene-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  font-size: 14px;
+  color: rgba(237, 243, 240, 0.72);
+}
+
+.loading-mark {
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-top-color: #c2d8cd;
+  border-radius: 50%;
+  animation: waiting 1s linear infinite;
+}
+
+@keyframes waiting { to { transform: rotate(360deg); } }
+
+.retry-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--nest-surface);
+  cursor: pointer;
+}
+
+.nest-icon {
+  position: relative;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(237, 243, 240, 0.7);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.18s, color 0.18s, transform 0.18s var(--ease-soft);
+}
+
+.nest-top .nest-icon {
+  border-color: rgba(237, 243, 240, 0.12);
+  background: rgba(18, 27, 29, 0.55);
+  backdrop-filter: blur(12px);
+}
+
+.nest-icon[aria-pressed='true'] {
+  color: #f2dfb5;
+  background: rgba(242, 223, 181, 0.09);
+}
+
+.nest-icon:disabled {
+  opacity: 0.4;
+}
+
+.nest-tooltip {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translate(-50%, 3px);
+  width: max-content;
+  max-width: 180px;
+  padding: 5px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #edf3f0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: #152022;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.nest-top .nest-tooltip {
+  top: calc(100% + 10px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  transform: translateY(3px);
+}
+
+.nest-top .back-link .nest-tooltip {
+  left: 0;
+  right: auto;
+}
+
+.nest-icon:focus-visible .nest-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.nest-controls {
+  position: absolute;
+  z-index: 3;
+  bottom: max(28px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100% - 24px);
+}
+
+.view-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 84px);
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid rgba(237, 243, 240, 0.14);
+  border-radius: 28px;
+  background: var(--nest-surface);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.14), inset 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.view-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: rgba(237, 243, 240, 0.58);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.view-switch button[aria-pressed='true'] {
+  color: #edf3f0;
+  background: rgba(195, 218, 204, 0.15);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.view-switch button:disabled {
+  cursor: wait;
+}
+
+.interaction-row,
+.room-tools,
+.garden-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tool-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: rgba(237, 243, 240, 0.16);
+}
+
+.state-dot {
+  position: absolute;
+  bottom: 5px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.state-dot.is-on { background: #b8d6c8; }
+
+.object-label {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  padding: 3px 9px;
+  border-radius: 4px;
+  color: #e2ede7;
+  background: rgba(18, 27, 29, 0.8);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.walk-pad {
+  position: absolute;
+  z-index: 3;
+  left: max(28px, env(safe-area-inset-left));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(2, 44px);
+  gap: 4px;
+}
+
+.move-button {
+  background: rgba(19, 29, 31, 0.83);
+  border-color: rgba(237, 243, 240, 0.22);
+  color: #edf3f0;
+  backdrop-filter: blur(12px);
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.nest-stage.is-dragging {
-  cursor: grabbing;
+.move-button.forward { grid-area: 1 / 2; }
+.move-button.left { grid-area: 2 / 1; }
+.move-button.backward { grid-area: 2 / 2; }
+.move-button.right { grid-area: 2 / 3; }
+.move-button.is-held { background: #647f73; color: #fff; }
+.move-button.left .nest-tooltip { left: 0; transform: translateY(3px); }
+
+.room-actions {
+  position: absolute;
+  z-index: 5;
+  right: max(28px, env(safe-area-inset-right));
+  bottom: max(28px, env(safe-area-inset-bottom));
 }
 
-.nest-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
+.actions-toggle {
+  border-color: rgba(237, 243, 240, 0.22);
+  background: var(--nest-surface);
+  color: #edf3f0;
+  backdrop-filter: blur(12px);
 }
 
-.hint {
+.actions-toggle .nest-tooltip { left: auto; right: 0; transform: translateY(3px); }
+
+.actions-panel {
   position: absolute;
-  left: 0;
   right: 0;
-  bottom: 8vh;
+  bottom: calc(100% + 12px);
+  width: 188px;
+  padding: 6px;
+  border: 1px solid rgba(237, 243, 240, 0.2);
+  border-radius: 8px;
+  background: rgba(19, 29, 31, 0.97);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.actions-panel button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #edf3f0;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.actions-panel button svg { flex: 0 0 20px; color: #b8d6c8; }
+.actions-panel button:hover, .actions-panel button:focus-visible { background: rgba(237, 243, 240, 0.1); }
+.actions-panel button[aria-pressed='true'] svg { color: #e6ba9d; }
+
+.nest-feedback {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: calc(max(28px, env(safe-area-inset-top)) + 100px);
+  transform: translateX(-50%);
+  max-width: calc(100% - 40px);
+  pointer-events: none;
   text-align: center;
   font-size: 13px;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
-  pointer-events: none;
-  text-shadow: 0 2px 10px rgba(2, 6, 23, 0.6);
+  line-height: 1.6;
 }
 
-.enter-btn,
-.exit-btn {
+.nest-feedback span {
+  display: block;
+  padding: 8px 14px;
+  border: 1px solid rgba(237, 243, 240, 0.16);
+  border-radius: 6px;
+  background: rgba(19, 29, 31, 0.9);
+  color: #edf3f0;
+  backdrop-filter: blur(16px);
+}
+
+.nest-page.is-walk::before {
+  content: '';
   position: absolute;
-  z-index: 30;
-  cursor: pointer;
-  transition: transform 0.25s var(--ease-spring), background 0.25s;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: 160px;
+  background: linear-gradient(rgba(8, 17, 17, 0.7), transparent);
+  pointer-events: none;
 }
 
-.enter-btn {
-  left: 50%;
-  bottom: 13vh;
-  transform: translateX(-50%);
-  padding: 13px 34px;
-  border-radius: 999px;
-  font-size: 15px;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, #818cf8, #6366f1 55%, #d946ef);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  box-shadow: 0 10px 30px rgba(99, 102, 241, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+.nest-page.is-walk .nest-stage { inset: 0; }
+.is-walk .nest-heading { text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55); }
+.is-walk .nest-heading h1 { font-size: 20px; }
+.is-walk .interaction-row {
+  padding: 4px;
+  border: 1px solid rgba(237, 243, 240, 0.14);
+  border-radius: 28px;
+  background: var(--nest-surface);
+  backdrop-filter: blur(20px);
 }
 
-.enter-btn:hover {
-  transform: translateX(-50%) translateY(-2px);
-  filter: brightness(1.08);
+.is-walk .nest-controls .nest-icon { color: #edf3f0; }
+.is-walk .nest-controls .nest-icon[aria-pressed='true'] { color: #f2dfb5; }
+
+@media (max-width: 1000px) {
+  .is-walk .nest-controls { flex-direction: column; gap: 10px; }
+  .walk-pad { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
+  .room-actions { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
+  .actions-panel { bottom: calc(100% + 62px); }
 }
 
-.exit-btn {
-  left: 20px;
-  bottom: 20px;
-  padding: 9px 18px;
-  border-radius: 12px;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--text-normal);
-  background: rgba(13, 18, 42, 0.6);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+@media (hover: hover) and (pointer: fine) {
+  .nest-icon:not(:disabled):hover { background: rgba(237, 243, 240, 0.08); color: #fff; transform: translateY(-2px); }
+  .nest-icon:hover .nest-tooltip { opacity: 1; visibility: visible; }
+  .view-switch button:not(:disabled):hover { color: #fff; }
 }
 
-.exit-btn:hover {
-  background: rgba(13, 18, 42, 0.8);
-  color: var(--text-strong);
-  transform: translateY(-2px);
+.nest-icon:not(:disabled):active { transform: scale(0.94); }
+
+@media (min-width: 760px) and (min-height: 501px) {
+  .nest-stage {
+    top: calc(max(28px, env(safe-area-inset-top)) + 72px);
+    bottom: calc(max(28px, env(safe-area-inset-bottom)) + 72px);
+  }
+  .nest-controls { flex-direction: row; gap: 24px; }
+  .object-label { left: 50%; transform: translateX(-50%); }
+  .is-walk .nest-controls { gap: 18px; }
+}
+
+@media (min-width: 760px) and (max-width: 1000px) and (min-height: 501px) {
+  .is-walk .nest-controls { flex-direction: column; gap: 10px; }
+}
+
+@media (max-width: 600px) {
+  .nest-top { top: max(22px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); right: max(18px, env(safe-area-inset-right)); gap: 10px; }
+  .nest-heading h1 { font-size: 20px; }
+  .nest-heading p { font-size: 12px; }
+  .nest-stage { inset: calc(max(22px, env(safe-area-inset-top)) + 78px) 0 calc(max(22px, env(safe-area-inset-bottom)) + 138px); }
+  .nest-controls { bottom: max(22px, env(safe-area-inset-bottom)); gap: 14px; }
+  .interaction-row, .room-tools, .garden-tools { gap: 2px; }
+  .tool-divider { margin: 0 3px; }
+  .walk-pad { left: max(16px, env(safe-area-inset-left)); }
+  .room-actions { right: max(16px, env(safe-area-inset-right)); }
+  .nest-feedback { top: calc(max(22px, env(safe-area-inset-top)) + 102px); }
+  .is-walk .nest-top { top: max(16px, env(safe-area-inset-top)); }
+}
+
+@media (max-height: 650px) {
+  .nest-top { top: max(12px, env(safe-area-inset-top)); }
+  .nest-heading h1 { font-size: 18px; }
+  .nest-heading p { margin-top: 0; }
+  .nest-stage { top: calc(max(12px, env(safe-area-inset-top)) + 64px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 122px); }
+  .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); gap: 6px; }
+  .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 95px); }
+  .walk-pad { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
+  .room-actions { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
+}
+
+@media (max-height: 500px) and (min-width: 480px) {
+  .nest-page { min-height: 320px; }
+  .nest-stage { inset: calc(max(12px, env(safe-area-inset-top)) + 53px) calc(320px + env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left); }
+  .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); left: auto; right: max(18px, env(safe-area-inset-right)); transform: none; }
+  .is-walk .nest-controls { flex-direction: column; gap: 6px; }
+  .walk-pad { bottom: max(12px, env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left)); }
+  .room-actions { bottom: 128px; right: max(18px, env(safe-area-inset-right)); }
+  .actions-panel { bottom: calc(100% + 6px); right: 0; width: 312px; padding: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }
+  .actions-panel button svg { width: 18px; height: 18px; flex: 0 0 18px; }
+  .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 86px); }
+  .is-walk .nest-heading h1 { font-size: 18px; }
+  .spot-picker { margin-top: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .enter-btn,
-  .exit-btn {
-    transition-duration: 0.15s;
-  }
+  .nest-icon:not(:disabled):hover,
+  .nest-icon:not(:disabled):active { transform: none; }
+  .loading-mark { animation: none; }
+  .nest-icon, .nest-tooltip, .view-switch button { transition: none; }
 }
 </style>

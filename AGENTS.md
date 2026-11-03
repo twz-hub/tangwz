@@ -99,6 +99,25 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 时钟主显示时分、较小秒数，等宽数字和固定高度避免跳位，`.clock` 文本仍是完整 `HH:MM:SS`。设备列表使用同一玻璃面板内的分隔行，不添加内嵌卡片。
 - `prefers-reduced-motion` 需覆盖 `:hover` / `:focus-visible` / `:active` 的相同优先级选择器，包括子头像与箭头。个人导航采用最小高度，长姓名可换行撑高，不遮挡下方内容。
 
+## 小窝模块
+
+- `/nest` 保持独立懒加载，Three.js 场景在 `src/nest/`，界面在 `NestView.vue`。保留全站星空，微缩庭院与两面墙剖面室内不套卡片；配色以灰绿、陶红、浅木、低饱和床品互相平衡。
+- 旋转和双指缩放统一使用 `OrbitControls`，不要重复手写轨道控制。镜头按画布宽高比拟合几何，重置前先清除惯性；第二个触点取消点击候选，拖动不能误触家具。
+- 室内全景使用近景取景，桌面工具横排以增加场景面积；全景模式窄屏保留完整房间。画布优先 2~2.5 倍采样，受 800 万像素和 GPU 纹理尺寸上限约束；方向光阴影桌面 4096、触屏 2048，材质过滤不超过设备支持值。
+- `进屋` 进入全屏人物视线高度的漫游，`全景` 保留剖面模型；`walkthrough.ts` 复用 OrbitControls 环顾并固定眼位置，WASD/触摸方向控件移动时用家具 Box3 转二维边界做碰撞检测。漫游显示补齐的前墙、右墙和天花，沙发正对电视，猫独立使用 `cat` 交互；`sofa` 表示入座，起身先移入前方通道。
+- `spot=null` 表示自由走动，地点菜单仍可重新前往上一站。视角过渡、浏览器失焦/隐藏和卸载均须清除移动状态；漫游缩放调 FOV，窗口缩放不重置行走位置。`tests/nest-walkthrough.test.mjs` 覆盖边界、穿透、旋转卡住和起身回归。
+- 起步/换向按时间积分，松开输入立即停止水平位移；起身只平滑改变高度。眼位 OrbitControls 距离约束需保留浮点容差，避免固定最小/最大距离导致静止时不断触发 `change`。同一地点重复互动不重播镜头过渡。
+- 茶杯、手账和窗帘可点击模型或使用独立的更多互动菜单；菜单须支持焦点、Escape 和窄横屏。手账与窗帘状态由场景回调同步，动画子树统一标记 `userData.dynamic`，不得混入静态合批。
+- `batch-static.ts` 仅合并同材质、同交互和同阴影标记的静态不透明叶子 Mesh；保留隐藏分组、动态分组、实例化模型和自定义阴影。共享几何最后一个引用释放后才可 dispose，批处理回归见 `tests/nest-batch-static.test.mjs`。
+- 进出屋由场景 `onState` 回调同步 `phase`，禁止用 UI 固定定时器猜测动画完成。控件提供键盘焦点、提示、灯光状态和触屏入口，短横屏将工具移至右侧。
+- 实时响应 reduced-motion，隐藏页面暂停帧循环，卸载释放 controls、监听器、几何、材质、纹理和阴影资源；WebGL 初始化失败或 context lost 提供新画布重试。阴影使用当前 Three.js 的 `PCFShadowMap`。
+- 阴影按实际物件变换失效并限频刷新，固定陈设复用缓存，reduced-motion 下静止物件不反复重绘阴影。卸载另须 dispose `InstancedMesh` 及去重后的全部 `decor.tvMaps`，包括未曾显示的频道贴图。
+- `enhanced-scene.ts` 是叠加在 `scene.ts` 之上的表现层，不得覆写主循环算出的猫的姿态：主循环每帧重算 `cat.scale.y`、`catTail.rotation.z`、`catPaw.rotation.*`，故这些量只能叠加；主循环不碰 `rotation.y/x`，故这些量必须赋值，否则会逐帧累积。回到 `idle` 时需把独占的姿态归零。
+- 交互提示标记按 `userData.kind` 去重，每个种类只保留一个锚点，避免猫身上十几块部件各挂一个光点；锚点需沿父链判断可见性，远景时室内组整体隐藏会连带隐藏标记。火焰标记要挂在带 `kind: 'fire'` 的 `decor.fireHit` 上，`fireGroup` 本身没有交互标记。
+- `device-detection.ts` 按设备能力选 low/medium/high 档位，`AdaptivePerformanceGovernor` 连续多帧低于阈值才逐级降级且不自动升级。`resource-manager.ts` 的 `TrackedResources` 按引用去重并一次性释放全部几何、材质与纹理，见 `tests/nest-resource-manager.test.mjs`。
+- `src/nest/` 内部相对导入一律带 `.ts` 扩展名（`tsconfig` 已开 `allowImportingTsExtensions`），否则 Node 的 ESM 解析器无法直接加载模块做测试。Node 的类型剥离不支持构造函数参数属性，字段须显式声明并赋值。
+- 修改后除了构建，需检查庭院和屋内的桌面、窄屏、横屏截图及非空画布像素，并验证缩放方向、还原、电视、灯光、双指防误触、减少动态效果和离页清理。
+
 ## 已知边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。
