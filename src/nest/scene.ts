@@ -437,7 +437,17 @@ activate(kind: NestInteraction): void {
     if (this.view !== 'inside' && this.transition?.target !== 'inside') return
     if (this.transition) { this.pendingInteraction = kind; return }    if (kind === 'lamp') this.lightsOn = !this.lightsOn
     if (kind === 'sofa') { this.visit('sofa'); this.feedback = '在沙发上坐一会儿' }
-    if (kind === 'bed') { this.visit('bed'); this.feedback = '躺在柔软的床上' }
+    if (kind === 'bed') {
+      if (this.walk.isLying) {
+        // 已经躺着，起身到床边
+        this.visit('window')
+        this.feedback = '起身了'
+      } else {
+        // 站着，躺下
+        this.visit('bed')
+        this.feedback = '躺在柔软的床上'
+      }
+    }
     if (kind === 'cat') { this.activity.cat = 2.4; this.feedback = '猫咪蹭了蹭你的手' }
     if (kind === 'fire') this.activity.fire = 1.1
     if (kind === 'yarn') { this.activity.yarn = 1.6; this.activity.cat = 1.5 }

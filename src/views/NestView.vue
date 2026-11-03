@@ -82,7 +82,12 @@ const heldPointers = new Map<number, Direction>()
 function joystickDown(event: PointerEvent): void {
   if (busy.value || !walking.value || event.button !== 0) return
   event.preventDefault()
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  const target = event.currentTarget as HTMLElement
+  try {
+    target.setPointerCapture(event.pointerId)
+  } catch {
+    // setPointerCapture 在指针 ID 无活跃指针时抛 NotFoundError，静默处理
+  }
   joystickPointerId = event.pointerId
   updateJoystick(event)
 }
