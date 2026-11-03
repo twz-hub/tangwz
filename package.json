@@ -15,7 +15,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler pages deploy dist --project-name tangwz --force --commit-dirty=true",
-    "deploy:api": "wrangler deploy --config worker/wrangler.jsonc"
+    "deploy:api": "wrangler deploy --config worker/wrangler.jsonc",
+    "test:visual": "node scripts/nest-visual.mjs",
+    "test:visual:update": "node scripts/nest-visual.mjs --update"
   },
   "dependencies": {
     "@fontsource/pacifico": "^5.3.0",
