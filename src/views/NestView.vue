@@ -37,14 +37,6 @@ const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'bed', label: '床上' },
   { value: 'garden', label: '院子里' },
 ]
-const directions = [
-  { id: 'forward', label: '向前走', forward: 1, sideways: 0, turn: 0 },
-  { id: 'left', label: '向左走', forward: 0, sideways: -1, turn: -90 },
-  { id: 'backward', label: '向后走', forward: -1, sideways: 0, turn: 180 },
-  { id: 'right', label: '向右走', forward: 0, sideways: 1, turn: 90 },
-] as const
-type Direction = typeof directions[number]
-const activeDirections = ref<string[]>([])
 const joystickRef = ref<HTMLElement | null>(null)
 const joystickX = ref(0)
 const joystickY = ref(0)
@@ -77,7 +69,6 @@ let observer: ResizeObserver | null = null
 let disposed = false
 let readyFrame = 0
 const heldKeys = new Set<string>()
-const heldPointers = new Map<number, Direction>()
 
 function joystickDown(event: PointerEvent): void {
   if (busy.value || !walking.value || event.button !== 0) return
@@ -102,8 +93,9 @@ function updateJoystick(event: PointerEvent): void {
     const angle = Math.atan2(y, x)
     joystickX.value = Math.cos(angle) * ratio * JOYSTICK_RADIUS
     joystickY.value = Math.sin(angle) * ratio * JOYSTICK_RADIUS
-    const forward = Math.cos(angle) * ratio
-    const sideways = Math.sin(angle) * ratio
+    // 修正轴向：x=sideways（左右），-y=forward（前后，屏幕Y轴向下）
+    const sideways = Math.cos(angle) * ratio
+    const forward = -Math.sin(angle) * ratio
     scene?.setMovement(forward, sideways)
   }
 }
@@ -124,27 +116,14 @@ function joystickUp(event: PointerEvent): void {
 function syncMovement(): void {
   let forward = Number(heldKeys.has('KeyW')) - Number(heldKeys.has('KeyS'))
   let sideways = Number(heldKeys.has('KeyD')) - Number(heldKeys.has('KeyA'))
-  const active = new Set<string>()
-  for (const direction of heldPointers.values()) {
-    forward += direction.forward
-    sideways += direction.sideways
-    active.add(direction.id)
-  }
-  if (heldKeys.has('KeyW')) active.add('forward')
-  if (heldKeys.has('KeyS')) active.add('backward')
-  if (heldKeys.has('KeyA')) active.add('left')
-  if (heldKeys.has('KeyD')) active.add('right')
-  activeDirections.value = [...active]
   scene?.setMovement(Math.max(-1, Math.min(1, forward)), Math.max(-1, Math.min(1, sideways)))
 }
 
 function stopMoving(): void {
   heldKeys.clear()
-  heldPointers.clear()
   joystickPointerId = null
   joystickX.value = 0
   joystickY.value = 0
-  activeDirections.value = []
   scene?.stopMoving()
 }
 
@@ -242,7 +221,7 @@ async function initialize(): Promise<void> {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       (next) => {
         if (next.phase !== 'inside') actionsOpen.value = false
-        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || heldPointers.size || joystickPointerId !== null)) stopMoving()
+        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
       },

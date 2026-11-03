@@ -39,3 +39,4 @@ output/
 /shots/
 # 视觉回归的当前图（基线要入库，当前图不入库）
 tests/visual/current/
+.tmp/

@@ -77,7 +77,11 @@ function onPointerDown(event: PointerEvent): void {
   }
   gesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() }
   const surface = event.currentTarget as HTMLElement
-  surface.setPointerCapture(event.pointerId)
+  try {
+    surface.setPointerCapture(event.pointerId)
+  } catch {
+    // setPointerCapture 在指针 ID 无活跃指针时抛 NotFoundError，静默处理
+  }
 }
 
 function onPointerUp(event: PointerEvent): void {

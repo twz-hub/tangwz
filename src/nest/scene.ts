@@ -424,7 +424,7 @@ activate(kind: NestInteraction): void {
         return
       }
       if (this.view === 'inside' && !this.transition) {
-        this.visit('garden')
+        this.leaveNest()
         this.feedback = '走出房间,来到院子里'
         this.feedbackTime = 2.8
         this.emitState()
@@ -455,7 +455,10 @@ activate(kind: NestInteraction): void {
     if (kind === 'tea' && this.activity.tea === 0) this.activity.tea = 3.2
     if (kind === 'book') this.bookOpen = !this.bookOpen
     if (kind === 'curtain') this.curtainsOpen = !this.curtainsOpen
-    if (kind === 'tv') this.feedback = ['电视已关闭', '暖色放映', '山间暮色'][this.tvChannel]!
+    if (kind === 'tv') {
+      this.tvChannel = (this.tvChannel + 1) % TV_CHANNELS.length
+      this.feedback = ['电视已关闭', '暖色放映', '山间暮色'][this.tvChannel]!
+    }
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
     if (kind === 'fire') this.feedback = '炉火更暖了'
     if (kind === 'yarn') this.feedback = '猫咪注意到了毛线球'
