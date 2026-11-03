@@ -142,7 +142,12 @@ function changeView(view: 'far' | 'overview' | 'walk'): void {
 
 function visit(event: Event): void {
   stopMoving()
-  scene?.visit((event.target as HTMLSelectElement).value as NestSpot)
+  const spot = (event.target as HTMLSelectElement).value as NestSpot
+  if (spot === 'garden') {
+    scene?.leaveNest()
+  } else {
+    scene?.visit(spot)
+  }
 }
 
 function petCat(): void {
