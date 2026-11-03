@@ -98,6 +98,29 @@ for (const event of client.events) {
   }
 }
 
+// 场景按需渲染（rAF + requestRender），headless 后台标签页里 rAF 被节流，
+// Page.captureScreenshot 会截到上一帧残留的旧画面。
+// 截图前主动请求一次渲染并等它落地，否则视觉验证全部失真。
+if (outPath && outPath !== '-') {
+  const forced = await client.send('Runtime.evaluate', {
+    expression: `(() => {
+      const s = window.__nest
+      if (!s) return 'no hook'
+      const nest = s.nest ?? s
+      const r = nest.renderer
+      if (!r) return 'no renderer'
+      r.render(nest.getScene(), nest.getCamera())
+      return 'rendered'
+    })()`,
+    returnByValue: true,
+  }).catch(() => null)
+  if (forced?.result?.value && forced.result.value !== 'rendered') {
+    consoleErrors.push(`force-render: ${forced.result.value}`)
+  }
+  // 给 WebGL 一帧时间提交
+  await new Promise((r) => setTimeout(r, 300))
+}
+
 let bytes = 0
 if (outPath && outPath !== '-') {
   const shot = await client.send('Page.captureScreenshot', { format: 'png' })

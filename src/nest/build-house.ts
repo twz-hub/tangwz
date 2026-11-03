@@ -91,13 +91,24 @@ export function buildHouse(): HouseScene {
   gableShape.lineTo(1.38, 1.25)
   gableShape.lineTo(0, 2.1)
   gableShape.closePath()
+  // 山墙用 ShapeGeometry 贴在墙面前方，这样能直接复用壁板贴图；
+  // 挤出体的侧壁 UV 不适合贴壁板，远看会是一块纯色。
   const gable = new THREE.Mesh(
+    new THREE.ShapeGeometry(gableShape),
+    new THREE.MeshStandardMaterial({ map: siding, color: 0xffffff, roughness: 0.93 }),
+  )
+  gable.position.z = 0.9
+  gable.castShadow = false
+  gable.receiveShadow = true
+  g.add(gable)
+  // 山墙侧面（从侧面看时是一堵墙），保留一个纯色薄板即可
+  const gableSide = new THREE.Mesh(
     new THREE.ExtrudeGeometry(gableShape, { depth: 2.5, bevelEnabled: false }),
     new THREE.MeshStandardMaterial({ color: 0x819d90, roughness: 0.93 }),
   )
-  gable.position.z = -1.6
-  gable.castShadow = true
-  g.add(gable)
+  gableSide.position.z = -1.6
+  gableSide.castShadow = true
+  g.add(gableSide)
 
   for (const x of [-1.4, 1.4]) {
     const corner = block(0.08, 2.07, 0.07, trim)
@@ -117,16 +128,16 @@ export function buildHouse(): HouseScene {
     g.add(plane)
     // 立体瓦垄：沿坡向排一列列小瓦条。贴图远看会被 mipmap 抹平，
     // 这些几何在任何距离都能给出屋面的立体感。
-    // 瓦条沿屋面法线方向抬起一点，紧贴斜面而不是浮在空中。
-    const tileCourses = 8
-    const tilesPerCourse = 13
+    // 数量控制在每侧 6 垄 × 9 片：再多也看不出来，却会让几何量和阴影 pass 翻倍。
+    const tileCourses = 6
+    const tilesPerCourse = 9
     for (let c = 1; c < tileCourses; c++) {
       const fraction = c / tileCourses
       const along = 1.65 * fraction
       for (let t = 0; t < tilesPerCourse; t++) {
         const z = -1.82 + (t + (c % 2) * 0.5) * (2.94 / tilesPerCourse)
         if (z > 1.12 || z < -1.82) continue
-        const shingleTile = block(0.15, 0.035, 0.16, roofSeam)
+        const shingleTile = block(0.17, 0.035, 0.24, roofSeam)
         // 屋面沿坡向下降，瓦条跟着下降；再沿法线抬起 0.05 让它压在屋面上
         const rise = 0.052
         shingleTile.position.set(
@@ -135,7 +146,6 @@ export function buildHouse(): HouseScene {
           z,
         )
         shingleTile.rotation.z = -side * roofAngle
-        shingleTile.castShadow = true
         g.add(shingleTile)
       }
     }
@@ -295,15 +305,23 @@ export function buildHouse(): HouseScene {
   g.add(mat)
 
   // --- 窗台花箱：两扇前窗各挂一箱花草 ---
+  // 花箱挂在窗框外侧（z 更大）而不是压在玻璃上，
+  // 窗玻璃在 z=0.935，箱体厚 0.19，中心要 >= 0.935+0.095 才不会穿插。
   const planterBox = new THREE.MeshStandardMaterial({ color: 0xb0795f, roughness: 0.93 })
   for (const x of [-0.92, 0.92]) {
     const flowerBox = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.15, 0.19, 2, 0.02), planterBox)
-    flowerBox.position.set(x, 0.0, 1.02)
+    flowerBox.position.set(x, -0.01, 1.13)
     flowerBox.castShadow = true
     g.add(flowerBox)
+    // 托架，让箱子看起来真的挂在墙上
+    for (const dx of [-0.24, 0.24]) {
+      const bracket = block(0.035, 0.05, 0.14, trim)
+      bracket.position.set(x + dx, -0.1, 1.06)
+      g.add(bracket)
+    }
     for (let i = 0; i < 5; i++) {
       const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), greenery)
-      leaf.position.set(x - 0.24 + i * 0.12, 0.09, 1.02)
+      leaf.position.set(x - 0.24 + i * 0.12, 0.08, 1.13)
       leaf.scale.set(1, 0.85, 0.85)
       g.add(leaf)
     }
@@ -312,7 +330,7 @@ export function buildHouse(): HouseScene {
     for (let i = 0; i < 4; i++) {
       const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.034, 1),
         new THREE.MeshStandardMaterial({ color: petalColors[i % petalColors.length], roughness: 0.78 }))
-      bloom.position.set(x - 0.18 + i * 0.12, 0.155, 1.02 + (i % 2) * 0.03)
+      bloom.position.set(x - 0.18 + i * 0.12, 0.145, 1.13 + (i % 2) * 0.03)
       g.add(bloom)
     }
   }

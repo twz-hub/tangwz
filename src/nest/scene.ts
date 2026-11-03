@@ -54,6 +54,10 @@ export class NestScene {
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
   private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
+  // 室内专用的顶部柔光。庭院的主光是从室外斜射进来的，
+  // 到了室内只剩背光面，家具会黑成一团轮廓；这盏灯从天花板上方向下打，
+  // 把室内的整体照度拉起来，同时只在室内开启，不影响户外的明暗对比。
+  private indoorTop = new THREE.PointLight(0xfff2df, 0, 11, 2)
   private view: View = 'far'
   private mode: NestMode = 'overview'
   private spot: NestSpot | null = 'entry'
@@ -125,7 +129,8 @@ export class NestScene {
     this.key.shadow.bias = -0.0003
     this.key.shadow.normalBias = 0.025
     this.fill.position.set(7, 5, -2)
-    this.scene.add(this.hemi, this.key, this.fill)
+    this.indoorTop.position.set(0, 2.95, 0)
+    this.scene.add(this.hemi, this.key, this.fill, this.indoorTop)
 
     this.house = buildHouse()
     this.room = buildRoom()
@@ -236,10 +241,16 @@ export class NestScene {
     this.house.group.visible = view === 'far'
     this.room.group.visible = view === 'inside'
     this.room.enclosure.visible = view === 'inside' && mode === 'walk'
-    this.scene.background = view === 'inside' && mode === 'walk' ? new THREE.Color(0xb6c5bf) : null
-    this.hemi.intensity = view === 'inside' ? 0.98 : 1.12
-    this.key.intensity = view === 'inside' ? 1.68 : 2.02
-    this.fill.intensity = view === 'inside' ? 0.84 : 0.98
+    // 室内一定要给背景色。overview 模式下没有围墙和天花板，
+    // 背景若是 null 就会透出页面的深色底色，整间屋子看着像蒙了层灰。
+    this.scene.background = view === 'inside'
+      ? new THREE.Color(mode === 'walk' ? 0xb6c5bf : 0x6d7a74)
+      : null
+    this.hemi.intensity = view === 'inside' ? 1.34 : 1.12
+    this.key.intensity = view === 'inside' ? 1.32 : 2.02
+    this.fill.intensity = view === 'inside' ? 0.72 : 0.98
+    // 室内顶部柔光只在室内打开，户外完全关掉以保持原有的明暗对比。
+    this.indoorTop.intensity = view === 'inside' ? 2.6 : 0
     this.resetView()
     this.refreshShadows()
   }
