@@ -107,8 +107,8 @@ export class RoomWalkthrough {
       this.seated = false
     }
     if (this.lying) {
-      // Stand up from lying position - move to beside the bed (south side, clear of collision box)
-      this.delta.set(3.2 - this.camera.position.x, 0, -0.8 - this.camera.position.z)
+      // Stand up from lying position - move to window side (completely clear of bed collision box)
+      this.delta.set(1.55 - this.camera.position.x, 0, -1.05 - this.camera.position.z)
       this.translate(this.delta)
       this.lying = false
     }
