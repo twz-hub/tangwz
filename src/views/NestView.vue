@@ -27,7 +27,7 @@ const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
   tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
-  bed: '躺在床上', swing: '荡秋千',
+  bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪',
 }
 const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
@@ -63,6 +63,7 @@ const icons = {
   curtain: 'M2 3h20v2h-1v16h-7l-2-7-2 7H3V5H2V3zm3 2v14h3.5L11 10V5H5zm8 0v5l2.5 9H19V5h-6z',
   gardenLight: 'M9 21h6v-1H9v1zm3-20a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3.26A7 7 0 0 0 12 1zm2.85 11.1-.85.6V16h-4v-3.3l-.85-.6A5 5 0 1 1 14.85 12.1z',
   chime: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
+  bowl: 'M6 20h12c1.1 0 2-.9 2-2v-2H4v2c0 1.1.9 2 2 2zm12-11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM4 7c-1.1 0-2 .9-2 2 0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2zm14 7H6c-1.1 0-2 .9-2 2v2h16v-2c0-1.1-.9-2-2-2z',
 }
 
 let scene: EnhancedNestScene | null = null
@@ -467,6 +468,10 @@ onBeforeUnmount(() => {
           <button class="nest-icon" type="button" aria-label="摸摸猫" :disabled="busy" @click="petCat">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.heart" /></svg>
             <span class="nest-tooltip">摸摸猫</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="喂猫咪" :disabled="busy" @click="scene?.activate('feed')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bowl" /></svg>
+            <span class="nest-tooltip">喂猫咪</span>
           </button>
           <button class="nest-icon" type="button" aria-label="添一把火" :disabled="busy" @click="scene?.activate('fire')">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>

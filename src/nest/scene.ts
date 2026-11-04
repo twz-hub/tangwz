@@ -8,7 +8,7 @@ import { batchStaticMeshes } from './batch-static.ts'
 import { RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed'
 export type NestMode = 'overview' | 'walk'
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
@@ -74,12 +74,16 @@ export class NestScene {
   private pointer = new THREE.Vector2()
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
   private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0 }
+  private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
   private curtainsOpen = true
   private curtainProgress = 0
   private teaRest = new THREE.Vector3()
   private pendingInteraction: NestInteraction | null = null
   private catAttention = 0
+  /** 猫咪交互时的心情，驱动不同的动画行为 */
+  // @ts-ignore - 用于增强场景
+  private catInteractionMood: 'calm' | 'curious' | 'affectionate' | 'playful' | null = null
   private fovTarget = 68
   private shadowElapsed = 0
   private shadowsDirty = false
@@ -255,11 +259,13 @@ export class NestScene {
     this.scene.background = view === 'inside'
       ? new THREE.Color(mode === 'walk' ? 0xb6c5bf : 0x6d7a74)
       : null
-    this.hemi.intensity = view === 'inside' ? 1.34 : 1.12
-    this.key.intensity = view === 'inside' ? 1.32 : 2.02
-    this.fill.intensity = view === 'inside' ? 0.72 : 0.98
+    // 窗帘打开时月光透进来，室内变亮；拉上时只有灯光，相对暗一些
+    const curtainFactor = this.curtainsOpen ? 1.25 : 0.85
+    this.hemi.intensity = (view === 'inside' ? 1.34 : 1.12) * curtainFactor
+    this.key.intensity = (view === 'inside' ? 1.32 : 2.02) * curtainFactor
+    this.fill.intensity = (view === 'inside' ? 0.72 : 0.98) * curtainFactor
     // 室内顶部柔光只在室内打开，户外完全关掉以保持原有的明暗对比。
-    this.indoorTop.intensity = view === 'inside' ? 2.6 : 0
+    this.indoorTop.intensity = (view === 'inside' ? 2.6 : 0) * curtainFactor
     this.resetView()
     this.refreshShadows()
   }
@@ -453,9 +459,38 @@ activate(kind: NestInteraction): void {
         this.feedback = '躺在柔软的床上'
       }
     }
-    if (kind === 'cat') { this.activity.cat = 2.4; this.feedback = '猫咪蹭了蹭你的手' }
-    if (kind === 'fire') this.activity.fire = 1.1
-    if (kind === 'yarn') { this.activity.yarn = 1.6; this.activity.cat = 1.5 }
+    if (kind === 'cat') {
+      this.activity.cat = 2.4
+      // 摸猫时有不同反应：平静时蹭手，好奇时抬头看，亲密时打滚
+      const reactions = [
+        { text: '猫咪蹭了蹭你的手', mood: 'calm' as const },
+        { text: '猫咪抬起头看了看你', mood: 'curious' as const },
+        { text: '猫咪在你手上打了个滚', mood: 'affectionate' as const },
+      ]
+      const reaction = reactions[Math.floor(Math.random() * reactions.length)]!
+      this.feedback = reaction.text
+      this.catInteractionMood = reaction.mood
+    }
+    if (kind === 'fire') {
+      this.activity.fire = 1.1
+      // 多次添火时火焰更猛烈，最多 3 倍强度
+      this.fireIntensity = Math.min(3, this.fireIntensity + 0.6)
+      this.feedback = this.fireIntensity > 2.2 ? '炉火熊熊燃烧' : this.fireIntensity > 1.6 ? '炉火变旺了' : '炉火更暖了'
+    }
+    if (kind === 'yarn') {
+      this.activity.yarn = 1.6
+      this.activity.cat = 2.2
+      // 逗猫时猫咪会更兴奋，更可能去扑
+      this.feedback = '猫咪的眼睛跟着毛线球转'
+      this.catInteractionMood = 'playful'
+    }
+    if (kind === 'feed') {
+      this.activity.cat = 2.8
+      // 喂食时猫咪会低头吃食物，显得很满足
+      const feedReactions = ['猫咪吃得香喷喷', '小猫咪一边吃一边满足地叫', '猫咪摇着尾巴享受食物']
+      this.feedback = feedReactions[Math.floor(Math.random() * feedReactions.length)]!
+      this.catInteractionMood = 'calm'
+    }
     if (kind === 'art') this.activity.art = 1.2
     if (kind === 'tea' && this.activity.tea === 0) this.activity.tea = 3.2
     if (kind === 'book') this.bookOpen = !this.bookOpen
@@ -724,6 +759,10 @@ activate(kind: NestInteraction): void {
     for (const key of Object.keys(this.activity) as Array<keyof typeof this.activity>) {
       this.activity[key] = Math.max(0, this.activity[key] - dt)
     }
+    // 火焰强度随时间衰减，没有新的火焰添加时逐渐回到基础
+    if (this.activity.fire <= 0) {
+      this.fireIntensity = THREE.MathUtils.damp(this.fireIntensity, 1, 0.8, dt)
+    }
     const chimeTime = 3.8 - this.activity.chime
     const chimeStrength = motion && this.view === 'far' ? this.activity.chime / 3.8 : 0
     const chimeAngle = Math.sin(chimeTime * 8) * chimeStrength * 0.17
@@ -835,11 +874,12 @@ activate(kind: NestInteraction): void {
     this.decor.dust.visible = motion
     this.decor.dust.rotation.y = t * 0.012
     const flare = motion && this.activity.fire > 0 ? 1 + Math.sin(this.activity.fire * Math.PI / 1.1) * 0.22 : 1
-    this.decor.fireLight.intensity = (1.35 + (motion ? Math.sin(t * 4.5) * 0.09 : 0)) * flare
-    ;(this.decor.firePatch.material as THREE.MeshBasicMaterial).opacity = 0.18 * flare
+    const fireIntensityMultiplier = this.fireIntensity // 火焰强度倍数
+    this.decor.fireLight.intensity = (1.35 + (motion ? Math.sin(t * 4.5) * 0.09 : 0)) * flare * fireIntensityMultiplier
+    ;(this.decor.firePatch.material as THREE.MeshBasicMaterial).opacity = 0.18 * flare * fireIntensityMultiplier
     this.decor.firePlanes.forEach((sprite, index) => {
       sprite.userData.restHeight ??= sprite.scale.y
-      sprite.scale.y = Number(sprite.userData.restHeight) * flare * (1 + (motion ? Math.sin(t * 5 + index) * 0.07 : 0))
+      sprite.scale.y = Number(sprite.userData.restHeight) * flare * fireIntensityMultiplier * (1 + (motion ? Math.sin(t * 5 + index) * 0.07 : 0))
     })
     const channel = TV_CHANNELS[this.tvChannel]!
     // Animate the source material so clearing hover keeps the current channel and light state.

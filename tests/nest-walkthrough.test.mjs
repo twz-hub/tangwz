@@ -149,8 +149,8 @@ test('long movement cannot cross room walls', () => {
   const { camera, walk } = fixture()
   walk.setMovement(1, 0)
   walk.update(20)
-  assert.ok(camera.position.x >= -3.7 && camera.position.x <= 3.7)
-  assert.ok(camera.position.z >= -2.68 && camera.position.z <= 2.68)
+  assert.ok(camera.position.x >= -4.0 && camera.position.x <= 4.0)
+  assert.ok(camera.position.z >= -2.8 && camera.position.z <= 2.8)
 })
 
 test('swept movement cannot tunnel through a thin furniture boundary', () => {

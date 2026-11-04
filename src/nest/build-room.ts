@@ -128,7 +128,22 @@ export function buildRoom(): RoomCore {
   const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), mat(0x717d76, 0.4))
   doorKnob.position.set(1.45, 1.06, 2.865)
   enclosure.add(doorKnob)
-  enclosure.traverse((object) => {
+
+  // 门上方的小窗户——透过它看到外面的院子
+  const doorWindow = new THREE.Mesh(
+    new RoundedBoxGeometry(0.6, 0.4, 0.08, 2, 0.015),
+    new THREE.MeshStandardMaterial({
+      color: 0x8ba19f,
+      roughness: 0.15,
+      metalness: 0.05,
+      emissive: 0x1a3a38,
+      emissiveIntensity: 0.3,
+    }),
+  )
+  doorWindow.position.set(1.1, 2.0, 2.87)
+  doorWindow.userData = { interactive: true, kind: 'door', dynamic: false }
+  enclosure.add(doorWindow)
+enclosure.traverse((object) => {
     if (object instanceof THREE.Mesh) object.receiveShadow = true
   })
   g.add(enclosure)
