@@ -46,6 +46,15 @@ interface CatAction {
   duration: number
 }
 
+type CatInteractionMood = 'calm' | 'curious' | 'affectionate' | 'playful'
+
+const CAT_INTERACTION_BEHAVIORS: Record<CatInteractionMood, CatBehavior> = {
+  calm: 'groom',
+  curious: 'lookAround',
+  affectionate: 'stretch',
+  playful: 'play',
+}
+
 const DEFAULT_CONFIG: EnhancedSceneConfig = {
   enhancedFurniture: true,
   interactiveItems: true,
@@ -395,8 +404,16 @@ export class EnhancedNestScene {
   private updateCat(dt: number): void {
     if (!this.config.enhancedCatAnimation) return
     const room = this.nest.getRoom()
-    this.catTimer -= dt
-    if (this.catTimer <= 0) {
+    const interactionMood = this.nest.consumeCatInteractionMood()
+    if (interactionMood) {
+      this.catBehavior = CAT_INTERACTION_BEHAVIORS[interactionMood]
+      this.catMood = interactionMood
+      this.catTimer = 2.4
+      this.catBlend = 0
+    } else {
+      this.catTimer -= dt
+    }
+    if (!interactionMood && this.catTimer <= 0) {
       const action = CAT_ACTIONS[Math.floor(Math.random() * CAT_ACTIONS.length)]!
       this.catBehavior = action.behavior
       this.catMood = action.mood
@@ -478,4 +495,8 @@ export function applyCatPose(
       break
     }
   }
+}
+
+export function catBehaviorForMood(mood: CatInteractionMood): CatBehavior {
+  return CAT_INTERACTION_BEHAVIORS[mood]
 }

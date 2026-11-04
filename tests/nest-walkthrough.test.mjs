@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
+import { resolveVisitRequest, RoomWalkthrough } from '../src/nest/walkthrough.ts'
 
 function fixture(obstacles = []) {
   const camera = new THREE.PerspectiveCamera(36, 1.6, 0.1, 100)
@@ -20,6 +20,30 @@ function advance(walk, seconds, fps) {
     elapsed += dt
   }
 }
+
+test('rapid visit requests during one transition preserve the last selected station', () => {
+  let transitionSpot = 'entry'
+  let queuedSpot = null
+  for (const spot of ['sofa', 'window', 'bed']) {
+    const result = resolveVisitRequest(true, transitionSpot, spot)
+    transitionSpot = result.transitionSpot
+    queuedSpot = result.queuedSpot
+  }
+  assert.equal(transitionSpot, 'entry')
+  assert.equal(queuedSpot, 'bed')
+})
+
+test('visit requests before the camera switches coalesce into the active transition', () => {
+  let transitionSpot = 'entry'
+  let queuedSpot = null
+  for (const spot of ['sofa', 'window', 'bed']) {
+    const result = resolveVisitRequest(false, transitionSpot, spot)
+    transitionSpot = result.transitionSpot
+    queuedSpot = result.queuedSpot
+  }
+  assert.equal(transitionSpot, 'bed')
+  assert.equal(queuedSpot, null)
+})
 
 test('entry is inside the room at eye level with free look, not a distant orbit', () => {
   const { camera, controls } = fixture()

@@ -23,6 +23,7 @@ const state = ref<NestState>({
 const busy = computed(() => state.value.phase === 'entering' || state.value.phase === 'leaving')
 const inside = computed(() => settledInside.value)
 const walking = computed(() => inside.value && state.value.mode === 'walk')
+const roomActionsEnabled = computed(() => walking.value && state.value.phase !== 'leaving')
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
@@ -63,6 +64,7 @@ const icons = {
   curtain: 'M2 3h20v2h-1v16h-7l-2-7-2 7H3V5H2V3zm3 2v14h3.5L11 10V5H5zm8 0v5l2.5 9H19V5h-6z',
   gardenLight: 'M9 21h6v-1H9v1zm3-20a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3.26A7 7 0 0 0 12 1zm2.85 11.1-.85.6V16h-4v-3.3l-.85-.6A5 5 0 1 1 14.85 12.1z',
   chime: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
+  swing: 'M3 3h2v18H3V3zm16 0h2v18h-2V3zM5 6h14v2H5V6zm4 2h2v7a1 1 0 0 0 2 0V8h2v7a3 3 0 0 1-6 0V8zM6 17h12v2H6v-2z',
   bowl: 'M6 20h12c1.1 0 2-.9 2-2v-2H4v2c0 1.1.9 2 2 2zm12-11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM4 7c-1.1 0-2 .9-2 2 0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2zm14 7H6c-1.1 0-2 .9-2 2v2h16v-2c0-1.1-.9-2-2-2z',
 }
 
@@ -154,7 +156,7 @@ function visit(event: Event): void {
 
 function petCat(): void {
   stopMoving()
-  if (walking.value) scene?.visit('cat')
+  if (walking.value && !state.value.lying) scene?.visit('cat')
   scene?.activate('cat')
 }
 
@@ -347,7 +349,7 @@ onBeforeUnmount(() => {
       <div class="nest-heading">
         <h1>我们的小窝</h1>
         <div v-if="walking" class="spot-picker">
-          <select aria-label="室内位置" :value="state.spot ?? ''" :disabled="busy" @change="visit">
+          <select aria-label="室内位置" :value="state.spot ?? ''" :disabled="!roomActionsEnabled" @change="visit">
             <option v-if="state.spot === null" value="" disabled>当前位置</option>
             <option v-for="spot in spots" :key="spot.value" :value="spot.value">{{ spot.label }}</option>
           </select>
@@ -453,31 +455,35 @@ onBeforeUnmount(() => {
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.chime" /></svg>
             <span class="nest-tooltip">轻碰风铃</span>
           </button>
+          <button class="nest-icon" type="button" aria-label="荡秋千" :disabled="busy || inside" @click="scene?.activate('swing')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.swing" /></svg>
+            <span class="nest-tooltip">荡秋千</span>
+          </button>
           <span class="tool-divider" aria-hidden="true"></span>
         </div>
         <div v-if="inside" class="room-tools" role="group" aria-label="小窝互动">
-          <button class="nest-icon" type="button" :aria-label="`切换电视：${channelNames[state.tvChannel]}`" :disabled="busy" @click="scene?.activate('tv')">
+          <button class="nest-icon" type="button" :aria-label="`切换电视：${channelNames[state.tvChannel]}`" :disabled="!roomActionsEnabled" @click="scene?.activate('tv')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tv" /></svg>
             <span class="nest-tooltip">{{ channelNames[state.tvChannel] }}</span>
             <span class="state-dot" :class="{ 'is-on': state.tvChannel > 0 }" aria-hidden="true"></span>
           </button>
-          <button class="nest-icon" type="button" aria-label="落地灯" :aria-pressed="state.lightsOn" :disabled="busy" @click="scene?.activate('lamp')">
+          <button class="nest-icon" type="button" aria-label="落地灯" :aria-pressed="state.lightsOn" :disabled="!roomActionsEnabled" @click="scene?.activate('lamp')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.lamp" /></svg>
             <span class="nest-tooltip">{{ state.lightsOn ? '关灯' : '开灯' }}</span>
           </button>
-          <button class="nest-icon" type="button" aria-label="摸摸猫" :disabled="busy" @click="petCat">
+          <button class="nest-icon" type="button" aria-label="摸摸猫" :disabled="!roomActionsEnabled" @click="petCat">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.heart" /></svg>
             <span class="nest-tooltip">摸摸猫</span>
           </button>
-          <button class="nest-icon" type="button" aria-label="喂猫咪" :disabled="busy" @click="scene?.activate('feed')">
+          <button class="nest-icon" type="button" aria-label="喂猫咪" :disabled="!roomActionsEnabled" @click="scene?.activate('feed')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bowl" /></svg>
             <span class="nest-tooltip">喂猫咪</span>
           </button>
-          <button class="nest-icon" type="button" aria-label="添一把火" :disabled="busy" @click="scene?.activate('fire')">
+          <button class="nest-icon" type="button" aria-label="添一把火" :disabled="!roomActionsEnabled" @click="scene?.activate('fire')">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>
             <span class="nest-tooltip">添一把火</span>
           </button>
-          <button class="nest-icon" type="button" :aria-label="state.lying ? '起身' : '躺在床上'" :aria-pressed="state.lying" :disabled="busy" @click="scene?.activate('bed')">
+          <button class="nest-icon" type="button" :aria-label="state.lying ? '起身' : '躺在床上'" :aria-pressed="state.lying" :disabled="!roomActionsEnabled" @click="scene?.activate('bed')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19 7H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm0 12H5V9h14v10z" /></svg>
             <span class="nest-tooltip">{{ state.lying ? '起身' : '躺在床上' }}</span>
           </button>

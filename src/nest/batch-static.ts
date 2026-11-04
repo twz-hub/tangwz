@@ -21,6 +21,7 @@ export function batchStaticMeshes(root: THREE.Object3D): number {
         const key = [
           object.material.uuid, object.castShadow, object.receiveShadow, object.renderOrder,
           object.layers.mask, object.frustumCulled, !!object.userData.interactive, object.userData.kind ?? '',
+          JSON.stringify(object.userData.clickThroughFor ?? null),
           !!geometry.index,
           ...attributes.map(([name, a]) => `${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`),
         ].join('|')
@@ -50,7 +51,11 @@ export function batchStaticMeshes(root: THREE.Object3D): number {
     batch.renderOrder = first.renderOrder
     batch.layers.mask = first.layers.mask
     batch.frustumCulled = first.frustumCulled
-    batch.userData = { interactive: !!first.userData.interactive, kind: first.userData.kind }
+    batch.userData = {
+      interactive: !!first.userData.interactive,
+      kind: first.userData.kind,
+      ...(first.userData.clickThroughFor ? { clickThroughFor: first.userData.clickThroughFor } : {}),
+    }
     for (const mesh of meshes) {
       replaced.add(mesh.geometry)
       mesh.removeFromParent()

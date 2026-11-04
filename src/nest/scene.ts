@@ -5,7 +5,7 @@ import { buildHouse } from './build-house.ts'
 import { buildRoom } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { batchStaticMeshes } from './batch-static.ts'
-import { RoomWalkthrough, type NestSpot } from './walkthrough.ts'
+import { resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
 export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed'
@@ -38,6 +38,25 @@ type View = 'far' | 'inside'
 type CameraTransition = { target: View; mode: NestMode; spot: NestSpot; elapsed: number; switched: boolean; duration: number }
 type PickedInteraction = { kind: NestInteraction; object: THREE.Mesh | null }
 
+export function allowsPickThrough(object: THREE.Object3D, kind: NestInteraction): boolean {
+  let current: THREE.Object3D | null = object
+  while (current) {
+    const targets = current.userData.clickThroughFor
+    if (targets === kind || (Array.isArray(targets) && targets.includes(kind))) return true
+    current = current.parent
+  }
+  return false
+}
+
+export function canPassPickBlocker(
+  object: THREE.Object3D,
+  kind: NestInteraction,
+  blockerDistance: number,
+  targetDistance: number,
+): boolean {
+  return blockerDistance < targetDistance && allowsPickThrough(object, kind)
+}
+
 export class NestScene {
   phase: NestPhase = 'far'
   lightsOn = true
@@ -66,6 +85,7 @@ export class NestScene {
   private feedback: string | null = null
   private feedbackTime = 0
   private transition: CameraTransition | null = null
+  private queuedSpot: NestSpot | null = null
   private tvChannel = 2
   private hovered: NestInteraction | null = null
   private hoverMesh: THREE.Mesh | null = null
@@ -81,8 +101,6 @@ export class NestScene {
   private teaRest = new THREE.Vector3()
   private pendingInteraction: NestInteraction | null = null
   private catAttention = 0
-  /** 猫咪交互时的心情，驱动不同的动画行为 */
-  // @ts-ignore - 用于增强场景
   private catInteractionMood: 'calm' | 'curious' | 'affectionate' | 'playful' | null = null
   private fovTarget = 68
   private shadowElapsed = 0
@@ -178,7 +196,7 @@ export class NestScene {
     const instance = new THREE.Matrix4()
     const world = new THREE.Matrix4()
     this.house.group.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
+      if (!(object instanceof THREE.Mesh) || object.userData.hitTestOnly) return
       const geometry = object.geometry
       geometry.computeBoundingBox()
       const bounds = geometry.boundingBox!
@@ -237,9 +255,12 @@ export class NestScene {
   }
 
   private emitState(): void {
+    const mode = this.transition?.target === 'inside' ? this.transition.mode : this.mode
+    const spot = this.queuedSpot
+      ?? (this.transition?.target === 'inside' && mode === 'walk' ? this.transition.spot : this.spot)
     this.onState({
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
-      mode: this.mode, spot: this.spot, feedback: this.feedback,
+      mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying,
     })
@@ -366,9 +387,18 @@ export class NestScene {
   leaveNest(): void { this.changeView('far') }
   setMode(mode: NestMode): void { this.changeView('inside', mode) }
 
-  visit(spot: NestSpot): void {
+  visit(spot: NestSpot, preservePendingInteraction = false): void {
+    if (this.transition) {
+      if (this.transition.target !== 'inside' || this.transition.mode !== 'walk') return
+      const request = resolveVisitRequest(this.transition.switched, this.transition.spot, spot)
+      this.transition.spot = request.transitionSpot
+      this.queuedSpot = request.queuedSpot
+      this.emitState()
+      this.requestRender()
+      return
+    }
     if (this.phase === 'inside' && this.mode === 'walk' && this.spot === spot) return
-    this.changeView('inside', 'walk', spot, true)
+    this.changeView('inside', 'walk', spot, true, preservePendingInteraction)
   }
 
   setMovement(forward: number, sideways: number): void {
@@ -380,10 +410,17 @@ export class NestScene {
 
   stopMoving = (): void => { this.walk?.stop() }
 
-  private changeView(target: View, mode: NestMode = 'overview', spot: NestSpot = 'entry', force = false): void {
+  private changeView(
+    target: View,
+    mode: NestMode = 'overview',
+    spot: NestSpot = 'entry',
+    force = false,
+    preservePendingInteraction = false,
+  ): void {
     if (this.transition || (!force && this.view === target && this.mode === mode)) return
     this.walk.stop()
-    this.pendingInteraction = null
+    this.queuedSpot = null
+    if (!preservePendingInteraction) this.pendingInteraction = null
     this.clearHover()
     this.hovered = null
     this.feedback = null
@@ -400,6 +437,22 @@ export class NestScene {
     }
     this.emitState()
     this.requestRender()
+  }
+
+  private finishTransition(): void {
+    const queuedSpot = this.queuedSpot
+    this.queuedSpot = null
+    if (queuedSpot && this.view === 'inside' && this.mode === 'walk' && queuedSpot !== this.spot) {
+      this.visit(queuedSpot, true)
+      if (this.transition) return
+    }
+    if (this.pendingInteraction) {
+      const kind = this.pendingInteraction
+      this.pendingInteraction = null
+      this.activate(kind)
+    } else {
+      this.emitState()
+    }
   }
 
 activate(kind: NestInteraction): void {
@@ -511,6 +564,12 @@ activate(kind: NestInteraction): void {
     this.requestRender()
   }
 
+  consumeCatInteractionMood(): 'calm' | 'curious' | 'affectionate' | 'playful' | null {
+    const mood = this.catInteractionMood
+    this.catInteractionMood = null
+    return mood
+  }
+
   rotate(horizontal: number, vertical = 0): void {
     if (this.transition) return
     this.pointerCancel()
@@ -598,6 +657,7 @@ activate(kind: NestInteraction): void {
       -((event.clientY - rect.top) / rect.height) * 2 + 1)
     this.ray.setFromCamera(this.pointer, this.camera)
     const hits = this.ray.intersectObject(this.view === 'inside' ? this.room.group : this.house.group, true)
+    const swingDistance = hits.find(({ object }) => this.interactionKind(object) === 'swing')?.distance ?? Infinity
     for (const hit of hits) {
       let object: THREE.Object3D | null = hit.object
       let visible = true
@@ -620,7 +680,18 @@ activate(kind: NestInteraction): void {
       const mesh = hit.object as THREE.Mesh
       if (!mesh.isMesh) continue
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      if (materials.some((material) => material.visible && !material.transparent)) return null
+      if (materials.some((material) => material.visible && !material.transparent)
+        && !canPassPickBlocker(hit.object, 'swing', hit.distance, swingDistance)) return null
+    }
+    return null
+  }
+
+  private interactionKind(object: THREE.Object3D): NestInteraction | null {
+    let current: THREE.Object3D | null = object
+    while (current) {
+      if (!current.visible) return null
+      if (current.userData.interactive) return current.userData.kind as NestInteraction
+      current = current.parent
     }
     return null
   }
@@ -736,12 +807,7 @@ activate(kind: NestInteraction): void {
         this.transition = null
         this.controls.enabled = true
         this.renderer.domElement.style.opacity = '1'
-        this.emitState()
-        if (this.pendingInteraction) {
-          const kind = this.pendingInteraction
-          this.pendingInteraction = null
-          this.activate(kind)
-        }
+        this.finishTransition()
       }
     }
     if (this.mode === 'walk' && !this.transition && this.walk.update(dt) && this.spot !== null) {
@@ -921,12 +987,7 @@ activate(kind: NestInteraction): void {
       this.phase = target
       this.controls.enabled = true
       this.renderer.domElement.style.opacity = '1'
-      this.emitState()
-      if (this.pendingInteraction) {
-        const kind = this.pendingInteraction
-        this.pendingInteraction = null
-        this.activate(kind)
-      }
+      this.finishTransition()
     }
     this.lastFrame = 0
     this.requestRender()

@@ -312,6 +312,17 @@ export function buildGarden(): GardenScene {
   seat.userData = { interactive: true, kind: 'swing', dynamic: true }
   swingPivot.add(seat)
 
+  const seatHitArea = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.48, 1.05),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false }),
+  )
+  seatHitArea.name = 'nest-swing-seat-hit-area'
+  seatHitArea.position.set(0, -1.52, 0)
+  seatHitArea.userData = { interactive: true, kind: 'swing', dynamic: true, hitTestOnly: true }
+  seatHitArea.castShadow = false
+  seatHitArea.receiveShadow = false
+  swingPivot.add(seatHitArea)
+
   const chainMat = material(0x505050, 0.3)
   for (const x of [-0.18, 0.18]) {
     const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.6, 8), chainMat)
@@ -321,7 +332,7 @@ export function buildGarden(): GardenScene {
   }
 
   swing.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) obj.castShadow = obj.receiveShadow = true
+    if (obj instanceof THREE.Mesh && !obj.userData.hitTestOnly) obj.castShadow = obj.receiveShadow = true
   })
 
   return { group, lamps, lights, lightPools, swingPivot }

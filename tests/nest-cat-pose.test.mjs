@@ -7,7 +7,7 @@ import { installDomStub } from './helpers/dom-stub.mjs'
 
 const restore = installDomStub()
 const { buildRoom } = await import('../src/nest/build-room.ts')
-const { applyCatPose } = await import('../src/nest/enhanced-scene.ts')
+const { applyCatPose, catBehaviorForMood } = await import('../src/nest/enhanced-scene.ts')
 process.on('exit', restore)
 
 /** 造一个可独立操作姿态的房间，避免每个用例都建整间屋。 */
@@ -15,6 +15,27 @@ function makeRoom() {
   const room = buildRoom()
   return room
 }
+
+test('each interaction mood produces a different cat pose', () => {
+  const moods = ['calm', 'curious', 'affectionate', 'playful']
+  const poses = moods.map((mood) => {
+    const room = makeRoom()
+    applyCatPose(room, catBehaviorForMood(mood), 0.5, 0.8)
+    return [
+      room.catHead.rotation.x,
+      room.catHead.rotation.y,
+      room.catHead.position.y,
+      room.catEars[0].rotation.x,
+      room.catPaw.rotation.x,
+      room.catTail.rotation.z,
+      room.cat.scale.y,
+    ]
+  })
+  assert.equal(new Set(poses.map((pose) => pose.join(','))).size, poses.length)
+  assert.notDeepEqual(poses[0], poses[1])
+  assert.notDeepEqual(poses[1], poses[2])
+  assert.notDeepEqual(poses[2], poses[3])
+})
 
 test('lookAround turns the head on both axes', () => {
   const room = makeRoom()

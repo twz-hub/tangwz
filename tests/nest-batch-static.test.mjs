@@ -34,6 +34,21 @@ test('static batches preserve nested world transforms and interaction metadata',
   assert.deepEqual(batch.userData, { interactive: true, kind: 'sofa' })
 })
 
+test('static batches preserve target-specific click-through metadata', () => {
+  const root = new THREE.Group()
+  const mat = material()
+  for (let i = 0; i < 2; i++) {
+    const mesh = cube(mat)
+    mesh.position.x = i * 2
+    mesh.userData.clickThroughFor = ['swing']
+    root.add(mesh)
+  }
+
+  assert.equal(batchStaticMeshes(root), 1)
+  const batch = root.getObjectByName('nest-static-batch')
+  assert.deepEqual(batch.userData.clickThroughFor, ['swing'])
+})
+
 test('dynamic and hidden branches, transparent objects and parent meshes are retained', () => {
   const root = new THREE.Group()
   const mat = material()

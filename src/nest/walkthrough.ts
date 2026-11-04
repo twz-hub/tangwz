@@ -3,6 +3,16 @@ import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js
 
 export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing'
 
+export function resolveVisitRequest(
+  transitionSwitched: boolean,
+  transitionSpot: NestSpot,
+  selectedSpot: NestSpot,
+): { transitionSpot: NestSpot; queuedSpot: NestSpot | null } {
+  return transitionSwitched
+    ? { transitionSpot, queuedSpot: selectedSpot }
+    : { transitionSpot: selectedSpot, queuedSpot: null }
+}
+
 const EYE_HEIGHT = 1.52
 const LYING_HEIGHT = 0.72
 const LOOK_RADIUS = 0.02

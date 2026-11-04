@@ -67,7 +67,8 @@ async function capture(url, actionFile, waitMs) {
   ws.on('message', (raw) => {
     const msg = JSON.parse(raw.toString())
     if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id)
+      const { resolve, reject, timeout } = pending.get(msg.id)
+      clearTimeout(timeout)
       pending.delete(msg.id)
       if (msg.error) reject(new Error(JSON.stringify(msg.error)))
       else resolve(msg.result)
@@ -77,13 +78,33 @@ async function capture(url, actionFile, waitMs) {
     const messageId = ++id
     ws.send(JSON.stringify({ id: messageId, method, params }))
     return new Promise((resolve, reject) => {
-      pending.set(messageId, { resolve, reject })
-      setTimeout(() => reject(new Error(`timeout: ${method}`)), 60000)
+      const timeout = setTimeout(() => {
+        pending.delete(messageId)
+        reject(new Error(`timeout: ${method}`))
+      }, 60000)
+      pending.set(messageId, { resolve, reject, timeout })
     })
   }
 
   await send('Page.enable')
   await send('Runtime.enable')
+  await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' })
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 750,
+    height: 485,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const NativeDate = Date
+      const fixedTime = NativeDate.parse('2026-11-03T19:19:00+08:00')
+      globalThis.Date = class VisualTestDate extends NativeDate {
+        constructor(...args) { super(...(args.length ? args : [fixedTime])) }
+        static now() { return NativeDate.now() }
+      }
+    })()`,
+  })
   await send('Page.navigate', { url })
   await sleep(waitMs)
 
@@ -118,8 +139,18 @@ async function capture(url, actionFile, waitMs) {
   if (action.exceptionDetails) {
     throw new Error(`动作脚本出错 ${action.exceptionDetails.text}: ${action.exceptionDetails.exception?.description ?? ''}`)
   }
-  // 场景按需渲染，等一帧落地
-  await sleep(400)
+  const rendered = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const s = window.__nest
+      if (!s) return 'no hook'
+      const nest = s.nest ?? s
+      nest.getRenderer().render(nest.getScene(), nest.getCamera())
+      return 'rendered'
+    })()`,
+    returnByValue: true,
+  })
+  if (rendered.result.value !== 'rendered') throw new Error(`截图前渲染失败：${rendered.result.value}`)
+  await sleep(300)
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   ws.close()
   return Buffer.from(shot.data, 'base64')

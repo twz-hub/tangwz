@@ -391,6 +391,7 @@ export function buildHouse(): HouseScene {
     crown.position.set(x, y, z)
     crown.scale.set(1, 1.05, 0.92)
     crown.rotation.y = index * 1.7
+    crown.userData = { clickThroughFor: ['swing'] }
     tree.add(crown)
   })
   tree.traverse((object) => {
