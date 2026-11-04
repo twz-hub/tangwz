@@ -40,6 +40,7 @@ const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.que
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
 const filtersOpen = ref(restored?.filtersOpen ?? false)
 const searchInput = ref<HTMLInputElement>()
+const filterToggle = ref<HTMLButtonElement>()
 const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
 let nextOffset = restored?.nextOffset ?? 0
 let disposed = false
@@ -88,6 +89,11 @@ watch(() => [route.query.q, route.query.tag], () => {
 function clearSearch(): void {
   search.value = ''
   searchInput.value?.focus()
+}
+
+function closeMobileFilters(restoreFocus = false): void {
+  filtersOpen.value = false
+  if (restoreFocus) filterToggle.value?.focus({ preventScroll: true })
 }
 
 const now = ref(new Date())
@@ -201,6 +207,7 @@ const filteredPosts = computed(() => {
 
 function toggleTag(name: string): void {
   activeTag.value = activeTag.value === name ? '' : name
+  if (window.matchMedia('(max-width: 900px)').matches) closeMobileFilters()
 }
 
 function formatDate(ts: number): string {
@@ -271,12 +278,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </button>
         </div>
         <button
+          ref="filterToggle"
           class="icon-btn filter-toggle"
-          :class="{ 'is-active': activeTag }"
+          :class="{ 'is-active': filtering }"
           type="button"
           aria-label="筛选文章"
           title="筛选文章"
           :aria-expanded="filtersOpen"
+          :aria-pressed="filtering"
           aria-controls="blog-filters"
           @click="filtersOpen = !filtersOpen"
         >
@@ -304,6 +313,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           :class="{ 'is-open': filtersOpen }"
           style="--d: 0.12s"
           aria-label="文章筛选与导航"
+          @keydown.esc.prevent="closeMobileFilters(true)"
         >
           <nav class="side-nav">
             <RouterLink class="side-link" to="/tangwz">
@@ -389,6 +399,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <span class="posts-count" aria-live="polite" aria-atomic="true">
                 {{ filteredPosts.length }}{{ hasMore ? '+' : '' }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
+                <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <button
                   v-if="activeTag || search"
                   class="clear-btn"
@@ -951,6 +962,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
+.query-label {
+  max-width: min(34vw, 260px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .clear-btn {
   min-height: 44px;
   padding: 6px 4px;
@@ -994,6 +1012,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-card:hover {
+  background: var(--glass-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
+}
+
+.post-card:focus-visible {
   background: var(--glass-hover);
   transform: translateY(-2px);
   box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
@@ -1130,6 +1154,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
   .sidebar.is-open {
     display: flex;
+    max-height: min(52dvh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .profile {

@@ -424,6 +424,29 @@ onUnmounted(() => {
   }
 }
 
+@media (max-width: 360px) {
+  .home-toolbar {
+    gap: 6px;
+  }
+
+  .toolbar-button {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+
+  .profile-switch {
+    width: min(212px, calc(100vw - 116px));
+    min-height: 40px;
+  }
+
+  .profile-option {
+    min-height: 30px;
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toolbar-button:hover,
   .toolbar-button:active,

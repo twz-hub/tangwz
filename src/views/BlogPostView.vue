@@ -7,6 +7,7 @@ import MarkdownIt from 'markdown-it'
 import { fetchPost, type PostFull, type PostSummary } from '@/lib/api'
 import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
+import PageNav from '@/components/PageNav.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -296,7 +297,7 @@ const readMinutes = computed(() => {
     <!-- 阅读进度条 -->
     <div class="read-progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
     <main class="container">
-      <RouterLink class="back enter" to="/blog">← 返回 Blog</RouterLink>
+      <PageNav back-to="/blog" back-label="返回 Blog" />
 
       <p v-if="loading" class="state glass enter" style="--d: 0.1s">加载中…</p>
       <p v-else-if="errorText" class="state glass enter" style="--d: 0.1s">{{ errorText }}</p>

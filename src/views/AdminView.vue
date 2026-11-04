@@ -16,6 +16,7 @@ import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
+import PageNav from '@/components/PageNav.vue'
 
 const TOKEN_KEY = 'tangwz:admin-token'
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
@@ -453,7 +454,7 @@ function formatDate(ts: number): string {
 <template>
   <div class="admin-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <!-- 登录前 -->
       <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">

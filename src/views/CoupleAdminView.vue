@@ -28,6 +28,7 @@ import DatePicker from '@/components/DatePicker.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
+import PageNav from '@/components/PageNav.vue'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
 const TOKEN_KEY = 'tangwz:couple-token'
@@ -440,7 +441,7 @@ function timeAgo(ts: number): string {
 <template>
   <div class="admin-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <!-- 登录前 -->
       <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">

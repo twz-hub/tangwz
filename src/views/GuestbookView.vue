@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
@@ -121,7 +122,7 @@ function timeAgo(ts: number): string {
 <template>
   <div class="guestbook-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <header class="gb-header enter-blur" style="--d: 0.1s">
         <h1 class="gb-title">留言板</h1>

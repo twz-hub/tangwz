@@ -16,6 +16,7 @@ import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Lightbox from '@/components/Lightbox.vue'
+import PageNav from '@/components/PageNav.vue'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -144,47 +145,115 @@ const todayQuote = computed(() => {
 // ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
 const moments = ref<CoupleMoment[]>([])
 const loadFailed = ref(false)
+const momentsLoading = ref(true)
+const momentPageError = ref(false)
 const PAGE_SIZE = 20
 const hasMore = ref(false)
 const loadingMore = ref(false)
+let disposed = false
+let momentsRequestActive = false
+
+async function loadMoments(): Promise<void> {
+  if (disposed || momentsRequestActive) return
+  momentsRequestActive = true
+  momentsLoading.value = true
+  loadFailed.value = false
+  try {
+    const result = await coupleListMomentsPaged(PAGE_SIZE)
+    if (disposed) return
+    moments.value = result
+    hasMore.value = result.length === PAGE_SIZE
+  } catch {
+    if (!disposed) loadFailed.value = true
+  } finally {
+    momentsRequestActive = false
+    if (!disposed) momentsLoading.value = false
+  }
+}
 
 async function loadMoreMoments(): Promise<void> {
   const oldest = moments.value[moments.value.length - 1]?.id
-  if (!oldest) return
+  if (!oldest || !hasMore.value || loadingMore.value || disposed) return
   loadingMore.value = true
+  momentPageError.value = false
   try {
     const older = await coupleListMomentsPaged(PAGE_SIZE, oldest)
+    if (disposed) return
     const existing = new Set(moments.value.map((moment) => moment.id))
     const uniqueOlder = older.filter((moment) => !existing.has(moment.id))
     moments.value.push(...uniqueOlder)
     hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
   } catch {
-    /* 翻页失败静默，按钮还在可重试 */
+    if (!disposed) momentPageError.value = true
   } finally {
-    loadingMore.value = false
+    if (!disposed) loadingMore.value = false
   }
 }
 
 // ---------- 纪念日与心愿 ----------
 const dates = ref<CoupleDate[]>([])
 const wishes = ref<CoupleWish[]>([])
+const datesLoading = ref(true)
+const datesFailed = ref(false)
+const wishesLoading = ref(true)
+const wishesFailed = ref(false)
+const wishesLoaded = ref(false)
+let datesRequestActive = false
+let wishesRequestActive = false
 
-onMounted(async () => {
-  const [profileResult, momentsResult, datesResult, wishesResult] = await Promise.allSettled([
-    fetchCoupleProfile(),
-    coupleListMomentsPaged(PAGE_SIZE),
-    fetchCoupleDates(),
-    fetchCoupleWishes(),
-  ])
-  if (profileResult.status === 'fulfilled' && profileResult.value) profile.value = profileResult.value
-  if (momentsResult.status === 'fulfilled') {
-    moments.value = momentsResult.value
-    hasMore.value = momentsResult.value.length === PAGE_SIZE
-  } else {
-    loadFailed.value = true
+async function loadDates(): Promise<void> {
+  if (disposed || datesRequestActive) return
+  datesRequestActive = true
+  datesLoading.value = true
+  datesFailed.value = false
+  try {
+    const result = await fetchCoupleDates()
+    if (!disposed) dates.value = result
+  } catch {
+    if (!disposed) datesFailed.value = true
+  } finally {
+    datesRequestActive = false
+    if (!disposed) datesLoading.value = false
   }
-  if (datesResult.status === 'fulfilled') dates.value = datesResult.value
-  if (wishesResult.status === 'fulfilled') wishes.value = wishesResult.value
+}
+
+async function loadWishes(): Promise<void> {
+  if (disposed || wishesRequestActive) return
+  wishesRequestActive = true
+  wishesLoading.value = true
+  wishesFailed.value = false
+  try {
+    const result = await fetchCoupleWishes()
+    if (!disposed) {
+      wishes.value = result
+      wishesLoaded.value = true
+    }
+  } catch {
+    if (!disposed) wishesFailed.value = true
+  } finally {
+    wishesRequestActive = false
+    if (!disposed) wishesLoading.value = false
+  }
+}
+
+async function loadProfile(): Promise<void> {
+  try {
+    const result = await fetchCoupleProfile()
+    if (!disposed && result) profile.value = result
+  } catch {
+    // 配置中的默认资料继续展示，动态内容状态不受影响。
+  }
+}
+
+onMounted(() => {
+  void loadProfile()
+  void loadMoments()
+  void loadDates()
+  void loadWishes()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
 })
 
 interface DateDisplay {
@@ -260,7 +329,7 @@ function timeAgo(ts: number): string {
 <template>
   <div class="love-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <section class="love-card glass enter" style="--d: 0.1s">
         <div class="avatars">
@@ -313,7 +382,11 @@ function timeAgo(ts: number): string {
       <section v-reveal class="moments glass">
         <h2 class="moments-title">我们的动态</h2>
 
-        <EmptyState v-if="loadFailed" text="动态加载失败，稍后再来看看" />
+        <p v-if="loadFailed" class="empty" role="alert">
+          动态加载失败。
+          <button class="btn ghost" type="button" @click="loadMoments">重试</button>
+        </p>
+        <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
         <ul v-else class="moment-list">
           <li v-for="moment in moments" :key="moment.id" class="moment spotlight">
@@ -334,9 +407,10 @@ function timeAgo(ts: number): string {
             </div>
           </li>
         </ul>
+        <p v-if="momentPageError" class="empty" role="alert">加载更早的动态失败，请重试。</p>
         <div v-if="hasMore" class="load-more">
           <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMoreMoments">
-            {{ loadingMore ? '加载中…' : '加载更早的动态' }}
+            {{ loadingMore ? '加载中…' : momentPageError ? '重试加载' : '加载更早的动态' }}
           </button>
         </div>
       </section>
@@ -344,6 +418,11 @@ function timeAgo(ts: number): string {
       <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
       <section v-reveal class="dates glass">
         <h2 class="moments-title">纪念日</h2>
+        <p v-if="datesLoading" class="empty" role="status">其他纪念日加载中…</p>
+        <p v-else-if="datesFailed" class="empty" role="alert">
+          其他纪念日加载失败。
+          <button class="btn ghost" type="button" @click="loadDates">重试</button>
+        </p>
         <ul class="date-list">
           <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
             <span class="date-title">{{ item.title }}</span>
@@ -359,9 +438,15 @@ function timeAgo(ts: number): string {
       <section v-reveal class="wishes glass">
         <header class="moments-header">
           <h2 class="moments-title">心愿清单</h2>
-          <span class="wish-done">已实现 {{ doneWishCount }} 个</span>
+          <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
         </header>
-        <p v-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
+        <p v-if="wishesLoading" class="empty" role="status">心愿加载中…</p>
+        <p v-else-if="wishesFailed" class="empty" role="alert">
+          心愿加载失败。
+          <button class="btn ghost" type="button" @click="loadWishes">重试</button>
+        </p>
+        <p v-else-if="wishes.length === 0" class="empty">还没有心愿，去管理台立一条吧。</p>
+        <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
         <ul v-else class="wish-list">
           <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
             <span class="wish-marker" aria-hidden="true"></span>

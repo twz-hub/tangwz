@@ -4,6 +4,7 @@ import { safeStorage } from '@/utils'
 
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import PageNav from '@/components/PageNav.vue'
 import {
   coupleCheckAuth,
   coupleCreateTodo,
@@ -183,7 +184,7 @@ function authorName(key: string): string {
 <template>
   <div class="todos-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <!-- 登录门 -->
       <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">

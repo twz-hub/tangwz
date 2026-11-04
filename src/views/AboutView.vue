@@ -1,29 +1,33 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import PageFooter from '@/components/PageFooter.vue'
-import { coupleConfig, tangwzConfig } from '@/config'
+import PageNav from '@/components/PageNav.vue'
+import { lixqConfig, tangwzConfig } from '@/config'
+import { useSiteSettings } from '@/composables/useSiteSettings'
 
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
 
-const profiles = [
+const siteSettings = useSiteSettings()
+
+const profiles = computed(() => [
   {
     name: tangwzConfig.name,
-    avatar: tangwzConfig.avatar,
-    quote: tangwzConfig.quote,
+    avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
     url: '/tangwz',
   },
   {
-    name: coupleConfig.names[1] ?? 'Lixq',
-    avatar: coupleConfig.avatars[1],
-    quote: coupleConfig.quotes[0] ?? '',
+    name: lixqConfig.name,
+    avatar: siteSettings.value?.lixq_avatar || lixqConfig.avatar,
     url: '/lixq',
   },
-]
+])
 </script>
 
 <template>
   <div class="about-page">
     <main class="container">
-      <RouterLink class="back enter" to="/">← 返回主页</RouterLink>
+      <PageNav back-to="/" back-label="返回主页" />
 
       <header class="about-header enter-blur" style="--d: 0.1s">
         <h1 class="about-title">关于本站</h1>
@@ -167,6 +171,11 @@ const profiles = [
 }
 
 .us-card:hover {
+  background: var(--glass-hover);
+  transform: translateY(-3px);
+}
+
+.us-card:focus-visible {
   background: var(--glass-hover);
   transform: translateY(-3px);
 }

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import { backgroundConfig } from '@/config'
+
+const route = useRoute()
 
 // 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
 const hasMedia = computed(() => Boolean(backgroundConfig.bgVideo || backgroundConfig.bgImage))
@@ -88,7 +91,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="backdrop" :class="{ 'is-paused': paused }" aria-hidden="true">
+  <div
+    class="backdrop"
+    :class="{
+      'is-paused': paused,
+      'is-static': hasMedia && route.name !== 'nest',
+    }"
+    aria-hidden="true"
+  >
     <video
       v-if="backgroundConfig.bgVideo"
       ref="videoEl"
@@ -163,6 +173,11 @@ onUnmounted(() => {
 
 .is-paused .blob {
   animation-play-state: paused;
+}
+
+/* 壁纸在场时光斑透明度很低，非小窝路由不再让模糊层持续移动重绘。 */
+.is-static .blob {
+  animation: none;
 }
 
 /* 壁纸在场时光斑退到幕后，只留一点氛围色 */

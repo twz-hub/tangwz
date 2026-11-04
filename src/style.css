@@ -121,6 +121,18 @@ select {
   z-index: -1;
 }
 
+/* 页面常驻时不让每块玻璃持续重绘；把高光动画留给真实交互，并排除小窝。 */
+[data-route-path]:not([data-route-path='/nest']) .glass::after {
+  animation: none;
+  background-position: 100% 100%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-route-path]:not([data-route-path='/nest']) .glass:is(:hover, :focus-within)::after {
+    animation: glass-sheen 1.1s ease-in-out;
+  }
+}
+
 @keyframes glass-sheen {
   from {
     background-position: 0% 0%;
