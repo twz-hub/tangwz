@@ -27,6 +27,8 @@ Thumbs.db
 .wrangler/
 
 # 临时调试文件
+.tmp/
+.tmp-*
 probe.txt
 patch-*.cjs
 probe.mjs
