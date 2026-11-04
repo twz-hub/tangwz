@@ -35,6 +35,7 @@ const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'fire', label: '壁炉旁' },
   { value: 'table', label: '茶几旁' },
   { value: 'bed', label: '床上' },
+  { value: 'swing', label: '秋千上' },
   { value: 'garden', label: '院子里' },
 ]
 const joystickRef = ref<HTMLElement | null>(null)

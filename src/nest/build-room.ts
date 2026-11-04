@@ -552,39 +552,26 @@ export function buildRoom(): RoomCore {
   bed.position.set(3, 0, -1.7)
   g.add(bed)
 
-  // 落地窗和雪山景观
-  const windowFrame = new THREE.Mesh(
-    new RoundedBoxGeometry(2.8, 2.6, 0.08, 2, 0.02),
-    mat(0xe8ebe0, 0.85)
-  )
-  windowFrame.position.set(3.9, 1.3, 0.5)
-  windowFrame.receiveShadow = true
-  g.add(windowFrame)
-
-  const glass = new THREE.Mesh(
-    new THREE.BoxGeometry(2.5, 2.3, 0.02),
-    new THREE.MeshStandardMaterial({
-      color: 0xd8e8f0,
-      transparent: true,
-      opacity: 0.3,
-      roughness: 0.1,
-      metalness: 0.1
-    })
-  )
-  glass.position.set(3.9, 1.3, 0.5)
-  g.add(glass)
-
+  // 落地窗和雪山景观：嵌在右墙内侧，归 enclosure 管——
+  // 俯瞰时右墙整体隐藏，窗也跟着隐藏，不会变成一块立在屋里挡住床的板子。
+  const picture = new THREE.Group()
+  picture.name = 'nest-room-picture-window'
   // 雪山背景画(通过窗户看到)
   const mountainCanvas = makeCanvasTexture((ctx, w, h) => {
     const sky = ctx.createLinearGradient(0, 0, 0, h)
-    sky.addColorStop(0, '#b8d4e8')
-    sky.addColorStop(0.6, '#d4e4f0')
-    sky.addColorStop(1, '#e8f0f5')
+    sky.addColorStop(0, '#16233a')
+    sky.addColorStop(0.6, '#2c4060')
+    sky.addColorStop(1, '#4a6280')
     ctx.fillStyle = sky
     ctx.fillRect(0, 0, w, h)
+    // 和后墙窗外一致的夜景：几颗星
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = `rgba(255,250,230,${0.35 + (i % 3) * 0.2})`
+      ctx.fillRect((i * 97) % w, ((i * 53) % (h * 0.45)), 2, 2)
+    }
 
     // 远山
-    ctx.fillStyle = '#8fa8b8'
+    ctx.fillStyle = '#34485e'
     ctx.beginPath()
     ctx.moveTo(0, h * 0.7)
     for (let i = 0; i <= 20; i++) {
@@ -597,7 +584,7 @@ export function buildRoom(): RoomCore {
     ctx.fill()
 
     // 雪山主峰
-    ctx.fillStyle = '#c8d8e5'
+    ctx.fillStyle = '#7f93a8'
     ctx.beginPath()
     ctx.moveTo(w * 0.3, h)
     ctx.lineTo(w * 0.45, h * 0.35)
@@ -606,8 +593,8 @@ export function buildRoom(): RoomCore {
     ctx.lineTo(w * 0.8, h)
     ctx.fill()
 
-    // 雪顶
-    ctx.fillStyle = '#ffffff'
+    // 雪顶（月光下）
+    ctx.fillStyle = '#dfe8f2'
     ctx.beginPath()
     ctx.moveTo(w * 0.52, h * 0.25)
     ctx.lineTo(w * 0.55, h * 0.25)
@@ -616,13 +603,38 @@ export function buildRoom(): RoomCore {
     ctx.fill()
   }, 512, 512)
 
+  const windowW = 2.5
+  const windowH = 2.3
   const mountain = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.4, 2.2),
-    new THREE.MeshBasicMaterial({ map: mountainCanvas })
+    new THREE.PlaneGeometry(windowW, windowH),
+    new THREE.MeshBasicMaterial({ map: mountainCanvas }),
   )
-  mountain.position.set(3.88, 1.3, 0.5)
-  mountain.rotation.y = Math.PI
-  g.add(mountain)
+  mountain.position.x = 0.03
+  const glass = new THREE.Mesh(
+    new THREE.PlaneGeometry(windowW, windowH),
+    new THREE.MeshStandardMaterial({
+      color: 0xd8e8f0, transparent: true, opacity: 0.18, roughness: 0.08, metalness: 0.1, depthWrite: false,
+    }),
+  )
+  glass.position.x = 0.02
+  for (const object of [mountain, glass]) object.rotation.y = -Math.PI / 2
+  picture.add(mountain, glass)
+  const sashMat = mat(0xe8ebe0, 0.85)
+  const bar = (h: number, d: number, y: number, z: number) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(0.09, h, d), sashMat)
+    piece.position.set(0, y, z)
+    piece.castShadow = piece.receiveShadow = true
+    picture.add(piece)
+  }
+  bar(windowH + 0.16, 0.08, 0, -windowW / 2 - 0.04)
+  bar(windowH + 0.16, 0.08, 0, windowW / 2 + 0.04)
+  bar(0.08, windowW + 0.16, windowH / 2 + 0.04, 0)
+  bar(0.08, windowW + 0.16, -windowH / 2 - 0.04, 0)
+  // 中梃把大窗分成两扇，近看才像窗而不是一幅画
+  bar(windowH, 0.05, 0, 0)
+  bar(0.04, windowW, windowH * 0.18, 0)
+  picture.position.set(3.95, 1.3, 0.75)
+  enclosure.add(picture)
 
   const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
   nightstand.position.set(3.7, 0.24, -2.55)

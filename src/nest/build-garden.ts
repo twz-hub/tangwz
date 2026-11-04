@@ -7,6 +7,8 @@ export interface GardenScene {
   lamps: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]
   lights: THREE.PointLight[]
   lightPools: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[]
+  /** 秋千座椅与吊链的摆动枢轴（位于横梁高度）。 */
+  swingPivot: THREE.Group
 }
 
 /** Ground level stays at -1 so the cottage, paths and planting share one surface. */
@@ -59,9 +61,9 @@ export function buildGarden(): GardenScene {
       ctx.fillRect(random() * w, random() * h, 1 + random() * 3, 1 + random() * 2)
     }
   }, 1024, 1024)
-  add(new THREE.CylinderGeometry(3.34, 3.14, 0.28, 96), soil, 0, -1.22, 0)
-  add(new THREE.CylinderGeometry(3.14, 2.96, 0.18, 64), material(0x647574), 0, -1.45, 0)
-  add(new THREE.CylinderGeometry(3.34, 3.36, 0.1, 96),
+  add(new THREE.CylinderGeometry(4.2, 3.8, 0.28, 96), soil, 0, -1.22, 0)
+  add(new THREE.CylinderGeometry(3.8, 3.6, 0.18, 64), material(0x647574), 0, -1.45, 0)
+  add(new THREE.CylinderGeometry(4.2, 4.0, 0.1, 96),
     new THREE.MeshStandardMaterial({ map: grassMap, roughness: 1 }), 0, -1.05, 0)
 
   const contactTexture = shadowBlobTexture()
@@ -102,19 +104,19 @@ export function buildGarden(): GardenScene {
 
   const pebbleGeometry = new THREE.IcosahedronGeometry(1, 1)
   const transform = new THREE.Object3D()
-  const pebbles = new THREE.InstancedMesh(pebbleGeometry, stone, 110)
+  const pebbles = new THREE.InstancedMesh(pebbleGeometry, stone, 140)
   pebbles.name = 'nest-border-stones'
   for (let i = 0; i < pebbles.count; i++) {
     let x: number, z: number, size: number
-    if (i < 62) {
-      const angle = i / 62 * Math.PI * 2
-      x = 2.16 + Math.cos(angle) * 0.84
-      z = 0.34 + Math.sin(angle) * 1.13
+    if (i < 80) {
+      const angle = i / 80 * Math.PI * 2
+      x = 2.16 + Math.cos(angle) * 1.15
+      z = 0.34 + Math.sin(angle) * 1.35
       size = 0.048 + random() * 0.016
     } else {
-      const angle = (i - 62) / 48 * Math.PI * 2
-      x = -1.58 + Math.cos(angle) * 0.72
-      z = 1.78 + Math.sin(angle) * 0.7
+      const angle = (i - 80) / 60 * Math.PI * 2
+      x = -1.8 + Math.cos(angle) * 0.95
+      z = 1.9 + Math.sin(angle) * 0.9
       size = 0.07 + random() * 0.022
     }
     transform.position.set(x, -0.98, z)
@@ -130,12 +132,12 @@ export function buildGarden(): GardenScene {
   bed.scale.set(0.7, 1, 0.68)
 
   // Repeated blades and flower petals are instanced, keeping the garden inexpensive to draw.
-  const blades = new THREE.InstancedMesh(new THREE.ConeGeometry(0.026, 0.22, 4), leafMaterial, 210)
+  const blades = new THREE.InstancedMesh(new THREE.ConeGeometry(0.026, 0.22, 4), leafMaterial, 280)
   blades.name = 'nest-grass-clumps'
   for (let i = 0; i < blades.count; i++) {
     const cluster = Math.floor(i / 7)
     const angle = cluster * 2.4
-    const r = 2.75 + Math.sin(cluster * 3.1) * 0.25
+    const r = 3.3 + Math.sin(cluster * 3.1) * 0.35
     let x = Math.cos(angle) * r, z = Math.sin(angle) * r
     if (z > 1.5 && Math.abs(x) < 0.6) x += 0.88
     const height = 0.5 + random() * 0.6
@@ -298,23 +300,29 @@ export function buildGarden(): GardenScene {
   swingFrame.add(post1, post2, crossbar)
   swing.add(swingFrame)
 
-  const seat = new THREE.Mesh(rounded(0.5, 0.04, 0.35, 0.015), cedar)
-  seat.position.y = 0.6
-  seat.userData = { interactive: true, kind: 'swing', dynamic: true }
-  swing.add(seat)
+  // 座椅和吊链挂在横梁上的枢轴里，点击时整体绕横梁摆动。
+  const swingPivot = new THREE.Group()
+  swingPivot.name = 'nest-swing-pivot'
+  swingPivot.position.y = 2.2
+  swingPivot.userData = { interactive: true, kind: 'swing', dynamic: true }
+  swing.add(swingPivot)
 
+  const seat = new THREE.Mesh(rounded(0.5, 0.04, 0.35, 0.015), cedar)
+  seat.position.y = -1.6
+  seat.userData = { interactive: true, kind: 'swing', dynamic: true }
+  swingPivot.add(seat)
+
+  const chainMat = material(0x505050, 0.3)
   for (const x of [-0.18, 0.18]) {
-    const chain = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.008, 0.008, 1.6, 8),
-      material(0x505050, 0.3)
-    )
-    chain.position.set(x, 1.4, 0)
-    swing.add(chain)
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.6, 8), chainMat)
+    chain.position.set(x, -0.8, 0)
+    chain.userData = { interactive: true, kind: 'swing' }
+    swingPivot.add(chain)
   }
 
   swing.traverse((obj) => {
     if (obj instanceof THREE.Mesh) obj.castShadow = obj.receiveShadow = true
   })
 
-  return { group, lamps, lights, lightPools }
+  return { group, lamps, lights, lightPools, swingPivot }
 }

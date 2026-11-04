@@ -399,19 +399,6 @@ export function buildHouse(): HouseScene {
   tree.position.set(-2.4, -1, 0.48)
   g.add(tree)
 
-  const potMat = new THREE.MeshStandardMaterial({ color: 0xb77d6c, roughness: 0.92 })
-  for (const x of [-0.91, 0.91]) {
-    const planter = new THREE.Mesh(new RoundedBoxGeometry(0.61, 0.16, 0.25, 2, 0.025), potMat)
-    planter.position.set(x, -0.14, 1.06)
-    planter.castShadow = true
-    g.add(planter)
-    for (let i = 0; i < 3; i++) {
-      const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.105, 1), greenery)
-      leaf.position.set(x + (i - 1) * 0.17, -0.035 + (i % 2) * 0.025, 1.08)
-      leaf.scale.set(1, 0.8, 0.8)
-      g.add(leaf)
-    }
-  }
   for (const [x, z, size] of [[-2.73, 0.82, 0.17], [-2.48, 0.95, 0.1], [1.7, -1.76, 0.18]]) {
     const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), stone)
     rock.position.set(x, -0.98 + size * 0.4, z)

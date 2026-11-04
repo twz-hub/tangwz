@@ -31,6 +31,8 @@ const TV_CHANNELS = [
   { color: 0xffffff, light: 0xc8dce2, bright: 0.55 },
 ]
 const HOVER_GLOW = new THREE.Color(0xa8c8bb).multiplyScalar(0.16)
+/** 点一下秋千后摆动的时长（秒），振幅在这段时间里衰减到零。 */
+const SWING_DURATION = 4.5
 
 type View = 'far' | 'inside'
 type CameraTransition = { target: View; mode: NestMode; spot: NestSpot; elapsed: number; switched: boolean; duration: number }
@@ -71,7 +73,7 @@ export class NestScene {
   private ray = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
-  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0 }
+  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0 }
   private bookOpen = false
   private curtainsOpen = true
   private curtainProgress = 0
@@ -246,6 +248,7 @@ export class NestScene {
     this.spot = spot
     this.house.group.visible = view === 'far'
     this.room.group.visible = view === 'inside'
+    // 全景(overview)时隐藏围墙天花板，只留开放式俯视。walk 时才显示完整封闭房间。
     this.room.enclosure.visible = view === 'inside' && mode === 'walk'
     // 室内一定要给背景色。overview 模式下没有围墙和天花板，
     // 背景若是 null 就会透出页面的深色底色，整间屋子看着像蒙了层灰。
@@ -398,6 +401,7 @@ activate(kind: NestInteraction): void {
     if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing') {
       if (this.view !== 'far' || this.transition) return
       if (kind === 'swing') {
+        this.activity.swing = this.reducedMotion ? 0 : SWING_DURATION
         this.feedback = '在秋千上轻轻摇晃'
         this.feedbackTime = 2.8
         this.emitState()
@@ -435,7 +439,8 @@ activate(kind: NestInteraction): void {
 
     // 室内交互
     if (this.view !== 'inside' && this.transition?.target !== 'inside') return
-    if (this.transition) { this.pendingInteraction = kind; return }    if (kind === 'lamp') this.lightsOn = !this.lightsOn
+    if (this.transition) { this.pendingInteraction = kind; return }
+    if (kind === 'lamp') this.lightsOn = !this.lightsOn
     if (kind === 'sofa') { this.visit('sofa'); this.feedback = '在沙发上坐一会儿' }
     if (kind === 'bed') {
       if (this.walk.isLying) {
@@ -729,6 +734,11 @@ activate(kind: NestInteraction): void {
       tube.rotation.x = Math.sin(chimeTime * (9 + index * 0.5)) * chimeStrength * 0.16
       tube.rotation.z = Math.sin(chimeTime * 11 + index) * chimeStrength * 0.1
     })
+    // 秋千：振幅随剩余时间线性衰减，停下时正好回到竖直。
+    const swingStrength = motion ? this.activity.swing / SWING_DURATION : 0
+    const swingAngle = Math.sin((SWING_DURATION - this.activity.swing) * 2.4) * swingStrength * 0.42
+    if (this.house.garden.swingPivot.rotation.x !== swingAngle) this.shadowsDirty = true
+    this.house.garden.swingPivot.rotation.x = swingAngle
     this.house.smoke.forEach((sprite) => {
       const offset = Number(sprite.userData.phase ?? 0)
       const p = (t / 6 + offset) % 1

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden'
+export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing'
 
 const EYE_HEIGHT = 1.52
 const LYING_HEIGHT = 0.72
@@ -20,6 +20,7 @@ const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [
   table: { position: [-0.78, 1.17, 0.76], lookAt: [-1.0, 0.63, -0.18] },
   bed: { position: [3.2, LYING_HEIGHT, -1.8], lookAt: [3.2, 2.4, -2.6], lying: true },
   garden: { position: [0, EYE_HEIGHT, 0], lookAt: [0, 1.2, -2.5] },
+  swing: { position: [-2.3, 0.86, 1.2], lookAt: [-2.3, 1.2, -0.8] },
 }
 
 /** The same OrbitControls handles mouse/touch looking around a tiny eye-level pivot. */
@@ -202,7 +203,7 @@ export class RoomWalkthrough {
   }
 
   private canStand(x: number, z: number): boolean {
-    if (x < -3.7 || x > 3.7 || z < -2.68 || z > 2.68) return false
+    if (x < -4.0 || x > 4.0 || z < -2.8 || z > 2.8) return false
     this.point.set(x, z)
     return !this.obstacles.some((box) => box.containsPoint(this.point))
   }

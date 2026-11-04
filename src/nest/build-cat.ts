@@ -16,17 +16,17 @@ export function buildCat(): {
   group.name = 'nest-cat'
   group.userData.dynamic = true
 
-  // Orange tabby base coat
-  const coat = fur(0xd98f52)
-  const darkCoat = fur(0xa86832)
+  // Soft grey-cream tabby base coat (instead of orange)
+  const coat = fur(0xb8b4aa)
+  const darkCoat = fur(0x8b8680)
   darkCoat.side = THREE.DoubleSide
 
-  // White patches for face, chest, belly, paws
-  const white = fur(0xfaf8f4)
+  // Lighter cream patches for face, chest, belly, paws
+  const white = fur(0xf5f2ed)
 
-  const pink = fur(0xc78f8c)
-  const dark = fur(0x343f3b)
-  const iris = fur(0x98ab78)
+  const pink = fur(0xd9a89d)
+  const dark = fur(0x4a4540)
+  const iris = fur(0x7a8870)
 
   const eyes: THREE.Group[] = []
   const ears: THREE.Mesh[] = []
