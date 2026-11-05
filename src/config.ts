@@ -146,10 +146,14 @@ export const blogConfig = {
 
 // ---------- 全站共享背景 ----------
 export const backgroundConfig = {
-  /** 背景视频 URL（自动播放/循环/静音），设置后优先于 bgImage；置空恢复纯渐变背景 */
+  /** 夜间背景视频（19:00–次日 7:00，自动播放/循环/静音），设置后优先于 bgImage；置空恢复纯渐变背景 */
   bgVideo: '/wallpaper.mp4',
-  /** 与视频匹配的静帧：视频加载前、减少动态或省流模式下显示 */
+  /** 与夜间视频匹配的静帧：视频加载前、减少动态或省流模式下显示 */
   bgPoster: '/wallpaper-poster.webp',
+  /** 白天背景视频（7:00–19:00）；置空则白天也用 bgVideo */
+  bgVideoDay: '/wallpaper-day.mp4',
+  /** 与白天视频匹配的静帧 */
+  bgPosterDay: '/wallpaper-day-poster.webp',
   /** 背景图 URL，留空则使用内置渐变背景 */
   bgImage: '',
 }

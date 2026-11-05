@@ -29,7 +29,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 
 - Vue 3 `<script setup>` + TypeScript，构建 Vite，已有 vue-router。没有额外状态库或 UI 组件库，优先使用项目已有组件和模式。
 - 样式是手写 CSS：全局变量和液态玻璃基类在 `src/style.css` —— **`.glass` 与 `.glass-chip` 均 `background: transparent`（100% 透明、无填充层），边界是极淡描边（0.07/0.1）+ 顶部沿光，刻意向背景里"融"，不要加回实线边框或填充**；成形靠 `blur(28px) saturate(1.8) brightness(1.06)`、::before 顶部弧形高光和 ::after 流动高光斜带（glass-sheen）。输入框用反向内阴影做"内凹"，交互件用 `--ease-spring` 回弹缓动和 `color-mix()` 品牌色光晕。玻璃的透明感依赖 `Backdrop.vue` 的光斑垫在卡片后面（3 个 blob，opacity 0.58；有壁纸时降到 0.16 别盖住壁纸）。组件内用 scoped 样式。深色玻璃风格，主色 `#6366f1 → #ec4899` 渐变。
-- **Backdrop 不用负 z-index**：`.backdrop` 是 `fixed; z-index: 0`，`.page` 是 `relative; z-index: 1`——负 z-index 层里的合成视频在 Chromium 下会整层不上屏（星空视频踩过）。背景视频走 `config.bgVideo`，自动播放兜底（显式设 muted 属性再 play）在 Backdrop 的 onMounted 里；偏暗的星空素材靠 `.bg-video` 的 brightness 滤镜提亮。
+- **Backdrop 不用负 z-index**：`.backdrop` 是 `fixed; z-index: 0`，`.page` 是 `relative; z-index: 1`——负 z-index 层里的合成视频在 Chromium 下会整层不上屏（星空视频踩过）。背景视频按时段切换：白天 7:00–19:00 用 `backgroundConfig.bgVideoDay`（蓝天白云），夜间 19:00–次日 7:00 用 `bgVideo`（星空），Backdrop 每分钟对时、visibilitychange 也会重估时段；跨边界走**双层视频交叉淡入**（1.4s）——新源装入隐藏层淡入盖住旧层，完成后互换身份并清掉旧层源释放内存，`playSlot` 必须先 `await nextTick()` 再 `play()`（同步调用时 src 还没补到 DOM，`play()` 会静默拒绝，表现为新层永远停在 poster）。双层之上还要给光斑/噪点/vignette 显式 `z-index: 3`（淡入层是 z2），`.bg-video` 的 video-in 动画 fill-mode 用 backwards 且副层 `animation: none`（both 会锁死 opacity 盖过切换类）；白天滤镜只轻调（brightness 1.02），夜间靠 brightness(1.9) 提亮星星，别混用。自动播放兜底（显式设 muted 属性再 play）在 Backdrop 的 onMounted 里。
 - **HeroCard 没有卡片外壳**：内容（头像/签名站名/标语/社交图标）直接浮在背景上，文字靠 text-shadow 保可读——用户明确要这个"浮在水上"的效果，别给它套回 `.glass`。问候语（Hello World）已按用户要求删除，别加回来。
 - 布局疏密约定：**两列等宽（各 minmax(340px, 460px)）+ justify-content: center 整体居中**（用户明确要求右列不要吃满剩余宽度），列间缝 96px、卡间最小 32px、卡内 padding 28~32px——用户先后反馈过"太密集"、"四周空旷"、"右边太宽"，调布局时这几个方向都别回退。
 - 图标用 `simple-icons`（品牌图标取 `siXxx.path`），自绘图元直接写 path（如 mail）。
@@ -85,7 +85,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 
 - 部署核查见 `DEPLOYMENT_REVIEW.md`：上一轮前端、Worker、D1 迁移均已确认上线，裸域 HTTPS/到 www 的跳转仍遗留。本轮仅改前端，未部署，无新增数据库迁移。
 - HomeView 保留导航，ProfileScope 按身份重建；内部身份过渡期间 `data-page-loading=true`，路由恢复滚动需等内部过渡结束。手机将常用磁贴放身份之后，再时钟、设备；桌面保留等宽双列和 96px 间距。
-- 背景 `bgPoster` 是原视频导出的 WebP，减少动态/省流初始不设置视频 src；普通模式首屏呈现后才加载视频。Lixq 设备失败/空结果回退自己的 config.devices，不再被历史硬编码屏蔽。
+- 背景 `bgPoster`/`bgPosterDay` 是各自视频导出的 WebP，减少动态/省流初始不设置视频 src；普通模式首屏呈现后才加载视频。白天背景素材来自 Pixabay（免费商用许可），self-host 于 public/ 不走外链；用 ffmpeg 把尾部 3 秒交叉溶解进片头（xfade，第二路只给短片不加 tpad——补帧会被 xfade 当黑帧）做成无缝循环，并烤入 `eq=gamma=1.7:brightness=0.1:saturation=1.32`（用户两轮反馈"偏暗/偏灰"后的取值，再暗优先动这三个参数重压，源片缓存在 .tmp/daybg）。白天模式把品红光斑 blob-b 换成天蓝色（#38bdf8）且光斑降到 0.1、vignette 收轻——粉紫叠在蓝天上会显出一块粉。Lixq 设备失败/空结果回退自己的 config.devices，不再被历史硬编码屏蔽。
 - 博客 `q/tag` 与 URL 同步，`blogBrowseCache` 仅在文章阅读链中保存两分钟列表快照，经过后台等其他路由清除；移动筛选面板可展开。根 `data-page-loading` 用于导航等待，不能省略。
 - router 在 DOM/数据及过渡完成后恢复滚动，同路径 query 同步不能取消正在等待的位置恢复。文章 hash 在首次加载时优先于旧刷新位置，普通前后退优先 savedPosition；文章等待锚点前图片，标题 id 重复加数字后缀。
 - Lightbox 支持触屏横滑，纵滑不切图，滑动后的合成 click 不关闭；背景 #app 临时 inert，关闭还原焦点/滚动。图片失败可重试，旧图片回包不更新新图状态。

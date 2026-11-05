@@ -6,18 +6,56 @@ import { backgroundConfig } from '@/config'
 
 const route = useRoute()
 
-// 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
-const hasMedia = computed(() => Boolean(backgroundConfig.bgVideo || backgroundConfig.bgImage))
+// 背景按时段切换：白天 7:00–19:00 蓝天白云，夜间 19:00–次日 7:00 星空
+type Phase = 'day' | 'night'
+const DAY_START_HOUR = 7
+const DAY_END_HOUR = 19
+const CROSSFADE_MS = 1400
 
-const videoEl = ref<HTMLVideoElement | null>(null)
-const videoSource = ref<string>()
+function currentPhase(): Phase {
+  const hour = new Date().getHours()
+  return hour >= DAY_START_HOUR && hour < DAY_END_HOUR ? 'day' : 'night'
+}
+
+const phase = ref<Phase>(currentPhase())
+
+const bgVideo = computed(() => (phase.value === 'day' ? backgroundConfig.bgVideoDay : backgroundConfig.bgVideo))
+const bgPoster = computed(() => (phase.value === 'day' ? backgroundConfig.bgPosterDay : backgroundConfig.bgPoster))
+
+// 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
+const hasMedia = computed(() => Boolean(bgVideo.value || backgroundConfig.bgImage))
+
+// 双层视频：front 是展示层；back 平时隐藏，只在时段切换时装新源交叉淡入，完成后互换身份
+const videoA = ref<HTMLVideoElement | null>(null)
+const videoB = ref<HTMLVideoElement | null>(null)
+const frontSlot = ref<0 | 1>(0)
+const slotSrcs = ref<[string | undefined, string | undefined]>([undefined, undefined])
+const fadingSlot = ref<0 | 1 | undefined>(undefined)
 const paused = ref(true)
+
 let motionPreference: MediaQueryList | undefined
 let connection: (EventTarget & { saveData?: boolean }) | undefined
 let startFrame: number | undefined
 let startIdle: number | undefined
 let startTimer: number | undefined
+let phaseTimer: number | undefined
+let fadeTimer: number | undefined
 let active = false
+
+function slotEl(slot: 0 | 1): HTMLVideoElement | null {
+  return slot === 0 ? videoA.value : videoB.value
+}
+
+function frontSrc(): string | undefined {
+  return slotSrcs.value[frontSlot.value]
+}
+
+function layerClass(slot: 0 | 1): Record<string, boolean> {
+  return {
+    'is-idle': frontSlot.value !== slot && fadingSlot.value !== slot,
+    'is-fading': fadingSlot.value === slot,
+  }
+}
 
 function cancelStart(): void {
   if (startFrame !== undefined) window.cancelAnimationFrame(startFrame)
@@ -26,31 +64,79 @@ function cancelStart(): void {
   startFrame = startIdle = startTimer = undefined
 }
 
-async function playVideo(): Promise<void> {
+async function playSlot(slot: 0 | 1): Promise<void> {
   if (!active || paused.value) return
-  if (!videoSource.value) {
-    videoSource.value = backgroundConfig.bgVideo
-    await nextTick()
+  if (!slotSrcs.value[slot]) {
+    slotSrcs.value[slot] = bgVideo.value
   }
-  const video = videoEl.value
-  if (!video || !active || paused.value) return
+  // 等 Vue 把 src 补到 DOM 再 play：同步调用时元素可能还是空源，play() 会直接拒绝
+  await nextTick()
+  if (!active || paused.value) return
+  const video = slotEl(slot)
+  if (!video) return
   video.muted = true
   try {
     await video.play()
     if (!active || paused.value) video.pause()
   } catch {
-    /* 自动播放被拦截时保留静态星空。 */
+    /* 自动播放被拦截时保留静帧。 */
   }
 }
 
+function pauseAll(): void {
+  slotEl(0)?.pause()
+  slotEl(1)?.pause()
+}
+
+function startTransition(): void {
+  const incoming: 0 | 1 = frontSlot.value === 0 ? 1 : 0
+  slotSrcs.value[incoming] = bgVideo.value
+  fadingSlot.value = incoming
+  // 新层带 poster 先淡入，视频边播边缓冲；省流/减少动态下 playSlot 会拦住，只做静帧交叉淡化
+  void playSlot(incoming)
+  fadeTimer = window.setTimeout(completeTransition, CROSSFADE_MS)
+}
+
+function completeTransition(): void {
+  if (fadeTimer !== undefined) {
+    window.clearTimeout(fadeTimer)
+    fadeTimer = undefined
+  }
+  const incoming = fadingSlot.value
+  if (incoming === undefined) return
+  const outgoing: 0 | 1 = incoming === 0 ? 1 : 0
+  // 淡入层已不透明盖住旧层：旧层落定为隐藏身份并清源释放内存
+  slotEl(outgoing)?.pause()
+  slotSrcs.value[outgoing] = undefined
+  frontSlot.value = incoming
+  fadingSlot.value = undefined
+}
+
+function applyPhase(): void {
+  const next = currentPhase()
+  if (next === phase.value) return
+  phase.value = next
+  if (fadingSlot.value !== undefined) completeTransition()
+  if (!bgVideo.value || frontSrc() === undefined) {
+    // 新时段没配视频，或视频层尚未就位：退回直接换源，poster/静帧兜底
+    slotSrcs.value = [undefined, undefined]
+    return
+  }
+  startTransition()
+}
+
 function syncPlayback(): void {
+  applyPhase()
   paused.value = document.hidden || Boolean(motionPreference?.matches || connection?.saveData)
   cancelStart()
-  if (!backgroundConfig.bgVideo) return
+  if (!bgVideo.value) {
+    pauseAll()
+    return
+  }
   if (paused.value) {
-    videoEl.value?.pause()
-  } else if (videoSource.value) {
-    void playVideo()
+    pauseAll()
+  } else if (frontSrc() !== undefined) {
+    void playSlot(frontSlot.value)
   } else {
     // 先呈现轻量静帧，首屏绘制后再下载视频；省流和减少动态效果不请求视频。
     startFrame = window.requestAnimationFrame(() => {
@@ -58,12 +144,12 @@ function syncPlayback(): void {
       if (typeof window.requestIdleCallback === 'function') {
         startIdle = window.requestIdleCallback(() => {
           startIdle = undefined
-          void playVideo()
+          void playSlot(frontSlot.value)
         }, { timeout: 1200 })
       } else {
         startTimer = window.setTimeout(() => {
           startTimer = undefined
-          void playVideo()
+          void playSlot(frontSlot.value)
         }, 0)
       }
     })
@@ -77,16 +163,20 @@ onMounted(() => {
   motionPreference.addEventListener('change', syncPlayback)
   connection?.addEventListener('change', syncPlayback)
   document.addEventListener('visibilitychange', syncPlayback)
+  // 每分钟对一次时，页面跨过 7:00/19:00 常驻打开时也能换背景
+  phaseTimer = window.setInterval(syncPlayback, 60_000)
   syncPlayback()
 })
 
 onUnmounted(() => {
   active = false
   cancelStart()
+  if (phaseTimer !== undefined) window.clearInterval(phaseTimer)
+  if (fadeTimer !== undefined) window.clearTimeout(fadeTimer)
   document.removeEventListener('visibilitychange', syncPlayback)
   motionPreference?.removeEventListener('change', syncPlayback)
   connection?.removeEventListener('change', syncPlayback)
-  videoEl.value?.pause()
+  pauseAll()
 })
 </script>
 
@@ -96,20 +186,34 @@ onUnmounted(() => {
     :class="{
       'is-paused': paused,
       'is-static': hasMedia && route.name !== 'nest',
+      'is-day': phase === 'day',
     }"
     aria-hidden="true"
   >
-    <video
-      v-if="backgroundConfig.bgVideo"
-      ref="videoEl"
-      class="bg-video"
-      :src="videoSource"
-      :poster="backgroundConfig.bgPoster || backgroundConfig.bgImage || undefined"
-      loop
-      muted
-      playsinline
-      preload="none"
-    ></video>
+    <template v-if="bgVideo || slotSrcs[0] !== undefined || slotSrcs[1] !== undefined">
+      <video
+        ref="videoA"
+        class="bg-video"
+        :class="layerClass(0)"
+        :src="slotSrcs[0]"
+        :poster="bgPoster || backgroundConfig.bgImage || undefined"
+        loop
+        muted
+        playsinline
+        preload="none"
+      ></video>
+      <video
+        ref="videoB"
+        class="bg-video bg-video--alt"
+        :class="layerClass(1)"
+        :src="slotSrcs[1]"
+        :poster="bgPoster || backgroundConfig.bgImage || undefined"
+        loop
+        muted
+        playsinline
+        preload="none"
+      ></video>
+    </template>
     <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" />
     <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-b" :class="{ 'is-dim': hasMedia }"></div>
@@ -131,6 +235,11 @@ onUnmounted(() => {
   background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%);
 }
 
+/* 白天兜底渐变：视频未就绪时也是"晴天"，别闪一下夜色 */
+.is-day {
+  background: linear-gradient(160deg, #2b5c9c 0%, #3d76b8 50%, #7aa8d4 100%);
+}
+
 .bg-video {
   position: absolute;
   inset: 0;
@@ -139,7 +248,42 @@ onUnmounted(() => {
   object-fit: cover;
   /* 星空素材普遍录得偏暗，提亮把星星顶出来；进场时从渐变底色上缓缓显影 */
   filter: brightness(1.9) contrast(1.12);
-  animation: video-in 0.8s ease-out both;
+  /* fill-mode 用 backwards：不能用 both/forwards，会把 opacity 锁死盖过下面的淡入淡出类 */
+  animation: video-in 0.8s ease-out backwards;
+  transition: opacity 1.4s ease;
+}
+
+/* 副层不播入场动画：它只在时段切换时装载，淡入全靠 transition */
+.bg-video--alt {
+  animation: none;
+}
+
+.bg-video.is-idle {
+  opacity: 0;
+}
+
+/* 切换中的层浮到最上，盖住仍在播放的旧时段 */
+.bg-video.is-fading {
+  z-index: 2;
+  opacity: 1;
+}
+
+.is-day .bg-video {
+  /* 白天素材本身够亮，只做轻微统一；沿用夜间提亮会把云整个过曝 */
+  filter: brightness(1.02) saturate(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-video {
+    transition: none;
+  }
+}
+
+/* 光斑/噪点/压暗要一直浮在双层视频之上（淡入层 z-index 2） */
+.blob,
+.noise,
+.vignette {
+  z-index: 3;
 }
 
 @keyframes video-in {
@@ -183,6 +327,20 @@ onUnmounted(() => {
 /* 壁纸在场时光斑退到幕后，只留一点氛围色 */
 .is-dim {
   opacity: 0.16;
+}
+
+/* 白天把品红光斑换成天蓝色：粉紫叠在蓝天上会显出一块粉，整体也再调暗 */
+.is-day .blob {
+  opacity: 0.1;
+}
+
+.is-day .blob-b {
+  background: radial-gradient(circle, #38bdf8, transparent 70%);
+}
+
+/* 白天四角压暗收轻一点，别把蓝天边缘压灰 */
+.is-day .vignette {
+  background: radial-gradient(ellipse at 50% 42%, transparent 60%, rgba(2, 6, 23, 0.24) 100%);
 }
 
 /* 噪点会压暗星点，有壁纸时几乎关掉 */
