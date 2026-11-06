@@ -10,6 +10,7 @@ const settings = ref<SiteSettings | null>(null)
 const loaded = ref(false)
 let pending: Promise<void> | null = null
 let revision = 0
+let retryTimer: ReturnType<typeof setTimeout> | undefined
 
 export async function loadSiteSettings(): Promise<void> {
   if (loaded.value) return
@@ -24,7 +25,13 @@ export async function loadSiteSettings(): Promise<void> {
         loaded.value = true
       }
     } catch {
-      /* 加载失败允许后续重试，期间继续用 config 默认值 */
+      // 首屏瞬时失败若不重试，显式城市/头像会整会话回落 config 默认值：30 秒后补一次
+      if (retryTimer === undefined && revision === startedAtRevision) {
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined
+          void loadSiteSettings()
+        }, 30_000)
+      }
     } finally {
       pending = null
     }

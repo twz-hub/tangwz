@@ -158,5 +158,3 @@ export const backgroundConfig = {
   bgImage: '',
 }
 
-/** 兼容旧引用：Tangwz 的配置 */
-export const siteConfig = tangwzConfig

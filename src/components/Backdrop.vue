@@ -137,6 +137,8 @@ function syncPlayback(): void {
     pauseAll()
   } else if (frontSrc() !== undefined) {
     void playSlot(frontSlot.value)
+    // 交叉淡入进行中被暂停过（切页/熄屏）再恢复时，淡入层也得重新拉起，否则会停在 poster 静帧
+    if (fadingSlot.value !== undefined) void playSlot(fadingSlot.value)
   } else {
     // 先呈现轻量静帧，首屏绘制后再下载视频；省流和减少动态效果不请求视频。
     startFrame = window.requestAnimationFrame(() => {

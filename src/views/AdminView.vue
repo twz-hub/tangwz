@@ -19,6 +19,7 @@ import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesF
 import PageNav from '@/components/PageNav.vue'
 
 const TOKEN_KEY = 'tangwz:admin-token'
+// 历史迁移键：早期版本少打了 w 且没带 tangwz: 前缀，读后即删；不要按命名约定"纠正"它
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
 const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY) ?? '')

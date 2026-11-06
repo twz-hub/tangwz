@@ -483,17 +483,6 @@ function timeAgo(ts: number): string {
   gap: 16px;
 }
 
-.back {
-  justify-self: start;
-  font-size: 13.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.back:hover {
-  color: var(--text-strong);
-}
-
 .love-card {
   padding: 42px 32px 36px;
   text-align: center;

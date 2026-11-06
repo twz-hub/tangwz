@@ -105,17 +105,6 @@ const profiles = computed(() => [
   align-content: start;
 }
 
-.back {
-  justify-self: start;
-  font-size: 13.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.back:hover {
-  color: var(--text-strong);
-}
-
 .about-title {
   font-size: 30px;
   font-weight: 700;

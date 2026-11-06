@@ -45,6 +45,7 @@ function readIpGeoCache(): IpGeoRecord | null {
 
 const ipGeo = ref<IpGeoRecord | null>(readIpGeoCache())
 const city = computed(() => explicitCity.value || ipGeo.value?.name || (siteConfig.city as string))
+let ipGeoController: AbortController | undefined
 
 // ---------- 时钟 ----------
 const now = ref(new Date())
@@ -142,11 +143,16 @@ function discardExpiredWeather(): void {
 }
 
 /** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
+/** 城市坐标缓存：曾是无过期永久缓存，同名地名匹配错时错误坐标会被固化——加 30 天过期留纠错入口 */
+const GEO_CACHE_MS = 30 * 24 * 60 * 60 * 1000
+
 function readGeo(city: string): { latitude: number; longitude: number } | null {
   try {
     const raw = localStorage.getItem(`tangwz:geo:${city}`)
     if (!raw) return null
-    const data = JSON.parse(raw) as { latitude: number; longitude: number }
+    const data = JSON.parse(raw) as { latitude: number; longitude: number; ts?: number }
+    const expired = !Number.isFinite(data.ts) || Date.now() - (data.ts ?? 0) >= GEO_CACHE_MS
+    if (expired) return null
     return Number.isFinite(data.latitude) && Math.abs(data.latitude) <= 90 &&
       Number.isFinite(data.longitude) && Math.abs(data.longitude) <= 180 ? data : null
   } catch {
@@ -156,12 +162,17 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
 
 /** IP 定位：拿边缘城市坐标查天气；cf.city 是英文名，用 geocoding 换中文显示，失败保留英文 */
 async function ensureIpGeo(): Promise<void> {
-  if (ipGeo.value) return
+  // 显式设置的城市优先于 IP 定位；settings 异步加载只能尽力省请求
+  if (ipGeo.value || explicitCity.value) return
+  const controller = new AbortController()
+  ipGeoController = controller
   let data: Awaited<ReturnType<typeof fetchIpGeo>>
   try {
-    data = await fetchIpGeo()
+    data = await fetchIpGeo(controller.signal)
   } catch {
     return
+  } finally {
+    if (ipGeoController === controller) ipGeoController = undefined
   }
   if (
     disposed || data.latitude === null || data.longitude === null ||
@@ -174,6 +185,7 @@ async function ensureIpGeo(): Promise<void> {
       const geo = await fetchJson<GeoResponse>(
         `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=5&language=zh&format=json`,
         5000,
+        { signal: controller.signal },
       )
       // 同名地名可能相距千里：按离边缘坐标的距离选最近的，偏得太远宁可显示英文名
       const near = (geo.results ?? [])
@@ -236,7 +248,7 @@ async function loadWeather(target: string, coords?: { latitude: number; longitud
       ) throw new Error('城市未找到')
       location = { latitude: found.latitude, longitude: found.longitude }
       try {
-        localStorage.setItem(`tangwz:geo:${target}`, JSON.stringify(location))
+        localStorage.setItem(`tangwz:geo:${target}`, JSON.stringify({ ...location, ts: Date.now() }))
       } catch {
         /* 存不了也无妨 */
       }
@@ -324,6 +336,7 @@ onUnmounted(() => {
   disposed = true
   weatherRequestId += 1
   weatherController?.abort()
+  ipGeoController?.abort()
 })
 </script>
 

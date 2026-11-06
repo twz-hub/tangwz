@@ -7,6 +7,7 @@ import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
+import { safeStorage } from '@/utils'
 
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
@@ -14,11 +15,7 @@ const loadFailed = ref(false)
 const refreshing = ref(false)
 
 function savedNickname(): string {
-  try {
-    return localStorage.getItem('tangwz:gb-nick') ?? ''
-  } catch {
-    return ''
-  }
+  return safeStorage.get('tangwz:gb-nick') ?? ''
 }
 
 const nickname = ref(savedNickname())
@@ -87,11 +84,7 @@ async function submit(): Promise<void> {
     if (disposed) return
     if (content.value === submittedContent) content.value = ''
     composerSuccess.value = '留言已发布'
-    try {
-      localStorage.setItem('tangwz:gb-nick', submittedNickname)
-    } catch {
-      /* 禁用本地存储不影响发布结果。 */
-    }
+    safeStorage.set('tangwz:gb-nick', submittedNickname)
     if (await loadMessages()) {
       freshId.value = messages.value.find((message) =>
         !previousIds.has(message.id) &&
