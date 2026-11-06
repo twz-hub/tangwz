@@ -97,7 +97,7 @@ npx wrangler d1 execute tangwz --remote --file worker/schema.sql          # 新�
 # 已有站点只执行迁移（已执行过就不要重复执行）
 npx wrangler d1 execute tangwz --remote --file worker/migrations/0002_site_city.sql
 npx wrangler secret put ADMIN_TOKEN    # 后台令牌
-npx wrangler secret put DEVICE_TOKENS  # 格式 "pc:令牌1,phone:令牌2"
+npx wrangler secret put DEVICE_TOKENS  # 格式 "tangwz-pc:令牌1,tangwz-phone:令牌2,lixq-pc:令牌3,lixq-phone:令牌4"
 npm run deploy:api                     # 部署 Worker，得到 *.workers.dev 域名
 ```
 
@@ -116,23 +116,35 @@ npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz
 
 ```
 ├── index.html
-├── public/                    # favicon、avatar.jpg、wallpaper.mp4
+├── public/                    # favicon、avatar.jpg、wallpaper.mp4、wallpaper-day.mp4
+├── scripts/                   # maimai 猫模型离线管线（Python）与辅助脚本
 ├── src/
 │   ├── config.ts              # ★ 实例配置：改名字、链接都在这里
 │   ├── App.vue                # 外壳：背景 + RouterView
-│   ├── router/index.ts        # / /blog /blog/:slug /admin
-│   ├── lib/api.ts             # 后端 API 封装（状态/文章/管理）
+│   ├── router/index.ts        # / /tangwz /lixq /blog /love /nest /todos /guestbook /about /admin
+│   ├── lib/api.ts             # 后端 API 封装（状态/文章/情侣/留言/设置）
+│   ├── nest/                  # ★ 小窝三维场景（Three.js：猫/花园/漫游/合批/性能治理）
 │   ├── views/
-│   │   ├── HomeView.vue       # 主页（双栏玻璃布局 + 极简模式）
+│   │   ├── HubView.vue        # 共同主页（双人入口）
+│   │   ├── HomeView.vue       # 个人主页（双栏玻璃布局 + 极简模式）
 │   │   ├── BlogListView.vue   # 博客列表
 │   │   ├── BlogPostView.vue   # 文章详情（Markdown 渲染）
-│   │   └── AdminView.vue      # 后台：令牌登录 + 文章编辑器
-│   ├── components/            # Backdrop/HeroCard/SocialLinks/DevicePanel/TimePanel/SiteList/PageFooter
-│   ├── composables/useMinimal.ts
+│   │   ├── CoupleView.vue     # 情侣空间
+│   │   ├── CoupleAdminView.vue# 情侣空间后台
+│   │   ├── TodosView.vue      # 想做的事
+│   │   ├── GuestbookView.vue  # 留言板
+│   │   ├── NestView.vue       # 小窝界面（画布 + 控件）
+│   │   ├── AboutView.vue      # 关于
+│   │   ├── AdminView.vue      # 后台：令牌登录 + 文章编辑器
+│   │   └── NotFoundView.vue   # 404
+│   ├── components/            # Backdrop/HeroCard/SocialLinks/DevicePanel/TimePanel/SiteList/PageNav/BackTop/Lightbox/DatePicker/PageFooter 等
+│   ├── composables/           # useSiteConfig/useSiteSettings/useMinimal/usePausableInterval
+│   ├── directives/            # v-reveal / v-tilt
 │   ├── style.css              # 液态玻璃基类 + 入场动画基类
 │   └── utils.ts
+├── tests/                     # Node 内置测试（内存 SQLite + Three.js 逻辑）
 └── worker/                    # ★ 后端（Cloudflare Worker + D1）
-    ├── src/index.ts           # 路由：heartbeat/status/posts/admin
+    ├── src/index.ts           # 路由：heartbeat/status/geo/posts/admin/couple/guestbook/settings
     ├── schema.sql             # D1 表结构（新库）
     ├── migrations/             # 已有 D1 数据库的增量迁移
     ├── wrangler.jsonc         # Worker 配置（D1 绑定、CORS 来源）
