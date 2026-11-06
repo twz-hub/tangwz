@@ -174,6 +174,11 @@ async function readJsonBody<T extends string>(
   request: Request,
   stringFields: readonly T[],
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
+  // 先看声明体积再解析：超大 JSON（正文上限 1.5MB + 图片 data URL，正常远到不了 4.5MB）直接 413
+  const declared = Number(request.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declared) && declared > 4_500_000) {
+    throw new RequestError('请求体过大', 413)
+  }
   const body: unknown = await request.json().catch(() => null)
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError('请求内容必须是 JSON 对象')
@@ -241,25 +246,27 @@ function momentImages(value: unknown, env: Env): string[] {
   })
 }
 
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  if (!origin) return false
+  const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+  if (allowed.includes(origin)) return true
+  try {
+    const parsed = new URL(origin)
+    return parsed.protocol === 'https:' && parsed.hostname.endsWith('.tangwz.pages.dev')
+  } catch {
+    return false
+  }
+}
+
 function corsHeaders(env: Env, request: Request): Record<string, string> {
   const origin = request.headers.get('Origin') ?? ''
-  const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type,Authorization',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   }
-  let isAllowed = allowed.includes(origin)
-  if (!isAllowed && origin) {
-    try {
-      const parsed = new URL(origin)
-      isAllowed = parsed.protocol === 'https:' && parsed.hostname.endsWith('.tangwz.pages.dev')
-    } catch {
-      isAllowed = false
-    }
-  }
-  if (origin && isAllowed) {
+  if (origin && isAllowedOrigin(origin, env)) {
     headers['Access-Control-Allow-Origin'] = origin
   }
   return headers
@@ -410,7 +417,11 @@ export default {
     // ---------- 设备心跳 ----------
     if (path === '/api/heartbeat' && request.method === 'POST') {
       const token = bearer(request)
-      const deviceId = parseDeviceTokens(env.DEVICE_TOKENS).get(token)
+      // 与情侣令牌同级的常量时间比较：逐一遍历且不提前退出，避免匹配位置泄露时序
+      let deviceId: string | null = null
+      for (const [candidate, id] of parseDeviceTokens(env.DEVICE_TOKENS)) {
+        if (await tokenEquals(token, candidate)) deviceId = id
+      }
       if (!deviceId) return json({ error: 'unauthorized' }, env, request, 401)
 
       // 设备标识格式 "{author}-{type}"，如 tangwz-pc / lixq-phone：两人各有电脑+手机
@@ -445,9 +456,12 @@ export default {
     // ---------- 设备状态（边缘缓存 30s） ----------
     if (path === '/api/status' && request.method === 'GET') {
       // The response contains CORS headers that vary by request origin; keep a
-      // cache entry per origin instead of serving the first origin's headers.
+      // cache entry per allowed origin instead of serving the first origin's
+      // headers. Unknown origins share one key so forged Origin headers cannot
+      // inflate the edge cache.
+      const origin = request.headers.get('Origin') ?? ''
       const cacheUrl = new URL(url)
-      cacheUrl.searchParams.set('__cors_origin', request.headers.get('Origin') ?? '')
+      cacheUrl.searchParams.set('__cors_origin', isAllowedOrigin(origin, env) ? origin : '__default__')
       const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
       if (cached) return cached
@@ -480,7 +494,7 @@ export default {
       const cf = request.cf
       const latitude = Number(cf?.latitude)
       const longitude = Number(cf?.longitude)
-      return json(
+      const response = json(
         {
           city: typeof cf?.city === 'string' ? cf.city : '',
           latitude: Number.isFinite(latitude) ? latitude : null,
@@ -489,6 +503,9 @@ export default {
         env,
         request,
       )
+      // 按访客 IP 动态生成，任何缓存层都不要存储
+      response.headers.set('Cache-Control', 'no-store')
+      return response
     }
 
     // ---------- 文章列表（仅已发布） ----------
@@ -968,7 +985,10 @@ export default {
 
     const gbIdMatch = path.match(/^\/api\/guestbook\/(\d+)$/)
     if (gbIdMatch && request.method === 'DELETE') {
-      if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
+      // 仅管理令牌可清理留言（AGENTS.md 约定）；情侣口令管理各自内容，但不能删全站留言
+      if (!(await tokenEquals(bearer(request), env.ADMIN_TOKEN))) {
+        return json({ error: 'unauthorized' }, env, request, 401)
+      }
       await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
         .bind(Number(gbIdMatch[1]))
         .run()
