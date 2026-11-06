@@ -54,6 +54,17 @@ export async function fetchDeviceStatus(signal?: AbortSignal): Promise<DeviceSta
   return data.devices
 }
 
+export interface IpGeoInfo {
+  /** Cloudflare 边缘按访客 IP 给出的城市名（通常为英文），可能为空 */
+  city: string
+  latitude: number | null
+  longitude: number | null
+}
+
+export async function fetchIpGeo(signal?: AbortSignal): Promise<IpGeoInfo> {
+  return fetchJson<IpGeoInfo>(`${API_BASE}/api/geo`, 5000, { signal })
+}
+
 // ---------- 博客文章 ----------
 
 export interface PostSummary {

@@ -11,6 +11,7 @@
  * 路由：
  *   POST /api/heartbeat            设备心跳（Bearer 设备令牌）
  *   GET  /api/status               设备在线状态（边缘缓存 30s）
+ *   GET  /api/geo                  访客 IP 地理（Cloudflare 边缘数据，天气自动定位用）
  *   GET  /api/posts                已发布文章列表（分页）
  *   GET  /api/posts/:slug          单篇文章
  *   GET  /api/admin/posts          自己的文章（含草稿；管理令牌可读全部）
@@ -472,6 +473,22 @@ export default {
       response.headers.set('Cache-Control', 'public, max-age=30')
       ctx.waitUntil(caches.default.put(cacheKey, response.clone()))
       return response
+    }
+
+    // ---------- 访客 IP 地理（Cloudflare 边缘自带数据，免 key，天气自动定位用） ----------
+    if (path === '/api/geo' && request.method === 'GET') {
+      const cf = request.cf
+      const latitude = Number(cf?.latitude)
+      const longitude = Number(cf?.longitude)
+      return json(
+        {
+          city: typeof cf?.city === 'string' ? cf.city : '',
+          latitude: Number.isFinite(latitude) ? latitude : null,
+          longitude: Number.isFinite(longitude) ? longitude : null,
+        },
+        env,
+        request,
+      )
     }
 
     // ---------- 文章列表（仅已发布） ----------

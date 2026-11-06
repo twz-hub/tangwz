@@ -4,18 +4,47 @@ import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useSiteConfig, PROFILE_KEY } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
+import { fetchIpGeo } from '@/lib/api'
 import { fetchJson } from '@/utils'
 
 const siteConfig = useSiteConfig()
 const profileKey = inject(PROFILE_KEY, 'tangwz')
 const siteSettings = useSiteSettings()
 
-/** 天气城市：系统设置里各自保存的优先，没保存用 config 默认 */
-const city = computed(
-  () =>
-    (siteSettings.value?.[profileKey === 'lixq' ? 'lixq_city' : 'tangwz_city'] ||
-      siteConfig.city) as string,
+/** 天气城市：系统设置里显式保存的优先；没保存时走 IP 自动定位，失败回落 config 默认 */
+const explicitCity = computed(
+  () => (siteSettings.value?.[profileKey === 'lixq' ? 'lixq_city' : 'tangwz_city'] || '') as string,
 )
+
+// ---------- IP 自动定位（Cloudflare 边缘数据，无授权弹窗；失败静默回落手动城市） ----------
+interface IpGeoRecord {
+  name: string
+  latitude: number
+  longitude: number
+  ts: number
+}
+const IP_GEO_CACHE_MS = 6 * 60 * 60 * 1000
+const IP_GEO_KEY = 'tangwz:geo-ip'
+
+function readIpGeoCache(): IpGeoRecord | null {
+  try {
+    const raw = localStorage.getItem(IP_GEO_KEY)
+    if (!raw) return null
+    const data = JSON.parse(raw) as Partial<IpGeoRecord>
+    const age = Date.now() - (data.ts ?? 0)
+    if (
+      !data.name || !Number.isFinite(data.latitude) || Math.abs(data.latitude!) > 90 ||
+      !Number.isFinite(data.longitude) || Math.abs(data.longitude!) > 180 ||
+      !Number.isFinite(data.ts) || age < 0 || age >= IP_GEO_CACHE_MS
+    ) return null
+    return { name: data.name, latitude: data.latitude!, longitude: data.longitude!, ts: data.ts! }
+  } catch {
+    return null
+  }
+}
+
+const ipGeo = ref<IpGeoRecord | null>(readIpGeoCache())
+const city = computed(() => explicitCity.value || ipGeo.value?.name || (siteConfig.city as string))
 
 // ---------- 时钟 ----------
 const now = ref(new Date())
@@ -125,8 +154,47 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
   }
 }
 
-/** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；坐标缓存永久省一次 geocoding */
-async function loadWeather(target: string): Promise<void> {
+/** IP 定位：拿边缘城市坐标查天气；cf.city 是英文名，用 geocoding 换中文显示，失败保留英文 */
+async function ensureIpGeo(): Promise<void> {
+  if (ipGeo.value) return
+  let data: Awaited<ReturnType<typeof fetchIpGeo>>
+  try {
+    data = await fetchIpGeo()
+  } catch {
+    return
+  }
+  if (
+    disposed || data.latitude === null || data.longitude === null ||
+    !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)
+  ) return
+  let name = data.city.trim()
+  if (name) {
+    try {
+      interface GeoResponse { results?: Array<{ name: string }> }
+      const geo = await fetchJson<GeoResponse>(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=zh&format=json`,
+        5000,
+      )
+      const found = geo.results?.[0]?.name
+      if (found) name = found
+    } catch {
+      /* 换不到中文名就显示英文城市名 */
+    }
+  }
+  if (disposed || !name) return
+  const record: IpGeoRecord = { name, latitude: data.latitude, longitude: data.longitude, ts: Date.now() }
+  ipGeo.value = record
+  try {
+    localStorage.setItem(IP_GEO_KEY, JSON.stringify(record))
+  } catch {
+    /* 存不了也无妨 */
+  }
+}
+
+void ensureIpGeo()
+
+/** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；coords 由 IP 定位给出时跳过 geocoding */
+async function loadWeather(target: string, coords?: { latitude: number; longitude: number }): Promise<void> {
   const requestId = ++weatherRequestId
   const cached = readCache(target)
   if (cached) {
@@ -142,7 +210,7 @@ async function loadWeather(target: string): Promise<void> {
   const controller = new AbortController()
   weatherController = controller
   try {
-    let location = readGeo(target)
+    let location = coords ?? readGeo(target)
     if (!location) {
       interface GeoResponse {
         results?: Array<{ latitude: number; longitude: number }>
@@ -216,7 +284,12 @@ async function refreshWeather(): Promise<void> {
   if (disposed || document.hidden || weatherLoading || !city.value) return
   discardExpiredWeather()
   const time = Date.now()
-  if (time >= weatherExpiresAt && time >= weatherRetryAt) await loadWeather(city.value)
+  if (time < weatherExpiresAt || time < weatherRetryAt) return
+  // IP 定位模式直接用边缘坐标查天气；显式设置的城市才走 geocoding
+  const coords = !explicitCity.value && ipGeo.value
+    ? { latitude: ipGeo.value.latitude, longitude: ipGeo.value.longitude }
+    : undefined
+  await loadWeather(city.value, coords)
 }
 
 // 长期开着页面也刷新过期天气，后台暂停，回前台重新检查有效期。

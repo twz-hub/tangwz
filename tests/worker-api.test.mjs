@@ -139,6 +139,13 @@ test('heartbeat keeps the optional-body contract and validates supplied battery 
   })).status, 400)
 })
 
+test('ip geo returns null coordinates when edge data is missing', async (t) => {
+  const { request } = fixture(t)
+  const res = await request('/api/geo')
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), { city: '', latitude: null, longitude: null })
+})
+
 test('CORS still supports PUT and never reflects an unrelated origin', async (t) => {
   const { request } = fixture(t)
   const allowed = await request('/api/couple/profile', { method: 'OPTIONS' })

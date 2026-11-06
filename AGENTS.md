@@ -121,4 +121,4 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 ## 已知边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。
-- 天气用 Open-Meteo（免 key），城市级定位；系统设置中可按主页分别覆盖 `config.city`；缓存 key 按城市隔离，30 分钟。
+- 天气用 Open-Meteo（免 key）。城市解析顺序：系统设置里显式保存的城市 > IP 自动定位 > `config.city` 兜底。IP 定位走 Worker `GET /api/geo`（Cloudflare 边缘 `request.cf`，无授权弹窗、免 key），cf.city 英文名经 Open-Meteo geocoding 换中文显示，IP 记录缓存 localStorage `tangwz:geo-ip` 6 小时；IP 模式直接用边缘坐标查预报跳过 geocoding。天气缓存 key 按城市隔离，30 分钟。
