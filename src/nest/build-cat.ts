@@ -33,7 +33,13 @@ function irisTexture(): THREE.DataTexture {
   return texture
 }
 
-export function buildCat(): {
+export type CatQuality = 'low' | 'medium' | 'high'
+
+/** 外壳烘焙分辨率与毛发量按设备档位降级，低端机进 /nest 不再卡数秒 */
+const BAKE_RESOLUTION: Record<CatQuality, number> = { low: 56, medium: 72, high: 88 }
+const FUR_STRANDS: Record<CatQuality, number> = { low: 30000, medium: 46000, high: 65000 }
+
+export function buildCat(quality: CatQuality = 'high'): {
   group: THREE.Group
   head: THREE.Mesh
   tail: THREE.Mesh
@@ -269,8 +275,10 @@ export function buildCat(): {
 
   ellipsoid(darkCoat, [0.028, 0.027, 0.028], [0.18, -0.1, 0.4], tail)
 
-  const surface = fuseCatSurface(group, coat, [group, head, paw, tail, ...ears], shellParts, tail, ears)
-  addCatFur(surface)
+  const surface = fuseCatSurface(group, coat, [group, head, paw, tail, ...ears], shellParts, tail, ears, {
+    resolution: BAKE_RESOLUTION[quality],
+  })
+  addCatFur(surface, FUR_STRANDS[quality])
 
   group.traverse((object) => {
     object.userData = { ...object.userData, interactive: true, kind: 'cat', dynamic: true }

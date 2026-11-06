@@ -13,6 +13,9 @@ import { NestScene, type NestInteraction, type NestMode, type NestSpot, type Nes
 import { TrackedResources } from './resource-manager.ts'
 import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
 
+// 每帧标记更新的临时向量，避免为每个锚点 new 一个 Vector3
+const markerWorld = new THREE.Vector3()
+
 /** 增强系统的可选启动参数。 */
 export interface EnhancedOptions {
   /** 依据设备能力自动套用性能档位。 */
@@ -384,7 +387,7 @@ export class EnhancedNestScene {
         marker.sprite.visible = false
         continue
       }
-      const world = marker.anchor.getWorldPosition(new THREE.Vector3()).add(marker.offset)
+      const world = marker.anchor.getWorldPosition(markerWorld).add(marker.offset)
       const distance = cameraPosition.distanceTo(world)
       // 标记只在靠近时淡入，远处的标记保持隐藏以免干扰画面。
       const target = distance < 3.4 ? 1 : 0

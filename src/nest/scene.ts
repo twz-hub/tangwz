@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildHouse } from './build-house.ts'
 import { gardenTime } from './garden-time.ts'
+import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -58,6 +59,8 @@ export function canPassPickBlocker(
   return blockerDistance < targetDistance && allowsPickThrough(object, kind)
 }
 
+const ACTIVITY_KEYS = ['cat', 'fire', 'yarn', 'art', 'tea', 'chime', 'swing'] as const
+
 export class NestScene {
   phase: NestPhase = 'far'
   lightsOn = true
@@ -95,6 +98,7 @@ export class NestScene {
   private pointer = new THREE.Vector2()
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
   private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0 }
+  private timeOfDay = { daylight: 0, lamps: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
   private curtainsOpen = true
@@ -157,16 +161,17 @@ export class NestScene {
     this.indoorTop.position.set(0, 2.95, 0)
     this.scene.add(this.hemi, this.key, this.fill, this.indoorTop)
 
-    // 根据真实时间设置庭院灯光亮度
-    const now = new Date()
-    const hour = now.getHours()
-    if (hour >= 6 && hour < 18) this.gardenLightLevel = 0.3
-    else this.gardenLightLevel = 1
+    // 根据真实时间设置庭院灯光亮度（口径与 gardenTime 一致：6-20 点为昼）
+    this.gardenLightLevel = gardenTime(new Date()).lamps
 
+    // 猫外壳烘焙按设备档位降级，低端机进 /nest 不卡数秒
+    const catQuality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
     this.house = buildHouse()
-    this.room = buildRoom()
+    this.room = buildRoom(catQuality)
     this.decor = buildRoomDecor()
-    const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+    const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null
+    if (!bedsideWindow) throw new Error('NestScene: bedside window mesh missing — build-room-decor 与 scene 的命名不同步')
+    bedsideWindow.material.map?.dispose()
     bedsideWindow.material.map?.dispose()
     bedsideWindow.material.map = this.room.group.userData.bedsideMountainTexture
     bedsideWindow.material.needsUpdate = true
@@ -395,7 +400,19 @@ export class NestScene {
 
   visit(spot: NestSpot, preservePendingInteraction = false): void {
     if (isGardenSpot(spot)) {
-      if (!this.transition) this.changeView('far', 'walk', spot, true)
+      if (this.transition) {
+        // 与室内一致：过渡中的花园请求并入队列而不是静默丢弃
+        if (this.transition.target !== 'far' || this.transition.mode !== 'walk') return
+        const request = resolveVisitRequest(this.transition.switched, this.transition.spot, spot)
+        this.transition.spot = request.transitionSpot
+        this.queuedSpot = request.queuedSpot
+        this.emitState()
+        this.requestRender()
+        return
+      }
+      // 同一花园站点不重播镜头过渡
+      if (this.view === 'far' && this.mode === 'walk' && this.spot === spot) return
+      this.changeView('far', 'walk', spot, true)
       return
     }
     if (this.transition) {
@@ -452,7 +469,7 @@ export class NestScene {
   private finishTransition(): void {
     const queuedSpot = this.queuedSpot
     this.queuedSpot = null
-    if (queuedSpot && this.view === 'inside' && this.mode === 'walk' && queuedSpot !== this.spot) {
+    if (queuedSpot && (this.view === 'inside' || this.view === 'far') && this.mode === 'walk' && queuedSpot !== this.spot) {
       this.visit(queuedSpot, true)
       if (this.transition) return
     }
@@ -472,7 +489,8 @@ activate(kind: NestInteraction): void {
       if (kind === 'bench') { this.visit('bench'); return }
       if (kind === 'swing') {
         if (this.mode === 'walk' && this.spot !== 'swing') this.visit('swing')
-        this.activity.swing = this.reducedMotion ? 0 : SWING_DURATION
+        // 摆动中再次点击只续期不归零相位，避免座椅瞬间跳变
+      this.activity.swing = this.reducedMotion ? 0 : Math.max(this.activity.swing, SWING_DURATION)
         this.feedback = '在秋千上轻轻摇晃'
         this.feedbackTime = 2.8
         this.emitState()
@@ -510,7 +528,13 @@ activate(kind: NestInteraction): void {
 
     // 室内交互
     if (this.view !== 'inside' && this.transition?.target !== 'inside') return
-    if (this.transition) { this.pendingInteraction = kind; return }
+    if (this.transition) {
+      // 躺床过渡还没落地时的重复点击视为无操作，避免落座瞬间立即反向起身
+      if (!(kind === 'bed' && this.transition.spot === 'bed' && !this.walk.isLying)) {
+        this.pendingInteraction = kind
+      }
+      return
+    }
     if (kind === 'lamp') this.lightsOn = !this.lightsOn
     if (kind === 'sofa') { this.visit('sofa'); this.feedback = '在沙发上坐一会儿' }
     if (kind === 'bed') {
@@ -565,8 +589,6 @@ activate(kind: NestInteraction): void {
       this.feedback = ['电视已关闭', '暖色放映', '山间暮色'][this.tvChannel]!
     }
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
-    if (kind === 'fire') this.feedback = '炉火更暖了'
-    if (kind === 'yarn') this.feedback = '猫咪注意到了毛线球'
     if (kind === 'art') this.feedback = '属于我们的角落'
     if (kind === 'tea') this.feedback = '茶还是温热的'
     if (kind === 'book') this.feedback = this.bookOpen ? '翻到今天这一页' : '把今天收好'
@@ -834,7 +856,7 @@ activate(kind: NestInteraction): void {
       this.camera.updateProjectionMatrix()
     }
     const motion = !this.reducedMotion
-    for (const key of Object.keys(this.activity) as Array<keyof typeof this.activity>) {
+    for (const key of ACTIVITY_KEYS) {
       this.activity[key] = Math.max(0, this.activity[key] - dt)
     }
     // 火焰强度随时间衰减，没有新的火焰添加时逐渐回到基础
@@ -895,7 +917,7 @@ activate(kind: NestInteraction): void {
       if (!motion || Math.abs(current - target) < 0.0005) return target
       return THREE.MathUtils.damp(current, target, response, dt)
     }
-    const timeOfDay = gardenTime(new Date())
+    const timeOfDay = gardenTime(new Date(), this.timeOfDay)
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     if (this.view === 'far') {
       const brightness = 0.6 + timeOfDay.daylight * 0.65
@@ -1046,7 +1068,8 @@ activate(kind: NestInteraction): void {
     const textures = new Set<THREE.Texture>()
     this.scene.traverse((object) => {
       const mesh = object as THREE.Mesh
-      if (mesh.geometry) geometries.add(mesh.geometry)
+      // Sprite 的 geometry 是 three 模块级共享单例，释放会影响全局，跳过
+      if (!(object as { isSprite?: boolean }).isSprite && mesh.geometry) geometries.add(mesh.geometry)
       if (mesh.material) {
         for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           materials.add(material)

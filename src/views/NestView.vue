@@ -51,7 +51,6 @@ const icons = {
   home: 'M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3zm5 16h-2v-6H9v6H7v-8l5-4.5 5 4.5V19z',
   room: 'M4 3h16v18h-2v-2H6v2H4V3zm2 2v12h12V5H6zm8 6h2v2h-2v-2z',
   overview: 'm12 3 10 6-10 6L2 9l10-6zm-7.8 6 7.8 4.68L19.8 9 12 4.32 4.2 9zM2 13l10 6 10-6v2l-10 6-10-6v-2z',
-  arrow: 'm12 4-8 8 1.41 1.41L11 7.83V21h2V7.83l5.59 5.58L20 12l-8-8z',
   chevron: 'm7 10 5 5 5-5H7z',
   tv: 'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2h4v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
   lamp: 'M9 2h6l5 12h-7v6h4v2H7v-2h4v-6H4L9 2zm1.33 2L7 12h10L13.67 4h-3.34z',
@@ -445,11 +444,13 @@ onBeforeUnmount(() => {
       </div>
       <div class="interaction-row">
         <div v-if="!inside" class="garden-tools" role="group" aria-label="庭院互动">
-          <button class="nest-icon" type="button" aria-label="庭院漫游" :disabled="busy" @click="scene?.visit('garden')" title="庭院漫游">
+          <button class="nest-icon" type="button" aria-label="庭院漫游" :disabled="busy" @click="scene?.visit('garden')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
+            <span class="nest-tooltip">庭院漫游</span>
           </button>
-          <button class="nest-icon" type="button" aria-label="坐长椅" :disabled="busy" @click="scene?.visit('bench')" title="坐长椅">
+          <button class="nest-icon" type="button" aria-label="坐长椅" :disabled="busy" @click="scene?.visit('bench')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M4 4h16v8H4V4zm-2 9h20v4h-2v4h-2v-4H6v4H4v-4H2v-4z" /></svg>
+            <span class="nest-tooltip">坐长椅</span>
           </button>
           <button class="nest-icon" type="button" aria-label="庭院灯" :aria-pressed="state.gardenLightsOn" :disabled="busy" @click="scene?.activate('gardenLight')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.gardenLight" /></svg>
@@ -841,34 +842,6 @@ onBeforeUnmount(() => {
   transition: transform 0.05s linear;
 }
 
-.walk-pad {
-  position: absolute;
-  z-index: 3;
-  left: max(28px, env(safe-area-inset-left));
-  bottom: max(28px, env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: repeat(3, 44px);
-  grid-template-rows: repeat(2, 44px);
-  gap: 4px;
-}
-
-.move-button {
-  background: rgba(19, 29, 31, 0.83);
-  border-color: rgba(237, 243, 240, 0.22);
-  color: #edf3f0;
-  backdrop-filter: blur(12px);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.move-button.forward { grid-area: 1 / 2; }
-.move-button.left { grid-area: 2 / 1; }
-.move-button.backward { grid-area: 2 / 2; }
-.move-button.right { grid-area: 2 / 3; }
-.move-button.is-held { background: #647f73; color: #fff; }
-.move-button.left .nest-tooltip { left: 0; transform: translateY(3px); }
-
 .room-actions {
   position: absolute;
   z-index: 5;
@@ -967,7 +940,6 @@ onBeforeUnmount(() => {
 @media (max-width: 1000px) {
   .is-walk .nest-controls { flex-direction: column; gap: 10px; }
   .walk-joystick { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
-  .walk-pad { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
   .room-actions { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
   .actions-panel { bottom: calc(100% + 62px); }
 }
@@ -1003,7 +975,6 @@ onBeforeUnmount(() => {
   .nest-controls { bottom: max(22px, env(safe-area-inset-bottom)); gap: 14px; }
   .interaction-row, .room-tools, .garden-tools { gap: 2px; }
   .tool-divider { margin: 0 3px; }
-  .walk-pad { left: max(16px, env(safe-area-inset-left)); }
   .room-actions { right: max(16px, env(safe-area-inset-right)); }
   .nest-feedback { top: calc(max(22px, env(safe-area-inset-top)) + 102px); }
   .is-walk .nest-top { top: max(16px, env(safe-area-inset-top)); }
@@ -1017,7 +988,6 @@ onBeforeUnmount(() => {
   .nest-stage { top: calc(max(12px, env(safe-area-inset-top)) + 64px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 122px); }
   .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); gap: 6px; }
   .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 95px); }
-  .walk-pad { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
   .room-actions { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
 }
 
@@ -1027,7 +997,6 @@ onBeforeUnmount(() => {
   .nest-stage { inset: calc(max(12px, env(safe-area-inset-top)) + 53px) calc(320px + env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left); }
   .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); left: auto; right: max(18px, env(safe-area-inset-right)); transform: none; }
   .is-walk .nest-controls { flex-direction: column; gap: 6px; }
-  .walk-pad { bottom: max(12px, env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left)); }
   .room-actions { bottom: 128px; right: max(18px, env(safe-area-inset-right)); }
   .actions-panel { bottom: calc(100% + 6px); right: 0; width: 312px; padding: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }

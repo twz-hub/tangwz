@@ -8,7 +8,8 @@ const TEXTURE_SLOTS = [
   'envMap', 'lightMap', 'metalnessMap', 'normalMap', 'roughnessMap',
   'specularMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap',
   'sheenColorMap', 'sheenRoughnessMap', 'transmissionMap', 'thicknessMap',
-  'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'matcap',
+  'iridescenceMap', 'iridescenceThicknessMap', 'anisotropyMap',
+  'specularIntensityMap', 'specularColorMap', 'matcap',
 ] as const
 
 /**
@@ -24,8 +25,9 @@ export class TrackedResources implements ResourceManager {
     object.traverse((child) => {
       // 不只是 Mesh：Sprite 有材质、Points 有几何+材质，
       // 只收 Mesh 会让标记与尘埃的资源在卸载时泄漏。
+      // 但 Sprite 的 geometry 是 three 模块级共享单例，释放它会影响全局，跳过。
       const mesh = child as THREE.Mesh
-      if (mesh.geometry instanceof THREE.BufferGeometry) {
+      if (!(child as { isSprite?: boolean }).isSprite && mesh.geometry instanceof THREE.BufferGeometry) {
         this.geometries.add(mesh.geometry)
       }
       const material = (child as unknown as { material?: THREE.Material | THREE.Material[] }).material

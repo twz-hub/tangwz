@@ -8,6 +8,7 @@ type Volume = { center: THREE.Vector3; radii: THREE.Vector3; inverse: THREE.Matr
 export function fuseCatSurface(
   group: THREE.Group, material: THREE.Material, controls: THREE.Object3D[],
   sources: THREE.Mesh[], tail: THREE.Mesh, ears: THREE.Mesh[],
+  options: { resolution?: number } = {},
 ): THREE.SkinnedMesh {
   group.updateMatrixWorld(true)
   const bones = controls.map((control, i) => {
@@ -58,7 +59,8 @@ export function fuseCatSurface(
     const k1 = local.divide(v.radii).length()
     return k1 > 1e-8 ? k0 * (k0 - 1) / k1 / v.scale : -Math.min(v.radii.x, v.radii.y, v.radii.z) / v.scale
   }
-  const resolution = 88
+  // 低端机按档位降分辨率，避免 68 万体素同步烘焙在弱设备上卡数秒
+  const resolution = options.resolution ?? 88
   const extent = 0.64
   const offset = new THREE.Vector3(0.08, 0.46, 0.06)
   const extractor = new MarchingCubes(resolution, material, false, false, 100000)

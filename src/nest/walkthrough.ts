@@ -239,6 +239,7 @@ export class RoomWalkthrough {
     if (this.outdoor) {
       if (Math.hypot(x, z) > 3.85) return false
       if (x > -1.54 && x < 1.54 && z > -1.76 && z < 1.06) return false
+      // 门廊台阶（z 1.06-1.45）是有意可行走的低平台，测试锁定了这条门前景观路
       // The bench is rotated: its world-axis box used to block the clear path beside it.
       const dx = x - 2.12, dz = z - 0.1
       const localX = Math.cos(0.65) * dx + Math.sin(0.65) * dz
