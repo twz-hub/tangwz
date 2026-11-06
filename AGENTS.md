@@ -53,7 +53,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 
 - **线上地址**：https://www.tangwz.cn（Pages 项目 `tangwz`）；API 走 https://srv.tangwz.cn（Worker `tangwz-api` 的自定义域，`api` 子域被用户既有服务占用故用 srv；workers.dev 在国内被 DNS 污染不可用）。D1 database_id 已填在 wrangler.jsonc。
 - **构建产物 API 地址**：`.env.production`（gitignore 内）写 `VITE_API_BASE=https://srv.tangwz.cn`，改动后要重建部署 Pages。
-- **线上机密**：ADMIN_TOKEN、TANGWZ_TOKEN、LIXQ_TOKEN（2026-11-07 已轮换为随机新值，只告知用户本人，**不写入本文件**）、DEVICE_TOKENS（四个随机设备令牌，格式 `tangwz-pc:xxx,...`，已告知用户）——都在 Cloudflare secrets 里，本地看不到。
+- **线上机密**：ADMIN_TOKEN、TANGWZ_TOKEN、LIXQ_TOKEN（情侣口令为用户自定固定值，本地真实值见 `worker/.dev.vars`，**不写入本文件**）、DEVICE_TOKENS（四个随机设备令牌，格式 `tangwz-pc:xxx,...`，已告知用户）——都在 Cloudflare secrets 里，本地看不到。
 - **部署命令**：改 Worker → `npm run deploy:api`；改前端 → `npm run deploy`（内部 build + pages deploy，需 `.env.production` 存在）。
 - **未完成**：裸域 tangwz.cn → www 的 301 跳转需要在 CF 控制台 Rules → Redirect Rules 手动建（wrangler OAuth 无 rulesets 权限）。
 
