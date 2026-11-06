@@ -170,13 +170,21 @@ async function ensureIpGeo(): Promise<void> {
   let name = data.city.trim()
   if (name) {
     try {
-      interface GeoResponse { results?: Array<{ name: string }> }
+      interface GeoResponse { results?: Array<{ name: string; latitude: number; longitude: number }> }
       const geo = await fetchJson<GeoResponse>(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=zh&format=json`,
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=5&language=zh&format=json`,
         5000,
       )
-      const found = geo.results?.[0]?.name
-      if (found) name = found
+      // 同名地名可能相距千里：按离边缘坐标的距离选最近的，偏得太远宁可显示英文名
+      const near = (geo.results ?? [])
+        .filter((r) => Number.isFinite(r.latitude) && Number.isFinite(r.longitude))
+        .sort((a, b) =>
+          Math.hypot(a.latitude - data.latitude!, a.longitude - data.longitude!) -
+          Math.hypot(b.latitude - data.latitude!, b.longitude - data.longitude!),
+        )[0]
+      if (near && Math.hypot(near.latitude - data.latitude!, near.longitude - data.longitude!) < 0.6) {
+        name = near.name
+      }
     } catch {
       /* 换不到中文名就显示英文城市名 */
     }
