@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing'
+export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing' | 'bench'
+
+export const isGardenSpot = (spot: NestSpot): boolean => ['garden', 'swing', 'bench'].includes(spot)
 
 export function resolveVisitRequest(
   transitionSwitched: boolean,
@@ -29,8 +31,9 @@ const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [
   fire: { position: [-2.55, 1.28, -1.35], lookAt: [-3.05, 0.7, -2.62] },
   table: { position: [-0.78, 1.17, 0.76], lookAt: [-1.0, 0.63, -0.18] },
   bed: { position: [3.2, LYING_HEIGHT, -1.8], lookAt: [3.2, 2.4, -2.6], lying: true },
-  garden: { position: [0, EYE_HEIGHT, 0], lookAt: [0, 1.2, -2.5] },
-  swing: { position: [-2.3, 0.86, 1.2], lookAt: [-2.3, 1.2, -0.8] },
+  garden: { position: [0, 0.52, 2.5], lookAt: [1.9, -0.1, 0.5] },
+  swing: { position: [2.3, 0.27, 2.15], lookAt: [1.5, 0.3, 3.5] },
+  bench: { position: [2.12, 0.12, 0.1], lookAt: [1.1, 0.3, 1.8] },
 }
 
 /** The same OrbitControls handles mouse/touch looking around a tiny eye-level pivot. */
@@ -43,6 +46,9 @@ export class RoomWalkthrough {
   private point = new THREE.Vector2()
   private eye = new THREE.Vector3()
   private active = false
+  private outdoor = false
+  private outdoorSeat: NestSpot | null = null
+  private get standingHeight(): number { return this.outdoor ? 0.52 : EYE_HEIGHT }
   private seated = false
   private lying = false
   private reducedMotion = false
@@ -62,7 +68,7 @@ export class RoomWalkthrough {
     this.obstacles = obstacles.map((box) => new THREE.Box2(
       new THREE.Vector2(box.min.x, box.min.z),
       new THREE.Vector2(box.max.x, box.max.z),
-    ).expandByScalar(BODY_RADIUS))
+    ))
   }
 
   get moving(): boolean { return this.movement.lengthSq() > 0 || this.posture !== null }
@@ -71,13 +77,15 @@ export class RoomWalkthrough {
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
     if (!reduced || !this.posture) return
-    const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+    const targetHeight = this.lying ? LYING_HEIGHT : this.standingHeight
     this.delta.set(0, targetHeight - this.camera.position.y, 0)
     this.translate(this.delta)
     this.posture = null
   }
 
   enter(spot: NestSpot): void {
+    this.outdoor = isGardenSpot(spot)
+    this.outdoorSeat = spot === 'swing' || spot === 'bench' ? spot : null
     this.stop()
     this.posture = null
     this.active = true
@@ -89,7 +97,7 @@ export class RoomWalkthrough {
     this.controls.maxPolarAngle = Math.PI - 0.3
     this.controls.minAzimuthAngle = -Infinity
     this.controls.maxAzimuthAngle = Infinity
-    this.controls.rotateSpeed = 0.65
+    this.controls.rotateSpeed = 1.05
     this.camera.fov = this.camera.aspect < 1 ? 76 : 68
     this.camera.near = 0.04
     this.camera.updateProjectionMatrix()
@@ -117,13 +125,20 @@ export class RoomWalkthrough {
       this.translate(this.delta)
       this.seated = false
     }
+    if (this.outdoorSeat) {
+      const x = this.outdoorSeat === 'swing' ? 1.45 : 1.9
+      const z = this.outdoorSeat === 'swing' ? 2.65 : 0.95
+      this.delta.set(x - this.camera.position.x, 0, z - this.camera.position.z)
+      this.translate(this.delta)
+      this.outdoorSeat = null
+    }
     if (this.lying) {
       // Stand up from lying position - move to window side (completely clear of bed collision box)
       this.delta.set(1.55 - this.camera.position.x, 0, -1.05 - this.camera.position.z)
       this.translate(this.delta)
       this.lying = false
     }
-    const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+    const targetHeight = this.lying ? LYING_HEIGHT : this.standingHeight
     if (!this.posture && Math.abs(this.camera.position.y - targetHeight) > 1e-6) {
       if (this.reducedMotion) {
         this.delta.set(0, targetHeight - this.camera.position.y, 0)
@@ -137,6 +152,14 @@ export class RoomWalkthrough {
   stop(): void {
     this.movement.set(0, 0)
     this.velocity.set(0, 0)
+  }
+
+  followSwing(angle: number): void {
+    if (!this.active || this.outdoorSeat !== 'swing') return
+    const y = 0.27 + 1.6 * (1 - Math.cos(angle))
+    const z = 2.15 - 1.6 * Math.sin(angle)
+    this.delta.set(0, y - this.camera.position.y, z - this.camera.position.z)
+    this.translate(this.delta)
   }
 
   leave(): void {
@@ -165,7 +188,7 @@ export class RoomWalkthrough {
       this.posture.elapsed = Math.min(STAND_DURATION, this.posture.elapsed + dt)
       const progress = this.posture.elapsed / STAND_DURATION
       const eased = progress * progress * (3 - 2 * progress)
-      const targetHeight = this.lying ? LYING_HEIGHT : EYE_HEIGHT
+      const targetHeight = this.lying ? LYING_HEIGHT : this.standingHeight
       const height = this.posture.from + (targetHeight - this.posture.from) * eased
       this.delta.set(0, height - this.camera.position.y, 0)
       changed = this.delta.y !== 0
@@ -213,9 +236,23 @@ export class RoomWalkthrough {
   }
 
   private canStand(x: number, z: number): boolean {
+    if (this.outdoor) {
+      if (Math.hypot(x, z) > 3.85) return false
+      if (x > -1.54 && x < 1.54 && z > -1.76 && z < 1.06) return false
+      // The bench is rotated: its world-axis box used to block the clear path beside it.
+      const dx = x - 2.12, dz = z - 0.1
+      const localX = Math.cos(0.65) * dx + Math.sin(0.65) * dz
+      const localZ = -Math.sin(0.65) * dx + Math.cos(0.65) * dz
+      if (Math.abs(localX) < 0.73 && Math.abs(localZ) < 0.43) return false
+      // Only solid posts and the seat block walking, not the entire swing frame opening.
+      if (Math.hypot(x - 1.6, z - 2.15) < 0.24 || Math.hypot(x - 3.0, z - 2.15) < 0.24) return false
+      if (Math.abs(x - 2.3) < 0.41 && Math.abs(z - 2.15) < 0.34) return false
+      return true
+    }
     if (x < -4.0 || x > 4.0 || z < -2.8 || z > 2.8) return false
     this.point.set(x, z)
-    return !this.obstacles.some((box) => box.containsPoint(this.point))
+    // A circular body can pass diagonal corners that an expanded square incorrectly blocks.
+    return !this.obstacles.some((box) => box.distanceToPoint(this.point) < BODY_RADIUS)
   }
 
   private translate(delta: THREE.Vector3): void {

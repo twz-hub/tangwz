@@ -111,6 +111,8 @@ export function buildRoom(): RoomCore {
     new THREE.MeshStandardMaterial({ map: woodTexture('#b7a691', '#a18f78'), roughness: 0.86 }),
   )
   door.position.set(1.1, 1.12, 2.95)
+  door.name = 'nest-exit-door'
+  door.userData = { interactive: true, kind: 'door' }
   enclosure.add(door)
   for (const x of [0.54, 1.66]) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.085, 2.34, 0.12), trim)
@@ -123,10 +125,12 @@ export function buildRoom(): RoomCore {
   for (const [y, h] of [[0.63, 0.78], [1.7, 0.6]]) {
     const panel = new THREE.Mesh(new RoundedBoxGeometry(0.73, h, 0.018, 2, 0.008), mat(0xc5b6a2))
     panel.position.set(1.1, y, 2.91)
+    panel.userData = { interactive: true, kind: 'door' }
     enclosure.add(panel)
   }
   const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), mat(0x717d76, 0.4))
   doorKnob.position.set(1.45, 1.06, 2.865)
+  doorKnob.userData = { interactive: true, kind: 'door' }
   enclosure.add(doorKnob)
 
   // 门上方的小窗户——透过它看到外面的院子
@@ -185,6 +189,24 @@ enclosure.traverse((object) => {
     new RoundedBoxGeometry(3.35, 0.035, 3.1, 3, 0.015),
     new THREE.MeshStandardMaterial({ map: rugMap, roughness: 1 }),
   )
+  function paintSnowPeaks(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    const polygon = (color: string, points: number[][]) => {
+      ctx.fillStyle = color
+      ctx.beginPath()
+      points.forEach(([x, y], i) => i ? ctx.lineTo(x! * w, y! * h) : ctx.moveTo(x! * w, y! * h))
+      ctx.closePath()
+      ctx.fill()
+    }
+    // Broad snowfields and fractured shaded ridges read clearly through the window.
+    for (const [peak, height, width] of [[0.17, 0.35, 0.3], [0.78, 0.29, 0.38], [0.46, 0.13, 0.4]]) {
+      const x = peak!, y = height!, r = width!
+      polygon('#657d90', [[x-r,1],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r,1]])
+      polygon('#f7fbff', [[x-r*0.65,y+0.48],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.35,y+0.37]])
+      polygon('#adc6da', [[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x+r*0.04,y+0.24]])
+      polygon('#e5eff7', [[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.56,0.93],[x-r*0.28,0.75]])
+    }
+    polygon('#405f68', [[0,0.91],[0.14,0.84],[0.31,0.92],[0.55,0.85],[0.8,0.93],[1,0.83],[1,1],[0,1]])
+  }
   rug.position.set(-0.86, 0.025, 0.35)
   rug.receiveShadow = true
   g.add(rug)
@@ -567,11 +589,7 @@ enclosure.traverse((object) => {
   bed.position.set(3, 0, -1.7)
   g.add(bed)
 
-  // 落地窗和雪山景观：嵌在右墙内侧，归 enclosure 管——
-  // 俯瞰时右墙整体隐藏，窗也跟着隐藏，不会变成一块立在屋里挡住床的板子。
-  const picture = new THREE.Group()
-  picture.name = 'nest-room-picture-window'
-  // 雪山背景画(通过窗户看到)
+  // Snow panorama for the existing bedside window.
   const mountainCanvas = makeCanvasTexture((ctx, w, h) => {
     const sky = ctx.createLinearGradient(0, 0, 0, h)
     sky.addColorStop(0, '#16233a')
@@ -616,40 +634,10 @@ enclosure.traverse((object) => {
     ctx.lineTo(w * 0.58, h * 0.35)
     ctx.lineTo(w * 0.48, h * 0.38)
     ctx.fill()
-  }, 512, 512)
+    paintSnowPeaks(ctx, w, h)
+  }, 1024, 1024)
 
-  const windowW = 2.5
-  const windowH = 2.3
-  const mountain = new THREE.Mesh(
-    new THREE.PlaneGeometry(windowW, windowH),
-    new THREE.MeshBasicMaterial({ map: mountainCanvas }),
-  )
-  mountain.position.x = 0.03
-  const glass = new THREE.Mesh(
-    new THREE.PlaneGeometry(windowW, windowH),
-    new THREE.MeshStandardMaterial({
-      color: 0xd8e8f0, transparent: true, opacity: 0.18, roughness: 0.08, metalness: 0.1, depthWrite: false,
-    }),
-  )
-  glass.position.x = 0.02
-  for (const object of [mountain, glass]) object.rotation.y = -Math.PI / 2
-  picture.add(mountain, glass)
-  const sashMat = mat(0xe8ebe0, 0.85)
-  const bar = (h: number, d: number, y: number, z: number) => {
-    const piece = new THREE.Mesh(new THREE.BoxGeometry(0.09, h, d), sashMat)
-    piece.position.set(0, y, z)
-    piece.castShadow = piece.receiveShadow = true
-    picture.add(piece)
-  }
-  bar(windowH + 0.16, 0.08, 0, -windowW / 2 - 0.04)
-  bar(windowH + 0.16, 0.08, 0, windowW / 2 + 0.04)
-  bar(0.08, windowW + 0.16, windowH / 2 + 0.04, 0)
-  bar(0.08, windowW + 0.16, -windowH / 2 - 0.04, 0)
-  // 中梃把大窗分成两扇，近看才像窗而不是一幅画
-  bar(windowH, 0.05, 0, 0)
-  bar(0.04, windowW, windowH * 0.18, 0)
-  picture.position.set(3.95, 1.3, 0.75)
-  enclosure.add(picture)
+  g.userData.bedsideMountainTexture = mountainCanvas
 
   const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
   nightstand.position.set(3.7, 0.24, -2.55)
@@ -675,7 +663,13 @@ enclosure.traverse((object) => {
   g.add(nsPole, nsShade, nsGlow)
 
   g.updateWorldMatrix(true, true)
-  const obstacles = [sofa, table, bed, nightstand].map((object) => new THREE.Box3().setFromObject(object))
+  // Decorations and animated children must not enlarge a furniture collision footprint.
+  const sofaBounds = new THREE.Box3()
+  for (const part of [sofaBase, sofaBack, armL, armR]) {
+    sofaBounds.union(new THREE.Box3().setFromObject(part))
+  }
+  const obstacles = [sofaBounds, new THREE.Box3().setFromObject(tableTop),
+    new THREE.Box3().setFromObject(bed), new THREE.Box3().setFromObject(nightstand)]
   return {
     group: g, enclosure, obstacles, cat, catHead, catTail: tail,
     catEyes, catPaw, catEars, teaGroup, teaSteam, bookCover, yarn, sofa,

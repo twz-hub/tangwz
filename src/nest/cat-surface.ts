@@ -1,0 +1,146 @@
+import * as THREE from 'three'
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+
+type Volume = { center: THREE.Vector3; radii: THREE.Vector3; inverse: THREE.Matrix4; scale: number; bone: number }
+
+// Bake a smooth union once; the existing animation pivots become skeletal controls.
+export function fuseCatSurface(
+  group: THREE.Group, material: THREE.Material, controls: THREE.Object3D[],
+  sources: THREE.Mesh[], tail: THREE.Mesh, ears: THREE.Mesh[],
+): THREE.SkinnedMesh {
+  group.updateMatrixWorld(true)
+  const bones = controls.map((control, i) => {
+    const bone = new THREE.Bone()
+    bone.name = `Maimai_Joint_${i}`
+    control.add(bone)
+    return bone
+  })
+  const volumes: Volume[] = []
+  const owner = (object: THREE.Object3D): number => {
+    let current: THREE.Object3D | null = object
+    while (current) {
+      const index = controls.indexOf(current)
+      if (index >= 0) return index
+      current = current.parent
+    }
+    return 0
+  }
+  const add = (center: THREE.Vector3, radii: THREE.Vector3, matrix: THREE.Matrix4, bone: number) => {
+    const inverse = matrix.clone().invert()
+    const scale = new THREE.Vector3().setFromMatrixScale(inverse)
+    volumes.push({ center, radii, inverse, scale: Math.max(scale.x, scale.y, scale.z), bone })
+  }
+  for (const source of sources) {
+    source.geometry.computeBoundingBox()
+    const bounds = source.geometry.boundingBox!
+    add(bounds.getCenter(new THREE.Vector3()), bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5), source.matrixWorld, owner(source))
+  }
+  for (const ear of ears) {
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7
+      add(new THREE.Vector3(-0.012 * t, 0.125 * t, 0.025),
+        new THREE.Vector3(0.064 * (1 - t) + 0.009, 0.025, 0.028 * (1 - t) + 0.007), ear.matrixWorld, owner(ear))
+    }
+  }
+  const path = (tail.geometry as THREE.TubeGeometry).parameters.path
+  for (let i = 0; i <= 40; i++) {
+    add(path.getPointAt(i / 40), new THREE.Vector3().setScalar(0.026), tail.matrixWorld, owner(tail))
+  }
+  const point = new THREE.Vector3()
+  const local = new THREE.Vector3()
+  const distances = new Float64Array(volumes.length)
+  const distance = (p: THREE.Vector3, v: Volume) => {
+    local.copy(p).applyMatrix4(v.inverse).sub(v.center)
+    // Ellipsoid distance approximation, corrected for the source's local scaling.
+    local.divide(v.radii)
+    const k0 = local.length()
+    const k1 = local.divide(v.radii).length()
+    return k1 > 1e-8 ? k0 * (k0 - 1) / k1 / v.scale : -Math.min(v.radii.x, v.radii.y, v.radii.z) / v.scale
+  }
+  const resolution = 88
+  const extent = 0.64
+  const offset = new THREE.Vector3(0.08, 0.46, 0.06)
+  const extractor = new MarchingCubes(resolution, material, false, false, 100000)
+  extractor.isolation = 0
+  for (let z = 0; z < resolution; z++) for (let y = 0; y < resolution; y++) for (let x = 0; x < resolution; x++) {
+    point.set(x, y, z).multiplyScalar(2 / resolution).subScalar(1).multiplyScalar(extent).add(offset)
+    let d = 10
+    for (const volume of volumes) {
+      const next = distance(point, volume)
+      const h = Math.max(0.018 - Math.abs(d - next), 0) / 0.018
+      d = Math.min(d, next) - h * h * 0.0045
+    }
+    extractor.field[x + resolution * (y + resolution * z)] = -d
+  }
+  extractor.update()
+  const raw = new THREE.BufferGeometry()
+  raw.setAttribute('position', new THREE.BufferAttribute((extractor.geometry.getAttribute('position').array as Float32Array).slice(0, extractor.count * 3), 3))
+  raw.scale(extent, extent, extent).translate(offset.x, offset.y, offset.z)
+  const geometry = mergeVertices(raw, 1e-5)
+  raw.dispose()
+  extractor.geometry.dispose()
+  // Taubin smoothing removes voxel ripples without steadily shrinking the silhouette.
+  const vertices = geometry.getAttribute('position') as THREE.BufferAttribute
+  const adjacent = Array.from({ length: vertices.count }, () => new Set<number>())
+  const triangles = geometry.index!
+  for (let i = 0; i < triangles.count; i += 3) {
+    const face = [triangles.getX(i), triangles.getX(i + 1), triangles.getX(i + 2)]
+    for (const a of face) for (const b of face) if (a !== b) adjacent[a]!.add(b)
+  }
+  const next = new Float32Array(vertices.array.length)
+  for (let pass = 0; pass < 12; pass++) {
+    const factor = pass % 2 === 0 ? 0.5 : -0.53
+    for (let i = 0; i < vertices.count; i++) {
+      const neighbors = adjacent[i]!
+      for (let axis = 0; axis < 3; axis++) {
+        let sum = 0
+        neighbors.forEach((j) => { sum += vertices.array[j * 3 + axis]! })
+        const current = vertices.array[i * 3 + axis]!
+        next[i * 3 + axis] = current + factor * (sum / Math.max(1, neighbors.size) - current)
+      }
+    }
+    vertices.array.set(next)
+  }
+  for (let i = 0; i < vertices.count; i++) {
+    const y = vertices.getY(i)
+    if (y > 0.49 && y < 0.64) {
+      const taper = Math.sin((y - 0.49) / 0.15 * Math.PI) * 0.12
+      vertices.setX(i, vertices.getX(i) * (1 - taper))
+    }
+  }
+  geometry.computeVertexNormals()
+  const indices: number[] = [], weights: number[] = []
+  const position = geometry.getAttribute('position')
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i)
+    let minimum = Infinity
+    volumes.forEach((volume, j) => { distances[j] = distance(point, volume); minimum = Math.min(minimum, distances[j]!) })
+    const influences = new Array<number>(bones.length).fill(0)
+    volumes.forEach((volume, j) => {
+      influences[volume.bone] = Math.max(influences[volume.bone]!, Math.exp(-(distances[j]! - minimum) * 110))
+    })
+    const sorted = influences.map((weight, bone) => ({ weight, bone })).sort((a, b) => b.weight - a.weight).slice(0, 4)
+    const sum = sorted.reduce((total, entry) => total + entry.weight, 0)
+    sorted.forEach((entry) => { indices.push(entry.bone); weights.push(entry.weight / sum) })
+  }
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4))
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+  // Empty control geometry keeps facial children visible without rendering old shells.
+  const oldGeometry = new Set<THREE.BufferGeometry>()
+  const empty = new THREE.BufferGeometry()
+  for (const mesh of [...sources, tail, ...ears]) {
+    oldGeometry.add(mesh.geometry)
+    mesh.geometry = empty
+  }
+  const stillUsed = new Set<THREE.BufferGeometry>()
+  group.traverse((object) => { if (object instanceof THREE.Mesh) stillUsed.add(object.geometry) })
+  oldGeometry.forEach((geometry) => { if (!stillUsed.has(geometry)) geometry.dispose() })
+  const surface = new THREE.SkinnedMesh(geometry, material)
+  surface.name = 'Maimai_ContinuousCoat'
+  surface.frustumCulled = false
+  group.add(surface)
+  group.updateMatrixWorld(true)
+  surface.bind(new THREE.Skeleton(bones))
+  return surface
+}

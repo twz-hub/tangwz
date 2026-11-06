@@ -33,6 +33,45 @@ test('rapid visit requests during one transition preserve the last selected stat
   assert.equal(queuedSpot, 'bed')
 })
 
+test('garden walking uses outdoor ground height and cannot leave the island', () => {
+  const { camera, walk } = fixture()
+  walk.enter('garden')
+  assert.equal(camera.position.y, 0.52)
+  walk.setMovement(1, 0)
+  advance(walk, 20, 60)
+  assert.ok(Math.hypot(camera.position.x, camera.position.z) <= 3.85)
+  assert.ok(camera.position.distanceTo(new THREE.Vector3(0, 0.52, 1.95)) > 0.5)
+  walk.dispose()
+})
+
+test('garden clear paths are not blocked by oversized furniture rectangles', () => {
+  const { walk } = fixture()
+  walk.enter('garden')
+  for (const [x, z] of [[0, 1.3], [1.85, 2.15], [2.9, 1.85], [1.8, 0.65]]) {
+    assert.equal(walk.canStand(x, z), true, `clear path ${x},${z}`)
+  }
+  for (const [x, z] of [[0, 0], [2.12, 0.1], [1.6, 2.15], [2.3, 2.15]]) {
+    assert.equal(walk.canStand(x, z), false, `solid object ${x},${z}`)
+  }
+  walk.dispose()
+})
+
+test('outdoor seats stand onto clear ground and swing camera follows the seat', () => {
+  const { camera, walk } = fixture()
+  for (const spot of ['bench', 'swing']) {
+    walk.enter(spot)
+    if (spot === 'swing') {
+      walk.followSwing(0.3)
+      assert.ok(camera.position.y > 0.27)
+      assert.ok(camera.position.z < 2.15)
+    }
+    walk.setMovement(1, 0)
+    advance(walk, 0.3, 60)
+    assert.ok(Math.abs(camera.position.y - 0.52) < 1e-6)
+  }
+  walk.dispose()
+})
+
 test('visit requests before the camera switches coalesce into the active transition', () => {
   let transitionSpot = 'entry'
   let queuedSpot = null
@@ -175,6 +214,16 @@ test('long movement cannot cross room walls', () => {
   walk.update(20)
   assert.ok(camera.position.x >= -4.0 && camera.position.x <= 4.0)
   assert.ok(camera.position.z >= -2.8 && camera.position.z <= 2.8)
+})
+
+test('rounded body clearance releases diagonal furniture corners without crossing faces', () => {
+  const obstacle = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1))
+  const { walk } = fixture([obstacle])
+  assert.equal(walk.canStand(1.18, 1.18), true)
+  assert.equal(walk.canStand(1.1, 1.1), false)
+  assert.equal(walk.canStand(1.2, 0.5), false)
+  assert.equal(walk.canStand(1.24, 0.5), true)
+  walk.dispose()
 })
 
 test('swept movement cannot tunnel through a thin furniture boundary', () => {

@@ -13,23 +13,30 @@ const { buildGarden } = await import('../src/nest/build-garden.ts')
 const { allowsPickThrough, canPassPickBlocker } = await import('../src/nest/scene.ts')
 process.on('exit', restore)
 
-test('picture window lives in the walk-only enclosure, flush with the right wall', () => {
-  // 回归：落地窗曾直接加在房间根节点、立在屋子中间，俯瞰时挡住整张床。
+test('floor window is removed and snow panorama is available for the bedside window', () => {
   const room = buildRoom()
   const picture = room.group.getObjectByName('nest-room-picture-window')
-  assert.ok(picture, 'picture window exists')
-  let parent = picture.parent
-  while (parent && parent !== room.enclosure) parent = parent.parent
-  assert.equal(parent, room.enclosure, 'picture window is hidden together with the right wall')
+  assert.equal(picture, undefined)
+  assert.ok(room.group.userData.bedsideMountainTexture?.isTexture)
+})
 
-  room.group.updateWorldMatrix(true, true)
-  const bounds = new THREE.Box3().setFromObject(picture)
-  assert.ok(bounds.min.x > 3.8 && bounds.max.x < 4.0, `window hugs the wall, got x ${bounds.min.x}..${bounds.max.x}`)
-  assert.ok(bounds.min.y >= 0, 'window does not sink into the floor')
+test('the whole indoor door is clickable, including the lower panel and knob', () => {
+  const room = buildRoom()
+  room.enclosure.visible = true
+  room.group.updateMatrixWorld(true)
+  for (const [x, y] of [[1.1, 0.6], [1.1, 1.3], [1.45, 1.06]]) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 2), new THREE.Vector3(0, 0, 1))
+    const hit = ray.intersectObject(room.enclosure, true)[0]
+    assert.equal(hit?.object.userData.kind, 'door')
+  }
 })
 
 test('swing seat hangs from a pivot so it can actually swing', () => {
   const garden = buildGarden()
+  const swing = garden.group.getObjectByName('nest-swing')
+  assert.deepEqual(swing.position.toArray(), [2.3, -1, 2.15])
+  assert.ok(Math.hypot(swing.position.x + 0.78, swing.position.z) < 4.2,
+    'outer post remains on the garden platform')
   const pivot = garden.swingPivot
   const seat = pivot.children.find((child) => child instanceof THREE.Mesh && child.position.y < -1)
   assert.ok(seat, 'seat is a child of the pivot')
@@ -42,6 +49,28 @@ test('swing seat hangs from a pivot so it can actually swing', () => {
   const swung = seat.getWorldPosition(new THREE.Vector3())
   assert.ok(Math.abs(swung.z - rest.z) > 0.3, 'seat moves along z when the pivot rotates')
   assert.ok(swung.y > rest.y, 'seat rises at the end of its arc')
+})
+
+test('flower bed soil and flowers share the stone border center', () => {
+  const garden = buildGarden()
+  const soil = garden.group.getObjectByName('nest-flower-bed-soil')
+  const stones = garden.group.getObjectByName('nest-border-stones')
+  const stems = garden.group.getObjectByName('nest-flower-stems')
+  const matrix = new THREE.Matrix4()
+  const center = new THREE.Vector3()
+  for (let i = 80; i < 140; i++) {
+    stones.getMatrixAt(i, matrix)
+    center.add(new THREE.Vector3().setFromMatrixPosition(matrix))
+  }
+  center.divideScalar(60)
+  assert.ok(Math.abs(center.x - soil.position.x) < 1e-6)
+  assert.ok(Math.abs(center.z - soil.position.z) < 1e-6)
+  for (let i = 0; i < stems.count; i++) {
+    stems.getMatrixAt(i, matrix)
+    const position = new THREE.Vector3().setFromMatrixPosition(matrix)
+    assert.ok(Math.hypot(position.x - center.x, position.z - center.z) < 0.58)
+  }
+  assert.ok(soil.scale.x > 0.85 && soil.scale.z > 0.8)
 })
 
 test('swing seat has a broad invisible pick area that follows its pivot', () => {

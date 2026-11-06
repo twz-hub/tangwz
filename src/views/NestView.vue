@@ -22,13 +22,13 @@ const state = ref<NestState>({
 })
 const busy = computed(() => state.value.phase === 'entering' || state.value.phase === 'leaving')
 const inside = computed(() => settledInside.value)
-const walking = computed(() => inside.value && state.value.mode === 'walk')
-const roomActionsEnabled = computed(() => walking.value && state.value.phase !== 'leaving')
+const walking = computed(() => state.value.mode === 'walk')
+const roomActionsEnabled = computed(() => inside.value && walking.value && state.value.phase !== 'leaving')
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
   tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
-  bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪',
+  bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上',
 }
 const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
@@ -37,6 +37,7 @@ const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'table', label: '茶几旁' },
   { value: 'bed', label: '床上' },
   { value: 'swing', label: '秋千上' },
+  { value: 'bench', label: '长椅上' },
   { value: 'garden', label: '院子里' },
 ]
 const joystickRef = ref<HTMLElement | null>(null)
@@ -93,10 +94,11 @@ function updateJoystick(event: PointerEvent): void {
     const x = event.clientX - rect.left - rect.width / 2
     const y = event.clientY - rect.top - rect.height / 2
     const dist = Math.hypot(x, y)
-    const ratio = Math.min(1, dist / JOYSTICK_RADIUS)
+    const radius = Math.min(JOYSTICK_RADIUS, (rect.width - 44) / 2)
+    const ratio = Math.min(1, dist / radius)
     const angle = Math.atan2(y, x)
-    joystickX.value = Math.cos(angle) * ratio * JOYSTICK_RADIUS
-    joystickY.value = Math.sin(angle) * ratio * JOYSTICK_RADIUS
+    joystickX.value = Math.cos(angle) * ratio * radius
+    joystickY.value = Math.sin(angle) * ratio * radius
     // 修正轴向：x=sideways（左右），-y=forward（前后，屏幕Y轴向下）
     const sideways = Math.cos(angle) * ratio
     const forward = -Math.sin(angle) * ratio
@@ -147,11 +149,7 @@ function changeView(view: 'far' | 'overview' | 'walk'): void {
 function visit(event: Event): void {
   stopMoving()
   const spot = (event.target as HTMLSelectElement).value as NestSpot
-  if (spot === 'garden') {
-    scene?.leaveNest()
-  } else {
-    scene?.visit(spot)
-  }
+  scene?.visit(spot)
 }
 
 function petCat(): void {
@@ -230,7 +228,7 @@ async function initialize(): Promise<void> {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       (next) => {
         if (next.phase !== 'inside') actionsOpen.value = false
-        if ((next.phase !== 'inside' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
+        if ((next.phase === 'entering' || next.phase === 'leaving' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
       },
@@ -432,7 +430,7 @@ onBeforeUnmount(() => {
 
     <footer v-if="ready" class="nest-controls">
       <div class="view-switch" role="group" aria-label="小窝视角">
-        <button type="button" :aria-pressed="!inside" :disabled="busy" @click="changeView('far')">
+        <button type="button" :aria-pressed="!inside && !walking" :disabled="busy" @click="changeView('far')">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.home" /></svg>
           <span>庭院</span>
         </button>
@@ -440,13 +438,19 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.overview" /></svg>
           <span>全景</span>
         </button>
-        <button type="button" :aria-pressed="walking" :disabled="busy" @click="changeView('walk')">
+        <button type="button" :aria-pressed="inside && walking" :disabled="busy" @click="changeView('walk')">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
           <span>进屋</span>
         </button>
       </div>
       <div class="interaction-row">
         <div v-if="!inside" class="garden-tools" role="group" aria-label="庭院互动">
+          <button class="nest-icon" type="button" aria-label="庭院漫游" :disabled="busy" @click="scene?.visit('garden')" title="庭院漫游">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
+          </button>
+          <button class="nest-icon" type="button" aria-label="坐长椅" :disabled="busy" @click="scene?.visit('bench')" title="坐长椅">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M4 4h16v8H4V4zm-2 9h20v4h-2v4h-2v-4H6v4H4v-4H2v-4z" /></svg>
+          </button>
           <button class="nest-icon" type="button" aria-label="庭院灯" :aria-pressed="state.gardenLightsOn" :disabled="busy" @click="scene?.activate('gardenLight')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.gardenLight" /></svg>
             <span class="nest-tooltip">{{ state.gardenLightsOn ? '关庭院灯' : '开庭院灯' }}</span>
@@ -810,9 +814,9 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: rgba(19, 29, 31, 0.83);
+  background: rgba(19, 29, 31, 0.28);
   border: 1px solid rgba(237, 243, 240, 0.22);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(3px);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -962,6 +966,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1000px) {
   .is-walk .nest-controls { flex-direction: column; gap: 10px; }
+  .walk-joystick { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
   .walk-pad { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
   .room-actions { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px); }
   .actions-panel { bottom: calc(100% + 62px); }
@@ -990,6 +995,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
+  .walk-joystick { left: max(16px, env(safe-area-inset-left)); width: 104px; height: 104px; }
   .nest-top { top: max(22px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); right: max(18px, env(safe-area-inset-right)); gap: 10px; }
   .nest-heading h1 { font-size: 20px; }
   .nest-heading p { font-size: 12px; }
@@ -1004,6 +1010,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-height: 650px) {
+  .walk-joystick { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
   .nest-top { top: max(12px, env(safe-area-inset-top)); }
   .nest-heading h1 { font-size: 18px; }
   .nest-heading p { margin-top: 0; }
@@ -1015,6 +1022,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-height: 500px) and (min-width: 480px) {
+  .walk-joystick { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 24px); left: max(16px, env(safe-area-inset-left)); width: 104px; height: 104px; }
   .nest-page { min-height: 320px; }
   .nest-stage { inset: calc(max(12px, env(safe-area-inset-top)) + 53px) calc(320px + env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left); }
   .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); left: auto; right: max(18px, env(safe-area-inset-right)); transform: none; }

@@ -2,13 +2,14 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildHouse } from './build-house.ts'
+import { gardenTime } from './garden-time.ts'
 import { buildRoom } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { batchStaticMeshes } from './batch-static.ts'
-import { resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
+import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench'
 export type NestMode = 'overview' | 'walk'
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
@@ -165,6 +166,11 @@ export class NestScene {
     this.house = buildHouse()
     this.room = buildRoom()
     this.decor = buildRoomDecor()
+    const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+    bedsideWindow.material.map?.dispose()
+    bedsideWindow.material.map = this.room.group.userData.bedsideMountainTexture
+    bedsideWindow.material.needsUpdate = true
+    delete this.room.group.userData.bedsideMountainTexture
     this.decor.roomWarm.shadow.autoUpdate = false
     this.room.group.add(this.decor.group)
     this.scene.add(this.house.group, this.room.group)
@@ -305,8 +311,8 @@ export class NestScene {
     this.controls.enableDamping = false
     this.controls.update()
     this.walk.stop()
-    if (this.view === 'inside' && this.mode === 'walk') {
-      this.spot ??= 'entry'
+    if (this.mode === 'walk') {
+      this.spot ??= this.view === 'far' ? 'garden' : 'entry'
       this.walk.enter(this.spot)
       this.fovTarget = this.camera.fov
       this.controls.enableDamping = damping
@@ -388,6 +394,10 @@ export class NestScene {
   setMode(mode: NestMode): void { this.changeView('inside', mode) }
 
   visit(spot: NestSpot, preservePendingInteraction = false): void {
+    if (isGardenSpot(spot)) {
+      if (!this.transition) this.changeView('far', 'walk', spot, true)
+      return
+    }
     if (this.transition) {
       if (this.transition.target !== 'inside' || this.transition.mode !== 'walk') return
       const request = resolveVisitRequest(this.transition.switched, this.transition.spot, spot)
@@ -402,7 +412,7 @@ export class NestScene {
   }
 
   setMovement(forward: number, sideways: number): void {
-    if (this.phase !== 'inside' || this.mode !== 'walk') return
+    if (this.transition || this.mode !== 'walk') return
     this.walk.setMovement(forward, sideways)
     if (forward || sideways) this.pointerCancel()
     this.requestRender()
@@ -457,9 +467,11 @@ export class NestScene {
 
 activate(kind: NestInteraction): void {
     // 户外交互
-    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing') {
+    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench') {
       if (this.view !== 'far' || this.transition) return
+      if (kind === 'bench') { this.visit('bench'); return }
       if (kind === 'swing') {
+        if (this.mode === 'walk' && this.spot !== 'swing') this.visit('swing')
         this.activity.swing = this.reducedMotion ? 0 : SWING_DURATION
         this.feedback = '在秋千上轻轻摇晃'
         this.feedbackTime = 2.8
@@ -487,7 +499,7 @@ activate(kind: NestInteraction): void {
         return
       }
       if (this.view === 'inside' && !this.transition) {
-        this.leaveNest()
+        this.visit('garden')
         this.feedback = '走出房间,来到院子里'
         this.feedbackTime = 2.8
         this.emitState()
@@ -844,6 +856,7 @@ activate(kind: NestInteraction): void {
     const swingAngle = Math.sin((SWING_DURATION - this.activity.swing) * 2.4) * swingStrength * 0.42
     if (this.house.garden.swingPivot.rotation.x !== swingAngle) this.shadowsDirty = true
     this.house.garden.swingPivot.rotation.x = swingAngle
+    this.walk.followSwing(swingAngle)
     this.house.smoke.forEach((sprite) => {
       const offset = Number(sprite.userData.phase ?? 0)
       const p = (t / 6 + offset) % 1
@@ -882,7 +895,15 @@ activate(kind: NestInteraction): void {
       if (!motion || Math.abs(current - target) < 0.0005) return target
       return THREE.MathUtils.damp(current, target, response, dt)
     }
-    this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? 1 : 0, 12)
+    const timeOfDay = gardenTime(new Date())
+    this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
+    if (this.view === 'far') {
+      const brightness = 0.6 + timeOfDay.daylight * 0.65
+      this.hemi.intensity = approach(this.hemi.intensity, brightness, 2)
+      this.key.intensity = approach(this.key.intensity, 0.8 + timeOfDay.daylight * 1.8, 2)
+      this.fill.intensity = approach(this.fill.intensity, 0.5 + timeOfDay.daylight * 0.5, 2)
+      this.key.color.setHex(timeOfDay.daylight > 0.8 ? 0xfff4e3 : timeOfDay.daylight > 0 ? 0xffcda0 : 0xc5daff)
+    }
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
     })
@@ -1036,6 +1057,7 @@ activate(kind: NestInteraction): void {
         (object as THREE.PointLight | THREE.DirectionalLight).shadow?.dispose()
       }
       if (object instanceof THREE.InstancedMesh) object.dispose()
+      if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose()
     })
     this.decor.tvMaps.forEach((texture) => textures.add(texture))
     geometries.forEach((geometry) => geometry.dispose())

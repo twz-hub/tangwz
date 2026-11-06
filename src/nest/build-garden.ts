@@ -103,6 +103,7 @@ export function buildGarden(): GardenScene {
   }
 
   const pebbleGeometry = new THREE.IcosahedronGeometry(1, 1)
+  const flowerBed = { x: -1.8, z: 1.9, radiusX: 0.95, radiusZ: 0.9 }
   const transform = new THREE.Object3D()
   const pebbles = new THREE.InstancedMesh(pebbleGeometry, stone, 140)
   pebbles.name = 'nest-border-stones'
@@ -115,8 +116,8 @@ export function buildGarden(): GardenScene {
       size = 0.048 + random() * 0.016
     } else {
       const angle = (i - 80) / 60 * Math.PI * 2
-      x = -1.8 + Math.cos(angle) * 0.95
-      z = 1.9 + Math.sin(angle) * 0.9
+      x = flowerBed.x + Math.cos(angle) * flowerBed.radiusX
+      z = flowerBed.z + Math.sin(angle) * flowerBed.radiusZ
       size = 0.07 + random() * 0.022
     }
     transform.position.set(x, -0.98, z)
@@ -128,8 +129,9 @@ export function buildGarden(): GardenScene {
   pebbles.castShadow = pebbles.receiveShadow = true
   pebbles.computeBoundingBox()
   group.add(pebbles)
-  const bed = add(new THREE.CylinderGeometry(1, 1, 0.04, 48), soil, -1.58, -0.977, 1.78)
-  bed.scale.set(0.7, 1, 0.68)
+  const bed = add(new THREE.CylinderGeometry(1, 1, 0.04, 48), soil, flowerBed.x, -0.977, flowerBed.z)
+  bed.name = 'nest-flower-bed-soil'
+  bed.scale.set(flowerBed.radiusX - 0.04, 1, flowerBed.radiusZ - 0.04)
 
   // Repeated blades and flower petals are instanced, keeping the garden inexpensive to draw.
   const blades = new THREE.InstancedMesh(new THREE.ConeGeometry(0.026, 0.22, 4), leafMaterial, 280)
@@ -157,10 +159,11 @@ export function buildGarden(): GardenScene {
   const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.007, 0.009, 1, 5), leafMaterial, 36)
   const leaves = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), material(0x6c8972), 72)
   flowers.name = 'nest-flower-petals'
+  stems.name = 'nest-flower-stems'
   const palette = [0xd9a397, 0xc5bbd4, 0xf1e7c6]
   for (let i = 0; i < 36; i++) {
     const angle = i * 2.399, radius = 0.57 * Math.sqrt((i + 0.5) / 36)
-    const x = -1.58 + Math.cos(angle) * radius, z = 1.78 + Math.sin(angle) * radius
+    const x = flowerBed.x + Math.cos(angle) * radius, z = flowerBed.z + Math.sin(angle) * radius
     const height = 0.18 + random() * 0.23
     transform.position.set(x, -0.96 + height / 2, z)
     transform.rotation.set(0, 0, 0)
@@ -196,6 +199,7 @@ export function buildGarden(): GardenScene {
 
   const bench = new THREE.Group()
   bench.name = 'nest-garden-bench'
+  bench.userData = { interactive: true, kind: 'bench' }
   bench.position.set(2.12, -0.96, 0.1)
   bench.rotation.y = -0.65
   group.add(bench)
@@ -284,7 +288,7 @@ export function buildGarden(): GardenScene {
   // 秋千
   const swing = new THREE.Group()
   swing.name = 'nest-swing'
-  swing.position.set(-2.3, -1.0, 1.2)
+  swing.position.set(2.3, -1.0, 2.15)
   swing.userData = { interactive: true, kind: 'swing' }
   group.add(swing)
 

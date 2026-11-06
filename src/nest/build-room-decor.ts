@@ -369,6 +369,7 @@ export function buildRoomDecor(): RoomDecor {
     new THREE.MeshBasicMaterial({ map: nightTex, toneMapped: false }),
   )
   winGlass.position.set(2.55, 1.97, -2.854)
+  winGlass.name = 'nest-bedside-window-landscape'
   winGlass.userData = { interactive: true, kind: 'curtain' }
   const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.24, 0.035), frameMat)
   mullV.position.set(2.55, 1.97, -2.836)
