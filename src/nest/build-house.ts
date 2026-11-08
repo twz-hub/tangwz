@@ -12,6 +12,7 @@ export interface HouseScene {
   chimeTubes: THREE.Group[]
   chimeCap: THREE.Mesh
   porchLantern: THREE.Group
+  treeCrowns: THREE.Mesh[]
 }
 
 /** A grounded cottage and garden, sized as a single floating miniature. */
@@ -386,12 +387,15 @@ export function buildHouse(): HouseScene {
     [0.02, 1.61, -0.04, 0.48], [-0.36, 1.3, 0.12, 0.38], [0.35, 1.42, -0.13, 0.4],
     [-0.19, 1.63, -0.29, 0.36], [0.25, 1.75, 0.15, 0.32], [-0.13, 1.33, 0.39, 0.29],
   ]
+  const treeCrowns: THREE.Mesh[] = []
   crowns.forEach(([x, y, z, scale], index) => {
     const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(scale, 2), foliage[index % foliage.length])
     crown.position.set(x, y, z)
     crown.scale.set(1, 1.05, 0.92)
     crown.rotation.y = index * 1.7
-    crown.userData = { clickThroughFor: ['swing'] }
+    // dynamic: 摇树动画要单独转树冠，不能被静态合批吞掉；clickThroughFor 保留秋千拾取穿透
+    crown.userData = { clickThroughFor: ['swing'], interactive: true, kind: 'tree', dynamic: true }
+    treeCrowns.push(crown)
     tree.add(crown)
   })
   tree.traverse((object) => {
@@ -520,5 +524,5 @@ export function buildHouse(): HouseScene {
     g.add(fly)
   }
 
-  return { group: g, smoke, fireflies, garden, chime, chimeTubes, chimeCap, porchLantern }
+  return { group: g, smoke, fireflies, garden, chime, chimeTubes, chimeCap, porchLantern, treeCrowns }
 }

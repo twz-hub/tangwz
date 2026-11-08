@@ -10,7 +10,7 @@ import { batchStaticMeshes } from './batch-static.ts'
 import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree'
 export type NestMode = 'overview' | 'walk'
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
@@ -59,7 +59,7 @@ export function canPassPickBlocker(
   return blockerDistance < targetDistance && allowsPickThrough(object, kind)
 }
 
-const ACTIVITY_KEYS = ['cat', 'fire', 'yarn', 'art', 'tea', 'chime', 'swing'] as const
+const ACTIVITY_KEYS = ['cat', 'fire', 'yarn', 'art', 'tea', 'chime', 'swing', 'tree'] as const
 
 export class NestScene {
   phase: NestPhase = 'far'
@@ -97,8 +97,9 @@ export class NestScene {
   private ray = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
-  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0 }
+  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0, tree: 0 }
   private timeOfDay = { daylight: 0, lamps: 0 }
+  private catShadowBaseline = { scale: 1, tail: 0, attention: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
   private curtainsOpen = true
@@ -484,9 +485,27 @@ export class NestScene {
 
 activate(kind: NestInteraction): void {
     // 户外交互
-    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench') {
-      if (this.view !== 'far' || this.transition) return
+    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench' || kind === 'tree') {
+      if (this.transition) return
+      if (this.view !== 'far') {
+        // 室内点户外物件：先走出房间到花园，落地后执行原交互（不再静默无反应）
+        this.visit('garden')
+        this.pendingInteraction = kind
+        this.feedback = '走出房间，来到院子里'
+        this.feedbackTime = 2.8
+        this.emitState()
+        this.requestRender()
+        return
+      }
       if (kind === 'bench') { this.visit('bench'); return }
+      if (kind === 'tree') {
+        this.activity.tree = this.reducedMotion ? 0 : 1.4
+        this.feedback = '树叶沙沙作响'
+        this.feedbackTime = 2.4
+        this.emitState()
+        this.requestRender()
+        return
+      }
       if (kind === 'swing') {
         if (this.mode === 'walk' && this.spot !== 'swing') this.visit('swing')
         // 摆动中再次点击只续期不归零相位，避免座椅瞬间跳变
@@ -879,6 +898,17 @@ activate(kind: NestInteraction): void {
     if (this.house.garden.swingPivot.rotation.x !== swingAngle) this.shadowsDirty = true
     this.house.garden.swingPivot.rotation.x = swingAngle
     this.walk.followSwing(swingAngle)
+    // 摇树：树冠带相位差的轻摆，随剩余时间衰减归零
+    if (this.activity.tree > 0) {
+      const decay = this.activity.tree / 1.4
+      this.house.treeCrowns.forEach((crown, index) => {
+        const wobble = Math.sin((1.4 - this.activity.tree) * 9 + index * 1.3) * 0.05 * decay
+        if (crown.rotation.z !== wobble) { crown.rotation.z = wobble; this.shadowsDirty = true }
+      })
+    } else if (this.house.treeCrowns.some((crown) => crown.rotation.z !== 0)) {
+      for (const crown of this.house.treeCrowns) crown.rotation.z = 0
+      this.shadowsDirty = true
+    }
     this.house.smoke.forEach((sprite) => {
       const offset = Number(sprite.userData.phase ?? 0)
       const p = (t / 6 + offset) % 1
@@ -913,6 +943,17 @@ activate(kind: NestInteraction): void {
         + this.catAttention * Math.sin(t * 2.8 + index) * 0.08
     })
     if (motion && (this.catAttention > 0 || previousAttention > 0)) this.shadowsDirty = true
+    // 待机呼吸/摆尾也在动但幅度极小：累计形变超过可见阈值才标脏，影子能跟上又不会 24Hz 常驻重绘
+    if (
+      Math.abs(this.room.cat.scale.y - this.catShadowBaseline.scale) > 0.006 ||
+      Math.abs(this.room.catTail.rotation.z - this.catShadowBaseline.tail) > 0.05 ||
+      Math.abs(this.catAttention - this.catShadowBaseline.attention) > 0.06
+    ) {
+      this.catShadowBaseline.scale = this.room.cat.scale.y
+      this.catShadowBaseline.tail = this.room.catTail.rotation.z
+      this.catShadowBaseline.attention = this.catAttention
+      this.shadowsDirty = true
+    }
     const approach = (current: number, target: number, response: number): number => {
       if (!motion || Math.abs(current - target) < 0.0005) return target
       return THREE.MathUtils.damp(current, target, response, dt)

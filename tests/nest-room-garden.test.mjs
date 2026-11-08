@@ -103,8 +103,9 @@ test('tree crowns only let swing picks pass through', () => {
     else if (object.isMesh && object.name === 'nest-static-batch') opaqueBatches.push(object)
   })
 
-  assert.equal(crowns.length, 3, 'matching crown meshes remain batched by material')
-  assert.ok(crowns.every((crown) => crown.name === 'nest-static-batch'))
+  // 摇树交互需要单独转树冠：树冠已标记 dynamic 不再入静态批；clickThroughFor 穿透行为不变
+  assert.equal(crowns.length, 6, 'crown meshes stay individual so the wobble can rotate each one')
+  assert.ok(crowns.every((crown) => crown.userData.kind === 'tree' && crown.userData.dynamic))
   assert.ok(crowns.every((crown) => allowsPickThrough(crown, 'swing')))
   assert.ok(crowns.every((crown) => !allowsPickThrough(crown, 'cat')))
   assert.ok(tree, 'tree grouping remains available for scene organization')
