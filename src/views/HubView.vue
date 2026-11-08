@@ -3,6 +3,7 @@ import { computed } from 'vue'
 
 import { lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -11,17 +12,18 @@ const BLOG_PATH = 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 
 const MESSAGE_PATH = 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 9H6V9h12v2zm0-3H6V6h12v2zm-6 6H6v-2h6v2z'
 
 const siteSettings = useSiteSettings()
+const coupleProfile = useCoupleProfile()
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
-    avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
+    avatar: siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || tangwzConfig.avatar,
     letter: tangwzConfig.name[0] ?? 'T',
     quote: tangwzConfig.quote,
     url: '/tangwz',
   },
   {
     name: lixqConfig.name,
-    avatar: siteSettings.value?.lixq_avatar || lixqConfig.avatar,
+    avatar: siteSettings.value?.lixq_avatar || coupleProfile.value?.avatar2 || lixqConfig.avatar,
     letter: lixqConfig.name[0] ?? 'L',
     quote: lixqConfig.quote,
     url: '/lixq',

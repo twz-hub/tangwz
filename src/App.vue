@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import Backdrop from '@/components/Backdrop.vue'
 import ErrorBoundary from '@/components/ErrorBoundary.vue'
 import { loadSiteSettings } from '@/composables/useSiteSettings'
+import { loadCoupleProfile } from '@/composables/useCoupleProfile'
 import { preloadRoute } from '@/router'
 
 const route = useRoute()
@@ -53,9 +54,10 @@ function onLinkIntent(event: Event): void {
   preloadRoute(link.href)
 }
 
-// 系统设置（头像/公告等）在挂载时拉取，全站页面共享
+// 系统设置与情侣档案（头像兜底链的两环）在挂载时拉取，全站页面共享
 onMounted(() => {
   void loadSiteSettings()
+  void loadCoupleProfile()
   void nextTick(finishNavigation)
 })
 

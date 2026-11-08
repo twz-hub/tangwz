@@ -5,19 +5,22 @@ import Lightbox from '@/components/Lightbox.vue'
 import SocialLinks from '@/components/SocialLinks.vue'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useMinimal } from '@/composables/useMinimal'
 import { fetchJson } from '@/utils'
 
 const siteConfig = useSiteConfig()
 const siteSettings = useSiteSettings()
+const coupleProfile = useCoupleProfile()
 const profileKey = inject(PROFILE_KEY, 'tangwz')
 const { minimal } = useMinimal()
 
-/** 头像：系统设置里保存过的优先，否则用 config 默认 */
+/** 头像兜底链：系统设置 → 情侣空间槽位 → config 默认（两处存储由 Worker 双写镜像） */
 const avatarImg = computed(() => {
   const s = siteSettings.value
-  if (profileKey === 'lixq') return s?.lixq_avatar || siteConfig.avatar
-  return s?.tangwz_avatar || siteConfig.avatar
+  const c = coupleProfile.value
+  if (profileKey === 'lixq') return s?.lixq_avatar || c?.avatar2 || siteConfig.avatar
+  return s?.tangwz_avatar || c?.avatar1 || siteConfig.avatar
 })
 
 const quote = ref(siteConfig.quote)

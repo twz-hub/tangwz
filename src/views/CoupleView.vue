@@ -12,6 +12,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -22,6 +23,7 @@ const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
 
 const now = ref(new Date())
+const siteSettings = useSiteSettings()
 // 分钟级刷新即可（天数不会秒变，但跨天时自动更新）
 usePausableInterval(() => {
   now.value = new Date()
@@ -40,10 +42,11 @@ const names = computed<[string, string]>(() => {
 
 const avatars = computed<[string, string]>(() => {
   const p = profile.value
-  // 逐字段兜底：后端存了空头像时回落 config 默认，避免保存空值把头像顶掉
+  // 逐字段兜底：后端存了空头像时先回落系统设置头像（双写镜像的另一份），再回落 config 默认
+  const s = siteSettings.value
   return [
-    p?.avatar1 || coupleConfig.avatars[0] || '',
-    p?.avatar2 || coupleConfig.avatars[1] || '',
+    p?.avatar1 || s?.tangwz_avatar || coupleConfig.avatars[0] || '',
+    p?.avatar2 || s?.lixq_avatar || coupleConfig.avatars[1] || '',
   ]
 })
 

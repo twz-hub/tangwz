@@ -23,6 +23,8 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import { useSiteSettings } from '@/composables/useSiteSettings'
+import { refreshCoupleProfile } from '@/composables/useCoupleProfile'
 import BackTop from '@/components/BackTop.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import Lightbox from '@/components/Lightbox.vue'
@@ -34,6 +36,7 @@ import PageNav from '@/components/PageNav.vue'
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 
+const siteSettings = useSiteSettings()
 const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
 const author = ref<CoupleAuthor | null>(
   safeStorage.get(AUTHOR_KEY) as CoupleAuthor | null,
@@ -126,15 +129,16 @@ const profileForm = ref<CoupleProfile>({
 const profileMessage = ref('')
 const profileSaving = ref(false)
 
-/** 用当前生效值预填表单：后端 profile 优先，没保存过就用 config 默认 */
+/** 用当前生效值预填表单：后端 profile 优先，头像回落系统设置镜像（防止保存空值把另一表头像顶掉），最后 config 默认 */
 async function loadProfileForm(currentSession: number): Promise<void> {
   const p = await fetchCoupleProfile()
   if (currentSession !== sessionId) return
+  const s = siteSettings.value
   profileForm.value = {
     name1: p?.name1 || coupleConfig.names[0] || '',
     name2: p?.name2 || coupleConfig.names[1] || '',
-    avatar1: p?.avatar1 || coupleConfig.avatars[0] || '',
-    avatar2: p?.avatar2 || coupleConfig.avatars[1] || '',
+    avatar1: p?.avatar1 || s?.tangwz_avatar || coupleConfig.avatars[0] || '',
+    avatar2: p?.avatar2 || s?.lixq_avatar || coupleConfig.avatars[1] || '',
     anniversary: p?.anniversary || coupleConfig.anniversary,
     quotes: p?.quotes || coupleConfig.quotes.join('\n'),
   }
@@ -167,6 +171,8 @@ async function saveProfile(): Promise<void> {
   profileSaving.value = true
   try {
     await adminSaveCoupleProfile(token.value, payload)
+    // 服务端已把头像镜像进系统设置，同步本地共享副本（Hub/个人主页即时生效）
+    await refreshCoupleProfile()
     profileMessage.value = '空间设置已保存，/love 页面即时生效'
   } catch (error) {
     profileMessage.value = error instanceof Error ? error.message : '保存失败'

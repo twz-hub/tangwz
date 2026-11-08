@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import {
   clearBlogBrowseSnapshot,
@@ -19,6 +20,7 @@ import { fetchPosts, type PostSummary } from '@/lib/api'
 
 const siteConfig = useSiteConfig()
 const siteSettings = useSiteSettings()
+const coupleProfile = useCoupleProfile()
 const route = useRoute()
 const router = useRouter()
 trackBlogBrowseNavigation(router)
@@ -240,8 +242,8 @@ const latestUpdate = computed(() => {
   return formatDate(latest)
 })
 
-/** 系统设置里保存过的覆盖 config 默认值 */
-const brandAvatar = computed(() => siteSettings.value?.tangwz_avatar || siteConfig.avatar)
+/** 系统设置里保存过的覆盖 config 默认值，再兜底情侣空间槽位 */
+const brandAvatar = computed(() => siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || siteConfig.avatar)
 const notice = computed(() => siteSettings.value?.notice || blogConfig.notice)
 const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </script>

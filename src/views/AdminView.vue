@@ -12,6 +12,7 @@ import {
 } from '@/lib/api'
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, loadSiteSettings, useSiteSettings, useSiteSettingsReady } from '@/composables/useSiteSettings'
+import { refreshCoupleProfile, useCoupleProfile } from '@/composables/useCoupleProfile'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
@@ -120,6 +121,7 @@ const whoLabel = computed(() =>
 // ---------- 系统设置（头像/城市/公告/此刻） ----------
 const siteSettings = useSiteSettings()
 const settingsReady = useSiteSettingsReady()
+const coupleProfile = useCoupleProfile()
 const settingsLoading = ref(false)
 const settingsForm = ref<SiteSettings>({
   tangwz_avatar: '',
@@ -133,11 +135,11 @@ const settingsMessage = ref('')
 const settingsSaving = ref(false)
 let settingsBaseline = ''
 
-/** 用当前生效值预填：后端设置优先，没保存过用 config 默认 */
+/** 用当前生效值预填：后端设置优先，头像回落情侣槽位镜像（防止保存空值把另一表头像顶掉），其余用 config 默认 */
 function loadSettingsForm(): void {
   settingsForm.value = {
-    tangwz_avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
-    lixq_avatar: siteSettings.value?.lixq_avatar || '',
+    tangwz_avatar: siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || tangwzConfig.avatar,
+    lixq_avatar: siteSettings.value?.lixq_avatar || coupleProfile.value?.avatar2 || '',
     tangwz_city: siteSettings.value?.tangwz_city || tangwzConfig.city,
     lixq_city: siteSettings.value?.lixq_city || lixqConfig.city,
     notice: siteSettings.value?.notice || blogConfig.notice,
@@ -192,6 +194,10 @@ async function saveSettings(): Promise<void> {
       now_text: payload.now_text ?? '',
     }
     applySiteSettings(merged)
+    // 服务端已把头像镜像进情侣空间槽位，同步本地共享副本（/love 页即时生效）
+    if (payload.tangwz_avatar !== undefined || payload.lixq_avatar !== undefined) {
+      void refreshCoupleProfile()
+    }
     settingsBaseline = JSON.stringify(formAtSave)
     settingsMessage.value = '系统设置已保存，全站即时生效'
   } catch (error) {

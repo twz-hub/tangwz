@@ -5,20 +5,23 @@ import PageFooter from '@/components/PageFooter.vue'
 import PageNav from '@/components/PageNav.vue'
 import { lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
 
 const siteSettings = useSiteSettings()
 
+const coupleProfile = useCoupleProfile()
+
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
-    avatar: siteSettings.value?.tangwz_avatar || tangwzConfig.avatar,
+    avatar: siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || tangwzConfig.avatar,
     url: '/tangwz',
   },
   {
     name: lixqConfig.name,
-    avatar: siteSettings.value?.lixq_avatar || lixqConfig.avatar,
+    avatar: siteSettings.value?.lixq_avatar || coupleProfile.value?.avatar2 || lixqConfig.avatar,
     url: '/lixq',
   },
 ])
