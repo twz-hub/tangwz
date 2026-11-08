@@ -146,6 +146,30 @@ test('ip geo returns null coordinates when edge data is missing', async (t) => {
   assert.deepEqual(await res.json(), { city: '', latitude: null, longitude: null })
 })
 
+test('avatar writes mirror between couple profile and site settings', async (t) => {
+  const { request } = fixture(t)
+  // Lixq 在情侣槽位上传头像 → 系统设置同步，Tangwz 侧不受影响
+  assert.equal((await request('/api/couple/profile', {
+    method: 'PUT', token: 'test-lixq', body: { avatar2: 'data:image/jpeg;base64,AAA' },
+  })).status, 200)
+  const site = await (await request('/api/site/settings')).json()
+  assert.equal(site.settings.lixq_avatar, 'data:image/jpeg;base64,AAA')
+  assert.equal(site.settings.tangwz_avatar, '')
+  // 反向：管理令牌在系统设置换 Tangwz 头像 → 情侣槽位同步
+  assert.equal((await request('/api/site/settings', {
+    method: 'PUT', token: 'test-admin', body: { tangwz_avatar: 'data:image/jpeg;base64,BBB' },
+  })).status, 200)
+  const profile = await (await request('/api/couple/profile')).json()
+  assert.equal(profile.profile.avatar1, 'data:image/jpeg;base64,BBB')
+  assert.equal(profile.profile.avatar2, 'data:image/jpeg;base64,AAA')
+  // 非头像字段的更新不触发镜像
+  assert.equal((await request('/api/site/settings', {
+    method: 'PUT', token: 'test-admin', body: { notice: '公告' },
+  })).status, 200)
+  const profile2 = await (await request('/api/couple/profile')).json()
+  assert.equal(profile2.profile.avatar1, 'data:image/jpeg;base64,BBB')
+})
+
 test('CORS still supports PUT and never reflects an unrelated origin', async (t) => {
   const { request } = fixture(t)
   const allowed = await request('/api/couple/profile', { method: 'OPTIONS' })

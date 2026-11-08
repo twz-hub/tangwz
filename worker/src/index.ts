@@ -738,6 +738,22 @@ export default {
           body.quotes?.trim() ?? null,
         )
         .run()
+      // 头像双写镜像：情侣空间槽位（槽1=Tangwz、槽2=Lixq）与系统设置头像互为同一真相，
+      // 仅镜像本请求实际提交的字段；空串=显式清空，另一张表对应列同步清空
+      const mirrorTangwz = author === 'tangwz' && body.avatar1 !== undefined
+      const mirrorLixq = author === 'lixq' && body.avatar2 !== undefined
+      if (mirrorTangwz || mirrorLixq) {
+        await env.DB.prepare(
+          `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+           ON CONFLICT(id) DO UPDATE SET
+             tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar)`,
+        )
+          .bind(
+            mirrorTangwz ? body.avatar1?.trim() ?? null : null,
+            mirrorLixq ? body.avatar2?.trim() ?? null : null,
+          )
+          .run()
+      }
       return json({ ok: true }, env, request)
     }
 
@@ -1047,6 +1063,21 @@ export default {
           body.now_text?.trim() ?? null,
         )
         .run()
+      // 头像双写镜像：系统设置头像与情侣空间槽位保持一致（仅镜像实际提交的字段）
+      const mirrorTangwz = canTangwz && body.tangwz_avatar !== undefined
+      const mirrorLixq = canLixq && body.lixq_avatar !== undefined
+      if (mirrorTangwz || mirrorLixq) {
+        await env.DB.prepare(
+          `INSERT INTO couple_profile (id, avatar1, avatar2) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+           ON CONFLICT(id) DO UPDATE SET
+             avatar1 = COALESCE(?1, avatar1), avatar2 = COALESCE(?2, avatar2)`,
+        )
+          .bind(
+            mirrorTangwz ? body.tangwz_avatar?.trim() ?? null : null,
+            mirrorLixq ? body.lixq_avatar?.trim() ?? null : null,
+          )
+          .run()
+      }
       return json({ ok: true }, env, request)
     }
 
