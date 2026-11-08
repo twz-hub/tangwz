@@ -126,8 +126,10 @@ function applyPhase(): void {
 }
 
 function syncPlayback(): void {
-  applyPhase()
+  // 先算可见性再对时：startTransition 里 playSlot 读到的 paused 必须是本轮的新值，
+  // 否则"睡眠跨过切换点 + 唤醒"同时发生时，新层会被上一轮遗留的 paused=true 拦掉不播放
   paused.value = document.hidden || Boolean(motionPreference?.matches || connection?.saveData)
+  applyPhase()
   cancelStart()
   if (!bgVideo.value) {
     pauseAll()
@@ -237,9 +239,18 @@ onUnmounted(() => {
   background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%);
 }
 
-/* 白天兜底渐变：视频未就绪时也是"晴天"，别闪一下夜色 */
-.is-day {
+/* 白天兜底渐变单独一层，昼夜切换时交叉淡入而不是瞬间跳色（CSS 渐变本身不可过渡） */
+.backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: linear-gradient(160deg, #2b5c9c 0%, #3d76b8 50%, #7aa8d4 100%);
+  opacity: 0;
+  transition: opacity 1.4s ease;
+}
+
+.is-day::before {
+  opacity: 1;
 }
 
 .bg-video {
