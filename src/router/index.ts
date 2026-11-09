@@ -64,7 +64,7 @@ export const router = createRouter({
     // 两个个人主页并列
     { path: '/tangwz', name: 'home', component: HomeView, meta: { profile: 'tangwz' } },
     { path: '/lixq', name: 'lixq-home', component: HomeView, meta: { profile: 'lixq' } },
-    // /blog 与 /love 是最高频入口，直接打进首包（都很小），导航零加载；
+    // /blog 与 /love 是最高频入口：懒加载 + 悬停预取（preloaded 表），导航零等待；
     // 文章页（markdown-it ~100KB）和后台仍懒加载
     { path: '/blog', name: 'blog', component: lazyViews.blog, meta: { title: 'Blog' } },
     { path: '/blog/:slug', name: 'blog-post', component: lazyViews['blog-post'], meta: { title: 'Blog' } },

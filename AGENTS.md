@@ -11,7 +11,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - **三层页面结构**：`/` 是共同主页（HubView，两人卡片门户）；`/tangwz`、`/lixq` 是并列的个人主页（同一 HomeView 按 meta.profile 注入实例）。路由 meta.title 可覆盖 afterEach 的标题逻辑。
 - **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
-- 前端路由在 `src/router`，页面在 `src/views`（HomeView/BlogListView/BlogPostView/AdminView/CoupleView），App.vue 只负责 Backdrop + RouterView（带 `<Transition name="page">` 切页过渡）+ 全局系统设置加载；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。**/blog 与 /love 是静态导入打进首包**（高频入口，gzip 各约 3KB）；文章页（markdown-it ~100KB）与两个后台、todos/guestbook/about 保持懒加载。public/ 有 manifest.webmanifest（可安装到主屏）和 robots.txt（放行全站、屏蔽两个后台路径）。
+- 前端路由在 `src/router`，页面在 `src/views`（HubView/HomeView/BlogListView/BlogPostView/CoupleView/CoupleAdminView/AdminView/TodosView/GuestbookView/AboutView/NestView/NotFoundView），App.vue 只负责 Backdrop + RouterView（带 `<Transition name="page">` 切页过渡）+ 全局系统设置/情侣档案加载；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。**/blog 与 /love 也走懒加载 + 悬停预取**（preloaded 表，导航零等待；首包只带 Hub 和个人主页）；文章页（markdown-it ~100KB）、three.js（独立分包）与两个后台、todos/guestbook/about/nest/404 同为懒加载。public/ 有 manifest.webmanifest（可安装到主屏）、robots.txt（放行全站、屏蔽两个后台路径）、_headers（Pages 缓存规则：/assets/* 一年 immutable、/nest/* 一天、/wallpaper* 七天）和 nest/（猫外壳预烘焙产物）。
 - 情侣空间（/love）页面数据在 `config.couple`（兜底默认值）+ `couple_profile` 单行表（管理台保存后以后端为准，**逐字段兜底**——后端存空值时回落 config 默认，别整行覆盖）。`couple_profile` 的名字/头像按槽位归属（槽 1=Tangwz、槽 2=Lixq）：**各自口令只能写自己的名字和头像**，纪念日/情话两人共同维护；PUT 是部分更新（未提交/越权字段保留库中现值）。/admin/love 空间设置卡按登录身份只渲染自己的名字/头像输入框。**动态读公开、写需口令**：`GET /api/couple/moments` 任何访客可看（用户明确要求），`POST/PUT/DELETE` 与口令校验端点 `/api/couple/check` 接受**双人各自口令**（TANGWZ_TOKEN / LIXQ_TOKEN，写入归属口令身份，存 localStorage `tangwz:couple-token`）；**管理入口藏在 /love 两颗头像中间的爱心上**（点击进 /admin/love），页面不放任何可见管理链接或口令框。头像图片由浏览器 canvas 压成 256px data URL 直接存 D1（免对象存储）。
 - **CORS 允许方法必须包含 PUT**——之前漏了导致浏览器 PUT 预检失败、表现为 "Failed to fetch"（curl 不走 CORS 测不出来）。给 Worker 加新写入方法时先检查 corsHeaders。
 - 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`TANGWZ_TOKEN`（Tangwz 口令）、`LIXQ_TOKEN`（Lixq 口令）、`DEVICE_TOKENS`（格式 "设备id:令牌"，设备 id 为 `{tangwz|lixq}-{pc|phone}`）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
@@ -67,6 +67,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - `npm run test` —— Node.js 24 内置测试，使用内存 SQLite，不访问真实站点/数据库
 - `npm run typecheck:api` —— Worker TypeScript 检查
 - `npm run check` —— 测试 + Worker 类型检查 + 前端构建
+- `npm run bake:cat` —— 改了猫造型后重跑，把三档外壳预烘焙到 public/nest/（进小窝前异步预取，省掉现场 MarchingCubes）
 - `npm run db:migrate:indexes:local` —— 旧本地数据库增加查询索引，迁移可重复执行
 
 ## 2026-11-01 优化约定
@@ -117,9 +118,9 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - `device-detection.ts` 按设备能力选 low/medium/high 档位，`AdaptivePerformanceGovernor` 连续多帧低于阈值才逐级降级且不自动升级。`resource-manager.ts` 的 `TrackedResources` 按引用去重并一次性释放全部几何、材质与纹理，见 `tests/nest-resource-manager.test.mjs`。
 - `src/nest/` 内部相对导入一律带 `.ts` 扩展名（`tsconfig` 已开 `allowImportingTsExtensions`），否则 Node 的 ESM 解析器无法直接加载模块做测试。Node 的类型剥离不支持构造函数参数属性，字段须显式声明并赋值。
 - 修改后除了构建，需检查庭院和屋内的桌面、窄屏、横屏截图及非空画布像素，并验证缩放方向、还原、电视、灯光、双指防误触、减少动态效果和离页清理。
-- 户外漫游站点（garden/swing/bench）由 `isGardenSpot` 走 `far` 视图 walk 模式，碰撞用圆形距离（岛半径 3.85、房子盒、长椅旋转盒、秋千立柱/座位）；门廊台阶是有意可行走的低平台，`tests/nest-room-garden.test.mjs` 锁定了这条门前路。花园站点的过渡请求与室内一致并队、同站点不重播（缺一不可，两类行为都有测试）。
+- 户外漫游站点（garden/swing/bench）由 `isGardenSpot` 走 `far` 视图 walk 模式，碰撞用圆形距离（岛半径 3.85、房子盒、长椅旋转盒、秋千立柱/座位、**build-garden 产出的障碍物表**：花坛/栅栏/花盆/灯笼）；门廊台阶是有意可行走的低平台，`tests/nest-room-garden.test.mjs` 锁定了这条门前路。花园站点的过渡请求与室内一致并队、同站点不重播（缺一不可，两类行为都有测试）。
 - 室内点户外物件（树/秋千/庭院灯/风铃/长椅）先 `visit('garden')` 走出房间再 `pendingInteraction = kind` 落地执行原交互；visit 内部会清 pendingInteraction，必须在其后赋值。
-- maimai 猫：外壳由 `cat-surface.ts` MarchingCubes 现场融合 + `cat-fur.ts` 蒙皮毛发，分辨率/毛量按 `buildCat(quality)` 分档（low 56³/3 万毛、medium 72³/4.6 万、high 88³/6.5 万），scene 构造时用 `selectPreset(detectDeviceCapabilities()).name` 决定；换档只影响生成精度，动画与交互共用一套几何。旧壳几何按引用回收，五官 children 保留。`scripts/` 的 Python 管线用于离线迭代模型，运行时仍以代码内融合为准，预烘焙成资产是后续可选项。
+- maimai 猫：外壳由 `cat-surface.ts` MarchingCubes 现场融合 + `cat-fur.ts` 蒙皮毛发，分辨率/毛量按 `buildCat(quality)` 分档（low 56³/3 万毛、medium 72³/4.6 万、high 88³/6.5 万），scene 构造时用 `selectPreset(detectDeviceCapabilities()).name` 决定；换档只影响生成精度，动画与交互共用一套几何。**外壳优先取预烘焙产物**：`npm run bake:cat` 生成 public/nest/ 三档 .bin（CAT2 v2 紧凑格式），NestView 初始化时 `preloadCatBake` 异步取回、`takeCatBake` 同步取用，预取失败静默回退现场融合；改猫造型后必须重跑 bake:cat，否则线上还是旧形态（/nest/* 缓存一天）。`scripts/` 的 Python 管线用于离线迭代模型，Node 的 bake-cat.mjs 是运行时产物生成器。旧壳几何按引用回收，五官 children 保留。
 - 树冠 `kind: 'tree'` 且 `dynamic: true`（摇树动画要单独转树冠，不能入静态批），`clickThroughFor: ['swing']` 保留秋千拾取穿透；`activity.tree` 驱动带相位差的轻摆并标脏阴影。户外交互的 hover 文案同步 `NestView` 的 `labels` 表。
 - 猫待机呼吸/摆尾的影子按累计形变阈值标脏（scale 0.006 / tail 0.05 / attention 0.06），不要改成常驻 24Hz 重绘。Sprite 的 geometry 是 three 模块级共享单例，track/dispose 都要跳过。
 
