@@ -7,6 +7,8 @@ export interface GardenScene {
   lamps: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]
   lights: THREE.PointLight[]
   lightPools: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[]
+  /** 会卡住漫游者的实体物件，使用世界坐标的包围盒。 */
+  obstacles: THREE.Box3[]
   /** 秋千座椅与吊链的摆动枢轴（位于横梁高度）。 */
   swingPivot: THREE.Group
 }
@@ -18,6 +20,13 @@ export function buildGarden(): GardenScene {
   const lamps: GardenScene['lamps'] = []
   const lights: THREE.PointLight[] = []
   const lightPools: GardenScene['lightPools'] = []
+  const obstacles: THREE.Box3[] = []
+  const addObstacle = (x: number, z: number, halfX: number, halfZ: number): void => {
+    obstacles.push(new THREE.Box3(
+      new THREE.Vector3(x - halfX, -1.1, z - halfZ),
+      new THREE.Vector3(x + halfX, 0.25, z + halfZ),
+    ))
+  }
   let seed = 607
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -104,6 +113,8 @@ export function buildGarden(): GardenScene {
 
   const pebbleGeometry = new THREE.IcosahedronGeometry(1, 1)
   const flowerBed = { x: -1.8, z: 1.9, radiusX: 0.95, radiusZ: 0.9 }
+  // Keep the planted ellipse and its stone border out of the walking path.
+  addObstacle(flowerBed.x, flowerBed.z, flowerBed.radiusX, flowerBed.radiusZ)
   const transform = new THREE.Object3D()
   const pebbles = new THREE.InstancedMesh(pebbleGeometry, stone, 140)
   pebbles.name = 'nest-border-stones'
@@ -229,9 +240,12 @@ export function buildGarden(): GardenScene {
       const x = -width / 2 + i * width / count
       add(rounded(0.075, 0.52, 0.06, 0.012), fence, x, 0.26, 0.025, section)
     }
+    if (turn === 0) addObstacle(x, z, width / 2 + 0.06, 0.1)
+    else addObstacle(x, z, 0.1, width / 2 + 0.06)
   }
 
   const pot = add(new THREE.CylinderGeometry(0.18, 0.13, 0.27, 24), terracotta, 2.62, -0.84, 1.28)
+  addObstacle(2.62, 1.28, 0.22, 0.22)
   const rim = add(new THREE.TorusGeometry(0.177, 0.018, 8, 32), terracotta, pot.position.x, -0.7, pot.position.z)
   rim.rotation.x = Math.PI / 2
   add(new THREE.CylinderGeometry(0.16, 0.16, 0.018, 24), soil, pot.position.x, -0.704, pot.position.z)
@@ -256,6 +270,7 @@ export function buildGarden(): GardenScene {
     lantern.position.set(x, -1, z)
     lantern.userData = { interactive: true, kind: 'gardenLight' }
     group.add(lantern)
+    addObstacle(x, z, 0.16, 0.16)
     add(new THREE.CylinderGeometry(0.085, 0.105, 0.04, 16), darkMetal, 0, 0.02, 0, lantern)
     add(new THREE.CylinderGeometry(0.025, 0.034, 0.26, 12), darkMetal, 0, 0.15, 0, lantern)
     add(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 16), darkMetal, 0, 0.29, 0, lantern)
@@ -339,5 +354,5 @@ export function buildGarden(): GardenScene {
     if (obj instanceof THREE.Mesh && !obj.userData.hitTestOnly) obj.castShadow = obj.receiveShadow = true
   })
 
-  return { group, lamps, lights, lightPools, swingPivot }
+  return { group, lamps, lights, lightPools, obstacles, swingPivot }
 }

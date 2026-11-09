@@ -403,6 +403,11 @@ export function buildHouse(): HouseScene {
   })
   tree.position.set(-2.4, -1, 0.48)
   g.add(tree)
+  // The trunk is solid at walking height; the raised crown stays visual-only.
+  garden.obstacles.push(new THREE.Box3(
+    new THREE.Vector3(-2.56, -1.1, 0.34),
+    new THREE.Vector3(-2.24, 0.35, 0.62),
+  ))
 
   for (const [x, z, size] of [[-2.73, 0.82, 0.17], [-2.48, 0.95, 0.1], [1.7, -1.76, 0.18]]) {
     const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), stone)
@@ -411,6 +416,10 @@ export function buildHouse(): HouseScene {
     rock.rotation.y = x
     rock.castShadow = true
     g.add(rock)
+    garden.obstacles.push(new THREE.Box3(
+      new THREE.Vector3(x - size * 1.25, -1.1, z - size),
+      new THREE.Vector3(x + size * 1.25, 0.05, z + size),
+    ))
   }
   for (const [x, z] of [[-2.55, 0.12], [-2.73, 0.48], [-2.1, 0.65], [1.48, -1.85]]) {
     const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 2), greenery)
@@ -418,6 +427,10 @@ export function buildHouse(): HouseScene {
     shrub.scale.set(1.2, 0.7, 0.9)
     shrub.castShadow = true
     g.add(shrub)
+    garden.obstacles.push(new THREE.Box3(
+      new THREE.Vector3(x - 0.29, -1.1, z - 0.22),
+      new THREE.Vector3(x + 0.29, 0.05, z + 0.22),
+    ))
   }
 
   const metal = new THREE.MeshStandardMaterial({ color: 0x3d5051, roughness: 0.5, metalness: 0.35 })

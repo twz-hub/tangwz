@@ -56,6 +56,22 @@ test('garden clear paths are not blocked by oversized furniture rectangles', () 
   walk.dispose()
 })
 
+test('garden obstacles block planted objects while preserving the main paths', () => {
+  const obstacle = new THREE.Box3(
+    new THREE.Vector3(-1.1, -1, 1.2),
+    new THREE.Vector3(-0.3, 0.2, 2.1),
+  )
+  const { walk } = fixture([])
+  walk.dispose()
+  const camera = new THREE.PerspectiveCamera(36, 1.6, 0.1, 100)
+  const controls = new OrbitControls(camera)
+  const gardenWalk = new RoomWalkthrough(camera, controls, [], [obstacle])
+  gardenWalk.enter('garden')
+  assert.equal(gardenWalk.canStand(-0.7, 1.65), false)
+  assert.equal(gardenWalk.canStand(0, 1.3), true)
+  gardenWalk.dispose()
+})
+
 test('outdoor seats stand onto clear ground and swing camera follows the seat', () => {
   const { camera, walk } = fixture()
   for (const spot of ['bench', 'swing']) {

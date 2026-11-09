@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { fuseCatSurface } from './cat-surface.ts'
 import { addCatFur } from './cat-fur.ts'
+import { takeCatBake } from './cat-bake.ts'
 
 function fur(color: number): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.94 })
@@ -277,6 +278,7 @@ export function buildCat(quality: CatQuality = 'high'): {
 
   const surface = fuseCatSurface(group, coat, [group, head, paw, tail, ...ears], shellParts, tail, ears, {
     resolution: BAKE_RESOLUTION[quality],
+    prebaked: takeCatBake(quality),
   })
   addCatFur(surface, FUR_STRANDS[quality])
 

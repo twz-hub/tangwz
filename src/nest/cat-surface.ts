@@ -8,7 +8,7 @@ type Volume = { center: THREE.Vector3; radii: THREE.Vector3; inverse: THREE.Matr
 export function fuseCatSurface(
   group: THREE.Group, material: THREE.Material, controls: THREE.Object3D[],
   sources: THREE.Mesh[], tail: THREE.Mesh, ears: THREE.Mesh[],
-  options: { resolution?: number } = {},
+  options: { resolution?: number; prebaked?: THREE.BufferGeometry } = {},
 ): THREE.SkinnedMesh {
   group.updateMatrixWorld(true)
   const bones = controls.map((control, i) => {
@@ -59,6 +59,8 @@ export function fuseCatSurface(
     const k1 = local.divide(v.radii).length()
     return k1 > 1e-8 ? k0 * (k0 - 1) / k1 / v.scale : -Math.min(v.radii.x, v.radii.y, v.radii.z) / v.scale
   }
+  const geometry = options.prebaked ?? bakeGeometry()
+  function bakeGeometry(): THREE.BufferGeometry {
   // 低端机按档位降分辨率，避免 68 万体素同步烘焙在弱设备上卡数秒
   const resolution = options.resolution ?? 88
   const extent = 0.64
@@ -128,6 +130,8 @@ export function fuseCatSurface(
   }
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+  return geometry
+  }
   // Empty control geometry keeps facial children visible without rendering old shells.
   const oldGeometry = new Set<THREE.BufferGeometry>()
   const empty = new THREE.BufferGeometry()

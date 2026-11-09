@@ -17,7 +17,8 @@
     "deploy": "npm run build && wrangler pages deploy site-dist --project-name tangwz --force --commit-dirty=true",
     "deploy:api": "wrangler deploy --config worker/wrangler.jsonc",
     "test:visual": "node scripts/nest-visual.mjs",
-    "test:visual:update": "node scripts/nest-visual.mjs --update"
+    "test:visual:update": "node scripts/nest-visual.mjs --update",
+    "bake:cat": "node scripts/bake-cat.mjs"
   },
   "dependencies": {
     "@fontsource/pacifico": "^5.3.0",

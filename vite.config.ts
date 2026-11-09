@@ -15,5 +15,14 @@ export default defineConfig({
     // 换到全新目录 site-dist 绕开；构建前 scripts/clean-dist.mjs 仍会兜底清空
     outDir: 'site-dist',
     emptyOutDir: true,
+    // Three.js 单独成包：小窝代码改动不必让访客重新下载整个引擎，缓存命中率更高
+    rolldownOptions: {
+      output: {
+        advancedChunks: {
+          groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }],
+        },
+      },
+    },
+    chunkSizeWarningLimit: 700,
   },
 })

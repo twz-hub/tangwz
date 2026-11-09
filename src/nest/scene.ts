@@ -173,7 +173,6 @@ export class NestScene {
     const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null
     if (!bedsideWindow) throw new Error('NestScene: bedside window mesh missing — build-room-decor 与 scene 的命名不同步')
     bedsideWindow.material.map?.dispose()
-    bedsideWindow.material.map?.dispose()
     bedsideWindow.material.map = this.room.group.userData.bedsideMountainTexture
     bedsideWindow.material.needsUpdate = true
     delete this.room.group.userData.bedsideMountainTexture
@@ -256,7 +255,12 @@ export class NestScene {
     const obstacles = furniture.map(([left, right, back, front]) => new THREE.Box3(
       new THREE.Vector3(left, 0, back), new THREE.Vector3(right, 3, front),
     ))
-    this.walk = new RoomWalkthrough(this.camera, this.controls, [...this.room.obstacles, ...obstacles])
+    this.walk = new RoomWalkthrough(
+      this.camera,
+      this.controls,
+      [...this.room.obstacles, ...obstacles],
+      this.house.garden.obstacles,
+    )
     this.walk.setReducedMotion(reducedMotion)
     this.applyView('far')
     this.motionPreference.addEventListener('change', this.onMotionChange)

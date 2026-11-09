@@ -200,9 +200,9 @@ enclosure.traverse((object) => {
     // Broad snowfields and fractured shaded ridges read clearly through the window.
     for (const [peak, height, width] of [[0.17, 0.35, 0.3], [0.78, 0.29, 0.38], [0.46, 0.13, 0.4]]) {
       const x = peak!, y = height!, r = width!
-      polygon('#657d90', [[x-r,1],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r,1]])
+      polygon('#4f6478', [[x-r,1],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r,1]])
       polygon('#f7fbff', [[x-r*0.65,y+0.48],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.35,y+0.37]])
-      polygon('#adc6da', [[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x+r*0.04,y+0.24]])
+      polygon('#8fadc8', [[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x+r*0.04,y+0.24]])
       polygon('#e5eff7', [[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.56,0.93],[x-r*0.28,0.75]])
     }
     polygon('#405f68', [[0,0.91],[0.14,0.84],[0.31,0.92],[0.55,0.85],[0.8,0.93],[1,0.83],[1,1],[0,1]])
@@ -592,48 +592,11 @@ enclosure.traverse((object) => {
   // Snow panorama for the existing bedside window.
   const mountainCanvas = makeCanvasTexture((ctx, w, h) => {
     const sky = ctx.createLinearGradient(0, 0, 0, h)
-    sky.addColorStop(0, '#16233a')
-    sky.addColorStop(0.6, '#2c4060')
-    sky.addColorStop(1, '#4a6280')
+    sky.addColorStop(0, '#5f9fd6')
+    sky.addColorStop(0.55, '#a9d2ee')
+    sky.addColorStop(1, '#e4f1f8')
     ctx.fillStyle = sky
     ctx.fillRect(0, 0, w, h)
-    // 和后墙窗外一致的夜景：几颗星
-    for (let i = 0; i < 40; i++) {
-      ctx.fillStyle = `rgba(255,250,230,${0.35 + (i % 3) * 0.2})`
-      ctx.fillRect((i * 97) % w, ((i * 53) % (h * 0.45)), 2, 2)
-    }
-
-    // 远山
-    ctx.fillStyle = '#34485e'
-    ctx.beginPath()
-    ctx.moveTo(0, h * 0.7)
-    for (let i = 0; i <= 20; i++) {
-      const x = i * w / 20
-      const y = h * 0.7 - Math.abs(Math.sin(i * 0.5)) * h * 0.15
-      ctx.lineTo(x, y)
-    }
-    ctx.lineTo(w, h)
-    ctx.lineTo(0, h)
-    ctx.fill()
-
-    // 雪山主峰
-    ctx.fillStyle = '#7f93a8'
-    ctx.beginPath()
-    ctx.moveTo(w * 0.3, h)
-    ctx.lineTo(w * 0.45, h * 0.35)
-    ctx.lineTo(w * 0.55, h * 0.25)
-    ctx.lineTo(w * 0.65, h * 0.4)
-    ctx.lineTo(w * 0.8, h)
-    ctx.fill()
-
-    // 雪顶（月光下）
-    ctx.fillStyle = '#dfe8f2'
-    ctx.beginPath()
-    ctx.moveTo(w * 0.52, h * 0.25)
-    ctx.lineTo(w * 0.55, h * 0.25)
-    ctx.lineTo(w * 0.58, h * 0.35)
-    ctx.lineTo(w * 0.48, h * 0.38)
-    ctx.fill()
     paintSnowPeaks(ctx, w, h)
   }, 1024, 1024)
 

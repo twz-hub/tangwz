@@ -1005,8 +1005,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: block;
   padding: 18px 22px;
   border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  /* A restrained dark veil keeps white metadata legible over the daytime video
+     without turning the whole blog shell into opaque cards. */
+  background: rgba(8, 14, 32, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   transition:
     background 0.25s var(--ease-spring),
     transform 0.25s var(--ease-spring),
@@ -1051,6 +1053,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 17px;
   font-weight: 700;
   color: var(--text-strong);
+  text-shadow: 0 1px 12px rgba(4, 10, 26, 0.38);
 }
 
 .post-title,
@@ -1068,6 +1071,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: 6px;
   font-size: 13.5px;
   color: var(--text-normal);
+  text-shadow: 0 1px 10px rgba(4, 10, 26, 0.34);
 }
 
 .post-author {
@@ -1079,6 +1083,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: 10px;
   font-size: 12.5px;
   color: var(--text-dim);
+  text-shadow: 0 1px 8px rgba(4, 10, 26, 0.3);
   display: flex;
   align-items: center;
   flex-wrap: wrap;

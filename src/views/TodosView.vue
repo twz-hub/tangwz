@@ -187,7 +187,7 @@ function authorName(key: string): string {
       <PageNav back-to="/" back-label="返回主页" />
 
       <!-- 登录门 -->
-      <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">
+      <form v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s" @submit.prevent="login()">
         <h1 class="login-title">想做的事</h1>
         <p class="login-sub">两个人的愿望清单，输入口令解锁</p>
         <input
@@ -198,13 +198,12 @@ function authorName(key: string): string {
           aria-label="清单口令"
           :disabled="authenticating"
           placeholder="我们的口令"
-          @keyup.enter="login()"
         />
         <p v-if="authError" class="error" role="alert">{{ authError }}</p>
-        <button class="btn primary" type="button" :disabled="authenticating" @click="login()">
+        <button class="btn primary" type="submit" :disabled="authenticating">
           {{ authenticating ? '解锁中…' : '解锁' }}
         </button>
-      </section>
+      </form>
 
       <!-- 清单 -->
       <template v-else>
@@ -293,7 +292,7 @@ function authorName(key: string): string {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  padding: 4vh 16px 0;
+  padding: 4vh 16px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
 .container {

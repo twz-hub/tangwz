@@ -3,16 +3,16 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
 import HubView from '@/views/HubView.vue'
-import BlogListView from '@/views/BlogListView.vue'
-import CoupleView from '@/views/CoupleView.vue'
-import NotFoundView from '@/views/NotFoundView.vue'
 import { resolveProfile } from '@/composables/useSiteConfig'
 
+// 首屏只带 Hub 与个人主页，其余页面按需加载，悬停链接时预取
 const lazyViews = {
+  blog: () => import('@/views/BlogListView.vue'),
   'blog-post': () => import('@/views/BlogPostView.vue'),
   guestbook: () => import('@/views/GuestbookView.vue'),
   about: () => import('@/views/AboutView.vue'),
   todos: () => import('@/views/TodosView.vue'),
+  love: () => import('@/views/CoupleView.vue'),
 }
 
 const preloaded = new Map<string, Promise<unknown>>()
@@ -66,17 +66,17 @@ export const router = createRouter({
     { path: '/lixq', name: 'lixq-home', component: HomeView, meta: { profile: 'lixq' } },
     // /blog 与 /love 是最高频入口，直接打进首包（都很小），导航零加载；
     // 文章页（markdown-it ~100KB）和后台仍懒加载
-    { path: '/blog', name: 'blog', component: BlogListView, meta: { title: 'Blog' } },
+    { path: '/blog', name: 'blog', component: lazyViews.blog, meta: { title: 'Blog' } },
     { path: '/blog/:slug', name: 'blog-post', component: lazyViews['blog-post'], meta: { title: 'Blog' } },
     { path: '/guestbook', name: 'guestbook', component: lazyViews.guestbook, meta: { title: '留言板' } },
     { path: '/about', name: 'about', component: lazyViews.about, meta: { title: '关于' } },
     { path: '/admin', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { title: '后台管理' } },
     { path: '/admin/love', name: 'admin-love', component: () => import('@/views/CoupleAdminView.vue'), meta: { title: '情侣空间管理' } },
-    { path: '/love', name: 'love', component: CoupleView, meta: { title: '情侣空间' } },
+    { path: '/love', name: 'love', component: lazyViews.love, meta: { title: '情侣空间' } },
     { path: '/nest', name: 'nest', component: () => import('@/views/NestView.vue'), meta: { title: '我们的小窝' } },
     { path: '/todos', name: 'todos', component: lazyViews.todos, meta: { title: '想做的事' } },
     // 兜底 404：未知路径给一个友好的迷路页
-    { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: '404' } },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue'), meta: { title: '404' } },
   ],
   async scrollBehavior(to, from, savedPosition) {
     if (to.path === from.path && to.hash === from.hash && !savedPosition) return false

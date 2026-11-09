@@ -54,6 +54,7 @@ export class RoomWalkthrough {
   private reducedMotion = false
   private posture: { from: number; elapsed: number } | null = null
   private obstacles: THREE.Box2[]
+  private outdoorObstacles: THREE.Box2[]
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
 
@@ -61,11 +62,16 @@ export class RoomWalkthrough {
     camera: THREE.PerspectiveCamera,
     controls: OrbitControls,
     obstacles: THREE.Box3[],
+    outdoorObstacles: THREE.Box3[] = [],
   ) {
     this.camera = camera
     this.controls = controls
     this.controls.addEventListener('change', this.keepEyePosition)
     this.obstacles = obstacles.map((box) => new THREE.Box2(
+      new THREE.Vector2(box.min.x, box.min.z),
+      new THREE.Vector2(box.max.x, box.max.z),
+    ))
+    this.outdoorObstacles = outdoorObstacles.map((box) => new THREE.Box2(
       new THREE.Vector2(box.min.x, box.min.z),
       new THREE.Vector2(box.max.x, box.max.z),
     ))
@@ -248,6 +254,8 @@ export class RoomWalkthrough {
       // Only solid posts and the seat block walking, not the entire swing frame opening.
       if (Math.hypot(x - 1.6, z - 2.15) < 0.24 || Math.hypot(x - 3.0, z - 2.15) < 0.24) return false
       if (Math.abs(x - 2.3) < 0.41 && Math.abs(z - 2.15) < 0.34) return false
+      this.point.set(x, z)
+      if (this.outdoorObstacles.some((box) => box.distanceToPoint(this.point) < BODY_RADIUS)) return false
       return true
     }
     if (x < -4.0 || x > 4.0 || z < -2.8 || z > 2.8) return false

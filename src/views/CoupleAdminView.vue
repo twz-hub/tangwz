@@ -450,7 +450,7 @@ function timeAgo(ts: number): string {
       <PageNav back-to="/" back-label="返回主页" />
 
       <!-- 登录前 -->
-      <section v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s">
+      <form v-if="!loggedIn" class="login glass enter-blur" style="--d: 0.1s" @submit.prevent="login()">
         <h1 class="login-title">情侣空间管理</h1>
         <p class="login-sub">输入自己的口令进入</p>
         <input
@@ -461,13 +461,12 @@ function timeAgo(ts: number): string {
           aria-label="情侣空间口令"
           :disabled="authenticating"
           placeholder="我们的口令"
-          @keyup.enter="login()"
         />
         <p v-if="authError" class="error" role="alert">{{ authError }}</p>
-        <button class="btn primary" type="button" :disabled="authenticating" @click="login()">
+        <button class="btn primary" type="submit" :disabled="authenticating">
           {{ authenticating ? '登录中…' : '进入管理' }}
         </button>
-      </section>
+      </form>
 
       <!-- 登录后 -->
       <template v-else>
@@ -688,7 +687,7 @@ function timeAgo(ts: number): string {
   min-height: 100dvh;
   position: relative;
   z-index: 1;
-  padding: 6vh 16px 5vh;
+  padding: 6vh 16px calc(5vh + env(safe-area-inset-bottom, 0px));
 }
 
 .container {

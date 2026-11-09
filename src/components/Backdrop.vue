@@ -3,18 +3,16 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { backgroundConfig } from '@/config'
+import { gardenTime } from '@/nest/garden-time'
 
 const route = useRoute()
 
-// 背景按时段切换：白天 7:00–19:00 蓝天白云，夜间 19:00–次日 7:00 星空
+// 背景与小窝庭院共用 gardenTime：daylight 过半（7:00–19:00）为白天
 type Phase = 'day' | 'night'
-const DAY_START_HOUR = 7
-const DAY_END_HOUR = 19
 const CROSSFADE_MS = 1400
 
 function currentPhase(): Phase {
-  const hour = new Date().getHours()
-  return hour >= DAY_START_HOUR && hour < DAY_END_HOUR ? 'day' : 'night'
+  return gardenTime(new Date()).daylight >= 0.5 ? 'day' : 'night'
 }
 
 const phase = ref<Phase>(currentPhase())

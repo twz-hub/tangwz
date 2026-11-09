@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { coupleConfig } from '@/config'
 import { EnhancedNestScene } from '@/nest/enhanced-scene'
+import { preloadCatBake } from '@/nest/cat-bake'
+import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -28,7 +30,7 @@ const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
   tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
-  bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上',
+  bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上', tree: '摇一摇树',
 }
 const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
@@ -220,6 +222,8 @@ async function initialize(): Promise<void> {
   scene = null
   canvasKey.value += 1
   await nextTick()
+  // 预烘焙的猫外壳先取回，失败则 buildCat 现场烘焙
+  await preloadCatBake(selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high')
   if (disposed || !canvasRef.value) return
   try {
     scene = new EnhancedNestScene(
