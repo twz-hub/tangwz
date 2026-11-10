@@ -97,6 +97,9 @@ export function addCatFur(coat: THREE.SkinnedMesh, strands = 65000): THREE.Skinn
   fur.name = 'Maimai_ShortFur'
   fur.bind(coat.skeleton, coat.bindMatrix)
   fur.frustumCulled = false
+  // 拾取走外壳（本身 interactive，kind 同为 cat）：几万根毛的 SkinnedMesh 不参与射线测试，
+  // 否则每次悬停都要做数万次带骨骼变换的射线-三角形求交
+  fur.raycast = () => {}
   fur.userData = { interactive: true, kind: 'cat', dynamic: true }
   coat.parent!.add(fur)
   return fur

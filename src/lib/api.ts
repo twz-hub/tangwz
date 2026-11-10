@@ -221,14 +221,6 @@ export interface CoupleMoment {
   created_at: number
 }
 
-export async function coupleListMoments(): Promise<CoupleMoment[]> {
-  const data = await fetchJson<{ moments: CoupleMoment[] }>(
-    `${API_BASE}/api/couple/moments`,
-    8000,
-  )
-  return data.moments
-}
-
 /** 分页拉动态（/love 用）：首页 limit 条，向后翻用 before_id = 上一页最小 id */
 export async function coupleListMomentsPaged(
   limit = 20,
@@ -243,13 +235,29 @@ export async function coupleListMomentsPaged(
   return data.moments
 }
 
-/** images：0~4 张 data URL（前端已压缩），内容和图片至少一样 */
+/**
+ * 后台管理用：按 20 条/页翻完全量动态。images 列存的是 data URL/图床 URL，
+ * 单条最坏 1.6MB，页大了会撞 D1 单查询 50MB / isolate 128MB 的上限。
+ */
+export async function coupleListAllMoments(): Promise<CoupleMoment[]> {
+  const all: CoupleMoment[] = []
+  let beforeId: number | undefined
+  for (;;) {
+    const page = await coupleListMomentsPaged(20, beforeId)
+    all.push(...page)
+    if (page.length < 20) return all
+    beforeId = page[page.length - 1]?.id
+    if (!beforeId) return all
+  }
+}
+
+/** images：0~4 张 data URL（前端已压缩），内容和图片至少一样；返回新动态 id 供本地插入列表 */
 export async function coupleCreateMoment(
   token: string,
   content: string,
   images: string[] = [],
-): Promise<void> {
-  await requestJson('/api/couple/moments', { method: 'POST', token, body: { content, images } })
+): Promise<{ id: number }> {
+  return requestJson<{ id: number }>('/api/couple/moments', { method: 'POST', token, body: { content, images } })
 }
 
 export async function coupleDeleteMoment(token: string, id: number): Promise<void> {

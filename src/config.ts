@@ -64,7 +64,8 @@ export interface SiteConfig {
 export const tangwzConfig: SiteConfig = {
   name: 'Tangwz',
   title: 'Tangwz の主页',
-  avatar: '/avatar.jpg',
+  // 头像 UI 显示尺寸只有 ~96px（2x 屏 192px），用 240px WebP 就够；avatar.jpg 只留给 og:image 分享卡
+  avatar: '/avatar-240.webp',
   quote: '流逝的，不止是时间，在此处，时间有另一面',
   useHitokoto: false,
   city: '北京',
@@ -119,7 +120,7 @@ export const lixqConfig: SiteConfig = {
 // ---------- 情侣空间（两人共享，/love 与 /admin/love 使用） ----------
 export const coupleConfig = {
   names: ['Tangwz', 'Lixq'],
-  avatars: ['/avatar.jpg', ''],
+  avatars: ['/avatar-240.webp', ''],
   anniversary: '2024-01-01',
   /** 每日情话按天轮换，失败不影响页面 */
   quotes: [

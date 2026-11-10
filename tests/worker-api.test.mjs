@@ -58,6 +58,12 @@ function fixture(t, gatedSelect) {
         },
       }
     },
+    // D1 batch 隐式事务、顺序执行；夹具按同样语义逐条跑
+    async batch(statements) {
+      const results = []
+      for (const statement of statements) results.push(await statement.run())
+      return results
+    },
   }
   const env = {
     DB,

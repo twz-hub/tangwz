@@ -56,6 +56,24 @@ async function waitForPage(path: string, hash: string): Promise<void> {
   })
 }
 
+/**
+ * 等 savedPosition 目标位置之上的懒加载图片就绪再恢复坐标：
+ * 图片 decode 撑高文档后原先的钳制坐标才有效。带总时长上限，慢图不无限阻塞。
+ */
+async function settleImagesAbove(top: number): Promise<void> {
+  const images = Array.from(document.querySelectorAll<HTMLImageElement>('.markdown img, .post-body img'))
+    .filter((img) => !img.complete && img.getBoundingClientRect().top < top + window.innerHeight)
+  if (images.length === 0) return
+  const deadline = performance.now() + 2500
+  await Promise.race([
+    Promise.all(images.map((img) => {
+      if (img.loading === 'lazy') img.loading = 'eager'
+      return img.decode().catch(() => undefined)
+    })),
+    new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now()))),
+  ])
+}
+
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -83,15 +101,21 @@ export const router = createRouter({
     await waitForPage(to.path, to.hash)
     if (router.currentRoute.value.path !== to.path || router.currentRoute.value.hash !== to.hash) return false
     window.dispatchEvent(new Event('site:page-ready'))
-    if (savedPosition && from.matched.length > 0) return { ...savedPosition, behavior: 'instant' }
+    // popstate 时 from 必有匹配路由，savedPosition 只可能走这一条恢复路径
+    if (savedPosition) {
+      // 正文图片懒加载且无尺寸占位：文档还没被图片撑高时坐标会被钳制，恢复位置漂移。
+      // 先等目标位置之前的图片就绪（有上限，慢图不无限等）。
+      await settleImagesAbove(savedPosition.top ?? 0)
+      if (router.currentRoute.value.path !== to.path || router.currentRoute.value.hash !== to.hash) return false
+      return { ...savedPosition, behavior: 'instant' }
+    }
     if (to.hash) {
       let id: string
-      try { id = decodeURIComponent(to.hash.slice(1)) } catch { return false }
+      try { id = decodeURIComponent(to.hash.slice(1)) } catch { return { top: 0, behavior: 'instant' } }
       const el = document.getElementById(id)
-      // 异步正文和锚点前的图片均由页面就绪状态协调。
-      return el ? { el, top: 24, behavior: 'instant' } : false
+      // 异步正文和锚点前的图片均由页面就绪状态协调；锚点彻底不存在时回顶，别继承上一页的滚动位置。
+      return el ? { el, top: 24, behavior: 'instant' } : { top: 0, behavior: 'instant' }
     }
-    if (savedPosition) return { ...savedPosition, behavior: 'instant' }
     return { top: 0, behavior: 'instant' }
   },
 })

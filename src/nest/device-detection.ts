@@ -49,24 +49,32 @@ function deviceMemory(): number {
   return typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8
 }
 
-/** 通过离屏 canvas 拿 WebGL 上下文的能力上限。 */
+/** 通过离屏 canvas 拿 WebGL 上下文的能力上限。探测结果会话内不变，memoize 掉反复建上下文的开销。 */
+let webglProbeCache: { maxTextureSize: number; maxAnisotropy: number; instancing: boolean } | null = null
+
 function probeWebGL(): { maxTextureSize: number; maxAnisotropy: number; instancing: boolean } {
+  if (webglProbeCache) return webglProbeCache
   const fallback = { maxTextureSize: 2048, maxAnisotropy: 1, instancing: false }
   try {
     const canvas = document.createElement('canvas')
     const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
-    if (!gl) return fallback
+    if (!gl) {
+      webglProbeCache = fallback
+      return fallback
+    }
     const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
     const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic')
     const maxAnisotropy = anisotropy
       ? (gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number)
       : 1
-    return {
+    webglProbeCache = {
       maxTextureSize: Number.isFinite(maxTextureSize) ? maxTextureSize : 2048,
       maxAnisotropy: Number.isFinite(maxAnisotropy) ? maxAnisotropy : 1,
       instancing: true,
     }
+    return webglProbeCache
   } catch {
+    webglProbeCache = fallback
     return fallback
   }
 }
@@ -139,11 +147,12 @@ export function createPerformanceMonitor(options: { sampleSize?: number } = {}):
   }
 }
 
-/** 降级步骤：从高到低逐级削减增强效果。 */
+/** 降级步骤：从高到低逐级削减增强效果。尘埃步骤必须在 postEffects 之前——
+ * 关掉 postEffects 后尘埃会被门控清零，再降尘埃就是空转的一级。 */
 const DOWNGRADE_STEPS = [
   { aoIntensity: 0.5 },
-  { postEffects: false },
   { dustParticleCount: 40 },
+  { postEffects: false },
   { interactionMarkers: false },
 ] as const
 

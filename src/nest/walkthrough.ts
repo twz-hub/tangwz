@@ -258,7 +258,10 @@ export class RoomWalkthrough {
       if (this.outdoorObstacles.some((box) => box.distanceToPoint(this.point) < BODY_RADIUS)) return false
       return true
     }
-    if (x < -4.0 || x > 4.0 || z < -2.8 || z > 2.8) return false
+    // 左右墙内表面在 ±3.99：x 向边界留出身体半径，贴墙时眼睛不探进墙体（near=0.04 会把贴脸墙面裁穿）。
+    // 前后墙内表面在 ±2.99，±2.8 已有富余，不用改
+    const xLimit = 4.0 - BODY_RADIUS
+    if (x < -xLimit || x > xLimit || z < -2.8 || z > 2.8) return false
     this.point.set(x, z)
     // A circular body can pass diagonal corners that an expanded square incorrectly blocks.
     return !this.obstacles.some((box) => box.distanceToPoint(this.point) < BODY_RADIUS)

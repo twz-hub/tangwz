@@ -174,6 +174,10 @@ async function readJsonBody<T extends string>(
   request: Request,
   stringFields: readonly T[],
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
+  // chunked 流没有 Content-Length，体积预检会被静默绕过，直接 411（真实客户端发 JSON 都带 Content-Length）
+  if ((request.headers.get('transfer-encoding') ?? '').toLowerCase().includes('chunked')) {
+    throw new RequestError('不支持分块传输', 411)
+  }
   // 先看声明体积再解析：超大 JSON（正文上限 1.5MB + 图片 data URL，正常远到不了 4.5MB）直接 413
   const declared = Number(request.headers.get('content-length') ?? '0')
   if (Number.isFinite(declared) && declared > 4_500_000) {
@@ -246,9 +250,21 @@ function momentImages(value: unknown, env: Env): string[] {
   })
 }
 
+/** 头像字段校验：空串=显式清空；非空必须是受限位图 data URL、本站图床 URL 或站内相对路径（与动态图片同一白名单，体积一并把关）。 */
+function avatarImage(value: unknown, env: Env): string | null {
+  if (value === undefined) return null
+  if (typeof value !== 'string') throw new RequestError('头像地址无效')
+  const text = value.trim()
+  if (text === '') return ''
+  // 站内相对路径（config 兜底头像走 /avatar-240.webp 这类静态资源）：限无查询无攀升的同源图片扩展名
+  if (/^\/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|avif)$/i.test(text)) return text
+  return momentImages([text], env)[0]!
+}
+
 function isAllowedOrigin(origin: string, env: Env): boolean {
   if (!origin) return false
-  const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+  // secret 未配置时回退空串，空列表本就安全（全部拒绝），别让 TypeError 变 500
+  const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
   if (allowed.includes(origin)) return true
   try {
     const parsed = new URL(origin)
@@ -287,7 +303,8 @@ function json(data: unknown, env: Env, request: Request, status = 200): Response
 
 function bearer(request: Request): string {
   const header = request.headers.get('Authorization') ?? ''
-  return header.startsWith('Bearer ') ? header.slice(7) : ''
+  // scheme 按 RFC 7235 不区分大小写
+  return /^bearer /i.test(header) ? header.slice(7) : ''
 }
 
 function decodePathSegment(value: string): string | null {
@@ -419,7 +436,8 @@ export default {
       const token = bearer(request)
       // 与情侣令牌同级的常量时间比较：逐一遍历且不提前退出，避免匹配位置泄露时序
       let deviceId: string | null = null
-      for (const [candidate, id] of parseDeviceTokens(env.DEVICE_TOKENS)) {
+      // secret 未配置时回退空串：解析出空 map → 统一走 401，而不是 TypeError 变 500
+      for (const [candidate, id] of parseDeviceTokens(env.DEVICE_TOKENS ?? '')) {
         if (await tokenEquals(token, candidate)) deviceId = id
       }
       if (!deviceId) return json({ error: 'unauthorized' }, env, request, 401)
@@ -460,7 +478,9 @@ export default {
       // headers. Unknown origins share one key so forged Origin headers cannot
       // inflate the edge cache.
       const origin = request.headers.get('Origin') ?? ''
-      const cacheUrl = new URL(url)
+      // 缓存 key 只由 origin+path 构造：status 不消费任何 query，留着任意 query
+      // 等于给每个 ?i=$random 发一把新 key，30s 边缘缓存会被逐请求击穿
+      const cacheUrl = new URL(url.pathname, url.origin)
       cacheUrl.searchParams.set('__cors_origin', isAllowedOrigin(origin, env) ? origin : '__default__')
       const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
@@ -511,7 +531,8 @@ export default {
     // ---------- 文章列表（仅已发布） ----------
     if (path === '/api/posts' && request.method === 'GET') {
       const limit = pageInteger(url.searchParams.get('limit'), 20, 1, 50)
-      const offset = pageInteger(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
+      // OFFSET 是逐行扫描丢弃，不封顶的深分页一次查询就能空转拖垮 D1；公开接口按当前量级 1 万行封顶足够
+      const offset = pageInteger(url.searchParams.get('offset'), 0, 0, 10_000)
       const { results } = await env.DB.prepare(
         `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
          WHERE status = 'published' ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2`,
@@ -573,7 +594,8 @@ export default {
       const statement = env.DB.prepare(
         `SELECT slug, title, summary, tags, author, status, created_at, updated_at FROM posts
          ${isAdmin ? '' : 'WHERE author = ?1'}
-         ORDER BY updated_at DESC, id DESC`,
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 500`,
       )
       const { results } = await (isAdmin ? statement : statement.bind(author)).all<PostRow>()
       return json({ posts: results ?? [] }, env, request)
@@ -610,16 +632,26 @@ export default {
       const existing = wantedSlug
         ? await env.DB.prepare('SELECT id, author FROM posts WHERE slug = ?1').bind(slug).first<{ id: number; author: string }>()
         : null
-      if (existing && existing.author !== author) {
+      // 管理令牌与 DELETE 同权：可编辑任意作者的文章（归属保持原 author 不变）
+      const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
+      if (existing && !isAdmin && existing.author !== author) {
         return json({ error: '只能管理自己的文章' }, env, request, 403)
       }
       if (existing) {
-        await env.DB.prepare(
-          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
-           WHERE slug = ?7 AND author = ?8`,
-        )
-          .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug, author)
-          .run()
+        const updated = isAdmin
+          ? await env.DB.prepare(
+              `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
+               WHERE slug = ?7`,
+            )
+              .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug)
+              .run()
+          : await env.DB.prepare(
+              `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
+               WHERE slug = ?7 AND author = ?8`,
+            )
+              .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug, author)
+              .run()
+        if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       } else {
         const baseSlug = slug.slice(0, 190)
         let inserted = false
@@ -684,7 +716,9 @@ export default {
         : await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND author = ?2')
             .bind(slug, author)
             .run()
-      if (deleted.meta.changes > 0) invalidateSitemap(request, ctx)
+      // 删不存在（或已删除）的 slug 返回 404，别让调用方以为删成功
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+      invalidateSitemap(request, ctx)
       return json({ ok: true }, env, request)
     }
 
@@ -707,12 +741,10 @@ export default {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = await readJsonBody(request, ['name1', 'name2', 'avatar1', 'avatar2', 'anniversary', 'quotes'])
-      // data URL 体积保护：超过约 300KB 拒绝
-      for (const key of ['avatar1', 'avatar2'] as const) {
-        if ((body[key]?.length ?? 0) > 400_000) {
-          return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
-        }
-      }
+      // 头像必须是受限位图 data URL 或本站图床 URL（空串=显式清空），体积由白名单一并把关。
+      // 校验只作用于会真正写入的字段：越权字段本就被忽略，不该因格式问题把整个请求打回
+      const avatar1 = author === 'tangwz' ? avatarImage(body.avatar1, env) : null
+      const avatar2 = author === 'lixq' ? avatarImage(body.avatar2, env) : null
       if (body.anniversary?.trim() && !isCalendarDate(body.anniversary.trim())) {
         return json({ error: '纪念日格式应为 YYYY-MM-DD' }, env, request, 400)
       }
@@ -721,46 +753,51 @@ export default {
       }
       // 字段级归属：名字/头像各自只能写自己的（槽位 1=Tangwz，2=Lixq），纪念日/情话共同维护
       // null 表示不更新；SQL 直接保留当前值，避免两人同时保存互相覆盖。
-      await env.DB.prepare(
-        `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
-         VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
-         ON CONFLICT(id) DO UPDATE SET
-           name1 = COALESCE(?1, name1), name2 = COALESCE(?2, name2),
-           avatar1 = COALESCE(?3, avatar1), avatar2 = COALESCE(?4, avatar2),
-           anniversary = COALESCE(?5, anniversary), quotes = COALESCE(?6, quotes)`,
-      )
-        .bind(
-          author === 'tangwz' ? body.name1?.trim() ?? null : null,
-          author === 'lixq' ? body.name2?.trim() ?? null : null,
-          author === 'tangwz' ? body.avatar1?.trim() ?? null : null,
-          author === 'lixq' ? body.avatar2?.trim() ?? null : null,
-          body.anniversary?.trim() ?? null,
-          body.quotes?.trim() ?? null,
-        )
-        .run()
       // 头像双写镜像：情侣空间槽位（槽1=Tangwz、槽2=Lixq）与系统设置头像互为同一真相，
-      // 仅镜像本请求实际提交的字段；空串=显式清空，另一张表对应列同步清空
+      // 仅镜像本请求实际提交的字段；空串=显式清空，另一张表对应列同步清空。
+      // 两表写入走 batch（隐式事务）：镜像失败不再留下半边不一致，还省一次往返
       const mirrorTangwz = author === 'tangwz' && body.avatar1 !== undefined
       const mirrorLixq = author === 'lixq' && body.avatar2 !== undefined
-      if (mirrorTangwz || mirrorLixq) {
-        await env.DB.prepare(
-          `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+      const statements = [
+        env.DB.prepare(
+          `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
+           VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
            ON CONFLICT(id) DO UPDATE SET
-             tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar)`,
+             name1 = COALESCE(?1, name1), name2 = COALESCE(?2, name2),
+             avatar1 = COALESCE(?3, avatar1), avatar2 = COALESCE(?4, avatar2),
+             anniversary = COALESCE(?5, anniversary), quotes = COALESCE(?6, quotes)`,
         )
           .bind(
-            mirrorTangwz ? body.avatar1?.trim() ?? null : null,
-            mirrorLixq ? body.avatar2?.trim() ?? null : null,
+            author === 'tangwz' ? body.name1?.trim() ?? null : null,
+            author === 'lixq' ? body.name2?.trim() ?? null : null,
+            author === 'tangwz' ? avatar1 : null,
+            author === 'lixq' ? avatar2 : null,
+            body.anniversary?.trim() ?? null,
+            body.quotes?.trim() ?? null,
+          ),
+      ]
+      if (mirrorTangwz || mirrorLixq) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+             ON CONFLICT(id) DO UPDATE SET
+               tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar)`,
           )
-          .run()
+            .bind(
+              mirrorTangwz ? avatar1 : null,
+              mirrorLixq ? avatar2 : null,
+            ),
+        )
       }
+      await env.DB.batch(statements)
       return json({ ok: true }, env, request)
     }
 
     // ---------- 情侣动态：读公开，写入作者 = 令牌身份 ----------
     if (path === '/api/couple/moments' && request.method === 'GET') {
-      // 分页：?limit=20&before_id=<上一页最后一条id>；不带参数保持旧行为（最近 200 条）
-      const limit = pageInteger(url.searchParams.get('limit'), 200, 1, 100)
+      // 分页：?limit=20&before_id=<上一页最后一条id>；images 列存的是 data URL/图床 URL，
+      // 单条最坏 ≈1.6MB：上限必须按"条数×字节"留出 D1 单查询 50MB / isolate 128MB 的余量
+      const limit = pageInteger(url.searchParams.get('limit'), 20, 1, 20)
       const beforeId = pageInteger(url.searchParams.get('before_id'), 0, 0, Number.MAX_SAFE_INTEGER)
       const { results } = await env.DB.prepare(
         beforeId
@@ -1005,9 +1042,10 @@ export default {
       if (!(await tokenEquals(bearer(request), env.ADMIN_TOKEN))) {
         return json({ error: 'unauthorized' }, env, request, 401)
       }
-      await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
+      const deleted = await env.DB.prepare('DELETE FROM guestbook WHERE id = ?1')
         .bind(Number(gbIdMatch[1]))
         .run()
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1028,12 +1066,12 @@ export default {
         return json({ error: 'unauthorized' }, env, request, 401)
       }
       const body = await readJsonBody(request, ['tangwz_avatar', 'lixq_avatar', 'tangwz_city', 'lixq_city', 'notice', 'now_text'])
-      // data URL 体积保护：超过约 300KB 拒绝
-      for (const key of ['tangwz_avatar', 'lixq_avatar'] as const) {
-        if ((body[key]?.length ?? 0) > 400_000) {
-          return json({ error: '头像图片过大，请换一张小一点的' }, env, request, 400)
-        }
-      }
+      const canTangwz = isAdmin || author === 'tangwz'
+      const canLixq = isAdmin || author === 'lixq'
+      // 头像必须是受限位图 data URL 或本站图床 URL（空串=显式清空）。
+      // 校验只作用于有权限写入的字段：越权字段本就被忽略，不该因格式问题把整个请求打回
+      const tangwzAvatar = canTangwz ? avatarImage(body.tangwz_avatar, env) : null
+      const lixqAvatar = canLixq ? avatarImage(body.lixq_avatar, env) : null
       // 城市长度保护
       for (const key of ['tangwz_city', 'lixq_city'] as const) {
         if ((body[key]?.length ?? 0) > 30) {
@@ -1043,41 +1081,43 @@ export default {
       if ((body.notice?.length ?? 0) > 5000 || (body.now_text?.length ?? 0) > 5000) {
         return json({ error: '公告或此刻内容过长' }, env, request, 400)
       }
-      const canTangwz = isAdmin || author === 'tangwz'
-      const canLixq = isAdmin || author === 'lixq'
-      // 部分更新：只写有权限且已提交的字段，其余保留库中现值
-      await env.DB.prepare(
-        `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text)
-         VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
-         ON CONFLICT(id) DO UPDATE SET
-           tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar),
-           tangwz_city = COALESCE(?3, tangwz_city), lixq_city = COALESCE(?4, lixq_city),
-           notice = COALESCE(?5, notice), now_text = COALESCE(?6, now_text)`,
-      )
-        .bind(
-          canTangwz ? body.tangwz_avatar?.trim() ?? null : null,
-          canLixq ? body.lixq_avatar?.trim() ?? null : null,
-          canTangwz ? body.tangwz_city?.trim() ?? null : null,
-          canLixq ? body.lixq_city?.trim() ?? null : null,
-          body.notice?.trim() ?? null,
-          body.now_text?.trim() ?? null,
-        )
-        .run()
-      // 头像双写镜像：系统设置头像与情侣空间槽位保持一致（仅镜像实际提交的字段）
+      // 部分更新：只写有权限且已提交的字段，其余保留库中现值。
+      // 头像双写镜像：系统设置头像与情侣空间槽位保持一致（仅镜像实际提交的字段）。
+      // 两表写入走 batch（隐式事务），镜像失败不留半边不一致
       const mirrorTangwz = canTangwz && body.tangwz_avatar !== undefined
       const mirrorLixq = canLixq && body.lixq_avatar !== undefined
-      if (mirrorTangwz || mirrorLixq) {
-        await env.DB.prepare(
-          `INSERT INTO couple_profile (id, avatar1, avatar2) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+      const statements = [
+        env.DB.prepare(
+          `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text)
+           VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
            ON CONFLICT(id) DO UPDATE SET
-             avatar1 = COALESCE(?1, avatar1), avatar2 = COALESCE(?2, avatar2)`,
+             tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar),
+             tangwz_city = COALESCE(?3, tangwz_city), lixq_city = COALESCE(?4, lixq_city),
+             notice = COALESCE(?5, notice), now_text = COALESCE(?6, now_text)`,
         )
           .bind(
-            mirrorTangwz ? body.tangwz_avatar?.trim() ?? null : null,
-            mirrorLixq ? body.lixq_avatar?.trim() ?? null : null,
+            canTangwz ? tangwzAvatar : null,
+            canLixq ? lixqAvatar : null,
+            canTangwz ? body.tangwz_city?.trim() ?? null : null,
+            canLixq ? body.lixq_city?.trim() ?? null : null,
+            body.notice?.trim() ?? null,
+            body.now_text?.trim() ?? null,
+          ),
+      ]
+      if (mirrorTangwz || mirrorLixq) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO couple_profile (id, avatar1, avatar2) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+             ON CONFLICT(id) DO UPDATE SET
+               avatar1 = COALESCE(?1, avatar1), avatar2 = COALESCE(?2, avatar2)`,
           )
-          .run()
+            .bind(
+              mirrorTangwz ? tangwzAvatar : null,
+              mirrorLixq ? lixqAvatar : null,
+            ),
+        )
       }
+      await env.DB.batch(statements)
       return json({ ok: true }, env, request)
     }
 
@@ -1097,6 +1137,15 @@ export default {
       const ext = extensions[contentType]
       if (!ext) {
         return json({ error: '只接受 JPEG、PNG、GIF、WebP 或 AVIF 图片' }, env, request, 400)
+      }
+      // chunked 流没有 Content-Length，先声明后读体的预检会被绕过，直接拒绝
+      if ((request.headers.get('transfer-encoding') ?? '').toLowerCase().includes('chunked')) {
+        return json({ error: '不支持分块传输' }, env, request, 411)
+      }
+      // 先看声明体积再读体：不带预检时 request.arrayBuffer() 会把任意大请求体整个读进 isolate 才拒绝
+      const declared = Number(request.headers.get('content-length') ?? '0')
+      if (Number.isFinite(declared) && declared > 4_000_000) {
+        return json({ error: '图片过大（>4MB）' }, env, request, 413)
       }
       const body = await request.arrayBuffer()
       if (body.byteLength === 0) return json({ error: '空文件' }, env, request, 400)

@@ -166,18 +166,24 @@ async function ensureIpGeo(): Promise<void> {
   if (ipGeo.value || explicitCity.value) return
   const controller = new AbortController()
   ipGeoController = controller
+  // 释放引用只能放在 geocoding 之后：后续请求复用同一 signal，提前置空会让卸载时的 abort 取消不到它
+  const releaseController = (): void => {
+    if (ipGeoController === controller) ipGeoController = undefined
+  }
   let data: Awaited<ReturnType<typeof fetchIpGeo>>
   try {
     data = await fetchIpGeo(controller.signal)
   } catch {
+    releaseController()
     return
-  } finally {
-    if (ipGeoController === controller) ipGeoController = undefined
   }
   if (
     disposed || data.latitude === null || data.longitude === null ||
     !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)
-  ) return
+  ) {
+    releaseController()
+    return
+  }
   let name = data.city.trim()
   if (name) {
     try {
@@ -201,6 +207,7 @@ async function ensureIpGeo(): Promise<void> {
       /* 换不到中文名就显示英文城市名 */
     }
   }
+  releaseController()
   if (disposed || !name) return
   const record: IpGeoRecord = { name, latitude: data.latitude, longitude: data.longitude, ts: Date.now() }
   ipGeo.value = record

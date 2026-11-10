@@ -4,14 +4,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   coupleListMomentsPaged,
   fetchCoupleDates,
-  fetchCoupleProfile,
   fetchCoupleWishes,
   type CoupleDate,
   type CoupleMoment,
-  type CoupleProfile,
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
+import { loadCoupleProfile, useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
@@ -30,7 +29,8 @@ usePausableInterval(() => {
 }, 60_000)
 
 // ---------- 数据：后端 profile 优先，config 作为未保存时的兜底 ----------
-const profile = ref<CoupleProfile | null>(null)
+// 用全站共享副本：App 挂载已拉过一次，这里直接复用（后台保存后也全局同步），不再重复发请求
+const profile = useCoupleProfile()
 
 const names = computed<[string, string]>(() => {
   const p = profile.value
@@ -239,17 +239,9 @@ async function loadWishes(): Promise<void> {
   }
 }
 
-async function loadProfile(): Promise<void> {
-  try {
-    const result = await fetchCoupleProfile()
-    if (!disposed && result) profile.value = result
-  } catch {
-    // 配置中的默认资料继续展示，动态内容状态不受影响。
-  }
-}
-
 onMounted(() => {
-  void loadProfile()
+  // 共享副本已在 App 挂载时拉取；此处兜底直开 /love 的场景，loadCoupleProfile 内部自动去重
+  void loadCoupleProfile()
   void loadMoments()
   void loadDates()
   void loadWishes()
@@ -266,14 +258,20 @@ interface DateDisplay {
   sortKey: number
 }
 
+/** 每年重复的月日在平年落地：2月29日钳到当年该月最后一天，而不是滚成 3 月 1 日 */
+function annualDate(year: number, monthIndex: number, day: number): Date {
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate()
+  return new Date(year, monthIndex, Math.min(day, lastDay))
+}
+
 /** 倒计时：repeat 的取今年/明年的月日，固定日期可显示"已过去" */
 const dateDisplays = computed<DateDisplay[]>(() => {
   const today = new Date(now.value)
   today.setHours(0, 0, 0, 0)
   // 恋爱纪念日与"在一起天数"同源（anniversary），自动倒数、无需手动添加
   const a = anniversary.value
-  let annivNext = new Date(today.getFullYear(), a.getMonth(), a.getDate())
-  if (annivNext < today) annivNext = new Date(today.getFullYear() + 1, a.getMonth(), a.getDate())
+  let annivNext = annualDate(today.getFullYear(), a.getMonth(), a.getDate())
+  if (annivNext < today) annivNext = annualDate(today.getFullYear() + 1, a.getMonth(), a.getDate())
   const annivDays = Math.round((annivNext.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
   const anniversaryEntry: DateDisplay = {
     title: '恋爱纪念日',
@@ -284,8 +282,8 @@ const dateDisplays = computed<DateDisplay[]>(() => {
   const manualEntries = dates.value.map((item) => {
       const [y, m, d] = item.date.split('-').map(Number)
       if (item.repeat) {
-        let next = new Date(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
-        if (next < today) next = new Date(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
+        let next = annualDate(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
+        if (next < today) next = annualDate(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
         const days = Math.round((next.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
         return {
           title: item.title,

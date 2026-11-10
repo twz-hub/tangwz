@@ -97,7 +97,14 @@ export class NestScene {
   private ray = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
+  private pointerPending: { x: number; y: number } | null = null
+  private pickFrame = 0
   private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0, tree: 0 }
+  /** 秋千摆动相位：独立累加，不能从剩余时间反推（续期时会把相位瞬跳归零） */
+  private swingPhase = 0
+  /** 复用的时钟 Date：帧循环里 new Date() 每帧两次纯属浪费 */
+  private clockDate = new Date()
+  private clockMinute = -1
   private timeOfDay = { daylight: 0, lamps: 0 }
   private catShadowBaseline = { scale: 1, tail: 0, attention: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
@@ -679,12 +686,15 @@ activate(kind: NestInteraction): void {
       return
     }
     if (event.pointerType !== 'mouse' || this.transition || this.walk.moving) return
-    const hit = this.pick(event)
-    const next = hit?.kind ?? null
-    if (next !== this.hovered || (hit?.object ?? null) !== this.hoverMesh) {
-      this.setHover(hit?.object ?? null)
-      this.hovered = next
-      this.emitState()
+    // 高轮询率鼠标（125-1000Hz）逐事件全场景射线太重：只记最新坐标，每帧最多拾取一次
+    this.pointerPending = { x: event.clientX, y: event.clientY }
+    if (!this.pickFrame) {
+      this.pickFrame = window.requestAnimationFrame(() => {
+        this.pickFrame = 0
+        const pending = this.pointerPending
+        this.pointerPending = null
+        if (pending) this.updateHover(pending.x, pending.y)
+      })
     }
   }
 
@@ -693,7 +703,7 @@ activate(kind: NestInteraction): void {
     if (gesture?.id !== event.pointerId) return
     this.pointerStart = null
     if (!gesture.moved && event.type !== 'pointercancel') {
-      const hit = this.pick(event)
+      const hit = this.pick(event.clientX, event.clientY)
       if (hit) this.activate(hit.kind)
     }
   }
@@ -707,11 +717,21 @@ activate(kind: NestInteraction): void {
     }
   }
 
-  private pick(event: PointerEvent): PickedInteraction | null {
+  private updateHover(clientX: number, clientY: number): void {
+    const hit = this.pick(clientX, clientY)
+    const next = hit?.kind ?? null
+    if (next !== this.hovered || (hit?.object ?? null) !== this.hoverMesh) {
+      this.setHover(hit?.object ?? null)
+      this.hovered = next
+      this.emitState()
+    }
+  }
+
+  private pick(clientX: number, clientY: number): PickedInteraction | null {
     if (this.transition) return null
     const rect = this.renderer.domElement.getBoundingClientRect()
-    this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1)
+    this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1)
     this.ray.setFromCamera(this.pointer, this.camera)
     const hits = this.ray.intersectObject(this.view === 'inside' ? this.room.group : this.house.group, true)
     const swingDistance = hits.find(({ object }) => this.interactionKind(object) === 'swing')?.distance ?? Infinity
@@ -732,7 +752,11 @@ activate(kind: NestInteraction): void {
       if (!visible) continue
       if (kind) return {
         kind,
-        object: visual ?? (kind === 'lamp' ? this.decor.lampShade : kind === 'chime' ? this.house.chimeCap : null),
+        // fireHit 是不可见网格，沿父链找不到可见材质，兜底指到火焰本体才有 hover 辉光
+        object: visual ?? (kind === 'lamp' ? this.decor.lampShade
+          : kind === 'chime' ? this.house.chimeCap
+          : kind === 'fire' ? this.decor.firePatch
+          : null),
       }
       const mesh = hit.object as THREE.Mesh
       if (!mesh.isMesh) continue
@@ -882,6 +906,8 @@ activate(kind: NestInteraction): void {
     for (const key of ACTIVITY_KEYS) {
       this.activity[key] = Math.max(0, this.activity[key] - dt)
     }
+    // 停稳后相位归零，下一次点击从竖直位置起摆
+    if (this.activity.swing === 0) this.swingPhase = 0
     // 火焰强度随时间衰减，没有新的火焰添加时逐渐回到基础
     if (this.activity.fire <= 0) {
       this.fireIntensity = THREE.MathUtils.damp(this.fireIntensity, 1, 0.8, dt)
@@ -896,9 +922,11 @@ activate(kind: NestInteraction): void {
       tube.rotation.x = Math.sin(chimeTime * (9 + index * 0.5)) * chimeStrength * 0.16
       tube.rotation.z = Math.sin(chimeTime * 11 + index) * chimeStrength * 0.1
     })
-    // 秋千：振幅随剩余时间线性衰减，停下时正好回到竖直。
+    // 秋千：振幅随剩余时间线性衰减，停下时正好回到竖直。相位独立累加，
+    // 摆动中再点续期时座椅从当前角度继续摆，不会瞬跳回竖直。
+    if (this.activity.swing > 0) this.swingPhase += dt * 2.4
     const swingStrength = motion ? this.activity.swing / SWING_DURATION : 0
-    const swingAngle = Math.sin((SWING_DURATION - this.activity.swing) * 2.4) * swingStrength * 0.42
+    const swingAngle = Math.sin(this.swingPhase) * swingStrength * 0.42
     if (this.house.garden.swingPivot.rotation.x !== swingAngle) this.shadowsDirty = true
     this.house.garden.swingPivot.rotation.x = swingAngle
     this.walk.followSwing(swingAngle)
@@ -962,7 +990,9 @@ activate(kind: NestInteraction): void {
       if (!motion || Math.abs(current - target) < 0.0005) return target
       return THREE.MathUtils.damp(current, target, response, dt)
     }
-    const timeOfDay = gardenTime(new Date(), this.timeOfDay)
+    // 每帧一次小分配可接受：视觉回归靠覆写 Date 构造器冻结光照时段，这里不能用 Date.now() 绕过
+    this.clockDate = new Date()
+    const timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     if (this.view === 'far') {
       const brightness = 0.6 + timeOfDay.daylight * 0.65
@@ -970,6 +1000,13 @@ activate(kind: NestInteraction): void {
       this.key.intensity = approach(this.key.intensity, 0.8 + timeOfDay.daylight * 1.8, 2)
       this.fill.intensity = approach(this.fill.intensity, 0.5 + timeOfDay.daylight * 0.5, 2)
       this.key.color.setHex(timeOfDay.daylight > 0.8 ? 0xfff4e3 : timeOfDay.daylight > 0 ? 0xffcda0 : 0xc5daff)
+    } else if (this.view === 'inside') {
+      // 拉帘的明暗联动：applyView 只在切换视图时算一次，屋内翻转 curtainsOpen 也要跟上
+      const curtainFactor = this.curtainsOpen ? 1.25 : 0.85
+      this.hemi.intensity = approach(this.hemi.intensity, 1.34 * curtainFactor, 3)
+      this.key.intensity = approach(this.key.intensity, 1.32 * curtainFactor, 3)
+      this.fill.intensity = approach(this.fill.intensity, 0.72 * curtainFactor, 3)
+      this.indoorTop.intensity = approach(this.indoorTop.intensity, 2.6 * curtainFactor, 3)
     }
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
@@ -1047,9 +1084,12 @@ activate(kind: NestInteraction): void {
     const shade = (this.hoverMesh === this.decor.lampShade ? this.hoverMaterials : this.decor.lampShade.material) as THREE.MeshStandardMaterial
     shade.emissive.setHex(0xe2b676)
     shade.emissiveIntensity = this.decor.lampLight.intensity / 1.8 * 0.22
-    const date = new Date()
-    this.decor.hourHand.rotation.z = -(date.getHours() % 12 + date.getMinutes() / 60) * Math.PI / 6
-    this.decor.minuteHand.rotation.z = -date.getMinutes() * Math.PI / 30
+    // 时钟指针分钟粒度才动：逐帧算两支指针的三角函数是白做（clockDate 已在上方 setTime）
+    if (this.clockDate.getMinutes() !== this.clockMinute) {
+      this.clockMinute = this.clockDate.getMinutes()
+      this.decor.hourHand.rotation.z = -(this.clockDate.getHours() % 12 + this.clockMinute / 60) * Math.PI / 6
+      this.decor.minuteHand.rotation.z = -this.clockMinute * Math.PI / 30
+    }
     this.refreshHover()
     this.shadowElapsed += dt
     if (this.shadowsDirty && (this.reducedMotion || this.shadowElapsed >= 1 / 24)) this.refreshShadows()
@@ -1057,10 +1097,18 @@ activate(kind: NestInteraction): void {
     this.onFrame(dt)
     this.renderer.render(this.scene, this.camera)
     if (!this.reducedMotion || this.transition || this.walk.moving || this.feedbackTime > 0
-      || Object.values(this.activity).some((remaining) => remaining > 0)) this.requestRender()
+      || this.hasActiveActivity()) this.requestRender()
     else if (this.view === 'inside' && !this.frameId) {
       this.idleTimer = window.setTimeout(this.requestRender, 60_000 - Date.now() % 60_000 + 20)
     }
+  }
+
+  /** 用固定键表循环代替每帧 Object.values() 分配 */
+  private hasActiveActivity(): boolean {
+    for (const key of ACTIVITY_KEYS) {
+      if (this.activity[key] > 0) return true
+    }
+    return false
   }
 
   private onMotionChange = (): void => {
@@ -1098,6 +1146,8 @@ activate(kind: NestInteraction): void {
     this.disposed = true
     this.running = false
     cancelAnimationFrame(this.frameId)
+    cancelAnimationFrame(this.pickFrame)
+    this.pickFrame = 0
     window.clearTimeout(this.idleTimer)
     this.idleTimer = 0
     this.motionPreference.removeEventListener('change', this.onMotionChange)

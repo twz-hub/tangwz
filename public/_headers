@@ -9,3 +9,23 @@
 
 /wallpaper*
   Cache-Control: public, max-age=604800
+
+# 以下文件未命中上面的通配，走 Pages 默认策略会每次再验证；补基础缓存
+# favicon 的 URL 带 ?v= 版本号，改图标时递增即可强制刷新
+/favicon.svg
+  Cache-Control: public, max-age=31536000, immutable
+
+/avatar-240.webp
+  Cache-Control: public, max-age=604800
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=604800
+
+/icon-192.png
+  Cache-Control: public, max-age=604800
+
+/icon-512.webp
+  Cache-Control: public, max-age=604800
+
+/manifest.webmanifest
+  Cache-Control: public, max-age=3600

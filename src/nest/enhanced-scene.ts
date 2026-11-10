@@ -226,7 +226,8 @@ export class EnhancedNestScene {
       const material = shadow.material as THREE.MeshBasicMaterial
       material.opacity = 0.42 * this.config.aoIntensity
     }
-    this.setDustCount(this.config.dustParticleCount)
+    // postEffects 降级关闭后 updateDust 直接 return，尘埃必须一并隐藏，否则冻在半空
+    this.setDustCount(this.config.postEffects ? this.config.dustParticleCount : 0)
     for (const marker of this.markers) marker.sprite.visible = this.config.interactionMarkers
   }
 
@@ -405,9 +406,11 @@ export class EnhancedNestScene {
 
   /** 按状态机切换猫的行为，并用叠加偏移驱动局部骨骼。 */
   private updateCat(dt: number): void {
+    // 互动情绪必须无条件消费：增强动画被配置关掉时，主循环写入的 mood 若不清空，
+    // 重新开启的瞬间会把陈旧情绪一次性回放出来
+    const interactionMood = this.nest.consumeCatInteractionMood()
     if (!this.config.enhancedCatAnimation) return
     const room = this.nest.getRoom()
-    const interactionMood = this.nest.consumeCatInteractionMood()
     if (interactionMood) {
       this.catBehavior = CAT_INTERACTION_BEHAVIORS[interactionMood]
       this.catMood = interactionMood

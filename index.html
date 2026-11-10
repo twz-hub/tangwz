@@ -6,9 +6,12 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preload" href="/node_modules/@fontsource/pacifico/files/pacifico-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- 自家 API 预连接：App 挂载即拉系统设置/情侣档案，跨域握手提前做（%VITE_API_BASE% 由 .env.* 注入） -->
+    <link rel="preconnect" href="%VITE_API_BASE%" crossorigin />
     <!-- 天气接口预连接：主页 TimePanel 挂载即查，提前握手省几百毫秒 -->
     <link rel="preconnect" href="https://geocoding-api.open-meteo.com" crossorigin />
     <link rel="preconnect" href="https://api.open-meteo.com" crossorigin />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Tangwz 和 Lixq 的共同主页与博客——星空、液态玻璃与手写签名。" />
     <meta name="theme-color" content="#0f172a" />
@@ -19,6 +22,9 @@
     <meta property="og:title" content="Tangwz & Lixq" />
     <meta property="og:description" content="Tangwz 和 Lixq 的共同主页——星空、液态玻璃与手写签名。" />
     <meta property="og:image" content="https://www.tangwz.cn/avatar.jpg" />
+    <meta property="og:image:width" content="1080" />
+    <meta property="og:image:height" content="1080" />
+    <meta property="og:image:alt" content="Tangwz 和 Lixq 的头像" />
     <meta name="twitter:card" content="summary" />
     <title>Tangwz &amp; Lixq</title>
     <style>

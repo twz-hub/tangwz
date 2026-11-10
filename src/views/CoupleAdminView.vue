@@ -10,7 +10,7 @@ import {
   coupleDeleteDate,
   coupleDeleteMoment,
   coupleDeleteWish,
-  coupleListMoments,
+  coupleListAllMoments,
   coupleToggleWish,
   adminSaveCoupleProfile,
   fetchCoupleDates,
@@ -109,7 +109,10 @@ function onComposerDrop(event: DragEvent): void {
   if (files.length > 0) {
     event.preventDefault()
     void addImages(files)
+    return
   }
+  // 非图片拖放：输入框内交给浏览器原生插入，容器空白处拦掉默认导航
+  if (!(event.target instanceof HTMLTextAreaElement)) event.preventDefault()
 }
 
 /** 我的动态：只管理自己发布的 */
@@ -128,6 +131,8 @@ const profileForm = ref<CoupleProfile>({
 })
 const profileMessage = ref('')
 const profileSaving = ref(false)
+/** 预填基线：头像没被用户改过就不提交，防预填兜底值意外覆盖镜像/被服务端白名单拒绝 */
+let profileBaselineFields: CoupleProfile = { ...profileForm.value }
 
 /** 用当前生效值预填表单：后端 profile 优先，头像回落系统设置镜像（防止保存空值把另一表头像顶掉），最后 config 默认 */
 async function loadProfileForm(currentSession: number): Promise<void> {
@@ -142,6 +147,7 @@ async function loadProfileForm(currentSession: number): Promise<void> {
     anniversary: p?.anniversary || coupleConfig.anniversary,
     quotes: p?.quotes || coupleConfig.quotes.join('\n'),
   }
+  profileBaselineFields = { ...profileForm.value }
 }
 
 async function saveProfile(): Promise<void> {
@@ -156,17 +162,22 @@ async function saveProfile(): Promise<void> {
     profileMessage.value = '纪念日格式应为 YYYY-MM-DD'
     return
   }
-  // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护
+  // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护。
+  // 头像只在改过时提交（预填兜底值原样提交会被白名单拒绝或顶掉镜像）
   const payload: Partial<CoupleProfile> = {
     anniversary: profileForm.value.anniversary,
     quotes: profileForm.value.quotes,
   }
   if (isTangwz) {
     payload.name1 = profileForm.value.name1
-    payload.avatar1 = profileForm.value.avatar1
+    if (profileForm.value.avatar1 !== profileBaselineFields.avatar1) {
+      payload.avatar1 = profileForm.value.avatar1
+    }
   } else {
     payload.name2 = profileForm.value.name2
-    payload.avatar2 = profileForm.value.avatar2
+    if (profileForm.value.avatar2 !== profileBaselineFields.avatar2) {
+      payload.avatar2 = profileForm.value.avatar2
+    }
   }
   profileSaving.value = true
   try {
@@ -183,7 +194,8 @@ async function saveProfile(): Promise<void> {
 
 /** 头像文件压成 256px 正方形 data URL 直接存库（小头像最省事，免对象存储） */
 async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
   if (!file) return
   try {
     const dataUrl = await fileToSquircleDataUrl(file)
@@ -191,6 +203,9 @@ async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
     else profileForm.value.avatar2 = dataUrl
   } catch {
     profileMessage.value = '图片读取失败'
+  } finally {
+    // 失败或成功后都重置，重选同一张图才能再次触发 change
+    input.value = ''
   }
 }
 
@@ -350,16 +365,24 @@ async function login(preset?: string): Promise<void> {
     author.value = who
     safeStorage.set(TOKEN_KEY, candidate)
     safeStorage.set(AUTHOR_KEY, who)
-    const [nextMoments] = await Promise.all([
-      coupleListMoments(),
+    // 鉴权已通过，先放行登录态；三份数据并行拉取，任一网络失败只提示对应区块，不把人挡在门外
+    loggedIn.value = true
+    tokenInput.value = ''
+    authError.value = ''
+    const [momentsResult, profileResult, listsResult] = await Promise.allSettled([
+      coupleListAllMoments(),
       loadProfileForm(currentSession),
       loadDatesWishes(currentSession),
     ])
     if (currentSession !== sessionId) return
-    moments.value = nextMoments
-    loggedIn.value = true
-    tokenInput.value = ''
-    authError.value = ''
+    if (momentsResult.status === 'fulfilled') moments.value = momentsResult.value
+    const failures: string[] = []
+    if (momentsResult.status === 'rejected') failures.push('动态列表')
+    if (profileResult.status === 'rejected') failures.push('空间设置表单')
+    if (listsResult.status === 'rejected') failures.push('纪念日/心愿')
+    if (failures.length > 0) {
+      message.value = `${failures.join('、')}加载失败，其他功能不受影响，可刷新重试`
+    }
   } catch {
     if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
   } finally {
@@ -394,18 +417,19 @@ async function post(): Promise<void> {
   posting.value = true
   composerError.value = ''
   try {
-    await coupleCreateMoment(token.value, submittedContent, submittedImages)
+    const created = await coupleCreateMoment(token.value, submittedContent, submittedImages)
     if (currentSession !== sessionId) return
     if (composerContent.value === submittedContent) composerContent.value = ''
     if (JSON.stringify(composerImages.value) === JSON.stringify(submittedImages)) composerImages.value = []
-    try {
-      const nextMoments = await coupleListMoments()
-      if (currentSession !== sessionId) return
-      moments.value = nextMoments
-      freshMomentId.value = moments.value[0]?.id ?? null
-    } catch {
-      if (currentSession === sessionId) message.value = '动态已发布，列表刷新失败，请稍后重新进入管理'
-    }
+    // 本地插入代替全量重拉：动态一多，逐页翻全量会把 composer 锁死好几秒
+    moments.value = [{
+      id: created.id,
+      author: author.value ?? 'tangwz',
+      content: submittedContent,
+      images: submittedImages,
+      created_at: Date.now(),
+    }, ...moments.value]
+    freshMomentId.value = created.id
   } catch (error) {
     if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
@@ -427,7 +451,7 @@ async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
   try {
     await coupleDeleteMoment(token.value, id)
-    moments.value = await coupleListMoments()
+    moments.value = moments.value.filter((moment) => moment.id !== id)
   } catch (error) {
     message.value = error instanceof Error ? error.message : '删除失败'
   }
@@ -593,7 +617,7 @@ function timeAgo(ts: number): string {
           class="composer glass enter"
           style="--d: 0.34s"
           @dragover.prevent
-          @drop.prevent="onComposerDrop"
+          @drop="onComposerDrop"
         >
           <textarea
             v-model="composerContent"

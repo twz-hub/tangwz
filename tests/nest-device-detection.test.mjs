@@ -116,9 +116,10 @@ test('the governor steps down through the effect ladder one level at a time', ()
   })
   for (let i = 0; i < 6; i++) governor.update(20)
   assert.equal(steps.length, 4)
+  // 尘埃步骤在 postEffects 之前：关掉 postEffects 后尘埃被门控清零，再降尘埃就是空转的一级
   assert.equal(steps[0].aoIntensity, 0.5)
-  assert.equal(steps[1].postEffects, false)
-  assert.equal(steps[2].dustParticleCount, 40)
+  assert.equal(steps[1].dustParticleCount, 40)
+  assert.equal(steps[2].postEffects, false)
   assert.equal(steps[3].interactionMarkers, false)
 })
 

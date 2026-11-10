@@ -3,7 +3,12 @@
   "name": "tangwz-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
-  // API 走自有子域（api.tangwz.cn 用户已有服务占用，用 srv）
+  // API 走自有子域（api.tangwz.cn 用户已有服务占用，用 srv）；workers.dev 在国内被 DNS 污染不可用，显式关掉
+  "workers_dev": false,
+  // 免费额度内的可观测性：线上 500 能在控制台看到堆栈，否则只能靠 wrangler tail 现抓
+  "observability": {
+    "enabled": true
+  },
   "routes": [
     {
       "pattern": "srv.tangwz.cn",
@@ -23,6 +28,6 @@
   }
   // 机密用 wrangler secret put 设置，不写进配置：
   //   ADMIN_TOKEN    后台管理令牌
-  //   DEVICE_TOKENS  设备心跳令牌，格式 "pc:令牌1,phone:令牌2"
+  //   DEVICE_TOKENS  设备心跳令牌，设备 id 必须是 {tangwz|lixq}-{pc|phone}，格式 "tangwz-pc:令牌1,lixq-phone:令牌2"
   // 本地开发写在 worker/.dev.vars（已被 git 忽略），参考 .dev.vars.example
 }

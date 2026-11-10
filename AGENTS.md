@@ -124,6 +124,31 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 树冠 `kind: 'tree'` 且 `dynamic: true`（摇树动画要单独转树冠，不能入静态批），`clickThroughFor: ['swing']` 保留秋千拾取穿透；`activity.tree` 驱动带相位差的轻摆并标脏阴影。户外交互的 hover 文案同步 `NestView` 的 `labels` 表。
 - 猫待机呼吸/摆尾的影子按累计形变阈值标脏（scale 0.006 / tail 0.05 / attention 0.06），不要改成常驻 24Hz 重绘。Sprite 的 geometry 是 three 模块级共享单例，track/dispose 都要跳过。
 
+## 2026-11-10 全盘审查
+
+- Worker：`/api/couple/moments` 列表默认 50 条/页（上限 100），后台全量遍历走 `coupleListAllMoments` 小页翻页（images 列是 data URL，单次大响应会打爆内存）；`/api/posts` offset 封顶 10000；`/api/status` 边缘缓存 key 只由 origin+path 构造（query 留在 key 里会被 `?i=$random` 逐请求击穿）；DELETE 文章/留言对不存在的资源返回 404；管理令牌可编辑任意作者的文章（与 DELETE 同权，归属保持原作者）；头像字段（couple_profile.avatar1/2 与 site_settings 镜像列）复用动态图片白名单校验（`avatarImage` helper），**只校验有权限写入的字段**——越权字段保持"忽略不拒"，别把整个请求 400 掉。
+- 新迁移 `0004_post_author_index.sql`（posts.author 过滤索引，0003 的遗漏），线上需手动执行；本地用 `npm run db:migrate:author-index:local`。
+- 前端：`useCoupleProfile` 有 revision 守卫（与 useSiteSettings 同款），apply/refresh 递增 revision 使在途 GET 作废，回包不得无条件覆盖——否则后台保存后整会话显示旧档案。`fetchJson` 对 204 按无效数据抛错（所有调用方都假定有 JSON body）。`v-reveal` 挂载只入队，下一帧统一读几何再分流首屏/观察器（v-for 逐项"写类名→读 rect"是 N 次强制布局）。
+- 两个后台登录不再一损俱损：/admin/love 鉴权通过即置 loggedIn，三份数据 `Promise.allSettled` 并行拉、失败按区块提示；/admin 的身份探测（coupleCheckAuth）失败重试一次后按管理员视图降级，服务端写入仍按真实令牌过滤。
+- 拖图片容器的 `@drop` **不能带 `.prevent` 修饰符**（会挡掉文本拖放进 textarea），handler 内部确认是图片文件才 preventDefault；头像 input 读完必须重置 `value=''`（失败后重选同一张图才触发 change）。AdminView 系统设置表单对 coupleProfile 晚到同样重预填（守卫：baseline 未被用户改动才重填）。编辑器加载中（editorLoading）禁用输入与列表按钮。
+- /nest：悬停拾取每帧最多一次（pointermove 只记最新坐标，rAF 里做 pick），猫毛 SkinnedMesh `raycast = () => {}`（拾取走外壳，几万根毛不参与射线测试）；秋千相位独立累加（swingPhase += dt*2.4），不能从剩余时间反推（续期会瞬跳回竖直）；尘埃可见性同时受 postEffects 门控（降级后别冻在半空）；壁炉 hover 兜底指到 firePatch；帧循环共用一个 clockDate（同帧 gardenTime 与时钟各取一次）、时钟按分钟粒度更新——**场景里的"当前时间"必须走 `new Date()` 构造器，禁止改用 `Date.now()`**：nest-visual 的冻结时间正是靠覆写 Date 构造器实现，绕过它会把白天光照烤进对比图（全部机位 20%~50% 假差异）；WebGL 探测 memoize；猫壳预取 3s 超时回退现场烘焙。
+- 构建资源：UI 头像用 `public/avatar-240.webp`（5.7KB，显示尺寸只有 96px），avatar.jpg 只留给 og:image 分享卡；index.html 有 `%VITE_API_BASE%` preconnect（.env.* 注入）与 apple-touch-icon；manifest 补了 192/512 位图图标；_headers 补了 favicon/头像/图标/manifest 缓存；clean-dist 在 rmSync 后补 PowerShell Remove-Item 兜底（实测 ZCode 沙箱里 node 的 rmSync 会报成功但文件原封不动；句柄锁则靠间隔重试），清不掉仍报错拦构建（残留陈旧 chunk 曾把部署包堆到 9.4MB）；check-site-dist 反查孤儿产物 + public 关键资源点名存在性 + 引用数下限断言。
+- 服务器遗留：`vite preview` 之类手动起的预览进程会锁 site-dist；night-watch（30 分钟一轮 check）与其他手跑 check 并发时双方会在 clean-dist 撞车、看护按设计"失败即醒"退出——手跑 check 前先确认它在不在跑。
+
+### 第二轮复查追加（同日）
+
+- **avatarImage 必须放行站内相对路径**（`/avatar-240.webp` 这类 config 兜底头像要能提交）；两个后台只提交**用户改动过的**头像字段（对比预填基线），预填兜底值原样提交会被白名单拒掉或顶掉镜像——表单基线用 `settingsBaselineFields`/`profileBaselineFields`，保存成功后同步刷新。
+- **useCoupleProfile 的 pending 必须带 revision 代际**：refresh 递增 revision 后，旧代际在途 GET 不能复用（回包会被守卫丢、refresh 变静默 no-op 无重试），要作废另起；finally 清理用 `{revision}` tag 判身份，别让 promise 在自身初始化器闭包里自引用（vue-tsc TS2454）。useSiteSettings 无 refresh 路径所以没这个问题。
+- 动态发/删走**本地插入/过滤**（coupleCreateMoment 返回 id），不再全量重拉——逐页翻全量会把 composer 锁死数秒。
+- moments limit 上限 20：images 单条最坏 1.6MB，条数×字节要给 D1 单查询 50MB / isolate 128MB 留余量。**体积预检只拦 `transfer-encoding: chunked`**——Node undici 的 Request 不带 content-length 头（Fetch 规范禁止头），按"缺 content-length 就 411"会误伤测试与合法无身体 PUT。
+- couple_profile ↔ site_settings 镜像双写走 `DB.batch`（隐式事务+省一次往返），测试夹具的 DB mock 已补 batch。
+- 批交互标记必须**逐 mesh 写**：batch-static 只认 mesh 自身 userData，只标 Group 的子件会被并进无交互批、原 mesh 又被移出场景，长椅的点击/悬停曾因此全失效（门的标记就是逐 mesh 写的，别再犯）。
+- 窗帘明暗联动在帧循环里 approach（applyView 只在切视图时算一次）；性能降级链里尘埃步骤必须排在 postEffects 之前（否则是空转一级）；增强层被关闭时也要消费猫互动情绪（否则重开后陈旧情绪一次性回放）；漫游 x 向边界留身体半径（墙内表面 ±3.99，near=0.04 贴墙会裁穿）。
+- TodosView 回车提交判 `isComposing || keyCode === 229`（中文输入法上屏会触发 keyup/keydown.enter），全站统一 keydown + 守卫；删除按钮同 toggle 加防连点集合。
+- router：hash 锚点彻底找不到时回顶（`return false` 会继承上一页滚动位置）；savedPosition 恢复前先等 `.markdown img` eager+decode（2.5s 上限）——懒加载图片无尺寸占位，文档没撑高时坐标被钳制、恢复必漂移。
+- drop 防导航：非图片拖放且目标不是 textarea 时才 preventDefault（容器空白处拖入链接会带走页面）。
+- wrangler.jsonc：`observability.enabled` + `workers_dev: false`（workers.dev 国内不可达）；DEVICE_TOKENS 注释格式已修正为 `{tangwz}-{pc|phone}:令牌`。公开 GET 缓存调优（给 profile/settings/dates/wishes 加 max-age）评估后**有意不做**：写后立刻读的管理流会命中浏览器缓存显示旧数据，D1 读额度又不值钱。
+
 ## 已知边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。

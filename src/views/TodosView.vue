@@ -138,6 +138,12 @@ async function add(): Promise<void> {
   }
 }
 
+/** 中文输入法按 Enter 上屏候选词时 keydown 带 isComposing（旧引擎是 229 码），不能当成提交 */
+function onComposerEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  add()
+}
+
 /** 只能管理自己的条目 */
 function isMine(todo: CoupleTodo): boolean {
   return todo.author === author.value
@@ -162,9 +168,14 @@ async function toggle(id: number): Promise<void> {
   }
 }
 
+/** 删除中的条目：防连点导致第二条 DELETE 404 误报"删除失败" */
+const removing = ref<Set<number>>(new Set())
+
 async function remove(id: number): Promise<void> {
+  if (removing.value.has(id)) return
   if (!window.confirm('删掉这一条？')) return
   const currentSession = sessionId
+  removing.value.add(id)
   actionError.value = ''
   try {
     await coupleDeleteTodo(token.value, id)
@@ -173,6 +184,8 @@ async function remove(id: number): Promise<void> {
     todos.value = todos.value.filter((todo) => todo.id !== id)
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
+  } finally {
+    removing.value.delete(id)
   }
 }
 
@@ -223,7 +236,7 @@ function authorName(key: string): string {
               class="field"
               maxlength="100"
               placeholder="想去做什么？比如：一起去看一次极光"
-              @keyup.enter="add"
+              @keydown.enter="onComposerEnter"
             />
             <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
           </div>
@@ -247,7 +260,7 @@ function authorName(key: string): string {
               ></button>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
             </li>
@@ -271,7 +284,7 @@ function authorName(key: string): string {
               </button>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
             </li>

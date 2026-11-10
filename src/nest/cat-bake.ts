@@ -62,7 +62,12 @@ const cache = new Map<CatQuality, THREE.BufferGeometry>()
 export async function preloadCatBake(quality: CatQuality): Promise<void> {
   if (cache.has(quality)) return
   try {
-    const response = await fetch(catBakeUrl(quality))
+    const response = await fetch(catBakeUrl(quality), {
+      // 弱网别让小窝启动挂在一个 107-266KB 的 fetch 上：3 秒取不到就现场烘焙
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+        ? AbortSignal.timeout(3000)
+        : undefined,
+    })
     if (!response.ok) return
     const geometry = decodeCatBake(await response.arrayBuffer())
     if (geometry) cache.set(quality, geometry)

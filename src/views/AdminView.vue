@@ -106,7 +106,11 @@ function onEditorDrop(event: DragEvent): void {
   if (files.length > 0) {
     event.preventDefault()
     void insertImages(files)
+    return
   }
+  // 拖的不是图片：落在正文输入框里交给浏览器原生插入文本/链接；
+  // 落在容器空白处拦掉默认导航，防止页面被拖入的 URI 带走、丢失未保存内容
+  if (!(event.target instanceof HTMLTextAreaElement)) event.preventDefault()
 }
 
 /** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
@@ -134,6 +138,7 @@ const settingsForm = ref<SiteSettings>({
 const settingsMessage = ref('')
 const settingsSaving = ref(false)
 let settingsBaseline = ''
+let settingsBaselineFields: SiteSettings = { ...settingsForm.value }
 
 /** 用当前生效值预填：后端设置优先，头像回落情侣槽位镜像（防止保存空值把另一表头像顶掉），其余用 config 默认 */
 function loadSettingsForm(): void {
@@ -146,10 +151,16 @@ function loadSettingsForm(): void {
     now_text: siteSettings.value?.now_text || blogConfig.now,
   }
   settingsBaseline = JSON.stringify(settingsForm.value)
+  settingsBaselineFields = { ...settingsForm.value }
 }
 
 // 直开 /admin 时站点设置可能晚于本组件加载，到达后重预填
 watch(siteSettings, () => {
+  if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
+})
+// 头像兜底链的第二环（情侣槽位镜像）同样可能晚到，晚到且表单未改动时重预填，
+// 否则保存公告会把预填的 config 默认头像当真实值提交，顶掉库里现值
+watch(coupleProfile, () => {
   if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
 })
 
@@ -171,17 +182,22 @@ async function saveSettings(): Promise<void> {
   settingsSaving.value = true
   settingsMessage.value = ''
   try {
-    // 按登录身份提交：头像/城市各自只能改自己的，公告/此刻全站共用
+    // 按登录身份提交：头像/城市各自只能改自己的，公告/此刻全站共用。
+    // 头像只在用户真的改过时才提交——预填兜底值（config 相对路径/历史值）原样提交既会意外覆盖镜像，也会被服务端白名单拒掉
     const payload: Partial<SiteSettings> = {
       notice: settingsForm.value.notice,
       now_text: settingsForm.value.now_text,
     }
     if (myAuthor.value !== 'lixq') {
-      payload.tangwz_avatar = settingsForm.value.tangwz_avatar
+      if (settingsForm.value.tangwz_avatar !== settingsBaselineFields.tangwz_avatar) {
+        payload.tangwz_avatar = settingsForm.value.tangwz_avatar
+      }
       payload.tangwz_city = settingsForm.value.tangwz_city
     }
     if (myAuthor.value !== 'tangwz') {
-      payload.lixq_avatar = settingsForm.value.lixq_avatar
+      if (settingsForm.value.lixq_avatar !== settingsBaselineFields.lixq_avatar) {
+        payload.lixq_avatar = settingsForm.value.lixq_avatar
+      }
       payload.lixq_city = settingsForm.value.lixq_city
     }
     await saveSiteSettings(token.value, payload)
@@ -199,6 +215,7 @@ async function saveSettings(): Promise<void> {
       void refreshCoupleProfile()
     }
     settingsBaseline = JSON.stringify(formAtSave)
+    settingsBaselineFields = { ...formAtSave }
     settingsMessage.value = '系统设置已保存，全站即时生效'
   } catch (error) {
     settingsMessage.value = error instanceof Error ? error.message : '保存失败'
@@ -208,7 +225,8 @@ async function saveSettings(): Promise<void> {
 }
 
 async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
   if (!file) return
   try {
     const dataUrl = await fileToSquircleDataUrl(file)
@@ -216,6 +234,9 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
     else settingsForm.value.lixq_avatar = dataUrl
   } catch {
     settingsMessage.value = '图片读取失败'
+  } finally {
+    // 失败或成功后都重置，重选同一张图才能再次触发 change
+    input.value = ''
   }
 }
 
@@ -230,9 +251,22 @@ async function login(preset?: string): Promise<void> {
   const currentSession = ++sessionId
   authError.value = ''
   try {
+    // 身份探测只是辅助：网络抖动重试一次，仍失败按管理员视图降级（服务端按真实令牌过滤写入）
+    const probeIdentity = async (): Promise<CoupleAuthor | null> => {
+      try {
+        return await coupleCheckAuth(candidate)
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        try {
+          return await coupleCheckAuth(candidate)
+        } catch {
+          return null
+        }
+      }
+    }
     const [nextPosts, who] = await Promise.all([
       adminListPosts(candidate),
-      coupleCheckAuth(candidate),
+      probeIdentity(),
     ])
     if (currentSession !== sessionId) return
     posts.value = nextPosts
@@ -383,9 +417,12 @@ onUnmounted(() => {
   window.removeEventListener('pagehide', persistDraft)
 })
 
+const editorLoading = ref(false)
+
 async function loadEditor(slug: string): Promise<void> {
-  if (saving.value || imageBusy.value) return
+  if (saving.value || imageBusy.value || editorLoading.value) return
   const requestId = ++editorRequestId
+  editorLoading.value = true
   persistDraft()
   try {
     const post = await adminGetPost(token.value, slug)
@@ -396,6 +433,8 @@ async function loadEditor(slug: string): Promise<void> {
   } catch (error) {
     if (requestId !== editorRequestId) return
     message.value = error instanceof Error ? error.message : '加载失败'
+  } finally {
+    editorLoading.value = false
   }
 }
 
@@ -559,19 +598,19 @@ function formatDate(ts: number): string {
             class="editor glass enter"
             style="--d: 0.16s"
             @dragover.prevent
-            @drop.prevent="onEditorDrop"
+            @drop="onEditorDrop"
           >
-            <input v-model="editing.title" class="field" placeholder="标题" :disabled="saving" />
+            <input v-model="editing.title" class="field" placeholder="标题" :disabled="saving || editorLoading" />
             <div class="field-row">
-              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" :disabled="saving" />
-              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" :disabled="saving" />
+              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" :disabled="saving || editorLoading" />
+              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" :disabled="saving || editorLoading" />
             </div>
-            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）" :disabled="saving"></textarea>
+            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）" :disabled="saving || editorLoading"></textarea>
             <textarea
               ref="contentRef"
               v-model="editing.content_md"
               class="field content"
-              :disabled="saving"
+              :disabled="saving || editorLoading"
               placeholder="正文，支持 Markdown（可粘贴截图、拖图片进来）"
               @paste="onContentPaste"
             ></textarea>
@@ -617,8 +656,10 @@ function formatDate(ts: number): string {
                   </span>
                 </div>
                 <div class="item-actions">
-                  <button class="btn tiny" type="button" :disabled="saving || imageBusy" @click="loadEditor(post.slug)">编辑</button>
-                  <button class="btn tiny danger" type="button" :disabled="saving || imageBusy" @click="remove(post.slug)">删除</button>
+                  <button class="btn tiny" type="button" :disabled="saving || imageBusy || editorLoading" @click="loadEditor(post.slug)">
+                    {{ editorLoading ? '加载中…' : '编辑' }}
+                  </button>
+                  <button class="btn tiny danger" type="button" :disabled="saving || imageBusy || editorLoading" @click="remove(post.slug)">删除</button>
                 </div>
               </li>
             </ul>

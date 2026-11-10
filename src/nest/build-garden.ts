@@ -226,6 +226,11 @@ export function buildGarden(): GardenScene {
     const slat = add(rounded(1.14, 0.075, 0.04, 0.012), cedar, 0, 0.49 + i * 0.09, -0.21 - i * 0.02, bench)
     slat.rotation.x = -0.15
   }
+  // 交互标记必须落到每个子 mesh 上：batch-static 只认 mesh 自身的 userData，
+  // 只标 Group 的话子件会被并进无交互批、原 mesh 又被移出场景，拾取沿父链就再也找不到 kind（门的标记就是逐 mesh 写的）
+  bench.traverse((object) => {
+    if (object instanceof THREE.Mesh) object.userData = { interactive: true, kind: 'bench' }
+  })
 
   // A low, broken fence frames the back edge without hiding the cottage.
   const fence = material(0xd3d5c6)

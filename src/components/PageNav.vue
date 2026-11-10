@@ -40,7 +40,6 @@ const visibleLinks = computed(() => links.filter((link) =>
         class="shortcut"
         :to="link.to"
         :aria-label="link.label"
-        :aria-current="currentSection === link.to ? 'page' : undefined"
         :title="link.label"
       >
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
@@ -101,12 +100,6 @@ const visibleLinks = computed(() => links.filter((link) =>
   border-radius: 50%;
   color: var(--text-dim);
   transition: color 0.2s, background 0.2s, border-color 0.2s, transform 0.2s;
-}
-
-.shortcut[aria-current='page'] {
-  color: var(--text-strong);
-  border-color: rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.07);
 }
 
 @media (hover: hover) and (pointer: fine) {

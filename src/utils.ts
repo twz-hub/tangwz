@@ -31,7 +31,6 @@ export async function fetchJson<T>(
       signal: controller.signal,
       headers,
     })
-    if (response.status === 204) return undefined as T
     const data: unknown = await response.json().catch((error: unknown) => {
       if (controller.signal.aborted) throw error
       return undefined

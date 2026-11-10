@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_status_created ON posts (status, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_status_updated ON posts (status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_author_updated ON posts (author, updated_at DESC, id DESC);
 
 -- 情侣空间动态：公开读，双人口令写，发布归属口令身份
 CREATE TABLE IF NOT EXISTS couple_moments (
