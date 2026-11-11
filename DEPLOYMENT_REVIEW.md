@@ -1,4 +1,26 @@
-# 2026-11-01 上线核查
+# 2026-11-11 上线核查
+
+本记录使用上海时间。部署对象：`d4cca75`（收口全站优化与小窝性能改动）+ 移动端构图等前序提交（f2979cc 等）。
+
+## 已确认
+- Pages 生产部署：`4142e97d-495f-408f-84fc-8c71d22e157d`（Source main `d4cca75`），构建含三档猫外壳 .bin、PWA 图标、_headers。
+- Worker 生产版本：`5d34a0ce-6f75-482b-9a09-7673e8d7af70`（100%，2026-11-10T06:34Z，晚于 d4cca75 提交——由收口会话部署，代码即 d4cca75 的 worker 内容）。
+- D1 迁移状态：0002（城市列）、0003（查询索引）、0004（`idx_posts_author_updated`）**全部已在生产**——远端 sqlite_master 只读查询确认 6 个 idx_* 索引齐备。
+- 备份演练：`wrangler d1 export --remote` 导出 `.tmp/db-backup/d1-backup-20261110.sql`（63.7KB，13 条 INSERT），内存库重建后行数与生产逐表一致（posts 1 / couple_moments 0 / guestbook 1 / couple_dates 2 / devices 1）。
+- 生产冒烟：`SMOKE_BASE=https://www.tangwz.cn node scripts/smoke-routes.mjs` 十条路由（含 /nest 懒加载 chunk 与 three 分包）全过、零控制台错误。
+- 探针：主页 200、/api/geo 200、/api/status 200、icon-512.webp 与 /nest/cat-coat-high.bin 200。
+
+## 本次上线内容
+- 夜间值守批次（7188dfd..1db3b4c）：Codex 烘焙管线与户外障碍物系统审查入库、视觉基线重录、烘焙保险测试、部署预演扫描器、全路由冒烟工具、看护脚本。
+- 收口批次（d4cca75）：Worker 加固（chunked 411/头像白名单/D1 batch 镜像/缓存键去 query/offset 封顶/删除 404）、PWA 完整化、reveal 批决策、移动端竖屏构图、博客时间戳防护。
+
+## 仍需处理
+- 裸域 `https://tangwz.cn/` → `https://www.tangwz.cn/` 的 301 跳转仍需 CF 面板手动配置（保留路径与查询参数）。
+- 错误监控：observability 已开（500 可见堆栈），前端未捕获错误的上报方案待后续评估。
+
+---
+
+# 2026-11-01 上线核查（历史）
 
 本记录使用上海时间。仅检查部署记录、公开 GET/OPTIONS 和 D1 元数据；未登录生产后台、发布内容或修改生产数据。
 
