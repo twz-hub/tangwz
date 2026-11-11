@@ -2,6 +2,10 @@
 
 写给后续会话的项目上下文。
 
+## 共享待办
+
+开始新一轮全站工作前先查看 [`TODO.md`](TODO.md)，完成事项后同步勾选并补充验证证据。生产迁移、数据写入、部署与 Cloudflare DNS/规则操作仍须取得明确授权。
+
 ## 项目定位
 
 Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`）+ 博客。前端 Vue 3 SPA，后端 Cloudflare Worker + D1（设备状态 + 文章 CRUD + 情侣动态），部署目标是 Pages（前端）+ Worker（API）。

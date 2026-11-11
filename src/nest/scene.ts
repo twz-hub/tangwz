@@ -391,6 +391,8 @@ export class NestScene {
       }
     }
     if (inside) distance *= this.camera.aspect < 1 ? 0.95 : 0.92
+    // 竖屏庭院：适配包络按全部轨道角预留，默认角度下边缘仍有余量，稍拉近让房子更显眼
+    else if (this.camera.aspect < 1) distance *= 0.93
     this.camera.position.copy(target).addScaledVector(direction, distance)
     this.camera.lookAt(target)
     this.controls.target.copy(target)

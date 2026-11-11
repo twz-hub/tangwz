@@ -23,8 +23,8 @@
     }
   ],
   "vars": {
-    // 允许跨域的来源，逗号分隔；正式域 + Pages 临时域 + 本地开发
-    "ALLOWED_ORIGINS": "https://www.tangwz.cn,https://tangwz.cn,https://tangwz.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
+    // 允许跨域的来源，逗号分隔；正式域 + Pages 临时域 + 本地开发（IPv4 与 IPv6 回环都认）
+    "ALLOWED_ORIGINS": "https://www.tangwz.cn,https://tangwz.cn,https://tangwz.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173"
   }
   // 机密用 wrangler secret put 设置，不写进配置：
   //   ADMIN_TOKEN    后台管理令牌

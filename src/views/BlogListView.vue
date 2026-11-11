@@ -212,7 +212,9 @@ function toggleTag(name: string): void {
   if (window.matchMedia('(max-width: 900px)').matches) closeMobileFilters()
 }
 
-function formatDate(ts: number): string {
+function formatDate(ts: number | null | undefined): string {
+  // 缺失或为 0 的时间戳不显示，避免渲染成 1970年1月1日
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return ''
   const d = new Date(ts)
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 }
@@ -238,8 +240,8 @@ const runDays = computed(() => daysSince(blogConfig.since))
 
 const latestUpdate = computed(() => {
   if (posts.value.length === 0) return '—'
-  const latest = Math.max(...posts.value.map((p) => p.updated_at))
-  return formatDate(latest)
+  const latest = Math.max(...posts.value.map((p) => p.updated_at || p.created_at || 0))
+  return formatDate(latest) || '—'
 })
 
 /** 系统设置里保存过的覆盖 config 默认值，再兜底情侣空间槽位 */
@@ -344,7 +346,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <div class="side-section">
             <h3 class="side-title">分类</h3>
-            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无分类</p>
             <button
               v-for="tag in allTags"
               :key="tag.name"
@@ -361,6 +363,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <div class="side-section">
             <h3 class="side-title">标签</h3>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
             <div class="tag-chips">
               <button
                 v-for="tag in allTags"
@@ -443,8 +446,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
                   <p class="post-meta">
                     <span class="post-author">{{ authorName(post.author) }}</span>
-                    <span class="meta-dot" aria-hidden="true">·</span>
-                    <span>{{ formatDate(post.created_at) }}</span>
+                    <template v-if="formatDate(post.created_at)">
+                      <span class="meta-dot" aria-hidden="true">·</span>
+                      <span>{{ formatDate(post.created_at) }}</span>
+                    </template>
                     <template v-if="formatTags(post.tags)">
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span>{{ formatTags(post.tags) }}</span>

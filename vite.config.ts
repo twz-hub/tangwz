@@ -5,6 +5,15 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
+  server: {
+    // 显式绑 IPv4 回环：默认 'localhost' 会被 Node 解析成只监听 ::1，
+    // 浏览器走 127.0.0.1 时连不上，只好用 http://[::1]:5173 打开，
+    // 而 Origin 不在 Worker 的 ALLOWED_ORIGINS 里，API 全被 CORS 拦掉
+    host: '127.0.0.1',
+    port: 5173,
+    // 白名单只认 5173；端口被占时宁可报错退出，也别漂到 5174 让 CORS 再次悄悄失效
+    strictPort: true,
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -18,7 +27,7 @@ export default defineConfig({
     // Three.js 单独成包：小窝代码改动不必让访客重新下载整个引擎，缓存命中率更高
     rolldownOptions: {
       output: {
-        advancedChunks: {
+        codeSplitting: {
           groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }],
         },
       },
