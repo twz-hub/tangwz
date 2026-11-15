@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
 
 const base = process.env.PAGES_BASE || 'http://127.0.0.1:8788'
-const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : 'chromium' })
+const browser = await chromium.launch()
 try {
   for (const mode of ['public', 'private', 'dnt', 'gpc']) {
     const context = await browser.newContext({ reducedMotion: 'reduce' })

@@ -12,6 +12,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npx playwright install chromium
       - run: npm run check
         env:
           VITE_API_BASE: https://srv.tangwz.cn
@@ -19,9 +20,8 @@ jobs:
       - run: npm run test:browser
         env:
           VITE_API_BASE: http://127.0.0.1:8787
-      - run: npm run test:visual
-        env:
-          VITE_API_BASE: http://127.0.0.1:8787
+      # test:visual 由 ego-browser 驱动（见 scripts/visual-ego-core.mjs），只能在有
+      # ego lite 的本机跑，CI 环境不执行。
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,5 +1,6 @@
-// 全路由冒烟测试：headless Edge CDP 单标签逐路由导航，收集控制台错误并断言关键渲染。
-// 前置：dev(5173) 与 dev:api(8787) 运行中 + headless Edge --remote-debugging-port=9222
+// 全路由冒烟测试：headless Chromium CDP 单标签逐路由导航，收集控制台错误并断言关键渲染。
+// 前置：dev(5173) 与 dev:api(8787) 运行中 + headless Chromium --remote-debugging-port=9222
+//（浏览器统一用 Playwright 自带的 Chromium，系统 Edge 会自动更新导致渲染漂移，不再使用）
 // 运行：node scripts/smoke-routes.mjs
 import WebSocket from 'ws'
 

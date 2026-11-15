@@ -1,11 +1,11 @@
 /**
- * 用 CDP 驱动 headless Edge 对 /nest 做视觉确认与运行时内省。
+ * 用 CDP 驱动 headless Chromium 对 /nest 做视觉确认与运行时内省。
  *
  * 用法：
  *   node scripts/nest-shot.mjs <url> <out.png> [waitMs] [actionFile]
  *
  * actionFile 是一个 JS 表达式，在页面里求值，结果经 JSON 打印。
- * 需要先启动 dev server 和带 --remote-debugging-port=9222 的 Edge。
+ * 需要先启动 dev server 和带 --remote-debugging-port=9222 的 Chromium（勿用系统 Edge）。
  *
  * 环境变量 NEST_SHOT_TIME（如 2026-11-03T10:30:00+08:00）会把页面时钟钉在这一刻。
  * 场景光照按真实时间走（gardenTime），半夜跑截图只能看到一片黑，

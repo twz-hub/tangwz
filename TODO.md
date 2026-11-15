@@ -80,6 +80,8 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence 2026-11-15: 补充 Playwright 断言验证可访问名称及 tooltip 一致。
 - [x] P2 删除未使用的 `leaf.userData.baseRotation`。
   - Evidence 2026-11-15: 仓库内无消费者引用；动画继续使用现有动态角度字段。
+- [x] 视觉回归管线从系统 Edge 迁移到 ego（提交后复验发现）。
+  - Evidence 2026-11-15: Edge 当日 10:00 自动更新（.46→.60）令光栅化整体微移，提交基线复跑出现 19%~32% 可复现假差异（差异图证实：几何零偏移、每像素 ≤30 灰阶、天空零差异——纯渲染器微移，非代码回归）。`npm run test:visual` 改为 ego 截图（`scripts/visual-ego-core.mjs`，page.cdp 注入冻结时间/视口/截图）+ `scripts/visual-compare.mjs`（普通 Node + sharp）两段管线——ego Node 运行时加载 sharp 原生模块会直接崩溃，故比对独立进程。ego 重录六机位基线后复跑：courtyard 三机位 0.00%（硬件 GPU 完全确定性）、室内 0.19%~1.57%，全绿。CI 已移除 test:visual（无 ego）；test:browser 保留 Playwright 锁定版 Chromium。约定登记于 AGENTS.md「浏览器自动化约定」。
 
 已排查的假警报（勿当 bug 修）：博客列表"1970年1月1日"来自本地测试数据 created_at=1000/2000/3000（非 0），按 11-11 约定（只隐藏空/0）属忠实渲染。
 

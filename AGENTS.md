@@ -154,6 +154,15 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - drop 防导航：非图片拖放且目标不是 textarea 时才 preventDefault（容器空白处拖入链接会带走页面）。
 - wrangler.jsonc：`observability.enabled` + `workers_dev: false`（workers.dev 国内不可达）；DEVICE_TOKENS 注释格式已修正为 `{tangwz}-{pc|phone}:令牌`。公开 GET 缓存调优（给 profile/settings/dates/wishes 加 max-age）评估后**有意不做**：写后立刻读的管理流会命中浏览器缓存显示旧数据，D1 读额度又不值钱。
 
+## 浏览器自动化约定（2026-11-15）
+
+- **浏览器自动化一律用 ego（ego-browser skill / ego lite），不用系统 Edge**：Edge 自动更新（2026-11-15 .46→.60）让光栅化整体微移，六机位视觉基线一次性漂移 19%~32%（可复现、与机器负载无关）。
+- **test:visual 已 ego 化**：`ego-browser nodejs` 捕获（`scripts/visual-ego-core.mjs`：page.cdp 注入冻结时间/固定视口 750×485/粒子冻结/act/强制渲染/截图）+ `scripts/visual-compare.mjs`（普通 Node + sharp）做像素比对与模型查看版压缩，两阶段独立进程。
+- **ego 的 Node 运行时加载原生模块会直接崩溃**（sharp/libvips → "NodeRuntime disconnected"，实测无栈）：ego 脚本里禁止引入任何原生依赖，图像处理必须在普通 Node 进程做。
+- ego stdin 脚本以 **ego 安装目录为模块根**：相对导入/裸导入全部失效，也不继承 shell 环境变量——入口（`scripts/visual-ego.mjs`）用 `pathToFileURL` 绝对导入仓库模块，`REPO` 常量在仓库移动时需同步改。
+- **test:visual 只在本机跑**（CI 无 ego，workflow 已移除该步）；test:browser（Playwright，需要 route 拦截与 axe，ego 无法替代）用 Playwright 锁定版 Chromium（版本随 package.json，不自动更新），CI 已加 `npx playwright install chromium`。
+- ego lite 应用更新后若全部机位出现**均匀小差异**（几何不动、整体几个灰阶），属渲染器版本微移：`npm run test:visual:update` 重录基线即可。
+
 ## 已知边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。

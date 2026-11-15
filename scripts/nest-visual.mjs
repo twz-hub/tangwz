@@ -5,7 +5,9 @@
  *   node scripts/nest-visual.mjs            比对（失败则退出码 1）
  *   node scripts/nest-visual.mjs --update   重新生成基线
  *
- * 需要：dev server 已启动、headless Edge 带 --remote-debugging-port=9222。
+ * 常规入口是 ego 管线（npm run test:visual → scripts/visual-ego-core.mjs）。
+ * 本脚本是裸 CDP 参考实现：需自备 headless Chromium --remote-debugging-port=9222
+ * （CDP_PORT 指定端口）——不要用系统 Edge，它会自动更新导致基线漂移。
  * 基线放在 tests/visual/baseline/，比对容差见 TOLERANCE。
  */
 import fs from 'node:fs'

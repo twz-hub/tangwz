@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 
 const base = process.env.PERF_BASE || 'http://127.0.0.1:8788'
 const library = await readFile(new URL('../node_modules/web-vitals/dist/web-vitals.iife.js', import.meta.url), 'utf8')
-const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : 'chromium', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const results = []
 try {
   for (const mobile of [false, true]) {

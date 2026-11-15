@@ -9,7 +9,6 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: 'output/browser-results.json' }]],
   use: {
     baseURL: 'http://127.0.0.1:5173',
-    channel: process.platform === 'win32' ? 'msedge' : 'chromium',
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     screenshot: 'only-on-failure',
