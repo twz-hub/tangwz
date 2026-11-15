@@ -120,6 +120,24 @@ export function buildHouse(): HouseScene {
   sill.position.set(0, -0.73, 0.93)
   g.add(sill)
 
+  // --- 檐口：墙顶一条压边 + 两侧墙头的收边 ---
+  // 之前墙面直接撞到屋面和山墙，交接处是一道硬缝；加一圈檐板后
+  // 屋顶有了"落在墙上"的承托感，方盒子也看得出上下收头。
+  const frieze = block(2.92, 0.075, 0.11, trim)
+  frieze.position.set(0, 1.232, 0.918)
+  g.add(frieze)
+  // 檐板下的小托块：纯平的一条板远看像贴纸，托块能给出厚度
+  for (const x of [-1.06, -0.55, 0.55, 1.06]) {
+    const corbel = block(0.06, 0.075, 0.09, trim)
+    corbel.position.set(x, 1.176, 0.94)
+    g.add(corbel)
+  }
+  for (const side of [-1, 1]) {
+    const cornice = block(0.085, 0.07, 2.52, trim)
+    cornice.position.set(side * 1.405, 1.19, -0.35)
+    g.add(cornice)
+  }
+
   const roofAngle = Math.atan2(1.02, 1.65)
   const roofLength = Math.hypot(1.65, 1.02)
   for (const side of [-1, 1]) {
@@ -169,6 +187,13 @@ export function buildHouse(): HouseScene {
   ridge.rotation.x = Math.PI / 2
   ridge.position.set(0, 2.16, -0.35)
   g.add(ridge)
+  // 屋脊两端的封头，正脊因此有始有终
+  for (const z of [-1.84, 1.14]) {
+    const ridgeCap = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 8), roofSeam)
+    ridgeCap.position.set(0, 2.16, z)
+    ridgeCap.castShadow = true
+    g.add(ridgeCap)
+  }
 
   const windowMat = new THREE.MeshStandardMaterial({
     color: 0xffe9bd,
@@ -196,6 +221,18 @@ export function buildHouse(): HouseScene {
     const ledge = block(w + 0.23, 0.07, 0.22, trim)
     ledge.position.set(0, -h / 2 - 0.09, 0.075)
     frame.add(mullion, crossbar, ledge)
+    // 窗楣：窗框上方一块小挑檐 + 两端托块，窗子像被"压"进墙里而不是贴上去
+    // 宽度受限：前窗 x=±0.92，挑檐过半墙宽（±1.38）就会和墙角线打架
+    const crown = block(w + 0.26, 0.06, 0.155, trim)
+    crown.position.set(0, h / 2 + 0.115, 0.07)
+    const crownCap = block(w + 0.32, 0.028, 0.19, trim)
+    crownCap.position.set(0, h / 2 + 0.158, 0.078)
+    frame.add(crown, crownCap)
+    for (const side of [-1, 1]) {
+      const corbel = block(0.035, 0.075, 0.1, trim)
+      corbel.position.set(side * (w / 2 + 0.1), h / 2 + 0.045, 0.06)
+      frame.add(corbel)
+    }
     frame.position.set(x, y, z)
     frame.rotation.y = rotation
     g.add(frame)
@@ -235,6 +272,15 @@ export function buildHouse(): HouseScene {
   step.position.set(0, -0.955, 1.51)
   step.receiveShadow = true
   g.add(porch, step)
+  // 踏步前沿的浅色压边，让台阶和门廊台面区分开
+  const stepNosing = block(1.3, 0.022, 0.05, trim)
+  stepNosing.position.set(0, -0.902, 1.675)
+  g.add(stepNosing)
+  // 台阶落地前的一块石板：从院子里看，台阶有了"最后一级"
+  const doorstone = new THREE.Mesh(new RoundedBoxGeometry(1.14, 0.035, 0.34, 2, 0.012), stone)
+  doorstone.position.set(0, -1.032, 1.81)
+  doorstone.castShadow = doorstone.receiveShadow = true
+  g.add(doorstone)
 
   // --- 门廊雨棚：两根立柱撑起一个小坡屋顶，门口因此有了体积与阴影 ---
   const porchRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a564e, roughness: 0.9 })
@@ -266,11 +312,17 @@ export function buildHouse(): HouseScene {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, postHeight, 10), trim)
     post.position.set(x, (postTop + postBottom) / 2, 0.82)
     post.castShadow = true
-    const postBase = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.055, 0.11, 2, 0.012), stone)
-    postBase.position.set(x, postBottom - 0.02, 0.82)
-    const postCap = block(0.1, 0.045, 0.1, trim)
-    postCap.position.set(x, postTop + 0.03, 0.82)
-    awning.add(post, postBase, postCap)
+    // 柱础：石座 + 一圈方肩，柱子不再直接插进台面
+    const postBase = new THREE.Mesh(new RoundedBoxGeometry(0.135, 0.065, 0.135, 2, 0.014), stone)
+    postBase.position.set(x, postBottom - 0.015, 0.82)
+    const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.035, 12), trim)
+    baseCollar.position.set(x, postBottom + 0.033, 0.82)
+    // 柱头：一截收分颈 + 方形托板，托住雨棚下沿
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.033, 0.042, 12), trim)
+    neck.position.set(x, postTop - 0.021, 0.82)
+    const capital = block(0.135, 0.028, 0.135, trim)
+    capital.position.set(x, postTop + 0.021, 0.82)
+    awning.add(post, postBase, baseCollar, neck, capital)
   }
   awning.position.set(0, 0.86, 0.9)
   g.add(awning)
@@ -283,8 +335,14 @@ export function buildHouse(): HouseScene {
     gutter.position.set(side * 1.67, 1.02, -0.35)
     gutter.castShadow = true
     g.add(gutter)
+    // 檐沟两端的封头：开着的管口从侧面一眼就能看出是空壳
+    for (const z of [-1.8, 1.1]) {
+      const cap = block(0.086, 0.086, 0.026, gutterMat)
+      cap.position.set(side * 1.67, 1.02, z)
+      g.add(cap)
+    }
     // 檐沟托架
-    for (const z of [-1.5, -0.35, 0.8]) {
+    for (const z of [-1.5, -0.95, -0.35, 0.25, 0.8]) {
       const bracket = block(0.05, 0.05, 0.03, gutterMat)
       bracket.position.set(side * 1.62, 1.0, z)
       g.add(bracket)
@@ -297,13 +355,59 @@ export function buildHouse(): HouseScene {
   spoutElbow.position.set(1.68, 0.95, 1.1)
   spoutElbow.rotation.y = Math.PI / 2
   g.add(downspout, spoutElbow)
+  // 落水管管卡：每隔一段把管子固定在墙角
+  for (const y of [0.62, 0.16]) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.041, 0.026, 10), gutterMat)
+    band.position.set(1.68, y, 1.1)
+    const arm = block(0.03, 0.03, 0.15, gutterMat)
+    arm.position.set(1.68, y, 1.0)
+    g.add(band, arm)
+  }
+  // 管口的排水鞋，把水朝院子方向泼出去
+  const shoe = block(0.075, 0.06, 0.13, gutterMat)
+  shoe.position.set(1.68, -0.78, 1.16)
+  shoe.rotation.x = -0.34
+  g.add(shoe)
 
   // --- 门垫：门口的旧毯子 ---
   const mat = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.018, 0.34, 2, 0.008),
     new THREE.MeshStandardMaterial({ color: 0x9c6b53, roughness: 0.98 }))
-  mat.position.set(0, -0.878, 1.24)
+  // 门廊台面顶在 y=-0.78，毯子必须落在它上面，否则整块埋进石板里看不见
+  mat.position.set(0, -0.771, 1.24)
   mat.receiveShadow = true
   g.add(mat)
+
+  // --- 门廊上的两只花盆：门口有活物，屋子才像有人住 ---
+  const terracotta = new THREE.MeshStandardMaterial({ color: 0xb5725a, roughness: 0.94 })
+  const soil = new THREE.MeshStandardMaterial({ color: 0x4f4232, roughness: 1 })
+  for (const x of [-0.43, 0.43]) {
+    garden.obstacles.push(new THREE.Box3(
+      new THREE.Vector3(x - 0.09, -1.1, 1.21),
+      new THREE.Vector3(x + 0.09, 0.25, 1.39),
+    ))
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 0.13, 14), terracotta)
+    pot.position.set(x, -0.715, 1.3)
+    pot.castShadow = true
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.078, 0.028, 14), terracotta)
+    rim.position.set(x, -0.652, 1.3)
+    const dirt = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.012, 12), soil)
+    dirt.position.set(x, -0.642, 1.3)
+    for (let i = 0; i < 3; i++) {
+      const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 1), greenery)
+      leaf.position.set(x + (i - 1) * 0.038, -0.6 + (i % 2) * 0.02, 1.3 + (i - 1) * 0.022)
+      leaf.scale.set(1, 1.2, 0.9)
+      leaf.castShadow = true
+      g.add(leaf)
+    }
+    g.add(pot, rim, dirt)
+  }
+  const porchBloomColors = [0xe0a2b0, 0xf0d08a]
+  for (let i = 0; i < 4; i++) {
+    const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.026, 1),
+      new THREE.MeshStandardMaterial({ color: porchBloomColors[i % 2], roughness: 0.8 }))
+    bloom.position.set((i < 2 ? -0.43 : 0.43) + (i % 2 ? 0.03 : -0.03), -0.552, 1.31)
+    g.add(bloom)
+  }
 
   // --- 窗台花箱：两扇前窗各挂一箱花草 ---
   // 花箱挂在窗框外侧（z 更大）而不是压在玻璃上，

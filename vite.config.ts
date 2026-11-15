@@ -2,9 +2,15 @@ import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { execFileSync } from 'node:child_process'
+
+let revision = 'local'
+try { revision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim() } catch { /* Source archives have no Git metadata. */ }
+const buildId = `${revision}.${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`
 
 export default defineConfig({
   plugins: [vue()],
+  define: { __BUILD_ID__: JSON.stringify(buildId) },
   server: {
     // 显式绑 IPv4 回环：默认 'localhost' 会被 Node 解析成只监听 ::1，
     // 浏览器走 127.0.0.1 时连不上，只好用 http://[::1]:5173 打开，
@@ -20,6 +26,7 @@ export default defineConfig({
     },
   },
   build: {
+    manifest: true,
     // dist 曾被某进程的陈旧句柄锁成 delete-pending（110MB 历史 hash 删不掉），
     // 换到全新目录 site-dist 绕开；构建前 scripts/clean-dist.mjs 仍会兜底清空
     outDir: 'site-dist',

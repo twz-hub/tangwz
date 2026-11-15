@@ -396,6 +396,19 @@ test('parallel guestbook requests share one atomic per-IP rate limit', async (t)
   })).status, 200)
 })
 
+test('sitemap includes public pages and published articles without private routes', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'public-article')
+  seedPost(sqlite, 'private-draft', 'tangwz', 'draft')
+  const response = await request('/sitemap.xml')
+  assert.equal(response.status, 200)
+  const xml = await response.text()
+  assert.ok(xml.includes('/blog/public-article</loc>'))
+  assert.ok(!xml.includes('private-draft'))
+  assert.ok(!xml.includes('/todos'))
+  assert.ok(!xml.includes('/admin'))
+})
+
 test('sitemap failures use the normal error envelope', async (t) => {
   const { request, env } = fixture(t)
   const original = console.error

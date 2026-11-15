@@ -1,3 +1,5 @@
+import { reportRequestFailure } from './lib/request-diagnostics.ts'
+
 export class HttpError extends Error {
   readonly status: number
 
@@ -43,6 +45,9 @@ export async function fetchJson<T>(
     if (data === undefined) throw new Error('服务返回了无效数据，请稍后再试')
     return data as T
   } catch (error) {
+    if (timedOut) reportRequestFailure(url, 'timeout')
+    else if (!options.signal?.aborted && error instanceof HttpError && error.status >= 500) reportRequestFailure(url, `http-${error.status}`)
+    else if (!options.signal?.aborted && !(error instanceof HttpError)) reportRequestFailure(url, error instanceof TypeError ? 'network' : 'invalid-json')
     if (timedOut) throw new Error('请求超时，请稍后再试')
     throw error
   } finally {

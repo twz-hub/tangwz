@@ -1,0 +1,66 @@
+import { tangwzConfig, lixqConfig } from '../config.ts'
+
+export const SITE_ORIGIN = 'https://www.tangwz.cn'
+
+export interface PageMetadata {
+  title: string
+  description: string
+  path: string
+  type: 'website' | 'article'
+  noindex: boolean
+  status: number
+}
+const pages: Record<string, [string, string]> = {
+  '/': ['Tangwz & Lixq', 'Tangwz \u548c Lixq \u7684\u5171\u540c\u4e3b\u9875\u4e0e\u535a\u5ba2\uff0c\u8bb0\u5f55\u751f\u6d3b\u4e0e\u521b\u4f5c\u3002'],
+  '/tangwz': [tangwzConfig.title, tangwzConfig.quote],
+  '/lixq': [lixqConfig.title, lixqConfig.quote],
+  '/blog': ['Blog', 'Tangwz \u4e0e Lixq \u7684\u6587\u7ae0\u3001\u7b14\u8bb0\u4e0e\u751f\u6d3b\u8bb0\u5f55\u3002'],
+  '/love': ['\u60c5\u4fa3\u7a7a\u95f4', '\u6211\u4eec\u7684\u65e5\u5e38\u3001\u7eaa\u5ff5\u65e5\u4e0e\u5171\u540c\u5fc3\u613f\u3002'],
+  '/nest': ['\u6211\u4eec\u7684\u5c0f\u7a9d', 'Tangwz \u4e0e Lixq \u7684\u5c0f\u7a9d\uff0c\u5ead\u9662\u4e0e\u623f\u95f4\u91cc\u7684\u65e5\u5e38\u65f6\u5149\u3002'],
+  '/guestbook': ['\u7559\u8a00\u677f', '\u5728\u8fd9\u91cc\u7559\u4e0b\u4f60\u60f3\u8bf4\u7684\u8bdd\u3002'],
+  '/about': ['\u5173\u4e8e', '\u5173\u4e8e Tangwz \u4e0e Lixq \u7684\u5171\u540c\u4e3b\u9875\u3002'],
+  '/todos': ['\u60f3\u505a\u7684\u4e8b', '\u6211\u4eec\u7684\u79c1\u4eba\u6e05\u5355\u3002'],
+  '/admin': ['\u540e\u53f0\u7ba1\u7406', '\u7ad9\u70b9\u7ba1\u7406'],
+  '/admin/love': ['\u60c5\u4fa3\u7a7a\u95f4\u7ba1\u7406', '\u7a7a\u95f4\u7ba1\u7406'],
+}
+
+export function normalizedPath(path: string): string {
+  return path === '/' ? '/' : path.replace(/\/+$/, '')
+}
+
+export function pageMetadata(path: string): PageMetadata {
+  path = normalizedPath(path)
+  const page = pages[path]
+  const article = /^\/blog\/[^/]+$/.test(path)
+  return {
+    title: page?.[0] ?? (article ? 'Blog' : '404'),
+    description: page?.[1] ?? (article ? pages['/blog']![1] : '\u9875\u9762\u4e0d\u5b58\u5728\u3002'),
+    path,
+    type: article ? 'article' : 'website',
+    noindex: !page && !article || path.startsWith('/admin') || path === '/todos',
+    status: page || article ? 200 : 404,
+  }
+}
+
+export function articleMetadata(path: string, post: { title: string; summary: string }): PageMetadata {
+  return { ...pageMetadata(path), title: `${post.title.slice(0, 200)} \u00b7 Blog`, description: post.summary.trim().slice(0, 300) || pages['/blog']![1] }
+}
+
+export function errorMetadata(path: string, status: number): PageMetadata {
+  return { ...pageMetadata(path), title: status === 404 ? '404' : '\u6682\u65f6\u65e0\u6cd5\u8bbf\u95ee', description: status === 404 ? '\u9875\u9762\u4e0d\u5b58\u5728\u3002' : '\u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002', status, noindex: true }
+}
+
+export function metadataFields(meta: PageMetadata): Record<string, string> {
+  return {
+    description: meta.description,
+    robots: meta.noindex ? 'noindex, nofollow' : 'index, follow',
+    'og:title': meta.title,
+    'og:description': meta.description,
+    'og:url': SITE_ORIGIN + meta.path,
+    'og:type': meta.type,
+    'og:image': `${SITE_ORIGIN}/avatar.jpg`,
+    'twitter:title': meta.title,
+    'twitter:description': meta.description,
+    'twitter:image': `${SITE_ORIGIN}/avatar.jpg`,
+  }
+}

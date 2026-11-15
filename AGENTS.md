@@ -59,7 +59,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - **构建产物 API 地址**：`.env.production`（gitignore 内）写 `VITE_API_BASE=https://srv.tangwz.cn`，改动后要重建部署 Pages。
 - **线上机密**：ADMIN_TOKEN、TANGWZ_TOKEN、LIXQ_TOKEN（情侣口令为用户自定固定值，本地真实值见 `worker/.dev.vars`，**不写入本文件**）、DEVICE_TOKENS（四个随机设备令牌，格式 `tangwz-pc:xxx,...`，已告知用户）——都在 Cloudflare secrets 里，本地看不到。
 - **部署命令**：改 Worker → `npm run deploy:api`；改前端 → `npm run deploy`（内部 build + pages deploy，需 `.env.production` 存在）。
-- **未完成**：裸域 tangwz.cn → www 的 301 跳转需要在 CF 控制台 Rules → Redirect Rules 手动建（wrangler OAuth 无 rulesets 权限）。
+- **未完成**：裸域 tangwz.cn → www 的 301 跳转需在 Cloudflare Rules → Redirect Rules 配置并线上验证，保留路径和查询串；本地代码状态不能代表线上已生效。
 
 ## 命令
 
@@ -122,6 +122,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - `device-detection.ts` 按设备能力选 low/medium/high 档位，`AdaptivePerformanceGovernor` 连续多帧低于阈值才逐级降级且不自动升级。`resource-manager.ts` 的 `TrackedResources` 按引用去重并一次性释放全部几何、材质与纹理，见 `tests/nest-resource-manager.test.mjs`。
 - `src/nest/` 内部相对导入一律带 `.ts` 扩展名（`tsconfig` 已开 `allowImportingTsExtensions`），否则 Node 的 ESM 解析器无法直接加载模块做测试。Node 的类型剥离不支持构造函数参数属性，字段须显式声明并赋值。
 - 修改后除了构建，需检查庭院和屋内的桌面、窄屏、横屏截图及非空画布像素，并验证缩放方向、还原、电视、灯光、双指防误触、减少动态效果和离页清理。
+- 将本地截图或图片交给图像模型/视觉工具前，先运行 `npm run image:prepare -- <图片路径>`，只传递生成的 JPEG；脚本会验证可解码且不超过 750,000 字节。`nest-shot.mjs` 与 `nest-visual.mjs` 自动生成该查看版；视觉回归像素比对仍使用原始 PNG。
 - 户外漫游站点（garden/swing/bench）由 `isGardenSpot` 走 `far` 视图 walk 模式，碰撞用圆形距离（岛半径 3.85、房子盒、长椅旋转盒、秋千立柱/座位、**build-garden 产出的障碍物表**：花坛/栅栏/花盆/灯笼）；门廊台阶是有意可行走的低平台，`tests/nest-room-garden.test.mjs` 锁定了这条门前路。花园站点的过渡请求与室内一致并队、同站点不重播（缺一不可，两类行为都有测试）。
 - 室内点户外物件（树/秋千/庭院灯/风铃/长椅）先 `visit('garden')` 走出房间再 `pendingInteraction = kind` 落地执行原交互；visit 内部会清 pendingInteraction，必须在其后赋值。
 - maimai 猫：外壳由 `cat-surface.ts` MarchingCubes 现场融合 + `cat-fur.ts` 蒙皮毛发，分辨率/毛量按 `buildCat(quality)` 分档（low 56³/3 万毛、medium 72³/4.6 万、high 88³/6.5 万），scene 构造时用 `selectPreset(detectDeviceCapabilities()).name` 决定；换档只影响生成精度，动画与交互共用一套几何。**外壳优先取预烘焙产物**：`npm run bake:cat` 生成 public/nest/ 三档 .bin（CAT2 v2 紧凑格式），NestView 初始化时 `preloadCatBake` 异步取回、`takeCatBake` 同步取用，预取失败静默回退现场融合；改猫造型后必须重跑 bake:cat，否则线上还是旧形态（/nest/* 缓存一天）。`scripts/` 的 Python 管线用于离线迭代模型，Node 的 bake-cat.mjs 是运行时产物生成器。旧壳几何按引用回收，五官 children 保留。

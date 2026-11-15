@@ -1,3 +1,8 @@
+export function isDaytime(date: Date): boolean {
+  const hour = date.getHours()
+  return hour >= 7 && hour < 19
+}
+
 export function gardenTime(
   date: Date,
   out: { daylight: number; lamps: number } = { daylight: 0, lamps: 0 },

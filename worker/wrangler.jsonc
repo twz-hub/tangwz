@@ -9,6 +9,9 @@
   "observability": {
     "enabled": true
   },
+  "ratelimits": [
+    { "name": "TELEMETRY_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
   "routes": [
     {
       "pattern": "srv.tangwz.cn",

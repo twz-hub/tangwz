@@ -14,7 +14,9 @@
         const key = camera.position.toArray().map((n) => n.toFixed(3)).join(',')
         if (key === last) stable++
         else { stable = 0; last = key }
-        if (stable >= 8) { done(); return }
+        const transitionComplete = nest.phase === 'inside' && nest.mode === 'overview'
+          && !nest.transition && Number(nest.getRenderer().domElement.style.opacity) === 1
+        if (stable >= 8 && transitionComplete) { done(); return }
         setTimeout(check, 120)
       }
       setTimeout(check, 500)

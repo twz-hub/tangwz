@@ -344,6 +344,10 @@ export class EnhancedNestScene {
     collect(decor.fireHit, [0, 0.34, 0])
     collect(house.chime, [0, 0.3, 0])
     collect(house.porchLantern, [0, 0.28, 0])
+    // 鸟浴盆与室内绿植的标记：锚点都取组本身，偏移量让光点浮在盆沿/叶尖上方
+    const birdbath = house.garden.group.getObjectByName('nest-birdbath')
+    if (birdbath) collect(birdbath, [0, 0.95, 0])
+    collect(decor.plant, [0, 0.62, 0])
 
     for (const { anchor, offset } of byKind.values()) {
       const material = new THREE.SpriteMaterial({

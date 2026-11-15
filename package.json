@@ -11,15 +11,22 @@
     "db:migrate:indexes:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0003_query_indexes.sql",
     "db:migrate:author-index:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0004_post_author_index.sql",
     "test": "node --test tests/*.test.mjs",
-    "typecheck:api": "tsc --noEmit -p worker/tsconfig.json",
-    "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs",
+    "typecheck:api": "tsc --noEmit -p worker/tsconfig.json && tsc --noEmit -p functions/tsconfig.json",
+    "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs && node scripts/check-performance-budget.mjs",
     "build": "node scripts/clean-dist.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler pages deploy site-dist --project-name tangwz --force --commit-dirty=true",
     "deploy:api": "wrangler deploy --config worker/wrangler.jsonc",
-    "test:visual": "node scripts/nest-visual.mjs",
-    "test:visual:update": "node scripts/nest-visual.mjs --update",
-    "bake:cat": "node scripts/bake-cat.mjs"
+    "test:visual": "node scripts/visual-runner.mjs",
+    "test:visual:update": "node scripts/visual-runner.mjs --update",
+    "test:browser": "playwright test",
+    "db:backup": "node scripts/db-backup.mjs",
+    "audit:credentials": "node scripts/audit-credentials.mjs",
+    "test:pages": "node scripts/check-pages.mjs",
+    "test:telemetry": "node scripts/check-telemetry.mjs",
+    "perf:baseline": "node scripts/performance-baseline.mjs",
+    "bake:cat": "node scripts/bake-cat.mjs",
+    "image:prepare": "node scripts/prepare-image-for-model.mjs"
   },
   "dependencies": {
     "@fontsource/pacifico": "^5.3.0",
@@ -27,16 +34,21 @@
     "simple-icons": "^16.35.0",
     "three": "^0.187.0",
     "vue": "^3.5.44",
-    "vue-router": "^4.6.4"
+    "vue-router": "^4.6.4",
+    "web-vitals": "6.2.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@cloudflare/workers-types": "^5.20261024.1",
+    "@playwright/test": "1.65.0",
     "@types/node": "^26.6.5",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-vue": "^6.0.10",
+    "sharp": "0.35.5",
     "typescript": "~5.9.0",
     "vite": "^8.3.5",
     "vue-tsc": "^3.3.13",
-    "wrangler": "^4.152.0"
+    "wrangler": "^4.152.0",
+    "ws": "8.23.0"
   }
 }

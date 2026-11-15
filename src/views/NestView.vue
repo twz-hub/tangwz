@@ -31,6 +31,7 @@ const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
   tea: '喝杯热茶', book: '手账', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
   bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上', tree: '摇一摇树',
+  birdbath: '小鸟饮水', plant: '给绿萝浇水',
 }
 const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
@@ -68,6 +69,8 @@ const icons = {
   chime: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
   swing: 'M3 3h2v18H3V3zm16 0h2v18h-2V3zM5 6h14v2H5V6zm4 2h2v7a1 1 0 0 0 2 0V8h2v7a3 3 0 0 1-6 0V8zM6 17h12v2H6v-2z',
   bowl: 'M6 20h12c1.1 0 2-.9 2-2v-2H4v2c0 1.1.9 2 2 2zm12-11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM4 7c-1.1 0-2 .9-2 2 0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2zm14 7H6c-1.1 0-2 .9-2 2v2h16v-2c0-1.1-.9-2-2-2z',
+  bird: 'M21 10.5c0-3-2.5-5.5-5.5-5.5-1.2 0-2.3.4-3.2 1L4 2.5v3.1l4.6 3.1C8.2 9.7 8 10.8 8 12c0 4.4 3.6 8 8 8h3l2 2v-2.5c.9-1.1 1.5-2.5 1.5-4 0-1.6-.6-3-1.5-4.1V10.5zM17.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z',
+  water: 'M12 2c-4 5.3-7 9.1-7 12.5a7 7 0 0 0 14 0C19 11.1 16 7.3 12 2zm0 17a4.5 4.5 0 0 1-4.5-4.5c0-.6.1-1.2.3-1.8A4.5 4.5 0 0 1 12 8.5a4.5 4.5 0 0 1 4.2 4.2c.2.6.3 1.2.3 1.8A4.5 4.5 0 0 1 12 19z',
 }
 
 let scene: EnhancedNestScene | null = null
@@ -464,6 +467,14 @@ onBeforeUnmount(() => {
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.chime" /></svg>
             <span class="nest-tooltip">轻碰风铃</span>
           </button>
+          <button class="nest-icon" type="button" aria-label="小鸟饮水" :disabled="busy" @click="scene?.activate('birdbath')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bird" /></svg>
+            <span class="nest-tooltip">小鸟饮水</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="摇一摇树" :disabled="busy" @click="scene?.activate('tree')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2 5 11h4v3h6v-3h4L12 2zM9 16h6v2H9v-2zm1 4h4v2h-4v-2z" /></svg>
+            <span class="nest-tooltip">摇一摇树</span>
+          </button>
           <button class="nest-icon" type="button" aria-label="荡秋千" :disabled="busy || inside" @click="scene?.activate('swing')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.swing" /></svg>
             <span class="nest-tooltip">荡秋千</span>
@@ -487,6 +498,10 @@ onBeforeUnmount(() => {
           <button class="nest-icon" type="button" aria-label="喂猫咪" :disabled="!roomActionsEnabled" @click="scene?.activate('feed')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bowl" /></svg>
             <span class="nest-tooltip">喂猫咪</span>
+          </button>
+          <button class="nest-icon" type="button" aria-label="给绿萝浇水" :disabled="!roomActionsEnabled" @click="scene?.activate('plant')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.water" /></svg>
+            <span class="nest-tooltip">给绿萝浇水</span>
           </button>
           <button class="nest-icon" type="button" aria-label="添一把火" :disabled="!roomActionsEnabled" @click="scene?.activate('fire')">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>

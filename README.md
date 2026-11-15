@@ -72,7 +72,7 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - 共同主页和个人页统一签名、头像与细反光；时钟突出时分、弱化秒数，设备以清晰分隔行展示。磁贴补充键盘/触屏入口反馈，长姓名导航可以自然换行。
 - 入场结束后释放动画合成状态，修复磁贴与双人卡片的磨砂背景失效；保留星空视频、透明玻璃与独立方形磁贴。
 
-本轮上线核查证据及仍需处理的域名问题见 [DEPLOYMENT_REVIEW.md](DEPLOYMENT_REVIEW.md)。本节对应的深层前端改动尚未部署；本轮未修改 Worker 或数据库结构。
+上线核查证据见 [DEPLOYMENT_REVIEW.md](DEPLOYMENT_REVIEW.md)，错误监控、备份、凭据检查和回归流程见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 ## 设备端心跳
 
@@ -108,10 +108,10 @@ npm run deploy:api                     # 部署 Worker，得到 *.workers.dev �
 
 ```bash
 npx wrangler login
-npm run deploy     # 构建并上传 dist/ 到 Pages 项目 tangwz
+npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 ```
 
-或 Git 连仓库：构建命令 `npm run build`，输出目录 `dist`。Pages 会自动把未匹配路由回退到 index.html（SPA 模式），/blog 直接可访问。
+或 Git 连仓库：构建命令 `npm run build`，输出目录 `site-dist`。Pages Functions 为公开路由生成分享标签，未知地址返回真正的 404；有效深层路由仍加载 SPA。新增 `POST /api/telemetry` 接收限量脱敏诊断数据，不写 D1。
 
 ## 目录结构
 

@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
-import { fetchPost, type PostFull, type PostSummary } from '@/lib/api'
+import { ApiError, fetchPost, type PostFull, type PostSummary } from '@/lib/api'
+import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
+import { applyMetadata } from '@/lib/seo'
 import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -89,10 +91,12 @@ async function loadPost(slug: string): Promise<void> {
     post.value = result.post
     prevPost.value = result.previous
     nextPostNav.value = result.next
-    document.title = `${result.post.title} · Blog`
-  } catch {
+    applyMetadata(articleMetadata(route.path, result.post))
+  } catch (error) {
     if (id !== loadId) return
-    errorText.value = '文章不存在或服务暂时不可用。'
+    const missing = error instanceof ApiError && error.status === 404
+    errorText.value = missing ? '文章不存在。' : '服务暂时不可用，请稍后重试。'
+    applyMetadata(errorMetadata(route.path, missing ? 404 : 503))
   } finally {
     if (id === loadId) loading.value = false
   }

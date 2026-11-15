@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { installDomStub } from './helpers/dom-stub.mjs'
 import { batchStaticMeshes } from '../src/nest/batch-static.ts'
+import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
 
 const restore = installDomStub()
 const { buildHouse } = await import('../src/nest/build-house.ts')
@@ -13,11 +15,33 @@ const { buildGarden } = await import('../src/nest/build-garden.ts')
 const { allowsPickThrough, canPassPickBlocker } = await import('../src/nest/scene.ts')
 process.on('exit', restore)
 
-test('floor window is removed and snow panorama is available for the bedside window', () => {
+test('bedside panorama has distinct day and moonlit snow textures', async () => {
   const room = buildRoom()
   const picture = room.group.getObjectByName('nest-room-picture-window')
   assert.equal(picture, undefined)
-  assert.ok(room.group.userData.bedsideMountainTexture?.isTexture)
+  const day = room.group.userData.bedsideMountainTexture
+  const night = room.group.userData.bedsideMountainNightTexture
+  assert.ok(day?.isTexture)
+  assert.ok(night?.isTexture)
+  assert.notEqual(day, night)
+  day.dispose()
+  night.dispose()
+
+  const { paintBedsideLandscape } = await import('../src/nest/bedside-landscape.ts')
+  const sky = (nightMode) => {
+    const noop = () => {}
+    const colors = []
+    const ctx = new Proxy({
+      fillStyle: '',
+      createLinearGradient: () => ({ addColorStop: (offset, color) => colors.push({ offset, color }) }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      fillRect: () => {},
+    }, { get: (target, key) => key in target ? target[key] : noop })
+    paintBedsideLandscape(ctx, 100, 100, nightMode)
+    return colors
+  }
+  assert.equal(sky(false)[0].color, '#609cc8')
+  assert.equal(sky(true)[0].color, '#122741')
 })
 
 test('the whole indoor door is clickable, including the lower panel and knob', () => {
@@ -29,6 +53,18 @@ test('the whole indoor door is clickable, including the lower panel and knob', (
     const hit = ray.intersectObject(room.enclosure, true)[0]
     assert.equal(hit?.object.userData.kind, 'door')
   }
+})
+
+test('porch planters block outdoor walking without closing the center path', () => {
+  const house = buildHouse()
+  const camera = new THREE.PerspectiveCamera(36, 1.6, 0.1, 100)
+  const controls = new OrbitControls(camera)
+  const walk = new RoomWalkthrough(camera, controls, [], house.garden.obstacles)
+  walk.enter('garden')
+  assert.equal(walk.canStand(-0.43, 1.3), false)
+  assert.equal(walk.canStand(0.43, 1.3), false)
+  assert.equal(walk.canStand(0, 1.3), true)
+  walk.dispose()
 })
 
 test('swing seat hangs from a pivot so it can actually swing', () => {

@@ -3,7 +3,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
 import HubView from '@/views/HubView.vue'
-import { resolveProfile } from '@/composables/useSiteConfig'
+import { pageMetadata } from '@/lib/site-metadata'
+import { applyMetadata } from '@/lib/seo'
 
 // 首屏只带 Hub 与个人主页，其余页面按需加载，悬停链接时预取
 const lazyViews = {
@@ -123,7 +124,5 @@ export const router = createRouter({
 // 个人主页按实例设置标题；共同主页用 meta.title
 router.afterEach((to, from) => {
   if (to.path === from.path) return
-  document.title = to.meta.title
-    ? String(to.meta.title)
-    : resolveProfile(to.meta.profile).title
+  applyMetadata(pageMetadata(to.path))
 })

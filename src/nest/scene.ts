@@ -10,7 +10,7 @@ import { batchStaticMeshes } from './batch-static.ts'
 import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree' | 'birdbath' | 'plant'
 export type NestMode = 'overview' | 'walk'
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
@@ -59,7 +59,7 @@ export function canPassPickBlocker(
   return blockerDistance < targetDistance && allowsPickThrough(object, kind)
 }
 
-const ACTIVITY_KEYS = ['cat', 'fire', 'yarn', 'art', 'tea', 'chime', 'swing', 'tree'] as const
+const ACTIVITY_KEYS = ['cat', 'fire', 'yarn', 'art', 'tea', 'chime', 'swing', 'tree', 'birdbath', 'plant'] as const
 
 export class NestScene {
   phase: NestPhase = 'far'
@@ -75,6 +75,9 @@ export class NestScene {
   private house: ReturnType<typeof buildHouse>
   private courtyardFitPoints: THREE.Vector3[] = []
   private room: ReturnType<typeof buildRoom>
+  private bedsideWindow!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+  private bedsideDayTexture!: THREE.CanvasTexture
+  private bedsideNightTexture!: THREE.CanvasTexture
   private decor: ReturnType<typeof buildRoomDecor>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
@@ -99,7 +102,7 @@ export class NestScene {
   private pointerStart: { id: number; x: number; y: number; moved: boolean } | null = null
   private pointerPending: { x: number; y: number } | null = null
   private pickFrame = 0
-  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0, tree: 0 }
+  private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0, tree: 0, birdbath: 0, plant: 0 }
   /** 秋千摆动相位：独立累加，不能从剩余时间反推（续期时会把相位瞬跳归零） */
   private swingPhase = 0
   /** 复用的时钟 Date：帧循环里 new Date() 每帧两次纯属浪费 */
@@ -182,7 +185,11 @@ export class NestScene {
     bedsideWindow.material.map?.dispose()
     bedsideWindow.material.map = this.room.group.userData.bedsideMountainTexture
     bedsideWindow.material.needsUpdate = true
+    this.bedsideWindow = bedsideWindow
+    this.bedsideDayTexture = this.room.group.userData.bedsideMountainTexture
+    this.bedsideNightTexture = this.room.group.userData.bedsideMountainNightTexture
     delete this.room.group.userData.bedsideMountainTexture
+    delete this.room.group.userData.bedsideMountainNightTexture
     this.decor.roomWarm.shadow.autoUpdate = false
     this.room.group.add(this.decor.group)
     this.scene.add(this.house.group, this.room.group)
@@ -498,7 +505,7 @@ export class NestScene {
 
 activate(kind: NestInteraction): void {
     // 户外交互
-    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench' || kind === 'tree') {
+    if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench' || kind === 'tree' || kind === 'birdbath') {
       if (this.transition) return
       if (this.view !== 'far') {
         // 室内点户外物件：先走出房间到花园，落地后执行原交互（不再静默无反应）
@@ -524,6 +531,15 @@ activate(kind: NestInteraction): void {
         // 摆动中再次点击只续期不归零相位，避免座椅瞬间跳变
       this.activity.swing = this.reducedMotion ? 0 : Math.max(this.activity.swing, SWING_DURATION)
         this.feedback = '在秋千上轻轻摇晃'
+        this.feedbackTime = 2.8
+        this.emitState()
+        this.requestRender()
+        return
+      }
+      if (kind === 'birdbath') {
+        // 小鸟扑棱翅膀、低头喝水，水面泛起涟漪；停不下来时也不硬撑动画
+        this.activity.birdbath = this.reducedMotion ? 0 : 2.6
+        this.feedback = '小鸟扑棱着翅膀来喝水'
         this.feedbackTime = 2.8
         this.emitState()
         this.requestRender()
@@ -611,6 +627,11 @@ activate(kind: NestInteraction): void {
       const feedReactions = ['猫咪吃得香喷喷', '小猫咪一边吃一边满足地叫', '猫咪摇着尾巴享受食物']
       this.feedback = feedReactions[Math.floor(Math.random() * feedReactions.length)]!
       this.catInteractionMood = 'calm'
+    }
+    if (kind === 'plant') {
+      this.activity.plant = this.reducedMotion ? 0 : 2.2
+      this.feedback = '给绿萝浇了点水'
+      this.feedbackTime = 2.8
     }
     if (kind === 'art') this.activity.art = 1.2
     if (kind === 'tea' && this.activity.tea === 0) this.activity.tea = 3.2
@@ -943,6 +964,34 @@ activate(kind: NestInteraction): void {
       for (const crown of this.house.treeCrowns) crown.rotation.z = 0
       this.shadowsDirty = true
     }
+    // 鸟浴盆：小鸟扑棱翅膀 + 低头喝水，水面涟漪从中心扩散淡出
+    const bathProgress = 1 - this.activity.birdbath / 2.6
+    const bathActive = motion && this.activity.birdbath > 0
+    this.house.garden.birds.forEach((bird, index) => {
+      const flap = bathActive
+        ? Math.sin(bathProgress * Math.PI * 9 + index * 1.7) * 0.55 * Math.sin(bathProgress * Math.PI)
+        : 0
+      bird.wings.forEach((wing) => {
+        wing.rotation.z = Number(wing.userData.restZ) + flap * Number(wing.userData.side)
+      })
+      bird.head.rotation.x = bathActive
+        ? -0.55 * Math.max(0, Math.sin(bathProgress * Math.PI * 4 + index * 2.1)) * Math.sin(bathProgress * Math.PI)
+        : 0
+      bird.group.position.y = Number(bird.group.userData.restY)
+        + (bathActive ? Math.abs(Math.sin(bathProgress * Math.PI * 6 + index)) * 0.012 : 0)
+    })
+    const ripple = this.house.garden.birdbathRipple
+    if (bathActive) {
+      // 一圈涟漪从盆心扩到盆沿再淡掉，循环两次
+      const p = (bathProgress * 1.6) % 1
+      ripple.scale.setScalar(0.34 + p * 0.72)
+      ripple.material.opacity = 0.5 * (1 - p)
+      ripple.visible = true
+    } else if (ripple.visible) {
+      ripple.visible = false
+      ripple.material.opacity = 0
+      ripple.scale.setScalar(1)
+    }
     this.house.smoke.forEach((sprite) => {
       const offset = Number(sprite.userData.phase ?? 0)
       const p = (t / 6 + offset) % 1
@@ -995,6 +1044,11 @@ activate(kind: NestInteraction): void {
     // 每帧一次小分配可接受：视觉回归靠覆写 Date 构造器冻结光照时段，这里不能用 Date.now() 绕过
     this.clockDate = new Date()
     const timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
+    const windowMap = timeOfDay.daylight > 0.35 ? this.bedsideDayTexture : this.bedsideNightTexture
+    if (windowMap && this.bedsideWindow.material.map !== windowMap) {
+      this.bedsideWindow.material.map = windowMap
+      this.bedsideWindow.material.needsUpdate = true
+    }
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     if (this.view === 'far') {
       const brightness = 0.6 + timeOfDay.daylight * 0.65
@@ -1060,9 +1114,16 @@ activate(kind: NestInteraction): void {
       if (this.artwork.rotation.z !== artTurn) this.shadowsDirty = true
       this.artwork.rotation.z = artTurn
     }
+    // 浇水：叶尖慢慢抬起再回落，像刚喝饱水的样子；平时保留原来的轻摆
+    const plantProgress = 1 - this.activity.plant / 2.2
+    const plantLift = motion && this.activity.plant > 0
+      ? Math.sin(THREE.MathUtils.clamp(plantProgress, 0, 1) * Math.PI) * 0.1
+      : 0
     this.decor.leaves.forEach((leaf, index) => {
       leaf.userData.restZ ??= leaf.rotation.z
-      leaf.rotation.z = Number(leaf.userData.restZ) + (motion ? Math.sin(t * 0.8 + index) * 0.025 : 0)
+      leaf.rotation.z = Number(leaf.userData.restZ)
+        + (motion ? Math.sin(t * 0.8 + index) * 0.025 : 0)
+        + plantLift * (index === 1 ? 1 : 0.6)
     })
     this.decor.dust.visible = motion
     this.decor.dust.rotation.y = t * 0.012
@@ -1180,6 +1241,8 @@ activate(kind: NestInteraction): void {
       if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose()
     })
     this.decor.tvMaps.forEach((texture) => textures.add(texture))
+    textures.add(this.bedsideDayTexture)
+    textures.add(this.bedsideNightTexture)
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((material) => material.dispose())
     textures.forEach((texture) => texture.dispose())

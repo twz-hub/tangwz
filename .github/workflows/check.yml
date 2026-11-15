@@ -1,0 +1,32 @@
+name: Site checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+        env:
+          VITE_API_BASE: https://srv.tangwz.cn
+      - run: npm run db:init
+      - run: npm run test:browser
+        env:
+          VITE_API_BASE: http://127.0.0.1:8787
+      - run: npm run test:visual
+        env:
+          VITE_API_BASE: http://127.0.0.1:8787
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: site-check-evidence
+          path: |
+            output/
+            tests/visual/current/
+          retention-days: 14

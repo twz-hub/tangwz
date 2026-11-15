@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { createBedsideLandscape } from './bedside-landscape.ts'
 import { buildCat, type CatQuality } from './build-cat.ts'
 import {
   box,
@@ -189,24 +190,6 @@ enclosure.traverse((object) => {
     new RoundedBoxGeometry(3.35, 0.035, 3.1, 3, 0.015),
     new THREE.MeshStandardMaterial({ map: rugMap, roughness: 1 }),
   )
-  function paintSnowPeaks(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const polygon = (color: string, points: number[][]) => {
-      ctx.fillStyle = color
-      ctx.beginPath()
-      points.forEach(([x, y], i) => i ? ctx.lineTo(x! * w, y! * h) : ctx.moveTo(x! * w, y! * h))
-      ctx.closePath()
-      ctx.fill()
-    }
-    // Broad snowfields and fractured shaded ridges read clearly through the window.
-    for (const [peak, height, width] of [[0.17, 0.35, 0.3], [0.78, 0.29, 0.38], [0.46, 0.13, 0.4]]) {
-      const x = peak!, y = height!, r = width!
-      polygon('#4f6478', [[x-r,1],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r,1]])
-      polygon('#f7fbff', [[x-r*0.65,y+0.48],[x-r*0.42,y+0.28],[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.35,y+0.37]])
-      polygon('#8fadc8', [[x,y],[x+r*0.35,y+0.23],[x+r*0.62,y+0.48],[x+r*0.26,y+0.36],[x+r*0.13,y+0.52],[x+r*0.04,y+0.24]])
-      polygon('#e5eff7', [[x-r*0.08,y+0.35],[x-r*0.25,y+0.48],[x-r*0.56,0.93],[x-r*0.28,0.75]])
-    }
-    polygon('#405f68', [[0,0.91],[0.14,0.84],[0.31,0.92],[0.55,0.85],[0.8,0.93],[1,0.83],[1,1],[0,1]])
-  }
   rug.position.set(-0.86, 0.025, 0.35)
   rug.receiveShadow = true
   g.add(rug)
@@ -590,17 +573,9 @@ enclosure.traverse((object) => {
   g.add(bed)
 
   // Snow panorama for the existing bedside window.
-  const mountainCanvas = makeCanvasTexture((ctx, w, h) => {
-    const sky = ctx.createLinearGradient(0, 0, 0, h)
-    sky.addColorStop(0, '#5f9fd6')
-    sky.addColorStop(0.55, '#a9d2ee')
-    sky.addColorStop(1, '#e4f1f8')
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, w, h)
-    paintSnowPeaks(ctx, w, h)
-  }, 1024, 1024)
-
-  g.userData.bedsideMountainTexture = mountainCanvas
+  const landscape = createBedsideLandscape()
+  g.userData.bedsideMountainTexture = landscape.day
+  g.userData.bedsideMountainNightTexture = landscape.night
 
   const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
   nightstand.position.set(3.7, 0.24, -2.55)

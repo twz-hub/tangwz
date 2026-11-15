@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-11-11 (Asia/Shanghai)
+Status checked: 2026-11-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -30,20 +30,58 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] Update `DEPLOYMENT_REVIEW.md` and `README.md` with verified deployment IDs, migration state, and any remaining production work.
   - Evidence 2026-11-11: DEPLOYMENT_REVIEW.md 新增 2026-11-11 节（Pages/Worker 版本 ID、迁移状态、备份演练、遗留事项）。
 - [ ] Configure and verify the Cloudflare redirect from `https://tangwz.cn/*` to `https://www.tangwz.cn/*`, preserving paths and query strings. Confirm apex DNS and HTTPS first.
-  - Blocked: 需 CF 面板 Rules → Redirect Rules 手动配置（wrangler OAuth 无 rulesets 权限）；由用户在面板操作后回填验证结果。
+  - Progress 2026-11-15: apex A/AAAA、Cloudflare NS 与 HTTPS 已实测正常。生产 Redirect Rule 尚未配置；本轮按用户要求不部署、不改 Cloudflare 外部规则，因此保留待办。
 
 ## P2: Reliability and Follow-up
+
+- [x] 优化小窝床头雪山并完成本轮视觉验收。
+  - Evidence 2026-11-14: 新增昼/夜两张窗景纹理，按小窝现有 `gardenTime` 的连续日照在低于 0.35 时切换夜景；未改变全站背景时段。隔离 headless Edge/CDP 实拍确认 12:00 天空像素 `[97,157,201,255]`、22:00 `[19,40,66,255]`，床头窗口日夜雪峰均可辨认。猫咪实际正面、侧面、近景机位均完成，控制台 error/warning 为空；所有查看图先压缩并复核为可解码 JPEG，45–70KB。
+- [x] 补齐小窝视觉回归的漫游稳定等待条件。
+  - Evidence 2026-11-14: `scripts/act-walk.mjs` 等待 `phase=inside`、`mode=walk`、无 transition 且画布 opacity 恢复后再截图；更新仅 `room-walk` 夜景基线。`npm run test:visual` 六机位全过，差异 0.66%–1.28%。
 
 - [x] Establish a recurring D1 backup and perform a restore drill against a local or temporary database.
   - Evidence 2026-11-11: 首次演练通过（导出 63.7KB → 内存库重建 → 行数对账一致）。常态化建议：每月导出一次到 `.tmp/db-backup/`（或用户网盘），季度做一次恢复演练；自动化属新任务需另行授权。
 - [ ] Add privacy-conscious production error monitoring for Worker 5xx responses, key API failures, and frontend uncaught errors; do not log tokens or private content.
-  - Progress 2026-11-11: Worker 侧已完成——`observability.enabled=true` 上线（500 堆栈可在 CF 控制台查看），错误信封不泄露内部信息（测试覆盖）。**剩余**：前端未捕获错误的上报端点与采样策略评估（需选定方案后再勾）。
+  - Progress 2026-11-15: 当前本地批次已有 `/api/telemetry` 接收端、来源白名单/体积上限/速率限制、匿名字段清洗、DNT/GPC 与私密路由抑制、客户端去重和限流、10% Web Vitals 采样；单测覆盖隐私与拒绝分支。Worker/Pages 本轮未部署，生产链路验证仍待授权发布后完成。
 - [x] Review token handling, upload validation, public write rate limits, keyboard navigation, and `prefers-reduced-motion` behavior.
   - Evidence 2026-11-11: 夜间全量审读确认——timing-safe 令牌比较、上传白名单+SHA-256 去重+4MB 上限、留言 60s/IP 原子频控、键盘导航与焦点管理、reduced-motion 全覆盖（测试与代码双重验证）。
 - [x] Measure production loading on desktop and mobile before deciding whether to re-encode the wallpaper videos; compare transfer size and visual quality.
   - Decision 2026-11-11: 两段背景各 ~1.4-1.5MB（HTTP 状态 200、Accept-Ranges 支持断点续传、_headers 7 天边缘缓存）；移动首屏只拉当季一段+poster。结论：**维持现状不再重编码**——画质/体积平衡已是当前素材最优，进一步压缩需重录素材源。
 - [x] Record the commit, Pages deployment, Worker version, migration state, and rollback steps for each release.
   - Evidence 2026-11-11: 见 DEPLOYMENT_REVIEW.md 2026-11-11 节。回滚步骤：`npx wrangler pages rollback`（Pages）与 `npx wrangler versions rollback`（Worker）可回退到上一版本 ID；D1 回滚用最近备份 SQL 重建后按需导回。
+
+## Nest Agent 1: Image Review and Loading (2026-11-13)
+
+- [x] Guard model-review images against the gateway's 1 MiB limit while preserving original screenshots.
+  - Evidence: `npm run image:prepare -- <image>` writes a decodable JPEG no larger than 750,000 bytes. The reported 1,254,064-byte `output/ego-home-desktop.png` produced a 55,472-byte review image. Both Nest capture scripts generate review copies; PNG pixel comparisons are unchanged. Four image tests pass, including source-alias protection and EXIF orientation.
+- [x] Verify the existing cat pre-bake assets and runtime loading before implementing further pre-generation work.
+  - Evidence: all three assets match the current model; browser checks observed HTTP 200 and cache hits for desktop high/mobile medium, nonblank canvases and no page errors. Local Node high-quality cat construction medians: 2702.92 ms generated vs 159.68 ms pre-baked, three samples per path, excluding browser rendering and network transfer. Existing implementation retained.
+- [x] Validate the image guard and screenshot integration locally.
+  - Evidence: `npm run check` passed 126 tests, type checks, build, resource integrity and performance budgets during this pass. The single-shot CLI produced a 260,042-byte PNG and 25,228-byte JPEG with no console errors and closed its Nest target. Detailed evidence: `docs/NEST_AGENT1_VERIFICATION.md`.
+- [x] 补齐虚拟猫咪姿态残留与资源回收的回归测试。
+  - Evidence 2026-11-15: `tests/nest-cat-pose.test.mjs` 覆盖 groom/stretch/lookAround/sleep/play/idle 的全部切换组合——每个行为都显式写全 `head.rotation.x/y` 与耳朵角度，睡眠只叠加收窄眼睛、不覆写眨眼尺度；`src/nest/resource-manager.ts` 的 `track()` 已覆盖 Sprite/Points，标记光点与尘埃粒子的释放有回归测试。`npm test` 127 项全过。
+- [x] 细化室内绿植建模并修掉陶盆土面的 z-fighting。
+  - Evidence 2026-11-15: 原 `potRim` 实心圆柱顶盖与土面 `CircleGeometry` 同在 y=0.344，共面导致俯视时土面碎成放射状楔形；改为 TorusGeometry 卷边盆沿 + 薄圆柱土面（顶面与盆盖差 4mm 以上）。叶片由拉长的球体改为贝塞尔轮廓挤出的 6 片放射状叶（基部收窄、中段最宽、尖端收尖），叶柄与中心茎节补齐；浇水交互依赖的 `leaves` 基准角度与 `userData.dynamic` 不变。CDP 实拍（1100×780、固定 11:20 白昼）复核，`consoleErrors: []`。绿植几何变化使室内三机位基线重录，`npm run test:visual` 复跑全过（0.00%–2.35%）。
+- [x] Review the `room-walk` visual baseline difference in the visual-work task.
+  - Evidence: the six-shot run during this pass reported five passing views and `room-walk` at 4.00% vs its 3.5% tolerance. Baselines and tolerances were not changed. Scene edits were happening concurrently; this is a point-in-time result, not a final acceptance of later scene changes.
+  - Resolution 2026-11-15: 复测 1.12%–2.35%（容差 3.5%）稳定在容差内；绿植改动后已重录 `room-walk` 基线，复跑 2.35%，确认早前的 4.00% 是场景编辑并发时的瞬时读数。
+
+## Code Review Findings (2026-11-15, for Codex)
+
+2026-11-15 对未提交批次（遥测 / SEO 中间件 / 床头雪山 / CI+备份）全量审查 + 实测（127 测试、/api/telemetry 全分支、Pages 中间件、Playwright 26/26、视觉回归六机位、ego 真实浏览器走查）后的遗留项。**无 P0，不阻塞提交**；以下按优先级排序，修复后各自附验证方式。
+
+- [x] P1 `tools/run-backup.ps1` 首次运行先创建日志目录。
+  - Evidence 2026-11-15: 增加显式 `-BackupDirectory` 覆盖用于隔离验证；缺失目录在 `Start-Process` 创建重定向目标之前创建，使用临时目录以 `--due` 运行通过。
+- [x] P1 凭据轮换成功验证后清除明文中转文件。
+  - Evidence 2026-11-15: `credential-handoff.mjs` 仅在全部旧/新凭据状态验证成功后删除文件，失败时保留并提示恢复路径；单测验证成功删除、失败保留。当前中转文件中的三个新值与 `.dev.vars` 一致且线上均为 200，已删除；旧 `.disabled` 文件两个值线上均为 401 后删除。备份 SQL 保留逻辑未改。
+- [x] P1 门廊花盆加入户外漫游碰撞。
+  - Evidence 2026-11-15: 两个花盆各加入窄 Box3；测试验证盆位阻挡且中央门前通道可通过。
+- [x] P2 统一 NestView 鸟浴盆按钮无障碍名与 tooltip 为"小鸟饮水"。
+  - Evidence 2026-11-15: 补充 Playwright 断言验证可访问名称及 tooltip 一致。
+- [x] P2 删除未使用的 `leaf.userData.baseRotation`。
+  - Evidence 2026-11-15: 仓库内无消费者引用；动画继续使用现有动态角度字段。
+
+已排查的假警报（勿当 bug 修）：博客列表"1970年1月1日"来自本地测试数据 created_at=1000/2000/3000（非 0），按 11-11 约定（只隐藏空/0）属忠实渲染。
 
 ## Notes
 

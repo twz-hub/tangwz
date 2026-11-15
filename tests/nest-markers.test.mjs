@@ -32,6 +32,9 @@ function collectMarkers() {
   collect(decor.fireHit, [0, 0.34, 0])
   collect(house.chime, [0, 0.3, 0])
   collect(house.porchLantern, [0, 0.28, 0])
+  const birdbath = house.garden.group.getObjectByName('nest-birdbath')
+  if (birdbath) collect(birdbath, [0, 0.95, 0])
+  collect(decor.plant, [0, 0.62, 0])
   return byKind
 }
 
@@ -39,7 +42,7 @@ test('the marker collector finds every interactive kind exactly once', () => {
   const markers = collectMarkers()
   assert.deepEqual(
     [...markers.keys()].sort(),
-    ['cat', 'chime', 'fire', 'gardenLight', 'lamp', 'tv'],
+    ['birdbath', 'cat', 'chime', 'fire', 'gardenLight', 'lamp', 'plant', 'tv'],
   )
 })
 
@@ -64,6 +67,15 @@ test('the porch lantern contributes a garden light marker', () => {
   const lamp = markers.get('gardenLight')
   assert.ok(lamp)
   assert.equal(lamp.anchor.userData.kind, 'gardenLight')
+})
+
+test('the birdbath and the indoor plant each contribute one marker', () => {
+  const markers = collectMarkers()
+  assert.equal(markers.get('birdbath')?.anchor.name, 'nest-birdbath')
+  const plant = markers.get('plant')
+  assert.equal(plant?.anchor.userData.kind, 'plant')
+  // 锚点可以是盆、接水盘或叶子，但必须真的长在室内绿植那一组上
+  assert.equal(plant?.anchor.parent?.name, 'nest-room-plant')
 })
 
 test('a marker anchor resolves to a finite world position', () => {

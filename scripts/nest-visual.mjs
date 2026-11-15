@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawn } from 'node:child_process'
+import { prepareImageForModel } from './prepare-image-for-model.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -44,6 +44,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** 找到 dev server 的端口。 */
 async function findPort() {
+  if (process.env.VISUAL_BASE) return new URL(process.env.VISUAL_BASE).port
   for (const port of [5173, 5174, 5175, 5176, 5177, 5178]) {
     try {
       const res = await fetch(`http://localhost:${port}/nest`, { method: 'HEAD' })
@@ -56,7 +57,8 @@ async function findPort() {
 /** 调 CDP 截图，返回 PNG buffer。 */
 async function capture(url, actionFile, waitMs) {
   const { default: WebSocket } = await import('ws')
-  const target = await (await fetch(`http://localhost:9222/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json()
+  const cdp = `http://127.0.0.1:${process.env.CDP_PORT || '9222'}`
+  const target = await (await fetch(`${cdp}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json()
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
     ws.once('open', resolve)
@@ -106,6 +108,15 @@ async function capture(url, actionFile, waitMs) {
     })()`,
   })
   await send('Page.navigate', { url })
+  const deadline = Date.now() + 60000
+  let ready = false
+  while (Date.now() < deadline) {
+    const state = await send('Runtime.evaluate', { expression: 'Boolean(window.__nest)', returnByValue: true }).catch(() => null)
+    if (state?.result?.value) { ready = true; break }
+    await sleep(300)
+  }
+  if (!ready) throw new Error('Nest scene did not become ready within 60 seconds')
+  // Lighting converges more slowly than the ready hook and camera transition.
   await sleep(waitMs)
 
   // 冻结算法的动画元素。炊烟、萤火虫、串灯闪烁都是按时间变化的，
@@ -153,6 +164,7 @@ async function capture(url, actionFile, waitMs) {
   await sleep(300)
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   ws.close()
+  await fetch(`${cdp}/json/close/${target.id}`).catch(() => {})
   return Buffer.from(shot.data, 'base64')
 }
 
@@ -191,7 +203,7 @@ async function diffRatio(aPath, bPath) {
 
 async function main() {
   const port = await findPort()
-  const url = `http://localhost:${port}/nest`
+  const url = `${process.env.VISUAL_BASE || `http://127.0.0.1:${port}`}/nest`
   fs.mkdirSync(BASELINE, { recursive: true })
   fs.mkdirSync(CURRENT, { recursive: true })
 
@@ -204,9 +216,12 @@ async function main() {
     const png = await capture(url, shot.act, shot.wait)
     const currentPath = path.join(CURRENT, `${shot.name}.png`)
     fs.writeFileSync(currentPath, png)
+    const reviewImage = await prepareImageForModel(currentPath)
+    console.log(`[图片] ${shot.name} 模型查看版 ${reviewImage.bytes} bytes: ${reviewImage.path}`)
 
     const baselinePath = path.join(BASELINE, `${shot.name}.png`)
-    if (UPDATE || !fs.existsSync(baselinePath)) {
+    if (!UPDATE && !fs.existsSync(baselinePath)) throw new Error(`Missing baseline: ${baselinePath}; inspect before --update`)
+    if (UPDATE) {
       fs.copyFileSync(currentPath, baselinePath)
       console.log(`[基线] ${shot.name} 已${UPDATE ? '更新' : '创建'}`)
       continue

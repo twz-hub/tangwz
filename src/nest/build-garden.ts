@@ -11,6 +11,14 @@ export interface GardenScene {
   obstacles: THREE.Box3[]
   /** 秋千座椅与吊链的摆动枢轴（位于横梁高度）。 */
   swingPivot: THREE.Group
+  /** 鸟浴盆的水面涟漪，交互时扩散淡出。 */
+  birdbathRipple: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>
+  /** 停在盆沿上的小鸟；翅膀与头单独留着做动画。 */
+  birds: Array<{
+    group: THREE.Group
+    head: THREE.Mesh
+    wings: THREE.Mesh[]
+  }>
 }
 
 /** Ground level stays at -1 so the cottage, paths and planting share one surface. */
@@ -359,5 +367,113 @@ export function buildGarden(): GardenScene {
     if (obj instanceof THREE.Mesh && !obj.userData.hitTestOnly) obj.castShadow = obj.receiveShadow = true
   })
 
-  return { group, lamps, lights, lightPools, obstacles, swingPivot }
+  // 鸟浴盆：石柱托起浅水盆，盆沿停两只小鸟。放在院子右前方，
+  // 从庭院默认视角一眼就能看见，也是"更温馨"的那类小物件。
+  const birdbath = new THREE.Group()
+  birdbath.name = 'nest-birdbath'
+  birdbath.position.set(0.98, -1, 2.62)
+  birdbath.userData = { interactive: true, kind: 'birdbath' }
+  group.add(birdbath)
+  addObstacle(birdbath.position.x, birdbath.position.z, 0.34, 0.34)
+
+  const bathBase = add(new THREE.CylinderGeometry(0.17, 0.21, 0.075, 20), stone, 0, 0.038, 0, birdbath)
+  bathBase.name = 'nest-birdbath-foot'
+  add(new THREE.CylinderGeometry(0.115, 0.155, 0.05, 20), stone, 0, 0.098, 0, birdbath)
+  add(new THREE.CylinderGeometry(0.055, 0.078, 0.42, 16), stone, 0, 0.32, 0, birdbath)
+  add(new THREE.CylinderGeometry(0.088, 0.088, 0.032, 16), stone, 0, 0.545, 0, birdbath)
+  const basinProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.1, 0.012),
+    new THREE.Vector2(0.22, 0.05),
+    new THREE.Vector2(0.29, 0.1),
+    new THREE.Vector2(0.305, 0.13),
+    new THREE.Vector2(0.283, 0.136),
+    new THREE.Vector2(0.268, 0.108),
+    new THREE.Vector2(0.2, 0.062),
+    new THREE.Vector2(0.09, 0.03),
+    new THREE.Vector2(0, 0.026),
+  ]
+  const basin = new THREE.Mesh(new THREE.LatheGeometry(basinProfile, 32), stone)
+  basin.position.y = 0.55
+  basin.castShadow = basin.receiveShadow = true
+  birdbath.add(basin)
+  const water = new THREE.Mesh(
+    new THREE.CircleGeometry(0.245, 32),
+    new THREE.MeshStandardMaterial({
+      color: 0x9dc3c6, roughness: 0.12, metalness: 0.16, transparent: true, opacity: 0.86,
+    }),
+  )
+  water.rotation.x = -Math.PI / 2
+  water.position.y = 0.628
+  water.userData = { interactive: true, kind: 'birdbath' }
+  birdbath.add(water)
+
+  // 涟漪：一圈细环，交互时从水面中心扩出去并淡掉。
+  const birdbathRipple = new THREE.Mesh(
+    new THREE.RingGeometry(0.2, 0.245, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0xdfeef0, transparent: true, opacity: 0, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    }),
+  )
+  birdbathRipple.rotation.x = -Math.PI / 2
+  birdbathRipple.position.y = 0.634
+  birdbathRipple.renderOrder = 2
+  birdbathRipple.visible = false
+  birdbathRipple.raycast = () => {}
+  birdbath.add(birdbathRipple)
+
+  // 小鸟：身体 + 头 + 喙 + 尾羽 + 两片翅膀。翅膀挂在肩点，
+  // 交互时绕 z 轴扑棱；不交互时回到收拢角度。
+  const feather = material(0x8b6f63, 0.86)
+  const featherLight = material(0xd6c6ae, 0.9)
+  const beakMat = material(0xc79a5a, 0.6)
+  const birds: GardenScene['birds'] = []
+  for (const [angle, color] of [[2.5, feather], [0.5, featherLight]] as const) {
+    const bird = new THREE.Group()
+    // 停在盆沿上：盆沿顶面在 y=0.682（半径 0.27 左右），小鸟站在上面而不是泡在水里
+    bird.position.set(Math.cos(angle) * 0.275, 0.682, Math.sin(angle) * 0.275)
+    bird.rotation.y = -angle + Math.PI / 2
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), color)
+    body.scale.set(1, 0.86, 1.3)
+    body.position.y = 0.052
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), color)
+    head.position.set(0, 0.104, 0.048)
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.038, 8), beakMat)
+    beak.position.set(0, 0.098, 0.086)
+    beak.rotation.x = Math.PI / 2
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.07, 6), color)
+    tail.position.set(0, 0.048, -0.078)
+    tail.rotation.x = -1.9
+    tail.scale.set(1, 1, 0.35)
+    const wings: THREE.Mesh[] = []
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), color)
+      wing.scale.set(0.34, 0.72, 1.05)
+      wing.position.set(side * 0.042, 0.055, 0.004)
+      wing.rotation.z = side * 0.18
+      wing.userData.restZ = side * 0.18
+      wing.userData.side = side
+      wings.push(wing)
+      bird.add(wing)
+    }
+    bird.add(body, head, beak, tail)
+    bird.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true
+        obj.userData = { ...obj.userData, interactive: true, kind: 'birdbath' }
+      }
+    })
+    bird.userData = { dynamic: true, restY: bird.position.y }
+    birdbath.add(bird)
+    birds.push({ group: bird, head, wings })
+  }
+  birdbath.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.userData = { ...obj.userData, interactive: true, kind: 'birdbath' }
+  })
+  // 水面与涟漪每帧都要改，必须留在静态批之外；盆身可以并批。
+  water.userData.dynamic = true
+  birdbathRipple.userData.dynamic = true
+
+  return { group, lamps, lights, lightPools, obstacles, swingPivot, birdbathRipple, birds }
 }

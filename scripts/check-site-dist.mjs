@@ -34,6 +34,20 @@ function scanFile(path) {
 }
 
 const html = readFileSync(join(root, 'index.html'), 'utf8')
+const manifestPath = join(root, '.vite/manifest.json')
+if (existsSync(manifestPath)) {
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const visited = new Set()
+  function visit(key) {
+    if (visited.has(key)) return
+    visited.add(key)
+    const item = manifest[key]
+    if (!item) throw new Error(`Missing manifest entry: ${key}`)
+    for (const file of [item.file, ...(item.css ?? []), ...(item.assets ?? [])]) refs.add(`/${file}`)
+    for (const dependency of [...(item.imports ?? []), ...(item.dynamicImports ?? [])]) visit(dependency)
+  }
+  for (const [key, item] of Object.entries(manifest)) if (item.isEntry) visit(key)
+}
 // 路径里允许 @：字体回退成 /node_modules/@fontsource/... 时必须照常报 MISS，而不是被正则跳过
 for (const match of html.matchAll(/(?:src|href)="(\/[^"<>]+?)"/g)) {
   refs.add(match[1])

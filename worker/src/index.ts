@@ -39,6 +39,8 @@
  *   DELETE /api/guestbook/:id      管理令牌清理
  */
 
+import { receiveTelemetry } from './telemetry.ts'
+
 export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
 interface R2Like {
   put(
@@ -65,6 +67,7 @@ interface Env {
   IMAGES?: R2Like
   /** 图床公开访问域名，如 https://img.tangwz.cn */
   PUBLIC_IMG_BASE?: string
+  TELEMETRY_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> }
 }
 
 type CoupleAuthor = 'tangwz' | 'lixq'
@@ -393,6 +396,9 @@ export default {
     const path = url.pathname
 
     try {
+    if (path === '/api/telemetry' && request.method === 'POST') {
+      return await receiveTelemetry(request, env.ALLOWED_ORIGINS ?? '', env.TELEMETRY_LIMITER)
+    }
     // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 5 分钟） ----------
     if (path === '/sitemap.xml' && request.method === 'GET') {
       const cacheKey = new Request(`${url.origin}/sitemap.xml`, { method: 'GET' })
@@ -405,7 +411,7 @@ export default {
 
       const base = 'https://www.tangwz.cn'
       const today = new Date().toISOString().slice(0, 10)
-      const staticPaths = ['', '/tangwz', '/lixq', '/love', '/nest', '/blog', '/guestbook', '/todos', '/about']
+      const staticPaths = ['', '/tangwz', '/lixq', '/love', '/nest', '/blog', '/guestbook', '/about']
       const items = [
         ...staticPaths.map((p) =>
           `  <url><loc>${base}${p || '/'}</loc><lastmod>${today}</lastmod><priority>${p === '' ? '1.0' : '0.8'}</priority></url>`,

@@ -27,6 +27,8 @@ export interface RoomDecor {
   tvLight: THREE.PointLight
   lampLight: THREE.PointLight
   lampShade: THREE.Mesh
+  /** 室内绿植（带浇水壶），交互标记挂在它身上。 */
+  plant: THREE.Group
   roomWarm: THREE.PointLight
   curtains: THREE.Group[]
   hourHand: THREE.Mesh
@@ -625,29 +627,104 @@ export function buildRoomDecor(): RoomDecor {
   lamp.add(lampHit)
   g.add(lamp)
 
+  // 绿植：陶盆 + 接水盘 + 一圈向外张开的叶片。叶子单独记下静止角度，
+  // 浇水（kind: plant）时由主循环把叶尖扶正、微微鼓起来。
   const plant = new THREE.Group()
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.16, 0.34, 20), mat(0xc2bba5, 0.96))
+  plant.name = 'nest-room-plant'
+  const clay = mat(0xb5907a, 0.95)
+  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.178, 0.026, 20), clay)
+  saucer.position.y = 0.013
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.16, 0.34, 20), clay)
   pot.position.y = 0.17
-  const soil = new THREE.Mesh(new THREE.CircleGeometry(0.18, 20), mat(0x514b3e))
-  soil.rotation.x = -Math.PI / 2
-  soil.position.y = 0.343
-  plant.add(pot, soil)
-  const leafMat = mat(0x648976, 0.94)
-  for (const [x, s, angle] of [[-0.12, 0.36, -0.4], [0.02, 0.54, 0], [0.15, 0.38, 0.5]]) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), leafMat)
-    leaf.position.set(x, 0.42 + s * 0.5, 0)
-    leaf.scale.set(0.85, s / 0.2, 0.4)
-    leaf.rotation.z = angle
-    leaf.userData.baseRotation = angle
+  // 盆沿做成圆滚的陶圈：原来的实心圆柱顶盖和土面正好同高，
+  // 两个共面圆盘会 z-fighting，俯视时土面碎成放射状楔形。
+  const potRim = new THREE.Mesh(new THREE.TorusGeometry(0.206, 0.016, 8, 24), mat(0xb08a74, 0.9))
+  potRim.rotation.x = Math.PI / 2
+  potRim.position.y = 0.336
+  // 土面用薄圆柱而不是平面圆：底面塞进盆里，顶面比盆沿低一点，和大盘盖不共面。
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.024, 20), mat(0x514b3e, 0.98))
+  soil.position.y = 0.336
+  plant.add(saucer, pot, potRim, soil)
+  const leafMat = mat(0x5f8372, 0.9)
+  const stemMat = mat(0x5a6f55, 0.9)
+  // 叶形轮廓：基部收窄、中段最宽、尖端收尖，挤出一点厚度再倒角，
+  // 比拉长的球更像叶子，也有足够的受光面。
+  const leafShape = new THREE.Shape()
+  leafShape.moveTo(0, 0)
+  leafShape.bezierCurveTo(0.078, 0.08, 0.096, 0.29, 0, 0.5)
+  leafShape.bezierCurveTo(-0.096, 0.29, -0.078, 0.08, 0, 0)
+  const leafGeometry = new THREE.ExtrudeGeometry(leafShape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.005,
+    bevelSize: 0.005,
+    bevelSegments: 2,
+    curveSegments: 7,
+  })
+  leafGeometry.translate(0, 0, -0.004)
+  // [绕 Y 的方位角, 向外倾倒角, 叶长, 叶宽]：错落摆一圈，避免所有叶子共面成一把扇子。
+  const leafSpecs: Array<[number, number, number, number]> = [
+    [0.0, 0.52, 0.6, 1],
+    [1.2, 0.4, 0.52, 0.92],
+    [2.45, 0.58, 0.48, 0.86],
+    [3.65, 0.34, 0.56, 0.95],
+    [4.85, 0.48, 0.44, 0.82],
+    [5.75, 0.66, 0.34, 0.72],
+  ]
+  for (const [azimuth, tilt, length, width] of leafSpecs) {
+    const pivot = new THREE.Group()
+    pivot.rotation.y = azimuth
+    const leaf = new THREE.Mesh(leafGeometry, leafMat)
+    leaf.scale.set(width, length / 0.5, 1)
+    leaf.position.y = 0.345
+    leaf.rotation.z = -tilt
     leaf.userData.dynamic = true
     leaf.castShadow = true
     leaves.push(leaf)
-    plant.add(leaf)
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, s, 6), mat(0x60745b))
-    stem.position.set(x * 0.5, 0.32 + s * 0.5, 0)
-    stem.rotation.z = angle * 0.5
-    plant.add(stem)
+    pivot.add(leaf)
+    // 叶柄：从土面斜着接到叶片基部，让叶片看起来是长出来的而不是插在土里。
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.013, length * 0.42, 6), stemMat)
+    stem.position.set(Math.sin(tilt) * length * 0.09, 0.33 + length * 0.2, 0)
+    stem.rotation.z = -tilt * 0.85
+    pivot.add(stem)
+    plant.add(pivot)
   }
+  // 中心的小茎节，收住所有叶柄的根部。
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.034, 0.07, 8), stemMat)
+  crown.position.y = 0.37
+  plant.add(crown)
+
+  // 浇水壶：壶身 + 收口 + 提梁 + 斜出的壶嘴和莲蓬头。
+  const can = new THREE.Group()
+  can.name = 'nest-watering-can'
+  const canMat = mat(0x8ea7a4, 0.42)
+  const canBody = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.15, 18), canMat)
+  canBody.position.y = 0.078
+  const canNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.072, 0.04, 18), canMat)
+  canNeck.position.y = 0.17
+  const canHandle = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.008, 8, 20, Math.PI), canMat)
+  canHandle.position.set(-0.018, 0.188, 0)
+  const canSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.023, 0.17, 12), canMat)
+  canSpout.position.set(0.106, 0.116, 0)
+  canSpout.rotation.z = -0.95
+  const canRose = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.019, 0.036, 16), canMat)
+  canRose.position.set(0.178, 0.182, 0)
+  canRose.rotation.z = -0.95
+  const canRoseLip = new THREE.Mesh(new THREE.TorusGeometry(0.043, 0.005, 6, 18), mat(0x6f8481, 0.5))
+  canRoseLip.position.copy(canRose.position)
+  canRoseLip.rotation.set(Math.PI / 2, 0, -0.95)
+  can.add(canBody, canNeck, canHandle, canSpout, canRose, canRoseLip)
+  can.position.set(0.45, 0, 0.16)
+  can.rotation.y = -0.55
+  plant.add(can)
+
+  // 壶身随植物一起动，但会被并进静态批：盆必须留在组里当标记锚点。
+  plant.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return
+    object.castShadow = object.receiveShadow = true
+    object.userData = { ...object.userData, interactive: true, kind: 'plant' }
+  })
+  pot.userData.dynamic = true
   plant.position.set(3.25, 0.02, 2.1)
   g.add(plant)
 
@@ -746,6 +823,7 @@ export function buildRoomDecor(): RoomDecor {
     tvLight,
     lampLight,
     lampShade,
+    plant,
     roomWarm,
     curtains,
     hourHand,
