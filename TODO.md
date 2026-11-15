@@ -71,6 +71,16 @@ Shared project backlog. Agents should update this file when an item is completed
 
 2026-11-15 对未提交批次（遥测 / SEO 中间件 / 床头雪山 / CI+备份）全量审查 + 实测（127 测试、/api/telemetry 全分支、Pages 中间件、Playwright 26/26、视觉回归六机位、ego 真实浏览器走查）后的遗留项。**无 P0，不阻塞提交**；以下按优先级排序，修复后各自附验证方式。
 
+### 2026-11-16 优化轮
+
+- [x] www 域补同域 sitemap：Pages 中间件代理 Worker 的 `/sitemap.xml`（爬虫惯例优先同域；robots.txt 的 srv 指向保留作兼容）。
+  - Evidence 2026-11-16: 本地 pages dev 验证 200 + `application/xml; charset=utf-8` + `max-age=300`，XML 内容正确（/blog loc 在、/todos 排除）；线上 `https://www.tangwz.cn/sitemap.xml` 200 同头 ✓；check-pages 线上回归全过；functions 类型检查通过。
+- [x] 锁定版 Chromium 装机，本地浏览器套件解锁。
+  - Evidence 2026-11-16: `npx playwright install chromium`（版本随 package.json）；`npm run test:browser` **28/28 全过**（11 路由 × 双视口 axe 无障碍、文章元数据 SPA 往返、小窝控件、鸟浴盆 a11y 一致性）——本地首次以自带浏览器跑通全套。
+- [x] 性能基线重测（空闲 CPU）。
+  - Evidence 2026-11-16: 移动档（4× CPU + 1.6Mbps）`/` LCP 2360ms、`/blog` LCP 2252ms（目标 ≤2500 ✓）、INP 全站 ≤72ms、CLS 全零；桌面 `/` LCP 1232ms；`/nest` 为刻意重载的 3D 深页（移动 LCP 11.4s，有加载态），不做进一步压缩。基线写入 `output/performance-baseline.json`（gitignored）。
+- [x] 运维状态核实：月度 D1 备份计划任务 `Tangwz Monthly D1 Backup` 已注册且 Ready；README 已含 telemetry 说明。
+
 - [x] P1 `tools/run-backup.ps1` 首次运行先创建日志目录。
   - Evidence 2026-11-15: 增加显式 `-BackupDirectory` 覆盖用于隔离验证；缺失目录在 `Start-Process` 创建重定向目标之前创建，使用临时目录以 `--due` 运行通过。
 - [x] P1 凭据轮换成功验证后清除明文中转文件。
