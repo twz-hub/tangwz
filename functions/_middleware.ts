@@ -5,11 +5,25 @@ export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (co
   const request = context.request
   if (request.method !== 'GET' && request.method !== 'HEAD') return context.next()
   const path = normalizedPath(new URL(request.url).pathname)
+  const local = new URL(request.url).hostname === '127.0.0.1' && context.env.LOCAL_API_ORIGIN === 'http://127.0.0.1:8787'
+  const apiOrigin = local ? context.env.LOCAL_API_ORIGIN! : 'https://srv.tangwz.cn'
+
+  // 爬虫惯例是同域 sitemap：把 Worker 的 sitemap 原样代理到 www（robots.txt 同时
+  // 保留 srv 指向作为兼容）。上游失败返回 502 让爬虫稍后重试。
+  if (path === '/sitemap.xml') {
+    const upstream = await fetch(`${apiOrigin}/sitemap.xml`, { signal: AbortSignal.timeout(8000) })
+    if (!upstream.ok) return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } })
+    const headers = new Headers(upstream.headers)
+    headers.set('Content-Type', 'application/xml; charset=utf-8')
+    headers.set('Cache-Control', 'public, max-age=300')
+    headers.set('X-Content-Type-Options', 'nosniff')
+    return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers })
+  }
+
   // Fetch the SPA shell even for HEAD so HTMLRewriter has a body to transform.
   let response = await context.next(new Request(request, { method: 'GET' }))
   if (!response.headers.get('Content-Type')?.includes('text/html')) return response
-  const local = new URL(request.url).hostname === '127.0.0.1' && context.env.LOCAL_API_ORIGIN === 'http://127.0.0.1:8787'
-  const meta = await resolveMetadata(path, local ? context.env.LOCAL_API_ORIGIN! : 'https://srv.tangwz.cn')
+  const meta = await resolveMetadata(path, apiOrigin)
   const article = /^\/blog\/([^/]+)$/.exec(path)
   const fields = metadataFields(meta)
   const rewriter = new HTMLRewriter()
