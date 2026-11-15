@@ -136,6 +136,40 @@ export class NestScene {
   private onState: (state: NestState) => void
   /** 每帧回调，用于叠加增强表现层；参数为帧间隔秒数。 */
   private onFrame: (deltaTime: number) => void
+  private canvas: HTMLCanvasElement
+  /** 漫游时拥有环顾权的画布触点 id；null 表示当前没有画布触点（见 onCanvasPointerDownGuard）。 */
+  private walkLookPointerId: number | null = null
+
+  /**
+   * 漫游模式单触点环顾守卫。两个问题同时存在：
+   * 1. 第二个画布触点的 pointerdown 会把 OrbitControls 切进双指 DOLLY_ROTATE，
+   *    旋转轴变成两指中点——拇指搭在屏幕边缘/误触画布时画面以中点乱甩；
+   * 2. OrbitControls 的 pointermove 监听挂在整个画布上且不按 pointerId 过滤，
+   *    任何未跟踪触点的 move 都会驱动单指旋转。
+   * 所以漫游时只放行第一个画布触点（down+move），其余触点的 down/move 一律
+   * stopImmediatePropagation 拦在 OrbitControls 之前（本监听先于其构造注册）。
+   * 漫游里缩放本来已禁用，多指没有正向作用；庭院全景不受影响，双指缩放保留。
+   */
+  private onCanvasPointerDownGuard = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') return
+    if (this.mode !== 'walk') return
+    if (this.walkLookPointerId === null) {
+      this.walkLookPointerId = event.pointerId
+      return
+    }
+    event.stopImmediatePropagation()
+  }
+
+  private onCanvasPointerMoveGuard = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') return
+    if (this.mode !== 'walk' || this.walkLookPointerId === null) return
+    if (event.pointerId !== this.walkLookPointerId) event.stopImmediatePropagation()
+  }
+
+  private onCanvasPointerGoneGuard = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') return
+    if (event.pointerId === this.walkLookPointerId) this.walkLookPointerId = null
+  }
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -146,6 +180,11 @@ export class NestScene {
     this.onState = onState
     this.onFrame = onFrame
     this.reducedMotion = reducedMotion
+    this.canvas = canvas
+    canvas.addEventListener('pointerdown', this.onCanvasPointerDownGuard, true)
+    canvas.addEventListener('pointermove', this.onCanvasPointerMoveGuard, true)
+    canvas.addEventListener('pointerup', this.onCanvasPointerGoneGuard, true)
+    canvas.addEventListener('pointercancel', this.onCanvasPointerGoneGuard, true)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -301,6 +340,8 @@ export class NestScene {
     this.view = view
     this.mode = mode
     this.spot = spot
+    // 视角切换时重置环顾触点所有权，防止丢失的 pointerup 卡住守卫。
+    this.walkLookPointerId = null
     this.house.group.visible = view === 'far'
     this.room.group.visible = view === 'inside'
     // 全景(overview)时隐藏围墙天花板，只留开放式俯视。walk 时才显示完整封闭房间。
@@ -1221,6 +1262,10 @@ activate(kind: NestInteraction): void {
     this.walk.dispose()
     this.controls.removeEventListener('change', this.requestRender)
     this.controls.dispose()
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDownGuard, true)
+    this.canvas.removeEventListener('pointermove', this.onCanvasPointerMoveGuard, true)
+    this.canvas.removeEventListener('pointerup', this.onCanvasPointerGoneGuard, true)
+    this.canvas.removeEventListener('pointercancel', this.onCanvasPointerGoneGuard, true)
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
     const textures = new Set<THREE.Texture>()

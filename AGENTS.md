@@ -112,6 +112,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - `进屋` 进入全屏人物视线高度的漫游，`全景` 保留剖面模型；`walkthrough.ts` 复用 OrbitControls 环顾并固定眼位置，WASD/触摸方向控件移动时用家具 Box3 转二维边界做碰撞检测。漫游显示补齐的前墙、右墙和天花，沙发正对电视，猫独立使用 `cat` 交互；`sofa` 表示入座，起身先移入前方通道。
 - `spot=null` 表示自由走动，地点菜单仍可重新前往上一站。视角过渡、浏览器失焦/隐藏和卸载均须清除移动状态；漫游缩放调 FOV，窗口缩放不重置行走位置。`tests/nest-walkthrough.test.mjs` 覆盖边界、穿透、旋转卡住和起身回归。
 - 起步/换向按时间积分，松开输入立即停止水平位移；起身只平滑改变高度。眼位 OrbitControls 距离约束需保留浮点容差，避免固定最小/最大距离导致静止时不断触发 `change`。同一地点重复互动不重播镜头过渡。
+- **漫游画布单触点环顾守卫**：scene 构造时在 OrbitControls 之前给 canvas 注册 pointerdown/move 捕获监听——漫游里第一个画布触点独占环顾，其余触点的 down/move 一律 `stopImmediatePropagation`。原因有二：第二触点会把 OrbitControls 切进双指 DOLLY_ROTATE（旋转轴=两指中点），且它的 pointermove 监听挂在整个画布上**不按 pointerId 过滤**、未跟踪触点的 move 也会驱动旋转——手机上摇杆+转向一起用画面乱甩的根源。庭院全景不受影响（双指缩放保留）；applyView 重置触点所有权，dispose 移除监听。
 - 茶杯、手账和窗帘可点击模型或使用独立的更多互动菜单；菜单须支持焦点、Escape 和窄横屏。手账与窗帘状态由场景回调同步，动画子树统一标记 `userData.dynamic`，不得混入静态合批。
 - `batch-static.ts` 仅合并同材质、同交互和同阴影标记的静态不透明叶子 Mesh；保留隐藏分组、动态分组、实例化模型和自定义阴影。共享几何最后一个引用释放后才可 dispose，批处理回归见 `tests/nest-batch-static.test.mjs`。
 - 进出屋由场景 `onState` 回调同步 `phase`，禁止用 UI 固定定时器猜测动画完成。控件提供键盘焦点、提示、灯光状态和触屏入口，短横屏将工具移至右侧。
