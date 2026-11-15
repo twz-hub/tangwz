@@ -41,8 +41,9 @@ Shared project backlog. Agents should update this file when an item is completed
 
 - [x] Establish a recurring D1 backup and perform a restore drill against a local or temporary database.
   - Evidence 2026-11-11: 首次演练通过（导出 63.7KB → 内存库重建 → 行数对账一致）。常态化建议：每月导出一次到 `.tmp/db-backup/`（或用户网盘），季度做一次恢复演练；自动化属新任务需另行授权。
-- [ ] Add privacy-conscious production error monitoring for Worker 5xx responses, key API failures, and frontend uncaught errors; do not log tokens or private content.
+- [x] Add privacy-conscious production error monitoring for Worker 5xx responses, key API failures, and frontend uncaught errors; do not log tokens or private content.
   - Progress 2026-11-15: 当前本地批次已有 `/api/telemetry` 接收端、来源白名单/体积上限/速率限制、匿名字段清洗、DNT/GPC 与私密路由抑制、客户端去重和限流、10% Web Vitals 采样；单测覆盖隐私与拒绝分支。Worker/Pages 本轮未部署，生产链路验证仍待授权发布后完成。
+  - Evidence 2026-11-15（已上线）: Worker `457a89f0`（TELEMETRY_LIMITER 10 req/60s）+ Pages `94600704`（Functions 中间件）部署完成；线上分支实测 403/403/415/204 ✓，check-pages 线上 canonical/CSP/noindex 全过，四模式隐私测试本地全过。生产错误监控链路闭环。
 - [x] Review token handling, upload validation, public write rate limits, keyboard navigation, and `prefers-reduced-motion` behavior.
   - Evidence 2026-11-11: 夜间全量审读确认——timing-safe 令牌比较、上传白名单+SHA-256 去重+4MB 上限、留言 60s/IP 原子频控、键盘导航与焦点管理、reduced-motion 全覆盖（测试与代码双重验证）。
 - [x] Measure production loading on desktop and mobile before deciding whether to re-encode the wallpaper videos; compare transfer size and visual quality.

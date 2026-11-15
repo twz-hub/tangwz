@@ -1,3 +1,29 @@
+# 2026-11-15 上线核查
+
+本记录使用上海时间。部署对象：`4d1c568`（全站可靠性批次：遥测/SEO 中间件/床头雪山与庭院新物件/CI+备份）+ `93774f5`（视觉回归 ego 化）。
+
+## 已确认
+- Worker 生产版本：`457a89f0-d39c-478c-91e7-524bf3445f98`（100%，含 `/api/telemetry` 与 `TELEMETRY_LIMITER` 10 req/60s 绑定）。
+- Pages 生产部署：`94600704.tangwz.pages.dev`（Functions bundle + `_routes.json` 已上传，SEO 中间件生效）。
+- 线上验证（`PAGES_BASE=https://www.tangwz.cn node scripts/check-pages.mjs`）：`/`、`/tangwz`、`/blog` 200 + canonical + CSP；`/admin` 与 404 页 noindex + no-store ✓。
+- `/api/telemetry` 线上分支实测：无 Origin 403 / 伪造 Origin 403 / 非 JSON 415 / 合法事件 204 ✓（限频绑定生效）。
+- `api/status` 200；`srv.tangwz.cn/sitemap.xml` 200（robots.txt 的 Sitemap 行指向 srv，www 上无 sitemap 属既有设计）。
+- ego 线上抽查：`/`、`/blog`、`/nest` 真实渲染正常，标题/canonical/robots 正确，新庭院物件（鸟浴盆/门廊花盆/檐口）与夜景光照在目。
+
+## 本次上线内容
+- 遥测：前端未捕获错误/API 失败/CSP 违规 → `POST /api/telemetry`（白名单重建、DNT/GPC 遵守、不落 D1），补齐 TODO P2 错误监控项。
+- SEO：Pages Functions 中间件按路由注入 title/OG/canonical/robots；私密页与 404 noindex。
+- 小窝：床头雪山昼夜窗景、鸟浴盆与室内绿植交互、屋檐/檐沟/门廊细部、门廊花盆漫游碰撞。
+- 工程：CI workflow、Playwright 浏览器套件、D1 备份常态化（月度自动+恢复演练）、凭据审计/轮换工具、性能预算进 check。
+- 视觉回归管线 ego 化（`93774f5`，Edge 自动更新致基线漂移的根因修复）。
+
+## 仍需处理
+- 裸域 `https://tangwz.cn/` → `https://www.tangwz.cn/` 的 301 跳转仍需 CF 面板手动配置。
+- 视觉回归已迁至 ego（本机），CI 不再执行 test:visual；Playwright 套件（test:browser）本地需 `npx playwright install chromium`（版本随 package.json 锁定）。
+- 仓库根有 15 个未跟踪的 act-*/probe-* 探针脚本与 `rotate-exposed-credentials.mjs`，去留待定。
+
+---
+
 # 2026-11-11 上线核查
 
 本记录使用上海时间。部署对象：`d4cca75`（收口全站优化与小窝性能改动）+ 移动端构图等前序提交（f2979cc 等）。
