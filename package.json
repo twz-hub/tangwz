@@ -10,6 +10,7 @@
     "db:migrate:site-city": "wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file worker/migrations/0002_site_city.sql",
     "db:migrate:indexes:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0003_query_indexes.sql",
     "db:migrate:author-index:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0004_post_author_index.sql",
+    "db:migrate:rate-limit:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0005_rate_limit.sql",
     "test": "node --test tests/*.test.mjs",
     "typecheck:api": "tsc --noEmit -p worker/tsconfig.json && tsc --noEmit -p functions/tsconfig.json",
     "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs && node scripts/check-performance-budget.mjs",

@@ -98,6 +98,8 @@ Shared project backlog. Agents should update this file when an item is completed
 
 - [x] 修复手机小窝"方向键+转向一起用屏幕乱抖"（2026-11-16 用户报告）。
   - Evidence 2026-11-16: ego+CDP 手机视口（375×812）合成触点逐帧采样定位——摇杆+单指环顾本身平滑（桌面与 CPU 6× 降速均验证），但**第二个画布触点**会触发两个叠加缺陷：OrbitControls 双指 DOLLY_ROTATE（旋转轴=两指中点，实测 5s 内 49 次 yaw 翻转）+ 其 pointermove 监听不按 pointerId 过滤（静止指 1+拖动指 2 的决定性实验中 yaw span 6.2 rad——只拦 pointerdown 无效）。修复：漫游模式单触点环顾守卫（`scene.ts`，OrbitControls 构造前注册捕获监听，首个画布触点独占 down+move，其余 `stopImmediatePropagation`；applyView 重置所有权、dispose 清理）。复验：决定性实验 yaw span **0.0000**；单指环顾（约 43°）、行走（2.9 单位）、摇杆+环顾组合、庭院双指缩放（位移 2.47）全部正常；check 129 项全绿；ego 六机位视觉回归 0.00%–1.70%。
+- [x] 情侣口令改为用户自选好记值（040610/040801）并补认证硬限频（2026-11-16 用户要求）。
+  - Evidence 2026-11-16: 三口令于 11-15 因云端历史泄漏轮换为随机值（旧值实测 401），用户要求换回好记口令。`wrangler secret put` + `.dev.vars` 同步更新；线上验证 couple/check 归属正确（tangwz/lixq）。**6 位数值口令可被枚举，需硬限频补偿**——实测 wrangler `ratelimits` 绑定在本环境不计数（telemetry 14 连发零 429），改走 D1 原子计数（迁移 `0005_rate_limit.sql`，rate_limit 表：auth 30/min/IP、telemetry 10/min/IP，单条 UPSERT 与留言板频控同款）。生产验证：32 连发 authed 30×200+2×429、遥测 12 连发 10×204+2×429，精确到个位；130 测试全绿（新增限频测试）；Worker 版本 `b4e30022`。
 
 ## Notes
 

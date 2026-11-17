@@ -20,7 +20,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - **CORS 允许方法必须包含 PUT**——之前漏了导致浏览器 PUT 预检失败、表现为 "Failed to fetch"（curl 不走 CORS 测不出来）。给 Worker 加新写入方法时先检查 corsHeaders。
 - 后端 `worker/` 是**零运行时依赖**的纯 fetch Worker，配置在 worker/wrangler.jsonc（D1 绑定 DB、ALLOWED_ORIGINS 跨域白名单）；机密 `ADMIN_TOKEN`、`TANGWZ_TOKEN`（Tangwz 口令）、`LIXQ_TOKEN`（Lixq 口令）、`DEVICE_TOKENS`（格式 "设备id:令牌"，设备 id 为 `{tangwz|lixq}-{pc|phone}`）用 `wrangler secret put` 设置，本地写在 worker/.dev.vars（gitignore）。
 - 本地联调流程：`npm run db:init`（建本地 D1 表）→ `npm run dev:api`（8787）→ `npm run dev`（5173）。改 Worker 路由/鉴权时同步更新本文件和 README 的接口说明。
-- Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。
+- Worker 细节：在线阈值 PC 3 分钟/手机 10 分钟；/api/status 边缘缓存 30s（改了逻辑记得考虑缓存）；令牌比较用 SHA-256 + timingSafeEqual；CORS 只放行白名单来源。**带 Authorization 的 /api 请求与遥测上报走 D1 原子计数限频**（`rate_limit` 表，分钟桶：auth 30/min/IP、tel 10/min/IP，2026-11-16 上线）——wrangler `ratelimits` 绑定在本环境实测不计数（telemetry 绑定 14 连发零 429），别依赖它做硬防线；情侣口令为用户自选短数值（好记优先），限频是必要补偿。
 - **/blog 是仪表盘布局**（参考 Suyu 风格自绘）：顶栏（品牌=隐藏管理入口 + 搜索 + 图标按钮）、左侧栏（导航/分类/标签/此刻）、主区（个人卡/统计/站点信息/文章列表）。普通浏览每页 50 篇，搜索/标签激活时串行补齐后续摘要页再前端过滤；失败保留已加载结果并允许重试，离页取消请求，offset 按服务端返回条数累计。
 - **情侣空间动态**：`/api/couple/moments` 读公开、写需双人各自口令（发布归属口令身份），/love 只读展示，写入在 /admin/love。动态可带图：`images` 列存 data URL 的 JSON 数组（≤4 张、每张≤400KB，前端 `fileToPhotoDataUrl` 等比压缩到≤350KB），支持选图/直接粘贴截图/拖拽；纯图无文字也能发。`DELETE /api/couple/moments/:id` 仅作者本人（此前一直缺失，后台删除按钮 404 静默失败，已补）。
 - **留言板**：`/api/guestbook` 读公开、写公开但 60s/IP 频控（D1 查最近一条同 IP 记录），删除需管理令牌（暂无前端 UI，可 curl 清理）；昵称留空默认"匿名"，内容截断 500 字。

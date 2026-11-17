@@ -103,3 +103,12 @@ CREATE TABLE IF NOT EXISTS site_settings (
   notice        TEXT NOT NULL DEFAULT '',   -- 博客侧栏公告，空 = 用 config
   now_text      TEXT NOT NULL DEFAULT ''    -- 博客侧栏"此刻"，空 = 用 config
 );
+
+-- 限频计数器：单条原子 UPSERT 按分钟桶计数（key=IP 前缀分类，上限见 index.ts）。
+-- 背景：ratelimits 绑定在本环境实测不计数，改走 D1 原子计数（与留言板频控同款可靠模式）。
+-- auth:<ip> 认证请求（30/分钟）；tel:<ip> 遥测上报（10/分钟）。
+CREATE TABLE IF NOT EXISTS rate_limit (
+  key    TEXT PRIMARY KEY,
+  bucket INTEGER NOT NULL,                  -- 分钟桶：floor(epoch / 60000)
+  count  INTEGER NOT NULL DEFAULT 0
+);

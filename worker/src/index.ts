@@ -310,6 +310,25 @@ function bearer(request: Request): string {
   return /^bearer /i.test(header) ? header.slice(7) : ''
 }
 
+/**
+ * 限频计数：单条原子 UPSERT 按分钟桶计数，超过 cap 返回 false。
+ * 检查与写入在同一条语句，并发请求不会同时通过（与留言板频控同款模式）；
+ * 旧桶的计数被新桶自然覆盖，无清理任务。
+ */
+async function rateLimited(env: Env, key: string, cap: number): Promise<boolean> {
+  const bucket = Math.floor(Date.now() / 60_000)
+  const counted = await env.DB.prepare(
+    `INSERT INTO rate_limit (key, bucket, count) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN bucket = ?2 THEN count + 1 ELSE 1 END,
+       bucket = ?2
+     RETURNING count`,
+  )
+    .bind(key, bucket)
+    .first<{ count: number }>()
+  return (counted?.count ?? 0) <= cap
+}
+
 function decodePathSegment(value: string): string | null {
   try {
     return decodeURIComponent(value)
@@ -396,7 +415,24 @@ export default {
     const path = url.pathname
 
     try {
+    // 认证限频：带 Authorization 的 /api 请求按 IP 按分钟计数（上限 30）。情侣口令是
+    // 用户自选的短数值口令（好记优先），硬限频压缩暴力枚举空间。ratelimits 绑定在本
+    // 环境实测不计数（telemetry 绑定同样），故走 D1 原子计数——与留言板频控同款可靠
+    // 模式：检查与写入同一条 UPSERT，并发请求不会同时通过。旧桶计数自然被新桶覆盖。
+    const clientIp = request.headers.get('CF-Connecting-IP') ?? 'local'
+    if (url.pathname.startsWith('/api/') && request.headers.has('Authorization')) {
+      if (!(await rateLimited(env, `auth:${clientIp}`, 30))) {
+        const limited = json({ error: '请求太频繁了，稍后再试' }, env, request, 429)
+        limited.headers.set('Retry-After', '60')
+        return limited
+      }
+    }
     if (path === '/api/telemetry' && request.method === 'POST') {
+      if (!(await rateLimited(env, `tel:${clientIp}`, 10))) {
+        const limited = json({ error: '上报太频繁了' }, env, request, 429)
+        limited.headers.set('Retry-After', '60')
+        return limited
+      }
       return await receiveTelemetry(request, env.ALLOWED_ORIGINS ?? '', env.TELEMETRY_LIMITER)
     }
     // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 5 分钟） ----------

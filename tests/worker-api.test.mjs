@@ -396,6 +396,28 @@ test('parallel guestbook requests share one atomic per-IP rate limit', async (t)
   })).status, 200)
 })
 
+test('auth limiter counts per-minute window and rejects past the cap', async (t) => {
+  const { request } = fixture(t)
+  const statuses = []
+  for (let i = 0; i < 31; i++) {
+    statuses.push((await request('/api/couple/check', { token: 'test-tangwz' })).status)
+  }
+  assert.equal(statuses.filter((s) => s === 200).length, 30)
+  assert.equal(statuses[30], 429)
+  // 限频按 IP 分桶：另一个 IP 不受影响
+  assert.equal((await request('/api/couple/check', { token: 'test-tangwz', headers: { 'CF-Connecting-IP': '192.0.2.9' } })).status, 200)
+  // 独立计数：遥测上报有自己的上限（10/分钟），互不挤占。
+  // 遥测的内存兜底限频桶是模块级共享（按 IP 键），传独立 IP 隔离其他测试的遗留计数。
+  const telemetry = []
+  for (let i = 0; i < 11; i++) {
+    telemetry.push((await request('/api/telemetry', { method: 'POST', body: { kind: 'error', code: 'TypeError', route: '/', release: 'test' }, headers: { 'CF-Connecting-IP': '192.0.2.7' } })).status)
+  }
+  assert.equal(telemetry.filter((s) => s === 204).length, 10)
+  assert.equal(telemetry[10], 429)
+  // auth 桶与遥测桶互不干扰：遥测 429 后 auth 计数继续（31+2 = 仍超限）
+  assert.equal((await request('/api/couple/check', { token: 'test-tangwz' })).status, 429)
+})
+
 test('sitemap includes public pages and published articles without private routes', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'public-article')
