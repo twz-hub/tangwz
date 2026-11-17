@@ -18,9 +18,9 @@
 - 视觉回归管线 ego 化（`93774f5`，Edge 自动更新致基线漂移的根因修复）。
 
 ## 仍需处理
-- 裸域 `https://tangwz.cn/` → `https://www.tangwz.cn/` 的 301 跳转仍需 CF 面板手动配置。
-- 视觉回归已迁至 ego（本机），CI 不再执行 test:visual；Playwright 套件（test:browser）本地需 `npx playwright install chromium`（版本随 package.json 锁定）。
-- 仓库根有 15 个未跟踪的 act-*/probe-* 探针脚本与 `rotate-exposed-credentials.mjs`，去留待定。
+- ~~裸域 301 跳转~~ 已于 2026-11-16 由用户在 CF 面板配置通配符重定向规则并验证（curl 矩阵 + ego 真实浏览器全过，见 TODO.md）。
+- 视觉回归已迁至 ego（本机），CI 不再执行 test:visual；Playwright 套件（test:browser）本地已装锁定版 Chromium（28/28 全过）。
+- ~~未跟踪探针脚本~~ 已清理：14 个一次性调试片段删除，`rotate-exposed-credentials.mjs` 入库。
 
 ---
 

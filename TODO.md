@@ -29,8 +29,8 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence 2026-11-11: 用户指令"没问题的话上线吧"授权；部署后 `SMOKE_BASE=https://www.tangwz.cn` 十路由冒烟全过、主页/geo 200、icon-512 与猫壳 .bin 200。
 - [x] Update `DEPLOYMENT_REVIEW.md` and `README.md` with verified deployment IDs, migration state, and any remaining production work.
   - Evidence 2026-11-11: DEPLOYMENT_REVIEW.md 新增 2026-11-11 节（Pages/Worker 版本 ID、迁移状态、备份演练、遗留事项）。
-- [ ] Configure and verify the Cloudflare redirect from `https://tangwz.cn/*` to `https://www.tangwz.cn/*`, preserving paths and query strings. Confirm apex DNS and HTTPS first.
-  - Progress 2026-11-15: apex A/AAAA、Cloudflare NS 与 HTTPS 已实测正常。生产 Redirect Rule 尚未配置；本轮按用户要求不部署、不改 Cloudflare 外部规则，因此保留待办。
+- [x] Configure and verify the Cloudflare redirect from `https://tangwz.cn/*` to `https://www.tangwz.cn/*`, preserving paths and query strings. Confirm apex DNS and HTTPS first.
+  - Evidence 2026-11-16: 用户在 CF 面板配置通配符重定向规则（`tangwz.cn/*` → `https://www.tangwz.cn/$1`，301）。curl 矩阵：https 裸域 301→www 保留路径+查询串 ✓；http 先被"始终使用 HTTPS"升级再走规则（两跳 301）✓；www 直连 200 无循环 ✓。ego 真实浏览器：`http://tangwz.cn/` 落地 www 渲染正常（title/canonical 正确），`https://tangwz.cn/blog?q=…` 查询串穿透且搜索词生效（截图 .tmp/ego-qa-20261115/19-redirect-www.png）。DNS 前置：裸域与 www 均已代理至 CF 边缘（同组代理 IP）。
 
 ## P2: Reliability and Follow-up
 
