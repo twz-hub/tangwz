@@ -168,6 +168,10 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence: Codex 原生任务 `nest-site-continue-15m` 已在调度库登记为 ACTIVE，`RRULE:FREQ=MINUTELY;INTERVAL=15`，绑定会话 `01a1d54d-92b4-75b2-a0b6-d0113af188df`。SubHub 任务仍绑定其原会话，配置哈希未变；前台轮次忙时曾延后重试，首轮现已实际执行并完成上方桌面缩放补验。后续每轮读取本文件，完成一项可验收工作并回归受影响旧功能，站内待办完成后继续一项小功能或优化。
 - [x] 将本轮书架阅读、订阅管家入口和相关修复选择性提交到本地 Git。
   - Scope: 本条记录随本轮功能提交；独立既存的 `scripts/visual-ego-core.mjs`、`docs/OPERATIONS.md` 其他改动和 `0005_auth_rate_limit.sql` 保留在工作区。桌面缩放证据缺口保留为上方待办，未将历史完整套件记为通过；没有推送、生产迁移或部署。
+- [x] 修复从已有书页进入编辑时丢失键盘焦点的问题。
+  - Implementation 2026-11-20: `NestJournal.vue` 的 `edit()` 沿用新页的 `nextTick` 模式，待表单渲染后聚焦标题；原有 CRUD 浏览器用例增加标题获焦断言。
+  - Evidence 2026-11-20: Ego 单页、1280×800、本地合成数据实测：键盘 Enter 进入已有页编辑后 `#journal-title` 自动获焦，无额外点击直接输入成功；保存后阅读标题正确、版本 1→2；合书后焦点回到“打开书架”，滚动锁与 `#app.inert` 均恢复。控制台错误/警告、未处理拒绝与意外请求为空，空间 10 已关闭。结果与脚本见 `.tmp/heartbeat-focus-20261120/`。初次夹具照片误带无效前缀的失败状态单独保留，最终用无照片的合成书页重验，不计入通过。
+  - Validation: 本轮 `npm run build`（含前端类型检查）、资源完整性与性能预算均通过，缺失/孤儿资源为 0；首屏 JS gzip 66,067 字节，小窝 46,511 字节。修改后的浏览器测试独立 TypeScript 检查通过（包含 `vite/client` 类型）；未运行 Playwright、完整工程套件或六机位视觉回归。本轮仅提交组件、该断言和本条记录；生产发布与昼夜统一仍保持上方状态。
 
 ## Notes
 

@@ -156,6 +156,7 @@ test.describe('Nest private bookshelf', () => {
     expect(created).toMatchObject({ book: 'diary', title: '下雨天的晚饭', entry_date: '2026-11-19', mood: 'happy' })
     expect(created?.photos).toEqual([expect.objectContaining({ caption: '热腾腾的晚饭', dataUrl: expect.stringMatching(/^data:image\/jpeg;base64,/) })])
     await dialog.getByRole('button', { name: '编辑这一页', exact: true }).click()
+    await expect(dialog.getByLabel('标题', { exact: true })).toBeFocused()
     await dialog.getByLabel('正文', { exact: true }).fill('一起煮了面，窗外一直在下雨。后来雨停了。')
     await dialog.getByRole('button', { name: '保存这一页', exact: true }).click()
     await expect(dialog.getByRole('button', { name: '编辑这一页', exact: true })).toBeVisible()

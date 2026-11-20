@@ -267,6 +267,7 @@ function newPage(): void {
 function edit(): void {
   editing.value = true
   notice.value = ''
+  void nextTick(() => shell.value?.querySelector<HTMLInputElement>('#journal-title')?.focus())
 }
 
 function showContents(): void {
