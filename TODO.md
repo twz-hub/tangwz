@@ -160,7 +160,8 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 在书架内加入三册回忆索引。
   - Implementation: 用户解锁并翻开书架后主动打开；懒加载各册最近 20 条私密摘要，按年月合并。每册可独立加载更早页；选中条目复用原册阅读与目录，不复制正文或照片，也不改 API、数据库或小窝初始依赖。
   - Ego 2026-11-21：单页与合成记录在桌面 `1440×900`、手机 `375×812` 和窄屏 `320×568` 验证了点击前只请求当前册目录，打开索引后每册取 20 条，月份倒序、逐册加载 offset `20`、相册条目进入原册并返回对应目录。共 23 条首批记录、3 个年月组；三种视口均无横向溢出，锁书后索引内容消失；控制台与未配置请求为空。查看版 JPEG 为 48,598/24,542/17,046 字节，均可解码且小于 750,000 字节；原图保留于 `.tmp/journal-memory-index-20261121/`。
-  - Validation: `npm run check` 通过（143/143 Node tests、Worker/Pages 类型、前端类型、生产构建、资源完整性及性能预算）；浏览器 spec 独立 TypeScript 检查通过，Playwright 收集 30 个桌面/手机测试而未启动无头浏览器。NestView gzip 46,547 字节，首页 JS gzip 66,154 字节。用户已有无关工作区改动保留；回忆索引未部署生产。
+  - Validation: `npm run check` 通过（143/143 Node tests、Worker/Pages 类型、前端类型、生产构建、资源完整性及性能预算）；浏览器 spec 独立 TypeScript 检查通过，Playwright 收集 30 个桌面/手机测试而未启动无头浏览器。NestView gzip 46,547 字节，首页 JS gzip 66,154 字节。用户已有无关工作区改动保留。
+  - Release 2026-11-21: Pages 部署 `a157c9ce-2c14-457f-ae31-c4916df7e298`（源 `c39f7fd`）。官网页面、主要资产哈希、Ego 生产单页与 `test:pages` 均复验通过；Worker、生产 D1 和用户内容未改。详情见 `DEPLOYMENT_REVIEW.md`。
 
 ## Site Entrances and Scheduled Maintenance (2026-11-20)
 

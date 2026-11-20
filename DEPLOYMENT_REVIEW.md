@@ -6,6 +6,13 @@
 - 线上无凭据访问手账仍为 `401` 和 `Cache-Control: no-store`，旧的 `/api/status`、`/api/posts` 均为 `200`。Worker 与 D1 迁移见下方 2026-11-20 记录，Pages 回退目标为 `328c9e3b-3d2e-4f56-aa78-ea5760e8a467`。
 - 遗留验收事项为实体中文输入法手工端到端验证和完整 Playwright 套件。
 
+# 2026-11-21 回忆索引上线
+
+- Cloudflare Pages 生产部署：`a157c9ce-2c14-457f-ae31-c4916df7e298`，分支 `main`，源提交 `c39f7fd1fb7e1f0c8c0790c3488b7ccaf1f13b1e`，生产域 `www.tangwz.cn`；预览域 `a157c9ce.tangwz.pages.dev`。
+- 发布前 `npm run check` 退出 0：143/143 Node tests、Worker/Pages 类型、前端类型、生产构建、资源完整性与性能预算全部通过。Ego 单页在合成书页上验证按月合并、三册分页、照片夹原页阅读及锁书清理；桌面 `1440×900`、手机 `375×812`、窄屏 `320×568` 均无横向溢出。
+- 发布后 `npm run test:pages` 路由/404/HEAD/元数据/安全头全过；线上 `/`、`/tangwz`、`/lixq`、`/blog`、`/nest` 均为 `200`，入口、小窝、书架 JS/CSS 的 SHA-256 与本地产物一致。Ego 官网回归确认 `/nest` 能加载新书架索引并打开合成照片夹原页，控制台错误及未配置请求均为空。无凭据手账 API 为 `401 + no-store`，`/api/status` 与 `/api/posts` 为 `200`。
+- 本轮只发布 Pages 前端，未改 Worker、生产 D1 或用户内容。全量 Playwright 浏览器套件没有运行；用 Ego 做了单页合成数据回归。
+
 # 2026-11-20 小窝书架发布批次（历史）
 
 ## 已确认
