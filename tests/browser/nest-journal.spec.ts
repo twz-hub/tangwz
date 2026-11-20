@@ -515,6 +515,53 @@ test.describe('Nest private bookshelf', () => {
     await expect(dialog.getByRole('button', { name: '翻开书本', exact: true })).toBeVisible()
   })
 
+  test('indexes recent entries by month across all books and loads older pages per book', async ({ page }) => {
+    const diary = Array.from({ length: 21 }, (_, index) => sampleEntry({
+      id: index + 1,
+      entry_date: new Date(Date.UTC(2026, 10, 20 - index)).toISOString().slice(0, 10),
+      title: `日记 ${String(index + 1).padStart(2, '0')}`,
+      content: `索引测试日记 ${index + 1}`,
+    }))
+    const daily = [
+      sampleEntry({ id: 30, book: 'daily', entry_date: '2026-10-18', title: '窗边的花', content: '给花换了一个新花瓶。' }),
+      sampleEntry({ id: 31, book: 'daily', entry_date: '2026-10-04', title: '散步回家', content: '雨停后一起走回家。' }),
+    ]
+    const album = [sampleEntry({ id: 40, book: 'album', entry_date: '2025-11-02', title: '雨后的照片', content: '路边水洼映着路灯。' })]
+    const api = await journalApi(page, [...diary, ...daily, ...album])
+    const dialog = await unlock(page)
+    expect(api.requests.filter(({ method, path }) => method === 'GET' && path.startsWith('/api/nest/journal?'))
+      .map(({ path }) => path)).toEqual(['/api/nest/journal?book=diary&offset=0'])
+
+    await dialog.getByRole('button', { name: '回忆索引', exact: true }).click()
+    await expect(dialog.locator('.memory-entry')).toHaveCount(23)
+    await expect(dialog.locator('.memory-month h4')).toHaveText(['2026年11月', '2026年10月', '2025年11月'])
+    await expect(dialog.getByRole('button', { name: /日记 21/ })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: '更早', exact: true })).toHaveCount(1)
+
+    await dialog.getByRole('button', { name: '更早', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: /日记 21/ })).toBeVisible()
+    expect(api.requests.filter(({ method, path }) => method === 'GET' && path.startsWith('/api/nest/journal?'))
+      .map(({ path }) => path)).toEqual([
+      '/api/nest/journal?book=diary&offset=0',
+      '/api/nest/journal?book=diary&offset=0',
+      '/api/nest/journal?book=daily&offset=0',
+      '/api/nest/journal?book=album&offset=0',
+      '/api/nest/journal?book=diary&offset=20',
+    ])
+
+    await dialog.locator('.memory-entry').filter({ hasText: '雨后的照片' }).click()
+    await expect(dialog).toHaveClass(/book-album/)
+    await expectReadingContent(dialog, '路边水洼映着路灯。')
+    await showDirectory(dialog)
+    await expect(dialog.getByRole('region', { name: '书页目录', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: /雨后的照片/ })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: /日记 01/ })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '锁上书架', exact: true }).click()
+    await expect(dialog.locator('[data-memory-index]')).toHaveCount(0)
+    await expect(dialog.locator('.entry-list')).toHaveCount(0)
+    await expect(dialog.getByLabel('情侣口令', { exact: true })).toBeVisible()
+  })
+
   test('paginates every character into fitted paper pages with reduced-motion turns', async ({ page }) => {
     const content = Array.from({ length: 52 }, (_, index) => (
       `第 ${String(index + 1).padStart(2, '0')} 段：${'那天我们沿着河边散步，记下风的声音和水面的光。'.repeat(4)}\n  这一段保留缩进与空白。`

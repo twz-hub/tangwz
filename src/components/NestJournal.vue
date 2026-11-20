@@ -9,6 +9,7 @@ import {
   createJournalEntry, deleteJournalEntry, getJournalEntry, listJournalEntries, updateJournalEntry,
   type JournalBook, type JournalEntry, type JournalInput, type JournalMood, type JournalSummary,
 } from '@/lib/nest-journal'
+import { groupJournalEntriesByMonth } from '@/lib/nest-journal-index'
 import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
@@ -64,7 +65,19 @@ const lightbox = ref<number | null>(null)
 const isOpen = ref(false)
 const contentsOpen = ref(true)
 const chooserOpen = ref(false)
+const memoryIndexOpen = ref(false)
+const memoryReturnToReader = ref(false)
+const memoryIndexInitialized = ref(false)
 const contentsPage = ref(0)
+interface MemoryIndexBookState { entries: JournalSummary[]; hasMore: boolean; loading: boolean; error: string }
+const emptyMemoryIndex = (): Record<JournalBook, MemoryIndexBookState> => ({
+  diary: { entries: [], hasMore: false, loading: false, error: '' },
+  daily: { entries: [], hasMore: false, loading: false, error: '' },
+  album: { entries: [], hasMore: false, loading: false, error: '' },
+})
+const memoryIndex = ref(emptyMemoryIndex())
+const memoryGroups = computed(() => groupJournalEntriesByMonth(books.flatMap((item) => memoryIndex.value[item.id].entries)))
+const memoryIndexLoading = computed(() => books.some((item) => memoryIndex.value[item.id].loading))
 const emptyInput = (): JournalInput => ({ book: book.value, title: '', entry_date: today(), mood: '', content: '', photos: [] })
 const form = ref<JournalInput>(emptyInput())
 const baseline = ref('')
@@ -88,6 +101,9 @@ let background: HTMLElement | null = null
 let previousInert = false
 let activeListController: AbortController | undefined
 let activeDetailController: AbortController | undefined
+let memoryGeneration = 0
+const memoryRequestIds: Record<JournalBook, number> = { diary: 0, daily: 0, album: 0 }
+const memoryControllers = new Map<JournalBook, AbortController>()
 let contentsObserver: ResizeObserver | undefined
 
 function today(): string {
@@ -146,6 +162,7 @@ function checkSession(errorValue: unknown): boolean {
   persistDraft()
   // Keep the only in-memory copy even if local storage is full during re-authentication.
   authExpired.value = true
+  clearMemoryIndex()
   token.value = ''
   safeStorage.remove('tangwz:couple-token')
   safeStorage.remove('tangwz:couple-author')
@@ -204,6 +221,87 @@ async function refresh(more = false): Promise<void> {
   } finally { if (current === listRequest) loading.value = false }
 }
 
+function clearMemoryIndex(): void {
+  memoryGeneration++
+  for (const controller of memoryControllers.values()) controller.abort()
+  memoryControllers.clear()
+  for (const id of books.map((item) => item.id)) memoryRequestIds[id]++
+  memoryIndex.value = emptyMemoryIndex()
+  memoryIndexInitialized.value = false
+  memoryIndexOpen.value = false
+  memoryReturnToReader.value = false
+}
+
+async function loadMemoryBook(id: JournalBook, more = false, generation = memoryGeneration): Promise<void> {
+  const state = memoryIndex.value[id]
+  if (!author.value || state.loading) return
+  const offset = more ? state.entries.length : 0
+  const requestId = ++memoryRequestIds[id]
+  memoryControllers.get(id)?.abort()
+  const controller = new AbortController()
+  memoryControllers.set(id, controller)
+  state.loading = true
+  state.error = ''
+  const currentSession = session
+  try {
+    const result = await listJournalEntries(token.value, id, offset, controller.signal)
+    if (!alive || generation !== memoryGeneration || requestId !== memoryRequestIds[id] || currentSession !== session) return
+    const known = new Set(state.entries.map((entry) => entry.id))
+    state.entries = more
+      ? [...state.entries, ...result.entries.filter((entry) => !known.has(entry.id))]
+      : result.entries
+    state.hasMore = result.hasMore
+  } catch (cause) {
+    if (!alive || generation !== memoryGeneration || requestId !== memoryRequestIds[id] || currentSession !== session) return
+    if (!checkSession(cause)) state.error = cause instanceof Error ? cause.message : '这一册暂时没能翻到'
+  } finally {
+    if (requestId === memoryRequestIds[id]) {
+      state.loading = false
+      if (memoryControllers.get(id) === controller) memoryControllers.delete(id)
+    }
+  }
+}
+
+async function showMemoryIndex(): Promise<void> {
+  if (!author.value || pending.value || !persistDraft()) return
+  if (memoryIndexOpen.value) return
+  const returnToReader = Boolean(selected.value && !contentsOpen.value && !editing.value)
+  resetEditor(selected.value)
+  contentsOpen.value = false
+  memoryReturnToReader.value = returnToReader
+  memoryIndexOpen.value = true
+  if (!memoryIndexInitialized.value) {
+    const generation = memoryGeneration
+    await Promise.all(books.map((item) => loadMemoryBook(item.id, false, generation)))
+    if (generation === memoryGeneration) memoryIndexInitialized.value = true
+  }
+}
+
+function closeMemoryIndex(): void {
+  memoryIndexOpen.value = false
+  if (memoryReturnToReader.value && selected.value) {
+    contentsOpen.value = false
+  } else {
+    resetEditor(selected.value)
+    contentsOpen.value = true
+  }
+  memoryReturnToReader.value = false
+}
+
+async function openMemoryEntry(entry: JournalSummary): Promise<void> {
+  const state = memoryIndex.value[entry.book]
+  const currentEntries = book.value === entry.book ? entries.value : []
+  const currentHasMore = book.value === entry.book && hasMore.value
+  const merged = new Map([...currentEntries, ...state.entries].map((item) => [`${item.book}:${item.id}`, item]))
+  book.value = entry.book
+  entries.value = [...merged.values()].sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.id - a.id)
+  hasMore.value = state.hasMore || currentHasMore
+  contentsPage.value = 0
+  memoryIndexOpen.value = false
+  contentsOpen.value = false
+  await openEntry(entry)
+}
+
 async function switchBook(next: JournalBook): Promise<void> {
   if (pending.value) return
   if (next === book.value) { chooserOpen.value = false; return }
@@ -215,6 +313,7 @@ async function switchBook(next: JournalBook): Promise<void> {
   entries.value = []
   hasMore.value = false
   isOpen.value = false
+  memoryIndexOpen.value = false
   contentsOpen.value = true
   chooserOpen.value = false
   contentsPage.value = 0
@@ -251,6 +350,7 @@ function newPage(): void {
   }
   if (!persistDraft()) return
   resetEditor()
+  memoryIndexOpen.value = false
   isOpen.value = true
   contentsOpen.value = false
   if (draftAvailable.value) {
@@ -273,6 +373,7 @@ function edit(): void {
 function showContents(): void {
   if (pending.value || !persistDraft()) return
   resetEditor(selected.value)
+  memoryIndexOpen.value = false
   contentsOpen.value = true
   isOpen.value = true
 }
@@ -350,7 +451,9 @@ async function save(): Promise<void> {
     const result = id === undefined ? await createJournalEntry(token.value, input) : await updateJournalEntry(token.value, id, input, version!)
     if (!alive || currentSession !== session) return
     safeStorage.remove(key)
+    clearMemoryIndex()
     resetEditor(result)
+    memoryIndexOpen.value = false
     contentsOpen.value = false
     notice.value = '这一页已保存'
     await refresh()
@@ -373,8 +476,10 @@ async function remove(): Promise<void> {
     await deleteJournalEntry(token.value, id, version)
     if (!alive || currentSession !== session) return
     safeStorage.remove(key)
+    clearMemoryIndex()
     entries.value = entries.value.filter((entry) => entry.id !== id)
     resetEditor()
+    memoryIndexOpen.value = false
     contentsOpen.value = true
     contentsPage.value = Math.min(contentsPage.value, Math.max(0, Math.ceil(entries.value.length / contentsPageSize.value) - 1))
     notice.value = '这一页已移除'
@@ -440,6 +545,7 @@ function lock(): void {
   detailRequest++
   activeListController?.abort()
   activeDetailController?.abort()
+  clearMemoryIndex()
   token.value = ''
   author.value = null
   authExpired.value = false
@@ -487,6 +593,7 @@ onBeforeUnmount(() => {
   persistDraft()
   alive = false
   session++
+  clearMemoryIndex()
   clearTimeout(draftTimer)
   activeListController?.abort()
   activeDetailController?.abort()
@@ -538,6 +645,7 @@ onUnmounted(() => {
           <nav class="book-toolbar" aria-label="阅读工具">
             <button class="j-text" type="button" :aria-pressed="contentsOpen" :disabled="pending" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button>
             <span class="toolbar-author">{{ authorName(author) }} 的书签</span>
+            <button class="j-text" type="button" :aria-pressed="memoryIndexOpen" :disabled="pending" @click="memoryIndexOpen ? closeMemoryIndex() : showMemoryIndex()"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg>{{ memoryIndexOpen ? '收起索引' : '回忆索引' }}</button>
             <button class="j-text" type="button" :disabled="pending" @click="newPage"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg>写一页</button>
           </nav>
           <div v-if="error || storageWarning || notice || detailLoading || draftAvailable" class="book-messages">
@@ -546,7 +654,65 @@ onUnmounted(() => {
             <p v-if="error" class="j-error" role="alert">{{ error }}</p><p v-if="storageWarning" class="j-error" role="alert">{{ storageWarning }}</p><p v-if="notice" class="j-notice" role="status">{{ notice }}</p>
           </div>
           <main class="book-stage" tabindex="-1" @paste="pastePhotos" @dragover.prevent @drop="dropPhotos">
-            <div v-if="contentsOpen || !selected && !editing" class="contents-spread open-leaves">
+            <div v-if="memoryIndexOpen" class="memory-index open-leaves" data-memory-index>
+              <aside class="memory-index-guide paper-leaf" aria-label="索引说明">
+                <span class="leaf-running">T &amp; L · INDEX</span>
+                <div class="memory-index-intro">
+                  <span class="volume-number">共同目录</span>
+                  <h3>回忆索引</h3>
+                  <p>三册的日子按月份排在一起。点一条，翻回原来的书页。</p>
+                  <p class="memory-index-limit">每册先取最近 20 页。想找更早的记录，可以分别继续加载。</p>
+                </div>
+                <ul class="memory-book-status" aria-label="各册加载状态">
+                  <li v-for="item in books" :key="item.id" :data-book="item.id">
+                    <span class="memory-book-dot" aria-hidden="true"></span>
+                    <span class="memory-book-name">{{ item.title }}</span>
+                    <span class="memory-book-count">{{ memoryIndex[item.id].entries.length }} 页</span>
+                    <button v-if="memoryIndex[item.id].hasMore || memoryIndex[item.id].error" class="j-text" type="button" :disabled="memoryIndex[item.id].loading" @click="loadMemoryBook(item.id, memoryIndex[item.id].entries.length > 0)">
+                      {{ memoryIndex[item.id].loading ? '加载中…' : memoryIndex[item.id].error ? '重试' : '更早' }}
+                    </button>
+                  </li>
+                </ul>
+                <span class="leaf-number">按日期整理</span>
+              </aside>
+              <section class="memory-index-pages paper-leaf" aria-label="按月份排列的近期书页">
+                <span class="leaf-running">共同书架 · {{ authorName(author) }} 共读</span>
+                <h3 class="contents-heading memory-index-heading">回忆索引</h3>
+                <ul class="memory-book-status memory-book-status-mobile" aria-label="各册加载状态">
+                  <li v-for="item in books" :key="item.id" :data-book="item.id">
+                    <span class="memory-book-dot" aria-hidden="true"></span>
+                    <span class="memory-book-name">{{ item.title }}</span>
+                    <span class="memory-book-count">{{ memoryIndex[item.id].entries.length }} 页</span>
+                    <button v-if="memoryIndex[item.id].hasMore || memoryIndex[item.id].error" class="j-text" type="button" :disabled="memoryIndex[item.id].loading" @click="loadMemoryBook(item.id, memoryIndex[item.id].entries.length > 0)">
+                      {{ memoryIndex[item.id].loading ? '加载中…' : memoryIndex[item.id].error ? '重试' : '更早' }}
+                    </button>
+                  </li>
+                </ul>
+                <p v-if="memoryIndexLoading && !memoryGroups.length" class="index-state" role="status">正在翻开三册目录…</p>
+                <p v-else-if="!memoryGroups.length && !books.some((item) => memoryIndex[item.id].error)" class="empty-contents memory-index-empty">还没有写下的故事。</p>
+                <div v-else class="memory-index-scroll">
+                  <p v-if="memoryIndexLoading" class="index-state" role="status">正在继续翻目录…</p>
+                  <section v-for="group in memoryGroups" :key="group.month" class="memory-month" :aria-labelledby="`memory-month-${group.month}`">
+                    <h4 :id="`memory-month-${group.month}`">{{ group.label }}</h4>
+                    <ol class="memory-entry-list">
+                      <li v-for="item in group.entries" :key="item.id">
+                        <button class="memory-entry" type="button" :disabled="pending" :aria-label="`打开《${item.title}》，${item.entry_date}，${books.find((candidate) => candidate.id === item.book)?.small}`" @click="openMemoryEntry(item)">
+                          <time>{{ item.entry_date.slice(5).replace('-', '.') }}</time>
+                          <span class="memory-entry-copy"><strong>{{ item.title }}</strong><small>{{ books.find((candidate) => candidate.id === item.book)?.small }} · {{ authorName(item.author) }}<template v-if="item.photo_count"> · {{ item.photo_count }} 张照片</template></small></span>
+                          <span class="memory-entry-turn" aria-hidden="true">›</span>
+                        </button>
+                      </li>
+                    </ol>
+                  </section>
+                  <section v-for="item in books.filter((candidate) => memoryIndex[candidate.id].error)" :key="`memory-error-${item.id}`" class="memory-index-error" role="alert">
+                    <span>{{ item.small }}：{{ memoryIndex[item.id].error }}</span>
+                    <button class="j-text" type="button" :disabled="memoryIndex[item.id].loading" @click="loadMemoryBook(item.id, memoryIndex[item.id].entries.length > 0)">重试</button>
+                  </section>
+                </div>
+                <footer class="contents-footer"><span class="leaf-number">{{ memoryGroups.reduce((sum, group) => sum + group.entries.length, 0) }} 页近期记录</span><button class="j-text memory-index-back" type="button" @click="closeMemoryIndex">返回{{ memoryReturnToReader ? '书页' : '目录' }}</button></footer>
+              </section>
+            </div>
+            <div v-else-if="contentsOpen || !selected && !editing" class="contents-spread open-leaves">
               <div class="dedication-leaf paper-leaf"><span class="leaf-running">T &amp; L</span><div class="dedication"><span class="volume-number">{{ book === 'diary' ? 'I' : book === 'daily' ? 'II' : 'III' }}</span><h3>{{ currentBook.title }}</h3><p>{{ book === 'album' ? '把喜欢的照片，连同那一天一起留下。' : book === 'daily' ? '一顿饭、一场雨、一起度过的普通一天。' : '今天发生了什么，慢慢写下来。' }}</p><span class="dedication-signature">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</span></div><span class="leaf-number">扉页</span></div>
               <section ref="contentsLeaf" class="contents-leaf paper-leaf" aria-label="书页目录">
                 <span class="leaf-running">{{ currentBook.title }}</span><h3 class="contents-heading">目录</h3>

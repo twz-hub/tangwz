@@ -72,6 +72,40 @@
 .entry-list time { font: 11px Georgia, serif; color: #68715f; white-space: nowrap; }
 .toc-dots { align-self: end; height: 1px; margin-bottom: 5px; border-bottom: 1px dotted #b3b7a7; }
 .entry-list small { grid-column: 1 / -1; font-size: 10px; color: #747e6c; }
+.memory-index { grid-template-columns: minmax(230px, .8fr) minmax(0, 1.2fr); }
+.memory-index-guide { overflow: hidden; }
+.memory-index-intro { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: flex-start; gap: 17px; padding: 8px 4px; color: #647160; font: 14px/2 Georgia, 'Songti SC', SimSun, serif; }
+.memory-index-intro .volume-number { padding-bottom: 9px; }
+.memory-index-intro h3 { margin: 0; color: #384535; font-size: 26px; font-weight: 400; }
+.memory-index-intro p { margin: 0; }
+.memory-index-intro .memory-index-limit { color: #798172; font: 11px/1.8 Georgia, 'Songti SC', SimSun, serif; }
+.memory-book-status { flex-shrink: 0; list-style: none; padding: 0; margin: 4px 0 16px; border-top: 1px solid #d2d1c3; }
+.memory-book-status-mobile { display: none; }
+.memory-book-status li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 45px; border-bottom: 1px solid #d2d1c3; font-size: 11px; color: #596451; }
+.memory-book-status [data-book=diary] .memory-book-dot { background: #34584e; }
+.memory-book-status [data-book=daily] .memory-book-dot { background: #704657; }
+.memory-book-status [data-book=album] .memory-book-dot { background: #34576e; }
+.memory-book-dot { width: 7px; height: 7px; border-radius: 50%; }
+.memory-book-name { min-width: 0; overflow-wrap: anywhere; }
+.memory-book-count { color: #788071; white-space: nowrap; }
+.memory-book-status .j-text { min-height: 32px; padding-inline: 5px; text-decoration: underline; text-underline-offset: 3px; }
+.memory-index-pages { overflow: hidden; }
+.memory-index-heading { flex-shrink: 0; margin: 8px 0 11px; }
+.memory-index-scroll { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: 0 7px 4px 0; scrollbar-color: #8a9582 transparent; scrollbar-width: thin; }
+.memory-month + .memory-month { margin-top: 17px; }
+.memory-month h4 { margin: 0 0 3px; padding-bottom: 5px; border-bottom: 1px solid #c8ccba; color: #737e6d; font: 11px/1.6 Georgia, 'Songti SC', SimSun, serif; font-weight: 400; }
+.memory-entry-list { list-style: none; margin: 0; padding: 0; }
+.memory-entry-list li + li { border-top: 1px solid #d9d8cd; }
+.memory-entry-list .memory-entry { display: grid; grid-template-columns: 37px minmax(0, 1fr) 20px; align-items: center; gap: 9px; width: 100%; min-height: 57px; padding: 6px 2px; border: 0; color: #364134; background: transparent; text-align: left; }
+.memory-entry:hover:not(:disabled) { color: var(--book-accent); background: #7f9b7f0a; }
+.memory-entry > time { align-self: start; padding-top: 7px; color: #68715f; font: 10px Georgia, serif; white-space: nowrap; }
+.memory-entry-copy { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+.memory-entry-copy strong { overflow: hidden; color: inherit; font: 13px/1.55 Georgia, 'Songti SC', SimSun, serif; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.memory-entry-copy small { overflow-wrap: anywhere; color: #747e6c; font-size: 10px; line-height: 1.4; }
+.memory-entry-turn { color: #778171; font: 21px/1 Georgia, serif; text-align: right; }
+.memory-index-empty { justify-content: center; flex: 1; }
+.memory-index-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 8px; border-top: 1px solid #d9d8cd; color: #8a3440; font-size: 11px; }
+.memory-index-back { flex-shrink: 0; }
 .contents-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 10px; }
 .empty-contents { display: flex; align-items: flex-start; justify-content: center; flex: 1; flex-direction: column; gap: 24px; color: #6a7563; font: 15px/2.3 Georgia, 'Songti SC', SimSun, serif; }.empty-contents p { margin: 0; }.empty-contents .j-text { padding-left: 0; }
 .page-form { margin: 0; overflow: hidden; }.page-form fieldset { margin: 0; border: 0; }.writing-leaf { overflow-y: auto; overscroll-behavior: contain; }
@@ -101,6 +135,7 @@
   .book-tabs { right: 6px; top: 45px; gap: 10px; padding: 15px; }.book-tabs button { min-height: 110px; width: 76px; font-size: 12px; }
   .book-toolbar { min-height: 40px; padding: 0 6px 4px; }.toolbar-author { font-size: 10px; }.book-toolbar .j-text { min-height: 36px; padding-block: 4px; }
   .book-stage { margin: 0 2px 7px; padding: 4px; }.open-leaves { grid-template-columns: minmax(0, 1fr); }.dedication-leaf { display: none; }.paper-leaf { padding: 20px 25px 12px; }.contents-heading { margin: 9px 0 18px; }.entry-list button { min-height: 63px; }.entry-list strong { font-size: 15px; }
+  .memory-index { grid-template-columns: minmax(0, 1fr); }.memory-index-guide { display: none; }.memory-index-pages { padding: 15px 20px 10px; }.memory-index-heading { margin: 3px 0 7px; font-size: 21px; }.memory-entry-list .memory-entry { min-height: 58px; }.memory-book-status-mobile { display: block; margin: 0 0 8px; }.memory-book-status-mobile li { min-height: 35px; }.memory-book-status-mobile .j-text { min-height: 30px; }.memory-index-empty { min-height: 80px; }
   .page-form { display: block; overflow-y: auto; overscroll-behavior: contain; background: #f6f3eb; }.page-form .paper-leaf { overflow: visible; padding: 18px 23px; }.paper-leaf:first-child { border-right: 0; }.page-form .writing-leaf { min-height: 440px; }.page-form .keepsake-leaf { border-top: 1px solid #d8ddce; min-height: 300px; }.page-content { min-height: 240px; }.page-title { font-size: 22px !important; }.page-meta { gap: 8px; }.photo-strip { gap: 18px 12px; }.page-footer { margin-top: 20px; }.book-messages { margin-inline: 3px; padding: 7px 10px; }
 }
 @media (max-height: 539px) and (min-width: 600px) {
