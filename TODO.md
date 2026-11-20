@@ -147,8 +147,9 @@ Shared project backlog. Agents should update this file when an item is completed
   - Final visual 2026-11-20: 本轮 Ego 六机位重新捕获并比较，庭院三机位均 0.00%、room-overview 0.18%、room-close 0.49%、room-walk 2.30%，基线和容差未改。证据见 `.tmp/timeout-followup-20261120/` 和 `tests/visual/current/capture-meta.json`；查看副本均先压缩、完整解码并验证低于 750,000 字节。
 - [x] 完成本次 Ego 桌面、手机竖屏、横屏与窄屏目检，并检查翻页、照片、编辑和控制台。
   - Evidence 2026-11-19: 本次 `1440×900`、`375×812`、`812×375`、`320×568` 封面/目录/正文/照片/编辑实拍已查看，翻页中间帧确认纸页绕书脊转动；手机竖屏/横屏滚动到底部后保存按钮可见可用，窄屏无横向溢出。本次控制台错误、警告及未处理拒绝为空；合书后滚动与 `#app.inert` 恢复，精确移除合成登录状态并关闭 TaskSpace。原图保留在 `.tmp/book-reading-20261119/`，查看版均经 `image:prepare` 复核为不超过 750,000 字节 JPEG；未用初版截图冒充。
-- [ ] 取得发布授权后检查并备份生产 D1，应用 `0006_nest_journal.sql`，先部署 Worker 再部署 Pages，完成线上验收。
-  - Status 2026-11-20: 已完成生产只读核查、D1 备份、`0006_nest_journal.sql` 迁移与 Worker 发布；Pages 发布在 Cloudflare API 项目预检 GET 上连续三次 `fetch failed`，当前线上仍为旧 Pages 部署 `328c9e3b`，不得视为全站发布完成。待网络恢复后使用已验证的 `site-dist` 重试 Pages，再运行线上 `test:pages` 与公开 Ego 烟测。步骤与回滚边界见 `docs/NEST_JOURNAL.md`。
+- [x] 取得发布授权后检查并备份生产 D1，应用 `0006_nest_journal.sql`，先部署 Worker 再部署 Pages，完成线上验收。
+  - 2026-11-20 完成 D1 备份与恢复校验、`0006_nest_journal.sql` 迁移和 Worker `29b3cc05` 发布。当日 Pages 上传前的项目查询三次网络失败，线上仍为 `328c9e3b`。
+  - 2026-11-21 Pages `721f2ac0` 已发布，源提交 `571ca89`。官网五个公开路由均引用新构建，入口、小窝、书架文件哈希与本地一致，`test:pages` 和 Ego 单页小窝与书架开合通过。版本、验收覆盖与回滚记录见 `DEPLOYMENT_REVIEW.md`。
 - [x] 统一全站背景、庭院和床头雪山的昼夜时段。
   - 2026-11-21 根据用户确认，采用全站背景原有的访客本地时间，07:00 进入白天、19:00 进入夜间。庭院在白天内保留晨昏渐变，室内主灯固定暖色。
   - Ego 单页与合成数据复验桌面 07:00、手机 19:00 的背景、庭院和窗景，跨界无需刷新或输入。减少动态效果下验证静止场景定时刷新、灯光控制和离页清理。正常动效验证 19:00 背景视频淡入及旧视频源释放。四张桌面/手机查看图为可完整解码的 23,639 至 54,190 字节 JPEG，昼夜雪峰均可辨认。报告见 `.tmp/day-night-20261121/`。
@@ -181,7 +182,7 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 补验历史未充分确认的低负担 Ego 场景并完成发布前检查。
   - Evidence 2026-11-20: 单页串行、合成数据、空间 17 已关闭：手机文章元数据/404→主页 SPA 恢复通过；手机 `375×812` 小窝就绪、自然帧、画布非空、窄屏布局通过；桌面 `1440×900` 小窝稳定初始化后，书架照片真实 Lightbox 双层锁与浏览器后退清理通过（`#app.inert`、滚动锁、旧场景停止、焦点/SPA 文档保持）。当前截图源 233,246 字节、PNG 可解码；查看副本经 `image:prepare` 为 23,622 字节 JPEG，低于 750,000 字节并已目检。历史四项超时没有共同底层根因，未重跑会导致卡顿的完整 Playwright 套件；实体中文输入法仍未做端到端手工验证。
   - Validation: 本地 `npm run check` 140/140、前后端类型、构建、资源完整性与性能预算全部通过；线上只读 `PAGES_BASE=https://www.tangwz.cn PAGES_API=https://srv.tangwz.cn npm run test:pages` 通过（公开页面/404/headers）。生产备份 `D:\博客\backups\tangwz\d1-2026-11-20T13-39-33-556.sql` 通过完整性、外键、内存恢复、SHA-256 校验，71,633 字节，哈希 `1fc095ccd991b738003504df8d539655679cffd6c958220e2e82def638a416b3`；备份 ACL 仅当前 Windows 用户。远端 `nest_journal` 为空，表结构 12 列及 `idx_nest_journal_book_date(book, entry_date, id)` 已复核。
-  - Release status: Worker `29b3cc05-b1ba-44ba-9ba5-dada26f3c799` 已发布并验证 `/api/nest/journal` 未授权 `401 + no-store`、旧公开 API `200`；Pages 上传连续三次在 `GET /accounts/<account>/pages/projects/tangwz` `fetch failed`，site-dist 未上传，线上仍为 `328c9e3b`。不执行数据回滚或 DROP 新表；Pages 网络恢复后继续发布。
+  - Release status 2026-11-20: Worker `29b3cc05-b1ba-44ba-9ba5-dada26f3c799` 已发布并验证 `/api/nest/journal` 未授权 `401 + no-store`、旧公开 API `200`。当日 Pages 项目查询连续三次 `fetch failed`，线上仍为 `328c9e3b`。次日 Pages 发布状态见上方书架发布事项。
 
 ## Notes
 

@@ -1,4 +1,12 @@
-# 2026-11-20 小窝书架发布批次（部分完成）
+# 2026-11-21 小窝书架与统一昼夜上线
+
+- Cloudflare 确认 Pages 于北京时间 02:27:57 发布成功，生产部署 ID 为 `721f2ac0-9bfc-45c6-9b98-ea931731bfe0`，`main` 源提交为 `571ca8988ecdd84a3072e3869bd9068a1b8962a9`。本次发布含三册书架、订阅管家入口、移动工具栏修复，以及按访客本地时间 07:00 和 19:00 切换的全站背景、庭院和床头雪山。
+- 发布前 `npm run check` 通过。Ego 单页验证桌面 07:00 和手机 19:00 准时切换，正常动效下背景视频淡入，减少动态效果下静止画布按时刷新。六机位视觉回归通过，更新三张夜间庭院基线，室内三张使用原基线。
+- 官网 `/`、`/tangwz`、`/lixq`、`/blog`、`/nest` 均返回 `200` 并引用新入口。入口、小窝、书架三个 JS 文件的线上 SHA-256 与本地 `site-dist` 一致。线上 `npm run test:pages` 的页面、404、HEAD、元数据和响应头通过，公开文章正文待有公开样本时验证。Ego 单页用合成数据在官网确认共同主页订阅管家入口、小窝就绪、锁定书架开合与页面解锁，错误和意外请求均为零。报告见 `.tmp/day-night-20261121/`。
+- 线上无凭据访问手账仍为 `401` 和 `Cache-Control: no-store`，旧的 `/api/status`、`/api/posts` 均为 `200`。Worker 与 D1 迁移见下方 2026-11-20 记录，Pages 回退目标为 `328c9e3b-3d2e-4f56-aa78-ea5760e8a467`。
+- 遗留验收事项为实体中文输入法手工端到端验证和完整 Playwright 套件。
+
+# 2026-11-20 小窝书架发布批次（历史）
 
 ## 已确认
 - 发布前 Ego 定向预检通过：手机文章 SPA/404 恢复、手机小窝就绪/窄屏/非空画布、桌面书架照片 Lightbox 双层锁与后退清理；本地 `npm run check` 140/140 通过。
@@ -6,9 +14,9 @@
 - 远端显式应用 `worker/migrations/0006_nest_journal.sql`；`nest_journal` 12 列、`idx_nest_journal_book_date` 已复核，当前 0 行。
 - Worker 版本：`29b3cc05-b1ba-44ba-9ba5-dada26f3c799`（100%）；未授权 `/api/nest/journal` 为 `401 + no-store`，`/api/posts`、`/api/status` 为 `200`。
 
-## 未完成
-- Pages 发布未完成：三次 `wrangler pages deploy site-dist` 均在 Cloudflare API 项目预检 GET `.../pages/projects/tangwz` `fetch failed`；未上传资产。当前线上仍为 Pages `328c9e3b`（源 `99c16db`）。
-- 待网络恢复后直接重试已校验的 `site-dist`，再执行以下 PowerShell 线上检查和 Ego 公开烟测。不得将旧线上通过结果当作本轮前端发布证明。
+## 当日 Pages 状态
+- 三次 `wrangler pages deploy site-dist` 均在 Cloudflare API 项目预检 GET `.../pages/projects/tangwz` `fetch failed`，当日线上版本为 `328c9e3b`（源 `99c16db`）。次日上传和验收结果见上方。
+- 复验时使用以下 PowerShell 命令检查公开路由与响应头。
 
 ```powershell
 $env:PAGES_BASE = 'https://www.tangwz.cn'

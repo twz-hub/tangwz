@@ -1,6 +1,6 @@
 # 小窝书架与手账
 
-状态核对：2026-11-20（Asia/Shanghai）。书架功能及书本阅读改造已在本地实现；本次验收与复测状态见文末。生产 D1 迁移与 Worker 已完成，Pages 发布仍因 Cloudflare API 网络超时待重试，因此当前线上前端尚未包含本轮书架功能。
+截至北京时间 2026-11-21，书架与书本阅读改造已上线，生产 D1 迁移、Worker 和 Pages 发布均已完成。验收、版本和回滚记录见文末及 [DEPLOYMENT_REVIEW.md](../DEPLOYMENT_REVIEW.md)。
 
 ## 打开与记录
 
@@ -188,6 +188,12 @@ Nest 动态交互与静态验收拆开，初始化等待仍为 40 秒，每项�
 - 备份：`D:\博客\backups\tangwz\d1-2026-11-20T13-39-33-556.sql`，71,633 字节，SHA-256 `1fc095ccd991b738003504df8d539655679cffd6c958220e2e82def638a416b3`；完整性、外键、内存恢复、行数和 ACL 均核验。备份只含既有业务表，未含手账表，这是迁移前备份的预期。
 - 迁移：远端显式执行 `worker/migrations/0006_nest_journal.sql`；`nest_journal` 12 列、`idx_nest_journal_book_date(book, entry_date, id)` 已复核，当前行数为 0。
 - Worker：版本 `29b3cc05-b1ba-44ba-9ba5-dada26f3c799` 已部署到 `srv.tangwz.cn`；未授权手账请求返回 `401` 且 `Cache-Control: no-store`，`/api/posts` 与 `/api/status` 公开读回归为 `200`。
-- Pages：三次 `wrangler pages deploy site-dist` 均在 Cloudflare API 的项目预检 GET `.../pages/projects/tangwz` 返回 `fetch failed`，未上传任何资产；当前线上仍是旧部署 `328c9e3b`（源 `99c16db`）。网络恢复后直接重试已校验的 `site-dist`，不要先重跑构建改变 build ID。
+- Pages 当日三次在 Cloudflare API 的项目预检 GET `.../pages/projects/tangwz` 返回 `fetch failed`，线上当时为 `328c9e3b`（源 `99c16db`）。
 
 回滚边界：Worker/Pages 优先回退到各自旧版本；保留新建 `nest_journal` 表和索引，不执行 `DROP` 或用旧备份覆盖生产。生产数据恢复需另行授权，并先导出当前库、恢复到临时 D1 检查。
+
+### 2026-11-21 Pages 已上线
+
+Cloudflare 生产部署为 `721f2ac0-9bfc-45c6-9b98-ea931731bfe0`，源提交 `571ca89`。官网 `/nest` 引用本轮构建，入口、小窝和书架脚本的 SHA-256 与本地一致。Ego 使用单页和合成数据验证了官网小窝就绪、书架锁定封面可打开及合上、合书后页面恢复可操作，控制台错误和意外请求均为零。读写真正生产手账仍由用户口令解锁，公开验证检查了无凭据请求的 `401` 和 `no-store`。
+
+本次还统一了背景、庭院和床头雪山的昼夜切换时段，采用访客本地时间 07:00 和 19:00。旧记录中的待定事项已解决，实际边界与六机位验收见 [TODO.md](../TODO.md)。
