@@ -172,6 +172,10 @@ Shared project backlog. Agents should update this file when an item is completed
   - Implementation 2026-11-20: `NestJournal.vue` 的 `edit()` 沿用新页的 `nextTick` 模式，待表单渲染后聚焦标题；原有 CRUD 浏览器用例增加标题获焦断言。
   - Evidence 2026-11-20: Ego 单页、1280×800、本地合成数据实测：键盘 Enter 进入已有页编辑后 `#journal-title` 自动获焦，无额外点击直接输入成功；保存后阅读标题正确、版本 1→2；合书后焦点回到“打开书架”，滚动锁与 `#app.inert` 均恢复。控制台错误/警告、未处理拒绝与意外请求为空，空间 10 已关闭。结果与脚本见 `.tmp/heartbeat-focus-20261120/`。初次夹具照片误带无效前缀的失败状态单独保留，最终用无照片的合成书页重验，不计入通过。
   - Validation: 本轮 `npm run build`（含前端类型检查）、资源完整性与性能预算均通过，缺失/孤儿资源为 0；首屏 JS gzip 66,067 字节，小窝 46,511 字节。修改后的浏览器测试独立 TypeScript 检查通过（包含 `vite/client` 类型）；未运行 Playwright、完整工程套件或六机位视觉回归。本轮仅提交组件、该断言和本条记录；生产发布与昼夜统一仍保持上方状态。
+- [x] 修复书架快捷键抢占中文输入法组合事件的问题。
+  - Implementation 2026-11-20: `NestJournal.vue` 在快捷键处理前忽略 `isComposing` 或旧引擎 `keyCode === 229` 的事件，沿用想做的事页面的规则；避免组合中的 Escape 误合书、保存组合键误写入或阻止输入法默认行为。新增独立浏览器行为用例，保留普通保存和关闭断言。
+  - Evidence 2026-11-20: Ego 单页、1280×800、本地合成数据先复现组合 Escape 被 `preventDefault` 并合书，草稿仍保留；修复后 6 种合成组合事件均不阻止默认行为，书架/正文/焦点保持且写入为 0。普通 Tab 与 Shift+Tab 仍循环焦点，Ctrl+S 仅写入一次并将版本 1→2、正文返回阅读态；普通 Escape 合书后焦点、滚动与 `#app.inert` 恢复。错误、警告、未处理拒绝与意外请求为空。前后证据为 `.tmp/heartbeat-ime-20261120/before.json`、`after.json`，空间 11 已关闭。该验收证明合成事件守卫，未做实体输入法端到端测试；无外观改动，未拍截图。
+  - Validation: 本轮 `npm run build`（含前端类型检查）、新增浏览器测试独立 TypeScript 检查、资源完整性与性能预算通过，缺失/孤儿资源为 0；首屏 JS gzip 66,074 字节，小窝 46,516 字节。未运行 Playwright、完整工程套件或六机位回归。仅提交组件、回归用例和本条记录，既存改动保留；未推送、部署或操作生产数据，昼夜统一继续待定。
 
 ## Notes
 

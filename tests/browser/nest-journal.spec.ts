@@ -180,6 +180,42 @@ test.describe('Nest private bookshelf', () => {
     expect(errors).toEqual([])
   })
 
+  test('leaves composing keys to the input method and keeps normal save and close shortcuts', async ({ page }) => {
+    const api = await journalApi(page, [sampleEntry()])
+    const dialog = await unlock(page)
+    await dialog.getByRole('button', { name: /一页旧日记/ }).click()
+    await dialog.getByRole('button', { name: '编辑这一页', exact: true }).click()
+    const content = dialog.getByLabel('正文', { exact: true })
+    const draft = '中文组词期间不要合书或保存。'
+    await content.fill(draft)
+    const composingKeys: Pick<KeyboardEventInit, 'key' | 'isComposing' | 'keyCode' | 'ctrlKey' | 'metaKey' | 'shiftKey'>[] = [
+      { key: 'Escape', isComposing: true },
+      { key: 'Escape', keyCode: 229 },
+      { key: 's', ctrlKey: true, isComposing: true },
+      { key: 's', ctrlKey: true, keyCode: 229 },
+      { key: 's', metaKey: true, isComposing: true },
+      { key: 'Tab', shiftKey: true, isComposing: true },
+    ]
+    for (const init of composingKeys) {
+      const defaultPrevented = await content.evaluate(async (element, init) => {
+        const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })
+        element.dispatchEvent(event)
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        return event.defaultPrevented
+      }, init)
+      expect(defaultPrevented).toBe(false)
+      await expect(content).toBeFocused()
+      await expect(content).toHaveValue(draft)
+      expect(api.requests.filter(({ method }) => method === 'POST' || method === 'PUT')).toHaveLength(0)
+    }
+    await page.keyboard.press('ControlOrMeta+s')
+    await expect(dialog.getByRole('button', { name: '编辑这一页', exact: true })).toBeVisible()
+    expect(api.entries.get(1)).toMatchObject({ content: draft, version: 2 })
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeFocused()
+  })
+
   test('keeps a recoverable draft when a concurrent edit is rejected', async ({ page }) => {
     const api = await journalApi(page, [sampleEntry()])
     const dialog = await unlock(page)

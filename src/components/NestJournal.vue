@@ -452,8 +452,8 @@ function lock(): void {
   chooserOpen.value = false
 }
 function keydown(event: KeyboardEvent): void {
-  if (lightbox.value !== null) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value) { event.preventDefault(); if (!event.isComposing) void save(); return }
+  if (lightbox.value !== null || event.isComposing || event.keyCode === 229) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value) { event.preventDefault(); void save(); return }
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
   if (event.key !== 'Tab') return
   const elements = [...(shell.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? [])].filter((el) => el.getClientRects().length > 0)
