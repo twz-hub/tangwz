@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { lixqConfig, tangwzConfig } from '@/config'
+import { lixqConfig, subscriptionSite, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import { brandIcons } from '@/lib/brand-icons'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -96,6 +97,13 @@ const profiles = computed(() => [
           </svg>
           <span>留言板</span>
         </RouterLink>
+        <span class="link-divider" aria-hidden="true"></span>
+        <a :href="subscriptionSite.url" target="_blank" rel="noopener" :aria-label="`${subscriptionSite.name}（在新标签页打开）`">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+            <path :d="brandIcons.cloudflare" />
+          </svg>
+          <span>{{ subscriptionSite.name }}</span>
+        </a>
       </nav>
     </main>
   </div>
@@ -590,6 +598,8 @@ const profiles = computed(() => [
   .hub-page {
     padding: 24px 12px;
   }
+
+  .quick-links { gap: 8px; }
 
   .container {
     gap: 20px;

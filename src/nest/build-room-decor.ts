@@ -29,6 +29,8 @@ export interface RoomDecor {
   lampShade: THREE.Mesh
   /** 室内绿植（带浇水壶），交互标记挂在它身上。 */
   plant: THREE.Group
+  bookshelf: THREE.Group
+  journalBooks: Record<'diary' | 'daily' | 'album', THREE.Mesh>
   roomWarm: THREE.PointLight
   curtains: THREE.Group[]
   hourHand: THREE.Mesh
@@ -528,6 +530,8 @@ export function buildRoomDecor(): RoomDecor {
 
   // 开放式层架，书本有不同宽高和少量留空。
   const shelf = new THREE.Group()
+  shelf.name = 'nest-bookshelf'
+  const journalBooks = {} as RoomDecor['journalBooks']
   for (const z of [-0.72, 0.72]) {
     const side = new THREE.Mesh(new RoundedBoxGeometry(0.48, 1.88, 0.065, 2, 0.015), timber)
     side.position.set(0, 0.97, z)
@@ -544,7 +548,7 @@ export function buildRoomDecor(): RoomDecor {
   }
   const bookColors = [0x7b9594, 0xbb8b7d, 0xd0c9ad, 0x708c75, 0xb4bfca, 0x9a8697]
   const bookMaterials = bookColors.map((color) => mat(color))
-  const spineLabels = ['FIELD NOTES', 'HOMES', 'SLOW DAYS', 'STORIES', 'GARDEN', 'ATLAS']
+  const spineLabels = ['我们的日记', '日常碎片', '照片夹', 'STORIES', 'GARDEN', 'ATLAS']
   const bookLabelMap = makeCanvasTexture((ctx, w, h) => {
     const labelWidth = w / spineLabels.length
     ctx.fillStyle = '#eee7d4'
@@ -554,12 +558,20 @@ export function buildRoomDecor(): RoomDecor {
       const x = index * labelWidth
       ctx.fillRect(x + 18, 40, labelWidth - 36, 5)
       ctx.fillRect(x + 18, h - 40, labelWidth - 36, 5)
-      ctx.save()
-      ctx.translate(x + labelWidth / 2, h / 2)
-      ctx.rotate(-Math.PI / 2)
-      ctx.font = '500 28px Georgia, serif'
-      ctx.fillText(title, 0, 0, h * 0.65)
-      ctx.restore()
+      if (index < 3) {
+        ctx.font = '500 44px "Microsoft YaHei", sans-serif'
+        const step = 62
+        Array.from(title).forEach((character, letter) => {
+          ctx.fillText(character, x + labelWidth / 2, h / 2 + (letter - (title.length - 1) / 2) * step)
+        })
+      } else {
+        ctx.save()
+        ctx.translate(x + labelWidth / 2, h / 2)
+        ctx.rotate(-Math.PI / 2)
+        ctx.font = '500 28px Georgia, serif'
+        ctx.fillText(title, 0, 0, h * 0.65)
+        ctx.restore()
+      }
     })
   }, 768, 512)
   const bookLabelMaterial = new THREE.MeshStandardMaterial({
@@ -568,24 +580,37 @@ export function buildRoomDecor(): RoomDecor {
   for (let row = 0; row < 3; row++) {
     for (let b = 0; b < 6; b++) {
       if ((row === 1 && b > 3) || (row === 2 && b === 2)) continue
-      const h = 0.34 + ((row + b) % 3) * 0.045
+      const section = row === 0 && b === 2 ? 'diary' : row === 1 && b === 1 ? 'daily' : row === 2 && b === 3 ? 'album' : undefined
+      const h = section ? 0.47 : 0.34 + ((row + b) % 3) * 0.045
+      const thickness = section ? 0.155 : 0.105 + (b % 2) * 0.02
+      const labelIndex = section ? ['diary', 'daily', 'album'].indexOf(section) : 3 + (row + b) % 3
       const book = new THREE.Mesh(
-        new THREE.BoxGeometry(0.34, h, 0.105 + (b % 2) * 0.02),
-        bookMaterials[(row * 2 + b) % bookMaterials.length],
+        new THREE.BoxGeometry(0.34, h, thickness),
+        bookMaterials[section ? labelIndex : (row * 2 + b) % bookMaterials.length],
       )
-      book.position.set(0.035, levels[row] + 0.03 + h / 2, -0.57 + b * 0.19)
+      book.name = section ? `nest-bookshelf-book-${section}` : `nest-bookshelf-book-${row}-${b}`
+      book.userData = { interactive: true, kind: 'book', ...(section ? { journalSection: section, dynamic: true } : {}) }
+      book.position.set(section ? 0.065 : 0.035, levels[row] + 0.03 + h / 2, -0.57 + b * 0.19)
       book.castShadow = true
       shelf.add(book)
-      const labelIndex = (row * 2 + b) % spineLabels.length
-      const labelGeometry = new THREE.PlaneGeometry(0.082, h * 0.86)
+      const labelGeometry = new THREE.PlaneGeometry(section ? 0.132 : 0.082, h * 0.86)
       const labelUv = labelGeometry.getAttribute('uv')
       for (let i = 0; i < labelUv.count; i++) {
         labelUv.setX(i, (labelUv.getX(i) + labelIndex) / spineLabels.length)
       }
       const label = new THREE.Mesh(labelGeometry, bookLabelMaterial)
+      label.name = `${book.name}-label`
+      label.userData = { interactive: true, kind: 'book', ...(section ? { journalSection: section } : {}) }
       label.rotation.y = Math.PI / 2
-      label.position.set(0.209, book.position.y, book.position.z)
-      shelf.add(label)
+      if (section) {
+        // 三本常用册子稍向外抽出，身份留在动态分支中，合批后仍可作标记锚点。
+        journalBooks[section] = book
+        label.position.set(0.174, 0, 0)
+        book.add(label)
+      } else {
+        label.position.set(0.209, book.position.y, book.position.z)
+        shelf.add(label)
+      }
     }
   }
   shelf.traverse((object) => {
@@ -824,6 +849,8 @@ export function buildRoomDecor(): RoomDecor {
     lampLight,
     lampShade,
     plant,
+    bookshelf: shelf,
+    journalBooks,
     roomWarm,
     curtains,
     hourHand,

@@ -12,6 +12,8 @@ and optionally a deployed JavaScript basename/line number. Error messages, full
 stacks, query strings, article slugs, form data, credentials, visitor IDs and IPs
 are never added to application diagnostic payloads. Cloudflare may retain its own
 platform request metadata. Private `/admin` and `/todos` pages do not report.
+Opening the Nest journal also suppresses reporting; `/api/nest/journal` request
+failures are excluded. Never add journal text, photos or credentials to diagnostics.
 Do Not Track and Global Privacy Control disable reporting.
 
 Browser reporting is capped at 5 events/minute and 20 per document with duplicate
@@ -88,8 +90,10 @@ before any future public mirror.
 4. Build Pages Functions and run Pages locally, then `npm run test:pages`.
    Local Pages may use `--binding LOCAL_API_ORIGIN=http://127.0.0.1:8787` to
    exercise a local API; this override is only honored on 127.0.0.1.
-5. Deploy the API before the frontend so diagnostics has an endpoint. No D1
-   migration is required by this release.
+5. Obtain release authorization before production changes. The Nest journal
+   requires `0006_nest_journal.sql`: inspect the remote schema, complete a verified
+   backup, apply the migration, then deploy the API before the frontend. See
+   [NEST_JOURNAL.md](NEST_JOURNAL.md) for commands and the current release state.
 6. Run `PAGES_BASE=https://www.tangwz.cn npm run test:pages` (PowerShell: set
    `$env:PAGES_BASE` first), then browser smoke and visual inspection.
 

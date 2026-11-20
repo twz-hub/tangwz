@@ -4,7 +4,7 @@
 
 - **主页**：双栏布局（左列主卡+设备状态，右列时钟天气+网站磁贴），一屏无滚动
 - **博客**：文章列表 / Markdown 文章页 / `/admin` 后台（令牌登录、写文章、存草稿）
-- **小窝**：`/nest` 支持庭院、室内全景和人物视线高度的室内漫游；可走动、入座、摸猫、喝茶、翻手账、拉窗帘，以及切换电视和灯光。猫咪会眨眼、抬爪回应；走动、起身和缩放采用平滑过渡，支持键盘、触屏和减少动态效果。
+- **小窝**：`/nest` 支持庭院、室内全景和人物视线高度的室内漫游；可走动、入座、摸猫、喝茶、翻手账、拉窗帘，以及切换电视和灯光。书架新增我们的日记、日常碎片和照片夹，可解锁后阅读、编辑自己的书页与照片（当前本地实现，尚未发布）。猫咪会眨眼、抬爪回应；走动、起身和缩放采用平滑过渡，支持键盘、触屏和减少动态效果。
 - **后端**：Cloudflare Worker + D1——设备心跳、设备状态、博客文章 CRUD，零运行时依赖，全在免费额度
 
 技术栈：Vue 3 + Vite + TypeScript + vue-router（前端）；Cloudflare Workers + D1（后端）；markdown-it 渲染；simple-icons + Material path 图标。
@@ -59,6 +59,16 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - 动态最多 4 张图片，接受位图 data URL（每张不超过 400,000 字符）或配置的 `PUBLIC_IMG_BASE` 下 `/img/` 地址；列表默认 50 条/页（上限 100），后台全量遍历用小页翻页取完。`POST /api/upload` 需要 `IMAGES` 和有效 HTTPS 图床地址；未配置时返回 503，前端才降级为内嵌图片，请求体超过 4MB 先按声明长度直接 413。
 - 心愿、待办状态在数据库内原子翻转；留言 60 秒/IP 限制原子执行，超限返回 429 和 `Retry-After: 60`。发布成功后的列表刷新失败单独提示，不误报发布失败。
 - 天气缓存 30 分钟并自动刷新；隐藏标签页暂停视频与定时轮询。系统设置请求合并并发加载，旧请求不会覆盖刚保存的值。所有请求统一通过 `fetchJson` 处理超时、取消与 HTTP 错误。
+
+## 小窝书架
+
+`/nest` 顶部的“打开书架”和室内重点书本可打开我们的日记、日常碎片或照片夹。三册均支持日期、心情、正文与照片，照片可加注释和调整顺序。沿用情侣空间各自口令：两人共读，只能改删自己写的书页；版本冲突不会覆盖另一处的新修改。
+
+打开册子先看到封面，翻开后是扉页与目录。正文按实际纸页大小自动分页，桌面左右对页、手机单页，可用箭头、键盘或滑动翻页；照片以完整比例夹在纸页内，编辑也在纸面上完成。开启“减少动态效果”时直接切页。
+
+保存成功后内容存入 D1，可跨设备阅读。未保存草稿仅在当前浏览器用明文 `localStorage` 暂存，锁上书架不会自动删除，不能作为加密存储或备份。每页最多 4 张照片，浏览器压成 JPEG，单张上限为 400,000 个 data URL 字符。
+
+已有本地库先运行 `npm run db:migrate:nest-journal:local`。生产发布须另外授权，先备份并应用 `0006_nest_journal.sql`，再部署 Worker 和 Pages；当前功能尚未发布。使用、容量边界、接口和验收状态见 [docs/NEST_JOURNAL.md](docs/NEST_JOURNAL.md)。
 
 ## 深层交互优化
 
@@ -124,6 +134,7 @@ npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 │   ├── App.vue                # 外壳：背景 + RouterView
 │   ├── router/index.ts        # / /tangwz /lixq /blog /love /nest /todos /guestbook /about /admin
 │   ├── lib/api.ts             # 后端 API 封装（状态/文章/情侣/留言/设置）
+│   ├── lib/nest-journal.ts    # 小窝私密手账 API 客户端
 │   ├── nest/                  # ★ 小窝三维场景（Three.js：猫/花园/漫游/合批/性能治理）
 │   ├── views/
 │   │   ├── HubView.vue        # 共同主页（双人入口）
@@ -138,7 +149,7 @@ npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 │   │   ├── AboutView.vue      # 关于
 │   │   ├── AdminView.vue      # 后台：令牌登录 + 文章编辑器
 │   │   └── NotFoundView.vue   # 404
-│   ├── components/            # Backdrop/HeroCard/SocialLinks/DevicePanel/TimePanel/SiteList/PageNav/BackTop/Lightbox/DatePicker/PageFooter 等
+│   ├── components/            # Backdrop/HeroCard/NestJournal/Lightbox/DatePicker 等
 │   ├── composables/           # useSiteConfig/useSiteSettings/useMinimal/usePausableInterval
 │   ├── directives/            # v-reveal / v-tilt
 │   ├── style.css              # 液态玻璃基类 + 入场动画基类
@@ -146,6 +157,7 @@ npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 ├── tests/                     # Node 内置测试（内存 SQLite + Three.js 逻辑）
 └── worker/                    # ★ 后端（Cloudflare Worker + D1）
     ├── src/index.ts           # 路由：heartbeat/status/geo/posts/admin/couple/guestbook/settings
+    ├── src/nest-journal.ts    # 小窝手账鉴权后 CRUD 与版本校验
     ├── schema.sql             # D1 表结构（新库）
     ├── migrations/             # 已有 D1 数据库的增量迁移
     ├── wrangler.jsonc         # Worker 配置（D1 绑定、CORS 来源）

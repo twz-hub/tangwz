@@ -1,0 +1,591 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import DatePicker from './DatePicker.vue'
+import Lightbox from './Lightbox.vue'
+import NestBookReader from './NestBookReader.vue'
+import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
+import {
+  createJournalEntry, deleteJournalEntry, getJournalEntry, listJournalEntries, updateJournalEntry,
+  type JournalBook, type JournalEntry, type JournalInput, type JournalMood, type JournalSummary,
+} from '@/lib/nest-journal'
+import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
+
+const props = defineProps<{ initialBook?: JournalBook }>()
+const emit = defineEmits<{ close: [] }>()
+const profile = useCoupleProfile()
+const books: Array<{ id: JournalBook; title: string; small: string }> = [
+  { id: 'diary', title: '我们的日记', small: '日记' },
+  { id: 'daily', title: '日常碎片', small: '日常' },
+  { id: 'album', title: '照片夹', small: '相册' },
+]
+const moods: Array<{ id: JournalMood; name: string }> = [
+  { id: '', name: '不记心情' }, { id: 'calm', name: '平静' }, { id: 'happy', name: '开心' },
+  { id: 'miss', name: '想你' }, { id: 'tired', name: '有点累' }, { id: 'grateful', name: '感恩' },
+]
+const paths = {
+  close: 'M6 6l12 12M18 6 6 18', plus: 'M12 5v14M5 12h14', lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
+  photo: 'M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M16 8h.01', edit: 'm4 16 11-11 4 4L8 20H4v-4zM13 7l4 4',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+  back: 'm10 6-6 6 6 6M4 12h16', save: 'M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8',
+  book: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15',
+  contents: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  next: 'm9 6 6 6-6 6', previous: 'm15 6-6 6 6 6',
+}
+const shell = ref<HTMLElement>()
+const closeButton = ref<HTMLButtonElement>()
+const upload = ref<HTMLInputElement>()
+const contentsLeaf = ref<HTMLElement>()
+const contentsHeight = ref(Math.max(200, window.innerHeight - 160))
+const token = ref(safeStorage.get('tangwz:couple-token') ?? '')
+const tokenInput = ref('')
+const author = ref<CoupleAuthor | null>(null)
+const authenticating = ref(false)
+const authError = ref('')
+const authExpired = ref(false)
+const book = ref<JournalBook>(props.initialBook ?? 'diary')
+const entries = ref<JournalSummary[]>([])
+const hasMore = ref(false)
+const loading = ref(false)
+const detailLoading = ref(false)
+const listError = ref('')
+const error = ref('')
+const notice = ref('')
+const selected = ref<JournalEntry | null>(null)
+const editing = ref(false)
+const saving = ref(false)
+const imageBusy = ref(false)
+const deleteConfirm = ref(false)
+const forceClose = ref(false)
+const storageWarning = ref('')
+const draftAvailable = ref(false)
+const lightbox = ref<number | null>(null)
+const isOpen = ref(false)
+const contentsOpen = ref(true)
+const chooserOpen = ref(false)
+const contentsPage = ref(0)
+const emptyInput = (): JournalInput => ({ book: book.value, title: '', entry_date: today(), mood: '', content: '', photos: [] })
+const form = ref<JournalInput>(emptyInput())
+const baseline = ref('')
+const dirty = computed(() => editing.value && JSON.stringify(form.value) !== baseline.value)
+const currentBook = computed(() => books.find((item) => item.id === book.value)!)
+const contentsPageSize = computed(() => Math.max(1, Math.min(6, Math.floor((contentsHeight.value - 200) / 64))))
+const contentsEntries = computed(() => entries.value.slice(contentsPage.value * contentsPageSize.value, (contentsPage.value + 1) * contentsPageSize.value))
+const selectedIndex = computed(() => entries.value.findIndex((entry) => entry.id === selected.value?.id))
+const pending = computed(() => saving.value || imageBusy.value || detailLoading.value || loading.value)
+const draftKey = computed(() => `tangwz:nest-journal-draft:${author.value}:${book.value}:${selected.value?.id ?? 'new'}`)
+const authorName = (value: string): string => value === 'lixq' ? profile.value?.name2 || 'Lixq' : profile.value?.name1 || 'Tangwz'
+const moodName = (value: string): string => moods.find((item) => item.id === value)?.name ?? ''
+let alive = true
+let session = 0
+let listRequest = 0
+let detailRequest = 0
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+let previousFocus: HTMLElement | null = null
+let previousOverflow = ''
+let background: HTMLElement | null = null
+let previousInert = false
+let activeListController: AbortController | undefined
+let activeDetailController: AbortController | undefined
+let contentsObserver: ResizeObserver | undefined
+
+function today(): string {
+  const date = new Date()
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const toInput = (entry: JournalEntry): JournalInput => ({ book: entry.book, title: entry.title, entry_date: entry.entry_date, mood: entry.mood, content: entry.content, photos: clone(entry.photos) })
+
+function persistDraft(): boolean {
+  clearTimeout(draftTimer)
+  if (!author.value || !dirty.value) return true
+  const stored = safeStorage.set(draftKey.value, JSON.stringify({ input: form.value, version: selected.value?.version ?? null }))
+  storageWarning.value = stored ? '' : '本机草稿空间不足，请先保存这一页，或移除部分照片。'
+  return stored
+}
+
+watch(form, () => {
+  if (!dirty.value) return
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(persistDraft, 450)
+  notice.value = ''
+}, { deep: true, flush: 'sync' })
+
+watch([isOpen, contentsOpen], () => {
+  if (isOpen.value && !editing.value) void nextTick(() => shell.value?.querySelector<HTMLElement>('.book-stage')?.focus({ preventScroll: true }))
+})
+
+watch(contentsLeaf, (leaf) => {
+  contentsObserver?.disconnect()
+  if (!leaf) return
+  contentsHeight.value = leaf.clientHeight
+  contentsObserver = new ResizeObserver(() => { contentsHeight.value = leaf.clientHeight })
+  contentsObserver.observe(leaf)
+})
+
+watch(contentsPageSize, (size, previous) => {
+  const next = Math.floor(contentsPage.value * previous / size)
+  contentsPage.value = Math.min(next, Math.max(0, Math.ceil(entries.value.length / size) - 1))
+})
+
+function resetEditor(entry: JournalEntry | null = null): void {
+  clearTimeout(draftTimer)
+  selected.value = entry
+  form.value = entry ? toInput(entry) : emptyInput()
+  baseline.value = JSON.stringify(form.value)
+  editing.value = false
+  error.value = ''
+  storageWarning.value = ''
+  deleteConfirm.value = false
+  draftAvailable.value = Boolean(safeStorage.get(draftKey.value))
+}
+
+function checkSession(errorValue: unknown): boolean {
+  if (!(errorValue instanceof HttpError) || errorValue.status !== 401) return false
+  persistDraft()
+  // Keep the only in-memory copy even if local storage is full during re-authentication.
+  authExpired.value = true
+  token.value = ''
+  safeStorage.remove('tangwz:couple-token')
+  safeStorage.remove('tangwz:couple-author')
+  authError.value = '口令已失效，请重新解锁。刚才编辑的内容仍保留在这里。'
+  return true
+}
+
+async function login(saved?: string): Promise<void> {
+  if (authenticating.value) return
+  const candidate = (saved ?? tokenInput.value).trim()
+  if (!candidate) { authError.value = '请输入情侣口令'; return }
+  const current = ++session
+  authenticating.value = true
+  authError.value = ''
+  try {
+    const who = await coupleCheckAuth(candidate)
+    if (!alive || session !== current) return
+    if (!who) { authError.value = '口令不对，再想想'; return }
+    const resuming = authExpired.value && author.value === who
+    if (authExpired.value && author.value !== who && !persistDraft()) {
+      authError.value = '本机草稿空间不足，请使用刚才的身份解锁并保存内容。'
+      return
+    }
+    token.value = candidate
+    author.value = who
+    authExpired.value = false
+    tokenInput.value = ''
+    safeStorage.set('tangwz:couple-token', candidate)
+    safeStorage.set('tangwz:couple-author', who)
+    if (!resuming) resetEditor()
+    if (resuming) isOpen.value = true
+    await refresh()
+  } catch (cause) {
+    if (alive && session === current) authError.value = cause instanceof Error ? cause.message : '暂时无法解锁，请稍后再试'
+  } finally { if (alive && session === current) authenticating.value = false }
+}
+
+async function refresh(more = false): Promise<void> {
+  if (!author.value) return
+  const current = ++listRequest
+  const currentSession = session
+  activeListController?.abort()
+  activeListController = new AbortController()
+  loading.value = true
+  if (!more) hasMore.value = false
+  listError.value = ''
+  try {
+    const result = await listJournalEntries(token.value, book.value, more ? entries.value.length : 0, activeListController.signal)
+    if (!alive || current !== listRequest || currentSession !== session) return
+    entries.value = more ? [...entries.value, ...result.entries.filter((entry) => !entries.value.some((old) => old.id === entry.id))] : result.entries
+    if (!more) contentsPage.value = 0
+    hasMore.value = result.hasMore
+  } catch (cause) {
+    if (!alive || current !== listRequest || currentSession !== session) return
+    if (!checkSession(cause)) listError.value = cause instanceof Error ? cause.message : '目录暂时没能取回来'
+  } finally { if (current === listRequest) loading.value = false }
+}
+
+async function switchBook(next: JournalBook): Promise<void> {
+  if (pending.value) return
+  if (next === book.value) { chooserOpen.value = false; return }
+  if (!persistDraft()) return
+  detailRequest++
+  activeDetailController?.abort()
+  book.value = next
+  resetEditor()
+  entries.value = []
+  hasMore.value = false
+  isOpen.value = false
+  contentsOpen.value = true
+  chooserOpen.value = false
+  contentsPage.value = 0
+  notice.value = ''
+  await refresh()
+}
+
+async function openEntry(entry: JournalSummary): Promise<void> {
+  if (pending.value || !persistDraft()) return
+  const current = ++detailRequest
+  const currentSession = session
+  activeDetailController?.abort()
+  activeDetailController = new AbortController()
+  detailLoading.value = true
+  error.value = ''
+  try {
+    const result = await getJournalEntry(token.value, entry.id, activeDetailController.signal)
+    if (!alive || current !== detailRequest || currentSession !== session) return
+    resetEditor(result)
+    isOpen.value = true
+    contentsOpen.value = false
+  } catch (cause) {
+    if (alive && current === detailRequest && currentSession === session && !checkSession(cause)) error.value = cause instanceof Error ? cause.message : '这一页没能打开'
+  } finally { if (current === detailRequest) detailLoading.value = false }
+}
+
+function newPage(): void {
+  if (pending.value) return
+  if (editing.value && !selected.value) {
+    isOpen.value = true
+    contentsOpen.value = false
+    void nextTick(() => shell.value?.querySelector<HTMLInputElement>('#journal-title')?.focus())
+    return
+  }
+  if (!persistDraft()) return
+  resetEditor()
+  isOpen.value = true
+  contentsOpen.value = false
+  if (draftAvailable.value) {
+    restoreDraft()
+    if (!editing.value) return
+    notice.value = '已继续上次未保存的新页'
+  } else {
+    editing.value = true
+    notice.value = ''
+  }
+  void nextTick(() => shell.value?.querySelector<HTMLInputElement>('#journal-title')?.focus())
+}
+
+function edit(): void {
+  editing.value = true
+  notice.value = ''
+}
+
+function showContents(): void {
+  if (pending.value || !persistDraft()) return
+  resetEditor(selected.value)
+  contentsOpen.value = true
+  isOpen.value = true
+}
+
+function showCover(): void {
+  if (pending.value || !persistDraft()) return
+  isOpen.value = false
+  chooserOpen.value = false
+}
+
+async function turnContents(direction: number): Promise<void> {
+  if (pending.value) return
+  const targetOffset = (contentsPage.value + direction) * contentsPageSize.value
+  if (targetOffset < 0) return
+  // Fill a partially loaded paper leaf before turning onto it (20 API rows need not divide evenly).
+  while ((Math.floor(targetOffset / contentsPageSize.value) + 1) * contentsPageSize.value > entries.value.length && hasMore.value) {
+    const count = entries.value.length
+    await refresh(true)
+    if (listError.value || authExpired.value || entries.value.length <= count) return
+  }
+  const next = Math.floor(targetOffset / contentsPageSize.value)
+  if (next * contentsPageSize.value < entries.value.length) contentsPage.value = next
+}
+
+async function adjacentEntry(direction: number): Promise<void> {
+  if (pending.value || selectedIndex.value < 0) return
+  const next = selectedIndex.value + direction
+  if (next >= entries.value.length && hasMore.value) await refresh(true)
+  const entry = entries.value[next]
+  if (entry) await openEntry(entry)
+}
+
+function restoreDraft(): void {
+  try {
+    const sourceKey = draftKey.value
+    const value = JSON.parse(safeStorage.get(sourceKey) ?? 'null')
+    const input = value?.input
+    if (!input || input.book !== book.value || typeof input.title !== 'string' || typeof input.content !== 'string' || typeof input.entry_date !== 'string' || !moods.some((m) => m.id === input.mood) || !Array.isArray(input.photos) || input.photos.length > 4 || !input.photos.every((p: Record<string, unknown>) => p && typeof p.id === 'string' && typeof p.dataUrl === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(p.dataUrl) && typeof p.caption === 'string')) throw new Error('草稿格式不完整')
+    if (selected.value && value.version !== selected.value.version) {
+      if (safeStorage.get(`tangwz:nest-journal-draft:${author.value}:${book.value}:new`)) {
+        error.value = '还有一份未保存的新页，请先点“写一页”继续并保存，再恢复这份草稿。'
+        return
+      }
+      error.value = '云端已有更新。这份草稿将另存为新的一页，原页不会被覆盖。'
+      selected.value = null
+      baseline.value = JSON.stringify(emptyInput())
+    }
+    form.value = clone(input)
+    editing.value = true
+    isOpen.value = true
+    contentsOpen.value = false
+    draftAvailable.value = false
+    if (sourceKey !== draftKey.value && persistDraft()) safeStorage.remove(sourceKey)
+  } catch { error.value = '这份本机草稿无法读取，可以丢弃后重新记录。' }
+}
+
+function discardDraft(): void {
+  safeStorage.remove(draftKey.value)
+  draftAvailable.value = false
+}
+
+async function save(): Promise<void> {
+  if (pending.value || !author.value) return
+  if (!form.value.title.trim()) { error.value = '给这一页起个标题吧'; return }
+  if (!form.value.content.trim() && !form.value.photos.length) { error.value = '写下一点内容，或夹入一张照片'; return }
+  const input = clone(form.value)
+  const id = selected.value?.id
+  const version = selected.value?.version
+  const key = draftKey.value
+  const currentSession = session
+  saving.value = true
+  error.value = ''
+  persistDraft()
+  try {
+    const result = id === undefined ? await createJournalEntry(token.value, input) : await updateJournalEntry(token.value, id, input, version!)
+    if (!alive || currentSession !== session) return
+    safeStorage.remove(key)
+    resetEditor(result)
+    contentsOpen.value = false
+    notice.value = '这一页已保存'
+    await refresh()
+  } catch (cause) {
+    if (!alive || currentSession !== session || checkSession(cause)) return
+    error.value = cause instanceof HttpError && cause.status === 409
+      ? '这一页已在另一处修改，未覆盖云端。你的修改已留在本机草稿；可复制正文，或返回目录重新打开后恢复为新的一页。'
+      : cause instanceof Error ? cause.message : '保存失败，内容仍在这一页'
+  } finally { if (alive && currentSession === session) saving.value = false }
+}
+
+async function remove(): Promise<void> {
+  if (!selected.value || pending.value) return
+  const { id, version } = selected.value
+  const key = draftKey.value
+  const currentSession = session
+  saving.value = true
+  error.value = ''
+  try {
+    await deleteJournalEntry(token.value, id, version)
+    if (!alive || currentSession !== session) return
+    safeStorage.remove(key)
+    entries.value = entries.value.filter((entry) => entry.id !== id)
+    resetEditor()
+    contentsOpen.value = true
+    contentsPage.value = Math.min(contentsPage.value, Math.max(0, Math.ceil(entries.value.length / contentsPageSize.value) - 1))
+    notice.value = '这一页已移除'
+  } catch (cause) {
+    if (alive && currentSession === session && !checkSession(cause)) error.value = cause instanceof Error ? cause.message : '删除失败'
+  } finally { if (alive && currentSession === session) saving.value = false }
+}
+
+async function addPhotos(files: File[]): Promise<void> {
+  if (pending.value || !editing.value || !files.length) return
+  const room = 4 - form.value.photos.length
+  if (!room) { error.value = '一页最多夹 4 张照片'; return }
+  const currentSession = session
+  imageBusy.value = true
+  error.value = files.length > room ? '一页最多夹 4 张照片，已选择前几张' : ''
+  try {
+    for (const file of files.slice(0, room)) {
+      if (file.size > 30_000_000) throw new Error('单张原图请小于 30 MB')
+      if (!/^image\/(jpeg|png|webp|avif|gif)$/.test(file.type)) throw new Error('请选择 JPG、PNG、WebP、AVIF 或 GIF 照片')
+      const dataUrl = await fileToPhotoDataUrl(file)
+      if (!alive || currentSession !== session) return
+      if (dataUrl.length > 400_000) throw new Error('照片仍然太大，请先缩小后再夹入')
+      form.value.photos.push({ id: crypto.randomUUID(), dataUrl, caption: '' })
+    }
+  } catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '照片没能夹入，请重试' }
+  finally { if (alive) imageBusy.value = false }
+}
+
+function pickFiles(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const files = imageFilesFrom(input.files)
+  input.value = ''
+  void addPhotos(files)
+}
+function pastePhotos(event: ClipboardEvent): void {
+  const files = imageFilesFrom(event.clipboardData?.files)
+  if (!files.length || !editing.value) return
+  event.preventDefault()
+  void addPhotos(files)
+}
+function dropPhotos(event: DragEvent): void {
+  const files = imageFilesFrom(event.dataTransfer?.files)
+  if (files.length && editing.value) { event.preventDefault(); void addPhotos(files) }
+  else if (!(event.target instanceof HTMLElement && event.target.closest('input, textarea'))) event.preventDefault()
+}
+function movePhoto(index: number, direction: number): void {
+  const target = index + direction
+  if (pending.value || target < 0 || target >= form.value.photos.length) return
+  const [photo] = form.value.photos.splice(index, 1)
+  if (photo) form.value.photos.splice(target, 0, photo)
+}
+
+function close(): void {
+  if (saving.value || imageBusy.value) { notice.value = '正在处理这一页，请稍候'; return }
+  if (!persistDraft()) { forceClose.value = true; return }
+  emit('close')
+}
+function lock(): void {
+  if (pending.value || !persistDraft()) return
+  session++
+  authenticating.value = false
+  listRequest++
+  detailRequest++
+  activeListController?.abort()
+  activeDetailController?.abort()
+  token.value = ''
+  author.value = null
+  authExpired.value = false
+  safeStorage.remove('tangwz:couple-token')
+  safeStorage.remove('tangwz:couple-author')
+  entries.value = []
+  resetEditor()
+  isOpen.value = false
+  contentsOpen.value = true
+  chooserOpen.value = false
+}
+function keydown(event: KeyboardEvent): void {
+  if (lightbox.value !== null) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value) { event.preventDefault(); if (!event.isComposing) void save(); return }
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
+  if (event.key !== 'Tab') return
+  const elements = [...(shell.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? [])].filter((el) => el.getClientRects().length > 0)
+  const first = elements[0]
+  const last = elements[elements.length - 1]
+  if (!shell.value?.contains(document.activeElement) || event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first)?.focus()
+  }
+}
+function beforeUnload(event: BeforeUnloadEvent): void {
+  if (dirty.value && !persistDraft() || saving.value || imageBusy.value) { event.preventDefault(); event.returnValue = '' }
+}
+onBeforeRouteLeave(() => {
+  if (saving.value || imageBusy.value) { notice.value = '正在处理这一页，请稍候'; return false }
+  if (!persistDraft()) { forceClose.value = true; return false }
+  return true
+})
+onMounted(() => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  previousOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+  background = document.getElementById('app')
+  if (background) { previousInert = background.inert; background.inert = true }
+  window.addEventListener('keydown', keydown)
+  window.addEventListener('beforeunload', beforeUnload)
+  closeButton.value?.focus({ preventScroll: true })
+  if (token.value) void login(token.value)
+})
+onBeforeUnmount(() => {
+  persistDraft()
+  alive = false
+  session++
+  clearTimeout(draftTimer)
+  activeListController?.abort()
+  activeDetailController?.abort()
+  window.removeEventListener('keydown', keydown)
+  window.removeEventListener('beforeunload', beforeUnload)
+  contentsObserver?.disconnect()
+})
+onUnmounted(() => {
+  // Nested Lightbox restores its lock first; the journal then releases the outer lock.
+  document.body.style.overflow = previousOverflow
+  if (background) background.inert = previousInert
+  if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+})
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="journal-shade" @click.self="close">
+      <section ref="shell" class="journal" :class="[`book-${book}`, { 'is-open': isOpen, 'is-editing': editing && isOpen }]" role="dialog" aria-modal="true" aria-label="我们的书架" data-private-surface>
+        <header class="journal-top">
+          <div class="journal-heading"><span class="journal-mark" aria-hidden="true">T &amp; L</span><h2>{{ currentBook.title }}</h2></div>
+          <div class="journal-tools">
+            <template v-if="author && !authExpired">
+              <button v-if="isOpen" class="j-icon" type="button" title="回到封面" aria-label="回到封面" :disabled="pending" @click="showCover"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg></button>
+              <button class="j-text change-book" type="button" :aria-expanded="chooserOpen" :disabled="pending" @click="chooserOpen = !chooserOpen">换一本</button>
+            </template>
+            <button v-if="author" class="j-icon" type="button" title="锁上书架" aria-label="锁上书架" :disabled="pending" @click="lock"><svg viewBox="0 0 24 24"><path :d="paths.lock" /></svg></button>
+            <button ref="closeButton" class="j-icon" type="button" title="合上书架" aria-label="合上书架" :disabled="saving || imageBusy" @click="close"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button>
+          </div>
+        </header>
+        <nav v-if="chooserOpen && author && !authExpired" class="book-tabs" aria-label="书本">
+            <button v-for="item in books" :key="item.id" type="button" :aria-pressed="book === item.id" :disabled="pending" @click="switchBook(item.id)"><span class="tab-thread" aria-hidden="true"></span>{{ item.title }}</button>
+        </nav>
+        <div v-if="!author || authExpired || !isOpen" class="cover-stage">
+          <div class="book-cover" :class="{ 'journal-locked': !author || authExpired }">
+            <div class="cover-imprint" aria-hidden="true">T &amp; L</div>
+            <div class="cover-title"><span class="cover-volume">{{ book === 'diary' ? 'I' : book === 'daily' ? 'II' : 'III' }}</span><h3>{{ currentBook.title }}</h3><div class="cover-rule" aria-hidden="true"></div><p>{{ book === 'album' ? '把光阴夹在这里' : book === 'daily' ? '平常日子，也值得收藏' : '写给一起走过的每一天' }}</p></div>
+            <form v-if="!author || authExpired" class="unlock-form" @submit.prevent="login()">
+              <label for="journal-token">情侣口令</label>
+              <input id="journal-token" v-model="tokenInput" type="password" autocomplete="current-password" :disabled="authenticating" aria-describedby="journal-auth-error" />
+              <p id="journal-auth-error" class="j-error" role="alert">{{ authError }}</p>
+              <button class="cover-open" :disabled="authenticating">{{ authenticating ? '正在解锁…' : '解锁书架' }}<svg viewBox="0 0 24 24"><path :d="paths.lock" /></svg></button>
+            </form>
+            <button v-else class="cover-open" type="button" :disabled="pending" @click="isOpen = true">翻开书本<svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button>
+            <span class="cover-foot">OUR LITTLE HOME</span>
+          </div>
+        </div>
+        <template v-else>
+          <nav class="book-toolbar" aria-label="阅读工具">
+            <button class="j-text" type="button" :aria-pressed="contentsOpen" :disabled="pending" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button>
+            <span class="toolbar-author">{{ authorName(author) }} 的书签</span>
+            <button class="j-text" type="button" :disabled="pending" @click="newPage"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg>写一页</button>
+          </nav>
+          <div v-if="error || storageWarning || notice || detailLoading || draftAvailable" class="book-messages">
+            <p v-if="detailLoading" role="status">正在打开这一页…</p>
+            <div v-if="draftAvailable" class="draft-notice"><span>这里留着一份未保存的本机草稿。</span><button class="j-text" type="button" :disabled="pending" @click="restoreDraft">继续草稿</button><button class="j-text" type="button" :disabled="pending" @click="discardDraft">丢弃草稿</button></div>
+            <p v-if="error" class="j-error" role="alert">{{ error }}</p><p v-if="storageWarning" class="j-error" role="alert">{{ storageWarning }}</p><p v-if="notice" class="j-notice" role="status">{{ notice }}</p>
+          </div>
+          <main class="book-stage" tabindex="-1" @paste="pastePhotos" @dragover.prevent @drop="dropPhotos">
+            <div v-if="contentsOpen || !selected && !editing" class="contents-spread open-leaves">
+              <div class="dedication-leaf paper-leaf"><span class="leaf-running">T &amp; L</span><div class="dedication"><span class="volume-number">{{ book === 'diary' ? 'I' : book === 'daily' ? 'II' : 'III' }}</span><h3>{{ currentBook.title }}</h3><p>{{ book === 'album' ? '把喜欢的照片，连同那一天一起留下。' : book === 'daily' ? '一顿饭、一场雨、一起度过的普通一天。' : '今天发生了什么，慢慢写下来。' }}</p><span class="dedication-signature">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</span></div><span class="leaf-number">扉页</span></div>
+              <section ref="contentsLeaf" class="contents-leaf paper-leaf" aria-label="书页目录">
+                <span class="leaf-running">{{ currentBook.title }}</span><h3 class="contents-heading">目录</h3>
+                <p v-if="loading && !entries.length" class="index-state" role="status">正在翻目录…</p>
+                <div v-if="listError" class="index-state"><p class="j-error" role="alert">{{ listError }}</p><button class="j-text" type="button" :disabled="loading" @click="refresh()">重新取回目录</button></div>
+                <div v-if="!loading && !listError && !entries.length" class="empty-contents"><p>故事还没写下，<br />先从今天开始吧。</p><button class="j-text" type="button" :disabled="pending" @click="newPage">落下第一笔<svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg></button></div>
+                <ol class="entry-list" :start="contentsPage * contentsPageSize + 1"><li v-for="item in contentsEntries" :key="item.id"><button type="button" :aria-current="selected?.id === item.id ? 'page' : undefined" :disabled="pending" @click="openEntry(item)"><strong>{{ item.title }}</strong><span class="toc-dots" aria-hidden="true"></span><time>{{ item.entry_date.slice(5).replace('-', '.') }}</time><small>{{ authorName(item.author) }}<template v-if="item.photo_count"> · {{ item.photo_count }} 张照片</template></small></button></li></ol>
+                <footer class="contents-footer"><button class="j-icon" type="button" aria-label="上一页目录" title="上一页目录" :disabled="pending || contentsPage === 0" @click="turnContents(-1)"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number" role="status">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" :aria-label="hasMore && (contentsPage + 2) * contentsPageSize > entries.length ? '更早的书页' : '下一页目录'" title="下一页目录" :disabled="pending || (contentsPage + 1) * contentsPageSize >= entries.length && !hasMore" @click="turnContents(1)"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
+              </section>
+            </div>
+            <form v-else-if="editing" class="page-form open-leaves" @submit.prevent="save">
+              <fieldset class="writing-leaf paper-leaf" :disabled="pending">
+                  <span class="leaf-running">{{ currentBook.title }} · 写下此刻</span>
+                  <label class="sr-only" for="journal-title">标题</label>
+                  <input id="journal-title" v-model="form.title" class="page-title" maxlength="120" placeholder="给这一页起个名字" required />
+                  <div class="page-meta form-row"><DatePicker v-model="form.entry_date" class="j-date" label="日期" /><label class="mood-select"><span class="sr-only">心情</span><select v-model="form.mood" aria-label="心情"><option v-for="mood in moods" :key="mood.id" :value="mood.id">{{ mood.name }}</option></select></label></div>
+                  <label class="sr-only" for="journal-content">正文</label>
+                  <textarea id="journal-content" v-model="form.content" class="page-content" :placeholder="book === 'album' ? '关于这些照片，想记住些什么…' : '把今天写在这里…'" maxlength="12000" rows="10"></textarea>
+                  <div class="page-bottom"><span class="draft-state">{{ imageBusy ? '正在夹入照片…' : saving ? '正在保存…' : dirty ? '尚未保存 · 本机草稿' : '编辑中' }}</span><span class="character-count">{{ form.content.length }} / 12000</span></div>
+              </fieldset>
+              <fieldset class="keepsake-leaf paper-leaf" :disabled="pending">
+                  <span class="leaf-running">夹在这一页</span><h3 class="keepsake-heading">照片与留念</h3>
+                  <div class="photo-strip" :class="{ 'is-album': book === 'album' }">
+                    <figure v-for="(photo, index) in form.photos" :key="photo.id" class="photo-print"><img :src="photo.dataUrl" :alt="photo.caption || `照片 ${index + 1}`" /><label><span class="sr-only">照片 {{ index + 1 }} 注释</span><input v-model="photo.caption" :aria-label="`照片 ${index + 1} 注释`" maxlength="240" placeholder="这一刻，想说的话" /></label><div class="photo-actions"><button class="j-text" type="button" :disabled="index === 0" :aria-label="`前移照片 ${index + 1}`" @click="movePhoto(index, -1)">前移</button><button class="j-text" type="button" :disabled="index === form.photos.length - 1" :aria-label="`后移照片 ${index + 1}`" @click="movePhoto(index, 1)">后移</button><button class="j-icon" type="button" :aria-label="`移除照片 ${index + 1}`" title="移除照片" @click="form.photos.splice(index, 1)"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button></div></figure>
+                  </div>
+                  <input ref="upload" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple aria-label="夹入照片" tabindex="-1" @change="pickFiles" />
+                  <div v-if="!form.photos.length" class="photo-empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg><span>留一个位置给今天</span></div>
+                  <button class="j-text attach-photo" type="button" :disabled="pending || form.photos.length >= 4" @click="upload?.click()"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg>夹入照片 <span>{{ form.photos.length }}/4</span></button>
+                  <footer class="page-footer"><button class="j-text" type="button" :disabled="pending" @click="persistDraft() && resetEditor(selected)">收起编辑</button><button class="j-primary" type="submit" :disabled="pending"><svg viewBox="0 0 24 24"><path :d="paths.save" /></svg>保存这一页</button></footer>
+              </fieldset>
+            </form>
+            <NestBookReader v-else-if="selected" :key="`${selected.id}:${selected.version}`" :entry="selected" :book-title="currentBook.title" :author-label="authorName(selected.author)" :mood-label="moodName(selected.mood)" :can-edit="selected.author === author" :busy="pending" :suspended="lightbox !== null || deleteConfirm || forceClose || chooserOpen" :has-previous-entry="selectedIndex > 0" :has-next-entry="selectedIndex >= 0 && (selectedIndex < entries.length - 1 || hasMore)" @photo="lightbox = $event" @edit="edit" @remove="deleteConfirm = !deleteConfirm" @previous-entry="adjacentEntry(-1)" @next-entry="adjacentEntry(1)" @contents="showContents" />
+          </main>
+          <div v-if="deleteConfirm" class="delete-confirm" role="alert"><p>删除这一页及其中的照片？此操作无法撤销。</p><button class="j-text" type="button" :disabled="pending" @click="deleteConfirm = false">保留</button><button class="j-danger" type="button" :disabled="pending" @click="remove">确认删除</button></div>
+        </template>
+        <div v-if="forceClose" class="close-confirm" role="alert"><p>本机草稿未能保存。直接合上会丢失这次修改。</p><button class="j-text" type="button" @click="forceClose = false">继续写</button><button class="j-danger" type="button" @click="emit('close')">放弃修改并合上</button></div>
+      </section>
+    </div>
+    <Lightbox v-if="lightbox !== null && selected" :images="selected.photos.map((photo) => photo.dataUrl)" :index="lightbox" @close="lightbox = null" />
+  </Teleport>
+</template>
+
+<style scoped src="./NestJournal.css"></style>

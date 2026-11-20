@@ -1,0 +1,453 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { JournalEntry } from '@/lib/nest-journal'
+
+const props = withDefaults(defineProps<{
+  entry: JournalEntry
+  bookTitle: string
+  authorLabel: string
+  moodLabel: string
+  canEdit: boolean
+  busy: boolean
+  hasPreviousEntry: boolean
+  hasNextEntry: boolean
+  suspended?: boolean
+}>(), { suspended: false })
+const emit = defineEmits<{
+  photo: [index: number]
+  edit: []
+  remove: []
+  previousEntry: []
+  nextEntry: []
+  contents: []
+}>()
+
+interface PaperPage {
+  title: string
+  content: string
+  caption: string
+  first: boolean
+  contentOffset: number
+  titleOffset: number
+  photoIndex?: number
+  captionOnly?: boolean
+  photoWidth?: number
+  photoHeight?: number
+}
+
+interface TurningLeaf {
+  front: PaperPage | null
+  back: PaperPage | null
+  frontNumber: number
+  backNumber: number
+  stationary: PaperPage | null
+  stationaryNumber: number
+  forward: boolean
+  key: number
+}
+
+const reader = ref<HTMLElement>()
+const pageArea = ref<HTMLElement>()
+const probe = ref<HTMLElement>()
+const pages = ref<PaperPage[]>([])
+const pageIndex = ref(0)
+const spread = ref(false)
+const compact = ref(false)
+const layoutError = ref(false)
+const turningLeaf = ref<TurningLeaf | null>(null)
+const stationaryVisible = ref(false)
+const revision = ref(0)
+const step = computed(() => spread.value ? 2 : 1)
+const visiblePages = computed(() => {
+  const current: Array<PaperPage | null> = pages.value.slice(pageIndex.value, pageIndex.value + step.value)
+  while (current.length < step.value) current.push(null)
+  return current
+})
+const position = computed(() => {
+  if (layoutError.value) return '书页空间不足'
+  if (!pages.value.length) return '正在排版…'
+  const start = pageIndex.value + 1
+  const end = Math.min(pageIndex.value + step.value, pages.value.length)
+  return `第 ${start}${end > start ? `–${end}` : ''} 页，共 ${pages.value.length} 页`
+})
+const turnLayers = computed(() => {
+  const leaf = turningLeaf.value
+  if (!leaf) return []
+  const layers = [{ turning: true, faces: [
+    { side: 'front', paper: leaf.front, number: leaf.frontNumber },
+    { side: 'back', paper: leaf.back, number: leaf.backNumber },
+  ] }]
+  if (spread.value && stationaryVisible.value) layers.unshift({ turning: false, faces: [{ side: 'front', paper: leaf.stationary, number: leaf.stationaryNumber }] })
+  return layers
+})
+const paths = {
+  previous: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
+  edit: 'm4 16 11-11 4 4L8 20H4v-4zM13 7l4 4',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+}
+let observer: ResizeObserver | undefined
+let frame = 0
+let turnTimer: ReturnType<typeof setTimeout> | undefined
+let stationaryTimer: ReturnType<typeof setTimeout> | undefined
+let alive = true
+let resetPosition = true
+let touch: { x: number; y: number; time: number } | null = null
+const photoRatios = new Map<string, number>()
+
+function blankPage(first = false): PaperPage {
+  return { first, title: '', content: '', caption: '', contentOffset: 0, titleOffset: 0 }
+}
+
+function appendElement(parent: HTMLElement, tag: string, className: string, text: string): void {
+  const element = document.createElement(tag)
+  for (const attribute of parent.getAttributeNames()) {
+    if (attribute.startsWith('data-v-')) element.setAttribute(attribute, '')
+  }
+  element.className = className
+  element.textContent = text
+  parent.append(element)
+}
+
+function measureText(page: PaperPage, height: number): boolean {
+  const element = probe.value
+  if (!element) return false
+  element.replaceChildren()
+  if (page.first) {
+    appendElement(element, 'div', 'reader-meta', '')
+    const meta = element.lastElementChild as HTMLElement
+    for (const label of [props.entry.entry_date, props.authorLabel, props.moodLabel].filter(Boolean)) appendElement(meta, 'span', '', label)
+  }
+  if (page.title) appendElement(element, 'h3', 'reader-title', page.title)
+  if (page.content) appendElement(element, 'p', 'reading-content', page.content)
+  if (page.caption) appendElement(element, 'p', 'reader-caption reader-caption-continuation', page.caption)
+  return element.scrollHeight <= height - 2
+}
+
+// Measure the same typography as the visible leaf, including long unbroken text.
+function fittingPrefix(chars: string[], offset: number, fits: (value: string) => boolean): number {
+  let low = 0
+  let high = chars.length - offset
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (fits(chars.slice(offset, offset + middle).join(''))) low = middle
+    else high = middle - 1
+  }
+  if (low > 50 && offset + low < chars.length) {
+    const tail = chars.slice(offset, offset + low).join('')
+    const match = /[\s，。！？；、,.!?;][^\s，。！？；、,.!?;]*$/.exec(tail)
+    if (match && match.index > tail.length * .84) {
+      const boundary = Array.from(tail.slice(0, match.index + 1)).length
+      if (boundary > 0) return boundary
+    }
+  }
+  return low
+}
+
+async function paginate(): Promise<void> {
+  if (!reader.value || !alive) return
+  const nextSpread = window.innerWidth >= 760 && window.innerHeight >= 540 && reader.value.clientWidth >= 660
+  const nextCompact = reader.value.clientHeight < 260 || reader.value.clientWidth < 260
+  if (spread.value !== nextSpread || compact.value !== nextCompact) {
+    spread.value = nextSpread
+    compact.value = nextCompact
+    await nextTick()
+  }
+  if (!pageArea.value || !probe.value || !alive) return
+  const width = pageArea.value.clientWidth
+  const height = pageArea.value.clientHeight
+  layoutError.value = width < 50 || height < 42
+  if (layoutError.value) {
+    pages.value = []
+    probe.value.replaceChildren()
+    return
+  }
+  const anchor = !resetPosition ? pages.value[pageIndex.value] : undefined
+  probe.value.style.width = `${width}px`
+  const result: PaperPage[] = []
+  const title = Array.from(props.entry.title)
+  const content = Array.from(props.entry.content)
+  let titleOffset = 0
+  let contentOffset = 0
+  do {
+    const page = blankPage(result.length === 0)
+    page.titleOffset = titleOffset
+    page.contentOffset = contentOffset
+    if (titleOffset < title.length) {
+      const length = fittingPrefix(title, titleOffset, (value) => measureText({ ...page, title: value }, height))
+      if (!length && page.first) {
+        result.push(page)
+        continue
+      }
+      const count = Math.max(1, length)
+      page.title = title.slice(titleOffset, titleOffset + count).join('')
+      titleOffset += count
+    }
+    if (titleOffset === title.length && contentOffset < content.length) {
+      const length = fittingPrefix(content, contentOffset, (value) => measureText({ ...page, content: value }, height))
+      if (length) {
+        page.content = content.slice(contentOffset, contentOffset + length).join('')
+        contentOffset += length
+      } else if (!page.title && !page.first) {
+        page.content = content[contentOffset++] ?? ''
+      }
+    }
+    result.push(page)
+  } while (titleOffset < title.length || contentOffset < content.length)
+
+  for (const [photoIndex, photo] of props.entry.photos.entries()) {
+    const caption = Array.from(photo.caption)
+    const photoPage: PaperPage = { ...blankPage(), photoIndex, contentOffset, titleOffset }
+    const padding = Number.parseFloat(getComputedStyle(probe.value).paddingTop) || 0
+    const availablePhotoHeight = height - padding - 8
+    if (availablePhotoHeight < 24) {
+      layoutError.value = true
+      pages.value = []
+      probe.value.replaceChildren()
+      return
+    }
+    // Reserve at least half of the leaf for an uncropped photo; long notes continue.
+    const captionBudget = Math.max(0, Math.min(height * .36, availablePhotoHeight - 24 - 12))
+    const captionLengthOnPhoto = captionBudget > 0
+      ? fittingPrefix(caption, 0, (value) => measureText({ ...blankPage(), caption: value }, captionBudget + padding + 2))
+      : 0
+    let captionLength = captionLengthOnPhoto
+    photoPage.caption = caption.slice(0, captionLength).join('')
+    measureText({ ...blankPage(), caption: photoPage.caption }, height)
+    const captionHeight = photoPage.caption ? probe.value.scrollHeight - padding : 0
+    const photoHeight = availablePhotoHeight - captionHeight - (photoPage.caption ? 12 : 0)
+    const ratio = photoRatios.get(photo.id) ?? 4 / 3
+    photoPage.photoWidth = Math.min(width, photoHeight * ratio)
+    photoPage.photoHeight = photoPage.photoWidth / ratio
+    result.push(photoPage)
+    while (captionLength < caption.length) {
+      const page = { ...blankPage(), photoIndex, captionOnly: true, contentOffset, titleOffset }
+      const length = Math.max(1, fittingPrefix(caption, captionLength, (value) => measureText({ ...page, caption: value }, height)))
+      page.caption = caption.slice(captionLength, captionLength + length).join('')
+      captionLength += length
+      result.push(page)
+    }
+  }
+  probe.value.replaceChildren()
+  pages.value = result
+  let index = 0
+  if (anchor) {
+    if (anchor.photoIndex !== undefined) index = result.findIndex((page) => page.photoIndex === anchor.photoIndex)
+    else if (anchor.content) index = result.findIndex((page, i) => page.photoIndex === undefined && page.contentOffset <= anchor.contentOffset && (!result[i + 1] || result[i + 1]!.contentOffset > anchor.contentOffset))
+    else index = result.findIndex((page, i) => page.titleOffset <= anchor.titleOffset && (!result[i + 1] || result[i + 1]!.titleOffset > anchor.titleOffset))
+  }
+  pageIndex.value = Math.floor(Math.max(0, index) / step.value) * step.value
+  resetPosition = false
+}
+
+function queuePagination(): void {
+  cancelAnimationFrame(frame)
+  frame = requestAnimationFrame(() => { void paginate() })
+}
+
+function turn(delta: number): void {
+  if (props.busy || props.suspended || !pages.value.length) return
+  const next = pageIndex.value + delta * step.value
+  if (next < 0 || next >= pages.value.length) return
+  clearTimeout(turnTimer)
+  clearTimeout(stationaryTimer)
+  const oldLeaf = spread.value && delta > 0 ? pageIndex.value + 1 : pageIndex.value
+  const nextLeaf = spread.value && delta < 0 ? next + 1 : next
+  const stationaryIndex = delta > 0 ? pageIndex.value : pageIndex.value + 1
+  turningLeaf.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? null : {
+    front: pages.value[oldLeaf] ?? null,
+    back: spread.value ? pages.value[nextLeaf] ?? null : null,
+    frontNumber: oldLeaf + 1,
+    backNumber: nextLeaf + 1,
+    stationary: pages.value[stationaryIndex] ?? null,
+    stationaryNumber: stationaryIndex + 1,
+    forward: delta > 0,
+    key: ++revision.value,
+  }
+  stationaryVisible.value = turningLeaf.value !== null && spread.value
+  pageIndex.value = next
+  // Keep the resting half unchanged until the moving leaf passes the binding.
+  stationaryTimer = setTimeout(() => { stationaryVisible.value = false }, 290)
+  turnTimer = setTimeout(() => { turningLeaf.value = null; stationaryVisible.value = false }, 600)
+}
+
+function photoLoaded(id: string, event: Event): void {
+  const image = event.target as HTMLImageElement
+  if (!image.naturalWidth || !image.naturalHeight) return
+  const ratio = image.naturalWidth / image.naturalHeight
+  if (photoRatios.get(id) === ratio) return
+  photoRatios.set(id, ratio)
+  queuePagination()
+}
+
+function keydown(event: KeyboardEvent): void {
+  if (props.suspended || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+  if (event.target instanceof Element && event.target.closest('input, textarea, select, a, [contenteditable="true"]')) return
+  if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); turn(1) }
+  if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); turn(-1) }
+}
+
+function touchStart(event: TouchEvent): void {
+  touch = null
+  if (event.touches.length !== 1 || event.target instanceof Element && event.target.closest('button, input, textarea, a')) return
+  const point = event.touches[0]
+  if (point) touch = { x: point.clientX, y: point.clientY, time: Date.now() }
+}
+
+function touchEnd(event: TouchEvent): void {
+  const start = touch
+  touch = null
+  const point = event.changedTouches[0]
+  if (!start || !point || Date.now() - start.time > 800) return
+  const dx = point.clientX - start.x
+  const dy = point.clientY - start.y
+  if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) turn(dx < 0 ? 1 : -1)
+}
+
+watch(() => props.entry, () => {
+  resetPosition = true
+  pageIndex.value = 0
+  turningLeaf.value = null
+  queuePagination()
+})
+watch(() => [props.authorLabel, props.moodLabel], queuePagination)
+onMounted(() => {
+  observer = new ResizeObserver(queuePagination)
+  if (reader.value) observer.observe(reader.value)
+  if (pageArea.value) observer.observe(pageArea.value)
+  window.addEventListener('resize', queuePagination)
+  window.addEventListener('keydown', keydown)
+  queuePagination()
+  void document.fonts.ready.then(() => { if (alive) queuePagination() })
+})
+onBeforeUnmount(() => {
+  alive = false
+  cancelAnimationFrame(frame)
+  clearTimeout(turnTimer)
+  clearTimeout(stationaryTimer)
+  observer?.disconnect()
+  window.removeEventListener('resize', queuePagination)
+  window.removeEventListener('keydown', keydown)
+})
+</script>
+
+<template>
+  <div ref="reader" class="book-reader" :class="{ 'is-compact': compact }" :data-layout="spread ? 'spread' : 'single'" :data-layout-error="layoutError || undefined">
+    <div class="reader-spread" :class="{ 'is-spread': spread }" @touchstart.passive="touchStart" @touchend.passive="touchEnd" @touchcancel="touch = null">
+      <article v-for="(paper, slot) in visiblePages" :key="`${pageIndex + slot}-${revision}`" class="reader-sheet" :class="{ 'reader-verso': slot === 0 && spread, 'reader-recto': slot === 1 || !spread, 'reader-empty': !paper }" :data-page="paper ? pageIndex + slot + 1 : undefined" :aria-label="paper ? `第 ${pageIndex + slot + 1} 页` : '空白书页'">
+        <div class="reader-running" aria-hidden="true"><span>{{ bookTitle }}</span><span>{{ paper?.photoIndex !== undefined ? '夹在这里的时光' : entry.entry_date }}</span></div>
+        <div :ref="(element) => { if (slot === 0) pageArea = element as HTMLElement }" class="reader-copy" :class="{ 'reader-photo-copy': paper?.photoIndex !== undefined && !paper.captionOnly }">
+          <p v-if="layoutError" class="reader-layout-message">书页有些放不下了，请收起上方提示，或将屏幕转向。</p>
+          <template v-else-if="paper">
+            <div v-if="paper.first" class="reader-meta"><time>{{ entry.entry_date }}</time><span>{{ authorLabel }}</span><span v-if="moodLabel">{{ moodLabel }}</span></div>
+            <h3 v-if="paper.title" class="reader-title">{{ paper.title }}</h3>
+            <p v-if="paper.content" class="reading-content">{{ paper.content }}</p>
+            <figure v-if="paper.photoIndex !== undefined && !paper.captionOnly" class="reader-photo-print">
+              <button class="reader-photo-open" type="button" :style="{ width: `${paper.photoWidth}px`, height: `${paper.photoHeight}px` }" :aria-label="`查看照片 ${paper.photoIndex + 1}`" @click="emit('photo', paper.photoIndex)"><img :src="entry.photos[paper.photoIndex]?.dataUrl" :alt="entry.photos[paper.photoIndex]?.caption || `照片 ${paper.photoIndex + 1}`" @load="photoLoaded(entry.photos[paper.photoIndex]!.id, $event)" /></button>
+              <figcaption v-if="paper.caption" class="reader-caption">{{ paper.caption }}</figcaption>
+            </figure>
+            <p v-if="paper.captionOnly" class="reader-caption reader-caption-continuation">{{ paper.caption }}</p>
+          </template>
+          <span v-else class="reader-endmark" aria-hidden="true">·</span>
+        </div>
+        <footer class="reader-folio">
+          <span v-if="paper" class="folio-number">{{ pageIndex + slot + 1 }}</span>
+          <div v-if="pageIndex === 0 && slot === visiblePages.length - 1 && canEdit" class="reader-page-tools">
+            <button type="button" title="删除这一页" aria-label="删除这一页" :disabled="busy" @click="emit('remove')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button>
+            <button type="button" title="编辑这一页" aria-label="编辑这一页" :disabled="busy" @click="emit('edit')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button>
+          </div>
+        </footer>
+      </article>
+      <div v-for="layer in turnLayers" :key="`${turningLeaf!.key}-${layer.turning}`" :class="[layer.turning ? 'reader-turn-layer' : 'reader-stationary-layer', turningLeaf!.forward ? 'turn-forward' : 'turn-back', { 'turn-single': !spread }]" aria-hidden="true" inert>
+        <div v-for="face in layer.faces" :key="face.side" class="reader-turn-face" :class="`turn-face-${face.side}`">
+          <div class="turn-running"><span>{{ bookTitle }}</span><span>{{ face.paper?.photoIndex !== undefined ? '夹在这里的时光' : entry.entry_date }}</span></div>
+          <div class="turn-copy" :class="{ 'turn-photo-copy': face.paper?.photoIndex !== undefined && !face.paper.captionOnly }">
+            <template v-if="face.paper">
+              <div v-if="face.paper.first" class="turn-meta"><span>{{ entry.entry_date }}</span><span>{{ authorLabel }}</span><span v-if="moodLabel">{{ moodLabel }}</span></div>
+              <h3 v-if="face.paper.title" class="turn-title">{{ face.paper.title }}</h3>
+              <p v-if="face.paper.content" class="turn-content">{{ face.paper.content }}</p>
+              <figure v-if="face.paper.photoIndex !== undefined && !face.paper.captionOnly" class="turn-photo-print">
+                <div class="turn-photo-frame" :style="{ width: `${face.paper.photoWidth}px`, height: `${face.paper.photoHeight}px` }"><img :src="entry.photos[face.paper.photoIndex]?.dataUrl" alt="" /></div>
+                <figcaption v-if="face.paper.caption" class="turn-caption">{{ face.paper.caption }}</figcaption>
+              </figure>
+              <p v-if="face.paper.captionOnly" class="turn-caption">{{ face.paper.caption }}</p>
+            </template>
+          </div>
+          <div class="turn-folio"><span v-if="face.paper">{{ face.number }}</span></div>
+        </div>
+      </div>
+    </div>
+    <nav class="reader-navigation" aria-label="翻书">
+      <button class="reader-chapter" type="button" :disabled="!hasPreviousEntry || busy" @click="emit('previousEntry')">上一篇</button>
+      <div class="reader-page-turns"><button type="button" title="上一页" aria-label="上一页" :disabled="pageIndex === 0 || busy" @click="turn(-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.previous" /></svg></button><span class="reader-position" role="status" aria-live="polite">{{ position }}</span><button type="button" title="下一页" aria-label="下一页" :disabled="pageIndex + step >= pages.length || busy" @click="turn(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.next" /></svg></button></div>
+      <button class="reader-chapter" type="button" :disabled="!hasNextEntry || busy" @click="emit('nextEntry')">下一篇</button>
+    </nav>
+    <div ref="probe" class="reader-copy reader-measure" aria-hidden="true" inert></div>
+  </div>
+</template>
+
+<style scoped>
+.book-reader { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) 52px; width: 100%; height: 100%; min-width: 0; min-height: 0; color: #343a34; letter-spacing: 0; }
+.reader-spread { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; perspective: 1800px; isolation: isolate; overflow: hidden; }
+.reader-spread.is-spread { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reader-sheet, .reader-turn-face { position: relative; display: grid; grid-template-rows: 34px minmax(0, 1fr) 43px; min-width: 0; min-height: 0; margin: 0; padding: 14px 38px 8px; background: #f6f3eb; backface-visibility: hidden; }
+.reader-verso { background: linear-gradient(90deg, transparent 88%, #26302613 99%, #2630262b), #f6f3eb; box-shadow: inset 3px 0 5px #fff9; border-radius: 2px 0 0 2px; }
+.reader-recto { background: linear-gradient(90deg, #26302621, transparent 8%), #f6f3eb; box-shadow: inset -3px 0 5px #fff9; border-radius: 0 3px 3px 0; }
+.reader-running, .turn-running { display: flex; justify-content: space-between; gap: 14px; align-items: center; min-width: 0; padding-bottom: 9px; border-bottom: 1px solid #6b77612e; font-size: 10px; line-height: 1.4; color: #687060; }
+.reader-running span, .turn-running span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-running span:last-child, .turn-running span:last-child { flex-shrink: 0; }
+.reader-copy, .turn-copy { min-width: 0; min-height: 0; overflow: hidden; padding-top: 22px; font-family: Georgia, 'Noto Serif SC', 'Songti SC', 'SimSun', serif; font-size: 17px; line-height: 1.95; overflow-wrap: anywhere; }
+.reader-meta, .turn-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 13px; color: #66705f; font: 11px/1.8 system-ui, sans-serif; }
+.reader-title, .turn-title { margin: 0 0 20px; color: #2f3d32; font: 500 26px/1.55 Georgia, 'Noto Serif SC', 'Songti SC', 'SimSun', serif; overflow-wrap: anywhere; }
+.reading-content, .turn-content { margin: 0; color: #343e34; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reader-folio, .turn-folio { position: relative; display: flex; align-items: end; justify-content: center; min-width: 0; color: #747666; font: 12px/28px Georgia, serif; }
+.reader-page-tools { position: absolute; right: -10px; bottom: -5px; display: flex; gap: 0; }
+.reader-page-tools button, .reader-page-turns button { display: inline-flex; justify-content: center; align-items: center; width: 44px; height: 44px; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer; }
+.reader-page-tools button { width: 38px; height: 38px; }
+.book-reader button:focus-visible { outline: 2px solid #427d73; outline-offset: -3px; }
+.book-reader button:disabled { cursor: default; opacity: .3; }
+.book-reader button:hover:not(:disabled) { color: var(--book-accent, #315f52); background: #b7c0ad20; }
+.book-reader svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.reader-navigation { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px 0; color: #e2e8df; }
+.reader-chapter { border: 0; background: transparent; color: inherit; font-family: inherit; font-size: 11px; line-height: 1.4; min-height: 44px; padding: 8px; cursor: pointer; white-space: nowrap; }
+.reader-page-turns { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.reader-position { font: 11px/1.5 system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; min-width: 130px; }
+.reader-photo-copy, .turn-photo-copy { display: flex; flex-direction: column; }
+.reader-photo-print, .turn-photo-print { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; flex: 1; min-height: 0; margin: 8px 0 0; padding: 0; }
+.reader-photo-open, .turn-photo-frame { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 0; min-height: 0; max-width: 100%; padding: 7px; border: 0; background: #fff; box-shadow: 0 4px 10px #1e2e1e24; cursor: zoom-in; }
+.reader-photo-open::before, .turn-photo-frame::before { content: ''; position: absolute; z-index: 1; top: -6px; left: calc(50% - 18px); width: 36px; height: 12px; background: #c3cdb291; transform: rotate(-5deg); pointer-events: none; }
+.reader-photo-open img, .turn-photo-frame img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.reader-caption, .turn-caption { width: 100%; margin: 0; color: #4e594b; font: 13px/1.8 Georgia, 'Noto Serif SC', 'Songti SC', 'SimSun', serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reader-caption-continuation { padding: 0; }
+.reader-endmark { display: grid; height: 100%; place-items: center; font: 26px Georgia, serif; color: #a8ad9c; }
+.reader-measure { position: absolute; z-index: -1; top: 0; left: 0; visibility: hidden; pointer-events: none; height: auto; min-height: 0; overflow: visible; }
+.reader-turn-layer { position: absolute; z-index: 4; inset: 0 0 0 50%; transform-style: preserve-3d; pointer-events: none; }
+.reader-turn-layer.turn-forward { transform-origin: left center; animation: leaf-forward 580ms cubic-bezier(.45,.05,.55,.95) both; }
+.reader-turn-layer.turn-back { inset: 0 50% 0 0; transform-origin: right center; animation: leaf-back 580ms cubic-bezier(.45,.05,.55,.95) both; }
+.reader-turn-layer.turn-single { inset: 0; }
+.reader-stationary-layer { position: absolute; z-index: 3; inset: 0 50% 0 0; pointer-events: none; }
+.reader-stationary-layer.turn-back { inset: 0 0 0 50%; }
+.reader-stationary-layer.turn-forward .turn-face-front { background: linear-gradient(90deg, transparent 88%, #2036251a), #f6f3eb; }
+.reader-turn-face { position: absolute; inset: 0; box-shadow: 0 0 16px #19251e30; }
+.turn-face-front { background: linear-gradient(90deg, #2036251a, transparent 12%), #f6f3eb; }
+.turn-face-back { transform: rotateY(180deg); background: linear-gradient(90deg, transparent 88%, #2036251a), #f6f3eb; }
+.reader-layout-message { margin: 0; color: #68705d; font: 12px/1.7 system-ui, sans-serif; }
+@keyframes leaf-forward { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
+@keyframes leaf-back { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
+@media (max-width: 759px), (max-height: 539px) {
+  .reader-sheet, .reader-turn-face { padding: 10px 24px 5px; grid-template-rows: 29px minmax(0, 1fr) 38px; }
+  .reader-copy, .turn-copy { padding-top: 18px; font-size: 16px; line-height: 1.9; }
+  .reader-title, .turn-title { font-size: 23px; line-height: 1.55; margin-bottom: 16px; }
+  .reader-meta, .turn-meta { margin-bottom: 10px; }
+}
+@media (max-width: 359px) { .reader-sheet, .reader-turn-face { padding-inline: 19px; }.reader-position { min-width: 105px; font-size: 10px; }.reader-page-turns button { width: 36px; }.reader-navigation { padding-inline: 0; }.reader-chapter { padding-inline: 5px; font-size: 10px; } }
+@media (max-height: 539px) { .book-reader { grid-template-rows: minmax(0, 1fr) 44px; }.reader-sheet, .reader-turn-face { padding-top: 4px; grid-template-rows: 24px minmax(0, 1fr) 28px; }.reader-copy, .turn-copy { padding-top: 10px; }.reader-title, .turn-title { font-size: 21px; margin-bottom: 12px; }.reader-page-tools { bottom: -8px; } }
+.is-compact { grid-template-rows: minmax(0, 1fr) 36px; }
+.is-compact .reader-sheet, .is-compact .reader-turn-face { grid-template-rows: minmax(0, 1fr) 22px; padding: 4px 15px; }
+.is-compact .reader-running, .is-compact .turn-running { display: none; }
+.is-compact .reader-copy, .is-compact .turn-copy { padding-top: 6px; font-size: 14px; line-height: 1.65; }
+.is-compact .reader-title, .is-compact .turn-title { font-size: 18px; line-height: 1.4; margin-bottom: 10px; }
+.is-compact .reader-meta, .is-compact .turn-meta { font-size: 10px; line-height: 1.4; margin-bottom: 6px; }
+.is-compact .reader-page-tools { bottom: -9px; }
+.is-compact .reader-navigation { padding-top: 0; }.is-compact .reader-page-turns button, .is-compact .reader-chapter { height: 36px; min-height: 36px; }
+@media (prefers-reduced-motion: reduce) { .reader-turn-layer, .reader-stationary-layer { display: none !important; animation: none !important; } }
+</style>

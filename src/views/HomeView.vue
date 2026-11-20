@@ -315,7 +315,7 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% + 10px);
   left: 50%;
-  transform: translate(-50%, -4px);
+  transform: translate(var(--tooltip-x, -50%), -4px);
   opacity: 0;
   pointer-events: none;
   white-space: nowrap;
@@ -330,7 +330,7 @@ onUnmounted(() => {
 
 .toolbar-button:focus-visible .control-tooltip {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(var(--tooltip-x, -50%), 0);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -342,7 +342,7 @@ onUnmounted(() => {
 
   .toolbar-button:hover .control-tooltip {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translate(var(--tooltip-x, -50%), 0);
   }
 
   .profile-option:hover {
@@ -434,6 +434,9 @@ onUnmounted(() => {
     height: 40px;
     flex-basis: 40px;
   }
+
+  .toolbar-button:first-child .control-tooltip { left: 0; --tooltip-x: 0%; }
+  .toolbar-button:last-child .control-tooltip { right: 0; left: auto; --tooltip-x: 0%; }
 
   .profile-switch {
     width: min(212px, calc(100vw - 116px));

@@ -17,7 +17,7 @@ export function installTelemetry(app: App): void {
   let minute = 0
   let minuteSent = 0
   const send = (kind: string, code: string, value?: number, source?: string, path = location.pathname): void => {
-    if (isPrivate(location.pathname) || isPrivate(path)) return
+    if (isPrivate(location.pathname) || isPrivate(path) || document.querySelector('[data-private-surface]')) return
     const currentMinute = Math.floor(Date.now() / 60000)
     if (minute !== currentMinute) { minute = currentMinute; minuteSent = 0 }
     if (sent >= 20 || minuteSent >= 5) return
@@ -40,7 +40,11 @@ export function installTelemetry(app: App): void {
   window.addEventListener('unhandledrejection', (event) => reportError(event.reason))
   window.addEventListener('securitypolicyviolation', (event) => send('csp', event.effectiveDirective))
   setRequestReporter((url, code) => {
-    try { if (new URL(url, location.origin).origin === api.origin) send('api', code) } catch { /* Ignore invalid URLs. */ }
+    try {
+      const request = new URL(url, location.origin)
+      if (request.pathname.startsWith('/api/nest/journal')) return
+      if (request.origin === api.origin) send('api', code)
+    } catch { /* Ignore invalid URLs. */ }
   })
   // Sample navigations without persistent visitor/session identifiers.
   if (!isPrivate(initialPath) && Math.random() < 0.1) {

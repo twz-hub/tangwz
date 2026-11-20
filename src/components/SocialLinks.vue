@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { siBilibili, siDiscord, siGithub, siQq } from 'simple-icons'
-
 import { useSiteConfig } from '@/composables/useSiteConfig'
+import { brandIcons } from '@/lib/brand-icons'
 
 const siteConfig = useSiteConfig()
 
@@ -14,11 +13,12 @@ const MAIL_PATH =
   'M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z'
 
 const iconMap: Record<string, string> = {
-  github: siGithub.path,
-  bilibili: siBilibili.path,
-  discord: siDiscord.path,
-  qq: siQq.path,
+  github: brandIcons.github,
+  bilibili: brandIcons.bilibili,
+  discord: brandIcons.discord,
+  qq: brandIcons.qq,
   mail: MAIL_PATH,
+  cloudflare: brandIcons.cloudflare,
 }
 </script>
 
@@ -161,6 +161,18 @@ const iconMap: Record<string, string> = {
     inset 0 2px 5px rgba(2, 6, 23, 0.2),
     0 3px 10px rgba(2, 6, 23, 0.2);
   transition-duration: 0.12s;
+}
+
+@media (max-width: 540px) {
+  .socials { gap: 8px; }
+  .social { width: 44px; height: 44px; flex-basis: 44px; }
+}
+
+@media (max-width: 359px) {
+  .socials:has(> :nth-child(6):last-child) {
+    display: grid;
+    grid-template-columns: repeat(3, 44px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

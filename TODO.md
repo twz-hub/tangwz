@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-11-15 (Asia/Shanghai)
+Status checked: 2026-11-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -100,6 +100,72 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence 2026-11-16: ego+CDP 手机视口（375×812）合成触点逐帧采样定位——摇杆+单指环顾本身平滑（桌面与 CPU 6× 降速均验证），但**第二个画布触点**会触发两个叠加缺陷：OrbitControls 双指 DOLLY_ROTATE（旋转轴=两指中点，实测 5s 内 49 次 yaw 翻转）+ 其 pointermove 监听不按 pointerId 过滤（静止指 1+拖动指 2 的决定性实验中 yaw span 6.2 rad——只拦 pointerdown 无效）。修复：漫游模式单触点环顾守卫（`scene.ts`，OrbitControls 构造前注册捕获监听，首个画布触点独占 down+move，其余 `stopImmediatePropagation`；applyView 重置所有权、dispose 清理）。复验：决定性实验 yaw span **0.0000**；单指环顾（约 43°）、行走（2.9 单位）、摇杆+环顾组合、庭院双指缩放（位移 2.47）全部正常；check 129 项全绿；ego 六机位视觉回归 0.00%–1.70%。
 - [x] 情侣口令改为用户自选好记值（040610/040801）并补认证硬限频（2026-11-16 用户要求）。
   - Evidence 2026-11-16: 三口令于 11-15 因云端历史泄漏轮换为随机值（旧值实测 401），用户要求换回好记口令。`wrangler secret put` + `.dev.vars` 同步更新；线上验证 couple/check 归属正确（tangwz/lixq）。**6 位数值口令可被枚举，需硬限频补偿**——实测 wrangler `ratelimits` 绑定在本环境不计数（telemetry 14 连发零 429），改走 D1 原子计数（迁移 `0005_rate_limit.sql`，rate_limit 表：auth 30/min/IP、telemetry 10/min/IP，单条 UPSERT 与留言板频控同款）。生产验证：32 连发 authed 30×200+2×429、遥测 12 连发 10×204+2×429，精确到个位；130 测试全绿（新增限频测试）；Worker 版本 `b4e30022`。
+
+## Nest Bookshelf (2026-11-19)
+
+### 功能初版记录（阅读改造前）
+
+以下初版验证发生在本次书本阅读界面改造之前；`44 passed`、截图与六机位结果保留为历史，不能替代下方阅读改造的当前验收。
+
+- [x] 实现我们的日记、日常碎片和照片夹，支持书架模型与独立按钮打开、口令解锁、书页阅读及作者本人编辑删除。
+  - Evidence: `NestJournal.vue` 独立懒加载；书架重点书本保留 `journalSection` 与动态 Mesh 身份；`/api/nest/journal` 全部读写鉴权，两人共读、仅作者管理。
+- [x] 增加日期、心情、本机草稿、照片注释/排序/移除及统一图片查看器，并处理照片容量与版本冲突。
+  - Evidence: 每页最多 4 张；单张最多 400,000 个 data URL 字符；更新/删除携带 `version`，冲突返回 409；本机草稿明文存储和非跨设备边界写入 `docs/NEST_JOURNAL.md`。
+- [x] 执行本轮工程检查与完整 schema 本地建表。
+  - Evidence 2026-11-19: 最终 `npm run check` 140 项测试与类型、构建、完整性和性能预算检查通过；`npm run db:init` 成功。隔离 `.wrangler/nest-journal-qa` 库完整 schema 执行 18 条命令、单独 `0006` 执行 2 条命令均成功。
+- [x] 验证书架私密遥测抑制。
+  - Evidence 2026-11-19: 本地 production 构建 5 种模式通过，含真实书架、延迟 503 和关闭后的上报正对照。
+- [x] 完成本轮隔离 D1 的三册 CRUD、照片读回和作者界面权限验收。
+  - Evidence 2026-11-19: Ego 实际打开三册模型；日记创建 v1、编辑 v2、刷新照片读回，照片夹双图重排和注释保存顺序正确并删除，日常碎片新增删除；Lixq 可读 Tangwz 页且无改删入口。三册合成验收数据已清空。
+- [x] 查看本轮桌面、手机竖屏、横屏与 320px 窄屏书架截图，并复查控制台。
+  - Evidence 2026-11-19: 本轮桌面、375×812、812×375、320×568 截图已查看；320px 顶栏拥挤已修复并复拍；同次刷新后的错误、未处理拒绝、警告和控制台错误均为空。
+- [x] 完成本轮六机位视觉回归，保持既有基线与容差。
+  - Evidence 2026-11-19: Ego 本轮捕获后由 `node scripts/visual-compare.mjs` 比较，庭院三机位均 0.00%，room-overview 0.20%、room-close 0.38%、room-walk 2.82%，六项全过；基线和容差未改。室内全景/漫游及本轮相册、共读页已目检，先前媒体条件冲突超时不计通过。
+- [x] 完成审查修复后的桌面/手机完整浏览器验收。
+  - Evidence 2026-11-19: 最终 `npx playwright test` 退出 0，44 passed（9.1 分钟），含书架 16 项与全站 28 项，桌面/手机各 22 项；覆盖重复新页复用/恢复、冲突草稿避覆盖、分页刷新、草稿/权限/照片/焦点/嵌套查看器，以及 context lost 后合书、重建场景与恢复草稿。320px 顶栏检查通过。
+- [x] 完成审查修复后的最终工程全量检查，登记证据。
+  - Evidence 2026-11-19: 最终 `npm run check` 退出 0：140/140 测试通过，前后端类型、生产构建、资源完整性与性能预算检查均通过；首屏 JS gzip 66,160 字节，小窝 46,523 字节，均低于现有预算。
+
+### 书本阅读改造
+
+- [x] 将固定目录侧栏改为封面、扉页目录与独立的书页阅读，保留三册换书和纸上编辑。
+  - Implementation 2026-11-19: `NestJournal.vue` 管理封面/目录/编辑与原有数据逻辑，`NestBookReader.vue` 测量实际版心并分页，`NestJournal.css` 管理父组件 scoped 外观。桌面左右对页，手机和矮横屏单页；阅读照片按自然比例完整显示，长注释续页；箭头、键盘与滑动翻页采用 180° 纸页过渡，reduced-motion 直接切页。未改变鉴权、作者权限、草稿、照片容量或版本冲突规则。
+- [x] 复查目录 API 批次与纸页分页的边界，保存后返回目录第一页，并核对长文完整可达。
+  - Evidence 2026-11-19: 本次桌面/手机目录与长文定向回归 4/4 通过；目录按实测可用高度分张，跨 20 条 API 窗口先补足下一纸页，完整遍历 46 条无遗漏；长文所有字符可达、版心无溢出。
+  - Final edge check 2026-11-19: 极矮照片版心修复后，双端长文/长注释定向 2/2 通过；`812×245` 实测 66px 版心中照片与注释续页均无溢出，正文与注释逐字聚合完全一致，`812×180` 明确显示空间不足。
+- [x] 运行本次阅读改造的工程检查。
+  - Evidence 2026-11-19: 极矮照片版心修复后的最终 `npm run check` 退出 0，140/140 项测试与前后端类型、生产构建、资源完整性、性能预算检查通过；首屏 JS gzip 66,167 字节、小窝 46,517 字节，缺失/孤儿资源为 0。照片按实际剩余高度排版，放不下的注释续页，极小空间明确提示。
+- [x] 完成本次阅读改造后的书架场景验证与受影响项补测。
+  - Evidence 2026-11-19: 合并轮 `output/browser-results-reading-final-24.json` 为 18/24（书架 17/20、全站 1/4）。随后仅拆分草稿长流程与动画场景，用 MutationObserver 在 600ms 翻页层插入时一次记录可见性、aria-hidden、inert 和可聚焦子元素，全部原断言保留且未增加超时。受影响双端 8/8 补测通过，报告 `output/browser-results-reading-affected-final-8.json`，退出 0、无跳过或重试。当前书架 24 项中，其余未改动 16 项在合并轮通过，不能说成拆分后 24 项单批重跑通过；实现冻结后未再改动。
+- [x] 按用户指定切换 Ego，完成受影响超时场景的定向复核，并复核本地 Git 提交条件。
+  - Status 2026-11-19: 合并轮仍有桌面 Nest 初始化、手机文章导航和手机 Nest 整页截图 3 项超时，根因未确认；未通过增加超时、重录基线或放宽断言处理。此前全站完整轮分别为 27/28、24/28，另有鸟浴盆定向重复 4/4；不可写为完整全站通过。本轮未提交 Git、未部署，不可引用初版 `44 passed` 作为本次通过。
+  - Follow-up 2026-11-20: 已按需导入八个品牌 SVG、排除 QA 产物监听，元数据测试增加合成配置和页面/过渡就绪等待；Nest 动态交互与静态验收拆开，保留原断言及 40 秒初始化/60 秒测试时限。动态场景独立到 `nest-motion.spec.ts`，保留动作/DOM/网络 trace，关闭连续截图录制，并验证返回主页后场景停止；双端定向 2/2 通过，报告 `output/browser-results-timeout-motion-final-2-20261120.json`。静态截图、Axe 与文章元数据双端此前定向通过，不等于全量通过。
+  - Paused 2026-11-20: 用户反馈 `chrome-headless-shell` 导致电脑卡顿，已停止完整 54 项回归及其全部浏览器子进程，确认无 headless 测试浏览器残留；不再自动启动重型浏览器验收。停止前日志完成 22 项：21 通过、1 项嵌套照片弹窗场景超时，其余未完成。日志 `.tmp/timeout-followup-20261120/browser.log`，退出状态 `browser-status.json`；`output/browser-results.json` 仍是旧 2 项报告，不能当作完整结果。最终工程检查、六机位视觉回归和 Git 提交仍未完成，生产迁移与部署未执行。
+  - Resolution 2026-11-20: 用户恢复验收并指定 Ego 后，以单页串行和合成数据复核。书架 8/8 通过，覆盖目录故障恢复、双页/单页、正文保真、照片 CRUD、409 草稿恢复、登录过期中锁定与再次解锁，以及 SPA 后退解除嵌套照片弹窗的两层锁。历史 Playwright 完整轮未续跑，不能写成完整 54 项通过，也未确认历史超时的单一底层根因。
+  - Final engineering 2026-11-20: 最新实现 `npm run check` 退出 0，140/140 测试、前后端类型、生产构建、资源完整性和性能预算全部通过；首屏 JS gzip 66,074 字节，小窝 46,514 字节，缺失/孤儿资源为 0。
+  - Final old-feature regression 2026-11-20: Ego 桌面/手机六个场景断言均完成，覆盖文章元数据、404 后 SPA 恢复、还原与自动帧推进、离页停止、减少动态效果下非空画布、Axe 和窄屏布局；报告 `ego-site-results.json`。手机缩放前后坐标有变化；桌面记录的 `before` 与 `zoomed` 相同，尚不能确认桌面缩放，不将该证据记为通过。前述未提交和未复测状态属于切换 Ego 前的历史记录。
+  - Final visual 2026-11-20: 本轮 Ego 六机位重新捕获并比较，庭院三机位均 0.00%、room-overview 0.18%、room-close 0.49%、room-walk 2.30%，基线和容差未改。证据见 `.tmp/timeout-followup-20261120/` 和 `tests/visual/current/capture-meta.json`；查看副本均先压缩、完整解码并验证低于 750,000 字节。
+- [x] 完成本次 Ego 桌面、手机竖屏、横屏与窄屏目检，并检查翻页、照片、编辑和控制台。
+  - Evidence 2026-11-19: 本次 `1440×900`、`375×812`、`812×375`、`320×568` 封面/目录/正文/照片/编辑实拍已查看，翻页中间帧确认纸页绕书脊转动；手机竖屏/横屏滚动到底部后保存按钮可见可用，窄屏无横向溢出。本次控制台错误、警告及未处理拒绝为空；合书后滚动与 `#app.inert` 恢复，精确移除合成登录状态并关闭 TaskSpace。原图保留在 `.tmp/book-reading-20261119/`，查看版均经 `image:prepare` 复核为不超过 750,000 字节 JPEG；未用初版截图冒充。
+- [ ] 取得发布授权后检查并备份生产 D1，应用 `0006_nest_journal.sql`，先部署 Worker 再部署 Pages，完成线上验收。
+  - Status: 生产迁移与本轮部署均未执行；步骤见 `docs/NEST_JOURNAL.md`。
+- [ ] 待定：是否统一全站背景与庭院昼夜时段。
+  - Decision: 本轮不改变原有时段设定，不擅自统一。
+
+## Site Entrances and Scheduled Maintenance (2026-11-20)
+
+- [x] 将 Cloudflare 新站订阅管家加入个人主页与博客图标栏、双方主页磁贴和共同主页常用入口。
+  - Evidence: 共享 `subscriptionSite` 配置指向 `https://proxy.tangwz.cn/`，已有链接保留；Ego 在 1440px、375px、320px 检查五处入口，共 15/15 通过，含地址、外链属性、图标、44px 触控和横向溢出检查。320px 原有隐藏工具提示的 1px 溢出已修复。报告 `ego-proxy-link-results.json`。
+- [x] 修复手机小窝底栏裁切与矮横屏遮挡画布。
+  - Evidence: 窄屏及矮横屏工具两行排列，并为摇杆、更多互动和画布预留空间；Ego 的 320×568、375×812、812×375、1440×900 各检查庭院、全景与漫游，共 12/12 通过。报告 `ego-nest-dock-results.json`；保留修复前及过渡未稳定时的失败证据。
+- [x] 修复书架重新认证期间锁定后无法再次解锁的问题。
+  - Evidence: 锁定同时清除 `authenticating`，会话代际守卫继续拒绝旧回包；新增浏览器行为用例，Ego 对应场景实际通过，草稿与云端版本均保留。Playwright 新用例未单独执行，本轮使用 Ego。
+- [ ] 下一轮优先补验桌面小窝缩放，等待布局和镜头稳定后再采集点击前后坐标。
+  - Evidence: 最新桌面报告虽然等待瞬态坐标变化的断言已返回，但随后保存的 `before` 与 `zoomed` 相同。尚未确认原因；可能的晚到布局/视角复位不能当作已证实根因。手机缩放有变化，其他定向检查已完成；本轮 Ego 空间已关闭，下一轮用同一串行策略补验。
+- [x] 给本会话独立建立每 15 分钟的持续维护任务。
+  - Evidence: Codex 原生任务 `nest-site-continue-15m` 已在调度库登记为 ACTIVE，`RRULE:FREQ=MINUTELY;INTERVAL=15`，绑定会话 `01a1d54d-92b4-75b2-a0b6-d0113af188df`。SubHub 任务仍绑定其原会话，配置哈希未变；当前前台轮次忙时调度器延后重试，尚未把首次执行记为成功。后续每轮读取本文件，完成一项可验收工作并回归受影响旧功能，站内待办完成后继续一项小功能或优化。
+- [x] 将本轮书架阅读、订阅管家入口和相关修复选择性提交到本地 Git。
+  - Scope: 本条记录随本轮功能提交；独立既存的 `scripts/visual-ego-core.mjs`、`docs/OPERATIONS.md` 其他改动和 `0005_auth_rate_limit.sql` 保留在工作区。桌面缩放证据缺口保留为上方待办，未将历史完整套件记为通过；没有推送、生产迁移或部署。
 
 ## Notes
 

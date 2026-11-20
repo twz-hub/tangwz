@@ -60,6 +60,12 @@ export interface SiteConfig {
   footer: SiteFooter
 }
 
+export const subscriptionSite = {
+  name: '订阅管家',
+  icon: 'cloudflare',
+  url: 'https://proxy.tangwz.cn/',
+} satisfies SiteItem
+
 // ---------- Tangwz 的主页 ----------
 export const tangwzConfig: SiteConfig = {
   name: 'Tangwz',
@@ -75,6 +81,7 @@ export const tangwzConfig: SiteConfig = {
     { icon: 'discord', name: 'Discord', url: 'https://discord.com/' },
     { icon: 'qq', name: 'QQ', url: 'https://im.qq.com/' },
     { icon: 'mail', name: '邮箱', url: 'mailto:me@example.com' },
+    subscriptionSite,
   ],
   devices: [
     // 静态兜底：仅在 API 不可用时显示；真实状态以心跳上报为准（名称与设备令牌的设备 id 对应）
@@ -88,6 +95,7 @@ export const tangwzConfig: SiteConfig = {
     { name: '想做的事', icon: 'todo', url: '/todos' },
     { name: '留言板', icon: 'chat', url: '/guestbook' },
     { name: '关于', icon: 'info', url: '/about' },
+    subscriptionSite,
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }
@@ -113,6 +121,7 @@ export const lixqConfig: SiteConfig = {
     { name: '想做的事', icon: 'todo', url: '/todos' },
     { name: '留言板', icon: 'chat', url: '/guestbook' },
     { name: '关于', icon: 'info', url: '/about' },
+    subscriptionSite,
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }

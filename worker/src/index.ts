@@ -40,6 +40,7 @@
  */
 
 import { receiveTelemetry } from './telemetry.ts'
+import { receiveNestJournal } from './nest-journal.ts'
 
 export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
 interface R2Like {
@@ -472,6 +473,11 @@ export default {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: corsHeaders(env, request) })
       }
+
+    if (path === '/api/nest/journal' || path.startsWith('/api/nest/journal/')) {
+      return await receiveNestJournal(request, env.DB, await manageAuthor(request, env),
+        (data, status = 200) => json(data, env, request, status))
+    }
 
     // ---------- 设备心跳 ----------
     if (path === '/api/heartbeat' && request.method === 'POST') {

@@ -1,13 +1,6 @@
 <script setup lang="ts">
-import {
-  siCloudflare,
-  siGithub,
-  siNeteasecloudmusic,
-  siRss,
-  siVercel,
-} from 'simple-icons'
-
 import { useSiteConfig } from '@/composables/useSiteConfig'
+import { brandIcons } from '@/lib/brand-icons'
 
 const siteConfig = useSiteConfig()
 
@@ -19,16 +12,16 @@ const ARROW_PATH = 'M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z'
  * 新增站点时在 iconMap 加一行、config.sites 加一条即可。
  */
 const iconMap: Record<string, string> = {
-  rss: siRss.path,
+  rss: brandIcons.rss,
   love: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z',
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
   todo: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
   chat: 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z',
   info: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z',
-  github: siGithub.path,
-  cloudflare: siCloudflare.path,
-  vercel: siVercel.path,
-  netease: siNeteasecloudmusic.path,
+  github: brandIcons.github,
+  cloudflare: brandIcons.cloudflare,
+  vercel: brandIcons.vercel,
+  netease: brandIcons.netease,
 }
 </script>
 
@@ -231,6 +224,10 @@ const iconMap: Record<string, string> = {
   text-align: center;
   text-shadow: 0 1px 4px rgba(2, 6, 23, 0.35);
   overflow-wrap: anywhere;
+}
+
+@media (min-width: 1024px) {
+  .sites { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 540px) {

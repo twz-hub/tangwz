@@ -22,6 +22,7 @@ export interface NestState {
   spot: NestSpot | null
   feedback: string | null
   bookOpen: boolean
+  journalSection: 'diary' | 'daily' | 'album'
   curtainsOpen: boolean
   gardenLightsOn: boolean
   lying: boolean
@@ -112,6 +113,7 @@ export class NestScene {
   private catShadowBaseline = { scale: 1, tail: 0, attention: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
+  private journalSection: 'diary' | 'daily' | 'album' = 'diary'
   private curtainsOpen = true
   private curtainProgress = 0
   private teaRest = new THREE.Vector3()
@@ -330,7 +332,7 @@ export class NestScene {
     this.onState({
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
       mode, spot, feedback: this.feedback,
-      bookOpen: this.bookOpen, curtainsOpen: this.curtainsOpen,
+      bookOpen: this.bookOpen, journalSection: this.journalSection, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying,
     })
   }
@@ -768,7 +770,11 @@ activate(kind: NestInteraction): void {
     this.pointerStart = null
     if (!gesture.moved && event.type !== 'pointercancel') {
       const hit = this.pick(event.clientX, event.clientY)
-      if (hit) this.activate(hit.kind)
+      if (hit) {
+        const section = hit.object?.userData.journalSection
+        if (hit.kind === 'book') this.journalSection = section === 'daily' || section === 'album' ? section : 'diary'
+        this.activate(hit.kind)
+      }
     }
   }
 
