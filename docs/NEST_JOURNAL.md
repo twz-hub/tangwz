@@ -1,6 +1,6 @@
 # 小窝书架与手账
 
-状态核对：2026-11-20（Asia/Shanghai）。书架功能及书本阅读改造已在本地实现；本次验收与复测状态见文末。本轮生产数据库迁移、Worker 和 Pages 部署尚未执行，不能据此认为线上已有此功能。
+状态核对：2026-11-20（Asia/Shanghai）。书架功能及书本阅读改造已在本地实现；本次验收与复测状态见文末。生产 D1 迁移与 Worker 已完成，Pages 发布仍因 Cloudflare API 网络超时待重试，因此当前线上前端尚未包含本轮书架功能。
 
 ## 打开与记录
 
@@ -167,7 +167,7 @@ Nest 动态交互与静态验收拆开，初始化等待仍为 40 秒，每项�
 
 本轮 Ego 六机位重新捕获，比较结果为庭院三机位均 0.00%、room-overview 0.18%、room-close 0.49%、room-walk 2.30%，既有基线和容差均未修改。四视口当前截图及室内近景/夜景已目检。所有查看副本都先检查源文件大小，再压缩并完整解码验证，均低于 750,000 字节，原图保留。
 
-证据在 `.tmp/timeout-followup-20261120/`：`journal-results.json`、`ego-nest-dock-results.json`、`ego-proxy-link-results.json`、`ego-site-results.json` 以及本轮截图；六机位元数据在 `tests/visual/current/capture-meta.json`。这是本轮定向验收，不是历史完整 54 项 Playwright 套件通过，也未确认历史超时的单一底层根因。生产 `0006`、Worker/Pages 部署及昼夜时段统一继续保持未执行/待定。
+证据在 `.tmp/timeout-followup-20261120/`：`journal-results.json`、`ego-nest-dock-results.json`、`ego-proxy-link-results.json`、`ego-site-results.json` 以及本轮截图；六机位元数据在 `tests/visual/current/capture-meta.json`。这是本轮定向验收，不是历史完整 54 项 Playwright 套件通过，也未确认历史超时的单一底层根因。后续发布前补验见 `.tmp/release-preflight-20261120/`；生产 D1/Worker 已完成，Pages 待网络恢复，昼夜时段统一仍待定。
 
 本节记录与本轮书架、入口和相关修复一并选择性提交到本地 Git；其他既存改动保留在工作区。桌面缩放证据缺口列入下一轮优先待办，不能据此称所有验收均完成；未推送或发布。
 
@@ -178,3 +178,16 @@ Nest 动态交互与静态验收拆开，初始化等待仍为 40 秒，每项�
 最终证据为 `.tmp/heartbeat-zoom-20261120-105954/results-isolated-1440.json`。较早宽屏采样及随后未重装夹具的部分失败报告均保留，不作为最终完整验收；后者已通过在同一轮脚本中重装合成网络/控制台守卫后补全。桌面缩放证据缺口已关闭，旧报告为何回到相同坐标仍未确证，不能把尺寸变化推测当作已确认根因。
 
 `tests/browser/nest-motion.spec.ts` 增加稳定采样后对最终半径比例的断言，防止瞬态位移误报通过；原超时与其他行为断言保持。独立 TypeScript 和 diff 检查通过，本轮实际浏览器验证使用 Ego，未执行 Playwright 或重跑完整工程检查；未修改应用实现、视觉基线、昼夜时段或生产资源。
+
+### 2026-11-20 发布前补验与生产状态
+
+发布前使用一个 Ego 单页串行空间和本地合成数据补验三项历史未充分确认路径：手机文章元数据/404 返回主页的 SPA 文档保持、手机 `375×812` 小窝就绪与画布非空/窄屏布局、桌面 `1440×900` 小窝稳定初始化后书架照片 Lightbox 的双层锁及浏览器后退清理。三项均通过，控制台与意外请求为空；当前截图先检查原始 233,246 字节，再由 `image:prepare` 生成 23,622 字节可解码 JPEG 并目检。该轮不等于完整 Playwright 套件通过，也未做实体中文输入法端到端验证。
+
+生产发布已按授权顺序执行：
+
+- 备份：`D:\博客\backups\tangwz\d1-2026-11-20T13-39-33-556.sql`，71,633 字节，SHA-256 `1fc095ccd991b738003504df8d539655679cffd6c958220e2e82def638a416b3`；完整性、外键、内存恢复、行数和 ACL 均核验。备份只含既有业务表，未含手账表，这是迁移前备份的预期。
+- 迁移：远端显式执行 `worker/migrations/0006_nest_journal.sql`；`nest_journal` 12 列、`idx_nest_journal_book_date(book, entry_date, id)` 已复核，当前行数为 0。
+- Worker：版本 `29b3cc05-b1ba-44ba-9ba5-dada26f3c799` 已部署到 `srv.tangwz.cn`；未授权手账请求返回 `401` 且 `Cache-Control: no-store`，`/api/posts` 与 `/api/status` 公开读回归为 `200`。
+- Pages：三次 `wrangler pages deploy site-dist` 均在 Cloudflare API 的项目预检 GET `.../pages/projects/tangwz` 返回 `fetch failed`，未上传任何资产；当前线上仍是旧部署 `328c9e3b`（源 `99c16db`）。网络恢复后直接重试已校验的 `site-dist`，不要先重跑构建改变 build ID。
+
+回滚边界：Worker/Pages 优先回退到各自旧版本；保留新建 `nest_journal` 表和索引，不执行 `DROP` 或用旧备份覆盖生产。生产数据恢复需另行授权，并先导出当前库、恢复到临时 D1 检查。

@@ -148,7 +148,7 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 完成本次 Ego 桌面、手机竖屏、横屏与窄屏目检，并检查翻页、照片、编辑和控制台。
   - Evidence 2026-11-19: 本次 `1440×900`、`375×812`、`812×375`、`320×568` 封面/目录/正文/照片/编辑实拍已查看，翻页中间帧确认纸页绕书脊转动；手机竖屏/横屏滚动到底部后保存按钮可见可用，窄屏无横向溢出。本次控制台错误、警告及未处理拒绝为空；合书后滚动与 `#app.inert` 恢复，精确移除合成登录状态并关闭 TaskSpace。原图保留在 `.tmp/book-reading-20261119/`，查看版均经 `image:prepare` 复核为不超过 750,000 字节 JPEG；未用初版截图冒充。
 - [ ] 取得发布授权后检查并备份生产 D1，应用 `0006_nest_journal.sql`，先部署 Worker 再部署 Pages，完成线上验收。
-  - Status: 生产迁移与本轮部署均未执行；步骤见 `docs/NEST_JOURNAL.md`。
+  - Status 2026-11-20: 已完成生产只读核查、D1 备份、`0006_nest_journal.sql` 迁移与 Worker 发布；Pages 发布在 Cloudflare API 项目预检 GET 上连续三次 `fetch failed`，当前线上仍为旧 Pages 部署 `328c9e3b`，不得视为全站发布完成。待网络恢复后使用已验证的 `site-dist` 重试 Pages，再运行线上 `test:pages` 与公开 Ego 烟测。步骤与回滚边界见 `docs/NEST_JOURNAL.md`。
 - [ ] 待定：是否统一全站背景与庭院昼夜时段。
   - Decision: 本轮不改变原有时段设定，不擅自统一。
 
@@ -176,6 +176,10 @@ Shared project backlog. Agents should update this file when an item is completed
   - Implementation 2026-11-20: `NestJournal.vue` 在快捷键处理前忽略 `isComposing` 或旧引擎 `keyCode === 229` 的事件，沿用想做的事页面的规则；避免组合中的 Escape 误合书、保存组合键误写入或阻止输入法默认行为。新增独立浏览器行为用例，保留普通保存和关闭断言。
   - Evidence 2026-11-20: Ego 单页、1280×800、本地合成数据先复现组合 Escape 被 `preventDefault` 并合书，草稿仍保留；修复后 6 种合成组合事件均不阻止默认行为，书架/正文/焦点保持且写入为 0。普通 Tab 与 Shift+Tab 仍循环焦点，Ctrl+S 仅写入一次并将版本 1→2、正文返回阅读态；普通 Escape 合书后焦点、滚动与 `#app.inert` 恢复。错误、警告、未处理拒绝与意外请求为空。前后证据为 `.tmp/heartbeat-ime-20261120/before.json`、`after.json`，空间 11 已关闭。该验收证明合成事件守卫，未做实体输入法端到端测试；无外观改动，未拍截图。
   - Validation: 本轮 `npm run build`（含前端类型检查）、新增浏览器测试独立 TypeScript 检查、资源完整性与性能预算通过，缺失/孤儿资源为 0；首屏 JS gzip 66,074 字节，小窝 46,516 字节。未运行 Playwright、完整工程套件或六机位回归。仅提交组件、回归用例和本条记录，既存改动保留；未推送、部署或操作生产数据，昼夜统一继续待定。
+- [x] 补验历史未充分确认的低负担 Ego 场景并完成发布前检查。
+  - Evidence 2026-11-20: 单页串行、合成数据、空间 17 已关闭：手机文章元数据/404→主页 SPA 恢复通过；手机 `375×812` 小窝就绪、自然帧、画布非空、窄屏布局通过；桌面 `1440×900` 小窝稳定初始化后，书架照片真实 Lightbox 双层锁与浏览器后退清理通过（`#app.inert`、滚动锁、旧场景停止、焦点/SPA 文档保持）。当前截图源 233,246 字节、PNG 可解码；查看副本经 `image:prepare` 为 23,622 字节 JPEG，低于 750,000 字节并已目检。历史四项超时没有共同底层根因，未重跑会导致卡顿的完整 Playwright 套件；实体中文输入法仍未做端到端手工验证。
+  - Validation: 本地 `npm run check` 140/140、前后端类型、构建、资源完整性与性能预算全部通过；线上只读 `PAGES_BASE=https://www.tangwz.cn PAGES_API=https://srv.tangwz.cn npm run test:pages` 通过（公开页面/404/headers）。生产备份 `D:\博客\backups\tangwz\d1-2026-11-20T13-39-33-556.sql` 通过完整性、外键、内存恢复、SHA-256 校验，71,633 字节，哈希 `1fc095ccd991b738003504df8d539655679cffd6c958220e2e82def638a416b3`；备份 ACL 仅当前 Windows 用户。远端 `nest_journal` 为空，表结构 12 列及 `idx_nest_journal_book_date(book, entry_date, id)` 已复核。
+  - Release status: Worker `29b3cc05-b1ba-44ba-9ba5-dada26f3c799` 已发布并验证 `/api/nest/journal` 未授权 `401 + no-store`、旧公开 API `200`；Pages 上传连续三次在 `GET /accounts/<account>/pages/projects/tangwz` `fetch failed`，site-dist 未上传，线上仍为 `328c9e3b`。不执行数据回滚或 DROP 新表；Pages 网络恢复后继续发布。
 
 ## Notes
 

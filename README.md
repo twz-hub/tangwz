@@ -68,7 +68,7 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 
 保存成功后内容存入 D1，可跨设备阅读。未保存草稿仅在当前浏览器用明文 `localStorage` 暂存，锁上书架不会自动删除，不能作为加密存储或备份。每页最多 4 张照片，浏览器压成 JPEG，单张上限为 400,000 个 data URL 字符。
 
-已有本地库先运行 `npm run db:migrate:nest-journal:local`。生产发布须另外授权，先备份并应用 `0006_nest_journal.sql`，再部署 Worker 和 Pages；当前功能尚未发布。使用、容量边界、接口和验收状态见 [docs/NEST_JOURNAL.md](docs/NEST_JOURNAL.md)。
+已有本地库先运行 `npm run db:migrate:nest-journal:local`。生产 D1 迁移与 Worker 已完成；Pages 前端发布因 Cloudflare API 网络超时待重试，当前线上前端尚未包含本轮书架功能。使用、容量边界、接口、发布状态和回滚边界见 [docs/NEST_JOURNAL.md](docs/NEST_JOURNAL.md)。
 
 ## 深层交互优化
 

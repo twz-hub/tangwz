@@ -1,3 +1,24 @@
+# 2026-11-20 小窝书架发布批次（部分完成）
+
+## 已确认
+- 发布前 Ego 定向预检通过：手机文章 SPA/404 恢复、手机小窝就绪/窄屏/非空画布、桌面书架照片 Lightbox 双层锁与后退清理；本地 `npm run check` 140/140 通过。
+- D1 迁移前备份：`D:\博客\backups\tangwz\d1-2026-11-20T13-39-33-556.sql`，71,633 字节，SHA-256 `1fc095ccd991b738003504df8d539655679cffd6c958220e2e82def638a416b3`，恢复/完整性/外键/ACL 校验通过。
+- 远端显式应用 `worker/migrations/0006_nest_journal.sql`；`nest_journal` 12 列、`idx_nest_journal_book_date` 已复核，当前 0 行。
+- Worker 版本：`29b3cc05-b1ba-44ba-9ba5-dada26f3c799`（100%）；未授权 `/api/nest/journal` 为 `401 + no-store`，`/api/posts`、`/api/status` 为 `200`。
+
+## 未完成
+- Pages 发布未完成：三次 `wrangler pages deploy site-dist` 均在 Cloudflare API 项目预检 GET `.../pages/projects/tangwz` `fetch failed`；未上传资产。当前线上仍为 Pages `328c9e3b`（源 `99c16db`）。
+- 待网络恢复后直接重试已校验的 `site-dist`，再执行以下 PowerShell 线上检查和 Ego 公开烟测。不得将旧线上通过结果当作本轮前端发布证明。
+
+```powershell
+$env:PAGES_BASE = 'https://www.tangwz.cn'
+$env:PAGES_API = 'https://srv.tangwz.cn'
+npm run test:pages
+```
+
+## 回滚
+- Worker/Pages 优先按版本回退；保留 `nest_journal` 新表和索引，不 DROP、不用旧备份覆盖生产。数据恢复需另行授权并先恢复到临时 D1 检查。
+
 # 2026-11-15 上线核查
 
 本记录使用上海时间。部署对象：`4d1c568`（全站可靠性批次：遥测/SEO 中间件/床头雪山与庭院新物件/CI+备份）+ `93774f5`（视觉回归 ego 化）。
