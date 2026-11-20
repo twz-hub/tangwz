@@ -3,11 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { backgroundConfig } from '@/config'
-import { isDaytime } from '@/nest/garden-time'
+import { isDaytime, millisecondsUntilNextMinute } from '@/nest/garden-time'
 
 const route = useRoute()
 
-// 与庭院共享时间模块；晨昏保留连续光照，背景在 7:00/19:00 切换。
+// 背景和小窝窗景共享昼夜时段，庭院在白天时段内保留晨昏光照。
 type Phase = 'day' | 'night'
 const CROSSFADE_MS = 1400
 
@@ -158,6 +158,11 @@ function syncPlayback(): void {
   }
 }
 
+function schedulePhaseCheck(): void {
+  phaseTimer = window.setTimeout(schedulePhaseCheck, millisecondsUntilNextMinute(new Date()))
+  syncPlayback()
+}
+
 onMounted(() => {
   active = true
   motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -165,15 +170,14 @@ onMounted(() => {
   motionPreference.addEventListener('change', syncPlayback)
   connection?.addEventListener('change', syncPlayback)
   document.addEventListener('visibilitychange', syncPlayback)
-  // 每分钟对一次时，页面跨过 7:00/19:00 常驻打开时也能换背景
-  phaseTimer = window.setInterval(syncPlayback, 60_000)
-  syncPlayback()
+  // 整分钟对时，常驻页面也能在 7:00/19:00 换背景。
+  schedulePhaseCheck()
 })
 
 onUnmounted(() => {
   active = false
   cancelStart()
-  if (phaseTimer !== undefined) window.clearInterval(phaseTimer)
+  if (phaseTimer !== undefined) window.clearTimeout(phaseTimer)
   if (fadeTimer !== undefined) window.clearTimeout(fadeTimer)
   document.removeEventListener('visibilitychange', syncPlayback)
   motionPreference?.removeEventListener('change', syncPlayback)

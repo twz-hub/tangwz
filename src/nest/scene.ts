@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildHouse } from './build-house.ts'
-import { gardenTime } from './garden-time.ts'
+import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
@@ -106,10 +106,10 @@ export class NestScene {
   private activity = { cat: 0, fire: 0, yarn: 0, art: 0, tea: 0, chime: 0, swing: 0, tree: 0, birdbath: 0, plant: 0 }
   /** 秋千摆动相位：独立累加，不能从剩余时间反推（续期时会把相位瞬跳归零） */
   private swingPhase = 0
-  /** 复用的时钟 Date：帧循环里 new Date() 每帧两次纯属浪费 */
+  /** 光照和室内时钟读取同一帧的本地时间。 */
   private clockDate = new Date()
   private clockMinute = -1
-  private timeOfDay = { daylight: 0, lamps: 0 }
+  private timeOfDay = gardenTime(this.clockDate)
   private catShadowBaseline = { scale: 1, tail: 0, attention: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
@@ -213,8 +213,7 @@ export class NestScene {
     this.indoorTop.position.set(0, 2.95, 0)
     this.scene.add(this.hemi, this.key, this.fill, this.indoorTop)
 
-    // 根据真实时间设置庭院灯光亮度（口径与 gardenTime 一致：6-20 点为昼）
-    this.gardenLightLevel = gardenTime(new Date()).lamps
+    this.gardenLightLevel = this.timeOfDay.lamps
 
     // 猫外壳烘焙按设备档位降级，低端机进 /nest 不卡数秒
     const catQuality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
@@ -224,11 +223,11 @@ export class NestScene {
     const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null
     if (!bedsideWindow) throw new Error('NestScene: bedside window mesh missing — build-room-decor 与 scene 的命名不同步')
     bedsideWindow.material.map?.dispose()
-    bedsideWindow.material.map = this.room.group.userData.bedsideMountainTexture
-    bedsideWindow.material.needsUpdate = true
     this.bedsideWindow = bedsideWindow
     this.bedsideDayTexture = this.room.group.userData.bedsideMountainTexture
     this.bedsideNightTexture = this.room.group.userData.bedsideMountainNightTexture
+    bedsideWindow.material.map = this.timeOfDay.isDay ? this.bedsideDayTexture : this.bedsideNightTexture
+    bedsideWindow.material.needsUpdate = true
     delete this.room.group.userData.bedsideMountainTexture
     delete this.room.group.userData.bedsideMountainNightTexture
     this.decor.roomWarm.shadow.autoUpdate = false
@@ -353,6 +352,7 @@ export class NestScene {
     this.scene.background = view === 'inside'
       ? new THREE.Color(mode === 'walk' ? 0xb6c5bf : 0x6d7a74)
       : null
+    if (view === 'inside') this.key.color.setHex(0xffcda0)
     // 窗帘打开时月光透进来，室内变亮；拉上时只有灯光，相对暗一些
     const curtainFactor = this.curtainsOpen ? 1.25 : 0.85
     this.hemi.intensity = (view === 'inside' ? 1.34 : 1.12) * curtainFactor
@@ -1091,7 +1091,7 @@ activate(kind: NestInteraction): void {
     // 每帧一次小分配可接受：视觉回归靠覆写 Date 构造器冻结光照时段，这里不能用 Date.now() 绕过
     this.clockDate = new Date()
     const timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
-    const windowMap = timeOfDay.daylight > 0.35 ? this.bedsideDayTexture : this.bedsideNightTexture
+    const windowMap = timeOfDay.isDay ? this.bedsideDayTexture : this.bedsideNightTexture
     if (windowMap && this.bedsideWindow.material.map !== windowMap) {
       this.bedsideWindow.material.map = windowMap
       this.bedsideWindow.material.needsUpdate = true
@@ -1194,7 +1194,7 @@ activate(kind: NestInteraction): void {
     const shade = (this.hoverMesh === this.decor.lampShade ? this.hoverMaterials : this.decor.lampShade.material) as THREE.MeshStandardMaterial
     shade.emissive.setHex(0xe2b676)
     shade.emissiveIntensity = this.decor.lampLight.intensity / 1.8 * 0.22
-    // 时钟指针分钟粒度才动：逐帧算两支指针的三角函数是白做（clockDate 已在上方 setTime）
+    // 时钟指针只需每分钟更新。
     if (this.clockDate.getMinutes() !== this.clockMinute) {
       this.clockMinute = this.clockDate.getMinutes()
       this.decor.hourHand.rotation.z = -(this.clockDate.getHours() % 12 + this.clockMinute / 60) * Math.PI / 6
@@ -1208,8 +1208,9 @@ activate(kind: NestInteraction): void {
     this.renderer.render(this.scene, this.camera)
     if (!this.reducedMotion || this.transition || this.walk.moving || this.feedbackTime > 0
       || this.hasActiveActivity()) this.requestRender()
-    else if (this.view === 'inside' && !this.frameId) {
-      this.idleTimer = window.setTimeout(this.requestRender, 60_000 - Date.now() % 60_000 + 20)
+    else if (!this.frameId) {
+      const nextMinute = this.clockDate.getTime() + millisecondsUntilNextMinute(this.clockDate)
+      this.idleTimer = window.setTimeout(this.requestRender, Math.max(0, nextMinute - new Date().getTime()))
     }
   }
 

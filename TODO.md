@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-11-20 (Asia/Shanghai)
+Status checked: 2026-11-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -149,8 +149,10 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence 2026-11-19: 本次 `1440×900`、`375×812`、`812×375`、`320×568` 封面/目录/正文/照片/编辑实拍已查看，翻页中间帧确认纸页绕书脊转动；手机竖屏/横屏滚动到底部后保存按钮可见可用，窄屏无横向溢出。本次控制台错误、警告及未处理拒绝为空；合书后滚动与 `#app.inert` 恢复，精确移除合成登录状态并关闭 TaskSpace。原图保留在 `.tmp/book-reading-20261119/`，查看版均经 `image:prepare` 复核为不超过 750,000 字节 JPEG；未用初版截图冒充。
 - [ ] 取得发布授权后检查并备份生产 D1，应用 `0006_nest_journal.sql`，先部署 Worker 再部署 Pages，完成线上验收。
   - Status 2026-11-20: 已完成生产只读核查、D1 备份、`0006_nest_journal.sql` 迁移与 Worker 发布；Pages 发布在 Cloudflare API 项目预检 GET 上连续三次 `fetch failed`，当前线上仍为旧 Pages 部署 `328c9e3b`，不得视为全站发布完成。待网络恢复后使用已验证的 `site-dist` 重试 Pages，再运行线上 `test:pages` 与公开 Ego 烟测。步骤与回滚边界见 `docs/NEST_JOURNAL.md`。
-- [ ] 待定：是否统一全站背景与庭院昼夜时段。
-  - Decision: 本轮不改变原有时段设定，不擅自统一。
+- [x] 统一全站背景、庭院和床头雪山的昼夜时段。
+  - 2026-11-21 根据用户确认，采用全站背景原有的访客本地时间，07:00 进入白天、19:00 进入夜间。庭院在白天内保留晨昏渐变，室内主灯固定暖色。
+  - Ego 单页与合成数据复验桌面 07:00、手机 19:00 的背景、庭院和窗景，跨界无需刷新或输入。减少动态效果下验证静止场景定时刷新、灯光控制和离页清理。正常动效验证 19:00 背景视频淡入及旧视频源释放。四张桌面/手机查看图为可完整解码的 23,639 至 54,190 字节 JPEG，昼夜雪峰均可辨认。报告见 `.tmp/day-night-20261121/`。
+  - 时段单测 3/3、`npm run check` 与 Ego 六机位视觉回归通过。19:19 固定时间的庭院三个机位现在呈现完整夜景，目检后重录三个基线。室内全景、近景、漫游仍与原基线一致，差异 0.20%、0.37%、3.12%，沿用既有容差。
 
 ## Site Entrances and Scheduled Maintenance (2026-11-20)
 
