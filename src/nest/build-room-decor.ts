@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { SHELF_BOOKS, shelfBookAt } from './bookshelf-catalog.ts'
 import {
   box,
   fabricTexture,
@@ -546,9 +547,8 @@ export function buildRoomDecor(): RoomDecor {
     board.position.y = y
     shelf.add(board)
   }
-  const bookColors = [0x7b9594, 0xbb8b7d, 0xd0c9ad, 0x708c75, 0xb4bfca, 0x9a8697]
-  const bookMaterials = bookColors.map((color) => mat(color))
-  const spineLabels = ['我们的日记', '日常碎片', '照片夹', 'STORIES', 'GARDEN', 'ATLAS']
+  const bookMaterials = SHELF_BOOKS.map((book) => mat(Number.parseInt(book.color.slice(1), 16)))
+  const spineLabels = SHELF_BOOKS.map((book) => book.title)
   const bookLabelMap = makeCanvasTexture((ctx, w, h) => {
     const labelWidth = w / spineLabels.length
     ctx.fillStyle = '#eee7d4'
@@ -558,38 +558,31 @@ export function buildRoomDecor(): RoomDecor {
       const x = index * labelWidth
       ctx.fillRect(x + 18, 40, labelWidth - 36, 5)
       ctx.fillRect(x + 18, h - 40, labelWidth - 36, 5)
-      if (index < 3) {
-        ctx.font = '500 44px "Microsoft YaHei", sans-serif'
-        const step = 62
-        Array.from(title).forEach((character, letter) => {
-          ctx.fillText(character, x + labelWidth / 2, h / 2 + (letter - (title.length - 1) / 2) * step)
-        })
-      } else {
-        ctx.save()
-        ctx.translate(x + labelWidth / 2, h / 2)
-        ctx.rotate(-Math.PI / 2)
-        ctx.font = '500 28px Georgia, serif'
-        ctx.fillText(title, 0, 0, h * 0.65)
-        ctx.restore()
-      }
+      const characters = Array.from(title)
+      ctx.font = `500 ${Math.min(44, 360 / characters.length)}px "Microsoft YaHei", sans-serif`
+      const step = Math.min(62, 390 / characters.length)
+      characters.forEach((character, letter) => {
+        ctx.fillText(character, x + labelWidth / 2, h / 2 + (letter - (characters.length - 1) / 2) * step)
+      })
     })
-  }, 768, 512)
+  }, spineLabels.length * 128, 512)
   const bookLabelMaterial = new THREE.MeshStandardMaterial({
     map: bookLabelMap, alphaTest: 0.15, roughness: 0.96,
   })
   for (let row = 0; row < 3; row++) {
     for (let b = 0; b < 6; b++) {
-      if ((row === 1 && b > 3) || (row === 2 && b === 2)) continue
-      const section = row === 0 && b === 2 ? 'diary' : row === 1 && b === 1 ? 'daily' : row === 2 && b === 3 ? 'album' : undefined
+      const volume = shelfBookAt(row, b)
+      if (!volume) continue
+      const section = volume.kind === 'journal' ? volume.id as keyof RoomDecor['journalBooks'] : undefined
       const h = section ? 0.47 : 0.34 + ((row + b) % 3) * 0.045
       const thickness = section ? 0.155 : 0.105 + (b % 2) * 0.02
-      const labelIndex = section ? ['diary', 'daily', 'album'].indexOf(section) : 3 + (row + b) % 3
+      const labelIndex = SHELF_BOOKS.indexOf(volume)
       const book = new THREE.Mesh(
         new THREE.BoxGeometry(0.34, h, thickness),
-        bookMaterials[section ? labelIndex : (row * 2 + b) % bookMaterials.length],
+        bookMaterials[labelIndex],
       )
       book.name = section ? `nest-bookshelf-book-${section}` : `nest-bookshelf-book-${row}-${b}`
-      book.userData = { interactive: true, kind: 'book', ...(section ? { journalSection: section, dynamic: true } : {}) }
+      book.userData = { interactive: true, kind: 'book', shelfBookId: volume.id, dynamic: true, ...(section ? { journalSection: section } : {}) }
       book.position.set(section ? 0.065 : 0.035, levels[row] + 0.03 + h / 2, -0.57 + b * 0.19)
       book.castShadow = true
       shelf.add(book)
@@ -600,17 +593,12 @@ export function buildRoomDecor(): RoomDecor {
       }
       const label = new THREE.Mesh(labelGeometry, bookLabelMaterial)
       label.name = `${book.name}-label`
-      label.userData = { interactive: true, kind: 'book', ...(section ? { journalSection: section } : {}) }
+      label.userData = { interactive: true, kind: 'book', shelfBookId: volume.id, dynamic: true, ...(section ? { journalSection: section } : {}) }
       label.rotation.y = Math.PI / 2
-      if (section) {
-        // 三本常用册子稍向外抽出，身份留在动态分支中，合批后仍可作标记锚点。
-        journalBooks[section] = book
-        label.position.set(0.174, 0, 0)
-        book.add(label)
-      } else {
-        label.position.set(0.209, book.position.y, book.position.z)
-        shelf.add(label)
-      }
+      // 每册保留独立拾取身份；三本私人册子继续作为已有标记锚点。
+      if (section) journalBooks[section] = book
+      label.position.set(0.174, 0, 0)
+      book.add(label)
     }
   }
   shelf.traverse((object) => {

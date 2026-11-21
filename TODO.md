@@ -4,6 +4,16 @@ Status checked: 2026-11-22 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Distinct Bookshelf Volumes (2026-11-22)
+
+- [x] 书架 15 本书逐本对应独立身份、书名与内容，保留三本私密册与其权限。
+  - Evidence: `nest-bookshelf.test.mjs` 验证槽位唯一、书脊／模型身份、合批后真实射线和取消手势；Ego 固定验收机位真实画布鼠标点击 15/15，15 个标题各自正确，关闭后的 inert／滚动锁正常。报告 `physical-books-result.json`。
+- [x] 填充六本原创睡前故事和六本四季诗笺，并提供像纸书一样的阅读。
+  - Evidence: 36 章／篇，封面／扉页／目录／测量分页；桌面双页、手机单页，跨章纸页过渡、触摸翻页、独立书签与换书恢复。178/178 Node 测试、类型、构建、资源完整性及预算通过；Ego 桌面、375px、320px、812×375 通过。正文只在打开原创书后加载，私密 API 不被静态读物调用。报告 `.tmp/bookshelf-reading-20261122/reading-final-results.json`。
+- [x] 收尾场景视觉回归、发布记录和本地提交。
+  - Evidence: 15/15 实体书点击、12/12 原创书 320px 封面检查，选择器与阅读页 Axe 违规为 0。六机位最终差异 0.00%/0.00%/0.00%/0.41%/0.73%/1.58%；书架改造使旧 room-walk 基线差异 3.61%，区域分析为新书脊约 1.98%、猫动态约 1.33%，目检后仅更新该基线，容差不改，再次定尺寸实拍通过。旧失败证据保留，完整 headless 套件未运行。最新 CSS 后前端类型、构建、资源与预算再次通过；浏览器 spec 独立类型检查通过。发布准备见 `DEPLOYMENT_REVIEW.md`。
+- [ ] 获得本批次发布授权后部署 Pages，并验收书架新书；本批次不需要 Worker 或 D1 变更。
+
 ## New Features (2026-11-21)
 
 - [x] 完成双人出行计划：一个进行中行程、每日安排、准备清单、导入待办和旅行归档。

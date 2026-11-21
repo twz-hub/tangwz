@@ -1,0 +1,27 @@
+import { storyBooks } from '../content/nest-stories.ts'
+import { poetryBooks } from '../content/nest-poems.ts'
+import { getShelfBook, type ReadingBookId } from '../nest/bookshelf-catalog.ts'
+
+export interface ReadingChapter { id: string; title: string; content: string }
+export interface ReadingBook {
+  id: ReadingBookId
+  title: string
+  subtitle: string
+  kind: 'story' | 'poetry'
+  color: string
+  chapters: ReadingChapter[]
+}
+export interface ReadingBookmark { chapter: string; page: number }
+
+export const readingBooks: ReadingBook[] = [...storyBooks, ...poetryBooks].map((book) => ({ ...book, id: book.id as ReadingBookId, color: getShelfBook(book.id)!.color }))
+export function getReadingBook(id: string): ReadingBook | undefined { return readingBooks.find((book) => book.id === id) }
+
+export function readingBookmarkKey(id: ReadingBookId): string { return `tangwz:nest-reading:${id}` }
+export function parseReadingBookmark(book: ReadingBook, raw: string | null): ReadingBookmark | null {
+  try {
+    const data: unknown = JSON.parse(raw ?? 'null')
+    if (!data || typeof data !== 'object' || !('chapter' in data) || !('page' in data)) return null
+    if (!book.chapters.some((chapter) => chapter.id === data.chapter) || typeof data.page !== 'number' || !Number.isInteger(data.page) || data.page < 0 || data.page > 10000) return null
+    return { chapter: String(data.chapter), page: data.page }
+  } catch { return null }
+}

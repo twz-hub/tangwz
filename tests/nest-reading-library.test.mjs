@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { SHELF_BOOKS, getShelfBook } from '../src/nest/bookshelf-catalog.ts'
+import { getReadingBook, parseReadingBookmark, readingBookmarkKey, readingBooks } from '../src/lib/nest-reading-library.ts'
+
+test('every non-journal shelf book resolves to its own complete original reading content', () => {
+  const catalogue = SHELF_BOOKS.filter((book) => book.kind !== 'journal')
+  assert.equal(catalogue.length, 12)
+  assert.equal(readingBooks.length, catalogue.length)
+  assert.equal(new Set(readingBooks.map((book) => book.id)).size, readingBooks.length)
+  const contents = new Set()
+  const chapterIds = new Set()
+  for (const item of catalogue) {
+    const book = getReadingBook(item.id)
+    assert.ok(book)
+    assert.equal(book.title, item.title)
+    assert.equal(book.kind, item.kind)
+    assert.equal(book.color, item.color)
+    assert.equal(book.chapters.length, 3)
+    for (const chapter of book.chapters) {
+      assert.ok(chapter.title.trim())
+      assert.ok(chapter.content.trim().length >= 120)
+      assert.ok(!contents.has(chapter.content), 'Different books must not repeat the same content')
+      assert.ok(!chapterIds.has(chapter.id))
+      contents.add(chapter.content)
+      chapterIds.add(chapter.id)
+    }
+  }
+  assert.equal(contents.size, 36)
+  assert.equal(getReadingBook('diary'), undefined)
+  assert.equal(getReadingBook('missing'), undefined)
+})
+
+test('bookmarks keep chapter and page separate for every physical book', () => {
+  const book = getReadingBook('star-post')
+  const data = { chapter: book.chapters[1].id, page: 4 }
+  assert.deepEqual(parseReadingBookmark(book, JSON.stringify(data)), data)
+  assert.equal(parseReadingBookmark(getReadingBook('rain-house'), JSON.stringify(data)), null)
+  assert.equal(new Set(readingBooks.map((book) => readingBookmarkKey(book.id))).size, 12)
+  assert.equal(getShelfBook(book.id).kind, 'story')
+})
+
+test('corrupt or stale reading bookmarks reset without preventing a book from opening', () => {
+  const book = readingBooks[0]
+  for (const value of [null, '{', '[]', 'null', JSON.stringify({ chapter: 'removed', page: 2 }), ...[-1, 1.5, 10001, '3', null].map((page) => JSON.stringify({ chapter: book.chapters[0].id, page }))]) {
+    assert.equal(parseReadingBookmark(book, value), null)
+  }
+})

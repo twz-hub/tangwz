@@ -9,6 +9,7 @@ import {
 } from './device-detection.ts'
 import { haloTexture, shadowBlobTexture } from './helpers.ts'
 import type { RoomCore } from './build-room.ts'
+import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
 import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
@@ -158,6 +159,7 @@ export class EnhancedNestScene {
   setMovement(forward: number, sideways: number): void { this.nest.setMovement(forward, sideways) }
   stopMoving(): void { this.nest.stopMoving() }
   activate(kind: NestInteraction): void { this.nest.activate(kind) }
+  selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
   rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
   zoom(closer: boolean): void { this.nest.zoom(closer) }
   pointerDown(event: PointerEvent): void { this.nest.pointerDown(event) }

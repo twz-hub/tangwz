@@ -4,6 +4,8 @@ import { onBeforeRouteLeave } from 'vue-router'
 import DatePicker from './DatePicker.vue'
 import Lightbox from './Lightbox.vue'
 import NestBookReader from './NestBookReader.vue'
+import NestShelfPicker from './NestShelfPicker.vue'
+import { getShelfBook, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import {
   createJournalEntry, deleteJournalEntry, getJournalEntry, listJournalEntries, updateJournalEntry,
@@ -14,7 +16,7 @@ import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/ut
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const props = defineProps<{ initialBook?: JournalBook }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; choose: [id: ShelfBookId] }>()
 const profile = useCoupleProfile()
 const books: Array<{ id: JournalBook; title: string; small: string }> = [
   { id: 'diary', title: '我们的日记', small: '日记' },
@@ -302,23 +304,12 @@ async function openMemoryEntry(entry: JournalSummary): Promise<void> {
   await openEntry(entry)
 }
 
-async function switchBook(next: JournalBook): Promise<void> {
-  if (pending.value) return
-  if (next === book.value) { chooserOpen.value = false; return }
-  if (!persistDraft()) return
-  detailRequest++
-  activeDetailController?.abort()
-  book.value = next
-  resetEditor()
-  entries.value = []
-  hasMore.value = false
-  isOpen.value = false
-  memoryIndexOpen.value = false
-  contentsOpen.value = true
-  chooserOpen.value = false
-  contentsPage.value = 0
-  notice.value = ''
-  await refresh()
+function chooseShelfBook(id: ShelfBookId): void {
+  if (pending.value || authenticating.value) return
+  const item = getShelfBook(id)
+  if (!item) return
+  if (id === book.value) { chooserOpen.value = false; return }
+  if (persistDraft()) emit('choose', id)
 }
 
 async function openEntry(entry: JournalSummary): Promise<void> {
@@ -618,15 +609,13 @@ onUnmounted(() => {
           <div class="journal-tools">
             <template v-if="author && !authExpired">
               <button v-if="isOpen" class="j-icon" type="button" title="回到封面" aria-label="回到封面" :disabled="pending" @click="showCover"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg></button>
-              <button class="j-text change-book" type="button" :aria-expanded="chooserOpen" :disabled="pending" @click="chooserOpen = !chooserOpen">换一本</button>
             </template>
+            <button class="j-text change-book" type="button" :aria-expanded="chooserOpen" :disabled="pending || authenticating" @click="chooserOpen = !chooserOpen">换一本</button>
             <button v-if="author" class="j-icon" type="button" title="锁上书架" aria-label="锁上书架" :disabled="pending" @click="lock"><svg viewBox="0 0 24 24"><path :d="paths.lock" /></svg></button>
             <button ref="closeButton" class="j-icon" type="button" title="合上书架" aria-label="合上书架" :disabled="saving || imageBusy" @click="close"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button>
           </div>
         </header>
-        <nav v-if="chooserOpen && author && !authExpired" class="book-tabs" aria-label="书本">
-            <button v-for="item in books" :key="item.id" type="button" :aria-pressed="book === item.id" :disabled="pending" @click="switchBook(item.id)"><span class="tab-thread" aria-hidden="true"></span>{{ item.title }}</button>
-        </nav>
+        <NestShelfPicker v-if="chooserOpen" :selected="book" :busy="pending || authenticating" @choose="chooseShelfBook" />
         <div v-if="!author || authExpired || !isOpen" class="cover-stage">
           <div class="book-cover" :class="{ 'journal-locked': !author || authExpired }">
             <div class="cover-imprint" aria-hidden="true">T &amp; L</div>

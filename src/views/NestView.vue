@@ -6,8 +6,15 @@ import { EnhancedNestScene } from '@/nest/enhanced-scene'
 import { preloadCatBake } from '@/nest/cat-bake'
 import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
+import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
+import type { JournalBook } from '@/lib/nest-journal'
 
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
+const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
+const activeShelfBook = ref<ShelfBookId>('diary')
+const shelfSwitching = ref(false)
+const readingBook = computed(() => getShelfBook(activeShelfBook.value)?.kind === 'journal' ? null : activeShelfBook.value as ReadingBookId)
+let shelfChange = 0
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
@@ -178,11 +185,25 @@ function openJournal(): void {
 }
 
 function closeJournal(): void {
+  shelfChange++
+  shelfSwitching.value = false
   if (state.value.bookOpen) {
     if (scene) scene.activate('book')
     else state.value.bookOpen = false
   }
   canvasRef.value?.focus({ preventScroll: true })
+}
+
+async function switchShelfBook(id: ShelfBookId): Promise<void> {
+  if (!getShelfBook(id)) return
+  const change = ++shelfChange
+  shelfSwitching.value = true
+  // Release the old modal's focus and scroll locks before mounting the next book.
+  await nextTick()
+  if (disposed || change !== shelfChange || !state.value.bookOpen) return
+  activeShelfBook.value = id
+  scene?.selectShelfBook(id)
+  shelfSwitching.value = false
 }
 
 function visibilityChanged(): void {
@@ -250,7 +271,11 @@ async function initialize(): Promise<void> {
       canvasRef.value,
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       (next) => {
-        if (next.bookOpen && !state.value.bookOpen) { stopMoving(); actionsOpen.value = false }
+        if (next.bookOpen && !state.value.bookOpen) {
+          stopMoving(); actionsOpen.value = false
+          activeShelfBook.value = getShelfBook(next.shelfBookId)?.id ?? next.journalSection
+          shelfSwitching.value = false
+        }
         if (next.phase !== 'inside') actionsOpen.value = false
         if ((next.phase === 'entering' || next.phase === 'leaving' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
@@ -551,7 +576,10 @@ onBeforeUnmount(() => {
     <div class="nest-feedback" role="status" aria-live="polite" aria-atomic="true">
       <span v-if="ready && state.feedback">{{ state.feedback }}</span>
     </div>
-    <NestJournal v-if="state.bookOpen" :initial-book="state.journalSection" @close="closeJournal" />
+    <template v-if="state.bookOpen && !shelfSwitching">
+      <NestReadingBook v-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
+      <NestJournal v-else :initial-book="activeShelfBook as JournalBook" @choose="switchShelfBook" @close="closeJournal" />
+    </template>
   </div>
 </template>
 

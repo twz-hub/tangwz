@@ -102,9 +102,9 @@ async function openBook(dialog: Locator) {
   await expect(dialog.getByRole('button', { name: '目录', exact: true })).toBeVisible()
 }
 
-async function switchBook(dialog: Locator, name: string) {
+async function switchBook(dialog: Locator, id: 'diary' | 'daily' | 'album') {
   await dialog.getByRole('button', { name: '换一本', exact: true }).click()
-  await dialog.getByRole('button', { name, exact: true }).click()
+  await dialog.locator(`[data-shelf-book="${id}"]`).click()
   await openBook(dialog)
 }
 
@@ -162,7 +162,7 @@ test.describe('Nest private bookshelf', () => {
     await expect(dialog.getByRole('button', { name: '编辑这一页', exact: true })).toBeVisible()
     expect(api.entries.get(1)?.version).toBe(2)
     expect(api.entries.get(1)?.content).toContain('后来雨停了。')
-    await switchBook(dialog, '照片夹')
+    await switchBook(dialog, 'album')
     await dialog.getByRole('button', { name: '写一页', exact: true }).first().click()
     await dialog.getByLabel('标题', { exact: true }).fill('周末的照片')
     await dialog.getByLabel('正文', { exact: true }).fill('留在照片夹的一小段回忆。')
@@ -172,7 +172,7 @@ test.describe('Nest private bookshelf', () => {
     await dialog.getByRole('button', { name: '删除这一页', exact: true }).click()
     await dialog.getByRole('button', { name: '确认删除', exact: true }).click()
     await expect.poll(() => api.entries.size).toBe(1)
-    await switchBook(dialog, '我们的日记')
+    await switchBook(dialog, 'diary')
     await dialog.getByRole('button', { name: /下雨天的晚饭/ }).click()
     await expectReadingContent(dialog, '后来雨停了。')
     await expect(await revealPhoto(dialog)).toBeVisible()
@@ -257,7 +257,7 @@ test.describe('Nest private bookshelf', () => {
     await expectReadingContent(dialog, '昨天一起散步，路过一棵很好看的树。')
     await expect(dialog.getByRole('button', { name: '编辑这一页', exact: true })).toHaveCount(0)
     await dialog.getByRole('button', { name: '换一本', exact: true }).click()
-    for (const tab of await dialog.locator('.book-tabs button').all()) {
+    for (const tab of await dialog.locator('.shelf-picker button').all()) {
       await expect(tab).toBeEnabled()
       await expect(tab).toHaveCSS('opacity', '1')
     }
@@ -493,13 +493,13 @@ test.describe('Nest private bookshelf', () => {
     await expect(dialog.getByRole('button', { name: '目录', exact: true })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: '写一页', exact: true })).toHaveCount(0)
     await expect(dialog.locator('.entry-list')).toHaveCount(0)
-    await expect(dialog.locator('.book-tabs')).toHaveCount(0)
+    await expect(dialog.locator('.shelf-picker')).toHaveCount(0)
     await openBook(dialog)
     await expect(dialog.getByRole('region', { name: '书页目录', exact: true })).toBeVisible()
     await expect(dialog.getByRole('button', { name: /一页旧日记/ })).toBeVisible()
     await dialog.getByRole('button', { name: '换一本', exact: true }).click()
-    await expect(dialog.getByRole('navigation', { name: '书本', exact: true }).getByRole('button')).toHaveCount(3)
-    await dialog.getByRole('button', { name: '日常碎片', exact: true }).click()
+    await expect(dialog.getByRole('navigation', { name: '书本', exact: true }).getByRole('button')).toHaveCount(15)
+    await dialog.locator('[data-shelf-book="daily"]').click()
     await expect(dialog.locator('.book-cover h3')).toHaveText('日常碎片')
     await expect(dialog.getByRole('button', { name: '目录', exact: true })).toHaveCount(0)
     await expect(dialog.locator('.entry-list')).toHaveCount(0)
@@ -513,6 +513,75 @@ test.describe('Nest private bookshelf', () => {
     await dialog.getByRole('button', { name: '回到封面', exact: true }).click()
     await expect(dialog.locator('.book-cover h3')).toHaveText('日常碎片')
     await expect(dialog.getByRole('button', { name: '翻开书本', exact: true })).toBeVisible()
+  })
+
+  test('reads distinct original books without authentication and resumes the saved chapter', async ({ page }) => {
+    const api = await journalApi(page)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    const privateBook = await openBookshelf(page)
+    await expect(privateBook.getByLabel('情侣口令', { exact: true })).toBeVisible()
+    await privateBook.getByRole('button', { name: '换一本', exact: true }).click()
+    await expect(privateBook.locator('.shelf-picker button')).toHaveCount(15)
+    await privateBook.locator('[data-shelf-book="star-post"]').click()
+
+    const star = page.getByRole('dialog', { name: '阅读《星星收件处》', exact: true })
+    await expect(star.locator('.book-cover h3')).toHaveText('星星收件处')
+    await expect(star.getByLabel('情侣口令', { exact: true })).toHaveCount(0)
+    expect(api.requests).toHaveLength(0)
+    await openBook(star)
+    await expect(star.getByRole('region', { name: '书页目录', exact: true })).toBeVisible()
+    await star.locator('[data-reading-chapter="blue-envelope"]').click()
+    await expectReadingContent(star, '街角邮局打烊以后')
+    await expect(star.locator('.reader-position')).toHaveText(/共 [1-9]\d* 页/)
+    await expect(star.getByRole('button', { name: '编辑这一页', exact: true })).toHaveCount(0)
+
+    // The ordinary next-page control must continue into the next chapter.
+    const readingPosition = async () => `${await star.locator('.toolbar-author').textContent()}|${await star.locator('.reader-position').textContent()}`
+    for (let turn = 0; turn < 30; turn++) {
+      if ((await star.locator('.toolbar-author').textContent())?.includes('2 / 3')) break
+      const before = await readingPosition()
+      await star.getByRole('button', { name: '下一页', exact: true }).click()
+      await expect.poll(readingPosition).not.toBe(before)
+    }
+    await expect(star.locator('.toolbar-author')).toContainText('2 / 3')
+    await expectReadingContent(star, '店主沈青把信放在桌上')
+    const savedPosition = await star.locator('.reader-position').textContent()
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('tangwz:nest-reading:star-post') ?? 'null'))).toMatchObject({
+      chapter: 'seven-windows', page: expect.any(Number),
+    })
+    await star.getByRole('button', { name: '合上书架', exact: true }).click()
+    await expect(star).toBeHidden()
+    expect(await page.evaluate(() => ({ inert: document.getElementById('app')!.inert, overflow: document.body.style.overflow }))).toEqual({ inert: false, overflow: '' })
+    await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeFocused()
+
+    await page.getByRole('button', { name: '打开书架', exact: true }).click()
+    await expect(star.locator('.book-cover h3')).toHaveText('星星收件处')
+    await openBook(star)
+    await star.getByRole('button', { name: '接着读', exact: true }).click()
+    await expect(star.locator('.toolbar-author')).toContainText('2 / 3')
+    await expect(star.locator('.reader-position')).toHaveText(savedPosition!)
+    await expectReadingContent(star, '店主沈青把信放在桌上')
+    await star.getByRole('button', { name: '换一本', exact: true }).click()
+    await star.locator('[data-shelf-book="rain-house"]').click()
+
+    const rain = page.getByRole('dialog', { name: '阅读《雨天的小屋》', exact: true })
+    await expect(rain.locator('.book-cover h3')).toHaveText('雨天的小屋')
+    await openBook(rain)
+    await rain.locator('[data-reading-chapter="last-bus"]').click()
+    await expectReadingContent(rain, '林澄到山脚时')
+    expect(await readingContent(rain)).not.toContain('店主沈青')
+    await rain.getByRole('button', { name: '换一本', exact: true }).click()
+    await rain.locator('[data-shelf-book="diary"]').click()
+    await expect(privateBook.getByLabel('情侣口令', { exact: true })).toBeVisible()
+    await expect(privateBook.locator('.book-reader')).toHaveCount(0)
+    expect(api.requests).toHaveLength(0)
+    expect(api.state.rejectedLogins).toBe(0)
+    await privateBook.getByRole('button', { name: '合上书架', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await page.evaluate(() => ({ inert: document.getElementById('app')!.inert, overflow: document.body.style.overflow }))).toEqual({ inert: false, overflow: '' })
+    await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeFocused()
+    expect(errors).toEqual([])
   })
 
   test('indexes recent entries by month across all books and loads older pages per book', async ({ page }) => {

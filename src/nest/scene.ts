@@ -6,6 +6,7 @@ import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
+import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
 import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
@@ -23,6 +24,7 @@ export interface NestState {
   feedback: string | null
   bookOpen: boolean
   journalSection: 'diary' | 'daily' | 'album'
+  shelfBookId?: ShelfBookId
   curtainsOpen: boolean
   gardenLightsOn: boolean
   lying: boolean
@@ -114,6 +116,7 @@ export class NestScene {
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
   private journalSection: 'diary' | 'daily' | 'album' = 'diary'
+  private shelfBookId: ShelfBookId = 'diary'
   private curtainsOpen = true
   private curtainProgress = 0
   private teaRest = new THREE.Vector3()
@@ -324,6 +327,14 @@ export class NestScene {
     this.emitState()
   }
 
+  selectShelfBook(id: ShelfBookId): void {
+    const volume = getShelfBook(id)
+    if (!volume) return
+    this.shelfBookId = volume.id
+    if (volume.kind === 'journal') this.journalSection = volume.id as 'diary' | 'daily' | 'album'
+    this.emitState()
+  }
+
   private emitState(): void {
     const mode = this.transition?.target === 'inside' ? this.transition.mode : this.mode
     const spot = this.queuedSpot
@@ -331,7 +342,7 @@ export class NestScene {
     this.onState({
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
       mode, spot, feedback: this.feedback,
-      bookOpen: this.bookOpen, journalSection: this.journalSection, curtainsOpen: this.curtainsOpen,
+      bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying,
     })
   }
@@ -687,7 +698,7 @@ activate(kind: NestInteraction): void {
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
     if (kind === 'art') this.feedback = '属于我们的角落'
     if (kind === 'tea') this.feedback = '茶还是温热的'
-    if (kind === 'book') this.feedback = this.bookOpen ? '翻到今天这一页' : '把今天收好'
+    if (kind === 'book') this.feedback = this.bookOpen ? `翻开《${getShelfBook(this.shelfBookId)?.title ?? '我们的日记'}》` : '把书轻轻合上'
     if (kind === 'curtain') this.feedback = this.curtainsOpen ? '月光透进来了' : '留一室温柔的灯光'
     this.feedbackTime = 2.8
     this.emitState()
@@ -771,8 +782,12 @@ activate(kind: NestInteraction): void {
     if (!gesture.moved && event.type !== 'pointercancel') {
       const hit = this.pick(event.clientX, event.clientY)
       if (hit) {
-        const section = hit.object?.userData.journalSection
-        if (hit.kind === 'book') this.journalSection = section === 'daily' || section === 'album' ? section : 'diary'
+        if (hit.kind === 'book') {
+          const section = hit.object?.userData.journalSection
+          const volume = getShelfBook(hit.object?.userData.shelfBookId) ?? getShelfBook(section) ?? getShelfBook('diary')!
+          this.shelfBookId = volume.id
+          if (volume.kind === 'journal') this.journalSection = volume.id as 'diary' | 'daily' | 'album'
+        }
         this.activate(hit.kind)
       }
     }

@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { JournalEntry } from '@/lib/nest-journal'
 
 const props = withDefaults(defineProps<{
-  entry: JournalEntry
+  entry: Pick<JournalEntry, 'title' | 'content' | 'photos' | 'entry_date'>
   bookTitle: string
   authorLabel: string
   moodLabel: string
@@ -12,7 +12,13 @@ const props = withDefaults(defineProps<{
   hasPreviousEntry: boolean
   hasNextEntry: boolean
   suspended?: boolean
-}>(), { suspended: false })
+  continuous?: boolean
+  initialPage?: number
+  startAtEnd?: boolean
+  poetry?: boolean
+  previousEntryText?: string
+  nextEntryText?: string
+}>(), { suspended: false, continuous: false, initialPage: 0, startAtEnd: false, poetry: false, previousEntryText: '上一篇', nextEntryText: '下一篇' })
 const emit = defineEmits<{
   photo: [index: number]
   edit: []
@@ -20,6 +26,7 @@ const emit = defineEmits<{
   previousEntry: []
   nextEntry: []
   contents: []
+  position: [page: number]
 }>()
 
 interface PaperPage {
@@ -56,6 +63,7 @@ const compact = ref(false)
 const layoutError = ref(false)
 const turningLeaf = ref<TurningLeaf | null>(null)
 const stationaryVisible = ref(false)
+const boundaryTurning = ref(false)
 const revision = ref(0)
 const step = computed(() => spread.value ? 2 : 1)
 const visiblePages = computed(() => {
@@ -229,14 +237,15 @@ async function paginate(): Promise<void> {
   }
   probe.value.replaceChildren()
   pages.value = result
-  let index = 0
+  let index = resetPosition ? props.startAtEnd ? result.length - 1 : props.initialPage : 0
   if (anchor) {
     if (anchor.photoIndex !== undefined) index = result.findIndex((page) => page.photoIndex === anchor.photoIndex)
     else if (anchor.content) index = result.findIndex((page, i) => page.photoIndex === undefined && page.contentOffset <= anchor.contentOffset && (!result[i + 1] || result[i + 1]!.contentOffset > anchor.contentOffset))
     else index = result.findIndex((page, i) => page.titleOffset <= anchor.titleOffset && (!result[i + 1] || result[i + 1]!.titleOffset > anchor.titleOffset))
   }
-  pageIndex.value = Math.floor(Math.max(0, index) / step.value) * step.value
+  pageIndex.value = Math.floor(Math.min(result.length - 1, Math.max(0, index)) / step.value) * step.value
   resetPosition = false
+  emit('position', pageIndex.value)
 }
 
 function queuePagination(): void {
@@ -245,9 +254,28 @@ function queuePagination(): void {
 }
 
 function turn(delta: number): void {
-  if (props.busy || props.suspended || !pages.value.length) return
+  if (props.busy || props.suspended || boundaryTurning.value || !pages.value.length) return
   const next = pageIndex.value + delta * step.value
-  if (next < 0 || next >= pages.value.length) return
+  if (next < 0 || next >= pages.value.length) {
+    const changeEntry = (): void => { if (next < 0) emit('previousEntry'); else emit('nextEntry') }
+    if (!props.continuous || (next < 0 ? !props.hasPreviousEntry : !props.hasNextEntry)) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { changeEntry(); return }
+    clearTimeout(turnTimer)
+    clearTimeout(stationaryTimer)
+    const index = delta > 0 ? Math.min(pageIndex.value + step.value - 1, pages.value.length - 1) : pageIndex.value
+    boundaryTurning.value = true
+    turningLeaf.value = {
+      front: pages.value[index] ?? null, back: null, frontNumber: index + 1, backNumber: 0,
+      stationary: null, stationaryNumber: 0, forward: delta > 0, key: ++revision.value,
+    }
+    stationaryVisible.value = false
+    turnTimer = setTimeout(() => {
+      boundaryTurning.value = false
+      turningLeaf.value = null
+      if (alive && !props.suspended) changeEntry()
+    }, 600)
+    return
+  }
   clearTimeout(turnTimer)
   clearTimeout(stationaryTimer)
   const oldLeaf = spread.value && delta > 0 ? pageIndex.value + 1 : pageIndex.value
@@ -265,6 +293,7 @@ function turn(delta: number): void {
   }
   stationaryVisible.value = turningLeaf.value !== null && spread.value
   pageIndex.value = next
+  emit('position', pageIndex.value)
   // Keep the resting half unchanged until the moving leaf passes the binding.
   stationaryTimer = setTimeout(() => { stationaryVisible.value = false }, 290)
   turnTimer = setTimeout(() => { turningLeaf.value = null; stationaryVisible.value = false }, 600)
@@ -331,7 +360,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="reader" class="book-reader" :class="{ 'is-compact': compact }" :data-layout="spread ? 'spread' : 'single'" :data-layout-error="layoutError || undefined">
+  <div ref="reader" class="book-reader" :class="{ 'is-compact': compact, 'is-poetry': poetry }" :data-layout="spread ? 'spread' : 'single'" :data-layout-error="layoutError || undefined">
     <div class="reader-spread" :class="{ 'is-spread': spread }" @touchstart.passive="touchStart" @touchend.passive="touchEnd" @touchcancel="touch = null">
       <article v-for="(paper, slot) in visiblePages" :key="`${pageIndex + slot}-${revision}`" class="reader-sheet" :class="{ 'reader-verso': slot === 0 && spread, 'reader-recto': slot === 1 || !spread, 'reader-empty': !paper }" :data-page="paper ? pageIndex + slot + 1 : undefined" :aria-label="paper ? `第 ${pageIndex + slot + 1} 页` : '空白书页'">
         <div class="reader-running" aria-hidden="true"><span>{{ bookTitle }}</span><span>{{ paper?.photoIndex !== undefined ? '夹在这里的时光' : entry.entry_date }}</span></div>
@@ -377,9 +406,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <nav class="reader-navigation" aria-label="翻书">
-      <button class="reader-chapter" type="button" :disabled="!hasPreviousEntry || busy" @click="emit('previousEntry')">上一篇</button>
-      <div class="reader-page-turns"><button type="button" title="上一页" aria-label="上一页" :disabled="pageIndex === 0 || busy" @click="turn(-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.previous" /></svg></button><span class="reader-position" role="status" aria-live="polite">{{ position }}</span><button type="button" title="下一页" aria-label="下一页" :disabled="pageIndex + step >= pages.length || busy" @click="turn(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.next" /></svg></button></div>
-      <button class="reader-chapter" type="button" :disabled="!hasNextEntry || busy" @click="emit('nextEntry')">下一篇</button>
+      <button class="reader-chapter" type="button" :disabled="!hasPreviousEntry || busy" @click="emit('previousEntry')">{{ previousEntryText }}</button>
+      <div class="reader-page-turns"><button type="button" title="上一页" aria-label="上一页" :disabled="pageIndex === 0 && !(continuous && hasPreviousEntry) || busy" @click="turn(-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.previous" /></svg></button><span class="reader-position" role="status" aria-live="polite">{{ position }}</span><button type="button" title="下一页" aria-label="下一页" :disabled="pageIndex + step >= pages.length && !(continuous && hasNextEntry) || busy" @click="turn(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.next" /></svg></button></div>
+      <button class="reader-chapter" type="button" :disabled="!hasNextEntry || busy" @click="emit('nextEntry')">{{ nextEntryText }}</button>
     </nav>
     <div ref="probe" class="reader-copy reader-measure" aria-hidden="true" inert></div>
   </div>
