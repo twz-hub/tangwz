@@ -94,6 +94,8 @@ export const router = createRouter({
     { path: '/love', name: 'love', component: lazyViews.love, meta: { title: '情侣空间' } },
     { path: '/nest', name: 'nest', component: () => import('@/views/NestView.vue'), meta: { title: '我们的小窝' } },
     { path: '/todos', name: 'todos', component: lazyViews.todos, meta: { title: '想做的事' } },
+    { path: '/trips', name: 'trips', component: () => import('@/views/TravelView.vue'), meta: { title: '一起出发' } },
+    { path: '/memories', name: 'memories', component: () => import('@/views/YearbookView.vue'), meta: { title: '年度回忆册' } },
     // 兜底 404：未知路径给一个友好的迷路页
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue'), meta: { title: '404' } },
   ],

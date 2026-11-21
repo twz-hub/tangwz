@@ -34,6 +34,13 @@
  *   POST /api/couple/todos         添加（作者=令牌身份）
  *   PUT  /api/couple/todos/:id     翻转完成状态（仅作者本人）
  *   DELETE /api/couple/todos/:id   仅作者本人
+ *   GET/POST /api/couple/trips     私密共享行程（最多一个计划中）
+ *   GET/PUT/DELETE /api/couple/trips/:id  共读共改、创建者可删，版本检查
+ *   POST /api/couple/trips/:id/todos    幂等导入准备事项到当前作者的待办
+ *   POST /api/couple/trips/:id/journal  幂等归档已完成行程到书架
+ *   GET/POST /api/couple/places    私密旅行足迹
+ *   GET/PUT/DELETE /api/couple/places/:id  共读、创建者可改删，版本检查
+ *   GET/HEAD /feed.xml /atom.xml  最近 40 篇公开文章摘要（RSS/Atom）
  *   GET  /api/guestbook            留言板（公开读）
  *   POST /api/guestbook            留言（60s/IP 频控）
  *   DELETE /api/guestbook/:id      管理令牌清理
@@ -41,6 +48,8 @@
 
 import { receiveTelemetry } from './telemetry.ts'
 import { receiveNestJournal } from './nest-journal.ts'
+import { receiveCoupleTravel } from './couple-travel.ts'
+import { receiveBlogFeed } from './feed.ts'
 
 export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
 interface R2Like {
@@ -425,6 +434,10 @@ export default {
       if (!(await rateLimited(env, `auth:${clientIp}`, 30))) {
         const limited = json({ error: '请求太频繁了，稍后再试' }, env, request, 429)
         limited.headers.set('Retry-After', '60')
+        if (/^\/api\/(?:nest\/journal|couple\/(?:trips|places))(?:\/|$)/.test(path)) {
+          limited.headers.set('X-Robots-Tag', 'noindex, nofollow')
+          limited.headers.set('Vary', 'Origin, Authorization')
+        }
         return limited
       }
     }
@@ -477,6 +490,15 @@ export default {
     if (path === '/api/nest/journal' || path.startsWith('/api/nest/journal/')) {
       return await receiveNestJournal(request, env.DB, await manageAuthor(request, env),
         (data, status = 200) => json(data, env, request, status))
+    }
+
+    if (/^\/api\/couple\/(trips|places)(\/|$)/.test(path)) {
+      return await receiveCoupleTravel(request, env.DB, await manageAuthor(request, env),
+        (data, status = 200) => json(data, env, request, status))
+    }
+
+    if (path === '/feed.xml' || path === '/atom.xml') {
+      return await receiveBlogFeed(request, env.DB, path === '/feed.xml' ? 'rss' : 'atom', corsHeaders(env, request))
     }
 
     // ---------- 设备心跳 ----------

@@ -19,6 +19,10 @@ export default defineConfig({
     port: 5173,
     // 白名单只认 5173；端口被占时宁可报错退出，也别漂到 5174 让 CORS 再次悄悄失效
     strictPort: true,
+    proxy: {
+      '/feed.xml': 'http://127.0.0.1:8787',
+      '/atom.xml': 'http://127.0.0.1:8787',
+    },
     // Trace HTML and generated screenshots are QA output, not application inputs.
     watch: { ignored: ['**/output/**', '**/tests/visual/current/**'] },
   },

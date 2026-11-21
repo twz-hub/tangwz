@@ -179,7 +179,17 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - **test:visual 只在本机跑**（CI 无 ego，workflow 已移除该步）；test:browser（Playwright，需要 route 拦截与 axe，ego 无法替代）用 Playwright 锁定版 Chromium（版本随 package.json，不自动更新），CI 已加 `npx playwright install chromium`。
 - ego lite 应用更新后若全部机位出现**均匀小差异**（几何不动、整体几个灰阶），属渲染器版本微移：`npm run test:visual:update` 重录基线即可。
 
-## 已知边界
+## 出行、回忆册与订阅（2026-11-21，本地完成）
+
+- `/trips` 与 `/memories` 均独立懒加载，入口在 `/love`，Pages 元数据为 `noindex + no-store`、robots 排除且不进 sitemap；前端诊断排除两路由及 trips/places 私密请求。页面根保持 `position: relative; z-index: 1`，避免被固定背景层盖住，DOM 可操作不代表截图可见。
+- `worker/src/couple-travel.ts` 承接 `/api/couple/trips` 与 `/api/couple/places`，全部读写鉴权，响应一律私密。行程两人共读共改、创建者可删，足迹两人共读、创建者可改删；更新和删除带 `version`，陈旧版本返回 409。仅允许一个 planning 行程；每项准备事项仅导入一次，归首次操作人，清单导入与已完成行程归档均原子且幂等。照片每条最多 4 张，沿用 400,000 字符限制。
+- 旅行目录 offset 按服务端条数推进，不能用去重后的本地长度；锁定取消加载也必须清除 authenticating。401 保留本页内存草稿，含旅行归档正文和照片，只允许原身份续编，并保留原行程关联。普通锁定、换行程、换标签或离页先检查未保存输入。
+- `0007_couple_travel.sql` 只添加表和索引，依赖既有 `nest_journal`、`couple_todos`；本轮已应用普通本地库和独立合成 QA 库，未应用生产。现存未跟踪 `0005_auth_rate_limit.sql` 是其他批次文件，不随本功能重复迁移。
+- 年度回忆册由用户点击读取三册摘要及动态，每次每来源 20 条；只筛选已读取范围内的年份，最多手选 20 条。生成预览才读取所选书页详情，读取来源时禁用勾选；锁定、401、卸载取消并清空私密数据。导出自包含 HTML 仅含有效内嵌位图，外链照片不请求且提示遗漏，正文转义，导出 CSP 禁止脚本和网络。打印使用隔离 iframe，测试验证调用和文档准备，不冒充实体打印。
+- RSS/Atom 固定取 40 篇 published 摘要，禁止带正文或草稿；Worker 与 Pages 支持 GET/HEAD，写请求 405。Pages 固定代理可信 API，不转发用户凭据；Vite 开发代理本地 8787。资源检查仅将两条动态 feed 路径排除静态文件清单，其实际响应由 Pages 集成验证。
+- 验收证据 `.tmp/features-finish-20261121/`；Node 测试 168/168、工程检查、独立真实本地 Worker/D1 与 Ego 单页流程、回忆册四视口和 Pages 集成。未重跑完整 headless Playwright，生产迁移与部署尚待明确授权。使用与接口文档见 `docs/TRAVEL_AND_YEARBOOK.md`。
+
+## 已知运行边界
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。
 - 天气用 Open-Meteo（免 key）。城市解析顺序：系统设置里显式保存的城市 > IP 自动定位 > `config.city` 兜底。IP 定位走 Worker `GET /api/geo`（Cloudflare 边缘 `request.cf`，无授权弹窗、免 key），cf.city 英文名经 Open-Meteo geocoding 换中文显示，IP 记录缓存 localStorage `tangwz:geo-ip` 6 小时；IP 模式直接用边缘坐标查预报跳过 geocoding。天气缓存 key 按城市隔离，30 分钟。

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 const root = 'site-dist'
 const refs = new Set()
 const scanned = new Set()
+const dynamicPaths = new Set(['/feed.xml', '/atom.xml'])
 
 function normalize(ref) {
   if (ref.startsWith('./')) return '/assets/' + ref.slice(2)
@@ -50,8 +51,10 @@ if (existsSync(manifestPath)) {
 }
 // 路径里允许 @：字体回退成 /node_modules/@fontsource/... 时必须照常报 MISS，而不是被正则跳过
 for (const match of html.matchAll(/(?:src|href)="(\/[^"<>]+?)"/g)) {
-  refs.add(match[1])
   const clean = match[1].split('?')[0]
+  // Pages Functions serves feeds; these links do not refer to static build assets.
+  if (dynamicPaths.has(clean)) continue
+  refs.add(match[1])
   if (clean.endsWith('.js')) scanFile(join(root, clean.slice(1)))
   if (clean.endsWith('.css')) scanFile(join(root, clean.slice(1)))
 }

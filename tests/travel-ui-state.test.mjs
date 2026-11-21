@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const require = createRequire(import.meta.url)
+const { descriptor } = parse(readFileSync(new URL('../src/views/TravelView.vue', import.meta.url), 'utf8'))
+const compiled = ts.transpileModule(compileScript(descriptor, { id: 'travel-state-test' }).content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+class HttpError extends Error {
+  constructor(status) { super('Synthetic request failed'); this.status = status }
+}
+
+function fixture(api = {}) {
+  const storage = new Map()
+  const module = { exports: {} }
+  const travel = {
+    listTrips: async () => ({ trips: [], hasMore: false }),
+    listPlaces: async () => ({ places: [], hasMore: false }),
+    ...api,
+  }
+  const mocks = {
+    vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    'vue-router': { onBeforeRouteLeave() {}, useRoute: () => ({ query: {} }) },
+    '@/lib/api': { coupleCheckAuth: async (token) => token === 'lixq' ? 'lixq' : 'tangwz' },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
+    '@/lib/couple-travel': travel,
+    '@/utils': {
+      HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
+      safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
+    },
+  }
+  vm.runInNewContext(compiled, {
+    module, exports: module.exports,
+    require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
+    window: { confirm: () => true, addEventListener() {}, removeEventListener() {} },
+    document: { getElementById: () => null }, AbortController, crypto, console,
+  })
+  const state = module.exports.default.setup({}, { expose() {} })
+  return { state, storage }
+}
+
+const trip = (id) => ({
+  id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
+  status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
+})
+
+test('locking while login waits for the first trip page permits a new login and ignores the old page', async () => {
+  let resolveFirst
+  let calls = 0
+  const firstPage = new Promise((resolve) => { resolveFirst = resolve })
+  const { state } = fixture({ listTrips: () => ++calls === 1 ? firstPage : Promise.resolve({ trips: [trip(2)], hasMore: false }) })
+  const pending = state.login('tangwz')
+  for (let attempt = 0; attempt < 8 && !state.loading.value; attempt++) await Promise.resolve()
+  assert.equal(state.loading.value, true)
+  assert.equal(state.authenticating.value, true)
+  state.lock()
+  assert.equal(state.authenticating.value, false)
+  assert.equal(state.author.value, null)
+  await state.login('tangwz')
+  assert.equal(state.author.value, 'tangwz')
+  assert.equal(state.trips.value[0].id, 2)
+  resolveFirst({ trips: [trip(1)], hasMore: false })
+  await pending
+  assert.equal(state.trips.value[0].id, 2)
+  assert.equal(state.authenticating.value, false)
+})
+
+test('an expired archive draft keeps its author and original trip when that trip is outside the refreshed page', async () => {
+  let calls = 0
+  const offsets = []
+  const { state } = fixture({ listTrips: async (_token, offset) => {
+    offsets.push(offset)
+    return { trips: [trip(++calls === 1 ? 42 : 1)], hasMore: true }
+  } })
+  await state.login('tangwz')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'A draft belonging to trip 42'
+  state.handleError(new HttpError(401))
+  assert.equal(state.author.value, null)
+  await state.login('lixq')
+  assert.equal(state.author.value, null)
+  assert.match(state.authError.value, /刚才的身份/)
+  assert.equal(state.archiveContent.value, 'A draft belonging to trip 42')
+  await state.login('tangwz')
+  assert.equal(state.author.value, 'tangwz')
+  assert.equal(state.selectedTrip.value.id, 42)
+  assert.equal(state.archiveContent.value, 'A draft belonging to trip 42')
+  assert.equal(state.archiveOpen.value, true)
+  await state.loadTripList(true)
+  assert.deepEqual(offsets, [0, 0, 1])
+})
+
+for (const kind of ['Trips', 'Places']) {
+  test(`${kind.toLowerCase()} pagination advances by response length when a shifted page contains duplicates`, async () => {
+    const offsets = []
+    const responseKey = kind.toLowerCase()
+    const pages = [[trip(1), trip(2)], [trip(2), trip(3)], [trip(4)]]
+    const { state } = fixture({ [`list${kind}`]: async (_token, offset) => {
+      offsets.push(offset)
+      return { [responseKey]: pages[offsets.length - 1] ?? [], hasMore: offsets.length < 3 }
+    } })
+    if (kind === 'Places') state.tab.value = 'places'
+    await state.login('tangwz')
+    await state[`load${kind === 'Trips' ? 'Trip' : 'Place'}List`](true)
+    await state[`load${kind === 'Trips' ? 'Trip' : 'Place'}List`](true)
+    assert.deepEqual(offsets, [0, 2, 4])
+    assert.deepEqual([...state[responseKey].value.map((item) => item.id)], [1, 2, 3, 4])
+  })
+}

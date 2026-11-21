@@ -1,0 +1,392 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import PageNav from '@/components/PageNav.vue'
+import DatePicker from '@/components/DatePicker.vue'
+import Lightbox from '@/components/Lightbox.vue'
+import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import {
+  listTrips, createTrip, updateTrip, deleteTrip, importTripTodo, archiveTripJournal,
+  listPlaces, getPlace, createPlace, updatePlace, deletePlace,
+  type Trip, type TripInput, type Place, type PlaceInput, type PlaceSummary,
+} from '@/lib/couple-travel'
+import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
+
+const route = useRoute()
+const profile = useCoupleProfile()
+const author = ref<CoupleAuthor | null>(null)
+const token = ref('')
+const candidate = ref('')
+const authenticating = ref(false)
+const authError = ref('')
+const tab = ref<'plans' | 'places'>(route.query.view === 'places' ? 'places' : 'plans')
+const trips = ref<Trip[]>([])
+const tripsMore = ref(false)
+const tripsLoaded = ref(false)
+const places = ref<PlaceSummary[]>([])
+const placesMore = ref(false)
+const placesLoaded = ref(false)
+const loading = ref(false)
+const busy = ref(false)
+const imageBusy = ref(false)
+const error = ref('')
+const notice = ref('')
+const tripEditor = ref(false)
+const editingTrip = ref<Trip | null>(null)
+const selectedTripId = ref<number | null>(null)
+const placeEditor = ref(false)
+const editingPlace = ref<Place | null>(null)
+const selectedPlace = ref<Place | null>(null)
+const archiveOpen = ref(false)
+const archiveBook = ref<'diary' | 'album'>('diary')
+const archiveContent = ref('')
+const archivePhotos = ref<PlaceInput['photos']>([])
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
+const placesYear = ref('all')
+const deleteTarget = ref<'trip' | 'place' | null>(null)
+const tripBaseline = ref('')
+const placeBaseline = ref('')
+let alive = true
+let generation = 0
+let actionId = 0
+let draftOwner: CoupleAuthor | null = null
+let tripsOffset = 0
+let placesOffset = 0
+let listController: AbortController | undefined
+let detailController: AbortController | undefined
+
+function today(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const emptyTrip = (): TripInput => ({ title: '', destination: '', start_date: today(), end_date: today(), status: 'planning', itinerary: [], checklist: [] })
+const emptyPlace = (): PlaceInput => ({ name: '', city: '', visited_on: today(), note: '', photos: [] })
+const tripForm = ref<TripInput>(emptyTrip())
+const placeForm = ref<PlaceInput>(emptyPlace())
+const selectedTrip = computed(() => trips.value.find((trip) => trip.id === selectedTripId.value) ?? null)
+const planningTrip = computed(() => trips.value.find((trip) => trip.status === 'planning'))
+const working = computed(() => busy.value || imageBusy.value || loading.value)
+const tripDirty = computed(() => tripEditor.value && JSON.stringify(tripForm.value) !== tripBaseline.value)
+const placeDirty = computed(() => placeEditor.value && JSON.stringify(placeForm.value) !== placeBaseline.value)
+const archiveDirty = computed(() => Boolean(archiveContent.value.trim() || archivePhotos.value.length))
+const years = computed(() => [...new Set(places.value.map((place) => place.visited_on.slice(0, 4)))].sort().reverse())
+const filteredPlaces = computed(() => places.value.filter((place) => placesYear.value === 'all' || place.visited_on.startsWith(placesYear.value)))
+const authorName = (who: string): string => who === 'lixq' ? profile.value?.name2 || 'Lixq' : profile.value?.name1 || 'Tangwz'
+const paths = {
+  plus: 'M12 5v14M5 12h14', edit: 'm4 16 11-11 4 4L8 20H4v-4zM13 7l4 4',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+  close: 'M6 6l12 12M18 6 6 18', lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
+  map: 'm3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15',
+  photo: 'M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M16 8h.01',
+  book: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15',
+  check: 'm5 12 4 4L19 6', save: 'M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8',
+}
+const newId = (): string => crypto.randomUUID()
+
+function stopRequests(): void { listController?.abort(); detailController?.abort(); generation++; actionId++; loading.value = false; busy.value = false; imageBusy.value = false; authenticating.value = false }
+function clearPrivate(): void {
+  stopRequests()
+  trips.value = []; places.value = []; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
+  selectedTripId.value = null; selectedPlace.value = null; editingTrip.value = null; editingPlace.value = null
+  tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
+  tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null
+  draftOwner = null; tripsOffset = 0; placesOffset = 0
+}
+function lock(): void {
+  if (busy.value || imageBusy.value || !canDiscard()) return
+  clearPrivate(); author.value = null; token.value = ''; candidate.value = ''; error.value = ''; notice.value = ''
+  safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+}
+function handleError(cause: unknown): void {
+  if (cause instanceof HttpError && cause.status === 401) {
+    // Keep the editor in memory so the same author can resume after authentication.
+    const archiveSource = archiveDirty.value ? selectedTrip.value : null
+    draftOwner = author.value
+    stopRequests(); author.value = null; token.value = ''; authenticating.value = false; authError.value = '口令已失效，请重新解锁。尚未保存的内容仍在本页。'
+    trips.value = archiveSource ? [archiveSource] : []; places.value = []; selectedPlace.value = null; lightbox.value = null; tripsLoaded.value = false; placesLoaded.value = false
+    tripsOffset = 0; placesOffset = 0
+    safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+  } else error.value = cause instanceof Error ? cause.message : '暂时未能完成，请重试'
+}
+async function login(saved?: string): Promise<void> {
+  if (authenticating.value) return
+  const value = (saved ?? candidate.value).trim()
+  if (!value) { authError.value = '请输入情侣口令'; return }
+  const current = ++generation
+  authenticating.value = true; authError.value = ''
+  try {
+    const who = await coupleCheckAuth(value)
+    if (!alive || current !== generation) return
+    if (!who) { authError.value = '口令不对，再想想'; return }
+    const previousAuthor = draftOwner
+    if (previousAuthor && previousAuthor !== who && (tripDirty.value || placeDirty.value || archiveDirty.value)) {
+      authError.value = '请用刚才的身份解锁，再保存尚未完成的记录。'; return
+    }
+    token.value = value; author.value = who; candidate.value = ''; draftOwner = who
+    safeStorage.set('tangwz:couple-token', value); safeStorage.set('tangwz:couple-author', who)
+    if (tab.value === 'plans') await loadTripList()
+    else await loadPlaceList()
+  } catch (cause) { if (alive && current === generation) authError.value = cause instanceof Error ? cause.message : '暂时无法解锁' }
+  finally { if (current === generation) authenticating.value = false }
+}
+
+async function loadTripList(more = false): Promise<void> {
+  if (!author.value || loading.value) return
+  const current = generation
+  const start = more ? tripsOffset : 0
+  const archiveSource = archiveDirty.value ? selectedTrip.value : null
+  listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
+  try {
+    const result = await listTrips(token.value, start, listController.signal)
+    if (!alive || current !== generation) return
+    const known = new Set(trips.value.map((trip) => trip.id))
+    trips.value = more ? [...trips.value, ...result.trips.filter((trip) => !known.has(trip.id))] : [...result.trips]
+    // A retained archive draft must stay attached to its trip across a first-page refresh.
+    if (!more && archiveSource && !trips.value.some((trip) => trip.id === archiveSource.id)) trips.value.push(archiveSource)
+    tripsOffset = start + result.trips.length
+    tripsMore.value = result.hasMore
+    tripsLoaded.value = true
+    if (selectedTripId.value === null || !trips.value.some((trip) => trip.id === selectedTripId.value)) {
+      selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
+    }
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (current === generation) loading.value = false }
+}
+async function loadPlaceList(more = false): Promise<void> {
+  if (!author.value || loading.value) return
+  const current = generation
+  const start = more ? placesOffset : 0
+  listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
+  try {
+    const result = await listPlaces(token.value, start, listController.signal)
+    if (!alive || current !== generation) return
+    const known = new Set(places.value.map((place) => place.id))
+    places.value = more ? [...places.value, ...result.places.filter((place) => !known.has(place.id))] : result.places
+    placesOffset = start + result.places.length
+    placesMore.value = result.hasMore; placesLoaded.value = true
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (current === generation) loading.value = false }
+}
+function canDiscard(): boolean {
+  return !(tripDirty.value || placeDirty.value || archiveDirty.value) || window.confirm('离开会放弃尚未保存的内容，继续吗？')
+}
+async function changeTab(next: 'plans' | 'places'): Promise<void> {
+  if (next === tab.value || working.value || loading.value || !canDiscard()) return
+  tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''; deleteTarget.value = null
+  tab.value = next
+  if (next === 'places' && !placesLoaded.value) await loadPlaceList()
+  else if (next === 'plans' && !tripsLoaded.value) await loadTripList()
+  document.getElementById(next === 'plans' ? 'trip-tab' : 'place-tab')?.focus({ preventScroll: true })
+}
+function chooseTrip(trip: Trip): void {
+  if (working.value || !canDiscard()) return
+  selectedTripId.value = trip.id; tripEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''; deleteTarget.value = null
+}
+function editTrip(trip: Trip | null): void {
+  if (working.value || !canDiscard()) return
+  editingTrip.value = trip
+  tripForm.value = trip ? clone({ title: trip.title, destination: trip.destination, start_date: trip.start_date, end_date: trip.end_date, status: trip.status, itinerary: trip.itinerary, checklist: trip.checklist.map(({ id, content, done }) => ({ id, content, done })) }) : emptyTrip()
+  tripBaseline.value = JSON.stringify(tripForm.value); tripEditor.value = true; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''
+}
+function replaceTrip(trip: Trip): void {
+  const index = trips.value.findIndex((old) => old.id === trip.id)
+  if (index === -1) trips.value.unshift(trip)
+  else trips.value.splice(index, 1, trip)
+  selectedTripId.value = trip.id
+}
+async function saveTrip(): Promise<void> {
+  if (working.value) return
+  const input = clone(tripForm.value); const current = generation; const operation = ++actionId
+  busy.value = true; error.value = ''
+  try {
+    const trip = editingTrip.value ? await updateTrip(token.value, editingTrip.value.id, input, editingTrip.value.version) : await createTrip(token.value, input)
+    if (!alive || current !== generation || operation !== actionId) return
+    replaceTrip(trip); tripEditor.value = false; notice.value = '行程已保存'
+    await loadTripList()
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+async function toggleChecklist(index: number): Promise<void> {
+  const trip = selectedTrip.value
+  if (!trip || working.value) return
+  const input: TripInput = { title: trip.title, destination: trip.destination, start_date: trip.start_date, end_date: trip.end_date, status: trip.status, itinerary: clone(trip.itinerary), checklist: trip.checklist.map(({ id, content, done }, i) => ({ id, content, done: i === index ? !done : done })) }
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  try { const result = await updateTrip(token.value, trip.id, input, trip.version); if (alive && current === generation) replaceTrip(result) }
+  catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+async function importTodo(itemId: string): Promise<void> {
+  const trip = selectedTrip.value
+  if (!trip || working.value) return
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  try {
+    const result = await importTripTodo(token.value, trip.id, itemId, trip.version)
+    if (!alive || current !== generation) return
+    replaceTrip(result.trip); notice.value = result.alreadyImported ? '这项已经加入想做的事' : '已加入你的想做的事'
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+async function archiveTrip(): Promise<void> {
+  const trip = selectedTrip.value
+  if (!trip || working.value) return
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  try {
+    const result = await archiveTripJournal(token.value, trip.id, { version: trip.version, book: archiveBook.value, content: archiveContent.value, photos: archivePhotos.value })
+    if (!alive || current !== generation) return
+    replaceTrip(result.trip); archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; notice.value = result.alreadyArchived ? '这个行程已经存入书架' : '旅行回忆已存入书架'
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+function startPlace(): void {
+  if (working.value || !canDiscard()) return
+  editingPlace.value = null; placeForm.value = emptyPlace(); placeBaseline.value = JSON.stringify(placeForm.value)
+  placeEditor.value = true; selectedPlace.value = null; error.value = ''; notice.value = ''
+}
+async function openPlace(item: PlaceSummary): Promise<void> {
+  if (working.value || !canDiscard()) return
+  const current = generation; const operation = ++actionId; detailController?.abort(); detailController = new AbortController(); busy.value = true; error.value = ''
+  try {
+    const result = await getPlace(token.value, item.id, detailController.signal)
+    if (!alive || current !== generation || operation !== actionId) return
+    selectedPlace.value = result; placeEditor.value = false; deleteTarget.value = null
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+function editPlace(): void {
+  const place = selectedPlace.value
+  if (!place || working.value) return
+  editingPlace.value = place; placeForm.value = clone({ name: place.name, city: place.city, visited_on: place.visited_on, note: place.note, photos: place.photos })
+  placeBaseline.value = JSON.stringify(placeForm.value); placeEditor.value = true; error.value = ''
+}
+async function savePlace(): Promise<void> {
+  if (working.value) return
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  try {
+    const result = editingPlace.value ? await updatePlace(token.value, editingPlace.value.id, clone(placeForm.value), editingPlace.value.version) : await createPlace(token.value, clone(placeForm.value))
+    if (!alive || current !== generation) return
+    const { photos, ...summary } = result
+    const index = places.value.findIndex((old) => old.id === result.id)
+    if (index < 0) places.value.unshift(summary)
+    else places.value.splice(index, 1, summary)
+    places.value.sort((a, b) => b.visited_on.localeCompare(a.visited_on) || b.id - a.id)
+    selectedPlace.value = result; placeEditor.value = false; notice.value = '这一站已保存'
+    await loadPlaceList()
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+async function removeSelected(): Promise<void> {
+  const trip = selectedTrip.value; const place = selectedPlace.value; const target = deleteTarget.value
+  if (working.value || !target || target === 'trip' && !trip || target === 'place' && !place) return
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  try {
+    if (target === 'trip' && trip) {
+      await deleteTrip(token.value, trip.id, trip.version)
+      if (!alive || current !== generation) return
+      trips.value = trips.value.filter((old) => old.id !== trip.id); selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
+      await loadTripList()
+    } else if (place) {
+      await deletePlace(token.value, place.id, place.version)
+      if (!alive || current !== generation) return
+      places.value = places.value.filter((old) => old.id !== place.id); selectedPlace.value = null
+      await loadPlaceList()
+    }
+    deleteTarget.value = null; notice.value = '记录已删除'
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (operation === actionId) busy.value = false }
+}
+async function addPhotos(event: Event, target: 'place' | 'archive'): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = imageFilesFrom(input.files); input.value = ''
+  if (!files.length || working.value) return
+  const current = generation; const list = target === 'place' ? placeForm.value.photos : archivePhotos.value
+  imageBusy.value = true; error.value = ''
+  try {
+    if (files.length > 4 - list.length) throw new Error('每份回忆最多夹 4 张照片，请减少后再选')
+    for (const file of files) {
+      if (file.size > 30_000_000) throw new Error('单张照片请小于 30 MB')
+      const dataUrl = await fileToPhotoDataUrl(file)
+      if (!alive || current !== generation) return
+      if (dataUrl.length > 400_000) throw new Error('照片仍过大，请缩小后重试')
+      list.push({ id: crypto.randomUUID(), dataUrl, caption: '' })
+    }
+  } catch (cause) { if (alive && current === generation) handleError(cause) }
+  finally { if (current === generation) imageBusy.value = false }
+}
+function cancelEditing(): void {
+  if (working.value || !canDiscard()) return
+  tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
+}
+watch(() => route.query.view, (value) => { if (value === 'places') void changeTab('places') })
+onBeforeRouteLeave(() => !working.value && canDiscard())
+const beforeUnload = (event: BeforeUnloadEvent): void => { if (tripDirty.value || placeDirty.value || archiveDirty.value || working.value) { event.preventDefault(); event.returnValue = '' } }
+onMounted(() => { window.addEventListener('beforeunload', beforeUnload); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
+onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListener('beforeunload', beforeUnload) })
+</script>
+
+<template>
+  <div class="travel-page" data-private-surface>
+    <main class="travel-container">
+      <PageNav back-to="/love" back-label="情侣空间" />
+      <header class="travel-heading">
+        <div><p class="travel-kicker">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</p><h1>一起出发</h1></div>
+        <div class="travel-header-actions"><RouterLink to="/memories">年度回忆册</RouterLink><button v-if="author" class="travel-icon" type="button" aria-label="锁上出行记录" title="锁上出行记录" :disabled="busy || imageBusy" @click="lock"><svg viewBox="0 0 24 24"><path :d="paths.lock" /></svg></button></div>
+      </header>
+
+      <form v-if="!author" class="travel-unlock" @submit.prevent="login()">
+        <h2>两个人的旅程</h2><label for="travel-token">情侣口令</label><div class="form-row"><input id="travel-token" v-model="candidate" class="field" type="password" autocomplete="current-password" :disabled="authenticating" required /><button class="travel-primary" :disabled="authenticating">{{ authenticating ? '正在解锁…' : '解锁' }}</button></div><p v-if="authError" class="travel-error" role="alert">{{ authError }}</p>
+      </form>
+
+      <template v-else>
+        <div class="travel-topline"><div class="travel-tabs" role="tablist" aria-label="出行记录"><button id="trip-tab" type="button" role="tab" :aria-selected="tab === 'plans'" aria-controls="trip-panel" :tabindex="tab === 'plans' ? 0 : -1" :disabled="working || loading" @click="changeTab('plans')" @keydown.right.prevent="changeTab('places')">行程计划</button><button id="place-tab" type="button" role="tab" :aria-selected="tab === 'places'" aria-controls="place-panel" :tabindex="tab === 'places' ? 0 : -1" :disabled="working || loading" @click="changeTab('places')" @keydown.left.prevent="changeTab('plans')">去过的地方</button></div><span>{{ authorName(author) }}</span></div>
+        <p v-if="error" class="travel-error" role="alert">{{ error }} <button v-if="!working && !tripEditor && !placeEditor" class="travel-link" @click="tab === 'plans' ? loadTripList() : loadPlaceList()">重新读取</button></p>
+        <p v-if="notice" class="travel-notice" role="status">{{ notice }}</p>
+        <p v-if="imageBusy" class="travel-notice" role="status">正在处理照片…</p>
+
+        <section v-if="tab === 'plans'" id="trip-panel" role="tabpanel" aria-labelledby="trip-tab">
+          <div class="travel-section-head"><h2>下一次，一起去</h2><button class="travel-primary" type="button" :disabled="working || Boolean(planningTrip)" @click="editTrip(null)"><svg viewBox="0 0 24 24"><path :d="paths.plus" /></svg>新行程</button></div>
+          <p v-if="loading" class="travel-state" role="status">正在读取行程…</p>
+          <form v-if="tripEditor" class="travel-editor" @submit.prevent="saveTrip">
+            <h3>{{ editingTrip ? '编辑行程' : '新行程' }}</h3>
+            <fieldset :disabled="working">
+              <div class="travel-fields"><label>行程名称<input v-model="tripForm.title" maxlength="120" required placeholder="海边的一个周末" /></label><label>目的地<input v-model="tripForm.destination" maxlength="160" required placeholder="城市或地方" /></label></div>
+              <div class="travel-fields"><DatePicker v-model="tripForm.start_date" class="field" label="出发日期" /><DatePicker v-model="tripForm.end_date" class="field" label="返程日期" /><label>状态<select v-model="tripForm.status"><option value="planning">计划中</option><option value="completed">已完成</option></select></label></div>
+              <div class="travel-editor-heading"><h4>每日安排</h4><button class="travel-link" type="button" :disabled="tripForm.itinerary.length >= 60" @click="tripForm.itinerary.push({ id: newId(), date: tripForm.start_date, content: '' })"><svg viewBox="0 0 24 24"><path :d="paths.plus" /></svg>添加安排</button></div>
+              <div v-for="(day, index) in tripForm.itinerary" :key="day.id" class="travel-plan-row"><DatePicker v-model="day.date" class="field" :label="`安排 ${index + 1} 日期`" /><label class="travel-grow"><span class="sr-only">安排 {{ index + 1 }} 内容</span><textarea v-model="day.content" rows="2" maxlength="1000" required :aria-label="`安排 ${index + 1} 内容`" /></label><button class="travel-icon" type="button" :aria-label="`移除安排 ${index + 1}`" title="移除安排" @click="tripForm.itinerary.splice(index, 1)"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button></div>
+              <div class="travel-editor-heading"><h4>准备清单</h4><button class="travel-link" type="button" :disabled="tripForm.checklist.length >= 60" @click="tripForm.checklist.push({ id: newId(), content: '', done: false })"><svg viewBox="0 0 24 24"><path :d="paths.plus" /></svg>添加准备</button></div>
+              <div v-for="(item, index) in tripForm.checklist" :key="item.id" class="travel-check-edit"><input v-model="item.done" type="checkbox" :aria-label="`准备 ${index + 1} 已完成`" /><input v-model="item.content" class="travel-grow" maxlength="240" required :aria-label="`准备 ${index + 1} 内容`" /><button class="travel-icon" type="button" :aria-label="`移除准备 ${index + 1}`" title="移除准备" @click="tripForm.checklist.splice(index, 1)"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button></div>
+              <footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit"><svg viewBox="0 0 24 24"><path :d="paths.save" /></svg>{{ busy ? '保存中…' : '保存行程' }}</button></footer>
+            </fieldset>
+          </form>
+
+          <div v-else class="travel-workspace">
+            <aside class="travel-index" aria-label="行程列表"><button v-for="trip in trips" :key="trip.id" type="button" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="chooseTrip(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button><p v-if="!trips.length && !loading" class="travel-state">还没有行程。</p><button v-if="tripsMore" class="travel-link" type="button" :disabled="loading" @click="loadTripList(true)">更早的行程</button></aside>
+            <article v-if="selectedTrip" class="travel-detail">
+              <header class="travel-detail-heading"><div><span class="travel-status">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24"><path :d="paths.trash" /></svg></button></div></header>
+              <div class="travel-itinerary"><h4>每日安排</h4><p v-if="!selectedTrip.itinerary.length" class="travel-state">还没有安排。</p><ol><li v-for="day in [...selectedTrip.itinerary].sort((a,b) => a.date.localeCompare(b.date))" :key="day.id"><time>{{ day.date }}</time><p>{{ day.content }}</p></li></ol></div>
+              <div class="travel-checklist"><div class="travel-editor-heading"><h4>准备清单</h4><RouterLink to="/todos" class="travel-link">想做的事</RouterLink></div><p v-if="!selectedTrip.checklist.length" class="travel-state">还没有准备事项。</p><ul><li v-for="(item, index) in selectedTrip.checklist" :key="item.id"><label><input type="checkbox" :checked="item.done" :disabled="working" @change="toggleChecklist(index)" /><span :class="{ done: item.done }">{{ item.content }}</span></label><button class="travel-link" type="button" :disabled="working || Boolean(item.todo_id)" @click="importTodo(item.id)">{{ item.todo_id ? '已加入' : '加入待办' }}</button></li></ul></div>
+              <div v-if="selectedTrip.status === 'completed'" class="travel-archive"><p v-if="selectedTrip.journal_id" class="travel-notice">已存入书架 <RouterLink to="/nest">去翻一翻</RouterLink></p><button v-else class="travel-link" type="button" :disabled="working" @click="archiveOpen = !archiveOpen"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg>{{ archiveOpen ? '收起归档' : '把这次旅行写进书里' }}</button>
+                <form v-if="archiveOpen" @submit.prevent="archiveTrip"><fieldset :disabled="working"><label>存入哪一本<select v-model="archiveBook"><option value="diary">我们的日记</option><option value="album">照片夹</option></select></label><label>旅行感想<textarea v-model="archiveContent" rows="4" maxlength="10000" placeholder="想记住的风景、路上的小事…" /></label><div class="travel-photo-editor"><figure v-for="(photo, index) in archivePhotos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `旅行照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`旅行照片 ${index+1} 注释`" maxlength="240" /><button class="travel-icon" type="button" :aria-label="`移除旅行照片 ${index+1}`" @click="archivePhotos.splice(index,1)"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg>夹入照片 {{ archivePhotos.length }}/4<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || archivePhotos.length>=4" @change="addPhotos($event,'archive')" /></label><button class="travel-primary" type="submit">存入书架</button></fieldset></form>
+              </div>
+            </article>
+            <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>下一站，去哪里？</h3><button class="travel-link" type="button" :disabled="working" @click="editTrip(null)">写下第一个计划</button></div>
+          </div>
+        </section>
+
+        <section v-else id="place-panel" role="tabpanel" aria-labelledby="place-tab">
+          <div class="travel-section-head"><h2>一起去过的地方</h2><button class="travel-primary" type="button" :disabled="working" @click="startPlace"><svg viewBox="0 0 24 24"><path :d="paths.plus" /></svg>记下一站</button></div>
+          <div class="travel-place-filter"><label>年份<select v-model="placesYear"><option value="all">近期全部</option><option v-for="year in years" :key="year" :value="year">{{ year }} 年</option></select></label><span>{{ places.length }} 条已加载记录</span></div>
+          <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>
+          <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
+          <div v-else class="travel-workspace">
+            <aside class="travel-index" aria-label="旅行足迹"><button v-for="place in filteredPlaces" :key="place.id" type="button" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :disabled="working" @click="openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></button><p v-if="!filteredPlaces.length && !loading" class="travel-state">这一页还没有足迹。</p><button v-if="placesMore" class="travel-link" type="button" :disabled="loading" @click="loadPlaceList(true)">更早的足迹</button></aside>
+            <article v-if="selectedPlace" class="travel-detail"><header class="travel-detail-heading"><div><span class="travel-status">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div v-if="selectedPlace.author === author" class="travel-detail-tools"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24"><path :d="paths.trash" /></svg></button></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
+          </div>
+        </section>
+        <div v-if="deleteTarget" class="travel-delete" role="alert"><span>{{ deleteTarget === 'trip' ? '删除这个行程？已导入的待办和书架回忆会保留。' : '删除这一站及其照片？' }}</span><button class="travel-link" type="button" :disabled="working" @click="deleteTarget = null">保留</button><button class="travel-danger" type="button" :disabled="working" @click="removeSelected">确认删除</button></div>
+      </template>
+    </main>
+    <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
+  </div>
+</template>
+
+<style scoped src="./TravelView.css"></style>

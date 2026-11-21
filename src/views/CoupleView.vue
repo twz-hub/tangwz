@@ -379,6 +379,11 @@ function timeAgo(ts: number): string {
         <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
 
+      <nav class="together-links" aria-label="两个人的生活">
+        <RouterLink to="/trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></svg><span>一起出发</span><small>计划与足迹</small></RouterLink>
+        <RouterLink to="/memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15" /></svg><span>年度回忆册</span><small>挑选并珍藏</small></RouterLink>
+      </nav>
+
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
       <section v-reveal class="moments glass">
         <h2 class="moments-title">我们的动态</h2>
@@ -469,6 +474,12 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
+.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; margin: 10px 0 20px; border-block: 1px solid #ffffff1a; }
+.together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 60px; padding: 8px; color: var(--text-strong); }
+.together-links svg { grid-row: span 2; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.together-links small { grid-column: 2; color: var(--text-dim); font-size: 11px; }
+.together-links a:focus-visible { outline: 2px solid #79c8b6; outline-offset: 3px; }
+@media(max-width: 360px) { .together-links { gap: 8px; }.together-links a { column-gap: 8px; font-size: 13px; } }
 .love-page {
   min-height: 100vh;
   min-height: 100dvh;

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 const base = process.env.PAGES_BASE || 'http://127.0.0.1:8788'
 const api = process.env.PAGES_API || (new URL(base).hostname === '127.0.0.1' ? 'http://127.0.0.1:8787' : 'https://srv.tangwz.cn')
-for (const [path, status] of [['/', 200], ['/tangwz', 200], ['/blog', 200], ['/admin', 200], ['/no-such-page-20261113', 404], ['/blog/no-such-post-20261113', 404]]) {
+for (const [path, status] of [['/', 200], ['/tangwz', 200], ['/blog', 200], ['/admin', 200], ['/trips', 200], ['/memories', 200], ['/no-such-page-20261113', 404], ['/blog/no-such-post-20261113', 404]]) {
   const response = await fetch(base + path)
   const html = await response.text()
   assert.equal(response.status, status, path)
   assert.match(html, new RegExp(`<link rel="canonical" href="https://www.tangwz.cn${path.replaceAll('/', '\\/')}"`))
   assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
-  if (status === 404 || path === '/admin') {
+  if (status === 404 || ['/admin', '/trips', '/memories'].includes(path)) {
     assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow')
     assert.equal(response.headers.get('Cache-Control'), 'no-store')
   }

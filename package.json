@@ -12,6 +12,7 @@
     "db:migrate:author-index:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0004_post_author_index.sql",
     "db:migrate:rate-limit:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0005_rate_limit.sql",
     "db:migrate:nest-journal:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0006_nest_journal.sql",
+    "db:migrate:travel:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0007_couple_travel.sql",
     "test": "node --test tests/*.test.mjs",
     "typecheck:api": "tsc --noEmit -p worker/tsconfig.json && tsc --noEmit -p functions/tsconfig.json",
     "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs && node scripts/check-performance-budget.mjs",

@@ -11,7 +11,7 @@ export function installTelemetry(app: App): void {
   const api = new URL(import.meta.env.VITE_API_BASE || location.origin)
   const endpoint = new URL('/api/telemetry', api).href
   const initialPath = location.pathname
-  const isPrivate = (path: string): boolean => /^\/(admin|todos)(\/|$)/.test(path)
+  const isPrivate = (path: string): boolean => /^\/(admin|todos|trips|memories)(\/|$)/.test(path)
   const seen = new Set<string>()
   let sent = 0
   let minute = 0
@@ -42,7 +42,7 @@ export function installTelemetry(app: App): void {
   setRequestReporter((url, code) => {
     try {
       const request = new URL(url, location.origin)
-      if (request.pathname.startsWith('/api/nest/journal')) return
+      if (request.pathname.startsWith('/api/nest/journal') || /^\/api\/couple\/(trips|places)(\/|$)/.test(request.pathname)) return
       if (request.origin === api.origin) send('api', code)
     } catch { /* Ignore invalid URLs. */ }
   })

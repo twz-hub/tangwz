@@ -35,6 +35,10 @@ test('metadata separates public, private, unknown and unavailable pages', () => 
   assert.equal(pageMetadata('/unknown').status, 404)
   assert.equal(pageMetadata('/admin/love').noindex, true)
   assert.equal(pageMetadata('/todos').noindex, true)
+  for (const path of ['/trips', '/memories']) {
+    assert.equal(pageMetadata(path).status, 200)
+    assert.equal(pageMetadata(path).noindex, true)
+  }
   const post = articleMetadata('/blog/example', { title: 'An article', summary: 'Its summary' })
   assert.equal(metadataFields(post)['og:url'], 'https://www.tangwz.cn/blog/example')
   assert.equal(metadataFields(post)['og:type'], 'article')

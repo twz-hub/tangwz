@@ -4,6 +4,21 @@ Status checked: 2026-11-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## New Features (2026-11-21)
+
+- [x] 完成双人出行计划：一个进行中行程、每日安排、准备清单、导入待办和旅行归档。
+  - Evidence: 真实独立本地 Worker + D1，Ego 完成创建、编辑、勾选、导入待办、完成并附照片归档；API 单测覆盖双方权限、版本冲突、唯一行程、事务和幂等。锁定重认证、归档草稿身份及分页游标另有 4 项真实 Vue setup 行为回归。
+- [x] 完成一起去过的地方：城市、年份、短记与照片，复用 Lightbox。
+  - Evidence: Ego 手机完成足迹创建、编辑、删除，现有照片打开后 Escape 关闭，`#app.inert` 恢复且无横向溢出；合成数据只写独立 QA 库。修复复选框排列与手机年份标签折行，普通本地库已显式应用 `0007`。
+- [x] 完成年度回忆册：手动读取和选择、预览、下载与打印文档准备。
+  - Evidence: 解锁不拉目录，读取摘要不拉详情，生成时只读所选详情；下载 HTML 为 18,673 字节，正文转义，无外链图片或脚本，遗漏照片有数量提示。真实浏览器打印调用用 spy 验证一次，不启动实体打印。锁定清空预览/目录/iframe。修正背景遮挡后，1440×900、375×812、320×568、812×375 四视口无溢出，已目检压缩 JPEG。
+- [x] 完成 RSS/Atom 与博客订阅入口、Pages 代理和开发代理。
+  - Evidence: 6 项 feed 单测覆盖 published-only、40 条上限、XML 转义、隐私、HEAD/405；本地真实 Pages 的两种 XML 均经 .NET XML 解析，GET 200、HEAD 空体、POST 405。`/trips` 与 `/memories` 的 GET/HEAD 均为 noindex + no-store；原页面、文章、404 和安全头集成通过。
+- [x] 完成工程收尾、文档与本地 Git 提交。
+  - Validation: `npm run check` 168/168 测试、Worker/Pages 与前端类型、生产构建、资源完整性及性能预算；浏览器证据 `.tmp/features-finish-20261121/`，完整 headless Playwright 未重跑。细节见 `docs/TRAVEL_AND_YEARBOOK.md`。
+- [ ] 取得本批次生产授权后，备份并应用 `0007_couple_travel.sql`，依次发布 Worker、Pages，再做线上验收。
+  - 本地完成不等于已上线；本轮没有生产写入、迁移或部署，已有用户内容和其他批次改动保留。发布准备见 `DEPLOYMENT_REVIEW.md`。
+
 ## P0: Local Verification
 
 - [x] Restart the Vite dev server and local Worker so the pending `vite.config.ts` host/port and `worker/wrangler.jsonc` CORS changes take effect; verify API calls from `http://127.0.0.1:5173` succeed without CORS errors.

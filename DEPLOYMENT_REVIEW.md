@@ -1,3 +1,11 @@
+# 2026-11-21 出行、年度回忆册和博客订阅（待发布）
+
+- 本地已完成 `/trips` 的行程与旅行足迹、`/memories` 的手动回忆册、`/feed.xml` 与 `/atom.xml`，入口位于情侣空间和博客侧栏。发布源包含 Worker 路由与 Pages Functions，不能仅上传前端。
+- `0007_couple_travel.sql` 新增 `couple_trips`、`couple_trip_todos`、`couple_places` 及索引，不修改或删除既有用户内容，依赖先前已有的 `nest_journal` 与 `couple_todos`。普通本地库和独立合成 QA 库均已应用；生产尚未应用。本轮没有生产写入或部署，不能把下方历史发布版本当作本功能上线证据。
+- 验收：168/168 Node 测试，前后端类型、构建、资源与预算检查；Ego 单页 + 独立真实本地 D1 完成行程、待办、归档、足迹 CRUD/照片、回忆册选择/导出/打印调用与锁定清理；回忆册四视口复验。真实 Pages 验证 RSS/Atom 的 XML、GET/HEAD/405、私密页面 GET/HEAD 的 noindex/no-store 和原页面/404/文章元数据。证据 `.tmp/features-finish-20261121/`。没有启动完整 headless 套件或实体打印。
+- 授权后先按 `docs/OPERATIONS.md` 备份并完成恢复校验，再显式应用 `0007`，核查新增表/索引后发布 Worker，最后发布 Pages；复查生产 feed、私密页响应头与旧公开接口。生产认证内容测试需另行确定范围，默认不向生产写合成数据。
+- 回滚以 Worker/Pages 版本回退为主，保留新增表和用户后来写入的数据，不 DROP，也不用旧备份覆盖生产。完整接口与使用边界见 `docs/TRAVEL_AND_YEARBOOK.md`。
+
 # 2026-11-21 小窝书架与统一昼夜上线
 
 - Cloudflare 确认 Pages 于北京时间 02:27:57 发布成功，生产部署 ID 为 `721f2ac0-9bfc-45c6-9b98-ea931731bfe0`，`main` 源提交为 `571ca8988ecdd84a3072e3869bd9068a1b8962a9`。本次发布含三册书架、订阅管家入口、移动工具栏修复，以及按访客本地时间 07:00 和 19:00 切换的全站背景、庭院和床头雪山。

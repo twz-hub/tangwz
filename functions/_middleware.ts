@@ -3,10 +3,26 @@ import { resolveMetadata } from '../src/lib/resolve-metadata'
 
 export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (context) => {
   const request = context.request
-  if (request.method !== 'GET' && request.method !== 'HEAD') return context.next()
   const path = normalizedPath(new URL(request.url).pathname)
+  if ((path === '/feed.xml' || path === '/atom.xml') && request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') return context.next()
   const local = new URL(request.url).hostname === '127.0.0.1' && context.env.LOCAL_API_ORIGIN === 'http://127.0.0.1:8787'
   const apiOrigin = local ? context.env.LOCAL_API_ORIGIN! : 'https://srv.tangwz.cn'
+
+  if (path === '/feed.xml' || path === '/atom.xml') {
+    try {
+      const upstream = await fetch(`${apiOrigin}${path}`, { method: request.method, signal: AbortSignal.timeout(8000), redirect: 'manual', headers: { Accept: path === '/feed.xml' ? 'application/rss+xml' : 'application/atom+xml' } })
+      if (!upstream.ok) return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } })
+      return new Response(request.method === 'HEAD' ? null : upstream.body, { headers: {
+        'Content-Type': path === '/feed.xml' ? 'application/rss+xml; charset=utf-8' : 'application/atom+xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff',
+      } })
+    } catch {
+      return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } })
+    }
+  }
 
   // 爬虫惯例是同域 sitemap：把 Worker 的 sitemap 原样代理到 www（robots.txt 同时
   // 保留 srv 指向作为兼容）。上游失败返回 502 让爬虫稍后重试。

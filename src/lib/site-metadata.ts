@@ -20,6 +20,8 @@ const pages: Record<string, [string, string]> = {
   '/guestbook': ['\u7559\u8a00\u677f', '\u5728\u8fd9\u91cc\u7559\u4e0b\u4f60\u60f3\u8bf4\u7684\u8bdd\u3002'],
   '/about': ['\u5173\u4e8e', '\u5173\u4e8e Tangwz \u4e0e Lixq \u7684\u5171\u540c\u4e3b\u9875\u3002'],
   '/todos': ['\u60f3\u505a\u7684\u4e8b', '\u6211\u4eec\u7684\u79c1\u4eba\u6e05\u5355\u3002'],
+  '/trips': ['一起出发', '两个人的出行计划与旅行足迹。'],
+  '/memories': ['年度回忆册', '把选中的日子整理成私密回忆册。'],
   '/admin': ['\u540e\u53f0\u7ba1\u7406', '\u7ad9\u70b9\u7ba1\u7406'],
   '/admin/love': ['\u60c5\u4fa3\u7a7a\u95f4\u7ba1\u7406', '\u7a7a\u95f4\u7ba1\u7406'],
 }
@@ -37,7 +39,7 @@ export function pageMetadata(path: string): PageMetadata {
     description: page?.[1] ?? (article ? pages['/blog']![1] : '\u9875\u9762\u4e0d\u5b58\u5728\u3002'),
     path,
     type: article ? 'article' : 'website',
-    noindex: !page && !article || path.startsWith('/admin') || path === '/todos',
+    noindex: !page && !article || path.startsWith('/admin') || ['/todos', '/trips', '/memories'].includes(path),
     status: page || article ? 200 : 404,
   }
 }

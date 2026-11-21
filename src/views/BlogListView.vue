@@ -5,6 +5,7 @@ import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -337,6 +338,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               关于
             </RouterLink>
           </nav>
+
+          <BlogFeedLinks />
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
