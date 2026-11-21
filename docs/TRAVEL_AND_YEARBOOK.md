@@ -1,6 +1,6 @@
 # 出行、年度回忆册与博客订阅
 
-2026-11-21：本地实现与验收完成，生产迁移和发布尚未执行。情侣空间提供“一起出发”和“年度回忆册”，博客侧栏提供 RSS/Atom。三者均沿用已有页面结构，无新增首页初始化依赖。
+2026-11-22：本地实现、生产迁移和发布验收完成。情侣空间提供“一起出发”和“年度回忆册”，博客侧栏提供 RSS/Atom。三者均沿用已有页面结构，无新增首页初始化依赖。生产发布源为 `c1373eb`，确切部署版本、备份与回滚见 `DEPLOYMENT_REVIEW.md`。
 
 ## 出行计划与足迹
 
@@ -48,7 +48,7 @@ npm run check
 
 本轮已应用普通本地库的 `0007`；Ego 使用另一个独立 QA 库，合成测试内容未写入普通本地库或生产。现有 Vite 与 Worker 可从 `http://127.0.0.1:5173/trips` 和 `/memories` 预览，用原有本地口令。
 
-生产需要明确授权，依次为备份与恢复校验、应用 `worker/migrations/0007_couple_travel.sql`、Worker 发布、Pages 发布。不能因 schema 已添加新表就假定已有 D1 已迁移。迁移只加结构，不 DROP；回滚保留新表和发布后数据，按 Worker/Pages 版本回退。具体核对步骤见 `DEPLOYMENT_REVIEW.md`。
+生产已在用户授权后依次完成备份与恢复校验、应用 `worker/migrations/0007_couple_travel.sql`、Worker 发布、Pages 发布。后续不能因 schema 已添加新表就假定其他 D1 已迁移。迁移只加结构，不 DROP；回滚保留新表和发布后数据，按 Worker/Pages 版本回退。具体核对步骤见 `DEPLOYMENT_REVIEW.md`。
 
 ## 验收证据
 
@@ -58,3 +58,4 @@ npm run check
 - `pages-result.json`：真实本地 Pages 的 RSS/Atom GET/HEAD/405、私密页面 GET/HEAD 的 noindex/no-store；两份 XML 另经 .NET XML 解析。`npm run test:pages` 包含原路由/文章/404/安全头。
 - `travel-links-result.json`：足迹直达后键盘切回行程、加载中锁定再解锁、手机博客订阅入口/复制与情侣空间入口均通过。`production-privacy-result.json`：实际生产构建在本地 Pages 上验证两条私密路由不上报合成错误，公开博客对照上报一次；测试上报全部拦截在浏览器内存。
 - 旅行 API 10 项、旅行状态 4 项、feed 6 项、回忆册 helper 5 项均在工程检查内。新增 Playwright 场景已做独立 TypeScript 检查，完整 headless 套件未重跑。小窝场景未改，不重复重型视觉回归。
+- `.tmp/features-release-20261121/production-results.json`：37 项线上检查，含 14 个关键资源哈希、两条新接口认证只读查询、RSS/Atom GET/HEAD/405、私密响应头及旧路由/API；`pages-check-final.log` 为通过的官网 Pages 回归。`browser-live-result.json` 为真实官网 Ego 入口、手机私密页面与订阅 XML 解析，错误为空，未做生产内容写入。该轮线上没有 published 文章样本，未验证具体文章 HTML。

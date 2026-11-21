@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-11-21 (Asia/Shanghai)
+Status checked: 2026-11-22 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -16,8 +16,8 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence: 6 项 feed 单测覆盖 published-only、40 条上限、XML 转义、隐私、HEAD/405；本地真实 Pages 的两种 XML 均经 .NET XML 解析，GET 200、HEAD 空体、POST 405。`/trips` 与 `/memories` 的 GET/HEAD 均为 noindex + no-store；原页面、文章、404 和安全头集成通过。
 - [x] 完成工程收尾、文档与本地 Git 提交。
   - Validation: `npm run check` 168/168 测试、Worker/Pages 与前端类型、生产构建、资源完整性及性能预算；浏览器证据 `.tmp/features-finish-20261121/`，完整 headless Playwright 未重跑。细节见 `docs/TRAVEL_AND_YEARBOOK.md`。
-- [ ] 取得本批次生产授权后，备份并应用 `0007_couple_travel.sql`，依次发布 Worker、Pages，再做线上验收。
-  - 本地完成不等于已上线；本轮没有生产写入、迁移或部署，已有用户内容和其他批次改动保留。发布准备见 `DEPLOYMENT_REVIEW.md`。
+- [x] 取得本批次生产授权后，备份并应用 `0007_couple_travel.sql`，依次发布 Worker、Pages，再做线上验收。
+  - Release 2026-11-22: 用户“没其他的问题的话，就上线”授权；备份与生产备份恢复迁移演练通过，`0007` 三表/索引已核对，Worker `63909e42`（100%）、Pages `e067ad71`（源 `c1373eb`）已上线。37 项线上检查、14 个资源哈希、Pages 路由/404/响应头及 Ego 官网桌面/手机入口与 XML 解析通过。认证仅做只读 GET，未向生产写合成内容；完整 headless 套件未重跑。备份、确切版本及回滚目标见 `DEPLOYMENT_REVIEW.md`，证据 `.tmp/features-release-20261121/`。
 
 ## P0: Local Verification
 

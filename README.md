@@ -77,7 +77,7 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 
 情侣空间新增两个入口，使用现有情侣口令。行程由两人共同编辑，只能由创建者删除；足迹双方共读、各自维护。保存带版本号，冲突时保留当前输入。照片沿用本地压缩和统一图片查看器，不采集精确位置。
 
-已有本地库运行 `npm run db:migrate:travel:local`，新库的 `db:init` 已包含结构。本批次本地开发与验收已完成，生产 `0007_couple_travel.sql`、Worker 和 Pages 尚未发布；需要先备份并明确授权。接口、数据边界及发布次序见 [docs/TRAVEL_AND_YEARBOOK.md](docs/TRAVEL_AND_YEARBOOK.md)。
+已有本地库运行 `npm run db:migrate:travel:local`，新库的 `db:init` 已包含结构。生产 `0007_couple_travel.sql`、Worker 和 Pages 已于北京时间 2026-11-21/22 发布并验收。接口与数据边界见 [docs/TRAVEL_AND_YEARBOOK.md](docs/TRAVEL_AND_YEARBOOK.md)，版本、备份及回滚目标见 [DEPLOYMENT_REVIEW.md](DEPLOYMENT_REVIEW.md)。
 
 ## 深层交互优化
 
