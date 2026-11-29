@@ -28,7 +28,8 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 继续精修封面辨识度、当前册定位及模型接缝，并修复阅读弹层键盘返回。
   - Implementation 2026-11-29: 12 本原创书采用独立主题版画；选书面板内自动显露当前册、保留焦点并显示“当前”。圆背接缝内收、柜脚准确落地。设置关闭后的 Escape 继续冒泡，私密册先收起选书面板并恢复按钮焦点；从选书切到设置不再误关新面板。
   - Evidence: 书架/合批/房间定向 19/19、弹层行为回归 4/4 通过（新增缺陷先复现再修复）。Ego 15/15 实体点击，四尺寸当前册可见且背景不滚动，正文锚点 85 保持可见。完整发布证据持续登记在 `.tmp/bookshelf-release-20261129/`。
-- [ ] 发布 Pages 并验收线上书架；用户已于 2026-11-29 明确授权“继续优化一轮，然后上线吧”。本批次不需要 Worker 或 D1 变更。
+- [x] 发布 Pages 并验收线上书架；用户已于 2026-11-29 明确授权“继续优化一轮，然后上线吧”。
+  - Release: 源 `a8006ae`，Pages 生产 `a9f49b05-fbf2-4e1b-82eb-5387326f1747` 已上线。最终 `npm run check` 200/200、类型／构建／50 资源完整性／预算通过；官网 HTML 与 22 个 JS/CSS 哈希一致，公开 API 200、匿名 journal 401 + no-store，线上 `test:pages` 通过。Ego 官网桌面／375px／320px 开书、目录、翻页、设置、续读、末册定位和私密锁定／关闭清理通过，异常和写入为 0。Worker／D1 未变；完整 headless 和六机位基线未重跑。当前版本、回滚及详细证据见 `DEPLOYMENT_REVIEW.md`。
 
 ## New Features (2026-11-21)
 
