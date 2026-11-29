@@ -4,6 +4,15 @@ Status checked: 2026-11-29 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Nest interaction follow-up (2026-11-29)
+
+- [x] 增加分类挑书、随手抽一本和当前章节定位，修复同册重开与 Escape 焦点。
+  - Evidence: 原创随机排除当前册和私密册；全部／故事／诗笺／记录为 15／6／6／3 本。Ego 四视口定位第三章、同册保持正文、Escape 回到换书按钮通过；合成私密记录换书前保存本机草稿，返回可恢复，无内容 API 写入。
+- [x] 增加三幅挂画轮换与毛线逗猫入口，适配手机观察视角并修复输入生命周期。
+  - Evidence: 独立 art／yarn 站位让手机看清目标，旧沙发／猫咪站位保留；5 个菜单项四视口可见且支持 Home／End／Escape。挂画循环、悬停源材质、纹理去重释放、指针退出取消旧拾取、摇杆多指所有权均有回归。
+- [ ] 发布本轮互动功能并完成官网复验。
+  - Preflight: 用户已授权测试通过后上线。Ego 单页串行，本地 1440×900／375×812／320×568／812×375；庭院／室内三尺寸非空画布、缩放 0.9／缩小／还原、电视／灯光、双指防误触、正常动效阅读暂停恢复和离页释放通过。证据 `.tmp/nest-interactions-20261129/`；最终工程检查与官网验证待完成，不代表全站完整浏览器套件。
+
 ## Distinct Bookshelf Volumes (2026-11-22)
 
 - [x] 书架 15 本书逐本对应独立身份、书名与内容，保留三本私密册与其权限。

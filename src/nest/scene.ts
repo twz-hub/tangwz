@@ -97,6 +97,7 @@ export class NestScene {
   private transition: CameraTransition | null = null
   private queuedSpot: NestSpot | null = null
   private tvChannel = 2
+  private artIndex = 0
   private hovered: NestInteraction | null = null
   private hoverMesh: THREE.Mesh | null = null
   private hoverMaterials: THREE.Material | THREE.Material[] | null = null
@@ -238,6 +239,7 @@ export class NestScene {
     this.scene.add(this.house.group, this.room.group)
     const anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy())
     this.decor.tvMaps.forEach((texture) => { texture.anisotropy = anisotropy })
+    this.decor.artworks.forEach(({ map }) => { map.anisotropy = anisotropy })
     this.scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -251,9 +253,7 @@ export class NestScene {
     this.yarnY = this.room.yarn.position.y
     this.room.cat.traverse((object) => { object.userData = { ...object.userData, interactive: true, kind: 'cat' } })
     this.decor.lampShade.userData = { ...this.decor.lampShade.userData, interactive: true, kind: 'lamp' }
-    this.decor.group.traverse((object) => {
-      if (object.userData.kind === 'art') this.artwork = object
-    })
+    this.artwork = this.decor.artwork
     // Keep independent visibility and all animated/hit-test objects outside static batches.
     for (const object of [
       this.room.cat, this.room.yarn, this.decor.tvScreen, this.decor.lampShade,
@@ -687,7 +687,16 @@ activate(kind: NestInteraction): void {
       this.feedback = '给绿萝浇了点水'
       this.feedbackTime = 2.8
     }
-    if (kind === 'art') this.activity.art = 1.2
+    if (kind === 'art') {
+      this.artIndex = (this.artIndex + 1) % this.decor.artworks.length
+      const artwork = this.decor.artworks[this.artIndex]!
+      // 换图写回源材质，鼠标离开后恢复 hover 时仍保留刚选的画。
+      const material = (this.hoverMesh === this.decor.artwork ? this.hoverMaterials : this.decor.artwork.material) as THREE.MeshStandardMaterial
+      material.map = artwork.map
+      this.refreshHover()
+      this.activity.art = this.reducedMotion ? 0 : 1.2
+      this.feedback = `换上《${artwork.title}》`
+    }
     if (kind === 'tea' && this.activity.tea === 0) this.activity.tea = 3.2
     if (kind === 'book') this.bookOpen = !this.bookOpen
     if (kind === 'curtain') this.curtainsOpen = !this.curtainsOpen
@@ -696,7 +705,6 @@ activate(kind: NestInteraction): void {
       this.feedback = ['电视已关闭', '暖色放映', '山间暮色'][this.tvChannel]!
     }
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
-    if (kind === 'art') this.feedback = '属于我们的角落'
     if (kind === 'tea') this.feedback = '茶还是温热的'
     if (kind === 'book') this.feedback = this.bookOpen ? `翻开《${getShelfBook(this.shelfBookId)?.title ?? '我们的日记'}》` : '把书轻轻合上'
     if (kind === 'curtain') this.feedback = this.curtainsOpen ? '月光透进来了' : '留一室温柔的灯光'
@@ -794,6 +802,9 @@ activate(kind: NestInteraction): void {
   }
 
   pointerCancel(): void {
+    cancelAnimationFrame(this.pickFrame)
+    this.pickFrame = 0
+    this.pointerPending = null
     this.pointerStart = null
     if (this.hovered || this.hoverMesh) {
       this.clearHover()
@@ -1329,6 +1340,7 @@ activate(kind: NestInteraction): void {
       if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose()
     })
     this.decor.tvMaps.forEach((texture) => textures.add(texture))
+    this.decor.artworks.forEach(({ map }) => textures.add(map))
     textures.add(this.bedsideDayTexture)
     textures.add(this.bedsideNightTexture)
     geometries.forEach((geometry) => geometry.dispose())

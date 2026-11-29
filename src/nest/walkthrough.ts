@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-export type NestSpot = 'entry' | 'sofa' | 'cat' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing' | 'bench'
+export type NestSpot = 'entry' | 'sofa' | 'cat' | 'art' | 'yarn' | 'window' | 'fire' | 'table' | 'bed' | 'garden' | 'swing' | 'bench'
 
 export const isGardenSpot = (spot: NestSpot): boolean => ['garden', 'swing', 'bench'].includes(spot)
 
@@ -27,6 +27,9 @@ const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [
   entry: { position: [1.32, EYE_HEIGHT, 2.45], lookAt: [-1.05, 1.05, -1.45] },
   sofa: { position: [-1.5, 1.12, 1.48], lookAt: [-0.86, 1.64, -2.9] },
   cat: { position: [0.18, 1.15, 0.64], lookAt: [-0.58, 0.98, 1.42] },
+  // 专用互动站位：竖屏也正对挂画，并把毛线球与猫一起留在视野中央。
+  art: { position: [-2.2, EYE_HEIGHT, -0.75], lookAt: [-3.05, 2.14, -2.91] },
+  yarn: { position: [-3.25, EYE_HEIGHT, -0.9], lookAt: [-1.05, 0.2, 1.05] },
   window: { position: [1.55, EYE_HEIGHT, -1.05], lookAt: [2.55, 1.97, -2.85] },
   fire: { position: [-2.55, 1.28, -1.35], lookAt: [-3.05, 0.7, -2.62] },
   table: { position: [-0.78, 1.17, 0.76], lookAt: [-1.0, 0.63, -0.18] },

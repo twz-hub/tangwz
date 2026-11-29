@@ -26,6 +26,8 @@ export interface RoomDecor {
   fireHit: THREE.Mesh
   tvScreen: THREE.Mesh
   tvMaps: THREE.Texture[]
+  artwork: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
+  artworks: ReadonlyArray<{ title: string; map: THREE.CanvasTexture }>
   tvLight: THREE.PointLight
   lampLight: THREE.PointLight
   lampShade: THREE.Mesh
@@ -480,12 +482,90 @@ export function buildRoomDecor(): RoomDecor {
     ctx.fillStyle = '#576b66'
     ctx.fillText('T & L', w / 2, h * 0.87)
   }, 384, 448)
+  const coastArt = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#ece9df'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#c6d5d0'
+    ctx.fillRect(w * 0.14, h * 0.14, w * 0.72, h * 0.58)
+    ctx.fillStyle = '#d7ae80'
+    ctx.beginPath()
+    ctx.arc(w * 0.65, h * 0.3, w * 0.08, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#789b9b'
+    ctx.fillRect(w * 0.14, h * 0.43, w * 0.72, h * 0.29)
+    ctx.fillStyle = '#d7c7aa'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.14, h * 0.62)
+    ctx.bezierCurveTo(w * 0.4, h * 0.54, w * 0.54, h * 0.73, w * 0.86, h * 0.6)
+    ctx.lineTo(w * 0.86, h * 0.76)
+    ctx.lineTo(w * 0.14, h * 0.76)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = '#e4e6d7'
+    ctx.lineWidth = 2
+    for (const [x, y, length] of [[0.22, 0.49, 0.17], [0.52, 0.54, 0.22], [0.25, 0.57, 0.11]]) {
+      ctx.beginPath()
+      ctx.moveTo(w * x, h * y)
+      ctx.lineTo(w * (x + length), h * y)
+      ctx.stroke()
+    }
+    ctx.textAlign = 'center'
+    ctx.font = '500 28px Georgia, serif'
+    ctx.fillStyle = '#576b66'
+    ctx.fillText('T & L', w / 2, h * 0.87)
+  }, 384, 448)
+  const meadowArt = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#ece9df'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#d3dcd0'
+    ctx.fillRect(w * 0.14, h * 0.14, w * 0.72, h * 0.62)
+    ctx.fillStyle = '#c9967e'
+    ctx.beginPath()
+    ctx.arc(w * 0.35, h * 0.31, w * 0.085, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#92a59a'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.14, h * 0.57)
+    ctx.lineTo(w * 0.48, h * 0.3)
+    ctx.lineTo(w * 0.68, h * 0.48)
+    ctx.lineTo(w * 0.86, h * 0.38)
+    ctx.lineTo(w * 0.86, h * 0.76)
+    ctx.lineTo(w * 0.14, h * 0.76)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#6b8779'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.14, h * 0.65)
+    ctx.bezierCurveTo(w * 0.38, h * 0.43, w * 0.58, h * 0.69, w * 0.86, h * 0.54)
+    ctx.lineTo(w * 0.86, h * 0.76)
+    ctx.lineTo(w * 0.14, h * 0.76)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = '#ded5b9'
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.moveTo(w * 0.45, h * 0.76)
+    ctx.bezierCurveTo(w * 0.66, h * 0.69, w * 0.36, h * 0.62, w * 0.51, h * 0.59)
+    ctx.stroke()
+    ctx.textAlign = 'center'
+    ctx.font = '500 28px Georgia, serif'
+    ctx.fillStyle = '#576b66'
+    ctx.fillText('T & L', w / 2, h * 0.87)
+  }, 384, 448)
+  const artworks = [
+    { title: '我们的角落', map: artTex },
+    { title: '海边来信', map: coastArt },
+    { title: '山野晴日', map: meadowArt },
+  ]
   const artFrame = new THREE.Mesh(new RoundedBoxGeometry(0.77, 0.9, 0.055, 2, 0.01), timber)
+  artFrame.name = 'nest-wall-art-frame'
   artFrame.position.z = -0.034
+  artFrame.userData = { interactive: true, kind: 'art', dynamic: true }
   const art = new THREE.Mesh(
     new THREE.PlaneGeometry(0.66, 0.79),
     new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.95 }),
   )
+  art.name = 'nest-wall-art'
   art.position.set(-3.05, 2.14, -2.91)
   art.userData = { interactive: true, kind: 'art', dynamic: true }
   art.add(artFrame)
@@ -911,6 +991,8 @@ export function buildRoomDecor(): RoomDecor {
     fireHit,
     tvScreen,
     tvMaps,
+    artwork: art,
+    artworks,
     tvLight,
     lampLight,
     lampShade,

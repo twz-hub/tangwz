@@ -7,7 +7,7 @@ import NestReadingSettings from './NestReadingSettings.vue'
 import { useNestReadingPreferences } from '@/composables/useNestReadingPreferences'
 import { getReadingBook, parseReadingBookmark, readingBookmarkKey } from '@/lib/nest-reading-library'
 import { safeStorage } from '@/utils'
-import type { ReadingBookId, ShelfBookId } from '@/nest/bookshelf-catalog'
+import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 
 const props = defineProps<{ bookId: ReadingBookId }>()
 const emit = defineEmits<{ close: []; choose: [id: ShelfBookId] }>()
@@ -21,6 +21,7 @@ const closeButton = ref<HTMLButtonElement>()
 const contentsLeaf = ref<HTMLElement>()
 const contentsHeight = ref(600)
 const contentsPage = ref(0)
+const contentsAnchor = ref(0)
 const chapterIndex = ref(0)
 const initialPage = ref(0)
 const initialOffset = ref<number>()
@@ -28,6 +29,7 @@ const startAtEnd = ref(false)
 const readerRevision = ref(0)
 const bookmark = ref(parseReadingBookmark(book.value, safeStorage.get(readingBookmarkKey(props.bookId))))
 const bookmarkedChapter = computed(() => book.value.chapters.find((item) => item.id === bookmark.value?.chapter))
+const currentChapterId = computed(() => readerRevision.value > 0 ? chapter.value.id : bookmarkedChapter.value?.id)
 const chapter = computed(() => book.value.chapters[chapterIndex.value]!)
 const entry = computed(() => ({ title: chapter.value.title, content: chapter.value.content, entry_date: '', photos: [] }))
 const contentsSize = computed(() => Math.max(1, Math.min(6, Math.floor((contentsHeight.value - 145) / 68))))
@@ -49,7 +51,7 @@ watch(contentsLeaf, (leaf) => {
   observer = new ResizeObserver(() => { contentsHeight.value = leaf.clientHeight })
   observer.observe(leaf)
 })
-watch(contentsSize, () => { contentsPage.value = 0 })
+watch(contentsSize, (size) => { contentsPage.value = Math.floor(contentsAnchor.value / size) })
 watch(chooserOpen, (open) => { if (open) settingsOpen.value = false })
 watch(settingsOpen, (open) => { if (open) chooserOpen.value = false })
 watch(mode, () => { settingsOpen.value = false })
@@ -74,9 +76,28 @@ function resume(): void {
   openChapter(Math.max(0, index), 'bookmark')
 }
 function showContents(): void {
+  if (mode.value !== 'contents') {
+    contentsAnchor.value = Math.max(0, book.value.chapters.findIndex((item) => item.id === currentChapterId.value))
+    contentsPage.value = Math.floor(contentsAnchor.value / contentsSize.value)
+  }
   mode.value = 'contents'
   chooserOpen.value = false
   void nextTick(() => shell.value?.querySelector<HTMLElement>('.book-stage')?.focus({ preventScroll: true }))
+}
+function turnContents(delta: number): void {
+  const page = contentsPage.value + delta
+  if (page < 0 || page * contentsSize.value >= book.value.chapters.length) return
+  contentsPage.value = page
+  contentsAnchor.value = page * contentsSize.value
+}
+function closeChooser(): void {
+  chooserOpen.value = false
+  void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('.change-book')?.focus({ preventScroll: true }))
+}
+function chooseShelfBook(id: ShelfBookId): void {
+  if (!getShelfBook(id)) return
+  if (id === book.value.id) { closeChooser(); return }
+  emit('choose', id)
 }
 function keydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return
@@ -84,7 +105,7 @@ function keydown(event: KeyboardEvent): void {
     event.preventDefault()
     event.stopPropagation()
     if (settingsOpen.value) settingsOpen.value = false
-    else if (chooserOpen.value) chooserOpen.value = false
+    else if (chooserOpen.value) closeChooser()
     else emit('close')
     return
   }
@@ -126,7 +147,7 @@ onUnmounted(() => {
             <button ref="closeButton" class="j-icon" type="button" title="合上书架" aria-label="合上书架" @click="emit('close')"><svg viewBox="0 0 24 24"><path :d="paths.close" /></svg></button>
           </div>
         </header>
-        <NestShelfPicker v-if="chooserOpen" :selected="book.id" @choose="emit('choose', $event)" />
+        <NestShelfPicker v-if="chooserOpen" :selected="book.id" @choose="chooseShelfBook" />
         <div v-if="mode === 'cover'" class="cover-stage">
           <div class="book-cover reading-cover">
             <div class="cover-imprint">{{ book.kind === 'story' ? 'GOOD NIGHT' : 'SEASONS & WORDS' }}</div>
@@ -146,8 +167,8 @@ onUnmounted(() => {
               <div class="dedication-leaf paper-leaf"><span class="leaf-running">OUR LITTLE HOME</span><div class="dedication"><span class="volume-number">{{ book.kind === 'story' ? '睡前故事' : '四季诗笺' }}</span><h3>{{ book.title }}</h3><p>{{ book.subtitle }}</p><span class="dedication-signature">给愿意慢慢读下去的你</span></div><span class="leaf-number">扉页</span></div>
               <section ref="contentsLeaf" class="contents-leaf paper-leaf reading-contents" aria-label="书页目录">
                 <span class="leaf-running">{{ book.title }}</span><h3 class="contents-heading">目录</h3>
-                <ol class="entry-list" :start="contentsPage * contentsSize + 1"><li v-for="(item, index) in contents" :key="item.id"><button type="button" :data-reading-chapter="item.id" @click="openChapter(contentsPage * contentsSize + index)"><strong>{{ item.title }}</strong><span class="toc-dots" aria-hidden="true"></span><small>第 {{ contentsPage * contentsSize + index + 1 }} {{ book.kind === 'story' ? '章' : '篇' }}</small></button></li></ol>
-                <footer class="contents-footer"><button class="j-icon" type="button" title="上一页目录" aria-label="上一页目录" :disabled="contentsPage === 0" @click="contentsPage--"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" title="下一页目录" aria-label="下一页目录" :disabled="(contentsPage + 1) * contentsSize >= book.chapters.length" @click="contentsPage++"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
+                <ol class="entry-list" :start="contentsPage * contentsSize + 1"><li v-for="(item, index) in contents" :key="item.id"><button type="button" :data-reading-chapter="item.id" :aria-current="item.id === currentChapterId ? 'page' : undefined" @click="openChapter(contentsPage * contentsSize + index)"><strong>{{ item.title }}</strong><span class="toc-dots" aria-hidden="true"></span><small>第 {{ contentsPage * contentsSize + index + 1 }} {{ book.kind === 'story' ? '章' : '篇' }}<span v-if="item.id === currentChapterId"> · {{ readerRevision > 0 ? '正在读' : '上次读到' }}</span></small></button></li></ol>
+                <footer class="contents-footer"><button class="j-icon" type="button" title="上一页目录" aria-label="上一页目录" :disabled="contentsPage === 0" @click="turnContents(-1)"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" title="下一页目录" aria-label="下一页目录" :disabled="(contentsPage + 1) * contentsSize >= book.chapters.length" @click="turnContents(1)"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
               </section>
             </div>
             <NestBookReader v-else :key="`${book.id}:${chapter.id}:${readerRevision}`" :entry="entry" :book-title="book.title" author-label="小窝原创藏书" :mood-label="book.kind === 'story' ? '睡前故事' : '四季诗笺'" :can-edit="false" :busy="false" :suspended="chooserOpen || settingsOpen" :has-previous-entry="chapterIndex > 0" :has-next-entry="chapterIndex < book.chapters.length - 1" :initial-page="initialPage" :initial-offset="initialOffset" :preferences="readingPreferences" :start-at-end="startAtEnd" :poetry="book.kind === 'poetry'" continuous :previous-entry-text="book.kind === 'story' ? '上一章' : '上一篇'" :next-entry-text="book.kind === 'story' ? '下一章' : '下一篇'" @previous-entry="openChapter(chapterIndex - 1, 'end')" @next-entry="openChapter(chapterIndex + 1)" @position="remember" />

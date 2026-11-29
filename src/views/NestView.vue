@@ -37,7 +37,7 @@ const walking = computed(() => state.value.mode === 'walk')
 const roomActionsEnabled = computed(() => inside.value && walking.value && state.value.phase !== 'leaving')
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
-  tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '相框',
+  tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '换幅挂画',
   tea: '喝杯热茶', book: '翻开我们的书', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
   bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上', tree: '摇一摇树',
   birdbath: '小鸟饮水', plant: '给绿萝浇水',
@@ -46,6 +46,8 @@ const spots: Array<{ value: NestSpot; label: string }> = [
   { value: 'entry', label: '玄关' }, { value: 'sofa', label: '沙发' },
   { value: 'cat', label: '猫咪身边' }, { value: 'window', label: '窗边' },
   { value: 'fire', label: '壁炉旁' },
+  { value: 'art', label: '挂画前' },
+  { value: 'yarn', label: '毛线球旁' },
   { value: 'table', label: '茶几旁' },
   { value: 'bed', label: '床上' },
   { value: 'swing', label: '秋千上' },
@@ -74,6 +76,8 @@ const icons = {
   tea: 'M18 3H4v12a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-1h1a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3h-1zm0 2h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1V5zM6 5h10v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5zM2 21h20v2H2v-2z',
   book: 'M21 3H3a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h7a2 2 0 0 1 2 2 2 2 0 0 1 2-2h7a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1zM4 5h7v13H4V5zm16 13h-7V5h7v13z',
   curtain: 'M2 3h20v2h-1v16h-7l-2-7-2 7H3V5H2V3zm3 2v14h3.5L11 10V5H5zm8 0v5l2.5 9H19V5h-6z',
+  art: 'M21 3H3v18h18V3zm-2 16H5V5h14v14zM6 17h12l-4-5-3 4-2-3-3 4zm3-7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  yarn: 'M12 2a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V2zm0 4a5 5 0 1 0 5 5h-2a3 3 0 1 1-3-3V6zm1-4v8h8V8h-6V2h-2zm7 12v4a2 2 0 0 0 2 2v2a4 4 0 0 1-4-4v-4h2z',
   gardenLight: 'M9 21h6v-1H9v1zm3-20a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3.26A7 7 0 0 0 12 1zm2.85 11.1-.85.6V16h-4v-3.3l-.85-.6A5 5 0 1 1 14.85 12.1z',
   chime: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
   swing: 'M3 3h2v18H3V3zm16 0h2v18h-2V3zM5 6h14v2H5V6zm4 2h2v7a1 1 0 0 0 2 0V8h2v7a3 3 0 0 1-6 0V8zM6 17h12v2H6v-2z',
@@ -89,7 +93,7 @@ let readyFrame = 0
 const heldKeys = new Set<string>()
 
 function joystickDown(event: PointerEvent): void {
-  if (busy.value || !walking.value || event.button !== 0) return
+  if (joystickPointerId !== null || busy.value || !walking.value || event.button !== 0) return
   event.preventDefault()
   const target = event.currentTarget as HTMLElement
   try {
@@ -201,7 +205,7 @@ function closeJournal(): void {
 }
 
 async function switchShelfBook(id: ShelfBookId): Promise<void> {
-  if (!getShelfBook(id)) return
+  if (!getShelfBook(id) || id === activeShelfBook.value) return
   const change = ++shelfChange
   shelfSwitching.value = true
   // Release the old modal's focus and scroll locks before mounting the next book.
@@ -246,10 +250,13 @@ function actionsKey(event: KeyboardEvent): void {
   buttons[next]?.focus()
 }
 
-function performAction(kind: 'tea' | 'book' | 'curtain'): void {
+function performAction(kind: 'tea' | 'book' | 'curtain' | 'art' | 'yarn'): void {
   stopMoving()
   actionsOpen.value = false
-  if (walking.value) scene?.visit(kind === 'curtain' ? 'window' : 'table')
+  if (walking.value) {
+    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', yarn: 'yarn' } as const
+    scene?.visit(destination[kind])
+  }
   scene?.activate(kind)
   canvasRef.value?.focus({ preventScroll: true })
 }
@@ -486,6 +493,14 @@ onBeforeUnmount(() => {
         <button type="button" :aria-pressed="!state.curtainsOpen" @click="performAction('curtain')">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.curtain" /></svg>
           <span>{{ state.curtainsOpen ? '拉上窗帘' : '拉开窗帘' }}</span>
+        </button>
+        <button type="button" @click="performAction('art')">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
+          <span>换幅挂画</span>
+        </button>
+        <button type="button" @click="performAction('yarn')">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.yarn" /></svg>
+          <span>毛线逗猫</span>
         </button>
       </div>
     </div>
@@ -941,6 +956,9 @@ onBeforeUnmount(() => {
   right: 0;
   bottom: calc(100% + 12px);
   width: 188px;
+  max-height: calc(100dvh - 292px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid rgba(237, 243, 240, 0.2);
   border-radius: 8px;
@@ -1018,7 +1036,7 @@ onBeforeUnmount(() => {
 @media (max-width: 1000px) {
   .is-walk .nest-controls { flex-direction: column; gap: 10px; }
   .walk-joystick, .room-actions { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px + var(--nest-extra-row, 0px)); }
-  .actions-panel { bottom: calc(100% + 62px); }
+  .actions-panel { bottom: calc(100% + 12px); }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1084,7 +1102,7 @@ onBeforeUnmount(() => {
   .tool-divider { display: none; }
   .is-walk .nest-controls { flex-direction: column; gap: 6px; }
   .room-actions { bottom: 174px; right: max(18px, env(safe-area-inset-right)); }
-  .actions-panel { bottom: calc(100% + 6px); right: 0; width: 312px; padding: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(468px, calc(100vw - 36px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
   .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }
   .actions-panel button svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 86px); }
