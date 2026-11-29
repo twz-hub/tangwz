@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { SHELF_BOOKS, shelfBookAt } from './bookshelf-catalog.ts'
 import {
   box,
@@ -529,77 +530,154 @@ export function buildRoomDecor(): RoomDecor {
   clockPin.position.set(0.82, 2.13, -2.91)
   g.add(clockFace, hourHand, minuteHand, clockPin)
 
-  // 开放式层架，书本有不同宽高和少量留空。
+  // 薄框实木层架；整块顺纹木面不用地板式拼缝，背板更暗以衬出藏书。
   const shelf = new THREE.Group()
   shelf.name = 'nest-bookshelf'
   const journalBooks = {} as RoomDecor['journalBooks']
+  const shelfWoodMap = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#b99b79'
+    ctx.fillRect(0, 0, w, h)
+    for (let i = 0; i < 54; i++) {
+      const y = (i + 0.5) * h / 54
+      ctx.strokeStyle = `rgba(91,64,42,${0.035 + (i % 5) * 0.008})`
+      ctx.lineWidth = i % 7 === 0 ? 2 : 0.7
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.bezierCurveTo(w * 0.3, y + Math.sin(i) * 7, w * 0.7, y - Math.cos(i) * 6, w, y + Math.sin(i * 0.7) * 3)
+      ctx.stroke()
+    }
+  }, 512, 256)
+  const shelfWood = new THREE.MeshStandardMaterial({ map: shelfWoodMap, roughness: 0.78 })
+  const shelfBackWood = new THREE.MeshStandardMaterial({ map: shelfWoodMap, color: 0xbfb4a4, roughness: 0.95 })
   for (const z of [-0.72, 0.72]) {
-    const side = new THREE.Mesh(new RoundedBoxGeometry(0.48, 1.88, 0.065, 2, 0.015), timber)
-    side.position.set(0, 0.97, z)
+    const side = new THREE.Mesh(new RoundedBoxGeometry(0.47, 1.81, 0.052, 2, 0.009), shelfWood)
+    side.position.set(0, 0.985, z)
     shelf.add(side)
   }
-  const shelfBack = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.85, 1.44), timber)
-  shelfBack.position.set(-0.22, 0.97, 0)
-  shelf.add(shelfBack)
+  for (const z of [-0.462, 0, 0.462]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.79, 0.456), shelfBackWood)
+    panel.position.set(-0.218, 0.985, z)
+    shelf.add(panel)
+  }
+  // 柜体整体抬高 0.02；脚顶接底板，脚底仍落到房间 y = 0 的地面。
+  const footGeometry = new THREE.CylinderGeometry(0.032, 0.024, 0.093, 8)
+  for (const x of [-0.16, 0.16]) {
+    for (const z of [-0.65, 0.65]) {
+      const foot = new THREE.Mesh(footGeometry, shelfWood)
+      foot.position.set(x, 0.0265, z)
+      shelf.add(foot)
+    }
+  }
   const levels = [0.09, 0.67, 1.25, 1.9]
   for (const y of levels) {
-    const board = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.055, 1.5, 2, 0.012), timber)
-    board.position.y = y
+    const isTop = y === levels[3]
+    const board = new THREE.Mesh(new RoundedBoxGeometry(isTop ? 0.515 : 0.485, isTop ? 0.065 : 0.047, isTop ? 1.54 : 1.48, 2, 0.009), shelfWood)
+    // 层板变薄后仍让上表面承托原槽位，私人册子的标记中心无需移动。
+    board.position.y = isTop ? y : y + 0.0065
     shelf.add(board)
   }
-  const bookMaterials = SHELF_BOOKS.map((book) => mat(Number.parseInt(book.color.slice(1), 16)))
+  const clothMap = fabricTexture()
+  const bookMaterials = SHELF_BOOKS.map((book) => new THREE.MeshStandardMaterial({
+    color: book.color, map: clothMap, roughness: 0.94, metalness: 0,
+  }))
+  const pageMap = makeCanvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#e7dfcb'
+    ctx.fillRect(0, 0, w, h)
+    for (let y = 3; y < h; y += 4) {
+      ctx.fillStyle = `rgba(112,91,64,${0.07 + (y % 5) * 0.012})`
+      ctx.fillRect(0, y, w, 0.7)
+    }
+  }, 64, 256)
+  const paperMaterial = new THREE.MeshStandardMaterial({ map: pageMap, roughness: 1 })
   const spineLabels = SHELF_BOOKS.map((book) => book.title)
   const bookLabelMap = makeCanvasTexture((ctx, w, h) => {
     const labelWidth = w / spineLabels.length
-    ctx.fillStyle = '#eee7d4'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     spineLabels.forEach((title, index) => {
       const x = index * labelWidth
-      ctx.fillRect(x + 18, 40, labelWidth - 36, 5)
-      ctx.fillRect(x + 18, h - 40, labelWidth - 36, 5)
+      const coverColor = new THREE.Color(SHELF_BOOKS[index]!.color)
+      const luminance = 0.2126 * coverColor.r + 0.7152 * coverColor.g + 0.0722 * coverColor.b
+      // 浅色布壳用深墨色，避免米白书名在暖光下融入封壳；共用同一张 atlas。
+      ctx.fillStyle = luminance > 0.27 ? '#35483f' : '#eee7d4'
+      ctx.fillRect(x + 32, 37, labelWidth - 64, 2)
+      ctx.fillRect(x + 32, h - 79, labelWidth - 64, 2)
       const characters = Array.from(title)
-      ctx.font = `500 ${Math.min(44, 360 / characters.length)}px "Microsoft YaHei", sans-serif`
-      const step = Math.min(62, 390 / characters.length)
+      ctx.font = `500 ${Math.min(40, 310 / characters.length)}px "Microsoft YaHei", sans-serif`
+      const step = Math.min(51, 330 / characters.length)
       characters.forEach((character, letter) => {
-        ctx.fillText(character, x + labelWidth / 2, h / 2 + (letter - (characters.length - 1) / 2) * step)
+        ctx.fillText(character, x + labelWidth / 2, h * 0.46 + (letter - (characters.length - 1) / 2) * step)
       })
+      ctx.font = '21px Georgia, serif'
+      ctx.fillText(String(index + 1).padStart(2, '0'), x + labelWidth / 2, h - 45)
     })
   }, spineLabels.length * 128, 512)
   const bookLabelMaterial = new THREE.MeshStandardMaterial({
     map: bookLabelMap, alphaTest: 0.15, roughness: 0.96,
   })
+  // 有节奏地聚成小组；私人册子保留原来的三处槽位和标记中心。
+  const arrangements = [
+    [[-0.53, 0.39, 0.112, 0.32, -0.045], [-0.365, 0.455, 0.122, 0.35, 0.018], [-0.19, 0.47, 0.155, 0.34, 0], [0.005, 0.415, 0.098, 0.315, -0.045], [0.15, 0.365, 0.12, 0.30, 0.025], [0.305, 0.435, 0.11, 0.345, 0.075]],
+    [[-0.555, 0.4, 0.13, 0.34, 0.035], [-0.38, 0.47, 0.155, 0.34, 0], [-0.205, 0.365, 0.095, 0.30, -0.02], [-0.055, 0.425, 0.118, 0.33, -0.07]],
+    [[-0.55, 0.405, 0.128, 0.33, 0.065], [-0.39, 0.445, 0.105, 0.345, 0.025], [], [0, 0.47, 0.155, 0.34, 0], [0.18, 0.385, 0.11, 0.31, -0.035], [0.34, 0.43, 0.122, 0.335, 0.045]],
+  ]
   for (let row = 0; row < 3; row++) {
     for (let b = 0; b < 6; b++) {
       const volume = shelfBookAt(row, b)
       if (!volume) continue
       const section = volume.kind === 'journal' ? volume.id as keyof RoomDecor['journalBooks'] : undefined
-      const h = section ? 0.47 : 0.34 + ((row + b) % 3) * 0.045
-      const thickness = section ? 0.155 : 0.105 + (b % 2) * 0.02
+      const [z, h, thickness, depth, lean] = arrangements[row]![b]! as [number, number, number, number, number]
       const labelIndex = SHELF_BOOKS.indexOf(volume)
-      const book = new THREE.Mesh(
-        new THREE.BoxGeometry(0.34, h, thickness),
-        bookMaterials[labelIndex],
-      )
+      // 封壳与圆背合成一份几何，纸芯独立内缩；每册只需封壳、纸芯、书名三次绘制。
+      const coverThickness = 0.008
+      const coverParts = [-1, 1].map((sign) => new RoundedBoxGeometry(depth, h, coverThickness, 1, 0.003)
+        .translate(0, 0, sign * (thickness - coverThickness) / 2))
+      // 圆背侧面略收进封壳，避免两份不同 UV 的布纹表面共面闪烁。
+      coverParts.push(new RoundedBoxGeometry(0.044, h, thickness - 0.001, 2, 0.014).translate(depth / 2 - 0.016, 0, 0))
+      const coverGeometry = mergeGeometries(coverParts)!
+      coverParts.forEach((part) => part.dispose())
+      const book = new THREE.Mesh(coverGeometry, bookMaterials[labelIndex])
       book.name = section ? `nest-bookshelf-book-${section}` : `nest-bookshelf-book-${row}-${b}`
       book.userData = { interactive: true, kind: 'book', shelfBookId: volume.id, dynamic: true, ...(section ? { journalSection: section } : {}) }
-      book.position.set(section ? 0.065 : 0.035, levels[row] + 0.03 + h / 2, -0.57 + b * 0.19)
+      book.rotation.x = lean
+      book.position.set(section ? 0.065 : 0.026 + (b % 3) * 0.007, levels[row]! + 0.03 + Math.cos(lean) * h / 2 + Math.abs(Math.sin(lean)) * thickness / 2, z + Math.sin(lean) * h / 2)
       book.castShadow = true
       shelf.add(book)
-      const labelGeometry = new THREE.PlaneGeometry(section ? 0.132 : 0.082, h * 0.86)
+      const paperGeometry = new THREE.BoxGeometry(depth - 0.038, h - 0.021, thickness - coverThickness * 2 - 0.003)
+      // 页线按纸张层叠方向投影，书顶与前口的细线能连续，不贴到封面上。
+      const paperPositions = paperGeometry.getAttribute('position')
+      const paperUv = paperGeometry.getAttribute('uv')
+      for (let i = 0; i < paperUv.count; i++) {
+        paperUv.setXY(i, paperPositions.getX(i) / depth + 0.5, paperPositions.getZ(i) / thickness + 0.5)
+      }
+      const pages = new THREE.Mesh(paperGeometry, paperMaterial)
+      pages.name = `${book.name}-pages`
+      pages.position.x = -0.008
+      pages.userData = { ...book.userData }
+      book.add(pages)
+      const labelGeometry = new THREE.PlaneGeometry(thickness * 0.72, h * 0.86)
       const labelUv = labelGeometry.getAttribute('uv')
       for (let i = 0; i < labelUv.count; i++) {
         labelUv.setX(i, (labelUv.getX(i) + labelIndex) / spineLabels.length)
       }
       const label = new THREE.Mesh(labelGeometry, bookLabelMaterial)
       label.name = `${book.name}-label`
-      label.userData = { interactive: true, kind: 'book', shelfBookId: volume.id, dynamic: true, ...(section ? { journalSection: section } : {}) }
+      label.userData = { ...book.userData }
       label.rotation.y = Math.PI / 2
       // 每册保留独立拾取身份；三本私人册子继续作为已有标记锚点。
       if (section) journalBooks[section] = book
-      label.position.set(0.174, 0, 0)
+      label.position.set(depth / 2 + 0.0065, 0, 0)
       book.add(label)
     }
+  }
+  // 留白处只放一对低矮书挡，保持中层的呼吸感和明确的书本轮廓。
+  const bookendMaterial = mat(0x8c816b, 0.7)
+  for (const z of [-0.66, 0.055]) {
+    const bookend = new THREE.Mesh(new RoundedBoxGeometry(0.27, 0.19, 0.012, 1, 0.004), bookendMaterial)
+    bookend.position.set(0.01, levels[1]! + 0.12, z)
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.012, 0.08), bookendMaterial)
+    base.position.set(0.01, levels[1]! + 0.036, z + (z < 0 ? 0.034 : -0.034))
+    shelf.add(bookend, base)
   }
   shelf.traverse((object) => {
     if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true

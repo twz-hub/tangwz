@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import NestBookReader from './NestBookReader.vue'
 import NestShelfPicker from './NestShelfPicker.vue'
+import NestBookCoverArt from './NestBookCoverArt.vue'
+import NestReadingSettings from './NestReadingSettings.vue'
+import { useNestReadingPreferences } from '@/composables/useNestReadingPreferences'
 import { getReadingBook, parseReadingBookmark, readingBookmarkKey } from '@/lib/nest-reading-library'
 import { safeStorage } from '@/utils'
 import type { ReadingBookId, ShelfBookId } from '@/nest/bookshelf-catalog'
@@ -11,6 +14,8 @@ const emit = defineEmits<{ close: []; choose: [id: ShelfBookId] }>()
 const book = computed(() => getReadingBook(props.bookId)!)
 const mode = ref<'cover' | 'contents' | 'reading'>('cover')
 const chooserOpen = ref(false)
+const settingsOpen = ref(false)
+const readingPreferences = useNestReadingPreferences()
 const shell = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
 const contentsLeaf = ref<HTMLElement>()
@@ -18,9 +23,11 @@ const contentsHeight = ref(600)
 const contentsPage = ref(0)
 const chapterIndex = ref(0)
 const initialPage = ref(0)
+const initialOffset = ref<number>()
 const startAtEnd = ref(false)
 const readerRevision = ref(0)
 const bookmark = ref(parseReadingBookmark(book.value, safeStorage.get(readingBookmarkKey(props.bookId))))
+const bookmarkedChapter = computed(() => book.value.chapters.find((item) => item.id === bookmark.value?.chapter))
 const chapter = computed(() => book.value.chapters[chapterIndex.value]!)
 const entry = computed(() => ({ title: chapter.value.title, content: chapter.value.content, entry_date: '', photos: [] }))
 const contentsSize = computed(() => Math.max(1, Math.min(6, Math.floor((contentsHeight.value - 145) / 68))))
@@ -43,9 +50,12 @@ watch(contentsLeaf, (leaf) => {
   observer.observe(leaf)
 })
 watch(contentsSize, () => { contentsPage.value = 0 })
+watch(chooserOpen, (open) => { if (open) settingsOpen.value = false })
+watch(settingsOpen, (open) => { if (open) chooserOpen.value = false })
+watch(mode, () => { settingsOpen.value = false })
 
-function remember(page: number): void {
-  bookmark.value = { chapter: chapter.value.id, page }
+function remember(page: number, offset: number): void {
+  bookmark.value = { chapter: chapter.value.id, page, offset }
   safeStorage.set(readingBookmarkKey(book.value.id), JSON.stringify(bookmark.value))
 }
 function openChapter(index: number, from: 'start' | 'end' | 'bookmark' = 'start'): void {
@@ -53,6 +63,7 @@ function openChapter(index: number, from: 'start' | 'end' | 'bookmark' = 'start'
   chapterIndex.value = index
   startAtEnd.value = from === 'end'
   initialPage.value = from === 'bookmark' ? bookmark.value?.page ?? 0 : 0
+  initialOffset.value = from === 'bookmark' ? bookmark.value?.offset : undefined
   readerRevision.value++
   mode.value = 'reading'
   chooserOpen.value = false
@@ -72,7 +83,8 @@ function keydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    if (chooserOpen.value) chooserOpen.value = false
+    if (settingsOpen.value) settingsOpen.value = false
+    else if (chooserOpen.value) chooserOpen.value = false
     else emit('close')
     return
   }
@@ -105,7 +117,7 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div class="journal-shade" @click.self="emit('close')">
-      <section ref="shell" class="journal reading-volume" :class="{ 'is-open': mode !== 'cover' }" :style="{ '--book-accent': book.color }" role="dialog" aria-modal="true" :aria-label="`阅读《${book.title}》`" :data-reading-book="book.id" data-private-surface>
+      <section ref="shell" class="journal reading-volume" :class="[`reading-${book.kind}`, { 'is-open': mode !== 'cover' }]" :style="{ '--book-accent': book.color }" role="dialog" aria-modal="true" :aria-label="`阅读《${book.title}》`" :data-reading-book="book.id" data-private-surface>
         <header class="journal-top">
           <div class="journal-heading"><span class="journal-mark" aria-hidden="true">T &amp; L</span><h2>{{ book.title }}</h2></div>
           <div class="journal-tools">
@@ -118,13 +130,17 @@ onUnmounted(() => {
         <div v-if="mode === 'cover'" class="cover-stage">
           <div class="book-cover reading-cover">
             <div class="cover-imprint">{{ book.kind === 'story' ? 'GOOD NIGHT' : 'SEASONS & WORDS' }}</div>
-            <div class="cover-title"><span class="cover-volume">{{ book.kind === 'story' ? '睡前故事' : '四季诗笺' }}</span><h3>{{ book.title }}</h3><div class="cover-rule" aria-hidden="true"></div><p>{{ book.subtitle }}</p></div>
-            <button class="cover-open" type="button" @click="showContents">翻开书本<svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button>
+            <NestBookCoverArt :kind="book.kind" :title="book.title" :subtitle="book.subtitle" />
+            <div class="cover-actions">
+              <p v-if="bookmarkedChapter" class="cover-bookmark">上次读到 · {{ bookmarkedChapter.title }}</p>
+              <button v-if="bookmark" class="cover-open cover-resume" type="button" @click="resume">接着读<svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button>
+              <button class="cover-open" :class="{ 'cover-contents-link': bookmark }" type="button" @click="showContents">{{ bookmark ? '查看目录' : '翻开书本' }}<svg v-if="!bookmark" viewBox="0 0 24 24"><path :d="paths.next" /></svg></button>
+            </div>
             <span class="cover-foot">OUR LITTLE HOME · 原创藏书</span>
           </div>
         </div>
         <template v-else>
-          <nav class="book-toolbar" aria-label="阅读工具"><button class="j-text" type="button" :aria-pressed="mode === 'contents'" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button><span class="toolbar-author">{{ book.kind === 'story' ? '睡前故事' : '四季诗笺' }} · {{ mode === 'reading' ? `${chapterIndex + 1} / ${book.chapters.length}` : `${book.chapters.length} 篇` }}</span><button v-if="bookmark" class="j-text" type="button" @click="resume">接着读</button></nav>
+          <nav class="book-toolbar reading-toolbar" aria-label="阅读工具"><button class="j-text" type="button" :aria-pressed="mode === 'contents'" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button><span class="toolbar-author">{{ mode === 'reading' ? `${chapterIndex + 1} / ${book.chapters.length}` : `${book.chapters.length} ${book.kind === 'story' ? '章' : '篇'}` }}</span><button v-if="bookmark && mode === 'contents'" class="j-text" type="button" @click="resume">接着读</button><NestReadingSettings v-model="readingPreferences" v-model:open="settingsOpen" /></nav>
           <main class="book-stage reading-stage" tabindex="-1">
             <div v-if="mode === 'contents'" class="contents-spread open-leaves">
               <div class="dedication-leaf paper-leaf"><span class="leaf-running">OUR LITTLE HOME</span><div class="dedication"><span class="volume-number">{{ book.kind === 'story' ? '睡前故事' : '四季诗笺' }}</span><h3>{{ book.title }}</h3><p>{{ book.subtitle }}</p><span class="dedication-signature">给愿意慢慢读下去的你</span></div><span class="leaf-number">扉页</span></div>
@@ -134,7 +150,7 @@ onUnmounted(() => {
                 <footer class="contents-footer"><button class="j-icon" type="button" title="上一页目录" aria-label="上一页目录" :disabled="contentsPage === 0" @click="contentsPage--"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" title="下一页目录" aria-label="下一页目录" :disabled="(contentsPage + 1) * contentsSize >= book.chapters.length" @click="contentsPage++"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
               </section>
             </div>
-            <NestBookReader v-else :key="`${book.id}:${chapter.id}:${readerRevision}`" :entry="entry" :book-title="book.title" author-label="小窝原创藏书" :mood-label="book.kind === 'story' ? '睡前故事' : '四季诗笺'" :can-edit="false" :busy="false" :suspended="chooserOpen" :has-previous-entry="chapterIndex > 0" :has-next-entry="chapterIndex < book.chapters.length - 1" :initial-page="initialPage" :start-at-end="startAtEnd" :poetry="book.kind === 'poetry'" continuous previous-entry-text="上一章" next-entry-text="下一章" @previous-entry="openChapter(chapterIndex - 1, 'end')" @next-entry="openChapter(chapterIndex + 1)" @position="remember" />
+            <NestBookReader v-else :key="`${book.id}:${chapter.id}:${readerRevision}`" :entry="entry" :book-title="book.title" author-label="小窝原创藏书" :mood-label="book.kind === 'story' ? '睡前故事' : '四季诗笺'" :can-edit="false" :busy="false" :suspended="chooserOpen || settingsOpen" :has-previous-entry="chapterIndex > 0" :has-next-entry="chapterIndex < book.chapters.length - 1" :initial-page="initialPage" :initial-offset="initialOffset" :preferences="readingPreferences" :start-at-end="startAtEnd" :poetry="book.kind === 'poetry'" continuous :previous-entry-text="book.kind === 'story' ? '上一章' : '上一篇'" :next-entry-text="book.kind === 'story' ? '下一章' : '下一篇'" @previous-entry="openChapter(chapterIndex - 1, 'end')" @next-entry="openChapter(chapterIndex + 1)" @position="remember" />
           </main>
         </template>
       </section>
@@ -144,8 +160,27 @@ onUnmounted(() => {
 
 <style scoped src="./NestJournal.css"></style>
 <style scoped>
-.reading-cover { background: repeating-linear-gradient(6deg, #ffffff03 0 1px, transparent 1px 3px), color-mix(in srgb, var(--book-accent) 42%, #101b18); }.reading-cover .cover-imprint { font-size: 12px; letter-spacing: 0; }.reading-cover .cover-volume { font: 12px Georgia, 'Songti SC', SimSun, serif; }.reading-cover .cover-title p { line-height: 2; }
-.reading-stage { background: color-mix(in srgb, var(--book-accent) 42%, #101b18); }
+.reading-cover { --cover-color: color-mix(in srgb, var(--book-accent) 46%, #23382d); }
+.reading-cover .cover-imprint { align-self: flex-start; padding: 0; border: 0; color: var(--cover-muted, #d2d5c7); font: 9px/1.5 Georgia, serif; letter-spacing: .16em; }
+.reading-cover .cover-foot { color: var(--cover-muted, #d2d5c7); font-size: 8px; letter-spacing: .12em; }
+.reading-stage { background: color-mix(in srgb, var(--book-accent) 46%, #23382d); }
+.cover-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; flex-shrink: 0; }
+.cover-bookmark { margin: 0; max-width: 100%; color: var(--cover-muted, #d2d5c7); font: 11px/1.7 'Noto Serif SC', 'Songti SC', SimSun, serif; text-align: center; overflow-wrap: anywhere; text-wrap: pretty; }
+.cover-contents-link { min-height: 32px; padding: 5px 9px; border: 0; border-radius: 2px; background: transparent; box-shadow: none; color: var(--cover-muted, #d2d5c7); font-size: 11px !important; text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 5px; }
+.reading-toolbar { gap: 4px; }
+.reading-toolbar .toolbar-author { margin-right: auto; white-space: nowrap; }
 .reading-contents { overflow: hidden; }.reading-contents .entry-list { flex: 1; min-height: 0; }.reading-contents .entry-list button { min-height: 65px; }.reading-contents .entry-list small { grid-column: 1 / -1; }
 @media (max-height: 539px) { .reading-contents { padding-top: 10px; }.reading-contents .leaf-running { min-height: 20px; }.reading-contents .contents-heading { margin: 0 0 7px; font-size: 20px; }.reading-contents .entry-list button { min-height: 54px; }.reading-contents .contents-footer { padding-top: 3px; } }
+@media (max-height: 539px) and (min-width: 600px) {
+  .reading-cover .cover-actions { grid-column: 2; grid-row: 1; min-width: 0; align-self: end; gap: 4px; }
+  .reading-cover .cover-foot { grid-column: 2; grid-row: 2; align-self: start; line-height: 1.7; }
+  .cover-actions .cover-open { min-height: 36px; padding-block: 8px; }
+  .cover-bookmark { font-size: 10px; }
+}
+@media (max-width: 599px) and (min-height: 540px) and (max-height: 650px) {
+  .reading-cover { gap: 10px; padding-block: 22px 18px; }
+  .reading-cover .cover-imprint { padding-block: 3px; }
+  .cover-actions { gap: 3px; }
+  .cover-actions .cover-open { min-height: 36px; padding-block: 8px; }
+}
 </style>

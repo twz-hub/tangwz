@@ -192,6 +192,12 @@ function closeJournal(): void {
     else state.value.bookOpen = false
   }
   canvasRef.value?.focus({ preventScroll: true })
+  void nextTick(() => {
+    // A book switch can detach the modal's original trigger before it restores focus.
+    if (!disposed && !state.value.bookOpen && document.activeElement === document.body) {
+      document.querySelector<HTMLButtonElement>('[aria-label="打开书架"]')?.focus({ preventScroll: true })
+    }
+  })
 }
 
 async function switchShelfBook(id: ShelfBookId): Promise<void> {

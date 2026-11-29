@@ -72,6 +72,20 @@ test('all fifteen book covers and spines preserve their distinct picks after sce
     assert.ok(hits.length > 0, volume.id)
     assert.equal(hits[0].object.userData.shelfBookId, volume.id)
     assert.equal(hits[0].object.userData.kind, 'book')
+    // The inset page block is visible from above, including on leaning books.
+    // It must resolve to its own volume instead of blocking a valid book pick.
+    const pages = book.getObjectByName(`${book.name}-pages`)
+    assert.ok(pages?.isMesh, volume.id)
+    pages.geometry.computeBoundingBox()
+    const pageRay = new THREE.Raycaster(
+      pages.localToWorld(new THREE.Vector3(0, pages.geometry.boundingBox.max.y + 0.02, 0)),
+      new THREE.Vector3(0, -1, 0).transformDirection(pages.matrixWorld),
+    )
+    const pageHits = pageRay.intersectObject(book, true)
+    assert.equal(pageHits[0]?.object, pages, volume.id)
+    assert.equal(pageHits[0].object.userData.shelfBookId, volume.id)
+    assert.equal(pageHits[0].object.userData.kind, 'book')
+    assert.equal(pageHits[0].object.userData.journalSection, book.userData.journalSection)
   }
 })
 
@@ -113,5 +127,33 @@ test('featured book picks and marker anchors survive static batching', () => {
     assert.ok(hits.length > 0)
     assert.equal(hits[0].object.userData.kind, 'book')
     assert.equal(hits[0].object.userData.journalSection, section)
+  }
+})
+
+test('book binding surfaces do not compete at the same depth and shelf feet meet the floor', () => {
+  const decor = buildRoomDecor()
+  decor.group.updateWorldMatrix(true, true)
+  for (const book of decor.bookshelf.children.filter((object) => object.userData.shelfBookId)) {
+    book.geometry.computeBoundingBox()
+    const bounds = book.geometry.boundingBox
+    // Sample the outside of the binding join, away from triangle edges.
+    const ray = new THREE.Raycaster(
+      book.localToWorld(new THREE.Vector3(bounds.max.x - 0.022, bounds.max.y * 0.137, bounds.max.z + 0.1)),
+      new THREE.Vector3(0, 0, -1).transformDirection(book.matrixWorld),
+    )
+    const hits = ray.intersectObject(book, false)
+    assert.ok(hits.length >= 2, book.userData.shelfBookId)
+    assert.ok(hits[1].distance - hits[0].distance > 1e-5, `${book.userData.shelfBookId} binding has coplanar faces`)
+  }
+  const feet = decor.bookshelf.children.filter((object) => object.geometry?.type === 'CylinderGeometry')
+  assert.equal(feet.length, 4)
+  const bottomBoard = decor.bookshelf.children.find((object) => object.geometry?.parameters?.height === 0.047)
+  assert.ok(bottomBoard)
+  const underside = new THREE.Box3().setFromObject(bottomBoard).min.y
+  for (const foot of feet) {
+    const bounds = new THREE.Box3().setFromObject(foot)
+    // buildRoom places the floor's top at y = 0.
+    assert.ok(Math.abs(bounds.min.y) < 1e-6, 'shelf foot must touch the floor')
+    assert.ok(Math.abs(bounds.max.y - underside) < 1e-6, 'shelf foot must support the bottom board')
   }
 })

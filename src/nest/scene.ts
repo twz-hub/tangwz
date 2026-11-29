@@ -942,6 +942,12 @@ activate(kind: NestInteraction): void {
   /** 当前是否处于运行状态。 */
   isRunning(): boolean { return this.running }
 
+  /** 阅读遮罩后的背景已停稳；按需重绘仍可刷新尺寸或恢复可见性。 */
+  isReadingPaused(): boolean {
+    return this.bookOpen && !this.transition
+      && this.room.bookCover.rotation.z === Number(this.room.bookCover.userData.openRotationZ)
+  }
+
   private requestRender = (): void => {
     if (!this.running || this.disposed || document.hidden || this.frameId) return
     window.clearTimeout(this.idleTimer)
@@ -1221,6 +1227,21 @@ activate(kind: NestInteraction): void {
     // 增强层回调放在动画计算之后，保证叠加的姿态不会被主循环覆盖。
     this.onFrame(dt)
     this.renderer.render(this.scene, this.camera)
+    this.scheduleNextFrame()
+  }
+
+  private scheduleNextFrame(): void {
+    if (!this.running || this.disposed || document.hidden) return
+    if (this.isReadingPaused()) {
+      // OrbitControls.update() can queue a change frame before the cover settles.
+      // Cancel that frame too, so its damping cannot keep the obscured scene alive.
+      cancelAnimationFrame(this.frameId)
+      this.frameId = 0
+      window.clearTimeout(this.idleTimer)
+      this.idleTimer = 0
+      this.lastFrame = 0
+      return
+    }
     if (!this.reducedMotion || this.transition || this.walk.moving || this.feedbackTime > 0
       || this.hasActiveActivity()) this.requestRender()
     else if (!this.frameId) {

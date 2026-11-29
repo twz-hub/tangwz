@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-11-22 (Asia/Shanghai)
+Status checked: 2026-11-29 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -12,7 +12,23 @@ Shared project backlog. Agents should update this file when an item is completed
   - Evidence: 36 章／篇，封面／扉页／目录／测量分页；桌面双页、手机单页，跨章纸页过渡、触摸翻页、独立书签与换书恢复。178/178 Node 测试、类型、构建、资源完整性及预算通过；Ego 桌面、375px、320px、812×375 通过。正文只在打开原创书后加载，私密 API 不被静态读物调用。报告 `.tmp/bookshelf-reading-20261122/reading-final-results.json`。
 - [x] 收尾场景视觉回归、发布记录和本地提交。
   - Evidence: 15/15 实体书点击、12/12 原创书 320px 封面检查，选择器与阅读页 Axe 违规为 0。六机位最终差异 0.00%/0.00%/0.00%/0.41%/0.73%/1.58%；书架改造使旧 room-walk 基线差异 3.61%，区域分析为新书脊约 1.98%、猫动态约 1.33%，目检后仅更新该基线，容差不改，再次定尺寸实拍通过。旧失败证据保留，完整 headless 套件未运行。最新 CSS 后前端类型、构建、资源与预算再次通过；浏览器 spec 独立类型检查通过。发布准备见 `DEPLOYMENT_REVIEW.md`。
-- [ ] 获得本批次发布授权后部署 Pages，并验收书架新书；本批次不需要 Worker 或 D1 变更。
+  - Follow-up 2026-11-25: `npm run check` passed. Ego verified opening an original story from the picker without unlocking a private journal, then the cover, contents and two-page chapter view; closing restored scroll and inert state. The Playwright browser run was stopped after it caused high desktop load, so no full browser-suite result is claimed.
+- [x] 完成书本真实感优化及轻量 Ego 续验。
+  - Implementation 2026-11-26: 保留封面布纹、柔光、暖纸纹理、纸张层叠和选择器轻微摆放角度；修复封面高光无效色值及各页背景覆盖纹理的问题。装订中缝跟随真实双页区域，避免手机、矮横屏、底部导航及不等宽回忆索引出现错位竖线；故事 16px，诗笺 17px 与较宽行距。
+  - Evidence: 一个 Ego 页面串行验收桌面 1440×900、375×812、320×568、812×375 的故事与诗笺，无横向溢出或正文裁切；键盘跨章动画、独立书签、全文分页保真、浏览器原生触摸滑动、15 本选择器、私密册鉴权/回忆索引/编辑焦点与合书清理通过。原创阅读的私密请求为 0，测试记录写入为 0，页面异常及未配置请求为空。原图与报告 `.tmp/bookshelf-realism-20261126/`；查看版全部压缩、完整解码并目检。
+  - Validation: 当前代码 `npm run check` 178/178 测试、Worker/Pages/前端类型、生产构建、资源完整性和性能预算通过，缺失/孤儿资源 0。没有启动 Playwright、改六机位基线或进行生产发布。分次 CDP 触摸因发送耗时超过 800ms 的中途失败记录保留，最终一次原生手势实测约 328ms 并成功翻页，不将其认定为应用缺陷。
+- [x] 完成阅读背景暂停、正文锚点书签、封面续读、阅读设置与分类封面。
+  - Implementation 2026-11-29: 实体开书与镜头停稳后暂停 3D 连续渲染，合书恢复；书签新增 Unicode 正文 offset，兼容旧页码并在重排时保留原锚点。封面显示上次章节及接着读；原创与私密正文共享本机字号、行距、浅纸／柔暗设置。故事、诗笺、日记、日常、相册采用不同封面排版、压印及书签带，诗笺使用上一篇／下一篇。
+  - Fixes: 设置或翻页期间统一守卫章节、纸页、照片和编辑操作，取消未完成跨章；ResizeObserver 跟随替换后的纸页；换书后合书恢复入口焦点，设置保留输入法组合事件。
+  - Evidence: `npm run check` 195/195，类型、构建、资源与性能预算通过。Ego 桌面、375px、320px、812×375 定向检查，正文锚点 85 经七次尺寸切换不漂移；稳定阅读 1.5 秒渲染帧 6287→6287，合书后 1 秒 6288→6352（渲染调用计数，非 FPS/功耗结论）。跨章与封面续读、设置与翻页互锁、私密编辑焦点及合书清理通过；合成数据最终异常/意外请求/写入均为 0。证据 `.tmp/reading-upgrade-20261129/`，详细边界见 `docs/NEST_JOURNAL.md`。未启动 Playwright 或部署。
+- [x] 根据用户反馈重做实体书架、书本模型与封面阅读外观。
+  - Implementation 2026-11-29: 薄边顺纹木架、分片背板、短脚与书挡；15 册采用独立布面封壳、圆背、内缩纸芯和页线，厚薄高低与轻微倾角错落排列。浅色书脊改用深字，保留身份、私人册槽位及锚点。封面改为横排标题与双色版画，选择器手机两列，纸页减薄护封、页边及书沟阴影，导航融入纸面；锁定封面的高度已收敛。
+  - Evidence: Ego 单页串行、页内合成 API/存储；固定验收机位真实画布点击 15/15 对应正确。1440×900、375×812、320×568、812×375 正文无裁切/溢出，锚点 85 在尺寸和字号变化后保留。长标题续读封面、诗笺、目录、私密解锁/编辑焦点/合书清理通过；最终锁定封面四尺寸均无需内部滚动。正常动效阅读暂停、合书重绘与跨章续读已定向复验，异常/意外请求/记录写入为 0。报告和当前截图 `.tmp/model-redesign-20261129/`。
+  - Validation: `npm run check` 195/195、类型/构建/资源/预算通过；最后仅锁定封面 CSS 两条调整后，再跑前端类型/构建及资源/预算通过（50 个引用、缺失/孤儿 0）。书架/合批/房间定向 18/18；新增纸芯拾取断言。未启动 Playwright、改六机位基线、提交或部署。
+- [x] 继续精修封面辨识度、当前册定位及模型接缝，并修复阅读弹层键盘返回。
+  - Implementation 2026-11-29: 12 本原创书采用独立主题版画；选书面板内自动显露当前册、保留焦点并显示“当前”。圆背接缝内收、柜脚准确落地。设置关闭后的 Escape 继续冒泡，私密册先收起选书面板并恢复按钮焦点；从选书切到设置不再误关新面板。
+  - Evidence: 书架/合批/房间定向 19/19、弹层行为回归 4/4 通过（新增缺陷先复现再修复）。Ego 15/15 实体点击，四尺寸当前册可见且背景不滚动，正文锚点 85 保持可见。完整发布证据持续登记在 `.tmp/bookshelf-release-20261129/`。
+- [ ] 发布 Pages 并验收线上书架；用户已于 2026-11-29 明确授权“继续优化一轮，然后上线吧”。本批次不需要 Worker 或 D1 变更。
 
 ## New Features (2026-11-21)
 

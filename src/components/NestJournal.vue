@@ -5,6 +5,9 @@ import DatePicker from './DatePicker.vue'
 import Lightbox from './Lightbox.vue'
 import NestBookReader from './NestBookReader.vue'
 import NestShelfPicker from './NestShelfPicker.vue'
+import NestBookCoverArt from './NestBookCoverArt.vue'
+import NestReadingSettings from './NestReadingSettings.vue'
+import { useNestReadingPreferences } from '@/composables/useNestReadingPreferences'
 import { getShelfBook, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import {
@@ -67,6 +70,8 @@ const lightbox = ref<number | null>(null)
 const isOpen = ref(false)
 const contentsOpen = ref(true)
 const chooserOpen = ref(false)
+const settingsOpen = ref(false)
+const readingPreferences = useNestReadingPreferences()
 const memoryIndexOpen = ref(false)
 const memoryReturnToReader = ref(false)
 const memoryIndexInitialized = ref(false)
@@ -548,10 +553,22 @@ function lock(): void {
   contentsOpen.value = true
   chooserOpen.value = false
 }
+watch([isOpen, editing, contentsOpen, memoryIndexOpen], () => { settingsOpen.value = false })
+watch(chooserOpen, (open) => { if (open) settingsOpen.value = false })
+watch(settingsOpen, (open) => { if (open) chooserOpen.value = false })
 function keydown(event: KeyboardEvent): void {
   if (lightbox.value !== null || event.isComposing || event.keyCode === 229) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value) { event.preventDefault(); void save(); return }
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (settingsOpen.value) settingsOpen.value = false
+    else if (chooserOpen.value) {
+      chooserOpen.value = false
+      void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('.change-book')?.focus({ preventScroll: true }))
+    } else close()
+    return
+  }
   if (event.key !== 'Tab') return
   const elements = [...(shell.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? [])].filter((el) => el.getClientRects().length > 0)
   const first = elements[0]
@@ -619,7 +636,7 @@ onUnmounted(() => {
         <div v-if="!author || authExpired || !isOpen" class="cover-stage">
           <div class="book-cover" :class="{ 'journal-locked': !author || authExpired }">
             <div class="cover-imprint" aria-hidden="true">T &amp; L</div>
-            <div class="cover-title"><span class="cover-volume">{{ book === 'diary' ? 'I' : book === 'daily' ? 'II' : 'III' }}</span><h3>{{ currentBook.title }}</h3><div class="cover-rule" aria-hidden="true"></div><p>{{ book === 'album' ? '把光阴夹在这里' : book === 'daily' ? '平常日子，也值得收藏' : '写给一起走过的每一天' }}</p></div>
+            <NestBookCoverArt :kind="book" :title="currentBook.title" :subtitle="book === 'album' ? '把光阴夹在这里' : book === 'daily' ? '平常日子，也值得收藏' : '写给一起走过的每一天'" />
             <form v-if="!author || authExpired" class="unlock-form" @submit.prevent="login()">
               <label for="journal-token">情侣口令</label>
               <input id="journal-token" v-model="tokenInput" type="password" autocomplete="current-password" :disabled="authenticating" aria-describedby="journal-auth-error" />
@@ -633,7 +650,8 @@ onUnmounted(() => {
         <template v-else>
           <nav class="book-toolbar" aria-label="阅读工具">
             <button class="j-text" type="button" :aria-pressed="contentsOpen" :disabled="pending" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button>
-            <span class="toolbar-author">{{ authorName(author) }} 的书签</span>
+            <NestReadingSettings v-if="selected && !contentsOpen && !editing && !memoryIndexOpen" v-model="readingPreferences" v-model:open="settingsOpen" />
+            <span v-else class="toolbar-author">{{ authorName(author) }} 的书签</span>
             <button class="j-text" type="button" :aria-pressed="memoryIndexOpen" :disabled="pending" @click="memoryIndexOpen ? closeMemoryIndex() : showMemoryIndex()"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg>{{ memoryIndexOpen ? '收起索引' : '回忆索引' }}</button>
             <button class="j-text" type="button" :disabled="pending" @click="newPage"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg>写一页</button>
           </nav>
@@ -733,7 +751,7 @@ onUnmounted(() => {
                   <footer class="page-footer"><button class="j-text" type="button" :disabled="pending" @click="persistDraft() && resetEditor(selected)">收起编辑</button><button class="j-primary" type="submit" :disabled="pending"><svg viewBox="0 0 24 24"><path :d="paths.save" /></svg>保存这一页</button></footer>
               </fieldset>
             </form>
-            <NestBookReader v-else-if="selected" :key="`${selected.id}:${selected.version}`" :entry="selected" :book-title="currentBook.title" :author-label="authorName(selected.author)" :mood-label="moodName(selected.mood)" :can-edit="selected.author === author" :busy="pending" :suspended="lightbox !== null || deleteConfirm || forceClose || chooserOpen" :has-previous-entry="selectedIndex > 0" :has-next-entry="selectedIndex >= 0 && (selectedIndex < entries.length - 1 || hasMore)" @photo="lightbox = $event" @edit="edit" @remove="deleteConfirm = !deleteConfirm" @previous-entry="adjacentEntry(-1)" @next-entry="adjacentEntry(1)" @contents="showContents" />
+            <NestBookReader v-else-if="selected" :key="`${selected.id}:${selected.version}`" :entry="selected" :book-title="currentBook.title" :author-label="authorName(selected.author)" :mood-label="moodName(selected.mood)" :can-edit="selected.author === author" :busy="pending" :preferences="readingPreferences" :suspended="lightbox !== null || deleteConfirm || forceClose || chooserOpen || settingsOpen" :has-previous-entry="selectedIndex > 0" :has-next-entry="selectedIndex >= 0 && (selectedIndex < entries.length - 1 || hasMore)" @photo="lightbox = $event" @edit="edit" @remove="deleteConfirm = !deleteConfirm" @previous-entry="adjacentEntry(-1)" @next-entry="adjacentEntry(1)" @contents="showContents" />
           </main>
           <div v-if="deleteConfirm" class="delete-confirm" role="alert"><p>删除这一页及其中的照片？此操作无法撤销。</p><button class="j-text" type="button" :disabled="pending" @click="deleteConfirm = false">保留</button><button class="j-danger" type="button" :disabled="pending" @click="remove">确认删除</button></div>
         </template>

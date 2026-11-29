@@ -46,3 +46,14 @@ test('corrupt or stale reading bookmarks reset without preventing a book from op
     assert.equal(parseReadingBookmark(book, value), null)
   }
 })
+
+test('new bookmarks retain Unicode content positions and clamp positions after content edits', () => {
+  const book = { ...readingBooks[0], chapters: [{ id: 'unicode', title: 'Title', content: '春😀天𠮷' }] }
+  const position = { chapter: 'unicode', page: 7, offset: 3 }
+  assert.deepEqual(parseReadingBookmark(book, JSON.stringify(position)), position)
+  assert.deepEqual(parseReadingBookmark(book, JSON.stringify({ ...position, offset: 100 })), { ...position, offset: 4 })
+  for (const offset of [-1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(parseReadingBookmark(book, JSON.stringify({ ...position, offset })), null)
+  }
+  assert.deepEqual(parseReadingBookmark(book, JSON.stringify({ chapter: 'unicode', page: 7 })), { chapter: 'unicode', page: 7 }, 'Legacy bookmarks must remain usable until their next pagination')
+})
