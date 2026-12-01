@@ -5,21 +5,28 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as objectContent from '../src/content/nest-objects.ts'
+import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view() {
+function view({ storageFails = false, atlasFails = false } = {}) {
   const module = { exports: {} }
+  const writes = []
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/nest/enhanced-scene': {}, '@/nest/cat-bake': {}, '@/nest/device-detection': {},
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
+    '@/content/nest-objects': objectContent,
+    '@/lib/nest-object-discoveries': discoveries,
+    '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
+    '@/components/NestObjectAtlas.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
-    require(id) { assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
+    require(id) { if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
   })
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
@@ -31,7 +38,7 @@ function view() {
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down }
+  return { state, moves, captures, down, writes }
 }
 
 test('a second joystick touch cannot replace the first pointer or stop its movement on release', () => {
@@ -57,4 +64,89 @@ test('an unowned joystick still accepts a nonprimary touch while another finger 
   down(2, 52, 20, false)
   assert.equal(moves[0][0], 1)
   assert.deepEqual(captures, [2])
+})
+
+test('only completed object interactions record discoveries once across repeated state emissions', () => {
+  const { state, writes } = view()
+  state.recordInteraction(undefined)
+  state.recordInteraction({ kind: 'lamp', revision: 1 })
+  assert.equal(writes.length, 0)
+  state.recordInteraction({ kind: 'tea', revision: 2 })
+  state.recordInteraction({ kind: 'tea', revision: 2 })
+  state.recordInteraction({ kind: 'tea', revision: 3 })
+  assert.deepEqual([...state.discoveredObjects.value], ['tea'])
+  assert.equal(writes.length, 1)
+  state.recordInteraction({ kind: 'cat', revision: 4 })
+  assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
+  assert.equal(state.latestObject.value.id, 'cat')
+  assert.equal(writes[1][0], discoveries.OBJECT_DISCOVERIES_KEY)
+})
+
+test('denied discovery storage keeps discoveries available during the current visit', () => {
+  const { state } = view({ storageFails: true })
+  state.recordInteraction({ kind: 'fire', revision: 1 })
+  assert.equal(state.discoveriesStored.value, false)
+  assert.deepEqual([...state.discoveredObjects.value], ['fire'])
+})
+
+test('the atlas stops movement and rendering, then restores only a previously running scene', async () => {
+  for (const wasRunning of [true, false]) {
+    const { state } = view()
+    const calls = []
+    state.scene = { stopMoving: () => calls.push('movement'), isRunning: () => wasRunning,
+      stop: () => calls.push('stop'), start: () => calls.push('start') }
+    state.ready.value = true
+    await state.openAtlas('curtain')
+    assert.equal(state.atlasOpen.value, true)
+    assert.equal(state.atlasInitialId.value, 'curtain')
+    assert.deepEqual(calls, ['movement', 'stop'])
+    await state.openAtlas('tea')
+    assert.equal(state.atlasInitialId.value, 'curtain', 'repeated opens do not overwrite the resume state')
+    await state.closeAtlas()
+    assert.equal(state.atlasOpen.value, false)
+    assert.equal(calls.includes('start'), wasRunning)
+  }
+})
+
+test('an open book prevents overlapping atlas locks and atlas keyboard input never moves the scene', () => {
+  const { state, moves } = view()
+  state.ready.value = true
+  state.state.value.bookOpen = true
+  state.openAtlas()
+  assert.equal(state.atlasOpen.value, false)
+  state.state.value.bookOpen = false
+  state.atlasOpen.value = true
+  state.onKey({ key: 'w', code: 'KeyW', preventDefault: () => assert.fail('atlas must not intercept movement keys') })
+  assert.equal(moves.length, 0)
+})
+
+test('visiting an atlas object releases the modal before moving to and activating the exact object', async () => {
+  const { state } = view()
+  const calls = []
+  state.ready.value = true
+  state.scene = { stopMoving() {}, isRunning: () => true, stop() {}, start: () => calls.push('start'),
+    visit: id => { assert.equal(state.atlasOpen.value, false); calls.push(id) }, activate: id => calls.push(id) }
+  await state.openAtlas('yarn')
+  await state.visitAtlasObject('yarn')
+  assert.deepEqual(calls, ['start', 'yarn', 'yarn'])
+})
+
+test('failed lazy atlas loading leaves the room running and can be retried', async () => {
+  const { state } = view({ atlasFails: true })
+  state.ready.value = true
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await state.openAtlas()
+    assert.equal(state.atlasOpen.value, false)
+    assert.equal(state.atlasLoading.value, false)
+    assert.equal(state.atlasLoadError.value, true)
+  }
+})
+
+test('opening a book while the atlas loads cannot create overlapping modal locks', async () => {
+  const { state } = view()
+  state.ready.value = true
+  const pending = state.openAtlas()
+  state.state.value.bookOpen = true
+  await pending
+  assert.equal(state.atlasOpen.value, false)
 })

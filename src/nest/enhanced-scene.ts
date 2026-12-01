@@ -149,6 +149,7 @@ export class EnhancedNestScene {
 
   start(): void { this.nest.start() }
   stop(): void { this.nest.stop() }
+  isRunning(): boolean { return this.nest.isRunning() }
 
   // 以下方法直接透传给内部 NestScene，方便调用方只依赖增强版类型。
   enterNest(): void { this.nest.enterNest() }

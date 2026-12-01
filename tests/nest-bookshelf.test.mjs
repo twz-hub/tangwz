@@ -12,19 +12,20 @@ process.on('exit', restore)
 
 test('each physical bookshelf slot has one distinct volume while the three private books keep their positions', () => {
   const volumes = Array.from({ length: 3 }, (_, row) => Array.from({ length: 6 }, (_, column) => shelfBookAt(row, column))).flat().filter(Boolean)
-  assert.equal(volumes.length, 15)
-  assert.equal(new Set(volumes.map(({ id }) => id)).size, 15)
+  assert.equal(volumes.length, 16)
+  assert.equal(new Set(volumes.map(({ id }) => id)).size, 16)
   assert.deepEqual(new Set(volumes.map(({ id }) => id)), new Set(SHELF_BOOKS.map(({ id }) => id)))
   assert.equal(shelfBookAt(0, 2).id, 'diary')
   assert.equal(shelfBookAt(1, 1).id, 'daily')
   assert.equal(shelfBookAt(2, 3).id, 'album')
   assert.equal(shelfBookAt(1, 4), undefined)
-  assert.equal(shelfBookAt(2, 2), undefined)
+  assert.equal(shelfBookAt(2, 2).id, 'twelve-windows')
   assert.equal(shelfBookAt(-1, 0), undefined)
   assert.equal(getShelfBook('unknown'), undefined)
   assert.equal(getShelfBook({ id: 'diary' }), undefined)
   assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'story').length, 6)
   assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'poetry').length, 6)
+  assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'essay').length, 1)
 })
 
 test('bookshelf exposes three labelled journal volumes without making the planks clickable', () => {
@@ -50,10 +51,10 @@ test('bookshelf exposes three labelled journal volumes without making the planks
   assert.ok(planks.every((object) => !object.userData.interactive))
 })
 
-test('all fifteen book covers and spines preserve their distinct picks after scene batching', () => {
+test('all sixteen book covers and spines preserve their distinct picks after scene batching', () => {
   const decor = buildRoomDecor()
   const books = decor.bookshelf.children.filter((object) => object.name.startsWith('nest-bookshelf-book-'))
-  assert.equal(books.length, 15)
+  assert.equal(books.length, 16)
   const positions = new Map(books.map((book) => [book, book.getWorldPosition(new THREE.Vector3())]))
   assert.ok(batchStaticMeshes(decor.group) > 0)
   for (const book of books) {

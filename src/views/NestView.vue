@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 
 import { coupleConfig } from '@/config'
 import { EnhancedNestScene } from '@/nest/enhanced-scene'
@@ -8,9 +8,22 @@ import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
+import { getNestObject, type NestObjectId } from '@/content/nest-objects'
+import { OBJECT_DISCOVERIES_KEY, parseObjectDiscoveries } from '@/lib/nest-object-discoveries'
+import { safeStorage } from '@/utils'
 
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
+const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
+const atlasLoading = ref(false)
+const atlasLoadError = ref(false)
+const atlasOpen = ref(false)
+const atlasInitialId = ref<NestObjectId>()
+const discoveredObjects = ref(parseObjectDiscoveries(safeStorage.get(OBJECT_DISCOVERIES_KEY)))
+const discoveriesStored = ref(true)
+const latestObject = ref<ReturnType<typeof getNestObject>>()
+let lastInteractionRevision = 0
+let resumeAfterAtlas = false
 const activeShelfBook = ref<ShelfBookId>('diary')
 const shelfSwitching = ref(false)
 const readingBook = computed(() => getShelfBook(activeShelfBook.value)?.kind === 'journal' ? null : activeShelfBook.value as ReadingBookId)
@@ -157,6 +170,7 @@ function releaseKeys(): void {
 
 function changeView(view: 'far' | 'overview' | 'walk'): void {
   actionsOpen.value = false
+  latestObject.value = undefined
   stopMoving()
   if (view === 'far') scene?.leaveNest()
   else if (view === 'overview') scene?.inspectRoom()
@@ -184,6 +198,7 @@ function resetView(): void {
 function openJournal(): void {
   stopMoving()
   actionsOpen.value = false
+  latestObject.value = undefined
   if (!inside.value) scene?.inspectRoom()
   if (!state.value.bookOpen) scene?.activate('book')
 }
@@ -234,6 +249,7 @@ function closeActions(event: Event): void {
 }
 
 function actionsKey(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     actionsOpen.value = false
@@ -250,14 +266,63 @@ function actionsKey(event: KeyboardEvent): void {
   buttons[next]?.focus()
 }
 
-function performAction(kind: 'tea' | 'book' | 'curtain' | 'art' | 'yarn'): void {
+function performAction(kind: NestObjectId | 'book'): void {
   stopMoving()
   actionsOpen.value = false
   if (walking.value) {
-    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', yarn: 'yarn' } as const
+    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', yarn: 'yarn', cat: 'cat', fire: 'fire' } as const
     scene?.visit(destination[kind])
   }
   scene?.activate(kind)
+  canvasRef.value?.focus({ preventScroll: true })
+}
+
+function recordInteraction(interaction: NestState['interaction']): void {
+  if (!interaction || interaction.revision === lastInteractionRevision) return
+  lastInteractionRevision = interaction.revision
+  const object = getNestObject(interaction.kind)
+  if (!object) return
+  latestObject.value = object
+  if (!discoveredObjects.value.includes(object.id)) {
+    discoveredObjects.value = [...discoveredObjects.value, object.id]
+    discoveriesStored.value = safeStorage.set(OBJECT_DISCOVERIES_KEY, JSON.stringify(discoveredObjects.value))
+  }
+}
+
+async function openAtlas(id?: NestObjectId): Promise<void> {
+  if (!ready.value || busy.value || state.value.bookOpen || atlasOpen.value || atlasLoading.value) return
+  stopMoving()
+  atlasLoading.value = true
+  atlasLoadError.value = false
+  try {
+    if (!NestObjectAtlas.value) NestObjectAtlas.value = (await import('@/components/NestObjectAtlas.vue')).default
+  } catch {
+    atlasLoadError.value = true
+    return
+  } finally { atlasLoading.value = false }
+  if (disposed || !ready.value || busy.value || state.value.bookOpen) return
+  actionsOpen.value = false
+  atlasInitialId.value = id
+  resumeAfterAtlas = scene?.isRunning() ?? false
+  scene?.stop()
+  atlasOpen.value = true
+}
+
+async function closeAtlas(): Promise<void> {
+  atlasOpen.value = false
+  await nextTick()
+  if (disposed) return
+  if (resumeAfterAtlas && ready.value) scene?.start()
+  resumeAfterAtlas = false
+}
+
+async function visitAtlasObject(id: NestObjectId): Promise<void> {
+  await closeAtlas()
+  if (disposed || !ready.value || !scene) return
+  const destination = { tea: 'table', curtain: 'window', art: 'art', yarn: 'yarn', cat: 'cat', fire: 'fire' } as const
+  stopMoving()
+  scene.visit(destination[id])
+  scene.activate(id)
   canvasRef.value?.focus({ preventScroll: true })
 }
 
@@ -268,6 +333,8 @@ function resize(): void {
 
 async function initialize(): Promise<void> {
   stopMoving()
+  lastInteractionRevision = 0
+  latestObject.value = undefined
   ready.value = false
   error.value = false
   dragging.value = false
@@ -286,6 +353,7 @@ async function initialize(): Promise<void> {
       (next) => {
         if (next.bookOpen && !state.value.bookOpen) {
           stopMoving(); actionsOpen.value = false
+          latestObject.value = undefined
           activeShelfBook.value = getShelfBook(next.shelfBookId)?.id ?? next.journalSection
           shelfSwitching.value = false
         }
@@ -293,6 +361,7 @@ async function initialize(): Promise<void> {
         if ((next.phase === 'entering' || next.phase === 'leaving' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
+        recordInteraction(next.interaction)
       },
       { autoConfig: true, adaptivePerformance: true },
     )
@@ -336,7 +405,7 @@ function cancelPointer(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value) return
   if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
     event.preventDefault()
     heldKeys.add(event.code)
@@ -366,7 +435,7 @@ function onKeyUp(event: KeyboardEvent): void {
 }
 
 function onPageKey(event: KeyboardEvent): void {
-  if (state.value.bookOpen) return
+  if (state.value.bookOpen || atlasOpen.value) return
   if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
   if (actionsOpen.value) return
   if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
@@ -449,6 +518,10 @@ onBeforeUnmount(() => {
         @blur="releaseKeys"
         @webglcontextlost="contextLost"
       ></canvas>
+      <aside v-if="ready && inside && latestObject && !state.bookOpen && !atlasOpen && !busy" class="object-note" aria-label="物件的小故事">
+        <button type="button" class="object-note-read" :aria-label="`读读${latestObject.title}的故事`" @click="openAtlas(latestObject.id)"><small>小窝物件图鉴</small><span>{{ latestObject.title }}<span aria-hidden="true"> ↗</span></span></button>
+        <button type="button" class="object-note-dismiss" aria-label="收起故事提示" @click="latestObject = undefined"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+      </aside>
       <div v-if="!ready" class="scene-state" :role="error ? 'alert' : 'status'">
         <template v-if="error">
           <p>小窝暂时未能打开</p>
@@ -470,6 +543,7 @@ onBeforeUnmount(() => {
     <div v-if="ready && inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
       <button
         ref="actionsButton"
+        data-object-atlas-trigger
         class="nest-icon actions-toggle"
         type="button"
         aria-label="更多互动"
@@ -482,6 +556,10 @@ onBeforeUnmount(() => {
         <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
       </button>
       <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
+        <button type="button" :disabled="atlasLoading" @click="openAtlas()">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
+          <span>{{ atlasLoading ? '正在翻开图鉴…' : `物件图鉴 · ${discoveredObjects.length}/6` }}</span>
+        </button>
         <button type="button" @click="performAction('tea')">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tea" /></svg>
           <span>喝杯热茶</span>
@@ -595,16 +673,28 @@ onBeforeUnmount(() => {
       <span v-if="state.hovered" class="object-label">{{ labels[state.hovered] }}</span>
     </footer>
     <div class="nest-feedback" role="status" aria-live="polite" aria-atomic="true">
-      <span v-if="ready && state.feedback">{{ state.feedback }}</span>
+      <span v-if="atlasLoadError">图鉴暂时未能打开，请刷新后重试</span>
+      <span v-else-if="ready && state.feedback">{{ state.feedback }}</span>
     </div>
     <template v-if="state.bookOpen && !shelfSwitching">
       <NestReadingBook v-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
       <NestJournal v-else :initial-book="activeShelfBook as JournalBook" @choose="switchShelfBook" @close="closeJournal" />
     </template>
+    <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />
   </div>
 </template>
 
 <style scoped>
+.object-note { position: absolute; top: 16px; right: 16px; z-index: 3; display: flex; max-width: calc(100% - 32px); border: 1px solid #e2e7ce33; border-radius: 5px; color: #eeedde; background: #24362ee8; box-shadow: 0 8px 24px #091a1326; }
+.object-note button { border: 0; background: transparent; color: inherit; cursor: pointer; min-height: 44px; }
+.object-note-read { display: grid; gap: 3px; padding: 10px 13px; text-align: left; font: 13px/1.4 'Songti SC', SimSun, serif; }
+.object-note-read small { color: #bec9b5; font-size: 10px; line-height: 1.4; }
+.object-note-dismiss { display: grid; place-items: center; min-width: 44px; padding: 8px; border-left: 1px solid #e2e7ce19 !important; }
+.object-note button:focus-visible { outline: 2px solid #c3e1cb; outline-offset: 2px; }
+.object-note button:hover { background: #f3f0dc12; }
+.is-walk .object-note { top: calc(max(20px, env(safe-area-inset-top)) + 88px); right: max(18px, env(safe-area-inset-right)); }
+@media (max-height: 539px) { .object-note { top: 8px; right: 8px; }.object-note-read { padding-block: 6px; } }
+@media (max-height: 539px) and (min-width: 480px) { .is-walk .object-note { top: calc(max(12px, env(safe-area-inset-top)) + 72px); } }
 .nest-page {
   --nest-surface: rgba(19, 29, 31, 0.75);
   position: relative;
@@ -1102,7 +1192,7 @@ onBeforeUnmount(() => {
   .tool-divider { display: none; }
   .is-walk .nest-controls { flex-direction: column; gap: 6px; }
   .room-actions { bottom: 174px; right: max(18px, env(safe-area-inset-right)); }
-  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(468px, calc(100vw - 36px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(504px, calc(100vw - 36px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }
   .actions-panel button svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 86px); }

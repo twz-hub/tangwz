@@ -1,8 +1,21 @@
 # Project TODO
 
-Status checked: 2026-11-29 (Asia/Shanghai)
+Status checked: 2026-12-01 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+当前本地书架已扩充为 16 本、13 本原创共 48 章／篇，并加入六件物件的图鉴。本轮尚未部署，生产仍为 Pages `3db46d10`（源 `0d13abb`）。下方旧批次的 15 本与已通过检查均保留为对应日期的历史证据。
+
+## Nest seasons and object atlas (2026-12-01)
+
+- [x] 加入《十二个月的窗》及当月阅读入口。
+  - Implementation: `twelve-windows` 占用第三层原空槽，旧册与三本私密册位置不变；新增 `month-01` 至 `month-12` 十二篇原创随笔。封面按访客本地月份推荐，可直接进入当月正文；目录、独立书签、续读与共享阅读设置沿用现有流程。
+- [x] 加入六件物件图鉴及实际互动后的发现进度。
+  - Implementation: 茶杯、窗帘、壁炉、挂画、麦麦、毛线球各附 30–80 字故事，可从更多互动或互动后的提示进入。仅场景完成互动并回传新 revision 后标记发现，浏览图鉴不计入；图鉴操作按钮前往对应站位并互动。本机 `tangwz:nest-object-discoveries` 保存进度，坏数据或禁用存储不阻止体验；图鉴暂停／恢复场景，首次加载失败仍可继续操作房间。
+- [x] 完成本轮实体书、图鉴与阅读布局的本地定向验收。
+  - Evidence: Ego 实际点击 16/16 本实体书；图鉴在 1440×900、375×812、320×568、812×375 检查布局，完成六件物件访问、键盘操作、焦点／滚动／inert 恢复、页头点击及 Axe 0 违规。最后 CSS 后四尺寸封面 `scrollHeight-clientHeight` 均为 0，正文书签 offset 100 保持可见；正常动效阅读渲染计数 48→48、图鉴 58→58，关闭后恢复。真实挂画点击切换到 artIndex 2，禁存储时仍保留本次会话的两件发现并显示相应提示；离页停场景、inert／overflow 清理通过，errors／unexpected 均为空。证据与截图 `.tmp/nest-seasons-20261201/`，最后复验为 `reading-motion-final.json`。完整 `npm run check` 尚待完成，此项不代表全量浏览器套件通过。
+- [ ] 完成完整工程检查，发布本轮 Pages 并复验线上版本。
+  - Status: 本轮尚未发布；生产当前仍为 `3db46d10`。待最终检查通过后登记确切源提交、构建与部署版本、线上结果和回滚目标；不将历史通过记录算作本轮结果。本批功能仅前端，无需 Worker／D1 迁移。
 
 ## Nest interaction follow-up (2026-11-29)
 

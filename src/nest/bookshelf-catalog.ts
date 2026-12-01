@@ -3,12 +3,13 @@ import type { JournalBook } from '../lib/nest-journal.ts'
 export type ReadingBookId =
   | 'star-post' | 'rain-house' | 'night-train' | 'sea-letter' | 'garden-lamp' | 'cloud-tailor'
   | 'spring-notes' | 'summer-tide' | 'autumn-pages' | 'winter-window' | 'ordinary-days' | 'words-for-you'
+  | 'twelve-windows'
 export type ShelfBookId = JournalBook | ReadingBookId
 
 export interface ShelfBook {
   id: ShelfBookId
   title: string
-  kind: 'journal' | 'story' | 'poetry'
+  kind: 'journal' | 'story' | 'poetry' | 'essay'
   color: string
 }
 
@@ -28,12 +29,13 @@ export const SHELF_BOOKS: readonly ShelfBook[] = [
   { id: 'winter-window', title: '冬日窗前', kind: 'poetry', color: '#b4bfca' },
   { id: 'ordinary-days', title: '平常日子的光', kind: 'poetry', color: '#b4b18e' },
   { id: 'words-for-you', title: '写给你的短句', kind: 'poetry', color: '#ab8f9d' },
+  { id: 'twelve-windows', title: '十二个月的窗', kind: 'essay', color: '#b1ac8d' },
 ]
 
 const shelfRows: readonly (readonly (ShelfBookId | undefined)[])[] = [
   ['star-post', 'rain-house', 'diary', 'night-train', 'sea-letter', 'garden-lamp'],
   ['cloud-tailor', 'daily', 'spring-notes', 'summer-tide'],
-  ['autumn-pages', 'winter-window', undefined, 'album', 'ordinary-days', 'words-for-you'],
+  ['autumn-pages', 'winter-window', 'twelve-windows', 'album', 'ordinary-days', 'words-for-you'],
 ]
 
 export function getShelfBook(value: unknown): ShelfBook | undefined {

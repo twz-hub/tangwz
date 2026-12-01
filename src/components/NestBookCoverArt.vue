@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { SHELF_BOOKS } from '@/nest/bookshelf-catalog'
 
 const props = withDefaults(defineProps<{
-  kind: 'story' | 'poetry' | 'diary' | 'daily' | 'album'
+  kind: 'story' | 'poetry' | 'essay' | 'diary' | 'daily' | 'album'
   title: string
   subtitle?: string
   compact?: boolean
@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{
 const collection = computed(() => ({
   story: { label: '睡前故事', edition: 'STORIES' },
   poetry: { label: '四季诗笺', edition: 'POEMS' },
+  essay: { label: '四季随笔', edition: 'TWELVE MONTHS' },
   diary: { label: '我们的记录', edition: 'JOURNAL' },
   daily: { label: '日常收藏', edition: 'EVERYDAY' },
   album: { label: '光阴留影', edition: 'PHOTOGRAPHS' },
@@ -103,6 +104,14 @@ const artwork = computed(() => SHELF_BOOKS.find((book) => book.title === props.t
           <path class="art-paper" d="M76 26h114v54H76Z" />
           <path class="art-line" d="M91 42h79M91 54h62M91 66h38M47 102h100" />
           <path class="art-paper" d="m164 80-17 20V80Z" />
+        </template>
+        <template v-else-if="kind === 'essay'">
+          <path class="art-wash" d="M25 16h190v107H25Z" />
+          <path class="art-solid" d="M42 10h156v110H42Z" />
+          <path class="art-paper" d="M50 18h140v94H50Z" />
+          <path class="art-wash" d="M50 81c22-20 39 4 60-8s43-18 80 2v37H50Z" />
+          <circle class="art-solid" cx="67" cy="32" r="6" />
+          <path class="art-line" d="M85 18v94m35-94v94m35-94v94M50 49h140M50 80h140M31 120h178M100 66c-8-1-12-6-11-11 8 0 12 4 11 11Zm0 0v10m68-17v11m-5-5h10m-5-5 8 8m-8-8 8-8" />
         </template>
         <template v-else-if="kind === 'poetry'">
           <circle class="art-wash" cx="142" cy="56" r="42" />

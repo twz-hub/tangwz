@@ -5,7 +5,7 @@ import { getReadingBook, parseReadingBookmark, readingBookmarkKey, readingBooks 
 
 test('every non-journal shelf book resolves to its own complete original reading content', () => {
   const catalogue = SHELF_BOOKS.filter((book) => book.kind !== 'journal')
-  assert.equal(catalogue.length, 12)
+  assert.equal(catalogue.length, 13)
   assert.equal(readingBooks.length, catalogue.length)
   assert.equal(new Set(readingBooks.map((book) => book.id)).size, readingBooks.length)
   const contents = new Set()
@@ -16,7 +16,7 @@ test('every non-journal shelf book resolves to its own complete original reading
     assert.equal(book.title, item.title)
     assert.equal(book.kind, item.kind)
     assert.equal(book.color, item.color)
-    assert.equal(book.chapters.length, 3)
+    assert.equal(book.chapters.length, book.id === 'twelve-windows' ? 12 : 3)
     for (const chapter of book.chapters) {
       assert.ok(chapter.title.trim())
       assert.ok(chapter.content.trim().length >= 120)
@@ -26,7 +26,7 @@ test('every non-journal shelf book resolves to its own complete original reading
       chapterIds.add(chapter.id)
     }
   }
-  assert.equal(contents.size, 36)
+  assert.equal(contents.size, 48)
   assert.equal(getReadingBook('diary'), undefined)
   assert.equal(getReadingBook('missing'), undefined)
 })
@@ -36,8 +36,18 @@ test('bookmarks keep chapter and page separate for every physical book', () => {
   const data = { chapter: book.chapters[1].id, page: 4 }
   assert.deepEqual(parseReadingBookmark(book, JSON.stringify(data)), data)
   assert.equal(parseReadingBookmark(getReadingBook('rain-house'), JSON.stringify(data)), null)
-  assert.equal(new Set(readingBooks.map((book) => readingBookmarkKey(book.id))).size, 12)
+  assert.equal(new Set(readingBooks.map((book) => readingBookmarkKey(book.id))).size, 13)
   assert.equal(getShelfBook(book.id).kind, 'story')
+})
+
+test('the seasonal volume has one stable chapter for every month and keeps an independent bookmark', () => {
+  const book = getReadingBook('twelve-windows')
+  assert.equal(book.kind, 'essay')
+  assert.deepEqual(book.chapters.map(chapter => chapter.id), Array.from({ length: 12 }, (_, index) => `month-${String(index + 1).padStart(2, '0')}`))
+  assert.equal(readingBookmarkKey(book.id), 'tangwz:nest-reading:twelve-windows')
+  const bookmark = { chapter: 'month-12', page: 2, offset: 150 }
+  assert.deepEqual(parseReadingBookmark(book, JSON.stringify(bookmark)), bookmark)
+  assert.equal(parseReadingBookmark(getReadingBook('winter-window'), JSON.stringify(bookmark)), null)
 })
 
 test('corrupt or stale reading bookmarks reset without preventing a book from opening', () => {

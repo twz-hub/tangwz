@@ -498,7 +498,7 @@ test.describe('Nest private bookshelf', () => {
     await expect(dialog.getByRole('region', { name: '书页目录', exact: true })).toBeVisible()
     await expect(dialog.getByRole('button', { name: /一页旧日记/ })).toBeVisible()
     await dialog.getByRole('button', { name: '换一本', exact: true }).click()
-    await expect(dialog.getByRole('navigation', { name: '书本', exact: true }).getByRole('button')).toHaveCount(15)
+    await expect(dialog.getByRole('navigation', { name: '书本', exact: true }).locator('[data-shelf-book]')).toHaveCount(16)
     await dialog.locator('[data-shelf-book="daily"]').click()
     await expect(dialog.locator('.book-cover h3')).toHaveText('日常碎片')
     await expect(dialog.getByRole('button', { name: '目录', exact: true })).toHaveCount(0)
@@ -522,7 +522,7 @@ test.describe('Nest private bookshelf', () => {
     const privateBook = await openBookshelf(page)
     await expect(privateBook.getByLabel('情侣口令', { exact: true })).toBeVisible()
     await privateBook.getByRole('button', { name: '换一本', exact: true }).click()
-    await expect(privateBook.locator('.shelf-picker button')).toHaveCount(15)
+    await expect(privateBook.locator('[data-shelf-book]')).toHaveCount(16)
     await privateBook.locator('[data-shelf-book="star-post"]').click()
 
     const star = page.getByRole('dialog', { name: '阅读《星星收件处》', exact: true })

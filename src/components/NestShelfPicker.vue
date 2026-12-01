@@ -9,7 +9,7 @@ const emit = defineEmits<{ choose: [id: ShelfBookId] }>()
 const picker = ref<HTMLElement | null>(null)
 const filters = [
   { id: 'all', label: '全部' }, { id: 'story', label: '故事' },
-  { id: 'poetry', label: '诗笺' }, { id: 'journal', label: '记录' },
+  { id: 'poetry', label: '诗笺' }, { id: 'essay', label: '四季' }, { id: 'journal', label: '记录' },
 ] as const
 const filter = ref<typeof filters[number]['id']>('all')
 const visibleBooks = computed(() => SHELF_BOOKS.filter((book) => filter.value === 'all' || book.kind === filter.value))
@@ -52,7 +52,7 @@ watch(filter, () => {
       <div class="picker-heading-title"><span>书架藏书</span><small aria-live="polite">{{ visibleBooks.length }} 本 · 慢慢读</small></div>
       <div class="picker-controls">
         <div class="picker-filters" role="group" aria-label="藏书分类"><button v-for="item in filters" :key="item.id" type="button" :data-shelf-filter="item.id" :aria-pressed="filter === item.id" :disabled="busy" @click="filter = item.id">{{ item.label }}</button></div>
-        <button class="picker-random" data-shelf-random type="button" :disabled="busy || !randomBooks.length" :title="filter === 'journal' ? '随机挑选仅限原创故事与诗笺' : '从当前分类中挑选另一本原创读物'" @click="chooseRandomBook">随手抽一本<span aria-hidden="true">↗</span></button>
+        <button class="picker-random" data-shelf-random type="button" :disabled="busy || !randomBooks.length" :title="filter === 'journal' ? '随机挑选仅限原创读物' : !randomBooks.length ? '当前分类没有其他读物了' : '从当前分类中挑选另一本原创读物'" @click="chooseRandomBook">随手抽一本<span aria-hidden="true">↗</span></button>
       </div>
     </div>
     <div class="picker-books">

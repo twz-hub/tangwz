@@ -28,6 +28,7 @@ export interface NestState {
   curtainsOpen: boolean
   gardenLightsOn: boolean
   lying: boolean
+  interaction?: { kind: NestInteraction; revision: number }
 }
 
 const TV_CHANNELS = [
@@ -116,6 +117,7 @@ export class NestScene {
   private catShadowBaseline = { scale: 1, tail: 0, attention: 0 }
   private fireIntensity = 1 // 壁炉火焰强度倍数，多次添加火时会增加
   private bookOpen = false
+  private interaction: NestState['interaction']
   private journalSection: 'diary' | 'daily' | 'album' = 'diary'
   private shelfBookId: ShelfBookId = 'diary'
   private curtainsOpen = true
@@ -343,7 +345,7 @@ export class NestScene {
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
-      gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying,
+      gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
     })
   }
 
@@ -708,6 +710,7 @@ activate(kind: NestInteraction): void {
     if (kind === 'tea') this.feedback = '茶还是温热的'
     if (kind === 'book') this.feedback = this.bookOpen ? `翻开《${getShelfBook(this.shelfBookId)?.title ?? '我们的日记'}》` : '把书轻轻合上'
     if (kind === 'curtain') this.feedback = this.curtainsOpen ? '月光透进来了' : '留一室温柔的灯光'
+    this.interaction = { kind, revision: (this.interaction?.revision ?? 0) + 1 }
     this.feedbackTime = 2.8
     this.emitState()
     this.requestRender()

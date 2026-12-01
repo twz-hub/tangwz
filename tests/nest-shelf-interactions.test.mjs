@@ -41,6 +41,7 @@ function component(t, name, initialProps = {}, options = {}) {
   }
   vm.runInNewContext(scripts.get(name), {
     module, exports: module.exports,
+    Date: options.Date ?? Date,
     require(id) {
       if (id.endsWith('.vue')) return {}
       assert.ok(id in imports, `Unexpected dependency: ${id}`)
@@ -62,22 +63,22 @@ function escape(overrides = {}) {
   return { key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {}, ...overrides }
 }
 
-test('shelf categories expose all 15 books and the distinct six/six/three groups without selecting a book', t => {
+test('shelf categories expose all 16 books and the distinct six/six/one/three groups without selecting a book', t => {
   const { state, events } = component(t, 'NestShelfPicker', { selected: 'diary' })
-  assert.equal(state.visibleBooks.value.length, 15)
-  for (const [kind, count] of [['story', 6], ['poetry', 6], ['journal', 3]]) {
+  assert.equal(state.visibleBooks.value.length, 16)
+  for (const [kind, count] of [['story', 6], ['poetry', 6], ['essay', 1], ['journal', 3]]) {
     state.filter.value = kind
     assert.equal(state.visibleBooks.value.length, count)
     assert.ok(state.visibleBooks.value.every(book => book.kind === kind))
   }
   state.filter.value = 'all'
-  assert.equal(state.visibleBooks.value.length, 15)
+  assert.equal(state.visibleBooks.value.length, 16)
   assert.deepEqual(events, [])
 })
 
 test('random choice covers the filtered originals while excluding private books and the current book', t => {
   const { state, props, events, random } = component(t, 'NestShelfPicker', { selected: 'star-post' })
-  for (const category of ['all', 'story', 'poetry']) {
+  for (const category of ['all', 'story', 'poetry', 'essay']) {
     state.filter.value = category
     const expected = catalogue.SHELF_BOOKS.filter(book => book.kind !== 'journal' && book.id !== props.selected && (category === 'all' || book.kind === category))
     events.length = 0
@@ -94,7 +95,13 @@ test('random choice covers the filtered originals while excluding private books 
   assert.deepEqual(events, [], 'Private records cannot be opened randomly')
   state.filter.value = 'all'
   props.selected = 'diary'
-  assert.equal(state.randomBooks.value.length, 12, 'A private current book does not remove any original candidate')
+  assert.equal(state.randomBooks.value.length, 13, 'A private current book does not remove any original candidate')
+  state.filter.value = 'essay'
+  props.selected = 'twelve-windows'
+  events.length = 0
+  assert.equal(state.randomBooks.value.length, 0, 'The sole seasonal book cannot be randomly selected again')
+  state.chooseRandomBook()
+  assert.deepEqual(events, [])
 })
 
 test('busy state blocks manual and random selection, and filtered-out or invalid ids never emit', t => {
@@ -241,4 +248,33 @@ test('a saved chapter is marked and located from the cover while a fresh book st
   fresh.state.showContents()
   assert.equal(fresh.state.contentsPage.value, 0)
   assert.equal(fresh.state.currentChapterId.value, undefined)
+})
+
+test('monthly recommendation opens each local calendar month without discarding a different saved chapter first', async t => {
+  let localMonth = 11
+  class CalendarDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [2026, localMonth, 1, 12])) }
+  }
+  const { state, writes, events } = component(t, 'NestReadingBook', { bookId: 'twelve-windows' }, {
+    Date: CalendarDate,
+    bookmark: JSON.stringify({ chapter: 'month-06', page: 3, offset: 120 }),
+  })
+  assert.equal(state.monthChapter.value.id, 'month-12')
+  assert.equal(state.bookmarkedChapter.value.id, 'month-06')
+  assert.equal(writes.length, 0, 'Showing the recommendation must not overwrite the last reading position')
+  state.resume()
+  assert.equal(state.chapterIndex.value, 5)
+  assert.equal(state.initialOffset.value, 120)
+  for (localMonth = 0; localMonth < 12; localMonth++) {
+    state.openMonth()
+    assert.equal(state.chapterIndex.value, localMonth)
+    assert.equal(state.initialPage.value, 0)
+    assert.equal(state.initialOffset.value, undefined)
+    assert.equal(state.mode.value, 'reading')
+    state.showContents()
+    state.contentsHeight.value = 230
+    await vue.nextTick()
+    assert.equal(state.contents.value[0].id, `month-${String(localMonth + 1).padStart(2, '0')}`)
+  }
+  assert.deepEqual(events, [])
 })
