@@ -115,8 +115,10 @@ test('erasing a saved local answer remains erased after locking; a closed cover 
   assert.equal(intercepted, false); assert.equal(state.answerConfirm.value, false)
   await state.save(true); assert.equal(creates.length, 0)
   state.isOpen.value = true; state.form.value.content = ''; state.lock()
-  assert.equal(JSON.parse(options.storage.get('tangwz:nest-answer:tangwz:thank-you')).input.content, '')
-  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions(); state.openQuestion('thank-you')
+  assert.equal(options.storage.has('tangwz:nest-answer:tangwz:thank-you'), false)
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions()
+  assert.equal(state.savedAnswers.value.includes('thank-you'), false)
+  state.openQuestion('thank-you')
   assert.equal(state.form.value.content, '')
 })
 

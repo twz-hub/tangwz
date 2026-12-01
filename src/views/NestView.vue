@@ -521,7 +521,7 @@ onBeforeUnmount(() => {
           </select>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.chevron" /></svg>
         </div>
-        <p v-else>电台来信 · {{ broadcast(houseChannel(visitTime, state.curtainsOpen), stationSeed)[0] }}</p>
+        <p v-else><span class="station-prefix">电台来信 · </span>{{ broadcast(houseChannel(visitTime, state.curtainsOpen), stationSeed)[0] }}</p>
       </div>
       <div class="nest-top-tools">
         <button class="nest-icon" type="button" aria-label="打开书架" :disabled="!ready || busy" @click="openJournal">
@@ -1212,6 +1212,10 @@ onBeforeUnmount(() => {
   .interaction-row { max-width: min(100%, 228px); flex-wrap: wrap; justify-content: center; }
   .is-walk .interaction-row { max-width: min(100%, 238px); }
   .tool-divider { display: none; }
+}
+
+@media (max-width: 360px) {
+  .station-prefix { display: none; }
 }
 
 @media (max-height: 650px) {
