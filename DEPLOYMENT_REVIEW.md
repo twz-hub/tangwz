@@ -1,3 +1,16 @@
+# 2026-12-01 四季随笔与小窝物件图鉴上线
+
+- 用户“启动！”确认本批《十二个月的窗》与物件图鉴，沿用此前“测试，没问题再上线”的发布授权。新增第 16 本实体书，原三本私密册及旧书位置保留；13 本原创读物共 48 章／篇，当月封面入口按访客本地月份选择。六件物件图鉴通过实际场景互动记录本机发现，浏览图鉴不算发现，禁用存储仍可在会话内体验。
+- 发布源 `fb425a891fc33282baec0634286968694be8d281`，构建 ID `fb425a891fc3.20261201123010`，官网入口 `index-DqIH6YOh.js`。Pages 项目 `tangwz`／生产分支 `main`，部署 `0ff8a865-9891-4bd3-ad08-512507bf9071`。源码提交后运行最终 `npm run check`，上传同一份 `site-dist`；工程检查为 232/232，API／Pages／前端类型、生产构建、52 个资源引用完整性（缺失／孤儿 0）和性能预算全部通过。
+- 本地 Ego 单页串行完成 16/16 本实体书点击；1440×900、375×812、320×568、812×375 的封面、正文与图鉴布局、六物件访问、键盘／焦点／滚动／inert 恢复、页头点击和 Axe 0 违规。最后 CSS 后四尺寸封面无需内部滚动，正文 offset 100 保持可见；正常动效阅读渲染计数 48→48、图鉴 58→58，关闭后恢复，属于调度检查。真实挂画点击、禁存储会话发现、离页停场景与清理通过，错误及意外请求为空。
+- 原场景本地收尾回归：庭院／室内在 1440×900、320×568、812×375 共六视图无溢出且画布非空，压缩截图已目检。缩放 ratio 0.9、缩小／还原、电视／灯光通过；正常动效阅读渲染计数 59→59、关闭 60→93，CDP 原生双指缩放半径 18.09→13.03 且未误开书。离页 `disposed=true/running=false`、inert／滚动恢复、errors／unexpected 为空。Ego TaskSpace 17 已结束，Vite 已停止。
+- 浏览器 spec 独立 TypeScript 检查通过。首次独立命令缺少导入配置，补齐 `allowImportingTsExtensions` 与 `vite/client` 后通过，没有为此修改代码；未将首次命令失败当作应用缺陷。
+- 官网 24/24 个 JS/CSS 的 SHA-256 与发布产物一致，3 项匿名 API 检查通过；`test:pages` 的 8 条路由／404、HEAD、元数据和安全头通过。当前没有 published 文章样本，未把文章正文验证记为已执行。
+- 官网 Ego 四尺寸封面 overflow 0、正文无裁切；分类 16/6/6/1/3、month-12 直达、offset 242 续读、目录定位和当前随笔分类无候选时禁用随机通过。三本私密册均保持锁定且没有私密 API 请求。图鉴四尺寸浏览不计发现，六件物件逐一到达正确站位并记录至 6/6；故事提示、键盘循环／Escape 回焦、Axe 0 违规、关闭与离页清理通过，errors／blocked 为空，仅访问真实匿名公开 GET。
+- 中途菜单定位等待和错误的 `mode='orbit'` 假设导致的脚本失败记录保留；补充菜单可见条件、按实际 `walk/overview` 模式检查后重跑通过，没有据此修复应用或重发构建。
+- 回滚目标为发布前核对的 Pages `3db46d10-6511-4249-a183-3f4b390327fd`（源 `0d13abb`）。仅发布 Pages（含原有 Functions），没有改变 Worker／D1 或执行迁移。已有无关修改 `docs/OPERATIONS.md`、`scripts/visual-ego-core.mjs` 和未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 保留，未随发布源提交。
+- 验收边界：未运行完整 headless Playwright、未重录六机位基线、未做实体手机检查。证据 `.tmp/nest-seasons-20261201/`：`physical-results.json`、`reading-results.json`、`reading-motion-final.json`、`atlas-layouts.json`、`atlas-final-results.json`、`scene-results.json`、`deployments-before.json`、`deployments-after.json`、`assets-verification.json`、`live-reader-results.json`、`live-atlas-final.json`、`live-cleanup.json` 及截图。
+
 # 2026-11-29 小窝互动优化上线
 
 - 用户授权“增加一些交互内容，然后测试，没问题再上线”。本批次只需 Pages，新增分类／随机选书、当前章节目录定位、三幅挂画轮换和毛线逗猫入口；修复同册阅读重置、Escape 焦点、摇杆第二指接管和离开画布旧拾取。

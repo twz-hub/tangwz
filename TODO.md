@@ -4,7 +4,7 @@ Status checked: 2026-12-01 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-当前本地书架已扩充为 16 本、13 本原创共 48 章／篇，并加入六件物件的图鉴。本轮尚未部署，生产仍为 Pages `3db46d10`（源 `0d13abb`）。下方旧批次的 15 本与已通过检查均保留为对应日期的历史证据。
+当前生产 Pages `0ff8a865`（源 `fb425a8`）已包含 16 本实体书、13 本原创共 48 章／篇和六件物件图鉴。232/232 工程检查、线上资源／API／Pages 检查及 Ego 官网四尺寸阅读／图鉴、六物件发现和退出清理复验通过。下方旧批次的 15 本与已通过检查均保留为对应日期的历史证据。
 
 ## Nest seasons and object atlas (2026-12-01)
 
@@ -13,9 +13,13 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 加入六件物件图鉴及实际互动后的发现进度。
   - Implementation: 茶杯、窗帘、壁炉、挂画、麦麦、毛线球各附 30–80 字故事，可从更多互动或互动后的提示进入。仅场景完成互动并回传新 revision 后标记发现，浏览图鉴不计入；图鉴操作按钮前往对应站位并互动。本机 `tangwz:nest-object-discoveries` 保存进度，坏数据或禁用存储不阻止体验；图鉴暂停／恢复场景，首次加载失败仍可继续操作房间。
 - [x] 完成本轮实体书、图鉴与阅读布局的本地定向验收。
-  - Evidence: Ego 实际点击 16/16 本实体书；图鉴在 1440×900、375×812、320×568、812×375 检查布局，完成六件物件访问、键盘操作、焦点／滚动／inert 恢复、页头点击及 Axe 0 违规。最后 CSS 后四尺寸封面 `scrollHeight-clientHeight` 均为 0，正文书签 offset 100 保持可见；正常动效阅读渲染计数 48→48、图鉴 58→58，关闭后恢复。真实挂画点击切换到 artIndex 2，禁存储时仍保留本次会话的两件发现并显示相应提示；离页停场景、inert／overflow 清理通过，errors／unexpected 均为空。证据与截图 `.tmp/nest-seasons-20261201/`，最后复验为 `reading-motion-final.json`。完整 `npm run check` 尚待完成，此项不代表全量浏览器套件通过。
-- [ ] 完成完整工程检查，发布本轮 Pages 并复验线上版本。
-  - Status: 本轮尚未发布；生产当前仍为 `3db46d10`。待最终检查通过后登记确切源提交、构建与部署版本、线上结果和回滚目标；不将历史通过记录算作本轮结果。本批功能仅前端，无需 Worker／D1 迁移。
+  - Evidence: Ego 实际点击 16/16 本实体书；图鉴在 1440×900、375×812、320×568、812×375 检查布局，完成六件物件访问、键盘操作、焦点／滚动／inert 恢复、页头点击及 Axe 0 违规。最后 CSS 后四尺寸封面 `scrollHeight-clientHeight` 均为 0，正文书签 offset 100 保持可见；正常动效阅读渲染计数 48→48、图鉴 58→58，关闭后恢复。真实挂画点击切换到 artIndex 2，禁存储时仍保留本次会话的两件发现并显示相应提示；离页停场景、inert／overflow 清理通过，errors／unexpected 均为空。证据与截图 `.tmp/nest-seasons-20261201/`，最后复验为 `reading-motion-final.json`。本地定向检查不代表全量浏览器套件或实体手机测试通过。
+- [x] 完成完整工程检查，发布本轮 Pages 并复验线上版本。
+  - Validation: 源码提交后的最终 `npm run check` 232/232、API／Pages／前端类型、生产构建、52 个资源引用完整性（缺失／孤儿 0）与性能预算全部通过；浏览器 spec 独立 TypeScript 检查通过。
+  - Release: 源 `fb425a891fc33282baec0634286968694be8d281`，构建 `fb425a891fc3.20261201123010`，Pages `main` 生产部署 `0ff8a865-9891-4bd3-ad08-512507bf9071`；回滚目标 `3db46d10-6511-4249-a183-3f4b390327fd`。线上 24/24 JS/CSS 哈希与产物一致，3 项匿名 API 检查及 `test:pages` 的 8 条路由／404、HEAD、元数据与安全头通过；当前无 published 文章样本。
+  - Live Ego: 四尺寸封面 overflow 为 0、正文无裁切，分类 16/6/6/1/3、month-12 直达、翻页 offset 242 续读、目录定位、当前随笔分类无候选时禁用随机均通过；三本私密册保持锁定且无私密 API 请求。图鉴四尺寸浏览不计发现，六件物件逐一到达对应站位并记为 6/6，故事提示、键盘循环／Escape 回焦、Axe 0 违规、关闭与离页清理通过。errors／blocked 为空，仅访问真实匿名公开 GET。报告 `live-reader-results.json`、`live-atlas-final.json`、`live-cleanup.json`；菜单等待条件与错误模式假设导致的脚本失败记录保留，修正测试后重跑通过，未据此改应用。
+  - Scene regression: 本地庭院／室内在 1440×900、320×568、812×375 共六视图无溢出且画布非空，压缩截图已目检。缩放 ratio 0.9、缩小／还原、电视／灯光通过；正常动效阅读渲染计数 59→59、关闭后 60→93，CDP 原生双指缩放 18.09→13.03 且未误开书；离页 `disposed=true/running=false`，错误／意外请求为空。报告 `scene-results.json`。Ego TaskSpace 17 已结束、Vite 已停止。
+  - Boundary: 仅发布 Pages，Worker／D1 无改变，无关 `docs/OPERATIONS.md`、`scripts/visual-ego-core.mjs` 与 `worker/migrations/0005_auth_rate_limit.sql` 保留；未运行完整 headless 或真机检查。完整版本与验证边界见 `DEPLOYMENT_REVIEW.md`。
 
 ## Nest interaction follow-up (2026-11-29)
 
