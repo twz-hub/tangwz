@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -33,7 +33,7 @@ function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined)
 
 const restoreFilters = restored && (route.fullPath === restored.listPath
   || (!('q' in route.query) && !('tag' in route.query)))
-const posts = ref<PostSummary[]>(restored?.posts ?? [])
+const posts = shallowRef<PostSummary[]>(restored?.posts ?? [])
 const loading = ref(!restored)
 const loadingMore = ref(false)
 const hasMore = ref(restored?.hasMore ?? false)
@@ -158,7 +158,7 @@ async function loadMore(): Promise<void> {
       if (disposed) return
       const existing = new Set(posts.value.map((post) => post.slug))
       const nextPosts = page.posts.filter((post) => !existing.has(post.slug))
-      posts.value.push(...nextPosts)
+      if (nextPosts.length) posts.value = [...posts.value, ...nextPosts]
       // 分页偏移按服务端返回数量前进，避免去重后反复读取重叠页。
       nextOffset += page.posts.length
       // 异常重复页停止自动循环，并保留重试入口，不能把未完成搜索当作无结果。
@@ -193,18 +193,18 @@ const allTags = computed(() => {
     .sort((a, b) => b.count - a.count)
 })
 
+const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
 const filteredPosts = computed(() => {
   const keyword = search.value.trim().toLowerCase()
+  const tag = activeTag.value
+  if (!keyword && !tag) return posts.value
   return posts.value.filter((post) => {
-    if (activeTag.value && !post.tags.split(',').map((t) => t.trim()).includes(activeTag.value)) {
-      return false
+    let entry = searchIndex.get(post)
+    if (!entry) {
+      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
+      searchIndex.set(post, entry)
     }
-    if (!keyword) return true
-    return (
-      post.title.toLowerCase().includes(keyword) ||
-      post.summary.toLowerCase().includes(keyword) ||
-      post.tags.toLowerCase().includes(keyword)
-    )
+    return (!tag || entry.tags.includes(tag)) && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
 
@@ -226,7 +226,9 @@ function formatTags(tags: string): string {
 
 /** 文章作者显示名 */
 function authorName(key: string): string {
-  return key === 'lixq' ? (coupleConfig.names[1] ?? 'Lixq') : (coupleConfig.names[0] ?? 'Tangwz')
+  return key === 'lixq'
+    ? coupleProfile.value?.name2 || coupleConfig.names[1] || 'Lixq'
+    : coupleProfile.value?.name1 || coupleConfig.names[0] || 'Tangwz'
 }
 
 function daysSince(dateStr: string): number {

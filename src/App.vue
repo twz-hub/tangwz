@@ -4,8 +4,6 @@ import { useRoute } from 'vue-router'
 
 import Backdrop from '@/components/Backdrop.vue'
 import ErrorBoundary from '@/components/ErrorBoundary.vue'
-import { loadSiteSettings } from '@/composables/useSiteSettings'
-import { loadCoupleProfile } from '@/composables/useCoupleProfile'
 import { preloadRoute } from '@/router'
 
 const route = useRoute()
@@ -54,13 +52,6 @@ function onLinkIntent(event: Event): void {
   preloadRoute(link.href)
 }
 
-// 系统设置与情侣档案（头像兜底链的两环）在挂载时拉取，全站页面共享
-onMounted(() => {
-  void loadSiteSettings()
-  void loadCoupleProfile()
-  void nextTick(finishNavigation)
-})
-
 // 指针光泽跟随：限制到每帧一次，避免高频 pointermove 触发重复布局计算。
 let pointerFrame: number | undefined
 let pendingPointer: PointerEvent | null = null
@@ -85,6 +76,7 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 onMounted(() => {
+  void nextTick(finishNavigation)
   pointerEffects = window.matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)')
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   window.addEventListener('keydown', onKeyDown)

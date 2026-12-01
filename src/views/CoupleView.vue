@@ -10,7 +10,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
-import { loadCoupleProfile, useCoupleProfile } from '@/composables/useCoupleProfile'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
@@ -67,24 +67,27 @@ const anniversaryText = computed(() => {
   return `${a.getFullYear()}年${a.getMonth() + 1}月${a.getDate()}日`
 })
 
-const daysTogether = computed(() => {
-  const today = new Date(now.value)
-  today.setHours(0, 0, 0, 0)
-  const a = new Date(anniversary.value)
-  a.setHours(0, 0, 0, 0)
-  const diff = today.getTime() - a.getTime()
-  return Math.max(1, Math.floor(diff / 86_400_000) + 1)
-})
+function calendarDay(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+}
+
+const todayDay = computed(() => calendarDay(now.value))
+const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(anniversary.value) + 1))
 
 /** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
 let daysRafId = 0
 let daysSafetyTimer = 0
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 function animateDaysTo(target: number): void {
   if (target <= 0) return
   cancelAnimationFrame(daysRafId)
   window.clearTimeout(daysSafetyTimer)
+  if (reducedMotion.matches || document.hidden || animatedDays.value === target) {
+    animatedDays.value = target
+    return
+  }
   const from = animatedDays.value
   const duration = 1100
   const start = performance.now()
@@ -114,14 +117,20 @@ function onDaysVisibility(): void {
   }
 }
 
+function onMotionChange(): void {
+  if (reducedMotion.matches) animateDaysTo(daysTogether.value)
+}
+
 onMounted(() => {
   document.addEventListener('visibilitychange', onDaysVisibility)
+  reducedMotion.addEventListener('change', onMotionChange)
 })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(daysRafId)
   window.clearTimeout(daysSafetyTimer)
   document.removeEventListener('visibilitychange', onDaysVisibility)
+  reducedMotion.removeEventListener('change', onMotionChange)
 })
 
 const nextMilestone = computed(() => {
@@ -139,8 +148,7 @@ const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
 
 /** 今日情话：按一年中的第几天轮换，每天固定一句 */
 const todayQuote = computed(() => {
-  const start = new Date(now.value.getFullYear(), 0, 0)
-  const dayOfYear = Math.floor((now.value.getTime() - start.getTime()) / 86_400_000)
+  const dayOfYear = todayDay.value - calendarDay(new Date(now.value.getFullYear(), 0, 1)) + 1
   const list = quotes.value
   return list.length > 0 ? list[dayOfYear % list.length] : ''
 })
@@ -240,8 +248,6 @@ async function loadWishes(): Promise<void> {
 }
 
 onMounted(() => {
-  // 共享副本已在 App 挂载时拉取；此处兜底直开 /love 的场景，loadCoupleProfile 内部自动去重
-  void loadCoupleProfile()
   void loadMoments()
   void loadDates()
   void loadWishes()
@@ -272,7 +278,7 @@ const dateDisplays = computed<DateDisplay[]>(() => {
   const a = anniversary.value
   let annivNext = annualDate(today.getFullYear(), a.getMonth(), a.getDate())
   if (annivNext < today) annivNext = annualDate(today.getFullYear() + 1, a.getMonth(), a.getDate())
-  const annivDays = Math.round((annivNext.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+  const annivDays = calendarDay(annivNext) - todayDay.value
   const anniversaryEntry: DateDisplay = {
     title: '恋爱纪念日',
     date: `${a.getMonth() + 1}月${a.getDate()}日`,
@@ -284,7 +290,7 @@ const dateDisplays = computed<DateDisplay[]>(() => {
       if (item.repeat) {
         let next = annualDate(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
         if (next < today) next = annualDate(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
-        const days = Math.round((next.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+        const days = calendarDay(next) - todayDay.value
         return {
           title: item.title,
           date: `${(m ?? 1)}月${(d ?? 1)}日`,
@@ -293,7 +299,7 @@ const dateDisplays = computed<DateDisplay[]>(() => {
         }
       }
       const target = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-      const days = Math.round((target.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+      const days = calendarDay(target) - todayDay.value
       if (days === 0) {
         return { title: item.title, date: item.date, label: '就是今天！', sortKey: 0 }
       }

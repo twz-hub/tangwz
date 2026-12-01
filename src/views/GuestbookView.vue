@@ -29,6 +29,7 @@ let loadId = 0
 const freshId = ref<number | null>(null)
 
 function onComposerKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     void submit()

@@ -65,5 +65,6 @@ export function applyCoupleProfile(p: CoupleProfile): void {
 }
 
 export function useCoupleProfile() {
+  void loadCoupleProfile()
   return profile
 }

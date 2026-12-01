@@ -30,6 +30,15 @@ const moods: Array<{ id: JournalMood; name: string }> = [
   { id: '', name: '不记心情' }, { id: 'calm', name: '平静' }, { id: 'happy', name: '开心' },
   { id: 'miss', name: '想你' }, { id: 'tired', name: '有点累' }, { id: 'grateful', name: '感恩' },
 ]
+const questions = [
+  { id: 'next-trip', prompt: '今年最想一起去哪里？' },
+  { id: 'small-joy', prompt: '最近哪件小事让你开心了很久？' },
+  { id: 'remember', prompt: '我们哪一个平常的下午，你一直记得？' },
+  { id: 'supper', prompt: '如果今晚一起下厨，你想做什么？' },
+  { id: 'thank-you', prompt: '有哪一句谢谢，你还没来得及说？' },
+  { id: 'next-year', prompt: '想给明年的我们留一句什么话？' },
+] as const
+type Question = typeof questions[number]
 const paths = {
   close: 'M6 6l12 12M18 6 6 18', plus: 'M12 5v14M5 12h14', lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
   photo: 'M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M16 8h.01', edit: 'm4 16 11-11 4 4L8 20H4v-4zM13 7l4 4',
@@ -71,6 +80,11 @@ const isOpen = ref(false)
 const contentsOpen = ref(true)
 const chooserOpen = ref(false)
 const settingsOpen = ref(false)
+const questionsOpen = ref(false)
+const answerCard = ref<Question | null>(null)
+const answerDateChosen = ref(false)
+const answerConfirm = ref(false)
+const savedAnswers = ref<string[]>([])
 const readingPreferences = useNestReadingPreferences()
 const memoryIndexOpen = ref(false)
 const memoryReturnToReader = ref(false)
@@ -88,13 +102,16 @@ const memoryIndexLoading = computed(() => books.some((item) => memoryIndex.value
 const emptyInput = (): JournalInput => ({ book: book.value, title: '', entry_date: today(), mood: '', content: '', photos: [] })
 const form = ref<JournalInput>(emptyInput())
 const baseline = ref('')
-const dirty = computed(() => editing.value && JSON.stringify(form.value) !== baseline.value)
+const formSnapshot = () => JSON.stringify(answerCard.value ? [form.value, answerDateChosen.value] : form.value)
+const dirty = computed(() => editing.value && formSnapshot() !== baseline.value)
+const hasAnswerDraft = computed(() => Boolean(form.value.content.trim() || form.value.photos.length || form.value.mood || answerDateChosen.value))
 const currentBook = computed(() => books.find((item) => item.id === book.value)!)
 const contentsPageSize = computed(() => Math.max(1, Math.min(6, Math.floor((contentsHeight.value - 200) / 64))))
 const contentsEntries = computed(() => entries.value.slice(contentsPage.value * contentsPageSize.value, (contentsPage.value + 1) * contentsPageSize.value))
 const selectedIndex = computed(() => entries.value.findIndex((entry) => entry.id === selected.value?.id))
 const pending = computed(() => saving.value || imageBusy.value || detailLoading.value || loading.value)
-const draftKey = computed(() => `tangwz:nest-journal-draft:${author.value}:${book.value}:${selected.value?.id ?? 'new'}`)
+const answerKey = (who: CoupleAuthor, id: Question['id']): string => `tangwz:nest-answer:${who}:${id}`
+const draftKey = computed(() => author.value && answerCard.value ? answerKey(author.value, answerCard.value.id) : `tangwz:nest-journal-draft:${author.value}:${book.value}:${selected.value?.id ?? 'new'}`)
 const authorName = (value: string): string => value === 'lixq' ? profile.value?.name2 || 'Lixq' : profile.value?.name1 || 'Tangwz'
 const moodName = (value: string): string => moods.find((item) => item.id === value)?.name ?? ''
 let alive = true
@@ -120,15 +137,39 @@ function today(): string {
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const toInput = (entry: JournalEntry): JournalInput => ({ book: entry.book, title: entry.title, entry_date: entry.entry_date, mood: entry.mood, content: entry.content, photos: clone(entry.photos) })
 
+function validAnswerDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '1900-01-01' || value > '2199-12-31') return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function chooseDate(value: string): void {
+  if (answerCard.value) answerDateChosen.value = validAnswerDate(value)
+  form.value.entry_date = value
+}
+
 function persistDraft(): boolean {
   clearTimeout(draftTimer)
   if (!author.value || !dirty.value) return true
-  const stored = safeStorage.set(draftKey.value, JSON.stringify({ input: form.value, version: selected.value?.version ?? null }))
+  if (answerCard.value && !hasAnswerDraft.value) {
+    safeStorage.remove(draftKey.value)
+    if (safeStorage.get(draftKey.value) !== null) {
+      storageWarning.value = '本机草稿未能清除，请再试一次。'
+      return false
+    }
+    storageWarning.value = ''
+    baseline.value = formSnapshot()
+    return true
+  }
+  const stored = safeStorage.set(draftKey.value, JSON.stringify({ input: form.value, version: selected.value?.version ?? null,
+    ...(answerCard.value ? { dateChosen: answerDateChosen.value } : {}) }))
+  if (stored && answerCard.value) baseline.value = formSnapshot()
   storageWarning.value = stored ? '' : '本机草稿空间不足，请先保存这一页，或移除部分照片。'
   return stored
 }
 
-watch(form, () => {
+watch([form, answerDateChosen], () => {
+  answerConfirm.value = false
   if (!dirty.value) return
   clearTimeout(draftTimer)
   draftTimer = setTimeout(persistDraft, 450)
@@ -136,8 +177,8 @@ watch(form, () => {
 }, { deep: true, flush: 'sync' })
 
 watch([isOpen, contentsOpen], () => {
-  if (isOpen.value && !editing.value) void nextTick(() => shell.value?.querySelector<HTMLElement>('.book-stage')?.focus({ preventScroll: true }))
-})
+  if (isOpen.value && !editing.value && !questionsOpen.value) shell.value?.querySelector<HTMLElement>('.book-stage')?.focus({ preventScroll: true })
+}, { flush: 'post' })
 
 watch(contentsLeaf, (leaf) => {
   contentsObserver?.disconnect()
@@ -154,10 +195,14 @@ watch(contentsPageSize, (size, previous) => {
 
 function resetEditor(entry: JournalEntry | null = null): void {
   clearTimeout(draftTimer)
+  editing.value = false
+  questionsOpen.value = false
+  answerCard.value = null
+  answerDateChosen.value = false
+  answerConfirm.value = false
   selected.value = entry
   form.value = entry ? toInput(entry) : emptyInput()
-  baseline.value = JSON.stringify(form.value)
-  editing.value = false
+  baseline.value = formSnapshot()
   error.value = ''
   storageWarning.value = ''
   deleteConfirm.value = false
@@ -169,6 +214,7 @@ function checkSession(errorValue: unknown): boolean {
   persistDraft()
   // Keep the only in-memory copy even if local storage is full during re-authentication.
   authExpired.value = true
+  answerConfirm.value = false
   clearMemoryIndex()
   token.value = ''
   safeStorage.remove('tangwz:couple-token')
@@ -199,7 +245,7 @@ async function login(saved?: string): Promise<void> {
     tokenInput.value = ''
     safeStorage.set('tangwz:couple-token', candidate)
     safeStorage.set('tangwz:couple-author', who)
-    if (!resuming) resetEditor()
+    if (!resuming) { savedAnswers.value = []; resetEditor() }
     if (resuming) isOpen.value = true
     await refresh()
   } catch (cause) {
@@ -338,7 +384,7 @@ async function openEntry(entry: JournalSummary): Promise<void> {
 
 function newPage(): void {
   if (pending.value) return
-  if (editing.value && !selected.value) {
+  if (editing.value && !selected.value && !answerCard.value) {
     isOpen.value = true
     contentsOpen.value = false
     void nextTick(() => shell.value?.querySelector<HTMLInputElement>('#journal-title')?.focus())
@@ -360,6 +406,37 @@ function newPage(): void {
   void nextTick(() => shell.value?.querySelector<HTMLInputElement>('#journal-title')?.focus())
 }
 
+function showQuestions(): void {
+  const who = author.value
+  if (!who || authExpired.value || book.value !== 'diary' || pending.value || !persistDraft()) return
+  resetEditor()
+  savedAnswers.value = questions.filter((q) => safeStorage.get(answerKey(who, q.id)) !== null).map((q) => q.id)
+  draftAvailable.value = false
+  notice.value = ''
+  contentsOpen.value = false
+  memoryIndexOpen.value = false
+  questionsOpen.value = true
+  void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('[data-diary-question]')?.focus({ preventScroll: true }))
+}
+
+function openQuestion(id: Question['id']): void {
+  const question = questions.find((q) => q.id === id)
+  if (!question || !questionsOpen.value || !author.value || authExpired.value || book.value !== 'diary' || pending.value) return
+  resetEditor()
+  contentsOpen.value = false
+  answerCard.value = question
+  form.value.title = question.prompt
+  baseline.value = formSnapshot()
+  draftAvailable.value = safeStorage.get(draftKey.value) !== null
+  if (draftAvailable.value) {
+    restoreDraft()
+    if (editing.value) baseline.value = formSnapshot()
+  } else {
+    editing.value = true
+  }
+  if (editing.value) void nextTick(() => shell.value?.querySelector<HTMLTextAreaElement>('#journal-content')?.focus())
+}
+
 function edit(): void {
   editing.value = true
   notice.value = ''
@@ -376,6 +453,7 @@ function showContents(): void {
 
 function showCover(): void {
   if (pending.value || !persistDraft()) return
+  answerConfirm.value = false
   isOpen.value = false
   chooserOpen.value = false
 }
@@ -417,7 +495,8 @@ function restoreDraft(): void {
       selected.value = null
       baseline.value = JSON.stringify(emptyInput())
     }
-    form.value = clone(input)
+    form.value = answerCard.value ? { ...clone(input), title: answerCard.value.prompt } : clone(input)
+    if (answerCard.value) answerDateChosen.value = validAnswerDate(input.entry_date) && (value.dateChosen ?? input.entry_date !== today()) === true
     editing.value = true
     isOpen.value = true
     contentsOpen.value = false
@@ -429,12 +508,27 @@ function restoreDraft(): void {
 function discardDraft(): void {
   safeStorage.remove(draftKey.value)
   draftAvailable.value = false
+  if (answerCard.value && !editing.value) {
+    error.value = ''
+    editing.value = true
+  }
 }
 
-async function save(): Promise<void> {
-  if (pending.value || !author.value) return
+function cancelAnswer(): void {
+  answerConfirm.value = false
+  void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('[data-answer-save]')?.focus())
+}
+
+async function save(confirmedAnswer = false): Promise<void> {
+  if (pending.value || !author.value || authExpired.value || !editing.value || !isOpen.value) return
   if (!form.value.title.trim()) { error.value = '给这一页起个标题吧'; return }
   if (!form.value.content.trim() && !form.value.photos.length) { error.value = '写下一点内容，或夹入一张照片'; return }
+  if (answerCard.value && (!confirmedAnswer || !answerConfirm.value)) {
+    answerConfirm.value = true
+    void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('[data-answer-cancel]')?.focus())
+    return
+  }
+  answerConfirm.value = false
   const input = clone(form.value)
   const id = selected.value?.id
   const version = selected.value?.version
@@ -544,6 +638,7 @@ function lock(): void {
   clearMemoryIndex()
   token.value = ''
   author.value = null
+  savedAnswers.value = []
   authExpired.value = false
   safeStorage.remove('tangwz:couple-token')
   safeStorage.remove('tangwz:couple-author')
@@ -558,14 +653,18 @@ watch(chooserOpen, (open) => { if (open) settingsOpen.value = false })
 watch(settingsOpen, (open) => { if (open) chooserOpen.value = false })
 function keydown(event: KeyboardEvent): void {
   if (lightbox.value !== null || event.isComposing || event.keyCode === 229) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value) { event.preventDefault(); void save(); return }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && editing.value && isOpen.value && !authExpired.value) { event.preventDefault(); void save(); return }
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    if (settingsOpen.value) settingsOpen.value = false
+    if (answerConfirm.value) cancelAnswer()
+    else if (settingsOpen.value) settingsOpen.value = false
     else if (chooserOpen.value) {
       chooserOpen.value = false
       void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('.change-book')?.focus({ preventScroll: true }))
+    } else if (questionsOpen.value && isOpen.value && !authExpired.value) {
+      showContents()
+      void nextTick(() => shell.value?.querySelector<HTMLButtonElement>('[data-diary-questions]')?.focus())
     } else close()
     return
   }
@@ -651,6 +750,7 @@ onUnmounted(() => {
           <nav class="book-toolbar" aria-label="阅读工具">
             <button class="j-text" type="button" :aria-pressed="contentsOpen" :disabled="pending" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button>
             <NestReadingSettings v-if="selected && !contentsOpen && !editing && !memoryIndexOpen" v-model="readingPreferences" v-model:open="settingsOpen" />
+            <button v-else-if="book === 'diary'" class="j-text questions-tool" data-diary-questions type="button" :aria-pressed="questionsOpen" :disabled="pending" @click="questionsOpen ? showContents() : showQuestions()">问答卡</button>
             <span v-else class="toolbar-author">{{ authorName(author) }} 的书签</span>
             <button class="j-text" type="button" :aria-pressed="memoryIndexOpen" :disabled="pending" @click="memoryIndexOpen ? closeMemoryIndex() : showMemoryIndex()"><svg viewBox="0 0 24 24"><path :d="paths.book" /></svg>{{ memoryIndexOpen ? '收起索引' : '回忆索引' }}</button>
             <button class="j-text" type="button" :disabled="pending" @click="newPage"><svg viewBox="0 0 24 24"><path :d="paths.edit" /></svg>写一页</button>
@@ -661,7 +761,14 @@ onUnmounted(() => {
             <p v-if="error" class="j-error" role="alert">{{ error }}</p><p v-if="storageWarning" class="j-error" role="alert">{{ storageWarning }}</p><p v-if="notice" class="j-notice" role="status">{{ notice }}</p>
           </div>
           <main class="book-stage" tabindex="-1" @paste="pastePhotos" @dragover.prevent @drop="dropPhotos">
-            <div v-if="memoryIndexOpen" class="memory-index open-leaves" data-memory-index>
+            <div v-if="questionsOpen" class="question-pages open-leaves">
+              <aside class="dedication-leaf paper-leaf"><span class="leaf-running">T &amp; L</span><div class="dedication"><span class="volume-number">问与答</span><h3>留给两个人的问题</h3><span class="dedication-signature">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</span></div></aside>
+              <section class="question-list paper-leaf" aria-labelledby="questions-title">
+                <span class="leaf-running">{{ authorName(author) }} 的问答卡</span><h3 id="questions-title" class="contents-heading">想聊哪一题？</h3>
+                <ol><li v-for="(question, index) in questions" :key="question.id"><button type="button" :data-diary-question="question.id" @click="openQuestion(question.id)"><span aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span><strong>{{ question.prompt }}</strong><small v-if="savedAnswers.includes(question.id)">继续草稿</small></button></li></ol>
+              </section>
+            </div>
+            <div v-else-if="memoryIndexOpen" class="memory-index open-leaves" data-memory-index>
               <aside class="memory-index-guide paper-leaf" aria-label="索引说明">
                 <span class="leaf-running">T &amp; L · INDEX</span>
                 <div class="memory-index-intro">
@@ -730,15 +837,16 @@ onUnmounted(() => {
                 <footer class="contents-footer"><button class="j-icon" type="button" aria-label="上一页目录" title="上一页目录" :disabled="pending || contentsPage === 0" @click="turnContents(-1)"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number" role="status">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" :aria-label="hasMore && (contentsPage + 2) * contentsPageSize > entries.length ? '更早的书页' : '下一页目录'" title="下一页目录" :disabled="pending || (contentsPage + 1) * contentsPageSize >= entries.length && !hasMore" @click="turnContents(1)"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
               </section>
             </div>
-            <form v-else-if="editing" class="page-form open-leaves" @submit.prevent="save">
+            <form v-else-if="editing" class="page-form open-leaves" @submit.prevent="save()">
               <fieldset class="writing-leaf paper-leaf" :disabled="pending">
-                  <span class="leaf-running">{{ currentBook.title }} · 写下此刻</span>
-                  <label class="sr-only" for="journal-title">标题</label>
-                  <input id="journal-title" v-model="form.title" class="page-title" maxlength="120" placeholder="给这一页起个名字" required />
-                  <div class="page-meta form-row"><DatePicker v-model="form.entry_date" class="j-date" label="日期" /><label class="mood-select"><span class="sr-only">心情</span><select v-model="form.mood" aria-label="心情"><option v-for="mood in moods" :key="mood.id" :value="mood.id">{{ mood.name }}</option></select></label></div>
+                  <span class="leaf-running">{{ currentBook.title }} · {{ answerCard ? '双人问答' : '写下此刻' }}</span>
+                  <label v-if="!answerCard" class="sr-only" for="journal-title">标题</label>
+                  <input v-if="!answerCard" id="journal-title" v-model="form.title" class="page-title" maxlength="120" placeholder="给这一页起个名字" required />
+                  <h3 v-else class="answer-heading">{{ answerCard.prompt }}</h3>
+                  <div class="page-meta form-row"><DatePicker :model-value="form.entry_date" class="j-date" label="日期" @update:model-value="chooseDate" /><label class="mood-select"><span class="sr-only">心情</span><select v-model="form.mood" aria-label="心情"><option v-for="mood in moods" :key="mood.id" :value="mood.id">{{ mood.name }}</option></select></label></div>
                   <label class="sr-only" for="journal-content">正文</label>
-                  <textarea id="journal-content" v-model="form.content" class="page-content" :placeholder="book === 'album' ? '关于这些照片，想记住些什么…' : '把今天写在这里…'" maxlength="12000" rows="10"></textarea>
-                  <div class="page-bottom"><span class="draft-state">{{ imageBusy ? '正在夹入照片…' : saving ? '正在保存…' : dirty ? '尚未保存 · 本机草稿' : '编辑中' }}</span><span class="character-count">{{ form.content.length }} / 12000</span></div>
+                  <textarea id="journal-content" v-model="form.content" class="page-content" :placeholder="answerCard ? '我的回答…' : book === 'album' ? '关于这些照片，想记住些什么…' : '把今天写在这里…'" maxlength="12000" rows="10"></textarea>
+                  <div class="page-bottom"><span class="draft-state">{{ imageBusy ? '正在夹入照片…' : saving ? '正在保存…' : dirty ? '尚未保存 · 本机草稿' : answerCard && hasAnswerDraft ? '回答已存为本机草稿' : '编辑中' }}</span><span class="character-count">{{ form.content.length }} / 12000</span></div>
               </fieldset>
               <fieldset class="keepsake-leaf paper-leaf" :disabled="pending">
                   <span class="leaf-running">夹在这一页</span><h3 class="keepsake-heading">照片与留念</h3>
@@ -748,7 +856,8 @@ onUnmounted(() => {
                   <input ref="upload" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple aria-label="夹入照片" tabindex="-1" @change="pickFiles" />
                   <div v-if="!form.photos.length" class="photo-empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg><span>留一个位置给今天</span></div>
                   <button class="j-text attach-photo" type="button" :disabled="pending || form.photos.length >= 4" @click="upload?.click()"><svg viewBox="0 0 24 24"><path :d="paths.photo" /></svg>夹入照片 <span>{{ form.photos.length }}/4</span></button>
-                  <footer class="page-footer"><button class="j-text" type="button" :disabled="pending" @click="persistDraft() && resetEditor(selected)">收起编辑</button><button class="j-primary" type="submit" :disabled="pending"><svg viewBox="0 0 24 24"><path :d="paths.save" /></svg>保存这一页</button></footer>
+                  <footer v-if="answerCard && answerConfirm" class="page-footer answer-confirm" aria-label="确认写入日记"><p role="status">写入《我们的日记》后，两个人都能读到这份回答。</p><button class="j-text" data-answer-cancel type="button" @click="cancelAnswer">再想想</button><button class="j-primary" data-answer-confirm type="button" :disabled="pending" @click="save(true)">确认写入日记</button></footer>
+                  <footer v-else class="page-footer"><button class="j-text" type="button" :disabled="pending" @click="answerCard ? showQuestions() : persistDraft() && resetEditor(selected)">{{ answerCard ? '收回问答卡' : '收起编辑' }}</button><button class="j-primary" :data-answer-save="answerCard ? '' : undefined" type="submit" :disabled="pending"><svg viewBox="0 0 24 24"><path :d="paths.save" /></svg>{{ answerCard ? '写入日记' : '保存这一页' }}</button></footer>
               </fieldset>
             </form>
             <NestBookReader v-else-if="selected" :key="`${selected.id}:${selected.version}`" :entry="selected" :book-title="currentBook.title" :author-label="authorName(selected.author)" :mood-label="moodName(selected.mood)" :can-edit="selected.author === author" :busy="pending" :preferences="readingPreferences" :suspended="lightbox !== null || deleteConfirm || forceClose || chooserOpen || settingsOpen" :has-previous-entry="selectedIndex > 0" :has-next-entry="selectedIndex >= 0 && (selectedIndex < entries.length - 1 || hasMore)" @photo="lightbox = $event" @edit="edit" @remove="deleteConfirm = !deleteConfirm" @previous-entry="adjacentEntry(-1)" @next-entry="adjacentEntry(1)" @contents="showContents" />
@@ -763,3 +872,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped src="./NestJournal.css"></style>
+<style scoped>
+.question-list { overflow: auto; overscroll-behavior: contain; }
+.question-list ol { list-style: none; padding: 0; margin: 0; }
+.question-list li + li { border-top: 1px solid #d7dbcf; }
+.question-list button { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: baseline; gap: 3px 9px; width: 100%; min-height: 52px; padding: 12px 2px; border: 0; background: none; color: #354437; text-align: left; }
+.question-list button:hover, .question-list button:focus-visible { background: #78816f12; }
+.question-list button span, .question-list small { color: #54654e; font: 12px/1.6 Georgia, 'Songti SC', serif; }
+.question-list strong { font: 16px/1.7 Georgia, 'Songti SC', SimSun, serif; }
+.question-list small { grid-column: 2; }
+.answer-heading { margin: 6px 0 12px; color: #354437; font: 23px/1.5 Georgia, 'Songti SC', SimSun, serif; }
+.answer-confirm { flex-wrap: wrap; }
+.answer-confirm p { width: 100%; margin: 0 0 4px; color: #44553f; font: 13px/1.7 'Songti SC', SimSun, serif; }
+@media (max-width: 400px) { .book-toolbar:has(.questions-tool) .j-text { gap: 4px; padding-inline: 4px; } }
+</style>

@@ -17,6 +17,8 @@ const post = ref<PostFull | null>(null)
 const loading = ref(true)
 const preparingAnchor = ref(false)
 const errorText = ref('')
+const canRetry = ref(false)
+const titleRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
@@ -81,6 +83,7 @@ async function loadPost(slug: string): Promise<void> {
   preparingAnchor.value = Boolean(route.hash)
   post.value = null
   errorText.value = ''
+  canRetry.value = false
   prevPost.value = null
   nextPostNav.value = null
   lightbox.value = null
@@ -96,6 +99,7 @@ async function loadPost(slug: string): Promise<void> {
     if (id !== loadId) return
     const missing = error instanceof ApiError && error.status === 404
     errorText.value = missing ? '文章不存在。' : '服务暂时不可用，请稍后重试。'
+    canRetry.value = !missing
     applyMetadata(errorMetadata(route.path, missing ? 404 : 503))
   } finally {
     if (id === loadId) loading.value = false
@@ -109,6 +113,20 @@ async function loadPost(slug: string): Promise<void> {
       queueProgressUpdate()
     }
   }
+}
+
+async function retryPost(): Promise<void> {
+  const slug = route.params.slug
+  if (typeof slug !== 'string' || loading.value || !canRetry.value) return
+  const expected = loadId + 1
+  await loadPost(slug)
+  if (loadId !== expected || !post.value) return
+  const anchor = headingForHash(route.hash)
+  const active = document.activeElement
+  if (active && active !== document.body && active !== anchor) return
+  if (anchor) anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
+  const target = anchor ?? titleRef.value
+  target?.focus({ preventScroll: true })
 }
 
 /** 上一篇（更新的）/下一篇（更旧的），列表按 created_at DESC */
@@ -197,6 +215,7 @@ async function decorateCodeBlocks(id: number): Promise<void> {
 }
 
 function headingForHash(hash: string): HTMLElement | null {
+  if (!hash) return null
   try {
     const target = document.getElementById(decodeURIComponent(hash.slice(1)))
     return target && markdownRef.value?.contains(target) ? target : null
@@ -218,7 +237,9 @@ async function prepareAnchorImages(id: number): Promise<void> {
     })),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ])
-  if (id === loadId && target.isConnected) target.focus({ preventScroll: true })
+  if (id === loadId && target.isConnected && document.activeElement === document.body && headingForHash(route.hash) === target) {
+    target.focus({ preventScroll: true })
+  }
 }
 
 async function onHeadingLink(event: MouseEvent): Promise<void> {
@@ -229,7 +250,8 @@ async function onHeadingLink(event: MouseEvent): Promise<void> {
   const target = headingForHash(hash)
   if (!target) return
   event.preventDefault()
-  if (route.hash !== hash) await router.replace({ hash })
+  const nextHash = `#${target.id}`
+  if (route.hash !== nextHash) await router.replace({ query: route.query, hash: nextHash })
   else {
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     target.scrollIntoView({ block: 'start', behavior })
@@ -304,11 +326,14 @@ const readMinutes = computed(() => {
       <PageNav back-to="/blog" back-label="返回 Blog" />
 
       <p v-if="loading" class="state glass enter" style="--d: 0.1s">加载中…</p>
-      <p v-else-if="errorText" class="state glass enter" style="--d: 0.1s">{{ errorText }}</p>
+      <div v-else-if="errorText" class="state glass enter" style="--d: 0.1s">
+        <p role="alert">{{ errorText }}</p>
+        <button v-if="canRetry" class="retry-btn" type="button" @click="retryPost">重试</button>
+      </div>
 
       <article v-else-if="post" class="post glass enter" :class="{ 'has-anchor': Boolean(route.hash) }" style="--d: 0.1s">
         <header class="post-header">
-          <h1 class="post-title" tabindex="-1">{{ post.title }}</h1>
+          <h1 ref="titleRef" class="post-title" tabindex="-1">{{ post.title }}</h1>
           <p class="post-meta">
             <span>{{ formatDate(post.created_at) }}</span>
             <template v-if="formatTags(post.tags)">
@@ -388,6 +413,18 @@ const readMinutes = computed(() => {
   padding: 26px;
   text-align: center;
   color: var(--text-dim);
+}
+
+.retry-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .post {

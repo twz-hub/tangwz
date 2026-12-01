@@ -211,6 +211,7 @@ test.describe('Nest private bookshelf', () => {
     await page.keyboard.press('ControlOrMeta+s')
     await expect(dialog.getByRole('button', { name: '编辑这一页', exact: true })).toBeVisible()
     expect(api.entries.get(1)).toMatchObject({ content: draft, version: 2 })
+    await expect(dialog.getByRole('button', { name: '合上书架', exact: true })).toBeEnabled()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeFocused()
@@ -557,7 +558,6 @@ test.describe('Nest private bookshelf', () => {
 
     await page.getByRole('button', { name: '打开书架', exact: true }).click()
     await expect(star.locator('.book-cover h3')).toHaveText('星星收件处')
-    await openBook(star)
     await star.getByRole('button', { name: '接着读', exact: true }).click()
     await expect(star.locator('.toolbar-author')).toContainText('2 / 3')
     await expect(star.locator('.reader-position')).toHaveText(savedPosition!)

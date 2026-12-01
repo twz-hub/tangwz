@@ -4,7 +4,7 @@ import { fetchSiteSettings, type SiteSettings } from '@/lib/api'
 
 /**
  * 系统设置（单行表）：全站共享的响应式副本。
- * App 挂载时 load 一次；/admin 保存后 apply 让全站立即生效。
+ * 首个消费者触发加载；/admin 保存后 apply 让全站立即生效。
  */
 const settings = ref<SiteSettings | null>(null)
 const loaded = ref(false)
@@ -46,9 +46,11 @@ export function applySiteSettings(s: SiteSettings): void {
 }
 
 export function useSiteSettings() {
+  void loadSiteSettings()
   return settings
 }
 
 export function useSiteSettingsReady() {
+  void loadSiteSettings()
   return readonly(loaded)
 }

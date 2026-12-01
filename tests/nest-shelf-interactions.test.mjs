@@ -32,11 +32,11 @@ function component(t, name, initialProps = {}, options = {}) {
     '@/lib/nest-reading-library': library,
     '@/composables/useNestReadingPreferences': { useNestReadingPreferences: () => vue.ref({ fontSize: 'standard', lineHeight: 'comfortable', paper: 'light' }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref({}) },
-    '@/lib/api': {}, '@/lib/nest-journal': {}, '@/lib/nest-journal-index': {},
-    '@/utils': { safeStorage: {
-      get: key => key.startsWith('tangwz:nest-reading:') ? options.bookmark ?? null : null,
-      set: (...args) => { writes.push(args); options.onWrite?.(...args); return options.storageWritable !== false },
-      remove() {},
+    '@/lib/api': options.api ?? {}, '@/lib/nest-journal': options.journal ?? {}, '@/lib/nest-journal-index': {},
+    '@/utils': { HttpError: options.HttpError ?? class extends Error {}, safeStorage: {
+      get: key => key.startsWith('tangwz:nest-reading:') ? options.bookmark ?? null : options.storage?.get(key) ?? null,
+      set: (...args) => { writes.push(args); options.onWrite?.(...args); if (options.storageWritable === false) return false; options.storage?.set(...args); return true },
+      remove(key) { options.storage?.delete(key) },
     } },
   }
   vm.runInNewContext(scripts.get(name), {
@@ -49,7 +49,7 @@ function component(t, name, initialProps = {}, options = {}) {
     },
     Math: Object.assign(Object.create(Math), { random: () => random.value }),
     window: { innerHeight: 812 }, document: {},
-    setTimeout: () => 1, clearTimeout() {}, console,
+    setTimeout: () => 1, clearTimeout() {}, AbortController, console,
   })
   const scope = vue.effectScope()
   t.after(() => scope.stop())
@@ -62,6 +62,94 @@ function component(t, name, initialProps = {}, options = {}) {
 function escape(overrides = {}) {
   return { key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {}, ...overrides }
 }
+
+function answerFixture(t, book = 'diary') {
+  const creates = []
+  class HttpError extends Error { constructor(status) { super(`HTTP ${status}`); this.status = status } }
+  const options = {
+    storage: new Map(), storageWritable: true, HttpError, writeFails: false,
+    api: { coupleCheckAuth: async who => ['lixq', 'tangwz'].includes(who) ? who : null },
+    journal: {
+      listJournalEntries: async () => ({ entries: [], hasMore: false }),
+      createJournalEntry: async (who, input) => {
+        creates.push({ who, input })
+        if (options.writeFails) throw new HttpError(500)
+        return { ...input, id: 9, author: who, version: 1, created_at: 1, updated_at: 1 }
+      },
+    },
+  }
+  return { ...component(t, 'NestJournal', { initialBook: book }, options), options, creates }
+}
+
+test('question drafts require an unlocked diary; the two identities, each question and the ordinary new page have separate slots', async t => {
+  const { state, options, creates } = answerFixture(t)
+  state.showQuestions(); assert.equal(state.questionsOpen.value, false)
+  const album = answerFixture(t, 'album').state
+  await album.login('lixq'); album.isOpen.value = true; album.showQuestions(); assert.equal(album.questionsOpen.value, false)
+  await state.login('tangwz'); state.isOpen.value = true
+  state.newPage(); state.form.value.title = '普通日记'; state.form.value.content = '还没写完'
+  state.showQuestions()
+  const newKey = 'tangwz:nest-journal-draft:tangwz:diary:new', ordinary = options.storage.get(newKey)
+  assert.equal(JSON.parse(ordinary).input.title, '普通日记')
+  state.openQuestion('next-trip'); state.form.value.content = '春天一起去散步'; state.showQuestions()
+  state.openQuestion('small-joy'); state.form.value.content = '一杯茶'; state.lock()
+  assert.equal(state.questionsOpen.value, false); assert.equal(state.answerCard.value, null); assert.equal(state.form.value.content, '')
+  await state.login('lixq'); state.isOpen.value = true; state.showQuestions()
+  assert.equal(state.savedAnswers.value.length, 0)
+  state.openQuestion('next-trip'); assert.equal(state.form.value.content, '')
+  state.form.value.content = '我想坐火车'; state.lock()
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions()
+  assert.deepEqual(Array.from(state.savedAnswers.value), ['next-trip', 'small-joy'])
+  state.openQuestion('next-trip'); assert.equal(state.form.value.content, '春天一起去散步')
+  state.newPage(); assert.equal(state.form.value.title, '普通日记'); assert.equal(state.form.value.content, '还没写完')
+  assert.equal(options.storage.get(newKey), ordinary); assert.equal(creates.length, 0)
+})
+
+test('erasing a saved local answer remains erased after locking; a closed cover cannot submit it', async t => {
+  const { state, options, creates } = answerFixture(t)
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions(); state.openQuestion('thank-you')
+  state.form.value.content = '稍后再说'; state.persistDraft()
+  state.showCover()
+  let intercepted = false
+  state.keydown({ key: 's', ctrlKey: true, preventDefault() { intercepted = true } })
+  assert.equal(intercepted, false); assert.equal(state.answerConfirm.value, false)
+  await state.save(true); assert.equal(creates.length, 0)
+  state.isOpen.value = true; state.form.value.content = ''; state.lock()
+  assert.equal(JSON.parse(options.storage.get('tangwz:nest-answer:tangwz:thank-you')).input.content, '')
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions(); state.openQuestion('thank-you')
+  assert.equal(state.form.value.content, '')
+})
+
+test('answers require explicit confirmation; a failed write retains its own draft until the confirmed retry succeeds', async t => {
+  const { state, options, creates } = answerFixture(t)
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions(); state.openQuestion('supper')
+  state.form.value.content = '一起包饺子'
+  await state.save(); assert.equal(state.answerConfirm.value, true); assert.equal(creates.length, 0)
+  state.keydown(escape()); assert.equal(state.answerConfirm.value, false)
+  await state.save(true); assert.equal(creates.length, 0, 'cannot bypass a canceled confirmation')
+  state.form.value.content = '一起做面'; assert.equal(state.answerConfirm.value, false)
+  await state.save(); options.writeFails = true; await state.save(true)
+  const key = 'tangwz:nest-answer:tangwz:supper'
+  assert.equal(creates.length, 1); assert.equal(state.editing.value, true); assert.equal(state.form.value.content, '一起做面')
+  assert.equal(JSON.parse(options.storage.get(key)).input.content, '一起做面')
+  options.writeFails = false; await state.save(); await state.save(true)
+  assert.equal(creates.length, 2); assert.equal(creates[1].input.title, '如果今晚一起下厨，你想做什么？')
+  assert.equal(creates[1].input.book, 'diary'); assert.equal(state.selected.value.id, 9); assert.equal(options.storage.has(key), false)
+})
+
+test('quota failures block leaving and changing identity; same-author reauthentication resumes the only in-memory answer', async t => {
+  const { state, options, events, creates } = answerFixture(t)
+  await state.login('tangwz'); state.isOpen.value = true; state.showQuestions(); state.openQuestion('remember')
+  options.storageWritable = false; state.form.value.content = '不能丢的回答'
+  state.chooseShelfBook('daily'); state.lock(); state.showQuestions()
+  assert.equal(events.length, 0); assert.equal(state.author.value, 'tangwz'); assert.equal(state.editing.value, true)
+  assert.ok(state.storageWarning.value); assert.equal(state.questionsOpen.value, false)
+  state.checkSession(new options.HttpError(401)); await state.save(true); await state.login('lixq')
+  assert.equal(state.authExpired.value, true); assert.equal(state.author.value, 'tangwz'); assert.equal(creates.length, 0)
+  await state.login('tangwz'); assert.equal(state.authExpired.value, false); assert.equal(state.form.value.content, '不能丢的回答')
+  options.storageWritable = true; state.chooseShelfBook('daily')
+  assert.deepEqual(events, [['choose', 'daily']]); assert.equal(JSON.parse(options.storage.get('tangwz:nest-answer:tangwz:remember')).input.content, '不能丢的回答')
+})
 
 test('shelf categories expose all 16 books and the distinct six/six/one/three groups without selecting a book', t => {
   const { state, events } = component(t, 'NestShelfPicker', { selected: 'diary' })

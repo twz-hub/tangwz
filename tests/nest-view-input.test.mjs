@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as objectContent from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
+import * as station from '../src/content/nest-station.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -21,6 +22,8 @@ function view({ storageFails = false, atlasFails = false } = {}) {
     '@/nest/enhanced-scene': {}, '@/nest/cat-bake': {}, '@/nest/device-detection': {},
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
     '@/content/nest-objects': objectContent,
+    '@/content/nest-station': station,
+    '@/components/NestStation.vue': { default: {} },
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
@@ -79,7 +82,37 @@ test('only completed object interactions record discoveries once across repeated
   state.recordInteraction({ kind: 'cat', revision: 4 })
   assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
   assert.equal(state.latestObject.value.id, 'cat')
-  assert.equal(writes[1][0], discoveries.OBJECT_DISCOVERIES_KEY)
+  assert.deepEqual(writes.map(([key]) => key), [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
+})
+
+test('cat booklet records only completed pet, feed and play, including feed without atlas entry', () => {
+  const { state, writes } = view({ storageFails: true })
+  for (const [revision, kind] of [[1, 'cat'], [2, 'feed'], [2, 'feed'], [3, 'yarn'], [4, 'cat'], [5, 'book']]) {
+    state.recordInteraction({ kind, revision })
+  }
+  assert.equal(writes.filter(([key]) => key === station.CAT_NOTES_KEY).length, 4)
+  assert.deepEqual(Array.from(state.catNotes.value, x => x.kind), ['cat', 'yarn', 'feed'])
+  assert.equal(state.catStored.value, false)
+})
+
+test('station pauses the previously running scene, blocks competing atlas and movement, then restores focus', async () => {
+  const { state } = view()
+  const calls = []
+  state.scene = { stopMoving() {}, isRunning: () => true, stop: () => calls.push('stop'), start: () => calls.push('start') }
+  state.stationTrigger.value = { focus: () => calls.push('focus') }
+  state.ready.value = true
+  state.openStation()
+  state.openStation()
+  await state.openAtlas('cat')
+  assert.equal(state.atlasOpen.value, false)
+  state.onKey({ key: 'w', code: 'KeyW', preventDefault: () => assert.fail('station must not dispatch movement') })
+  await state.closeStation()
+  assert.deepEqual(calls, ['stop', 'start', 'focus'])
+  state.error.value = true
+  state.ready.value = false
+  state.scene = null
+  state.openStation()
+  assert.equal(state.stationOpen.value, true, 'text remains accessible without WebGL')
 })
 
 test('denied discovery storage keeps discoveries available during the current visit', () => {

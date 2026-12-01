@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, inject, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { useSiteConfig, PROFILE_KEY } from '@/composables/useSiteConfig'
-import { useSiteSettings } from '@/composables/useSiteSettings'
+import { loadSiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchIpGeo } from '@/lib/api'
 import { fetchJson } from '@/utils'
@@ -46,6 +46,8 @@ function readIpGeoCache(): IpGeoRecord | null {
 const ipGeo = ref<IpGeoRecord | null>(readIpGeoCache())
 const city = computed(() => explicitCity.value || ipGeo.value?.name || (siteConfig.city as string))
 let ipGeoController: AbortController | undefined
+let ipLookupFinished = false
+let settingsChecked = false
 
 // ---------- 时钟 ----------
 const now = ref(new Date())
@@ -142,7 +144,6 @@ function discardExpiredWeather(): void {
   }
 }
 
-/** 城市坐标缓存（永久）：城市很少变，缓存后每次只要一次 forecast 请求 */
 /** 城市坐标缓存：曾是无过期永久缓存，同名地名匹配错时错误坐标会被固化——加 30 天过期留纠错入口 */
 const GEO_CACHE_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -162,13 +163,13 @@ function readGeo(city: string): { latitude: number; longitude: number } | null {
 
 /** IP 定位：拿边缘城市坐标查天气；cf.city 是英文名，用 geocoding 换中文显示，失败保留英文 */
 async function ensureIpGeo(): Promise<void> {
-  // 显式设置的城市优先于 IP 定位；settings 异步加载只能尽力省请求
-  if (ipGeo.value || explicitCity.value) return
   const controller = new AbortController()
   ipGeoController = controller
-  // 释放引用只能放在 geocoding 之后：后续请求复用同一 signal，提前置空会让卸载时的 abort 取消不到它
   const releaseController = (): void => {
-    if (ipGeoController === controller) ipGeoController = undefined
+    if (ipGeoController === controller) {
+      ipGeoController = undefined
+      ipLookupFinished = true
+    }
   }
   let data: Awaited<ReturnType<typeof fetchIpGeo>>
   try {
@@ -178,8 +179,9 @@ async function ensureIpGeo(): Promise<void> {
     return
   }
   if (
-    disposed || data.latitude === null || data.longitude === null ||
-    !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)
+    disposed || controller.signal.aborted || data.latitude === null || data.longitude === null ||
+    !Number.isFinite(data.latitude) || Math.abs(data.latitude) > 90 ||
+    !Number.isFinite(data.longitude) || Math.abs(data.longitude) > 180
   ) {
     releaseController()
     return
@@ -208,7 +210,7 @@ async function ensureIpGeo(): Promise<void> {
     }
   }
   releaseController()
-  if (disposed || !name) return
+  if (disposed || controller.signal.aborted || !name) return
   const record: IpGeoRecord = { name, latitude: data.latitude, longitude: data.longitude, ts: Date.now() }
   ipGeo.value = record
   try {
@@ -217,8 +219,6 @@ async function ensureIpGeo(): Promise<void> {
     /* 存不了也无妨 */
   }
 }
-
-void ensureIpGeo()
 
 /** 按城市拉天气：天气缓存 30 分钟（键按城市隔离，改城市立查新城）；coords 由 IP 定位给出时跳过 geocoding */
 async function loadWeather(target: string, coords?: { latitude: number; longitude: number }): Promise<void> {
@@ -308,6 +308,12 @@ async function loadWeather(target: string, coords?: { latitude: number; longitud
 }
 
 async function refreshWeather(): Promise<void> {
+  if (!settingsChecked || disposed || document.hidden) return
+  if (!explicitCity.value && !ipGeo.value && !ipLookupFinished) {
+    if (ipGeoController) return
+    await ensureIpGeo()
+    if (ipGeoController) return
+  }
   if (disposed || document.hidden || weatherLoading || !city.value) return
   discardExpiredWeather()
   const time = Date.now()
@@ -322,9 +328,20 @@ async function refreshWeather(): Promise<void> {
 // 长期开着页面也刷新过期天气，后台暂停，回前台重新检查有效期。
 usePausableInterval(refreshWeather, 60_000)
 
+onMounted(async () => {
+  // 等待个人主页共享的设置请求；失败时也继续定位或使用默认城市。
+  await loadSiteSettings()
+  settingsChecked = true
+  void refreshWeather()
+})
+
 watch(
-  city,
+  [explicitCity, ipGeo],
   () => {
+    if (explicitCity.value && ipGeoController) {
+      ipGeoController.abort()
+      ipGeoController = undefined
+    }
     weatherRequestId += 1
     weatherController?.abort()
     weatherController = undefined
@@ -336,7 +353,6 @@ watch(
     weatherFailed.value = false
     void refreshWeather()
   },
-  { immediate: true },
 )
 
 onUnmounted(() => {

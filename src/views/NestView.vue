@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 
-import { coupleConfig } from '@/config'
+import NestStation from '@/components/NestStation.vue'
+import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import { EnhancedNestScene } from '@/nest/enhanced-scene'
 import { preloadCatBake } from '@/nest/cat-bake'
 import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
@@ -22,6 +23,13 @@ const atlasInitialId = ref<NestObjectId>()
 const discoveredObjects = ref(parseObjectDiscoveries(safeStorage.get(OBJECT_DISCOVERIES_KEY)))
 const discoveriesStored = ref(true)
 const latestObject = ref<ReturnType<typeof getNestObject>>()
+const visitTime = new Date()
+const stationSeed = Math.floor(Math.random() * 3)
+const stationOpen = ref(false)
+const stationTrigger = ref<HTMLButtonElement>()
+const catNotes = ref(parseCatNotes(safeStorage.get(CAT_NOTES_KEY), visitTime.getTime()))
+const catStored = ref(true)
+let resumeAfterStation = false
 let lastInteractionRevision = 0
 let resumeAfterAtlas = false
 const activeShelfBook = ref<ShelfBookId>('diary')
@@ -280,6 +288,10 @@ function performAction(kind: NestObjectId | 'book'): void {
 function recordInteraction(interaction: NestState['interaction']): void {
   if (!interaction || interaction.revision === lastInteractionRevision) return
   lastInteractionRevision = interaction.revision
+  if (isCatAction(interaction.kind)) {
+    catNotes.value = noteCatAction(catNotes.value, interaction.kind, new Date().getTime())
+    catStored.value = safeStorage.set(CAT_NOTES_KEY, JSON.stringify(catNotes.value))
+  }
   const object = getNestObject(interaction.kind)
   if (!object) return
   latestObject.value = object
@@ -289,8 +301,27 @@ function recordInteraction(interaction: NestState['interaction']): void {
   }
 }
 
+function openStation(): void {
+  if (busy.value || state.value.bookOpen || atlasLoading.value || atlasOpen.value || stationOpen.value || (!ready.value && !error.value)) return
+  actionsOpen.value = false
+  stopMoving()
+  resumeAfterStation = scene?.isRunning() ?? false
+  scene?.stop()
+  stationOpen.value = true
+}
+
+async function closeStation(): Promise<void> {
+  if (!stationOpen.value) return
+  stationOpen.value = false
+  await nextTick()
+  if (disposed) return
+  if (resumeAfterStation && ready.value) scene?.start()
+  resumeAfterStation = false
+  stationTrigger.value?.focus({ preventScroll: true })
+}
+
 async function openAtlas(id?: NestObjectId): Promise<void> {
-  if (!ready.value || busy.value || state.value.bookOpen || atlasOpen.value || atlasLoading.value) return
+  if (!ready.value || busy.value || state.value.bookOpen || stationOpen.value || atlasOpen.value || atlasLoading.value) return
   stopMoving()
   atlasLoading.value = true
   atlasLoadError.value = false
@@ -300,7 +331,7 @@ async function openAtlas(id?: NestObjectId): Promise<void> {
     atlasLoadError.value = true
     return
   } finally { atlasLoading.value = false }
-  if (disposed || !ready.value || busy.value || state.value.bookOpen) return
+  if (disposed || !ready.value || busy.value || state.value.bookOpen || stationOpen.value) return
   actionsOpen.value = false
   atlasInitialId.value = id
   resumeAfterAtlas = scene?.isRunning() ?? false
@@ -405,7 +436,7 @@ function cancelPointer(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value) return
   if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
     event.preventDefault()
     heldKeys.add(event.code)
@@ -435,7 +466,7 @@ function onKeyUp(event: KeyboardEvent): void {
 }
 
 function onPageKey(event: KeyboardEvent): void {
-  if (state.value.bookOpen || atlasOpen.value) return
+  if (state.value.bookOpen || atlasOpen.value || stationOpen.value) return
   if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
   if (actionsOpen.value) return
   if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
@@ -472,10 +503,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="nest-page" :class="{ 'is-inside': inside, 'is-walk': walking }" :data-phase="state.phase" :data-mode="state.mode">
     <header class="nest-top">
-      <RouterLink class="nest-icon back-link" to="/" aria-label="返回主页">
+      <div class="nest-top-start"><RouterLink class="nest-icon back-link" to="/" aria-label="返回主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.back" /></svg>
         <span class="nest-tooltip">返回主页</span>
       </RouterLink>
+        <button ref="stationTrigger" class="nest-icon station-trigger" type="button" aria-label="窗边电台：晚安电台与麦麦手记" aria-haspopup="dialog" :disabled="(!ready && !error) || busy || atlasLoading" @click="openStation">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="m5 8 12-6M6 12h10m-9 4h3"/><circle cx="16" cy="16" r="2"/></svg>
+          <span class="nest-tooltip">窗边电台 · 麦麦手记</span>
+        </button>
+      </div>
       <div class="nest-heading">
         <h1>我们的小窝</h1>
         <div v-if="walking" class="spot-picker">
@@ -485,7 +521,7 @@ onBeforeUnmount(() => {
           </select>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.chevron" /></svg>
         </div>
-        <p v-else>{{ coupleConfig.names.join(' & ') }}</p>
+        <p v-else>电台来信 · {{ broadcast(houseChannel(visitTime, state.curtainsOpen), stationSeed)[0] }}</p>
       </div>
       <div class="nest-top-tools">
         <button class="nest-icon" type="button" aria-label="打开书架" :disabled="!ready || busy" @click="openJournal">
@@ -681,6 +717,7 @@ onBeforeUnmount(() => {
       <NestJournal v-else :initial-book="activeShelfBook as JournalBook" @choose="switchShelfBook" @close="closeJournal" />
     </template>
     <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />
+    <NestStation v-if="stationOpen" :curtains-open="state.curtainsOpen" :seed="stationSeed" :notes="catNotes" :stored="catStored" @close="closeStation" />
   </div>
 </template>
 
@@ -721,6 +758,8 @@ onBeforeUnmount(() => {
 }
 
 .nest-top-tools { display: flex; gap: 8px; justify-content: flex-end; }
+.nest-top-start { display: flex; gap: 8px; }
+.nest-top .station-trigger .nest-tooltip { left: 0; right: auto; }
 
 .nest-heading {
   text-align: center;
@@ -1153,7 +1192,10 @@ onBeforeUnmount(() => {
 
 @media (max-width: 600px) {
   .walk-joystick { left: max(16px, env(safe-area-inset-left)); width: 104px; height: 104px; }
-  .nest-top { top: max(22px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); right: max(18px, env(safe-area-inset-right)); grid-template-columns: 44px minmax(0, 1fr) 96px; gap: 10px; }
+  .nest-top { top: max(22px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); grid-template-columns: 88px minmax(0, 1fr) 88px; gap: 4px; }
+  .nest-top-tools, .nest-top-start { gap: 0; }
+  .spot-picker select { min-width: min(116px, 100%); max-width: 100%; }
+  .spot-picker { max-width: 100%; }
   .nest-heading h1 { font-size: 20px; }
   .nest-heading p { font-size: 12px; }
   .nest-stage { inset: calc(max(22px, env(safe-area-inset-top)) + 78px) 0 calc(max(22px, env(safe-area-inset-bottom)) + 138px + var(--nest-extra-row, 0px)); }

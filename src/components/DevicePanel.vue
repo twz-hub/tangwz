@@ -4,9 +4,11 @@ import { computed, inject, onUnmounted, ref } from 'vue'
 import { fetchDeviceStatus, type DeviceStatus } from '@/lib/api'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
 import { usePausableInterval } from '@/composables/usePausableInterval'
+import { useMinimal } from '@/composables/useMinimal'
 
 const siteConfig = useSiteConfig()
 const profileKey = inject(PROFILE_KEY, 'tangwz')
+const { minimal } = useMinimal()
 
 /**
  * 图标注册表：设备配置的 icon 字段对应这里的 key。
@@ -44,8 +46,7 @@ async function poll(): Promise<void> {
   }
 }
 
-// 可暂停的 60s 轮询：后台标签页自动暂停，回前台立即补一次
-usePausableInterval(poll, 60_000)
+usePausableInterval(poll, 60_000, () => !minimal.value)
 onUnmounted(() => {
   disposed = true
   requestController.abort()
