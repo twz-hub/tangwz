@@ -4,7 +4,14 @@ Status checked: 2026-12-01 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-当前生产 Pages `0ff8a865`（源 `fb425a8`）已包含 16 本实体书、13 本原创共 48 章／篇和六件物件图鉴。232/232 工程检查、线上资源／API／Pages 检查及 Ego 官网四尺寸阅读／图鉴、六物件发现和退出清理复验通过。下方旧批次的 15 本与已通过检查均保留为对应日期的历史证据。
+当前生产 Pages `607e9ecb`（源 `76e2883`）已包含 16 本实体书、六件物件图鉴及下面三项新增互动。本轮 251/251 工程测试、76 个不同浏览器用例及官网四尺寸抽验通过。下方旧批次数据保留为对应日期的历史记录。
+
+## 窗边电台、问答卡与全站优化（2026-12-01）
+
+- [x] 小窝顶栏「窗边电台」提供日光、夜灯、雨声、帘后四频道共 12 段原创短文；「麦麦手记」随时间、窗帘和实际摸猫／喂食／毛线互动改变，只在本机记录最近陪伴。
+- [x] 已解锁的私密日记提供 6 张双人问答卡。草稿按作者和题目隔离，保留普通日记草稿；第二次明确确认才写入。限额、失败、过期解锁、清空和保留自选日期／心情／照片均有回归覆盖。
+- [x] 按页面需要加载设置与档案；优化主页天气与隐藏设备面板轮询、博客搜索／作者名／临时故障重试与中文目录链接、情侣纪念日的日期计算和减少动画偏好、留言板中文输入法快捷键。
+- [x] 发布后已核验正式域名全部 47 个 JS/CSS、3 个 API 和 Pages 路由；官网桌面、手机与横屏的电台、猫咪及锁定书架通过。详情与验证边界见 `DEPLOYMENT_REVIEW.md`。
 
 ## Nest seasons and object atlas (2026-12-01)
 
