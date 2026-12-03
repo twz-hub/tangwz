@@ -1,3 +1,16 @@
+# 2026-12-04 收藏、照片与全站交互修复上线
+
+- 用户在关联会话明确授权「先修复然后再上线吧」，本轮从中断的验收继续。Pages `tangwz/main` 生产部署 `f253336f-a25f-46b1-873a-78b3f24d8faa`，发布源 `38d3fab17978fae1b17c3f7545e20c82ec90e247`，构建 `38d3fab17978.20261203212040`（构建标识时间为 UTC），官网入口 `index-BPhpPg2Y.js`。发布前后 CLI 已实查生产分支和源版本，正式域名 `https://www.tangwz.cn` 已提供本版。回滚点为发布前的 `607e9ecb-7671-465b-bbbf-dd4e99356f12`（源 `76e2883`）。
+- 包含此前本地验收的 12 月 1–2 日前端批次：昼夜背景及导航、手机筛选与阅读、留言布局、茶具模型和站位、1–4 张动态照片排版、文章标签分流与本机收藏。无新增依赖、API Worker 修改或 D1 迁移。
+- 五项修复：拒写恢复时仅将本标签页尚未落盘的逐篇增删叠加到最新持久化收藏，读失败不覆盖；成功读完公开目录且无搜索／标签过滤后才允许清理失效收藏并回焦；键盘加载照片后定位新增照片／空末页回筛选，尊重用户主动移焦点；背景首次拒播后在有效用户交互重试一次，纯修饰键不提前消耗机会；留言列表准确标注「最近留言／已显示 N 条」。
+- 源码提交后最终 `npm run check` 265/265，前端／Worker／Functions 类型、生产构建、54 项资源校验（缺失与孤儿均为 0）及性能预算全部通过。gzip 字节：首屏 JS 67,156、CSS 9,316、小窝 55,679、Three 161,807。`validated-artifact.json` 记录发布源、构建、入口和 49 个 JS/CSS 的本地 SHA-256；检查后未重建，上传同一份 `site-dist`，包含既有 Pages Functions。
+- 本机锁版 Chromium、硬件 GPU/D3D11、单 worker 完整 Playwright **88/88 单轮通过**，桌面和手机模拟各 44，无失败、重试、跳过或 flaky。此前专项 14/14 不叠加计入 88；收藏／页面状态 node 定向 9/9、背景定向 8/8。新增两个浏览器 spec 的独立 TypeScript 检查通过。手机模拟不代表实体手机验证，未重录六机位基线。
+- 正式域名 `/nest` HTML 引用新入口，全部 **49/49 个 JS/CSS SHA-256** 与验收产物一致；匿名 status/posts 200、journal 401 + no-store；Pages 八条路由／404、HEAD、canonical、noindex/no-store 与安全头检查通过。生产目前没有公开文章样本，未把真实线上正文验证记为已执行。
+- Ego TaskSpace 3／单页对官网博客、留言板和情侣空间在 1440×900、320×568、812×375 做九组布局检查，小窝庭院／全景同三尺寸共六视图就绪、可见、无横溢；查看版均经解码和 750,000 字节上限处理，并抽看桌面、手机、横屏截图。博客收藏模式键盘切换／URL／焦点、留言数量文案均通过，最终页面错误与业务写入为 0。官网无动态，照片筛选和最后一页焦点由本地合成数据的双端浏览器回归覆盖。无生产登录或私密内容访问；浏览器隔离站点存储并阻止写请求，CDN RUM beacon 单独记录，不计为业务写入。
+- 初次线上脚本把视口下缘之外的按钮当作未命中，并等待空动态页本就不显示的筛选器；另一轮遗漏跨 CLI 调用重装诊断注入。实查当前 DOM、视口与空状态后调整测试脚本，相关布局重跑通过，未为测试问题修改应用或重新部署。失败脚本与检查证据保留。浏览器空间已通过单独的 `finish({keep:[]})` 关闭。
+- 没有发布 API Worker、迁移 D1、向生产写入内容或推送 Git。既有无关 `docs/OPERATIONS.md`、`scripts/visual-ego-core.mjs`、`worker/migrations/0005_auth_rate_limit.sql` 保留，未随源码提交。发布后的待办／本记录／AGENTS 文档提交不属于已发布构建源。
+- 证据目录 `.tmp/fixes-release-20261204/`：`check-final.log`、`targeted.json`、`suite.json`、`validated-artifact.json`、`deploy.log`、生产前摘要／后完整列表、`live-assets.json`、`pages-check.log`、`live-public-final.json`、`live-love.json`、`live-nest.json` 及截图。历史中断证据仍在 `.tmp/fixes-release-20261203/`。
+
 # 2026-12-01 窗边电台、麦麦手记、双人问答与全站优化上线
 
 - Pages `tangwz/main` 生产部署 `607e9ecb-7671-465b-bbbf-dd4e99356f12`，发布源 `76e2883105fd70deae56cfa489abbe0506ffe376`，构建 `76e2883105fd.20261201133615`，入口 `index-BPTkvue0.js`。上传已验收的同一份 `site-dist`（含既有 Pages Functions）；没有发布 API Worker 或变更 D1。部署前生产列表已核对，回滚点 `0ff8a865-9891-4bd3-ad08-512507bf9071`。代理端口未监听后改用已验证的直连，没有重登或改代理配置。
