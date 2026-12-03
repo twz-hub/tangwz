@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   coupleListMomentsPaged,
@@ -155,6 +155,12 @@ const todayQuote = computed(() => {
 
 // ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
 const moments = ref<CoupleMoment[]>([])
+const photosOnly = ref(false)
+const momentList = ref<HTMLUListElement>()
+const momentFilter = ref<HTMLElement>()
+const visibleMoments = computed(() => photosOnly.value
+  ? moments.value.filter((moment) => moment.images?.length)
+  : moments.value)
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -182,9 +188,11 @@ async function loadMoments(): Promise<void> {
   }
 }
 
-async function loadMoreMoments(): Promise<void> {
+async function loadMoreMoments(event: MouseEvent): Promise<void> {
   const oldest = moments.value[moments.value.length - 1]?.id
   if (!oldest || !hasMore.value || loadingMore.value || disposed) return
+  const trigger = event.currentTarget
+  const keyboard = event.detail === 0
   loadingMore.value = true
   momentPageError.value = false
   try {
@@ -192,8 +200,17 @@ async function loadMoreMoments(): Promise<void> {
     if (disposed) return
     const existing = new Set(moments.value.map((moment) => moment.id))
     const uniqueOlder = older.filter((moment) => !existing.has(moment.id))
+    const restoreFocus = keyboard && document.activeElement === trigger
     moments.value.push(...uniqueOlder)
     hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
+    if (restoreFocus) {
+      const first = uniqueOlder.find(moment => !photosOnly.value || moment.images?.length)
+      await nextTick()
+      if (disposed || (document.activeElement !== trigger && document.activeElement !== document.body)) return
+      const row = first && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${first.id}"]`)
+      if (row) (photosOnly.value ? row.querySelector<HTMLButtonElement>('button') : row)?.focus()
+      else if (!hasMore.value) momentFilter.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+    }
   } catch {
     if (!disposed) momentPageError.value = true
   } finally {
@@ -392,7 +409,19 @@ function timeAgo(ts: number): string {
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
       <section v-reveal class="moments glass">
-        <h2 class="moments-title">我们的动态</h2>
+        <header class="feed-heading">
+          <h2 class="moments-title">我们的动态</h2>
+          <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
+            <button type="button" :aria-pressed="!photosOnly" @click="photosOnly = false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10" /></svg>
+              全部动态
+            </button>
+            <button type="button" :aria-pressed="photosOnly" @click="photosOnly = true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8" cy="9" r="1" /><path d="m4 17 4-4 3 3 5-6 5 6" /></svg>
+              只看照片
+            </button>
+          </div>
+        </header>
 
         <p v-if="loadFailed" class="empty" role="alert">
           动态加载失败。
@@ -400,28 +429,33 @@ function timeAgo(ts: number): string {
         </p>
         <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
-        <ul v-else class="moment-list">
-          <li v-for="moment in moments" :key="moment.id" class="moment spotlight">
+        <p v-else-if="!visibleMoments.length" class="empty" role="status">
+          {{ hasMore ? '已加载的动态里还没有照片。' : '还没有带照片的动态。' }}
+        </p>
+        <ul v-else ref="momentList" class="moment-list">
+          <li v-for="moment in visibleMoments" :key="moment.id" :data-moment-id="moment.id" tabindex="-1" class="moment spotlight">
             <div class="moment-head">
               <span class="moment-author">{{ moment.author }}</span>
               <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
             </div>
             <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
-            <div v-if="moment.images?.length" class="moment-images">
-              <a
+            <div v-if="moment.images?.length" class="moment-images" :data-count="moment.images.length">
+              <button
                 v-for="(img, i) in moment.images"
                 :key="i"
-                href="#"
-                @click.prevent="openLightbox(moment.images, i)"
+                type="button"
+                :aria-label="`放大${moment.author}的照片，第 ${i + 1} 张，共 ${moment.images.length} 张`"
+                aria-haspopup="dialog"
+                @click="openLightbox(moment.images, i)"
               >
                 <img :src="img" alt="" loading="lazy" />
-              </a>
+              </button>
             </div>
           </li>
         </ul>
         <p v-if="momentPageError" class="empty" role="alert">加载更早的动态失败，请重试。</p>
         <div v-if="hasMore" class="load-more">
-          <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMoreMoments">
+          <button class="btn ghost" type="button" :aria-disabled="loadingMore" @click="loadMoreMoments">
             {{ loadingMore ? '加载中…' : momentPageError ? '重试加载' : '加载更早的动态' }}
           </button>
         </div>
@@ -658,6 +692,56 @@ function timeAgo(ts: number): string {
   letter-spacing: 0.08em;
 }
 
+.feed-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.moment-filter {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 14px;
+  background: rgb(12 15 24 / 0.48);
+}
+
+.moment-filter button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #d4d8e2;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.moment-filter button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24);
+  color: #fff;
+  font-weight: 600;
+}
+
+.moment-filter button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (hover: hover) and (pointer: fine) {
+  .moment-filter button[aria-pressed='false']:hover { background: rgb(255 255 255 / 0.07); color: #fff; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .moment-filter button { transition: background-color 150ms ease, color 150ms ease; }
+}
+
 .empty {
   color: var(--text-dim);
   font-size: 13.5px;
@@ -715,27 +799,30 @@ function timeAgo(ts: number): string {
 .moment-images {
   margin-top: 10px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.moment-images a {
+.moment-images button {
   display: block;
+  position: relative;
+  aspect-ratio: 4 / 3;
+  min-width: 0;
+  padding: 0;
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: zoom-in;
 }
 
-.moment-images img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  transition: transform 0.3s var(--ease-spring);
-}
-
-.moment-images a:hover img {
-  transform: scale(1.04);
+.moment-images[data-count='1'] button { grid-column: span 2; aspect-ratio: 16 / 9; }
+.moment-images[data-count='3'] button:first-child { grid-row: span 2; aspect-ratio: auto; }
+.moment-images button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.moment-images img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .moment-images img { transition: transform 0.3s var(--ease-spring); }
+  .moment-images button:hover img { transform: scale(1.04); }
 }
 
 /* ---------- 加载更早的动态 ---------- */

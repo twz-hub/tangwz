@@ -45,6 +45,7 @@ const visibleLinks = computed(() => links.filter((link) =>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
           <path :d="link.icon" />
         </svg>
+        <span>{{ link.label }}</span>
       </RouterLink>
     </nav>
   </header>
@@ -52,6 +53,7 @@ const visibleLinks = computed(() => links.filter((link) =>
 
 <style scoped>
 .page-nav {
+  --nav-surface: rgb(22 28 34 / .76);
   width: min(100%, 1180px);
   min-height: 44px;
   margin: 0 auto;
@@ -67,9 +69,11 @@ const visibleLinks = computed(() => links.filter((link) =>
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 0 8px;
+  padding: 0 12px;
   border-radius: 8px;
-  color: var(--text-dim);
+  border: 1px solid var(--glass-border);
+  background: var(--nav-surface);
+  color: var(--text-strong);
   font-size: 13px;
   transition: color 0.2s, background 0.2s;
 }
@@ -87,44 +91,66 @@ const visibleLinks = computed(() => links.filter((link) =>
 .shortcuts {
   display: flex;
   align-items: center;
-  gap: 6px;
+  padding: 0 2px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: var(--nav-surface);
 }
 
 .shortcut {
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  color: var(--text-dim);
-  transition: color 0.2s, background 0.2s, border-color 0.2s, transform 0.2s;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--text-strong);
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background .2s;
+}
+
+.shortcut svg {
+  width: 16px;
+  height: 16px;
+  opacity: .8;
+}
+
+.back-link:focus-visible,
+.shortcut:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -3px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .back-link:hover,
-  .shortcut:hover {
-    color: var(--text-strong);
-    background: var(--glass-hover);
+  .back-link:hover {
+    background: rgb(34 42 51 / .95);
   }
 
   .shortcut:hover {
-    transform: translateY(-1px);
+    background: rgb(255 255 255 / .12);
   }
 }
 
 @media (max-width: 520px) {
   .page-nav {
-    gap: 8px;
+    gap: 6px;
   }
 
-  .back-link {
-    padding: 0 4px;
+  .back-link,
+  .shortcut {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12px;
   }
+}
 
-  .shortcuts {
-    gap: 2px;
+@media (prefers-reduced-motion: reduce) {
+  .back-link,
+  .shortcut {
+    transition: none;
   }
 }
 </style>

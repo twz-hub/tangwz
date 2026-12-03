@@ -54,6 +54,7 @@ const profiles = computed(() => [
             <RouterLink
               v-tilt
               class="profile-card glass spotlight"
+              :data-profile="profile.url.slice(1)"
               :to="profile.url"
               :aria-label="`${profile.name} 的主页`"
             >
@@ -78,6 +79,7 @@ const profiles = computed(() => [
               <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
                 <path :d="HEART_PATH" />
               </svg>
+              <span class="heart-label">情侣空间</span>
             </RouterLink>
           </div>
         </template>
@@ -217,6 +219,7 @@ const profiles = computed(() => [
 }
 
 .profile-card {
+  --portrait-ink: 176 223 225;
   --card-lift: 0px;
   --card-scale: 1;
   position: relative;
@@ -237,14 +240,10 @@ const profiles = computed(() => [
     box-shadow 0.3s;
 }
 
+.profile-card[data-profile='lixq'] { --portrait-ink: 244 201 173; }
+
 .profile-card::after {
-  background: linear-gradient(
-    125deg,
-    rgba(255, 255, 255, 0.055),
-    transparent 38%,
-    transparent 70%,
-    rgba(255, 255, 255, 0.025)
-  );
+  background: linear-gradient(155deg, rgb(var(--portrait-ink) / 0.13), transparent 48%, rgb(8 15 20 / 0.18));
   animation: none;
 }
 
@@ -268,9 +267,9 @@ const profiles = computed(() => [
   font-weight: 400;
   color: #fff;
   background: linear-gradient(145deg, rgba(199, 210, 254, 0.16), rgba(251, 207, 232, 0.06));
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgb(var(--portrait-ink) / 0.62);
   box-shadow:
-    0 0 0 5px rgba(255, 255, 255, 0.045),
+    0 0 0 5px rgb(var(--portrait-ink) / 0.09),
     0 12px 30px rgba(2, 6, 23, 0.38);
   transition: transform 0.4s var(--ease-spring), box-shadow 0.3s;
 }
@@ -315,7 +314,7 @@ const profiles = computed(() => [
   min-height: 48px;
   font-size: 13px;
   line-height: 1.85;
-  color: rgba(255, 255, 255, 0.76);
+  color: rgba(255, 255, 255, 0.84);
   text-wrap: balance;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
   overflow-wrap: anywhere;
@@ -388,6 +387,18 @@ const profiles = computed(() => [
 .heart svg {
   filter: drop-shadow(0 2px 7px rgba(244, 114, 182, 0.45));
   animation: hub-heart 3.6s ease-in-out infinite;
+}
+
+.heart-label {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: #f5e1de;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-shadow: 0 1px 6px #131519;
 }
 
 .heart:focus-visible {
@@ -584,8 +595,20 @@ const profiles = computed(() => [
   }
 
   .heart {
-    width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding-inline: 15px;
+    width: auto;
     height: 44px;
+    border-radius: 999px;
+    background: rgb(22 17 24 / 0.3);
+  }
+
+  .heart-label {
+    position: static;
+    transform: none;
   }
 
   .heart svg {

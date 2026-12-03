@@ -7,6 +7,9 @@ import MarkdownIt from 'markdown-it'
 import { ApiError, fetchPost, type PostFull, type PostSummary } from '@/lib/api'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
+import BlogPostTags from '@/components/BlogPostTags.vue'
+import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
+import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import BackTop from '@/components/BackTop.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -14,6 +17,7 @@ import PageNav from '@/components/PageNav.vue'
 const route = useRoute()
 const router = useRouter()
 const post = ref<PostFull | null>(null)
+const { savedSlugs, sessionOnly, toggleBookmark } = useBlogBookmarks()
 const loading = ref(true)
 const preparingAnchor = ref(false)
 const errorText = ref('')
@@ -224,6 +228,15 @@ function headingForHash(hash: string): HTMLElement | null {
   }
 }
 
+// 路由用 replaceState 切换锚点时，浏览器不会同步更新 :target。
+watch([() => route.hash, markdownRef], ([hash], _previous, onCleanup) => {
+  if (!post.value) return
+  const target = headingForHash(hash)
+  if (!target) return
+  target.classList.add('is-linked-heading')
+  onCleanup(() => target.classList.remove('is-linked-heading'))
+}, { flush: 'post' })
+
 async function prepareAnchorImages(id: number): Promise<void> {
   const target = headingForHash(route.hash)
   if (!target) return
@@ -304,9 +317,6 @@ function formatDate(ts: number): string {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-function formatTags(tags: string): string {
-  return tags.split(',').map((t) => t.trim()).filter(Boolean).join(' / ')
-}
 
 /** 中文按字、英文按词的粗略阅读时长（分钟） */
 const readMinutes = computed(() => {
@@ -336,22 +346,22 @@ const readMinutes = computed(() => {
           <h1 ref="titleRef" class="post-title" tabindex="-1">{{ post.title }}</h1>
           <p class="post-meta">
             <span>{{ formatDate(post.created_at) }}</span>
-            <template v-if="formatTags(post.tags)">
-              <span class="meta-dot" aria-hidden="true">·</span>
-              <span>{{ formatTags(post.tags) }}</span>
-            </template>
             <span class="meta-dot" aria-hidden="true">·</span>
             <span>约 {{ readMinutes }} 分钟</span>
+            <BlogPostTags :tags="post.tags" />
+            <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" show-label @toggle="toggleBookmark(post.slug)" />
           </p>
+          <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
         <details v-if="renderedArticle.headings.length >= 3" class="post-outline" @toggle="queueProgressUpdate">
-          <summary>目录 <span>{{ renderedArticle.headings.length }}</span></summary>
+          <summary>目录 <span>{{ renderedArticle.headings.length }} 节</span></summary>
           <nav aria-label="文章目录" @click="onHeadingLink">
             <a
               v-for="heading in renderedArticle.headings"
               :key="heading.id"
               :href="`#${encodeURIComponent(heading.id)}`"
               :class="{ 'is-nested': heading.level === 3 }"
+              :aria-current="route.hash === `#${heading.id}` ? 'location' : undefined"
             >{{ heading.title }}</a>
           </nav>
         </details>
@@ -430,6 +440,7 @@ const readMinutes = computed(() => {
 .post {
   min-width: 0;
   padding: 32px 36px 38px;
+  background: rgba(9, 14, 28, 0.54);
 }
 
 .post.has-anchor {
@@ -437,7 +448,7 @@ const readMinutes = computed(() => {
 }
 
 .post-title {
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 700;
   color: var(--text-strong);
   line-height: 1.4;
@@ -462,32 +473,40 @@ const readMinutes = computed(() => {
 }
 
 .post-outline {
-  padding: 16px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 18px;
+  padding: 0 14px;
+  border-inline-start: 2px solid var(--accent);
+  background: rgba(255, 255, 255, 0.045);
   color: var(--text-normal);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .post-outline summary {
   cursor: pointer;
-  min-height: 28px;
-  line-height: 28px;
+  min-height: 44px;
+  padding-block: 10px;
+  line-height: 24px;
+  color: var(--text-strong);
+  font-weight: 600;
 }
 
 .post-outline summary span {
   margin-left: 8px;
-  color: var(--text-dim);
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
 .post-outline nav {
   display: grid;
-  margin-top: 8px;
+  padding-bottom: 8px;
 }
 
 .post-outline a {
   display: block;
-  padding: 8px 10px;
+  min-height: 44px;
+  padding: 11px 10px;
   border-radius: 6px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -496,11 +515,11 @@ const readMinutes = computed(() => {
 
 .post-outline a.is-nested {
   padding-left: 24px;
-  color: var(--text-dim);
 }
 
 .post-outline a:hover,
-.post-outline a:focus-visible {
+.post-outline a:focus-visible,
+.post-outline a[aria-current='location'] {
   color: var(--text-strong);
   background: rgba(255, 255, 255, 0.06);
 }
@@ -520,8 +539,8 @@ const readMinutes = computed(() => {
 .markdown {
   min-width: 0;
   margin-top: 22px;
-  font-size: 15px;
-  color: var(--text-normal);
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.86);
   overflow-wrap: anywhere;
 }
 
@@ -533,6 +552,12 @@ const readMinutes = computed(() => {
   color: var(--text-strong);
   line-height: 1.4;
   scroll-margin-top: 24px;
+}
+
+.markdown :deep(:is(h1, h2, h3, h4).is-linked-heading) {
+  color: var(--accent-soft);
+  box-shadow: -3px 0 var(--accent);
+  padding-inline-start: 12px;
 }
 
 .markdown :deep(h1) {
@@ -548,7 +573,7 @@ const readMinutes = computed(() => {
 }
 
 .markdown :deep(p) {
-  margin: 12px 0;
+  margin: 1em 0;
   line-height: 1.85;
 }
 
@@ -772,11 +797,7 @@ const readMinutes = computed(() => {
   }
 
   .post-title {
-    font-size: 24px;
-  }
-
-  .markdown {
-    font-size: 14.5px;
+    font-size: 26px;
   }
 }
 </style>

@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 const scripts = new Map()
 const noop = () => {}
+const emptyBookmarks = () => ({ savedSlugs: vue.shallowRef(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop })
 function setup(name, imports, globals = {}) {
   if (!scripts.has(name)) {
     const source = readFileSync(new URL(`../src/views/${name}.vue`, import.meta.url), 'utf8')
@@ -45,6 +46,7 @@ async function article(fetchPost) {
     'vue-router': { useRoute: () => route, useRouter: () => router },
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
+    '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },
     '@/lib/seo': { applyMetadata: code => metadata.push(code) },
   }, { document, window: { requestAnimationFrame: () => 1 } })
@@ -89,24 +91,31 @@ test('a failed article can be retried once in place; a missing article cannot', 
   assert.deepEqual(metadata, [503, 200, 404])
 })
 
+function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = emptyBookmarks(), restored = true }) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ name: 'blog', path: '/blog', component: {} }] })
+  const route = router.resolve('/blog')
+  return setup('BlogListView', {
+    'vue-router': { useRouter: () => router, useRoute: () => route, onBeforeRouteLeave: noop },
+    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
+    '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => profile },
+    '@/composables/usePausableInterval': { usePausableInterval: noop },
+    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },
+    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
+    '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/api': { fetchPosts },
+  }, { setTimeout: () => 1, clearTimeout: noop })
+}
+
 test('blog search covers later pages, keeps tags exact and follows the saved author profile', async () => {
   const profile = vue.ref({ name1: '第一位', name2: '第二位' })
   const makePost = (slug, title, tags, summary = '') => ({ slug, title, tags, summary })
   const initial = makePost('one', 'One', 'NoteBook')
   const offsets = []
-  const state = setup('BlogListView', {
-    'vue-router': { useRouter: () => ({}), useRoute: () => ({ query: {}, name: 'blog' }), onBeforeRouteLeave: noop },
-    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
-    '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
-    '@/composables/useCoupleProfile': { useCoupleProfile: () => profile },
-    '@/composables/usePausableInterval': { usePausableInterval: noop },
-    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => ({ posts: [initial], nextOffset: 1, hasMore: true }) },
-    '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
-    '@/lib/api': { fetchPosts: async (_limit, offset) => {
+  const state = listState({ initial: [initial], profile, fetchPosts: async (_limit, offset) => {
       offsets.push(offset)
       return { posts: [initial, makePost('two', 'TWO', ' Notes , Music ', 'needle')], hasMore: false }
-    } },
-  }, { setTimeout: () => 1, clearTimeout: noop })
+    } })
   state.search.value = 'NEEDLE'
   state.activeTag.value = 'Notes'
   await vue.nextTick()
@@ -120,6 +129,96 @@ test('blog search covers later pages, keeps tags exact and follows the saved aut
   assert.equal(state.authorName('lixq'), '第二位')
   profile.value.name2 = ''
   assert.equal(state.authorName('lixq'), 'B')
+})
+
+test('saved search pages in bounded batches and stops as soon as every bookmark is present', async () => {
+  const offsets = []
+  const bookmarks = emptyBookmarks()
+  const rows = (offset) => Array.from({ length: 50 }, (_, i) => ({
+    slug: `essay-${offset + i}`, title: `Essay ${offset + i}`, tags: '', summary: '',
+  }))
+  const state = listState({ initial: rows(0), bookmarks, fetchPosts: async (_, offset) => {
+    offsets.push(offset)
+    return { posts: rows(offset), hasMore: offset < 300 }
+  } })
+  state.savedOnly.value = true
+  await vue.nextTick()
+  assert.deepEqual(offsets, [])
+  bookmarks.savedSlugs.value = new Set(['essay-10', 'essay-215'])
+  await vue.nextTick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(offsets, [50, 100, 150])
+  assert.deepEqual(Array.from(state.filteredPosts.value, post => post.slug), ['essay-10'])
+  await state.loadMore()
+  assert.deepEqual(offsets, [50, 100, 150, 200])
+  assert.deepEqual(Array.from(state.filteredPosts.value, post => post.slug), ['essay-10', 'essay-215'])
+  assert.equal(state.moreResults.value, false)
+})
+
+test('bookmark cleanup waits for successful complete pagination and preserves articles outside search results', async () => {
+  const row = slug => ({ slug, title: slug, tags: 'notes', summary: '' })
+  const savedSlugs = vue.shallowRef(new Set(['first', 'later', 'gone']))
+  const removed = [], offsets = []
+  const bookmarks = { ...emptyBookmarks(), savedSlugs, removeBookmarks(slugs) {
+    removed.push(...slugs)
+    savedSlugs.value = new Set([...savedSlugs.value].filter(slug => !slugs.includes(slug)))
+  } }
+  let attempt = 0
+  const state = listState({ initial: [row('first')], bookmarks, fetchPosts: async (_, offset) => {
+    offsets.push(offset)
+    return ++attempt === 1 ? { posts: [row('first')], hasMore: true } : { posts: [row('later')], hasMore: false }
+  } })
+  state.savedOnly.value = true
+  await vue.nextTick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(state.loadMoreError.value)
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, [])
+  state.search.value = 'first'
+  await state.loadMore()
+  await vue.nextTick()
+  assert.deepEqual(offsets, [1, 1])
+  assert.deepEqual(Array.from(state.filteredPosts.value, post => post.slug), ['first'])
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, [])
+  state.search.value = ''
+  state.activeTag.value = 'no-match'
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, [])
+  state.activeTag.value = ''
+  let focused = false
+  state.savedToggle.value = { focus: () => { focused = true } }
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, ['gone'])
+  assert.deepEqual([...savedSlugs.value], ['first', 'later'])
+  assert.equal(focused, true)
+})
+
+test('bookmark cleanup cannot run before the first catalog load or after its failure', async () => {
+  const savedSlugs = vue.shallowRef(new Set(['published', 'gone']))
+  const removed = []
+  const bookmarks = { ...emptyBookmarks(), savedSlugs, removeBookmarks(slugs) {
+    removed.push(...slugs)
+    savedSlugs.value = new Set([...savedSlugs.value].filter(slug => !slugs.includes(slug)))
+  } }
+  let unavailable = true
+  const state = listState({ initial: [], restored: false, bookmarks, fetchPosts: async () => {
+    if (unavailable) throw new Error('temporary API failure')
+    return { posts: [{ slug: 'published', title: 'Published', tags: '', summary: '' }], hasMore: false }
+  } })
+  state.savedOnly.value = true
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, [])
+  await state.loadInitial()
+  assert.ok(state.errorText.value)
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, [])
+
+  unavailable = false
+  await state.loadInitial()
+  await state.clearUnavailableBookmarks()
+  assert.deepEqual(removed, ['gone'])
+  assert.deepEqual([...savedSlugs.value], ['published'])
 })
 
 test('couple counts and quotes follow local calendar days through DST and skip animation under reduced motion', () => {

@@ -32,7 +32,7 @@ const STATIONS: Record<NestSpot, { position: [number, number, number]; lookAt: [
   yarn: { position: [-3.25, EYE_HEIGHT, -0.9], lookAt: [-1.05, 0.2, 1.05] },
   window: { position: [1.55, EYE_HEIGHT, -1.05], lookAt: [2.55, 1.97, -2.85] },
   fire: { position: [-2.55, 1.28, -1.35], lookAt: [-3.05, 0.7, -2.62] },
-  table: { position: [-0.78, 1.17, 0.76], lookAt: [-1.0, 0.63, -0.18] },
+  table: { position: [0.09, 1.32, 0.78], lookAt: [-0.82, 0.65, -0.1] },
   bed: { position: [3.2, LYING_HEIGHT, -1.8], lookAt: [3.2, 2.4, -2.6], lying: true },
   garden: { position: [0, 0.52, 2.5], lookAt: [1.9, -0.1, 0.5] },
   swing: { position: [2.3, 0.27, 2.15], lookAt: [1.5, 0.3, 3.5] },

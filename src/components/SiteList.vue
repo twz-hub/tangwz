@@ -5,6 +5,7 @@ import { brandIcons } from '@/lib/brand-icons'
 const siteConfig = useSiteConfig()
 
 const ARROW_PATH = 'M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z'
+const EXTERNAL_PATH = 'M14 3h7v7h-2V6.41l-9.3 9.3-1.41-1.42 9.3-9.29H14V3zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z'
 
 /**
  * 图标注册表：站点配置的 icon 字段对应这里的 key。
@@ -65,7 +66,7 @@ const iconMap: Record<string, string> = {
         </svg>
         <span class="site-name">{{ site.name }}</span>
         <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path :d="ARROW_PATH" />
+          <path :d="EXTERNAL_PATH" />
         </svg>
       </a>
       <div
@@ -175,6 +176,11 @@ const iconMap: Record<string, string> = {
   transform: translateX(0);
 }
 
+.site-tile[target='_blank'] .tile-arrow {
+  opacity: 0.68;
+  transform: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .site-tile:not(.is-disabled):hover .tile-icon {
     transform: scale(1.07) translateY(-1px);
@@ -247,9 +253,10 @@ const iconMap: Record<string, string> = {
 }
 
 @media (max-width: 359px) {
-  .sites {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .sites { gap: 8px; }
+  .site-tile { padding: 10px 4px; gap: 7px; }
+  .site-name { font-size: 13px; }
+  .tile-arrow { top: 6px; right: 6px; }
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -257,10 +264,6 @@ const iconMap: Record<string, string> = {
     opacity: 0;
   }
 
-  .tile-arrow {
-    opacity: 0.32;
-    transform: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

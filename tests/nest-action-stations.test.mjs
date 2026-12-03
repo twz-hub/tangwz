@@ -107,3 +107,24 @@ test('dedicated action stations leave the existing sofa and cat viewpoints intac
   }
   walk.dispose()
 })
+
+test('the tea station keeps both pot and cup in frame and within reach of a pick ray', () => {
+  const targets = [room.group.getObjectByName('nest-teapot'), room.teaGroup.children[0]]
+  for (const [w, h] of [[1440, 900], [375, 812], [320, 568], [812, 375]]) {
+    const { camera, walk } = fixture(w, h)
+    walk.enter('table')
+    camera.updateMatrixWorld()
+    assert.ok(walk.canStand(camera.position.x, camera.position.z))
+    for (const object of targets) {
+      const bounds = projectedBounds(object, camera)
+      assert.ok(bounds.min.x > -0.93 && bounds.max.x < 0.93, `tea outside ${w}x${h}`)
+      assert.ok(bounds.min.y > -0.6 && bounds.max.y < 0.7)
+      const center = new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3())
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(center.project(camera), camera)
+      const hit = ray.intersectObject(room.group, true).find(({ object }) => object.isMesh && object.material.visible && !object.material.transparent)
+      assert.equal(hit?.object.userData.kind, 'tea')
+    }
+    walk.dispose()
+  }
+})

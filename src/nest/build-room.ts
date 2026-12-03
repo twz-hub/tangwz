@@ -324,25 +324,32 @@ enclosure.traverse((object) => {
       table.add(leg)
     }
   }
-  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.022, 64), mat(0x879e96, 0.55))
-  tray.position.set(0.23, 0.551, 0.02)
+  // Profiles run from the foot up the outside and back across the lip.
+  const turned = (profile: [number, number][]) => new THREE.LatheGeometry(
+    profile.map(([radius, height]) => new THREE.Vector2(radius, height)), 40,
+  )
+  const tray = new THREE.Mesh(turned([
+    [0, 0], [0.148, 0], [0.17, 0.006], [0.18, 0.019], [0.18, 0.025],
+    [0.176, 0.029], [0.171, 0.027], [0.163, 0.018], [0.148, 0.012], [0, 0.012],
+  ]), mat(0x809c91, 0.48))
+  tray.position.set(0.23, 0.54, 0.02)
   tray.userData = { interactive: true, kind: 'tea' }
-  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.163, 0.009, 12, 64), mat(0x6f8d84, 0.58))
-  trayRim.rotation.x = Math.PI / 2
-  trayRim.position.set(0.23, 0.568, 0.02)
-  trayRim.userData = { interactive: true, kind: 'tea' }
-  table.add(tray, trayRim)
+  table.add(tray)
   const porcelain = mat(0xf1eee5, 0.4)
   const teapot = new THREE.Group()
   teapot.name = 'nest-teapot'
-  const pot = new THREE.Mesh(new THREE.SphereGeometry(0.075, 24, 16), porcelain)
-  pot.scale.y = 0.8
-  pot.position.set(0.25, 0.622, 0.01)
-  const potLid = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), porcelain)
-  potLid.scale.y = 0.4
-  potLid.position.set(0.25, 0.684, 0.01)
-  const potKnob = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), porcelain)
-  potKnob.position.set(0.25, 0.702, 0.01)
+  teapot.position.set(0.25, 0.552, 0.01)
+  const pot = new THREE.Mesh(turned([
+    [0, 0], [0.044, 0], [0.045, 0.008], [0.056, 0.015], [0.072, 0.034],
+    [0.08, 0.054], [0.079, 0.072], [0.071, 0.089], [0.052, 0.102],
+    [0.041, 0.108], [0.041, 0.115], [0.037, 0.115], [0.036, 0.106],
+  ]), porcelain)
+  const celadon = mat(0x93ada0, 0.32)
+  const potLid = new THREE.Mesh(turned([
+    [0, 0.114], [0.043, 0.114], [0.046, 0.117], [0.043, 0.121],
+    [0.029, 0.125], [0.009, 0.127], [0.006, 0.132], [0.011, 0.136],
+    [0.01, 0.141], [0, 0.143],
+  ]), celadon)
   const potSpout = new THREE.Mesh(new THREE.LatheGeometry([
     new THREE.Vector2(0.025, -0.04),
     new THREE.Vector2(0.019, 0.01),
@@ -352,14 +359,17 @@ enclosure.traverse((object) => {
     new THREE.Vector2(0.021, -0.04),
   ], 24), porcelain)
   potSpout.rotation.z = -0.8
-  potSpout.position.set(0.315, 0.639, 0.01)
+  potSpout.position.set(0.069, 0.083, 0)
   const potSpoutInside = new THREE.Mesh(new THREE.CircleGeometry(0.013, 24), mat(0x7c827a, 0.7))
   potSpoutInside.rotation.x = -Math.PI / 2
   potSpoutInside.position.y = 0.029
   potSpout.add(potSpoutInside)
-  const potHandle = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.009, 12, 32), porcelain)
-  potHandle.position.set(0.173, 0.632, 0.01)
-  teapot.add(pot, potLid, potKnob, potSpout, potHandle)
+  const handleArc = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(-0.056, 0.098, 0), new THREE.Vector3(-0.144, 0.128, 0),
+    new THREE.Vector3(-0.135, 0.032, 0), new THREE.Vector3(-0.067, 0.033, 0),
+  )
+  const potHandle = new THREE.Mesh(new THREE.TubeGeometry(handleArc, 22, 0.009, 8, false), porcelain)
+  teapot.add(pot, potLid, potSpout, potHandle)
   teapot.traverse((object) => {
     object.userData = { interactive: true, kind: 'tea' }
   })

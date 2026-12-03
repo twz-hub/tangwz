@@ -125,13 +125,18 @@ function timeAgo(ts: number): string {
 
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
+        <div class="field-heading">
+          <label for="guestbook-message">留言内容</label>
+          <span id="guestbook-count" class="count">{{ content.length }}/500</span>
+        </div>
         <textarea
+          id="guestbook-message"
           v-model="content"
           class="field"
           rows="3"
           maxlength="500"
           placeholder="写点什么…"
-          aria-label="留言内容"
+          aria-describedby="guestbook-count"
           @keydown="onComposerKeydown"
         ></textarea>
         <div class="form-row">
@@ -140,10 +145,9 @@ function timeAgo(ts: number): string {
             class="field"
             type="text"
             maxlength="20"
-            placeholder="怎么称呼你？（留空就是匿名）"
+            placeholder="昵称（可匿名）"
             aria-label="昵称"
           />
-          <span class="count">{{ content.length }}/500</span>
           <button class="btn primary" type="button" :disabled="posting" @click="submit">
             {{ posting ? '发布中…' : '发布留言' }}
           </button>
@@ -154,7 +158,7 @@ function timeAgo(ts: number): string {
 
       <!-- 留言墙 -->
       <section v-reveal class="wall glass" :aria-busy="refreshing">
-        <h2 class="wall-title">全部留言（{{ messages.length }}）</h2>
+        <h2 class="wall-title">最近留言 <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span></h2>
         <p v-if="loading" class="empty">加载中…</p>
         <div v-if="!loading && loadFailed" class="empty" role="alert">
           {{ messages.length ? '留言刷新失败。' : '留言加载失败。' }}
@@ -201,19 +205,9 @@ function timeAgo(ts: number): string {
   margin: 0 auto;
   flex: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   align-content: start;
-}
-
-.back {
-  justify-self: start;
-  font-size: 13.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.back:hover {
-  color: var(--text-strong);
 }
 
 .gb-title {
@@ -236,6 +230,29 @@ function timeAgo(ts: number): string {
   padding: 20px 24px;
   display: grid;
   gap: 12px;
+}
+
+.field-heading,
+.wall-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.field-heading { font-size: 15px; }
+
+.form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.form-row .field {
+  min-width: 0;
+  min-height: 44px;
+  width: 100%;
 }
 
 .field {
@@ -273,9 +290,11 @@ textarea.field {
   font-size: 12px;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 .btn {
+  min-height: 44px;
   padding: 9px 20px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -302,16 +321,25 @@ textarea.field {
 }
 
 .error {
-  color: #fca5a5;
-  font-size: 13px;
+  color: var(--danger);
+  background: rgba(127, 29, 29, 0.18);
 }
 
 .success {
   color: var(--success);
+  background: rgba(6, 78, 59, 0.2);
+}
+
+.error,
+.success {
+  padding: 6px 10px;
+  border-inline-start: 2px solid currentColor;
   font-size: 13px;
 }
 
 .retry-btn {
+  min-height: 44px;
+  padding: 0 10px;
   border: none;
   background: none;
   color: var(--accent);
@@ -327,10 +355,7 @@ textarea.field {
 }
 
 .wall-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
+  font-size: 17px;
 }
 
 .empty {
@@ -345,9 +370,10 @@ textarea.field {
 }
 
 .message {
-  padding: 12px 16px;
+  min-width: 0;
+  padding: 14px 16px;
   border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(8, 14, 32, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition:
     background 0.25s,
@@ -355,37 +381,36 @@ textarea.field {
 }
 
 .message:hover {
-  background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.16);
 }
 
 .message-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  justify-content: space-between;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
-  gap: 10px;
+  gap: 2px 10px;
 }
 
 .message-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-soft);
 }
 
 .message-time {
-  flex: 1;
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--text-normal);
 }
 
 .message-content {
   margin-top: 6px;
-  font-size: 14.5px;
-  color: var(--text-normal);
-  line-height: 1.7;
+  font-size: 16px;
+  color: var(--text-strong);
+  line-height: 1.8;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 560px) {
@@ -399,12 +424,6 @@ textarea.field {
     gap: 8px;
   }
 
-  .form-row .field {
-    min-width: min(100%, 180px);
-  }
-
-  .form-row .btn {
-    flex: 1;
-  }
+  .field { font-size: 16px; }
 }
 </style>

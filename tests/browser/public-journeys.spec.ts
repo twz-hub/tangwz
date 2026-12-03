@@ -18,14 +18,109 @@ test('readers can retry an article and reopen its Chinese section link', async (
   await page.getByRole('button', { name: '重试' }).click()
   await expect(page.getByRole('heading', { name: title })).toBeFocused()
   await page.locator('.post-outline > summary').click()
-  await page.getByRole('link', { name: '冬至', exact: true }).click()
+  const sectionLink = page.getByRole('link', { name: '冬至', exact: true })
+  await sectionLink.click()
   const heading = page.getByRole('heading', { name: '冬至', exact: true })
+  const otherHeading = page.getByRole('heading', { name: '大雪', exact: true })
+  const ink = () => otherHeading.evaluate(el => getComputedStyle(el).color)
   await expect(heading).toBeFocused()
+  await expect(sectionLink).toHaveAttribute('aria-current', 'location')
+  await expect(heading).not.toHaveCSS('color', await ink())
   const link = new URL(page.url())
   expect(link.searchParams.get('source')).toBe('feed')
   expect(link.hash).toBe(`#${encodeURIComponent('冬至')}`)
   await page.goto('about:blank')
   await page.goto(link.href)
   await expect(heading).toBeInViewport()
+  await expect(heading).not.toHaveCSS('color', await ink())
   expect(requests).toBe(3)
+})
+
+test('readers can apply a tag from the middle of a long blog list', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const posts = Array.from({ length: 24 }, (_, i) => ({
+    slug: `qa-note-${i}`, title: `札记 ${i}`, summary: '出发前的一段记录。', author: 'tangwz',
+    tags: i % 2 ? '旅行' : '日常', created_at: 1700000000000 - i, updated_at: 1700000000000 - i,
+  }))
+  await page.route(url => url.pathname === '/api/posts', route => route.fulfill({ json: { posts, hasMore: false } }))
+  await page.goto('/blog')
+  const notes = page.getByRole('heading', { name: /^札记 \d+$/ })
+  await expect(notes).toHaveCount(24)
+  await notes.nth(12).scrollIntoViewIfNeeded()
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500)
+  const toggle = page.getByRole('button', { name: '筛选文章' })
+  const tag = page.getByRole('button', { name: /^旅行/ })
+  if (isMobile) {
+    await expect(toggle).toBeInViewport({ ratio: 1 })
+    await toggle.press('Enter')
+    await expect(tag).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.press('Enter')
+  }
+  await expect(tag).toBeInViewport({ ratio: 1 })
+  await tag.click()
+  await expect(notes).toHaveCount(12)
+  await expect(page.getByRole('heading', { name: '札记 0', exact: true })).toHaveCount(0)
+  await expect(page).toHaveURL(url => url.searchParams.get('tag') === '旅行')
+  if (isMobile) {
+    await expect(toggle).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('heading', { name: '筛选结果' })).toBeInViewport({ ratio: 1 })
+  }
+})
+
+test('unavailable bookmarks can only be cleared after every catalog page succeeds', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const key = 'tangwz:blog-bookmarks'
+  const posts = Array.from({ length: 101 }, (_, i) => ({
+    slug: `qa-catalog-${i}`, title: `目录札记 ${i}`, summary: '保留更早的收藏。',
+    author: 'tangwz', tags: '日常', created_at: 1700000000000 - i, updated_at: 1700000000000 - i,
+  }))
+  const valid = posts[100]!
+  const stale = 'qa-unpublished-bookmark'
+  await page.addInitScript(({ key, slugs }) => localStorage.setItem(key, JSON.stringify(slugs)), {
+    key, slugs: [stale, valid.slug],
+  })
+  let lastPageFails = true
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const offsets: number[] = []
+  await page.route(url => url.pathname === '/api/posts', async route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? 0)
+    offsets.push(offset)
+    if (offset === 100) {
+      if (lastPageFails) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      await pending
+    }
+    await route.fulfill({ json: { posts: posts.slice(offset, offset + 50), hasMore: offset + 50 < posts.length } })
+  })
+  await page.goto('/blog?saved=1')
+  const cleanup = page.getByRole('button', { name: '清理失效收藏' })
+  const savedOnly = page.getByRole('button', { name: '只看收藏' })
+  const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), key)
+  await expect(page.getByRole('alert')).toContainText('更多文章暂时加载失败')
+  await expect(cleanup).toHaveCount(0)
+  expect(await stored()).toEqual([stale, valid.slug])
+  expect(offsets).toEqual([0, 50, 100])
+
+  lastPageFails = false
+  await page.getByRole('button', { name: '重试加载' }).press('Enter')
+  try {
+    await expect.poll(() => offsets).toEqual([0, 50, 100, 100])
+    await expect(cleanup).toHaveCount(0)
+    expect(await stored()).toEqual([stale, valid.slug])
+  } finally { release() }
+  await expect(page.getByRole('link', { name: valid.title, exact: true })).toBeVisible()
+  await expect(cleanup).toBeVisible()
+  await page.getByRole('searchbox', { name: '搜索文章' }).fill('没有匹配的文章')
+  await expect(cleanup).toHaveCount(0)
+  await page.getByRole('button', { name: '清空搜索' }).click()
+  await expect(cleanup).toBeVisible()
+  await cleanup.press('Space')
+  await expect(cleanup).toHaveCount(0)
+  await expect(savedOnly).toBeFocused()
+  expect(await stored()).toEqual([valid.slug])
+  await expect(page.getByRole('link', { name: valid.title, exact: true })).toBeVisible()
 })

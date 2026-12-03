@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import BlogPostTags from '@/components/BlogPostTags.vue'
+import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { usePausableInterval } from '@/composables/usePausableInterval'
+import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import {
   clearBlogBrowseSnapshot,
   saveBlogBrowseSnapshot,
@@ -32,7 +35,7 @@ function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined)
 }
 
 const restoreFilters = restored && (route.fullPath === restored.listPath
-  || (!('q' in route.query) && !('tag' in route.query)))
+  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query)))
 const posts = shallowRef<PostSummary[]>(restored?.posts ?? [])
 const loading = ref(!restored)
 const loadingMore = ref(false)
@@ -41,14 +44,34 @@ const loadMoreError = ref(restored?.loadMoreError ?? '')
 const errorText = ref('')
 const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.query.q))
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
+const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
+const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
+const savedToggle = ref<HTMLButtonElement>()
+const postList = ref<HTMLUListElement>()
 const filtersOpen = ref(restored?.filtersOpen ?? false)
 const searchInput = ref<HTMLInputElement>()
 const filterToggle = ref<HTMLButtonElement>()
+const filterHost = ref<HTMLElement>()
+const sidebar = ref<HTMLElement>()
+const resultsHeader = ref<HTMLElement>()
+const mobileLayout = ref(false)
+let mobileQuery: MediaQueryList | undefined
 const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
+const missingSavedSlugs = computed(() => {
+  if (!savedOnly.value || !savedSlugs.value.size) return []
+  const loaded = new Set(posts.value.map(post => post.slug))
+  return [...savedSlugs.value].filter(slug => !loaded.has(slug))
+})
+const savedNotLoaded = computed(() => missingSavedSlugs.value.length > 0)
+const unavailableSavedSlugs = computed(() =>
+  !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
+    ? missingSavedSlugs.value : [])
+const moreResults = computed(() => hasMore.value && (!savedOnly.value || savedNotLoaded.value))
+const shouldSearchMore = computed(() => savedOnly.value ? savedNotLoaded.value : filtering.value)
 let nextOffset = restored?.nextOffset ?? 0
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
-let syncingQuery: { q: string; tag: string } | undefined
+let syncingQuery: { q: string; tag: string; saved: string } | undefined
 const requests = new AbortController()
 
 function cancelQueryTimer(): void {
@@ -59,12 +82,12 @@ function cancelQueryTimer(): void {
 async function syncQuery(): Promise<void> {
   cancelQueryTimer()
   if (disposed || route.name !== 'blog') return
-  const next = { q: search.value, tag: activeTag.value }
-  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag)) return
+  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '' }
+  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)) return
   syncingQuery = next
   try {
     await router.replace({
-      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined },
+      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined },
       hash: route.hash,
     })
   } catch {
@@ -79,14 +102,16 @@ function scheduleQuery(): void {
   queryTimer = setTimeout(() => void syncQuery(), 180)
 }
 
-watch(() => [route.query.q, route.query.tag], () => {
+watch(() => [route.query.q, route.query.tag, route.query.saved], () => {
   if (route.name !== 'blog') return
   const q = queryText(route.query.q)
   const tag = queryText(route.query.tag)
-  if (syncingQuery?.q === q && syncingQuery.tag === tag) return
+  const saved = queryText(route.query.saved)
+  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved) return
   cancelQueryTimer()
   search.value = q
   activeTag.value = tag
+  savedOnly.value = saved === '1'
 })
 
 function clearSearch(): void {
@@ -97,6 +122,37 @@ function clearSearch(): void {
 function closeMobileFilters(restoreFocus = false): void {
   filtersOpen.value = false
   if (restoreFocus) filterToggle.value?.focus({ preventScroll: true })
+}
+
+function toggleMobileFilters(): void {
+  if (filtersOpen.value) { closeMobileFilters(); return }
+  filtersOpen.value = true
+  void nextTick(() => {
+    const panel = sidebar.value
+    if (!panel || !filtersOpen.value) return
+    panel.scrollTop = 0
+    const target = panel.querySelector<HTMLElement>('.tag-chip.is-active')
+      ?? panel.querySelector<HTMLElement>('.tag-chip, .side-link')
+    if (target) panel.scrollTop = Math.max(0, target.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 8)
+    target?.focus({ preventScroll: true })
+  })
+}
+
+function escapeMobileFilters(event: KeyboardEvent): void {
+  if (!filtersOpen.value || !mobileLayout.value) return
+  event.preventDefault()
+  closeMobileFilters(true)
+}
+
+function syncLayout(): void {
+  mobileLayout.value = mobileQuery?.matches ?? false
+  if (!mobileLayout.value) closeMobileFilters()
+}
+
+function closeOutside(event: Event): void {
+  const node = event.target
+  if (mobileLayout.value && filtersOpen.value && node instanceof Node &&
+      !sidebar.value?.contains(node) && !filterToggle.value?.contains(node)) closeMobileFilters()
 }
 
 const now = ref(new Date())
@@ -119,12 +175,17 @@ async function loadInitial(): Promise<void> {
   } finally {
     if (!disposed) loading.value = false
   }
-  if (filtering.value && !disposed) void loadMore()
+  if (shouldSearchMore.value && !disposed) void loadMore()
 }
 
 onMounted(() => {
+  mobileQuery = window.matchMedia('(max-width: 900px)')
+  syncLayout()
+  mobileQuery.addEventListener('change', syncLayout)
+  document.addEventListener('pointerdown', closeOutside)
+  document.addEventListener('focusin', closeOutside)
   if (!restored) void loadInitial()
-  else if (filtering.value && !loadMoreError.value) void loadMore()
+  else if (shouldSearchMore.value && !loadMoreError.value) void loadMore()
   if (restoreFilters) void syncQuery()
 })
 onBeforeRouteLeave((to, from) => {
@@ -146,25 +207,29 @@ onUnmounted(() => {
   disposed = true
   cancelQueryTimer()
   requests.abort()
+  mobileQuery?.removeEventListener('change', syncLayout)
+  document.removeEventListener('pointerdown', closeOutside)
+  document.removeEventListener('focusin', closeOutside)
 })
 
 async function loadMore(): Promise<void> {
-  if (disposed || loading.value || loadingMore.value || !hasMore.value) return
+  if (disposed || loading.value || loadingMore.value || !moreResults.value) return
   loadingMore.value = true
   loadMoreError.value = ''
+  let pages = 0
   try {
     do {
       const page = await fetchPosts(50, nextOffset, requests.signal)
+      pages++
       if (disposed) return
       const existing = new Set(posts.value.map((post) => post.slug))
       const nextPosts = page.posts.filter((post) => !existing.has(post.slug))
       if (nextPosts.length) posts.value = [...posts.value, ...nextPosts]
-      // 分页偏移按服务端返回数量前进，避免去重后反复读取重叠页。
-      nextOffset += page.posts.length
-      // 异常重复页停止自动循环，并保留重试入口，不能把未完成搜索当作无结果。
+      // 重复页未确认读取成功；重试须从同一位置开始，避免跳过有效收藏。
       if (page.hasMore && nextPosts.length === 0) throw new Error('重复分页')
+      nextOffset += page.posts.length
       hasMore.value = page.hasMore
-    } while (filtering.value && hasMore.value)
+    } while (shouldSearchMore.value && hasMore.value && (!savedOnly.value || pages < 3))
   } catch {
     if (disposed) return
     loadMoreError.value = '更多文章暂时加载失败，请稍后再试。'
@@ -176,8 +241,31 @@ async function loadMore(): Promise<void> {
 // 搜索和标签筛选覆盖全部文章；普通浏览仍按需分页。
 watch([search, activeTag], () => {
   scheduleQuery()
-  if (filtering.value) void loadMore()
+  if (shouldSearchMore.value) void loadMore()
 })
+watch(savedOnly, () => {
+  void syncQuery()
+  if (shouldSearchMore.value) void loadMore()
+})
+watch(savedNotLoaded, (missing) => { if (missing) void loadMore() })
+
+function toggleCardBookmark(slug: string): void {
+  const removing = savedOnly.value && savedSlugs.value.has(slug)
+  const index = removing ? filteredPosts.value.findIndex(post => post.slug === slug) : -1
+  toggleBookmark(slug)
+  if (removing) void nextTick(() => {
+    const buttons = postList.value?.querySelectorAll<HTMLButtonElement>('.bookmark-button')
+    const target = buttons?.[Math.min(index, buttons.length - 1)] ?? savedToggle.value
+    target?.focus()
+  })
+}
+
+async function clearUnavailableBookmarks(): Promise<void> {
+  if (!unavailableSavedSlugs.value.length) return
+  removeBookmarks(unavailableSavedSlugs.value)
+  await nextTick()
+  savedToggle.value?.focus()
+}
 
 /** 展开后的标签计数 */
 const allTags = computed(() => {
@@ -197,8 +285,9 @@ const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] 
 const filteredPosts = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
-  if (!keyword && !tag) return posts.value
-  return posts.value.filter((post) => {
+  const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  if (!keyword && !tag) return source
+  return source.filter((post) => {
     let entry = searchIndex.get(post)
     if (!entry) {
       entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
@@ -210,7 +299,16 @@ const filteredPosts = computed(() => {
 
 function toggleTag(name: string): void {
   activeTag.value = activeTag.value === name ? '' : name
-  if (window.matchMedia('(max-width: 900px)').matches) closeMobileFilters()
+  if (mobileLayout.value) {
+    closeMobileFilters(true)
+    void nextTick(() => {
+      const header = resultsHeader.value
+      const toolbar = filterToggle.value?.closest('header')
+      if (header && toolbar && header.getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
+        header.scrollIntoView({ block: 'start', behavior: 'instant' })
+      }
+    })
+  }
 }
 
 function formatDate(ts: number | null | undefined): string {
@@ -220,9 +318,6 @@ function formatDate(ts: number | null | undefined): string {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-function formatTags(tags: string): string {
-  return tags.split(',').map((t) => t.trim()).filter(Boolean).join(' / ')
-}
 
 /** 文章作者显示名 */
 function authorName(key: string): string {
@@ -292,14 +387,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           aria-label="筛选文章"
           title="筛选文章"
           :aria-expanded="filtersOpen"
-          :aria-pressed="filtering"
           aria-controls="blog-filters"
-          @click="filtersOpen = !filtersOpen"
+          @click="toggleMobileFilters"
+          @keydown.esc="escapeMobileFilters"
         >
           <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
             <path d="M3 4v2l7 8v6l4 2v-8l7-8V4H3zm2.7 2h12.6L12 13.2 5.7 6z" />
           </svg>
         </button>
+        <div ref="filterHost" class="filter-host"></div>
         <RouterLink class="icon-btn" to="/love" aria-label="情侣空间" title="情侣空间">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
             <path d="M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z" />
@@ -314,14 +410,33 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
       <div class="columns">
         <!-- 侧栏 -->
+        <Teleport :to="filterHost ?? 'body'" :disabled="!mobileLayout || !filterHost">
         <aside
+          ref="sidebar"
           id="blog-filters"
           class="sidebar glass enter"
           :class="{ 'is-open': filtersOpen }"
           style="--d: 0.12s"
           aria-label="文章筛选与导航"
-          @keydown.esc.prevent="closeMobileFilters(true)"
+          @keydown.esc="escapeMobileFilters"
         >
+          <div class="side-section">
+            <h3 class="side-title">按标签筛选</h3>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
+            <div class="tag-chips">
+              <button
+                v-for="tag in allTags"
+                :key="tag.name"
+                class="tag-chip"
+                :class="{ 'is-active': activeTag === tag.name }"
+                :aria-pressed="activeTag === tag.name"
+                type="button"
+                @click="toggleTag(tag.name)"
+              >
+                {{ tag.name }} <span class="tag-count">{{ tag.count }}</span>
+              </button>
+            </div>
+          </div>
           <nav class="side-nav">
             <RouterLink class="side-link" to="/tangwz">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
@@ -349,46 +464,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p class="notice-text">{{ notice }}</p>
           </div>
 
-          <div class="side-section">
-            <h3 class="side-title">分类</h3>
-            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无分类</p>
-            <button
-              v-for="tag in allTags"
-              :key="tag.name"
-              class="cat-row"
-              :class="{ 'is-active': activeTag === tag.name }"
-              :aria-pressed="activeTag === tag.name"
-              type="button"
-              @click="toggleTag(tag.name)"
-            >
-              <span class="cat-name">{{ tag.name }}</span>
-              <span class="cat-count">{{ tag.count }}</span>
-            </button>
-          </div>
-
-          <div class="side-section">
-            <h3 class="side-title">标签</h3>
-            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
-            <div class="tag-chips">
-              <button
-                v-for="tag in allTags"
-                :key="tag.name"
-                class="tag-chip"
-                :class="{ 'is-active': activeTag === tag.name }"
-                :aria-pressed="activeTag === tag.name"
-                type="button"
-                @click="toggleTag(tag.name)"
-              >
-                {{ tag.name }}
-              </button>
-            </div>
-          </div>
-
           <div class="side-now">
             <h3 class="side-title">此刻</h3>
             <p class="now-text">{{ nowText }}</p>
           </div>
         </aside>
+        </Teleport>
 
         <!-- 主区 -->
         <div class="main">
@@ -404,10 +485,18 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
-            <header class="posts-header">
-              <h2 class="section-title">全部文章</h2>
+            <header ref="resultsHeader" class="posts-header">
+              <h2 class="section-title">{{ savedOnly ? '我的收藏' : filtering ? '筛选结果' : '全部文章' }}</h2>
+              <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
+                title="只看本机收藏的文章" @click="savedOnly = !savedOnly">
+                <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8"
+                  :fill="savedOnly ? 'currentColor' : 'none'" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4z" />
+                </svg>
+                只看收藏
+              </button>
               <span class="posts-count" aria-live="polite" aria-atomic="true">
-                {{ filteredPosts.length }}{{ hasMore ? '+' : '' }} 篇
+                {{ filteredPosts.length }}{{ moreResults ? '+' : '' }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <button
@@ -420,6 +509,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 </button>
               </span>
             </header>
+            <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
 
             <div v-if="loading" class="post-list" aria-hidden="true">
               <div v-for="n in 3" :key="n" class="post-card is-ghost">
@@ -432,22 +522,20 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <p>{{ errorText }}</p>
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
-            <p v-else-if="filteredPosts.length === 0 && filtering && hasMore" class="state" role="status">
-              {{ loadingMore ? '正在搜索更多文章…' : '搜索尚未完成，请继续加载。' }}
+            <p v-else-if="filteredPosts.length === 0 && (filtering || savedOnly) && moreResults" class="state" role="status">
+              {{ loadingMore ? '正在搜索更多文章…' : '还没有在已加载的文章中找到结果。' }}
             </p>
             <EmptyState
               v-else-if="filteredPosts.length === 0"
-              :text="search || activeTag ? '没有匹配的文章，换个词试试' : '还没有文章——点左上角的站名进后台，写下第一篇吧'"
+              :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '没有找到匹配的文章' : savedOnly ? '收藏的文章目前没有公开内容' : '这里还没有公开的文章'"
             />
-            <ul v-else class="post-list">
-              <li v-for="(post, i) in filteredPosts" :key="post.slug">
-                <RouterLink
-                  v-reveal
-                  class="post-card spotlight"
-                  :to="`/blog/${post.slug}`"
-                  :style="{ '--rd': `${(i % 6) * 0.06}s` }"
-                >
-                  <h3 class="post-title">{{ post.title }}</h3>
+            <ul v-else ref="postList" class="post-list">
+              <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
+                class="post-card spotlight" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
+                  <div class="post-title-row">
+                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`">{{ post.title }}</RouterLink></h3>
+                    <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" @toggle="toggleCardBookmark(post.slug)" />
+                  </div>
                   <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
                   <p class="post-meta">
                     <span class="post-author">{{ authorName(post.author) }}</span>
@@ -455,18 +543,18 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span>{{ formatDate(post.created_at) }}</span>
                     </template>
-                    <template v-if="formatTags(post.tags)">
-                      <span class="meta-dot" aria-hidden="true">·</span>
-                      <span>{{ formatTags(post.tags) }}</span>
-                    </template>
+                    <BlogPostTags :tags="post.tags" :active-tag="activeTag" @toggle="name => activeTag = activeTag === name ? '' : name" />
                   </p>
-                </RouterLink>
               </li>
             </ul>
-            <p v-if="loadMoreError" class="state" role="alert">{{ loadMoreError }}</p>
-            <div v-if="!loading && !errorText && hasMore" class="load-more" :aria-busy="loadingMore">
+            <div v-if="unavailableSavedSlugs.length" class="load-more">
+              <span class="bookmark-note">{{ unavailableSavedSlugs.length }} 篇收藏已不在公开文章中。</span>
+              <button class="btn ghost" type="button" @click="clearUnavailableBookmarks">清理失效收藏</button>
+            </div>
+            <p v-if="loadMoreError && moreResults" class="state" role="alert">{{ loadMoreError }}</p>
+            <div v-if="!loading && !errorText && moreResults" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? (filtering ? '搜索中…' : '加载中…') : (loadMoreError ? '重试加载' : '加载更多文章') }}
+                {{ loadingMore ? (filtering || savedOnly ? '搜索中…' : '加载中…') : loadMoreError ? '重试加载' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
               </button>
             </div>
           </section>
@@ -661,6 +749,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: none;
 }
 
+.filter-host { display: contents; }
+
 @media (hover: hover) and (pointer: fine) {
   .icon-btn:hover,
   .search-clear:hover {
@@ -678,7 +768,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   align-items: stretch;
 }
 
-/* 侧栏在长文章列表旁保持可见，移动端回到自然流。 */
+/* 长文章列表旁的固定侧栏。 */
 @media (min-width: 901px) {
   .sidebar {
     position: sticky;
@@ -738,8 +828,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .side-section {
   display: grid;
   gap: 8px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .side-title {
@@ -754,36 +844,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   color: var(--text-dim);
 }
 
-.cat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 9px;
-  background: none;
-  color: var(--text-normal);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.cat-row:hover {
-  background: var(--glass-hover);
-}
-
-.cat-row.is-active {
-  background: rgba(129, 140, 248, 0.15);
-  color: var(--text-strong);
-}
-
-.cat-count {
-  font-size: 11.5px;
+.tag-count {
+  margin-inline-start: 4px;
+  font-size: 12px;
   color: var(--text-dim);
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 999px;
-  padding: 1px 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .tag-chips {
@@ -974,6 +1039,38 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
+.saved-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  min-height: 44px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 13px;
+  cursor: pointer;
+}
+.saved-filter[aria-pressed='true'] {
+  border-color: rgba(255, 255, 255, .25);
+  background: rgba(255, 255, 255, .08);
+  color: var(--text-strong);
+}
+.saved-filter:focus-visible { outline: 2px solid currentColor; }
+@media (hover: hover) {
+  .saved-filter:hover { background: var(--glass-hover); }
+}
+.bookmark-note { font-size: 13px; color: var(--text-normal); }
+.post-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.post-title-row .bookmark-button { margin: -10px -9px -10px 0; }
+
 .query-label {
   max-width: min(34vw, 260px);
   overflow: hidden;
@@ -1025,16 +1122,18 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     box-shadow 0.25s;
 }
 
-.post-card:hover {
-  background: var(--glass-hover);
-  transform: translateY(-2px);
-  box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
+.post-card { position: relative; isolation: isolate; }
+/* 整卡阅读热区在标签下方；标题链接和标签各自接受键盘焦点。 */
+.read-post::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-chip);
 }
-
-.post-card:focus-visible {
-  background: var(--glass-hover);
-  transform: translateY(-2px);
-  box-shadow: 0 14px 34px rgba(2, 6, 23, 0.4);
+.read-post:focus-visible::after { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (hover: hover) {
+  .post-card:has(.read-post:hover) { background: var(--glass-hover); }
+  .read-post:hover { text-decoration: underline; text-underline-offset: 4px; }
 }
 
 /* 加载中的骨架卡 */
@@ -1072,7 +1171,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-motto,
 .notice-text,
 .now-text,
-.cat-name,
 .tag-chip {
   overflow-wrap: anywhere;
 }
@@ -1171,9 +1269,18 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
   .sidebar.is-open {
     display: flex;
-    max-height: min(52dvh, 420px);
+    position: absolute;
+    inset: calc(100% + 6px) 0 auto;
+    max-height: min(56dvh, calc(100dvh - 154px), 480px);
     overflow-y: auto;
     overscroll-behavior: contain;
+    background: #182034;
+    box-shadow: 0 12px 28px rgba(2, 6, 23, 0.45);
+    animation: none;
+  }
+
+  .posts-header {
+    scroll-margin-top: 144px;
   }
 
   .profile {

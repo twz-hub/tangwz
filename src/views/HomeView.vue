@@ -267,7 +267,7 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 212px;
   min-height: 44px;
-  padding: 4px;
+  padding: 0;
   border-radius: 999px;
 }
 
@@ -291,7 +291,7 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   min-width: 0;
-  min-height: 34px;
+  min-height: 44px;
   padding: 6px 8px;
   font-size: 13px;
   font-weight: 500;
@@ -429,28 +429,19 @@ onUnmounted(() => {
     gap: 6px;
   }
 
-  .toolbar-button {
-    width: 40px;
-    height: 40px;
-    flex-basis: 40px;
-  }
-
   .toolbar-button:first-child .control-tooltip { left: 0; --tooltip-x: 0%; }
   .toolbar-button:last-child .control-tooltip { right: 0; left: auto; --tooltip-x: 0%; }
 
-  .profile-switch {
-    width: min(212px, calc(100vw - 116px));
-    min-height: 40px;
-  }
-
   .profile-option {
-    min-height: 30px;
     padding: 5px 6px;
-    font-size: 12px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .profile-next-enter-from,
+  .profile-previous-leave-to,
+  .profile-next-leave-to,
+  .profile-previous-enter-from,
   .toolbar-button:hover,
   .toolbar-button:active,
   .profile-option:active {

@@ -17,8 +17,7 @@ function currentPhase(): Phase {
 
 const phase = ref<Phase>(currentPhase())
 
-const bgVideo = computed(() => (phase.value === 'day' ? backgroundConfig.bgVideoDay : backgroundConfig.bgVideo))
-const bgPoster = computed(() => (phase.value === 'day' ? backgroundConfig.bgPosterDay : backgroundConfig.bgPoster))
+const bgVideo = computed(() => phase.value === 'day' ? backgroundConfig.bgVideoDay || backgroundConfig.bgVideo : backgroundConfig.bgVideo)
 
 // 有壁纸（视频/图片）时，把装饰光斑调暗，避免盖住壁纸本身
 const hasMedia = computed(() => Boolean(bgVideo.value || backgroundConfig.bgImage))
@@ -28,6 +27,7 @@ const videoA = ref<HTMLVideoElement | null>(null)
 const videoB = ref<HTMLVideoElement | null>(null)
 const frontSlot = ref<0 | 1>(0)
 const slotSrcs = ref<[string | undefined, string | undefined]>([undefined, undefined])
+const slotPhases = ref<[Phase | undefined, Phase | undefined]>([phase.value, undefined])
 const fadingSlot = ref<0 | 1 | undefined>(undefined)
 const paused = ref(true)
 
@@ -39,6 +39,8 @@ let startTimer: number | undefined
 let phaseTimer: number | undefined
 let fadeTimer: number | undefined
 let active = false
+let playbackRevision = 0
+let removeGestureRetry: (() => void) | undefined
 
 function slotEl(slot: 0 | 1): HTMLVideoElement | null {
   return slot === 0 ? videoA.value : videoB.value
@@ -48,10 +50,17 @@ function frontSrc(): string | undefined {
   return slotSrcs.value[frontSlot.value]
 }
 
+function poster(slot: 0 | 1): string | undefined {
+  const which = slotPhases.value[slot]
+  if (!which) return
+  return (which === 'day' && backgroundConfig.bgVideoDay ? backgroundConfig.bgPosterDay : backgroundConfig.bgPoster) || backgroundConfig.bgImage || undefined
+}
+
 function layerClass(slot: 0 | 1): Record<string, boolean> {
   return {
     'is-idle': frontSlot.value !== slot && fadingSlot.value !== slot,
     'is-fading': fadingSlot.value === slot,
+    'day-film': slotPhases.value[slot] === 'day' && Boolean(backgroundConfig.bgVideoDay),
   }
 }
 
@@ -62,23 +71,55 @@ function cancelStart(): void {
   startFrame = startIdle = startTimer = undefined
 }
 
+function cancelPlaybackRetry(): void {
+  playbackRevision++
+  removeGestureRetry?.()
+  removeGestureRetry = undefined
+}
+
 async function playSlot(slot: 0 | 1): Promise<void> {
-  if (!active || paused.value) return
+  if (!active || paused.value || !bgVideo.value) return
+  cancelPlaybackRetry()
+  const revision = playbackRevision
   if (!slotSrcs.value[slot]) {
     slotSrcs.value[slot] = bgVideo.value
   }
+  const source = slotSrcs.value[slot]
+  const current = () => active && !paused.value && revision === playbackRevision
+    && source === slotSrcs.value[slot] && slot === (fadingSlot.value ?? frontSlot.value)
   // 等 Vue 把 src 补到 DOM 再 play：同步调用时元素可能还是空源，play() 会直接拒绝
   await nextTick()
-  if (!active || paused.value) return
+  if (!current()) return
   const video = slotEl(slot)
-  if (!video) return
-  video.muted = true
-  try {
-    await video.play()
-    if (!active || paused.value) video.pause()
-  } catch {
-    /* 自动播放被拦截时保留静帧。 */
+  if (!video || !video.paused) return
+  const attempt = async (allowGesture: boolean): Promise<void> => {
+    video.muted = true
+    try {
+      await video.play()
+      if (!active || paused.value) video.pause()
+    } catch {
+      if (!allowGesture || !current()) return
+      // click 也覆盖触屏。已装入的源直接在用户交互里重试；再次失败就保留海报。
+      const retry = (event: Event): void => {
+        if (!event.isTrusted) return
+        if (event.type === 'keydown') {
+          const key = event as KeyboardEvent
+          if (key.repeat || key.isComposing || key.ctrlKey || key.metaKey || key.altKey
+            || ['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(key.key)) return
+        }
+        removeGestureRetry?.()
+        removeGestureRetry = undefined
+        if (current() && video.paused) void attempt(false)
+      }
+      document.addEventListener('click', retry, { capture: true })
+      document.addEventListener('keydown', retry, { capture: true })
+      removeGestureRetry = () => {
+        document.removeEventListener('click', retry, { capture: true })
+        document.removeEventListener('keydown', retry, { capture: true })
+      }
+    }
   }
+  await attempt(true)
 }
 
 function pauseAll(): void {
@@ -86,12 +127,22 @@ function pauseAll(): void {
   slotEl(1)?.pause()
 }
 
+function releaseSlot(slot: 0 | 1): void {
+  if (!slotSrcs.value[slot]) return
+  const video = slotEl(slot)
+  video?.pause()
+  slotSrcs.value[slot] = undefined
+  // Removing src alone can leave the old decoded frame visible instead of the poster.
+  void nextTick(() => {
+    if (active && !slotSrcs.value[slot] && video?.isConnected) video.load()
+  })
+}
+
 function startTransition(): void {
   const incoming: 0 | 1 = frontSlot.value === 0 ? 1 : 0
+  slotPhases.value[incoming] = phase.value
   slotSrcs.value[incoming] = bgVideo.value
   fadingSlot.value = incoming
-  // 新层带 poster 先淡入，视频边播边缓冲；省流/减少动态下 playSlot 会拦住，只做静帧交叉淡化
-  void playSlot(incoming)
   fadeTimer = window.setTimeout(completeTransition, CROSSFADE_MS)
 }
 
@@ -104,41 +155,31 @@ function completeTransition(): void {
   if (incoming === undefined) return
   const outgoing: 0 | 1 = incoming === 0 ? 1 : 0
   // 淡入层已不透明盖住旧层：旧层落定为隐藏身份并清源释放内存
-  slotEl(outgoing)?.pause()
-  slotSrcs.value[outgoing] = undefined
+  releaseSlot(outgoing)
+  slotPhases.value[outgoing] = undefined
   frontSlot.value = incoming
   fadingSlot.value = undefined
 }
 
-function applyPhase(): void {
+function applyPhase(animate: boolean): void {
   const next = currentPhase()
   if (next === phase.value) return
   phase.value = next
   if (fadingSlot.value !== undefined) completeTransition()
-  if (!bgVideo.value || frontSrc() === undefined) {
-    // 新时段没配视频，或视频层尚未就位：退回直接换源，poster/静帧兜底
-    slotSrcs.value = [undefined, undefined]
+  if (!animate || !bgVideo.value || frontSrc() === undefined) {
+    releaseSlot(frontSlot.value)
+    slotPhases.value[frontSlot.value] = next
     return
   }
   startTransition()
 }
 
-function syncPlayback(): void {
-  // 先算可见性再对时：startTransition 里 playSlot 读到的 paused 必须是本轮的新值，
-  // 否则"睡眠跨过切换点 + 唤醒"同时发生时，新层会被上一轮遗留的 paused=true 拦掉不播放
-  paused.value = document.hidden || Boolean(motionPreference?.matches || connection?.saveData)
-  applyPhase()
-  cancelStart()
-  if (!bgVideo.value) {
-    pauseAll()
-    return
-  }
-  if (paused.value) {
-    pauseAll()
+function resumePlayback(): void {
+  if (paused.value || !bgVideo.value) return
+  if (fadingSlot.value !== undefined) {
+    void playSlot(fadingSlot.value)
   } else if (frontSrc() !== undefined) {
     void playSlot(frontSlot.value)
-    // 交叉淡入进行中被暂停过（切页/熄屏）再恢复时，淡入层也得重新拉起，否则会停在 poster 静帧
-    if (fadingSlot.value !== undefined) void playSlot(fadingSlot.value)
   } else {
     // 先呈现轻量静帧，首屏绘制后再下载视频；省流和减少动态效果不请求视频。
     startFrame = window.requestAnimationFrame(() => {
@@ -159,8 +200,35 @@ function syncPlayback(): void {
 }
 
 function schedulePhaseCheck(): void {
-  phaseTimer = window.setTimeout(schedulePhaseCheck, millisecondsUntilNextMinute(new Date()))
-  syncPlayback()
+  phaseTimer = window.setTimeout(() => {
+    phaseTimer = undefined
+    if (!active || document.hidden) return
+    if (phase.value !== currentPhase()) {
+      cancelStart()
+      applyPhase(!paused.value)
+      resumePlayback()
+    }
+    schedulePhaseCheck()
+  }, millisecondsUntilNextMinute(new Date()))
+}
+
+function syncPlayback(): void {
+  const wasPaused = paused.value
+  const still = Boolean(motionPreference?.matches || connection?.saveData)
+  paused.value = document.hidden || still
+  cancelStart()
+  window.clearTimeout(phaseTimer)
+  phaseTimer = undefined
+  if (paused.value) {
+    cancelPlaybackRetry()
+    pauseAll()
+    if (fadingSlot.value !== undefined) completeTransition()
+    if (still) releaseSlot(frontSlot.value)
+  }
+  if (document.hidden) return
+  applyPhase(!wasPaused && !paused.value)
+  resumePlayback()
+  schedulePhaseCheck()
 }
 
 onMounted(() => {
@@ -171,11 +239,12 @@ onMounted(() => {
   connection?.addEventListener('change', syncPlayback)
   document.addEventListener('visibilitychange', syncPlayback)
   // 整分钟对时，常驻页面也能在 7:00/19:00 换背景。
-  schedulePhaseCheck()
+  syncPlayback()
 })
 
 onUnmounted(() => {
   active = false
+  cancelPlaybackRetry()
   cancelStart()
   if (phaseTimer !== undefined) window.clearTimeout(phaseTimer)
   if (fadeTimer !== undefined) window.clearTimeout(fadeTimer)
@@ -202,7 +271,7 @@ onUnmounted(() => {
         class="bg-video"
         :class="layerClass(0)"
         :src="slotSrcs[0]"
-        :poster="bgPoster || backgroundConfig.bgImage || undefined"
+        :poster="poster(0)"
         loop
         muted
         playsinline
@@ -213,7 +282,7 @@ onUnmounted(() => {
         class="bg-video bg-video--alt"
         :class="layerClass(1)"
         :src="slotSrcs[1]"
-        :poster="bgPoster || backgroundConfig.bgImage || undefined"
+        :poster="poster(1)"
         loop
         muted
         playsinline
@@ -255,6 +324,21 @@ onUnmounted(() => {
   opacity: 1;
 }
 
+/* 让白字在画面最亮的云层上也有衬底；两侧仍能看清晴空。 */
+.backdrop.is-static::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: linear-gradient(90deg, rgb(13 25 38 / .44), rgb(13 25 38 / .68) 24% 76%, rgb(13 25 38 / .44));
+  opacity: 0;
+  transition: opacity 1.4s ease;
+}
+
+.backdrop.is-static.is-day::after {
+  opacity: 1;
+}
+
 .bg-video {
   position: absolute;
   inset: 0;
@@ -283,14 +367,21 @@ onUnmounted(() => {
   opacity: 1;
 }
 
-.is-day .bg-video {
+.bg-video.day-film {
   /* 白天素材本身够亮，只做轻微统一；沿用夜间提亮会把云整个过曝 */
   filter: brightness(1.02) saturate(1.06);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .backdrop.is-static::after,
   .bg-video {
     transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .backdrop.is-static::after {
+    background: rgb(13 25 38 / .66);
   }
 }
 
