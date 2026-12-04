@@ -1,3 +1,11 @@
+# 2026-12-05 API 安全、小窝布局与状态轮询发布
+
+- 本地源提交 `ff6ec36d4a14e71b4f25f281b0dc7aaf961e5407` 发布 Worker；随后提交 `3e8d17b3059070f3d3aa0e08e3e13edc14eb287a` 加入设备状态轮询的 `cache: no-store` 并发布 Pages。Wrangler 当前生产列表确认 Worker `634ff59e-3c5a-446f-835b-c5215167fbb0`（100%），Pages `ef1b2978-8955-4deb-b066-5198b953c565`（`main`，源 `3e8d17b`）。无 Git remote，均通过 Wrangler 部署。
+- Worker 加固认证／遥测限频的原子计数上限和分钟桶，收紧 `/api/status` 公开缓存键并逐请求设置 CORS，匿名留言拒绝非 JSON 请求；仅新增 Miniflare `ws` 覆盖。Pages 包含小窝视角工具布局、主页入口调整和设备状态轮询绕过浏览器 HTTP 缓存。
+- 最终 `npm run check` **348/348**，Worker／Pages Functions／前端类型、生产构建、54 项资源检查（缺失／孤儿 0）及性能预算通过。`npm run test:pages` 的八条路由、404、HEAD、元数据和安全头通过；官网四个 HTML 入口 JS/CSS 哈希与最终构建匹配。生产 `POST /api/guestbook` 的 `text/plain` 请求返回 415；手账、行程和足迹三个未认证 GET 均为 401 + no-store。Ego 生产浏览器检查确认主页入口与 `/nest` 三维画布、控件正常；后续 Pages 仅追加状态请求缓存模式。
+- `/api/status` 首个生产响应为 `Cache-Control: public, max-age=30`；同 URL 后续响应出现 `CF-Cache-Status: HIT` 与 `max-age=14400`。不同允许来源均得到各自的 `Access-Control-Allow-Origin`。前端设备轮询现用 `cache: no-store` 避免浏览器本地缓存，但没有更改 Cloudflare 缓存规则；有效缓存策略仍需单独核对。
+- 没有执行 D1 迁移、数据库写入或 Cloudflare 规则更改。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 未提交、未执行；实际代码沿用已部署的 `rate_limit` 表。回滚点为本轮之前的 Worker `b1a32155-df20-44a5-a1b2-0bc2909b18f1` 和 Pages `9c320802-0ea0-480c-b01e-e37150eb36c5`，回滚时保留 D1。
+
 # 2026-12-04 深度回归修复与 Worker／Pages 上线
 
 - 用户通过关联聊天授权「没问题就上线测试吧」。发布源码 `af04edf7fe2cd9e251f8926e31276a7c936956fa`，构建 `af04edf7fe2c.20261204064236`（标识内时间为 UTC），官网入口 `index-9OC7d0Lf.js`。本批包含此前未发布的 CSP／核心逻辑修复和随后深测修复，不能沿用下方早一批的「仅 Pages」范围。

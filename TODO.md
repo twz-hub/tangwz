@@ -1,10 +1,10 @@
 # Project TODO
 
-Status checked: 2026-12-04 (Asia/Shanghai)
+Status checked: 2026-12-05 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## Nest Security Review (2026-12-04, Local)
+## Nest Security Review (2026-12-04; released 2026-12-05)
 
 - [x] Review the linked layout change and related authentication, journal/travel privacy, rendering, uploads, Pages policies and dependencies. No new exploit path was confirmed in the layout diff. Record findings and scope in `security_best_practices_report.md`.
 - [x] Pass 87 focused Node tests and reproduce the existing rate-limit resource issue with an in-memory database: 80 invalid authorized-header requests yielded 30x404 and 50x429 but still performed 80 counter writes. No production requests, code/dependency changes, build or browser run in this review.
@@ -12,12 +12,18 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] Fix SEC-002 locally: override only Miniflare's ws dependency to the existing fixed 8.23.0 and actually remove the old nested package. Full and production-only npm audits report zero known vulnerabilities; dependency resolution, npm ci dry-run, isolated Miniflare HTTP/WebSocket and Pages Functions compilation pass. Existing development processes need their next normal restart to load the repaired dependency.
 - [x] Close two additional reproduced API issues: require application/json on anonymous guestbook POST (415 for simple cross-site media types), and cache only public status data independently of Origin/query while applying CORS separately for each response. Preserve normal anonymous JSON posting and authorized preview origins.
 - [x] Add 23 regression tests in three API security files, including a 38-route anonymous/invalid-token matrix, ownership/version checks, saturated/concurrent limiter behavior, window rollover, cache bounds and CORS separation. Final npm run check: 347/347 tests, API/Functions/frontend types, build, 54 resource references (missing/orphaned 0) and performance budgets pass. Isolated actual Miniflare/workerd + ephemeral D1 HTTP verification also passes; evidence `.tmp/security-api-20261204/results.json`. No production deployment, migration, remote data write or browser run; local plaintext drafts/tokens and Report-Only script CSP remain separately documented hardening items.
+- [x] Release Worker `634ff59e` and Pages `ef1b2978` under the user's authorization. Final `npm run check`: 348/348; production Pages routes and four entry asset hashes match; three unauthenticated private API GETs return 401 + no-store. No migration or successful production write. Release and rollback evidence: `DEPLOYMENT_REVIEW.md`.
 
-## Nest Layout Follow-up (2026-12-04, Local)
+## Nest Layout Follow-up (2026-12-04; released 2026-12-05)
 
 - [x] Fix the screenshot's 812x375 room overview: remove the fixed 320px right reservation, center the miniature and retain its useful size, and share the page backdrop instead of painting an opaque rectangle. Room lighting and the enclosed walk background remain intact.
 - [x] Group more interactions with the bottom tools and omit the seven disabled room actions in overview. Keep the complete actions in walk mode, preserve keyboard menu focus, and fit the 449px walk controls and 480px landscape menu within the viewport.
 - [x] Validate locally: 23 related Node tests passed; final frontend types/build, 54 resource references and performance budgets passed. Ego checked courtyard/overview/walk at 1440x900, 320x568, 375x812, 812x375, 449x700, 480x375 and 667x375 (21 layouts) including menu bounds and Escape focus. Final 449px tools occupy two rows. Real WebGL pixels were nonzero in nine final desktop/narrow/landscape views; zoom ratio 0.9, reset, curtains, TV/lamp, native pinch without opening a book, normal-motion rendering and route disposal passed. Evidence: `.tmp/nest-layout-20261204/layouts.json`, `final-screenshots.json`, `interactions.json` and `after-overview.jpg`. No production deployment, full Playwright suite, baseline update or physical-device verification was performed.
+- [x] Publish with the API security batch. Production Ego confirmed the homepage and Nest canvas/controls render; no full Playwright suite or physical-device run was added.
+
+## Follow-up: Status Cache Policy
+
+- [ ] Review the effective Cloudflare cache policy for `/api/status`. A production miss returned `max-age=30`, while repeat requests returned `CF-Cache-Status: HIT` and `max-age=14400`; CORS remained origin-specific. The frontend now polls with `cache: no-store`. No Cloudflare rule was changed in this release.
 
 ## Deep Regression Release (2026-12-04)
 
