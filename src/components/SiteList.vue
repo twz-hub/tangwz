@@ -232,10 +232,6 @@ const iconMap: Record<string, string> = {
   overflow-wrap: anywhere;
 }
 
-@media (min-width: 1024px) {
-  .sites { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-
 @media (max-width: 540px) {
   .sites {
     gap: 12px;

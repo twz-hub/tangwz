@@ -355,6 +355,8 @@ function timeAgo(ts: number): string {
     <main class="container">
       <PageNav back-to="/" back-label="返回主页" />
 
+      <div class="love-layout">
+        <div class="love-left">
       <section class="love-card glass enter" style="--d: 0.1s">
         <div class="avatars">
           <div class="avatar enter-blur" style="--d: 0.2s">
@@ -402,10 +404,52 @@ function timeAgo(ts: number): string {
         <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
 
+      <!-- 心愿清单 -->
+      <section v-reveal class="wishes glass">
+        <header class="moments-header">
+          <h2 class="moments-title">心愿清单</h2>
+          <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
+        </header>
+        <p v-if="wishesLoading" class="empty" role="status">心愿加载中…</p>
+        <p v-else-if="wishesFailed" class="empty" role="alert">
+          心愿加载失败。
+          <button class="btn ghost" type="button" @click="loadWishes">重试</button>
+        </p>
+        <p v-else-if="wishes.length === 0" class="empty">还没有心愿，去管理台立一条吧。</p>
+        <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
+        <ul v-else class="wish-list">
+          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
+            <span class="wish-marker" aria-hidden="true"></span>
+            <span class="wish-content">{{ wish.content }}</span>
+          </li>
+        </ul>
+      </section>
+
       <nav class="together-links" aria-label="两个人的生活">
         <RouterLink to="/trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></svg><span>一起出发</span><small>计划与足迹</small></RouterLink>
         <RouterLink to="/memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15" /></svg><span>年度回忆册</span><small>挑选并珍藏</small></RouterLink>
       </nav>
+        </div>
+
+        <div class="love-right">
+          <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
+          <section v-reveal class="dates glass">
+            <h2 class="moments-title">纪念日</h2>
+            <p v-if="datesLoading" class="empty" role="status">其他纪念日加载中…</p>
+            <p v-else-if="datesFailed" class="empty" role="alert">
+              其他纪念日加载失败。
+              <button class="btn ghost" type="button" @click="loadDates">重试</button>
+            </p>
+            <ul class="date-list">
+              <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
+                <span class="date-title">{{ item.title }}</span>
+                <span class="date-info">{{ item.date }}</span>
+                <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
+                  {{ item.label }}
+                </span>
+              </li>
+            </ul>
+          </section>
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
       <section v-reveal class="moments glass">
@@ -460,46 +504,8 @@ function timeAgo(ts: number): string {
           </button>
         </div>
       </section>
-
-      <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
-      <section v-reveal class="dates glass">
-        <h2 class="moments-title">纪念日</h2>
-        <p v-if="datesLoading" class="empty" role="status">其他纪念日加载中…</p>
-        <p v-else-if="datesFailed" class="empty" role="alert">
-          其他纪念日加载失败。
-          <button class="btn ghost" type="button" @click="loadDates">重试</button>
-        </p>
-        <ul class="date-list">
-          <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
-            <span class="date-title">{{ item.title }}</span>
-            <span class="date-info">{{ item.date }}</span>
-            <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
-              {{ item.label }}
-            </span>
-          </li>
-        </ul>
-      </section>
-
-      <!-- 心愿清单 -->
-      <section v-reveal class="wishes glass">
-        <header class="moments-header">
-          <h2 class="moments-title">心愿清单</h2>
-          <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
-        </header>
-        <p v-if="wishesLoading" class="empty" role="status">心愿加载中…</p>
-        <p v-else-if="wishesFailed" class="empty" role="alert">
-          心愿加载失败。
-          <button class="btn ghost" type="button" @click="loadWishes">重试</button>
-        </p>
-        <p v-else-if="wishes.length === 0" class="empty">还没有心愿，去管理台立一条吧。</p>
-        <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
-        <ul v-else class="wish-list">
-          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
-            <span class="wish-marker" aria-hidden="true"></span>
-            <span class="wish-content">{{ wish.content }}</span>
-          </li>
-        </ul>
-      </section>
+        </div>
+      </div>
 
       <Lightbox
         v-if="lightbox"
@@ -514,7 +520,7 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
-.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; margin: 10px 0 20px; border-block: 1px solid #ffffff1a; }
+.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; margin: 0; border-block: 1px solid #ffffff1a; }
 .together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 60px; padding: 8px; color: var(--text-strong); }
 .together-links svg { grid-row: span 2; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .together-links small { grid-column: 2; color: var(--text-dim); font-size: 11px; }
@@ -529,10 +535,35 @@ function timeAgo(ts: number): string {
 }
 
 .container {
-  width: min(560px, 100%);
+  width: min(1240px, 100%);
   margin: 0 auto;
   display: grid;
   gap: 16px;
+}
+
+.love-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.love-left,
+.love-right {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+.love-left {
+  min-height: 760px;
+  grid-template-rows: auto minmax(160px, 1fr) auto;
+}
+
+.love-right {
+  min-height: 760px;
+  /* Preserve the initial split without stretching dates as the feed grows. */
+  grid-template-rows: minmax(248px, auto) minmax(496px, 1fr);
 }
 
 .love-card {
@@ -923,6 +954,7 @@ function timeAgo(ts: number): string {
 .wish-list {
   list-style: none;
   display: grid;
+  align-content: start;
   gap: 8px;
 }
 
@@ -941,6 +973,25 @@ function timeAgo(ts: number): string {
   border-radius: 50%;
   background: #f472b6;
   transform: translateY(-2px);
+}
+
+@media (max-width: 900px) {
+  .love-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .love-left,
+  .love-right {
+    min-height: 0;
+  }
+
+  .love-left {
+    grid-template-rows: auto auto auto;
+  }
+
+  .love-right {
+    grid-template-rows: auto auto;
+  }
 }
 
 @media (max-width: 560px) {
