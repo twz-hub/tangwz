@@ -19,6 +19,14 @@ test('JSON requests preserve method, auth and headers', async (t) => {
   }), { ok: true })
 })
 
+test('JSON requests preserve an explicit cache mode for frequently refreshed public data', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.cache, 'no-store')
+    return Response.json({ devices: [] })
+  })
+  assert.deepEqual(await fetchJson('https://example.test/status', 100, { cache: 'no-store' }), { devices: [] })
+})
+
 test('HTTP failures retain status and API message', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'slow down' }, { status: 429 }))
   await assert.rejects(fetchJson('https://example.test'), (error) =>

@@ -50,7 +50,10 @@ export interface DeviceStatus {
 }
 
 export async function fetchDeviceStatus(signal?: AbortSignal): Promise<DeviceStatus[]> {
-  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000, { signal })
+  const data = await fetchJson<{ devices: DeviceStatus[] }>(`${API_BASE}/api/status`, 8000, {
+    signal,
+    cache: 'no-store',
+  })
   return data.devices
 }
 
