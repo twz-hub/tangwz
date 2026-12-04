@@ -4,6 +4,13 @@ Status checked: 2026-12-05 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Home And Couple Layout Release (2026-12-05)
+
+- [x] Keep the shared home tiles in three columns; Tangwz shows 小窝 / Blog / 情侣空间, then 想做的事 / 留言板 / 关于. Preserve Lixq's existing seven links and order.
+- [x] Arrange `/love` with the couple card, wishes and travel/yearbook links on the left, and anniversaries above moments on the right. Preserve an initial roughly 1:2 split, then let feed content grow independently. A 20-moment fixture reproduced 3,858px anniversaries and 10,959px wishes before the fix; final desktop heights are 248px and 160px. Additional dates grow naturally; narrow screens use one column.
+- [x] Pass 348/348 Node tests, API/Functions types, frontend types/build, 54 resource references and performance budgets. Built-preview Ego checks cover empty/long feeds, 12 additional dates, narrow/landscape layouts, photo filtering, keyboard pagination, Lightbox close/focus cleanup and exact home tile order. No full Playwright suite or physical-device run was added.
+- [x] Publish the same validated artifact under the user's preceding “上线吧” authorization: source `a0309a9`, Pages `3d766cda-8ba0-4d3a-a08c-496df3f799f8`, `main` production. Formal-domain 49/49 JS/CSS hashes and four HTML entries match (53/53 checks); Pages route/404/HEAD/metadata/security headers pass. Live Ego checked `/tangwz`, `/love` and `/lixq` at 1440x900, 320x568 and 812x375: no overflow, page exceptions or business writes. The production feed is empty; content interactions were tested locally with synthetic data. Evidence: `.tmp/layout-release-20261205/`. TaskSpace 11 and this round's port-8791 preview are closed. Worker/D1 unchanged; rollback Pages `ef1b2978`.
+
 ## Nest Security Review (2026-12-04; released 2026-12-05)
 
 - [x] Review the linked layout change and related authentication, journal/travel privacy, rendering, uploads, Pages policies and dependencies. No new exploit path was confirmed in the layout diff. Record findings and scope in `security_best_practices_report.md`.
