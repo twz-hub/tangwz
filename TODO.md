@@ -4,9 +4,14 @@ Status checked: 2026-12-05 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Lixq Subscription Correction (2026-12-05)
+
+- [x] Follow the user's correction: remove only the final subscription tile from `lixqConfig.sites`. Keep the six other links in their existing order, keep `socials: []` empty, and leave Tangwz configuration unchanged. Source `74bfb3d` changes exactly one application line.
+- [x] Pass direct configuration assertions, frontend types/build, 54 resource checks and performance budgets; deploy the same artifact to production Pages `f3dc2c05-0426-4048-b26d-1e9ad10b0d3e`. Formal-domain 49/49 JS/CSS hashes and both profile entries match. Ego 1440x900 and 320x568 confirms six Lixq tiles, zero subscription/GitHub/social links and no overflow; Tangwz's existing social links remain. Evidence `.tmp/lixq-subscription-20261205/`; TaskSpace 13 closed. No Worker/D1 change or full-suite rerun; rollback Pages `3d766cda`.
+
 ## Home And Couple Layout Release (2026-12-05)
 
-- [x] Keep the shared home tiles in three columns; Tangwz shows 小窝 / Blog / 情侣空间, then 想做的事 / 留言板 / 关于. Preserve Lixq's existing seven links and order.
+- [x] Keep the shared home tiles in three columns; Tangwz shows 小窝 / Blog / 情侣空间, then 想做的事 / 留言板 / 关于. This initial release preserved Lixq's seven links; the subscription tile is removed by the explicit follow-up correction above.
 - [x] Arrange `/love` with the couple card, wishes and travel/yearbook links on the left, and anniversaries above moments on the right. Preserve an initial roughly 1:2 split, then let feed content grow independently. A 20-moment fixture reproduced 3,858px anniversaries and 10,959px wishes before the fix; final desktop heights are 248px and 160px. Additional dates grow naturally; narrow screens use one column.
 - [x] Pass 348/348 Node tests, API/Functions types, frontend types/build, 54 resource references and performance budgets. Built-preview Ego checks cover empty/long feeds, 12 additional dates, narrow/landscape layouts, photo filtering, keyboard pagination, Lightbox close/focus cleanup and exact home tile order. No full Playwright suite or physical-device run was added.
 - [x] Publish the same validated artifact under the user's preceding “上线吧” authorization: source `a0309a9`, Pages `3d766cda-8ba0-4d3a-a08c-496df3f799f8`, `main` production. Formal-domain 49/49 JS/CSS hashes and four HTML entries match (53/53 checks); Pages route/404/HEAD/metadata/security headers pass. Live Ego checked `/tangwz`, `/love` and `/lixq` at 1440x900, 320x568 and 812x375: no overflow, page exceptions or business writes. The production feed is empty; content interactions were tested locally with synthetic data. Evidence: `.tmp/layout-release-20261205/`. TaskSpace 11 and this round's port-8791 preview are closed. Worker/D1 unchanged; rollback Pages `ef1b2978`.

@@ -1,3 +1,10 @@
+# 2026-12-05 Lixq 订阅入口更正
+
+- 用户指出 Lixq 的订阅入口也应删除，并明确 GitHub 等未配置的社交项先不动。源码 `74bfb3d24c86a2f93904d89367f3817327591894` 只删除 `src/config.ts` 中 `lixqConfig.sites` 的一行 `subscriptionSite`，保留 `socials: []`、其余六个链接顺序和 Tangwz 配置。上一批保留第七个链接是本轮更正的遗漏，不再作为当前要求。
+- 配置定向断言、前端类型／生产构建、54 个资源引用（缺失／孤儿 0）与性能预算通过。直接上传同一份产物，Pages `main` 当前生产为 `f3dc2c05-0426-4048-b26d-1e9ad10b0d3e`，源 `74bfb3d`，入口 `assets/index-BAi2Sp4f.js`；Wrangler 生产列表和正式域均核实。本次一行配置更正未重跑上批 348 项完整 Node 测试或 Playwright。
+- 官网全部 **49/49 JS/CSS 哈希匹配**，`/lixq`、`/tangwz` 返回 200 且引用本轮入口。Ego 在 1440×900 与 320×568 确认 Lixq 六个磁贴、订阅／GitHub／社交链接均为 0，三列无横溢，截图经压缩、解码和目检；Tangwz 原有 GitHub 与订阅社交入口各一个，未改变。TaskSpace 13 已关闭。
+- 仅发布 Pages，没有 Worker、D1 或生产内容更改，未跟踪错误迁移仍保留。回滚点为 `3d766cda-8ba0-4d3a-a08c-496df3f799f8`。证据 `.tmp/lixq-subscription-20261205/live-assets.json`、`live-layouts.json` 及截图。
+
 # 2026-12-05 主页磁贴与情侣空间布局发布
 
 - 用户在上一聊天最后明确授权“上线吧”，本轮“继续吧”接续未完成发布。源提交 `a0309a95dcaacb06c7f72ad694c1cc6226a765b3`，构建 `a0309a95dcaa.20261204192840`（标识内时间为 UTC），入口 `assets/index-Bf0WBIAB.js`。Pages `tangwz/main` 当前生产部署为 `3d766cda-8ba0-4d3a-a08c-496df3f799f8`，Wrangler 生产列表和正式域均已核验。

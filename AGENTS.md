@@ -2,7 +2,7 @@
 
 写给后续会话的项目上下文。
 
-**当前状态（2026-12-05）**：Pages 最新生产为 `3d766cda`（`main`，源 `a0309a9`），已发布个人主页三列磁贴和 `/love` 左右分栏。348/348 Node 测试、API／Functions／前端类型、构建、54 项资源与性能预算通过；官网 49 个 JS/CSS 哈希和四个 HTML 入口匹配，Pages 路由／404／HEAD／安全头通过，Ego 三路由三尺寸共九组线上布局无横溢或页面异常。本轮只发布 Pages；Worker 仍为上一批 `634ff59e`，无 D1 迁移、生产内容写入或 Cloudflare 规则更改，Pages 回滚点为 `ef1b2978`。长动态已实测并修复纪念日／心愿被按比例拉高的问题，照片筛选、键盘分页和灯箱回焦由本地合成动态验证。证据 `.tmp/layout-release-20261205/`；确切版本／边界见 `DEPLOYMENT_REVIEW.md`。`/api/status` 4 小时边缘缓存策略仍待单独核对。工作区保留未跟踪 `worker/migrations/0005_auth_rate_limit.sql`，表名与运行时不符，勿执行。
+**当前状态（2026-12-05）**：Pages 最新生产为 `f3dc2c05`（`main`，源 `74bfb3d`），在前批三列磁贴和 `/love` 分栏基础上补删 Lixq 主页第七个订阅入口。用户明确要求 Lixq 的 GitHub 等社交项先不动，`socials: []` 保持为空，其余六个链接顺序和 Tangwz 配置均不变。本次配置断言、前端类型／构建、54 项资源与性能预算通过；正式域 49 个 JS/CSS 哈希匹配，Ego 1440px／320px 确认订阅与社交链接均为 0、无横溢。上批 348 项测试与九组布局检查的历史证据仍在 `.tmp/layout-release-20261205/`，本次更正证据为 `.tmp/lixq-subscription-20261205/`。仅发布 Pages，Worker 仍为 `634ff59e`，无 D1 迁移或生产内容写入；本轮 Pages 回滚点 `3d766cda`。确切版本／边界见 `DEPLOYMENT_REVIEW.md`。`/api/status` 4 小时边缘缓存策略仍待单独核对。未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 表名与运行时不符，勿执行。
 
 ## 共享待办
 
