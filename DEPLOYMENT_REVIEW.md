@@ -1,3 +1,16 @@
+# 2026-12-04 深度回归修复与 Worker／Pages 上线
+
+- 用户通过关联聊天授权「没问题就上线测试吧」。发布源码 `af04edf7fe2cd9e251f8926e31276a7c936956fa`，构建 `af04edf7fe2c.20261204064236`（标识内时间为 UTC），官网入口 `index-9OC7d0Lf.js`。本批包含此前未发布的 CSP／核心逻辑修复和随后深测修复，不能沿用下方早一批的「仅 Pages」范围。
+- Worker `b1a32155-df20-44a5-a1b2-0bc2909b18f1` 于北京时间 2026-12-04 14:45:28 部署，流量 100%；Pages `tangwz/main` 生产部署 `f4b36189-382a-42bf-8203-d4b0d0e8e31f`，源 `af04edf`。Wrangler 远端列表、正式域入口和全部资源哈希均已核实。API 沿用 `srv.tangwz.cn`；Worker 使用 keep-vars，既有四个 secret、D1 与限频绑定保留。
+- 修复后台身份探测失败时的管理员草稿隔离、跨会话旧回包、编辑加载互斥、图片压缩／头像乱序、设置保存基线及重复删除；情侣纪念日和心愿输入法组合事件不再误提交，待办锁定重置忙状态，旅行删除／保存期间不能同时分页。Worker 对 JSON 和上传按实际流字节计数，分别以 4,500,000／4,000,000 字节封顶，超限 413；文章 offset 大于 10,000 返回 400／no-store，头像相对路径拒绝协议相对地址与点段。CSP 只为既定 Insights beacon 路径补充 Report-Only 放行，enforced CSP 保持原策略。
+- 最终源码提交后 `npm run check` **324/324**，Worker／Functions／前端类型、生产构建、54 项资源引用完整性（缺失／孤儿 0）和性能预算通过。gzip 字节：首屏 JS 67,155、CSS 9,316、小窝 55,676、Three 161,807。`validated-artifact.json` 记录源提交、构建、入口、49 个 JS/CSS 及其他构建资源 SHA-256；之后未重建，上传同一份验收产物与 Functions。
+- 补齐原聊天未完成的构建产物验收：两个后台、待办、出行和回忆册在实际 CSS 视口 1440×900、320×568、812×375 共 15 组均无横向溢出、异常或实际 API 写请求。待办上锁后可用另一身份重新解锁；旅行原生确认框的拒绝和接受均实际操作通过，前者保留草稿、后者切换页面且没有写入。截图发现 320px 情侣后台头部按钮挤成竖排，已调整为上下两行布局，最终两个按钮各一行文字、高约 45px，并重新构建和复验全部 15 组。
+- 发布前只读导出生产 D1：`D:\博客\backups\tangwz\d1-2026-12-04T06-27-25-060.sql`，89,477 字节，SHA-256 `037e27aa4d8484919b3b478b85932e20b8b42b7a982e906f6dcd8e68161e1b21`；校验和、内存恢复、完整性及外键校验通过。本批不需要迁移，未执行任何 SQL 迁移、生产内容写入或 Cloudflare 安全设置修改。
+- 正式域 `www.tangwz.cn` 全部 **49/49 JS/CSS 哈希匹配**，**75/75** 只读检查通过，覆盖新入口／CSP、旧匿名 API、私密接口 401＋no-store、超限分页、Pages／Worker RSS 与 Atom 的 GET／HEAD，以及五条私密页面的 noindex／no-store／HEAD。线上 `test:pages` 八路由／404、HEAD、canonical 与安全头通过。生产无 published 文章样本，未把真实正文验证计为执行；上传和 JSON 超限写入路径由本地隔离测试支撑，没有向生产发写入探针。
+- Ego TaskSpace 10 单页检查官网八条路由三尺寸共 24 组布局、锁定页面无私密内容读取，小窝庭院／全景三尺寸共六视图就绪、可见且画布像素非空；查看版压缩、解码并抽验桌面／手机／横屏截图。页面异常、console.error、失败请求、HTTP 错误和业务写入均为空。浏览器使用隔离本机存储，生产未使用登录凭据；本轮没有重跑完整 headless Playwright、重录六机位基线或做实体手机验证。TaskSpace 10 已 finish，临时 8790 Pages 预览已停止，既有其他服务保留。
+- 回滚目标为发布前远端核对的 Worker `63909e42-a763-4dfd-a88d-113c1a33b310` 与 Pages `f253336f-a25f-46b1-873a-78b3f24d8faa`。优先回退应用版本，保留 D1 和用户新写入的数据，不用旧备份覆盖生产。已本地提交发布源码，未推送；无关 `docs/OPERATIONS.md`、`scripts/visual-ego-core.mjs`、`worker/migrations/0005_auth_rate_limit.sql` 继续保留。
+- 证据 `.tmp/deep-release-20261204/`：`check-final.log`、`validated-artifact.json`、`built-layouts.json`、`built-actions.json`、`header-final.json`、`pages-local-final.log`、`deploy-worker.log`、`deploy-pages.log`、`live-verification.json`（75 项）、`pages-live.log`、`live-pages.json`、`live-nest.json`、`live-nest-pixels.json`、`live-final-events.json` 及截图。原深测开发服证据仍在 `.tmp/deep-regression-20261204/`。早期脚本的视口缩放／CDP 注入丢失、按钮鼠标命中与错误地假定情侣页有 h1 导致的失败保留，修正验收脚本后通过，没有为这些脚本问题改应用或重部署；本批唯一新应用修复为上述窄屏头部布局。
+
 # 2026-12-04 收藏、照片与全站交互修复上线
 
 - 用户在关联会话明确授权「先修复然后再上线吧」，本轮从中断的验收继续。Pages `tangwz/main` 生产部署 `f253336f-a25f-46b1-873a-78b3f24d8faa`，发布源 `38d3fab17978fae1b17c3f7545e20c82ec90e247`，构建 `38d3fab17978.20261203212040`（构建标识时间为 UTC），官网入口 `index-BPhpPg2Y.js`。发布前后 CLI 已实查生产分支和源版本，正式域名 `https://www.tangwz.cn` 已提供本版。回滚点为发布前的 `607e9ecb-7671-465b-bbbf-dd4e99356f12`（源 `76e2883`）。

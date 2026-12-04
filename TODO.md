@@ -8,18 +8,18 @@ Shared project backlog. Agents should update this file when an item is completed
 
 - [x] Recheck the linked chat and target repository, review the pending API and frontend changes, and rerun the complete engineering check: 324/324 tests, types, build, 54 resource references and performance budgets passed.
 - [x] Complete the missing built-Pages checks on five authenticated synthetic routes at 1440x900, 320x568 and 812x375; no horizontal overflow, page exceptions, console errors or actual API writes. Todo lock/re-unlock under the second identity and native travel discard acceptance/rejection passed. Evidence: `.tmp/deep-release-20261204/built-layouts.json` and `built-actions.json`.
-- [x] Fix the 320px couple-admin header action labels collapsing into vertical text. Verify the final rebuilt layout before upload.
-- [ ] Publish the final API Worker and Pages under the user's explicit release authorization, then verify the formal domain, asset hashes, API boundaries and browser views. No migration or production content write is needed.
+- [x] Fix the 320px couple-admin header action labels collapsing into vertical text. The final committed source passed 324/324 and all engineering checks; the rebuilt five-route, three-size layout checks passed, and each header action label occupied one line with a roughly 45px-high button.
+- [x] Publish the final API Worker and Pages under the user's explicit release authorization. Source `af04edf7fe2cd9e251f8926e31276a7c936956fa`, Worker `b1a32155-df20-44a5-a1b2-0bc2909b18f1` at 100%, Pages `f4b36189-382a-42bf-8203-d4b0d0e8e31f` on `main`. Formal-domain 49/49 JS/CSS hashes, 75 read-only checks and Pages integration passed. Ego eight routes at three sizes (24 layouts), plus six Nest views and screenshot pixel checks passed; no page exceptions, console errors, failed requests or business writes were observed. No migration or synthetic production content write; TaskSpace 10 and this round's port-8790 preview were closed. Rollback: Worker `63909e42`, Pages `f253336f`, retaining D1. See `DEPLOYMENT_REVIEW.md` and `.tmp/deep-release-20261204/`.
 
-## CSP and Core Logic Follow-up (2026-12-04, Local Only)
+## CSP and Core Logic Follow-up (2026-12-04, Released)
 
 - [x] Add the exact versioned Cloudflare Insights beacon path to the site's CSP Report-Only script allowlist. Keep enforced CSP unchanged and keep `connect-src` limited to its existing destinations; Cloudflare's same-origin RUM endpoint already matches `self`.
 - [x] Close four reproduced underlying logic gaps: preserve couple moments across both late-list and late-post response orders; block profile saves until load completes and retain edits across retries; isolate login loading state by session; enforce JSON size from stream bytes and reject post pagination beyond offset 10,000 without replaying the last page.
 - [x] Regression evidence: the complete local `npm run check` passed 279/279 tests, Worker/Pages Functions/Pages types, production build, 54 resource checks with 0 missing/orphaned assets, and performance budgets. Local Pages integration passed eight routes, HEAD/404, security headers and published article metadata.
 - [x] Ego inspected the live site in desktop and mobile emulation: seven public routes in each view plus Nest courtyard and room overview. All observed views had 0 uncaught exceptions, 0 `console.error`, 0 failed requests or HTTP 4xx/5xx, 0 business writes, and no horizontal overflow. A sampled `/tangwz` response also carried a separate Cloudflare-injected Report-Only policy; those reports are not emitted by repository headers. No Cloudflare settings were changed.
-- [ ] Changes are local and not deployed. Re-run production verification after an explicitly authorized release; current live pages still return the previous beacon policy.
+- [x] Released with the explicitly authorized deep-regression batch `af04edf`; formal-domain responses now contain the updated repository beacon policy. Production API pagination beyond offset 10,000 returns 400 with no-store. The initial 279-test and pre-release browser evidence above remains historical; final 324-test and release evidence is in the preceding section.
 
-最近发布的 Pages `f253336f`（源 `38d3fab`）已包含此前 12 月 1–2 日的导航、阅读、茶具、照片排版、标签和收藏优化，以及本轮五项边界修复。2026 年 12 月 4 日已核对生产分支、正式域名入口及全部 49 个 JS/CSS 哈希。下列早期本地验收记录保留原日期与验证数字，均已随本轮 Pages 发布。
+此前 Pages `f253336f`（源 `38d3fab`）已发布 12 月 1–2 日的导航、阅读、茶具、照片排版、标签、收藏优化和五项边界修复；现已包含于上方 `f4b36189`。下列早期本地验收记录保留原日期与验证数字，对应当时发布批次。
 
 ## 收藏和照片边界修复（2026-12-04，已发布）
 
