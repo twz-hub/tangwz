@@ -120,7 +120,6 @@ export const lixqConfig: SiteConfig = {
     { name: '想做的事', icon: 'todo', url: '/todos' },
     { name: '留言板', icon: 'chat', url: '/guestbook' },
     { name: '关于', icon: 'info', url: '/about' },
-    subscriptionSite,
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }
