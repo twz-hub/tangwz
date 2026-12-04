@@ -7,6 +7,10 @@ for (const [path, status] of [['/', 200], ['/tangwz', 200], ['/blog', 200], ['/a
   assert.equal(response.status, status, path)
   assert.match(html, new RegExp(`<link rel="canonical" href="https://www.tangwz.cn${path.replaceAll('/', '\\/')}"`))
   assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
+  const reporting = response.headers.get('Content-Security-Policy-Report-Only')
+  assert.ok(reporting, `${path}: reporting policy`)
+  const scriptSources = reporting.split(';').find(part => part.trim().startsWith('script-src '))?.trim().split(/\s+/).slice(1)
+  assert.deepEqual(scriptSources, ["'self'", 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/'])
   if (status === 404 || ['/admin', '/trips', '/memories'].includes(path)) {
     assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow')
     assert.equal(response.headers.get('Cache-Control'), 'no-store')

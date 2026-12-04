@@ -56,7 +56,8 @@ export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (co
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
   headers.set('Content-Security-Policy', "base-uri 'self'; object-src 'none'; frame-ancestors 'none'")
-  headers.set('Content-Security-Policy-Report-Only', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://srv.tangwz.cn https://geocoding-api.open-meteo.com https://api.open-meteo.com https://v1.hitokoto.cn; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+  // Cloudflare injects either the base beacon path or a version below it.
+  headers.set('Content-Security-Policy-Report-Only', "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://srv.tangwz.cn https://geocoding-api.open-meteo.com https://api.open-meteo.com https://v1.hitokoto.cn; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
   headers.delete('Content-Length')
   headers.delete('ETag')
   headers.set('Cache-Control', meta.noindex || article ? 'no-store' : 'public, max-age=0, must-revalidate')

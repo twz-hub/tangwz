@@ -202,3 +202,18 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 
 - 设备状态读 Worker `/api/status`，需要设备端定期上报心跳；API 失败或当前身份无返回条目时回退 `config.devices`，不能把兜底当作已验证在线状态。
 - 天气用 Open-Meteo（免 key）。城市解析顺序：系统设置里显式保存的城市 > IP 自动定位 > `config.city` 兜底。IP 定位走 Worker `GET /api/geo`（Cloudflare 边缘 `request.cf`，无授权弹窗、免 key），cf.city 英文名经 Open-Meteo geocoding 换中文显示，IP 记录缓存 localStorage `tangwz:geo-ip` 6 小时；IP 模式直接用边缘坐标查预报跳过 geocoding。天气缓存 key 按城市隔离，30 分钟。
+
+## 2026-12-04 CSP and Core Logic Review (Local, Not Deployed)
+
+- `functions/_middleware.ts` keeps enforced CSP unchanged. Report-Only script-src permits the exact Cloudflare Insights beacon path and its version subpaths; `connect-src 'self'` already permits same-origin RUM. A sampled `/tangwz` browser response carried an additional Cloudflare Report-Only policy; its notices are separate from the repository policy. Do not change Cloudflare security settings as part of an application-only fix.
+- Couple admin moments are revision-guarded against both stale initial lists and duplicate insertions. Profile saving waits for successful load; failed loads can retry without losing edits. Login/auth loading is session-scoped and reset promptly on logout.
+- Legacy Worker JSON bodies are capped at 4,500,000 actual bytes even when Content-Length is absent or understated. Published post listing offsets above 10,000 return 400/no-store; a capped page can still truthfully report `hasMore`.
+- Local verification for these fixes: `npm run check` 279/279 plus types, build, resource and performance checks; Pages integration and production Ego browser measurements are listed in `TODO.md`. These changes are not deployed; obtain explicit release authorization before changing production.
+
+## 2026-12-04 Deep Regression and Release Preparation
+
+- The user authorized release from the linked deep-regression chat. The target is this repository, `D:\博客\zcode`; `D:\博客\codex` is a separate non-Git working directory.
+- Admin identity-probe failures use an unknown identity and cannot restore, overwrite or erase administrator drafts. Editor loads, image conversion, avatars, saves and deletes are scoped to their originating session; duplicate deletes are suppressed.
+- Couple admin dates and wishes preserve IME composition, avatar selection is revision-guarded, and pending actions are reset on logout. Todos lock/reset and travel paging/deletion have matching session or busy-state guards. Relative avatars reject network paths and dot segments; binary uploads enforce actual streamed bytes.
+- The complete engineering check passed 324/324 before the final CSS adjustment. Built Pages passed five authenticated synthetic routes at 1440x900, 320x568 and 812x375. Native travel discard acceptance/rejection and todo lock/re-unlock as the other author passed without business writes. The mobile couple-admin header was then adjusted to keep action labels horizontal; final build verification and release evidence belong in `DEPLOYMENT_REVIEW.md`.
+- Release both API Worker and Pages; no database migration is required. Preserve the unrelated `docs/OPERATIONS.md`, `scripts/visual-ego-core.mjs` and `worker/migrations/0005_auth_rate_limit.sql` changes. Do not change Cloudflare security settings or write synthetic content to production.

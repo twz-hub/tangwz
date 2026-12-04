@@ -132,6 +132,80 @@ test('post pagination normalizes fractional and non-finite parameters', async (t
   assert.equal((await infinite.json()).posts.length, 3)
 })
 
+test('post pagination rejects positions beyond its scan limit without replaying the capped page', async (t) => {
+  const { request, sqlite } = fixture(t)
+  sqlite.exec(`WITH RECURSIVE sequence(n) AS (
+    SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 10052
+  ) INSERT INTO posts (slug, title, content_md, author, status, created_at, updated_at)
+    SELECT 'post-' || n, 'Post ' || n, 'Body', 'tangwz', 'published', n, n FROM sequence`)
+  const lastAllowed = await request('/api/posts?limit=50&offset=10000')
+  assert.equal(lastAllowed.status, 200)
+  const page = await lastAllowed.json()
+  assert.equal(page.posts.length, 50)
+  assert.equal(page.hasMore, true, 'remaining published records must not be presented as a complete catalog')
+  for (const offset of [10001, 10050, 9007199254740992]) {
+    const response = await request(`/api/posts?limit=50&offset=${offset}`)
+    assert.equal(response.status, 400)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    assert.equal('posts' in await response.json(), false)
+  }
+})
+
+test('legacy JSON endpoints enforce their actual byte limit with absent or understated content length', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const body = { content: 'Message', padding: '\u4e2d'.repeat(1_500_000) }
+  for (const headers of [{}, { 'Content-Length': '2' }]) {
+    const response = await request('/api/guestbook', { method: 'POST', body, headers })
+    assert.equal(response.status, 413)
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+  assert.equal((await request('/api/guestbook', { method: 'POST', body: { content: 'A normal message' } })).status, 200)
+})
+
+test('oversized JSON streams are cancelled before their remaining chunks are read', async (t) => {
+  const { env, sqlite } = fixture(t)
+  let reads = 0
+  let cancelled = false
+  const body = new ReadableStream({
+    pull(controller) {
+      reads++
+      if (reads <= 6) controller.enqueue(new Uint8Array(1_000_000).fill(0x20))
+      else controller.close()
+    },
+    cancel() { cancelled = true },
+  }, { highWaterMark: 0 })
+  const response = await worker.fetch(new Request('https://api.test/api/guestbook', {
+    method: 'POST',
+    headers: { Origin: 'https://site.test', 'Content-Type': 'application/json' },
+    body,
+    duplex: 'half',
+  }), env, { waitUntil() {} })
+  assert.equal(response.status, 413)
+  assert.equal(cancelled, true)
+  assert.equal(reads, 5)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+})
+
+test('bounded JSON reads preserve multibyte text split across stream chunks', async (t) => {
+  const { env, sqlite } = fixture(t)
+  const content = '\u4f60\u597d'
+  const bytes = new TextEncoder().encode(JSON.stringify({ content }))
+  const body = new ReadableStream({
+    start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+      controller.close()
+    },
+  })
+  const response = await worker.fetch(new Request('https://api.test/api/guestbook', {
+    method: 'POST',
+    headers: { Origin: 'https://site.test', 'Content-Type': 'application/json' },
+    body,
+    duplex: 'half',
+  }), env, { waitUntil() {} })
+  assert.equal(response.status, 200)
+  assert.equal(sqlite.prepare('SELECT content FROM guestbook').get().content, content)
+})
+
 test('heartbeat keeps the optional-body contract and validates supplied battery data', async (t) => {
   const { request, sqlite } = fixture(t)
   assert.equal((await request('/api/heartbeat', { method: 'POST', token: 'test-device' })).status, 200)
@@ -285,6 +359,130 @@ test('upload requires a usable public image base and accepts only raster MIME ty
   assert.equal((await request('/api/upload', {
     method: 'POST', token: 'test-tangwz', body: '<svg/>', headers: { 'Content-Type': 'image/svg+xml' },
   })).status, 400)
+})
+
+test('uploads enforce actual bytes and cancel oversized streams without trusting content length', async (t) => {
+  const { env } = fixture(t)
+  let storageCalls = 0
+  env.IMAGES = { async head() { storageCalls++; return null }, async put() { storageCalls++ } }
+  for (const extraHeaders of [{}, { 'Content-Length': '2' }]) {
+    let reads = 0
+    let cancelled = false
+    const body = new ReadableStream({
+      pull(controller) {
+        if (++reads <= 8) controller.enqueue(new Uint8Array(1_000_000))
+        else controller.close()
+      },
+      cancel() { cancelled = true },
+    }, { highWaterMark: 0 })
+    const response = await worker.fetch(new Request('https://api.test/api/upload', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-tangwz', 'Content-Type': 'image/png', ...extraHeaders },
+      body,
+      duplex: 'half',
+    }), env, { waitUntil() {} })
+    assert.equal(response.status, 413)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    assert.equal(cancelled, true)
+    assert.equal(reads, 5)
+  }
+  assert.equal(storageCalls, 0)
+})
+
+test('upload body failures return a client error without writing storage and normal uploads still succeed', async (t) => {
+  const { env } = fixture(t)
+  const writes = []
+  env.IMAGES = { async head() { return null }, async put(key, body) { writes.push({ key, body }) } }
+  const failed = await worker.fetch(new Request('https://api.test/api/upload', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-tangwz', 'Content-Type': 'image/png' },
+    body: new ReadableStream({ start(controller) { controller.error(new TypeError('Disconnected upload')) } }),
+    duplex: 'half',
+  }), env, { waitUntil() {} })
+  assert.equal(failed.status, 400)
+  assert.equal(writes.length, 0)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=', 'base64')
+  const response = await worker.fetch(new Request('https://api.test/api/upload', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-tangwz', 'Content-Type': 'image/png' },
+    body: bytes,
+  }), env, { waitUntil() {} })
+  assert.equal(response.status, 200)
+  assert.equal(writes.length, 1)
+  assert.deepEqual(Buffer.from(writes[0].body), bytes)
+  assert.equal((await response.json()).url, `https://images.test/gallery/${writes[0].key}`)
+})
+
+test('JSON and upload byte limits include requests exactly at their respective maximum', async (t) => {
+  const { env, sqlite } = fixture(t)
+  const writtenSizes = []
+  env.IMAGES = { async head() { return null }, async put(_key, body) { writtenSizes.push(body.byteLength) } }
+  const prefix = '{"content":"Message","padding":"'
+  const jsonBody = new TextEncoder().encode(`${prefix}${' '.repeat(4_500_000 - prefix.length - 2)}"}`)
+  assert.equal(jsonBody.byteLength, 4_500_000)
+  for (const [path, contentType, bytes] of [
+    ['/api/guestbook', 'application/json', jsonBody],
+    ['/api/upload', 'image/png', new Uint8Array(4_000_000)],
+  ]) {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 3))
+        controller.enqueue(bytes.subarray(3))
+        controller.close()
+      },
+    })
+    const response = await worker.fetch(new Request(`https://api.test${path}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-tangwz', 'Content-Type': contentType },
+      body,
+      duplex: 'half',
+    }), env, { waitUntil() {} })
+    assert.equal(response.status, 200, path)
+  }
+  assert.equal(sqlite.prepare('SELECT content FROM guestbook').get().content, 'Message')
+  assert.deepEqual(writtenSizes, [4_000_000])
+})
+
+test('failed or incomplete JSON body streams remain client errors without business writes', async (t) => {
+  const { env, sqlite } = fixture(t)
+  let reads = 0
+  const interrupted = new ReadableStream({
+    pull(controller) {
+      if (++reads === 1) controller.enqueue(new TextEncoder().encode('{"content":"'))
+      else controller.error(new TypeError('Disconnected JSON body'))
+    },
+  }, { highWaterMark: 0 })
+  for (const body of [interrupted, new TextEncoder().encode('{"content":'), new Uint8Array()]) {
+    const response = await worker.fetch(new Request('https://api.test/api/guestbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      duplex: 'half',
+    }), env, { waitUntil() {} })
+    assert.equal(response.status, 400)
+    assert.equal((await response.json()).error, '\u8bf7\u6c42\u5185\u5bb9\u5fc5\u987b\u662f JSON \u5bf9\u8c61')
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+})
+
+test('relative avatars stay on the site after browser URL normalization', async (t) => {
+  const { request, sqlite } = fixture(t)
+  for (const [path, field] of [['/api/couple/profile', 'avatar1'], ['/api/site/settings', 'tangwz_avatar']]) {
+    for (const avatar of ['/avatar-240.webp', '/nest/photo.v2.png']) {
+      assert.equal(new URL(avatar, 'https://site.test').origin, 'https://site.test')
+      assert.equal((await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar } })).status, 200)
+    }
+    for (const avatar of [
+      '//outside.test/avatar.png', '/\\outside.test/avatar.png',
+      '/%2f%2foutside.test/avatar.png', '/%5coutside.test/avatar.png',
+      '/photos/../avatar.webp', '/./avatar.webp', '/%2e%2e/avatar.webp',
+    ]) {
+      const response = await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar } })
+      assert.equal(response.status, 400, avatar)
+      assert.equal(sqlite.prepare('SELECT avatar1 FROM couple_profile').get().avatar1, '/nest/photo.v2.png')
+      assert.equal(sqlite.prepare('SELECT tangwz_avatar FROM site_settings').get().tangwz_avatar, '/nest/photo.v2.png')
+    }
+  }
 })
 
 test('calendar dates reject impossible days and permit leap days', async (t) => {

@@ -113,4 +113,39 @@ for (const kind of ['Trips', 'Places']) {
     assert.deepEqual(offsets, [0, 2, 4])
     assert.deepEqual([...state[responseKey].value.map((item) => item.id)], [1, 2, 3, 4])
   })
+
+  test(`${kind.toLowerCase()} pagination cannot overlap deletion and restore a deleted record`, async () => {
+    let finishDelete, finishPage
+    const deletion = new Promise((resolve) => { finishDelete = resolve })
+    const stalePage = new Promise((resolve) => { finishPage = resolve })
+    let reads = 0
+    const responseKey = kind.toLowerCase()
+    const source = kind === 'Trips' ? trip(1) : {
+      id: 1, name: 'Riverside', city: 'Synthetic city', visited_on: '2026-11-21',
+      note: '', photos: [], photo_count: 0, author: 'tangwz', version: 1,
+    }
+    const target = kind === 'Trips' ? 'trip' : 'place'
+    const { state } = fixture({
+      [`list${kind}`]: async (_token, offset) => {
+        reads++
+        if (offset > 0) return stalePage
+        return { [responseKey]: reads === 1 ? [source] : [], hasMore: reads === 1 }
+      },
+      [`delete${target[0].toUpperCase() + target.slice(1)}`]: () => deletion,
+    })
+    if (kind === 'Places') state.tab.value = 'places'
+    await state.login('tangwz')
+    if (kind === 'Places') state.selectedPlace.value = source
+    state.deleteTarget.value = target
+    const removing = state.removeSelected()
+    assert.equal(state.busy.value, true)
+    const paginating = state[`load${target[0].toUpperCase() + target.slice(1)}List`](true)
+    finishDelete()
+    await removing
+    finishPage({ [responseKey]: [source], hasMore: false })
+    await paginating
+    assert.equal(reads, 2, 'the successful deletion still refreshes the first page')
+    assert.deepEqual([...state[responseKey].value], [])
+    assert.equal(state.busy.value, false)
+  })
 }

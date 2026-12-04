@@ -4,6 +4,21 @@ Status checked: 2026-12-04 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Deep Regression Release (2026-12-04)
+
+- [x] Recheck the linked chat and target repository, review the pending API and frontend changes, and rerun the complete engineering check: 324/324 tests, types, build, 54 resource references and performance budgets passed.
+- [x] Complete the missing built-Pages checks on five authenticated synthetic routes at 1440x900, 320x568 and 812x375; no horizontal overflow, page exceptions, console errors or actual API writes. Todo lock/re-unlock under the second identity and native travel discard acceptance/rejection passed. Evidence: `.tmp/deep-release-20261204/built-layouts.json` and `built-actions.json`.
+- [x] Fix the 320px couple-admin header action labels collapsing into vertical text. Verify the final rebuilt layout before upload.
+- [ ] Publish the final API Worker and Pages under the user's explicit release authorization, then verify the formal domain, asset hashes, API boundaries and browser views. No migration or production content write is needed.
+
+## CSP and Core Logic Follow-up (2026-12-04, Local Only)
+
+- [x] Add the exact versioned Cloudflare Insights beacon path to the site's CSP Report-Only script allowlist. Keep enforced CSP unchanged and keep `connect-src` limited to its existing destinations; Cloudflare's same-origin RUM endpoint already matches `self`.
+- [x] Close four reproduced underlying logic gaps: preserve couple moments across both late-list and late-post response orders; block profile saves until load completes and retain edits across retries; isolate login loading state by session; enforce JSON size from stream bytes and reject post pagination beyond offset 10,000 without replaying the last page.
+- [x] Regression evidence: the complete local `npm run check` passed 279/279 tests, Worker/Pages Functions/Pages types, production build, 54 resource checks with 0 missing/orphaned assets, and performance budgets. Local Pages integration passed eight routes, HEAD/404, security headers and published article metadata.
+- [x] Ego inspected the live site in desktop and mobile emulation: seven public routes in each view plus Nest courtyard and room overview. All observed views had 0 uncaught exceptions, 0 `console.error`, 0 failed requests or HTTP 4xx/5xx, 0 business writes, and no horizontal overflow. A sampled `/tangwz` response also carried a separate Cloudflare-injected Report-Only policy; those reports are not emitted by repository headers. No Cloudflare settings were changed.
+- [ ] Changes are local and not deployed. Re-run production verification after an explicitly authorized release; current live pages still return the previous beacon policy.
+
 最近发布的 Pages `f253336f`（源 `38d3fab`）已包含此前 12 月 1–2 日的导航、阅读、茶具、照片排版、标签和收藏优化，以及本轮五项边界修复。2026 年 12 月 4 日已核对生产分支、正式域名入口及全部 49 个 JS/CSS 哈希。下列早期本地验收记录保留原日期与验证数字，均已随本轮 Pages 发布。
 
 ## 收藏和照片边界修复（2026-12-04，已发布）

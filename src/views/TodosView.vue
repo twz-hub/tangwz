@@ -85,13 +85,17 @@ async function login(preset?: string): Promise<void> {
   } catch {
     if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
   } finally {
-    authenticating.value = false
+    if (currentSession === sessionId) authenticating.value = false
   }
 }
 
 function lock(): void {
   sessionId++
   refreshId++
+  authenticating.value = false
+  adding.value = false
+  toggling.value.clear()
+  removing.value.clear()
   token.value = ''
   author.value = null
   safeStorage.remove(TOKEN_KEY)
@@ -134,7 +138,7 @@ async function add(): Promise<void> {
   } catch (error) {
     if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
-    adding.value = false
+    if (currentSession === sessionId) adding.value = false
   }
 }
 
@@ -164,7 +168,7 @@ async function toggle(id: number): Promise<void> {
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
   } finally {
-    toggling.value.delete(id)
+    if (currentSession === sessionId) toggling.value.delete(id)
   }
 }
 
@@ -185,7 +189,7 @@ async function remove(id: number): Promise<void> {
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
   } finally {
-    removing.value.delete(id)
+    if (currentSession === sessionId) removing.value.delete(id)
   }
 }
 

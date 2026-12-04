@@ -30,17 +30,21 @@ const loggedIn = ref(false)
 const authenticating = ref(false)
 let sessionId = 0
 let editorRequestId = 0
+let disposed = false
 
 const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
 const editingExisting = ref(false)
 const saving = ref(false)
+const deleting = ref(false)
 const message = ref('')
 
 // ---------- 正文插图：选图 / 粘贴截图 / 拖拽，压成 data URL 插到光标处 ----------
 const contentRef = ref<HTMLTextAreaElement>()
 const imageInputRef = ref<HTMLInputElement>()
 const imageBusy = ref(false)
+const editorBusy = computed(() => saving.value || imageBusy.value || deleting.value)
+const avatarRequests = { tangwz: 0, lixq: 0 }
 
 function insertAtCursor(snippet: string): void {
   const ta = contentRef.value
@@ -60,31 +64,34 @@ function insertAtCursor(snippet: string): void {
 }
 
 /** 单张图：优先 R2 图床返回 URL，未启用时降级压缩 data URL 直接嵌正文 */
-async function toImageUrl(file: File): Promise<string> {
+async function toImageUrl(file: File, currentSession: number, uploadToken: string): Promise<string | null> {
   try {
     const blob = await fileToPhotoBlob(file)
-    return await uploadImage(token.value, blob)
+    if (currentSession !== sessionId) return null
+    return await uploadImage(uploadToken, blob)
   } catch (error) {
+    if (currentSession !== sessionId) return null
     if (error instanceof ApiError && error.status === 503) return fileToPhotoDataUrl(file)
     throw error
   }
 }
 
 async function insertImages(files: File[]): Promise<void> {
-  if (files.length === 0 || imageBusy.value || saving.value) return
+  if (!loggedIn.value || files.length === 0 || editorBusy.value || editorLoading.value) return
   const currentSession = sessionId
+  const uploadToken = token.value
   imageBusy.value = true
   message.value = ''
   try {
     for (const file of files) {
-      const url = await toImageUrl(file)
-      if (currentSession !== sessionId) return
+      const url = await toImageUrl(file, currentSession, uploadToken)
+      if (currentSession !== sessionId || url === null) return
       insertAtCursor(`\n![图片](${url})\n`)
     }
   } catch (error) {
     if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '图片读取失败'
   } finally {
-    imageBusy.value = false
+    if (currentSession === sessionId) imageBusy.value = false
   }
 }
 
@@ -114,12 +121,12 @@ function onEditorDrop(event: DragEvent): void {
 }
 
 /** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
-const myAuthor = ref<CoupleAuthor | 'all'>('all')
+const myAuthor = ref<CoupleAuthor | 'all' | 'unknown'>('unknown')
 const myPosts = computed(() =>
-  myAuthor.value === 'all' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
+  myAuthor.value === 'all' || myAuthor.value === 'unknown' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
 )
 const whoLabel = computed(() =>
-  myAuthor.value === 'all' ? '管理员' : myAuthor.value === 'tangwz' ? 'Tangwz' : 'Lixq',
+  myAuthor.value === 'unknown' ? '身份待确认' : myAuthor.value === 'all' ? '管理员' : myAuthor.value === 'tangwz' ? 'Tangwz' : 'Lixq',
 )
 
 // ---------- 系统设置（头像/城市/公告/此刻） ----------
@@ -168,6 +175,7 @@ async function prepareSettings(): Promise<void> {
   if (settingsLoading.value) return
   settingsLoading.value = true
   await loadSiteSettings()
+  if (disposed) return
   settingsLoading.value = false
   if (!settingsReady.value) settingsMessage.value = '系统设置加载失败，请重试后再保存'
   else {
@@ -177,7 +185,8 @@ async function prepareSettings(): Promise<void> {
 }
 
 async function saveSettings(): Promise<void> {
-  if (settingsSaving.value || !settingsReady.value) return
+  if (!loggedIn.value || myAuthor.value === 'unknown' || settingsSaving.value || !settingsReady.value) return
+  const currentSession = sessionId
   const formAtSave = { ...settingsForm.value }
   settingsSaving.value = true
   settingsMessage.value = ''
@@ -201,6 +210,7 @@ async function saveSettings(): Promise<void> {
       payload.lixq_city = settingsForm.value.lixq_city
     }
     await saveSiteSettings(token.value, payload)
+    if (currentSession !== sessionId) return
     const merged: SiteSettings = {
       tangwz_avatar: payload.tangwz_avatar ?? siteSettings.value?.tangwz_avatar ?? '',
       lixq_avatar: payload.lixq_avatar ?? siteSettings.value?.lixq_avatar ?? '',
@@ -218,30 +228,31 @@ async function saveSettings(): Promise<void> {
     settingsBaselineFields = { ...formAtSave }
     settingsMessage.value = '系统设置已保存，全站即时生效'
   } catch (error) {
-    settingsMessage.value = error instanceof Error ? error.message : '保存失败'
+    if (currentSession === sessionId) settingsMessage.value = error instanceof Error ? error.message : '保存失败'
   } finally {
-    settingsSaving.value = false
+    if (currentSession === sessionId) settingsSaving.value = false
   }
 }
 
 async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file) return
+  input.value = ''
+  if (!loggedIn.value || myAuthor.value === 'unknown' || !file) return
+  const currentSession = sessionId
+  const requestId = ++avatarRequests[slot]
   try {
     const dataUrl = await fileToSquircleDataUrl(file)
+    if (currentSession !== sessionId || requestId !== avatarRequests[slot]) return
     if (slot === 'tangwz') settingsForm.value.tangwz_avatar = dataUrl
     else settingsForm.value.lixq_avatar = dataUrl
   } catch {
-    settingsMessage.value = '图片读取失败'
-  } finally {
-    // 失败或成功后都重置，重选同一张图才能再次触发 change
-    input.value = ''
+    if (currentSession === sessionId && requestId === avatarRequests[slot]) settingsMessage.value = '图片读取失败'
   }
 }
 
 async function login(preset?: string): Promise<void> {
-  if (authenticating.value) return
+  if (disposed || authenticating.value) return
   const candidate = (preset ?? tokenInput.value).trim()
   if (!candidate) {
     authError.value = '请输入管理令牌'
@@ -251,8 +262,8 @@ async function login(preset?: string): Promise<void> {
   const currentSession = ++sessionId
   authError.value = ''
   try {
-    // 身份探测只是辅助：网络抖动重试一次，仍失败按管理员视图降级（服务端按真实令牌过滤写入）
-    const probeIdentity = async (): Promise<CoupleAuthor | null> => {
+    // 列表仍由服务端鉴权；身份探测失败不能恢复其他身份留在本机的草稿。
+    const probeIdentity = async (): Promise<CoupleAuthor | null | 'unknown'> => {
       try {
         return await coupleCheckAuth(candidate)
       } catch {
@@ -260,7 +271,7 @@ async function login(preset?: string): Promise<void> {
         try {
           return await coupleCheckAuth(candidate)
         } catch {
-          return null
+          return 'unknown'
         }
       }
     }
@@ -279,12 +290,13 @@ async function login(preset?: string): Promise<void> {
     tokenInput.value = ''
     authError.value = ''
     restoreDraft()
+    if (myAuthor.value === 'unknown') message.value = '身份暂未确认，本机草稿暂不可用，请及时保存到服务器或稍后重新登录。'
   } catch (error) {
     if (currentSession !== sessionId) return
     if (error instanceof ApiError && error.status === 401) {
       // 凭据失效：清干净本地状态，让用户重新输入
       token.value = ''
-      myAuthor.value = 'all'
+      myAuthor.value = 'unknown'
       posts.value = []
       safeStorage.remove(TOKEN_KEY)
       safeStorage.remove(LEGACY_TOKEN_KEY)
@@ -293,7 +305,7 @@ async function login(preset?: string): Promise<void> {
       authError.value = error instanceof Error ? error.message : '登录失败'
     }
   } finally {
-    authenticating.value = false
+    if (currentSession === sessionId) authenticating.value = false
   }
 }
 
@@ -306,24 +318,34 @@ function logout(): void {
   safeStorage.remove(TOKEN_KEY)
   safeStorage.remove(LEGACY_TOKEN_KEY)
   loggedIn.value = false
+  authenticating.value = false
+  saving.value = false
+  deleting.value = false
+  imageBusy.value = false
+  editorLoading.value = false
+  settingsSaving.value = false
   posts.value = []
-  myAuthor.value = 'all'
+  myAuthor.value = 'unknown'
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   editingExisting.value = false
   message.value = ''
+  authError.value = ''
+  settingsMessage.value = ''
+  loadSettingsForm()
 }
 
 function resetEditor(): void {
   if (saving.value || imageBusy.value) return
   const leavingExisting = editingExisting.value
   editorRequestId++
+  editorLoading.value = false
   editingExisting.value = false
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   message.value = ''
   window.clearTimeout(draftTimer)
   if (leavingExisting) restoreDraft()
-  else safeStorage.remove(draftKey.value)
+  else if (myAuthor.value !== 'unknown') safeStorage.remove(draftKey.value)
 }
 
 // ---------- 写作辅助：Ctrl+S 保存 + 未发布草稿自动暂存（防误关丢稿） ----------
@@ -334,7 +356,7 @@ let draftTimer: number | undefined
 function persistDraft(): void {
   window.clearTimeout(draftTimer)
   const value = editing.value
-  if (!loggedIn.value || editingExisting.value) return
+  if (!loggedIn.value || myAuthor.value === 'unknown' || editingExisting.value) return
   if (!value.title?.trim() && !value.content_md?.trim()) {
     safeStorage.remove(draftKey.value)
     return
@@ -356,6 +378,7 @@ watch(
 
 /** 进页面时若上次有没发出去的草稿，静默恢复 */
 function restoreDraft(): void {
+  if (myAuthor.value === 'unknown') return
   const raw = safeStorage.get(draftKey.value) ??
     (myAuthor.value === 'all' ? safeStorage.get(DRAFT_KEY) : null)
   if (!raw) return
@@ -388,7 +411,7 @@ function onKeyDown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     if (!loggedIn.value) return
     event.preventDefault()
-    if (event.repeat || saving.value || imageBusy.value) return
+    if (event.repeat || editorBusy.value || editorLoading.value) return
     if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
       void save(editing.value.slug && editing.value.status === 'published' ? 'published' : 'draft')
     } else {
@@ -410,6 +433,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   persistDraft()
+  disposed = true
   sessionId++
   editorRequestId++
   window.clearTimeout(draftTimer)
@@ -420,7 +444,7 @@ onUnmounted(() => {
 const editorLoading = ref(false)
 
 async function loadEditor(slug: string): Promise<void> {
-  if (saving.value || imageBusy.value || editorLoading.value) return
+  if (!loggedIn.value || editorBusy.value || editorLoading.value) return
   const requestId = ++editorRequestId
   editorLoading.value = true
   persistDraft()
@@ -434,12 +458,12 @@ async function loadEditor(slug: string): Promise<void> {
     if (requestId !== editorRequestId) return
     message.value = error instanceof Error ? error.message : '加载失败'
   } finally {
-    editorLoading.value = false
+    if (requestId === editorRequestId) editorLoading.value = false
   }
 }
 
 async function save(status: 'published' | 'draft'): Promise<void> {
-  if (!loggedIn.value || saving.value || imageBusy.value) return
+  if (!loggedIn.value || editorBusy.value || editorLoading.value) return
   if (!editing.value.title?.trim() || !editing.value.content_md?.trim()) {
     message.value = '标题和内容不能为空'
     return
@@ -475,19 +499,30 @@ async function save(status: 'published' | 'draft'): Promise<void> {
     if (currentSession !== sessionId) return
     message.value = error instanceof Error ? error.message : '保存失败'
   } finally {
-    saving.value = false
+    if (currentSession === sessionId) saving.value = false
   }
 }
 
 async function remove(slug: string): Promise<void> {
-  if (saving.value || imageBusy.value) return
+  if (!loggedIn.value || editorBusy.value || editorLoading.value) return
   if (!window.confirm(`确定删除「${slug}」？`)) return
+  const currentSession = sessionId
+  deleting.value = true
   try {
     await adminDeletePost(token.value, slug)
+    if (currentSession !== sessionId) return
     if (editing.value.slug === slug) resetEditor()
-    posts.value = await adminListPosts(token.value)
+    posts.value = posts.value.filter(post => post.slug !== slug)
+    try {
+      const refreshed = await adminListPosts(token.value)
+      if (currentSession === sessionId) posts.value = refreshed
+    } catch {
+      if (currentSession === sessionId) message.value = '文章已删除，列表暂未刷新，请稍后重新进入后台'
+    }
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
+  } finally {
+    if (currentSession === sessionId) deleting.value = false
   }
 }
 
@@ -529,15 +564,15 @@ function formatDate(ts: number): string {
             <span class="who-chip">{{ whoLabel }}</span>
           </h1>
           <div class="header-actions">
-            <button class="btn ghost" type="button" :disabled="saving || imageBusy" @click="resetEditor">新建</button>
-            <button class="btn ghost" type="button" :disabled="saving || imageBusy || settingsSaving" @click="logout">退出</button>
+            <button class="btn ghost" type="button" :disabled="editorBusy" @click="resetEditor">新建</button>
+            <button class="btn ghost" type="button" :disabled="editorBusy || settingsSaving" @click="logout">退出</button>
           </div>
         </header>
 
         <p v-if="message" class="message enter" role="status">{{ message }}</p>
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
-        <section class="settings glass enter" style="--d: 0.16s">
+        <section v-if="myAuthor !== 'unknown'" class="settings glass enter" style="--d: 0.16s">
           <h2 class="section-title">系统设置</h2>
           <p v-if="myAuthor !== 'all'" class="section-hint">
             已登录 {{ whoLabel }}，只能更换自己的头像；公告与此刻为全站共用
@@ -600,17 +635,17 @@ function formatDate(ts: number): string {
             @dragover.prevent
             @drop="onEditorDrop"
           >
-            <input v-model="editing.title" class="field" placeholder="标题" :disabled="saving || editorLoading" />
+            <input v-model="editing.title" class="field" placeholder="标题" :disabled="editorBusy || editorLoading" />
             <div class="field-row">
-              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" :disabled="saving || editorLoading" />
-              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" :disabled="saving || editorLoading" />
+              <input v-model="editing.slug" class="field" placeholder="slug（留空自动生成）" :disabled="editorBusy || editorLoading" />
+              <input v-model="editing.tags" class="field" placeholder="标签，逗号分隔" :disabled="editorBusy || editorLoading" />
             </div>
-            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）" :disabled="saving || editorLoading"></textarea>
+            <textarea v-model="editing.summary" class="field" rows="2" placeholder="摘要（列表里展示）" :disabled="editorBusy || editorLoading"></textarea>
             <textarea
               ref="contentRef"
               v-model="editing.content_md"
               class="field content"
-              :disabled="saving || editorLoading"
+              :disabled="editorBusy || editorLoading"
               placeholder="正文，支持 Markdown（可粘贴截图、拖图片进来）"
               @paste="onContentPaste"
             ></textarea>
@@ -618,15 +653,15 @@ function formatDate(ts: number): string {
               <button
                 class="btn ghost"
                 type="button"
-                :disabled="imageBusy || saving"
+                :disabled="editorBusy || editorLoading"
                 @click="imageInputRef?.click()"
               >
                 {{ imageBusy ? '处理中…' : '图片' }}
               </button>
-              <button class="btn ghost" type="button" :disabled="saving || imageBusy" @click="save('draft')">
+              <button class="btn ghost" type="button" :disabled="editorBusy || editorLoading" @click="save('draft')">
                 存草稿
               </button>
-              <button class="btn primary" type="button" :disabled="saving || imageBusy" @click="save('published')">
+              <button class="btn primary" type="button" :disabled="editorBusy || editorLoading" @click="save('published')">
                 发布
               </button>
               <span v-if="editing.slug" class="slug-hint">/blog/{{ editing.slug }}</span>
@@ -656,10 +691,10 @@ function formatDate(ts: number): string {
                   </span>
                 </div>
                 <div class="item-actions">
-                  <button class="btn tiny" type="button" :disabled="saving || imageBusy || editorLoading" @click="loadEditor(post.slug)">
+                  <button class="btn tiny" type="button" :disabled="editorBusy || editorLoading" @click="loadEditor(post.slug)">
                     {{ editorLoading ? '加载中…' : '编辑' }}
                   </button>
-                  <button class="btn tiny danger" type="button" :disabled="saving || imageBusy || editorLoading" @click="remove(post.slug)">删除</button>
+                  <button class="btn tiny danger" type="button" :disabled="editorBusy || editorLoading" @click="remove(post.slug)">删除</button>
                 </div>
               </li>
             </ul>

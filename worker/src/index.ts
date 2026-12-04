@@ -183,20 +183,57 @@ class RequestError extends Error {
   }
 }
 
+async function readBodyBytes(
+  request: Request,
+  maxBytes: number,
+  tooLargeMessage: string,
+  unreadableMessage = '请求内容读取失败',
+): Promise<ArrayBuffer> {
+  // 保留旧客户端合同：显式 chunked 传输仍拒绝，普通 Fetch 请求可以不声明长度。
+  if ((request.headers.get('transfer-encoding') ?? '').toLowerCase().includes('chunked')) {
+    throw new RequestError('不支持分块传输', 411)
+  }
+  const declared = Number(request.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new RequestError(tooLargeMessage, 413)
+  }
+  const reader = request.body?.getReader()
+  if (!reader) return new ArrayBuffer(0)
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new RequestError(tooLargeMessage, 413)
+      }
+      chunks.push(value)
+    }
+  } catch (error) {
+    if (error instanceof RequestError) throw error
+    throw new RequestError(unreadableMessage)
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes.buffer
+}
+
 async function readJsonBody<T extends string>(
   request: Request,
   stringFields: readonly T[],
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
-  // chunked 流没有 Content-Length，体积预检会被静默绕过，直接 411（真实客户端发 JSON 都带 Content-Length）
-  if ((request.headers.get('transfer-encoding') ?? '').toLowerCase().includes('chunked')) {
-    throw new RequestError('不支持分块传输', 411)
-  }
-  // 先看声明体积再解析：超大 JSON（正文上限 1.5MB + 图片 data URL，正常远到不了 4.5MB）直接 413
-  const declared = Number(request.headers.get('content-length') ?? '0')
-  if (Number.isFinite(declared) && declared > 4_500_000) {
-    throw new RequestError('请求体过大', 413)
-  }
-  const body: unknown = await request.json().catch(() => null)
+  const bytes = await readBodyBytes(request, 4_500_000, '请求体过大', '请求内容必须是 JSON 对象')
+  let body: unknown
+  try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError('请求内容必须是 JSON 对象')
   }
@@ -270,7 +307,10 @@ function avatarImage(value: unknown, env: Env): string | null {
   const text = value.trim()
   if (text === '') return ''
   // 站内相对路径（config 兜底头像走 /avatar-240.webp 这类静态资源）：限无查询无攀升的同源图片扩展名
-  if (/^\/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|avif)$/i.test(text)) return text
+  if (
+    /^\/(?!\/)[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|avif)$/i.test(text) &&
+    !text.split('/').some(segment => segment === '.' || segment === '..')
+  ) return text
   return momentImages([text], env)[0]!
 }
 
@@ -602,7 +642,8 @@ export default {
     if (path === '/api/posts' && request.method === 'GET') {
       const limit = pageInteger(url.searchParams.get('limit'), 20, 1, 50)
       // OFFSET 是逐行扫描丢弃，不封顶的深分页一次查询就能空转拖垮 D1；公开接口按当前量级 1 万行封顶足够
-      const offset = pageInteger(url.searchParams.get('offset'), 0, 0, 10_000)
+      const offset = pageInteger(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
+      if (offset > 10_000) return json({ error: '文章目录翻页已超出范围' }, env, request, 400)
       const { results } = await env.DB.prepare(
         `SELECT slug, title, summary, tags, author, created_at, updated_at FROM posts
          WHERE status = 'published' ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2`,
@@ -1208,20 +1249,8 @@ export default {
       if (!ext) {
         return json({ error: '只接受 JPEG、PNG、GIF、WebP 或 AVIF 图片' }, env, request, 400)
       }
-      // chunked 流没有 Content-Length，先声明后读体的预检会被绕过，直接拒绝
-      if ((request.headers.get('transfer-encoding') ?? '').toLowerCase().includes('chunked')) {
-        return json({ error: '不支持分块传输' }, env, request, 411)
-      }
-      // 先看声明体积再读体：不带预检时 request.arrayBuffer() 会把任意大请求体整个读进 isolate 才拒绝
-      const declared = Number(request.headers.get('content-length') ?? '0')
-      if (Number.isFinite(declared) && declared > 4_000_000) {
-        return json({ error: '图片过大（>4MB）' }, env, request, 413)
-      }
-      const body = await request.arrayBuffer()
+      const body = await readBodyBytes(request, 4_000_000, '图片过大（>4MB）')
       if (body.byteLength === 0) return json({ error: '空文件' }, env, request, 400)
-      if (body.byteLength > 4_000_000) {
-        return json({ error: '图片过大（>4MB）' }, env, request, 400)
-      }
       // 内容哈希做键：同一张图永远同一条 URL，天然去重 + 可长缓存
       const digest = await crypto.subtle.digest('SHA-256', body)
       const hash = Array.from(new Uint8Array(digest))
