@@ -501,7 +501,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="nest-page" :class="{ 'is-inside': inside, 'is-walk': walking }" :data-phase="state.phase" :data-mode="state.mode">
+  <div class="nest-page" :class="{ 'is-inside': inside, 'is-walk': walking, 'is-overview': inside && !walking }" :data-phase="state.phase" :data-mode="state.mode">
     <header class="nest-top">
       <div class="nest-top-start"><RouterLink class="nest-icon back-link" to="/" aria-label="返回主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.back" /></svg>
@@ -576,49 +576,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="ready && inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
-      <button
-        ref="actionsButton"
-        data-object-atlas-trigger
-        class="nest-icon actions-toggle"
-        type="button"
-        aria-label="更多互动"
-        aria-controls="nest-object-actions"
-        :aria-expanded="actionsOpen"
-        :disabled="busy"
-        @click="toggleActions"
-      >
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path :d="icons.more" /></svg>
-        <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
-      </button>
-      <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
-        <button type="button" :disabled="atlasLoading" @click="openAtlas()">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
-          <span>{{ atlasLoading ? '正在翻开图鉴…' : `物件图鉴 · ${discoveredObjects.length}/6` }}</span>
-        </button>
-        <button type="button" @click="performAction('tea')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tea" /></svg>
-          <span>喝杯热茶</span>
-        </button>
-        <button type="button" :aria-pressed="state.bookOpen" @click="performAction('book')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
-          <span>{{ state.bookOpen ? '合上手账' : '翻开手账' }}</span>
-        </button>
-        <button type="button" :aria-pressed="!state.curtainsOpen" @click="performAction('curtain')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.curtain" /></svg>
-          <span>{{ state.curtainsOpen ? '拉上窗帘' : '拉开窗帘' }}</span>
-        </button>
-        <button type="button" @click="performAction('art')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
-          <span>换幅挂画</span>
-        </button>
-        <button type="button" @click="performAction('yarn')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.yarn" /></svg>
-          <span>毛线逗猫</span>
-        </button>
-      </div>
-    </div>
-
     <footer v-if="ready" class="nest-controls">
       <div class="view-switch" role="group" aria-label="小窝视角">
         <button type="button" :aria-pressed="!inside && !walking" :disabled="busy" @click="changeView('far')">
@@ -634,7 +591,7 @@ onBeforeUnmount(() => {
           <span>进屋</span>
         </button>
       </div>
-      <div class="interaction-row" role="group" :aria-label="inside ? '小窝互动' : '庭院互动'">
+      <div class="interaction-row" role="group" :aria-label="inside ? (walking ? '小窝互动' : '视角工具') : '庭院互动'">
         <template v-if="!inside">
           <button class="nest-icon" type="button" aria-label="庭院漫游" :disabled="busy" @click="scene?.visit('garden')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
@@ -665,7 +622,7 @@ onBeforeUnmount(() => {
             <span class="nest-tooltip">荡秋千</span>
           </button>
         </template>
-        <template v-else>
+        <template v-else-if="walking">
           <button class="nest-icon" type="button" :aria-label="`切换电视：${channelNames[state.tvChannel]}`" :disabled="!roomActionsEnabled" @click="scene?.activate('tv')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tv" /></svg>
             <span class="nest-tooltip">{{ channelNames[state.tvChannel] }}</span>
@@ -696,7 +653,7 @@ onBeforeUnmount(() => {
             <span class="nest-tooltip">{{ state.lying ? '起身' : '躺在床上' }}</span>
           </button>
         </template>
-        <span class="tool-divider" aria-hidden="true"></span>
+        <span v-if="!inside || walking" class="tool-divider" aria-hidden="true"></span>
         <button class="nest-icon" type="button" aria-label="缩小" :disabled="busy" @click="scene?.zoom(false)">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.minus" /></svg>
           <span class="nest-tooltip">缩小</span>
@@ -705,6 +662,48 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.plus" /></svg>
           <span class="nest-tooltip">放大</span>
         </button>
+        <div v-if="inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
+          <button
+            ref="actionsButton"
+            data-object-atlas-trigger
+            class="nest-icon actions-toggle"
+            type="button"
+            aria-label="更多互动"
+            aria-controls="nest-object-actions"
+            :aria-expanded="actionsOpen"
+            :disabled="busy"
+            @click="toggleActions"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path :d="icons.more" /></svg>
+            <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
+          </button>
+          <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
+            <button type="button" :disabled="atlasLoading" @click="openAtlas()">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
+              <span>{{ atlasLoading ? '正在翻开图鉴…' : `物件图鉴 · ${discoveredObjects.length}/6` }}</span>
+            </button>
+            <button type="button" @click="performAction('tea')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tea" /></svg>
+              <span>喝杯热茶</span>
+            </button>
+            <button type="button" :aria-pressed="state.bookOpen" @click="performAction('book')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
+              <span>{{ state.bookOpen ? '合上手账' : '翻开手账' }}</span>
+            </button>
+            <button type="button" :aria-pressed="!state.curtainsOpen" @click="performAction('curtain')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.curtain" /></svg>
+              <span>{{ state.curtainsOpen ? '拉上窗帘' : '拉开窗帘' }}</span>
+            </button>
+            <button type="button" @click="performAction('art')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
+              <span>换幅挂画</span>
+            </button>
+            <button type="button" @click="performAction('yarn')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.yarn" /></svg>
+              <span>毛线逗猫</span>
+            </button>
+          </div>
+        </div>
       </div>
       <span v-if="state.hovered" class="object-label">{{ labels[state.hovered] }}</span>
     </footer>
@@ -744,6 +743,8 @@ onBeforeUnmount(() => {
   color: #edf3f0;
   letter-spacing: 0;
 }
+
+.nest-page.is-overview { --nest-extra-row: 0px; }
 
 .nest-top {
   position: absolute;
@@ -993,6 +994,8 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 
+.is-overview .interaction-row { width: auto; max-width: none; flex-wrap: nowrap; }
+
 .tool-divider {
   width: 1px;
   height: 18px;
@@ -1065,10 +1068,9 @@ onBeforeUnmount(() => {
 }
 
 .room-actions {
-  position: absolute;
+  position: relative;
   z-index: 5;
-  right: max(28px, env(safe-area-inset-right));
-  bottom: max(28px, env(safe-area-inset-bottom));
+  flex: 0 0 44px;
 }
 
 .actions-toggle {
@@ -1164,7 +1166,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1000px) {
   .is-walk .nest-controls { flex-direction: column; gap: 10px; }
-  .walk-joystick, .room-actions { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px + var(--nest-extra-row, 0px)); }
+  .walk-joystick { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 142px + var(--nest-extra-row, 0px)); }
   .actions-panel { bottom: calc(100% + 12px); }
 }
 
@@ -1199,10 +1201,10 @@ onBeforeUnmount(() => {
   .nest-heading h1 { font-size: 20px; }
   .nest-heading p { font-size: 12px; }
   .nest-stage { inset: calc(max(22px, env(safe-area-inset-top)) + 78px) 0 calc(max(22px, env(safe-area-inset-bottom)) + 138px + var(--nest-extra-row, 0px)); }
+  .is-overview .nest-stage { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 124px); }
   .nest-controls { bottom: max(22px, env(safe-area-inset-bottom)); gap: 14px; }
   .interaction-row { gap: 2px; }
   .tool-divider { margin: 0 3px; }
-  .room-actions { right: max(16px, env(safe-area-inset-right)); }
   .nest-feedback { top: calc(max(22px, env(safe-area-inset-top)) + 102px); }
   .is-walk .nest-top { top: max(16px, env(safe-area-inset-top)); }
 }
@@ -1214,12 +1216,18 @@ onBeforeUnmount(() => {
   .tool-divider { display: none; }
 }
 
+@media (min-width: 449px) and (max-width: 500px) {
+  .nest-page.is-walk { --nest-extra-row: 46px; }
+  .is-walk .interaction-row { max-width: 238px; flex-wrap: wrap; justify-content: center; }
+  .is-walk .tool-divider { display: none; }
+}
+
 @media (max-width: 360px) {
   .station-prefix { display: none; }
 }
 
 @media (max-height: 650px) {
-  .walk-joystick, .room-actions { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px + var(--nest-extra-row, 0px)); }
+  .walk-joystick { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px + var(--nest-extra-row, 0px)); }
   .nest-top { top: max(12px, env(safe-area-inset-top)); }
   .nest-heading h1 { font-size: 18px; }
   .nest-heading p { margin-top: 0; }
@@ -1231,19 +1239,26 @@ onBeforeUnmount(() => {
 @media (max-height: 500px) and (min-width: 480px) {
   .walk-joystick { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 24px); left: max(16px, env(safe-area-inset-left)); width: 104px; height: 104px; }
   .nest-page { min-height: 320px; }
-  .nest-stage { inset: calc(max(12px, env(safe-area-inset-top)) + 53px) calc(320px + env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left); }
-  .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); left: auto; right: max(18px, env(safe-area-inset-right)); width: 272px; transform: none; }
-  .interaction-row { width: 228px; max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 2px; }
-  .is-walk .interaction-row { width: 238px; }
+  .nest-stage { inset: calc(max(12px, env(safe-area-inset-top)) + 53px) env(safe-area-inset-right) calc(max(12px, env(safe-area-inset-bottom)) + 66px) env(safe-area-inset-left); }
+  .is-overview .nest-stage { top: max(28px, env(safe-area-inset-top)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 44px); }
+  .nest-controls { bottom: max(12px, env(safe-area-inset-bottom)); width: max-content; flex-direction: row; gap: 12px; max-width: calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))); }
+  .view-switch { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 272px; min-width: 176px; }
+  .view-switch button { gap: 6px; padding-inline: 6px; }
+  .interaction-row { max-width: 100%; flex-wrap: nowrap; justify-content: center; gap: 2px; }
+  .is-walk .interaction-row { width: 238px; flex-wrap: wrap; }
   .tool-divider { display: none; }
-  .is-walk .nest-controls { flex-direction: column; gap: 6px; }
-  .room-actions { bottom: 174px; right: max(18px, env(safe-area-inset-right)); }
-  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(504px, calc(100vw - 36px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .is-walk .nest-controls { left: auto; right: max(18px, env(safe-area-inset-right)); width: 272px; transform: none; flex-direction: column; gap: 6px; }
+  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(504px, calc(100vw - 80px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }
   .actions-panel button svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 86px); }
   .is-walk .nest-heading h1 { font-size: 18px; }
   .spot-picker { margin-top: 0; }
+}
+
+@media (max-height: 500px) and (min-width: 480px) and (max-width: 759px) {
+  .nest-page:not(.is-overview):not(.is-walk) .nest-stage { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 104px); }
+  .interaction-row { width: 228px; flex: 0 0 auto; flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

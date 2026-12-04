@@ -4,6 +4,21 @@ Status checked: 2026-12-04 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Nest Security Review (2026-12-04, Local)
+
+- [x] Review the linked layout change and related authentication, journal/travel privacy, rendering, uploads, Pages policies and dependencies. No new exploit path was confirmed in the layout diff. Record findings and scope in `security_best_practices_report.md`.
+- [x] Pass 87 focused Node tests and reproduce the existing rate-limit resource issue with an in-memory database: 80 invalid authorized-header requests yielded 30x404 and 50x429 but still performed 80 counter writes. No production requests, code/dependency changes, build or browser run in this review.
+- [x] Fix SEC-001 locally: cap the atomic D1 row at 30 auth / 10 telemetry requests per minute, reject empty RETURNING results, prevent late requests from rolling back a newer bucket, and cache only known rejections within the current minute (2048 entries per DB binding). The 80-request regression now records 30 row changes and 31 queries; local cache eviction still falls back to the D1 hard cap.
+- [x] Fix SEC-002 locally: override only Miniflare's ws dependency to the existing fixed 8.23.0 and actually remove the old nested package. Full and production-only npm audits report zero known vulnerabilities; dependency resolution, npm ci dry-run, isolated Miniflare HTTP/WebSocket and Pages Functions compilation pass. Existing development processes need their next normal restart to load the repaired dependency.
+- [x] Close two additional reproduced API issues: require application/json on anonymous guestbook POST (415 for simple cross-site media types), and cache only public status data independently of Origin/query while applying CORS separately for each response. Preserve normal anonymous JSON posting and authorized preview origins.
+- [x] Add 23 regression tests in three API security files, including a 38-route anonymous/invalid-token matrix, ownership/version checks, saturated/concurrent limiter behavior, window rollover, cache bounds and CORS separation. Final npm run check: 347/347 tests, API/Functions/frontend types, build, 54 resource references (missing/orphaned 0) and performance budgets pass. Isolated actual Miniflare/workerd + ephemeral D1 HTTP verification also passes; evidence `.tmp/security-api-20261204/results.json`. No production deployment, migration, remote data write or browser run; local plaintext drafts/tokens and Report-Only script CSP remain separately documented hardening items.
+
+## Nest Layout Follow-up (2026-12-04, Local)
+
+- [x] Fix the screenshot's 812x375 room overview: remove the fixed 320px right reservation, center the miniature and retain its useful size, and share the page backdrop instead of painting an opaque rectangle. Room lighting and the enclosed walk background remain intact.
+- [x] Group more interactions with the bottom tools and omit the seven disabled room actions in overview. Keep the complete actions in walk mode, preserve keyboard menu focus, and fit the 449px walk controls and 480px landscape menu within the viewport.
+- [x] Validate locally: 23 related Node tests passed; final frontend types/build, 54 resource references and performance budgets passed. Ego checked courtyard/overview/walk at 1440x900, 320x568, 375x812, 812x375, 449x700, 480x375 and 667x375 (21 layouts) including menu bounds and Escape focus. Final 449px tools occupy two rows. Real WebGL pixels were nonzero in nine final desktop/narrow/landscape views; zoom ratio 0.9, reset, curtains, TV/lamp, native pinch without opening a book, normal-motion rendering and route disposal passed. Evidence: `.tmp/nest-layout-20261204/layouts.json`, `final-screenshots.json`, `interactions.json` and `after-overview.jpg`. No production deployment, full Playwright suite, baseline update or physical-device verification was performed.
+
 ## Deep Regression Release (2026-12-04)
 
 - [x] Recheck the linked chat and target repository, review the pending API and frontend changes, and rerun the complete engineering check: 324/324 tests, types, build, 54 resource references and performance budgets passed.

@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { lixqConfig, subscriptionSite, tangwzConfig } from '@/config'
+import { lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
-import { brandIcons } from '@/lib/brand-icons'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
-const ARROW_PATH = 'M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z'
-const BLOG_PATH = 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5H5zm2 2h10v2H7V7zm0 4h10v2H7v-2zm0 4h6v2H7v-2z'
-const MESSAGE_PATH = 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 9H6V9h12v2zm0-3H6V6h12v2zm-6 6H6v-2h6v2z'
-
 const siteSettings = useSiteSettings()
 const coupleProfile = useCoupleProfile()
 const profiles = computed(() => [
@@ -66,11 +61,6 @@ const profiles = computed(() => [
                 <h2 class="profile-name">{{ profile.name }}</h2>
                 <p class="profile-quote">{{ profile.quote }}</p>
               </div>
-              <span class="profile-arrow" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                  <path :d="ARROW_PATH" />
-                </svg>
-              </span>
             </RouterLink>
           </div>
 
@@ -84,29 +74,6 @@ const profiles = computed(() => [
           </div>
         </template>
       </div>
-
-      <nav class="quick-links enter" style="--d: 0.6s" aria-label="常用入口">
-        <RouterLink to="/blog">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-            <path :d="BLOG_PATH" />
-          </svg>
-          <span>博客</span>
-        </RouterLink>
-        <span class="link-divider" aria-hidden="true"></span>
-        <RouterLink to="/guestbook">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-            <path :d="MESSAGE_PATH" />
-          </svg>
-          <span>留言板</span>
-        </RouterLink>
-        <span class="link-divider" aria-hidden="true"></span>
-        <a :href="subscriptionSite.url" target="_blank" rel="noopener" :aria-label="`${subscriptionSite.name}（在新标签页打开）`">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-            <path :d="brandIcons.cloudflare" />
-          </svg>
-          <span>{{ subscriptionSite.name }}</span>
-        </a>
-      </nav>
     </main>
   </div>
 </template>
@@ -320,28 +287,8 @@ const profiles = computed(() => [
   overflow-wrap: anywhere;
 }
 
-.profile-arrow {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  color: rgba(255, 255, 255, 0.46);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  transition: transform 0.35s var(--ease-spring), color 0.25s, box-shadow 0.25s;
-}
-
 .profile-card:focus-visible .avatar {
   transform: translateY(-4px) scale(1.035);
-}
-
-.profile-card:focus-visible .profile-arrow {
-  color: #fff;
-  transform: translateX(3px);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.26);
 }
 
 .heart-cell {
@@ -417,55 +364,6 @@ const profiles = computed(() => [
   88% { transform: scale(1.025); }
 }
 
-.quick-links {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-}
-
-.quick-links a {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 8px;
-  color: var(--text-normal);
-  font-size: 13px;
-  text-shadow: 0 2px 8px rgba(2, 6, 23, 0.7);
-  transition: color 0.2s, transform 0.25s var(--ease-spring);
-}
-
-.quick-links a::after {
-  content: '';
-  position: absolute;
-  right: 8px;
-  bottom: 4px;
-  left: 8px;
-  height: 1px;
-  background: currentColor;
-  opacity: 0;
-  transform: scaleX(0.5);
-  transition: opacity 0.2s, transform 0.25s var(--ease-soft);
-}
-
-.quick-links a:focus-visible {
-  color: #fff;
-  outline-offset: 3px;
-}
-
-.quick-links a:focus-visible::after {
-  opacity: 0.55;
-  transform: scaleX(1);
-}
-
-.link-divider {
-  width: 1px;
-  height: 12px;
-  background: rgba(255, 255, 255, 0.18);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .profile-card:hover {
     --card-lift: -5px;
@@ -481,12 +379,6 @@ const profiles = computed(() => [
     box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.07), 0 16px 32px rgba(2, 6, 23, 0.42);
   }
 
-  .profile-card:hover .profile-arrow {
-    color: #fff;
-    transform: translateX(3px);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.26);
-  }
-
   .heart:hover {
     transform: translateY(-2px);
     border-color: rgba(251, 207, 232, 0.6);
@@ -496,16 +388,6 @@ const profiles = computed(() => [
   .heart:hover svg {
     animation-play-state: paused;
   }
-
-  .quick-links a:hover {
-    color: #fff;
-    transform: translateY(-2px);
-  }
-
-  .quick-links a:hover::after {
-    opacity: 0.55;
-    transform: scaleX(1);
-  }
 }
 
 .profile-card:active {
@@ -514,8 +396,7 @@ const profiles = computed(() => [
   transition-duration: 0.12s;
 }
 
-.heart:active,
-.quick-links a:active {
+.heart:active {
   transform: scale(0.95);
 }
 
@@ -541,7 +422,7 @@ const profiles = computed(() => [
 
   .profile-card {
     min-height: 142px;
-    grid-template-columns: 76px minmax(0, 1fr) 24px;
+    grid-template-columns: 76px minmax(0, 1fr);
     align-items: center;
     justify-items: start;
     gap: 20px;
@@ -567,13 +448,6 @@ const profiles = computed(() => [
   .profile-quote {
     max-width: none;
     min-height: 0;
-  }
-
-  .profile-arrow {
-    position: static;
-    width: 24px;
-    height: 24px;
-    box-shadow: none;
   }
 
   .heart-cell::before,
@@ -622,8 +496,6 @@ const profiles = computed(() => [
     padding: 24px 12px;
   }
 
-  .quick-links { gap: 8px; }
-
   .container {
     gap: 20px;
   }
@@ -650,7 +522,7 @@ const profiles = computed(() => [
 
   .profile-card {
     min-height: 132px;
-    grid-template-columns: 64px minmax(0, 1fr) 20px;
+    grid-template-columns: 64px minmax(0, 1fr);
     gap: 14px;
     padding: 18px;
   }
@@ -670,9 +542,6 @@ const profiles = computed(() => [
     line-height: 1.8;
   }
 
-  .profile-arrow {
-    width: 20px;
-  }
 }
 
 @media (max-width: 360px) {
@@ -690,17 +559,11 @@ const profiles = computed(() => [
 @media (prefers-reduced-motion: reduce) {
   .profile-card,
   .profile-card .avatar,
-  .profile-card .profile-arrow,
   .profile-card:hover .avatar,
-  .profile-card:hover .profile-arrow,
   .profile-card:focus-visible .avatar,
-  .profile-card:focus-visible .profile-arrow,
   .heart,
   .heart:hover,
-  .heart:active,
-  .quick-links a,
-  .quick-links a:hover,
-  .quick-links a:active {
+  .heart:active {
     transform: none;
     transition: none;
   }

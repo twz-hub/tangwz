@@ -85,8 +85,11 @@ before any future public mirror.
 1. `npm ci`, then `npm run check`.
 2. `npm run db:init`, then `npm run test:browser` for desktop/mobile axe scans,
    layout overflow, metadata, error states and interactive nonblank Nest canvas.
-3. `npm run test:visual` launches its own headless Edge and Vite as needed.
-   Baselines are never created or changed without explicit `--update`.
+3. Start Vite at `http://127.0.0.1:5173`, then run `npm run test:visual` locally
+   with ego lite available. Capture uses ego; a separate Node/sharp process
+   compares pixels and prepares bounded JPEG review copies. The command does not
+   start Vite or update baselines. Use `npm run test:visual:update` only for an
+   intentional, reviewed visual change.
 4. Build Pages Functions and run Pages locally, then `npm run test:pages`.
    Local Pages may use `--binding LOCAL_API_ORIGIN=http://127.0.0.1:8787` to
    exercise a local API; this override is only honored on 127.0.0.1.
@@ -97,8 +100,10 @@ before any future public mirror.
 6. Run `PAGES_BASE=https://www.tangwz.cn npm run test:pages` (PowerShell: set
    `$env:PAGES_BASE` first), then browser smoke and visual inspection.
 
-The workflow in `.github/workflows/check.yml` runs local tests on Windows/Edge
-without production credentials and retains QA evidence for 14 days. The current
+The workflow in `.github/workflows/check.yml` runs tests on Windows with the
+project-pinned Playwright Chromium, without production credentials, and retains
+QA evidence for 14 days. Ego visual regression runs locally and is not in CI
+because the runner has no ego lite. The current
 repository has no remote; CI is configured but will not execute remotely until
 the repository is connected.
 

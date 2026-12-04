@@ -53,5 +53,10 @@
     "vue-tsc": "^3.3.13",
     "wrangler": "^4.152.0",
     "ws": "8.23.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "$ws"
+    }
   }
 }

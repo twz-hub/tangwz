@@ -61,6 +61,9 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - `PUT /api/site/settings`、`PUT /api/couple/profile` 为原子部分更新：缺省或越权字段保留，空字符串清空，`null` 不接受。设置未成功加载前禁止保存，避免默认值覆盖已有内容。头像字段（含镜像列）必须是位图 data URL 或本站图床 URL，越权字段的格式问题不拦整个请求。
 - 动态最多 4 张图片，接受位图 data URL（每张不超过 400,000 字符）或配置的 `PUBLIC_IMG_BASE` 下 `/img/` 地址；列表默认 50 条/页（上限 100），后台全量遍历用小页翻页取完。`POST /api/upload` 需要 `IMAGES` 和有效 HTTPS 图床地址；未配置时返回 503，前端才降级为内嵌图片。Worker JSON 请求体上限为实际 UTF-8 字节 4,500,000；即使 `Content-Length` 缺失或偏小也会计数，超限返回 413。
 - 心愿、待办状态在数据库内原子翻转；留言 60 秒/IP 限制原子执行，超限返回 429 和 `Retry-After: 60`。发布成功后的列表刷新失败单独提示，不误报发布失败。
+- `POST /api/guestbook` 仅接受 `Content-Type: application/json`（可带 `charset`），其他媒体类型返回 415，避免外站用浏览器简单请求借访客 IP 静默发留言；正常匿名 JSON 留言保持开放。
+- 带 Authorization 的 API 请求按 IP 每分钟最多 30 次，遥测独立为 10 次；D1 原子计数到上限后不再更新，同一运行实例对已拒绝 IP 在当前分钟内做最多 2048 条的有界短路缓存。缓存仅减少重复查询，跨实例安全仍由 D1 保证，不能替代边缘防护。
+- `GET /api/status` 的公开数据共用 30 秒缓存，不按 Origin 或查询参数拆分条目；每次响应独立计算 CORS，不把其他来源的允许头带给当前来源。
 - 天气缓存 30 分钟并自动刷新；隐藏标签页暂停视频与定时轮询。系统设置请求合并并发加载，旧请求不会覆盖刚保存的值。所有请求统一通过 `fetchJson` 处理超时、取消与 HTTP 错误。
 
 ## 小窝书架
@@ -132,7 +135,7 @@ npx wrangler login
 npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 ```
 
-或 Git 连仓库：构建命令 `npm run build`，输出目录 `site-dist`。Pages Functions 为公开路由生成分享标签，未知地址返回真正的 404；有效深层路由仍加载 SPA。新增 `POST /api/telemetry` 接收限量脱敏诊断数据，不写 D1。
+或 Git 连仓库：构建命令 `npm run build`，输出目录 `site-dist`。Pages Functions 为公开路由生成分享标签，未知地址返回真正的 404；有效深层路由仍加载 SPA。`POST /api/telemetry` 接收限量脱敏诊断数据，事件本身不入库，限频计数使用 D1。
 
 ## 目录结构
 

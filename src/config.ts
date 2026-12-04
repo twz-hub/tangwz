@@ -76,11 +76,11 @@ export const tangwzConfig: SiteConfig = {
   useHitokoto: false,
   city: '北京',
   socials: [
-    { icon: 'github', name: 'GitHub', url: 'https://github.com/' },
+    { icon: 'github', name: 'GitHub', url: 'https://github.com/twz-hub' },
     { icon: 'bilibili', name: 'Bilibili', url: 'https://space.bilibili.com/' },
-    { icon: 'discord', name: 'Discord', url: 'https://discord.com/' },
+    { icon: 'discord', name: 'Discord', url: 'https://discord.com/users/1576273704730759439' },
     { icon: 'qq', name: 'QQ', url: 'https://im.qq.com/' },
-    { icon: 'mail', name: '邮箱', url: 'mailto:me@example.com' },
+    { icon: 'mail', name: '邮箱', url: 'mailto:tangwz0610@qq.com' },
     subscriptionSite,
   ],
   devices: [
@@ -95,7 +95,6 @@ export const tangwzConfig: SiteConfig = {
     { name: '想做的事', icon: 'todo', url: '/todos' },
     { name: '留言板', icon: 'chat', url: '/guestbook' },
     { name: '关于', icon: 'info', url: '/about' },
-    subscriptionSite,
   ],
   footer: { startYear: 2026, extra: '由 Vue 构建 · 部署于 Cloudflare' },
 }

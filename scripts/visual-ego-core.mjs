@@ -45,10 +45,10 @@ const SHOTS = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-export async function captureAll() {
+export async function captureAll({ task: suppliedTask, baseURL = BASE, finish = !suppliedTask } = {}) {
   fs.mkdirSync(CURRENT, { recursive: true })
 
-  const task = await taskSpace('nest-visual-regression')
+  const task = suppliedTask ?? await taskSpace('nest-visual-regression')
   const page = task.page('p1')
 
   // ego 的截图在窗口最小化时会拒绝；先恢复成常规窗口。
@@ -79,7 +79,7 @@ export async function captureAll() {
   }
 
   for (const shot of SHOTS) {
-    await page.goto(`${BASE}/nest`)
+    await page.goto(`${baseURL}/nest`)
     await page.waitForFunction(() => Boolean(window.__nest), undefined, { timeout: 60000 })
     // 光照收敛（approach）比 ready 钩子和相机过渡更慢，按机位给足等待。
     await sleep(shot.wait)
@@ -139,5 +139,5 @@ export async function captureAll() {
     }, null, 2),
   )
   console.log('CAPTURE OK')
-  await task.finish({ keep: [] })
+  if (finish) await task.finish({ keep: [] })
 }

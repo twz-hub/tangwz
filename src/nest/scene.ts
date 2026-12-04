@@ -360,10 +360,9 @@ export class NestScene {
     this.room.group.visible = view === 'inside'
     // 全景(overview)时隐藏围墙天花板，只留开放式俯视。walk 时才显示完整封闭房间。
     this.room.enclosure.visible = view === 'inside' && mode === 'walk'
-    // 室内一定要给背景色。overview 模式下没有围墙和天花板，
-    // 背景若是 null 就会透出页面的深色底色，整间屋子看着像蒙了层灰。
-    this.scene.background = view === 'inside'
-      ? new THREE.Color(mode === 'walk' ? 0xb6c5bf : 0x6d7a74)
+    // Only the enclosed room needs a solid background; the miniature shares the page backdrop.
+    this.scene.background = view === 'inside' && mode === 'walk'
+      ? new THREE.Color(0xb6c5bf)
       : null
     if (view === 'inside') this.key.color.setHex(0xffcda0)
     // 窗帘打开时月光透进来，室内变亮；拉上时只有灯光，相对暗一些

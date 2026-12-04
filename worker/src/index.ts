@@ -360,23 +360,38 @@ function bearer(request: Request): string {
   return /^bearer /i.test(header) ? header.slice(7) : ''
 }
 
-/**
- * 限频计数：单条原子 UPSERT 按分钟桶计数，超过 cap 返回 false。
- * 检查与写入在同一条语句，并发请求不会同时通过（与留言板频控同款模式）；
- * 旧桶的计数被新桶自然覆盖，无清理任务。
- */
+const MAX_BLOCKED_RATE_KEYS = 2048
+const blockedRateLimits = new WeakMap<D1Database, { bucket: number; keys: Map<string, true> }>()
+
+/** D1 enforces the atomic cap; the bounded local cache only short-circuits known rejections. */
 async function rateLimited(env: Env, key: string, cap: number): Promise<boolean> {
   const bucket = Math.floor(Date.now() / 60_000)
+  let blocked = blockedRateLimits.get(env.DB)
+  if (!blocked || blocked.bucket !== bucket) {
+    blocked = { bucket, keys: new Map() }
+    blockedRateLimits.set(env.DB, blocked)
+  }
+  if (blocked.keys.has(key)) return false
   const counted = await env.DB.prepare(
     `INSERT INTO rate_limit (key, bucket, count) VALUES (?1, ?2, 1)
      ON CONFLICT(key) DO UPDATE SET
        count = CASE WHEN bucket = ?2 THEN count + 1 ELSE 1 END,
        bucket = ?2
+     WHERE bucket < ?2 OR (bucket = ?2 AND count < ?3)
      RETURNING count`,
   )
-    .bind(key, bucket)
+    .bind(key, bucket, cap)
     .first<{ count: number }>()
-  return (counted?.count ?? 0) <= cap
+  const allowed = Boolean(counted && Number.isSafeInteger(counted.count) && counted.count > 0 && counted.count <= cap)
+  // A saturated UPSERT returns no row. Fail closed and avoid repeated D1 queries for this bucket.
+  if (!allowed) {
+    if (blocked.keys.size >= MAX_BLOCKED_RATE_KEYS) {
+      const oldest = blocked.keys.keys().next().value
+      if (oldest !== undefined) blocked.keys.delete(oldest)
+    }
+    blocked.keys.set(key, true)
+  }
+  return allowed
 }
 
 function decodePathSegment(value: string): string | null {
@@ -583,39 +598,38 @@ export default {
 
     // ---------- 设备状态（边缘缓存 30s） ----------
     if (path === '/api/status' && request.method === 'GET') {
-      // The response contains CORS headers that vary by request origin; keep a
-      // cache entry per allowed origin instead of serving the first origin's
-      // headers. Unknown origins share one key so forged Origin headers cannot
-      // inflate the edge cache.
-      const origin = request.headers.get('Origin') ?? ''
-      // 缓存 key 只由 origin+path 构造：status 不消费任何 query，留着任意 query
-      // 等于给每个 ?i=$random 发一把新 key，30s 边缘缓存会被逐请求击穿
-      const cacheUrl = new URL(url.pathname, url.origin)
-      cacheUrl.searchParams.set('__cors_origin', isAllowedOrigin(origin, env) ? origin : '__default__')
-      const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' })
-      const cached = await caches.default.match(cacheKey)
-      if (cached) return cached
-
-      const { results } = await env.DB.prepare(
-        'SELECT device_id, name, device_type, author, last_seen, battery, charging FROM devices ORDER BY device_id',
-      ).all<DeviceRow>()
-      const now = Date.now()
-      const devices = (results ?? []).map((row) => {
-        const threshold = ONLINE_THRESHOLD[row.device_type] ?? DEFAULT_THRESHOLD
-        return {
-          id: row.device_id,
-          name: row.name,
-          type: row.device_type,
-          author: row.author,
-          online: now - row.last_seen < threshold,
-          battery: row.battery,
-          charging: row.charging === 1,
-          lastSeen: row.last_seen,
-        }
-      })
-      const response = json({ devices }, env, request)
-      response.headers.set('Cache-Control', 'public, max-age=30')
-      ctx.waitUntil(caches.default.put(cacheKey, response.clone()))
+      // Cache only public data: neither arbitrary query strings nor forged preview origins create entries.
+      const cacheKey = new Request(new URL(path, url.origin).toString(), { method: 'GET' })
+      let cached = await caches.default.match(cacheKey)
+      if (!cached) {
+        const { results } = await env.DB.prepare(
+          'SELECT device_id, name, device_type, author, last_seen, battery, charging FROM devices ORDER BY device_id',
+        ).all<DeviceRow>()
+        const now = Date.now()
+        const devices = (results ?? []).map((row) => {
+          const threshold = ONLINE_THRESHOLD[row.device_type] ?? DEFAULT_THRESHOLD
+          return {
+            id: row.device_id,
+            name: row.name,
+            type: row.device_type,
+            author: row.author,
+            online: now - row.last_seen < threshold,
+            battery: row.battery,
+            charging: row.charging === 1,
+            lastSeen: row.last_seen,
+          }
+        })
+        cached = new Response(JSON.stringify({ devices }), { headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=30',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+        } })
+        ctx.waitUntil(caches.default.put(cacheKey, cached.clone()))
+      }
+      // Matched responses may be immutable; attach only the current request's CORS headers to a copy.
+      const response = new Response(cached.body, cached)
+      for (const [name, value] of Object.entries(corsHeaders(env, request))) response.headers.set(name, value)
       return response
     }
 
@@ -1123,6 +1137,10 @@ export default {
     }
 
     if (path === '/api/guestbook' && request.method === 'POST') {
+      // JSON requires a browser preflight, preventing silent cross-site simple-request submissions.
+      if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
+        return json({ error: '请求内容必须使用 application/json' }, env, request, 415)
+      }
       const body = await readJsonBody(request, ['nickname', 'content'])
       const nickname = (body.nickname ?? '').trim().slice(0, 20) || '匿名'
       const content = (body.content ?? '').trim().slice(0, 500)
