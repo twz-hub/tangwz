@@ -20,6 +20,15 @@ for (const [path, status] of [['/', 200], ['/tangwz', 200], ['/blog', 200], ['/a
 const head = await fetch(base + '/no-such-page-20261113', { method: 'HEAD' })
 assert.equal(head.status, 404)
 assert.equal(await head.text(), '')
+for (const path of ['/.vite/manifest.json', '/.vite/', '/assets/.vite/manifest.json', '/assets/index.js.map']) {
+  for (const method of ['GET', 'HEAD']) {
+    const response = await fetch(base + path, { method })
+    assert.equal(response.status, 404, `${method} ${path}`)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store', `${method} ${path}`)
+    assert.equal(await response.text(), '', `${method} ${path}`)
+  }
+  console.log(`404 ${path}: private build metadata blocked for GET/HEAD`)
+}
 const list = await (await fetch(api + '/api/posts?limit=1')).json()
 if (list.posts?.length) {
   const post = list.posts[0]

@@ -66,3 +66,29 @@ test('public, private and missing GET/HEAD HTML keep enforced protections and th
     }
   }
 })
+
+test('build metadata is blocked before a static response or SPA fallback can expose it', async () => {
+  for (const path of ['/.vite/manifest.json', '/.vite/', '/assets/.vite/manifest.json', '/%2evite/manifest.json', '/assets/index.js.map', '/assets/index.js%2emap']) {
+    for (const method of ['GET', 'HEAD', 'POST']) {
+      const result = await module.exports.onRequest({
+        request: new Request(`https://www.tangwz.cn${path}`, { method }), env: {},
+        next: async () => { throw new Error('Private metadata reached the asset handler') },
+      })
+      assert.equal(result.status, 404, `${method} ${path}`)
+      assert.equal(result.headers.get('Cache-Control'), 'no-store')
+      assert.equal(result.headers.get('X-Robots-Tag'), 'noindex, nofollow')
+      assert.equal(await result.text(), '')
+    }
+  }
+})
+
+test('PWA manifests and regular static assets remain public', async () => {
+  for (const path of ['/manifest.webmanifest', '/assets/index.js']) {
+    const result = await module.exports.onRequest({
+      request: new Request(`https://www.tangwz.cn${path}`), env: {},
+      next: async () => new Response('public asset', { headers: { 'Content-Type': 'application/octet-stream' } }),
+    })
+    assert.equal(result.status, 200)
+    assert.equal(await result.text(), 'public asset')
+  }
+})

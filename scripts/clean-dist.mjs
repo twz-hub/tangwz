@@ -46,5 +46,6 @@ async function cleanDir(dir, required) {
   console.warn(`clean-dist: 旧的 ${dir} 清理失败，忽略（它已不是构建输出）`)
 }
 
+rmSync('output/build/manifest.json', { force: true })
 await cleanDir('site-dist', true)
 await cleanDir('dist', false)

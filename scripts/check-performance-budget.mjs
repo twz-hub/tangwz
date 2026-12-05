@@ -1,8 +1,9 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
+import { privateManifestPath } from './private-build-manifest.mjs'
 
-const manifest = JSON.parse(await readFile('site-dist/.vite/manifest.json', 'utf8'))
+const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))
 const entry = Object.keys(manifest).find((key) => manifest[key].isEntry)
 const seen = new Set()
 const files = new Set()

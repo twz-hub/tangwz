@@ -4,6 +4,14 @@ import { resolveMetadata } from '../src/lib/resolve-metadata'
 export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (context) => {
   const request = context.request
   const path = normalizedPath(new URL(request.url).pathname)
+  let decodedPath = path
+  try { decodedPath = decodeURIComponent(path) } catch { /* Invalid encoded paths remain ordinary missing routes. */ }
+  // Build metadata belongs to local release checks, never the public asset surface.
+  if (/(?:^|\/)\.vite(?:\/|$)|\.map$/i.test(decodedPath)) {
+    return new Response(null, { status: 404, headers: {
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow',
+    } })
+  }
   if ((path === '/feed.xml' || path === '/atom.xml') && request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
   }

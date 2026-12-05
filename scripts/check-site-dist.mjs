@@ -4,11 +4,14 @@
 // 2) public/ 关键资源显式点名——config/组件里的字符串常量不走 /assets/ 引用图，缺失时静默 404。
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkPublicBuildFiles, privateManifestPath } from './private-build-manifest.mjs'
 
 const root = 'site-dist'
 const refs = new Set()
 const scanned = new Set()
 const dynamicPaths = new Set(['/feed.xml', '/atom.xml'])
+
+await checkPublicBuildFiles(root)
 
 function normalize(ref) {
   if (ref.startsWith('./')) return '/assets/' + ref.slice(2)
@@ -35,9 +38,8 @@ function scanFile(path) {
 }
 
 const html = readFileSync(join(root, 'index.html'), 'utf8')
-const manifestPath = join(root, '.vite/manifest.json')
-if (existsSync(manifestPath)) {
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+{
+  const manifest = JSON.parse(readFileSync(privateManifestPath, 'utf8'))
   const visited = new Set()
   function visit(key) {
     if (visited.has(key)) return
