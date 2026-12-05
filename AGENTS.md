@@ -2,7 +2,7 @@
 
 写给后续会话的项目上下文。
 
-**当前状态（2026-12-06）**：Pages 最新生产为 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`（`main`；Wrangler 显示源 `66e5a76`，本次上传同时包含主页返回、Tangwz QQ 邮箱入口和 `/love` 标题布局修复）。发布后已在本地提交 `682daa2`，未推送；SubHub 同批本地提交为 `c68047f`。之前的 Vite manifest 防外露修复已随 `66e5a76` 上线；本次 `npm run check` 361/361、类型、构建、54 项引用及预算通过，Pages 线上路由检查通过，入口 4/4、静态资源 51/51 SHA-256 匹配，回滚点 `c29d36f5-8aa6-4e3f-a4a5-774cf95e0fa8`。未发布博客 API Worker、未迁移或写入 D1、未改 Cloudflare 规则；2026-12-06 实测 `/api/status` 首次响应为 `max-age=30`，同 URL 后续命中 `CF-Cache-Status: HIT` 并返回 `max-age=14400`，待明确授权后再处理 Cloudflare 规则。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
+**当前状态（2026-12-06）**：Pages 最新生产为 `d53ee61f-e382-42ae-9f89-385e95903201`（`main`，源 `97d033f`），主页情侣空间入口心形已恢复粉色；回滚点为上一部署 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`。发布前完整 `npm run check` 362/362、类型、构建、54 项引用和性能预算通过；新部署 `npm run test:pages` 路由/安全头检查通过，Ego 官网首页计算色与 SVG 填充均为 `rgb(244, 114, 182)`，截图 `.tmp/deploy-heart-20261206/live-home-settled.png`。只部署 Pages；Worker、D1 与 Cloudflare 规则未改。此前 Pages `7354f400` 发布后已在本地提交主页修复 `682daa2` 与记录 `bae1884`，SubHub 本地提交为 `c68047f`，均未推送；`/api/status` 的 `max-age=14400` 命中仍待后续授权处理。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
 
 **漏扫前恢复点（2026-12-05）**：用户要求记录现在线上状态，随后自行漏扫，之后可能要求恢复。备份位于 `D:\博客\backups\tangwz\pre-scan-20261205-045103`，入口为 `CHECKPOINT.md`；当前聊天工作区另有 `D:\博客\codex\ONLINE_STATE_2026-12-05.md`。Pages `f3dc2c05`、Worker `634ff59e` 已远端核对，D1 于北京时间 04:52 导出并恢复校验。已保存 Git bundle、前端产物、生产 Worker 代码、运行配置及页面/HTTP 基线；根目录 `verify.mjs` 可离线复验封存文件。DNS/WAF/缓存等 zone 配置读取返回 403，未备份，线上 secret 仅留名称。恢复时先备份扫描后的现状，按受影响范围恢复并保留正常新增数据；本次没有部署、迁移或生产恢复。
 

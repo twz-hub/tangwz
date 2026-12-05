@@ -1,13 +1,13 @@
 # Project TODO
 
-Status checked: 2026-12-05 (Asia/Shanghai)
+Status checked: 2026-12-06 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## Couple-Space Heart Color (2026-12-06, Local Fix)
+## Couple-Space Heart Color (2026-12-06, Released)
 
 - [x] Restore the `/` portal's couple-space heart to the shared `--accent-pink` color; its SVG uses `currentColor`, so the former white rule made the icon render white. Add a focused regression test against the component style.
-- [x] Focused style regression and full `npm run check` pass (362/362, types/build/resource and performance checks); local change only, no production Pages deployment.
+- [x] Focused style regression and full `npm run check` pass (362/362, types/build/resource and performance checks). Published as Pages deployment `d53ee61f-e382-42ae-9f89-385e95903201` (source `97d033f`, rollback `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`); `npm run test:pages` passed, and Ego on `www.tangwz.cn` confirmed the heart and SVG fill are `rgb(244, 114, 182)`. Screenshot: `.tmp/deploy-heart-20261206/live-home-settled.png`. No Worker, D1 or Cloudflare rule changes.
 
 ## Return To Personal Home (2026-12-05, Local Fix)
 

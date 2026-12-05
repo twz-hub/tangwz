@@ -1,3 +1,11 @@
+# 2026-12-06 Pages Release: Pink Couple-Space Heart
+
+- Production Pages deployment `d53ee61f-e382-42ae-9f89-385e95903201`, project `tangwz`, branch `main`, source `97d033f`. Previous production rollback target: `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`.
+- Restored the common-home couple-space heart to the shared `--accent-pink` token; its SVG uses `currentColor`. The focused regression and full `npm run check` passed: 362/362 tests, API/Functions/frontend types, build, 54 resource references (zero missing/orphans) and performance budgets.
+- `npm run test:pages` against the new deployment passed all eight route/metadata/security-header checks, 404/HEAD, and GET/HEAD rejection for manifest/source-map paths. No published article sample was available.
+- Ego opened `https://www.tangwz.cn/` and confirmed the visible heart and SVG fill both compute to `rgb(244, 114, 182)`. Screenshot: `.tmp/deploy-heart-20261206/live-home-settled.png`.
+- Pages only. No Worker deployment, D1 migration/write, or Cloudflare zone/cache rule change. `/api/status` cache policy remains a separate pending item.
+
 # 2026-12-05 Pages 发布：漏扫修复与主页交互
 
 - Pages production deployment `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`, project `tangwz`, branch `main`. Wrangler records source `66e5a76`; the uploaded artifact also contains the uncommitted working-tree changes in `PageNav`, profile-home tracking, Blog/Nest home links, Tangwz mail entry and `/love` moments heading. No Git commit or push was made. Rollback target: `c29d36f5-8aa6-4e3f-a4a5-774cf95e0fa8`.
