@@ -4,6 +4,31 @@ Status checked: 2026-12-05 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Return To Personal Home (2026-12-05, Local Fix)
+
+- [x] Remember the latest successfully visited `/tangwz` or `/lixq` in this tab, and use it for content pages' home-return links, including shared PageNav, Blog and Nest. Preserve it across shared-page navigation and refresh with validated session storage; blocked storage still works in memory. Without a known source, fall back to `/`. Explicit common-home links and Blog/couple parent links remain available. At 360px and below, shortcut icons retain accessible labels without overflowing the navigation.
+- [x] Full `npm run check`: 361/361 Node tests, API/Functions/frontend types, build, 54 resource references and performance budgets pass. Eight new navigation-state regressions cover profile switching, refresh, invalid/denied storage, failed navigation and hook deduplication. Ego verifies 35 local synthetic cases across both personal homes, public/locked pages, nested parents, explicit common-home navigation, refresh, blocked storage and 1440/375/320/812px views. Screenshots inspected; no observed page errors or business writes. Evidence: `D:\博客\codex\.tmp\profile-home-20261205\verified-navigation.json`. Published in Pages deployment `7354f400`; no full Playwright run.
+
+## QQ Mail Entry (2026-12-05, Local Fix)
+
+- [x] Change only Tangwz's email social URL from `mailto:` to the official `https://mail.qq.com/` web entry. Both `/tangwz` and `/blog` reuse it and now open a new tab with `rel=noopener`; Lixq retains zero social links. Ego clicked the rendered Blog email link and verified the resulting QQ Mail origin/page. Frontend types/build pass. Evidence: `D:\博客\codex\.tmp\qq-mail-link-20261205\verified-links.json`.
+- Limitation: the legacy Mail Me URL and the newer compose deep link both redirected to the mailbox home in this session, without preserving a recipient. Do not claim automatic recipient prefill. No mail was sent or account setting changed. Published in Pages deployment `7354f400`.
+
+## Moments Heading Position (2026-12-05, Local Fix)
+
+- [x] Fix the floating `/love` moments heading by adding `align-content: start` to `.moments`; preserve the existing columns and initial section heights. The empty-state heading row previously stretched to about 184px, displacing its title by about 81px.
+- [x] Frontend types/build, 54 resource references and performance budgets pass. Ego verifies ten synthetic layouts/states across 1440px, 920px, 880px, 320px and 812px widths: empty, loading, error, short and long feeds retain the 14px content gap with no horizontal overflow, page exceptions or API writes. Desktop empty/short-feed and mobile empty-state screenshots inspected. Evidence: `D:\博客\codex\.tmp\moments-position-20261205\verified-layouts.json`. Published in Pages deployment `7354f400`; no full browser-suite run.
+
+## Scan Report Remediation (2026-12-05, Local Fix)
+
+- [x] Verify and fix the report's public Vite manifest exposure. Keep release metadata under `output/build/manifest.json`, outside `site-dist`; reject private metadata/source maps in deployable output and return 404/no-store for their public paths. Expand asset exclusions to exact built resources so unknown metadata requests reach the guard. Final full engineering check: 353/353, types/build, 54 resource checks and budgets pass. Real local Pages route checks plus 18 extra GET/HEAD checks pass. Evidence `.tmp/report-fix-20261205/`.
+- [x] Under the user's explicit cleanup instruction, back up and inspect both databases, remove 15 confirmed new scanner guestbook rows (3–17), and preserve the baseline row and other content. Remove two scanner-created proxy accounts and their two cascading requests; preserve original test accounts, uncertain accounts and inventory. Pre/post exports, exact SQL, restore/delete drills and after-verification live under `D:\博客\backups\scan-remediation-20261205-1600`. Normal blog backup restore verification passes again after removal of the malformed test comment.
+- [x] Publish the reviewed Pages changes. Deployment `7354f400-1033-4e0e-a3ae-3d78cd78e7ce` (source `66e5a76`; artifact includes working-tree changes), rollback `c29d36f5-8aa6-4e3f-a4a5-774cf95e0fa8`. `npm run check` passed 361/361 plus types/build/54 references/budgets; `npm run test:pages` passed 8 routes and metadata GET/HEAD checks; 51/51 static asset hashes match. No API Worker, D1 migration/write or Cloudflare rule change. Root record `D:\博客\codex\REMEDIATION_2026-12-05.md` also documents the SubHub release boundary.
+
+## Pre-scan Checkpoint (2026-12-05)
+
+- [x] Record the current production state before the user's vulnerability scan. Verified Pages `f3dc2c05` and Worker `634ff59e` (100%); exported all 14 D1 tables at 04:52 Asia/Shanghai and checked local restoration, integrity, foreign keys, row counts and content fingerprints. Preserve source/Git bundle, the frontend artifact, deployed Worker modules, available Cloudflare settings, public responses and eight browser views under `D:\博客\backups\tangwz\pre-scan-20261205-045103`. See `CHECKPOINT.md` and the offline `verify.mjs`. All 49 live JS/CSS hashes match; Cloudflare's managed robots prefix is archived separately. DNS/WAF/cache/zone settings returned 403 and secret values were not exported. No production deployment, migration or recovery was performed; future recovery must first preserve the post-scan state and legitimate new data.
+
 ## Lixq Subscription Correction (2026-12-05)
 
 - [x] Follow the user's correction: remove only the final subscription tile from `lixqConfig.sites`. Keep the six other links in their existing order, keep `socials: []` empty, and leave Tangwz configuration unchanged. Source `74bfb3d` changes exactly one application line.

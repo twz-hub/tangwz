@@ -1,3 +1,17 @@
+# 2026-12-05 Pages 发布：漏扫修复与主页交互
+
+- Pages production deployment `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`, project `tangwz`, branch `main`. Wrangler records source `66e5a76`; the uploaded artifact also contains the uncommitted working-tree changes in `PageNav`, profile-home tracking, Blog/Nest home links, Tangwz mail entry and `/love` moments heading. No Git commit or push was made. Rollback target: `c29d36f5-8aa6-4e3f-a4a5-774cf95e0fa8`.
+- Full `npm run check`: 361/361 tests, Worker/Functions/frontend types, build, 54 resource references (zero missing/orphans) and performance budgets passed. `npm run test:pages` against the deployment URL passed eight routes, 404/HEAD, canonical/security metadata and GET/HEAD rejection for manifest/map paths. Separate SHA-256 checks matched all 51 files in `site-dist/assets` and the four HTML entry resources. No published article sample was available.
+- The custom domain returned Cloudflare's managed challenge to direct shell requests during verification, so no claim is made about a direct shell response from `www.tangwz.cn`; the unique production `pages.dev` deployment passed integration checks and Wrangler lists it as the newest Production/main deployment.
+- Pages only: no Tangwz API Worker deploy, D1 migration/content write, or Cloudflare zone/cache rule change. The previously observed four-hour `/api/status` edge cache remains a separate review item. The error-shaped untracked `worker/migrations/0005_auth_rate_limit.sql` was neither included in this Pages artifact nor executed.
+
+# 2026-12-05 漏扫报告整改（本地验证记录）
+
+- 用户要求按 `findings-20261205-155502.md` 修复并清理测试产物。Vite 清单已从发布目录移到 `output/build/manifest.json`，保留资源/预算校验；Pages 对构建清单和 map 请求返回 404/no-store，构建时把 `/assets/*` 展开为真实资源的精确排除，防止静态路由绕过拦截。源映射、stats 和内部清单进入公开目录会阻断打包。PWA 清单及真实 JS/CSS 保持正常。
+- 当时本地完整 `npm run check` **353/353**、API/Functions/前端类型、构建、54 项资源及预算通过；真实本地 Pages 路由检查及额外 **18 项 GET/HEAD** 验证通过。没有 UI 修改或重型浏览器回归，临时服务已关闭。证据 `.tmp/report-fix-20261205/`。后续发布验证见本文件开头。
+- 用户明确授权的生产数据清理已执行：北京时间 16:19 删除 guestbook ID 3–17 共 **15 条**扫描新增探测留言，原留言、文章、情侣资料和设置保持。之前先保存扫描后两库，做恢复/删除演练并以十六进制完整内容及时间戳匹配；异常字节留言另存 hex，未使用整库覆盖。删除后导出和完整性/外键/逐表校验通过；常规生产备份恢复校验亦恢复成功。清理证据 `D:\博客\backups\scan-remediation-20261205-1600`；根交接 `D:\博客\codex\REMEDIATION_2026-12-05.md`。
+- **当时尚未发布代码**；后续 Pages 发布记录见本文件开头。清理未迁移数据库或调整 Cloudflare 规则。订阅站 Worker 发布与两账号/两申请清理在根交接单独记录。
+
 # 2026-12-05 Lixq 订阅入口更正
 
 - 用户指出 Lixq 的订阅入口也应删除，并明确 GitHub 等未配置的社交项先不动。源码 `74bfb3d24c86a2f93904d89367f3817327591894` 只删除 `src/config.ts` 中 `lixqConfig.sites` 的一行 `subscriptionSite`，保留 `socials: []`、其余六个链接顺序和 Tangwz 配置。上一批保留第七个链接是本轮更正的遗漏，不再作为当前要求。

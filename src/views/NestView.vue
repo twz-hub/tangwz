@@ -12,7 +12,9 @@ import type { JournalBook } from '@/lib/nest-journal'
 import { getNestObject, type NestObjectId } from '@/content/nest-objects'
 import { OBJECT_DISCOVERIES_KEY, parseObjectDiscoveries } from '@/lib/nest-object-discoveries'
 import { safeStorage } from '@/utils'
+import { useProfileHome } from '@/composables/useProfileHome'
 
+const { homePath } = useProfileHome()
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
@@ -503,7 +505,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="nest-page" :class="{ 'is-inside': inside, 'is-walk': walking, 'is-overview': inside && !walking }" :data-phase="state.phase" :data-mode="state.mode">
     <header class="nest-top">
-      <div class="nest-top-start"><RouterLink class="nest-icon back-link" to="/" aria-label="返回主页">
+      <div class="nest-top-start"><RouterLink class="nest-icon back-link" :to="homePath" aria-label="返回主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.back" /></svg>
         <span class="nest-tooltip">返回主页</span>
       </RouterLink>

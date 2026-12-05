@@ -2,7 +2,11 @@
 
 写给后续会话的项目上下文。
 
-**当前状态（2026-12-05）**：Pages 最新生产为 `f3dc2c05`（`main`，源 `74bfb3d`），在前批三列磁贴和 `/love` 分栏基础上补删 Lixq 主页第七个订阅入口。用户明确要求 Lixq 的 GitHub 等社交项先不动，`socials: []` 保持为空，其余六个链接顺序和 Tangwz 配置均不变。本次配置断言、前端类型／构建、54 项资源与性能预算通过；正式域 49 个 JS/CSS 哈希匹配，Ego 1440px／320px 确认订阅与社交链接均为 0、无横溢。上批 348 项测试与九组布局检查的历史证据仍在 `.tmp/layout-release-20261205/`，本次更正证据为 `.tmp/lixq-subscription-20261205/`。仅发布 Pages，Worker 仍为 `634ff59e`，无 D1 迁移或生产内容写入；本轮 Pages 回滚点 `3d766cda`。确切版本／边界见 `DEPLOYMENT_REVIEW.md`。`/api/status` 4 小时边缘缓存策略仍待单独核对。未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 表名与运行时不符，勿执行。
+**当前状态（2026-12-05）**：Pages 最新生产为 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`（`main`；Wrangler 显示源 `66e5a76`，本次上传同时包含未提交工作区中的主页返回、Tangwz QQ 邮箱入口和 `/love` 标题布局修复）。之前的 Vite manifest 防外露修复已随 `66e5a76` 上线；本次 `npm run check` 361/361、类型、构建、54 项引用及预算通过，Pages 线上路由检查通过，入口 4/4、静态资源 51/51 SHA-256 匹配，回滚点 `c29d36f5-8aa6-4e3f-a4a5-774cf95e0fa8`。未发布博客 API Worker、未迁移或写入 D1、未改 Cloudflare 规则；`/api/status` 4 小时边缘缓存策略仍待独立核对。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
+
+**漏扫前恢复点（2026-12-05）**：用户要求记录现在线上状态，随后自行漏扫，之后可能要求恢复。备份位于 `D:\博客\backups\tangwz\pre-scan-20261205-045103`，入口为 `CHECKPOINT.md`；当前聊天工作区另有 `D:\博客\codex\ONLINE_STATE_2026-12-05.md`。Pages `f3dc2c05`、Worker `634ff59e` 已远端核对，D1 于北京时间 04:52 导出并恢复校验。已保存 Git bundle、前端产物、生产 Worker 代码、运行配置及页面/HTTP 基线；根目录 `verify.mjs` 可离线复验封存文件。DNS/WAF/缓存等 zone 配置读取返回 403，未备份，线上 secret 仅留名称。恢复时先备份扫描后的现状，按受影响范围恢复并保留正常新增数据；本次没有部署、迁移或生产恢复。
+
+**漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
 ## 共享待办
 
@@ -15,6 +19,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 ## 架构与约定
 
 - **三层页面结构**：`/` 是共同主页（HubView，两人卡片门户）；`/tangwz`、`/lixq` 是并列的个人主页（同一 HomeView 按 meta.profile 注入实例）。路由 meta.title 可覆盖 afterEach 的标题逻辑。
+- **内容页返回主页（2026-12-05 本地修复，未部署）**：`useProfileHome` / `trackProfileHome` 记录本标签页最近成功访问的个人主页，`PageNav` 的根路径返回按钮、Blog 顶栏和 Nest 返回按钮均使用它。`sessionStorage` 的 `tangwz:home-profile` 只接受 `tangwz` / `lixq`，刷新恢复，存储受限时保留内存来源；没有来源时才回共同门户。明确的共同主页入口、返回 Blog 和返回情侣空间不被改写。新返回入口请复用该组合函数，不要再固定写 `/`。验证 361/361 工程检查及 35 项本地 Ego 导航案例，见 `TODO.md`。
 - **双主页实例**：配置在 `src/config.ts` 的 `tangwzConfig` / `lixqConfig`（同构 SiteConfig），`coupleConfig`（情侣共享）与 `backgroundConfig`（全站背景）是独立导出。路由 meta 写 `profile: 'tangwz' | 'lixq'`，HomeView 按 meta provide，组件统一用 `useSiteConfig()` 注入获取——**新组件别直接 import siteConfig 别名**；`document.title` 由 router.afterEach 按实例设置。
 
 - 前端路由在 `src/router`，页面在 `src/views`（HubView/HomeView/BlogListView/BlogPostView/CoupleView/CoupleAdminView/AdminView/TodosView/GuestbookView/AboutView/NestView/NotFoundView），App.vue 只负责 Backdrop + RouterView（带 `<Transition name="page">` 切页过渡）+ 全局系统设置/情侣档案加载；API 封装统一在 `src/lib/api.ts`，地址来自 `VITE_API_BASE`（开发指向 localhost:8787）。**/blog 与 /love 也走懒加载 + 悬停预取**（preloaded 表，导航零等待；首包只带 Hub 和个人主页）；文章页（markdown-it ~100KB）、three.js（独立分包）与两个后台、todos/guestbook/about/nest/404 同为懒加载。public/ 有 manifest.webmanifest（可安装到主屏）、robots.txt（放行全站、屏蔽两个后台路径）、_headers（Pages 缓存规则：/assets/* 一年 immutable、/nest/* 一天、/wallpaper* 七天）和 nest/（猫外壳预烘焙产物）。

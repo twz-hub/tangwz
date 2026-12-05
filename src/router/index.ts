@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
 import HubView from '@/views/HubView.vue'
+import { trackProfileHome } from '@/composables/useProfileHome'
 import { pageMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 
@@ -122,6 +123,8 @@ export const router = createRouter({
     return { top: 0, behavior: 'instant' }
   },
 })
+
+trackProfileHome(router)
 
 // 个人主页按实例设置标题；共同主页用 meta.title
 router.afterEach((to, from) => {

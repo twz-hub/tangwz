@@ -19,6 +19,7 @@ function view({ storageFails = false, atlasFails = false } = {}) {
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
+    '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/nest/enhanced-scene': {}, '@/nest/cat-bake': {}, '@/nest/device-detection': {},
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
     '@/content/nest-objects': objectContent,

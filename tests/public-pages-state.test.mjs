@@ -98,6 +98,7 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     'vue-router': { useRouter: () => router, useRoute: () => route, onBeforeRouteLeave: noop },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
+    '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => profile },
     '@/composables/usePausableInterval': { usePausableInterval: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },

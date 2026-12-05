@@ -80,7 +80,7 @@ export const tangwzConfig: SiteConfig = {
     { icon: 'bilibili', name: 'Bilibili', url: 'https://space.bilibili.com/' },
     { icon: 'discord', name: 'Discord', url: 'https://discord.com/users/1576273704730759439' },
     { icon: 'qq', name: 'QQ', url: 'https://im.qq.com/' },
-    { icon: 'mail', name: '邮箱', url: 'mailto:tangwz0610@qq.com' },
+    { icon: 'mail', name: '邮箱', url: 'https://mail.qq.com/' },
     subscriptionSite,
   ],
   devices: [

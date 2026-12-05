@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { useProfileHome } from '@/composables/useProfileHome'
 
 const props = defineProps<{
   backTo: string
@@ -8,6 +9,8 @@ const props = defineProps<{
 }>()
 
 const route = useRoute()
+const { homePath } = useProfileHome()
+const backTarget = computed(() => props.backTo === '/' ? homePath.value : props.backTo)
 const links = [
   { label: '共同主页', to: '/', icon: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z' },
   { label: 'Blog', to: '/blog', icon: 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5H5zm2 2h10v2H7V7zm0 4h10v2H7v-2zm0 4h6v2H7v-2z' },
@@ -21,13 +24,13 @@ const currentSection = computed(() => {
 })
 
 const visibleLinks = computed(() => links.filter((link) =>
-  link.to !== props.backTo && link.to !== currentSection.value,
+  link.to !== backTarget.value && link.to !== currentSection.value,
 ))
 </script>
 
 <template>
   <header class="page-nav enter" style="--d: 0s">
-    <RouterLink class="back-link" :to="backTo">
+    <RouterLink class="back-link" :to="backTarget">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20 12H4m0 0 7-7m-7 7 7 7" />
       </svg>
@@ -151,6 +154,12 @@ const visibleLinks = computed(() => links.filter((link) =>
   .back-link,
   .shortcut {
     transition: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .shortcut span {
+    display: none;
   }
 }
 </style>

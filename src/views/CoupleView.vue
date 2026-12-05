@@ -713,6 +713,7 @@ function timeAgo(ts: number): string {
 .moments {
   padding: 24px 28px;
   display: grid;
+  align-content: start;
   gap: 14px;
 }
 
