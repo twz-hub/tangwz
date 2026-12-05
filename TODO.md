@@ -4,6 +4,11 @@ Status checked: 2026-12-05 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Couple-Space Heart Color (2026-12-06, Local Fix)
+
+- [x] Restore the `/` portal's couple-space heart to the shared `--accent-pink` color; its SVG uses `currentColor`, so the former white rule made the icon render white. Add a focused regression test against the component style.
+- [x] Focused style regression and full `npm run check` pass (362/362, types/build/resource and performance checks); local change only, no production Pages deployment.
+
 ## Return To Personal Home (2026-12-05, Local Fix)
 
 - [x] Remember the latest successfully visited `/tangwz` or `/lixq` in this tab, and use it for content pages' home-return links, including shared PageNav, Blog and Nest. Preserve it across shared-page navigation and refresh with validated session storage; blocked storage still works in memory. Without a known source, fall back to `/`. Explicit common-home links and Blog/couple parent links remain available. At 360px and below, shortcut icons retain accessible labels without overflowing the navigation.
