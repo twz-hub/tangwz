@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
-import { buildRoom } from './build-room.ts'
+import { buildRoom, type CatFactory } from './build-room.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -182,6 +182,7 @@ export class NestScene {
   constructor(
     canvas: HTMLCanvasElement,
     reducedMotion: boolean,
+    catFactory: CatFactory,
     onState: (state: NestState) => void = () => {},
     onFrame: (deltaTime: number) => void = () => {},
   ) {
@@ -224,7 +225,7 @@ export class NestScene {
     // 猫外壳烘焙按设备档位降级，低端机进 /nest 不卡数秒
     const catQuality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
     this.house = buildHouse()
-    this.room = buildRoom(catQuality)
+    this.room = buildRoom(catFactory, catQuality)
     this.decor = buildRoomDecor()
     const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null
     if (!bedsideWindow) throw new Error('NestScene: bedside window mesh missing — build-room-decor 与 scene 的命名不同步')

@@ -6,13 +6,14 @@ import * as THREE from 'three'
 import { installDomStub } from './helpers/dom-stub.mjs'
 
 const restore = installDomStub()
+const { buildCat } = await import('../src/nest/build-cat.ts')
 const { buildRoom } = await import('../src/nest/build-room.ts')
 const { applyCatPose, catBehaviorForMood } = await import('../src/nest/enhanced-scene.ts')
 process.on('exit', restore)
 
 /** 造一个可独立操作姿态的房间，避免每个用例都建整间屋。 */
 function makeRoom() {
-  const room = buildRoom()
+  const room = buildRoom(buildCat)
   return room
 }
 

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 
 import NestStation from '@/components/NestStation.vue'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
-import { EnhancedNestScene } from '@/nest/enhanced-scene'
+import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import { preloadCatBake } from '@/nest/cat-bake'
 import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
@@ -109,7 +109,7 @@ const icons = {
   water: 'M12 2c-4 5.3-7 9.1-7 12.5a7 7 0 0 0 14 0C19 11.1 16 7.3 12 2zm0 17a4.5 4.5 0 0 1-4.5-4.5c0-.6.1-1.2.3-1.8A4.5 4.5 0 0 1 12 8.5a4.5 4.5 0 0 1 4.2 4.2c.2.6.3 1.2.3 1.8A4.5 4.5 0 0 1 12 19z',
 }
 
-let scene: EnhancedNestScene | null = null
+let scene: EnhancedNestSceneType | null = null
 let observer: ResizeObserver | null = null
 let disposed = false
 let readyFrame = 0
@@ -376,13 +376,19 @@ async function initialize(): Promise<void> {
   scene = null
   canvasKey.value += 1
   await nextTick()
-  // 预烘焙的猫外壳先取回，失败则 buildCat 现场烘焙
-  await preloadCatBake(selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high')
-  if (disposed || !canvasRef.value) return
   try {
-    scene = new EnhancedNestScene(
+    const quality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
+    // Fetch the model implementation and its baked shell together; the scene still appears complete.
+    const [catModule, enhancedModule] = await Promise.all([
+      import('@/nest/build-cat'),
+      import('@/nest/enhanced-scene'),
+      preloadCatBake(quality),
+    ])
+    if (disposed || !canvasRef.value) return
+    scene = new enhancedModule.EnhancedNestScene(
       canvasRef.value,
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      catModule.buildCat,
       (next) => {
         if (next.bookOpen && !state.value.bookOpen) {
           stopMoving(); actionsOpen.value = false

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { createBedsideLandscape } from './bedside-landscape.ts'
-import { buildCat, type CatQuality } from './build-cat.ts'
+import type { CatQuality } from './build-cat.ts'
 import {
   box,
   fabricTexture,
@@ -11,6 +11,8 @@ import {
   woodTexture,
   yarnTexture,
 } from './helpers.ts'
+
+export type CatFactory = typeof import('./build-cat.ts').buildCat
 
 function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 })
@@ -34,7 +36,7 @@ export interface RoomCore {
 }
 
 /** 微缩剖面与完整室内共用陈设，客厅右侧保留步行通道。 */
-export function buildRoom(catQuality: CatQuality = 'high'): RoomCore {
+export function buildRoom(catFactory: CatFactory, catQuality: CatQuality = 'high'): RoomCore {
   const g = new THREE.Group()
   const fabric = fabricTexture()
   const fab = (color: number) => new THREE.MeshStandardMaterial({
@@ -277,7 +279,7 @@ enclosure.traverse((object) => {
   sofa.rotation.y = Math.PI
   g.add(sofa)
 
-  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars } = buildCat(catQuality)
+  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars } = catFactory(catQuality)
   cat.position.set(-0.3, 0.59, 0.06)
   sofa.add(cat)
 

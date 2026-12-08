@@ -9,6 +9,7 @@ import { batchStaticMeshes } from '../src/nest/batch-static.ts'
 import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
 
 const restore = installDomStub()
+const { buildCat } = await import('../src/nest/build-cat.ts')
 const { buildHouse } = await import('../src/nest/build-house.ts')
 const { buildRoom } = await import('../src/nest/build-room.ts')
 const { buildGarden } = await import('../src/nest/build-garden.ts')
@@ -16,7 +17,7 @@ const { allowsPickThrough, canPassPickBlocker } = await import('../src/nest/scen
 process.on('exit', restore)
 
 test('bedside panorama has distinct day and moonlit snow textures', async () => {
-  const room = buildRoom()
+  const room = buildRoom(buildCat)
   const picture = room.group.getObjectByName('nest-room-picture-window')
   assert.equal(picture, undefined)
   const day = room.group.userData.bedsideMountainTexture
@@ -45,7 +46,7 @@ test('bedside panorama has distinct day and moonlit snow textures', async () => 
 })
 
 test('the whole indoor door is clickable, including the lower panel and knob', () => {
-  const room = buildRoom()
+  const room = buildRoom(buildCat)
   room.enclosure.visible = true
   room.group.updateMatrixWorld(true)
   for (const [x, y] of [[1.1, 0.6], [1.1, 1.3], [1.45, 1.06]]) {

@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { installDomStub } from './helpers/dom-stub.mjs'
 
 const restore = installDomStub()
+const { buildCat } = await import('../src/nest/build-cat.ts')
 const { buildHouse } = await import('../src/nest/build-house.ts')
 const { buildRoom } = await import('../src/nest/build-room.ts')
 const { buildRoomDecor } = await import('../src/nest/build-room-decor.ts')
@@ -14,7 +15,7 @@ process.on('exit', restore)
 
 /** 复刻增强层的标记收集逻辑：按 kind 去重，只取第一个可交互锚点。 */
 function collectMarkers() {
-  const room = buildRoom()
+  const room = buildRoom(buildCat)
   const decor = buildRoomDecor()
   const house = buildHouse()
   const byKind = new Map()
@@ -89,7 +90,7 @@ test('a marker anchor resolves to a finite world position', () => {
 })
 
 test('hiding the room group hides the cat marker anchor', () => {
-  const room = buildRoom()
+  const room = buildRoom(buildCat)
   room.group.visible = false
   const isVisible = (object) => {
     let current = object

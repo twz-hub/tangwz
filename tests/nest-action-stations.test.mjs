@@ -6,9 +6,10 @@ import { installDomStub } from './helpers/dom-stub.mjs'
 import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
 
 const restore = installDomStub()
+const { buildCat } = await import('../src/nest/build-cat.ts')
 const { buildRoom } = await import('../src/nest/build-room.ts')
 const { buildRoomDecor } = await import('../src/nest/build-room-decor.ts')
-const room = buildRoom('low')
+const room = buildRoom(buildCat, 'low')
 const decor = buildRoomDecor()
 room.group.add(decor.group)
 // Match the renderer's traversal so the cat's skinned bind matrices are current.

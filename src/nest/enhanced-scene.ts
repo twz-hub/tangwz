@@ -8,7 +8,7 @@ import {
   type PerformanceMonitor,
 } from './device-detection.ts'
 import { haloTexture, shadowBlobTexture } from './helpers.ts'
-import type { RoomCore } from './build-room.ts'
+import type { CatFactory, RoomCore } from './build-room.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
@@ -40,6 +40,7 @@ interface Marker {
   sprite: THREE.Sprite
   anchor: THREE.Object3D
   offset: THREE.Vector3
+  size: number
   phase: number
 }
 
@@ -108,11 +109,12 @@ export class EnhancedNestScene {
   constructor(
     canvas: HTMLCanvasElement,
     reducedMotion: boolean,
+    catFactory: CatFactory,
     onState: (state: NestState) => void = () => {},
     options: EnhancedOptions = {},
   ) {
     this.options = { autoConfig: false, adaptivePerformance: false, debug: false, ...options }
-    this.nest = new NestScene(canvas, reducedMotion, onState, (deltaTime) => this.update(deltaTime))
+    this.nest = new NestScene(canvas, reducedMotion, catFactory, onState, (deltaTime) => this.update(deltaTime))
     this.config = { ...DEFAULT_CONFIG }
 
     if (this.options.autoConfig) {
@@ -332,16 +334,17 @@ export class EnhancedNestScene {
     const house = this.nest.getHouse()
 
     // 每个可交互种类只保留一个标记，避免猫身上十几块部件各挂一个光点。
-    const byKind = new Map<string, { anchor: THREE.Object3D; offset: [number, number, number] }>()
-    const collect = (root: THREE.Object3D, offset: [number, number, number]): void => {
+    const byKind = new Map<string, { anchor: THREE.Object3D; offset: [number, number, number]; size: number }>()
+    const collect = (root: THREE.Object3D, offset: [number, number, number], size = 0.16): void => {
       root.traverse((object) => {
         const kind = object.userData.kind
         if (!object.userData.interactive || typeof kind !== 'string') return
         if (byKind.has(kind)) return
-        byKind.set(kind, { anchor: object, offset })
+        byKind.set(kind, { anchor: object, offset, size })
       })
     }
-    collect(room.cat, [0, 0.5, 0])
+    // Float a small cue above Maimai; an overlay on the face reads as a blown highlight.
+    collect(room.cat, [0, 0.82, 0], 0.075)
     collect(decor.lampShade, [0, 0.34, 0])
     collect(decor.tvScreen, [0, 0.3, 0])
     collect(decor.fireHit, [0, 0.34, 0])
@@ -352,7 +355,7 @@ export class EnhancedNestScene {
     if (birdbath) collect(birdbath, [0, 0.95, 0])
     collect(decor.plant, [0, 0.62, 0])
 
-    for (const { anchor, offset } of byKind.values()) {
+    for (const { anchor, offset, size } of byKind.values()) {
       const material = new THREE.SpriteMaterial({
         map: texture,
         color: 0xbfe6d8,
@@ -363,7 +366,7 @@ export class EnhancedNestScene {
         blending: THREE.AdditiveBlending,
       })
       const sprite = new THREE.Sprite(material)
-      sprite.scale.setScalar(0.16)
+      sprite.scale.setScalar(size)
       sprite.renderOrder = 20
       sprite.userData.dynamic = true
       this.nest.getScene().add(sprite)
@@ -372,6 +375,7 @@ export class EnhancedNestScene {
         sprite,
         anchor,
         offset: new THREE.Vector3(...offset),
+        size,
         phase: Math.random() * Math.PI * 2,
       })
     }
@@ -403,7 +407,7 @@ export class EnhancedNestScene {
       const speed = target > material.opacity ? 6 : 2.4
       material.opacity = THREE.MathUtils.damp(material.opacity, target, speed, dt)
       const pulse = 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
-      marker.sprite.scale.setScalar(0.16 * pulse)
+      marker.sprite.scale.setScalar(marker.size * pulse)
       marker.sprite.position.copy(world)
       marker.sprite.visible = material.opacity > 0.02
     }

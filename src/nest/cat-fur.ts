@@ -1,10 +1,18 @@
 import * as THREE from 'three'
 
+type CatFurEyeZone = { x: number; y: number; halfWidth: number; halfHeight: number }
+const CROSS_SECTIONS = [[0, -1], [0, 1], [1, -0.18], [1, 0.18]] as const
+
 /** Short tapered fibers share the coat rig, so grooming does not leave a static fur shell. */
-export function addCatFur(coat: THREE.SkinnedMesh, strands = 65000): THREE.SkinnedMesh {
+export function addCatFur(
+  coat: THREE.SkinnedMesh,
+  strands = 65000,
+  eyeZones: readonly CatFurEyeZone[] = [],
+): THREE.SkinnedMesh {
   const geometry = coat.geometry
   const positions = geometry.getAttribute('position')
   const normals = geometry.getAttribute('normal')
+  const coatColors = geometry.getAttribute('color')
   const skinIndices = geometry.getAttribute('skinIndex')
   const skinWeights = geometry.getAttribute('skinWeight')
   const index = geometry.index!
@@ -23,17 +31,24 @@ export function addCatFur(coat: THREE.SkinnedMesh, strands = 65000): THREE.Skinn
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed / 4294967296
   }
-  const vertices: number[] = [], vertexNormals: number[] = [], indices: number[] = [], weights: number[] = []
+  const maxVertices = strands * 4
+  const vertices = new Float32Array(maxVertices * 3)
+  const vertexNormals = new Float32Array(maxVertices * 3)
+  const vertexColors = new Float32Array(maxVertices * 3)
+  const skinIndexData = new Uint16Array(maxVertices * 4)
+  const weights = new Float32Array(maxVertices * 4)
+  const triangleIndices = new Uint32Array(strands * 6)
+  let vertexCount = 0
   const root = new THREE.Vector3(), normal = new THREE.Vector3(), tangent = new THREE.Vector3()
   const tip = new THREE.Vector3(), side = new THREE.Vector3()
   const vertex = new THREE.Vector3()
-  // 6.5 万根毛发的热循环：临时对象全部提升到循环外复用，别在每根毛发里 new
-  const influence = new Map<number, number>()
-  const top: Array<[number, number]> = []
+  // A strand touches at most 12 influences; reuse fixed work buffers instead of
+  // allocating Map entry tuples and arrays for every strand.
+  const influenceBones = new Uint16Array(12)
+  const influenceWeights = new Float64Array(12)
   const triangle = [0, 0, 0]
   const bary = [0, 0, 0]
   const furFlow = new THREE.Vector3()
-  const CROSS_SECTIONS = [[0, -1], [0, 1], [1, 0]] as const
   for (let strand = 0; strand < strands; strand++) {
     const area = random() * total
     let low = 0, high = cumulative.length - 1
@@ -51,47 +66,135 @@ export function addCatFur(coat: THREE.SkinnedMesh, strands = 65000): THREE.Skinn
     bary[2] = u * v
     root.set(0, 0, 0)
     normal.set(0, 0, 0)
-    influence.clear()
+    let influenceCount = 0
     for (let j = 0; j < 3; j++) {
       const id = triangle[j]!
       root.addScaledVector(vertex.fromBufferAttribute(positions, id), bary[j]!)
       normal.addScaledVector(vertex.fromBufferAttribute(normals, id), bary[j]!)
       for (let k = 0; k < 4; k++) {
         const bone = skinIndices.getComponent(id, k)
-        influence.set(bone, (influence.get(bone) ?? 0) + skinWeights.getComponent(id, k) * bary[j]!)
+        const contribution = skinWeights.getComponent(id, k) * bary[j]!
+        let influence = 0
+        while (influence < influenceCount && influenceBones[influence] !== bone) influence++
+        if (influence < influenceCount) influenceWeights[influence] += contribution
+        else {
+          influenceBones[influenceCount] = bone
+          influenceWeights[influenceCount] = contribution
+          influenceCount++
+        }
       }
     }
     normal.normalize()
-    const face = root.y > 0.5 && root.z > 0.14
-    // Keep the eye sockets and nose free; the short cheek fibers remain visible.
-    if (face && ((Math.abs(root.x) < 0.045 && root.y < 0.63)
-      || (Math.abs(Math.abs(root.x) - 0.072) < 0.041 && Math.abs(root.y - 0.643) < 0.037))) continue
-    const length = (face ? 0.002 : root.y > 0.76 ? 0.003 : 0.0055) * (0.65 + random() * 0.65)
-    furFlow.set(root.x * 0.3, -1, 0.2)
-    tangent.set(root.x * 0.3, -1, 0.2).addScaledVector(normal, -normal.dot(furFlow)).normalize()
+    const face = root.y > 0.49 && root.z > 0.14
+    // Keep the eye sockets and nose free; derive eye clearances from the placed eyes.
+    let nearEye = false
+    for (const eye of eyeZones) {
+      if (Math.abs(root.x - eye.x) < eye.halfWidth && Math.abs(root.y - eye.y) < eye.halfHeight) {
+        nearEye = true
+        break
+      }
+    }
+    if (face && (Math.abs(root.x) < 0.045 && root.y < 0.63 || nearEye)) continue
+    const headWeight = THREE.MathUtils.smoothstep(root.y, 0.62, 0.78)
+    const faceWeight = THREE.MathUtils.smoothstep(root.y, 0.47, 0.59)
+      * THREE.MathUtils.smoothstep(root.z, 0.12, 0.18)
+    const pawWeight = THREE.MathUtils.smoothstep(root.y, 0.11, 0.14)
+      * (1 - THREE.MathUtils.smoothstep(root.y, 0.22, 0.25))
+      * THREE.MathUtils.smoothstep(root.z, 0.24, 0.27)
+      * (1 - THREE.MathUtils.smoothstep(Math.abs(root.x), 0.18, 0.22))
+    const pawLocalX = root.x - Math.sign(root.x) * 0.078
+    const nearToeGroove = pawWeight > 0.65 && root.y > 0.155 && root.y < 0.19
+      && [-0.019, 0.019].some((creaseX) => Math.abs(pawLocalX - creaseX) < 0.0045)
+    if (nearToeGroove) continue
+    const coatLength = THREE.MathUtils.lerp(0.0078, 0.0068, headWeight)
+    const pawLength = THREE.MathUtils.lerp(coatLength, 0.003, pawWeight)
+    const regionLength = THREE.MathUtils.lerp(pawLength, 0.0035, faceWeight)
+    const length = regionLength * (0.86 + random() * 0.28)
+    if (face) furFlow.set(root.x * 0.2, -1, 0.08)
+    else if (pawWeight > 0.5) furFlow.set(root.x * 0.12, -1, 0.04)
+    else if (root.y > 0.22 && root.z > 0.1) furFlow.set(root.x * 0.12, -1, -0.08)
+    else if (root.y > 0.28 && root.z < 0.08) furFlow.set(root.x * 0.1, -0.3, -1)
+    else furFlow.set(root.x * 0.28, -0.62, -0.54)
+    tangent.copy(furFlow).addScaledVector(normal, -normal.dot(furFlow)).normalize()
     side.crossVectors(normal, tangent).normalize()
-    root.addScaledVector(normal, -0.00025)
-    tip.copy(root).addScaledVector(normal, length * 0.85).addScaledVector(tangent, length * 0.5)
-    const radius = face ? 0.00017 : 0.00024
-    top.length = 0
-    for (const entry of influence) top.push(entry)
-    top.sort((x, y) => y[1] - x[1])
-    top.length = Math.min(4, top.length)
-    while (top.length < 4) top.push([0, 0])
-    const sum = top.reduce((value, entry) => value + entry[1], 0)
+    root.addScaledVector(normal, 0.000015)
+    const coatLift = THREE.MathUtils.lerp(0.53, 0.48, headWeight) + (random() - 0.5) * 0.06
+    const faceLift = 0.34 + random() * 0.08
+    const pawLift = 0.30
+    const normalShare = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(coatLift, pawLift, pawWeight),
+      faceLift,
+      faceWeight,
+    )
+    const tangentShare = Math.sqrt(1 - normalShare * normalShare)
+    tip.copy(root).addScaledVector(normal, length * normalShare).addScaledVector(tangent, length * tangentShare)
+    const radius = (face ? 0.00021 : pawWeight > 0.5 ? 0.00024 : 0.00034)
+      * (0.88 + random() * 0.24)
+    const colorVariation = (random() - 0.5) * 0.028
+    // Stable descending insertion sort matches Map iteration + stable Array.sort
+    // for ties while keeping the hot loop allocation-free.
+    for (let i = 1; i < influenceCount; i++) {
+      const bone = influenceBones[i]!
+      const weight = influenceWeights[i]!
+      let j = i
+      while (j > 0 && influenceWeights[j - 1]! < weight) {
+        influenceBones[j] = influenceBones[j - 1]!
+        influenceWeights[j] = influenceWeights[j - 1]!
+        j--
+      }
+      influenceBones[j] = bone
+      influenceWeights[j] = weight
+    }
+    const topCount = Math.min(4, influenceCount)
+    let sum = 0
+    for (let i = 0; i < topCount; i++) sum += influenceWeights[i]!
+    const baseVertex = vertexCount
     for (const [along, across] of CROSS_SECTIONS) {
       vertex.copy(along ? tip : root).addScaledVector(side, across * radius)
-      vertices.push(vertex.x, vertex.y, vertex.z)
-      vertexNormals.push(normal.x, normal.y, normal.z)
-      for (const [bone, weight] of top) { indices.push(bone); weights.push(weight / sum) }
+      const positionOffset = vertexCount * 3
+      vertices[positionOffset] = vertex.x
+      vertices[positionOffset + 1] = vertex.y
+      vertices[positionOffset + 2] = vertex.z
+      vertexNormals[positionOffset] = normal.x
+      vertexNormals[positionOffset + 1] = normal.y
+      vertexNormals[positionOffset + 2] = normal.z
+      const tint = (along ? 1.026 : 0.974) + colorVariation
+      vertexColors[positionOffset] = coatColors
+        ? (coatColors.getX(triangle[0]!) * bary[0] + coatColors.getX(triangle[1]!) * bary[1] + coatColors.getX(triangle[2]!) * bary[2]) * tint
+        : tint
+      vertexColors[positionOffset + 1] = coatColors
+        ? (coatColors.getY(triangle[0]!) * bary[0] + coatColors.getY(triangle[1]!) * bary[1] + coatColors.getY(triangle[2]!) * bary[2]) * tint
+        : tint
+      vertexColors[positionOffset + 2] = coatColors
+        ? (coatColors.getZ(triangle[0]!) * bary[0] + coatColors.getZ(triangle[1]!) * bary[1] + coatColors.getZ(triangle[2]!) * bary[2]) * tint
+        : tint
+      const skinOffset = vertexCount * 4
+      for (let i = 0; i < 4; i++) {
+        skinIndexData[skinOffset + i] = i < topCount ? influenceBones[i]! : 0
+        weights[skinOffset + i] = (i < topCount ? influenceWeights[i]! : 0) / sum
+      }
+      vertexCount++
     }
+    const indexOffset = (baseVertex / 4) * 6
+    triangleIndices[indexOffset] = baseVertex
+    triangleIndices[indexOffset + 1] = baseVertex + 2
+    triangleIndices[indexOffset + 2] = baseVertex + 1
+    triangleIndices[indexOffset + 3] = baseVertex + 1
+    triangleIndices[indexOffset + 4] = baseVertex + 2
+    triangleIndices[indexOffset + 5] = baseVertex + 3
   }
   const fibers = new THREE.BufferGeometry()
-  fibers.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-  fibers.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4))
-  fibers.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
-  fibers.setAttribute('normal', new THREE.Float32BufferAttribute(vertexNormals, 3))
-  const material = new THREE.MeshStandardMaterial({ color: 0xdde0e2, roughness: 1, side: THREE.DoubleSide })
+  const indexCount = (vertexCount / 4) * 6
+  fibers.setAttribute('position', new THREE.BufferAttribute(vertices.subarray(0, vertexCount * 3), 3))
+  fibers.setIndex(new THREE.BufferAttribute(triangleIndices.subarray(0, indexCount), 1))
+  fibers.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndexData.subarray(0, vertexCount * 4), 4))
+  fibers.setAttribute('skinWeight', new THREE.BufferAttribute(weights.subarray(0, vertexCount * 4), 4))
+  fibers.setAttribute('normal', new THREE.BufferAttribute(vertexNormals.subarray(0, vertexCount * 3), 3))
+  fibers.setAttribute('color', new THREE.BufferAttribute(vertexColors.subarray(0, vertexCount * 3), 3))
+  const material = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, vertexColors: true, roughness: 1, sheen: 0.07, sheenColor: 0xe7ded5, sheenRoughness: 1,
+    side: THREE.DoubleSide,
+  })
   material.name = 'Maimai_ShortVelvetFibers'
   const fur = new THREE.SkinnedMesh(fibers, material)
   fur.name = 'Maimai_ShortFur'

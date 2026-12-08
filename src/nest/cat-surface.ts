@@ -1,8 +1,19 @@
 import * as THREE from 'three'
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import {
+  catHeadCheekScale, catHeadFrontSurfaceZ, catHeadMuzzleProjectionZ, catMuzzleTintWeight, catTorsoTaperScale,
+} from './cat-features.ts'
 
-type Volume = { center: THREE.Vector3; radii: THREE.Vector3; inverse: THREE.Matrix4; scale: number; bone: number }
+type Volume = {
+  center: THREE.Vector3
+  radii: THREE.Vector3
+  inverse: THREE.Matrix4
+  scale: number
+  bone: number
+  color: THREE.Color
+  form?: 'head' | 'torso'
+}
 
 // Bake a smooth union once; the existing animation pivots become skeletal controls.
 export function fuseCatSurface(
@@ -27,32 +38,87 @@ export function fuseCatSurface(
     }
     return 0
   }
-  const add = (center: THREE.Vector3, radii: THREE.Vector3, matrix: THREE.Matrix4, bone: number) => {
+  const add = (
+    center: THREE.Vector3,
+    radii: THREE.Vector3,
+    matrix: THREE.Matrix4,
+    bone: number,
+    color: THREE.Color,
+    form?: Volume['form'],
+  ) => {
     const inverse = matrix.clone().invert()
     const scale = new THREE.Vector3().setFromMatrixScale(inverse)
-    volumes.push({ center, radii, inverse, scale: Math.max(scale.x, scale.y, scale.z), bone })
+    volumes.push({
+      center, radii, inverse, scale: Math.max(scale.x, scale.y, scale.z), bone, color,
+      ...(form ? { form } : {}),
+    })
   }
   for (const source of sources) {
     source.geometry.computeBoundingBox()
     const bounds = source.geometry.boundingBox!
-    add(bounds.getCenter(new THREE.Vector3()), bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5), source.matrixWorld, owner(source))
+    const sourceMaterial = Array.isArray(source.material) ? source.material[0] : source.material
+    const color = sourceMaterial instanceof THREE.MeshStandardMaterial || sourceMaterial instanceof THREE.MeshPhysicalMaterial
+      ? sourceMaterial.color
+      : new THREE.Color(0xffffff)
+    add(
+      bounds.getCenter(new THREE.Vector3()),
+      bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5),
+      source.matrixWorld,
+      owner(source),
+      color,
+      source.name === 'nest-cat-head' ? 'head'
+        : source.name === 'Maimai_Body' ? 'torso'
+          : undefined,
+    )
   }
+  const markingColor = sources.reduce((darkest, source) => {
+    const sourceMaterial = Array.isArray(source.material) ? source.material[0] : source.material
+    const color = sourceMaterial instanceof THREE.MeshStandardMaterial || sourceMaterial instanceof THREE.MeshPhysicalMaterial
+      ? sourceMaterial.color
+      : new THREE.Color(0xffffff)
+    return color.r + color.g + color.b < darkest.r + darkest.g + darkest.b ? color : darkest
+  }, new THREE.Color(0xffffff))
   for (const ear of ears) {
+    const coatColor = material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhysicalMaterial
+      ? material.color
+      : new THREE.Color(0xffffff)
+    const innerPinna = new THREE.Color(0xe0a0a4)
     for (let i = 0; i < 8; i++) {
       const t = i / 7
+      const inner = THREE.MathUtils.smoothstep(t, 0.02, 0.2) * (1 - THREE.MathUtils.smoothstep(t, 0.55, 0.9))
+      const pinnaColor = coatColor.clone().lerp(innerPinna, inner * 0.94)
       add(new THREE.Vector3(-0.012 * t, 0.125 * t, 0.025),
-        new THREE.Vector3(0.064 * (1 - t) + 0.009, 0.025, 0.028 * (1 - t) + 0.007), ear.matrixWorld, owner(ear))
+        new THREE.Vector3(0.064 * (1 - t) + 0.009, 0.025, 0.014 * (1 - t) + 0.004),
+        ear.matrixWorld, owner(ear), pinnaColor)
     }
   }
   const path = (tail.geometry as THREE.TubeGeometry).parameters.path
+  const tailMaterial = Array.isArray(tail.material) ? tail.material[0] : tail.material
+  const tailColor = tailMaterial instanceof THREE.MeshStandardMaterial || tailMaterial instanceof THREE.MeshPhysicalMaterial
+    ? tailMaterial.color
+    : new THREE.Color(0xffffff)
   for (let i = 0; i <= 40; i++) {
-    add(path.getPointAt(i / 40), new THREE.Vector3().setScalar(0.026), tail.matrixWorld, owner(tail))
+    const t = i / 40
+    const taper = THREE.MathUtils.smoothstep(t, 0.08, 1)
+    const radius = THREE.MathUtils.lerp(0.03, 0.017, taper)
+    const tipShade = THREE.MathUtils.smoothstep(t, 0.8, 1)
+    const segmentColor = tailColor.clone().lerp(markingColor, tipShade)
+    add(path.getPointAt(t), new THREE.Vector3().setScalar(radius), tail.matrixWorld, owner(tail), segmentColor)
   }
   const point = new THREE.Vector3()
   const local = new THREE.Vector3()
   const distances = new Float64Array(volumes.length)
   const distance = (p: THREE.Vector3, v: Volume) => {
     local.copy(p).applyMatrix4(v.inverse).sub(v.center)
+    if (v.form === 'head') {
+      const headX = local.x
+      local.x /= catHeadCheekScale(local.y)
+      local.z -= catHeadMuzzleProjectionZ(headX, local.y)
+    } else if (v.form === 'torso') {
+      const normalizedY = local.y / v.radii.y
+      local.x /= catTorsoTaperScale(normalizedY)
+      local.z /= 1 - THREE.MathUtils.clamp(normalizedY, -1, 1) * 0.045
+    }
     // Ellipsoid distance approximation, corrected for the source's local scaling.
     local.divide(v.radii)
     const k0 = local.length()
@@ -106,28 +172,54 @@ export function fuseCatSurface(
     }
     vertices.array.set(next)
   }
-  for (let i = 0; i < vertices.count; i++) {
-    const y = vertices.getY(i)
-    if (y > 0.49 && y < 0.64) {
-      const taper = Math.sin((y - 0.49) / 0.15 * Math.PI) * 0.12
-      vertices.setX(i, vertices.getX(i) * (1 - taper))
+  const headVolume = volumes.find((volume) => volume.form === 'head')
+  if (headVolume) {
+    // Coarse MarchingCubes plus Taubin smoothing can erase the muzzle relief.
+    // Restore only the local residual toward the authored head surface.
+    const headMatrix = headVolume.inverse.clone().invert()
+    for (let i = 0; i < vertices.count; i++) {
+      point.fromBufferAttribute(vertices, i)
+      local.copy(point).applyMatrix4(headVolume.inverse).sub(headVolume.center)
+      const front = THREE.MathUtils.smoothstep(local.z, 0.08, 0.13)
+      const muzzleMask = THREE.MathUtils.smoothstep(
+        catMuzzleTintWeight(local.x, local.y), 0.10, 0.50,
+      ) * front
+      if (muzzleMask < 1e-4) continue
+      local.z = THREE.MathUtils.lerp(
+        local.z, catHeadFrontSurfaceZ(local.x, local.y), muzzleMask,
+      )
+      point.copy(local).add(headVolume.center).applyMatrix4(headMatrix)
+      vertices.array[i * 3] = point.x
+      vertices.array[i * 3 + 1] = point.y
+      vertices.array[i * 3 + 2] = point.z
     }
   }
   geometry.computeVertexNormals()
   const indices: number[] = [], weights: number[] = []
   const position = geometry.getAttribute('position')
+  const colors = new Float32Array(position.count * 3)
   for (let i = 0; i < position.count; i++) {
     point.fromBufferAttribute(position, i)
     let minimum = Infinity
     volumes.forEach((volume, j) => { distances[j] = distance(point, volume); minimum = Math.min(minimum, distances[j]!) })
     const influences = new Array<number>(bones.length).fill(0)
+    let colorWeight = 0, red = 0, green = 0, blue = 0
     volumes.forEach((volume, j) => {
       influences[volume.bone] = Math.max(influences[volume.bone]!, Math.exp(-(distances[j]! - minimum) * 110))
+      const blend = Math.exp(-Math.max(0, distances[j]! - minimum) * 88)
+      colorWeight += blend
+      red += volume.color.r * blend
+      green += volume.color.g * blend
+      blue += volume.color.b * blend
     })
+    colors[i * 3] = red / colorWeight
+    colors[i * 3 + 1] = green / colorWeight
+    colors[i * 3 + 2] = blue / colorWeight
     const sorted = influences.map((weight, bone) => ({ weight, bone })).sort((a, b) => b.weight - a.weight).slice(0, 4)
     const sum = sorted.reduce((total, entry) => total + entry.weight, 0)
     sorted.forEach((entry) => { indices.push(entry.bone); weights.push(entry.weight / sum) })
   }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
   return geometry
