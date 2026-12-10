@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import MarkdownIt from 'markdown-it'
 
 import { ApiError, fetchPost, type PostFull, type PostSummary } from '@/lib/api'
+import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import BlogPostTags from '@/components/BlogPostTags.vue'
@@ -38,11 +39,13 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
 const defaultImageRender = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
-  tokens[idx].attrSet('loading', 'lazy')
-  tokens[idx].attrSet('decoding', 'async')
-  tokens[idx].attrSet('tabindex', '0')
-  tokens[idx].attrSet('role', 'button')
-  tokens[idx].attrSet('aria-label', `查看图片：${tokens[idx].content || '文章图片'}`)
+  const token = tokens[idx]!
+  applyMarkdownImageDimensions(token)
+  token.attrSet('loading', 'lazy')
+  token.attrSet('decoding', 'async')
+  token.attrSet('tabindex', '0')
+  token.attrSet('role', 'button')
+  token.attrSet('aria-label', `查看图片：${token.content || '文章图片'}`)
   return defaultImageRender
     ? defaultImageRender(tokens, idx, options, env, self)
     : self.renderToken(tokens, idx, options)

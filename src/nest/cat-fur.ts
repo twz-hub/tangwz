@@ -100,11 +100,11 @@ export function addCatFur(
       * THREE.MathUtils.smoothstep(root.z, 0.12, 0.18)
     const pawWeight = THREE.MathUtils.smoothstep(root.y, 0.11, 0.14)
       * (1 - THREE.MathUtils.smoothstep(root.y, 0.22, 0.25))
-      * THREE.MathUtils.smoothstep(root.z, 0.24, 0.27)
+      * THREE.MathUtils.smoothstep(root.z, 0.164, 0.194)
       * (1 - THREE.MathUtils.smoothstep(Math.abs(root.x), 0.18, 0.22))
-    const pawLocalX = root.x - Math.sign(root.x) * 0.078
+    const pawLocalX = root.x - Math.sign(root.x) * 0.06
     const nearToeGroove = pawWeight > 0.65 && root.y > 0.155 && root.y < 0.19
-      && [-0.019, 0.019].some((creaseX) => Math.abs(pawLocalX - creaseX) < 0.0045)
+      && [-0.018, 0.018].some((creaseX) => Math.abs(pawLocalX - creaseX) < 0.0045)
     if (nearToeGroove) continue
     const coatLength = THREE.MathUtils.lerp(0.0078, 0.0068, headWeight)
     const pawLength = THREE.MathUtils.lerp(coatLength, 0.003, pawWeight)

@@ -1,6 +1,35 @@
 import { metadataFields, normalizedPath, SITE_ORIGIN } from '../src/lib/site-metadata'
 import { resolveMetadata } from '../src/lib/resolve-metadata'
 
+const MAX_SITEMAP_BYTES = 1_000_000
+
+async function readSitemapBody(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array | null> {
+  if (!body) return null
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > MAX_SITEMAP_BYTES) throw new RangeError('Sitemap response exceeds the size limit.')
+      chunks.push(value)
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  }
+
+  const result = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return result
+}
+
 export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (context) => {
   const request = context.request
   const path = normalizedPath(new URL(request.url).pathname)
@@ -35,13 +64,24 @@ export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (co
   // 爬虫惯例是同域 sitemap：把 Worker 的 sitemap 原样代理到 www（robots.txt 同时
   // 保留 srv 指向作为兼容）。上游失败返回 502 让爬虫稍后重试。
   if (path === '/sitemap.xml') {
-    const upstream = await fetch(`${apiOrigin}/sitemap.xml`, { signal: AbortSignal.timeout(8000) })
-    if (!upstream.ok) return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } })
-    const headers = new Headers(upstream.headers)
-    headers.set('Content-Type', 'application/xml; charset=utf-8')
-    headers.set('Cache-Control', 'public, max-age=300')
-    headers.set('X-Content-Type-Options', 'nosniff')
-    return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers })
+    try {
+      const upstream = await fetch(`${apiOrigin}/sitemap.xml`, {
+        method: request.method,
+        signal: AbortSignal.timeout(8000),
+        redirect: 'manual',
+      })
+      if (!upstream.ok) {
+        return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } })
+      }
+      const body = request.method === 'HEAD' ? null : await readSitemapBody(upstream.body)
+      const headers = new Headers(upstream.headers)
+      headers.set('Content-Type', 'application/xml; charset=utf-8')
+      headers.set('Cache-Control', 'public, max-age=300')
+      headers.set('X-Content-Type-Options', 'nosniff')
+      return new Response(body, { status: upstream.status, headers })
+    } catch {
+      return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } })
+    }
   }
 
   // Fetch the SPA shell even for HEAD so HTMLRewriter has a body to transform.

@@ -2,7 +2,11 @@
 
 写给后续会话的项目上下文。
 
-**当前状态（2026-12-06）**：Pages 最新生产为 `d53ee61f-e382-42ae-9f89-385e95903201`（`main`，源 `97d033f`），主页情侣空间入口心形已恢复粉色；回滚点为上一部署 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`。发布前完整 `npm run check` 362/362、类型、构建、54 项引用和性能预算通过；新部署 `npm run test:pages` 路由/安全头检查通过，Ego 官网首页计算色与 SVG 填充均为 `rgb(244, 114, 182)`，截图 `.tmp/deploy-heart-20261206/live-home-settled.png`。只部署 Pages；Worker、D1 与 Cloudflare 规则未改。此前 Pages `7354f400` 发布后已在本地提交主页修复 `682daa2` 与记录 `bae1884`，SubHub 本地提交为 `c68047f`，均未推送；`/api/status` 的 `max-age=14400` 命中仍待后续授权处理。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
+**线上状态（2026-12-06 核实）**：Pages 最新生产为 `d53ee61f-e382-42ae-9f89-385e95903201`（`main`，源 `97d033f`），主页情侣空间入口心形已恢复粉色；回滚点为上一部署 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`。发布前完整 `npm run check` 362/362、类型、构建、54 项引用和性能预算通过；新部署 `npm run test:pages` 路由/安全头检查通过，Ego 官网首页计算色与 SVG 填充均为 `rgb(244, 114, 182)`，截图 `.tmp/deploy-heart-20261206/live-home-settled.png`。只部署 Pages；Worker、D1 与 Cloudflare 规则未改。此前 Pages `7354f400` 发布后已在本地提交主页修复 `682daa2` 与记录 `bae1884`，SubHub 本地提交为 `c68047f`，均未推送；`/api/status` 的 `max-age=14400` 命中仍待后续授权处理。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
+
+**本地优化批次（2026-12-07 至 08，未发布）**：行程列表关联待办改为批量查询、Sitemap 代理在响应体中断/超限时可重试（完整读取上限 1 MB）、Nest 猫毛构建减少分配，并为 12 个懒加载路由增加 JS/CSS gzip 依赖闭包预算。新插入的 Markdown 图片保存实际编码尺寸并预留版面；旧图片和远程内容不重写。Ego 测得带尺寸新图加载后标题位移 0px，未带尺寸的旧图仍可能移动（合成案例 322.67px）。Ego 锁定/解锁无障碍与 320px 窄屏结果、完整范围见 `TODO.md` 和 `.tmp/ego-deep-optimization-20261207/round-10-results.json`。最终 `npm run check` 375/375、Worker/Functions/前端类型、构建、55 项资源完整性和性能预算均通过；另有单项慢图浏览器回归通过，完整 Playwright 套件未运行。本批仅改本地源文件：未提交、部署、执行 D1 迁移/写入或修改 Cloudflare 规则；未跟踪的 `worker/migrations/0005_auth_rate_limit.sql` 保持原样且不得执行。
+
+**上传前验证（2026-12-11）**：当前工作区完整 `npm run check` 385/385；API/Functions 与前端类型、生产构建、57 项资源引用和性能预算均通过。Ego 桌面及 390×844 手机视口检查 `/nest`，三维场景与控件可见、截图画布像素非空；截图保存在忽略目录 `output/playwright/`。这是本地验证，不代表生产部署或线上验收。
 
 **漏扫前恢复点（2026-12-05）**：用户要求记录现在线上状态，随后自行漏扫，之后可能要求恢复。备份位于 `D:\博客\backups\tangwz\pre-scan-20261205-045103`，入口为 `CHECKPOINT.md`；当前聊天工作区另有 `D:\博客\codex\ONLINE_STATE_2026-12-05.md`。Pages `f3dc2c05`、Worker `634ff59e` 已远端核对，D1 于北京时间 04:52 导出并恢复校验。已保存 Git bundle、前端产物、生产 Worker 代码、运行配置及页面/HTTP 基线；根目录 `verify.mjs` 可离线复验封存文件。DNS/WAF/缓存等 zone 配置读取返回 403，未备份，线上 secret 仅留名称。恢复时先备份扫描后的现状，按受影响范围恢复并保留正常新增数据；本次没有部署、迁移或生产恢复。
 
@@ -155,7 +159,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 将本地截图或图片交给图像模型/视觉工具前，先运行 `npm run image:prepare -- <图片路径>`，只传递生成的 JPEG；脚本会验证可解码且不超过 750,000 字节。`nest-shot.mjs` 与 `nest-visual.mjs` 自动生成该查看版；视觉回归像素比对仍使用原始 PNG。
 - 户外漫游站点（garden/swing/bench）由 `isGardenSpot` 走 `far` 视图 walk 模式，碰撞用圆形距离（岛半径 3.85、房子盒、长椅旋转盒、秋千立柱/座位、**build-garden 产出的障碍物表**：花坛/栅栏/花盆/灯笼）；门廊台阶是有意可行走的低平台，`tests/nest-room-garden.test.mjs` 锁定了这条门前路。花园站点的过渡请求与室内一致并队、同站点不重播（缺一不可，两类行为都有测试）。
 - 室内点户外物件（树/秋千/庭院灯/风铃/长椅）先 `visit('garden')` 走出房间再 `pendingInteraction = kind` 落地执行原交互；visit 内部会清 pendingInteraction，必须在其后赋值。
-- maimai 猫：外壳由 `cat-surface.ts` MarchingCubes 现场融合 + `cat-fur.ts` 蒙皮毛发，分辨率/毛量按 `buildCat(quality)` 分档（low 56³/3 万毛、medium 72³/4.6 万、high 88³/6.5 万），scene 构造时用 `selectPreset(detectDeviceCapabilities()).name` 决定；换档只影响生成精度，动画与交互共用一套几何。**外壳优先取预烘焙产物**：`npm run bake:cat` 生成 public/nest/ 三档 .bin（CAT2 v2 紧凑格式），NestView 初始化时 `preloadCatBake` 异步取回、`takeCatBake` 同步取用，预取失败静默回退现场融合；改猫造型后必须重跑 bake:cat，否则线上还是旧形态（/nest/* 缓存一天）。`scripts/` 的 Python 管线用于离线迭代模型，Node 的 bake-cat.mjs 是运行时产物生成器。旧壳几何按引用回收，五官 children 保留。
+- maimai 猫：外壳由 `cat-surface.ts` MarchingCubes 现场融合，头脸/躯干做连续场变形，平滑后恢复双瓣口鼻浮雕；`cat-fur.ts` 蒙皮毛发按 low/medium/high 生成 42k/63k/90k 根（眼鼻避让后约 41.3k/61.9k/88.4k），分辨率为 64³/80³/96³。`scene.ts` 按设备档位选质量；骨骼动画与交互共用造型。**外壳优先取预烘焙产物**：`npm run bake:cat` 生成 public/nest/ 三档 .bin（CAT4，含线性 RGB 壳体色）；NestView 初始化时 `preloadCatBake` 异步取回、`takeCatBake` 同步取用，预取失败静默回退现场融合；改猫造型/绑定后递增 `MODEL_REVISION` 并重跑 bake:cat，否则会读到旧形态（/nest/* 缓存一天）。旧壳几何按引用回收，五官 children 保留。
 - 树冠 `kind: 'tree'` 且 `dynamic: true`（摇树动画要单独转树冠，不能入静态批），`clickThroughFor: ['swing']` 保留秋千拾取穿透；`activity.tree` 驱动带相位差的轻摆并标脏阴影。户外交互的 hover 文案同步 `NestView` 的 `labels` 表。
 - 猫待机呼吸/摆尾的影子按累计形变阈值标脏（scale 0.006 / tail 0.05 / attention 0.06），不要改成常驻 24Hz 重绘。Sprite 的 geometry 是 three 模块级共享单例，track/dispose 都要跳过。
 

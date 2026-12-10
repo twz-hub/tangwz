@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import type { JournalEntry } from '../../src/lib/nest-journal'
 
 const TOKEN = 'yearbook-ui-synthetic-token'
@@ -70,6 +71,12 @@ async function fixtures(page: Page) {
   return { requests, unexpected, remoteRequests }
 }
 
+async function expectAccessible(page: Page) {
+  const violations = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations
+  expect(violations.map(({ id, impact, nodes }) => ({ id, impact, selectors: nodes.map((node) => node.target) }))).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+}
+
 test('builds a private yearbook only from explicitly loaded and selected memories', async ({ page }) => {
   const api = await fixtures(page)
   const errors: string[] = []
@@ -77,18 +84,27 @@ test('builds a private yearbook only from explicitly loaded and selected memorie
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/memories')
   await expect(page.getByLabel('情侣口令', { exact: true })).toBeVisible()
+  await expectAccessible(page)
+  const originalViewport = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expectAccessible(page)
+  await page.setViewportSize(originalViewport)
   const sourceRequests = () => api.requests.filter(({ path }) => path.startsWith('/api/nest/journal') || path.startsWith('/api/couple/moments'))
   const detailRequests = () => api.requests.filter(({ path }) => /^\/api\/nest\/journal\/\d+$/.test(path))
   expect(sourceRequests()).toEqual([])
 
   await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
-  await page.getByRole('button', { name: '解锁', exact: true }).click()
+  await page.getByLabel('情侣口令', { exact: true }).press('Tab')
+  await expect(page.getByRole('button', { name: '解锁', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: '解锁', exact: true }).press('Enter')
   await expect(page.getByLabel('年份', { exact: true })).toBeVisible()
+  await expectAccessible(page)
   await page.getByLabel('年份', { exact: true }).fill('2026')
   expect(sourceRequests()).toEqual([])
 
   await page.getByRole('button', { name: '读取三册目录', exact: true }).click()
   await expect(page.locator('.yearbook-candidate')).toHaveCount(2)
+  await expectAccessible(page)
   expect(sourceRequests().map(({ path }) => path).sort()).toEqual([
     '/api/nest/journal?book=album&offset=0',
     '/api/nest/journal?book=daily&offset=0',

@@ -35,7 +35,7 @@ export function buildCat(quality: CatQuality = 'high'): {
   coat.name = 'Maimai_WhiteCoat'
   const darkCoat = fur(0xaebbc0)
   darkCoat.name = 'Maimai_FaintMarkings'
-  const white = fur(0xf3eae2)
+  const white = fur(0xf8f0e8)
   const pink = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.96, side: THREE.DoubleSide })
   const noseMaterial = fur(0xd99590)
   const lip = fur(0xa18d88)
@@ -89,51 +89,49 @@ export function buildCat(quality: CatQuality = 'high'): {
     return mesh
   }
 
-  // Lower the chest into the haunches so the seated silhouette reads as a cat, not a bust.
-  ellipsoid(coat, [0.255, 0.215, 0.25], [0, 0.24, -0.045]).name = 'Maimai_Body'
-  ellipsoid(white, [0.17, 0.098, 0.125], [0, 0.30, 0.118]).name = 'Maimai_Chest'
-  ellipsoid(coat, [0.133, 0.075, 0.115], [0, 0.375, 0.035]).name = 'Maimai_Shoulder'
+  ellipsoid(coat, [0.258, 0.218, 0.244], [0, 0.232, -0.04]).name = 'Maimai_Body'
+  ellipsoid(white, [0.181, 0.192, 0.171], [0, 0.342, 0.006]).name = 'Maimai_Neck'
 
   for (const side of [-1, 1]) {
-    ellipsoid(coat, [0.139, 0.135, 0.148], [side * 0.126, 0.145, -0.068])
+    ellipsoid(coat, [0.143, 0.128, 0.142], [side * 0.126, 0.15, -0.068])
     ellipsoid(darkCoat, [0.066, 0.029, 0.075], [side * 0.151, 0.035, 0.06])
 
     const frontLeg = side === 1 ? paw : new THREE.Group()
     frontLeg.name = side === 1 ? 'nest-cat-paw' : 'nest-cat-resting-paw'
-    frontLeg.position.set(side * 0.078, 0.337, 0.176)
+    frontLeg.position.set(side * 0.06, 0.34, 0.10)
     group.add(frontLeg)
 
-    ellipsoid(coat, [0.063, 0.061, 0.068], [-side * 0.008, -0.024, 0.006], frontLeg).name = `Maimai_UpperForeleg_${side}`
-    ellipsoid(coat, [0.056, 0.077, 0.064], [0, -0.089, 0.024], frontLeg).name = `Maimai_LowerForeleg_${side}`
-    ellipsoid(coat, [0.071, 0.047, 0.087], [0, -0.164, 0.053], frontLeg).name = `Maimai_FrontPaw_${side}`
+    ellipsoid(white, [0.056, 0.083, 0.057], [-side * 0.006, -0.012, 0.018], frontLeg).name = `Maimai_UpperForeleg_${side}`
+    ellipsoid(white, [0.052, 0.092, 0.058], [0, -0.088, 0.031], frontLeg).name = `Maimai_LowerForeleg_${side}`
+    ellipsoid(white, [0.067, 0.046, 0.069], [0, -0.168, 0.052], frontLeg).name = `Maimai_FrontPaw_${side}`
 
-    for (const [index, offset] of [-0.038, 0, 0.038].entries()) {
-      const toeY = -0.169
-      const toeSurfaceZ = 0.053 + 0.087 * Math.sqrt(Math.max(
-        0, 1 - (offset / 0.071) ** 2 - ((toeY + 0.164) / 0.047) ** 2,
+    for (const [index, offset] of [-0.034, 0, 0.034].entries()) {
+      const toeY = -0.171
+      const toeSurfaceZ = 0.052 + 0.069 * Math.sqrt(Math.max(
+        0, 1 - (offset / 0.067) ** 2 - ((toeY + 0.168) / 0.046) ** 2,
       ))
       ellipsoid(coat, [0.028, 0.024, 0.026], [
         offset, toeY, toeSurfaceZ + 0.002 - 0.026,
       ], frontLeg).name = `Maimai_PawToeVolume_${side}_${index}`
     }
-    for (const offset of [-0.019, 0.019]) {
+    for (const offset of [-0.018, 0.018]) {
       const pawSurfaceZ = (x: number, y: number) =>
-        0.053 + 0.087 * Math.sqrt(Math.max(
-          0, 1 - (x / 0.071) ** 2 - ((y + 0.164) / 0.047) ** 2,
+        0.052 + 0.069 * Math.sqrt(Math.max(
+          0, 1 - (x / 0.067) ** 2 - ((y + 0.168) / 0.046) ** 2,
         ))
       curve([
-        [offset, -0.146, pawSurfaceZ(offset, -0.146) + 0.0011],
-        [offset, -0.176, pawSurfaceZ(offset, -0.176) + 0.0011],
+        [offset, -0.147, pawSurfaceZ(offset, -0.147) + 0.0011],
+        [offset, -0.177, pawSurfaceZ(offset, -0.177) + 0.0011],
       ], 0.00072, toeCrease, frontLeg).name = `Maimai_Toe_${side}_${offset}`
     }
   }
 
   const headGeometry = new THREE.SphereGeometry(0.185, 48, 36)
-  headGeometry.scale(0.98, 0.95, 0.94)
+  headGeometry.scale(0.98, 0.93, 0.94)
   const head = new THREE.Mesh(headGeometry, coat)
   head.name = 'nest-cat-head'
   head.scale.setScalar(0.98)
-  head.position.set(0, 0.56, 0.065)
+  head.position.set(0, 0.535, 0.065)
   head.userData.baseY = head.position.y
   group.add(head)
   shellParts.push(head)
@@ -143,7 +141,7 @@ export function buildCat(quality: CatQuality = 'high'): {
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(earGeometry, pink)
     ear.name = `Maimai_Ear_${side}`
-    ear.scale.set(side * 1.08, 0.94, 1)
+    ear.scale.set(side * 1.04, 0.82, 1)
     ear.position.set(side * 0.116, 0.083, -0.02)
     ear.rotation.z = side * -0.18
     ear.userData.baseRotationZ = ear.rotation.z
@@ -152,8 +150,8 @@ export function buildCat(quality: CatQuality = 'high'): {
 
     const eye = new THREE.Group()
     eye.name = `nest-cat-eye-${side === -1 ? 'left' : 'right'}`
-    const eyeX = side * 0.057
-    const eyeY = 0.024
+    const eyeX = side * 0.053
+    const eyeY = 0.018
     eye.position.set(eyeX, eyeY, catHeadFrontSurfaceZ(eyeX, eyeY) + 0.00012)
     head.add(eye)
     eyes.push(eye)
@@ -182,14 +180,14 @@ export function buildCat(quality: CatQuality = 'high'): {
 
     const pupilMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), pupil)
     pupilMesh.name = 'Maimai_VerticalPupil'
-    pupilMesh.scale.set(0.0046, 0.0112, 0.00028)
+    pupilMesh.scale.set(0.0072, 0.0108, 0.00028)
     pupilMesh.position.set(0, -0.001, 0.00102)
     eye.add(pupilMesh)
 
     const glintGeometry = new THREE.SphereGeometry(1, 16, 12)
     const glint = new THREE.Mesh(glintGeometry, eyeGlint)
     glint.name = 'Maimai_EyeCatchlight'
-    glint.scale.set(0.0015, 0.0019, 0.00016)
+    glint.scale.set(0.0021, 0.0022, 0.00016)
     glint.position.set(-0.0042, 0.0045, 0.00155)
     eye.add(glint)
     const glintSmall = new THREE.Mesh(glintGeometry.clone(), eyeGlint)
@@ -203,9 +201,8 @@ export function buildCat(quality: CatQuality = 'high'): {
     eye.add(eyelid)
 
     const whiskerRows = [
-      { startY: -0.043, endX: 0.125, endY: -0.018, bow: 0.015 },
-      { startY: -0.058, endX: 0.136, endY: -0.061, bow: 0.018 },
-      { startY: -0.073, endX: 0.121, endY: -0.098, bow: 0.016 },
+      { startY: -0.049, endX: 0.119, endY: -0.025, bow: 0.013 },
+      { startY: -0.076, endX: 0.116, endY: -0.088, bow: 0.014 },
     ]
     for (const [i, row] of whiskerRows.entries()) {
       const point = (x: number, y: number, lift = 0.003) =>
@@ -226,7 +223,7 @@ export function buildCat(quality: CatQuality = 'high'): {
   const nose = new THREE.Mesh(catNoseGeometry(), noseMaterial)
   nose.name = 'Maimai_Nose'
   nose.position.set(0, -0.036, catHeadFrontSurfaceZ(0, -0.036) - 0.0025)
-  nose.scale.set(1.15, 1.12, 1)
+  nose.scale.set(1.22, 1.18, 1)
   head.add(nose)
 
   const mouthPoint = (x: number, y: number): [number, number, number] =>

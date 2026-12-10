@@ -1,8 +1,25 @@
 # Project TODO
 
-Status checked: 2026-12-06 (Asia/Shanghai)
+Status checked: 2026-12-08 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## Deep Optimization Batch (2026-12-07 to 2026-12-08, Local Only)
+
+- [x] Remove the travel-list D1 N+1 query: each 20-trip page now uses one page query plus one batched checklist-link query. Regression coverage confirms exactly 2 prepared statements, stable ordering, linked/unlinked checklist fields and response ownership.
+- [x] Make the Pages sitemap proxy return retryable `502` responses when fetch, timeout or body reading fails; cap buffered sitemap bodies at 1,000,000 bytes and forward `HEAD` as `HEAD`. Focused middleware tests cover rejected fetches, upstream 503, interrupted/oversized bodies, successful GET and bodyless HEAD.
+- [x] Reduce synchronous cat-fur construction allocations with preallocated typed attributes and fixed influence buffers. Low/medium/high position, normal, skin-index and skin-weight SHA-256 values match the pre-change output. One local five-sample median run measured `buildCat` at low 390.60→399.98ms (noise/no gain), medium 1619.69→1207.18ms (-25.5%), high 2730.29→1845.35ms (-32.4%); high samples were noisy, so these are not device-wide guarantees.
+- [x] Add gzip budgets over each lazy route's transitive static JS/CSS closure, with shared assets counted once and nested dynamic imports excluded. All 12 route entries are required and measured; final `/nest` closure is 333,902 B JS + 16,551 B CSS gzip, and `/blog/:slug` is 116,191 B JS + 12,565 B CSS.
+- [x] Reserve intrinsic dimensions for new Markdown article images using the actual encoded/uploaded image size. A delayed 1200×600 image produced 0px following-heading shift in Ego and in a focused browser test; the fallback path uses the fallback encoder's dimensions. Existing images without metadata remain unchanged and may still shift (Ego measured 322.67px on the synthetic legacy case); no remote/history content was rewritten.
+- [x] Extend deterministic travel, yearbook and article browser coverage. Ego checked `/trips` and `/memories` locked/unlocked states with zero Axe violations, keyboard unlock/tab navigation, and no horizontal overflow at 320px. The slow-image browser test passed on desktop; changed browser specs pass standalone TypeScript checking. Evidence: `.tmp/ego-deep-optimization-20261207/round-10-results.json`.
+- [x] Final `npm run check` passed: 375/375 Node tests, Worker/Functions and frontend types, production build, 55 public asset references with 0 missing/orphaned files, and all route gzip budgets. One focused desktop browser test also passed; the full historical Playwright suite was not launched.
+- Boundary: local source only; no Worker deployment, Pages deployment, D1 migration/data write, Cloudflare rule change or commit. The existing untracked `worker/migrations/0005_auth_rate_limit.sql` was left untouched. The production `/api/status` `max-age=14400` cache hit remains an independent Cloudflare-rule follow-up.
+
+## Deep Review Follow-Ups
+
+- [ ] Define retention and privacy handling for `rate_limit` keys: current `auth:<IP>` / `tel:<IP>` rows retain raw IPs between requests and have no expiry cleanup. Do not run a production data cleanup without an authorized, backed-up procedure.
+- [x] Reserve intrinsic dimensions for newly inserted Markdown images without rewriting existing data URLs or remote-image content. Legacy images without size metadata retain their prior behavior.
+- [x] Extend accessibility smoke coverage to `/trips`, `/memories` and article-detail states using deterministic local fixtures; only the focused browser case was run, not the historically slow broad suite.
 
 ## Couple-Space Heart Color (2026-12-06, Released)
 

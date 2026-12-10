@@ -16,7 +16,8 @@ import { refreshCoupleProfile, useCoupleProfile } from '@/composables/useCoupleP
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
-import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
+import { markdownImageSizeTitle } from '@/lib/markdown-image-size'
+import { fileToPhotoBlobWithDimensions, fileToPhotoDataUrlWithDimensions, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
 import PageNav from '@/components/PageNav.vue'
 
 const TOKEN_KEY = 'tangwz:admin-token'
@@ -64,14 +65,22 @@ function insertAtCursor(snippet: string): void {
 }
 
 /** 单张图：优先 R2 图床返回 URL，未启用时降级压缩 data URL 直接嵌正文 */
-async function toImageUrl(file: File, currentSession: number, uploadToken: string): Promise<string | null> {
+async function toImageAsset(
+  file: File,
+  currentSession: number,
+  uploadToken: string,
+): Promise<{ url: string; width: number; height: number } | null> {
+  const asset = await fileToPhotoBlobWithDimensions(file)
+  if (currentSession !== sessionId) return null
   try {
-    const blob = await fileToPhotoBlob(file)
-    if (currentSession !== sessionId) return null
-    return await uploadImage(uploadToken, blob)
+    const url = await uploadImage(uploadToken, asset.blob)
+    return { url, width: asset.width, height: asset.height }
   } catch (error) {
     if (currentSession !== sessionId) return null
-    if (error instanceof ApiError && error.status === 503) return fileToPhotoDataUrl(file)
+    if (error instanceof ApiError && error.status === 503) {
+      const fallback = await fileToPhotoDataUrlWithDimensions(file)
+      return { url: fallback.dataUrl, width: fallback.width, height: fallback.height }
+    }
     throw error
   }
 }
@@ -84,9 +93,10 @@ async function insertImages(files: File[]): Promise<void> {
   message.value = ''
   try {
     for (const file of files) {
-      const url = await toImageUrl(file, currentSession, uploadToken)
-      if (currentSession !== sessionId || url === null) return
-      insertAtCursor(`\n![图片](${url})\n`)
+      const asset = await toImageAsset(file, currentSession, uploadToken)
+      if (currentSession !== sessionId || asset === null) return
+      const sizeTitle = markdownImageSizeTitle(asset.width, asset.height)
+      insertAtCursor(`\n![图片](${asset.url} "${sizeTitle}")\n`)
     }
   } catch (error) {
     if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '图片读取失败'

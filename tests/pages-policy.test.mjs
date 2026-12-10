@@ -8,10 +8,12 @@ import * as resolver from '../src/lib/resolve-metadata.ts'
 
 const module = { exports: {} }
 const source = readFileSync(new URL('../functions/_middleware.ts', import.meta.url), 'utf8')
+let upstreamFetch = globalThis.fetch
 vm.runInNewContext(ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, {
   module, exports: module.exports, Request, Response, Headers, URL, AbortSignal,
+  fetch(...args) { return upstreamFetch(...args) },
   HTMLRewriter: class {
     on() { return this }
     transform(response) { return response }
@@ -35,6 +37,13 @@ async function response(path = '/', method = 'GET') {
     next: async () => new Response('<!doctype html><title>Site</title>', {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     }),
+  })
+}
+
+async function sitemapResponse(method = 'GET') {
+  return module.exports.onRequest({
+    request: new Request('https://www.tangwz.cn/sitemap.xml', { method }), env: {},
+    next: async () => { throw new Error('Sitemap requests must be proxied before asset handling') },
   })
 }
 
@@ -90,5 +99,92 @@ test('PWA manifests and regular static assets remain public', async () => {
     })
     assert.equal(result.status, 200)
     assert.equal(await result.text(), 'public asset')
+  }
+})
+
+test('sitemap upstream failures and timeouts return retryable 502 responses', async () => {
+  const originalFetch = upstreamFetch
+  try {
+    for (const failure of [
+      async (_url, init) => {
+        assert.equal(init.signal.aborted, false)
+        throw new DOMException('The operation timed out', 'TimeoutError')
+      },
+      async () => new Response(null, { status: 503 }),
+    ]) {
+      upstreamFetch = failure
+      const result = await sitemapResponse()
+      assert.equal(result.status, 502)
+      assert.equal(result.headers.get('Cache-Control'), 'no-store')
+      assert.equal(result.headers.get('Retry-After'), '60')
+      assert.equal(await result.text(), '')
+    }
+  } finally {
+    upstreamFetch = originalFetch
+  }
+})
+
+test('sitemap body interruptions and oversized responses return retryable 502 responses', async () => {
+  const originalFetch = upstreamFetch
+  try {
+    upstreamFetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('<urlset>'))
+        controller.error(new Error('Upstream body interrupted'))
+      },
+    }))
+    const interrupted = await sitemapResponse()
+    assert.equal(interrupted.status, 502)
+    assert.equal(interrupted.headers.get('Cache-Control'), 'no-store')
+    assert.equal(interrupted.headers.get('Retry-After'), '60')
+    assert.equal(await interrupted.text(), '')
+
+    upstreamFetch = async () => new Response(new Uint8Array(1_000_001))
+    const oversized = await sitemapResponse()
+    assert.equal(oversized.status, 502)
+    assert.equal(oversized.headers.get('Cache-Control'), 'no-store')
+    assert.equal(oversized.headers.get('Retry-After'), '60')
+    assert.equal(await oversized.text(), '')
+  } finally {
+    upstreamFetch = originalFetch
+  }
+})
+
+test('sitemap GET buffers the successful body and keeps the public response headers', async () => {
+  const originalFetch = upstreamFetch
+  try {
+    upstreamFetch = async () => new Response('<urlset/>', {
+      headers: { 'Content-Type': 'application/xml', 'X-Upstream': 'kept' },
+    })
+    const result = await sitemapResponse()
+    assert.equal(result.status, 200)
+    assert.equal(result.headers.get('Content-Type'), 'application/xml; charset=utf-8')
+    assert.equal(result.headers.get('Cache-Control'), 'public, max-age=300')
+    assert.equal(result.headers.get('X-Content-Type-Options'), 'nosniff')
+    assert.equal(result.headers.get('X-Upstream'), 'kept')
+    assert.equal(await result.text(), '<urlset/>')
+  } finally {
+    upstreamFetch = originalFetch
+  }
+})
+
+test('sitemap HEAD is proxied upstream as HEAD and returns no body', async () => {
+  const originalFetch = upstreamFetch
+  let upstreamRequest
+  try {
+    upstreamFetch = async (input, init) => {
+      upstreamRequest = { url: String(input), method: init?.method, signal: init?.signal }
+      return new Response(null, { headers: { 'Content-Type': 'application/xml' } })
+    }
+    const result = await sitemapResponse('HEAD')
+    assert.equal(result.status, 200)
+    assert.equal(upstreamRequest.url, 'https://srv.tangwz.cn/sitemap.xml')
+    assert.equal(upstreamRequest.method, 'HEAD')
+    assert.ok(upstreamRequest.signal)
+    assert.equal(upstreamRequest.signal.aborted, false)
+    assert.equal(result.headers.get('Content-Type'), 'application/xml; charset=utf-8')
+    assert.equal(await result.text(), '')
+  } finally {
+    upstreamFetch = originalFetch
   }
 })

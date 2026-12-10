@@ -128,7 +128,7 @@ test('preload requests the model revision and rejects stale bakes before caching
 
   for (const quality of ['low', 'medium', 'high']) await preloadCatBake(quality)
 
-  assert.deepEqual(requests.map((url) => new URL(url, 'https://local.invalid').search), ['?v=12', '?v=12', '?v=12'])
+  assert.deepEqual(requests.map((url) => new URL(url, 'https://local.invalid').search), ['?v=13', '?v=13', '?v=13'])
   assert.equal(takeCatBake('low'), undefined, 'legacy CAT2 assets are not cached')
   assert.equal(takeCatBake('medium'), undefined, 'a different model revision is not cached')
   assert.ok(takeCatBake('high'), 'the current model revision is cached')

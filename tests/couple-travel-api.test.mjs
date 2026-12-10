@@ -19,8 +19,10 @@ function fixture(t) {
   sqlite.exec('PRAGMA foreign_keys = ON')
   sqlite.exec(schema)
   t.after(() => sqlite.close())
+  let queryCount = 0
   const DB = {
     prepare(sql) {
+      queryCount++
       let parameters = {}
       const execute = () => {
         const statement = sqlite.prepare(sql)
@@ -62,7 +64,11 @@ function fixture(t) {
     assert.equal(response.status, 201)
     return (await response.json()).place
   }
-  return { sqlite, DB, request, createTrip, createPlace }
+  return {
+    sqlite, DB, request, createTrip, createPlace,
+    queryCount: () => queryCount,
+    resetQueryCount: () => { queryCount = 0 },
+  }
 }
 
 test('every travel endpoint requires authentication and marks all responses private', async (t) => {
@@ -95,6 +101,40 @@ test('a trip is shared and versioned while deletion stays with its creator', asy
   assert.equal((await request(`/trips/${trip.id}`, { method: 'DELETE', body: { version: 1 } })).status, 409)
   assert.equal((await request(`/trips/${trip.id}`, { method: 'DELETE', body: { version: 2 } })).status, 200)
   assert.equal((await request(`/trips/${trip.id}`)).status, 404)
+})
+
+test('trip pages batch-load checklist links in one additional query', async (t) => {
+  const { request, sqlite, queryCount, resetQueryCount } = fixture(t)
+  const tripIds = []
+  const insertTrip = sqlite.prepare(`INSERT INTO couple_trips
+    (title, destination, start_date, end_date, status, itinerary, checklist, author, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, 'completed', ?, ?, 'tangwz', ?, ?, 1)`)
+  for (let index = 0; index < 22; index++) {
+    const result = insertTrip.run(
+      `Trip ${index + 1}`, 'Hangzhou', '2026-11-21', '2026-11-23',
+      JSON.stringify([{ id: `day-${index}`, date: '2026-11-21', content: `Walk ${index}` }]),
+      JSON.stringify([{ id: `item-${index}`, content: `Pack ${index}`, done: false }]),
+      index, index,
+    )
+    tripIds.push(Number(result.lastInsertRowid))
+  }
+  const todo = sqlite.prepare('INSERT INTO couple_todos(content, done, author, created_at) VALUES (?, 0, ?, 0)')
+    .run('Imported checklist item', 'lixq')
+  sqlite.prepare('INSERT INTO couple_trip_todos(trip_id, item_id, todo_id, author, operation_id) VALUES (?, ?, ?, ?, ?)')
+    .run(tripIds.at(-1), 'item-21', Number(todo.lastInsertRowid), 'lixq', 'operation-22')
+
+  resetQueryCount()
+  const response = await request('/trips', { author: 'lixq' })
+  assert.equal(response.status, 200)
+  const page = await response.json()
+  assert.equal(queryCount(), 2)
+  assert.equal(page.author, 'lixq')
+  assert.equal(page.hasMore, true)
+  assert.deepEqual(page.trips.map((trip) => trip.id), tripIds.slice(-20).reverse())
+  assert.equal(page.trips[0].author, 'tangwz')
+  assert.equal(page.trips[0].itinerary[0].content, 'Walk 21')
+  assert.equal(page.trips[0].checklist[0].todo_id, Number(todo.lastInsertRowid))
+  assert.equal('todo_id' in page.trips[1].checklist[0], false)
 })
 
 test('only one planning trip is created even by competing authors and version conflicts do not overwrite', async (t) => {

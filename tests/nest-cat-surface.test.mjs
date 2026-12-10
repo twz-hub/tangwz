@@ -11,25 +11,25 @@ const FUR_STRANDS = { low: 42000, medium: 63000, high: 90000 }
 const FUR_BUFFER_BUDGET = { low: 11_500_000, medium: 17_000_000, high: 24_000_000 }
 const FUR_HASHES = {
   low: {
-    position: 'e8c9c7a31dd43abdb06da8ee169bfe291c054e9b28a1c288ca3e24c00d47a726',
-    normal: '9dc8398be6819bd56710ac7b95243c5086a22c3e28b1000b2550b95337b06893',
-    skinIndex: '8d78d41ab479325b62af55cea173e166a55014b64a3169cd5d010004d053fef0',
-    skinWeight: '50742193afe44c3fe353af0e57c631c38f18b98053a878dfd4a5420aec5c63c1',
-    color: '570110aa830f7d7c932f85141084b16263716ecfe5fa225f373eb7ff9c083861',
+    position: '64dbde99e37039051fae6590c37ead65b1ab8fc3708e18d7c9bc1da2e5cdbb30',
+    normal: 'c1ffab145295fceefc67ce6443666e54345a54e15f155953eeecaba9316874f2',
+    skinIndex: '7d3677f09db7e3481dfe473df6beff8cd5e427401babfe89672ea1e5dda8b145',
+    skinWeight: 'cb6e2298be4fb2d479148c089cce6e6a994fcf501123c164b710b2b9c2006938',
+    color: 'ee48eae72864c56ff731ef708eda63b48a4de272b016e744d1574b98f4e189f5',
   },
   medium: {
-    position: '1fa1dc2facc975fc111700f79bd7260d741989bb990693506ee1c3d1e2cf3ca2',
-    normal: '1a462de8f6d5efa40248a5809dbde990f1210cf777bb6d9659d976492ebae91d',
-    skinIndex: '4d6e539b1c46e3910bb8852426c3a5a46c81b2a1aa2bd8219195a011bce89080',
-    skinWeight: '6a04647960be18646920ccc991660e60843d400ae52360f16844b1d665f90b93',
-    color: '5d3c9991346d14087936103a75c9ab970d95c62faf5d2bf54ff5c990469c235f',
+    position: '8d6a1bffe56cd1ff7baae925779cd9ec78421ca4312e392887fe41428d19d599',
+    normal: '80c7b67f06f0ea6064eed5dd2b43dd134dba5f8f69af3efc50875464e500f28c',
+    skinIndex: '1727d6a09383e72902aa0314fc038153c992b8dee43e77470da893f6e2a3aaf3',
+    skinWeight: '8271820de2fa8451a9027dea69e6ef33256cbe1d10bd8a55be76f1fff459eb9f',
+    color: '1b001d09fb1d376a6788ec9497f265337d32968bf1092cb415ea983db6ad37c0',
   },
   high: {
-    position: '51102af4550cabbc5bff9574c9bd147c6c28049064474ebd44d86bb9f3e9dfdf',
-    normal: 'f63788cd9592a2bde842437e2a1e2a12dde352ada211e91d11f6db4a2d785c4d',
-    skinIndex: '520c3ae5f6298886e6c240d0727916a005c06a032a99e19ecb6ff1979980e455',
-    skinWeight: 'eb3de075f3c0840800fabdf87f9728a151b19ff530606ded8c072b72f88d24d7',
-    color: 'd4ca65ece1e73a7c9ca72edbc3b930b8a39ef44553e064f382dab710a707692e',
+    position: '2d23cb36bf02b9cb4a20499ae6a9fb3ea4701e293479619363974f45e3e7ed85',
+    normal: 'a297f45fc93212597b3d429355efaa1f1bb50f50ee4be9815b2810ff84d6ece6',
+    skinIndex: '7faf51591a161241cf448196523304537d0c282e482d8cf6a723b8ee98162abb',
+    skinWeight: 'f02b3ae8e94d7116f5c98d6e87ecc4c4fce75c79dd831c78714285bb0a941ef6',
+    color: 'e412d784ed3e0bb5fe0edb28782c003d66b4d43da1d636431071717bb0f8b72f',
   },
 }
 
@@ -64,7 +64,7 @@ function measureFurRegions(geometry) {
     const lift = (dx * nx + dy * ny + dz * nz) / Math.hypot(nx, ny, nz)
     const region = y > 0.47 && z > 0.12 ? 'face'
       : y > 0.43 && z > 0.1 ? 'head'
-        : y > 0.13 && y < 0.23 && z > 0.26 && Math.abs(x) < 0.20 ? 'paw'
+        : y > 0.13 && y < 0.23 && z > 0.19 && Math.abs(x) < 0.20 ? 'paw'
           : 'body'
     regions[region].push({ length, lift })
   }
@@ -106,7 +106,8 @@ test('fur generation is deterministic at every quality and preserves valid skinn
     assert.ok(bufferBytes <= FUR_BUFFER_BUDGET[quality],
       `${quality} fur buffers must stay within budget, got ${bufferBytes}`)
     const regions = measureFurRegions(geometry)
-    assert.ok(regions.body.count > 30000 && regions.head.count > 1000 && regions.face.count > 2500)
+    assert.ok(regions.body.count > 30000 && regions.head.count > 1000)
+    assert.ok(regions.face.count > FUR_STRANDS[quality] * 0.05, `${quality} fur should cover the face`)
     assert.ok(regions.body.lengthP50 > 0.0074 && regions.body.lengthP50 < 0.0081)
     assert.ok(regions.body.liftP10 > 0.0034 && regions.body.liftP50 > 0.0039 && regions.body.liftP50 < 0.0043)
     assert.ok(regions.body.liftP90 < 0.005)
@@ -148,9 +149,9 @@ test('fur generation is deterministic at every quality and preserves valid skinn
         const x = (position.getX(i) + position.getX(i + 1)) / 2
         const y = (position.getY(i) + position.getY(i + 1)) / 2
         const z = (position.getZ(i) + position.getZ(i + 1)) / 2
-        const localX = x - Math.sign(x) * 0.078
-        if (y > 0.16 && y < 0.185 && z > 0.26
-          && [-0.019, 0.019].some((creaseX) => Math.abs(localX - creaseX) < 0.0045)) {
+        const localX = x - Math.sign(x) * 0.06
+        if (y > 0.16 && y < 0.185 && z > 0.19
+          && [-0.018, 0.018].some((creaseX) => Math.abs(localX - creaseX) < 0.0045)) {
           fibersOnToeGrooves++
         }
       }
@@ -182,7 +183,7 @@ test('Maimai has layered eyes and symmetric facial details', () => {
   assert.ok(catTorsoTaperScale(0.75) < 0.91 && catTorsoTaperScale(-0.75) > 1.09,
     'the fused torso field should taper across the shoulder-to-haunch profile')
   assert.equal(cat.eyes.length, 2)
-  assert.ok(Math.abs(cat.eyes[0].position.y - 0.024) < 1e-8,
+  assert.ok(Math.abs(cat.eyes[0].position.y - 0.018) < 1e-8,
     'eyes should sit lower on the head to balance the muzzle')
   assert.ok(Math.abs(cat.eyes[0].position.x + cat.eyes[1].position.x) < 1e-8)
   assert.ok(Math.abs(cat.eyes[0].position.y - cat.eyes[1].position.y) < 1e-8)
@@ -259,7 +260,7 @@ test('Maimai has layered eyes and symmetric facial details', () => {
     if (object.name.startsWith('Maimai_Whisker_')) whiskers.push(object)
     if (object.name.startsWith('Maimai_Toe_')) toes.push(object)
   })
-  assert.equal(whiskers.length, 6)
+  assert.equal(whiskers.length, 4)
   assert.equal(toes.length, 4)
   const toeVolumes = []
   cat.group.traverse((object) => {
@@ -341,11 +342,11 @@ test('Maimai has layered eyes and symmetric facial details', () => {
   for (let i = 0; i < coatPosition.count; i++) {
     const y = coatPosition.getY(i), z = coatPosition.getZ(i)
     top = Math.max(top, y)
-    if (y > 0.67 && z > 0.08 && coatColor.getX(i) < 0.96 && coatColor.getX(i) > coatColor.getY(i) * 1.25) {
+    if (y > 0.64 && z > 0.08 && coatColor.getX(i) < 0.96 && coatColor.getX(i) > coatColor.getY(i) * 1.25) {
       innerEarTintVertices++
     }
   }
-  assert.ok(top > 0.75 && top < 0.82, `fused ears should preserve their rounded height, got ${top}`)
+  assert.ok(top > 0.70 && top < 0.76, `fused ears should preserve their shorter rounded height, got ${top}`)
   assert.ok(innerEarTintVertices > 8, 'the rendered ear shell should retain a visible warm inner-pinna region')
 })
 
@@ -489,8 +490,8 @@ test('Maimai keeps a compact, fuller seated body instead of a narrow upright sil
   assert.ok(body.scale.x / body.scale.y > 0.75, 'torso width should visually balance its height')
   assert.ok(dimensions.y < 0.84, `shortened head/ear silhouette should stay below 0.84, got ${dimensions.y}`)
   assert.ok(dimensions.z > 0.53, `fuller chest and haunches should add depth, got ${dimensions.z}`)
-  assert.equal(cat.head.position.y, 0.56, 'head pivot remains stable for behavior animation')
-  assert.ok(cat.group.getObjectByName('Maimai_UpperForeleg_1').scale.y < 0.07, 'short forelegs should not create a long upright chest')
+  assert.equal(cat.head.position.y, cat.head.userData.baseY, 'head pivot starts at its behavior-animation baseline')
+  assert.ok(cat.group.getObjectByName('Maimai_UpperForeleg_1').scale.y < 0.09, 'compact forelegs should not create a long upright chest')
   const profileAt = (y) => {
     const position = coat.geometry.getAttribute('position')
     const xs = []

@@ -14,6 +14,10 @@ const noop = () => {}
 const turn = () => new Promise(resolve => setImmediate(resolve))
 const post = slug => ({ slug, title: slug, content_md: 'Saved content', summary: '', tags: '', status: 'draft', author: 'tangwz' })
 
+class ApiError extends Error {
+  constructor(status) { super(); this.status = status }
+}
+
 function deferred() {
   let resolve, reject
   const promise = new Promise((done, fail) => { resolve = done; reject = fail })
@@ -26,7 +30,7 @@ function fixture(api = {}, utils = {}) {
   const settings = vue.ref({ tangwz_avatar: '/old.webp', lixq_avatar: '', tangwz_city: '', lixq_city: '', notice: '', now_text: '' })
   let unmount = noop, confirmations = 0
   const imports = {
-    '@/lib/api': { adminListPosts: async () => [], coupleCheckAuth: async token => token === 'second' ? 'lixq' : 'tangwz', ...api },
+    '@/lib/api': { ApiError, adminListPosts: async () => [], coupleCheckAuth: async token => token === 'second' ? 'lixq' : 'tangwz', ...api },
     '@/composables/useSiteSettings': {
       useSiteSettings: () => settings, useSiteSettingsReady: () => vue.ref(true),
       loadSiteSettings: async () => {}, applySiteSettings: value => { settings.value = value },
@@ -35,8 +39,11 @@ function fixture(api = {}, utils = {}) {
     '@/config': { tangwzConfig: { avatar: '/old.webp', city: '' }, lixqConfig: { city: '' }, blogConfig: { notice: '', now: '' } },
     '@/utils': {
       safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true }, remove: key => storage.delete(key) },
+      fileToPhotoBlobWithDimensions: async () => ({ blob: {}, width: 1200, height: 600 }),
+      fileToPhotoDataUrlWithDimensions: async () => ({ dataUrl: 'data:image/jpeg;base64,fixture', width: 1200, height: 600 }),
       ...utils,
     },
+    '@/lib/markdown-image-size': { markdownImageSizeTitle: (width, height) => `tangwz-image-size:${width}x${height}` },
   }
   vm.runInNewContext(script, {
     module, exports: module.exports, console, Date, setTimeout: callback => { queueMicrotask(callback); return 1 },
@@ -77,7 +84,10 @@ test('loading an article blocks saving and image insertion into the previous dra
   const loading = deferred()
   let writes = 0, images = 0
   const { state } = fixture({ adminGetPost: () => loading.promise, adminSavePost: async () => { writes++; return { slug: 'new' } } }, {
-    fileToPhotoBlob: async () => { images++; return new Blob(['image']) },
+    fileToPhotoBlobWithDimensions: async () => {
+      images++
+      return { blob: new Blob(['image']), width: 1200, height: 600 }
+    },
   })
   await state.login('first')
   state.editing.value = post('previous')
@@ -159,16 +169,53 @@ test('image conversion abandoned by logout never uploads with the next account t
   const conversion = deferred()
   const uploads = []
   const { state } = fixture({ uploadImage: async token => { uploads.push(token); return '/photo.webp' } }, {
-    fileToPhotoBlob: () => conversion.promise,
+    fileToPhotoBlobWithDimensions: () => conversion.promise,
   })
   await state.login('first')
   const pending = state.insertImages([{}])
   state.logout()
   await state.login('second')
-  conversion.resolve(new Blob(['image']))
+  conversion.resolve({ blob: new Blob(['image']), width: 1200, height: 600 })
   await pending
   assert.deepEqual(uploads, [])
   assert.equal(state.editing.value.content_md, '')
+})
+
+test('fallback Markdown dimensions come from the fallback encoder', async () => {
+  const uploads = []
+  const { state } = fixture({
+    uploadImage: async (token) => { uploads.push(token); throw new ApiError(503) },
+  }, {
+    fileToPhotoBlobWithDimensions: async () => ({ blob: { size: 12 }, width: 2048, height: 2 }),
+    fileToPhotoDataUrlWithDimensions: async () => ({
+      dataUrl: 'data:image/jpeg;base64,fallback', width: 720, height: 1,
+    }),
+  })
+  await state.login('synthetic-token')
+  await state.insertImages([{}])
+  assert.deepEqual(uploads, ['synthetic-token'])
+  assert.match(state.editing.value.content_md, /tangwz-image-size:720x1/)
+  assert.doesNotMatch(state.editing.value.content_md, /tangwz-image-size:2048x2/)
+})
+
+test('successful image uploads keep the dimensions of the uploaded Blob', async () => {
+  const uploads = []
+  const { state } = fixture({
+    uploadImage: async (token, blob) => {
+      uploads.push({ token, size: blob.size })
+      return '/fixture/photo.jpg'
+    },
+  }, {
+    fileToPhotoBlobWithDimensions: async () => ({ blob: { size: 24 }, width: 1200, height: 600 }),
+    fileToPhotoDataUrlWithDimensions: async () => {
+      throw new Error('the R2 path must not use the fallback encoder')
+    },
+  })
+  await state.login('synthetic-token')
+  await state.insertImages([{}])
+  assert.deepEqual(uploads, [{ token: 'synthetic-token', size: 24 }])
+  assert.match(state.editing.value.content_md, /\/fixture\/photo\.jpg/)
+  assert.match(state.editing.value.content_md, /tangwz-image-size:1200x600/)
 })
 
 test('an old editor completion after logout leaves the next account editor loading', async () => {

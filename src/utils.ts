@@ -94,15 +94,24 @@ export function imageFilesFrom(list: FileList | File[] | null | undefined): File
   return Array.from(list).filter((f) => f.type.startsWith('image/'))
 }
 
-/**
- * 照片/截图等比压成 JPEG Blob（R2 上传用，质量优先，比 data URL 档位大）。
- * 逐级降参直到不超过 targetBytes，尽力而为。
- */
-export async function fileToPhotoBlob(
+export interface PhotoBlobAsset {
+  blob: Blob
+  width: number
+  height: number
+}
+
+export interface PhotoDataUrlAsset {
+  dataUrl: string
+  width: number
+  height: number
+}
+
+/** Return the encoded dimensions with the upload so Markdown can reserve the image ratio. */
+export async function fileToPhotoBlobWithDimensions(
   file: File,
   maxEdge = 2048,
   targetBytes = 1_500_000,
-): Promise<Blob> {
+): Promise<PhotoBlobAsset> {
   const bitmap = await createImageBitmap(file)
   try {
     const attempts: Array<[number, number]> = [
@@ -111,6 +120,8 @@ export async function fileToPhotoBlob(
       [Math.round(maxEdge * 0.65), 0.68],
     ]
     let last: Blob | null = null
+    let lastWidth = 0
+    let lastHeight = 0
     for (const [edge, quality] of attempts) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
       const w = Math.max(1, Math.round(bitmap.width * scale))
@@ -126,24 +137,38 @@ export async function fileToPhotoBlob(
       )
       if (blob) {
         last = blob
+        lastWidth = w
+        lastHeight = h
         if (blob.size <= targetBytes) break
       }
     }
     if (!last) throw new Error('图片压缩失败')
-    return last
+    return { blob: last, width: lastWidth, height: lastHeight }
   } finally {
     bitmap.close()
   }
 }
 
 /**
+ * 照片/截图等比压成 JPEG Blob（R2 上传用，质量优先，比 data URL 档位大）。
+ * 逐级降参直到不超过 targetBytes，尽力而为。
+ */
+export async function fileToPhotoBlob(
+  file: File,
+  maxEdge = 2048,
+  targetBytes = 1_500_000,
+): Promise<Blob> {
+  return (await fileToPhotoBlobWithDimensions(file, maxEdge, targetBytes)).blob
+}
+
+/**
  * 照片/截图压成等比缩放的 JPEG data URL（不裁剪），R2 不可用时的降级路线。
  * 逐级降尺寸降质量直到不超过 targetBytes（data URL 字符数），尽力而为不抛错。
  */
-export async function fileToPhotoDataUrl(
+export async function fileToPhotoDataUrlWithDimensions(
   file: File,
   targetBytes = 350_000,
-): Promise<string> {
+): Promise<PhotoDataUrlAsset> {
   const bitmap = await createImageBitmap(file)
   try {
     const attempts: Array<[number, number]> = [
@@ -153,6 +178,8 @@ export async function fileToPhotoDataUrl(
       [720, 0.5],
     ]
     let last = ''
+    let lastWidth = 0
+    let lastHeight = 0
     for (const [edge, quality] of attempts) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
       const w = Math.max(1, Math.round(bitmap.width * scale))
@@ -164,10 +191,16 @@ export async function fileToPhotoDataUrl(
       if (!ctx) throw new Error('canvas 不可用')
       ctx.drawImage(bitmap, 0, 0, w, h)
       last = canvas.toDataURL('image/jpeg', quality)
+      lastWidth = w
+      lastHeight = h
       if (last.length <= targetBytes) break
     }
-    return last
+    return { dataUrl: last, width: lastWidth, height: lastHeight }
   } finally {
     bitmap.close()
   }
+}
+
+export async function fileToPhotoDataUrl(file: File, targetBytes = 350_000): Promise<string> {
+  return (await fileToPhotoDataUrlWithDimensions(file, targetBytes)).dataUrl
 }

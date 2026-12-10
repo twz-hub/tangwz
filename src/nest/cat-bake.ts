@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { CatQuality } from './build-cat.ts'
 
 // 改动预烘焙几何或骨骼绑定时递增模型版本，并重新运行 npm run bake:cat。
-const MODEL_REVISION = 12
+const MODEL_REVISION = 13
 
 // 猫外壳的预烘焙几何体：scripts/bake-cat.mjs 生成到 public/nest/，进小窝前异步取回，省掉现场 Marching Cubes。
 export function catBakeUrl(quality: CatQuality): string {

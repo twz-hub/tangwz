@@ -182,14 +182,33 @@ function offset(url: URL): number {
   return value
 }
 
-async function serializeTrip(db: D1Database, row: TripRow) {
-  const { results } = await db.prepare('SELECT item_id, todo_id FROM couple_trip_todos WHERE trip_id = ?1').bind(row.id).all<{ item_id: string; todo_id: number }>()
-  const links = new Map((results ?? []).map((link) => [link.item_id, link.todo_id]))
+function serializeTrip(row: TripRow, linkedTodos: { item_id: string; todo_id: number }[]) {
+  const links = new Map(linkedTodos.map((link) => [link.item_id, link.todo_id]))
   return {
     ...row,
     itinerary: JSON.parse(row.itinerary) as ItineraryItem[],
     checklist: (JSON.parse(row.checklist) as ChecklistItem[]).map((item) => ({ ...item, ...(links.has(item.id) ? { todo_id: links.get(item.id)! } : {}) })),
   }
+}
+
+async function serializeTrips(db: D1Database, rows: TripRow[]) {
+  if (!rows.length) return []
+  const ids = rows.map((row) => row.id)
+  const placeholders = ids.map((_, index) => `?${index + 1}`).join(', ')
+  const { results } = await db.prepare(
+    `SELECT trip_id, item_id, todo_id FROM couple_trip_todos WHERE trip_id IN (${placeholders})`,
+  ).bind(...ids).all<{ trip_id: number; item_id: string; todo_id: number }>()
+  const linksByTrip = new Map<number, { item_id: string; todo_id: number }[]>()
+  for (const link of results ?? []) {
+    const links = linksByTrip.get(link.trip_id) ?? []
+    links.push(link)
+    linksByTrip.set(link.trip_id, links)
+  }
+  return rows.map((row) => serializeTrip(row, linksByTrip.get(row.id) ?? []))
+}
+
+async function serializeTripWithLinks(db: D1Database, row: TripRow) {
+  return (await serializeTrips(db, [row]))[0]!
 }
 
 function serializePlace(row: PlaceRow) { return { ...row, photos: JSON.parse(row.photos) as TravelPhoto[] } }
@@ -222,7 +241,7 @@ export async function receiveCoupleTravel(
       const start = offset(url)
       if (kind === 'trips') {
         const { results } = await db.prepare('SELECT * FROM couple_trips ORDER BY CASE status WHEN \'planning\' THEN 0 ELSE 1 END, start_date DESC, id DESC LIMIT 21 OFFSET ?1').bind(start).all<TripRow>()
-        const trips = await Promise.all((results ?? []).slice(0, 20).map((row) => serializeTrip(db, row)))
+        const trips = await serializeTrips(db, (results ?? []).slice(0, 20))
         return reply({ trips, hasMore: (results?.length ?? 0) > 20 && start + 20 <= 10_000, author })
       }
       const { results } = await db.prepare('SELECT id, name, city, visited_on, note, photo_count, author, version, created_at, updated_at FROM couple_places ORDER BY visited_on DESC, id DESC LIMIT 21 OFFSET ?1').bind(start).all()
@@ -237,7 +256,7 @@ export async function receiveCoupleTravel(
           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,1) RETURNING *`)
           .bind(input.title, input.destination, input.start_date, input.end_date, input.status, JSON.stringify(input.itinerary), JSON.stringify(input.checklist), author, now).first<TripRow>()
         if (!row) throw new Error('Trip insert failed')
-        return reply({ trip: await serializeTrip(db, row) }, 201)
+        return reply({ trip: await serializeTripWithLinks(db, row) }, 201)
       }
       const input = placeInput(await readBody(request))
       const row = await db.prepare(`INSERT INTO couple_places (name,city,visited_on,note,photos,photo_count,author,created_at,updated_at,version)
@@ -249,7 +268,7 @@ export async function receiveCoupleTravel(
     if (id && kind === 'trips') {
       const current = await db.prepare('SELECT * FROM couple_trips WHERE id = ?1').bind(id).first<TripRow>()
       if (!current) return reply({ error: '这段旅程已经不在了' }, 404)
-      if (!action && request.method === 'GET') return reply({ trip: await serializeTrip(db, current) })
+      if (!action && request.method === 'GET') return reply({ trip: await serializeTripWithLinks(db, current) })
       if (action === 'todos' && request.method === 'POST') {
         const body = await readBody(request)
         const item_id = itemId(body, 'item_id')
@@ -257,7 +276,7 @@ export async function receiveCoupleTravel(
         const item = (JSON.parse(current.checklist) as ChecklistItem[]).find((entry) => entry.id === item_id)
         if (!item) throw new TravelError('准备事项已经不在这个行程中', 404)
         const existing = await db.prepare('SELECT todo_id FROM couple_trip_todos WHERE trip_id = ?1 AND item_id = ?2').bind(id, item_id).first<{ todo_id: number }>()
-        if (existing) return reply({ trip: await serializeTrip(db, current), todo_id: existing.todo_id, alreadyImported: true })
+        if (existing) return reply({ trip: await serializeTripWithLinks(db, current), todo_id: existing.todo_id, alreadyImported: true })
         if (current.version !== expected) throw new TravelError('行程已有新修改，请重新打开后再操作', 409)
         const operation = crypto.randomUUID()
         const now = Date.now()
@@ -277,12 +296,12 @@ export async function receiveCoupleTravel(
         const linked = await db.prepare('SELECT todo_id,operation_id FROM couple_trip_todos WHERE trip_id = ?1 AND item_id = ?2').bind(id, item_id).first<{ todo_id: number; operation_id: string }>()
         const updated = await db.prepare('SELECT * FROM couple_trips WHERE id = ?1').bind(id).first<TripRow>()
         if (!linked || !updated) throw new TravelError('行程已有新修改，请重新打开后再操作', 409)
-        return reply({ trip: await serializeTrip(db, updated), todo_id: linked.todo_id, alreadyImported: linked.operation_id !== operation })
+        return reply({ trip: await serializeTripWithLinks(db, updated), todo_id: linked.todo_id, alreadyImported: linked.operation_id !== operation })
       }
       if (action === 'journal' && request.method === 'POST') {
         const body = await readBody(request)
         const expected = version(body)
-        if (current.journal_id !== null) return reply({ trip: await serializeTrip(db, current), journal_id: current.journal_id, alreadyArchived: true })
+        if (current.journal_id !== null) return reply({ trip: await serializeTripWithLinks(db, current), journal_id: current.journal_id, alreadyArchived: true })
         if (current.status !== 'completed') throw new TravelError('完成行程后再整理进书架吧', 409)
         if (current.version !== expected) throw new TravelError('行程已有新修改，请重新打开后再操作', 409)
         const book = text(body, 'book', 10)
@@ -303,7 +322,7 @@ export async function receiveCoupleTravel(
         ])
         const updated = await db.prepare('SELECT * FROM couple_trips WHERE id = ?1').bind(id).first<TripRow>()
         if (!updated?.journal_id) throw new TravelError('行程已有新修改，请重新打开后再操作', 409)
-        return reply({ trip: await serializeTrip(db, updated), journal_id: updated.journal_id, alreadyArchived: !result[0]?.meta.changes })
+        return reply({ trip: await serializeTripWithLinks(db, updated), journal_id: updated.journal_id, alreadyArchived: !result[0]?.meta.changes })
       }
       if (!action && (request.method === 'PUT' || request.method === 'DELETE')) {
         const body = await readBody(request)
@@ -318,7 +337,7 @@ export async function receiveCoupleTravel(
         const row = await db.prepare(`UPDATE couple_trips SET title=?1,destination=?2,start_date=?3,end_date=?4,status=?5,itinerary=?6,checklist=?7,version=version+1,updated_at=?8
           WHERE id=?9 AND version=?10 RETURNING *`)
           .bind(input.title, input.destination, input.start_date, input.end_date, input.status, JSON.stringify(input.itinerary), JSON.stringify(input.checklist), Date.now(), id, expected).first<TripRow>()
-        return row ? reply({ trip: await serializeTrip(db, row) }) : reply({ error: '行程已有新修改，请重新打开后再操作' }, 409)
+        return row ? reply({ trip: await serializeTripWithLinks(db, row) }) : reply({ error: '行程已有新修改，请重新打开后再操作' }, 409)
       }
     }
     if (id && kind === 'places' && !action) {

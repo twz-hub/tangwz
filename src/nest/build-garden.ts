@@ -1,6 +1,13 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { makeCanvasTexture, shadowBlobTexture } from './helpers.ts'
+import {
+  createCurvedBladeGeometry,
+  GRASS_BLADES_PER_PATCH,
+  GRASS_PATCH_COUNT,
+  isGrassPointClear,
+  orientBlade,
+} from './garden-vegetation.ts'
 
 export interface GardenScene {
   group: THREE.Group
@@ -152,25 +159,57 @@ export function buildGarden(): GardenScene {
   bed.name = 'nest-flower-bed-soil'
   bed.scale.set(flowerBed.radiusX - 0.04, 1, flowerBed.radiusZ - 0.04)
 
-  // Repeated blades and flower petals are instanced, keeping the garden inexpensive to draw.
-  const blades = new THREE.InstancedMesh(new THREE.ConeGeometry(0.026, 0.22, 4), leafMaterial, 280)
+  // Curved tapered blades form uneven patches around clear paths and planted objects.
+  const bladeCount = GRASS_PATCH_COUNT * GRASS_BLADES_PER_PATCH
+  const blades = new THREE.InstancedMesh(createCurvedBladeGeometry(), leafMaterial, bladeCount)
   blades.name = 'nest-grass-clumps'
-  for (let i = 0; i < blades.count; i++) {
-    const cluster = Math.floor(i / 7)
-    const angle = cluster * 2.4
-    const r = 3.3 + Math.sin(cluster * 3.1) * 0.35
-    let x = Math.cos(angle) * r, z = Math.sin(angle) * r
-    if (z > 1.5 && Math.abs(x) < 0.6) x += 0.88
-    const height = 0.5 + random() * 0.6
-    transform.position.set(x + (random() - 0.5) * 0.18, -1 + height * 0.1, z + (random() - 0.5) * 0.18)
-    transform.scale.set(0.7, height, 1)
-    transform.rotation.set((random() - 0.5) * 0.5, random() * 6, (random() - 0.5) * 0.4)
-    transform.updateMatrix()
-    blades.setMatrixAt(i, transform.matrix)
-    blades.setColorAt(i, new THREE.Color().setHSL(0.22 + random() * 0.07, 0.2, 0.48 + random() * 0.12))
+  let grassSeed = 37411
+  const grassRandom = () => {
+    grassSeed = (Math.imul(grassSeed, 1664525) + 1013904223) >>> 0
+    return grassSeed / 4294967296
   }
+  const patches: Array<{ x: number; z: number; roots: Array<{ x: number; z: number; angle: number }> }> = []
+  let candidate = 0
+  let attempts = 0
+  while (patches.length < GRASS_PATCH_COUNT && attempts < 10000) {
+    attempts++
+    const azimuth = candidate * Math.PI * (3 - Math.sqrt(5)) + (grassRandom() - 0.5) * 0.3
+    candidate++
+    const radius = Math.sqrt(1.25 ** 2 + grassRandom() * (3.78 ** 2 - 1.25 ** 2))
+    const x = Math.cos(azimuth) * radius
+    const z = Math.sin(azimuth) * radius
+    if (!isGrassPointClear(x, z)) continue
+    if (patches.some((patch) => Math.hypot(patch.x - x, patch.z - z) < 0.34)) continue
+
+    const roots = Array.from({ length: GRASS_BLADES_PER_PATCH }, (_, blade) => {
+      const angle = azimuth + blade * Math.PI * 2 / GRASS_BLADES_PER_PATCH + (grassRandom() - 0.5) * 0.24
+      const spread = 0.025 + grassRandom() * 0.105
+      return { x: x + Math.cos(angle) * spread, z: z + Math.sin(angle) * spread, angle }
+    })
+    if (roots.some((root) => !isGrassPointClear(root.x, root.z))) continue
+    patches.push({ x, z, roots })
+  }
+  let bladeIndex = 0
+  const grassColor = new THREE.Color()
+  const grassPosition = new THREE.Vector3()
+  for (const patch of patches) {
+    for (const root of patch.roots) {
+      grassPosition.set(root.x, -1, root.z)
+      const height = 0.31 + grassRandom() * 0.28
+      const width = 0.055 + grassRandom() * 0.045
+      orientBlade(transform, grassPosition, root.angle, 0.2 + grassRandom() * 0.42, width, height)
+      blades.setMatrixAt(bladeIndex, transform.matrix)
+      grassColor.setHSL(0.25 + (grassRandom() - 0.5) * 0.07, 0.18 + grassRandom() * 0.1, 0.4 + grassRandom() * 0.14)
+      blades.setColorAt(bladeIndex, grassColor)
+      bladeIndex++
+    }
+  }
+  blades.count = bladeIndex
+  blades.instanceMatrix.needsUpdate = true
+  if (blades.instanceColor) blades.instanceColor.needsUpdate = true
   blades.receiveShadow = true
   blades.computeBoundingBox()
+  blades.computeBoundingSphere()
   group.add(blades)
 
   const flowers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), material(0xffffff), 36 * 5)

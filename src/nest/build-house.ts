@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { box, makeCanvasTexture, moonPatchTexture, smokeTexture } from './helpers.ts'
 import { buildGarden } from './build-garden.ts'
+import { createGardenShrubs, createGardenTree, GARDEN_SHRUBS } from './garden-vegetation.ts'
 
 export interface HouseScene {
   group: THREE.Group
@@ -92,21 +93,30 @@ export function buildHouse(): HouseScene {
   gableShape.lineTo(1.38, 1.25)
   gableShape.lineTo(0, 2.1)
   gableShape.closePath()
+  const ventOpening = new THREE.Path()
+  ventOpening.moveTo(-0.15, 1.56)
+  ventOpening.lineTo(-0.15, 1.88)
+  ventOpening.lineTo(0.15, 1.88)
+  ventOpening.lineTo(0.15, 1.56)
+  ventOpening.closePath()
+  gableShape.holes.push(ventOpening)
   // 山墙用 ShapeGeometry 贴在墙面前方，这样能直接复用壁板贴图；
   // 挤出体的侧壁 UV 不适合贴壁板，远看会是一块纯色。
   const gable = new THREE.Mesh(
     new THREE.ShapeGeometry(gableShape),
     new THREE.MeshStandardMaterial({ map: siding, color: 0xffffff, roughness: 0.93 }),
   )
+  gable.name = 'nest-gable-front'
   gable.position.z = 0.9
   gable.castShadow = false
   gable.receiveShadow = true
   g.add(gable)
-  // 山墙侧面（从侧面看时是一堵墙），保留一个纯色薄板即可
+  // 山墙侧面（从侧面看时是一堵墙），前缘后退 1cm 以免与贴图正面闪烁
   const gableSide = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(gableShape, { depth: 2.5, bevelEnabled: false }),
+    new THREE.ExtrudeGeometry(gableShape, { depth: 2.49, bevelEnabled: false }),
     new THREE.MeshStandardMaterial({ color: 0x819d90, roughness: 0.93 }),
   )
+  gableSide.name = 'nest-gable-shell'
   gableSide.position.z = -1.6
   gableSide.castShadow = true
   g.add(gableSide)
@@ -265,8 +275,14 @@ export function buildHouse(): HouseScene {
     mesh.userData = { interactive: true, kind: 'door' }
   }
 
-  const porch = new THREE.Mesh(new RoundedBoxGeometry(1.15, 0.15, 0.55, 2, 0.025), stone)
+  const porchWidth = 1.34
+  const porchHeight = 0.15
+  const porchDepth = 0.55
+  const porch = new THREE.Mesh(new RoundedBoxGeometry(porchWidth, porchHeight, porchDepth, 2, 0.025), stone)
+  porch.name = 'nest-porch-platform'
   porch.position.set(0, -0.855, 1.17)
+  const porchTopY = porch.position.y + porchHeight / 2
+  const porchFrontZ = porch.position.z + porchDepth / 2
   porch.castShadow = porch.receiveShadow = true
   const step = new THREE.Mesh(new RoundedBoxGeometry(1.27, 0.09, 0.35, 2, 0.02), stone)
   step.position.set(0, -0.955, 1.51)
@@ -285,46 +301,70 @@ export function buildHouse(): HouseScene {
   // --- 门廊雨棚：两根立柱撑起一个小坡屋顶，门口因此有了体积与阴影 ---
   const porchRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a564e, roughness: 0.9 })
   const awning = new THREE.Group()
-  // 雨棚挂在门楣上方，向外略微上挑，形成排水坡度。
-  const awningSlope = Math.atan2(0.13, 0.66)
-  const awningLength = Math.hypot(0.66, 0.13)
-  const awningDeck = block(awningLength + 0.06, 0.05, 1.34, porchRoofMat)
-  awningDeck.position.set(0, 0, 0.3)
-  awningDeck.rotation.x = -awningSlope
+  awning.name = 'nest-porch-awning'
+  awning.position.set(0, 0.86, 0.9)
+  // Keep the deck, drip edge and posts on one shared front line so the columns
+  // visibly support the canopy instead of stopping short of it.
+  const awningSlope = Math.atan2(0.11, 0.66)
+  const awningLength = Math.hypot(0.66, 0.11)
+  const awningWidth = 1.34
+  const awningFront = 0.91
+  const awningDeckCenterY = -0.055
+  const awningDeckThickness = 0.07
+  const awningDeckCenterZ = awningFront - awningLength / 2
+  const postBaseDepth = 0.135
+  const awningPostZ = porchFrontZ - postBaseDepth / 2 - awning.position.z
+  const postCapitalHeight = 0.028
+  const awningDeck = block(awningWidth, awningDeckThickness, awningLength, porchRoofMat)
+  awningDeck.name = 'nest-porch-awning-deck'
+  awningDeck.position.set(0, awningDeckCenterY, awningDeckCenterZ)
+  awningDeck.rotation.x = awningSlope
   awning.add(awningDeck)
-  // 雨棚前沿的滴水边
-  const awningFascia = block(awningLength + 0.1, 0.055, 0.05, trim)
-  awningFascia.position.set(0, -0.065, 0.95)
-  awningFascia.rotation.x = -awningSlope
+  const awningFascia = block(awningWidth + 0.08, 0.09, 0.075, trim)
+  awningFascia.position.set(0, -0.11, awningFront + 0.012)
   awning.add(awningFascia)
+  const awningSide = block(0.065, 0.075, awningLength, trim)
+  for (const side of [-1, 1]) {
+    const cheek = awningSide.clone()
+    cheek.position.set(side * (awningWidth / 2 + 0.012), -0.055, awningFront - awningLength / 2)
+    cheek.rotation.x = awningSlope
+    awning.add(cheek)
+  }
   // 雨棚两侧的支撑斜撑
-  for (const x of [-0.56, 0.56]) {
-    const brace = block(0.045, 0.045, 0.5, trim)
-    brace.position.set(x, -0.16, 0.18)
-    brace.rotation.x = -0.72
+  for (const x of [-0.6, 0.6]) {
+    const brace = block(0.045, 0.045, 0.68, trim)
+    brace.position.set(x, -0.38, 0.54)
+    brace.rotation.x = 0.73
     awning.add(brace)
   }
-  // 立柱：从门廊台面撑到雨棚下沿
-  const postTop = -0.055
-  const postBottom = -0.86
+  // Convert the porch surface and canopy underside into the awning group's local space.
+  const deckBottomLocalY = -awningDeckThickness / 2
+  const deckBottomLocalZ = (awningPostZ - awningDeckCenterZ - deckBottomLocalY * Math.sin(awningSlope))
+    / Math.cos(awningSlope)
+  const postTop = awningDeckCenterY - awningDeckThickness / 2 * Math.cos(awningSlope)
+    - deckBottomLocalZ * Math.sin(awningSlope) - postCapitalHeight
+  const postBottom = porchTopY - awning.position.y
   const postHeight = postTop - postBottom
   for (const x of [-0.6, 0.6]) {
+    const side = x < 0 ? 'left' : 'right'
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, postHeight, 10), trim)
-    post.position.set(x, (postTop + postBottom) / 2, 0.82)
+    post.name = `nest-porch-post-${side}`
+    post.position.set(x, (postTop + postBottom) / 2, awningPostZ)
     post.castShadow = true
     // 柱础：石座 + 一圈方肩，柱子不再直接插进台面
-    const postBase = new THREE.Mesh(new RoundedBoxGeometry(0.135, 0.065, 0.135, 2, 0.014), stone)
-    postBase.position.set(x, postBottom - 0.015, 0.82)
+    const postBase = new THREE.Mesh(new RoundedBoxGeometry(0.135, 0.065, postBaseDepth, 2, 0.014), stone)
+    postBase.name = `nest-porch-post-base-${side}`
+    postBase.position.set(x, postBottom + 0.0325, awningPostZ)
     const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.035, 12), trim)
-    baseCollar.position.set(x, postBottom + 0.033, 0.82)
+    baseCollar.position.set(x, postBottom + 0.0825, awningPostZ)
     // 柱头：一截收分颈 + 方形托板，托住雨棚下沿
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.033, 0.042, 12), trim)
-    neck.position.set(x, postTop - 0.021, 0.82)
-    const capital = block(0.135, 0.028, 0.135, trim)
-    capital.position.set(x, postTop + 0.021, 0.82)
+    neck.position.set(x, postTop - 0.021, awningPostZ)
+    const capital = block(0.135, postCapitalHeight, 0.135, trim)
+    capital.name = `nest-porch-post-capital-${side}`
+    capital.position.set(x, postTop + 0.014, awningPostZ)
     awning.add(post, postBase, baseCollar, neck, capital)
   }
-  awning.position.set(0, 0.86, 0.9)
   g.add(awning)
 
   // --- 檐沟与落水管：屋檐边缘一圈水槽，把雨水引到墙角的管子里 ---
@@ -440,14 +480,33 @@ export function buildHouse(): HouseScene {
     }
   }
 
-  // --- 山墙通风口：给屋顶一个视觉焦点，也让墙面不至于太空 ---
-  const vent = block(0.32, 0.32, 0.05, timber)
-  vent.position.set(0, 1.72, 0.9)
-  const louver = block(0.26, 0.26, 0.02, new THREE.MeshStandardMaterial({ color: 0x2f3a36, roughness: 1 }))
-  louver.position.set(0, 1.72, 0.932)
-  const ventTrim = block(0.4, 0.4, 0.03, trim)
-  ventTrim.position.set(0, 1.72, 0.918)
-  g.add(vent, louver, ventTrim)
+  // --- 山墙通风口：真实开孔、后退暗腔与留缝百叶 ---
+  const ventDark = new THREE.MeshStandardMaterial({ color: 0x283632, roughness: 1 })
+  const ventBack = block(0.3, 0.32, 0.035, ventDark)
+  ventBack.name = 'nest-gable-vent-backstop'
+  ventBack.position.set(0, 1.72, 0.61)
+  g.add(ventBack)
+  for (const x of [-0.19, 0.19]) {
+    const jamb = block(0.055, 0.4, 0.04, trim)
+    jamb.position.set(x, 1.72, 0.93)
+    g.add(jamb)
+  }
+  for (const y of [1.535, 1.905]) {
+    const rail = block(0.43, 0.05, 0.04, trim)
+    rail.position.set(0, y, 0.93)
+    g.add(rail)
+  }
+  const ventSill = block(0.46, 0.055, 0.18, trim)
+  ventSill.position.set(0, 1.515, 0.98)
+  ventSill.rotation.x = 0.14
+  g.add(ventSill)
+  for (let i = 0; i < 4; i++) {
+    const slat = block(0.285, 0.02, 0.09, timber)
+    slat.name = `nest-gable-vent-louver-${i + 1}`
+    slat.position.set(0, 1.615 + i * 0.068, 0.79)
+    slat.rotation.x = 0.34
+    g.add(slat)
+  }
 
   const chimney = block(0.33, 0.96, 0.38, stone)
   chimney.position.set(0.89, 2.14, -0.83)
@@ -457,8 +516,6 @@ export function buildHouse(): HouseScene {
   opening.position.set(0.89, 2.71, -0.83)
   g.add(chimney, cap, opening)
 
-  const tree = new THREE.Group()
-  tree.name = 'nest-garden-tree'
   const bark = new THREE.MeshStandardMaterial({
     color: 0x817965, roughness: 1,
     map: makeCanvasTexture((ctx, w, h) => {
@@ -473,38 +530,7 @@ export function buildHouse(): HouseScene {
       }
     }, 256, 256),
   })
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.105, 1.27, 12), bark)
-  trunk.position.set(0.025, 0.63, 0)
-  trunk.rotation.z = -0.04
-  tree.add(trunk)
-  for (const [x, y, z] of [[-0.32, 1.12, 0.12], [0.3, 1.28, -0.13], [-0.13, 1.45, -0.24]]) {
-    const start = new THREE.Vector3(0.02, 0.63, 0)
-    const end = new THREE.Vector3(x, y, z)
-    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.052, start.distanceTo(end), 10), bark)
-    branch.position.copy(start).add(end).multiplyScalar(0.5)
-    branch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.sub(start).normalize())
-    tree.add(branch)
-  }
-  const foliage = [0x668570, 0x7e997d, 0x90a588].map((color) =>
-    new THREE.MeshStandardMaterial({ color, roughness: 0.96 }))
-  const crowns = [
-    [0.02, 1.61, -0.04, 0.48], [-0.36, 1.3, 0.12, 0.38], [0.35, 1.42, -0.13, 0.4],
-    [-0.19, 1.63, -0.29, 0.36], [0.25, 1.75, 0.15, 0.32], [-0.13, 1.33, 0.39, 0.29],
-  ]
-  const treeCrowns: THREE.Mesh[] = []
-  crowns.forEach(([x, y, z, scale], index) => {
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(scale, 2), foliage[index % foliage.length])
-    crown.position.set(x, y, z)
-    crown.scale.set(1, 1.05, 0.92)
-    crown.rotation.y = index * 1.7
-    // dynamic: 摇树动画要单独转树冠，不能被静态合批吞掉；clickThroughFor 保留秋千拾取穿透
-    crown.userData = { clickThroughFor: ['swing'], interactive: true, kind: 'tree', dynamic: true }
-    treeCrowns.push(crown)
-    tree.add(crown)
-  })
-  tree.traverse((object) => {
-    if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
-  })
+  const { group: tree, crowns: treeCrowns } = createGardenTree(bark)
   tree.position.set(-2.4, -1, 0.48)
   g.add(tree)
   // The trunk is solid at walking height; the raised crown stays visual-only.
@@ -525,12 +551,8 @@ export function buildHouse(): HouseScene {
       new THREE.Vector3(x + size * 1.25, 0.05, z + size),
     ))
   }
-  for (const [x, z] of [[-2.55, 0.12], [-2.73, 0.48], [-2.1, 0.65], [1.48, -1.85]]) {
-    const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 2), greenery)
-    shrub.position.set(x, -0.88, z)
-    shrub.scale.set(1.2, 0.7, 0.9)
-    shrub.castShadow = true
-    g.add(shrub)
+  g.add(createGardenShrubs())
+  for (const [x, z] of GARDEN_SHRUBS) {
     garden.obstacles.push(new THREE.Box3(
       new THREE.Vector3(x - 0.29, -1.1, z - 0.22),
       new THREE.Vector3(x + 0.29, 0.05, z + 0.22),

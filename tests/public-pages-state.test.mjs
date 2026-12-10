@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import MarkdownIt from 'markdown-it'
+import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -46,6 +47,7 @@ async function article(fetchPost) {
     'vue-router': { useRoute: () => route, useRouter: () => router },
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
+    '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },
     '@/lib/seo': { applyMetadata: code => metadata.push(code) },

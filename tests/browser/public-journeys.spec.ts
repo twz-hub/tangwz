@@ -36,6 +36,62 @@ test('readers can retry an article and reopen its Chinese section link', async (
   expect(requests).toBe(3)
 })
 
+test('dimensioned article images reserve layout space until a delayed image loads', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('**/api/site/settings', route => route.fulfill({ json: { settings: null } }))
+  await page.route('**/api/couple/profile', route => route.fulfill({ json: { profile: null } }))
+  await page.route(url => url.pathname === '/api/posts/qa-image-layout', route => route.fulfill({
+    json: {
+      post: {
+        slug: 'qa-image-layout',
+        title: 'Image dimensions',
+        summary: 'Synthetic article',
+        content_md: '![Lake](https://images.invalid/slow.svg "tangwz-image-size:1200x600")\n\n## After image',
+        status: 'published',
+        author: 'tangwz',
+        tags: '',
+        created_at: 1,
+        updated_at: 1,
+      },
+      previous: null,
+      next: null,
+    },
+  }))
+
+  let releaseImage!: () => void
+  const pendingImage = new Promise<void>(resolve => { releaseImage = resolve })
+  const imageRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/slow.svg')
+  await page.route('https://images.invalid/slow.svg', async route => {
+    await pendingImage
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><rect width="1200" height="600" fill="#83a1b8"/></svg>',
+    })
+  })
+
+  try {
+    await page.goto('/blog/qa-image-layout')
+    const image = page.locator('.markdown img')
+    await expect(image).toHaveAttribute('width', '1200')
+    await expect(image).toHaveAttribute('height', '600')
+    await image.scrollIntoViewIfNeeded()
+    await imageRequest
+
+    const before = await page.getByRole('heading', { name: 'After image', exact: true })
+      .evaluate(element => element.getBoundingClientRect().top)
+    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).complete)).toBe(false)
+    await expect.poll(() => image.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(0)
+
+    releaseImage()
+    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1200)
+    const after = await page.getByRole('heading', { name: 'After image', exact: true })
+      .evaluate(element => element.getBoundingClientRect().top)
+    expect(Math.abs(after - before)).toBeLessThanOrEqual(1)
+  } finally {
+    releaseImage()
+  }
+})
+
 test('readers can apply a tag from the middle of a long blog list', async ({ page, isMobile }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const posts = Array.from({ length: 24 }, (_, i) => ({

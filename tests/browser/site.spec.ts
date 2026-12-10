@@ -18,7 +18,7 @@ async function waitForNestReady(page: Page) {
     && document.querySelector('.nest-stage')?.getAttribute('aria-busy') === 'false', undefined, { timeout: 40000, polling: 100 })
 }
 
-for (const route of ['/', '/tangwz', '/lixq', '/blog', '/love', '/guestbook', '/about', '/todos', '/admin', '/admin/love', '/unknown-check']) {
+for (const route of ['/', '/tangwz', '/lixq', '/blog', '/love', '/guestbook', '/about', '/todos', '/trips', '/memories', '/admin', '/admin/love', '/unknown-check']) {
   test(`accessible and usable ${route}`, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -47,6 +47,9 @@ test('article metadata and not-found state survive SPA navigation', async ({ pag
   await waitForPageReady(page, '/blog/qa-article')
   await expect(page).toHaveTitle('QA article · Blog')
   await expect(page.locator('meta[property="og:description"]')).toHaveAttribute('content', 'Unique article summary')
+  const articleViolations = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations
+  expect(articleViolations.map(({ id, impact, nodes }) => ({ id, impact, selectors: nodes.map((node) => node.target) }))).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await page.getByRole('link', { name: '共同主页', exact: true }).click()
   await waitForPageReady(page, '/')
   await expect(page).toHaveTitle('Tangwz & Lixq')
