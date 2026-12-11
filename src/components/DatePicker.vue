@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-
-let datePickerUid = 0
+import { computed, ref, useId } from 'vue'
 
 /**
  * 站内统一日期控件：原生 date input 的显示格式改不了（浏览器按区域显示 2026/10/26），
@@ -12,7 +10,7 @@ const props = defineProps<{ modelValue: string; placeholder?: string; id?: strin
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
 
 const inputRef = ref<HTMLInputElement>()
-const inputId = props.id ?? `date-picker-${++datePickerUid}`
+const inputId = props.id ?? `date-picker-${useId()}`
 const inputLabel = computed(() => props.label || props.placeholder || '选择日期')
 
 const display = computed(() => {

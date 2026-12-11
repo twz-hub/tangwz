@@ -128,6 +128,96 @@ test('typography changes remeasure while preserving the anchor and recover from 
   assert.equal(events.at(-1)[2], 237)
 })
 
+for (const [field, className, entry] of [
+  ['title', 'reader-title', { title: 'T', content: '', photos: [] }],
+  ['content', 'reading-content', { title: '', content: 'B', photos: [] }],
+  ['caption', 'reader-caption reader-caption-continuation', { title: '', content: '', photos: [{ id: 'photo', dataUrl: '[image omitted]', caption: 'C' }] }],
+]) {
+  test(`a measured ${field} glyph that cannot fit reports insufficient space and recovers after resizing`, async () => {
+    const { state } = reader(false, true, { entry: { ...entry, entry_date: '' } })
+    const probe = state.probe.value
+    const measureHeight = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(probe), 'scrollHeight').get
+    Object.defineProperty(probe, 'scrollHeight', {
+      get() { return this.children.some(child => child.className === className) ? 200 : measureHeight.call(this) },
+    })
+    await state.paginate()
+    assert.equal(state.layoutError.value, true, 'A measured overflow must not become a clipped paper page')
+    assert.equal(state.pages.value.length, 0)
+    assert.equal(probe.children.length, 0, 'The failed measurement must be cleared')
+
+    state.pageArea.value.clientHeight = 250
+    await state.paginate()
+    assert.equal(state.layoutError.value, false)
+    assert.equal(state.pages.value.map(page => page[field]).join(''), field === 'caption' ? entry.photos[0].caption : entry[field])
+  })
+}
+
+test('a measured overflow retains the saved anchor until the reader can paginate again', async () => {
+  const content = '文'.repeat(500)
+  const { state, events } = reader(true, true, { initialOffset: 237, entry: { title: '章', content, photos: [], entry_date: '' } })
+  await state.paginate()
+  assert.equal(events.at(-1)[2], 237)
+  const savedReports = events.length
+  const probe = state.probe.value
+  const measureHeight = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(probe), 'scrollHeight').get
+  Object.defineProperty(probe, 'scrollHeight', {
+    get() { return this.children.some(child => child.className === 'reading-content') ? 200 : measureHeight.call(this) },
+  })
+  await state.paginate()
+  assert.equal(state.layoutError.value, true)
+  assert.equal(state.pages.value.length, 0)
+  assert.equal(events.length, savedReports, 'A failed layout must not overwrite the bookmark')
+  state.turn(1)
+  assert.equal(events.length, savedReports, 'Page input while layout is unavailable must not overwrite the bookmark')
+
+  state.pageArea.value.clientHeight = 250
+  await state.paginate()
+  assert.equal(state.layoutError.value, false)
+  assert.equal(events.at(-1)[2], 237)
+  const visible = state.visiblePages.value.filter(Boolean)
+  assert.ok(visible[0].contentOffset <= 237 && visible.at(-1).contentOffset + Array.from(visible.at(-1).content).length > 237)
+  assert.equal(state.pages.value.map(page => page.content).join(''), content)
+})
+
+test('metadata and a title may occupy separate pages before the body without reporting an overflow', async () => {
+  const { state } = reader(false, true, { entry: { title: 'T', content: 'B', photos: [], entry_date: '2026-12-11' } })
+  Object.defineProperty(state.probe.value, 'scrollHeight', {
+    get() { return this.children.reduce((height, child) => height + ({ 'reader-meta': 80, 'reader-title': 50, 'reading-content': 70 }[child.className] ?? 0), 0) },
+  })
+  await state.paginate()
+  assert.equal(state.layoutError.value, false)
+  assert.deepEqual(Array.from(state.pages.value, page => ({ first: page.first, title: page.title, content: page.content })), [
+    { first: true, title: '', content: '' },
+    { first: false, title: 'T', content: '' },
+    { first: false, title: '', content: 'B' },
+  ])
+})
+
+for (const [kind, entry] of [
+  ['text', { title: 'T', content: 'B', photos: [] }],
+  ['empty', { title: '', content: '', photos: [] }],
+  ['photo-only', { title: '', content: '', photos: [{ id: 'photo', dataUrl: '[image omitted]', caption: '' }] }],
+]) {
+  test(`the first ${kind} page reports oversized metadata and recovers after resizing`, async () => {
+    const authorLabel = 'Long author label'.repeat(10)
+    const { state, events } = reader(false, true, { authorLabel, entry: { ...entry, entry_date: '' } })
+    await state.paginate()
+    assert.equal(state.layoutError.value, true, 'The first page metadata must fit even when the rest of the entry is empty')
+    assert.equal(state.pages.value.length, 0)
+    assert.equal(state.probe.value.children.length, 0)
+    assert.deepEqual(events, [], 'An unavailable first layout must not report a new bookmark')
+
+    state.pageArea.value.clientHeight = 250
+    await state.paginate()
+    assert.equal(state.layoutError.value, false)
+    assert.equal(state.pages.value[0].first, true)
+    assert.equal(state.pages.value.map(page => page.title).join(''), entry.title)
+    assert.equal(state.pages.value.map(page => page.content).join(''), entry.content)
+    assert.equal(state.pages.value.filter(page => page.photoIndex !== undefined).length, entry.photos.length)
+    assert.equal(events.at(-1)[0], 'position')
+  })
+}
+
 test('reflow keeps a private journal at the start of its body after a multi-page title', async () => {
   const { state } = reader(false, true, { initialPage: 2, entry: { title: '题'.repeat(196), content: '文'.repeat(200), photos: [], entry_date: '' } })
   await state.paginate()

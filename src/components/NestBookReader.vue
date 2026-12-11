@@ -213,15 +213,26 @@ async function paginate(request = paginationRequest): Promise<void> {
     const page = blankPage(result.length === 0)
     page.titleOffset = titleOffset
     page.contentOffset = contentOffset
+    if (page.first && !measureText(page, height)) {
+      layoutError.value = true
+      pages.value = []
+      probe.value.replaceChildren()
+      return
+    }
     if (titleOffset < title.length) {
       const length = fittingPrefix(title, titleOffset, (value) => measureText({ ...page, title: value }, height))
       if (!length && page.first) {
         result.push(page)
         continue
       }
-      const count = Math.max(1, length)
-      page.title = title.slice(titleOffset, titleOffset + count).join('')
-      titleOffset += count
+      if (!length) {
+        layoutError.value = true
+        pages.value = []
+        probe.value.replaceChildren()
+        return
+      }
+      page.title = title.slice(titleOffset, titleOffset + length).join('')
+      titleOffset += length
     }
     if (titleOffset === title.length && contentOffset < content.length) {
       const length = fittingPrefix(content, contentOffset, (value) => measureText({ ...page, content: value }, height))
@@ -229,7 +240,10 @@ async function paginate(request = paginationRequest): Promise<void> {
         page.content = content.slice(contentOffset, contentOffset + length).join('')
         contentOffset += length
       } else if (!page.title && !page.first) {
-        page.content = content[contentOffset++] ?? ''
+        layoutError.value = true
+        pages.value = []
+        probe.value.replaceChildren()
+        return
       }
     }
     result.push(page)
@@ -262,7 +276,13 @@ async function paginate(request = paginationRequest): Promise<void> {
     result.push(photoPage)
     while (captionLength < caption.length) {
       const page = { ...blankPage(), photoIndex, captionOnly: true, contentOffset, titleOffset, captionOffset: captionLength }
-      const length = Math.max(1, fittingPrefix(caption, captionLength, (value) => measureText({ ...page, caption: value }, height)))
+      const length = fittingPrefix(caption, captionLength, (value) => measureText({ ...page, caption: value }, height))
+      if (!length) {
+        layoutError.value = true
+        pages.value = []
+        probe.value.replaceChildren()
+        return
+      }
       page.caption = caption.slice(captionLength, captionLength + length).join('')
       captionLength += length
       result.push(page)

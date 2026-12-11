@@ -200,6 +200,58 @@ test('importing a preparation item is atomic and idempotent across both authors'
   assert.equal((await request(`/trips/${trip.id}/todos`, { method: 'POST', body: { item_id: 'packing-1' } })).status, 400)
 })
 
+test('an already imported preparation item returns a trip version that includes the import', async (t) => {
+  const { request, createTrip, sqlite, DB } = fixture(t)
+  const trip = await createTrip()
+  let signalSnapshot
+  const snapshotRead = new Promise((resolve) => { signalSnapshot = resolve })
+  let releaseSnapshot
+  const snapshotGate = new Promise((resolve) => { releaseSnapshot = resolve })
+  t.after(() => releaseSnapshot())
+  const prepare = DB.prepare.bind(DB)
+  let holdNextTripRead = true
+  t.mock.method(DB, 'prepare', (sql) => {
+    const statement = prepare(sql)
+    if (holdNextTripRead && sql === 'SELECT * FROM couple_trips WHERE id = ?1') {
+      holdNextTripRead = false
+      const first = statement.first.bind(statement)
+      statement.first = async () => {
+        const snapshot = await first()
+        signalSnapshot()
+        await snapshotGate
+        return snapshot
+      }
+    }
+    return statement
+  })
+
+  const delayedImport = request(`/trips/${trip.id}/todos`, {
+    method: 'POST', author: 'lixq', body: { item_id: 'packing-1', version: trip.version },
+  })
+  await snapshotRead
+  const firstImport = await request(`/trips/${trip.id}/todos`, {
+    method: 'POST', body: { item_id: 'packing-1', version: trip.version },
+  })
+  assert.equal(firstImport.status, 200)
+  const imported = await firstImport.json()
+  assert.equal(imported.trip.version, 2)
+  releaseSnapshot()
+
+  const retry = await delayedImport
+  assert.equal(retry.status, 200)
+  const replay = await retry.json()
+  assert.equal(replay.alreadyImported, true)
+  assert.equal(replay.todo_id, imported.todo_id)
+  assert.equal(replay.trip.checklist[0].todo_id, imported.todo_id)
+  assert.equal(replay.trip.version, imported.trip.version)
+  assert.equal(sqlite.prepare('SELECT count(*) n FROM couple_todos').get().n, 1)
+  const save = await request(`/trips/${trip.id}`, {
+    method: 'PUT', author: 'lixq', body: { ...tripInput({ title: 'Ready for our trip' }), version: replay.trip.version },
+  })
+  assert.equal(save.status, 200)
+  assert.equal((await save.json()).trip.version, 3)
+})
+
 test('competing imports create one todo and failed link creation rolls back every row', async (t) => {
   const { request, createTrip, sqlite } = fixture(t)
   const trip = await createTrip()

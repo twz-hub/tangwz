@@ -17,7 +17,7 @@ class HttpError extends Error {
   constructor(status) { super('Synthetic request failed'); this.status = status }
 }
 
-function fixture(api = {}) {
+function fixture(api = {}, { confirm = () => true } = {}) {
   const storage = new Map()
   const module = { exports: {} }
   const travel = {
@@ -39,8 +39,8 @@ function fixture(api = {}) {
   vm.runInNewContext(compiled, {
     module, exports: module.exports,
     require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
-    window: { confirm: () => true, addEventListener() {}, removeEventListener() {} },
-    document: { getElementById: () => null }, AbortController, crypto, console,
+    window: { confirm, addEventListener() {}, removeEventListener() {} },
+    document: { getElementById: () => null }, AbortController, crypto, console, Error,
   })
   const state = module.exports.default.setup({}, { expose() {} })
   return { state, storage }
@@ -149,3 +149,77 @@ for (const kind of ['Trips', 'Places']) {
     assert.equal(state.busy.value, false)
   })
 }
+
+test('deleting a trip with an archive draft can be cancelled without losing the draft', async () => {
+  let deletions = 0, confirmations = 0
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [trip(1), trip(2)], hasMore: false }),
+    deleteTrip: async () => { deletions++ },
+  }, { confirm: () => { confirmations++; return false } })
+  await state.login('tangwz')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'A memory belonging to trip 1'
+  state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Keep this caption' }]
+  state.deleteTarget.value = 'trip'
+
+  await state.removeSelected()
+
+  assert.equal(confirmations, 1)
+  assert.equal(deletions, 0)
+  assert.equal(state.selectedTrip.value.id, 1)
+  assert.equal(state.archiveContent.value, 'A memory belonging to trip 1')
+  assert.equal(state.archivePhotos.value[0].caption, 'Keep this caption')
+  assert.equal(state.archiveOpen.value, true)
+  assert.equal(state.busy.value, false)
+})
+
+test('a successful trip deletion clears its archive draft before another trip becomes selected', async () => {
+  let reads = 0, confirmations = 0
+  const archives = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips: ++reads === 1 ? [trip(1), trip(2)] : [trip(2)], hasMore: false }),
+    deleteTrip: async () => {},
+    archiveTripJournal: async (_token, id, input) => {
+      archives.push({ id, content: input.content, photos: [...input.photos] })
+      return { trip: { ...trip(id), journal_id: 10 }, alreadyArchived: false }
+    },
+  }, { confirm: () => { confirmations++; return true } })
+  await state.login('tangwz')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'A memory belonging only to trip 1'
+  state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Trip 1 photo' }]
+  state.deleteTarget.value = 'trip'
+
+  await state.removeSelected()
+
+  assert.equal(confirmations, 1)
+  assert.equal(state.selectedTrip.value.id, 2)
+  assert.equal(state.archiveOpen.value, false)
+  assert.equal(state.archiveContent.value, '')
+  assert.equal(state.archivePhotos.value.length, 0)
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'A separate memory for trip 2'
+  await state.archiveTrip()
+  assert.deepEqual(archives, [{ id: 2, content: 'A separate memory for trip 2', photos: [] }])
+})
+
+test('a failed trip deletion leaves its archive draft attached to the original trip', async () => {
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [trip(1), trip(2)], hasMore: false }),
+    deleteTrip: async () => { throw new Error('Synthetic deletion failed') },
+  })
+  await state.login('tangwz')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'Retain this draft after a failed deletion'
+  state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Keep this photo' }]
+  state.deleteTarget.value = 'trip'
+
+  await state.removeSelected()
+
+  assert.equal(state.selectedTrip.value.id, 1)
+  assert.equal(state.archiveOpen.value, true)
+  assert.equal(state.archiveContent.value, 'Retain this draft after a failed deletion')
+  assert.equal(state.archivePhotos.value[0].caption, 'Keep this photo')
+  assert.match(state.error.value, /Synthetic deletion failed/)
+  assert.equal(state.busy.value, false)
+})

@@ -629,6 +629,55 @@ test('sitemap includes public pages and published articles without private route
   assert.ok(!xml.includes('/admin'))
 })
 
+test('sitemap HEAD populates the GET cache with the full XML but returns no body', async (t) => {
+  const { request, sqlite, env } = fixture(t)
+  seedPost(sqlite, 'head-first-article')
+  const stored = new Map()
+  t.mock.method(caches.default, 'match', async (key) => stored.get(key.url)?.clone())
+  t.mock.method(caches.default, 'put', async (key, response) => {
+    assert.equal(key.method, 'GET')
+    stored.set(key.url, response.clone())
+  })
+
+  const head = await request('/sitemap.xml?first=head', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(head.headers.get('Content-Type'), 'application/xml; charset=utf-8')
+  assert.equal(head.headers.get('Cache-Control'), 'public, max-age=300')
+  assert.equal(head.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.equal(await head.text(), '')
+
+  env.DB = { prepare() { throw new Error('GET must reuse the sitemap cached by HEAD') } }
+  const get = await request('/sitemap.xml?then=get')
+  assert.equal(get.status, 200)
+  assert.deepEqual([...get.headers], [...head.headers])
+  assert.match(await get.text(), /\/blog\/head-first-article<\/loc>/)
+  assert.equal(stored.size, 1)
+})
+
+test('sitemap HEAD strips a cached GET body while preserving its status and headers', async (t) => {
+  const { request, env } = fixture(t)
+  env.DB = { prepare() { throw new Error('HEAD must reuse the cached sitemap') } }
+  const cached = new Response('<urlset><url>cached</url></urlset>', {
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+      ETag: '"cached-sitemap"',
+    },
+  })
+  t.mock.method(caches.default, 'match', async (key) => {
+    assert.equal(key.url, 'https://api.test/sitemap.xml')
+    assert.equal(key.method, 'GET')
+    return cached.clone()
+  })
+  t.mock.method(caches.default, 'put', async () => assert.fail('A cache hit must not be rewritten'))
+
+  const response = await request('/sitemap.xml?cached=1', { method: 'HEAD' })
+  assert.equal(response.status, cached.status)
+  assert.deepEqual([...response.headers], [...cached.headers])
+  assert.equal(await response.text(), '')
+})
+
 test('sitemap failures use the normal error envelope', async (t) => {
   const { request, env } = fixture(t)
   const original = console.error

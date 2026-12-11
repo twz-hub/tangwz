@@ -505,10 +505,10 @@ export default {
       return await receiveTelemetry(request, env.ALLOWED_ORIGINS ?? '', env.TELEMETRY_LIMITER)
     }
     // ---------- sitemap.xml：静态路由 + 已发布文章（SEO，边缘缓存 5 分钟） ----------
-    if (path === '/sitemap.xml' && request.method === 'GET') {
+    if (path === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
       const cacheKey = new Request(`${url.origin}/sitemap.xml`, { method: 'GET' })
       const cached = await caches.default.match(cacheKey)
-      if (cached) return cached
+      if (cached) return request.method === 'HEAD' ? new Response(null, cached) : cached
 
       const { results } = await env.DB.prepare(
         `SELECT slug, updated_at FROM posts WHERE status = 'published' ORDER BY updated_at DESC LIMIT 500`,
@@ -535,7 +535,7 @@ export default {
         },
       })
       ctx?.waitUntil(caches.default.put(cacheKey, response.clone()))
-      return response
+      return request.method === 'HEAD' ? new Response(null, response) : response
     }
 
       if (request.method === 'OPTIONS') {

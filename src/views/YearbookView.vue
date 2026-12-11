@@ -493,12 +493,12 @@ h1 { margin: 0; color: var(--text-strong); font-size: 30px; line-height: 1.45; f
 .preview-actions h2 { flex: 1 1 200px; }
 .yearbook-paper { max-width: 860px; margin: 25px auto 0; padding: 45px 55px; background: #fbfdfb; color: #294137; }
 .yearbook-cover { padding: 38px 0 45px; border-bottom: 2px solid #60887b; }
-.yearbook-cover p { margin: 0 0 15px; color: #657c6e; font-size: 14px; }
+.yearbook-cover p { margin: 0 0 15px; color: #526c5c; font-size: 14px; }
 .yearbook-cover h3 { margin: 0 0 25px; font: 30px/1.7 Georgia, 'Songti SC', SimSun, serif; overflow-wrap: anywhere; }
-.yearbook-cover small { color: #79877d; font-size: 11px; }
+.yearbook-cover small { color: #5b705f; font-size: 11px; }
 .yearbook-memory { padding: 30px 0; border-bottom: 1px solid #d3ddd6; }
 .yearbook-memory:last-child { border-bottom: 0; }
-.yearbook-memory-meta { display: flex; flex-wrap: wrap; gap: 6px 13px; margin: 0 0 13px; font-size: 11px; color: #708271; }
+.yearbook-memory-meta { display: flex; flex-wrap: wrap; gap: 6px 13px; margin: 0 0 13px; font-size: 11px; color: #536e57; }
 .yearbook-memory h3 { margin: 0 0 15px; color: #2e4738; font: 23px/1.65 Georgia, 'Songti SC', SimSun, serif; overflow-wrap: anywhere; }
 .yearbook-memory-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #3b4e3f; font: 15px/2 Georgia, 'Songti SC', SimSun, serif; }
 .yearbook-memory-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 22px 16px; margin: 24px 0 0; }

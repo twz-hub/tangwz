@@ -1,8 +1,34 @@
 # Project TODO
 
-Status checked: 2026-12-08 (Asia/Shanghai)
+Status checked: 2026-12-12 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## GitHub Source Sync Preflight (2026-12-12)
+
+- [x] Review both repair batches independently and rerun `npm run check`: 402/402 Node tests, Worker/Functions/frontend types, production build, 57 asset references with no missing/orphaned files, and all performance budgets pass. The yearbook browser spec passes standalone TypeScript checking; `npm audit` reports zero known vulnerabilities. Evidence: `output/github-upload-20261212/`.
+- [x] Remove two credential literals from one historical TODO entry. The removed values matched local configuration; no production authentication check or credential rotation was performed. No other tracked file contains those local credential values. Git history remains unchanged, so the repository must stay private.
+- [x] Verify authenticated GitHub access and confirm through the API that `twz-hub/tangwz` is private, writable and uses `main` as its default branch. The remote main before this batch is `1500794`.
+- Upload scope: the two repair batches, their tests and documentation target the existing private repository. Preserve the 58 pre-existing untracked screenshots and the incorrect `worker/migrations/0005_auth_rate_limit.sql` draft locally. No production deployment, migration/data write or Cloudflare configuration change is included. Earlier local-acceptance boundaries below describe their state before this source-sync instruction.
+
+## Project Review Round Two (2026-12-12, Local Only)
+
+- [x] Return a trip version that includes a concurrently imported preparation item. A delayed request previously returned the new todo link with stale v1; it now reads the trip again on the already-imported path. The SQLite regression first failed, then verified one todo, unchanged ownership, returned v2 and successful follow-up saving to v3.
+- [x] Stop creating clipped reading pages when measured metadata, title, body text or photo captions cannot fit. Eight new reader regressions cover failed measurements, text/empty/photo-only first pages, recovery, retained Unicode bookmarks and valid metadata/title-only pages. Six failure cases first reproduced the former behavior; valid page splitting remains available.
+- [x] Improve yearbook preview and offline-export small-text contrast. Ego first reported nine preview nodes at 3.68–4.40:1; final preview checks at 1440x900, 320x568 and 812x375 have zero Axe violations or overflow. The downloaded two-record synthetic HTML contains only selected records; its measured text contrast is at least 4.58:1. Add an accessibility assertion after preview creation to the existing browser spec.
+- [x] Final `npm run check` passes: 402/402 Node tests, Worker/Functions/frontend types, production build, 57 public asset references with no missing/orphaned files, and all performance budgets. Source diff checks pass. The updated yearbook browser spec passes standalone TypeScript checking; the Playwright spec itself was not run.
+- [x] Ego targeted reading acceptance verifies measured insufficient space and resize recovery without changing the bookmark; normal reading at desktop, narrow portrait and landscape has no clipped text or Axe violations. A long-author metadata case also recovers. Animated page turns, reading frame suspension and resumption, focus/scroll/inert cleanup, six nonblank courtyard/room views, zoom ratio 0.9/reset, TV/lamp, native pinch without book activation and SPA scene disposal pass. Evidence: `output/review-round2-20261212/`; review JPEGs decoded below 750,000 bytes. TaskSpace 38 closed. No complete headless suite, visual-baseline update or physical-device test was performed.
+- Boundary at local acceptance: no commit, push, deployment, production migration/data write or Cloudflare configuration change. The source is now included in the GitHub sync scope above. Existing screenshots and the incorrect untracked `worker/migrations/0005_auth_rate_limit.sql` remain untouched. The status-cache and rate-limit retention follow-ups remain open.
+
+## Project Review Fixes (2026-12-12, Local Only)
+
+- [x] Give each DatePicker instance a unique Vue-generated ID while preserving explicit IDs, labels and values. The new regression first reproduced duplicate IDs; the browser verified three independent fields in the trip editor.
+- [x] Keep an unsaved travel archive attached to its original trip when deletion is cancelled or fails; after successful deletion, clear the archive before selecting another trip. Three new regressions and the synthetic browser cancel/confirm flow pass without real API writes.
+- [x] Execute outdoor Nest interactions after a synchronous reduced-motion exit from the room. Six actions leave no pending interaction; normal camera transitions still defer the action until arrival and execute it once. Two new regressions cover both paths.
+- [x] Support Worker sitemap HEAD requests from Pages with the GET status/headers and no body; retain complete XML in the shared GET cache on cold and warm HEAD requests. Both new Worker regressions first failed with 404 and now pass; related Worker/Pages tests pass.
+- [x] Final `npm run check` passes: 393/393 Node tests, Worker/Functions/frontend types, production build, 57 asset references with no missing/orphaned files, and all performance budgets. The eight new regressions first reproduced the four old defects. Full output: `output/review-20261212/check.log`.
+- [x] Ego dev-source acceptance passes: all 14 public/locked/error routes at both 1440x900 and 320x568 have no observed page exceptions, unexpected fixture requests, duplicate IDs, horizontal overflow or Axe violations. The trip editor keeps date values independent, and native cancel/confirm deletion preserves or clears its synthetic archive correctly. Nest courtyard/overview at 1440x900, 320x568 and 812x375 have nonblank WebGL pixels and inspected screenshots; reduced-motion actions, ordinary camera transitions, zoom ratio 0.9/reset, TV/lamp, native pinch without opening a book, frame advancement and disposal after SPA navigation pass. Evidence: `output/review-20261212/`; review JPEGs were decoded and below 750,000 bytes. TaskSpace 35 closed. No full Playwright suite, visual baseline update or physical-device verification was performed.
+- Boundary at local acceptance: no commit, push, deployment, production migration/data write or Cloudflare rule change. The source is now included in the GitHub sync scope above. Preserve the pre-existing untracked visual screenshots and incorrect `worker/migrations/0005_auth_rate_limit.sql` draft.
 
 ## Deep Optimization Batch (2026-12-07 to 2026-12-08, Local Only)
 
@@ -302,7 +328,7 @@ Shared project backlog. Agents should update this file when an item is completed
 
 - [x] 修复手机小窝"方向键+转向一起用屏幕乱抖"（2026-11-16 用户报告）。
   - Evidence 2026-11-16: ego+CDP 手机视口（375×812）合成触点逐帧采样定位——摇杆+单指环顾本身平滑（桌面与 CPU 6× 降速均验证），但**第二个画布触点**会触发两个叠加缺陷：OrbitControls 双指 DOLLY_ROTATE（旋转轴=两指中点，实测 5s 内 49 次 yaw 翻转）+ 其 pointermove 监听不按 pointerId 过滤（静止指 1+拖动指 2 的决定性实验中 yaw span 6.2 rad——只拦 pointerdown 无效）。修复：漫游模式单触点环顾守卫（`scene.ts`，OrbitControls 构造前注册捕获监听，首个画布触点独占 down+move，其余 `stopImmediatePropagation`；applyView 重置所有权、dispose 清理）。复验：决定性实验 yaw span **0.0000**；单指环顾（约 43°）、行走（2.9 单位）、摇杆+环顾组合、庭院双指缩放（位移 2.47）全部正常；check 129 项全绿；ego 六机位视觉回归 0.00%–1.70%。
-- [x] 情侣口令改为用户自选好记值（040610/040801）并补认证硬限频（2026-11-16 用户要求）。
+- [x] 依用户要求调整情侣口令并补认证硬限频（2026-11-16；口令值仅通过机密配置管理）。
   - Evidence 2026-11-16: 三口令于 11-15 因云端历史泄漏轮换为随机值（旧值实测 401），用户要求换回好记口令。`wrangler secret put` + `.dev.vars` 同步更新；线上验证 couple/check 归属正确（tangwz/lixq）。**6 位数值口令可被枚举，需硬限频补偿**——实测 wrangler `ratelimits` 绑定在本环境不计数（telemetry 14 连发零 429），改走 D1 原子计数（迁移 `0005_rate_limit.sql`，rate_limit 表：auth 30/min/IP、telemetry 10/min/IP，单条 UPSERT 与留言板频控同款）。生产验证：32 连发 authed 30×200+2×429、遥测 12 连发 10×204+2×429，精确到个位；130 测试全绿（新增限频测试）；Worker 版本 `b4e30022`。
 
 ## Nest Bookshelf (2026-11-19)
@@ -399,5 +425,5 @@ Shared project backlog. Agents should update this file when an item is completed
 ## Notes
 
 - Production migration, data writes, deployment, and Cloudflare DNS/rules changes are not authorized by this backlog alone.（2026-11-11 的部署与 0004 迁移应用由用户即时指令"没问题的话上线吧"授权）
-- The current repository has no configured Git remote, so changes in this checkout are not automatically visible in isolated worktrees or remote agents until committed or otherwise shared.
-- 云端历史里存在旧口令字样（轮换前已入库）；仓库保持私有，若未来推远端需先清历史或再次轮换口令。
+- The repository has `origin` at the private GitHub repository `twz-hub/tangwz`; main was `1500794` before the 2026-12-12 review sync. Check the remote commit to determine the uploaded revision; a GitHub upload does not establish production deployment.
+- Git 历史曾包含明文口令；本次仅脱敏当前文档，未改写历史、未轮换生产口令，也未验证历史值是否失效。仓库须保持私有。

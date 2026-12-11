@@ -64,6 +64,7 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - `POST /api/guestbook` 仅接受 `Content-Type: application/json`（可带 `charset`），其他媒体类型返回 415，避免外站用浏览器简单请求借访客 IP 静默发留言；正常匿名 JSON 留言保持开放。
 - 带 Authorization 的 API 请求按 IP 每分钟最多 30 次，遥测独立为 10 次；D1 原子计数到上限后不再更新，同一运行实例对已拒绝 IP 在当前分钟内做最多 2048 条的有界短路缓存。缓存仅减少重复查询，跨实例安全仍由 D1 保证，不能替代边缘防护。
 - `GET /api/status` 的公开数据共用 30 秒缓存，不按 Origin 或查询参数拆分条目；每次响应独立计算 CORS，不把其他来源的允许头带给当前来源。
+- `GET /sitemap.xml` 与 `HEAD /sitemap.xml` 提供公开页面和已发布文章的站点地图，共用 5 分钟缓存且忽略查询参数。HEAD 保留 GET 的状态与响应头、不返回正文；首次 HEAD 仍缓存完整 XML，后续 GET 不会命中空正文。
 - 天气缓存 30 分钟并自动刷新；隐藏标签页暂停视频与定时轮询。系统设置请求合并并发加载，旧请求不会覆盖刚保存的值。所有请求统一通过 `fetchJson` 处理超时、取消与 HTTP 错误。
 
 ## 小窝书架
@@ -74,6 +75,8 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 
 打开册子先看到封面，翻开后是扉页与目录。正文按实际纸页大小自动分页，桌面左右对页、手机单页，可用箭头、键盘或滑动翻页；照片以完整比例夹在纸页内，编辑也在纸面上完成。开启“减少动态效果”时直接切页。
 
+如果实测纸面连元信息或一个标题、正文、照片说明字都放不下，阅读器会显示空间不足，保留书签；恢复足够空间后继续排版。
+
 保存成功后内容存入 D1，可跨设备阅读。未保存草稿仅在当前浏览器用明文 `localStorage` 暂存，锁上书架不会自动删除，不能作为加密存储或备份。每页最多 4 张照片，浏览器压成 JPEG，单张上限为 400,000 个 data URL 字符。
 
 已有本地库先运行 `npm run db:migrate:nest-journal:local`。生产 D1 迁移、Worker 和 Pages 均已上线。书架的使用、容量和接口见 [docs/NEST_JOURNAL.md](docs/NEST_JOURNAL.md)。生产版本、验证结果和回滚步骤见 [DEPLOYMENT_REVIEW.md](DEPLOYMENT_REVIEW.md)。
@@ -81,6 +84,8 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 ## 出行与年度回忆册
 
 情侣空间新增两个入口，使用现有情侣口令。行程由两人共同编辑，只能由创建者删除；足迹双方共读、各自维护。保存带版本号，冲突时保留当前输入。照片沿用本地压缩和统一图片查看器，不采集精确位置。
+
+准备事项重复导入仍只创建一条待办；并发请求命中已导入结果时会重新读取行程版本，避免新待办关联与旧版本号混合返回。回忆册预览和离线稿的日期、署名与记录数量使用可读的文字对比度。
 
 已有本地库运行 `npm run db:migrate:travel:local`，新库的 `db:init` 已包含结构。生产 `0007_couple_travel.sql`、Worker 和 Pages 已于北京时间 2026-11-21/22 发布并验收。接口与数据边界见 [docs/TRAVEL_AND_YEARBOOK.md](docs/TRAVEL_AND_YEARBOOK.md)，版本、备份及回滚目标见 [DEPLOYMENT_REVIEW.md](DEPLOYMENT_REVIEW.md)。
 

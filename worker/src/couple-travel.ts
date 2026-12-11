@@ -276,7 +276,11 @@ export async function receiveCoupleTravel(
         const item = (JSON.parse(current.checklist) as ChecklistItem[]).find((entry) => entry.id === item_id)
         if (!item) throw new TravelError('准备事项已经不在这个行程中', 404)
         const existing = await db.prepare('SELECT todo_id FROM couple_trip_todos WHERE trip_id = ?1 AND item_id = ?2').bind(id, item_id).first<{ todo_id: number }>()
-        if (existing) return reply({ trip: await serializeTripWithLinks(db, current), todo_id: existing.todo_id, alreadyImported: true })
+        if (existing) {
+          const updated = await db.prepare('SELECT * FROM couple_trips WHERE id = ?1').bind(id).first<TripRow>()
+          if (!updated) return reply({ error: '这段旅程已经不在了' }, 404)
+          return reply({ trip: await serializeTripWithLinks(db, updated), todo_id: existing.todo_id, alreadyImported: true })
+        }
         if (current.version !== expected) throw new TravelError('行程已有新修改，请重新打开后再操作', 409)
         const operation = crypto.randomUUID()
         const now = Date.now()

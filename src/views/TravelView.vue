@@ -276,11 +276,13 @@ async function savePlace(): Promise<void> {
 async function removeSelected(): Promise<void> {
   const trip = selectedTrip.value; const place = selectedPlace.value; const target = deleteTarget.value
   if (working.value || !target || target === 'trip' && !trip || target === 'place' && !place) return
+  if (target === 'trip' && !canDiscard()) return
   const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
   try {
     if (target === 'trip' && trip) {
       await deleteTrip(token.value, trip.id, trip.version)
       if (!alive || current !== generation) return
+      archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
       trips.value = trips.value.filter((old) => old.id !== trip.id); selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
       await loadTripList()
     } else if (place) {

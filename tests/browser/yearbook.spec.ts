@@ -136,6 +136,7 @@ test('builds a private yearbook only from explicitly loaded and selected memorie
   await expect(preview.locator('img')).toHaveCount(2)
   expect(await preview.locator('img').evaluateAll((images) => images.every((image) => image.getAttribute('src')?.startsWith('data:image/png;base64,')))).toBe(true)
   await expect(preview.locator('.yearbook-omitted')).toHaveText('1 张远程或不可嵌入的照片未纳入离线册。')
+  await expectAccessible(page)
   expect(api.remoteRequests).toEqual([])
 
   const downloaded = page.waitForEvent('download')

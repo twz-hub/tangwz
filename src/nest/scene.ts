@@ -566,6 +566,10 @@ activate(kind: NestInteraction): void {
       if (this.view !== 'far') {
         // 室内点户外物件：先走出房间到花园，落地后执行原交互（不再静默无反应）
         this.visit('garden')
+        if (!this.transition) {
+          this.activate(kind)
+          return
+        }
         this.pendingInteraction = kind
         this.feedback = '走出房间，来到院子里'
         this.feedbackTime = 2.8
