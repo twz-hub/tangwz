@@ -66,12 +66,12 @@ const readAloudPanel = shallowRef<Component>()
 const readAloudOpen = ref(false)
 const readAloudLoading = ref(false)
 const readAloudError = ref('')
-type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series'
+type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series' | 'sectionNav'
 const articleTool = ref<ArticleTool | null>(null)
 const articleToolLoading = ref(false)
 const articleToolError = ref('')
 const articleTools = shallowRef<Partial<Record<ArticleTool, Component>>>({})
-const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图', comments: '评论草稿', versions: '版本对比', offline: '下载离线阅读包', series: '系列导航' }
+const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图', comments: '评论草稿', versions: '版本对比', offline: '下载离线阅读包', series: '系列导航', sectionNav: '标题导航' }
 let articleToolRevision = 0
 async function toggleArticleTool(tool: ArticleTool): Promise<void> {
   const revision = ++articleToolRevision
@@ -757,12 +757,13 @@ const readMinutes = computed(() => {
         <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
         <section class="article-tool-entry" aria-label="更多阅读工具">
           <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
-            <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions', 'offline', 'series'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+            <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions', 'offline', 'series', 'sectionNav'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
           </div>
           <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
           <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
           <component v-if="articleTool === 'offline' && articleTools.offline" :is="articleTools.offline" :key="`${post.slug}:offline`" :slug="post.slug" :title="post.title" :content="post.content_md" :author="post.author" :created-at="post.created_at" @close="toggleArticleTool('offline')" />
           <component v-else-if="articleTool === 'series' && articleTools.series" :is="articleTools.series" :key="`${post.slug}:series`" :slug="post.slug" :title="post.title" :tags="post.tags" :created-at="post.created_at" :posts="seriesPosts" :loading="relatedLoading" :error="relatedError" />
+          <component v-else-if="articleTool === 'sectionNav' && articleTools.sectionNav" :is="articleTools.sectionNav" :key="`${post.slug}:sectionNav`" :headings="renderedArticle.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap" />
           <component v-else-if="articleTool && articleTools[articleTool]" :is="articleTools[articleTool]" :key="`${post.slug}:${articleTool}`" :slug="post.slug" :title="post.title" :body="markdownRef ?? null" :content="post.content_md" @navigate="navigateMindMap" @open="lightbox = null" />
         </section>
         <aside class="reading-memory" aria-label="本机阅读进度">

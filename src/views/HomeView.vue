@@ -348,6 +348,7 @@ onUnmounted(() => {
                       <p v-if="post.summary" class="article-summary">{{ post.summary }}</p>
                       <p class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
+                        <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
                         <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>
                       </p>
                     </div>
@@ -703,6 +704,13 @@ onUnmounted(() => {
 .article-meta > span {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.article-meta .article-current-profile {
+  padding: 0 5px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 999px;
+  color: var(--home-ink);
 }
 
 .article-meta time {

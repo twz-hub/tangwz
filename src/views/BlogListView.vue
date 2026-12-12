@@ -537,7 +537,7 @@ const selectedCollectionInfo = computed(() => {
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
-const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
+const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
@@ -550,9 +550,10 @@ const filteredPosts = computed(() => {
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
+    const author = authorName(post.author).toLowerCase()
     let entry = searchIndex.get(post)
-    if (!entry) {
-      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
+    if (!entry || entry.author !== author) {
+      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase(), author], author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
@@ -647,7 +648,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             class="search"
             type="search"
             :maxlength="HISTORY_TEXT_LIMIT"
-            placeholder="搜索标题、摘要或标签…"
+            placeholder="搜索标题、摘要、标签或作者…"
             aria-label="搜索文章"
             aria-describedby="blog-discovery-scope blog-search-keyboard-help"
             @keydown="onSearchKeydown"
@@ -899,7 +900,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   </div>
                   <p v-if="post.summary" class="post-summary"><BlogSearchHighlight :text="post.summary" :query="search" /></p>
                   <p class="post-meta">
-                    <span class="post-author">{{ authorName(post.author) }}</span>
+                    <span class="post-author"><BlogSearchHighlight :text="authorName(post.author)" :query="search" /></span>
                     <template v-if="formatDate(post.created_at)">
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span>{{ formatDate(post.created_at) }}</span>
