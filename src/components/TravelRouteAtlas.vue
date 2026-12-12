@@ -16,6 +16,38 @@ const emit = defineEmits<{
 }>()
 const gid = useId()
 const hoveredId = ref<number | null>(null)
+const zoom = ref(1)
+
+const zoomOrigin = computed(() => {
+  const target = activeNode.value
+  return target ? `${target.xPct}% ${target.yPct}%` : '50% 50%'
+})
+
+function setZoom(next: number): void {
+  zoom.value = Math.min(2, Math.max(1, Number(next.toFixed(2))))
+}
+
+function stepNode(delta: number): void {
+  const list = nodes.value
+  if (!list.length || props.disabled) return
+  const currentIdx = list.findIndex((n) => n.place.id === (props.selectedId ?? hoveredId.value))
+  const nextIdx = currentIdx === -1
+    ? (delta > 0 ? 0 : list.length - 1)
+    : (currentIdx + delta + list.length) % list.length
+  emit('select', list[nextIdx].place)
+}
+
+function onNodeKeydown(e: KeyboardEvent, index: number): void {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    const next = nodes.value[(index + 1) % nodes.value.length]
+    if (next) emit('select', next.place)
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const prev = nodes.value[(index - 1 + nodes.value.length) % nodes.value.length]
+    if (prev) emit('select', prev.place)
+  }
+}
 
 const stats = computed(() => {
   const cities = new Set<string>()
@@ -117,10 +149,16 @@ const stars = [
         <span>已打卡 <strong>{{ stats.stops }}</strong> 站</span>
         <span><strong>{{ stats.cities }}</strong> 座城市</span>
         <span><strong>{{ stats.photos }}</strong> 张照片</span>
+        <span v-if="nodes.length > 1" class="atlas-zoom" role="group" aria-label="地图缩放">
+          <button type="button" class="atlas-zoom-btn" :disabled="zoom <= 1" aria-label="缩小地图" @click="setZoom(zoom - 0.35)">−</button>
+          <button type="button" class="atlas-zoom-btn" :disabled="zoom === 1" aria-label="重置缩放" @click="setZoom(1)">{{ zoom === 1 ? '1×' : `${zoom.toFixed(1)}×` }}</button>
+          <button type="button" class="atlas-zoom-btn" :disabled="zoom >= 1.7" aria-label="放大地图" @click="setZoom(zoom + 0.35)">+</button>
+        </span>
       </div>
     </header>
 
     <div v-if="nodes.length" class="atlas-stage" :class="{ 'is-dense': nodes.length > 7 }">
+      <div class="atlas-canvas" :style="{ transform: `scale(${zoom})`, transformOrigin: zoomOrigin }">
       <svg class="atlas-svg" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient :id="`r-${gid}`" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -167,12 +205,14 @@ const stars = [
         @mouseleave="hoveredId = null"
         @focus="hoveredId = node.place.id"
         @blur="hoveredId = null"
+        @keydown="onNodeKeydown($event, index)"
       >
         <span class="atlas-dot" aria-hidden="true" />
         <span class="atlas-tag" aria-hidden="true">
           {{ nodes.length <= 4 ? node.place.name : node.place.city }}
         </span>
       </button>
+      </div>
     </div>
 
     <div v-else class="atlas-empty">
@@ -210,7 +250,11 @@ const stars = [
       </span>
       <span v-else>航线待点亮</span>
       <span class="atlas-hint">
-        {{ places.length !== allPlaces.length ? `筛选 ${places.length} / ${allPlaces.length} 站` : '点击星标打开那一站' }}
+        <template v-if="nodes.length > 1">
+          <button type="button" class="atlas-step-btn" :disabled="disabled" @click="stepNode(-1)">← 上一站</button>
+          <button type="button" class="atlas-step-btn" :disabled="disabled" @click="stepNode(1)">下一站 →</button>
+        </template>
+        <span v-else>{{ places.length !== allPlaces.length ? `筛选 ${places.length} / ${allPlaces.length} 站` : '点击星标打开那一站' }}</span>
       </span>
     </footer>
   </section>
@@ -233,6 +277,12 @@ const stars = [
 .atlas-metrics span { padding: 4px 10px; border-radius: 999px; background: rgba(139, 224, 196, 0.08); border: 1px solid rgba(139, 224, 196, 0.16); }
 .atlas-metrics strong { color: #eef5f0; font-weight: 600; }
 .atlas-stage { position: relative; width: 100%; height: 192px; margin: 12px 0 6px; border-radius: 12px; background: radial-gradient(circle at 50% 45%, rgba(85, 168, 139, 0.12), rgba(4, 12, 14, 0.38)); border: 1px solid rgba(190, 226, 210, 0.1); overflow: hidden; }
+.atlas-canvas { position: relative; width: 100%; height: 100%; transition: transform .25s ease; }
+.atlas-zoom { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.atlas-zoom-btn, .atlas-step-btn { padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(190, 226, 210, 0.22); background: rgba(139, 224, 196, 0.08); color: #eef5f0; font-size: 12px; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.atlas-zoom-btn:hover:not(:disabled), .atlas-step-btn:hover:not(:disabled) { background: rgba(139, 224, 196, 0.2); border-color: #8be0c4; }
+.atlas-zoom-btn:disabled, .atlas-step-btn:disabled { opacity: 0.4; cursor: default; }
+.atlas-zoom-btn:focus-visible, .atlas-step-btn:focus-visible { outline: 2px solid #a0dfca; outline-offset: 2px; }
 .atlas-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .atlas-node { position: absolute; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; transform: translate(-50%, -50%); display: grid; place-items: center; color: #eef5f0; z-index: 1; transition: transform .2s ease; }
 .atlas-node:hover:not(:disabled), .atlas-node:focus-visible, .atlas-node.is-active { z-index: 3; transform: translate(-50%, -50%) scale(1.08); }

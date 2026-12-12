@@ -157,11 +157,14 @@ const todayQuote = computed(() => {
 // ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
 const moments = ref<CoupleMoment[]>([])
 const photosOnly = ref(false)
+const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
-const visibleMoments = computed(() => photosOnly.value
-  ? moments.value.filter((moment) => moment.images?.length)
-  : moments.value)
+const visibleMoments = computed(() => moments.value.filter((moment) => {
+  if (photosOnly.value && !moment.images?.length) return false
+  if (authorFilter.value !== 'all' && moment.author.toLowerCase() !== authorFilter.value) return false
+  return true
+}))
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -457,11 +460,17 @@ function timeAgo(ts: number): string {
         <header class="feed-heading">
           <h2 class="moments-title">我们的动态</h2>
           <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
-            <button type="button" :aria-pressed="!photosOnly" @click="photosOnly = false">
+            <button type="button" :aria-pressed="authorFilter === 'all' && !photosOnly" @click="authorFilter = 'all'; photosOnly = false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10" /></svg>
               全部动态
             </button>
-            <button type="button" :aria-pressed="photosOnly" @click="photosOnly = true">
+            <button type="button" :aria-pressed="authorFilter === 'tangwz'" @click="authorFilter = authorFilter === 'tangwz' ? 'all' : 'tangwz'">
+              {{ names[0] }}
+            </button>
+            <button type="button" :aria-pressed="authorFilter === 'lixq'" @click="authorFilter = authorFilter === 'lixq' ? 'all' : 'lixq'">
+              {{ names[1] }}
+            </button>
+            <button type="button" :aria-pressed="photosOnly" @click="photosOnly = !photosOnly">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8" cy="9" r="1" /><path d="m4 17 4-4 3 3 5-6 5 6" /></svg>
               只看照片
             </button>

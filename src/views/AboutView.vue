@@ -9,6 +9,12 @@ import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Three.js', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
 
+const principles = [
+  { title: '隐私与克制', desc: '零第三方追踪与广告，照片与头像经本地压缩后直接存入自有数据库。' },
+  { title: '各自归属', desc: '双人各自口令与字段级权限隔离，共同空间里也保留彼此的独立表达。' },
+  { title: '离线可留存', desc: '年度回忆册支持导出独立单文件 HTML，不依赖线上服务也能随时翻阅。' },
+]
+
 const directory = [
   { name: 'Blog', desc: '文章、随笔与技术笔记', to: '/blog', icon: 'M4 5h16M4 12h16M4 19h10' },
   { name: '情侣空间', desc: '纪念日、心愿单与日常动态', to: '/love', icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z' },
@@ -120,6 +126,17 @@ const profiles = computed(() => [
         </p>
       </section>
 
+      <!-- 设计原则 -->
+      <section class="card glass enter" style="--d: 0.31s">
+        <h2 class="card-title">设计原则</h2>
+        <div class="principles-grid">
+          <div v-for="p in principles" :key="p.title" class="principle-item glass-chip">
+            <h3 class="principle-title">{{ p.title }}</h3>
+            <p class="principle-desc">{{ p.desc }}</p>
+          </div>
+        </div>
+      </section>
+
       <PageFooter class="enter" style="--d: 0.34s" />
     </main>
   </div>
@@ -143,6 +160,38 @@ const profiles = computed(() => [
   display: grid;
   gap: 20px;
   align-content: start;
+}
+
+.principles-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.principle-item {
+  padding: 14px;
+  border-radius: 14px;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.principle-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.principle-desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+@media (max-width: 640px) {
+  .principles-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .about-title {

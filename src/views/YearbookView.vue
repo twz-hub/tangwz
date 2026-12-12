@@ -59,6 +59,7 @@ const authError = ref('')
 const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
+const monthFilter = ref<'all' | string>('all')
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
 const previewHtml = ref('')
@@ -117,7 +118,21 @@ const sourceCounts = computed<Record<'all' | YearbookSource, number>>(() => {
   for (const entry of candidates.value) counts[entry.source]++
   return counts
 })
-const filteredCandidates = computed(() => sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value))
+const monthTimeline = computed(() => {
+  const map = new Map<string, number>()
+  const base = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
+  for (const entry of base) {
+    const m = entry.date.slice(5, 7)
+    if (m) map.set(m, (map.get(m) ?? 0) + 1)
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([month, count]) => ({ month, label: `${Number(month)}月`, count }))
+})
+const filteredCandidates = computed(() => {
+  const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
+  return monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+})
 const preview = computed(() => previewRecords.value.map((record) => {
   const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
   return { ...record, inlinePhotos, omittedPhotos: record.photos.length - inlinePhotos.length }
@@ -499,7 +514,11 @@ onBeforeUnmount(() => {
           <header class="yearbook-section-header"><h2 id="yearbook-picking-heading">留在这一册</h2><span>{{ selection.size }} / {{ YEARBOOK_SELECTION_LIMIT }}</span><button class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></header>
           <div v-if="anyLoaded" class="yb-filter-bar">
             <div class="yb-chips" role="group" aria-label="按来源筛选">
-              <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
+              <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
+            </div>
+            <div v-if="monthTimeline.length > 1" class="yb-chips" role="group" aria-label="月份时间线">
+              <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份</button>
+              <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
           </div>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { lixqConfig, tangwzConfig } from '@/config'
+import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
@@ -15,6 +15,15 @@ const quickLinks = [
 ]
 const siteSettings = useSiteSettings()
 const coupleProfile = useCoupleProfile()
+
+const daysTogether = computed(() => {
+  const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
+  const [y, m, d] = raw.split('-').map(Number)
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const sinceUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+})
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
@@ -46,6 +55,10 @@ const profiles = computed(() => [
           <path d="M6 13 C48 20 96 3 132 8 C166 12 196 6 214 11" pathLength="100" />
         </svg>
         <p class="sub">欢迎来到我们的小小角落</p>
+        <p class="hub-milestone" aria-label="相伴天数">
+          <span class="milestone-dot" aria-hidden="true"></span>
+          <span>在一起第 {{ daysTogether }} 天</span>
+        </p>
       </header>
 
       <div class="profiles">
@@ -190,6 +203,30 @@ const profiles = computed(() => [
   color: rgba(255, 255, 255, 0.76);
   letter-spacing: 0;
   text-shadow: 0 2px 10px rgba(2, 6, 23, 0.7);
+}
+
+.hub-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.milestone-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-2, #f472b6);
+  box-shadow: 0 0 8px rgba(244, 114, 182, 0.75);
 }
 
 .profiles {
