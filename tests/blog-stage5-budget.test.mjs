@@ -31,7 +31,6 @@ function preloadHarness(connection = {}) {
       if (id === '@/lib/site-metadata') return { pageMetadata: noop }
       if (id === '@/lib/seo') return { applyMetadata: noop }
       if (id.endsWith('.vue')) {
-        if (id === '@/views/HubView.vue') return {}
         calls.push(id)
         const failure = pending.get(id)
         if (failure) { pending.delete(id); throw failure }
@@ -47,17 +46,17 @@ async function settlePreload() {
   await new Promise(resolve => setImmediate(resolve))
 }
 
-test('public intent preload deduplicates both home identities and ignores private/external routes', async () => {
+test('public intent preload deduplicates personal homes and the lazy portal, ignoring private/external routes', async () => {
   const h = preloadHarness()
   for (const path of ['/tangwz', '/lixq', '/tangwz', '/', '/', '/admin', '/nest', 'https://other.test/blog']) h.preload(path)
   await settlePreload()
-  assert.deepEqual(h.calls, ['@/views/HomeView.vue'])
+  assert.deepEqual(h.calls, ['@/views/HomeView.vue', '@/views/HubView.vue'])
 })
 
 test('intent preload respects connection limits and allows retry after a failed chunk', async () => {
   for (const connection of [{ saveData: true }, { effectiveType: '2g' }, { effectiveType: 'slow-2g' }]) {
     const h = preloadHarness(connection)
-    h.preload('/blog')
+    for (const path of ['/', '/tangwz', '/lixq', '/blog']) h.preload(path)
     await settlePreload()
     assert.equal(h.calls.length, 0)
   }
@@ -68,6 +67,14 @@ test('intent preload respects connection limits and allows retry after a failed 
   h.preload('/lixq')
   await settlePreload()
   assert.deepEqual(h.calls, ['@/views/HomeView.vue', '@/views/HomeView.vue'])
+
+  h.pending.set('@/views/HubView.vue', new Error('portal chunk unavailable'))
+  h.preload('/')
+  await settlePreload()
+  h.preload('/')
+  h.preload('/')
+  await settlePreload()
+  assert.deepEqual(h.calls.slice(2), ['@/views/HubView.vue', '@/views/HubView.vue'])
 })
 
 const routerSource = readFileSync(new URL('../src/router/index.ts', import.meta.url), 'utf8')
@@ -149,7 +156,7 @@ test('combined entry and route closure deduplicates shared files', async () => {
     .reduce((total, file) => total + gzipSync(Buffer.from(file)).byteLength, 0))
 })
 
-test('router keeps personal homes lazy and portal eager with intent preload support', () => {
+test('router keeps personal homes and portal lazy with intent preload support', () => {
   assert.doesNotMatch(routerSource, /^\s*import\s+.*from\s+['"]@\/views\/(?:HomeView|HubView)\.vue['"]/m)
   assert.doesNotMatch(routerSource, /^\s*import\s+.*\b(?:HomeView|HubView)\b/m)
 

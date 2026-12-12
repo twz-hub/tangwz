@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
+import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -57,6 +58,70 @@ const HISTORY_LIMIT = 6
 const HISTORY_TEXT_LIMIT = 80
 const searchHistory = ref<string[]>([])
 const historySessionOnly = ref(false)
+const historyList = ref<HTMLUListElement>()
+const focusedHistory = ref('')
+let historyFocusRevision = 0
+function cancelHistoryFocus(): void {
+  historyFocusRevision++
+  focusedHistory.value = ''
+}
+const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
+
+function plainSearchKey(event: KeyboardEvent): boolean {
+  return !event.isComposing && event.keyCode !== 229 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+}
+
+async function focusHistory(index: number): Promise<void> {
+  if (!searchHistory.value.length) return
+  const revision = ++historyFocusRevision
+  const text = searchHistory.value[index]
+  if (mobileLayout.value) filtersOpen.value = true
+  await nextTick()
+  if (disposed || revision !== historyFocusRevision || searchHistory.value[index] !== text) return
+  const buttons = historyList.value?.querySelectorAll<HTMLButtonElement>('[data-history-term]')
+  const target = buttons?.[index]
+  if (target) {
+    focusedHistory.value = searchHistory.value[index] ?? ''
+    target.focus()
+  }
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (!plainSearchKey(event)) return
+  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && searchHistory.value.length) {
+    event.preventDefault()
+    void focusHistory(event.key === 'ArrowDown' ? 0 : searchHistory.value.length - 1)
+  } else if (event.key === 'Escape') {
+    // Keep the draft query (including the native search input's Escape behavior).
+    event.preventDefault()
+    cancelHistoryFocus()
+  }
+}
+
+function onHistoryKeydown(event: KeyboardEvent, index: number): void {
+  // Suppress the native button activation for an IME-confirmation Enter too.
+  if (event.isComposing || event.keyCode === 229) {
+    if (event.key === 'Enter') event.preventDefault()
+    return
+  }
+  if (!plainSearchKey(event)) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    cancelHistoryFocus()
+    if (mobileLayout.value) closeMobileFilters()
+    searchInput.value?.focus()
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    if (!event.repeat) selectHistory(searchHistory.value[index] ?? '')
+  } else if (searchHistory.value.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault()
+    const length = searchHistory.value.length
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : -1) + length) % length
+    void focusHistory(target)
+  }
+}
 
 function validHistory(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -99,20 +164,25 @@ function rememberSearch(text: string): void {
 }
 
 function selectHistory(text: string): void {
+  if (!text) return
   search.value = text
   rememberSearch(text)
+  cancelHistoryFocus()
+  if (mobileLayout.value) closeMobileFilters()
   searchInput.value?.focus()
 }
 
 async function removeHistory(text?: string): Promise<void> {
   searchHistory.value = text ? searchHistory.value.filter(entry => entry !== text) : []
   saveSearchHistory()
+  cancelHistoryFocus()
+  if (mobileLayout.value) closeMobileFilters()
   await nextTick()
   searchInput.value?.focus()
 }
 
 function submitSearch(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229 || !search.value.trim()) return
+  if (!plainSearchKey(event) || event.repeat || searchTooLong.value || !search.value.trim()) return
   event.preventDefault()
   rememberSearch(search.value)
   void syncQuery()
@@ -132,7 +202,7 @@ const sidebar = ref<HTMLElement>()
 const resultsHeader = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
-const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
+const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value))
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
   const loaded = new Set(posts.value.map(post => post.slug))
@@ -199,11 +269,13 @@ watch(() => [route.query.q, route.query.tag, route.query.saved], () => {
 })
 
 function clearSearch(): void {
+  cancelHistoryFocus()
   search.value = ''
   searchInput.value?.focus()
 }
 
 function closeMobileFilters(restoreFocus = false): void {
+  cancelHistoryFocus()
   filtersOpen.value = false
   if (restoreFocus) filterToggle.value?.focus({ preventScroll: true })
 }
@@ -223,7 +295,7 @@ function toggleMobileFilters(): void {
 }
 
 function escapeMobileFilters(event: KeyboardEvent): void {
-  if (!filtersOpen.value || !mobileLayout.value) return
+  if (!plainSearchKey(event) || !filtersOpen.value || !mobileLayout.value) return
   event.preventDefault()
   closeMobileFilters(true)
 }
@@ -289,6 +361,7 @@ onBeforeRouteLeave((to, from) => {
 })
 onUnmounted(() => {
   disposed = true
+  cancelHistoryFocus()
   cancelQueryTimer()
   requests.abort()
   mobileQuery?.removeEventListener('change', syncLayout)
@@ -371,6 +444,8 @@ const allTags = computed(() => {
 
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
 const filteredPosts = computed(() => {
+  // Do not trim/fold or compare unbounded URL/pasted queries on every card.
+  if (searchTooLong.value) return []
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
   const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
@@ -447,9 +522,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             v-model="search"
             class="search"
             type="search"
+            :maxlength="HISTORY_TEXT_LIMIT"
             placeholder="搜索标题、摘要或标签…"
             aria-label="搜索文章"
-            aria-describedby="blog-discovery-scope blog-search-help"
+            aria-describedby="blog-discovery-scope blog-search-keyboard-help"
+            @keydown="onSearchKeydown"
             @keydown.enter="submitSearch"
           />
           <button
@@ -465,6 +542,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </svg>
           </button>
         </div>
+        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；输入只筛选已加载文章，Enter 分批查找更多。有最近搜索时按上下方向键进入记录，记录内用上下键切换，Enter 仅选用，Escape 返回搜索框并保留关键词。</span>
         <button
           ref="filterToggle"
           class="icon-btn filter-toggle"
@@ -512,9 +590,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
             <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
             <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
-            <ul v-else class="history-list">
-              <li v-for="text in searchHistory" :key="text" class="history-row">
-                <button class="tag-chip history-term" type="button" @click="selectHistory(text)">{{ text }}</button>
+            <ul v-else ref="historyList" class="history-list" aria-labelledby="blog-history-title">
+              <li v-for="(text, index) in searchHistory" :key="text" class="history-row">
+                <button class="tag-chip history-term" :class="{ 'is-history-focused': focusedHistory === text }"
+                  data-history-term type="button" :aria-label="`选用搜索记录：${text}，仅筛选已加载文章`"
+                  @focus="focusedHistory = text" @blur="focusedHistory = ''"
+                  @keydown="onHistoryKeydown($event, index)" @click="selectHistory(text)">{{ text }}</button>
                 <button class="clear-btn" type="button" :aria-label="`删除搜索记录：${text}`" @click="removeHistory(text)">删除</button>
               </li>
             </ul>
@@ -615,6 +696,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               </span>
             </header>
             <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
+            <p v-if="searchTooLong" class="discovery-note" role="status">关键词最多 80 字，请缩短后再搜索；超长关键词不会匹配或高亮。</p>
             <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
 
             <div v-if="loading" class="post-list" aria-hidden="true">
@@ -641,10 +723,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
                 class="post-card spotlight" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
                   <div class="post-title-row">
-                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`">{{ post.title }}</RouterLink></h3>
+                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`"><BlogSearchHighlight :text="post.title" :query="search" /></RouterLink></h3>
                     <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" @toggle="toggleCardBookmark(post.slug)" />
                   </div>
-                  <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
+                  <p v-if="post.summary" class="post-summary"><BlogSearchHighlight :text="post.summary" :query="search" /></p>
                   <p class="post-meta">
                     <span class="post-author">{{ authorName(post.author) }}</span>
                     <template v-if="formatDate(post.created_at)">
@@ -952,7 +1034,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .history-list { list-style: none; display: grid; gap: 4px; }
 .history-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.history-term { flex: 1; min-width: 0; text-align: start; }
+.history-term { flex: 1; min-width: 0; text-align: start; min-height: 44px; overflow-wrap: anywhere; }
+.history-term.is-history-focused { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.history-row .clear-btn { min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .history-row .clear-btn { flex-shrink: 0; }
 
 .tag-count {

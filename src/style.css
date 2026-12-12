@@ -226,25 +226,6 @@ select {
     0 8px 22px rgba(2, 6, 23, 0.28);
 }
 
-/* 细小的结构性提示：让页面在大屏有稳定的视觉呼吸，在小屏不增加噪声。 */
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--accent-soft);
-}
-
-.eyebrow::before {
-  content: '';
-  width: 22px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-}
-
 /* ---------- 入场动画 ----------
  * 元素加 .enter / .enter-blur，用 --d 控制错峰延迟：
  *   <div class="enter" style="--d: 0.3s">

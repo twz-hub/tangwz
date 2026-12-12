@@ -48,6 +48,7 @@ function articleHarness(fetchPost) {
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError: class ApiError extends Error {}, fetchPost, fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: () => ({}), errorMetadata: () => ({}) },
     '@/lib/seo': { applyMetadata: value => metadata.push(value) },
     '@/components/BlogPostTags.vue': {}, '@/components/BlogBookmarkButton.vue': {},

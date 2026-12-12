@@ -6,6 +6,7 @@ import MarkdownIt from 'markdown-it/browser'
 
 import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
+import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, type ReadingRecord } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import BlogPostTags from '@/components/BlogPostTags.vue'
@@ -39,6 +40,18 @@ let progressObserver: ResizeObserver | undefined
 const relatedPosts = ref<PostSummary[]>([])
 const relatedLoading = ref(false)
 const relatedError = ref(false)
+const seriesPosts = ref<PostSummary[]>([])
+// Explicit editorial convention only; neither tags nor dates define a full series order.
+const seriesNames = computed(() => [...articleTags(post.value?.tags)].filter(tag => /^系列[:：]\s*\S/.test(tag)))
+const rememberedReading = ref<ReadingRecord | null>(null)
+const readingSessionOnly = ref(false)
+const restoringReading = ref(false)
+const readingNotice = ref('')
+let readingTimer: number | undefined
+let pendingReading: { slug: string; ratio: number } | undefined
+let readingRestore: AbortController | undefined
+let readingTracking = false
+let disposed = false
 let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
 const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2zm0 16H8V7h11v14z'
@@ -84,7 +97,7 @@ const renderedArticle = computed(() => {
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
   const visibleText: string[] = []
-  const usedIds = new Set(['app', 'main-content', 'related-reading-title'])
+  const usedIds = new Set(['app', 'main-content', 'related-reading-title', 'series-reading-title'])
   for (const [index, token] of tokens.entries()) {
     if (token.type === 'fence' || token.type === 'code_block') visibleText.push(token.content)
     if (token.type === 'inline') visibleText.push(inlineText(token.children ?? []))
@@ -120,6 +133,11 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  flushReadingMemory()
+  cancelReadingRestore()
+  readingTracking = false
+  rememberedReading.value = null
+  readingNotice.value = ''
   const id = ++loadId
   loadController?.abort()
   loadController = new AbortController()
@@ -135,12 +153,16 @@ async function loadPost(slug: string): Promise<void> {
   progress.value = 0
   activeHeadingId.value = ''
   relatedPosts.value = []
+  seriesPosts.value = []
   relatedLoading.value = false
   relatedError.value = false
   try {
     const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
     post.value = result.post
+    const memory = readReadingMemory(result.post.slug)
+    rememberedReading.value = memory.record
+    readingSessionOnly.value = memory.sessionOnly
     prevPost.value = result.previous
     nextPostNav.value = result.next
     applyMetadata(articleMetadata(route.path, result.post))
@@ -193,8 +215,17 @@ async function loadRelatedPosts(article: PostFull, id: number, signal: AbortSign
     // One bounded recent-summary window, never an all-site or adjacent-article search.
     const page = await fetchPosts(12, 0, signal)
     if (id !== loadId || signal.aborted) return
+    const windowPosts = page.posts.slice(0, 12)
+    const seriesTags = [...tags].filter(tag => /^系列[:：]\s*\S/.test(tag))
+    const seriesSeen = new Set([article.slug])
+    seriesPosts.value = windowPosts.filter(candidate => {
+      if (seriesSeen.has(candidate.slug)) return false
+      seriesSeen.add(candidate.slug)
+      const candidateTags = articleTags(candidate.tags)
+      return seriesTags.some(tag => candidateTags.has(tag))
+    })
     const seen = new Set([article.slug])
-    relatedPosts.value = page.posts.slice(0, 12).filter(candidate => {
+    relatedPosts.value = windowPosts.filter(candidate => {
       if (seen.has(candidate.slug)) return false
       seen.add(candidate.slug)
       return [...articleTags(candidate.tags)].some(tag => tags.has(tag))
@@ -215,6 +246,9 @@ watch(
   (slug) => {
     if (slug) void loadPost(slug)
     else {
+      flushReadingMemory()
+      cancelReadingRestore()
+      readingTracking = false
       ++loadId
       loadController?.abort()
       lightbox.value = null
@@ -397,6 +431,86 @@ function updateActiveHeading(): void {
   activeHeadingId.value = active
 }
 
+function flushReadingMemory(): void {
+  if (readingTimer !== undefined) window.clearTimeout(readingTimer)
+  readingTimer = undefined
+  if (!pendingReading) return
+  readingSessionOnly.value = writeReadingMemory(pendingReading.slug, pendingReading.ratio)
+  pendingReading = undefined
+}
+
+function cancelReadingRestore(): void {
+  if (readingRestore) readingNotice.value = ''
+  readingRestore?.abort()
+  readingRestore = undefined
+  restoringReading.value = false
+}
+
+function beginReadingInput(event: Event): void {
+  if (event.type === 'pointerdown' && (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable="true"]')) return
+  if (event instanceof KeyboardEvent) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+      !['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key) ||
+      (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable="true"]')) return
+  }
+  // User input wins over a pending explicit restore as well as router positioning.
+  cancelReadingRestore()
+  readingTracking = true
+}
+
+function onReadingVisibility(): void {
+  if (document.hidden) {
+    cancelReadingRestore()
+    flushReadingMemory()
+  }
+}
+
+function onReadingScroll(): void {
+  cancelReadingRestore()
+  rememberReadingScroll()
+  queueProgressUpdate()
+}
+
+function rememberReadingScroll(): void {
+  if (!readingTracking || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
+  pendingReading = { slug: post.value.slug, ratio: bodyReadingRatio(markdownRef.value, window.innerHeight) }
+  if (readingTimer === undefined) readingTimer = window.setTimeout(flushReadingMemory, READING_WRITE_DELAY)
+}
+
+async function continueReading(): Promise<void> {
+  const body = markdownRef.value
+  const record = rememberedReading.value
+  if (!body || !record || !post.value || loading.value || route.hash || disposed || restoringReading.value) return
+  const id = loadId
+  const slug = post.value.slug
+  const controller = new AbortController()
+  readingRestore = controller
+  restoringReading.value = true
+  readingNotice.value = '正在等待图片与版面…'
+  try {
+    const ready = await waitForReadingLayout(body, controller.signal, record.ratio)
+    if (!ready || controller.signal.aborted || disposed || id !== loadId || post.value?.slug !== slug || markdownRef.value !== body || route.hash) return
+    const top = bodyReadingTop(body, record.ratio, window.innerHeight, window.scrollY)
+    window.scrollTo({ top, behavior: 'instant' })
+    readingTracking = true
+    readingNotice.value = '已按当前正文版面定位；文章更新或图片延迟加载时位置可能略有变化。'
+    queueProgressUpdate()
+  } catch {
+    if (readingRestore === controller) readingNotice.value = '暂时无法定位，请手动继续阅读。'
+  } finally {
+    controller.abort()
+    if (readingRestore === controller) {
+      restoringReading.value = false
+      readingRestore = undefined
+    }
+  }
+}
+
+watch(() => route.hash, () => {
+  cancelReadingRestore()
+  readingNotice.value = ''
+})
+
 // ---------- 阅读进度：只测正文，目录、相邻文章和推荐不计入 ----------
 function queueProgressUpdate(): void {
   if (progressFrame !== undefined) return
@@ -419,6 +533,7 @@ function queueProgressUpdate(): void {
 }
 
 watch(markdownRef, (body) => {
+  cancelReadingRestore()
   readingHeadings = Array.from(body?.querySelectorAll<HTMLElement>('h2[id], h3[id]') ?? [])
   progressObserver?.disconnect()
   progressObserver = undefined
@@ -432,19 +547,28 @@ watch(markdownRef, (body) => {
 }, { flush: 'post' })
 
 onMounted(() => {
-  window.addEventListener('scroll', queueProgressUpdate, { passive: true })
+  window.addEventListener('scroll', onReadingScroll, { passive: true })
   window.addEventListener('resize', queueProgressUpdate, { passive: true })
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(type, beginReadingInput, { passive: true })
+  window.addEventListener('pagehide', flushReadingMemory)
+  window.addEventListener('visibilitychange', onReadingVisibility, true)
   queueProgressUpdate()
 })
 onUnmounted(() => {
+  disposed = true
+  flushReadingMemory()
+  cancelReadingRestore()
   ++loadId
   loadController?.abort()
   clearCopyTimers()
   progressObserver?.disconnect()
   progressObserver = undefined
   readingHeadings = []
-  window.removeEventListener('scroll', queueProgressUpdate)
+  window.removeEventListener('scroll', onReadingScroll)
   window.removeEventListener('resize', queueProgressUpdate)
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(type, beginReadingInput)
+  window.removeEventListener('pagehide', flushReadingMemory)
+  window.removeEventListener('visibilitychange', onReadingVisibility, true)
   if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
 })
 
@@ -490,6 +614,14 @@ const readMinutes = computed(() => {
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
+        <aside class="reading-memory" aria-label="本机阅读进度">
+          <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
+          <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
+          <button v-if="rememberedReading" type="button" class="continue-reading" :disabled="Boolean(route.hash) || restoringReading" @click="continueReading">{{ restoringReading ? '正在定位…' : '继续上次阅读' }}</button>
+          <p v-if="route.hash && rememberedReading">当前链接含锚点，优先保留锚点定位。</p>
+          <p v-if="readingSessionOnly" role="status">浏览器存储受限，阅读位置仅在本次会话保留。</p>
+          <p v-if="readingNotice" role="status" aria-live="polite">{{ readingNotice }}</p>
+        </aside>
         <details v-if="renderedArticle.headings.length" ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate">
           <summary>目录 <span>{{ renderedArticle.headings.length }} 节<template v-if="activeHeadingId"> · {{ activeHeadingTitle }}</template></span></summary>
           <nav aria-label="文章目录" @click="onHeadingLink">
@@ -525,15 +657,28 @@ const readMinutes = computed(() => {
       <!-- 上一篇 / 下一篇导航 -->
       <nav v-if="prevPost || nextPostNav" class="pn-nav enter" style="--d: 0.16s" aria-label="相邻文章">
         <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
-          <span class="pn-dir">← 上一篇</span>
+          <span class="pn-dir">← 上一篇 · 发布时间较新</span>
           <span class="pn-title">{{ prevPost.title }}</span>
         </RouterLink>
         <span v-else class="pn-spacer" aria-hidden="true"></span>
         <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="`/blog/${nextPostNav.slug}`">
-          <span class="pn-dir">下一篇 →</span>
+          <span class="pn-dir">下一篇 · 发布时间较旧 →</span>
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
       </nav>
+
+      <section v-if="post && !loading && seriesNames.length" class="related-reading" aria-labelledby="series-reading-title" :aria-busy="relatedLoading">
+        <h2 id="series-reading-title">系列阅读</h2>
+        <p class="related-scope">按显式标签 {{ seriesNames.join('、') }} 匹配；仅显示最近 12 篇公开摘要中的同系列文章，按接口发布时间倒序。不是完整目录，也不代表章节顺序。</p>
+        <p v-if="relatedLoading" class="related-state" role="status">正在读取近期系列文章…</p>
+        <p v-else-if="relatedError" class="related-state" role="status">近期系列文章暂时无法加载。</p>
+        <ul v-else-if="seriesPosts.length" class="related-list">
+          <li v-for="item in seriesPosts" :key="item.slug">
+            <RouterLink :to="`/blog/${item.slug}`" class="related-link"><span class="related-date">{{ formatDate(item.created_at) }}</span><h3>{{ item.title }}</h3></RouterLink>
+          </li>
+        </ul>
+        <p v-else class="related-state">最近 12 篇中暂无其他相同系列标签的文章。</p>
+      </section>
 
       <BlogPostInteractions v-if="post && !loading" :key="post.slug" :slug="post.slug" :title="post.title" />
 
@@ -569,6 +714,12 @@ const readMinutes = computed(() => {
 .post.has-anchor { animation: none; }
 .post-title { max-width: 24ch; font-size: clamp(28px,3.6vw,42px); line-height: 1.28; font-weight: 750; text-wrap: balance; overflow-wrap: anywhere; }
 .post-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--blog-ink-muted); overflow-wrap: anywhere; }
+.reading-memory { margin-top: 18px; padding: 12px 14px; border-inline-start: 2px solid var(--accent); color: var(--blog-ink-muted); font-size: 13px; overflow-wrap: anywhere; }
+.reading-memory p + p { margin-top: 6px; }
+.continue-reading { min-height: 44px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 8px; color: var(--blog-ink-strong); background: var(--surface-0); cursor: pointer; }
+.continue-reading:hover { background: var(--glass-hover); }
+.continue-reading:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.continue-reading:disabled { opacity: .65; cursor: default; }
 .post-outline { margin-top: 18px; padding: 0 14px; border-inline-start: 2px solid var(--accent); background: rgba(255,255,255,.045); font-size: 14px; }
 .post-outline summary { min-height: 44px; padding-block: 10px; line-height: 24px; cursor: pointer; overflow-wrap: anywhere; }
 .post-outline summary span { margin-left: 8px; font-size: 12px; color: var(--blog-ink-muted); }

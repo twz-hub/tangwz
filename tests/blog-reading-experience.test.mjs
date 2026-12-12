@@ -68,6 +68,8 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost, fetchPosts },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    // Persistence has its own stage6 suite; keep legacy reading assertions storage-independent.
+    '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.shallowRef(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
     '@/lib/site-metadata': { articleMetadata: (path, post) => ({ path, slug: post.slug, status: 200 }), errorMetadata: (path, status) => ({ path, status }) },
     '@/lib/seo': { applyMetadata: value => metadata.push(value) },

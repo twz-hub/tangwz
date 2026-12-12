@@ -49,6 +49,7 @@ async function article(fetchPost) {
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },
     '@/lib/seo': { applyMetadata: code => metadata.push(code) },

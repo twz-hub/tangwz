@@ -36,22 +36,20 @@ function backToTop(): void {
 
 <template>
   <div ref="sentinel" class="top-sentinel" aria-hidden="true"></div>
-  <Transition name="top-btn">
-    <button v-if="visible" class="back-top" type="button" aria-label="回到顶部" title="回到顶部" @click="backToTop">
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M12 19V5M5 12l7-7 7 7" />
-      </svg>
-    </button>
-  </Transition>
+  <button v-if="visible" class="back-top" type="button" aria-label="回到顶部" title="回到顶部" @click="backToTop">
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </svg>
+  </button>
 </template>
 
 <style scoped>
@@ -104,9 +102,7 @@ function backToTop(): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .back-top,
-  .top-btn-enter-from,
-  .top-btn-leave-to {
+  .back-top:active {
     transform: none;
   }
 }

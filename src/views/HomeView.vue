@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
+import HomeGreeting from '@/components/HomeGreeting.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
@@ -25,6 +26,15 @@ const clock = ref<HTMLElement>()
 const devices = ref<HTMLElement>()
 const sites = ref<HTMLElement>()
 const latestPosts = ref<PostSummary[]>([])
+const recommendationSort = ref<'latest' | 'profile'>('latest')
+const recommendedPosts = computed(() => {
+  if (recommendationSort.value !== 'profile') return latestPosts.value
+  // 只在已读取的三条内稳定分组；不推断兴趣、不补取作者文章。
+  return [
+    ...latestPosts.value.filter(post => post.author === profileKey.value),
+    ...latestPosts.value.filter(post => post.author !== profileKey.value),
+  ]
+})
 const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
 let latestController: AbortController | undefined
 let latestRequestRevision = 0
@@ -181,6 +191,7 @@ onUnmounted(() => {
         <main class="container">
           <div class="col-side">
             <div ref="identity" class="m-hero">
+              <HomeGreeting />
               <HeroCard />
             </div>
             <div v-show="!minimal" ref="devices" class="m-device">
@@ -208,12 +219,22 @@ onUnmounted(() => {
                 </svg>
               </RouterLink>
             </header>
+            <div class="latest-preferences">
+              <label class="latest-sort">
+                <span>文章排序</span>
+                <select v-model="recommendationSort" aria-describedby="home-latest-scope">
+                  <option value="latest">最新发布</option>
+                  <option value="profile">当前主页作者优先</option>
+                </select>
+              </label>
+              <p id="home-latest-scope" class="latest-scope">仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。</p>
+            </div>
             <div class="latest-content" :aria-busy="latestStatus === 'loading'">
               <p v-if="latestStatus === 'loading'" class="latest-state" role="status">正在读取公开文章…</p>
               <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章，稍后可到博客看看。</p>
               <ol v-else class="latest-list">
-                <li v-for="(post, index) in latestPosts" :key="post.slug">
+                <li v-for="(post, index) in recommendedPosts" :key="post.slug">
                   <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
@@ -372,6 +393,41 @@ onUnmounted(() => {
   border-radius: 4px;
 }
 
+.latest-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2) var(--home-space-4);
+  margin-top: var(--home-space-3);
+  color: var(--home-ink-muted);
+  font-size: var(--home-size-meta);
+  line-height: var(--home-leading-body);
+}
+
+.latest-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2);
+  min-width: 0;
+}
+
+.latest-sort select {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.latest-sort select option { background: #151824; color: #fff; }
+.latest-scope { flex: 1 1 250px; margin: 0; }
+
 .latest-content,.journey-links { margin-top: var(--home-space-3); }
 .journey-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-5); }
 .journey-link { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: var(--home-space-3); min-width: 0; min-height: 76px; padding: var(--home-space-3) var(--home-space-4); border: 1px solid var(--home-ink-line); border-radius: 12px; color: var(--home-ink); transition: border-color 0.2s, transform 0.25s var(--ease-spring); }
@@ -465,6 +521,7 @@ onUnmounted(() => {
   color: var(--home-ink-muted);
 }
 
+.latest-sort select:focus-visible,
 .latest-more:focus-visible,
 .latest-article:focus-visible,
 .journey-link:focus-visible {
