@@ -14,13 +14,13 @@ export const ROUTE_ENTRIES = [
 // Current route-closure gzip baselines plus roughly 15% headroom; common chunks
 // are counted once per route, exactly as the browser needs them on first visit.
 export const ROUTE_BUDGETS = {
-  AboutView: { js: 80_000, css: 14_500 },
+  AboutView: { js: 80_000, css: 13_000 },
   AdminView: { js: 85_000, css: 14_000 },
   BlogListView: { js: 90_000, css: 15_000 },
   BlogPostView: { js: 135_000, css: 15_000 },
   CoupleAdminView: { js: 90_000, css: 15_000 },
   CoupleView: { js: 90_000, css: 15_000 },
-  GuestbookView: { js: 85_000, css: 15_500 },
+  GuestbookView: { js: 85_000, css: 14_500 },
   NestView: { js: 375_000, css: 20_000 },
   NotFoundView: { js: 32_000, css: 2_000 },
   TodosView: { js: 85_000, css: 14_500 },

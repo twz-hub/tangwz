@@ -17,7 +17,10 @@ import {
   buildYearbookHtml, filterYearbookCandidates, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
   yearbookSourceLabels, type YearbookRecord, type YearbookSource,
 } from '@/lib/yearbook'
-import { computeDaysTogether, downloadYearbookPoster } from '@/utils/yearbookExport'
+import {
+  computeDaysTogether, computeMonthlyDistribution, downloadYearbookPoster, POSTER_THEMES,
+  type YearbookPosterTheme,
+} from '@/utils/yearbookExport'
 
 interface BookState { entries: JournalSummary[]; offset: number; hasMore: boolean; loaded: boolean; loading: boolean; error: string; retryMore: boolean }
 interface Candidate {
@@ -79,6 +82,8 @@ const printFrame = ref<HTMLIFrameElement>()
 const printDocument = ref('')
 const printing = ref(false)
 const exportingPoster = ref(false)
+const posterTheme = ref<YearbookPosterTheme>('midnight')
+const posterThemeList = Object.values(POSTER_THEMES)
 const slideshowOpen = ref(false)
 let alive = true
 let session = 0
@@ -650,6 +655,7 @@ async function exportPoster() {
       months.add(d.slice(0, 7))
     }
     const yearCandidates = candidates.value.filter((c) => c.date.startsWith(prefix))
+    const monthlyCounts = computeMonthlyDistribution(yearCandidates.map((c) => c.date), year.value)
     const firstRecord = previewRecords.value[0]
     const firstCandidate = yearCandidates[0]
     const highlight = firstRecord
@@ -671,6 +677,9 @@ async function exportPoster() {
       },
       highlight,
       quote: profile.value?.quotes || undefined,
+      theme: posterTheme.value,
+      monthlyCounts,
+      topTags: annualReport.value.topTags,
     })
     if (alive) notice.value = `已导出 PNG（tangwz-yearbook-${year.value}.png）`
   } catch (err) {
@@ -812,6 +821,19 @@ onBeforeUnmount(() => {
                 <h3>{{ year }} 年度报告</h3>
               </div>
               <div class="yb-report-actions">
+                <div class="yb-chips" role="group" aria-label="海报主题">
+                  <button
+                    v-for="t in posterThemeList"
+                    :key="t.key"
+                    type="button"
+                    class="yb-chip"
+                    :class="{ active: posterTheme === t.key }"
+                    :aria-pressed="posterTheme === t.key"
+                    @click="posterTheme = t.key"
+                  >
+                    {{ t.label }}
+                  </button>
+                </div>
                 <button type="button" class="yb-button" @click="copyReportSummary">复制摘要</button>
                 <button type="button" class="yb-button primary" :disabled="exportingPoster" @click="exportPoster">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>

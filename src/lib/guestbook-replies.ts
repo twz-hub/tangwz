@@ -411,3 +411,72 @@ export function countRepliesFor(
 ): number {
   return repliesByParent[parentId]?.length ?? 0
 }
+
+export type GuestbookFilterMode =
+  | 'all'
+  | 'pinned'
+  | 'reacted'
+  | 'recent'
+  | 'with-replies'
+  | 'with-stickers'
+
+const STICKER_TOKEN_RE = /\[(?:抱抱|比心|加油|贴贴|打卡|干杯)\]/
+
+export function hasGuestbookSticker(text: string): boolean {
+  return STICKER_TOKEN_RE.test(text)
+}
+
+export interface ApplyGuestbookFiltersOptions {
+  query?: string
+  author?: string | null
+  mode?: GuestbookFilterMode
+  sortOrder?: 'newest' | 'oldest'
+  nowMs?: number
+  isPinned?: (id: number) => boolean
+  hasReactions?: (id: number) => boolean
+  repliesFor?: (id: number) => GuestbookMessage[]
+}
+
+export function applyGuestbookFilters(
+  messages: readonly GuestbookMessage[],
+  options: ApplyGuestbookFiltersOptions = {},
+): GuestbookMessage[] {
+  const q = (options.query ?? '').trim().toLowerCase()
+  const author = options.author ?? null
+  const mode = options.mode ?? 'all'
+  const sortOrder = options.sortOrder ?? 'newest'
+  const nowMs = options.nowMs ?? Date.now()
+  const isPinned = options.isPinned ?? (() => false)
+  const hasReactions = options.hasReactions ?? (() => false)
+  const repliesFor = options.repliesFor ?? (() => [])
+
+  let base = [...messages]
+  if (author) {
+    base = base.filter((m) => (m.nickname.trim() || '匿名') === author)
+  }
+  if (q) {
+    base = base.filter((m) => {
+      if (m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q)) return true
+      return repliesFor(m.id).some(
+        (r) => r.content.toLowerCase().includes(q) || r.nickname.toLowerCase().includes(q),
+      )
+    })
+  }
+  if (mode === 'pinned') {
+    base = base.filter((m) => isPinned(m.id))
+  } else if (mode === 'reacted') {
+    base = base.filter((m) => hasReactions(m.id))
+  } else if (mode === 'recent') {
+    const cutoff = nowMs - 7 * 86_400_000
+    base = base.filter((m) => m.created_at >= cutoff)
+  } else if (mode === 'with-replies') {
+    base = base.filter((m) => repliesFor(m.id).length > 0)
+  } else if (mode === 'with-stickers') {
+    base = base.filter(
+      (m) =>
+        hasGuestbookSticker(m.content) ||
+        repliesFor(m.id).some((r) => hasGuestbookSticker(r.content)),
+    )
+  }
+  return sortOrder === 'newest' ? base : [...base].reverse()
+}

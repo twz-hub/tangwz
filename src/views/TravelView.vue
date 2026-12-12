@@ -21,8 +21,8 @@ import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import {
   listTrips, createTrip, updateTrip, deleteTrip, importTripTodo, archiveTripJournal,
-  listPlaces, getPlace, createPlace, updatePlace, deletePlace, buildTravelShareText,
-  type Trip, type TripInput, type Place, type PlaceInput, type PlaceSummary,
+  listPlaces, getPlace, createPlace, updatePlace, deletePlace, buildTravelShareText, buildTravelShareCardData,
+  type Trip, type TripInput, type Place, type PlaceInput, type PlaceSummary, type TravelShareTemplate,
 } from '@/lib/couple-travel'
 import { buildTravelStorySlides, type TravelStorySlide } from '@/lib/travel-story'
 import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
@@ -61,6 +61,21 @@ const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(nul
 const posterOpen = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
 const shareCardOpen = ref(false)
+const shareTemplate = ref<TravelShareTemplate>('summary')
+const shareIncludeItinerary = ref(true)
+const shareIncludeChecklist = ref(false)
+const shareNote = ref('')
+const shareCardData = computed(() => selectedTrip.value
+  ? buildTravelShareCardData(selectedTrip.value, [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'])
+  : null)
+const sharePreviewText = computed(() => selectedTrip.value
+  ? buildTravelShareText(selectedTrip.value, [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'], {
+    template: shareTemplate.value,
+    includeItinerary: shareIncludeItinerary.value,
+    includeChecklist: shareIncludeChecklist.value,
+    customNote: shareNote.value,
+  })
+  : '')
 const placesYear = ref('all')
 const placesCity = ref('all')
 const dragTarget = ref<'place' | 'archive' | null>(null)
@@ -612,13 +627,43 @@ function closeShareCard(): void {
 }
 async function copyShareCard(): Promise<void> {
   if (!selectedTrip.value) return
-  const text = buildTravelShareText(selectedTrip.value, [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'])
+  const text = buildTravelShareText(
+    selectedTrip.value,
+    [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'],
+    {
+      template: shareTemplate.value,
+      includeItinerary: shareIncludeItinerary.value,
+      includeChecklist: shareIncludeChecklist.value,
+      customNote: shareNote.value,
+    },
+  )
   try {
     await navigator.clipboard.writeText(text)
-    notice.value = '已复制旅行分享卡文案'
+    notice.value = shareTemplate.value === 'markdown' ? '已复制 Markdown 行程单' : '已复制旅行分享卡文案'
   } catch {
     error.value = '复制失败，请手动选择复制'
   }
+}
+function downloadShareCardMarkdown(): void {
+  if (!selectedTrip.value) return
+  const md = buildTravelShareText(
+    selectedTrip.value,
+    [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'],
+    {
+      template: 'markdown',
+      includeItinerary: true,
+      includeChecklist: true,
+      customNote: shareNote.value,
+    },
+  )
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.download = `trip-${selectedTrip.value.id}-${selectedTrip.value.start_date}.md`
+  link.href = url
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  notice.value = '已下载 Markdown 行程单'
 }
 function cancelEditing(): void {
   if (working.value || !canDiscard()) return
@@ -738,17 +783,30 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <button class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
         </header>
         <div class="travel-share-card">
+          <div class="travel-share-modes" role="group" aria-label="分享模板">
+            <button type="button" class="travel-chip" :class="{ 'is-active': shareTemplate === 'summary' }" @click="shareTemplate = 'summary'; shareIncludeItinerary = false; shareIncludeChecklist = false">精简卡片</button>
+            <button type="button" class="travel-chip" :class="{ 'is-active': shareTemplate === 'detailed' }" @click="shareTemplate = 'detailed'; shareIncludeItinerary = true; shareIncludeChecklist = true">详细行程</button>
+            <button type="button" class="travel-chip" :class="{ 'is-active': shareTemplate === 'markdown' }" @click="shareTemplate = 'markdown'; shareIncludeItinerary = true; shareIncludeChecklist = true">Markdown</button>
+          </div>
           <p class="travel-share-couple">{{ profile?.name1 || 'Tangwz' }} &amp; {{ profile?.name2 || 'Lixq' }}</p>
           <h4>{{ selectedTrip.title }}</h4>
           <p class="travel-share-meta">{{ selectedTrip.destination }} · {{ selectedTrip.start_date }} ~ {{ selectedTrip.end_date }}</p>
           <div class="travel-share-stats">
             <span>{{ selectedTrip.status === 'completed' ? '已完成' : '规划中' }}</span>
+            <span v-if="shareCardData">共 {{ shareCardData.days }} 天</span>
             <span>行程 {{ selectedTrip.itinerary.length }} 项</span>
-            <span>准备 {{ checklistStats.done }}/{{ checklistStats.total }}</span>
+            <span>准备 {{ checklistStats.done }}/{{ checklistStats.total }} ({{ checklistStats.pct }}%)</span>
           </div>
+          <div class="travel-share-toggles">
+            <label><input v-model="shareIncludeItinerary" type="checkbox" /> 附带每日行程</label>
+            <label><input v-model="shareIncludeChecklist" type="checkbox" /> 附带准备清单</label>
+          </div>
+          <input v-model="shareNote" class="field" type="text" maxlength="80" placeholder="添加一句旅行寄语（选填）…" aria-label="旅行寄语" />
+          <pre class="travel-share-preview">{{ sharePreviewText }}</pre>
         </div>
         <footer class="travel-poster-foot">
           <button class="travel-link" type="button" @click="closeShareCard">关闭</button>
+          <button class="travel-link" type="button" @click="downloadShareCardMarkdown">导出 .md</button>
           <button class="travel-primary" type="button" @click="copyShareCard">复制分享文案</button>
         </footer>
       </div>

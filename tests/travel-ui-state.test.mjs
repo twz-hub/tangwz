@@ -23,6 +23,8 @@ function fixture(api = {}, { confirm = () => true } = {}) {
   const travel = {
     listTrips: async () => ({ trips: [], hasMore: false }),
     listPlaces: async () => ({ places: [], hasMore: false }),
+    buildTravelShareCardData: () => null,
+    buildTravelShareText: () => '',
     ...api,
   }
   const mocks = {
