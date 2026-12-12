@@ -20,11 +20,15 @@ export type VisitorAchievementEvent =
   | { type: 'game-won'; game: 'memory' }
   | { type: 'photo-captured' }
 
+export type VisitorAchievementCategory = 'objects' | 'activities'
+
 export interface VisitorAchievementBadge {
-  id: 'first-pet' | 'room-explorer' | 'memory-winner' | 'first-photo'
+  id: 'first-pet' | 'room-explorer' | 'memory-winner' | 'first-photo' | 'object-collector' | 'visit-trifecta'
+  category: VisitorAchievementCategory
   title: string
   description: string
   unlocked: boolean
+  progressText?: string
 }
 
 export function createVisitorAchievementState(): VisitorAchievementState {
@@ -62,13 +66,37 @@ export function applyVisitorAchievementEvent(state: VisitorAchievementState, eve
   return state
 }
 
+/** Badge status and progress are derived from v1 completion flags, never persisted. */
 export function visitorAchievementBadges(state: VisitorAchievementState): VisitorAchievementBadge[] {
   const progress = canonicalState(state)
+  const objectCount = progress.interactions.length
+  const objectTotal = VISITOR_ACHIEVEMENT_OBJECTS.length
+  const pettedCat = progress.interactions.includes('cat')
+  const remaining = [
+    pettedCat ? '' : '摸麦麦',
+    progress.memoryWon ? '' : '赢一局记忆配对',
+    progress.photoCaptured ? '' : '成功拍摄场景照片',
+  ].filter(Boolean)
   return [
-    { id: 'first-pet', title: '初次摸摸', description: '在场景中实际完成一次摸麦麦的互动。', unlocked: progress.interactions.includes('cat') },
-    { id: 'room-explorer', title: '小窝探访者', description: '实际互动过麦麦、茶杯、窗帘、壁炉、挂画、毛线球中的四种；重复同一种不累加。', unlocked: progress.interactions.length >= 4 },
-    { id: 'memory-winner', title: '记忆搭档', description: '完整赢得一局记忆配对游戏。', unlocked: progress.memoryWon },
-    { id: 'first-photo', title: '留住一帧', description: '在拍照模式中成功生成一张场景照片；仅打开相机不计入。', unlocked: progress.photoCaptured },
+    { id: 'first-pet', category: 'objects', title: '初次摸摸', description: '在场景中实际完成一次摸麦麦的互动。', unlocked: pettedCat },
+    {
+      id: 'room-explorer', category: 'objects', title: '小窝探访者',
+      description: '实际互动过麦麦、茶杯、窗帘、壁炉、挂画、毛线球中的四种；重复同一种不累加。',
+      unlocked: objectCount >= 4, progressText: `已完成 ${objectCount} 种互动，目标 4 种。`,
+    },
+    { id: 'memory-winner', category: 'activities', title: '记忆搭档', description: '完整赢得一局记忆配对游戏。', unlocked: progress.memoryWon },
+    { id: 'first-photo', category: 'activities', title: '留住一帧', description: '在拍照模式中成功生成一张场景照片；仅打开相机不计入。', unlocked: progress.photoCaptured },
+    {
+      id: 'object-collector', category: 'objects', title: '小窝六景',
+      description: '在场景中与麦麦、茶杯、窗帘、壁炉、挂画、毛线球各完成一次互动。',
+      unlocked: objectCount === objectTotal, progressText: `已完成 ${objectCount} 种互动，共 ${objectTotal} 种。`,
+    },
+    {
+      id: 'visit-trifecta', category: 'activities', title: '一趟满载而归',
+      description: '实际摸过麦麦、赢得一局记忆配对并成功拍摄一张场景照片；不必在同一次探访完成。',
+      unlocked: remaining.length === 0,
+      progressText: `已完成 ${3 - remaining.length} 项，共 3 项。${remaining.length ? `还需：${remaining.join('、')}。` : ''}`,
+    },
   ]
 }
 

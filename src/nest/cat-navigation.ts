@@ -85,6 +85,13 @@ export class CatNavigationController {
   }
   /** Reused output; callers retaining samples must copy position and scalar values. */
   getSample(): CatNavigationSample { return this.sample }
+
+  /** A seated pose alone is not enough: route turns also use 'sit'. */
+  isStationarySit(): boolean {
+    const stage = this.stages[this.index]!
+    return stage.pose === 'sit' && stage.from === stage.to && stage.nextYaw === undefined
+  }
+
   update(dt: number, options: CatNavigationOptions): CatNavigationSample {
     if (!canAnimateCat(options) || !Number.isFinite(dt) || dt <= 0) return this.sample
     // A suspended tab cannot fast-forward through the house on its next frame.

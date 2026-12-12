@@ -6,6 +6,8 @@ import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
 import { sampleRoomWeatherLink } from './room-weather-link.ts'
+import { sampleRoomLightDetail, type RoomLightDetailOut } from './room-light-detail.ts'
+import type { CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import { detectDeviceCapabilities, getRenderPixelRatio, getRenderResourceBudget, selectPreset } from './device-detection.ts'
 import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
@@ -53,6 +55,8 @@ export interface NestState {
   roomTimeMode?: RoomTimeMode
   /** Actual visitor-local daylight; independent of manual room light. */
   musicPhase?: 'day' | 'night'
+  /** Fixed authored vignette shown only during a safe seasonal idle pose. */
+  catSeasonalActivity?: Pick<CatSeasonalActivity, 'season' | 'title' | 'description'> | null
 }
 
 const TV_CHANNELS = [
@@ -61,6 +65,7 @@ const TV_CHANNELS = [
   { color: 0xffffff, light: 0xc8dce2, bright: 0.55 },
 ]
 const HOVER_GLOW = new THREE.Color(0xa8c8bb).multiplyScalar(0.16)
+const WINDOW_PATCH_WARMTH = new THREE.Color(0xffdbb7)
 /** 点一下秋千后摆动的时长（秒），振幅在这段时间里衰减到零。 */
 const SWING_DURATION = 4.5
 
@@ -107,6 +112,9 @@ export class NestScene {
   private roomWeather: RoomWeatherSample | undefined
   private roomTimeMode: RoomTimeMode = 'auto'
   private weatherLinked = false
+  private roomLightDetailEnabled = false
+  private readonly roomLightDetailSample: RoomLightDetailOut = { windowScale: 1, contactOpacity: 1, warmth: 0 }
+  private catSeasonalActivity: CatSeasonalActivity | null = null
   private emittedMusicPhase?: 'day' | 'night'
   private roomLightDate = new Date()
   private visitorReactionAt = -Infinity
@@ -386,6 +394,7 @@ export class NestScene {
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
       roomTimeMode: this.roomTimeMode, musicPhase: this.emittedMusicPhase,
+      catSeasonalActivity: this.catSeasonalActivity,
     })
   }
 
@@ -433,7 +442,10 @@ export class NestScene {
       current.lerp(target, alpha)
     }
     const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
-    const transmission = (1 - this.curtainProgress) * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode)
+    const detail = sampleRoomLightDetail(atmosphere, this.view === 'inside' && this.roomLightDetailEnabled, this.roomTimeMode, this.roomLightDetailSample)
+    this.room.contactMaterial.opacity = 0.42 * detail.contactOpacity
+    const transmission = (1 - this.curtainProgress)
+      * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale
     if (this.view === 'inside') {
       intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
       intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
@@ -456,6 +468,7 @@ export class NestScene {
     }
     const patch = this.decor.moonPatch.material as THREE.MeshBasicMaterial
     patch.color.copy(atmosphere.patchColor)
+    if (detail.warmth > 0) patch.color.lerp(WINDOW_PATCH_WARMTH, detail.warmth)
     patch.opacity = this.view === 'inside' ? Math.min(1, atmosphere.patchOpacity * transmission) : atmosphere.patchOpacity
     const { windowBase, windowOverlay, windowPhaseMaps } = this.decor
     const setMap = (material: THREE.MeshBasicMaterial, map: THREE.Texture): void => {
@@ -955,7 +968,23 @@ export class NestScene {
     this.requestRender()
   }
 
+  setCatSeasonalActivity(activity: CatSeasonalActivity | null): void {
+    if (this.disposed || activity === this.catSeasonalActivity) return
+    this.catSeasonalActivity = activity
+    this.emitState()
+  }
+
+  setRoomLightDetail(enabled: boolean): void {
+    if (this.disposed || enabled === this.roomLightDetailEnabled) return
+    this.roomLightDetailEnabled = enabled
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.requestRender()
+  }
+
+  getRoomContactShadowScale(): number { return this.roomLightDetailSample.contactOpacity }
   getRoomTimeMode(): RoomTimeMode { return this.roomTimeMode }
+
+  isCatReacting(): boolean { return this.activity.cat > 0 || this.isCatToyPlaying() }
 
   canShowCatExpression(): boolean {
     return this.running && !this.disposed && !document.hidden

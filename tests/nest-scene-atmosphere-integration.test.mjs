@@ -7,6 +7,7 @@ import { buildCat } from '../src/nest/build-cat.ts'
 import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
 import { sampleRoomWeather, updateRoomWeather } from '../src/nest/room-weather.ts'
 import { sampleRoomWeatherLink } from '../src/nest/room-weather-link.ts'
+import { sampleRoomLightDetail } from '../src/nest/room-light-detail.ts'
 import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
 import { installDomStub } from './helpers/dom-stub.mjs'
 
@@ -121,6 +122,36 @@ test('optional offline weather linkage scales only the window contribution and m
   assertTargets(scene, expected(), 1, factor)
   scene.setRoomWeatherLink(false)
   assertTargets(scene, expected())
+})
+
+test('optional indoor light detail scales only existing window and contact-shadow layers', async t => {
+  const { scene, setHour, expected } = await fixture(t, true, 9)
+  setHour(17)
+  scene.applyView('inside')
+  const target = expected()
+  const detail = sampleRoomLightDetail(target, true, 'auto')
+  const domestic = [scene.indoorTop.intensity, scene.decor.roomWarm.intensity]
+  scene.setRoomLightDetail(true)
+  near(scene.hemi.intensity, target.hemiIntensity + target.hemiWindowIntensity * detail.windowScale)
+  near(scene.key.intensity, target.keyIntensity + target.keyWindowIntensity * detail.windowScale)
+  near(scene.fill.intensity, target.fillIntensity + target.fillWindowIntensity * detail.windowScale)
+  near(scene.indoorTop.intensity, domestic[0])
+  near(scene.decor.roomWarm.intensity, domestic[1])
+  near(scene.room.contactMaterial.opacity, 0.42 * detail.contactOpacity)
+  near(scene.decor.moonPatch.material.opacity, Math.min(1, target.patchOpacity * detail.windowScale))
+  const expectedColor = target.patchColor.clone().lerp(new THREE.Color(0xffdbb7), detail.warmth)
+  assert.deepEqual(scene.decor.moonPatch.material.color.toArray(), expectedColor.toArray())
+
+  scene.setRoomTimeMode('night')
+  const manual = sampleRoomAtmosphere(new Date(2026, 11, 12, 23))
+  const manualDetail = sampleRoomLightDetail(manual, true, 'night')
+  near(scene.key.intensity, manual.keyIntensity + manual.keyWindowIntensity * manualDetail.windowScale)
+  near(scene.room.contactMaterial.opacity, 0.42 * manualDetail.contactOpacity)
+  scene.setRoomLightDetail(false)
+  near(scene.room.contactMaterial.opacity, 0.42)
+  assert.equal(scene.decor.moonPatch.material.color.equals(manual.patchColor), true)
+  scene.applyView('far')
+  near(scene.room.contactMaterial.opacity, 0.42)
 })
 
 test('closed curtains remove only window contributions and retain domestic light', async t => {

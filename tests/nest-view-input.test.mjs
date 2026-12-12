@@ -32,6 +32,8 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/nest/cat-growth': { createCatGrowthVisit },
+    '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/nest/visitor-greetings': { isVisitorGreetingMood: value => ['calm', 'curious', 'affectionate', 'playful'].includes(value) },
     '@/nest/cat-collection': catCollection,
     '@/nest/visitor-board': { createVisitorBoard },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
@@ -42,6 +44,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
+    '@/components/NestVisitorGreetings.vue': { default: {} },
     '@/components/NestRoomGrowth.vue': { default: {} },
     '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,
@@ -105,7 +108,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -135,6 +138,48 @@ test('scene replacement retains chosen room light mode across synchronous constr
   assert.equal(state.roomTimeMode.value, 'night')
   onState({ phase: 'inside', mode: 'overview', bookOpen: false, roomTimeMode: 'day' })
   assert.equal(state.roomTimeMode.value, 'day', 'scene mode callbacks update the controls')
+})
+
+test('scene replacement restores the visit-local indoor light detail toggle after synchronous state defaults', async () => {
+  let onState
+  const calls = []
+  const { state } = view({ enhancedModule: { EnhancedNestScene: class {
+    constructor(canvas, reduced, builder, callback) {
+      onState = callback
+      callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+    }
+    setRoomLightDetail(enabled) { calls.push(enabled) }
+    resize() {}
+    start() {}
+  } } })
+  state.canvasRef.value = {}
+  state.state.value = { ...state.state.value, phase: 'inside', mode: 'walk' }
+  state.settledInside.value = true
+  state.ready.value = true
+  state.actionsOpen.value = true
+  state.scene = { dispose() {}, stopMoving() {}, setRoomLightDetail(enabled) { calls.push(enabled) } }
+  state.toggleRoomLightDetail()
+  assert.equal(state.roomLightDetailEnabled.value, true)
+  await state.initialize()
+  assert.deepEqual(calls, [true, true])
+  assert.equal(state.roomLightDetailEnabled.value, true)
+  onState({ phase: 'inside', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+  assert.equal(state.roomLightDetailEnabled.value, true)
+})
+
+test('a hidden completed interaction revision is consumed and cannot replay when visible', () => {
+  const { state, writes, document } = view()
+  state.state.value = { ...state.state.value, phase: 'inside', bookOpen: false }
+  state.settledInside.value = true
+  const care = state.catGrowthVisit.beginScene()
+  document.hidden = true
+  state.recordInteraction({ kind: 'cat', revision: 1 }, care)
+  assert.equal(state.achievements.value.interactions.length, 0)
+  assert.deepEqual(writes, [])
+  document.hidden = false
+  state.recordInteraction({ kind: 'cat', revision: 1 }, care)
+  assert.equal(state.achievements.value.interactions.length, 0)
+  assert.deepEqual(writes, [])
 })
 
 test('unmounting while deferred scene modules load does not construct or start a scene', async () => {

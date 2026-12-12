@@ -22,6 +22,8 @@ export interface RoomCore {
   group: THREE.Group
   enclosure: THREE.Group
   obstacles: THREE.Box3[]
+  /** One shared indoor blob material; updated without rebuilding room geometry. */
+  contactMaterial: THREE.MeshBasicMaterial
   cat: THREE.Group
   catModel: CatModel
   catHead: CatModel['head']
@@ -636,6 +638,6 @@ enclosure.traverse((object) => {
     new THREE.Box3().setFromObject(bed), new THREE.Box3().setFromObject(nightstand)]
   return {
     group: g, enclosure, obstacles, cat, catModel, catHead, catTail: tail,
-    catEyes, catPaw, catEars, catRig, bedsideLandscape: landscape, teaGroup, teaSteam, bookCover, yarn, sofa,
+    catEyes, catPaw, catEars, catRig, bedsideLandscape: landscape, teaGroup, teaSteam, bookCover, yarn, sofa, contactMaterial,
   }
 }

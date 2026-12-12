@@ -13,6 +13,7 @@ import { CatNavigationController, type CatNavigationSample } from './cat-navigat
 import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
 import { applyCatExpression } from './cat-expression.ts'
 import { sampleCatRoutine, type CatRoutineSample } from './cat-routine.ts'
+import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
@@ -124,6 +125,7 @@ export class EnhancedNestScene {
   private catReactionRemaining = 0
   private catToyReactionActive = false
   private catRoutine?: CatRoutineSample
+  private catSeasonalActivity: CatSeasonalActivity | null = null
   private elapsed = 0
   private readonly catNavigation = new CatNavigationController(20261212)
   private catNavigationSample: CatNavigationSample = this.catNavigation.getSample()
@@ -204,6 +206,7 @@ export class EnhancedNestScene {
   reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
   setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
   setRoomWeatherLink(enabled: boolean): void { this.nest.setRoomWeatherLink(enabled) }
+  setRoomLightDetail(enabled: boolean): void { this.nest.setRoomLightDetail(enabled) }
   selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
   rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
   zoom(closer: boolean): void { this.nest.zoom(closer) }
@@ -244,7 +247,8 @@ export class EnhancedNestScene {
     else if (interactionMood || furniture) this.catReactionRemaining = 2.4
     else this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
     const navigationActive = typeof this.nest.canAnimateCat === 'function' && this.nest.canAnimateCat()
-    this.catRoutine = sampleCatRoutine(this.nest.getFrameDate?.() ?? new Date())
+    const date = this.nest.getFrameDate?.() ?? new Date()
+    this.catRoutine = sampleCatRoutine(date)
     if (this.catNavigation) {
       this.catNavigationSample = this.catNavigation.update(dt, {
         active: navigationActive && this.config.enhancedCatAnimation,
@@ -270,8 +274,12 @@ export class EnhancedNestScene {
           reaction: this.catReactionRemaining > 0,
         })
     }
+    this.applySeasonalActivity(date, navigationActive && motion)
     this.syncCatToyAvailability()
-    if (this.catContactShadow) updateCatContactShadow(this.nest.getRoom(), this.catContactShadow, this.catNavigationSample, this.config.aoIntensity)
+    if (this.catContactShadow) {
+      const scale = this.nest.getRoomContactShadowScale?.() ?? 1
+      updateCatContactShadow(this.nest.getRoom(), this.catContactShadow, this.catNavigationSample, this.config.aoIntensity * scale)
+    }
     this.updateDust(motion ? dt : 0)
     this.updateMarkers(motion ? dt : 0)
   }
@@ -288,6 +296,29 @@ export class EnhancedNestScene {
 
   /** 当前猫咪情绪，供 UI 展示。 */
   getCatMood(): CatMood { return this.catMood }
+
+  private applySeasonalActivity(date: Date, navigationActive: boolean): void {
+    this.catSeasonalActivity = null
+    if (navigationActive && this.presetName !== 'low' && this.config.enhancedCatAnimation
+      && this.catReactionRemaining <= 0 && this.catRoutine?.activity === 'wake'
+      && (this.catBehavior === 'idle' || this.catBehavior === 'lookAround')
+      && this.catNavigation.isStationarySit() && this.catNavigationSample.pose === 'sit'
+      && !this.catNavigationSample.routineActivity && !this.nest.isCatReacting?.()) {
+      this.catSeasonalActivity = sampleCatSeasonalActivity(date)
+    }
+    this.nest.setCatSeasonalActivity?.(this.catSeasonalActivity)
+    if (!this.catSeasonalActivity) return
+
+    const activity = this.catSeasonalActivity
+    const room = this.nest.getRoom()
+    // Base motion and final expression are resampled first on every frame, so
+    // these small local accents never accumulate or alter navigation/limbs.
+    room.catHead.rotation.z += activity.headTilt
+    room.catTail.rotation.y += activity.tailSway
+    for (let index = 0; index < room.catEars.length; index++) {
+      room.catEars[index]!.rotation.z += index % 2 === 0 ? activity.earTilt : -activity.earTilt
+    }
+  }
 
   /** 当前猫咪行为，供 UI 展示。 */
   getCatBehavior(): CatBehavior { return this.catBehavior }

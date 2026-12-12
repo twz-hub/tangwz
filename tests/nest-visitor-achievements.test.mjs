@@ -49,6 +49,26 @@ test('actual cat completion earns first pet; four distinct supported completions
   assert.deepEqual(earned(['tea', 'curtain', 'art', 'fire'].map(interact).reduce(apply, empty())), ['room-explorer'])
 })
 
+test('all six distinct real object interactions and the real visit trifecta unlock derived badges', () => {
+  const ids = badges(empty()).map(badge => badge.id)
+  assert.deepEqual(ids.slice(0, 4), ['first-pet', 'room-explorer', 'memory-winner', 'first-photo'])
+  let state = empty()
+  for (const object of ['cat', 'tea', 'curtain', 'fire', 'art']) state = apply(state, interact(object))
+  assert.equal(badges(state).find(badge => badge.id === 'object-collector').unlocked, false)
+  assert.match(badges(state).find(badge => badge.id === 'object-collector').progressText, /5 种互动，共 6 种/)
+  assert.equal(badges(state).find(badge => badge.id === 'visit-trifecta').unlocked, false)
+  state = apply(state, interact('yarn'))
+  assert.equal(badges(state).find(badge => badge.id === 'object-collector').unlocked, true)
+  for (const event of [{ type: 'photo-opened' }, { type: 'game-started', game: 'memory' }]) state = apply(state, event)
+  assert.equal(badges(state).find(badge => badge.id === 'visit-trifecta').unlocked, false)
+  state = apply(state, win)
+  assert.equal(badges(state).find(badge => badge.id === 'visit-trifecta').unlocked, false)
+  state = apply(state, photo)
+  assert.equal(badges(state).find(badge => badge.id === 'visit-trifecta').unlocked, true)
+  assert.deepEqual(Object.keys(state), ['version', 'interactions', 'memoryWon', 'photoCaptured'])
+  assert.equal(Buffer.byteLength(serialize(state)) <= MAX, true)
+})
+
 test('only memory win and actual photo completion event types unlock their respective badges', () => {
   const state = empty()
   for (const event of [
@@ -81,7 +101,7 @@ test('events dedupe immutably with monotonic state and ignore unknown or private
     assert.ok(!current.photoCaptured || next.photoCaptured)
     current = next
   }
-  assert.equal(earned(current).length, 4)
+  assert.equal(earned(current).length, 6)
 })
 
 test('serialization is canonical, whitelisted, bounded and never includes caller extras', () => {
@@ -216,23 +236,43 @@ function mountCard(initial = empty(), storageAvailable = true) {
 test('compiledVue renders fixed accessible badge conditions and truthful storage notices', async () => {
   const card = mountCard()
   try {
-    assert.equal(card.findAll('li').length, 4)
-    assert.equal(card.findAll('svg').length, 4)
+    assert.equal(card.findAll('li').length, 6)
+    assert.equal(card.findAll('svg').length, 6)
     assert.ok(card.findAll('svg').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.fill === 'currentColor'))
     assert.match(card.text(), /未获得/)
-    assert.doesNotMatch(card.text(), /已获得/)
+    assert.equal(card.text().match(/未获得/g).length, 6)
     assert.match(card.text(), /不记录姓名、文字、私密书页、照片内容或时间/)
     assert.match(card.text(), /不跨设备同步/)
-    assert.equal(card.findAll('button')[0].props.disabled, true)
+    assert.equal(card.findAll('button').find(button => card.text(button) === '清空本机徽章进度…').props.disabled, true)
     card.state.value = all()
     card.available.value = false
     await vue.nextTick()
-    assert.equal(card.text().match(/已获得/g).length, 4)
+    assert.equal(card.text().match(/已获得/g).length, 7)
     assert.doesNotMatch(card.text(), /未获得/)
+    assert.match(card.text(), /已获得 6 \/ 6 枚本机徽章/)
     assert.match(card.text(), /浏览器存储不可用/)
     assert.match(card.text(), /当前页面内存/)
-    assert.equal(card.findAll('button')[0].props.disabled, false)
+    assert.equal(card.findAll('button').find(button => card.text(button) === '清空本机徽章进度…').props.disabled, false)
     assert.deepEqual(card.events, [])
+  } finally { card.app.unmount() }
+})
+
+test('compiledVue category filters are accessible and plain-text progress is truthful', async () => {
+  const card = mountCard()
+  try {
+    assert.equal(card.findAll('li').length, 6)
+    assert.equal(card.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.match(card.text(), /已获得 0 \/ 6 枚本机徽章/)
+    card.click('物件互动')
+    await vue.nextTick()
+    assert.equal(card.findAll('li').length, 3)
+    assert.equal(card.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    card.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(card.findAll('li').length, 3)
+    card.click('全部')
+    await vue.nextTick()
+    assert.equal(card.findAll('li').length, 6)
   } finally { card.app.unmount() }
 })
 
@@ -253,10 +293,10 @@ test('compiledVue explicit two-step reset can cancel; confirmed emit never mutat
     await vue.nextTick()
     assert.deepEqual(card.events, ['reset'])
     assert.equal(card.state.value, initial)
-    assert.equal(earned(card.state.value).length, 4)
+    assert.equal(earned(card.state.value).length, 6)
     card.state.value = empty()
     await vue.nextTick()
-    assert.equal(card.findAll('button')[0].props.disabled, true)
+    assert.equal(card.findAll('button').find(button => card.text(button) === '清空本机徽章进度…').props.disabled, true)
   } finally { card.app.unmount() }
 })
 
