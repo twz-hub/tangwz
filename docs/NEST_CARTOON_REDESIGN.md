@@ -77,4 +77,13 @@
 - 菜单的方向键/Home/End保留输入/选择/原生summary的操作，Escape独立处理；WebGL instancing探测按实际原生/扩展能力返回，监测窗口上限120。实际resize接入低/中/高2M/4M/8M像素上限，高档仍保留2x采样。相对归档2e0098b，低1440×900从5,184,000到2,000,000（-61.42%），中390×844从2,057,250到1,316,640（-36%），低3840×2160从8M到2M（-75%），高1440×900保持5,184,000。复现：`node scripts/measure-nest-degradation.mjs`，证据`output/nest-seventh-degradation.json`；这是CSS面积×DPR²策略量化，不是实际GPU内存或FPS。
 - 最终完整`npm run check`642/642、零跳过，Worker/Functions/前端类型、构建、69资源引用（缺失/孤儿0）与原预算均通过。首包JS67,167/CSS9,041、Nest视图20,466、Three155,074字节gzip；新增三个UI组件均按意图懒加载。证据`output/nest-seventh-check-final.log`，定向82/82及场景/视图集成35/35分别见focused/integration日志。未运行Ego、完整浏览器/真机或新版六机位验收；基线不改。
 
-本轮所有代码仅在 `wz/claude-tangwz-20261212` 分支提交/推送，不合并 main、不部署，不执行生产数据/迁移或修改 Cloudflare 规则。`rate_limit` IP 保留和 `/api/status` 缓存 TODO 不属于本轮。
+本轮所有代码仅在 `wz/claude-tangwz-20261212` 分支提交，并推送至 `origin` 与授权的 `alt` 同名镜像；不合并 main、不部署，不执行生产数据/迁移或修改 Cloudflare 规则。`rate_limit` IP 保留和 `/api/status` 缓存 TODO 不属于本轮。
+
+## 小游戏、窗景周期、本机徽章与量化二期（第八块）
+
+- 记忆翻牌是四对固定 SVG 图案、确定性打乱、需访客主动开始；没有时限，错牌保持正面直到点击继续。键盘/读屏均使用原生按钮，游戏 dialog 原生模态，关闭/切后台/失效销毁本轮，不写游戏存档、不调用网络。只有真实赢局一次性发完成事件。
+- 窗景按访客本地小时平滑经过黎明/白天/黄昏/夜间，并为固定季节插画采样有界云量、降水和风强；不读取天气服务、不伪称实况/预报。真实场景明确传入的室内照明强度仍为唯一光照输入，手动日/夜不会重写猫作息或庭院时钟。天气保持2绘制对象/64个线段顶点/0纹理，解析边界球复用；低动态/静止天气光照只更新材质，不重复上传粒子 BufferAttribute。
+- 徽章在 `tangwz:nest-achievements` 本地保存固定白名单互动去重集、记忆游戏是否获胜、是否真实生成非空照片；2KB UTF-8解析上限。打开菜单/图鉴不算进度，照片模式打开不算拍照，访客文字和隐私手账不进入状态。存储不可用时保留当前页面内存进度；清空需两步确认。
+- 聚焦游戏24/24、徽章15/15、天气/场景52/52、bundle测量8/8；整合焦点回归93/93，最终 `npm run check` 702/702、零失败/跳过、Worker/Functions/前端类型、生产构建、73项资源引用（缺失/孤儿0）及原性能预算通过。证据：`output/nest-eighth-focused.log`、`output/nest-eighth-integration.log`、`output/nest-eighth-weather.json`、`output/nest-bundle-phase2-20261212/`、`output/nest-eighth-check-final.log`。
+- 相对精确 `801bd46` 构建归档的 Nest 静态 JS/CSS gzip 闭包为136,669/17,740B，当前137,805/17,741B；仍因共享 Rolldown runtime helper 静态依赖而包含 `BlogPostView`（含 markdown-it）。精确虚拟runtime分组回调和字符串均未命中产物，因此不保留无效 vite 配置改动，也不扩散改动博客源码。递归的可选Nest UI闭包去共享后新增293,250B JS + 23,972B CSS gzip；这些是分包体积估算，不是浏览器传输或下载测量。
+- 天气确定性 BufferAttribute/bounds 计数（不是 GPU/FPS）相对801bd46：静态照明120分钟，120次/92,160B/120次边界扫描 → 1次/768B/0次；活动180帧，上传仍180次/138,240B，扫描从180降为0。两版均为2 draws/64 vertices/0 textures。没有Ego、浏览器、实体设备或视觉基线验收；不改基线或预算。

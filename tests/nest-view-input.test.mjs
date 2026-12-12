@@ -11,6 +11,7 @@ import * as station from '../src/content/nest-station.ts'
 import * as visitorReaction from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
+import * as achievements from '../src/nest/visitor-achievements.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -38,11 +39,13 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
+    '@/nest/visitor-achievements': achievements,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
     '@/components/NestPhotoMode.vue': { default: {} },
     '@/components/NestVisitorWall.vue': { default: {} },
+    '@/components/NestCatGames.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
@@ -90,7 +93,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -175,7 +178,7 @@ test('only completed object interactions record discoveries once across repeated
   state.recordInteraction({ kind: 'cat', revision: 4 })
   assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
   assert.equal(state.latestObject.value.id, 'cat')
-  assert.deepEqual(writes.filter(([key]) => key !== growth.ROOM_GROWTH_KEY).map(([key]) => key),
+  assert.deepEqual(writes.filter(([key]) => key !== growth.ROOM_GROWTH_KEY && key !== achievements.VISITOR_ACHIEVEMENTS_KEY).map(([key]) => key),
     [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
 })
 
@@ -375,13 +378,13 @@ test('photo mode is intent-loaded, stops rendering, blocks input and resumes onl
   state.ready.value = true
   state.settledInside.value = true
   state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
-    stop: () => calls.push('stop'), start: () => calls.push('start'), capturePhoto: async () => 'snapshot' }
+    stop: () => calls.push('stop'), start: () => calls.push('start'), capturePhoto: async () => new Blob(['snapshot'], { type: 'image/png' }) }
   assert.ok(!loads.includes('@/components/NestPhotoMode.vue'))
   await state.openFeature('photo')
   assert.equal(state.photoOpen.value, true)
   assert.deepEqual(calls, ['stop'])
   assert.equal(state.audioPaused.value, true)
-  assert.equal(await state.capturePhoto(), 'snapshot')
+  assert.equal(await (await state.capturePhoto()).text(), 'snapshot')
   state.onKey({ key: 'w', code: 'KeyW' })
   state.onPageKey({ key: 'w', code: 'KeyW' })
   down(1, 52, 20)
@@ -447,4 +450,77 @@ test('closing photo mode preserves a previously stopped scene and diary refresh 
   assert.equal(state.diaryOpen.value, false)
   assert.deepEqual(writes, [])
   assert.ok(!loads.includes('@/components/NestVisitorWall.vue'))
+})
+
+
+test('game intent load pauses scene, blocks movement and awards only completed visible memory wins', async () => {
+  const { state, loads, writes, down, moves, document } = view({ storageFails: true })
+  const calls = []
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start') }
+  state.completeGame('memory')
+  assert.equal(writes.length, 0)
+  assert.ok(!loads.includes('@/components/NestCatGames.vue'))
+  await state.openFeature('game')
+  assert.equal(state.gameOpen.value, true)
+  assert.equal(state.audioPaused.value, true)
+  state.onKey({ key: 'w', code: 'KeyW' }); down(1, 52, 20)
+  await state.openFeature('photo'); state.openVisitorNote()
+  assert.deepEqual(moves, []); assert.equal(state.photoOpen.value, false); assert.equal(state.visitorOpen.value, false)
+  state.completeGame('other'); assert.equal(writes.length, 0)
+  state.completeGame('memory'); state.completeGame('memory')
+  assert.equal(writes.length, 1); assert.equal(state.achievements.value.memoryWon, true)
+  assert.equal(state.achievementsStored.value, false)
+  document.hidden = true; state.visibilityChanged()
+  assert.equal(state.gameOpen.value, false); assert.deepEqual(calls, ['stop', 'start'])
+  state.completeGame('memory'); assert.equal(writes.length, 1)
+})
+
+test('achievements use fresh deduped interactions, preserve progress after write failure and reset explicitly', () => {
+  const { state, writes } = view({ storageFails: true })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 2 })
+  assert.deepEqual([...state.achievements.value.interactions], ['cat'])
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+  assert.equal(state.achievementsStored.value, false)
+  state.resetAchievements(); assert.equal(state.achievements.value.interactions.length, 1)
+  state.actionsOpen.value = true; state.resetAchievements()
+  assert.equal(state.achievements.value.interactions.length, 0)
+  state.recordInteraction({ kind: 'cat', revision: 2 })
+  assert.equal(state.achievements.value.interactions.length, 0, 'reset must not replay the last scene revision')
+})
+
+test('photo achievement waits for nonempty capture and rejects stale close, replacement, empty and failed results', async () => {
+  const { state, writes } = view()
+  let finish
+  const capture = () => new Promise(resolve => { finish = resolve })
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => false, stop() {}, capturePhoto: capture }
+  await state.openFeature('photo')
+  const stale = state.capturePhoto(); await state.closeFeature(); finish(new Blob(['old']))
+  await stale; assert.equal(writes.length, 0)
+  await state.openFeature('photo')
+  const empty = state.capturePhoto(); finish(new Blob()); await empty
+  assert.equal(writes.length, 0)
+  state.scene.capturePhoto = async () => { throw new Error('encode failed') }
+  await assert.rejects(state.capturePhoto(), /encode failed/); assert.equal(writes.length, 0)
+  state.scene.capturePhoto = capture
+  const valid = state.capturePhoto(); finish(new Blob(['png'], { type: 'image/png' })); await valid
+  assert.equal(state.achievements.value.photoCaptured, true); assert.equal(writes.length, 1)
+  const replaced = state.capturePhoto(); state.scene = { capturePhoto: capture }; finish(new Blob(['old']))
+  await replaced; assert.equal(writes.length, 1)
+})
+
+test('stale game close cannot restart a rebuilt scene and hidden pending game never opens', async () => {
+  const { state, document } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() { assert.fail('old scene restart') } }
+  await state.openFeature('game')
+  const closing = state.closeFeature()
+  state.scene = { stopMoving() {}, pointerCancel() {}, start() { assert.fail('replacement scene restart') } }
+  await closing
+  const opening = state.openFeature('game'); document.hidden = true; state.visibilityChanged(); await opening
+  assert.equal(state.gameOpen.value, false)
 })

@@ -5,6 +5,7 @@ import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
 import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
 import { ROOM_GROWTH_KEY, parseRoomGrowth, recordRoomGrowthInteraction, serializeRoomGrowth, toggleRoomGrowthDecoration, type RoomGrowthState } from '@/nest/room-growth'
+import { VISITOR_ACHIEVEMENTS_KEY, parseVisitorAchievements, serializeVisitorAchievements, applyVisitorAchievementEvent, createVisitorAchievementState } from '@/nest/visitor-achievements'
 import type { NestCatSound } from '@/nest/nest-audio'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
@@ -31,6 +32,12 @@ const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.v
 const NestCatDiary = defineAsyncComponent(() => import('@/components/NestCatDiary.vue'))
 const NestPhotoMode = shallowRef<typeof import('@/components/NestPhotoMode.vue').default>()
 const NestVisitorWall = shallowRef<typeof import('@/components/NestVisitorWall.vue').default>()
+const NestCatGames = shallowRef<typeof import('@/components/NestCatGames.vue').default>()
+const NestAchievements = defineAsyncComponent(() => import('@/components/NestAchievements.vue'))
+const achievements = shallowRef(parseVisitorAchievements(safeStorage.get(VISITOR_ACHIEVEMENTS_KEY)))
+const achievementsStored = ref(true)
+const achievementsOpen = ref(false)
+const gameOpen = ref(false)
 const diaryOpen = ref(false)
 const diaryDate = shallowRef(new Date())
 const photoOpen = ref(false)
@@ -39,7 +46,7 @@ const featureLoading = ref(false)
 const featureError = ref('')
 let featureGeneration = 0
 let resumeAfterPhoto = false
-const inputOverlayBlocked = computed(() => visitorOpen.value || photoOpen.value || wallOpen.value || featureLoading.value)
+const inputOverlayBlocked = computed(() => visitorOpen.value || photoOpen.value || wallOpen.value || gameOpen.value || featureLoading.value)
 const atlasLoading = ref(false)
 const atlasLoadError = ref(false)
 const atlasOpen = ref(false)
@@ -297,9 +304,10 @@ function visibilityChanged(): void {
     actionsOpen.value = false
     featureGeneration++
     featureLoading.value = false
-    const resume = photoOpen.value && resumeAfterPhoto
+    const resume = (photoOpen.value || gameOpen.value) && resumeAfterPhoto
     photoOpen.value = false
     wallOpen.value = false
+    gameOpen.value = false
     resumeAfterPhoto = false
     // start() retains intent while hidden without scheduling frames.
     if (resume && ready.value) scene?.start()
@@ -399,6 +407,7 @@ function recordInteraction(interaction: NestState['interaction']): void {
   lastInteractionRevision = interaction.revision
   toyUnavailable.value = false
   updateRoomGrowth(recordRoomGrowthInteraction(roomGrowth.value, interaction.kind))
+  recordAchievement({ type: 'interaction', object: interaction.kind })
   if (!audioPaused.value) {
     if (interaction.kind === 'cat' || interaction.kind === 'feed') audioControls.value?.playCat('meow')
     if (interaction.kind === 'wand' || interaction.kind === 'yarn') audioControls.value?.playCat('toy')
@@ -416,6 +425,24 @@ function recordInteraction(interaction: NestState['interaction']): void {
   }
 }
 
+function recordAchievement(event: unknown): void {
+  const next = applyVisitorAchievementEvent(achievements.value, event)
+  if (next === achievements.value) return
+  achievements.value = next
+  achievementsStored.value = safeStorage.set(VISITOR_ACHIEVEMENTS_KEY, serializeVisitorAchievements(next))
+}
+
+function resetAchievements(): void {
+  if (!actionsOpen.value || inputOverlayBlocked.value || document.hidden) return
+  achievements.value = createVisitorAchievementState()
+  achievementsStored.value = safeStorage.set(VISITOR_ACHIEVEMENTS_KEY, serializeVisitorAchievements(achievements.value))
+}
+
+function completeGame(game: unknown): void {
+  if (game !== 'memory' || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+  recordAchievement({ type: 'game-won', game: 'memory' })
+}
+
 function toggleDiary(): void {
   diaryDate.value = new Date()
   diaryOpen.value = !diaryOpen.value
@@ -427,7 +454,7 @@ function featureAvailable(): boolean {
     && !inputOverlayBlocked.value
 }
 
-async function openFeature(kind: 'photo' | 'wall'): Promise<void> {
+async function openFeature(kind: 'photo' | 'wall' | 'game'): Promise<void> {
   if (!featureAvailable()) return
   const generation = ++featureGeneration
   featureLoading.value = true
@@ -437,15 +464,17 @@ async function openFeature(kind: 'photo' | 'wall'): Promise<void> {
   try {
     if (kind === 'photo' && !NestPhotoMode.value) NestPhotoMode.value = (await import('@/components/NestPhotoMode.vue')).default
     if (kind === 'wall' && !NestVisitorWall.value) NestVisitorWall.value = (await import('@/components/NestVisitorWall.vue')).default
+    if (kind === 'game' && !NestCatGames.value) NestCatGames.value = (await import('@/components/NestCatGames.vue')).default
     if (generation !== featureGeneration) return
     featureLoading.value = false
     if (!featureAvailable()) return
     actionsOpen.value = false
     latestObject.value = undefined
-    if (kind === 'photo') {
+    if (kind === 'photo' || kind === 'game') {
       resumeAfterPhoto = scene?.isRunning() ?? false
       scene?.stop()
-      photoOpen.value = true
+      photoOpen.value = kind === 'photo'
+      gameOpen.value = kind === 'game'
     } else wallOpen.value = true
   } catch {
     if (generation === featureGeneration) featureError.value = '暂时无法打开，请重试。'
@@ -455,11 +484,12 @@ async function openFeature(kind: 'photo' | 'wall'): Promise<void> {
 }
 
 async function closeFeature(): Promise<void> {
-  const resume = photoOpen.value && resumeAfterPhoto
+  const resume = (photoOpen.value || gameOpen.value) && resumeAfterPhoto
   const previousScene = scene
   const generation = featureGeneration
   photoOpen.value = false
   wallOpen.value = false
+  gameOpen.value = false
   resumeAfterPhoto = false
   await nextTick()
   if (disposed || generation !== featureGeneration || previousScene !== scene) return
@@ -468,11 +498,17 @@ async function closeFeature(): Promise<void> {
   if (!state.value.bookOpen && !atlasOpen.value && !stationOpen.value && !inputOverlayBlocked.value) actionsButton.value?.focus({ preventScroll: true })
 }
 
-function capturePhoto(): Promise<Blob> {
+async function capturePhoto(): Promise<Blob> {
   if (disposed || !photoOpen.value || !ready.value || error.value || !scene || document.hidden || state.value.bookOpen) {
     return Promise.reject(new Error('照片暂时无法拍摄，请重新打开拍照模式。'))
   }
-  return scene.capturePhoto()
+  const generation = featureGeneration
+  const previousScene = scene
+  const photo = await scene.capturePhoto()
+  if (generation === featureGeneration && previousScene === scene && !disposed && photoOpen.value && !document.hidden && photo.size > 0) {
+    recordAchievement({ type: 'photo-captured' })
+  }
+  return photo
 }
 
 function reactFromWall(mood: VisitorMood): VisitorReactionResult {
@@ -578,6 +614,7 @@ function invalidateFeatures(): void {
   featureLoading.value = false
   photoOpen.value = false
   wallOpen.value = false
+  gameOpen.value = false
   resumeAfterPhoto = false
 }
 
@@ -611,8 +648,8 @@ async function initialize(): Promise<void> {
       (next) => {
         if (next.bookOpen || next.phase !== 'inside') {
           visitorOpen.value = false
-          if (wallOpen.value || photoOpen.value || featureLoading.value) {
-            const resume = photoOpen.value && resumeAfterPhoto
+          if (wallOpen.value || photoOpen.value || gameOpen.value || featureLoading.value) {
+            const resume = (photoOpen.value || gameOpen.value) && resumeAfterPhoto
             invalidateFeatures()
             if (resume) scene?.start()
           }
@@ -979,6 +1016,15 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m4 21 12-17c4 2 4 6 2 8"/><circle cx="17" cy="15" r="2"/></svg>
               <span>晃动逗猫棒</span>
             </button>
+            <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('game')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+              <span>麦麦记忆配对</span>
+            </button>
+            <button type="button" :aria-expanded="achievementsOpen" aria-controls="nest-achievements" @click="achievementsOpen = !achievementsOpen">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3h8v7a4 4 0 0 1-8 0V3zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 0h8"/></svg>
+              <span>本机成就徽章</span>
+            </button>
+            <div v-if="achievementsOpen" id="nest-achievements" class="room-diary"><NestAchievements :state="achievements" :storage-available="achievementsStored" @reset="resetAchievements" /></div>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('photo')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h5l2-3h4l2 3h5v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
               <span>房间拍照</span>
@@ -1015,6 +1061,7 @@ onBeforeUnmount(() => {
     <NestStation v-if="stationOpen" :curtains-open="state.curtainsOpen" :seed="stationSeed" :notes="catNotes" :stored="catStored" @close="closeStation" />
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :available="ready && !error" @completed="completeGame" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>

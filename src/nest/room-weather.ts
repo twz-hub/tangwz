@@ -1,12 +1,64 @@
 import * as THREE from 'three'
-import { getLocalRoomSeason, type RoomSeason } from './room-atmosphere.ts'
+import { getLocalRoomSeason, type RoomPhase, type RoomSeason } from './room-atmosphere.ts'
 
 export const ROOM_WEATHER_LABEL = '窗外为本地月份的季节插画，非实时天气'
 export type RoomWeatherKind = 'rain' | 'cloud' | 'snow'
+export interface RoomWeatherCycle {
+  phaseFrom: RoomPhase
+  phaseTo: RoomPhase
+  phaseMix: number
+  /** Matches the room sampler's 07–19 daylight envelope, not observed sunlight. */
+  daylight: number
+  cloudCover: number
+  precipitation: number
+  wind: number
+}
+
+const smooth = (value: number): number => value * value * (3 - 2 * value)
+
+/** Pure visitor-local illustration clock. Reusing out allocates nothing; no Date is created. */
+export function sampleRoomWeatherCycle(date: Date, out?: RoomWeatherCycle): RoomWeatherCycle {
+  // Optional access preserves the original month-only calendar sampler contract.
+  const rawHour = date.getHours?.() + date.getMinutes?.() / 60
+    + date.getSeconds?.() / 3600 + date.getMilliseconds?.() / 3_600_000
+  const hour = Number.isFinite(rawHour) && rawHour >= 0 && rawHour < 24 ? rawHour : 0
+  let phaseFrom: RoomPhase = 'night', phaseTo: RoomPhase = 'night'
+  let progress = 0, fromLight = 0, toLight = 0
+  if (hour >= 7 && hour < 8) {
+    phaseTo = 'dawn'; progress = hour - 7; toLight = 0.65
+  } else if (hour >= 8 && hour < 10) {
+    phaseFrom = 'dawn'; phaseTo = 'day'; progress = (hour - 8) / 2
+    fromLight = 0.65; toLight = 1
+  } else if (hour >= 10 && hour < 16) {
+    phaseFrom = phaseTo = 'day'; fromLight = toLight = 1
+  } else if (hour >= 16 && hour < 18) {
+    phaseFrom = 'day'; phaseTo = 'dusk'; progress = (hour - 16) / 2
+    fromLight = 1; toLight = 0.45
+  } else if (hour >= 18 && hour < 19) {
+    phaseFrom = 'dusk'; phaseTo = 'night'; progress = hour - 18; fromLight = 0.45
+  }
+  const mix = smooth(progress)
+  const daylight = fromLight + (toLight - fromLight) * mix
+  // A closed daily breeze envelope, continuous through local midnight. It is
+  // an authored motif, not a forecast; no date seed or random frame jumps.
+  const breeze = Math.sin(hour * Math.PI / 24) ** 2
+  const result = out ?? {} as RoomWeatherCycle
+  result.phaseFrom = phaseFrom
+  result.phaseTo = phaseTo
+  result.phaseMix = mix
+  result.daylight = daylight
+  result.cloudCover = 0.5 + daylight * 0.25 + breeze * 0.1
+  result.precipitation = 0.35 + result.cloudCover * 0.45
+  result.wind = 0.25 + breeze * 0.55
+  return result
+}
+
 export interface RoomWeatherSample {
   season: RoomSeason
   kind: RoomWeatherKind
   label: string
+  /** Optional for compatibility with authored month-only samples. */
+  cycle?: RoomWeatherCycle
 }
 
 /** Offline calendar illustration. No clock reads, randomness, requests or location. */
@@ -16,6 +68,7 @@ export function sampleRoomWeather(date: Date, out?: RoomWeatherSample): RoomWeat
   result.season = season
   result.kind = season === 'winter' ? 'snow' : season === 'spring' ? 'rain' : 'cloud'
   result.label = ROOM_WEATHER_LABEL
+  result.cycle = sampleRoomWeatherCycle(date, result.cycle)
   return result
 }
 
@@ -28,10 +81,24 @@ export interface RoomWeather {
   season: RoomSeason
   daylight: number
   time: number
+  cloudCover: number
+  precipitationStrength: number
+  wind: number
+  poseKind: RoomWeatherKind
+  poseSeason: RoomSeason
+  poseTime: number
+  poseWind: number
 }
 
 const PARTICLES = 16
 const noPick = () => {}
+const CLOUD_NIGHT = new THREE.Color(0x9aafcb)
+const CLOUD_DAY = new THREE.Color(0xdde7ea)
+const CLOUD_TWILIGHT = new THREE.Color(0xe3bfae)
+const PRECIPITATION_NIGHT = new THREE.Color(0xaabedc)
+const PRECIPITATION_DAY = new THREE.Color(0xe5edf2)
+const LEAVES_NIGHT = new THREE.Color(0x9f8b86)
+const LEAVES_DAY = new THREE.Color(0xd9ab72)
 
 /** Two unlit draw objects, zero textures/lights, confined to the 0.97 × 1.24 window. */
 export function createRoomWeather(): RoomWeather {
@@ -53,6 +120,8 @@ export function createRoomWeather(): RoomWeather {
   }))
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PARTICLES * 4 * 3), 3))
+  // Analytic bound includes every endpoint at every pose. Never scan/reallocate it per frame.
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.72)
   const precipitation = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
     color: 0xe5edf2, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false,
   }))
@@ -62,7 +131,11 @@ export function createRoomWeather(): RoomWeather {
   }
   precipitation.position.z = 0.001
   group.add(clouds, precipitation)
-  const result: RoomWeather = { group, clouds, precipitation, kind: 'cloud', season: 'winter', daylight: 1, time: NaN }
+  const result: RoomWeather = {
+    group, clouds, precipitation, kind: 'cloud', season: 'winter', daylight: 1, time: NaN,
+    cloudCover: NaN, precipitationStrength: NaN, wind: NaN,
+    poseKind: 'cloud', poseSeason: 'winter', poseTime: NaN, poseWind: NaN,
+  }
   updateRoomWeather(result, { season: 'winter', kind: 'snow', label: ROOM_WEATHER_LABEL }, 0, false)
   return result
 }
@@ -70,29 +143,52 @@ export function createRoomWeather(): RoomWeather {
 /** Scene owns time and motion gates. Disabled motion always resets to the same quiet pose. */
 export function updateRoomWeather(
   weather: RoomWeather, sample: RoomWeatherSample, elapsedSeconds: number, motionEnabled: boolean,
-  daylight = 1,
+  daylight = sample.cycle?.daylight ?? 1,
 ): boolean {
   const time = motionEnabled && Number.isFinite(elapsedSeconds) ? Math.max(0, elapsedSeconds) : 0
+  // Explicit scene daylight is authoritative, including manual room day/night.
+  // The real-clock cycle controls authored weather detail, never cat/garden time.
   const light = Number.isFinite(daylight) ? THREE.MathUtils.clamp(daylight, 0, 1) : 1
-  if (weather.kind === sample.kind && weather.season === sample.season && weather.time === time && weather.daylight === light) return false
+  const cover = bounded(sample.cycle?.cloudCover, 0.75)
+  const strength = bounded(sample.cycle?.precipitation, 0.7)
+  // Quiet/low/reduced motion shares one pose even as local-clock detail changes.
+  const wind = time === 0 ? 0.25 : bounded(sample.cycle?.wind, 0.5)
+  if (weather.kind === sample.kind && weather.season === sample.season && weather.time === time
+    && weather.daylight === light && weather.cloudCover === cover
+    && weather.precipitationStrength === strength && weather.wind === wind) return false
   weather.kind = sample.kind
   weather.season = sample.season
   weather.daylight = light
   weather.time = time
+  weather.cloudCover = cover
+  weather.precipitationStrength = strength
+  weather.wind = wind
   const snow = sample.kind === 'snow'
   const leaves = sample.season === 'autumn'
-  weather.clouds.position.x = Math.sin(time * 0.06) * 0.035
+  weather.clouds.position.x = Math.sin(time * 0.06) * (0.015 + wind * 0.02)
   weather.clouds.position.y = sample.season === 'summer' ? Math.sin(time * 0.045) * 0.018 : 0
-  weather.clouds.material.color.setHex(light > 0.5 ? 0xdde7ea : 0x9aafcb)
-  weather.clouds.material.opacity = (sample.kind === 'rain' ? 0.34 : 0.24) * (0.55 + light * 0.45)
+  weather.clouds.material.color.lerpColors(CLOUD_NIGHT, CLOUD_DAY, light)
+    .lerp(CLOUD_TWILIGHT, 4 * light * (1 - light) * 0.28)
+  weather.clouds.material.opacity = (sample.kind === 'rain' ? 0.34 : 0.24)
+    * (0.55 + light * 0.45) * (0.65 + cover * 0.35)
   weather.precipitation.visible = sample.kind !== 'cloud' || leaves
+  weather.precipitation.material.color.lerpColors(
+    leaves ? LEAVES_NIGHT : PRECIPITATION_NIGHT, leaves ? LEAVES_DAY : PRECIPITATION_DAY, light)
+  weather.precipitation.material.opacity = (snow ? 0.6 : leaves ? 0.7 : 0.36)
+    * (0.65 + light * 0.35) * (0.6 + strength * 0.4)
   if (!weather.precipitation.visible) return true
-  weather.precipitation.material.color.setHex(leaves ? 0xd9ab72 : 0xe5edf2)
-  weather.precipitation.material.opacity = (snow ? 0.6 : leaves ? 0.7 : 0.36) * (0.65 + light * 0.35)
+  // Material-only minute/light changes must not trigger a 64-vertex GPU upload.
+  if (weather.poseKind === sample.kind && weather.poseSeason === sample.season
+    && weather.poseTime === time && weather.poseWind === wind) return true
+  weather.poseKind = sample.kind
+  weather.poseSeason = sample.season
+  weather.poseTime = time
+  weather.poseWind = wind
   const positions = weather.precipitation.geometry.getAttribute('position') as THREE.BufferAttribute
   for (let i = 0; i < PARTICLES; i++) {
     // The endpoints (not only centers) stay within the glazing at every absolute time.
-    const x = -0.41 + ((i * 0.61803398875) % 1) * 0.82 + (snow || leaves ? Math.sin(time * 0.35 + i) * 0.02 : 0)
+    const x = -0.41 + ((i * 0.61803398875) % 1) * 0.82
+      + (snow || leaves ? Math.sin(time * 0.35 + i) * (0.012 + wind * 0.01) : 0)
     const y = 0.53 - ((i * 0.38196601125 + time * (snow ? 0.035 : leaves ? 0.065 : 0.23)) % 1) * 1.06
     const j = i * 4
     if (leaves) {
@@ -111,15 +207,19 @@ export function updateRoomWeather(
       positions.setXYZ(j + 2, x, y - r, 0)
       positions.setXYZ(j + 3, x, y + r, 0)
     } else {
-      positions.setXYZ(j, x - 0.008, y + 0.027, 0)
-      positions.setXYZ(j + 1, x + 0.008, y - 0.027, 0)
+      const slant = 0.004 + wind * 0.008
+      positions.setXYZ(j, x - slant, y + 0.027, 0)
+      positions.setXYZ(j + 1, x + slant, y - 0.027, 0)
       positions.setXYZ(j + 2, x, y, 0)
       positions.setXYZ(j + 3, x, y, 0)
     }
   }
   positions.needsUpdate = true
-  weather.precipitation.geometry.computeBoundingSphere()
   return true
+}
+
+function bounded(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : fallback
 }
 
 export interface RoomSeasonalProp {

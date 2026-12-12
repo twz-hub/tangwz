@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import * as THREE from 'three'
 import { getLocalRoomSeason } from '../src/nest/room-atmosphere.ts'
 import {
-  ROOM_WEATHER_LABEL, sampleRoomWeather, createRoomWeather, updateRoomWeather,
+  ROOM_WEATHER_LABEL, sampleRoomWeather, sampleRoomWeatherCycle, createRoomWeather, updateRoomWeather,
   createRoomSeasonalProp, updateRoomSeasonalProp,
 } from '../src/nest/room-weather.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
@@ -28,10 +28,11 @@ test('season illustration uses local months with explicit offline truth and dete
     assert.equal(getLocalRoomSeason(date), season)
     assert.deepEqual(sampleRoomWeather(date), {
       season, kind: season === 'winter' ? 'snow' : season === 'spring' ? 'rain' : 'cloud', label: ROOM_WEATHER_LABEL,
+      cycle: sampleRoomWeatherCycle(date),
     })
   })
   assert.match(ROOM_WEATHER_LABEL, /季节插画.*非实时天气/)
-  assert.deepEqual(sampleRoomWeather(new Date(NaN)), sample(12))
+  assert.deepEqual(sampleRoomWeather(new Date(NaN)), sampleRoomWeather(new Date(2026, 11, 15, 0)))
   // Only visitor-local calendar fields are read; no hidden current-time dependency.
   assert.equal(sampleRoomWeather({ getMonth: () => 5 }).season, 'summer')
 })

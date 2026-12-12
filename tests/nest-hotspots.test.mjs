@@ -11,6 +11,7 @@ import * as station from '../src/content/nest-station.ts'
 import * as visitor from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
+import * as achievements from '../src/nest/visitor-achievements.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -46,6 +47,7 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/visitor-reaction': visitor,
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
+    '@/nest/visitor-achievements': achievements,
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
