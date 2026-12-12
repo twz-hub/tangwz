@@ -7,7 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
-  buildTravelBudgetV8Summary,
+  buildTravelBudgetV9Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -413,8 +413,8 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
-const v8Summary = computed(() =>
-  buildTravelBudgetV8Summary(
+const v9Summary = computed(() =>
+  buildTravelBudgetV9Summary(
     items.value,
     targetBudget.value,
     tripDays.value,
@@ -423,6 +423,7 @@ const v8Summary = computed(() =>
     categoryCaps,
   ),
 )
+const v8Summary = computed(() => v9Summary.value.v8)
 const v7Summary = computed(() => v8Summary.value.v7)
 </script>
 
@@ -830,6 +831,28 @@ const v7Summary = computed(() => v8Summary.value.v7)
                 可退款 {{ v8Summary.pending.refundableCount }} 笔 · 合计 ¥{{
                   formatMoney(v8Summary.pending.refundableTotalCny)
                 }}
+              </p>
+            </div>
+          </div>
+        </div>
+        <div v-if="v9Summary.categoryVariances.length" class="travel-budget-templates" style="margin-bottom: 12px">
+          <h5>
+            九期分类偏差与健康度 · {{ v9Summary.health.grade }} ({{ v9Summary.health.score }}分 ·
+            {{ v9Summary.health.label }})
+          </h5>
+          <div class="travel-budget-tpl-grid">
+            <div
+              v-for="cv in v9Summary.categoryVariances.slice(0, 4)"
+              :key="cv.category"
+              class="travel-budget-tpl-card"
+            >
+              <div class="travel-budget-tpl-top">
+                <strong>{{ cv.category }} ({{ cv.itemCount }} 项)</strong>
+                <span>{{ cv.varianceCny >= 0 ? '+' : '' }}¥{{ formatMoney(cv.varianceCny) }}</span>
+              </div>
+              <p>
+                实际/有效 ¥{{ formatMoney(cv.activeCny) }} · 预估 ¥{{ formatMoney(cv.estimatedCny) }}
+                <template v-if="cv.capCny !== null"> · 上限 {{ cv.capUsagePct }}%</template>
               </p>
             </div>
           </div>

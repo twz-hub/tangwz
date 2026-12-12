@@ -1290,3 +1290,163 @@ export function buildTravelBudgetV8Summary(
     pending,
   }
 }
+
+export interface CategoryVarianceV9Item {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  varianceCny: number
+  variancePct: number
+  capCny: number | null
+  capUsagePct: number | null
+  status: 'under' | 'on_track' | 'over'
+  itemCount: number
+}
+
+export interface BudgetHealthScoreV9 {
+  score: number
+  grade: 'A' | 'B' | 'C' | 'D'
+  label: '健康' | '可控' | '预警' | '超支'
+  reasons: string[]
+}
+
+export interface TravelBudgetV9Summary {
+  v8: TravelBudgetV8Summary
+  categoryVariances: CategoryVarianceV9Item[]
+  health: BudgetHealthScoreV9
+}
+
+export function analyzeCategoryVariances(
+  items: readonly BudgetItem[],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): CategoryVarianceV9Item[] {
+  const map = new Map<
+    BudgetCategory,
+    { estimatedCny: number; actualCny: number; activeCny: number; itemCount: number }
+  >()
+
+  for (const cat of BUDGET_CATEGORIES) {
+    map.set(cat, { estimatedCny: 0, actualCny: 0, activeCny: 0, itemCount: 0 })
+  }
+
+  for (const it of items) {
+    const bucket = map.get(it.category)
+    if (!bucket) continue
+    bucket.estimatedCny = roundMoney(bucket.estimatedCny + getItemEstimatedCny(it))
+    bucket.actualCny = roundMoney(bucket.actualCny + getItemActualCny(it))
+    bucket.activeCny = roundMoney(bucket.activeCny + getItemActiveCny(it))
+    bucket.itemCount += 1
+  }
+
+  const result: CategoryVarianceV9Item[] = []
+  for (const cat of BUDGET_CATEGORIES) {
+    const bucket = map.get(cat)!
+    const rawCap = categoryCaps?.[cat]
+    const capCny = typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0 ? roundMoney(rawCap) : null
+    if (bucket.itemCount === 0 && capCny === null) continue
+
+    const varianceCny = roundMoney(bucket.activeCny - bucket.estimatedCny)
+    const variancePct =
+      bucket.estimatedCny > 0 ? roundMoney((varianceCny / bucket.estimatedCny) * 100) : 0
+    const capUsagePct =
+      capCny !== null && capCny > 0 ? roundMoney((bucket.activeCny / capCny) * 100) : null
+
+    const isOverCap = capCny !== null && bucket.activeCny > capCny
+    const isOverEst = bucket.estimatedCny > 0 && bucket.activeCny > bucket.estimatedCny * 1.1
+    const isUnderEst = bucket.estimatedCny > 0 && bucket.activeCny < bucket.estimatedCny * 0.9
+
+    const status: 'under' | 'on_track' | 'over' =
+      isOverCap || isOverEst ? 'over' : isUnderEst ? 'under' : 'on_track'
+
+    result.push({
+      category: cat,
+      estimatedCny: bucket.estimatedCny,
+      actualCny: bucket.actualCny,
+      activeCny: bucket.activeCny,
+      varianceCny,
+      variancePct,
+      capCny,
+      capUsagePct,
+      status,
+      itemCount: bucket.itemCount,
+    })
+  }
+
+  result.sort((a, b) => {
+    const diff = Math.abs(b.varianceCny) - Math.abs(a.varianceCny)
+    return diff !== 0 ? diff : b.activeCny - a.activeCny
+  })
+
+  return result
+}
+
+export function computeBudgetHealthScoreV9(
+  v8: TravelBudgetV8Summary,
+  categoryVariances: readonly CategoryVarianceV9Item[],
+): BudgetHealthScoreV9 {
+  let score = 100
+  const reasons: string[] = []
+
+  if (v8.runway.projectedStatus === 'over') {
+    score -= 25
+    reasons.push(`预测总支出超出目标预算 ¥${roundMoney(Math.max(0, v8.runway.projectedVarianceCny))}`)
+  } else if (v8.runway.targetBudgetCny > 0 && v8.runway.projectedVarianceCny > 0) {
+    score -= 10
+    reasons.push('预测总支出略高于目标预算')
+  }
+
+  const overCategories = categoryVariances.filter((c) => c.status === 'over')
+  if (overCategories.length > 0) {
+    const penalty = Math.min(30, overCategories.length * 10)
+    score -= penalty
+    reasons.push(`${overCategories.map((c) => c.category).join('、')} 分类出现超支或超预估`)
+  }
+
+  if (
+    v8.runway.targetBudgetCny > 0 &&
+    v8.pending.unpaidTotalCny > v8.runway.targetBudgetCny * 0.5
+  ) {
+    score -= 10
+    reasons.push('待付款项占总预算比例较高')
+  }
+
+  score = Math.max(0, Math.min(100, score))
+
+  const grade: 'A' | 'B' | 'C' | 'D' =
+    score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : 'D'
+  const label: '健康' | '可控' | '预警' | '超支' =
+    grade === 'A' ? '健康' : grade === 'B' ? '可控' : grade === 'C' ? '预警' : '超支'
+
+  if (reasons.length === 0) {
+    reasons.push('各项支出与预算节奏保持良好')
+  }
+
+  return { score, grade, label, reasons }
+}
+
+export function buildTravelBudgetV9Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV9Summary {
+  const v8 = buildTravelBudgetV8Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const categoryVariances = analyzeCategoryVariances(items, categoryCaps)
+  const health = computeBudgetHealthScoreV9(v8, categoryVariances)
+
+  return {
+    v8,
+    categoryVariances,
+    health,
+  }
+}

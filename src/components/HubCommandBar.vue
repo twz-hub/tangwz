@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV8,
+  buildHubSearchV9,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -294,8 +294,8 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const searchV8State = computed(() =>
-  buildHubSearchV8(searchEntries.value, effectiveSearchInput.value, {
+const searchV9State = computed(() =>
+  buildHubSearchV9(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
@@ -305,12 +305,12 @@ const searchV8State = computed(() =>
   }),
 )
 
-const usedFuzzySearch = computed(() => searchV8State.value.usedFuzzy)
-const querySuggestion = computed(() => searchV8State.value.suggestion)
-const searchIntent = computed(() => searchV8State.value.intent)
+const usedFuzzySearch = computed(() => searchV9State.value.usedFuzzy)
+const querySuggestion = computed(() => searchV9State.value.suggestion)
+const searchIntent = computed(() => searchV9State.value.intent)
 
 const filteredEntries = computed(() =>
-  sortHubSearchEntries(searchV8State.value.results, sortMode.value, effectiveSearchInput.value),
+  sortHubSearchEntries(searchV9State.value.results, sortMode.value, effectiveSearchInput.value),
 )
 
 const showSearchPanel = computed(
@@ -707,7 +707,33 @@ function onSearchKeydown(event: KeyboardEvent): void {
         </div>
         <span class="hub-search-go" aria-hidden="true">{{ entry.shortcutHint || '→' }}</span>
       </button>
-      <p v-if="filteredEntries.length === 0 && !instantAnswer" class="hub-search-empty">没有找到匹配的入口或文章</p>
+      <div v-if="filteredEntries.length === 0 && !instantAnswer" class="hub-search-empty-wrap">
+        <p class="hub-search-empty">没有找到匹配的入口或文章</p>
+        <div v-if="searchV9State.refineHints.length > 0" class="hub-assist-row">
+          <span class="hub-shortcuts-hint">试试调整：</span>
+          <button
+            v-for="hint in searchV9State.refineHints"
+            :key="hint.query"
+            type="button"
+            class="hub-shortcut-tab"
+            @click="applyQuickQuery(hint.query)"
+          >
+            {{ hint.label }}
+          </button>
+        </div>
+        <div v-if="searchV9State.fallbacks.length > 0" class="hub-assist-row">
+          <span class="hub-shortcuts-hint">猜你想找：</span>
+          <button
+            v-for="fb in searchV9State.fallbacks"
+            :key="fb.id"
+            type="button"
+            class="hub-shortcut-tab"
+            @click="executeEntry(fb)"
+          >
+            {{ fb.title }}
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 

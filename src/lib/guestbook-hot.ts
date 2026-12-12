@@ -1345,5 +1345,201 @@ export function buildGuestbookHotV8<T extends GuestbookMessageLike>(
   }
 }
 
+export interface RisingStarAuthorItem {
+  nickname: string
+  recentMessages: number
+  recentEngagement: number
+  totalMessages: number
+  isNewcomer: boolean
+  starScore: number
+  starLabel: string
+}
+
+export interface ComputeRisingStarsOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  windowDays?: number
+  limit?: number
+}
+
+export function computeRisingStarAuthors(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeRisingStarsOptions = {},
+): RisingStarAuthorItem[] {
+  const limit = options.limit ?? 4
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.min(30, Math.floor(options.windowDays ?? 7)))
+  const cutoff = nowMs - windowDays * DAY_MS
+
+  const byAuthor = new Map<
+    string,
+    {
+      recentMessages: number
+      recentEngagement: number
+      totalMessages: number
+      hasOlder: boolean
+      latestAt: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const engagement = 6 + rx * 5 + rp * 6
+    const isRecent = msg.created_at >= cutoff && msg.created_at <= nowMs
+
+    const cur = byAuthor.get(nick)
+    if (!cur) {
+      byAuthor.set(nick, {
+        recentMessages: isRecent ? 1 : 0,
+        recentEngagement: isRecent ? engagement : 0,
+        totalMessages: 1,
+        hasOlder: !isRecent,
+        latestAt: msg.created_at,
+      })
+    } else {
+      cur.totalMessages += 1
+      if (isRecent) {
+        cur.recentMessages += 1
+        cur.recentEngagement += engagement
+      } else {
+        cur.hasOlder = true
+      }
+      if (msg.created_at > cur.latestAt) cur.latestAt = msg.created_at
+    }
+  }
+
+  const results: Array<RisingStarAuthorItem & { latestAt: number }> = []
+  for (const [nickname, s] of byAuthor.entries()) {
+    if (s.recentMessages === 0) continue
+    const isNewcomer = !s.hasOlder
+    const newcomerBonus = isNewcomer ? 10 : 0
+    const starScore = s.recentEngagement + s.recentMessages * 4 + newcomerBonus
+    const starLabel = isNewcomer && starScore >= 24
+      ? '🌟 新星崛起'
+      : s.recentMessages >= 2 || starScore >= 22
+        ? '🚀 近期活跃'
+        : '💫 稳步升温'
+
+    results.push({
+      nickname,
+      recentMessages: s.recentMessages,
+      recentEngagement: s.recentEngagement,
+      totalMessages: s.totalMessages,
+      isNewcomer,
+      starScore,
+      starLabel,
+      latestAt: s.latestAt,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.starScore - a.starScore || b.recentMessages - a.recentMessages || b.latestAt - a.latestAt)
+    .slice(0, limit)
+    .map(({ latestAt: _ignore, ...rest }) => rest)
+}
+
+export interface GuestbookInteractionBalance {
+  rootCount: number
+  replyCount: number
+  reactionCount: number
+  replyToRootRatio: number
+  reactionToRootRatio: number
+  balanceLabel: string
+}
+
+export function computeGuestbookInteractionBalance(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent'],
+): GuestbookInteractionBalance {
+  if (messages.length === 0) {
+    return {
+      rootCount: 0,
+      replyCount: 0,
+      reactionCount: 0,
+      replyToRootRatio: 0,
+      reactionToRootRatio: 0,
+      balanceLabel: '🌱 静待互动',
+    }
+  }
+
+  const roots = messages.filter((m) => !m.parent_id || m.parent_id <= 0)
+  const rootCount = roots.length > 0 ? roots.length : messages.length
+  let replyCount = messages.filter((m) => Boolean(m.parent_id && m.parent_id > 0)).length
+  if (replyCount === 0 && repliesByParent) {
+    for (const r of roots) {
+      replyCount += resolveReplyCount(repliesByParent, r.id)
+    }
+  }
+
+  let reactionCount = 0
+  for (const m of messages) {
+    reactionCount += countMessageReactions(reactions, m.id)
+  }
+
+  const replyToRootRatio = Math.round((replyCount / rootCount) * 100) / 100
+  const reactionToRootRatio = Math.round((reactionCount / rootCount) * 100) / 100
+
+  let balanceLabel = '🌱 静待互动'
+  if (replyCount > 0 || reactionCount > 0) {
+    if (replyCount >= reactionCount * 1.2 && replyCount > 0) {
+      balanceLabel = '💬 深度对话型'
+    } else if (reactionCount >= replyCount * 1.5 && reactionCount > 0) {
+      balanceLabel = '❤️ 表情共鸣型'
+    } else {
+      balanceLabel = '⚖️ 均衡互动型'
+    }
+  }
+
+  return {
+    rootCount,
+    replyCount,
+    reactionCount,
+    replyToRootRatio,
+    reactionToRootRatio,
+    balanceLabel,
+  }
+}
+
+export interface GuestbookHotV9Options extends GuestbookHotV8Options {
+  risingStarLimit?: number
+  risingStarWindowDays?: number
+}
+
+export interface GuestbookHotV9Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV8Result<T> {
+  risingStars: RisingStarAuthorItem[]
+  interactionBalance: GuestbookInteractionBalance
+}
+
+export function buildGuestbookHotV9<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV9Options = {},
+): GuestbookHotV9Result<T> {
+  const v8 = buildGuestbookHotV8(messages, options)
+  const risingStars = computeRisingStarAuthors(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    nowMs: options.nowMs,
+    windowDays: options.risingStarWindowDays ?? 7,
+    limit: options.risingStarLimit ?? 4,
+  })
+  const interactionBalance = computeGuestbookInteractionBalance(
+    messages,
+    options.reactions,
+    options.repliesByParent,
+  )
+
+  return {
+    ...v8,
+    risingStars,
+    interactionBalance,
+  }
+}
+
 
 

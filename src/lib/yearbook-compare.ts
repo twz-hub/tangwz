@@ -1315,3 +1315,157 @@ export function buildYearbookCompareV8(report: YearbookCompareReport): YearbookC
     v8Headline: `${seasonPart} · ${turnoverPart} · ${trendPart}`,
   }
 }
+
+export interface SourceMixEntry {
+  source: YearbookCompareSource
+  label: string
+  count: number
+  share: number
+}
+
+export interface SourceMixDeltaEntry {
+  source: YearbookCompareSource
+  label: string
+  delta: number
+}
+
+export interface SourceMixShiftSummary {
+  dominantSourceA: SourceMixEntry | null
+  dominantSourceB: SourceMixEntry | null
+  biggestGainSource: SourceMixDeltaEntry | null
+  biggestDropSource: SourceMixDeltaEntry | null
+  diversityCountA: number
+  diversityCountB: number
+}
+
+export interface ConsistencyComparisonSummary {
+  longestStreakA: number
+  longestStreakB: number
+  longestStreakDelta: number
+  activeMonthRateA: number
+  activeMonthRateB: number
+  consistencyTrend: 'more-consistent' | 'less-consistent' | 'steady' | 'empty'
+}
+
+export interface YearbookCompareV9Summary {
+  sourceMixShift: SourceMixShiftSummary
+  consistency: ConsistencyComparisonSummary
+  v9Headline: string
+}
+
+export function computeSourceMixShift(report: YearbookCompareReport): SourceMixShiftSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  let totalA = 0
+  let totalB = 0
+  for (const s of SOURCES) {
+    totalA += Math.max(0, report.bySource[s].a)
+    totalB += Math.max(0, report.bySource[s].b)
+  }
+
+  let dominantSourceA: SourceMixEntry | null = null
+  let dominantSourceB: SourceMixEntry | null = null
+  let biggestGainSource: SourceMixDeltaEntry | null = null
+  let biggestDropSource: SourceMixDeltaEntry | null = null
+  let diversityCountA = 0
+  let diversityCountB = 0
+
+  for (const s of SOURCES) {
+    const item = report.bySource[s]
+    if (item.a > 0) {
+      diversityCountA += 1
+      if (!dominantSourceA || item.a > dominantSourceA.count) {
+        dominantSourceA = {
+          source: s,
+          label: item.label,
+          count: item.a,
+          share: totalA > 0 ? round1((item.a / totalA) * 100) : 0,
+        }
+      }
+    }
+    if (item.b > 0) {
+      diversityCountB += 1
+      if (!dominantSourceB || item.b > dominantSourceB.count) {
+        dominantSourceB = {
+          source: s,
+          label: item.label,
+          count: item.b,
+          share: totalB > 0 ? round1((item.b / totalB) * 100) : 0,
+        }
+      }
+    }
+    if (item.delta > 0 && (!biggestGainSource || item.delta > biggestGainSource.delta)) {
+      biggestGainSource = { source: s, label: item.label, delta: item.delta }
+    }
+    if (item.delta < 0 && (!biggestDropSource || item.delta < biggestDropSource.delta)) {
+      biggestDropSource = { source: s, label: item.label, delta: item.delta }
+    }
+  }
+
+  return {
+    dominantSourceA,
+    dominantSourceB,
+    biggestGainSource,
+    biggestDropSource,
+    diversityCountA,
+    diversityCountB,
+  }
+}
+
+export function computeConsistencyComparison(
+  report: YearbookCompareReport,
+): ConsistencyComparisonSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const longestStreakA = report.synergy.longestStreakA
+  const longestStreakB = report.synergy.longestStreakB
+  const longestStreakDelta = longestStreakA - longestStreakB
+  const activeMonthRateA = round1((report.statsA.activeMonths / 12) * 100)
+  const activeMonthRateB = round1((report.statsB.activeMonths / 12) * 100)
+
+  let consistencyTrend: ConsistencyComparisonSummary['consistencyTrend'] = 'steady'
+  if (report.statsA.entries === 0 && report.statsB.entries === 0) {
+    consistencyTrend = 'empty'
+  } else if (
+    longestStreakDelta > 0 ||
+    (longestStreakDelta === 0 && report.statsA.activeMonths > report.statsB.activeMonths)
+  ) {
+    consistencyTrend = 'more-consistent'
+  } else if (
+    longestStreakDelta < 0 ||
+    (longestStreakDelta === 0 && report.statsA.activeMonths < report.statsB.activeMonths)
+  ) {
+    consistencyTrend = 'less-consistent'
+  }
+
+  return {
+    longestStreakA,
+    longestStreakB,
+    longestStreakDelta,
+    activeMonthRateA,
+    activeMonthRateB,
+    consistencyTrend,
+  }
+}
+
+export function buildYearbookCompareV9(report: YearbookCompareReport): YearbookCompareV9Summary {
+  const sourceMixShift = computeSourceMixShift(report)
+  const consistency = computeConsistencyComparison(report)
+
+  const sourcePart = sourceMixShift.dominantSourceA
+    ? `主力 ${sourceMixShift.dominantSourceA.label} (${sourceMixShift.dominantSourceA.share}%)`
+    : '暂无内容分布'
+  const streakPart = `最长连更 ${consistency.longestStreakA} 月`
+  const trendPart =
+    consistency.consistencyTrend === 'more-consistent'
+      ? '节奏更稳'
+      : consistency.consistencyTrend === 'less-consistent'
+        ? '节奏放缓'
+        : consistency.consistencyTrend === 'steady'
+          ? '节奏持平'
+          : '暂无记录'
+
+  return {
+    sourceMixShift,
+    consistency,
+    v9Headline: `${sourcePart} · ${streakPart} · ${trendPart}`,
+  }
+}

@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV8,
+  buildGuestbookHotV9,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV8 = computed(() =>
-  buildGuestbookHotV8(props.messages, {
+const hotV9 = computed(() =>
+  buildGuestbookHotV9(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -180,10 +180,13 @@ const hotV8 = computed(() =>
     topicClusterLimit: 4,
     decayLimit: 4,
     halfLifeHours: 36,
+    risingStarLimit: 4,
+    risingStarWindowDays: 7,
   }),
 )
 
-const hotV7 = hotV8
+const hotV8 = hotV9
+const hotV7 = hotV9
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -568,6 +571,25 @@ onUnmounted(() => {
           >
             <span>{{ item.freshnessLabel }} · @{{ item.message.nickname || '匿名' }}</span>
             <span class="gb-topic-count">{{ item.decayedScore }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV9.risingStars.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">
+          九期新星与互动平衡 · {{ hotV9.interactionBalance.balanceLabel }}
+        </span>
+        <div class="gb-hot-chips" role="group" aria-label="九期新星榜">
+          <button
+            v-for="star in hotV9.risingStars"
+            :key="`star-${star.nickname}`"
+            type="button"
+            class="gb-hot-topic"
+            :class="{ 'is-active': props.selectedAuthor === star.nickname }"
+            :title="`${star.nickname} · ${star.starLabel} · 近7天 ${star.recentMessages} 条（新星分 ${star.starScore}）`"
+            @click="emit('selectAuthor', star.nickname)"
+          >
+            <span>{{ star.starLabel }} · @{{ star.nickname }}</span>
+            <span class="gb-topic-count">{{ star.recentMessages }}条</span>
           </button>
         </div>
       </div>

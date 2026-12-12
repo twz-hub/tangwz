@@ -1441,3 +1441,122 @@ export function deferQuietHoursReminders(
     wakeUpAt: firstWakeUpAt,
   }
 }
+
+export interface NextActiveWindowStatus {
+  isQuietNow: boolean
+  nextActiveAt: string | null
+  remainingQuietMinutes: number
+  label: string
+}
+
+export function computeNextActiveWindowStatus(
+  nowMs: number,
+  quietHours: QuietHoursConfig,
+): NextActiveWindowStatus {
+  if (!quietHours.enabled || !isWithinQuietHours(nowMs, quietHours)) {
+    return {
+      isQuietNow: false,
+      nextActiveAt: null,
+      remainingQuietMinutes: 0,
+      label: '当前可正常提醒',
+    }
+  }
+
+  const wakeMs = computeQuietWakeUpMs(nowMs, quietHours)
+  const remainingQuietMinutes = Math.max(1, Math.ceil((wakeMs - nowMs) / 60_000))
+  const nextActiveAt = formatLocalDateTimeInput(new Date(wakeMs))
+  const wakeDate = new Date(wakeMs)
+  const hh = String(wakeDate.getHours()).padStart(2, '0')
+  const mm = String(wakeDate.getMinutes()).padStart(2, '0')
+
+  return {
+    isQuietNow: true,
+    nextActiveAt,
+    remainingQuietMinutes,
+    label: `免打扰中 · ${hh}:${mm} 恢复（约 ${remainingQuietMinutes} 分钟）`,
+  }
+}
+
+export interface OwnerWorkloadSummary {
+  author: string
+  totalCount: number
+  overdueCount: number
+  highPriorityCount: number
+  topUrgencyScore: number
+  nextDueAt: string | null
+  summaryText: string
+}
+
+export interface TodoReminderV8OwnerDigest {
+  owners: OwnerWorkloadSummary[]
+  totalPendingScheduled: number
+  headline: string
+}
+
+export function buildTodoReminderV8OwnerDigest(
+  model: ReminderCenterModel,
+): TodoReminderV8OwnerDigest {
+  const scheduled = model.items.filter((it) => !it.done && it.bucket !== 'unscheduled')
+  if (scheduled.length === 0) {
+    return {
+      owners: [],
+      totalPendingScheduled: 0,
+      headline: '当前暂无待处理排期提醒',
+    }
+  }
+
+  const byAuthor = new Map<string, EnrichedTodoReminderItem[]>()
+  for (const item of scheduled) {
+    const key = (item.author || 'unknown').trim() || 'unknown'
+    const list = byAuthor.get(key)
+    if (list) list.push(item)
+    else byAuthor.set(key, [item])
+  }
+
+  const owners: OwnerWorkloadSummary[] = []
+  for (const [author, list] of byAuthor.entries()) {
+    const overdueCount = list.filter((it) => it.bucket === 'overdue').length
+    const highPriorityCount = list.filter((it) => it.priority === 'high').length
+    const topUrgencyScore = list.reduce((max, it) => Math.max(max, it.urgencyScore), 0)
+    const earliest = [...list]
+      .filter((it) => it.dueMs !== null)
+      .sort((a, b) => (a.dueMs ?? 0) - (b.dueMs ?? 0))[0]
+    const nextDueAt = earliest?.dueAt ?? null
+
+    const parts = [`${author} ${list.length} 项`]
+    if (overdueCount > 0) parts.push(`逾期 ${overdueCount}`)
+    if (highPriorityCount > 0) parts.push(`紧急 ${highPriorityCount}`)
+
+    owners.push({
+      author,
+      totalCount: list.length,
+      overdueCount,
+      highPriorityCount,
+      topUrgencyScore,
+      nextDueAt,
+      summaryText: parts.join(' · '),
+    })
+  }
+
+  owners.sort(
+    (a, b) =>
+      b.overdueCount - a.overdueCount ||
+      b.topUrgencyScore - a.topUrgencyScore ||
+      b.totalCount - a.totalCount,
+  )
+
+  return {
+    owners,
+    totalPendingScheduled: scheduled.length,
+    headline: owners.map((o) => o.summaryText).join(' | '),
+  }
+}
+
+export function formatV8OwnerDigestPlainText(digest: TodoReminderV8OwnerDigest): string {
+  if (digest.totalPendingScheduled === 0) return '【按归属待办摘要】当前暂无待处理排期提醒'
+  const lines = [`【按归属待办摘要】${digest.headline}`]
+  for (const owner of digest.owners) {
+    lines.push(`- ${owner.summaryText}${owner.nextDueAt ? `（最近：${owner.nextDueAt}）` : ''}`)
+  }
+  return lines.join('\n')
+}

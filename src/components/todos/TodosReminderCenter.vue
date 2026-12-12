@@ -13,6 +13,8 @@ import {
   buildTodoReminderV5Digest,
   buildTodoReminderV6Health,
   buildTodoReminderV7DigestGroups,
+  buildTodoReminderV8OwnerDigest,
+  computeNextActiveWindowStatus,
   computePresetDueAt,
   computeSnoozedDueAt,
   deferQuietHoursReminders,
@@ -22,6 +24,7 @@ import {
   evaluateSnoozeLimitAlerts,
   formatReminderBriefingMarkdown,
   formatV7DigestPlainText,
+  formatV8OwnerDigestPlainText,
   isWithinQuietHours,
   rescheduleOverdueWithSpacing,
   resolveScheduleConflictsWithSpacing,
@@ -95,8 +98,12 @@ function toggleQuietHours(): void {
 }
 
 const quietActiveNow = computed(() => isWithinQuietHours(props.nowMs, quietHours.value))
+const nextActiveWindow = computed(() =>
+  computeNextActiveWindowStatus(props.nowMs, quietHours.value),
+)
 
 const v7Digest = computed(() => buildTodoReminderV7DigestGroups(allPendingScheduledModel.value))
+const v8OwnerDigest = computed(() => buildTodoReminderV8OwnerDigest(allPendingScheduledModel.value))
 const snoozeLimitAlerts = computed(() =>
   evaluateSnoozeLimitAlerts(allPendingScheduledModel.value.items, 3),
 )
@@ -425,6 +432,16 @@ async function copyV7Digest(): Promise<void> {
     showFeedback(v7Digest.value.headline)
   }
 }
+
+async function copyV8OwnerDigest(): Promise<void> {
+  const text = formatV8OwnerDigestPlainText(v8OwnerDigest.value)
+  try {
+    await navigator.clipboard.writeText(text)
+    showFeedback('已复制按归属摘要')
+  } catch {
+    showFeedback(v8OwnerDigest.value.headline)
+  }
+}
 </script>
 
 <template>
@@ -487,6 +504,7 @@ async function copyV7Digest(): Promise<void> {
           class="rc-btn"
           :class="{ primary: quietHours.enabled }"
           :aria-pressed="quietHours.enabled"
+          :title="nextActiveWindow.label"
           @click="toggleQuietHours"
         >
           {{ quietHours.enabled ? (quietActiveNow ? '🌙 免打扰生效中' : '🌙 免打扰已开启') : '夜间免打扰 (23:00-08:00)' }}
@@ -501,6 +519,9 @@ async function copyV7Digest(): Promise<void> {
         </button>
         <button type="button" class="rc-btn" :title="v7Digest.headline" @click="copyV7Digest">
           复制分组摘要
+        </button>
+        <button type="button" class="rc-btn" :title="v8OwnerDigest.headline" @click="copyV8OwnerDigest">
+          按归属摘要
         </button>
         <button type="button" class="rc-btn" @click="exportIcsFile">导出日历 (.ics)</button>
         <button type="button" class="rc-btn" @click="copyScheduleSummary">复制日程</button>

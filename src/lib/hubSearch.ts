@@ -1563,3 +1563,98 @@ export function buildHubSearchV8(
     hasExactMatch,
   }
 }
+
+export interface HubQueryRefineHint {
+  label: string
+  query: string
+}
+
+export interface HubSearchV9Options extends HubSearchV6Options {
+  fallbackLimit?: number
+}
+
+export interface HubSearchV9Result extends HubSearchV8Result {
+  fallbacks: HubSearchEntry[]
+  refineHints: HubQueryRefineHint[]
+  isEmpty: boolean
+}
+
+export function buildZeroResultFallbacks(
+  entries: readonly HubSearchEntry[],
+  options: HubSearchV9Options = {},
+): HubSearchEntry[] {
+  const limit = Math.max(1, options.fallbackLimit ?? 4)
+  const scope = options.scope ?? 'all'
+  const recentSet = new Set(options.recentRoutes ?? [])
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+  const usageCounts = options.usageCounts ?? {}
+
+  const candidates = scope === 'all'
+    ? entries
+    : entries.filter((entry) => entry.kind === scope)
+
+  const scored = candidates.map((entry) => {
+    let priority = 0
+    const usage = usageCounts[entry.id] ?? usageCounts[entry.to] ?? 0
+    if (usage > 0) priority += Math.min(40, usage * 8)
+    if (recentSet.has(entry.to)) priority += 20
+    const shortId = entry.id.replace(/^(route|post|action):/, '')
+    if (pinnedSet.has(shortId) || pinnedSet.has(entry.id)) priority += 12
+    if (entry.kind === 'route') priority += 4
+    else if (entry.kind === 'action') priority += 2
+    return { entry, priority }
+  })
+
+  scored.sort((a, b) => b.priority - a.priority)
+  return scored.slice(0, limit).map((item) => item.entry)
+}
+
+export function buildQueryRefineHints(
+  rawQuery: string,
+  v8: HubSearchV8Result,
+): HubQueryRefineHint[] {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) return []
+
+  const hints: HubQueryRefineHint[] = []
+  const parsed = parseHubSearchQuery(trimmed)
+
+  if (v8.results.length === 0) {
+    if (parsed.scope || parsed.tagFilter || parsed.authorFilter || parsed.categoryFilter) {
+      if (parsed.cleanQuery) {
+        hints.push({ label: `全站搜 "${parsed.cleanQuery}"`, query: parsed.cleanQuery })
+      }
+    }
+    if (!trimmed.startsWith('>')) {
+      hints.push({ label: '查看快捷指令', query: '>' })
+    }
+    return hints.slice(0, 3)
+  }
+
+  if (v8.intent.intent === 'general' && v8.kindCounts.post > 0 && v8.kindCounts.route > 0) {
+    hints.push({ label: `仅看文章 (${v8.kindCounts.post})`, query: `post:${parsed.cleanQuery || trimmed}` })
+    hints.push({ label: `仅看页面 (${v8.kindCounts.route})`, query: `route:${parsed.cleanQuery || trimmed}` })
+  }
+
+  return hints.slice(0, 2)
+}
+
+export function buildHubSearchV9(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV9Result {
+  const v8 = buildHubSearchV8(entries, rawQuery, options)
+  const isEmpty = v8.results.length === 0
+  const fallbacks = isEmpty && rawQuery.trim().length > 0
+    ? buildZeroResultFallbacks(entries, options)
+    : []
+  const refineHints = buildQueryRefineHints(rawQuery, v8)
+
+  return {
+    ...v8,
+    fallbacks,
+    refineHints,
+    isEmpty,
+  }
+}
