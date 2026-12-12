@@ -8,15 +8,12 @@ const homeTokens = source.match(/\.home-page\s*\{([\s\S]*?)\n\}/)?.[1]
 const requiredTokens = [
   '--home-font-display',
   '--home-font-body',
-  '--home-size-display',
+  '--home-size-title',
   '--home-size-body',
   '--home-leading-body',
   '--home-space-4',
-  '--home-space-section',
   '--home-ink-strong',
   '--home-ink-muted',
-  '--home-accent',
-  '--home-accent-pink',
 ]
 
 test('homepage visual tokens stay scoped and cover its editorial system', () => {

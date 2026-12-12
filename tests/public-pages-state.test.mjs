@@ -1,3 +1,5 @@
+import * as blogCollections from '../src/lib/blog-collections.ts'
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -45,9 +47,12 @@ async function article(fetchPost) {
   const metadata = []
   const state = setup('BlogPostView', {
     'vue-router': { useRoute: () => route, useRouter: () => router },
+    'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
+    '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },
     '@/lib/seo': { applyMetadata: code => metadata.push(code) },
@@ -58,7 +63,7 @@ async function article(fetchPost) {
 
 test('following a Chinese article heading retains query parameters and yields a directly shareable fragment', async () => {
   const { state, router, heading } = await article(noop)
-  state.markdownRef.value = { contains: value => value === heading }
+  state.markdownRef.value = { contains: value => value === heading, querySelectorAll: () => [] }
   let prevented = false
   await state.onHeadingLink({ button: 0, preventDefault() { prevented = true },
     target: { closest: () => ({ getAttribute: () => `#${encodeURIComponent(heading.id)}` }) } })
@@ -106,6 +111,7 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-collections': blogCollections,
     '@/lib/api': { fetchPosts },
   }, { setTimeout: () => 1, clearTimeout: noop })
 }

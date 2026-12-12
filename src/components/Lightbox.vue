@@ -104,7 +104,7 @@ function onPointerCancel(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
@@ -227,7 +227,7 @@ onUnmounted(() => {
             <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
-        <span v-if="images.length > 1" class="lb-count" aria-live="polite">{{ current + 1 }} / {{ images.length }}</span>
+        <span v-if="images.length > 1" class="lb-count" role="status" aria-live="polite" aria-atomic="true">第 {{ current + 1 }} 张，共 {{ images.length }} 张</span>
       </div>
     </Transition>
   </Teleport>
@@ -319,6 +319,13 @@ onUnmounted(() => {
     transform 0.25s var(--ease-spring);
 }
 
+.lb-close:focus-visible,
+.lb-nav:focus-visible,
+.lb-retry:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 .lb-retry {
   position: relative;
 }
@@ -347,7 +354,7 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   font-size: 13px;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.76);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   pointer-events: none;

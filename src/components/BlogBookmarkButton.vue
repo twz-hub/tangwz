@@ -22,21 +22,24 @@ defineEmits<{ toggle: [] }>()
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--blog-space-2);
+  max-width: 100%;
   min-width: 44px;
   min-height: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-chip);
   background: transparent;
-  color: var(--text-normal);
+  color: var(--blog-ink-muted);
   cursor: pointer;
   touch-action: manipulation;
 }
-.bookmark-button.labelled { padding: 0 10px; font-size: 13px; }
-.bookmark-button[aria-pressed='true'] { color: var(--text-strong); }
-.bookmark-button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.bookmark-button.labelled { padding: var(--blog-space-2) var(--blog-space-3); font-size: 13px; }
+.bookmark-button svg { flex: none; }
+.bookmark-button span { min-width: 0; overflow-wrap: anywhere; }
+.bookmark-button[aria-pressed='true'], .bookmark-button:active { color: var(--blog-ink-strong); }
+.bookmark-button:focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
 @media (hover: hover) {
-  .bookmark-button:hover { background: var(--glass-hover); color: var(--text-strong); }
+  .bookmark-button:hover { background: var(--glass-hover); color: var(--blog-ink-strong); }
 }
 </style>

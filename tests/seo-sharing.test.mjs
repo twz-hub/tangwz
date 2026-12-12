@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { applyMetadata } from '../src/lib/seo.ts'
+import {
+  articleMetadata,
+  canonicalUrl,
+  errorMetadata,
+  metadataFields,
+  pageMetadata,
+  SITE_ORIGIN,
+} from '../src/lib/site-metadata.ts'
+
+class FakeElement {
+  constructor(tagName) {
+    this.tagName = tagName
+    this.attributes = new Map()
+    this.content = ''
+    this.textContent = ''
+    this.href = ''
+    this.rel = ''
+    this.id = ''
+    this.type = ''
+    this.removed = false
+  }
+
+  setAttribute(name, value) { this.attributes.set(name, value) }
+  getAttribute(name) { return this.attributes.get(name) ?? null }
+  remove() {
+    this.removed = true
+    this.parent?.children.splice(this.parent.children.indexOf(this), 1)
+  }
+}
+
+class FakeHead {
+  constructor() { this.children = [] }
+
+  append(element) {
+    element.parent = this
+    this.children.push(element)
+  }
+
+  querySelector(selector) {
+    const meta = /^meta\[(name|property)="([^"]+)"\]$/.exec(selector)
+    if (meta) return this.children.find((element) =>
+      element.tagName === 'meta' && element.getAttribute(meta[1]) === meta[2]) ?? null
+    if (selector === 'link[rel="canonical"]') {
+      return this.children.find((element) => element.tagName === 'link' && element.rel === 'canonical') ?? null
+    }
+    if (selector === 'script#site-structured-data[type="application/ld+json"]') {
+      return this.children.find((element) => element.tagName === 'script'
+        && element.id === 'site-structured-data' && element.type === 'application/ld+json') ?? null
+    }
+    throw new Error(`Unexpected selector: ${selector}`)
+  }
+}
+
+function useFakeDocument(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const head = new FakeHead()
+  globalThis.document = {
+    head,
+    title: '',
+    createElement(tagName) { return new FakeElement(tagName) },
+  }
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else delete globalThis.document
+  })
+  return head
+}
+
+function metaContent(head, attribute, name) {
+  return head.querySelector(`meta[${attribute}="${name}"]`)?.content
+}
+
+function jsonLd(head) {
+  const script = head.querySelector('script#site-structured-data[type="application/ld+json"]')
+  return script ? JSON.parse(script.textContent) : null
+}
+
+test('social fields provide safe canonical URLs, accessible image details and card/site names', () => {
+  const article = articleMetadata('/blog/a-post?ref=share#part', {
+    title: 'A post', summary: 'A summary', author: 'Tangwz',
+    created_at: Date.UTC(2026, 11, 12), updated_at: Date.UTC(2026, 11, 13),
+  })
+  const fields = metadataFields(article)
+  assert.equal(fields['og:url'], `${SITE_ORIGIN}/blog/a-post`)
+  assert.equal(fields['og:type'], 'article')
+  assert.equal(fields['og:site_name'], 'Tangwz')
+  assert.equal(fields['og:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields['twitter:card'], 'summary')
+  assert.equal(fields['twitter:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields.author, 'Tangwz')
+  assert.equal(fields['article:published_time'], '2026-12-12T00:00:00.000Z')
+  assert.equal(fields['article:modified_time'], '2026-12-13T00:00:00.000Z')
+
+  assert.equal(canonicalUrl('/blog/雪'), `${SITE_ORIGIN}/blog/%E9%9B%AA`)
+  for (const unsafe of ['https://attacker.example/path', '//attacker.example/path', '/\\attacker.example/path', '/blog/x\nheader']) {
+    assert.equal(canonicalUrl(unsafe), `${SITE_ORIGIN}/`)
+  }
+})
+
+test('route updates replace article sharing metadata and remove stale schema on private or error pages', (t) => {
+  const head = useFakeDocument(t)
+  const article = articleMetadata('/blog/public-post', {
+    title: 'Public article', summary: 'Public summary', author: 'Lixq',
+    created_at: Date.UTC(2025, 0, 2), updated_at: Date.UTC(2025, 0, 3),
+  })
+  applyMetadata(article)
+  assert.equal(document.title, 'Public article · Blog')
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/public-post`)
+  assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz')
+  assert.equal(jsonLd(head).author.name, 'Lixq')
+
+  applyMetadata(pageMetadata('/admin/love'))
+  assert.equal(metaContent(head, 'name', 'robots'), 'noindex, nofollow')
+  assert.equal(jsonLd(head), null)
+  assert.equal(metaContent(head, 'name', 'author'), undefined)
+  assert.equal(metaContent(head, 'property', 'article:published_time'), undefined)
+
+  applyMetadata(errorMetadata('/blog/missing', 404))
+  assert.equal(document.title, '404')
+  assert.equal(metaContent(head, 'name', 'robots'), 'noindex, nofollow')
+  assert.equal(jsonLd(head), null)
+
+  applyMetadata(pageMetadata('/'))
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/`)
+  assert.equal(jsonLd(head)['@type'], 'WebPage')
+  assert.equal(jsonLd(head).url, `${SITE_ORIGIN}/`)
+})
+
+test('article JSON-LD is escaped, minimal and carries only present publication fields', (t) => {
+  const head = useFakeDocument(t)
+  const article = articleMetadata('/blog/safe-slug', {
+    title: '</script><img src=x>&', summary: 'Summary </script> &', author: ' A < B ',
+    created_at: Date.UTC(2026, 0, 1), updated_at: Number.NaN,
+    content_md: 'private full text must never be structured data',
+  })
+  applyMetadata(article)
+  const script = head.querySelector('script#site-structured-data[type="application/ld+json"]')
+  assert.ok(script)
+  assert.ok(!script.textContent.includes('</script>'))
+  const schema = JSON.parse(script.textContent)
+  assert.equal(schema['@type'], 'BlogPosting')
+  assert.equal(schema.author.name, 'A < B')
+  assert.equal(schema.datePublished, '2026-01-01T00:00:00.000Z')
+  assert.equal('dateModified' in schema, false)
+  assert.equal('articleBody' in schema, false)
+  assert.equal(JSON.stringify(schema).includes('private full text'), false)
+
+  const incomplete = articleMetadata('/blog/no-extra-fields', { title: 'Title', summary: 'Summary' })
+  const fields = metadataFields(incomplete)
+  assert.equal('author' in fields, false)
+  assert.equal('article:published_time' in fields, false)
+  assert.equal('article:modified_time' in fields, false)
+})
+
+test('sitemap cooperation keeps only the existing public pages and published articles indexable', () => {
+  const worker = readFileSync(new URL('../worker/src/index.ts', import.meta.url), 'utf8')
+  const staticPathMatch = /const staticPaths = \[([\s\S]*?)\]/.exec(worker)
+  assert.ok(staticPathMatch, 'Worker sitemap static routes remain available')
+  const staticPaths = [...staticPathMatch[1].matchAll(/'([^']*)'/g)].map((match) => match[1])
+  assert.deepEqual(staticPaths, ['', '/tangwz', '/lixq', '/love', '/nest', '/blog', '/guestbook', '/about'])
+  assert.match(worker, /WHERE status = 'published' ORDER BY updated_at DESC LIMIT 500/)
+  for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories']) {
+    assert.equal(staticPaths.includes(path), false)
+    assert.equal(pageMetadata(path).noindex, true)
+  }
+})
+
+test('unverified article routes and noindex or non-success responses get no structured data', (t) => {
+  const head = useFakeDocument(t)
+  applyMetadata(pageMetadata('/blog/not-yet-loaded'))
+  assert.equal(jsonLd(head), null)
+  applyMetadata({ ...articleMetadata('/blog/article', { title: 'Title', summary: 'Summary' }), status: 503 })
+  assert.equal(jsonLd(head), null)
+  applyMetadata({ ...articleMetadata('/blog/article', { title: 'Title', summary: 'Summary' }), noindex: true })
+  assert.equal(jsonLd(head), null)
+})

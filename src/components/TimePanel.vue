@@ -364,13 +364,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="time glass">
+  <section class="time glass" aria-label="当前时间与天气">
     <p class="date">
       <span>{{ dateText }}</span>
       <span class="weekday">{{ weekText }}</span>
     </p>
     <time class="clock" :datetime="timeText" aria-live="off"><span class="clock-main">{{ timeText.slice(0, 5) }}</span><span class="clock-seconds">{{ timeText.slice(5) }}</span></time>
-    <p v-if="city" class="meta">
+    <p class="meta" role="status" aria-live="polite" aria-atomic="true">
       <span
         v-if="weather"
         class="weather"

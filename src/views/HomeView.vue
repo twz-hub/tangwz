@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useId, watch, type Component } from 'vue'
 import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
+import HomeGreeting from '@/components/HomeGreeting.vue'
+import HomeTimeline from '@/components/HomeTimeline.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
@@ -16,6 +18,28 @@ const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
+const footprintsId = useId()
+const footprintsOpen = ref(false)
+const footprintsLoading = ref(false)
+const footprintsError = ref(false)
+const footprintsComponent = shallowRef<Component>()
+let homeDisposed = false
+// 足迹代码仅由显式打开加载；不进入 Home 的冷启动静态依赖闭包。
+async function toggleFootprints(): Promise<void> {
+  footprintsOpen.value = !footprintsOpen.value
+  if (!footprintsOpen.value || footprintsComponent.value || footprintsLoading.value) return
+  footprintsLoading.value = true
+  footprintsError.value = false
+  try {
+    const component = await import('@/components/HomeFootprints.vue')
+    if (!homeDisposed) footprintsComponent.value = component.default
+  } catch {
+    if (!homeDisposed) footprintsError.value = true
+  } finally {
+    if (!homeDisposed) footprintsLoading.value = false
+  }
+}
+watch(minimal, value => { if (value) footprintsOpen.value = false }, { flush: 'sync' })
 const profiles = [
   { key: 'tangwz', name: resolveProfile('tangwz').name },
   { key: 'lixq', name: resolveProfile('lixq').name },
@@ -25,6 +49,15 @@ const clock = ref<HTMLElement>()
 const devices = ref<HTMLElement>()
 const sites = ref<HTMLElement>()
 const latestPosts = ref<PostSummary[]>([])
+const recommendationSort = ref<'latest' | 'profile'>('latest')
+const recommendedPosts = computed(() => {
+  if (recommendationSort.value !== 'profile') return latestPosts.value
+  // 只在已读取的三条内稳定分组；不推断兴趣、不补取作者文章。
+  return [
+    ...latestPosts.value.filter(post => post.author === profileKey.value),
+    ...latestPosts.value.filter(post => post.author !== profileKey.value),
+  ]
+})
 const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
 let latestController: AbortController | undefined
 let latestRequestRevision = 0
@@ -127,6 +160,7 @@ async function toggleLayout(): Promise<void> {
 }
 
 onUnmounted(() => {
+  homeDisposed = true
   latestRequestRevision += 1
   latestController?.abort()
   layoutRevision += 1
@@ -136,7 +170,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
-    <header class="home-toolbar enter" style="--d: 0s">
+    <header class="home-toolbar">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
           <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
@@ -181,21 +215,22 @@ onUnmounted(() => {
         <main class="container">
           <div class="col-side">
             <div ref="identity" class="m-hero">
+              <HomeGreeting />
               <HeroCard />
             </div>
             <div v-show="!minimal" ref="devices" class="m-device">
-              <DevicePanel class="enter" style="--d: 0.18s" />
+              <DevicePanel class="enter" style="--d: 0.08s" />
             </div>
           </div>
           <div class="col-main">
             <div ref="clock" class="m-time">
-              <TimePanel class="enter" style="--d: 0.16s" />
+              <TimePanel class="enter" style="--d: 0.06s" />
             </div>
             <div v-show="!minimal" ref="sites" class="m-sites">
               <SiteList />
             </div>
           </div>
-          <section v-show="!minimal" class="home-latest enter" style="--d: 0.3s" aria-labelledby="home-latest-title">
+          <section v-show="!minimal" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
@@ -208,12 +243,22 @@ onUnmounted(() => {
                 </svg>
               </RouterLink>
             </header>
+            <div class="latest-preferences">
+              <label class="latest-sort">
+                <span>文章排序</span>
+                <select v-model="recommendationSort" aria-describedby="home-latest-scope">
+                  <option value="latest">最新发布</option>
+                  <option value="profile">当前主页作者优先</option>
+                </select>
+              </label>
+              <p id="home-latest-scope" class="latest-scope">仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。</p>
+            </div>
             <div class="latest-content" :aria-busy="latestStatus === 'loading'">
               <p v-if="latestStatus === 'loading'" class="latest-state" role="status">正在读取公开文章…</p>
               <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章，稍后可到博客看看。</p>
               <ol v-else class="latest-list">
-                <li v-for="(post, index) in latestPosts" :key="post.slug">
+                <li v-for="(post, index) in recommendedPosts" :key="post.slug">
                   <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
@@ -232,8 +277,57 @@ onUnmounted(() => {
               </ol>
             </div>
           </section>
+          <HomeTimeline
+            v-if="!minimal"
+            class="m-timeline"
+            :profile-key="profileKey"
+            :active="!minimal && !changingProfile"
+            :posts="latestPosts"
+            :posts-status="latestStatus"
+          />
+          <section v-if="!minimal" class="home-footprints-host enter" style="--d: 0.16s" aria-live="polite">
+            <button
+              type="button"
+              class="footprints-open"
+              :aria-expanded="footprintsOpen"
+              :aria-controls="footprintsId"
+              @click="toggleFootprints"
+            >{{ footprintsOpen ? '隐藏本机足迹' : '查看本机足迹（可选）' }}</button>
+            <div v-if="footprintsOpen" :id="footprintsId">
+            <p v-if="footprintsLoading" class="footprints-loader" role="status">正在打开本机足迹说明…</p>
+            <p v-else-if="footprintsError" class="footprints-loader" role="alert">本机足迹暂时无法打开；没有读取或写入任何数据。</p>
+            <component
+              :is="footprintsComponent"
+              v-else-if="footprintsOpen && footprintsComponent"
+              :active="!minimal && !changingProfile"
+              :profile-key="profileKey"
+            />
+            </div>
+          </section>
+          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
+            <header class="journeys-header">
+              <p class="latest-eyebrow">留给两个人的空间</p>
+              <h2 id="home-journeys-title">继续我们的故事</h2>
+            </header>
+            <nav class="journey-links" aria-label="旅行与回忆">
+              <RouterLink class="journey-link spotlight" to="/trips">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" />
+                </svg>
+                <span><strong>一起出发</strong><small>旅行计划与沿途足迹</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+              <RouterLink class="journey-link spotlight" to="/memories">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-1 14H6l3.5-4.5 2.5 3.01L15.5 11zM8 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
+                </svg>
+                <span><strong>年度回忆册</strong><small>挑选片段，留住这一年</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+            </nav>
+          </section>
         </main>
-        <PageFooter class="enter" style="--d: 0.3s" />
+        <PageFooter class="enter" style="--d: 0.2s" />
       </ProfileScope>
     </Transition>
   </div>
@@ -249,19 +343,19 @@ onUnmounted(() => {
   /* 抬到背景层之上（Backdrop 是 fixed z-index:0） */
   position: relative;
   z-index: 1;
-  font-family: var(--home-font-body, system-ui, sans-serif);
+  font-family: var(--home-font-body);
 }
 
 .container {
   flex: 1;
   width: min(1016px, 100% - 64px);
   margin: 0 auto;
-  padding: clamp(28px, 4vh, 48px) 0 var(--home-space-6, 32px);
+  padding: clamp(28px, 4vh, 48px) 0 var(--home-space-6);
   display: grid;
   /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
   grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
   column-gap: 96px;
-  row-gap: var(--home-space-7, 48px);
+  row-gap: var(--home-space-7);
   justify-content: center;
   align-content: center;
 }
@@ -300,7 +394,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--home-space-6, 32px);
+  gap: var(--home-space-6);
   min-width: 0;
 }
 
@@ -311,13 +405,16 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.home-latest {
+.home-latest,
+.home-footprints-host,
+.home-journeys {
   grid-column: 1 / -1;
+  contain: layout style;
   min-width: 0;
-  padding-top: var(--home-space-5, 24px);
-  border-top: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.18));
-  color: var(--home-ink, rgba(255, 255, 255, 0.84));
-  text-shadow: 0 2px 12px var(--home-ink-shadow, rgba(2, 6, 23, 0.58));
+  padding-top: var(--home-space-5);
+  border-top: 1px solid var(--home-ink-line);
+  color: var(--home-ink);
+  text-shadow: 0 2px 12px var(--home-ink-shadow);
 }
 
 .latest-header {
@@ -325,41 +422,81 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--home-space-3, 12px);
+  gap: var(--home-space-3);
 }
 
 .latest-eyebrow {
-  margin-bottom: var(--home-space-2, 8px);
-  font-size: var(--home-size-meta, 0.75rem);
-  letter-spacing: var(--home-tracking-label, 0.14em);
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  margin-bottom: var(--home-space-2);
+  font-size: var(--home-size-meta);
+  letter-spacing: var(--home-tracking-label);
+  color: var(--home-ink-muted);
 }
 
-.latest-header h2 {
-  font-size: var(--home-size-title, 1.35rem);
-  font-weight: 500;
-  line-height: var(--home-leading-tight, 1.15);
-  color: var(--home-ink-strong, rgba(255, 255, 255, 0.96));
-}
+.latest-header h2,
+.journeys-header h2 { font-size: var(--home-size-title); font-weight: 500; line-height: var(--home-leading-tight); color: var(--home-ink-strong); }
 
 .latest-more {
   display: inline-flex;
   align-items: center;
-  gap: var(--home-space-2, 8px);
+  gap: var(--home-space-2);
   min-height: 44px;
-  font-size: var(--home-size-meta, 0.75rem);
-  color: var(--home-ink, rgba(255, 255, 255, 0.84));
+  font-size: var(--home-size-meta);
+  color: var(--home-ink);
   border-radius: 4px;
 }
 
-.latest-content {
-  margin-top: var(--home-space-3, 12px);
+.latest-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2) var(--home-space-4);
+  margin-top: var(--home-space-3);
+  color: var(--home-ink-muted);
+  font-size: var(--home-size-meta);
+  line-height: var(--home-leading-body);
 }
+
+.latest-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2);
+  min-width: 0;
+}
+
+.latest-sort select {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.latest-sort select option { background: #151824; color: #fff; }
+.latest-scope { flex: 1 1 250px; margin: 0; }
+
+.latest-content,.journey-links { margin-top: var(--home-space-3); }
+.footprints-open { min-height: 44px; padding: 8px 14px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-muted); font: inherit; font-size: var(--home-size-meta); cursor: pointer; }
+.footprints-open:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.footprints-open:active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) { .footprints-open:hover { color: var(--home-accent-soft); } }
+.journey-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-5); }
+.journey-link { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: var(--home-space-3); min-width: 0; min-height: 76px; padding: var(--home-space-3) var(--home-space-4); border: 1px solid var(--home-ink-line); border-radius: 12px; color: var(--home-ink); transition: border-color 0.2s, transform 0.25s var(--ease-spring); }
+.journey-link > svg { flex: 0 0 auto; color: var(--home-ink-strong); }
+.journey-link > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.journey-link strong { color: var(--home-ink-strong); font-size: var(--home-size-body); font-weight: 500; }
+.journey-link small,.journey-access { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.journey-access { margin-left: auto; text-align: right; white-space: nowrap; }
 
 .latest-list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--home-space-5, 24px);
+  gap: var(--home-space-5);
   list-style: none;
 }
 
@@ -367,17 +504,17 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) 18px;
   align-items: start;
-  gap: var(--home-space-3, 12px);
-  padding: var(--home-space-4, 16px) 0;
+  gap: var(--home-space-3);
+  padding: var(--home-space-4) 0;
   border-radius: 4px;
   color: inherit;
 }
 
 .article-number {
   padding-top: 3px;
-  font-family: var(--home-font-mono, monospace);
-  font-size: var(--home-size-meta, 0.75rem);
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  font-family: var(--home-font-mono);
+  font-size: var(--home-size-meta);
+  color: var(--home-ink-muted);
 }
 
 .article-copy {
@@ -390,58 +527,67 @@ onUnmounted(() => {
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: var(--home-size-body, 1rem);
+  font-size: var(--home-size-body);
   line-height: 1.5;
   font-weight: 500;
-  color: var(--home-ink-strong, rgba(255, 255, 255, 0.96));
+  color: var(--home-ink-strong);
 }
 
 .article-summary {
-  margin-top: var(--home-space-1, 4px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: var(--home-space-2);
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 13px;
-  color: var(--home-ink, rgba(255, 255, 255, 0.84));
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: var(--home-leading-body);
+  color: var(--home-ink);
 }
 
 .article-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px var(--home-space-3, 12px);
-  margin-top: var(--home-space-2, 8px);
-  font-size: var(--home-size-meta, 0.75rem);
-  line-height: var(--home-leading-body, 1.6);
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  gap: 4px var(--home-space-3);
+  margin-top: var(--home-space-2);
+  font-size: var(--home-size-meta);
+  line-height: var(--home-leading-body);
+  color: var(--home-ink-muted);
+}
+
+.article-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .article-meta time {
-  font-family: var(--home-font-mono, monospace);
+  font-family: var(--home-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .article-arrow {
   margin-top: 3px;
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  color: var(--home-ink-muted);
 }
 
 .latest-state {
-  padding: var(--home-space-4, 16px) 0;
+  padding: var(--home-space-4) 0;
   font-size: 13px;
-  line-height: var(--home-leading-body, 1.6);
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  line-height: var(--home-leading-body);
+  color: var(--home-ink-muted);
 }
 
+.latest-sort select:focus-visible,
 .latest-more:focus-visible,
-.latest-article:focus-visible {
-  outline: 2px solid var(--home-accent-focus, rgba(224, 231, 255, 0.92));
+.latest-article:focus-visible,
+.journey-link:focus-visible {
+  outline: 2px solid var(--home-accent-focus);
   outline-offset: 5px;
 }
 
 .latest-more:active,
-.latest-article:active h3 {
-  color: var(--home-accent-soft, #c4b5fd);
-}
+.latest-article:active h3,
+.journey-link:active strong { color: var(--home-accent-soft); }
 
 .is-minimal .container {
   grid-template-columns: minmax(0, 440px);
@@ -460,7 +606,6 @@ onUnmounted(() => {
   margin: max(20px, env(safe-area-inset-top, 0px)) auto 0;
   position: relative;
   z-index: 10;
-  animation-duration: 0.45s;
 }
 
 .toolbar-button {
@@ -473,12 +618,12 @@ onUnmounted(() => {
   color: var(--text-normal);
   cursor: pointer;
   touch-action: manipulation;
-  transition: color 0.2s, background 0.2s, transform 0.25s var(--ease-spring), box-shadow 0.25s;
+  transition: color 0.2s, background 0.2s, transform 0.25s var(--ease-spring);
 }
 
 .toolbar-button[aria-pressed='true'] {
   color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3), 0 6px 20px rgba(2, 6, 23, 0.25);
+  outline: 1px solid rgba(255, 255, 255, 0.3);
 }
 
 .toolbar-button:active {
@@ -500,7 +645,6 @@ onUnmounted(() => {
   width: calc((100% - 8px) / 2);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 2px 8px rgba(2, 6, 23, 0.12);
   pointer-events: none;
   transition: transform 0.3s var(--ease-spring);
 }
@@ -558,9 +702,12 @@ onUnmounted(() => {
 
 @media (hover: hover) and (pointer: fine) {
   .latest-more:hover,
-  .latest-article:hover h3 {
-    color: var(--home-accent-soft, #c4b5fd);
+  .latest-article:hover h3,
+  .journey-link:hover strong {
+    color: var(--home-accent-soft);
   }
+
+  .journey-link:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-2px); }
 
   .latest-more:hover {
     text-decoration: underline;
@@ -625,25 +772,21 @@ onUnmounted(() => {
     gap: 0;
   }
 
+  .journey-links { grid-template-columns: 1fr; gap: var(--home-space-3); }
+
   .latest-list li + li {
-    border-top: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.18));
+    border-top: 1px solid var(--home-ink-line);
   }
 
   .m-hero {
     order: 1;
   }
 
-  .home-latest {
-    order: 3;
-  }
-
-  .m-time {
-    order: 4;
-  }
-
-  .m-device {
-    order: 5;
-  }
+  .home-latest { order: 3; }
+  .m-timeline { order: 4; }
+  .home-journeys { order: 5; }
+  .m-time { order: 6; }
+  .m-device { order: 7; }
 
   .m-sites {
     order: 2;
@@ -684,6 +827,8 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .journey-link,.journey-link:hover { transform: none; transition: none; }
+  .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,
   .profile-previous-leave-to,
   .profile-next-leave-to,
