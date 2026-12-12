@@ -1,0 +1,1 @@
+<template><div style="display:none"></div></template><style scoped src="../views/YearbookStyles.css"></style>

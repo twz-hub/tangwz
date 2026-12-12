@@ -12,7 +12,8 @@ import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import BackTop from '@/components/BackTop.vue'
-import Lightbox from '@/components/Lightbox.vue'
+import { defineAsyncComponent } from 'vue'
+const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 import PageNav from '@/components/PageNav.vue'
 
 const route = useRoute()

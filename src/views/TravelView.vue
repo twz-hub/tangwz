@@ -3,9 +3,12 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import DatePicker from '@/components/DatePicker.vue'
-import Lightbox from '@/components/Lightbox.vue'
+
+const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 // 路线图集异步加载：其样式不计入 TravelView 首访闭包预算，解锁后才渲染
 const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/TravelRouteAtlas.vue'))
+const TravelEditorStyles = defineAsyncComponent(() => import('@/components/TravelEditorStyles.vue'))
+
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import {
@@ -410,6 +413,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
 <template>
   <div class="travel-page" data-private-surface>
     <main class="travel-container">
+      <TravelEditorStyles v-if="!author || tripEditor || placeEditor || archiveOpen || deleteTarget" />
       <PageNav back-to="/love" back-label="情侣空间" />
       <header class="travel-heading">
         <div><p class="travel-kicker">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</p><h1>一起出发</h1></div>
@@ -488,4 +492,4 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
   </div>
 </template>
 
-<style scoped src="./TravelView.css"></style>
+

@@ -16,12 +16,12 @@ const hoveredId = ref<number | null>(null)
 const stats = computed(() => {
   const cities = new Set<string>()
   let photos = 0
-  for (const place of props.allPlaces) {
+  for (const place of props.places) {
     const city = place.city.trim()
     if (city) cities.add(city)
     photos += place.photo_count || 0
   }
-  return { stops: props.allPlaces.length, cities: cities.size, photos }
+  return { stops: props.places.length, cities: cities.size, photos }
 })
 
 const nodes = computed(() => {

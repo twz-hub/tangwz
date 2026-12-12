@@ -15,7 +15,8 @@ import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import Lightbox from '@/components/Lightbox.vue'
+import { defineAsyncComponent } from 'vue'
+const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 import PageNav from '@/components/PageNav.vue'
 
 const HEART_PATH =

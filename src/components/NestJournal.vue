@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import DatePicker from './DatePicker.vue'
-import Lightbox from './Lightbox.vue'
+import { defineAsyncComponent } from 'vue'
+const Lightbox = defineAsyncComponent(() => import('./Lightbox.vue'))
 import NestBookReader from './NestBookReader.vue'
 import NestShelfPicker from './NestShelfPicker.vue'
 import NestBookCoverArt from './NestBookCoverArt.vue'
