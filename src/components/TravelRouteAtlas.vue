@@ -50,14 +50,27 @@ function onNodeKeydown(e: KeyboardEvent, index: number): void {
 }
 
 const stats = computed(() => {
-  const cities = new Set<string>()
+  const cities = new Map<string, number>()
+  const years = new Set<string>()
   let photos = 0
   for (const place of props.places) {
     const city = place.city.trim()
-    if (city) cities.add(city)
+    if (city) cities.set(city, (cities.get(city) || 0) + 1)
+    const year = place.visited_on.slice(0, 4)
+    if (/^\d{4}$/.test(year)) years.add(year)
     photos += place.photo_count || 0
   }
-  return { stops: props.places.length, cities: cities.size, photos }
+  let topCity: { name: string; count: number } | null = null
+  for (const [name, count] of cities) {
+    if (!topCity || count > topCity.count) topCity = { name, count }
+  }
+  return {
+    stops: props.places.length,
+    cities: cities.size,
+    years: years.size,
+    photos,
+    topCity,
+  }
 })
 
 const nodes = computed(() => {
@@ -148,7 +161,9 @@ const stars = [
       <div class="atlas-metrics" aria-label="足迹统计">
         <span>已打卡 <strong>{{ stats.stops }}</strong> 站</span>
         <span><strong>{{ stats.cities }}</strong> 座城市</span>
+        <span v-if="stats.years"><strong>{{ stats.years }}</strong> 个年份</span>
         <span><strong>{{ stats.photos }}</strong> 张照片</span>
+        <span v-if="stats.topCity">常去 <strong>{{ stats.topCity.name }}</strong>（{{ stats.topCity.count }}）</span>
         <span v-if="nodes.length > 1" class="atlas-zoom" role="group" aria-label="地图缩放">
           <button type="button" class="atlas-zoom-btn" :disabled="zoom <= 1" aria-label="缩小地图" @click="setZoom(zoom - 0.35)">−</button>
           <button type="button" class="atlas-zoom-btn" :disabled="zoom === 1" aria-label="重置缩放" @click="setZoom(1)">{{ zoom === 1 ? '1×' : `${zoom.toFixed(1)}×` }}</button>

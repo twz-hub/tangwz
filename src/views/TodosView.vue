@@ -275,7 +275,49 @@ onMounted(async () => {
 onUnmounted(() => {
   sessionId++
   if (reminderTimer !== undefined) window.clearInterval(reminderTimer)
+  if (pomoTimer !== undefined) window.clearInterval(pomoTimer)
 })
+
+const pomoMode = ref<'focus' | 'break'>('focus')
+const pomoSeconds = ref(25 * 60)
+const pomoRunning = ref(false)
+const pomoTargetId = ref<number | ''>('')
+let pomoTimer: number | undefined
+
+const pomoDisplay = computed(() => {
+  const m = Math.floor(pomoSeconds.value / 60).toString().padStart(2, '0')
+  const s = (pomoSeconds.value % 60).toString().padStart(2, '0')
+  return `${m}:${s}`
+})
+
+function setPomoMode(mode: 'focus' | 'break'): void {
+  pomoRunning.value = false
+  if (pomoTimer !== undefined) {
+    window.clearInterval(pomoTimer)
+    pomoTimer = undefined
+  }
+  pomoMode.value = mode
+  pomoSeconds.value = mode === 'focus' ? 25 * 60 : 5 * 60
+}
+
+function togglePomo(): void {
+  if (pomoRunning.value) {
+    pomoRunning.value = false
+    if (pomoTimer !== undefined) {
+      window.clearInterval(pomoTimer)
+      pomoTimer = undefined
+    }
+    return
+  }
+  pomoRunning.value = true
+  pomoTimer = window.setInterval(() => {
+    if (pomoSeconds.value > 0) {
+      pomoSeconds.value -= 1
+    } else {
+      setPomoMode(pomoMode.value === 'focus' ? 'break' : 'focus')
+    }
+  }, 1000)
+}
 
 async function login(preset?: string): Promise<void> {
   if (authenticating.value) return
@@ -497,6 +539,23 @@ function authorName(key: string): string {
             <div class="stat-chip glass-chip">
               <span class="stat-label">完成率</span>
               <strong class="stat-val">{{ progressPct }}%</strong>
+            </div>
+          </div>
+          <div class="pomo-bar glass-chip" aria-label="番茄钟">
+            <div class="pomo-main">
+              <span class="pomo-mode">{{ pomoMode === 'focus' ? '专注' : '休息' }}</span>
+              <strong class="pomo-clock">{{ pomoDisplay }}</strong>
+              <select v-if="pendingCount" v-model="pomoTargetId" class="pomo-target" aria-label="专注事项">
+                <option value="">自由专注</option>
+                <option v-for="item in todos.filter((t) => !t.done)" :key="item.id" :value="item.id">{{ item.content.slice(0, 24) }}</option>
+              </select>
+            </div>
+            <div class="pomo-actions">
+              <button type="button" class="pomo-btn" @click="togglePomo">{{ pomoRunning ? '暂停' : '开始' }}</button>
+              <button type="button" class="pomo-btn" @click="setPomoMode(pomoMode)">重置</button>
+              <button type="button" class="pomo-btn" @click="setPomoMode(pomoMode === 'focus' ? 'break' : 'focus')">
+                切{{ pomoMode === 'focus' ? '休息' : '专注' }}
+              </button>
             </div>
           </div>
           <div class="summary-meta">

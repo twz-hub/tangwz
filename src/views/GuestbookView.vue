@@ -133,6 +133,18 @@ function savedNickname(): string {
 
 const nickname = ref(savedNickname())
 const content = ref('')
+
+const SENSITIVE_TERMS: Array<{ label: string; pattern: RegExp }> = [
+  { label: '外链网址', pattern: /https?:\/\/|www\./i },
+  { label: '引流/广告词', pattern: /(?:加微|微信群|QQ群|代购|刷单|兼职日结|免费领)/i },
+  { label: '不文明用语', pattern: /(?:傻逼|操你|妈的|去死|垃圾站)/i },
+]
+
+const sensitiveHints = computed(() => {
+  const text = `${nickname.value} ${content.value}`.trim()
+  if (!text) return []
+  return SENSITIVE_TERMS.filter((item) => item.pattern.test(text)).map((item) => item.label)
+})
 const posting = ref(false)
 const composerError = ref('')
 const composerSuccess = ref('')
@@ -256,6 +268,9 @@ function timeAgo(ts: number): string {
           aria-describedby="guestbook-count"
           @keydown="onComposerKeydown"
         ></textarea>
+        <p v-if="sensitiveHints.length" class="gb-sensitive-hint" role="status">
+          提示：检测到可能包含{{ sensitiveHints.join('、') }}，建议文明友好交流、避免外链或广告。
+        </p>
         <div class="form-row">
           <input
             v-model="nickname"
@@ -562,6 +577,15 @@ function timeAgo(ts: number): string {
 }
 
 textarea.field { resize: vertical; line-height: 1.7; }
+.gb-sensitive-hint {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
 
 .count {
   flex-shrink: 0;

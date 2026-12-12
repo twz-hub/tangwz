@@ -23,7 +23,7 @@ export const ROUTE_BUDGETS = {
   GuestbookView: { js: 85_000, css: 14_500 },
   NestView: { js: 375_000, css: 20_000 },
   NotFoundView: { js: 32_000, css: 2_000 },
-  TodosView: { js: 85_000, css: 14_000 },
+  TodosView: { js: 85_000, css: 14_500 },
   TravelView: { js: 95_000, css: 15_000 },
   YearbookView: { js: 90_000, css: 14_000 },
 }

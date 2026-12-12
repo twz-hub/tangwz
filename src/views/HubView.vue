@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { computed } from 'vue'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
@@ -40,6 +41,15 @@ const profiles = computed(() => [
     url: '/lixq',
   },
 ])
+const toolOpen = ref(false)
+const pickerOptions = ['火锅', '烤肉', '日料', '轻食', '家常菜', '面条', '奶茶散步']
+const pickerResult = ref('')
+const quickNote = ref('')
+
+function rollPicker(): void {
+  const idx = Math.floor(Math.random() * pickerOptions.length)
+  pickerResult.value = pickerOptions[idx] ?? pickerOptions[0]
+}
 </script>
 
 <template>
@@ -108,6 +118,27 @@ const profiles = computed(() => [
           <span>{{ item.label }}</span>
         </RouterLink>
       </nav>
+      <section class="hub-tools glass" aria-label="小工具集">
+        <div class="hub-tools-head">
+          <span>小工具集</span>
+          <button type="button" class="hub-tool-toggle" :aria-expanded="toolOpen" @click="toolOpen = !toolOpen">
+            {{ toolOpen ? '收起' : '展开' }}
+          </button>
+        </div>
+        <div v-if="toolOpen" class="hub-tools-body">
+          <div class="hub-tool-card glass-chip">
+            <span class="hub-tool-title">今天吃什么</span>
+            <div class="hub-tool-row">
+              <button type="button" class="hub-tool-btn" @click="rollPicker">随机抽一个</button>
+              <strong v-if="pickerResult">{{ pickerResult }}</strong>
+            </div>
+          </div>
+          <div class="hub-tool-card glass-chip">
+            <span class="hub-tool-title">字数速算（{{ quickNote.length }} 字）</span>
+            <input v-model="quickNote" type="text" class="hub-tool-input" placeholder="粘贴或输入文本统计字数…" aria-label="字数统计输入框" />
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </template>
@@ -718,5 +749,57 @@ const profiles = computed(() => [
 
 .quick-link {
   min-height: 44px;
+}
+.hub-tools {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 18px;
+}
+.hub-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+}
+.hub-tool-toggle,
+.hub-tool-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hub-tools-body {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.hub-tool-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  display: grid;
+  gap: 8px;
+}
+.hub-tool-title {
+  font-size: 12px;
+  color: var(--muted);
+}
+.hub-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hub-tool-input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  color: inherit;
+  font-size: 12.5px;
+  padding: 6px 10px;
 }
 </style>
