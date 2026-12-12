@@ -13,6 +13,15 @@ Shared project backlog. Agents should update this file when an item is completed
 - [ ] Ego responsive/interaction acceptance and six-view baseline capture/review/re-record. Ego is unavailable in this Linux environment; no browser result, physical-device result or baseline update is claimed. Existing PNG baselines/tolerances remain unchanged. Scope: [redesign notes](docs/NEST_CARTOON_REDESIGN.md).
 - Boundary: only `wz/claude-tangwz-20261212`; no main merge, production deployment/migration/write or Cloudflare change. Do not touch the raw-IP retention or status-cache TODOs.
 
+## Production Verification (2026-12-12, Read Only)
+
+- [x] Verify actual production versions: Pages `70e61fc7` (2026-12-08 21:25:28 Asia/Shanghai, source marker `73d7501`, dirty artifact) and Worker `634ff59e` at 100%. GitHub main is `c89c953`; Pages has no GitHub source integration. Compare 50 discovered JS/CSS files between the formal domain and fixed production deployment: all hashes match. No matching historical sealed build was found; HTML bytes differ while module references match.
+- [x] Complete 74 sequential HTTP requests: 193 passing assertions, 6 failures representing two confirmed issues, and one unavailable published-article case. Validate 15 routes, metadata/security headers, private noindex/no-store, 404, internal build-file blocking, RSS/Atom, public API/CORS and six anonymous private-API gates. Bare-domain root and path/query redirects work.
+- [x] Complete Ego single-page production checks: public/locked/error routes at desktop and 320px, six nonblank Nest courtyard/overview views including landscape, navigation, reader/month shortcut/page turn/session bookmark/settings, three locked private books, station and atlas at three sizes, six object visits, render pause/resume and SPA cleanup. No observed JS exceptions, console errors, horizontal overflow, duplicate IDs, visible broken images or Axe violations in these checks. Report-Only CSP events occurred on mobile memories; no enforced block was recorded. Memory-isolated storage does not verify persistent saves. TaskSpace 47 is closed.
+- [ ] Release the already-uploaded Worker sitemap HEAD fix after explicit production authorization. Current API-domain HEAD returns 404 twice; Worker GET and formal-site GET/HEAD return 200. This test did not deploy it.
+- [ ] Diagnose GitHub `Site checks` run `48892537583`: browser step failed, 70/96 passed and 26 failed, including state/element assertions and timeouts. Production smoke does not resolve those failures. No suite rerun or CI fix was performed.
+- Scope and evidence: `docs/PRODUCTION_VERIFICATION_2026-12-12.md` and ignored `output/production-verification-20261212/`. No content writes, authentication, build, commit/push, deployment, migration or Cloudflare configuration changes. Preserve existing untracked screenshots and the incorrect migration draft. Status-cache and rate-limit retention remain open; no real published article was available.
+
 ## GitHub Source Sync Preflight (2026-12-12)
 
 - [x] Review both repair batches independently and rerun `npm run check`: 402/402 Node tests, Worker/Functions/frontend types, production build, 57 asset references with no missing/orphaned files, and all performance budgets pass. The yearbook browser spec passes standalone TypeScript checking; `npm audit` reports zero known vulnerabilities. Evidence: `output/github-upload-20261212/`.
@@ -117,7 +126,7 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Follow-up: Status Cache Policy
 
-- [ ] Review the effective Cloudflare cache policy for `/api/status`. A production miss returned `max-age=30`, while repeat requests returned `CF-Cache-Status: HIT` and `max-age=14400`; CORS remained origin-specific. The frontend now polls with `cache: no-store`. No Cloudflare rule was changed in this release.
+- [ ] Review the effective Cloudflare cache policy for `/api/status`. Reproduced again on 2026-12-12: an initial response used `max-age=30`, while repeats returned `CF-Cache-Status: HIT`, `max-age=14400` and `Age: 0`; CORS remained origin-specific. This establishes policy inconsistency, not four-hour-old content or a specific rule cause. The frontend polls with `cache: no-store`. No Cloudflare rule was changed.
 
 ## Deep Regression Release (2026-12-04)
 
