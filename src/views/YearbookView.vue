@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageNav from '@/components/PageNav.vue'
+import Lightbox from '@/components/Lightbox.vue'
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
@@ -60,6 +61,8 @@ const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
+const viewMode = ref<'timeline' | 'album'>('timeline')
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
 const previewHtml = ref('')
@@ -133,6 +136,58 @@ const filteredCandidates = computed(() => {
   const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
   return monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
 })
+
+interface AlbumPhoto {
+  id: string
+  src: string
+  caption: string
+  title: string
+  date: string
+  author: string
+  sourceLabel: string
+}
+
+const albumPhotos = computed<AlbumPhoto[]>(() => {
+  const items: AlbumPhoto[] = []
+  const previewByKey = new Map(previewRecords.value.map((r) => [r.key, r]))
+  for (const entry of filteredCandidates.value) {
+    const previewRecord = previewByKey.get(entry.key)
+    if (previewRecord) {
+      previewRecord.photos.forEach((photo, idx) => {
+        if (!photo.dataUrl) return
+        items.push({
+          id: `${entry.key}#${idx}`,
+          src: photo.dataUrl,
+          caption: photo.caption || entry.title,
+          title: entry.title,
+          date: entry.date,
+          author: authorName(entry.author),
+          sourceLabel: yearbookSourceLabels[entry.source],
+        })
+      })
+    } else if (entry.moment?.images.length) {
+      entry.moment.images.forEach((src, idx) => {
+        if (!src) return
+        items.push({
+          id: `${entry.key}#${idx}`,
+          src,
+          caption: entry.title,
+          title: entry.title,
+          date: entry.date,
+          author: authorName(entry.author),
+          sourceLabel: yearbookSourceLabels[entry.source],
+        })
+      })
+    }
+  }
+  return items
+})
+
+function openAlbumLightbox(index: number): void {
+  const images = albumPhotos.value.map((p) => p.src)
+  if (!images.length) return
+  lightbox.value = { images, index }
+}
 const preview = computed(() => previewRecords.value.map((record) => {
   const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
   return { ...record, inlinePhotos, omittedPhotos: record.photos.length - inlinePhotos.length }
@@ -511,7 +566,15 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="yearbook-picking" aria-labelledby="yearbook-picking-heading">
-          <header class="yearbook-section-header"><h2 id="yearbook-picking-heading">留在这一册</h2><span>{{ selection.size }} / {{ YEARBOOK_SELECTION_LIMIT }}</span><button class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></header>
+          <header class="yearbook-section-header">
+            <h2 id="yearbook-picking-heading">留在这一册</h2>
+            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
+            <div v-if="anyLoaded" class="yb-mode-toggle glass" role="group" aria-label="视图模式">
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'timeline' }" :aria-pressed="viewMode === 'timeline'" @click="viewMode = 'timeline'">时间轴</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'album' }" :aria-pressed="viewMode === 'album'" @click="viewMode = 'album'">相册模式</button>
+            </div>
+            <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          </header>
           <div v-if="anyLoaded" class="yb-filter-bar">
             <div class="yb-chips" role="group" aria-label="按来源筛选">
               <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
@@ -526,11 +589,36 @@ onBeforeUnmount(() => {
           <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
           <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
           <p v-else-if="!filteredCandidates.length" class="yb-state">当前筛选下还没有这一年的记录。</p>
-          <ul v-else class="yearbook-candidates">
+          <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">
             <li v-for="entry in filteredCandidates" :key="entry.key" class="yearbook-candidate" :class="{ 'is-selected': selection.has(entry.key) }" :data-memory-key="entry.key">
               <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
             </li>
           </ul>
+          <template v-else>
+            <p v-if="!albumPhotos.length" class="yb-state glass" role="status">当前筛选下还没有包含照片的回忆。</p>
+            <div v-else class="yb-album-grid" role="list" aria-label="回忆相册">
+              <button
+                v-for="(photo, idx) in albumPhotos"
+                :key="photo.id"
+                type="button"
+                class="yb-album-card glass"
+                role="listitem"
+                :aria-label="`查看大图：${photo.caption || photo.title}（${photo.date}）`"
+                @click="openAlbumLightbox(idx)"
+              >
+                <div class="yb-album-thumb">
+                  <img :src="photo.src" :alt="photo.caption || photo.title" loading="lazy" />
+                </div>
+                <div class="yb-album-meta">
+                  <span class="yb-album-caption">{{ photo.caption }}</span>
+                  <span class="yb-album-sub">
+                    <time>{{ photo.date }}</time>
+                    <span class="yb-pill">{{ photo.sourceLabel }}</span>
+                  </span>
+                </div>
+              </button>
+            </div>
+          </template>
           <div class="yearbook-generate"><span>{{ selection.size ? `已选 ${selection.size} 条回忆` : '还未选择记录' }}</span><button class="yb-button primary" type="button" :disabled="!selection.size || !yearValid || previewLoading || loading" @click="generatePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.book" /></svg>{{ previewLoading ? '正在整理…' : '生成预览' }}</button></div>
           <p v-if="error" class="yb-error" role="alert">{{ error }}</p>
           <p v-if="notice" class="yb-notice" role="status">{{ notice }}</p>
@@ -553,7 +641,106 @@ onBeforeUnmount(() => {
         <iframe v-if="printDocument" ref="printFrame" class="yearbook-print-frame" title="打印回忆册" :srcdoc="printDocument" sandbox="allow-same-origin allow-modals" tabindex="-1" aria-hidden="true" @load="printReady" />
       </template>
     </main>
+    <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
   </div>
 </template>
+
+<style scoped>
+.yb-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+}
+
+.yb-mode-btn {
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.yb-mode-btn.active {
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 600;
+}
+
+.yb-mode-btn:focus-visible,
+.yb-album-card:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 2px;
+}
+
+.yb-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.yb-album-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.yb-album-card:hover {
+  transform: translateY(-2px);
+}
+
+.yb-album-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.yb-album-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.3s ease;
+}
+
+.yb-album-card:hover .yb-album-thumb img {
+  transform: scale(1.04);
+}
+
+.yb-album-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.85rem;
+}
+
+.yb-album-caption {
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.yb-album-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  opacity: 0.8;
+}
+</style>
 
 

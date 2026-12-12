@@ -29,6 +29,75 @@ function avatarInitial(name: string): string {
   return ch ? ch.toUpperCase() : '匿'
 }
 
+const REACTION_EMOJIS = ['❤️', '👍', '🎉', '🤗', '✨'] as const
+const REACTIONS_KEY = 'tangwz:guestbook-reactions'
+const PINS_KEY = 'tangwz:guestbook-pins'
+
+interface ReactionEntry {
+  count: number
+  reacted: boolean
+}
+
+type ReactionMap = Record<string, Record<string, ReactionEntry>>
+
+function loadReactions(): ReactionMap {
+  try {
+    const raw = safeStorage.get(REACTIONS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ReactionMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+function loadPins(): number[] {
+  try {
+    const raw = safeStorage.get(PINS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((id): id is number => typeof id === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+const reactions = ref<ReactionMap>(loadReactions())
+const pinnedIds = ref<number[]>(loadPins())
+
+function isPinned(id: number): boolean {
+  return pinnedIds.value.includes(id)
+}
+
+function togglePin(id: number): void {
+  if (isPinned(id)) {
+    pinnedIds.value = pinnedIds.value.filter((item) => item !== id)
+  } else {
+    pinnedIds.value = [id, ...pinnedIds.value]
+  }
+  safeStorage.set(PINS_KEY, JSON.stringify(pinnedIds.value))
+}
+
+function getReaction(messageId: number, emoji: string): ReactionEntry {
+  return reactions.value[String(messageId)]?.[emoji] ?? { count: 0, reacted: false }
+}
+
+function toggleReaction(messageId: number, emoji: string): void {
+  const key = String(messageId)
+  const current = getReaction(messageId, emoji)
+  const next: ReactionEntry = current.reacted
+    ? { count: Math.max(0, current.count - 1), reacted: false }
+    : { count: current.count + 1, reacted: true }
+  reactions.value = {
+    ...reactions.value,
+    [key]: {
+      ...(reactions.value[key] ?? {}),
+      [emoji]: next,
+    },
+  }
+  safeStorage.set(REACTIONS_KEY, JSON.stringify(reactions.value))
+}
+
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -46,6 +115,9 @@ const filteredMessages = computed(() => {
       )
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
+
+const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
+const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
 
 function replyTo(nick: string): void {
   const mention = `@${nick.trim() || '匿名'} `
@@ -259,9 +331,73 @@ function timeAgo(ts: number): string {
           没有找到匹配的留言。
           <button class="retry-btn" type="button" @click="filterQuery = ''">清除筛选</button>
         </div>
-        <ul v-if="filteredMessages.length > 0" class="message-list">
+        <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
+          <div class="pinned-heading">
+            <span class="pin-badge">置顶留言</span>
+            <span class="count">{{ pinnedMessages.length }} 条</span>
+          </div>
+          <ul class="message-list">
+            <li
+              v-for="(message, i) in pinnedMessages"
+              :key="`pinned-${message.id}`"
+              v-reveal
+              class="message spotlight is-pinned"
+              :class="{ 'is-fresh': message.id === freshId }"
+              :style="{ '--rd': `${(i % 6) * 0.05}s` }"
+            >
+              <div class="message-head">
+                <div class="message-author">
+                  <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
+                    {{ avatarInitial(message.nickname) }}
+                  </span>
+                  <span class="message-name">{{ message.nickname }}</span>
+                  <span class="pin-badge">置顶</span>
+                </div>
+                <div class="message-meta">
+                  <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+                  <button
+                    class="pin-btn is-pinned"
+                    type="button"
+                    :aria-pressed="true"
+                    :aria-label="`取消置顶 ${message.nickname} 的留言`"
+                    @click="togglePin(message.id)"
+                  >
+                    取消置顶
+                  </button>
+                  <button
+                    class="reply-btn"
+                    type="button"
+                    :aria-label="`回复 ${message.nickname}`"
+                    @click="replyTo(message.nickname)"
+                  >
+                    回复
+                  </button>
+                </div>
+              </div>
+              <p class="message-content">{{ message.content }}</p>
+              <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <button
+                  v-for="emoji in REACTION_EMOJIS"
+                  :key="emoji"
+                  type="button"
+                  class="reaction-btn"
+                  :class="{ 'is-reacted': getReaction(message.id, emoji).reacted }"
+                  :aria-pressed="getReaction(message.id, emoji).reacted"
+                  :aria-label="`${emoji} 回应 (${getReaction(message.id, emoji).count})`"
+                  @click="toggleReaction(message.id, emoji)"
+                >
+                  <span aria-hidden="true">{{ emoji }}</span>
+                  <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
+                    {{ getReaction(message.id, emoji).count }}
+                  </span>
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <ul v-if="unpinnedMessages.length > 0" class="message-list">
           <li
-            v-for="(message, i) in filteredMessages"
+            v-for="(message, i) in unpinnedMessages"
             :key="message.id"
             v-reveal
             class="message spotlight"
@@ -278,6 +414,15 @@ function timeAgo(ts: number): string {
               <div class="message-meta">
                 <span class="message-time">{{ timeAgo(message.created_at) }}</span>
                 <button
+                  class="pin-btn"
+                  type="button"
+                  :aria-pressed="false"
+                  :aria-label="`置顶 ${message.nickname} 的留言`"
+                  @click="togglePin(message.id)"
+                >
+                  置顶
+                </button>
+                <button
                   class="reply-btn"
                   type="button"
                   :aria-label="`回复 ${message.nickname}`"
@@ -288,6 +433,23 @@ function timeAgo(ts: number): string {
               </div>
             </div>
             <p class="message-content">{{ message.content }}</p>
+            <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+              <button
+                v-for="emoji in REACTION_EMOJIS"
+                :key="emoji"
+                type="button"
+                class="reaction-btn"
+                :class="{ 'is-reacted': getReaction(message.id, emoji).reacted }"
+                :aria-pressed="getReaction(message.id, emoji).reacted"
+                :aria-label="`${emoji} 回应 (${getReaction(message.id, emoji).count})`"
+                @click="toggleReaction(message.id, emoji)"
+              >
+                <span aria-hidden="true">{{ emoji }}</span>
+                <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
+                  {{ getReaction(message.id, emoji).count }}
+                </span>
+              </button>
+            </div>
           </li>
         </ul>
       </section>
@@ -583,7 +745,18 @@ textarea.field { resize: vertical; line-height: 1.7; }
 @media (prefers-reduced-motion: reduce) {
   .spinning { animation: none; }
 }
-.sort-btn,.reply-btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--text-muted);font-size:12px;padding:2px 8px;border-radius:999px;cursor:pointer}
-.sort-btn:hover,.reply-btn:hover{color:var(--text);border-color:rgba(255,255,255,.28)}
-.message-meta{display:flex;align-items:center;gap:8px}
+.sort-btn,.reply-btn,.pin-btn,.reaction-btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--text-muted);font-size:12px;padding:2px 8px;border-radius:999px;cursor:pointer;transition:transform .2s var(--ease-spring),color .2s,border-color .2s,background .2s}
+.sort-btn:hover,.reply-btn:hover,.pin-btn:hover,.reaction-btn:hover{color:var(--text);border-color:rgba(255,255,255,.28)}
+.pin-btn.is-pinned{color:#f9a8d4;border-color:rgba(244,114,182,.45);background:rgba(244,114,182,.14)}
+.message-meta,.pinned-heading,.message-reactions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pinned-section{display:grid;gap:10px;padding:12px;border-radius:var(--radius-chip);background:rgba(244,114,182,.06);border:1px solid rgba(244,114,182,.22)}
+.pinned-heading{justify-content:space-between}
+.pin-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fbcfe8;background:rgba(236,72,153,.22);border:1px solid rgba(244,114,182,.35)}
+.message.is-pinned{border-color:rgba(244,114,182,.28);background:rgba(24,16,42,.38)}
+.message-reactions{margin-top:10px;gap:6px}
+.reaction-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;color:var(--text-normal)}
+.reaction-btn:hover{transform:translateY(-1px)}
+.reaction-btn.is-reacted{border-color:rgba(129,140,248,.55);background:rgba(99,102,241,.22);color:var(--text-strong)}
+.reaction-btn:focus-visible,.pin-btn:focus-visible,.reply-btn:focus-visible,.sort-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.reaction-count{font-size:11.5px;font-variant-numeric:tabular-nums}
 </style>

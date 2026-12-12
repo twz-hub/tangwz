@@ -18,6 +18,24 @@ import {
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 const ORDER_KEY = 'tangwz:todos-order'
+const REMINDERS_KEY = 'tangwz:todo-reminders'
+
+type TodoPriority = 'normal' | 'medium' | 'high'
+interface TodoReminder {
+  dueAt?: string
+  priority?: TodoPriority
+  notified?: boolean
+}
+
+function loadReminders(): Record<string, TodoReminder> {
+  try {
+    const raw = safeStorage.get(REMINDERS_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
 
 function loadOrder(): number[] {
   try {
@@ -100,7 +118,148 @@ function onDragEnd(): void {
   dragOverId.value = null
 }
 const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
+const pendingCount = computed(() => todos.value.length - done.value.length)
 const progressPct = computed(() => todos.value.length ? Math.round((done.value.length / todos.value.length) * 100) : 0)
+
+const authorStats = computed(() => {
+  const tangwzAll = todos.value.filter((t) => t.author === 'tangwz')
+  const lixqAll = todos.value.filter((t) => t.author === 'lixq')
+  return {
+    tangwz: { total: tangwzAll.length, done: tangwzAll.filter((t) => t.done).length },
+    lixq: { total: lixqAll.length, done: lixqAll.filter((t) => t.done).length },
+  }
+})
+
+const reminders = ref<Record<string, TodoReminder>>(loadReminders())
+const editingReminderId = ref<number | null>(null)
+const draftDueAt = ref('')
+const draftPriority = ref<TodoPriority>('normal')
+const nowMs = ref(Date.now())
+const notificationSupported = typeof window !== 'undefined' && 'Notification' in window
+const notificationPermission = ref<NotificationPermission>(
+  notificationSupported ? Notification.permission : 'denied',
+)
+let reminderTimer: number | undefined
+
+function saveReminders(): void {
+  safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
+}
+
+function getReminder(id: number): TodoReminder | undefined {
+  return reminders.value[String(id)]
+}
+
+function openReminderEditor(id: number): void {
+  if (editingReminderId.value === id) {
+    editingReminderId.value = null
+    return
+  }
+  const existing = getReminder(id)
+  draftDueAt.value = existing?.dueAt ?? ''
+  draftPriority.value = existing?.priority ?? 'normal'
+  editingReminderId.value = id
+}
+
+function saveReminderFor(id: number): void {
+  const key = String(id)
+  const dueAt = draftDueAt.value.trim()
+  const priority = draftPriority.value
+  if (!dueAt && priority === 'normal') {
+    const next = { ...reminders.value }
+    delete next[key]
+    reminders.value = next
+  } else {
+    reminders.value = {
+      ...reminders.value,
+      [key]: {
+        ...(dueAt ? { dueAt } : {}),
+        ...(priority !== 'normal' ? { priority } : {}),
+        notified: false,
+      },
+    }
+  }
+  saveReminders()
+  editingReminderId.value = null
+  checkDueNotifications()
+}
+
+function clearReminderFor(id: number): void {
+  const next = { ...reminders.value }
+  delete next[String(id)]
+  reminders.value = next
+  saveReminders()
+  editingReminderId.value = null
+}
+
+function getDueBadge(todo: CoupleTodo): { label: string; tone: 'overdue' | 'today' | 'soon' | 'scheduled' } | null {
+  if (todo.done) return null
+  const rem = getReminder(todo.id)
+  if (!rem?.dueAt) return null
+  const dueMs = new Date(rem.dueAt).getTime()
+  if (Number.isNaN(dueMs)) return null
+  const now = nowMs.value
+  if (dueMs < now) return { label: '已逾期', tone: 'overdue' }
+  const dueDate = new Date(dueMs)
+  const today = new Date(now)
+  const isSameDay =
+    dueDate.getFullYear() === today.getFullYear() &&
+    dueDate.getMonth() === today.getMonth() &&
+    dueDate.getDate() === today.getDate()
+  if (isSameDay) return { label: '今日到期', tone: 'today' }
+  if (dueMs - now <= 48 * 60 * 60 * 1000) return { label: '即将到期', tone: 'soon' }
+  const mm = String(dueDate.getMonth() + 1).padStart(2, '0')
+  const dd = String(dueDate.getDate()).padStart(2, '0')
+  return { label: `${mm}/${dd}`, tone: 'scheduled' }
+}
+
+const dueSummary = computed(() => {
+  let overdue = 0
+  let today = 0
+  for (const todo of todos.value) {
+    const badge = getDueBadge(todo)
+    if (badge?.tone === 'overdue') overdue++
+    else if (badge?.tone === 'today') today++
+  }
+  return { overdue, today }
+})
+
+async function requestNotificationPermission(): Promise<void> {
+  if (!notificationSupported) return
+  try {
+    const result = await Notification.requestPermission()
+    notificationPermission.value = result
+    if (result === 'granted') checkDueNotifications()
+  } catch {
+    notificationPermission.value = Notification.permission
+  }
+}
+
+function checkDueNotifications(): void {
+  nowMs.value = Date.now()
+  if (!notificationSupported || notificationPermission.value !== 'granted' || !loggedIn.value) return
+  let changed = false
+  const next = { ...reminders.value }
+  for (const todo of todos.value) {
+    if (todo.done) continue
+    const key = String(todo.id)
+    const rem = next[key]
+    if (!rem?.dueAt || rem.notified) continue
+    const dueMs = new Date(rem.dueAt).getTime()
+    if (!Number.isNaN(dueMs) && dueMs <= nowMs.value) {
+      try {
+        new Notification('想做的事 · 到期提醒', { body: todo.content })
+      } catch {
+        // 忽略受限环境下的通知异常
+      }
+      next[key] = { ...rem, notified: true }
+      changed = true
+    }
+  }
+  if (changed) {
+    reminders.value = next
+    saveReminders()
+  }
+}
 
 const payerNames = computed(() => ({
   tangwz: 'Tangwz',
@@ -108,9 +267,15 @@ const payerNames = computed(() => ({
 }))
 
 onMounted(async () => {
+  reminderTimer = window.setInterval(() => {
+    checkDueNotifications()
+  }, 30_000)
   if (token.value) await login(token.value)
 })
-onUnmounted(() => { sessionId++ })
+onUnmounted(() => {
+  sessionId++
+  if (reminderTimer !== undefined) window.clearInterval(reminderTimer)
+})
 
 async function login(preset?: string): Promise<void> {
   if (authenticating.value) return
@@ -143,6 +308,7 @@ async function login(preset?: string): Promise<void> {
     loggedIn.value = true
     tokenInput.value = ''
     authError.value = ''
+    checkDueNotifications()
   } catch {
     if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
   } finally {
@@ -299,14 +465,66 @@ function authorName(key: string): string {
           </div>
         </header>
 
-        <!-- 进度总览 & 作者筛选 -->
+        <!-- 进度总览 & 统计 & 作者筛选 -->
         <section class="summary glass enter" style="--d: 0.13s">
           <div class="progress-head">
             <span>愿望进度</span>
             <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · {{ progressPct }}%</span>
           </div>
-          <div class="progress-track" aria-hidden="true">
+          <div
+            class="progress-track"
+            role="progressbar"
+            :aria-valuenow="progressPct"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-label="愿望完成率"
+          >
             <div class="progress-fill" :style="{ width: `${progressPct}%` }"></div>
+          </div>
+          <div class="stats-grid">
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">总计</span>
+              <strong class="stat-val">{{ todos.length }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">待完成</span>
+              <strong class="stat-val">{{ pendingCount }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">已完成</span>
+              <strong class="stat-val">{{ done.length }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">完成率</span>
+              <strong class="stat-val">{{ progressPct }}%</strong>
+            </div>
+          </div>
+          <div class="summary-meta">
+            <div class="author-breakdown">
+              <span class="breakdown-chip" data-author="tangwz">
+                Tangwz {{ authorStats.tangwz.done }}/{{ authorStats.tangwz.total }}
+              </span>
+              <span class="breakdown-chip" data-author="lixq">
+                Lixq {{ authorStats.lixq.done }}/{{ authorStats.lixq.total }}
+              </span>
+              <span v-if="dueSummary.overdue > 0" class="due-badge is-overdue">
+                已逾期 {{ dueSummary.overdue }}
+              </span>
+              <span v-if="dueSummary.today > 0" class="due-badge is-today">
+                今日到期 {{ dueSummary.today }}
+              </span>
+            </div>
+            <button
+              v-if="notificationSupported && notificationPermission === 'default'"
+              class="notify-btn"
+              type="button"
+              @click="requestNotificationPermission"
+            >
+              开启到期通知
+            </button>
+            <span v-else-if="notificationSupported && notificationPermission === 'granted'" class="notify-state">
+              通知已开启
+            </span>
           </div>
           <div class="filter-pills" role="group" aria-label="按作者筛选">
             <button
@@ -347,32 +565,89 @@ function authorName(key: string): string {
             <li
               v-for="todo in visiblePending"
               :key="todo.id"
-              class="todo-item"
-              :class="{ 'is-dragging': draggingId === todo.id, 'is-drag-over': dragOverId === todo.id }"
-              draggable="true"
-              @dragstart="onDragStart(todo.id)"
-              @dragover.prevent="onDragOver(todo.id)"
-              @drop.prevent="onDrop(todo.id)"
-              @dragend="onDragEnd"
+              class="todo-item-wrap"
             >
-              <button
-                v-if="isMine(todo)"
-                class="check"
-                type="button"
-                :disabled="toggling.has(todo.id)"
-                :aria-label="'标记完成：' + todo.content"
-                @click="toggle(todo.id)"
+              <div
+                class="todo-item"
+                :class="{ 'is-dragging': draggingId === todo.id, 'is-drag-over': dragOverId === todo.id }"
+                draggable="true"
+                @dragstart="onDragStart(todo.id)"
+                @dragover.prevent="onDragOver(todo.id)"
+                @drop.prevent="onDrop(todo.id)"
+                @dragend="onDragEnd"
               >
-                <span class="check-dot"></span>
-              </button>
-              <span v-else class="check-slot" aria-hidden="true">
-                <span class="check-dot is-readonly"></span>
-              </span>
-              <span class="todo-content">{{ todo.content }}</span>
-              <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
-                删除
-              </button>
+                <button
+                  v-if="isMine(todo)"
+                  class="check"
+                  type="button"
+                  :disabled="toggling.has(todo.id)"
+                  :aria-label="'标记完成：' + todo.content"
+                  @click="toggle(todo.id)"
+                >
+                  <span class="check-dot"></span>
+                </button>
+                <span v-else class="check-slot" aria-hidden="true">
+                  <span class="check-dot is-readonly"></span>
+                </span>
+                <span class="todo-content">{{ todo.content }}</span>
+                <span
+                  v-if="getReminder(todo.id)?.priority && getReminder(todo.id)?.priority !== 'normal'"
+                  class="priority-badge"
+                  :data-priority="getReminder(todo.id)?.priority"
+                >
+                  {{ getReminder(todo.id)?.priority === 'high' ? '紧急' : '重要' }}
+                </span>
+                <span
+                  v-if="getDueBadge(todo)"
+                  class="due-badge"
+                  :class="`is-${getDueBadge(todo)!.tone}`"
+                >
+                  {{ getDueBadge(todo)!.label }}
+                </span>
+                <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
+                <button
+                  class="mini"
+                  type="button"
+                  :aria-expanded="editingReminderId === todo.id"
+                  :aria-label="`设置提醒与优先级：${todo.content}`"
+                  @click="openReminderEditor(todo.id)"
+                >
+                  {{ editingReminderId === todo.id ? '收起' : '提醒' }}
+                </button>
+                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+                  删除
+                </button>
+              </div>
+              <form
+                v-if="editingReminderId === todo.id"
+                class="reminder-editor form-row"
+                @submit.prevent="saveReminderFor(todo.id)"
+              >
+                <input
+                  v-model="draftDueAt"
+                  class="field is-compact"
+                  type="datetime-local"
+                  :aria-label="`提醒时间：${todo.content}`"
+                />
+                <select
+                  v-model="draftPriority"
+                  class="field is-compact"
+                  :aria-label="`优先级：${todo.content}`"
+                >
+                  <option value="normal">普通</option>
+                  <option value="medium">重要</option>
+                  <option value="high">紧急</option>
+                </select>
+                <button class="btn primary" type="submit">保存</button>
+                <button
+                  v-if="getReminder(todo.id)"
+                  class="btn ghost"
+                  type="button"
+                  @click="clearReminderFor(todo.id)"
+                >
+                  清除
+                </button>
+              </form>
             </li>
           </ul>
         </section>
@@ -523,6 +798,148 @@ function authorName(key: string): string {
   border-radius: inherit;
   background: linear-gradient(90deg, #818cf8, #e879f9 60%, #f472b6);
   transition: width 0.45s var(--ease-soft);
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stat-chip {
+  padding: 10px 12px;
+  border-radius: 12px;
+  display: grid;
+  gap: 2px;
+  text-align: center;
+}
+
+.stat-label {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.stat-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.author-breakdown {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.breakdown-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(129, 140, 248, 0.14);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.24);
+}
+
+.breakdown-chip[data-author='lixq'] {
+  background: rgba(244, 114, 182, 0.14);
+  color: #fbcfe8;
+  border-color: rgba(244, 114, 182, 0.26);
+}
+
+.notify-btn {
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  background: rgba(129, 140, 248, 0.14);
+  color: #c7d2fe;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.notify-btn:hover {
+  background: rgba(129, 140, 248, 0.24);
+  border-color: rgba(129, 140, 248, 0.55);
+}
+
+.notify-state {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.priority-badge,
+.due-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.priority-badge[data-priority='medium'] {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.priority-badge[data-priority='high'] {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+}
+
+.due-badge.is-overdue {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+}
+
+.due-badge.is-today {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.due-badge.is-soon {
+  background: rgba(56, 189, 248, 0.15);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.due-badge.is-scheduled {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.todo-item-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.reminder-editor {
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: rgba(2, 6, 23, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.reminder-editor .field.is-compact {
+  min-width: 0;
+  flex: 1 1 160px;
 }
 
 .filter-pills {
@@ -713,6 +1130,7 @@ function authorName(key: string): string {
   .login { padding: 28px 20px; }
   .page-title { font-size: 27px; }
   .summary, .composer, .group { padding-left: 16px; padding-right: 16px; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .todo-item { flex-wrap: wrap; gap: 4px 8px; }
   .todo-content { flex-basis: calc(100% - 44px); }
   .todo-author { margin-left: 36px; }

@@ -8,6 +8,7 @@ const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 // 路线图集异步加载：其样式不计入 TravelView 首访闭包预算，解锁后才渲染
 const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/TravelRouteAtlas.vue'))
 const TravelEditorStyles = defineAsyncComponent(() => import('@/components/TravelEditorStyles.vue'))
+const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/TripPlannerPanel.vue'))
 
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -25,7 +26,7 @@ const token = ref('')
 const candidate = ref('')
 const authenticating = ref(false)
 const authError = ref('')
-const tab = ref<'plans' | 'places'>(route.query.view === 'places' ? 'places' : 'plans')
+const tab = ref<'plans' | 'places' | 'planner'>(route.query.view === 'places' ? 'places' : route.query.view === 'planner' ? 'planner' : 'plans')
 const trips = ref<Trip[]>([])
 const tripsMore = ref(false)
 const tripsLoaded = ref(false)
@@ -215,13 +216,14 @@ async function loadPlaceList(more = false): Promise<void> {
 function canDiscard(): boolean {
   return !(tripDirty.value || placeDirty.value || archiveDirty.value) || window.confirm('离开会放弃尚未保存的内容，继续吗？')
 }
-async function changeTab(next: 'plans' | 'places'): Promise<void> {
+async function changeTab(next: 'plans' | 'places' | 'planner'): Promise<void> {
   if (next === tab.value || working.value || loading.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''; deleteTarget.value = null
   tab.value = next
   if (next === 'places' && !placesLoaded.value) await loadPlaceList()
   else if (next === 'plans' && !tripsLoaded.value) await loadTripList()
-  document.getElementById(next === 'plans' ? 'trip-tab' : 'place-tab')?.focus({ preventScroll: true })
+  const focusId = next === 'plans' ? 'trip-tab' : next === 'places' ? 'place-tab' : 'planner-tab'
+  document.getElementById(focusId)?.focus({ preventScroll: true })
 }
 function chooseTrip(trip: Trip): void {
   if (working.value || !canDiscard()) return
@@ -403,7 +405,7 @@ function cancelEditing(): void {
   if (working.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
 }
-watch(() => route.query.view, (value) => { if (value === 'places') void changeTab('places') })
+watch(() => route.query.view, (value) => { if (value === 'places' || value === 'planner') void changeTab(value) })
 onBeforeRouteLeave(() => !working.value && canDiscard())
 const beforeUnload = (event: BeforeUnloadEvent): void => { if (tripDirty.value || placeDirty.value || archiveDirty.value || working.value) { event.preventDefault(); event.returnValue = '' } }
 onMounted(() => { window.addEventListener('beforeunload', beforeUnload); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
@@ -430,7 +432,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       </form>
 
       <template v-else>
-        <div class="travel-topline"><div class="travel-tabs" role="tablist" aria-label="出行记录"><button id="trip-tab" type="button" role="tab" :aria-selected="tab === 'plans'" aria-controls="trip-panel" :tabindex="tab === 'plans' ? 0 : -1" :disabled="working || loading" @click="changeTab('plans')" @keydown.right.prevent="changeTab('places')">行程计划</button><button id="place-tab" type="button" role="tab" :aria-selected="tab === 'places'" aria-controls="place-panel" :tabindex="tab === 'places' ? 0 : -1" :disabled="working || loading" @click="changeTab('places')" @keydown.left.prevent="changeTab('plans')">去过的地方</button></div><span>{{ authorName(author) }}</span></div>
+        <div class="travel-topline"><div class="travel-tabs" role="tablist" aria-label="出行记录"><button id="trip-tab" type="button" role="tab" :aria-selected="tab === 'plans'" aria-controls="trip-panel" :tabindex="tab === 'plans' ? 0 : -1" :disabled="working || loading" @click="changeTab('plans')" @keydown.right.prevent="changeTab('places')" @keydown.left.prevent="changeTab('planner')">行程计划</button><button id="place-tab" type="button" role="tab" :aria-selected="tab === 'places'" aria-controls="place-panel" :tabindex="tab === 'places' ? 0 : -1" :disabled="working || loading" @click="changeTab('places')" @keydown.left.prevent="changeTab('plans')" @keydown.right.prevent="changeTab('planner')">去过的地方</button><button id="planner-tab" type="button" role="tab" :aria-selected="tab === 'planner'" aria-controls="planner-panel" :tabindex="tab === 'planner' ? 0 : -1" :disabled="working || loading" @click="changeTab('planner')" @keydown.left.prevent="changeTab('places')" @keydown.right.prevent="changeTab('plans')">行程规划器</button></div><span>{{ authorName(author) }}</span></div>
         <p v-if="error" class="travel-error" role="alert">{{ error }} <button v-if="!working && !tripEditor && !placeEditor" class="travel-link" @click="tab === 'plans' ? loadTripList() : loadPlaceList()">重新读取</button></p>
         <p v-if="notice" class="travel-notice" role="status">{{ notice }}</p>
         <p v-if="imageBusy" class="travel-notice" role="status">正在处理照片…</p>
@@ -472,6 +474,8 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>下一站，去哪里？</h3><button class="travel-link" type="button" :disabled="working" @click="editTrip(null)">写下第一个计划</button></div>
           </div>
         </section>
+
+        <TripPlannerPanel v-else-if="tab === 'planner'" id="planner-panel" role="tabpanel" aria-labelledby="planner-tab" />
 
         <section v-else id="place-panel" role="tabpanel" aria-labelledby="place-tab">
           <div class="travel-section-head"><h2>一起去过的地方</h2><button class="travel-primary" type="button" :disabled="working" @click="startPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.plus" /></svg>记下一站</button></div>
