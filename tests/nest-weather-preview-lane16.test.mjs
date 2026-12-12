@@ -153,10 +153,24 @@ test('native preselection disclosure lists all authored modes against current pa
     const rows = component.catalogOptions()
     assert.deepEqual(rows.map(row => row.props['data-weather-catalog-mode']), ['auto', 'rain', 'cloud', 'snow'])
     for (const [index, row] of rows.entries()) {
-      assert.ok(component.text(row).includes(weather.OFFLINE_WEATHER_PREVIEW_GUIDE[index].description))
-      assert.equal(component.text(row).includes('（当前）'), row.props['data-weather-catalog-mode'] === guide.mode)
+      const option = weather.OFFLINE_WEATHER_PREVIEW_GUIDE[index]
+      const comparison = weather.offlineWeatherPreviewComparison(guide.mode, option.mode)
+      const application = weather.offlineWeatherPreviewApplication(guide.mode, option.mode, false)
+      assert.ok(component.text(row).includes(option.description))
+      assert.equal(component.text(row).includes('（当前）'), !comparison.changed)
+      assert.equal(row.props['data-weather-catalog-changed'], comparison.changed)
+      assert.ok(component.text(row).includes(`当前 → 候选：${guide.label} → ${option.label}`))
+      assert.match(component.text(row), comparison.changed ? /模式不同.*尚未选择或预演/ : /模式未改变，无需应用/)
+      const effects = row.children.find(child => child.type === 'ul').children.filter(child => child.type === 'li')
+      assert.deepEqual(effects.map(effect => [effect.props['data-weather-catalog-effect'], component.text(effect)]),
+        application.effects.map(effect => [effect.key, effect.text]))
+      const conditions = row.children.filter(child => child.type === 'ul')[1].children.filter(child => child.type === 'li')
+      assert.deepEqual(conditions.map(condition => [condition.props['data-weather-catalog-condition'], condition.props['data-satisfied'], component.text(condition)]),
+        application.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))
       assert.equal(row.props.onClick, undefined)
+      assert.ok(row.children.every(child => child.props.onClick === undefined))
     }
+    assert.match(component.text(catalog), /可信点击选择后再单独确认.*原父级校验/)
     // Host-renderer stand-in for native open/close; no browser behavior claimed.
     for (const open of [true, false, true]) {
       catalog.props.open = open
@@ -193,6 +207,52 @@ test('catalog tracks only parent modes, fails closed for invalid input, and neve
     assert.equal(component.find('data-weather-apply'), undefined)
   }
   assert.deepEqual(component.events, ['snow'])
+})
+
+test('catalog reacts to all parent modes without selecting and retains the original pending-preview boundary', async t => {
+  const component = panel(t)
+  for (const selected of ['rain', 'snow', 'auto', 'cloud', 'rain']) {
+    component.update({ selected })
+    await flush()
+    const model = weather.offlineWeatherPreviewCatalog(selected)
+    const rows = component.catalogOptions()
+    assert.deepEqual(rows.map(row => row.props['data-weather-catalog-changed']), model.options.map(option => option.changed))
+    assert.equal(component.option(selected).props['aria-pressed'], true)
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  component.preview('snow')
+  await flush()
+  const staleApply = component.find('data-weather-apply').props.onClick
+  component.find('data-weather-catalog').props.open = true
+  component.update({ selected: 'snow' })
+  staleApply(click())
+  await flush()
+  assert.equal(component.catalogOptions().find(row => row.props['data-weather-catalog-mode'] === 'snow').props['data-weather-catalog-changed'], false)
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.deepEqual(component.events, [])
+})
+
+test('malformed catalog parents never coerce, expose candidates or create confirmation; valid modes recover', async t => {
+  const component = panel(t)
+  const uncoercible = { toString() { throw new Error('must not coerce mode') } }
+  for (const selected of ['AUTO', '', '__proto__', 0, false, [], uncoercible]) {
+    component.update({ selected })
+    await flush()
+    assert.deepEqual(component.catalogOptions(), [])
+    assert.match(component.text(component.find('data-weather-catalog')), /模式无效/)
+    component.preview('rain')
+    await flush()
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  component.update({ selected: 'cloud' })
+  await flush()
+  assert.equal(component.catalogOptions().length, 4)
+  assert.equal(component.option('cloud').props['aria-pressed'], true)
+  assert.deepEqual(component.events, [])
 })
 
 test('catalog summary preserves native keyboard and IME defaults without creating a preview', async t => {

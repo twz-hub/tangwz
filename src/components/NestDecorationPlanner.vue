@@ -129,6 +129,17 @@ function guardKeyboard(event: KeyboardEvent): void {
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
           <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
           <span>相对当前：{{ option.changedCount }} 件已摆放墙饰将移动</span>
+          <details class="current-summary" :data-decoration-layout-detail="option.id">
+            <summary>{{ option.label }}：逐件位置与影响（只读）</summary>
+            <ul :aria-label="`${option.label}的全部墙饰影响`">
+              <li v-for="item in option.items" :key="item.id" :data-layout-decoration="item.id" :data-layout-effect="item.effect">
+                <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
+                <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">
+                  <span>当前：{{ item.beforeLabel }}</span><span>采用后：{{ item.afterLabel }}</span>
+                </template>
+              </li>
+            </ul>
+          </details>
         </li>
       </ul>
       <p>已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不受影响；查看目录不会预演或采用布局。</p>

@@ -61,12 +61,16 @@ export function decorationLayoutComparison(state: RoomGrowthState, current: unkn
   return { before, after, items, changedCount: items.filter(item => item.changed).length }
 }
 
-/** Read-only preset overview; only already placed, unlocked keepsakes can move. */
+/** Read-only preset impacts from the existing checklist, without selecting a draft. */
 export function decorationLayoutCatalog(state: RoomGrowthState, current: unknown) {
+  const currentId = decorationLayoutPlan(state, current).layout.id
   return FURNITURE_LAYOUTS.map(option => {
-    const comparison = decorationLayoutComparison(state, current, option.id)
-    return { id: option.id, label: option.label, current: comparison.before.layout.id === option.id,
-      changedCount: comparison.changedCount }
+    const checklist = decorationLayoutChecklist(state, currentId, option.id)!
+    return { id: option.id, label: option.label, current: currentId === option.id,
+      changedCount: checklist.changedCount,
+      items: checklist.items.map(item => ({ ...item,
+        effectLabel: item.effect === 'moved' ? '已摆放，采用此布局时才移动。' : item.effectLabel,
+      })) }
   })
 }
 

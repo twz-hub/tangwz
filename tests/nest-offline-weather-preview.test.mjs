@@ -5,6 +5,7 @@ import {
   OFFLINE_WEATHER_PREVIEW_GUIDE,
   offlineWeatherPreviewCatalog,
   offlineWeatherPreviewApplication,
+  offlineWeatherPreviewComparison,
   createOfflineWeatherPreviewController,
   sampleOfflineWeatherPreview,
 } from '../src/nest/offline-weather-preview.ts'
@@ -85,17 +86,37 @@ test('application checklist is a frozen pure description of conditions and bound
   assert.ok(Object.isFrozen(autoToRain.effects[0]))
 })
 
-test('preselection catalog reuses all authored guides and the exact parent mode without side effects', t => {
+test('all 16 preselection pairs derive frozen status, effects and unavailable conditions from the existing models without side effects', t => {
+  const controller = createOfflineWeatherPreviewController('snow')
   forbidGlobals(t)
+  let pairs = 0
   for (const [index, mode] of OFFLINE_WEATHER_PREVIEW_MODES.entries()) {
     const catalog = offlineWeatherPreviewCatalog(mode)
     assert.ok(Object.isFrozen(catalog))
     assert.deepEqual(Object.keys(catalog), ['current', 'options'])
     assert.equal(catalog.current, OFFLINE_WEATHER_PREVIEW_GUIDE[index])
-    assert.equal(catalog.options, OFFLINE_WEATHER_PREVIEW_GUIDE)
+    assert.ok(Object.isFrozen(catalog.options))
     assert.deepEqual(catalog.options.map(option => option.mode), ['auto', 'rain', 'cloud', 'snow'])
-    assert.ok(catalog.options.every(option => Object.isFrozen(option)))
+    for (const [candidateIndex, option] of catalog.options.entries()) {
+      pairs++
+      const guide = OFFLINE_WEATHER_PREVIEW_GUIDE[candidateIndex]
+      const comparison = offlineWeatherPreviewComparison(mode, option.mode)
+      const application = offlineWeatherPreviewApplication(mode, option.mode, false)
+      assert.ok(Object.isFrozen(option))
+      assert.equal(option.label, guide.label)
+      assert.equal(option.description, guide.description)
+      assert.equal(option.changed, comparison.changed)
+      assert.equal(option.changed, mode !== option.mode)
+      assert.deepEqual(option.effects, application.effects)
+      assert.deepEqual(option.conditions, application.conditions)
+      assert.equal(option.conditions.find(condition => condition.key === 'available').satisfied, false)
+      assert.ok(Object.isFrozen(option.effects) && option.effects.every(Object.isFrozen))
+      assert.ok(Object.isFrozen(option.conditions) && option.conditions.every(Object.isFrozen))
+      assert.equal(Object.hasOwn(option, 'canApply'), false, 'catalog is not an application controller')
+    }
   }
+  assert.equal(pairs, 16)
+  assert.equal(controller.getMode(), 'snow', 'catalog cannot change an existing controller')
 })
 
 test('preselection catalog fails closed for invalid values without coercion or auto fallback', t => {

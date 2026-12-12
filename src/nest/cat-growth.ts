@@ -32,6 +32,9 @@ export interface CatGrowthMilestone {
   readonly description: string
   readonly unlocked: boolean
   readonly conditions: readonly CatGrowthCondition[]
+  /** Partition of the canonical conditions, not new progress or play requirements. */
+  readonly satisfiedConditions: readonly CatGrowthCondition[]
+  readonly missingConditions: readonly CatGrowthCondition[]
 }
 export interface CatGrowthNextStageGuide {
   /** Null only when every existing visit milestone is unlocked. */
@@ -95,12 +98,16 @@ export function catGrowthVisitSummary(state: CatGrowthState): CatGrowthVisitSumm
 
 export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMilestone[] {
   const [pet, play, feed] = catGrowthVisitSummary(state).conditions
-  const milestone = (id: CatGrowthMilestone['id'], title: string, description: string, unlocked: boolean, conditions: CatGrowthCondition[]) =>
-    Object.freeze({ id, title, description, unlocked, conditions: Object.freeze(conditions) })
+  const milestone = (id: CatGrowthMilestone['id'], title: string, description: string, conditions: CatGrowthCondition[]) => {
+    const satisfiedConditions = Object.freeze(conditions.filter(condition => condition.completed))
+    const missingConditions = Object.freeze(conditions.filter(condition => !condition.completed))
+    return Object.freeze({ id, title, description, unlocked: missingConditions.length === 0,
+      conditions: Object.freeze(conditions), satisfiedConditions, missingConditions })
+  }
   return Object.freeze([
-    milestone('hello', '初次靠近', '在场景里摸摸麦麦。', pet.completed, [pet]),
-    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', pet.completed && play.completed, [pet, play]),
-    milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', pet.completed && play.completed && feed.completed, [pet, play, feed]),
+    milestone('hello', '初次靠近', '在场景里摸摸麦麦。', [pet]),
+    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', [pet, play]),
+    milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', [pet, play, feed]),
   ])
 }
 
@@ -111,7 +118,7 @@ export function catGrowthNextStageGuide(state: CatGrowthState): CatGrowthNextSta
   const stage = catGrowthMilestones(state).find(item => !item.unlocked) ?? null
   return Object.freeze({
     stage,
-    missingConditions: Object.freeze(stage ? stage.conditions.filter(condition => !condition.completed) : []),
+    missingConditions: stage?.missingConditions ?? Object.freeze([]),
   })
 }
 

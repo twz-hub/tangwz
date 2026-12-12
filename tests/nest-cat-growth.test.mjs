@@ -237,6 +237,77 @@ test('each stage derives its fixed real conditions and remaining visit-local gui
     .every(item => item.guidance === '本次访问已体验。'))
 })
 
+test('milestone remaining summaries partition canonical conditions for all 32 visit combinations', () => {
+  const requirements = [['pet'], ['pet', 'play'], ['pet', 'play', 'feed']]
+  for (let mask = 0; mask < 16; mask++) {
+    for (const memoryWon of [false, true]) {
+      const care = Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index)))
+      const state = Object.freeze({ version: 1, care, memoryWon })
+      const before = JSON.stringify(state)
+      const done = { pet: care.includes('cat'), play: care.includes('wand') || care.includes('yarn') || memoryWon,
+        feed: care.includes('feed') }
+      const stages = growth.catGrowthMilestones(state)
+      stages.forEach((stage, index) => {
+        const expectedSatisfied = requirements[index].filter(id => done[id])
+        const expectedMissing = requirements[index].filter(id => !done[id])
+        assert.deepEqual(stage.satisfiedConditions.map(item => item.id), expectedSatisfied)
+        assert.deepEqual(stage.missingConditions.map(item => item.id), expectedMissing)
+        assert.equal(stage.unlocked, expectedMissing.length === 0)
+        assert.equal(stage.satisfiedConditions.length + stage.missingConditions.length, stage.conditions.length)
+        for (const items of [stage.satisfiedConditions, stage.missingConditions]) {
+          assert.ok(Object.isFrozen(items))
+          assert.equal(new Set(items.map(item => item.id)).size, items.length)
+          for (const item of items) {
+            assert.equal(item, stage.conditions.find(condition => condition.id === item.id), 'reuse canonical condition objects')
+            assert.ok(Object.isFrozen(item))
+          }
+          assert.throws(() => items.push(stage.conditions[0]), TypeError)
+        }
+      })
+      assert.equal(JSON.stringify(state), before, 'deriving every stage remains read-only')
+      const guide = growth.catGrowthNextStageGuide(state)
+      if (guide.stage) assert.equal(guide.missingConditions, guide.stage.missingConditions)
+    }
+  }
+})
+
+test('malformed snapshots never grant satisfied conditions or empty milestone remainders', () => {
+  const expected = growth.catGrowthMilestones(fresh())
+  for (const state of [null, undefined, false, [], {}, { ...fresh(), version: 2 },
+    { ...fresh(), care: null }, { ...fresh(), care: 'cat' },
+    { ...fresh(), care: ['cat', 'feed', 'visitor'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'cat'], memoryWon: true },
+    { ...fresh(), care: Array(5).fill('cat'), memoryWon: true },
+    { ...fresh(), care: ['cat', , 'feed'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'feed', 'wand'], memoryWon: 1 }]) {
+    assert.deepEqual(growth.catGrowthMilestones(state), expected)
+    for (const stage of growth.catGrowthMilestones(state)) {
+      assert.deepEqual(stage.satisfiedConditions, [])
+      assert.deepEqual(stage.missingConditions, stage.conditions)
+      assert.equal(stage.unlocked, false)
+    }
+  }
+})
+
+test('remaining summaries dedupe real repeated care and treat all play alternatives as one condition', () => {
+  const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+  accept(completed('feed', 1))
+  for (const [index, kind] of ['wand', 'wand', 'yarn', 'yarn'].entries()) accept(completed(kind, index + 2))
+  visit.recordMemoryWin('memory')
+  visit.recordMemoryWin('memory')
+  const before = visit.getState()
+  const stages = growth.catGrowthMilestones(before)
+  assert.deepEqual(stages.map(stage => stage.satisfiedConditions.map(item => item.id)), [[], ['play'], ['play', 'feed']])
+  assert.deepEqual(stages.map(stage => stage.missingConditions.map(item => item.id)), [['pet'], ['pet'], ['pet']])
+  assert.equal(stages[1].satisfiedConditions[0], stages[2].satisfiedConditions[0])
+  assert.equal(visit.getState(), before)
+  for (const [care, memoryWon] of [[['cat', 'feed', 'wand'], false], [['cat', 'feed', 'yarn'], false], [['cat', 'feed'], true]]) {
+    const complete = growth.catGrowthMilestones({ version: 1, care, memoryWon })
+    assert.ok(complete.every(stage => stage.unlocked && stage.missingConditions.length === 0))
+    assert.equal(complete[2].satisfiedConditions.length, 3, 'no compulsory game or all-toys checklist')
+  }
+})
+
 test('next-stage guide starts with only the first locked stage and its missing unique conditions', () => {
   const state = Object.freeze({ version: 1, care: Object.freeze([]), memoryWon: false })
   const guide = growth.catGrowthNextStageGuide(state)
@@ -470,7 +541,40 @@ test('rendered next-stage details show only missing conditions or an honest done
   }
 })
 
-test('mounted guide updates with parent snapshots and details toggling cannot record care', async () => {
+test('rendered milestone summaries show satisfied and missing unique conditions inline, including inactive and done states', async () => {
+  for (const [state, expected] of [
+    [fresh(), [[0, '暂无', 1, '摸摸麦麦'], [0, '暂无', 2, '摸摸麦麦、一起玩'], [0, '暂无', 3, '摸摸麦麦、一起玩、喂食']]],
+    [{ ...fresh(), care: ['feed', 'yarn'] }, [[0, '暂无', 1, '摸摸麦麦'], [1, '一起玩', 1, '摸摸麦麦'], [2, '一起玩、喂食', 1, '摸摸麦麦']]],
+    [{ ...fresh(), care: ['cat', 'feed'] }, [[1, '摸摸麦麦', 0], [1, '摸摸麦麦', 1, '一起玩'], [2, '摸摸麦麦、喂食', 1, '一起玩']]],
+    [{ ...fresh(), care: ['cat', 'feed', 'wand'] }, [[1, '摸摸麦麦', 0], [2, '摸摸麦麦、一起玩', 0], [3, '摸摸麦麦、一起玩、喂食', 0]]],
+    [null, [[0, '暂无', 1, '摸摸麦麦'], [0, '暂无', 2, '摸摸麦麦、一起玩'], [0, '暂无', 3, '摸摸麦麦、一起玩、喂食']]],
+  ]) {
+    for (const active of [true, false]) {
+      const before = JSON.stringify(state)
+      const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active }))
+      const summaries = [...html.matchAll(/<p data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
+      assert.deepEqual(summaries.map(match => match[1]), ['hello', 'playmate', 'companion'])
+      summaries.forEach((match, index) => {
+        const text = match[2].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+        const [satisfied, labels, missing, remaining] = expected[index]
+        assert.match(text, new RegExp(`已满足 ${satisfied} 项：${labels}；`))
+        if (missing) {
+          assert.match(text, new RegExp(`${active ? '还可体验' : '恢复场景后还可体验'} ${missing} 项：${remaining}。`))
+          assert.doesNotMatch(text, /没有待补条件/)
+        } else {
+          assert.match(text, /没有待补条件，无需重复体验/)
+          assert.doesNotMatch(text, /还可体验/)
+        }
+      })
+      const list = html.match(/<ol>[\s\S]*?<\/ol>/)?.[0]
+      assert.equal((list?.match(/data-cat-growth-remaining=/g) ?? []).length, 3, 'summaries stay in the original milestone list')
+      assert.doesNotMatch(list, /<button|<input|<progress|\son\w+=/)
+      assert.equal(JSON.stringify(state), before)
+    }
+  }
+})
+
+test('mounted milestone summaries and guide react to parent snapshots without recording care', async () => {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
   const renderer = vue.createRenderer({
     createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
@@ -493,8 +597,15 @@ test('mounted guide updates with parent snapshots and details toggling cannot re
   const all = target => [target, ...target.children.flatMap(all)]
   const text = target => target.text + target.children.map(text).join('')
   const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
+  const remaining = id => all(root).find(target => target.props['data-cat-growth-remaining'] === id)
+  const assertReadOnly = () => {
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+  }
   app.mount(root)
   assert.match(text(guide()), /下一阶段：初次靠近/)
+  assert.match(text(remaining('companion')), /已满足 0 项：暂无；\s*还可体验 3 项：摸摸麦麦、一起玩、喂食/)
+  assertReadOnly()
   const snapshot = visit.getState()
   guide().props.open = true
   await vue.nextTick()
@@ -505,13 +616,28 @@ test('mounted guide updates with parent snapshots and details toggling cannot re
   props.state = visit.getState()
   await vue.nextTick()
   assert.match(text(guide()), /下一阶段：一起玩过/)
+  assert.match(text(remaining('hello')), /已满足 1 项：摸摸麦麦；\s*没有待补条件/)
+  assert.match(text(remaining('playmate')), /已满足 1 项：摸摸麦麦；\s*还可体验 1 项：一起玩/)
+  assert.match(text(remaining('companion')), /还可体验 2 项：一起玩、喂食/)
   assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), ['play'])
   accept(completed('wand', 2))
   props.state = visit.getState()
   props.active = false
   await vue.nextTick()
   assert.match(text(guide()), /下一阶段：安心相伴/)
+  assert.match(text(remaining('playmate')), /已满足 2 项：摸摸麦麦、一起玩；\s*没有待补条件/)
+  assert.match(text(remaining('companion')), /已满足 2 项：摸摸麦麦、一起玩；\s*恢复场景后还可体验 1 项：喂食/)
   assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), ['feed'])
+  const inactive = visit.getState()
+  guide().props.open = false
+  await vue.nextTick()
+  assert.equal(visit.getState(), inactive, 'closing details while inactive grants no completion')
+  assertReadOnly()
+  props.active = true
+  await vue.nextTick()
+  assert.match(text(remaining('companion')), /还可体验 1 项：喂食/)
+  assert.doesNotMatch(text(remaining('companion')), /恢复场景后/)
+  assert.equal(visit.getState(), inactive, 'resuming only changes guidance')
   accept(completed('feed', 3))
   props.state = visit.getState()
   await vue.nextTick()
@@ -519,6 +645,18 @@ test('mounted guide updates with parent snapshots and details toggling cannot re
   assert.equal(visit.getState().memoryWon, false)
   assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), [])
   const done = visit.getState()
+  for (const id of ['hello', 'playmate', 'companion']) {
+    assert.match(text(remaining(id)), /没有待补条件，无需重复体验/)
+    assert.doesNotMatch(text(remaining(id)), /还可体验/)
+  }
+  props.active = false
+  await vue.nextTick()
+  assert.match(text(remaining('companion')), /已满足 3 项：摸摸麦麦、一起玩、喂食；\s*没有待补条件/)
+  assert.equal(visit.getState(), done)
+  props.state = null
+  await vue.nextTick()
+  assert.match(text(remaining('companion')), /已满足 0 项：暂无；\s*恢复场景后还可体验 3 项/)
+  assertReadOnly()
   app.unmount()
   assert.equal(visit.getState(), done, 'view teardown does not dispose the parent controller')
 })

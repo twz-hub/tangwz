@@ -35,13 +35,33 @@ export function offlineWeatherPreviewGuide(value: unknown): OfflineWeatherPrevie
   return OFFLINE_WEATHER_PREVIEW_GUIDE.find(option => option.mode === value) ?? null
 }
 
-/** Read-only catalog before selection; invalid parent modes cannot be compared. */
+export interface OfflineWeatherPreviewCatalogOption extends OfflineWeatherPreviewGuide {
+  readonly changed: boolean
+  readonly conditions: readonly OfflineWeatherPreviewCondition[]
+  readonly effects: readonly OfflineWeatherPreviewEffect[]
+}
+
+/**
+ * Read-only current-to-candidate descriptions, not active previews. Application
+ * availability is always false here: viewing the catalog cannot confirm a mode.
+ */
 export function offlineWeatherPreviewCatalog(current: unknown): {
   readonly current: OfflineWeatherPreviewGuide
-  readonly options: readonly OfflineWeatherPreviewGuide[]
+  readonly options: readonly OfflineWeatherPreviewCatalogOption[]
 } | null {
   const guide = offlineWeatherPreviewGuide(current)
-  return guide ? Object.freeze({ current: guide, options: OFFLINE_WEATHER_PREVIEW_GUIDE }) : null
+  if (!guide) return null
+  const options = Object.freeze(OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => {
+    const comparison = offlineWeatherPreviewComparison(guide.mode, option.mode)!
+    const application = offlineWeatherPreviewApplication(guide.mode, option.mode, false)!
+    return Object.freeze({
+      ...option,
+      changed: comparison.changed,
+      conditions: application.conditions,
+      effects: application.effects,
+    })
+  }))
+  return Object.freeze({ current: guide, options })
 }
 
 /** Pure text comparison; unknown runtime values are never proposed as modes. */

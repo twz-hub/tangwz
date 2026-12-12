@@ -51,6 +51,11 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
         <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>
         <span class="milestone-description">{{ item.description }}</span>
+        <p :data-cat-growth-remaining="item.id">
+          已满足 {{ item.satisfiedConditions.length }} 项：{{ item.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；
+          <template v-if="item.missingConditions.length">{{ active ? '还可体验' : '恢复场景后还可体验' }} {{ item.missingConditions.length }} 项：{{ item.missingConditions.map(condition => condition.label).join('、') }}。</template>
+          <template v-else>没有待补条件，无需重复体验。</template>
+        </p>
         <ul class="condition-list" :aria-label="`${item.title}体验条件`">
           <li v-for="condition in item.conditions" :key="condition.id" :data-cat-growth-condition="condition.id">
             <span>{{ condition.label }} · {{ condition.completed ? '已完成' : '还可体验' }}</span>
