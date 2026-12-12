@@ -72,6 +72,40 @@ export interface HubProgressRingMetrics {
   dashOffset: number
 }
 
+export type HubCardHealthStatus = 'healthy' | 'attention' | 'idle'
+
+export interface HubCardHealthItem {
+  cardId: HubDataMetricCard['id']
+  status: HubCardHealthStatus
+  reason: string
+}
+
+export interface HubHealthOverview {
+  items: HubCardHealthItem[]
+  healthyCount: number
+  attentionCount: number
+  idleCount: number
+  statusLabel: string
+}
+
+export interface HubActionPrompt {
+  id: string
+  cardId: HubDataMetricCard['id']
+  title: string
+  actionLabel: string
+  to: string
+  priority: 'high' | 'normal'
+}
+
+export interface HubSnapshotComparison {
+  postsDelta: number
+  guestbookDelta: number
+  wishPctDelta: number
+  onlineDeviceDelta: number
+  hasChanges: boolean
+  summaryText: string
+}
+
 export interface HubMilestoneItem {
   id: string
   label: string
@@ -517,4 +551,147 @@ export function normalizeProgressRing(
   const circumference = Number((2 * Math.PI * safeRadius).toFixed(2))
   const dashOffset = Number((circumference * (1 - pct / 100)).toFixed(2))
   return { pct, circumference, dashOffset }
+}
+
+export function evaluateHubCardHealth(report: HubDataSummaryReport): HubHealthOverview {
+  const items: HubCardHealthItem[] = report.cards.map((card) => {
+    if (card.id === 'devices') {
+      if (report.totalDeviceCount > 0 && report.onlineDeviceCount === 0) {
+        return { cardId: card.id, status: 'attention', reason: '暂无在线设备' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '设备状态正常' }
+    }
+    if (card.id === 'guestbook') {
+      if (report.recentGuestbook7d === 0) {
+        return { cardId: card.id, status: 'idle', reason: '近 7 天暂无新留言' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '近期有新留言' }
+    }
+    if (card.id === 'habits') {
+      if (card.value.startsWith('0/')) {
+        return { cardId: card.id, status: 'idle', reason: '今日尚未打卡' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '习惯保持中' }
+    }
+    if (card.id === 'couple') {
+      if (report.wishTotal > 0 && report.wishCompletionPct < 50) {
+        return { cardId: card.id, status: 'idle', reason: '心愿待继续推进' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '双人空间活跃' }
+    }
+    return { cardId: card.id, status: 'healthy', reason: '运行平稳' }
+  })
+
+  const healthyCount = items.filter((i) => i.status === 'healthy').length
+  const attentionCount = items.filter((i) => i.status === 'attention').length
+  const idleCount = items.filter((i) => i.status === 'idle').length
+  const statusLabel =
+    attentionCount > 0
+      ? `${attentionCount} 项需关注`
+      : idleCount > 0
+        ? `${healthyCount}/${items.length} 项活跃`
+        : '全站健康'
+
+  return {
+    items,
+    healthyCount,
+    attentionCount,
+    idleCount,
+    statusLabel,
+  }
+}
+
+export function buildHubActionPrompts(
+  report: HubDataSummaryReport,
+  milestones: readonly HubMilestoneItem[] = [],
+  limit = 3,
+): HubActionPrompt[] {
+  const prompts: HubActionPrompt[] = []
+
+  const soonMilestone = milestones.find((m) => m.remainingDays <= 7)
+  if (soonMilestone) {
+    prompts.push({
+      id: `milestone-${soonMilestone.id}`,
+      cardId: 'days',
+      title: `${soonMilestone.label}仅剩 ${soonMilestone.remainingDays} 天`,
+      actionLabel: '查看纪念',
+      to: '/love',
+      priority: 'high',
+    })
+  }
+
+  if (report.totalDeviceCount > 0 && report.onlineDeviceCount === 0) {
+    prompts.push({
+      id: 'devices-offline',
+      cardId: 'devices',
+      title: '当前设备均离线',
+      actionLabel: '检查状态',
+      to: '/tangwz',
+      priority: 'high',
+    })
+  }
+
+  if (report.wishTotal > 0 && report.wishCompletionPct < 100) {
+    prompts.push({
+      id: 'wishes-pending',
+      cardId: 'couple',
+      title: `心愿已完成 ${report.wishCompletionPct}%`,
+      actionLabel: '去看看',
+      to: '/love',
+      priority: 'normal',
+    })
+  }
+
+  if (report.recentGuestbook7d === 0) {
+    prompts.push({
+      id: 'guestbook-quiet',
+      cardId: 'guestbook',
+      title: '近 7 天暂无新留言',
+      actionLabel: '写一条',
+      to: '/guestbook',
+      priority: 'normal',
+    })
+  }
+
+  const safeLimit = Math.max(1, limit)
+  return prompts.slice(0, safeLimit)
+}
+
+export function buildHubComparisonDigest(
+  current: HubDataSummaryReport,
+  previous: HubDataSummaryReport | null | undefined,
+): HubSnapshotComparison {
+  if (!previous) {
+    return {
+      postsDelta: 0,
+      guestbookDelta: 0,
+      wishPctDelta: 0,
+      onlineDeviceDelta: 0,
+      hasChanges: false,
+      summaryText: '首次记录快照',
+    }
+  }
+
+  const postsDelta = current.postCount - previous.postCount
+  const guestbookDelta = current.guestbookCount - previous.guestbookCount
+  const wishPctDelta = current.wishCompletionPct - previous.wishCompletionPct
+  const onlineDeviceDelta = current.onlineDeviceCount - previous.onlineDeviceCount
+
+  const parts: string[] = []
+  if (postsDelta !== 0) parts.push(`文章 ${postsDelta > 0 ? `+${postsDelta}` : postsDelta}`)
+  if (guestbookDelta !== 0) parts.push(`留言 ${guestbookDelta > 0 ? `+${guestbookDelta}` : guestbookDelta}`)
+  if (wishPctDelta !== 0) parts.push(`心愿 ${wishPctDelta > 0 ? `+${wishPctDelta}%` : `${wishPctDelta}%`}`)
+  if (onlineDeviceDelta !== 0) {
+    parts.push(`在线设备 ${onlineDeviceDelta > 0 ? `+${onlineDeviceDelta}` : onlineDeviceDelta}`)
+  }
+
+  const hasChanges = parts.length > 0
+  return {
+    postsDelta,
+    guestbookDelta,
+    wishPctDelta,
+    onlineDeviceDelta,
+    hasChanges,
+    summaryText: hasChanges ? parts.join(' · ') : '较上次无变化',
+  }
 }

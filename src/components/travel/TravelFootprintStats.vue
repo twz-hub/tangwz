@@ -6,6 +6,10 @@ import {
   formatFootprintReportText,
   type FootprintAuthorFilter,
 } from '@/lib/travel-footprint-stats'
+import {
+  buildTravelFootprintV5Insights,
+  formatFootprintV5Summary,
+} from '@/lib/travel-footprint-v5'
 
 const props = withDefaults(
   defineProps<{
@@ -121,8 +125,14 @@ function resetFilters(): void {
   }
 }
 
+const v5Insights = computed(() =>
+  buildTravelFootprintV5Insights(props.trips, props.places, stats.value),
+)
+
 async function copyReport(): Promise<void> {
-  const text = formatFootprintReportText(stats.value, coupleNames.value)
+  const baseText = formatFootprintReportText(stats.value, coupleNames.value)
+  const v5Text = formatFootprintV5Summary(v5Insights.value)
+  const text = `${baseText}\n✨ ${v5Text}`
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -525,6 +535,31 @@ onBeforeUnmount(() => {
             <div class="tfs-dual-bar" aria-hidden="true">
               <div class="tfs-dual-left" :style="{ width: `${authorCompare.tangwz.pct}%` }" />
               <div class="tfs-dual-right" :style="{ width: `${authorCompare.lixq.pct}%` }" />
+            </div>
+          </div>
+        </section>
+
+        <section class="tfs-panel tfs-v5-panel" aria-label="旅行节奏与记忆密度">
+          <div class="tfs-panel-head">
+            <h4 class="tfs-panel-title">旅行节奏与记忆密度</h4>
+            <span class="tfs-panel-hint">{{ v5Insights.explorationTier }}</span>
+          </div>
+          <div class="tfs-v5-grid">
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">平均行程</span>
+              <strong class="tfs-v5-val">{{ v5Insights.pace.avgTripDays }} 天</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">平均间隔</span>
+              <strong class="tfs-v5-val">{{ v5Insights.pace.avgGapDays !== null ? `${v5Insights.pace.avgGapDays} 天` : '—' }}</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">连续月数</span>
+              <strong class="tfs-v5-val">{{ v5Insights.pace.longestMonthlyStreak }} 个月</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">图文丰富率</span>
+              <strong class="tfs-v5-val">{{ v5Insights.memoryDensity.memoryRichnessRate }}%</strong>
             </div>
           </div>
         </section>

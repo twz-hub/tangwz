@@ -11,10 +11,12 @@ import { blogConfig, coupleConfig } from '@/config'
 import {
   applyHubLayoutPreset,
   buildCardSparklinePoints,
+  buildHubActionPrompts,
   buildHubDataSummary,
   computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
+  evaluateHubCardHealth,
   exportHubDataJson,
   filterAndSortHubCards,
   formatHubDataMarkdown,
@@ -105,8 +107,12 @@ onMounted(() => {
 const report = computed(() => buildHubDataSummary(rawData.value))
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
 const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
+const healthOverview = computed(() => evaluateHubCardHealth(report.value))
 const milestones = computed(() =>
   computeHubMilestones(report.value, { anniversary: rawData.value.anniversary }),
+)
+const topActionPrompt = computed(
+  () => buildHubActionPrompts(report.value, milestones.value, 1)[0] ?? null,
 )
 const visibleCards = computed(() => {
   if (activeCategory.value !== 'all') {
@@ -174,6 +180,17 @@ async function copyPulseJson() {
           活力 {{ vitality.score }} · {{ vitality.label }}
         </span>
         <span class="hub-trend-pill">{{ crossTrend.summaryLabel }}</span>
+        <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
+          {{ healthOverview.statusLabel }}
+        </span>
+        <button
+          v-if="topActionPrompt"
+          type="button"
+          class="glass-chip hub-action-prompt"
+          @click="router.push(topActionPrompt.to)"
+        >
+          {{ topActionPrompt.title }} · {{ topActionPrompt.actionLabel }}
+        </button>
       </div>
       <div class="hub-data-meta">
         <div class="hub-cat-pills" role="tablist" aria-label="脉冲分类筛选">
@@ -427,6 +444,28 @@ async function copyPulseJson() {
   background: rgba(99, 102, 241, 0.14);
   border: 1px solid rgba(165, 180, 252, 0.28);
   color: rgba(224, 231, 255, 0.9);
+}
+
+.hub-health-pill {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  color: rgba(209, 250, 229, 0.92);
+}
+
+.hub-health-pill[data-attention='true'] {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(252, 211, 77, 0.34);
+  color: #fde68a;
+}
+
+.hub-action-prompt {
+  font-size: 0.68rem;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: rgba(244, 244, 255, 0.92);
 }
 
 .ms-ring {

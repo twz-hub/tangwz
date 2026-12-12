@@ -3,9 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { safeStorage } from '@/utils'
 import {
   DEFAULT_YEARBOOK_SEARCH_PRESETS,
+  extractYearbookActiveFilters,
   parseYearbookSearchQuery,
   recordYearbookSearchHistory,
+  removeYearbookFilterToken,
   removeYearbookSavedSearch,
+  suggestYearbookSearchRecovery,
   toggleYearbookSavedSearchPin,
   upsertYearbookSavedSearch,
   yearbookSeasonLabels,
@@ -108,6 +111,18 @@ function pushToHistory(q: string): void {
 
 const parsed = computed(() => parseYearbookSearchQuery(props.modelValue))
 const hasQuery = computed(() => props.modelValue.trim().length > 0)
+const activeFilterChips = computed(() =>
+  hasQuery.value ? extractYearbookActiveFilters(props.modelValue) : [],
+)
+const recoverySuggestions = computed(() =>
+  hasQuery.value && props.matchedCount === 0
+    ? suggestYearbookSearchRecovery(props.modelValue)
+    : [],
+)
+
+function removeFilterChip(rawToken: string): void {
+  emit('update:modelValue', removeYearbookFilterToken(props.modelValue, rawToken))
+}
 
 const allPresets = computed<YearbookSavedSearch[]>(() => {
   const custom = savedSearches.value
@@ -426,6 +441,33 @@ const activeFilterPills = computed(() => {
         >
           清空
         </button>
+
+      <div v-if="activeFilterChips.length > 0" class="yb-sb-active-chips" aria-label="当前筛选条件">
+        <button
+          v-for="chip in activeFilterChips"
+          :key="chip.id"
+          type="button"
+          class="yb-sb-chip yb-sb-active-chip"
+          :title="`移除 ${chip.label}`"
+          @click="removeFilterChip(chip.rawToken)"
+        >
+          <span>{{ chip.label }}</span>
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+
+      <div v-if="recoverySuggestions.length > 0" class="yb-sb-recovery" role="status">
+        <span class="yb-sb-recovery-label">未找到匹配，试试：</span>
+        <button
+          v-for="rec in recoverySuggestions"
+          :key="rec.query"
+          type="button"
+          class="yb-sb-chip"
+          @click="emit('update:modelValue', rec.query)"
+        >
+          {{ rec.label }}
+        </button>
+      </div>
         <button
           type="button"
           class="yb-sb-help-btn"

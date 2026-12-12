@@ -27,3 +27,15 @@ export {
   type YearbookSortMode,
   type YearbookSource,
 } from './yearbook.ts'
+
+export {
+  extractYearbookActiveFilters,
+  groupYearbookSearchResults,
+  normalizeYearbookSearchQuery,
+  removeYearbookFilterToken,
+  suggestYearbookSearchRecovery,
+  type YearbookActiveFilterChip,
+  type YearbookFilterChipKind,
+  type YearbookSearchRecoverySuggestion,
+  type YearbookSearchResultGroup,
+} from './yearbook-search-v5.ts'

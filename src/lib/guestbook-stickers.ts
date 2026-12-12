@@ -732,3 +732,247 @@ export function importStickerWorkshopPack(
     }
   }
 }
+
+// --- Guestbook Stickers v5 ---
+
+export const STICKER_USAGE_LEDGER_STORAGE_KEY = 'tangwz:gb-sticker-usage-v5'
+
+export type StickerDayPeriod = 'morning' | 'afternoon' | 'night'
+
+export interface SeasonalStickerSpotlight {
+  period: StickerDayPeriod
+  badge: string
+  reason: string
+  tokens: string[]
+  stickers: GuestbookStickerItem[]
+}
+
+export function getSeasonalStickerSpotlight(now: Date | number = Date.now()): SeasonalStickerSpotlight {
+  const date = typeof now === 'number' ? new Date(now) : now
+  const hour = Number.isNaN(date.getTime()) ? 12 : date.getHours()
+
+  let period: StickerDayPeriod = 'afternoon'
+  let badge = '午后元气'
+  let reason = '适合打招呼与分享日常'
+  let tokens: string[] = ['[比心]', '[收到]', '[期待]']
+
+  if (hour >= 5 && hour < 11) {
+    period = 'morning'
+    badge = '早安打卡'
+    reason = '清晨开启元气满满的一天'
+    tokens = ['[加油]', '[喝茶]', '[打卡]']
+  } else if (hour >= 18 || hour < 5) {
+    period = 'night'
+    badge = '夜色温柔'
+    reason = '夜晚适合暖心抱抱与晚安'
+    tokens = ['[晚安]', '[抱抱]', '[贴贴]']
+  }
+
+  const stickers = tokens
+    .map((t) => STICKER_MAP_V2.get(t))
+    .filter((item): item is GuestbookStickerItem => Boolean(item))
+
+  return { period, badge, reason, tokens, stickers }
+}
+
+export type StickerUsageLedger = Record<string, number>
+
+export function formatStickerDateKey(now: Date | number = Date.now()): string {
+  const date = typeof now === 'number' ? new Date(now) : now
+  if (Number.isNaN(date.getTime())) return '1970-01-01'
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function sanitizeStickerUsageLedger(raw: unknown, maxDays = 60): StickerUsageLedger {
+  const limit = Math.max(1, maxDays)
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return {}
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+
+  const entries: Array<[string, number]> = []
+  for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) continue
+    entries.push([key, Math.floor(val)])
+  }
+
+  entries.sort((a, b) => b[0].localeCompare(a[0]))
+  const result: StickerUsageLedger = {}
+  for (const [k, v] of entries.slice(0, limit)) {
+    result[k] = v
+  }
+  return result
+}
+
+export function recordStickerUsageDay(
+  ledger: StickerUsageLedger,
+  now: Date | number = Date.now(),
+  delta = 1,
+): StickerUsageLedger {
+  const clean = sanitizeStickerUsageLedger(ledger)
+  const key = formatStickerDateKey(now)
+  const inc = Math.max(1, Math.floor(delta))
+  return sanitizeStickerUsageLedger({
+    ...clean,
+    [key]: (clean[key] ?? 0) + inc,
+  })
+}
+
+function prevDateKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  const dt = new Date(y!, (m ?? 1) - 1, d ?? 1)
+  dt.setDate(dt.getDate() - 1)
+  return formatStickerDateKey(dt)
+}
+
+export interface StickerStreakStats {
+  currentStreak: number
+  longestStreak: number
+  totalDays: number
+  totalCount: number
+  todayCount: number
+  milestoneLabel: string
+}
+
+export function computeStickerStreakStats(
+  ledger: StickerUsageLedger,
+  todayKey = formatStickerDateKey(),
+): StickerStreakStats {
+  const clean = sanitizeStickerUsageLedger(ledger)
+  const keys = Object.keys(clean).sort()
+  const totalDays = keys.length
+  const totalCount = keys.reduce((acc, k) => acc + (clean[k] ?? 0), 0)
+  const todayCount = clean[todayKey] ?? 0
+
+  let currentStreak = 0
+  let cursor = clean[todayKey] ? todayKey : prevDateKey(todayKey)
+  while (clean[cursor]) {
+    currentStreak += 1
+    cursor = prevDateKey(cursor)
+  }
+
+  let longestStreak = 0
+  let run = 0
+  let prevKey = ''
+  for (const k of keys) {
+    if (prevKey && prevDateKey(k) === prevKey) {
+      run += 1
+    } else {
+      run = 1
+    }
+    if (run > longestStreak) longestStreak = run
+    prevKey = k
+  }
+
+  let milestoneLabel = '初来乍到'
+  if (currentStreak >= 7) {
+    milestoneLabel = `表情达人 ${currentStreak} 天`
+  } else if (currentStreak >= 3) {
+    milestoneLabel = `连签 ${currentStreak} 天`
+  } else if (totalCount >= 10) {
+    milestoneLabel = `累计 ${totalCount} 次`
+  }
+
+  return {
+    currentStreak,
+    longestStreak,
+    totalDays,
+    totalCount,
+    todayCount,
+    milestoneLabel,
+  }
+}
+
+export function buildStickerEchoChain(
+  messages: ReadonlyArray<{ content: string }>,
+  maxTokens = 3,
+): string {
+  const limit = Math.max(1, Math.min(4, maxTokens))
+  const counts = new Map<string, number>()
+
+  for (const msg of messages) {
+    const parts = parseGuestbookStickers(msg.content ?? '')
+    for (const part of parts) {
+      if (part.type === 'sticker') {
+        counts.set(part.sticker.token, (counts.get(part.sticker.token) ?? 0) + 1)
+      }
+    }
+  }
+
+  if (counts.size === 0) return ''
+
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1])
+  const topToken = sorted[0]![0]
+  const topSticker = STICKER_MAP_V2.get(topToken)
+  const repeated = Array.from({ length: Math.min(limit, 2) }, () => topToken).join(' ')
+  return topSticker ? `${repeated} ${topSticker.kaomoji}` : repeated
+}
+
+export interface StickerWorkshopPackV5 {
+  version: 5
+  favorites: string[]
+  customKaomojis: CustomKaomojiItem[]
+  customCombos: CustomStickerCombo[]
+  usageLedger: StickerUsageLedger
+}
+
+export function exportStickerWorkshopPackV5(input: {
+  favorites: readonly string[]
+  customKaomojis: readonly CustomKaomojiItem[]
+  customCombos: readonly CustomStickerCombo[]
+  usageLedger?: StickerUsageLedger
+}): string {
+  const payload: StickerWorkshopPackV5 = {
+    version: 5,
+    favorites: sanitizeStickerTokenList(input.favorites),
+    customKaomojis: sanitizeCustomKaomojiList(input.customKaomojis),
+    customCombos: sanitizeCustomComboList(input.customCombos),
+    usageLedger: sanitizeStickerUsageLedger(input.usageLedger ?? {}),
+  }
+  return JSON.stringify(payload)
+}
+
+export function importStickerWorkshopPackV5(
+  rawJson: string,
+  current: {
+    favorites: readonly string[]
+    customKaomojis: readonly CustomKaomojiItem[]
+    customCombos: readonly CustomStickerCombo[]
+    usageLedger?: StickerUsageLedger
+  },
+): {
+  ok: boolean
+  favorites: string[]
+  customKaomojis: CustomKaomojiItem[]
+  customCombos: CustomStickerCombo[]
+  usageLedger: StickerUsageLedger
+} {
+  const base = importStickerWorkshopPack(rawJson, current)
+  const currentLedger = sanitizeStickerUsageLedger(current.usageLedger ?? {})
+  if (!base.ok) {
+    return { ...base, usageLedger: currentLedger }
+  }
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    const incomingLedger = sanitizeStickerUsageLedger(parsed.usageLedger)
+    const merged: StickerUsageLedger = { ...currentLedger }
+    for (const [k, v] of Object.entries(incomingLedger)) {
+      merged[k] = Math.max(merged[k] ?? 0, v)
+    }
+    return {
+      ...base,
+      usageLedger: sanitizeStickerUsageLedger(merged),
+    }
+  } catch {
+    return { ...base, usageLedger: currentLedger }
+  }
+}
