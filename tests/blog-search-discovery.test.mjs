@@ -88,7 +88,7 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
 }
 const values = value => Array.from(value)
 
-test('loaded filter suggestions prioritize exact and prefix matches within each facet', () => {
+test('loaded filter suggestions prioritize match quality across facets, then tag and loaded-count ties', () => {
   const suggestions = suggestLoadedBlogFilters(' garden ', false, [
     { name: 'Kitchen garden', count: 8 },
     { name: 'Garden', count: 1 },
@@ -101,9 +101,54 @@ test('loaded filter suggestions prioritize exact and prefix matches within each 
     { kind: 'tag', label: 'Garden', value: 'Garden', count: 1 },
     { kind: 'tag', label: 'Garden design', value: 'Garden design', count: 5 },
     { kind: 'tag', label: 'Gardening notes', value: 'Gardening notes', count: 2 },
-    { kind: 'tag', label: 'Kitchen garden', value: 'Kitchen garden', count: 8 },
     { kind: 'collection', label: '系列 · Garden notes', value: '系列:Garden notes', count: 20 },
+    { kind: 'tag', label: 'Kitchen garden', value: 'Kitchen garden', count: 8 },
   ])
+})
+
+test('exact collection suggestions survive the shared limit ahead of looser tag matches', () => {
+  const tags = Array.from({ length: 6 }, (_, index) => ({ name: `My garden ${index}`, count: 100 - index }))
+  const collections = [
+    { key: 'series:Garden', name: 'Garden', tag: '系列:Garden', kindLabel: '系列', count: 1 },
+    { key: 'column:Garden notes', name: 'Garden notes', tag: '专栏:Garden notes', kindLabel: '专栏', count: 2 },
+  ]
+  const suggestions = suggestLoadedBlogFilters(' GARDEN ', false, tags, collections)
+  assert.equal(suggestions.length, 5)
+  assert.deepEqual(suggestions.map(item => item.value), [
+    '系列:Garden', '专栏:Garden notes', 'My garden 0', 'My garden 1', 'My garden 2',
+  ])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 1), [suggestions[0]])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', true, tags, collections), [])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 0), [])
+  assert.deepEqual(suggestLoadedBlogFilters('missing', false, tags, collections), [])
+})
+
+test('compiled empty-result suggestions rank loaded exact series first without fetching or changing filters', async () => {
+  const h = harness({ initial: [
+    row('one', 'Garden design,系列:Garden'),
+    row('two', 'Kitchen garden,专栏:Garden notes'),
+  ] })
+  try {
+    h.state.hasMore.value = false
+    h.state.search.value = 'garden'
+    h.state.activeTag.value = 'Unloaded tag'
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    const suggestions = h.state.searchSuggestions.value
+    assert.equal(suggestions[0].kind, 'collection')
+    assert.equal(suggestions[0].value, '系列:Garden')
+    assert.equal(suggestions[0].count, 1)
+    assert.equal(suggestions[1].value, 'Garden design') // tag wins an equal-quality tie
+    assert.equal(h.state.search.value, 'garden')
+    assert.equal(h.state.activeTag.value, 'Unloaded tag')
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.storage.writes.length, 0)
+    h.state.activeTag.value = ''
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 2)
+    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(h.calls.length, 0)
+  } finally { h.unmount() }
 })
 
 test('history load and keystrokes stay local; Enter records only an explicit bounded search', async () => {

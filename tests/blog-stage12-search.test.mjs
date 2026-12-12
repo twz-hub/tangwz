@@ -56,10 +56,10 @@ test('no-result suggestions use only loaded tags and collections, deduplicate, a
     await vue.nextTick()
     assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => ({ ...item })), [
       { kind: 'tag', label: 'Road', value: 'Road', count: 1 },
+      { kind: 'collection', label: '系列 · Road Trip', value: '系列:Road Trip', count: 1 },
+      { kind: 'collection', label: '专栏 · Road Trip', value: '专栏:Road Trip', count: 1 },
       { kind: 'tag', label: '系列:Road Trip', value: '系列:Road Trip', count: 1 },
       { kind: 'tag', label: '专栏:Road Trip', value: '专栏:Road Trip', count: 1 },
-      { kind: 'tag', label: 'Broad', value: 'Broad', count: 1 },
-      { kind: 'collection', label: '系列 · Road Trip', value: '系列:Road Trip', count: 1 },
     ])
     h.state.search.value = 'needles'
     await vue.nextTick()

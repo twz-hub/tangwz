@@ -1,12 +1,69 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import vm from 'node:vm'
 import { compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
+import ts from 'typescript'
+import * as vue from 'vue'
 
 const source = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
 
- test('recent article cards identify authors matching the active profile without changing article links', () => {
+// Render the real card markup without mounting Home or triggering its requests.
+const cards = descriptor.template.content.match(/<ol v-else class="latest-list">[\s\S]*?<\/ol>/)[0].replace(' v-else', '')
+const compiledCards = compileTemplate({ source: cards, filename: 'HomeView.vue', id: 'home-card-label' })
+assert.deepEqual(compiledCards.errors, [])
+const module = { exports: {} }
+vm.runInNewContext(ts.transpileModule(compiledCards.code, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module, exports: module.exports, require: () => vue })
+
+async function renderCards(posts, profileKey = 'tangwz') {
+  const app = vue.createSSRApp({
+    render: module.exports.render,
+    setup: () => ({ recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+  })
+  app.component('RouterLink', {
+    props: ['to'],
+    setup: (props, { slots }) => () => vue.h('a', { href: `/blog/${props.to.params.slug}` }, slots.default()),
+  })
+  return renderToString(app)
+}
+
+test('card links use the complete plain-text title as their name, not summary or metadata', async () => {
+  const title = '很长的文章标题 '.repeat(20) + '<img src=x onerror=alert(1)> & "结尾"'
+  const html = await renderCards([{ slug: 'long-title', title, summary: '这段摘要不是链接名称', author: 'tangwz', created_at: 1797120000000 }])
+  const link = html.match(/<a\b[^>]*>/)[0]
+  assert.match(link, /href="\/blog\/long-title"/)
+  assert.match(link, /aria-label="很长的文章标题/)
+  assert.match(link, /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;结尾&quot;"/)
+  assert.equal((link.match(/很长的文章标题/g) ?? []).length, 20, 'the accessible name is not visually clamped')
+  assert.doesNotMatch(link, /这段摘要不是链接名称|当前主页|2026\.12\.13/)
+  assert.match(html, /class="article-summary">这段摘要不是链接名称/)
+  assert.match(html, /class="article-current-profile">当前主页/)
+  assert.doesNotMatch(html, /<img\b/)
+})
+
+test('title-only link names preserve other-author cards and cards without summaries on either profile', async () => {
+  const posts = [
+    { slug: 'one', title: 'Tangwz 的文章', summary: '', author: 'tangwz', created_at: 1797120000000 },
+    { slug: 'two', title: 'Lixq 的文章', summary: '', author: 'lixq', created_at: 1797120000000 },
+  ]
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards(posts, profile)
+    const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+    for (const [index, post] of posts.entries()) {
+      assert.match(links[index], new RegExp(`href="/blog/${post.slug}"`))
+      assert.match(links[index], new RegExp(`aria-label="${post.title}"`))
+      assert.equal(links[index].includes('class="article-current-profile"'), post.author === profile)
+    }
+    assert.doesNotMatch(html, /class="article-summary"/)
+    assert.equal((html.match(/aria-hidden="true"/g) ?? []).length, 4, 'card numbers and arrows stay decorative')
+  }
+})
+
+test('recent article cards identify authors matching the active profile without changing article links', () => {
   const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage16-cards' })
   assert.deepEqual(template.errors, [])
   assert.match(template.code, /post\.author === _ctx\.profileKey/)

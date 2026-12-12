@@ -128,7 +128,7 @@ export function metadataFields(meta: PageMetadata): Record<string, string> {
     'og:description': meta.description,
     'og:url': canonicalUrl(meta.path),
     'og:type': meta.type,
-    'og:site_name': 'Tangwz',
+    'og:site_name': 'Tangwz & Lixq',
     'og:locale': 'zh_CN',
     'og:image': `${SITE_ORIGIN}/avatar.jpg`,
     'og:image:width': '1080',

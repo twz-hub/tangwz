@@ -39,7 +39,8 @@ export function suggestLoadedBlogFilters(
     push(`collection:${collection.key}`, collection.name, { kind: 'collection', label: `${collection.kindLabel} · ${collection.name}`, value: collection.tag, count: collection.count })
   }
   const ranked = [...buckets.values()].flat()
-  ranked.sort((a, b) => (a.suggestion.kind === b.suggestion.kind ? 0 : a.suggestion.kind === 'tag' ? -1 : 1)
-    || a.score - b.score || b.suggestion.count - a.suggestion.count || a.order - b.order)
+  ranked.sort((a, b) => a.score - b.score
+    || (a.suggestion.kind === b.suggestion.kind ? 0 : a.suggestion.kind === 'tag' ? -1 : 1)
+    || b.suggestion.count - a.suggestion.count || a.order - b.order)
   return ranked.slice(0, limit).map(({ suggestion }) => suggestion)
 }

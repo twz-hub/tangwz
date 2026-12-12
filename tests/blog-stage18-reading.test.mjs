@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const componentSource = source('src/components/BlogStage16SectionNavigation.vue')
+const descriptor = parse(componentSource).descriptor
+const compiled = ts.transpileModule(compileScript(descriptor, { id: 'stage18-reading', inlineTemplate: true }).content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const headings = () => [
+  { id: '开篇', title: '开篇', level: 2 },
+  { id: '重复标题', title: '重复标题', level: 3 },
+  { id: '重复标题-2', title: '重复标题', level: 2 },
+  { id: 'end', title: '<script>不是 HTML</script>', level: 2 },
+]
+
+function harness(t, initial = {}) {
+  const module = { exports: {} }
+  const sandbox = { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return vue } }
+  for (const key of ['window', 'document', 'fetch', 'XMLHttpRequest', 'localStorage', 'sessionStorage']) {
+    Object.defineProperty(sandbox, key, { get() { assert.fail(`Unexpected ${key} access`) } })
+  }
+  vm.runInNewContext(compiled, sandbox)
+  const emitted = []
+  const props = vue.reactive({ headings: headings(), activeHeadingId: '', ...initial })
+  class Node {
+    constructor(type) { this.type = type; this.children = []; this.parent = null; this.props = {} }
+  }
+  const remove = node => { if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null }
+  const renderer = vue.createRenderer({
+    createElement: type => new Node(type), createText: text => Object.assign(new Node('#text'), { text }), createComment: text => Object.assign(new Node('#comment'), { text }),
+    setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.children = []; node.text = text },
+    parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    insert(node, parent, anchor = null) { remove(node); node.parent = parent; parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node) },
+    remove, patchProp(node, key, _old, value) { node.props[key] = value },
+  })
+  const root = new Node('root')
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { ...props, onNavigate: id => emitted.push(id) }) })
+  app.mount(root)
+  t.after(() => app.unmount())
+  const all = (type, node = root) => [...(node.type === type ? [node] : []), ...node.children.flatMap(child => all(type, child))]
+  const text = node => String(node.text ?? '') + node.children.filter(child => child.type !== '#comment').map(text).join('')
+  const go = () => all('button').find(node => text(node) === '前往所选标题')
+  const select = async id => { all('select')[0].props.onChange({ target: { value: id } }); await vue.nextTick() }
+  return { props, emitted, all, text, go, select, app, root }
+}
+
+test('native chooser is labelled and bounded to existing headings; changing selection alone never navigates', async t => {
+  const h = harness(t)
+  const label = h.all('label')[0]
+  assert.match(h.text(label), /^选择要前往的标题/)
+  assert.equal(h.all('select', label).length, 1, 'native select has an enclosing accessible label')
+  assert.deepEqual(h.all('option').map(node => node.props.value), ['', '开篇', '重复标题', '重复标题-2', 'end'])
+  assert.equal(h.all('option')[0].props.disabled, '')
+  assert.match(h.text(h.all('option')[2]), /2 · 子标题：重复标题/)
+  assert.match(h.text(h.all('option')[3]), /3 · 重复标题/)
+  assert.equal(h.all('script').length, 0, 'heading titles remain text, never markup')
+  assert.equal(h.go().props.disabled, true)
+  assert.equal(h.go().props.type, 'button')
+  await h.select('重复标题-2')
+  assert.deepEqual(h.emitted, [], 'native keyboard/pointer selection must not change hash or focus')
+  assert.equal(h.go().props.disabled, false)
+  assert.equal(h.go().props['aria-label'], '前往所选标题：重复标题')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
+})
+
+test('explicit Go preserves Unicode IDs verbatim and stale or empty choices cannot emit', async t => {
+  const h = harness(t)
+  h.go().props.onClick()
+  await h.select('missing-heading')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('开篇')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['开篇'], 'the parent, not this panel, handles hash encoding')
+  await h.select('')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['开篇'])
+})
+
+test('current-heading changes and replacement lists reset pending choices without automatic navigation', async t => {
+  const h = harness(t)
+  await h.select('end')
+  h.props.activeHeadingId = '重复标题'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  assert.match(h.text(h.all('p')[0]), /标题 2 \/ 4/)
+  await h.select('end')
+  h.props.headings = headings()
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '', 'replacing an article list resets even coincident heading IDs')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+})
+
+test('removing a selected heading in place disables Go and empty articles keep only bounded adjacent controls', async t => {
+  const h = harness(t)
+  await h.select('end')
+  h.props.headings.pop()
+  await vue.nextTick()
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  h.props.headings = []
+  await vue.nextTick()
+  assert.equal(h.all('select').length, 0)
+  assert.equal(h.go(), undefined)
+  assert.ok(h.all('button').every(node => node.props.disabled === true))
+  assert.match(h.text(h.all('p')[0]), /本文没有可导航的二级或三级标题/)
+})
+
+test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {
+  const h = harness(t, { activeHeadingId: '开篇' })
+  assert.equal(h.all('button')[0].props.disabled, true)
+  h.all('button')[1].props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题'])
+  h.props.activeHeadingId = 'end'
+  await vue.nextTick()
+  assert.equal(h.all('button')[1].props.disabled, true)
+  h.all('button')[0].props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题', '重复标题-2'])
+  await h.select('开篇')
+  h.app.unmount()
+  h.props.activeHeadingId = '重复标题'
+  await vue.nextTick()
+  const reopened = harness(t, { activeHeadingId: '重复标题' })
+  assert.equal(reopened.all('select')[0].props.value, '')
+  assert.equal(reopened.go().props.disabled, true)
+  assert.deepEqual(reopened.emitted, [])
+})
+
+test('improvement stays in the existing lazy family and delegates query/hash, focus and lifecycle handling unchanged', () => {
+  const article = source('src/views/BlogPostView.vue')
+  assert.match(source('src/lib/blog-editing-tools.ts'), /export \{ default as sectionNav \} from '@\/components\/BlogStage16SectionNavigation\.vue'/)
+  assert.doesNotMatch(article, /^import .*BlogStage16SectionNavigation/m)
+  assert.match(article, /await import\('@\/lib\/blog-editing-tools'\)\)\[tool\]/)
+  assert.match(article, /:key="`\$\{post.slug\}:sectionNav`" :headings="renderedArticle.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap"/)
+  assert.match(article, /router.replace\(\{ query: route.query, hash: `#\$\{target.id\}` \}\)/)
+  assert.match(article, /articleId !== loadId \|\| disposed \|\| !target.isConnected/)
+  assert.match(article, /target.focus\(\{ preventScroll: true \}\)/)
+  assert.doesNotMatch(componentSource, /fetch\(|localStorage|sessionStorage|scrollIntoView|requestAnimationFrame|@keydown|@keyup|animation:|transition:|behavior:\s*'smooth'/)
+  assert.match(componentSource, /class="form-row section-picker"/)
+  assert.match(componentSource, /class="field"/)
+  assert.doesNotMatch(componentSource, /\.section-picker\s*\{[^}]*display:\s*flex/s)
+  assert.match(componentSource, /\.section-picker select[^}]*min-height:\s*44px/s)
+  assert.match(componentSource, /\.section-picker label[^}]*min-width:\s*0/s)
+  assert.match(componentSource, /\.section-picker select:focus-visible[^}]*outline:\s*2px/s)
+})

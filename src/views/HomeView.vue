@@ -341,7 +341,7 @@ onUnmounted(() => {
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
               <ol v-else class="latest-list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
-                  <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
+                  <RouterLink class="latest-article" :aria-label="post.title" :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
                       <h3>{{ post.title }}</h3>

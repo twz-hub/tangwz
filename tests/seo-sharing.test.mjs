@@ -87,7 +87,7 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   const fields = metadataFields(article)
   assert.equal(fields['og:url'], `${SITE_ORIGIN}/blog/a-post`)
   assert.equal(fields['og:type'], 'article')
-  assert.equal(fields['og:site_name'], 'Tangwz')
+  assert.equal(fields['og:site_name'], 'Tangwz & Lixq')
   assert.equal(fields['og:image:alt'], 'Tangwz 和 Lixq 的头像')
   assert.equal(fields['twitter:card'], 'summary')
   assert.equal(fields['twitter:image:alt'], 'Tangwz 和 Lixq 的头像')
@@ -101,6 +101,30 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   }
 })
 
+test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
+  const head = useFakeDocument(t)
+  const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']
+    .map((path) => pageMetadata(path))
+  const articles = ['Tangwz', 'Lixq'].map((author) => articleMetadata('/blog/shared-site?ref=share#part', {
+    title: `${author}'s post`, summary: 'Public summary', author, status: 'published',
+  }))
+
+  for (const meta of [...pages, ...articles]) {
+    applyMetadata(meta)
+    const fields = metadataFields(meta)
+    assert.equal(fields['og:site_name'], pageMetadata('/').title)
+    assert.equal(metaContent(head, 'property', 'og:site_name'), jsonLd(head).isPartOf.name)
+    assert.equal(fields['og:title'], meta.title)
+    assert.equal(fields['twitter:title'], meta.title)
+    assert.equal(fields['og:url'], canonicalUrl(meta.path))
+    assert.equal(fields.robots, 'index, follow, max-image-preview:large')
+    if (meta.type === 'article') {
+      assert.equal(fields.author, meta.author)
+      assert.equal(jsonLd(head).author.name, meta.author)
+    }
+  }
+})
+
 test('route updates replace article sharing metadata and remove stale schema on private or error pages', (t) => {
   const head = useFakeDocument(t)
   const article = articleMetadata('/blog/public-post', {
@@ -110,7 +134,7 @@ test('route updates replace article sharing metadata and remove stale schema on 
   applyMetadata(article)
   assert.equal(document.title, 'Public article · Blog')
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/public-post`)
-  assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz')
+  assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz & Lixq')
   assert.equal(jsonLd(head).author.name, 'Lixq')
 
   applyMetadata(pageMetadata('/admin/love'))
