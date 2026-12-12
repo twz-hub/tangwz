@@ -2,7 +2,11 @@
 import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
+  analyzeDiscussionThreadTrees,
+  computeAuthorHonorBadges,
   computeGuestbookPulse,
+  computeGuestbookWeeklyTrend,
+  exportGuestbookHotSnapshotJson,
   extractHotGuestbookTopics,
   formatGuestbookHotReport,
   rankActiveGuestbookAuthors,
@@ -140,6 +144,18 @@ const activeAuthors = computed(() =>
   rankActiveGuestbookAuthors(props.messages, props.reactions, 5),
 )
 
+const authorHonorBadges = computed(() =>
+  computeAuthorHonorBadges(props.messages, props.reactions, props.pinnedIds, 5),
+)
+
+const hotDiscussionThreads = computed(() =>
+  analyzeDiscussionThreadTrees(props.messages, props.reactions, 3),
+)
+
+const weeklyTrend = computed(() =>
+  computeGuestbookWeeklyTrend(props.messages, props.reactions, props.nowMs, 4),
+)
+
 const hotTopics = computed(() =>
   extractHotGuestbookTopics(props.messages, 6),
 )
@@ -176,6 +192,28 @@ async function copyHotReport(): Promise<void> {
   if (copyTimer) clearTimeout(copyTimer)
   copyTimer = setTimeout(() => {
     copiedReport.value = false
+  }, 2200)
+}
+
+const copiedJson = ref(false)
+async function copyHotJsonSnapshot(): Promise<void> {
+  const json = exportGuestbookHotSnapshotJson(
+    topRankedPreview.value,
+    pulse.value,
+    hotDiscussionThreads.value,
+    authorHonorBadges.value,
+  )
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(json)
+    }
+  } catch {
+    // ignore clipboard errors
+  }
+  copiedJson.value = true
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
+    copiedJson.value = false
   }, 2200)
 }
 
@@ -249,14 +287,24 @@ onUnmounted(() => {
           {{ b.label }}
         </button>
       </div>
-      <button
-        type="button"
-        class="gb-hot-chip gb-copy-btn"
-        :class="{ 'is-copied': copiedReport }"
-        @click="copyHotReport"
-      >
-        {{ copiedReport ? '✓ 已复制速报' : '📋 复制热榜速报' }}
-      </button>
+      <div class="gb-hot-group">
+        <button
+          type="button"
+          class="gb-hot-chip gb-copy-btn"
+          :class="{ 'is-copied': copiedJson }"
+          @click="copyHotJsonSnapshot"
+        >
+          {{ copiedJson ? '✓ 已复制JSON' : '📦 导出快照' }}
+        </button>
+        <button
+          type="button"
+          class="gb-hot-chip gb-copy-btn"
+          :class="{ 'is-copied': copiedReport }"
+          @click="copyHotReport"
+        >
+          {{ copiedReport ? '✓ 已复制速报' : '📋 复制热榜速报' }}
+        </button>
+      </div>
     </div>
 
     <!-- 社区互动脉搏卡 (Pulse Bar) -->
@@ -338,23 +386,39 @@ onUnmounted(() => {
 
     <div v-if="activeAuthors.length > 0 || hotTopics.length > 0" class="gb-hot-insights">
       <div v-if="activeAuthors.length > 0" class="gb-hot-block">
-        <span class="gb-hot-label">活跃访客榜 Top 5</span>
+        <span class="gb-hot-label">活跃访客与四期荣誉徽章</span>
         <div class="gb-hot-chips" role="group" aria-label="活跃访客榜">
           <button
-            v-for="(author, idx) in activeAuthors"
+            v-for="(author, idx) in authorHonorBadges"
             :key="author.nickname"
             type="button"
             class="gb-hot-author"
             :class="{ 'is-active': props.selectedAuthor === author.nickname }"
             :aria-pressed="props.selectedAuthor === author.nickname"
-            :title="`点击筛选 ${author.nickname}（${author.messageCount} 条留言 · ${author.reactionReceived} 次获赞）`"
+            :title="`点击筛选 ${author.nickname}（${author.badgeLabel} · ${author.messageCount} 条留言 · ${author.reactionReceived} 次获赞）`"
             @click="emit('selectAuthor', author.nickname)"
           >
             <span class="gb-author-rank">#{{ idx + 1 }}</span>
             <strong class="gb-author-name">{{ author.nickname }}</strong>
             <span class="gb-author-stat">
-              {{ author.messageCount }}条<template v-if="author.reactionReceived > 0"> · {{ author.reactionReceived }}赞</template>
+              {{ author.badgeLabel }} · {{ author.messageCount }}条<template v-if="author.reactionReceived > 0">/{{ author.reactionReceived }}赞</template>
             </span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="hotDiscussionThreads.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">热议盖楼串 ({{ hotDiscussionThreads.length }}) · 近4周热度 {{ weeklyTrend[weeklyTrend.length - 1]?.engagementScore ?? 0 }}</span>
+        <div class="gb-hot-chips" role="group" aria-label="热议盖楼串">
+          <button
+            v-for="th in hotDiscussionThreads"
+            :key="th.rootId"
+            type="button"
+            class="gb-hot-topic"
+            @click="emit('selectMessage', th.rootId)"
+          >
+            <span>@{{ th.rootAuthor }}</span>
+            <span class="gb-topic-count">{{ th.totalReplies }}评·{{ th.maxDepth }}层</span>
           </button>
         </div>
       </div>

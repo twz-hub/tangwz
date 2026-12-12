@@ -39,6 +39,9 @@ export interface HubQuickActionEntry extends HubSearchEntry {
 export interface ParsedHubSearchQuery {
   scope: HubSearchScope | null
   tagFilter: string | null
+  authorFilter?: string | null
+  categoryFilter?: HubSearchCategory | null
+  excludedTerms?: string[]
   cleanQuery: string
   tokens: string[]
 }
@@ -49,20 +52,58 @@ export interface SearchHubEntriesV2Options {
   scope?: HubSearchScope
   recentRoutes?: readonly string[]
   pinnedIds?: readonly string[]
+  usageCounts?: Readonly<Record<string, number>>
   sortMode?: HubSearchSortMode
   limit?: number
 }
 
 export interface HubInstantAnswer {
-  type: 'math' | 'date' | 'anniversary' | 'unit'
+  type: 'math' | 'date' | 'anniversary' | 'unit' | 'currency' | 'color'
   title: string
   primaryValue: string
   subtitle: string
   copyText: string
 }
 
+export interface HubCommandMacro {
+  id: string
+  trigger: string
+  label: string
+  description: string
+  expandedQuery: string
+  targetRoute?: string
+}
+
 export const HUB_SEARCH_HISTORY_STORAGE_KEY = 'tangwz:hub-search-history'
 export const HUB_PINNED_QUERIES_STORAGE_KEY = 'tangwz:hub-search-pins'
+export const HUB_USAGE_COUNTS_STORAGE_KEY = 'tangwz:hub-search-usage'
+
+export const HUB_COMMAND_MACROS: readonly HubCommandMacro[] = [
+  {
+    id: 'macro:night',
+    trigger: 'macro:night',
+    label: '夜间沉浸阅读',
+    description: '检索极简模式与夜间小窝入口',
+    expandedQuery: '极简 小窝',
+    targetRoute: '/nest',
+  },
+  {
+    id: 'macro:trip-prep',
+    trigger: 'macro:trip',
+    label: '出行筹备联查',
+    description: '快速定位旅行足迹、预算与待办清单',
+    expandedQuery: '旅行 清单',
+    targetRoute: '/trips',
+  },
+  {
+    id: 'macro:anniv-review',
+    trigger: 'macro:love',
+    label: '恋爱回顾工作流',
+    description: '直达情侣空间与年度回忆册',
+    expandedQuery: '情侣 回忆册',
+    targetRoute: '/memories',
+  },
+] as const
 
 /**
  * 站内核心词条的拼音首字母与常用别名映射表（v3）
@@ -351,6 +392,15 @@ export function parseHubSearchQuery(rawQuery: string): ParsedHubSearchQuery {
   let rest = rawQuery.trim()
   let scope: HubSearchScope | null = null
   let tagFilter: string | null = null
+  let authorFilter: string | null = null
+  let categoryFilter: HubSearchCategory | null = null
+  const excludedTerms: string[] = []
+
+  // Macro expansion check
+  const matchedMacro = HUB_COMMAND_MACROS.find((m) => m.trigger.toLowerCase() === rest.toLowerCase())
+  if (matchedMacro) {
+    rest = matchedMacro.expandedQuery
+  }
 
   if (rest.startsWith('>')) {
     scope = 'action'
@@ -380,6 +430,20 @@ export function parseHubSearchQuery(rawQuery: string): ParsedHubSearchQuery {
       if (tail) cleanTokens.push(tail)
       continue
     }
+    if (lower.startsWith('author:') && authorFilter === null) {
+      const val = token.slice(7).trim().toLowerCase()
+      if (val) {
+        authorFilter = val
+        continue
+      }
+    }
+    if ((lower.startsWith('cat:') || lower.startsWith('category:')) && categoryFilter === null) {
+      const val = token.slice(token.indexOf(':') + 1).trim().toLowerCase()
+      if (val === 'core' || val === 'life' || val === 'content' || val === 'action') {
+        categoryFilter = val
+        continue
+      }
+    }
     if (lower.startsWith('tag:') && tagFilter === null) {
       const tagVal = token.slice(4).trim().toLowerCase()
       if (tagVal) {
@@ -391,12 +455,22 @@ export function parseHubSearchQuery(rawQuery: string): ParsedHubSearchQuery {
       tagFilter = token.slice(1).trim().toLowerCase()
       continue
     }
+    if ((token.startsWith('-') || token.startsWith('!')) && token.length > 1 && !/^-\d/.test(token)) {
+      const ex = token.slice(1).trim().toLowerCase()
+      if (ex) {
+        excludedTerms.push(ex)
+        continue
+      }
+    }
     cleanTokens.push(lower)
   }
 
   return {
     scope,
     tagFilter,
+    authorFilter,
+    categoryFilter,
+    excludedTerms,
     cleanQuery: cleanTokens.join(' '),
     tokens: cleanTokens,
   }
@@ -456,20 +530,34 @@ export function searchHubEntriesV2(
 
   const scopeFiltered = entries.filter((entry) => {
     if (effectiveScope !== 'all' && entry.kind !== effectiveScope) return false
+    if (parsed.categoryFilter && entry.category !== parsed.categoryFilter) return false
+    if (parsed.authorFilter) {
+      const kws = (entry.keywords ?? []).map((k) => k.toLowerCase())
+      const titleLower = entry.title.toLowerCase()
+      if (!kws.some((k) => k.includes(parsed.authorFilter!)) && !titleLower.includes(parsed.authorFilter!)) {
+        return false
+      }
+    }
     if (parsed.tagFilter) {
       const tags = entry.tags ?? []
       const matchedTag = tags.some((tag) => tag.toLowerCase().includes(parsed.tagFilter!))
       if (!matchedTag) return false
     }
+    if (parsed.excludedTerms && parsed.excludedTerms.length > 0) {
+      const haystack = `${entry.title} ${entry.subtitle} ${(entry.tags ?? []).join(' ')} ${(entry.keywords ?? []).join(' ')}`.toLowerCase()
+      if (parsed.excludedTerms.some((ex) => haystack.includes(ex))) {
+        return false
+      }
+    }
     return true
   })
 
   if (parsed.tokens.length === 0) {
-    if (parsed.scope === 'action') {
+    if (parsed.scope === 'action' || parsed.authorFilter || parsed.categoryFilter || (parsed.excludedTerms && parsed.excludedTerms.length > 0)) {
       const base = scopeFiltered.map((entry) => ({
         ...entry,
         score: 80,
-        matchedField: 'action',
+        matchedField: parsed.scope === 'action' ? 'action' : 'filter',
       }))
       return sortHubSearchEntries(base, sortMode, rawQuery).slice(0, limit)
     }
@@ -532,6 +620,10 @@ export function searchHubEntriesV2(
     const shortId = entry.id.replace(/^(route|post|action):/, '')
     if (pinnedSet.has(shortId) || pinnedSet.has(entry.id)) {
       totalScore += 6
+    }
+    const usageFreq = options.usageCounts?.[entry.id] ?? options.usageCounts?.[entry.to] ?? 0
+    if (usageFreq > 0) {
+      totalScore += Math.min(18, usageFreq * 3)
     }
 
     scored.push({
@@ -920,5 +1012,135 @@ export function evaluateHubInstantCommand(
     }
   }
 
+  // 4. 四期：外币与单位即时换算 (如 "100 usd", "10000 jpy to cny", "50 km to mi", "25 c to f")
+  const fxRates: Record<string, { name: string; toCny: number }> = {
+    usd: { name: '美元 (USD)', toCny: 7.2 },
+    jpy: { name: '日元 (JPY)', toCny: 0.048 },
+    eur: { name: '欧元 (EUR)', toCny: 7.8 },
+    hkd: { name: '港币 (HKD)', toCny: 0.92 },
+    thb: { name: '泰铢 (THB)', toCny: 0.21 },
+    cny: { name: '人民币 (CNY)', toCny: 1 },
+    rmb: { name: '人民币 (CNY)', toCny: 1 },
+  }
+  const fxMatch = /^(\d+(?:\.\d+)?)\s*(usd|jpy|eur|hkd|thb|cny|rmb)(?:\s*(?:to|in|->|=)?\s*(usd|jpy|eur|hkd|thb|cny|rmb))?$/i.exec(trimmed)
+  if (fxMatch) {
+    const amount = Number(fxMatch[1])
+    const fromCode = fxMatch[2]!.toLowerCase()
+    const toCode = (fxMatch[3] || (fromCode === 'cny' || fromCode === 'rmb' ? 'usd' : 'cny')).toLowerCase()
+    const fromMeta = fxRates[fromCode]
+    const toMeta = fxRates[toCode]
+    if (fromMeta && toMeta && Number.isFinite(amount)) {
+      const inCny = amount * fromMeta.toCny
+      const targetVal = Math.round((inCny / toMeta.toCny) * 100) / 100
+      return {
+        type: 'currency',
+        title: `汇率速算 · ${fromMeta.name} → ${toMeta.name}`,
+        primaryValue: `${targetVal.toFixed(2)} ${toCode.toUpperCase()}`,
+        subtitle: `${amount} ${fromCode.toUpperCase()} ≈ ¥${inCny.toFixed(2)} CNY`,
+        copyText: `${targetVal.toFixed(2)} ${toCode.toUpperCase()}`,
+      }
+    }
+  }
+
+  const unitMatch = /^(-?\d+(?:\.\d+)?)\s*(km|mi|kg|lb|c|f)(?:\s*(?:to|in|->)?\s*(km|mi|kg|lb|c|f))?$/i.exec(trimmed)
+  if (unitMatch) {
+    const val = Number(unitMatch[1])
+    const uFrom = unitMatch[2]!.toLowerCase()
+    if (uFrom === 'km') {
+      const mi = (val * 0.621371).toFixed(2)
+      return {
+        type: 'unit',
+        title: `里程换算 · ${val} 公里 (km)`,
+        primaryValue: `${mi} 英里 (mi)`,
+        subtitle: '1 km ≈ 0.6214 mi',
+        copyText: `${mi} mi`,
+      }
+    }
+    if (uFrom === 'mi') {
+      const km = (val / 0.621371).toFixed(2)
+      return {
+        type: 'unit',
+        title: `里程换算 · ${val} 英里 (mi)`,
+        primaryValue: `${km} 公里 (km)`,
+        subtitle: '1 mi ≈ 1.6093 km',
+        copyText: `${km} km`,
+      }
+    }
+    if (uFrom === 'kg') {
+      const lb = (val * 2.20462).toFixed(2)
+      return {
+        type: 'unit',
+        title: `重量换算 · ${val} 千克 (kg)`,
+        primaryValue: `${lb} 磅 (lb)`,
+        subtitle: '1 kg ≈ 2.2046 lb',
+        copyText: `${lb} lb`,
+      }
+    }
+    if (uFrom === 'lb') {
+      const kg = (val / 2.20462).toFixed(2)
+      return {
+        type: 'unit',
+        title: `重量换算 · ${val} 磅 (lb)`,
+        primaryValue: `${kg} 千克 (kg)`,
+        subtitle: '1 lb ≈ 0.4536 kg',
+        copyText: `${kg} kg`,
+      }
+    }
+    if (uFrom === 'c') {
+      const f = ((val * 9) / 5 + 32).toFixed(1)
+      return {
+        type: 'unit',
+        title: `温度换算 · ${val}°C`,
+        primaryValue: `${f}°F`,
+        subtitle: '摄氏度转华氏度',
+        copyText: `${f}°F`,
+      }
+    }
+    if (uFrom === 'f') {
+      const c = (((val - 32) * 5) / 9).toFixed(1)
+      return {
+        type: 'unit',
+        title: `温度换算 · ${val}°F`,
+        primaryValue: `${c}°C`,
+        subtitle: '华氏度转摄氏度',
+        copyText: `${c}°C`,
+      }
+    }
+  }
+
+  // 5. 四期：HEX 色彩解析预览 (如 "#6366f1" 或 "color:#ec4899")
+  const hexMatch = /^(?:color:)?#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(trimmed)
+  if (hexMatch) {
+    let hex = hexMatch[1]!.toLowerCase()
+    if (hex.length === 3) {
+      hex = `${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+    }
+    const r = Number.parseInt(hex.slice(0, 2), 16)
+    const g = Number.parseInt(hex.slice(2, 4), 16)
+    const b = Number.parseInt(hex.slice(4, 6), 16)
+    const rgbText = `rgb(${r}, ${g}, ${b})`
+    return {
+      type: 'color',
+      title: `色彩速查 · #${hex.toUpperCase()}`,
+      primaryValue: rgbText,
+      subtitle: `HEX #${hex.toUpperCase()} · 红 ${r} / 绿 ${g} / 蓝 ${b}`,
+      copyText: rgbText,
+    }
+  }
+
   return null
+}
+
+export function recordEntryUsage(
+  counts: Readonly<Record<string, number>>,
+  entryId: string,
+): Record<string, number> {
+  const key = entryId.trim()
+  if (!key) return { ...counts }
+  const next: Record<string, number> = {
+    ...counts,
+    [key]: (counts[key] ?? 0) + 1,
+  }
+  safeStorage.set(HUB_USAGE_COUNTS_STORAGE_KEY, JSON.stringify(next))
+  return next
 }

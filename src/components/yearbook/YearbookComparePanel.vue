@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   buildYearbookCompareReport,
+  exportYearbookCompareJson,
   formatCompareDeltaBadge,
   formatYearbookCompareMarkdown,
   type YearbookCompareInputItem,
@@ -21,7 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const swapped = ref(false)
-const activeSubTab = ref<'overview' | 'seasonal' | 'synergy'>('overview')
+const activeSubTab = ref<'overview' | 'seasonal' | 'synergy' | 'echoes'>('overview')
 const copyFeedback = ref('')
 
 const effectiveYearA = computed(() => (swapped.value ? props.compareYear : props.primaryYear))
@@ -93,6 +94,19 @@ async function copyCompareReport(): Promise<void> {
     copyFeedback.value = '复制失败'
   }
 }
+
+async function copyCompareJson(): Promise<void> {
+  const json = exportYearbookCompareJson(report.value)
+  try {
+    await navigator.clipboard.writeText(json)
+    copyFeedback.value = '已复制 JSON'
+    setTimeout(() => {
+      copyFeedback.value = ''
+    }, 2200)
+  } catch {
+    copyFeedback.value = '复制失败'
+  }
+}
 </script>
 
 <template>
@@ -132,6 +146,13 @@ async function copyCompareReport(): Promise<void> {
           @click="resetPreviousYear"
         >
           重置为上一年 ({{ primaryYear - 1 }})
+        </button>
+        <button
+          type="button"
+          class="yb-cmp-btn"
+          @click="copyCompareJson"
+        >
+          导出 JSON
         </button>
         <button
           type="button"
@@ -273,6 +294,16 @@ async function copyCompareReport(): Promise<void> {
       >
         共创默契与主题演变
       </button>
+      <button
+        type="button"
+        role="tab"
+        class="yb-cmp-subtab"
+        :class="{ active: activeSubTab === 'echoes' }"
+        :aria-selected="activeSubTab === 'echoes'"
+        @click="activeSubTab = 'echoes'"
+      >
+        同日回响与成长雷达 ({{ report.sameDayEchoes.length }})
+      </button>
     </div>
 
     <!-- SUB-TAB 1: 概览与月度 -->
@@ -388,7 +419,7 @@ async function copyCompareReport(): Promise<void> {
     </div>
 
     <!-- SUB-TAB 3: 共创默契与主题演变 -->
-    <div v-else class="yb-cmp-synergy-wrap" role="region" aria-label="共创默契与主题演变">
+    <div v-else-if="activeSubTab === 'synergy'" class="yb-cmp-synergy-wrap" role="region" aria-label="共创默契与主题演变">
       <div class="yb-cmp-metrics">
         <article class="yb-cmp-card">
           <div class="yb-cmp-card-top">
@@ -519,6 +550,51 @@ async function copyCompareReport(): Promise<void> {
         <ul>
           <li v-for="(line, idx) in report.insightHighlights" :key="idx">{{ line }}</li>
         </ul>
+      </div>
+    </div>
+
+    <!-- SUB-TAB 4: 四期 同日回响与成长雷达 -->
+    <div v-else class="yb-cmp-synergy-wrap" role="region" aria-label="同日回响与成长雷达">
+      <div class="yb-cmp-metrics">
+        <article v-for="axis in report.growthRadar" :key="axis.key" class="yb-cmp-card">
+          <div class="yb-cmp-card-top">
+            <span class="yb-cmp-card-label">{{ axis.label }}</span>
+            <span class="yb-cmp-delta" :class="axis.delta > 0 ? 'up' : axis.delta < 0 ? 'down' : 'same'">
+              {{ formatCompareDeltaBadge(axis.delta) }}
+            </span>
+          </div>
+          <div class="yb-cmp-dual-val">
+            <div class="yb-cmp-primary-val">
+              <strong>{{ axis.scoreA }}</strong>
+              <small>{{ effectiveYearA }}</small>
+            </div>
+            <span class="yb-cmp-divider">/</span>
+            <div class="yb-cmp-secondary-val">
+              <span>{{ axis.scoreB }}</span>
+              <small>{{ effectiveYearB }}</small>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="yb-cmp-topics-grid">
+        <div class="yb-cmp-topic-box">
+          <h5>季度动量对照 (Q1 ~ Q4)</h5>
+          <div class="yb-cmp-pills">
+            <span v-for="qm in report.quarterlyMomentum" :key="qm.quarter" class="yb-cmp-pill is-shared">
+              {{ qm.quarter }}：{{ qm.momentumScoreA }} vs {{ qm.momentumScoreB }} ({{ formatCompareDeltaBadge(qm.deltaScore) }})
+            </span>
+          </div>
+        </div>
+        <div class="yb-cmp-topic-box">
+          <h5>历史同日回响 ({{ report.sameDayEchoes.length }})</h5>
+          <div v-if="report.sameDayEchoes.length" class="yb-cmp-pills">
+            <span v-for="echo in report.sameDayEchoes" :key="echo.monthDay" class="yb-cmp-pill is-emerging">
+              {{ echo.label }}：{{ echo.itemA.title || '记录A' }} ⇄ {{ echo.itemB.title || '记录B' }}
+            </span>
+          </div>
+          <p v-else class="yb-cmp-empty-hint">两年间暂未在同一月日留下重合记录</p>
+        </div>
       </div>
     </div>
   </section>

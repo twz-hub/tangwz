@@ -6,6 +6,8 @@ import { useMinimal } from '@/composables/useMinimal'
 import { lixqConfig, tangwzConfig } from '@/config'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import {
+  HUB_COMMAND_MACROS,
+  HUB_USAGE_COUNTS_STORAGE_KEY,
   buildQuickActionEntries,
   buildRouteEntries,
   evaluateHubInstantCommand,
@@ -14,6 +16,7 @@ import {
   loadPinnedQueries,
   loadSearchHistory,
   postsToSearchEntries,
+  recordEntryUsage,
   recordSearchHistory,
   saveSearchHistory,
   searchHubEntriesV2,
@@ -80,6 +83,14 @@ const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINN
 const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
 const searchHistory = ref<string[]>(loadSearchHistory(6))
 const pinnedQueries = ref<string[]>(loadPinnedQueries(8))
+const usageCounts = ref<Record<string, number>>((() => {
+  try {
+    const raw = safeStorage.get(HUB_USAGE_COUNTS_STORAGE_KEY)
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {}
+  } catch {
+    return {}
+  }
+})())
 const activeCategory = ref<ShortcutCategory>('all')
 
 const allShortcuts = computed<HubShortcutItem[]>(() => [
@@ -276,6 +287,7 @@ const filteredEntries = computed(() => {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
+    usageCounts: usageCounts.value,
     sortMode: sortMode.value,
     limit: 12,
   })
@@ -309,6 +321,7 @@ function rollPicker(): void {
 }
 
 function executeEntry(entry: HubSearchEntry): void {
+  usageCounts.value = recordEntryUsage(usageCounts.value, entry.id)
   if (searchQuery.value.trim()) {
     saveQueryHistory(searchQuery.value)
   }
@@ -448,24 +461,27 @@ function onSearchKeydown(event: KeyboardEvent): void {
       </button>
     </div>
 
-    <!-- 三期：语法速查指南折叠面板 -->
+    <!-- 四期：语法速查指南折叠面板 -->
     <div v-if="showSyntaxHelp" class="hub-syntax-sheet glass-chip" aria-label="搜索语法速查指南">
       <div class="hub-assist-row">
-        <span class="hub-shortcuts-title">三期命令语法速查：</span>
+        <span class="hub-shortcuts-title">四期命令语法速查：</span>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('10000 jpy to cny')">
+          <code>10000 jpy</code> 外币/单位换算
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('#6366f1')">
+          <code>#6366f1</code> HEX色彩速查
+        </button>
         <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('= 520 * 13.14')">
           <code>= 算式</code> 四则计算
         </button>
         <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('纪念日')">
           <code>纪念日</code> 相伴天数与百日倒数
         </button>
-        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('date:2026-12-31')">
-          <code>date:YYYY-MM-DD</code> 日期倒计时
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('macro:trip')">
+          <code>macro:trip</code> 组合宏指令
         </button>
-        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('qlkj')">
-          <code>qlkj / lyb / hyc</code> 拼音首字母与子序列
-        </button>
-        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('> ')">
-          <code>&gt; 指令</code> / <code>#标签</code>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('cat:life -后台')">
+          <code>cat:life -排除词</code> 复合过滤
         </button>
       </div>
     </div>
@@ -582,6 +598,19 @@ function onSearchKeydown(event: KeyboardEvent): void {
         </button>
         <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('= 520 * 13.14')">
           = 算式速算
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('10000 jpy')">
+          ¥ 汇率换算
+        </button>
+        <button
+          v-for="mac in HUB_COMMAND_MACROS"
+          :key="mac.id"
+          type="button"
+          class="hub-shortcut-tab"
+          :title="mac.description"
+          @click="applyQuickQuery(mac.trigger)"
+        >
+          ⚡ {{ mac.label }}
         </button>
         <button
           v-for="item in popularTags"

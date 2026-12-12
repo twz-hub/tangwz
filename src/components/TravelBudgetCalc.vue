@@ -4,20 +4,26 @@ import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import {
   BUDGET_CATEGORIES,
   BUDGET_CURRENCIES,
+  BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   computeBudgetSettlement,
+  computeDailyBurnSchedule,
   convertToCny,
+  exportBudgetCsvReport,
   formatBudgetMarkdownReport,
+  generateBudgetOptimizationSuggestions,
   getBudgetStorageKey,
   getCurrencyMeta,
   getItemActualCny,
   getItemEstimatedCny,
   normalizeBudgetItem,
   summarizeBudget,
+  summarizePaymentMethods,
   type BudgetCategory,
   type BudgetCurrencyCode,
   type BudgetItem,
   type BudgetPayer,
+  type BudgetPaymentMethod,
   type BudgetSplitMode,
   type BudgetState,
   type BudgetTemplate,
@@ -48,9 +54,10 @@ const authorNames = computed<[string, string]>(() => [
 const storageKey = computed(() => getBudgetStorageKey(props.tripId))
 
 const expanded = ref(true)
-const activeSubTab = ref<'items' | 'settlement' | 'alerts'>('items')
+const activeSubTab = ref<'items' | 'daily' | 'settlement' | 'alerts'>('items')
 const targetBudget = ref<number>(3000)
 const peopleCount = ref<number>(2)
+const tripDays = ref<number>(3)
 const items = ref<BudgetItem[]>([])
 const categoryCaps = reactive<Partial<Record<BudgetCategory, number>>>({})
 
@@ -71,6 +78,8 @@ const draft = reactive<{
   tangwzRatio: number
   dayIndex: number
   paid: boolean
+  paymentMethod: BudgetPaymentMethod
+  refundable: boolean
   note: string
 }>({
   name: '',
@@ -83,6 +92,8 @@ const draft = reactive<{
   tangwzRatio: 50,
   dayIndex: 0,
   paid: false,
+  paymentMethod: 'wechat',
+  refundable: false,
   note: '',
 })
 
@@ -187,6 +198,8 @@ function resetDraft(): void {
   draft.tangwzRatio = 50
   draft.dayIndex = 0
   draft.paid = false
+  draft.paymentMethod = 'wechat'
+  draft.refundable = false
   draft.note = ''
 }
 
@@ -220,6 +233,8 @@ function submitItem(): void {
     tangwzRatio: draft.tangwzRatio,
     dayIndex: draft.dayIndex,
     paid: draft.paid,
+    paymentMethod: draft.paymentMethod,
+    refundable: draft.refundable,
     note: draft.note,
   })
 
@@ -247,6 +262,8 @@ function startEdit(item: BudgetItem): void {
   draft.tangwzRatio = item.tangwzRatio ?? 50
   draft.dayIndex = item.dayIndex ?? 0
   draft.paid = Boolean(item.paid)
+  draft.paymentMethod = item.paymentMethod ?? 'wechat'
+  draft.refundable = Boolean(item.refundable)
   draft.note = item.note ?? ''
   activeSubTab.value = 'items'
 }
@@ -302,6 +319,24 @@ const budgetUsagePct = computed(() => summary.value.budgetUsagePct)
 const categoryBreakdown = computed(() => summary.value.breakdown)
 
 const settlement = computed(() => computeBudgetSettlement(items.value, authorNames.value))
+const dailyBurn = computed(() => computeDailyBurnSchedule(items.value, targetBudget.value, tripDays.value))
+const paymentMethodsSummary = computed(() => summarizePaymentMethods(items.value))
+const optimizationSuggestions = computed(() =>
+  generateBudgetOptimizationSuggestions(items.value, targetBudget.value, peopleCount.value, categoryCaps),
+)
+
+async function copyCsvBill(): Promise<void> {
+  const csv = exportBudgetCsvReport(items.value, authorNames.value)
+  try {
+    await navigator.clipboard.writeText(csv)
+    copyFeedback.value = '已复制 CSV'
+    setTimeout(() => {
+      copyFeedback.value = ''
+    }, 2200)
+  } catch {
+    copyFeedback.value = '复制失败'
+  }
+}
 
 const filteredItems = computed(() => {
   return items.value.filter((it) => {
@@ -369,6 +404,9 @@ watch([targetBudget, peopleCount], saveState)
         </span>
       </div>
       <div class="travel-budget-head-actions">
+        <button class="travel-link" type="button" @click="copyCsvBill">
+          导出 CSV
+        </button>
         <button class="travel-link" type="button" @click="copyMarkdownBill">
           {{ copyFeedback || '复制 Markdown 账单' }}
         </button>
@@ -387,6 +425,10 @@ watch([targetBudget, peopleCount], saveState)
         <label class="field is-compact">
           同行人数 (AA)
           <input v-model.number="peopleCount" type="number" min="1" max="20" step="1" />
+        </label>
+        <label class="field is-compact">
+          行程天数
+          <input v-model.number="tripDays" type="number" min="1" max="30" step="1" />
         </label>
       </div>
 
@@ -421,7 +463,7 @@ watch([targetBudget, peopleCount], saveState)
         </div>
       </div>
 
-      <div class="travel-budget-subtabs" role="tablist" aria-label="预算三期视图切换">
+      <div class="travel-budget-subtabs" role="tablist" aria-label="预算四期视图切换">
         <button
           type="button"
           role="tab"
@@ -431,6 +473,16 @@ watch([targetBudget, peopleCount], saveState)
           @click="activeSubTab = 'items'"
         >
           明细与记账 ({{ items.length }})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="travel-budget-subtab"
+          :class="{ active: activeSubTab === 'daily' }"
+          :aria-selected="activeSubTab === 'daily'"
+          @click="activeSubTab = 'daily'"
+        >
+          日程消耗与渠道
         </button>
         <button
           type="button"
@@ -450,7 +502,7 @@ watch([targetBudget, peopleCount], saveState)
           :aria-selected="activeSubTab === 'alerts'"
           @click="activeSubTab = 'alerts'"
         >
-          分类预警与模板
+          智能建议与模板
         </button>
       </div>
 
@@ -530,6 +582,9 @@ watch([targetBudget, peopleCount], saveState)
               <option value="tangwz">{{ authorNames[0] }} 付款</option>
               <option value="lixq">{{ authorNames[1] }} 付款</option>
             </select>
+            <select v-model="draft.paymentMethod" class="field is-compact" aria-label="支付渠道">
+              <option v-for="pm in BUDGET_PAYMENT_METHODS" :key="pm.code" :value="pm.code">{{ pm.label }}</option>
+            </select>
             <select v-model="draft.splitMode" class="field is-compact" aria-label="分摊方式">
               <option value="aa">AA 均摊 (50/50)</option>
               <option value="payer_only">付款人自理</option>
@@ -539,6 +594,14 @@ watch([targetBudget, peopleCount], saveState)
               <span>{{ authorNames[0] }}%</span>
               <input v-model.number="draft.tangwzRatio" type="number" min="0" max="100" step="5" aria-label="自定义分摊比例" />
             </label>
+            <button
+              type="button"
+              class="check-chip"
+              :class="{ on: draft.refundable }"
+              @click="draft.refundable = !draft.refundable"
+            >
+              {{ draft.refundable ? '支持退改' : '不可退改' }}
+            </button>
             <button
               type="button"
               class="check-chip"
@@ -607,6 +670,54 @@ watch([targetBudget, peopleCount], saveState)
         </ul>
       </div>
 
+      <!-- TAB 1.5: 四期 日程消耗与支付渠道 -->
+      <div v-else-if="activeSubTab === 'daily'" class="travel-budget-section">
+        <div class="travel-budget-stats">
+          <div class="travel-budget-stat glass-chip">
+            <span>全程固定项</span>
+            <strong>¥{{ formatMoney(dailyBurn.sharedTripFixedCny) }}</strong>
+          </div>
+          <div class="travel-budget-stat glass-chip">
+            <span>日均可支配额度</span>
+            <strong>¥{{ formatMoney(dailyBurn.dailyAllowanceCny) }}</strong>
+          </div>
+          <div class="travel-budget-stat glass-chip">
+            <span>按当前速率预测总支出</span>
+            <strong>¥{{ formatMoney(dailyBurn.projectedTotalCny) }}</strong>
+          </div>
+          <div v-if="dailyBurn.peakDay" class="travel-budget-stat glass-chip">
+            <span>单日峰值 ({{ dailyBurn.peakDay.label }})</span>
+            <strong>¥{{ formatMoney(dailyBurn.peakDay.activeCny) }}</strong>
+          </div>
+        </div>
+        <ul class="travel-budget-list">
+          <li v-for="row in dailyBurn.rows" :key="row.dayIndex">
+            <div class="travel-budget-item-info">
+              <span class="travel-budget-day-tag">{{ row.label }}</span>
+              <strong>当日 ¥{{ formatMoney(row.activeCny) }} ({{ row.itemCount }}笔)</strong>
+              <small>累计 ¥{{ formatMoney(row.cumulativeCny) }}</small>
+            </div>
+            <div class="travel-budget-item-amounts">
+              <span :class="{ 'travel-budget-alert-pill': row.isOverDailyCap }">
+                {{ row.isOverDailyCap ? `超日均 ¥${formatMoney(Math.abs(row.varianceCny))}` : `日结余 ¥${formatMoney(row.varianceCny)}` }}
+              </span>
+            </div>
+          </li>
+        </ul>
+        <div v-if="paymentMethodsSummary.length" class="travel-budget-caps">
+          <h5>支付渠道与可退改分布</h5>
+          <div class="travel-budget-tpl-grid">
+            <div v-for="pm in paymentMethodsSummary" :key="pm.method" class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>{{ pm.label }}</strong>
+                <span>{{ pm.pct }}% ({{ pm.count }}笔)</span>
+              </div>
+              <p>共 ¥{{ formatMoney(pm.amountCny) }} · 可退改 ¥{{ formatMoney(pm.refundableCny) }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB 2: 双人AA结算单 -->
       <div v-else-if="activeSubTab === 'settlement'" class="travel-budget-settlement-card">
         <div class="travel-budget-settlement-grid">
@@ -629,6 +740,18 @@ watch([targetBudget, peopleCount], saveState)
 
       <!-- TAB 3: 分类预警与模板 -->
       <div v-else class="travel-budget-alerts-panel">
+        <div v-if="optimizationSuggestions.length" class="travel-budget-templates">
+          <h5>四期智能预算诊断与调优建议</h5>
+          <div class="travel-budget-tpl-grid">
+            <div v-for="(sug, sIdx) in optimizationSuggestions" :key="sIdx" class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>{{ sug.title }}</strong>
+                <span>{{ sug.category }}</span>
+              </div>
+              <p>{{ sug.suggestion }}</p>
+            </div>
+          </div>
+        </div>
         <div class="travel-budget-templates">
           <h5>一键套用旅行预算模板</h5>
           <div class="travel-budget-tpl-grid">

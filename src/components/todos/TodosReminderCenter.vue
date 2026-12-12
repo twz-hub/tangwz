@@ -4,12 +4,15 @@ import { safeStorage } from '@/utils'
 import {
   QUIET_HOURS_STORAGE_KEY,
   SMART_REMINDER_PRESETS,
+  advanceRecurringReminderWithStreak,
   batchSnoozeOverdueReminders,
   buildReminderCenterModel,
   buildRemindersIcsCalendar,
-  computeNextRepeatDueAt,
   computePresetDueAt,
   computeSnoozedDueAt,
+  detectReminderScheduleConflicts,
+  evaluateOverdueEscalations,
+  formatReminderBriefingMarkdown,
   isWithinQuietHours,
   type EnrichedTodoReminderItem,
   type QuietHoursConfig,
@@ -99,7 +102,9 @@ const priorityFilters: Array<{ key: 'all' | TodoPriority; label: string }> = [
 const repeatOptions: Array<{ key: TodoRepeatRule; label: string }> = [
   { key: 'none', label: '不重复' },
   { key: 'daily', label: '每天' },
+  { key: 'workdays', label: '工作日 (周一至五)' },
   { key: 'weekly', label: '每周' },
+  { key: 'biweekly', label: '每两周' },
   { key: 'monthly', label: '每月' },
 ]
 
@@ -129,6 +134,14 @@ const allPendingScheduledModel = computed(() =>
   }),
 )
 
+const scheduleConflicts = computed(() =>
+  detectReminderScheduleConflicts(allPendingScheduledModel.value.items, 30),
+)
+
+const overdueEscalations = computed(() =>
+  evaluateOverdueEscalations(allPendingScheduledModel.value.items, props.nowMs),
+)
+
 function priorityLabel(p: TodoPriority): string {
   if (p === 'high') return '紧急'
   if (p === 'medium') return '重要'
@@ -137,7 +150,9 @@ function priorityLabel(p: TodoPriority): string {
 
 function repeatLabel(r: TodoRepeatRule): string {
   if (r === 'daily') return '每天'
+  if (r === 'workdays') return '工作日'
   if (r === 'weekly') return '每周'
+  if (r === 'biweekly') return '每两周'
   if (r === 'monthly') return '每月'
   return ''
 }
@@ -241,20 +256,15 @@ function batchSnoozeOverdue(preset: '1h' | '3h' | 'tomorrow9am'): void {
 }
 
 function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
-  const existing = props.reminders[String(item.id)]
-  const baseDue = item.dueAt ?? computeSnoozedDueAt(props.nowMs, 'tomorrow9')
-  const nextDue = computeNextRepeatDueAt(baseDue, item.repeat)
-  if (!nextDue) {
+  if (item.repeat === 'none') {
     emit('toggleTodo', item.id)
     return
   }
-  emit('updateReminder', item.id, {
-    ...existing,
-    dueAt: nextDue,
-    repeat: item.repeat,
-    priority: item.priority,
-    notified: false,
-  })
+  const existing = props.reminders[String(item.id)]
+  const baseDue = item.dueAt ?? computeSnoozedDueAt(props.nowMs, 'tomorrow9')
+  const updated = advanceRecurringReminderWithStreak(existing, baseDue, props.nowMs)
+  emit('updateReminder', item.id, updated)
+  showFeedback(`已推进下一周期 · 连续完成 ${updated.streakCount ?? 1} 次`)
 }
 
 function exportIcsFile(): void {
@@ -281,11 +291,7 @@ async function copyScheduleSummary(): Promise<void> {
     showFeedback('暂无已设时间的提醒可复制')
     return
   }
-  const lines = items.map(
-    (item) =>
-      `- [${priorityLabel(item.priority)}] ${item.content}（${item.dueAt?.replace('T', ' ')}${item.note ? ` · ${item.note}` : ''}）`,
-  )
-  const text = `📅 想做的事 · 智能提醒日程（共 ${items.length} 项）\n${lines.join('\n')}`
+  const text = formatReminderBriefingMarkdown(allPendingScheduledModel.value, props.nowMs)
   try {
     await navigator.clipboard.writeText(text)
     showFeedback('已复制提醒日程摘要')
@@ -338,6 +344,12 @@ function sendTestNotification(): void {
         </span>
         <span v-if="centerModel.summary.recurringCount > 0" class="rc-badge is-recurring">
           周期循环 {{ centerModel.summary.recurringCount }}
+        </span>
+        <span v-if="scheduleConflicts.length > 0" class="rc-badge is-overdue" :title="`发现 ${scheduleConflicts.length} 处 30 分钟内时段撞车`">
+          ⚡ 冲突 {{ scheduleConflicts.length }}
+        </span>
+        <span v-if="overdueEscalations.some((e) => e.tier === 'critical')" class="rc-badge is-overdue">
+          🚨 L3升级 {{ overdueEscalations.filter((e) => e.tier === 'critical').length }}
         </span>
         <span v-if="centerModel.summary.highPriorityPending > 0" class="rc-badge is-high">
           紧急待办 {{ centerModel.summary.highPriorityPending }}
@@ -471,6 +483,15 @@ function sendTestNotification(): void {
               <span v-if="item.isDueSoon" class="rc-tag is-duesoon-tag">即将到期预警</span>
               <span v-if="item.snoozeCount > 0" class="rc-tag is-snoozed-count">
                 已顺延 {{ item.snoozeCount }} 次
+              </span>
+              <span v-if="item.streakCount > 0" class="rc-tag is-repeat">
+                🔥 打卡 ×{{ item.streakCount }}
+              </span>
+              <span v-if="item.escalationTier === 'critical'" class="rc-tag" data-priority="high">
+                L3 红色催办
+              </span>
+              <span v-else-if="item.escalationTier === 'warn'" class="rc-tag" data-priority="medium">
+                L2 重点催办
               </span>
               <span class="rc-remaining" :class="`is-${item.bucket}`">
                 {{ item.remainingLabel }}

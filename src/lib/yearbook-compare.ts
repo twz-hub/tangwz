@@ -81,6 +81,34 @@ export interface TopicEvolutionResult {
   fadingFromB: { token: string; count: number }[]
 }
 
+export interface SameCalendarDayEcho {
+  monthDay: string
+  label: string
+  itemA: YearbookCompareInputItem
+  itemB: YearbookCompareInputItem
+  totalPhotos: number
+}
+
+export interface QuarterlyMomentumItem {
+  quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'
+  label: string
+  entriesA: number
+  entriesB: number
+  photosA: number
+  photosB: number
+  momentumScoreA: number
+  momentumScoreB: number
+  deltaScore: number
+}
+
+export interface YearbookGrowthRadarAxis {
+  key: 'volume' | 'imagery' | 'consistency' | 'synergy' | 'diversity'
+  label: string
+  scoreA: number
+  scoreB: number
+  delta: number
+}
+
 export interface YearbookCompareReport {
   yearA: number
   yearB: number
@@ -107,6 +135,9 @@ export interface YearbookCompareReport {
   synergy: AuthorSynergyComparison
   topics: TopicEvolutionResult
   insightHighlights: string[]
+  sameDayEchoes: SameCalendarDayEcho[]
+  quarterlyMomentum: QuarterlyMomentumItem[]
+  growthRadar: YearbookGrowthRadarAxis[]
 }
 
 export const YEARBOOK_COMPARE_SOURCE_LABELS: Record<YearbookCompareSource, string> = {
@@ -570,6 +601,9 @@ export function buildYearbookCompareReport(
   const seasonal = buildSeasonalComparison(itemsA, itemsB)
   const synergy = computeAuthorSynergy(itemsA, itemsB)
   const topics = compareYearlyTopics(itemsA, itemsB)
+  const sameDayEchoes = findSameCalendarDayEchoes(itemsA, itemsB)
+  const quarterlyMomentum = computeQuarterlyMomentum(itemsA, itemsB)
+  const growthRadar = computeYearbookGrowthRadar(statsA, statsB, synergy)
   const insightHighlights = buildInsightHighlights(
     yearA,
     yearB,
@@ -662,6 +696,9 @@ export function buildYearbookCompareReport(
     synergy,
     topics,
     insightHighlights,
+    sameDayEchoes,
+    quarterlyMomentum,
+    growthRadar,
   }
 }
 
@@ -734,4 +771,149 @@ export function formatYearbookCompareMarkdown(
   }
 
   return lines.join('\n')
+}
+
+export function findSameCalendarDayEchoes(
+  itemsA: readonly YearbookCompareInputItem[],
+  itemsB: readonly YearbookCompareInputItem[],
+  limit = 6,
+): SameCalendarDayEcho[] {
+  const extractMd = (date: string): string | null => {
+    const m = /^\d{4}-(\d{2}-\d{2})/.exec(date.trim())
+    return m ? m[1]! : null
+  }
+  const mapB = new Map<string, YearbookCompareInputItem>()
+  for (const b of itemsB) {
+    const md = extractMd(b.date)
+    if (!md) continue
+    const prev = mapB.get(md)
+    if (!prev || (b.photoCount ?? 0) > (prev.photoCount ?? 0)) {
+      mapB.set(md, b)
+    }
+  }
+
+  const echoes: SameCalendarDayEcho[] = []
+  const seenMd = new Set<string>()
+  for (const a of itemsA) {
+    const md = extractMd(a.date)
+    if (!md || seenMd.has(md)) continue
+    const matchedB = mapB.get(md)
+    if (!matchedB) continue
+    seenMd.add(md)
+    const [mm, dd] = md.split('-')
+    echoes.push({
+      monthDay: md,
+      label: `${Number(mm)}月${Number(dd)}日`,
+      itemA: a,
+      itemB: matchedB,
+      totalPhotos: Math.max(0, a.photoCount || 0) + Math.max(0, matchedB.photoCount || 0),
+    })
+  }
+
+  return echoes
+    .sort((x, y) => y.totalPhotos - x.totalPhotos || x.monthDay.localeCompare(y.monthDay))
+    .slice(0, Math.max(1, limit))
+}
+
+export function computeQuarterlyMomentum(
+  itemsA: readonly YearbookCompareInputItem[],
+  itemsB: readonly YearbookCompareInputItem[],
+): QuarterlyMomentumItem[] {
+  const quarters: readonly { key: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; months: readonly number[] }[] = [
+    { key: 'Q1', label: 'Q1 (1–3月)', months: [1, 2, 3] },
+    { key: 'Q2', label: 'Q2 (4–6月)', months: [4, 5, 6] },
+    { key: 'Q3', label: 'Q3 (7–9月)', months: [7, 8, 9] },
+    { key: 'Q4', label: 'Q4 (10–12月)', months: [10, 11, 12] },
+  ]
+
+  return quarters.map((q) => {
+    let entriesA = 0
+    let photosA = 0
+    let entriesB = 0
+    let photosB = 0
+
+    for (const it of itemsA) {
+      const m = parseAnyMonth(it.date)
+      if (m !== null && q.months.includes(m)) {
+        entriesA += 1
+        photosA += Math.max(0, Math.floor(it.photoCount || 0))
+      }
+    }
+    for (const it of itemsB) {
+      const m = parseAnyMonth(it.date)
+      if (m !== null && q.months.includes(m)) {
+        entriesB += 1
+        photosB += Math.max(0, Math.floor(it.photoCount || 0))
+      }
+    }
+
+    const momentumScoreA = entriesA * 10 + photosA * 3
+    const momentumScoreB = entriesB * 10 + photosB * 3
+    return {
+      quarter: q.key,
+      label: q.label,
+      entriesA,
+      entriesB,
+      photosA,
+      photosB,
+      momentumScoreA,
+      momentumScoreB,
+      deltaScore: momentumScoreA - momentumScoreB,
+    }
+  })
+}
+
+export function computeYearbookGrowthRadar(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+  synergy: AuthorSynergyComparison,
+): YearbookGrowthRadarAxis[] {
+  const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)))
+  const maxEntries = Math.max(12, statsA.entries, statsB.entries)
+  const maxPhotos = Math.max(24, statsA.photos, statsB.photos)
+
+  const countActiveSources = (bySource: Record<YearbookCompareSource, number>): number =>
+    SOURCES.filter((s) => (bySource[s] ?? 0) > 0).length
+
+  const volA = clamp100((statsA.entries / maxEntries) * 100)
+  const volB = clamp100((statsB.entries / maxEntries) * 100)
+
+  const imgA = clamp100((statsA.photos / maxPhotos) * 100)
+  const imgB = clamp100((statsB.photos / maxPhotos) * 100)
+
+  const conA = clamp100((statsA.activeMonths / 12) * 100)
+  const conB = clamp100((statsB.activeMonths / 12) * 100)
+
+  const synA = clamp100(synergy.balanceScoreA)
+  const synB = clamp100(synergy.balanceScoreB)
+
+  const divA = clamp100((countActiveSources(statsA.bySource) / 4) * 100)
+  const divB = clamp100((countActiveSources(statsB.bySource) / 4) * 100)
+
+  return [
+    { key: 'volume', label: '记录丰度', scoreA: volA, scoreB: volB, delta: volA - volB },
+    { key: 'imagery', label: '影像珍藏', scoreA: imgA, scoreB: imgB, delta: imgA - imgB },
+    { key: 'consistency', label: '月度连贯', scoreA: conA, scoreB: conB, delta: conA - conB },
+    { key: 'synergy', label: '双人共创', scoreA: synA, scoreB: synB, delta: synA - synB },
+    { key: 'diversity', label: '载体多元', scoreA: divA, scoreB: divB, delta: divA - divB },
+  ]
+}
+
+export function exportYearbookCompareJson(report: YearbookCompareReport): string {
+  return JSON.stringify(
+    {
+      version: 4,
+      yearA: report.yearA,
+      yearB: report.yearB,
+      entries: report.entries,
+      photos: report.photos,
+      activeMonths: report.activeMonths,
+      synergy: report.synergy,
+      quarterlyMomentum: report.quarterlyMomentum,
+      growthRadar: report.growthRadar,
+      sameDayEchoesCount: report.sameDayEchoes.length,
+    },
+    null,
+    2,
+  )
 }

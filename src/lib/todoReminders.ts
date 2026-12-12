@@ -1,7 +1,7 @@
 export type TodoPriority = 'normal' | 'medium' | 'high'
 export type ReminderPriority = TodoPriority
 
-export type TodoRepeatRule = 'none' | 'daily' | 'weekly' | 'monthly'
+export type TodoRepeatRule = 'none' | 'daily' | 'weekly' | 'monthly' | 'workdays' | 'biweekly'
 export type ReminderRepeat = TodoRepeatRule
 
 export interface TodoReminderConfig {
@@ -14,6 +14,31 @@ export interface TodoReminderConfig {
   leadMinutes?: number
   snoozeCount?: number
   category?: string
+  streakCount?: number
+  lastCompletedAt?: string
+}
+
+export type EscalationTier = 'none' | 'gentle' | 'warn' | 'critical'
+
+export interface EscalatedOverdueItem {
+  id: number
+  content: string
+  author: string
+  overdueHours: number
+  snoozeCount: number
+  tier: EscalationTier
+  tierLabel: string
+  suggestedAction: string
+}
+
+export interface ScheduleConflictPair {
+  itemAId: number
+  itemBId: number
+  titleA: string
+  titleB: string
+  gapMinutes: number
+  dueAtA: string
+  dueAtB: string
 }
 
 export type TodoReminderMeta = TodoReminderConfig
@@ -45,6 +70,8 @@ export interface EnrichedTodoReminderItem {
   isDueSoon: boolean
   snoozeCount: number
   leadMinutes: number
+  streakCount: number
+  escalationTier: EscalationTier
   note?: string
   category?: string
 }
@@ -200,8 +227,21 @@ function normalizePriority(p?: string): TodoPriority {
 }
 
 function normalizeRepeat(r?: string): TodoRepeatRule {
-  if (r === 'daily' || r === 'weekly' || r === 'monthly') return r
+  if (r === 'daily' || r === 'weekly' || r === 'monthly' || r === 'workdays' || r === 'biweekly') return r
   return 'none'
+}
+
+export function resolveEscalationTier(
+  dueMs: number | null,
+  nowMs: number,
+  snoozeCount = 0,
+  done = false,
+): EscalationTier {
+  if (done || dueMs === null || dueMs >= nowMs) return 'none'
+  const overdueHours = (nowMs - dueMs) / 3_600_000
+  if (overdueHours >= 48 || snoozeCount >= 3) return 'critical'
+  if (overdueHours >= 12 || snoozeCount >= 2) return 'warn'
+  return 'gentle'
 }
 
 function computeUrgencyScore(
@@ -274,6 +314,11 @@ export function buildReminderCenterModel(
       typeof rem?.snoozeCount === 'number' && Number.isFinite(rem.snoozeCount) && rem.snoozeCount > 0
         ? Math.floor(rem.snoozeCount)
         : 0
+    const streakCount =
+      typeof rem?.streakCount === 'number' && Number.isFinite(rem.streakCount) && rem.streakCount > 0
+        ? Math.floor(rem.streakCount)
+        : 0
+    const escalationTier = resolveEscalationTier(dueMs, nowMs, snoozeCount, todo.done)
     const effectiveLeadWindow = (leadMinutes > 0 ? leadMinutes : 30) * 60_000
     const isDueSoon =
       !todo.done &&
@@ -320,6 +365,8 @@ export function buildReminderCenterModel(
       isDueSoon,
       snoozeCount,
       leadMinutes,
+      streakCount,
+      escalationTier,
       note: rem?.note,
       category: rem?.category,
     })
@@ -575,6 +622,10 @@ export function buildRemindersIcsCalendar(
       lines.push('RRULE:FREQ=DAILY')
     } else if (item.repeat === 'weekly') {
       lines.push('RRULE:FREQ=WEEKLY')
+    } else if (item.repeat === 'biweekly') {
+      lines.push('RRULE:FREQ=WEEKLY;INTERVAL=2')
+    } else if (item.repeat === 'workdays') {
+      lines.push('RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR')
     } else if (item.repeat === 'monthly') {
       lines.push('RRULE:FREQ=MONTHLY')
     }
@@ -625,6 +676,32 @@ export function computeNextRepeatDueAt(
     )
     return formatLocalDateTimeInput(next)
   }
+  if (repeat === 'biweekly') {
+    const next = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + 14,
+      base.getHours(),
+      base.getMinutes(),
+      0,
+      0,
+    )
+    return formatLocalDateTimeInput(next)
+  }
+  if (repeat === 'workdays') {
+    const dow = base.getDay()
+    const addDays = dow === 5 ? 3 : dow === 6 ? 2 : 1
+    const next = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + addDays,
+      base.getHours(),
+      base.getMinutes(),
+      0,
+      0,
+    )
+    return formatLocalDateTimeInput(next)
+  }
   const targetYear = base.getFullYear()
   const targetMonth = base.getMonth() + 1
   const origDay = base.getDate()
@@ -640,4 +717,119 @@ export function computeNextRepeatDueAt(
     0,
   )
   return formatLocalDateTimeInput(next)
+}
+
+export function detectReminderScheduleConflicts(
+  items: readonly ReminderCenterItem[],
+  windowMinutes = 30,
+): ScheduleConflictPair[] {
+  const scheduled = items
+    .filter((it) => !it.done && it.dueMs !== null && it.dueAt)
+    .sort((a, b) => a.dueMs! - b.dueMs!)
+
+  const conflicts: ScheduleConflictPair[] = []
+  const maxGapMs = Math.max(1, windowMinutes) * 60_000
+
+  for (let i = 0; i < scheduled.length; i++) {
+    const a = scheduled[i]!
+    for (let j = i + 1; j < scheduled.length; j++) {
+      const b = scheduled[j]!
+      const diffMs = Math.abs(b.dueMs! - a.dueMs!)
+      if (diffMs > maxGapMs) break
+      conflicts.push({
+        itemAId: a.id,
+        itemBId: b.id,
+        titleA: a.content,
+        titleB: b.content,
+        gapMinutes: Math.round(diffMs / 60_000),
+        dueAtA: a.dueAt!,
+        dueAtB: b.dueAt!,
+      })
+    }
+  }
+  return conflicts
+}
+
+export function evaluateOverdueEscalations(
+  items: readonly ReminderCenterItem[],
+  nowMs = Date.now(),
+): EscalatedOverdueItem[] {
+  const tierLabels: Record<EscalationTier, string> = {
+    none: '正常',
+    gentle: 'L1 轻度逾时',
+    warn: 'L2 重点催办',
+    critical: 'L3 红色预警',
+  }
+  const results: EscalatedOverdueItem[] = []
+  for (const it of items) {
+    if (it.done || it.dueMs === null || it.dueMs >= nowMs) continue
+    const tier = resolveEscalationTier(it.dueMs, nowMs, it.snoozeCount, it.done)
+    if (tier === 'none') continue
+    const overdueHours = Math.max(1, Math.round((nowMs - it.dueMs) / 3_600_000))
+    const suggestedAction =
+      tier === 'critical'
+        ? '已多次顺延或逾期超48h，建议立即拆解或双人协同处理'
+        : tier === 'warn'
+          ? '逾期超12h，建议今日优先排期完成'
+          : '刚过提醒时间，可顺延 1h 或随手完成'
+    results.push({
+      id: it.id,
+      content: it.content,
+      author: it.author,
+      overdueHours,
+      snoozeCount: it.snoozeCount,
+      tier,
+      tierLabel: tierLabels[tier],
+      suggestedAction,
+    })
+  }
+  const rank: Record<EscalationTier, number> = { critical: 3, warn: 2, gentle: 1, none: 0 }
+  return results.sort((a, b) => rank[b.tier] - rank[a.tier] || b.overdueHours - a.overdueHours)
+}
+
+export function advanceRecurringReminderWithStreak(
+  rem: TodoReminderMeta | undefined,
+  fallbackDueAt: string,
+  nowMs = Date.now(),
+): TodoReminderMeta {
+  const repeat = normalizeRepeat(rem?.repeat)
+  const baseDue = rem?.dueAt || fallbackDueAt
+  const nextDue = computeNextRepeatDueAt(baseDue, repeat) ?? baseDue
+  const nextStreak = (rem?.streakCount ?? 0) + 1
+  return {
+    ...rem,
+    dueAt: nextDue,
+    repeat,
+    snoozedUntil: undefined,
+    notified: false,
+    streakCount: nextStreak,
+    lastCompletedAt: formatLocalDateTimeInput(new Date(nowMs)),
+  }
+}
+
+export function formatReminderBriefingMarkdown(
+  model: ReminderCenterModel,
+  nowMs = Date.now(),
+): string {
+  const conflicts = detectReminderScheduleConflicts(model.items, 30)
+  const escalations = evaluateOverdueEscalations(model.items, nowMs)
+  const lines: string[] = [
+    '# 想做的事 · 智能提醒三期简报',
+    '',
+    `- **已排期总数**：${model.summary.totalScheduled} 项 | **今日到期**：${model.summary.todayCount} 项`,
+    `- **逾期升级**：${escalations.length} 项 | **时段撞车冲突**：${conflicts.length} 处 | **周期循环**：${model.summary.recurringCount} 项`,
+  ]
+  if (escalations.length > 0) {
+    lines.push('', '## 逾期升级预警')
+    for (const esc of escalations.slice(0, 5)) {
+      lines.push(`- **[${esc.tierLabel}]** ${esc.content}（逾期 ${esc.overdueHours}h · 顺延 ${esc.snoozeCount} 次）：${esc.suggestedAction}`)
+    }
+  }
+  if (conflicts.length > 0) {
+    lines.push('', '## 排期时段冲突提醒')
+    for (const c of conflicts.slice(0, 5)) {
+      lines.push(`- 「${c.titleA}」与「${c.titleB}」间隔仅 ${c.gapMinutes} 分钟`)
+    }
+  }
+  return lines.join('\n')
 }
