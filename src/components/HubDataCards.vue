@@ -9,26 +9,33 @@ import {
 } from '@/lib/api'
 import { blogConfig, coupleConfig } from '@/config'
 import {
+  applyHubLayoutPreset,
   buildCardSparklinePoints,
   buildHubDataSummary,
+  computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
   exportHubDataJson,
   filterAndSortHubCards,
   formatHubDataMarkdown,
+  HUB_LAYOUT_PRESETS,
+  normalizeProgressRing,
   togglePinnedHubCard,
   type HubCardCategory,
   type HubDataSnapshotInput,
+  type HubLayoutPreset,
   type HubViewMode,
 } from '@/lib/hubDataCards'
 import { safeStorage } from '@/utils'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
 const VIEW_MODE_STORAGE_KEY = 'tangwz:hub-view-mode'
+const PRESET_STORAGE_KEY = 'tangwz:hub-layout-preset'
 
 const router = useRouter()
 const loading = ref(true)
 const activeCategory = ref<HubCardCategory>('all')
+const activePreset = ref<HubLayoutPreset>('balanced')
 const pinnedIds = ref<string[]>([])
 const viewMode = ref<HubViewMode>('detailed')
 const copiedMd = ref(false)
@@ -88,19 +95,41 @@ onMounted(() => {
   if (savedMode === 'compact' || savedMode === 'detailed') {
     viewMode.value = savedMode
   }
+  const savedPreset = safeStorage.get(PRESET_STORAGE_KEY)
+  if (HUB_LAYOUT_PRESETS.some((p) => p.id === savedPreset)) {
+    activePreset.value = savedPreset as HubLayoutPreset
+  }
   void loadSnapshot()
 })
 
 const report = computed(() => buildHubDataSummary(rawData.value))
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
+const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
 const milestones = computed(() =>
   computeHubMilestones(report.value, { anniversary: rawData.value.anniversary }),
 )
-const visibleCards = computed(() =>
-  filterAndSortHubCards(report.value.cards, {
-    category: activeCategory.value,
-    pinnedIds: pinnedIds.value,
-  }),
+const visibleCards = computed(() => {
+  if (activeCategory.value !== 'all') {
+    return filterAndSortHubCards(report.value.cards, {
+      category: activeCategory.value,
+      pinnedIds: pinnedIds.value,
+    })
+  }
+  return applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
+})
+
+function cycleLayoutPreset() {
+  const idx = HUB_LAYOUT_PRESETS.findIndex((p) => p.id === activePreset.value)
+  const next = HUB_LAYOUT_PRESETS[(idx + 1) % HUB_LAYOUT_PRESETS.length] ?? HUB_LAYOUT_PRESETS[0]!
+  activePreset.value = next.id
+  activeCategory.value = next.category
+  viewMode.value = next.viewMode
+  safeStorage.set(PRESET_STORAGE_KEY, next.id)
+  safeStorage.set(VIEW_MODE_STORAGE_KEY, next.viewMode)
+}
+
+const currentPresetLabel = computed(
+  () => HUB_LAYOUT_PRESETS.find((p) => p.id === activePreset.value)?.label ?? '均衡全景',
 )
 
 function toggleViewMode() {
@@ -144,6 +173,7 @@ async function copyPulseJson() {
         <span class="hub-vitality-badge" :data-level="vitality.level">
           活力 {{ vitality.score }} · {{ vitality.label }}
         </span>
+        <span class="hub-trend-pill">{{ crossTrend.summaryLabel }}</span>
       </div>
       <div class="hub-data-meta">
         <div class="hub-cat-pills" role="tablist" aria-label="脉冲分类筛选">
@@ -160,6 +190,14 @@ async function copyPulseJson() {
             {{ cat.label }}
           </button>
         </div>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          title="切换看板预设布局"
+          @click="cycleLayoutPreset"
+        >
+          布局：{{ currentPresetLabel }}
+        </button>
         <button
           type="button"
           class="glass-chip hub-refresh-btn"
@@ -194,6 +232,21 @@ async function copyPulseJson() {
 
     <div v-if="milestones.length > 0" class="hub-milestones" aria-label="近期里程碑倒计时">
       <div v-for="m in milestones" :key="m.id" class="hub-milestone-chip">
+        <svg class="ms-ring" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+          <circle cx="7" cy="7" r="5" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.8" />
+          <circle
+            cx="7"
+            cy="7"
+            r="5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            :stroke-dasharray="normalizeProgressRing(m.progressPct, 100, 5).circumference"
+            :stroke-dashoffset="normalizeProgressRing(m.progressPct, 100, 5).dashOffset"
+            transform="rotate(-90 7 7)"
+          />
+        </svg>
         <span class="ms-label">{{ m.label }}</span>
         <span class="ms-rem">还剩 {{ m.remainingDays }} 天</span>
         <span class="ms-bar" aria-hidden="true">
@@ -365,6 +418,20 @@ async function copyPulseJson() {
   background: rgba(244, 114, 182, 0.15);
   border-color: rgba(244, 114, 182, 0.36);
   color: #fbcfe8;
+}
+
+.hub-trend-pill {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(165, 180, 252, 0.28);
+  color: rgba(224, 231, 255, 0.9);
+}
+
+.ms-ring {
+  color: #c7d2fe;
+  flex-shrink: 0;
 }
 
 .hub-data-meta {

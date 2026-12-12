@@ -15,6 +15,49 @@ export type YearbookColorMode = 'warm' | 'ink-saving' | 'high-contrast'
 export type YearbookPhotoLayout = 'grid-2' | 'single-large' | 'text-only'
 export type YearbookCoverStyle = 'classic-frame' | 'minimal' | 'editorial'
 export type YearbookColumnLayout = 'single' | 'two-column'
+export type YearbookPrintThemePresetId =
+  | 'classic-warm'
+  | 'pure-ink-saving'
+  | 'high-contrast-mono'
+  | 'archival-serif'
+
+export interface YearbookBleedCropConfig {
+  enabled: boolean
+  bleedMm: number
+  cropMarkLengthMm: number
+  cropMarkOffsetMm: number
+  gutterMm: number
+  safeMarginMm: number
+}
+
+export interface YearbookBookletSheet {
+  sheetNumber: number
+  frontLeft: number | null
+  frontRight: number | null
+  backLeft: number | null
+  backRight: number | null
+}
+
+export interface YearbookChapterSummary {
+  key: string
+  label: string
+  count: number
+  startPage: number
+  endPage: number
+  firstDate: string
+  lastDate: string
+}
+
+export interface YearbookPrintThemePreset {
+  id: YearbookPrintThemePresetId
+  label: string
+  description: string
+  colorMode: YearbookColorMode
+  coverStyle: YearbookCoverStyle
+  fontScale: YearbookFontScale
+  marginPreset: YearbookMarginPreset
+  includeBleedMarks: boolean
+}
 
 export interface YearbookPrintTocEntry {
   index: number
@@ -474,4 +517,131 @@ export function formatYearbookPrintChecklistMarkdown(
     ...report.audits.map((a) => `- [${a.severity === 'warn' ? '!' : '✓'}] ${a.message}`),
   ]
   return lines.join('\n')
+}
+
+export const YEARBOOK_PRINT_THEME_PRESETS: readonly YearbookPrintThemePreset[] = [
+  {
+    id: 'classic-warm',
+    label: '暖米典藏',
+    description: '米白纸底配深墨绿字，适合彩色照片珍藏',
+    colorMode: 'warm',
+    coverStyle: 'classic-frame',
+    fontScale: 'md',
+    marginPreset: 'standard',
+    includeBleedMarks: false,
+  },
+  {
+    id: 'pure-ink-saving',
+    label: '省墨纯净',
+    description: '纯白底色与轻量边框，适合家用喷墨快速打印',
+    colorMode: 'ink-saving',
+    coverStyle: 'minimal',
+    fontScale: 'md',
+    marginPreset: 'compact',
+    includeBleedMarks: false,
+  },
+  {
+    id: 'high-contrast-mono',
+    label: '高对比黑白',
+    description: '纯黑文字与高对比灰阶，适合激光黑白双面印制',
+    colorMode: 'high-contrast',
+    coverStyle: 'editorial',
+    fontScale: 'md',
+    marginPreset: 'standard',
+    includeBleedMarks: true,
+  },
+  {
+    id: 'archival-serif',
+    label: '舒朗归档',
+    description: '宽松页边距与较大字号，适合长辈阅读与长期留存',
+    colorMode: 'high-contrast',
+    coverStyle: 'classic-frame',
+    fontScale: 'lg',
+    marginPreset: 'wide',
+    includeBleedMarks: false,
+  },
+]
+
+export function getYearbookPrintThemePreset(
+  id: YearbookPrintThemePresetId,
+): YearbookPrintThemePreset {
+  return (
+    YEARBOOK_PRINT_THEME_PRESETS.find((preset) => preset.id === id) ??
+    YEARBOOK_PRINT_THEME_PRESETS[0]
+  )
+}
+
+export function buildYearbookBleedCropConfig(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookBleedCropConfig {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const safeMarginMm = cfg.marginPreset === 'compact' ? 12 : cfg.marginPreset === 'wide' ? 24 : 18
+  return {
+    enabled: cfg.includeBleedMarks,
+    bleedMm: cfg.includeBleedMarks ? 3 : 0,
+    cropMarkLengthMm: cfg.includeBleedMarks ? 5 : 0,
+    cropMarkOffsetMm: cfg.includeBleedMarks ? 2 : 0,
+    gutterMm: cfg.columnLayout === 'two-column' ? 8 : 0,
+    safeMarginMm,
+  }
+}
+
+export function buildYearbookBookletImposition(totalPages: number): YearbookBookletSheet[] {
+  const safeTotal = Math.max(0, Math.floor(totalPages))
+  if (safeTotal === 0) return []
+  const paddedTotal = Math.ceil(safeTotal / 4) * 4
+  const sheetCount = paddedTotal / 4
+  const sheets: YearbookBookletSheet[] = []
+
+  for (let i = 0; i < sheetCount; i += 1) {
+    const frontLeftRaw = paddedTotal - i * 2
+    const frontRightRaw = i * 2 + 1
+    const backLeftRaw = i * 2 + 2
+    const backRightRaw = paddedTotal - (i * 2 + 1)
+
+    sheets.push({
+      sheetNumber: i + 1,
+      frontLeft: frontLeftRaw <= safeTotal ? frontLeftRaw : null,
+      frontRight: frontRightRaw <= safeTotal ? frontRightRaw : null,
+      backLeft: backLeftRaw <= safeTotal ? backLeftRaw : null,
+      backRight: backRightRaw <= safeTotal ? backRightRaw : null,
+    })
+  }
+
+  return sheets
+}
+
+export function buildYearbookChapterSummaries(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookChapterSummary[] {
+  if (!records.length) return []
+  const toc = buildYearbookPrintToc(records, rawConfig)
+  const chapters = new Map<string, YearbookChapterSummary>()
+
+  for (const entry of toc) {
+    const monthKey = /^\d{4}-\d{2}/.test(entry.date) ? entry.date.slice(0, 7) : 'other'
+    const monthNum = monthKey === 'other' ? null : Number(monthKey.slice(5, 7))
+    const label = monthNum ? `${monthKey.slice(0, 4)} 年 ${monthNum} 月` : '其他时光'
+    const existing = chapters.get(monthKey)
+    if (!existing) {
+      chapters.set(monthKey, {
+        key: monthKey,
+        label,
+        count: 1,
+        startPage: entry.estimatedPage,
+        endPage: entry.estimatedPage,
+        firstDate: entry.date,
+        lastDate: entry.date,
+      })
+    } else {
+      existing.count += 1
+      existing.startPage = Math.min(existing.startPage, entry.estimatedPage)
+      existing.endPage = Math.max(existing.endPage, entry.estimatedPage)
+      if (entry.date < existing.firstDate) existing.firstDate = entry.date
+      if (entry.date > existing.lastDate) existing.lastDate = entry.date
+    }
+  }
+
+  return Array.from(chapters.values())
 }

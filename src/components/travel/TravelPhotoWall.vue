@@ -4,7 +4,10 @@ import { getPlace, type Place, type PlaceSummary } from '@/lib/couple-travel'
 import { safeStorage } from '@/utils'
 import {
   buildTravelPhotoCollections,
+  buildTravelPhotoExportManifest,
+  buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
+  computeTravelPhotoCollageLayout,
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
   filterTravelWallPhotos,
@@ -12,6 +15,7 @@ import {
   groupWallPhotosByCity,
   makePhotoUniqueKey,
   summarizeTravelPhotoJourneys,
+  summarizeTravelPhotoMetadata,
   summarizeTravelPhotoWall,
   toggleFavoritePhotoId,
   TRAVEL_SEASON_LABELS,
@@ -56,7 +60,9 @@ const onlyFavorited = ref(false)
 const activeCollectionId = ref<string>('all')
 const searchQuery = ref('')
 const sortMode = ref<'newest' | 'oldest' | 'city' | 'place' | 'caption'>('newest')
-const layoutMode = ref<'grid' | 'polaroid' | 'city' | 'timeline'>('grid')
+const layoutMode = ref<'grid' | 'polaroid' | 'city' | 'timeline' | 'collage' | 'story'>('grid')
+const batchMode = ref(false)
+const selectedKeys = ref<string[]>([])
 
 function loadFavoritedIds(): string[] {
   try {
@@ -170,6 +176,73 @@ const timelineNodes = computed(() =>
 const journeySummary = computed(() =>
   summarizeTravelPhotoJourneys(filteredPhotos.value),
 )
+
+const metadataSummary = computed(() =>
+  summarizeTravelPhotoMetadata(filteredPhotos.value, favoritedSet.value),
+)
+
+const storyChapters = computed(() =>
+  buildTravelPhotoStoryChapters(filteredPhotos.value, {
+    favoritedIds: favoritedSet.value,
+  }),
+)
+
+const collageCells = computed(() =>
+  computeTravelPhotoCollageLayout(filteredPhotos.value, favoritedSet.value),
+)
+
+const selectedKeySet = computed(() => new Set(selectedKeys.value))
+
+function toggleBatchSelect(photo: TravelWallPhotoItem): void {
+  const key = makePhotoUniqueKey(photo)
+  if (selectedKeySet.value.has(key)) {
+    selectedKeys.value = selectedKeys.value.filter((k) => k !== key)
+  } else {
+    selectedKeys.value = [...selectedKeys.value, key]
+  }
+}
+
+function selectAllFiltered(): void {
+  selectedKeys.value = filteredPhotos.value.map((p) => makePhotoUniqueKey(p))
+}
+
+function clearBatchSelection(): void {
+  selectedKeys.value = []
+}
+
+function batchFavoriteSelected(): void {
+  if (!selectedKeys.value.length) return
+  let next = [...favoritedIds.value]
+  for (const key of selectedKeys.value) {
+    if (!next.includes(key)) {
+      next = [key, ...next]
+    }
+  }
+  favoritedIds.value = next
+  safeStorage.set(FAV_STORAGE_KEY, JSON.stringify(next))
+  copyNotice.value = `已星标 ${selectedKeys.value.length} 张`
+  setTimeout(() => {
+    if (alive) copyNotice.value = ''
+  }, 2400)
+}
+
+async function exportBatchManifestJson(): Promise<void> {
+  const targets =
+    batchMode.value && selectedKeys.value.length > 0
+      ? filteredPhotos.value.filter((p) => selectedKeySet.value.has(makePhotoUniqueKey(p)))
+      : filteredPhotos.value
+  if (!targets.length) return
+  const manifest = buildTravelPhotoExportManifest(targets)
+  try {
+    await navigator.clipboard?.writeText(JSON.stringify(manifest, null, 2))
+    copyNotice.value = `已复制 ${targets.length} 张清单 JSON`
+    setTimeout(() => {
+      if (alive) copyNotice.value = ''
+    }, 2400)
+  } catch {
+    copyNotice.value = '复制未成功'
+  }
+}
 
 const storyOpen = ref(false)
 const storyIndex = ref(0)
@@ -635,11 +708,54 @@ onBeforeUnmount(() => {
             >
               时光胶片轴
             </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': layoutMode === 'collage' }"
+              @click="layoutMode = 'collage'"
+            >
+              拼贴画廊
+            </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': layoutMode === 'story' }"
+              @click="layoutMode = 'story'"
+            >
+              故事章节
+            </button>
           </div>
 
           <button v-if="hasActiveFilter" type="button" class="tpw-link" @click="resetFilters">
             重置筛选
           </button>
+        </div>
+
+        <!-- 五期新增：故事摘要与批量操作条 -->
+        <div v-if="filteredPhotos.length > 0" class="tpw-v5-bar" role="group" aria-label="相册摘要与批量操作">
+          <span class="tpw-v5-summary">
+            {{ storyChapters.length }} 个故事章节 · 图说完整度 {{ metadataSummary.captionRate }}%
+            <template v-if="batchMode && selectedKeys.length > 0"> · 已选 {{ selectedKeys.length }} 张</template>
+          </span>
+          <div class="tpw-pill-group">
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': batchMode }"
+              :aria-pressed="batchMode"
+              @click="batchMode = !batchMode"
+            >
+              {{ batchMode ? '退出批量' : '批量选择' }}
+            </button>
+            <template v-if="batchMode">
+              <button type="button" class="tpw-pill" @click="selectAllFiltered">全选 ({{ filteredPhotos.length }})</button>
+              <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="clearBatchSelection">清空</button>
+              <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="batchFavoriteSelected">批量星标</button>
+            </template>
+            <button type="button" class="tpw-pill" @click="exportBatchManifestJson">
+              导出清单 JSON
+            </button>
+          </div>
         </div>
       </div>
 
@@ -748,6 +864,126 @@ onBeforeUnmount(() => {
               </figure>
             </div>
           </section>
+        </div>
+
+        <!-- 五期新增：故事章节视图 -->
+        <div v-else-if="layoutMode === 'story'" class="tpw-story-chapters" aria-label="旅行故事章节">
+          <article
+            v-for="chapter in storyChapters"
+            :key="chapter.id"
+            class="tpw-chapter-card glass-chip"
+          >
+            <header class="tpw-chapter-header">
+              <img :src="chapter.coverDataUrl" :alt="chapter.title" class="tpw-chapter-cover" loading="lazy" />
+              <div class="tpw-chapter-meta">
+                <strong>{{ chapter.title }}</strong>
+                <p class="tpw-sub">{{ chapter.dateRange.start }} ~ {{ chapter.dateRange.end }} · {{ chapter.summary }}</p>
+                <div v-if="chapter.tags.length" class="tpw-tags-row">
+                  <span v-for="t in chapter.tags" :key="t" class="tpw-badge">#{{ t }}</span>
+                </div>
+              </div>
+            </header>
+            <div class="tpw-grid">
+              <figure
+                v-for="photo in chapter.photos"
+                :key="`${photo.placeId}-${photo.id}`"
+                class="tpw-item glass-chip"
+              >
+                <div class="tpw-img-wrap">
+                  <button
+                    type="button"
+                    class="tpw-img-btn"
+                    :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
+                    @click="batchMode ? toggleBatchSelect(photo) : handlePhotoClick(photo)"
+                  >
+                    <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                  </button>
+                  <button
+                    v-if="batchMode"
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': selectedKeySet.has(makePhotoUniqueKey(photo)) }"
+                    :aria-label="selectedKeySet.has(makePhotoUniqueKey(photo)) ? '取消选中' : '选中照片'"
+                    @click.stop="toggleBatchSelect(photo)"
+                  >
+                    {{ selectedKeySet.has(makePhotoUniqueKey(photo)) ? '✓' : '' }}
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                    :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                    @click.stop="handleToggleFavorite(photo)"
+                  >
+                    {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+                  </button>
+                </div>
+                <figcaption class="tpw-caption">
+                  <div class="tpw-meta-line">
+                    <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
+                      {{ photo.placeName }}
+                    </button>
+                    <time>{{ photo.visitedOn }}</time>
+                  </div>
+                  <p v-if="photo.caption" class="tpw-text">{{ photo.caption }}</p>
+                </figcaption>
+              </figure>
+            </div>
+          </article>
+        </div>
+
+        <!-- 五期新增：拼贴画廊视图 -->
+        <div v-else-if="layoutMode === 'collage'" class="tpw-collage-grid" aria-label="旅行照片拼贴画廊">
+          <figure
+            v-for="cell in collageCells"
+            :key="`${cell.photo.placeId}-${cell.photo.id}`"
+            class="tpw-item glass-chip"
+            :class="`is-${cell.span}`"
+          >
+            <div class="tpw-img-wrap">
+              <button
+                type="button"
+                class="tpw-img-btn"
+                :aria-label="`查看 ${cell.photo.placeName} 的照片：${cell.photo.caption || '无注释'}`"
+                @click="batchMode ? toggleBatchSelect(cell.photo) : handlePhotoClick(cell.photo)"
+              >
+                <img :src="cell.photo.dataUrl" :alt="cell.photo.caption || cell.photo.placeName" loading="lazy" />
+                <span class="tpw-city-chip">{{ cell.photo.city }}</span>
+              </button>
+              <button
+                v-if="batchMode"
+                type="button"
+                class="tpw-fav-btn"
+                :class="{ 'is-fav': selectedKeySet.has(makePhotoUniqueKey(cell.photo)) }"
+                :aria-label="selectedKeySet.has(makePhotoUniqueKey(cell.photo)) ? '取消选中' : '选中照片'"
+                @click.stop="toggleBatchSelect(cell.photo)"
+              >
+                {{ selectedKeySet.has(makePhotoUniqueKey(cell.photo)) ? '✓' : '' }}
+              </button>
+              <button
+                v-else
+                type="button"
+                class="tpw-fav-btn"
+                :class="{ 'is-fav': isPhotoFavorited(cell.photo) }"
+                :aria-label="isPhotoFavorited(cell.photo) ? '取消星标照片' : '星标珍藏照片'"
+                @click.stop="handleToggleFavorite(cell.photo)"
+              >
+                {{ isPhotoFavorited(cell.photo) ? '★' : '☆' }}
+              </button>
+            </div>
+            <figcaption class="tpw-caption">
+              <div class="tpw-meta-line">
+                <button type="button" class="tpw-place-tag" @click="handlePlaceClick(cell.photo.placeId)">
+                  {{ cell.photo.placeName }}
+                </button>
+                <time>{{ cell.photo.visitedOn }}</time>
+              </div>
+              <p v-if="cell.photo.caption || cell.photo.noteExcerpt" class="tpw-text">
+                {{ cell.photo.caption || cell.photo.noteExcerpt }}
+              </p>
+            </figcaption>
+          </figure>
         </div>
 
         <!-- 网格 / 拍立得视图 -->
@@ -953,6 +1189,27 @@ onBeforeUnmount(() => {
 }
 .tpw-card :is(button, select, input, [tabindex]):focus-visible {
   outline: 2px solid var(--accent-pink, #f472b6); outline-offset: 2px;
+}
+.tpw-v5-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tpw-v5-summary { font-size: 0.76rem; color: var(--text-dim); }
+.tpw-story-chapters { display: flex; flex-direction: column; gap: 14px; }
+.tpw-chapter-card { padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
+.tpw-chapter-header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.tpw-chapter-cover { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+.tpw-chapter-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.tpw-chapter-meta strong { color: var(--text-strong); font-size: 0.92rem; }
+.tpw-collage-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); grid-auto-flow: dense; gap: 12px;
+}
+.tpw-collage-grid .tpw-item.is-hero { grid-column: span 2; grid-row: span 2; }
+.tpw-collage-grid .tpw-item.is-wide { grid-column: span 2; }
+.tpw-collage-grid .tpw-item.is-tall { grid-row: span 2; }
+@media (max-width: 640px) {
+  .tpw-collage-grid .tpw-item.is-hero,
+  .tpw-collage-grid .tpw-item.is-wide { grid-column: span 1; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

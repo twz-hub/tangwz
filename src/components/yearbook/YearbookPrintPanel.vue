@@ -4,8 +4,13 @@ import type { YearbookRecord } from '@/lib/yearbook'
 import {
   auditYearbookPrintReadiness,
   buildPrintableYearbookHtml,
+  buildYearbookBleedCropConfig,
+  buildYearbookBookletImposition,
+  buildYearbookChapterSummaries,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
+  getYearbookPrintThemePreset,
+  YEARBOOK_PRINT_THEME_PRESETS,
   type YearbookColorMode,
   type YearbookColumnLayout,
   type YearbookCoverStyle,
@@ -15,6 +20,7 @@ import {
   type YearbookPhotoLayout,
   type YearbookPrintConfig,
   type YearbookPrintOrientation,
+  type YearbookPrintThemePresetId,
 } from '@/lib/yearbook-print'
 
 const props = defineProps<{
@@ -33,10 +39,37 @@ const emit = defineEmits<{
 
 const config = ref<YearbookPrintConfig>({ ...DEFAULT_YEARBOOK_PRINT_CONFIG })
 const copyHint = ref('')
+const selectedThemeId = ref<YearbookPrintThemePresetId>('classic-warm')
+const showBookletSummary = ref(false)
 
 const readiness = computed(() =>
   auditYearbookPrintReadiness(props.records, config.value),
 )
+
+const chapterSummaries = computed(() =>
+  buildYearbookChapterSummaries(props.records, config.value),
+)
+
+const bookletSheets = computed(() =>
+  buildYearbookBookletImposition(readiness.value.estimate.estimatedPages),
+)
+
+const bleedCropConfig = computed(() =>
+  buildYearbookBleedCropConfig(config.value),
+)
+
+function applyThemePreset(id: YearbookPrintThemePresetId): void {
+  selectedThemeId.value = id
+  const preset = getYearbookPrintThemePreset(id)
+  config.value = {
+    ...config.value,
+    colorMode: preset.colorMode,
+    coverStyle: preset.coverStyle,
+    fontScale: preset.fontScale,
+    marginPreset: preset.marginPreset,
+    includeBleedMarks: preset.includeBleedMarks,
+  }
+}
 
 const customHtml = computed(() => {
   if (!props.records.length) return ''
@@ -167,10 +200,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 </script>
 
 <template>
-  <section class="ybp-panel glass" aria-label="年鉴打印三期工作台">
+  <section class="ybp-panel glass" aria-label="年鉴打印四期工作台">
     <header class="ybp-head">
       <div>
-        <span class="ybp-kicker">PRINT STUDIO V3 · 印前装帧与版式</span>
+        <span class="ybp-kicker">PRINT STUDIO V4 · 印前装帧与版式</span>
         <h4>年鉴打印工作台</h4>
       </div>
       <div class="ybp-presets" role="group" aria-label="快速装帧预设">
@@ -258,6 +291,19 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
           <option v-for="cl in COLUMN_LAYOUTS" :key="cl.key" :value="cl.key">{{ cl.label }}</option>
         </select>
       </label>
+
+      <label class="ybp-field">
+        <span>主题预设</span>
+        <select
+          :value="selectedThemeId"
+          aria-label="打印主题预设"
+          @change="applyThemePreset(($event.target as HTMLSelectElement).value as YearbookPrintThemePresetId)"
+        >
+          <option v-for="tp in YEARBOOK_PRINT_THEME_PRESETS" :key="tp.id" :value="tp.id">
+            {{ tp.label }}
+          </option>
+        </select>
+      </label>
     </div>
 
     <!-- 装帧开关与题记 -->
@@ -282,6 +328,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
         <input v-model="config.includeBleedMarks" type="checkbox" />
         <span>裁切出血参考线</span>
       </label>
+      <label class="ybp-check">
+        <input v-model="showBookletSummary" type="checkbox" />
+        <span>拼版与章节概览</span>
+      </label>
       <input
         v-model="config.headerFooterNote"
         type="text"
@@ -290,6 +340,16 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
         placeholder="可选：封面扉页寄语或藏书题记…"
         aria-label="封面扉页寄语"
       />
+    </div>
+
+    <div v-if="showBookletSummary" class="ybp-v4-summary glass-chip" aria-label="拼版与章节概览">
+      <span>共 {{ chapterSummaries.length }} 个月份章节</span>
+      <span>·</span>
+      <span>骑马钉对开 {{ bookletSheets.length }} 张（{{ bookletSheets.length * 4 }} 页位）</span>
+      <span>·</span>
+      <span>
+        {{ bleedCropConfig.enabled ? `出血 ${bleedCropConfig.bleedMm}mm / 裁切线 ${bleedCropConfig.cropMarkLengthMm}mm` : `安全边距 ${bleedCropConfig.safeMarginMm}mm` }}
+      </span>
     </div>
 
     <!-- 印前检查提示与快捷动作 -->
@@ -394,6 +454,17 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   font-size: 0.78rem;
   color: var(--text-normal);
   cursor: pointer;
+}
+.ybp-v4-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.76rem;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
 }
 .ybp-audits {
   list-style: none;

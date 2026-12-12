@@ -4,12 +4,15 @@ import type { CoupleTodo } from '@/lib/api'
 import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
 import {
   buildFocusDaySummary,
+  buildMonthAgendaList,
   buildTodosCalendarMonth,
   buildTodosCalendarWeek,
   computeCalendarStreakSummary,
+  computeHeatmapIntensity,
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
   getDayAgenda,
+  groupCalendarTodosSmart,
   stepDateKey,
   stepYearMonth,
   toLocalDateKey,
@@ -44,7 +47,7 @@ const initialDate = new Date(props.nowMs ?? Date.now())
 
 const currentYear = ref(initialDate.getFullYear())
 const currentMonth = ref(initialDate.getMonth() + 1)
-const calendarMode = ref<'month' | 'week'>('month')
+const calendarMode = ref<'month' | 'week' | 'agenda'>('month')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const filterStatus = ref<'all' | 'pending' | 'done'>('all')
 const includeUnscheduledByCreated = ref(true)
@@ -78,6 +81,19 @@ const weekModel = computed(() =>
 const streakSummary = computed(() =>
   computeCalendarStreakSummary(monthModel.value),
 )
+
+const monthAgendaList = computed(() =>
+  buildMonthAgendaList(monthModel.value),
+)
+
+const smartGroups = computed(() =>
+  groupCalendarTodosSmart(monthModel.value, effectiveNowMs.value),
+)
+
+const monthCompletionPct = computed(() => {
+  const total = monthModel.value.summary.pendingInMonth + monthModel.value.summary.doneInMonth
+  return total > 0 ? Math.round((monthModel.value.summary.doneInMonth / total) * 100) : 0
+})
 
 const visibleGridCells = computed<CalendarDayCell[]>(() =>
   calendarMode.value === 'week' ? weekModel.value.days : monthModel.value.cells,
@@ -296,6 +312,14 @@ function priorityLabel(p: TodoPriority): string {
           >
             周视图
           </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="calendarMode === 'agenda'"
+            @click="calendarMode = 'agenda'"
+          >
+            日程流
+          </button>
         </div>
       </div>
 
@@ -396,6 +420,12 @@ function priorityLabel(p: TodoPriority): string {
         最长连胜 <b>{{ streakSummary.longestActiveStreak }}</b> 天
       </span>
       <span class="cal-stat-chip glass-chip">
+        完成率 <b>{{ monthCompletionPct }}%</b>
+      </span>
+      <span v-if="smartGroups.upcoming.length > 0" class="cal-stat-chip glass-chip">
+        近7日待办 <b>{{ smartGroups.upcoming.length }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
         {{ focusDaySummary.recommendedAction }}
       </span>
       <span v-if="calendarMode === 'week'" class="cal-stat-chip glass-chip">
@@ -406,6 +436,45 @@ function priorityLabel(p: TodoPriority): string {
     <!-- 主体：左/上 日历网格 + 右/下 选中日期日程栏 -->
     <div class="cal-body">
       <div class="cal-grid-wrap">
+        <template v-if="calendarMode === 'agenda'">
+          <div class="cal-agenda-stream" aria-label="月度日程流">
+            <div v-if="monthAgendaList.length === 0" class="cal-empty">
+              本月暂无排期或打卡记录
+            </div>
+            <button
+              v-for="day in monthAgendaList"
+              :key="day.dateKey"
+              type="button"
+              class="cal-stream-row"
+              :class="{ 'is-selected': selectedDayCell?.dateKey === day.dateKey, 'is-today': day.isToday }"
+              @click="selectedDateKey = day.dateKey"
+            >
+              <div class="cal-stream-head">
+                <span class="cal-day-num">{{ day.dateKey }}</span>
+                <span v-if="day.isToday" class="cal-today-tag">今</span>
+                <span class="cal-agenda-meta">
+                  完成 {{ day.doneCount }}/{{ day.pendingCount + day.doneCount }}
+                </span>
+                <span v-if="day.habitCheckins.length > 0" class="cal-habit-star">
+                  ✨{{ day.habitCheckins.length }}
+                </span>
+              </div>
+              <div class="cal-stream-items">
+                <span
+                  v-for="item in day.items.slice(0, 3)"
+                  :key="item.id"
+                  class="cal-preview-line"
+                  :class="{ 'is-done': item.done, 'is-urgent': !item.done && (item.isOverdue || item.priority === 'high') }"
+                >
+                  {{ item.done ? '✓' : '○' }} {{ item.content }}
+                </span>
+                <span v-if="day.items.length > 3" class="cal-preview-more">+{{ day.items.length - 3 }} 项</span>
+              </div>
+            </button>
+          </div>
+        </template>
+
+        <template v-else>
         <div class="cal-weekdays" aria-hidden="true">
           <span v-for="w in WEEKDAY_HEADERS" :key="w" class="cal-weekday">{{ w }}</span>
         </div>
@@ -423,6 +492,7 @@ function priorityLabel(p: TodoPriority): string {
             role="gridcell"
             class="cal-cell"
             :data-workload="cell.workloadLevel"
+            :data-heatmap="computeHeatmapIntensity(cell).level"
             :class="{
               'is-outside': !cell.inCurrentMonth,
               'is-today': cell.isToday,
@@ -489,6 +559,7 @@ function priorityLabel(p: TodoPriority): string {
             </div>
           </button>
         </div>
+        </template>
       </div>
 
       <!-- 选中日期详情与日程侧栏 -->
@@ -683,6 +754,17 @@ function priorityLabel(p: TodoPriority): string {
 .cal-grid.is-week .cal-cell { min-height: 120px; }
 .cal-cell[data-workload='moderate'] { background: rgba(129, 140, 248, 0.06); }
 .cal-cell[data-workload='heavy'], .cal-cell[data-workload='overload'] { background: rgba(244, 114, 182, 0.09); }
+.cal-cell[data-heatmap='3'] { box-shadow: inset 0 -2px 0 rgba(52, 211, 153, 0.35); }
+.cal-cell[data-heatmap='4'] { box-shadow: inset 0 -2px 0 rgba(52, 211, 153, 0.65); }
+.cal-agenda-stream { display: grid; gap: 8px; max-height: 460px; overflow-y: auto; }
+.cal-stream-row {
+  width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02); color: var(--text-normal); text-align: left;
+  display: grid; gap: 4px; cursor: pointer;
+}
+.cal-stream-row.is-selected { outline: 2px solid #f472b6; background: rgba(244, 114, 182, 0.12); }
+.cal-stream-head { display: flex; align-items: center; gap: 8px; }
+.cal-stream-items { display: grid; gap: 2px; }
 .cal-cell.is-outside { opacity: 0.42; }
 .cal-cell.is-today { border-color: rgba(244, 114, 182, 0.55); background: rgba(244, 114, 182, 0.08); }
 .cal-cell.is-selected { outline: 2px solid #f472b6; background: rgba(244, 114, 182, 0.14); }

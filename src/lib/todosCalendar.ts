@@ -649,3 +649,118 @@ export function buildFocusDaySummary(cell: CalendarDayCell | null): FocusDaySumm
   }
 }
 
+// --- Todos 日历四期 (Todos Calendar v4) ---
+
+export type CalendarHeatmapLevel = 0 | 1 | 2 | 3 | 4
+
+export interface CalendarHeatmapIntensity {
+  level: CalendarHeatmapLevel
+  completionRatePct: number
+  activityScore: number
+}
+
+export interface CalendarAgendaDay {
+  dateKey: string
+  dayOfMonth: number
+  isToday: boolean
+  isWeekend: boolean
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  items: CalendarTodoItem[]
+  habitCheckins: string[]
+  heatmap: CalendarHeatmapIntensity
+}
+
+export interface CalendarSmartGroups {
+  overdue: CalendarTodoItem[]
+  today: CalendarTodoItem[]
+  upcoming: CalendarTodoItem[]
+  later: CalendarTodoItem[]
+}
+
+/**
+ * 四期新增：计算单日完成率与活跃度热力等级（0-4）。
+ */
+export function computeHeatmapIntensity(
+  cell: Pick<CalendarDayCell, 'pendingCount' | 'doneCount' | 'habitCheckins'>,
+): CalendarHeatmapIntensity {
+  const total = cell.pendingCount + cell.doneCount
+  const completionRatePct = total > 0 ? Math.round((cell.doneCount / total) * 100) : 0
+  const activityScore = cell.doneCount * 2 + cell.habitCheckins.length * 2 + cell.pendingCount
+
+  let level: CalendarHeatmapLevel = 0
+  if (activityScore === 0) level = 0
+  else if (activityScore <= 2) level = 1
+  else if (activityScore <= 4) level = 2
+  else if (activityScore <= 7) level = 3
+  else level = 4
+
+  return {
+    level,
+    completionRatePct,
+    activityScore,
+  }
+}
+
+/**
+ * 四期新增：将月历模型投影为按时间顺序排列的活跃日程列表（仅包含有事项或习惯打卡的日期）。
+ */
+export function buildMonthAgendaList(
+  monthModel: CalendarMonthModel,
+  includeOutsideMonth = false,
+): CalendarAgendaDay[] {
+  const result: CalendarAgendaDay[] = []
+  for (const cell of monthModel.cells) {
+    if (!includeOutsideMonth && !cell.inCurrentMonth) continue
+    if (cell.items.length === 0 && cell.habitCheckins.length === 0) continue
+    result.push({
+      dateKey: cell.dateKey,
+      dayOfMonth: cell.dayOfMonth,
+      isToday: cell.isToday,
+      isWeekend: cell.isWeekend,
+      pendingCount: cell.pendingCount,
+      doneCount: cell.doneCount,
+      overdueCount: cell.overdueCount,
+      items: cell.items,
+      habitCheckins: cell.habitCheckins,
+      heatmap: computeHeatmapIntensity(cell),
+    })
+  }
+  return result
+}
+
+/**
+ * 四期新增：按逾期、今日、未来 7 天（即将到来）与更晚对当月未完成待办进行智能分组。
+ */
+export function groupCalendarTodosSmart(
+  monthModel: CalendarMonthModel,
+  nowMs = Date.now(),
+): CalendarSmartGroups {
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+  const upcomingEndKey = todayKey ? stepDateKey(todayKey, 7) : ''
+
+  const overdue: CalendarTodoItem[] = []
+  const today: CalendarTodoItem[] = []
+  const upcoming: CalendarTodoItem[] = []
+  const later: CalendarTodoItem[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.isOverdue || (todayKey && item.dateKey < todayKey)) {
+        overdue.push(item)
+      } else if (todayKey && item.dateKey === todayKey) {
+        today.push(item)
+      } else if (upcomingEndKey && item.dateKey <= upcomingEndKey) {
+        upcoming.push(item)
+      } else {
+        later.push(item)
+      }
+    }
+  }
+
+  return { overdue, today, upcoming, later }
+}
+

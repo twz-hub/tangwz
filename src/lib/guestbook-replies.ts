@@ -829,3 +829,70 @@ export function summarizeThreadParticipants(
   )
 }
 
+// --- 留言楼中楼五期 (Guestbook Nested v5) ---
+
+export type ThreadActivityLevel = 'quiet' | 'warm' | 'hot'
+
+export interface ThreadActivityBadge {
+  level: ThreadActivityLevel
+  label: string
+}
+
+/**
+ * 根据楼中楼对话分析结果计算活跃度徽章等级。
+ */
+export function computeThreadActivityBadge(
+  analytics: Pick<ThreadAnalyticsReport, 'heatScore' | 'totalReplies'>,
+): ThreadActivityBadge {
+  if (analytics.heatScore >= 80 || analytics.totalReplies >= 6) {
+    return { level: 'hot', label: '🔥 热议中' }
+  }
+  if (analytics.heatScore >= 30 || analytics.totalReplies >= 3) {
+    return { level: 'warm', label: '✨ 活跃' }
+  }
+  return { level: 'quiet', label: '💬 讨论' }
+}
+
+export interface NodeMentionChainInfo {
+  isOp: boolean
+  isReplyToOp: boolean
+  mentions: string[]
+}
+
+/**
+ * 提取单个楼层节点的楼主身份、是否回复楼主及正文 @提及列表。
+ */
+export function extractNodeMentionChain(
+  node: Pick<GuestbookReplyMeta, 'message' | 'replyToNickname'>,
+  rootAuthor: string,
+): NodeMentionChainInfo {
+  const normalizedRoot = normalizeNickname(rootAuthor)
+  const author = normalizeNickname(node.message.nickname)
+  return {
+    isOp: author === normalizedRoot,
+    isReplyToOp: Boolean(node.replyToNickname && normalizeNickname(node.replyToNickname) === normalizedRoot),
+    mentions: extractThreadMentions(node.message.content),
+  }
+}
+
+/**
+ * 生成单行楼中楼智能摘要，用于工具栏提示或紧凑视图。
+ */
+export function buildSmartThreadDigest(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): string {
+  const summary = summarizeGuestbookThread(messages, rootId)
+  if (summary.totalReplies === 0) return '暂无回复'
+  const analytics = analyzeThreadConversation(messages, rootId)
+  const parts = [
+    `${summary.participantCount} 人参与`,
+    `${summary.totalReplies} 条回复`,
+    `最高 L${summary.maxDepth}`,
+  ]
+  if (analytics.opReplyCount > 0) {
+    parts.push(`楼主回应 ${analytics.opResponseRatePct}%`)
+  }
+  return parts.join(' · ')
+}
+

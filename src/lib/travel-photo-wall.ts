@@ -761,3 +761,218 @@ export function applyBatchCaptionAndTags(
     }
   })
 }
+
+export interface TravelPhotoStoryChapter {
+  id: string
+  title: string
+  summary: string
+  dateRange: { start: string; end: string }
+  cities: string[]
+  season: TravelSeasonKey
+  coverDataUrl: string
+  photoCount: number
+  tags: string[]
+  photos: TravelWallPhotoItem[]
+}
+
+export function buildTravelPhotoStoryChapters(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    groupBy?: 'city-month' | 'day'
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): TravelPhotoStoryChapter[] {
+  if (!items.length) return []
+  const groupBy = options.groupBy ?? 'city-month'
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const groups = new Map<string, TravelWallPhotoItem[]>()
+  for (const item of items) {
+    const key =
+      groupBy === 'day'
+        ? `${item.visitedOn || '未知日期'}::${item.city || '未知城市'}`
+        : `${item.month || item.year || '未知'}::${item.city || '未知城市'}`
+    const list = groups.get(key)
+    if (list) list.push(item)
+    else groups.set(key, [item])
+  }
+
+  const chapters: TravelPhotoStoryChapter[] = []
+  for (const [key, list] of groups.entries()) {
+    const sorted = [...list].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const first = sorted[0]!
+    const cover =
+      sorted.find((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id)) ??
+      sorted.find((p) => Boolean(p.caption.trim())) ??
+      first
+    const dates = sorted.map((p) => p.visitedOn).filter(Boolean).sort()
+    const start = dates[0] ?? ''
+    const end = dates[dates.length - 1] ?? start
+    const cities = [...new Set(sorted.map((p) => p.city).filter(Boolean))]
+    const tags = [...new Set(sorted.flatMap((p) => p.tags ?? []))].slice(0, 5)
+    const placeNames = [...new Set(sorted.map((p) => p.placeName).filter(Boolean))]
+    const season = first.season ?? inferPhotoSeason(first.visitedOn)
+    const title =
+      groupBy === 'day'
+        ? `${first.visitedOn} · ${first.city}`
+        : `${first.city} · ${TRAVEL_SEASON_LABELS[season]}章节`
+    const summary = `走过 ${placeNames.slice(0, 3).join('、')}${placeNames.length > 3 ? ` 等 ${placeNames.length} 处` : ''}，收录 ${sorted.length} 张瞬间`
+
+    chapters.push({
+      id: `chapter:${key}`,
+      title,
+      summary,
+      dateRange: { start, end },
+      cities,
+      season,
+      coverDataUrl: cover.dataUrl,
+      photoCount: sorted.length,
+      tags,
+      photos: sorted,
+    })
+  }
+
+  return chapters.sort((a, b) => b.dateRange.end.localeCompare(a.dateRange.end))
+}
+
+export type TravelPhotoCollageSpan = 'hero' | 'wide' | 'tall' | 'normal'
+
+export interface TravelPhotoCollageCell {
+  photo: TravelWallPhotoItem
+  span: TravelPhotoCollageSpan
+  order: number
+}
+
+export function computeTravelPhotoCollageLayout(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelPhotoCollageCell[] {
+  if (!items.length) return []
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+
+  return items.map((photo, index) => {
+    const isFav = favSet.has(makePhotoUniqueKey(photo)) || favSet.has(photo.id)
+    let span: TravelPhotoCollageSpan = 'normal'
+    if (index === 0 || (isFav && index % 5 === 0)) {
+      span = 'hero'
+    } else if (photo.caption.trim().length >= 16 && index % 4 === 2) {
+      span = 'wide'
+    } else if (index % 6 === 3) {
+      span = 'tall'
+    }
+    return { photo, span, order: index }
+  })
+}
+
+export interface TravelPhotoMetadataSummary {
+  total: number
+  captionedCount: number
+  taggedCount: number
+  favoritedCount: number
+  captionRate: number
+  uniquePlaces: number
+  dateSpan: { start: string; end: string }
+}
+
+export function summarizeTravelPhotoMetadata(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelPhotoMetadataSummary {
+  if (!items.length) {
+    return {
+      total: 0,
+      captionedCount: 0,
+      taggedCount: 0,
+      favoritedCount: 0,
+      captionRate: 0,
+      uniquePlaces: 0,
+      dateSpan: { start: '', end: '' },
+    }
+  }
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+  let captionedCount = 0
+  let taggedCount = 0
+  let favoritedCount = 0
+  const placeIds = new Set<number>()
+  const dates: string[] = []
+
+  for (const item of items) {
+    if (item.caption.trim()) captionedCount += 1
+    if ((item.tags?.length ?? 0) > 0) taggedCount += 1
+    if (favSet.has(makePhotoUniqueKey(item)) || favSet.has(item.id)) favoritedCount += 1
+    placeIds.add(item.placeId)
+    if (item.visitedOn) dates.push(item.visitedOn)
+  }
+
+  dates.sort()
+  return {
+    total: items.length,
+    captionedCount,
+    taggedCount,
+    favoritedCount,
+    captionRate: Math.round((captionedCount / items.length) * 100),
+    uniquePlaces: placeIds.size,
+    dateSpan: {
+      start: dates[0] ?? '',
+      end: dates[dates.length - 1] ?? '',
+    },
+  }
+}
+
+export interface TravelPhotoExportManifest {
+  version: 5
+  exportedAt: string
+  count: number
+  cities: string[]
+  dateSpan: { start: string; end: string }
+  items: Array<{
+    key: string
+    placeId: number
+    placeName: string
+    city: string
+    visitedOn: string
+    author: string
+    caption: string
+    tags: string[]
+    dataUrl?: string
+  }>
+}
+
+export function buildTravelPhotoExportManifest(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    includeDataUrls?: boolean
+    exportedAt?: string
+  } = {},
+): TravelPhotoExportManifest {
+  const includeDataUrls = options.includeDataUrls ?? false
+  const cities = [...new Set(items.map((p) => p.city).filter(Boolean))]
+  const dates = items.map((p) => p.visitedOn).filter(Boolean).sort()
+
+  return {
+    version: 5,
+    exportedAt: options.exportedAt ?? new Date().toISOString(),
+    count: items.length,
+    cities,
+    dateSpan: {
+      start: dates[0] ?? '',
+      end: dates[dates.length - 1] ?? '',
+    },
+    items: items.map((p) => ({
+      key: makePhotoUniqueKey(p),
+      placeId: p.placeId,
+      placeName: p.placeName,
+      city: p.city,
+      visitedOn: p.visitedOn,
+      author: p.author,
+      caption: p.caption,
+      tags: [...(p.tags ?? [])],
+      ...(includeDataUrls ? { dataUrl: p.dataUrl } : {}),
+    })),
+  }
+}

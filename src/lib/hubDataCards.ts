@@ -49,6 +49,29 @@ export interface SiteVitalityIndex {
 
 export type HubViewMode = 'detailed' | 'compact'
 
+export type HubLayoutPreset = 'balanced' | 'focus-love' | 'focus-content' | 'compact-pin'
+
+export interface HubLayoutPresetSpec {
+  id: HubLayoutPreset
+  label: string
+  category: HubCardCategory
+  viewMode: HubViewMode
+  preferredOrder: HubDataMetricCard['id'][]
+}
+
+export interface HubCrossCardTrendSummary {
+  totalSparkPoints: number
+  positiveTrendCount: number
+  peakCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export interface HubProgressRingMetrics {
+  pct: number
+  circumference: number
+  dashOffset: number
+}
+
 export interface HubMilestoneItem {
   id: string
   label: string
@@ -395,4 +418,103 @@ export function exportHubDataJson(
     null,
     2,
   )
+}
+
+export const HUB_LAYOUT_PRESETS: HubLayoutPresetSpec[] = [
+  {
+    id: 'balanced',
+    label: '均衡全景',
+    category: 'all',
+    viewMode: 'detailed',
+    preferredOrder: ['days', 'posts', 'guestbook', 'couple', 'devices', 'habits'],
+  },
+  {
+    id: 'focus-love',
+    label: '双人纪念',
+    category: 'love',
+    viewMode: 'detailed',
+    preferredOrder: ['days', 'couple', 'posts', 'guestbook', 'devices', 'habits'],
+  },
+  {
+    id: 'focus-content',
+    label: '内容脉冲',
+    category: 'content',
+    viewMode: 'detailed',
+    preferredOrder: ['posts', 'guestbook', 'days', 'couple', 'devices', 'habits'],
+  },
+  {
+    id: 'compact-pin',
+    label: '极简看板',
+    category: 'all',
+    viewMode: 'compact',
+    preferredOrder: ['days', 'devices', 'habits', 'posts', 'guestbook', 'couple'],
+  },
+]
+
+export function applyHubLayoutPreset(
+  cards: readonly HubDataMetricCard[],
+  preset: HubLayoutPreset,
+  pinnedIds: readonly string[] = [],
+): HubDataMetricCard[] {
+  const spec = HUB_LAYOUT_PRESETS.find((p) => p.id === preset) ?? HUB_LAYOUT_PRESETS[0]!
+  const orderMap = new Map<string, number>(spec.preferredOrder.map((id, idx) => [id, idx]))
+  const pinnedSet = new Set(pinnedIds)
+
+  const filtered = cards.filter((c) => spec.category === 'all' || c.category === spec.category)
+  return [...filtered].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+    const aOrd = orderMap.get(a.id) ?? 99
+    const bOrd = orderMap.get(b.id) ?? 99
+    return aOrd - bOrd
+  })
+}
+
+export function computeCrossCardTrendDelta(
+  cards: readonly HubDataMetricCard[],
+): HubCrossCardTrendSummary {
+  let totalSparkPoints = 0
+  let positiveTrendCount = 0
+  let peakCardId: HubDataMetricCard['id'] | null = null
+  let peakSlope = -Infinity
+
+  for (const card of cards) {
+    const pts = card.sparkline ?? []
+    totalSparkPoints += pts.length
+    if (card.trendDelta && (card.trendDelta.includes('+') || card.trendDelta.includes('%'))) {
+      positiveTrendCount += 1
+    }
+    if (pts.length >= 2) {
+      const slope = (pts[pts.length - 1] ?? 0) - (pts[0] ?? 0)
+      if (slope > peakSlope) {
+        peakSlope = slope
+        peakCardId = card.id
+      }
+    }
+  }
+
+  const summaryLabel =
+    positiveTrendCount > 0 ? `${positiveTrendCount} 项指标上行` : '全站指标平稳'
+
+  return {
+    totalSparkPoints,
+    positiveTrendCount,
+    peakCardId,
+    summaryLabel,
+  }
+}
+
+export function normalizeProgressRing(
+  value: number,
+  max = 100,
+  radius = 6,
+): HubProgressRingMetrics {
+  const safeMax = max > 0 && Number.isFinite(max) ? max : 100
+  const safeVal = Number.isFinite(value) ? value : 0
+  const pct = Math.max(0, Math.min(100, Math.round((safeVal / safeMax) * 100)))
+  const safeRadius = Math.max(2, radius)
+  const circumference = Number((2 * Math.PI * safeRadius).toFixed(2))
+  const dashOffset = Number((circumference * (1 - pct / 100)).toFixed(2))
+  return { pct, circumference, dashOffset }
 }

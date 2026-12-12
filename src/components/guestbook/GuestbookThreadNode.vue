@@ -5,8 +5,10 @@ import { safeStorage } from '@/utils'
 import {
   analyzeThreadConversation,
   buildGuestbookThreadTree,
+  buildSmartThreadDigest,
   buildThreadMarkdownTranscript,
   collapseAllDeepBranches,
+  computeThreadActivityBadge,
   expandAllBranches,
   extractReplyTargetContext,
   flattenThreadReplies,
@@ -111,6 +113,14 @@ const threadAnalytics = computed(() =>
 
 const participantStats = computed(() =>
   summarizeThreadParticipants(combinedMessages.value, props.rootMessage.id),
+)
+
+const activityBadge = computed(() =>
+  computeThreadActivityBadge(threadAnalytics.value),
+)
+
+const smartDigest = computed(() =>
+  buildSmartThreadDigest(combinedMessages.value, props.rootMessage.id),
 )
 
 const hasCollapsedBranches = computed(() => collapsedBranchIds.value.size > 0)
@@ -258,6 +268,9 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
     <!-- 顶部楼中楼统计与工具栏 -->
     <div class="gb-thread-toolbar">
       <div class="gb-thread-stats">
+        <span class="gb-stat-badge" :class="`is-heat-${activityBadge.level}`" :title="smartDigest">
+          {{ activityBadge.label }}
+        </span>
         <span class="gb-stat-pill">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
@@ -401,6 +414,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <div class="gb-reply-head">
           <div class="gb-reply-author-wrap">
             <span class="gb-floor-badge" :title="`第 ${node.floorNumber} 楼`">#{{ node.floorNumber }}F</span>
+            <span v-if="node.depth >= 2" class="gb-floor-badge">L{{ node.depth }}</span>
             <span class="gb-reply-author">{{ node.message.nickname.trim() || '匿名' }}</span>
             <span v-if="(node.message.nickname.trim() || '匿名') === rootAuthor" class="gb-op-tag">楼主</span>
             <span v-if="threadAnalytics.hotBranchRootId === node.message.id && threadAnalytics.hotBranchReplyCount >= 2" class="gb-stat-badge">
@@ -572,6 +586,18 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   color: #c4b5fd;
   background: rgba(139, 92, 246, 0.16);
   border: 1px solid rgba(167, 139, 250, 0.32);
+}
+
+.gb-stat-badge.is-heat-hot {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.gb-stat-badge.is-heat-warm {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.36);
 }
 
 .gb-stat-badge.is-op,
