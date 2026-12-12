@@ -57,6 +57,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
+    '@/components/NestCatInteractionCards.vue': { default: {} },
     '@/components/NestDecorationShop.vue': { default: {} },
     '@/components/NestAchievementWall.vue': { default: {} },
     '@/components/NestCatStatus.vue': { default: {} },

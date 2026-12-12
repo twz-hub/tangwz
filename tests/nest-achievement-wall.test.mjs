@@ -7,6 +7,7 @@ import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as achievementGuide from '../src/nest/visitor-achievement-guide.ts'
 
 const { createVisitorAchievementState: empty, applyVisitorAchievementEvent: apply, visitorAchievementBadges: badges, VISITOR_ACHIEVEMENT_OBJECTS: OBJECTS } = achievements
 const interact = object => ({ type: 'interaction', object })
@@ -27,6 +28,7 @@ vm.runInNewContext(compiled, {
   require(id) {
     if (id === 'vue') return vue
     if (id === '@/nest/visitor-achievements') return achievements
+    if (id === '@/nest/visitor-achievement-guide') return achievementGuide
     assert.fail(`Unexpected achievement wall dependency ${id}`)
   },
 })
@@ -73,7 +75,7 @@ function mountWall(initial = empty(), storageAvailable = true) {
   return { app, state, available, findAll, text, click }
 }
 
-test('wall renders no awards for an empty visitor state and shows a truthful local-only notice', () => {
+test('wall renders earned-only empty state and lets a new visitor view all suggestions', async () => {
   const wall = mountWall()
   try {
     assert.equal(wall.findAll('li').length, 0)
@@ -82,7 +84,13 @@ test('wall renders no awards for an empty visitor state and shows a truthful loc
     assert.match(wall.text(), /已获得 0 枚徽章/)
     assert.match(wall.text(), /进度保留在此浏览器本机/)
     assert.match(wall.text(), /还没有获得徽章/)
-    assert.equal(wall.findAll('button').length, 0)
+    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 6)
+    assert.equal(wall.findAll('h3').length, 6)
+    assert.match(wall.text(), /只根据现有本机进度生成/)
+    assert.doesNotMatch(wall.text(), /未获得/)
   } finally {
     wall.app.unmount()
   }
@@ -108,13 +116,14 @@ test('wall derives earned monochrome cards only from existing achievement badges
 test('category filters stay within earned badges and expose one pressed native button', async () => {
   const wall = mountWall(all())
   try {
-    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(wall.findAll('div').find(node => node.props.role === 'group' && node.props['aria-label'] === '选择徽章列表').children.filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(wall.findAll('div').find(node => node.props.role === 'group' && node.props['aria-label'] === '筛选已获得的徽章').children.filter(button => button.props['aria-pressed'] === true).length, 1)
     assert.equal(wall.findAll('li').length, 6)
     wall.click('物件互动')
     await vue.nextTick()
     assert.equal(wall.findAll('li').length, 3)
     assert.ok(wall.findAll('li').every(node => /初次摸摸|小窝探访者|小窝六景/.test(wall.text(node))))
-    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(wall.findAll('div').find(node => node.props.role === 'group' && node.props['aria-label'] === '筛选已获得的徽章').children.filter(button => button.props['aria-pressed'] === true).length, 1)
     wall.click('游戏与拍照')
     await vue.nextTick()
     assert.equal(wall.findAll('li').length, 3)

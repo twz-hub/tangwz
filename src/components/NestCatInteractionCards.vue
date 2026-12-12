@@ -1,0 +1,105 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { CAT_INTERACTION_CARDS, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+
+const props = withDefaults(defineProps<{
+  disabled?: boolean
+  visible?: boolean
+  sessionToken: number
+  sceneGeneration: number
+}>(), { disabled: false, visible: true })
+const emit = defineEmits<{
+  perform: [event: MouseEvent, action: CatInteractionAction, sessionToken: number, sceneGeneration: number]
+}>()
+const id = useId()
+const selection = ref<CatInteractionAction | null>(null)
+const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
+const composing = ref(false)
+const documentHidden = ref(false)
+let active = true
+
+function clearSelection(): void {
+  selection.value = null
+  composing.value = false
+}
+
+function acceptsClick(event: MouseEvent): boolean {
+  return active && props.visible && !props.disabled && !document.hidden && !composing.value
+    && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
+}
+
+function select(event: MouseEvent, action: unknown): void {
+  if (acceptsClick(event) && isCatInteractionAction(action)) selection.value = action
+}
+
+function perform(event: MouseEvent): void {
+  if (!acceptsClick(event) || !isCatInteractionAction(selection.value)) return
+  const action = selection.value
+  // Consume this confirmation before dispatch: a request never marks progress.
+  clearSelection()
+  emit('perform', event, action, props.sessionToken, props.sceneGeneration)
+}
+
+function guardKeyboard(event: KeyboardEvent): void {
+  const isComposing = composing.value || event.isComposing || event.keyCode === 229
+  if (isComposing) {
+    // Keep every composition key, including Escape/Tab, inside the panel.
+    event.stopPropagation()
+    if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') event.preventDefault()
+    return
+  }
+  // Outside IME composition, preserve native focus navigation and panel Escape.
+  if (event.key === 'Escape' || event.key === 'Tab') return
+  event.stopPropagation()
+}
+
+function visibilityChanged(): void {
+  documentHidden.value = document.hidden
+  if (documentHidden.value) clearSelection()
+}
+
+watch(() => [props.disabled, props.visible], () => {
+  if (props.disabled || !props.visible) clearSelection()
+}, { flush: 'sync' })
+watch(() => [props.sessionToken, props.sceneGeneration], clearSelection, { flush: 'sync' })
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  visibilityChanged()
+})
+onBeforeUnmount(() => {
+  active = false
+  clearSelection()
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
+</script>
+
+<template>
+  <section v-if="visible && !documentHidden" class="cat-interaction-cards" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-note`"
+    @keydown="guardKeyboard" @keyup="guardKeyboard" @focusout="composing = false"
+    @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
+    <h3 :id="`${id}-title`">陪麦麦玩一会儿</h3>
+    <p :id="`${id}-note`" class="note">先选卡片阅读说明，再点击开始。这里只请求互动，是否可用及完成进度以场景为准；不收集文字，也不保存或上传。</p>
+    <ul class="cards" role="list" aria-label="选择猫咪互动">
+      <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
+        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">{{ card.label }}</button>
+      </li>
+    </ul>
+    <p :id="`${id}-description`" class="description" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
+    <button v-if="selectedCard" type="button" data-cat-interaction-perform :disabled="disabled" :aria-describedby="`${id}-description`" @click="perform">{{ selectedCard.performLabel }}</button>
+  </section>
+</template>
+
+<style scoped>
+.cat-interaction-cards { min-width: 0; color: #f5f5ed; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+h3 { margin: 0; font-size: 1rem; }
+.note, .description { margin: 8px 0; color: #d3e0d8; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0; padding: 0; list-style: none; }
+button { box-sizing: border-box; width: 100%; min-width: 44px; min-height: 44px; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: inherit; font: inherit; white-space: normal; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; }
+button[aria-pressed="true"] { background: #ffffff20; border-color: #ffffffa0; }
+button:hover:not(:disabled) { background: #ffffff12; }
+button:active:not(:disabled) { background: #ffffff20; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
+</style>

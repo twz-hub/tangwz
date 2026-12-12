@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as THREE from 'three'
 import { createRoomFestivals } from '../src/nest/room-festivals.ts'
+import * as festivalGuide from '../src/nest/room-festival-guide.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
 import { batchStaticMeshes } from '../src/nest/batch-static.ts'
 
@@ -17,6 +18,10 @@ const script = compileScript(descriptor, { id: 'room-festivals-test', inlineTemp
 const compiled = ts.transpileModule(script.content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
+
+class TestMouseEvent {
+  constructor(type = 'click', isTrusted = true) { this.type = type; this.isTrusted = isTrusted }
+}
 
 function component(initialSelected = 'none', copies = 1) {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
@@ -49,9 +54,12 @@ function component(initialSelected = 'none', copies = 1) {
   vm.runInNewContext(compiled, {
     module,
     exports: module.exports,
+    MouseEvent: TestMouseEvent,
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
     require(id) {
-      assert.equal(id, 'vue')
-      return vue
+      if (id === 'vue') return vue
+      if (id === '@/nest/room-festival-guide') return festivalGuide
+      assert.fail(`Unexpected RoomFestivals dependency ${id}`)
     },
   })
   const events = []
@@ -265,18 +273,29 @@ test('actual Vue component renders accessible native choices and emits selected 
   assert.ok(c.all().filter(value => value.type === 'svg').every(value => value.props['aria-hidden'] === 'true'))
   assert.match(c.all().map(value => value.text).join(' '), /手动选择的小装饰，不代表真实节假日日历/)
 
-  initial[1].props.onClick({})
+  initial[1].props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.deepEqual(c.events, [], 'a theme preview does not change the parent selection')
+  assert.ok(c.all().some(value => value.props['data-room-festival-apply'] !== undefined))
+  assert.deepEqual(c.options().map(button => button.props['aria-pressed']), [true, false, false], 'controlled prop remains authoritative while previewing')
+  c.all().find(value => value.props['data-room-festival-apply'] !== undefined).props.onClick(new TestMouseEvent())
   await vue.nextTick()
   assert.deepEqual(c.events, ['spring'])
-  assert.deepEqual(c.options().map(button => button.props['aria-pressed']), [true, false, false], 'controlled prop remains authoritative')
   c.select('spring')
   assert.deepEqual(c.options().map(button => button.props['aria-pressed']), [false, true, false])
-  c.options()[2].props.onClick({})
+  c.options()[2].props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.deepEqual(c.events, ['spring'], 'winter remains a preview until explicit apply')
+  c.all().find(value => value.props['data-room-festival-apply'] !== undefined).props.onClick(new TestMouseEvent())
   await vue.nextTick()
   assert.deepEqual(c.events, ['spring', 'winter'])
   c.select('winter')
   assert.deepEqual(c.options().map(button => button.props['aria-pressed']), [false, false, true])
-  c.options()[0].props.onClick({})
+  c.options()[0].props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.deepEqual(c.events, ['spring', 'winter'])
+  c.all().find(value => value.props['data-room-festival-apply'] !== undefined).props.onClick(new TestMouseEvent())
+  await vue.nextTick()
   assert.deepEqual(c.events, ['spring', 'winter', 'none'])
   c.unmount()
 })

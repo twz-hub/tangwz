@@ -13,6 +13,7 @@ import * as greetings from '../src/nest/visitor-greetings.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as achievementGuide from '../src/nest/visitor-achievement-guide.ts'
 import * as bubbles from '../src/nest/voice-bubbles.ts'
 import * as rankings from '../src/nest/visitor-leaderboard.ts'
 import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
@@ -78,6 +79,7 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
+    '@/components/NestCatInteractionCards.vue': { default: {} },
     '@/components/NestDecorationShop.vue': { default: {} },
     '@/components/NestAchievementWall.vue': { default: {} },
     '@/components/NestCatStatus.vue': { default: {} },
@@ -89,6 +91,7 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
+    '@/nest/visitor-achievement-guide': achievementGuide,
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/lib/nest-object-discoveries': discoveries,

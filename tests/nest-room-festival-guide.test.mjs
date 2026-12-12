@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
+
+const filename = new URL('../src/components/NestRoomFestivals.vue', import.meta.url)
+const source = readFileSync(filename, 'utf8')
+const { descriptor, errors } = parse(source, { filename: filename.pathname })
+assert.deepEqual(errors, [])
+const script = compileScript(descriptor, { id: 'room-festival-guide-test' })
+const compiled = ts.transpileModule(script.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+class TestMouseEvent extends Event {
+  constructor(type = 'click', trusted = false) {
+    super(type)
+    if (trusted) Object.defineProperty(this, 'isTrusted', { value: true })
+  }
+}
+const trustedClick = () => new TestMouseEvent('click', true)
+
+function panel(initial = {}) {
+  const props = vue.reactive({ selected: 'none', disabled: false, visible: true, ...initial })
+  const events = []
+  const mounted = []
+  const cleanup = []
+  const listeners = new Map()
+  const document = {
+    hidden: false,
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+  }
+  const module = { exports: {} }
+  const imports = {
+    vue: {
+      ...vue,
+      useId: () => 'festival-test',
+      onMounted: callback => mounted.push(callback),
+      onBeforeUnmount: callback => cleanup.push(callback),
+    },
+    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide },
+  }
+  vm.runInNewContext(compiled, {
+    module,
+    exports: module.exports,
+    MouseEvent: TestMouseEvent,
+    document,
+    require(name) { assert.ok(Object.hasOwn(imports, name), name); return imports[name] },
+  })
+  const scope = vue.effectScope()
+  const result = scope.run(() => module.exports.default.setup(props, {
+    expose() {}, emit: (...args) => events.push(args),
+  }))
+  for (const callback of mounted) callback()
+  return {
+    props, result, events, mounted, cleanup, listeners, document,
+    unmount() { for (const callback of cleanup) callback(); scope.stop() },
+  }
+}
+
+function key(key, extra = {}) {
+  return { key, type: 'keydown', isComposing: false, keyCode: 0, stopped: false, prevented: false,
+    stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...extra }
+}
+
+function preview(component, id) {
+  component.result.selectPreview(trustedClick(), id)
+}
+
+test('guide provides fixed authored copy for only the existing motifs', () => {
+  assert.deepEqual(ROOM_FESTIVAL_GUIDE.map(option => option.id), ['none', 'spring', 'winter'])
+  assert.equal(new Set(ROOM_FESTIVAL_GUIDE.map(option => option.inspiration)).size, 3)
+  for (const option of ROOM_FESTIVAL_GUIDE) {
+    assert.ok(option.label.length && option.inspiration.length && option.preview.length)
+    assert.equal(roomFestivalGuide(option.id), option)
+  }
+  assert.equal(roomFestivalGuide('summer'), null)
+  assert.equal(roomFestivalCommitId('none', 'spring'), 'spring')
+  assert.equal(roomFestivalCommitId('spring', 'spring'), null)
+  assert.equal(roomFestivalCommitId('none', 'winter', true), null)
+  assert.equal(roomFestivalCommitId('none', 'invalid'), null)
+})
+
+test('setup previews copy but emits only when a trusted click explicitly applies it', () => {
+  const component = panel()
+  assert.equal(component.result.previewId.value, null)
+  assert.equal(component.result.displayedGuide().inspiration, ROOM_FESTIVAL_GUIDE[0].inspiration)
+
+  component.result.selectPreview(new TestMouseEvent('click', false), 'spring')
+  assert.equal(component.result.previewId.value, null, 'untrusted clicks are ignored')
+  preview(component, 'spring')
+  assert.equal(component.result.previewId.value, 'spring')
+  assert.equal(component.result.displayedGuide().inspiration, ROOM_FESTIVAL_GUIDE[1].inspiration)
+  assert.equal(component.result.displayedGuide().preview, ROOM_FESTIVAL_GUIDE[1].preview)
+  assert.deepEqual(component.events, [], 'selection remains parent-controlled before apply')
+  assert.equal(roomFestivalCommitId(component.props.selected, component.result.previewId.value), 'spring')
+
+  component.result.applyPreview(new TestMouseEvent('click', false))
+  assert.deepEqual(component.events, [])
+  component.result.applyPreview(trustedClick())
+  assert.deepEqual(component.events, [['select', 'spring']])
+  assert.equal(component.result.previewId.value, null)
+  component.props.selected = 'spring'
+  assert.equal(component.result.displayedGuide().id, 'spring')
+  component.unmount()
+})
+
+test('cancel and parent state changes clear preview without applying selection', async () => {
+  const component = panel()
+  preview(component, 'winter')
+  component.result.cancelPreview(new TestMouseEvent('click', false))
+  assert.equal(component.result.previewId.value, 'winter')
+  component.result.cancelPreview(trustedClick())
+  assert.equal(component.result.previewId.value, null)
+
+  preview(component, 'spring')
+  component.props.selected = 'winter'
+  await vue.nextTick()
+  assert.equal(component.result.previewId.value, null)
+  preview(component, 'spring')
+  component.props.disabled = true
+  await vue.nextTick()
+  assert.equal(component.result.previewId.value, null)
+  assert.equal(component.result.trustedClick(trustedClick()), false)
+  component.props.disabled = false
+  component.result.selectPreview(trustedClick(), 'spring')
+  component.props.visible = false
+  await vue.nextTick()
+  assert.equal(component.result.previewId.value, null)
+  assert.equal(component.result.trustedClick(trustedClick()), false)
+  assert.deepEqual(component.events, [])
+  component.unmount()
+})
+
+test('document hiding clears preview and rejects future hidden-document clicks', async () => {
+  const component = panel()
+  preview(component, 'spring')
+  assert.ok(component.listeners.has('visibilitychange'))
+  component.document.hidden = true
+  component.listeners.get('visibilitychange')()
+  assert.equal(component.result.previewId.value, null)
+  preview(component, 'winter')
+  assert.equal(component.result.previewId.value, null)
+  component.document.hidden = false
+  component.result.selectPreview(trustedClick(), 'winter')
+  assert.equal(component.result.previewId.value, 'winter')
+  component.unmount()
+  assert.equal(component.listeners.size, 0)
+  assert.equal(component.result.previewId.value, null)
+})
+
+test('Escape reaches parent without a preview, cancels local preview, guards IME and preserves native select keys', () => {
+  const component = panel()
+  let event = key('Escape')
+  component.result.guardKeyboard(event)
+  assert.equal(event.stopped, false)
+  assert.equal(event.prevented, false)
+
+  preview(component, 'spring')
+  event = key('Escape')
+  component.result.guardKeyboard(event)
+  assert.equal(event.stopped, true)
+  assert.equal(event.prevented, true)
+  assert.equal(component.result.previewId.value, null)
+  const keyup = key('Escape', { type: 'keyup' })
+  component.result.guardKeyboard(keyup)
+  assert.equal(keyup.stopped, true, 'paired keyup stays with the local cancellation')
+
+  event = key('ArrowDown', { target: { closest: selector => selector === 'select' } })
+  component.result.guardKeyboard(event)
+  assert.equal(event.stopped, false, 'native select navigation is not absorbed')
+
+  event = key('Enter', { isComposing: true })
+  component.result.guardKeyboard(event)
+  assert.equal(event.stopped, true)
+  assert.equal(event.prevented, true)
+  component.result.composing.value = true
+  component.result.selectPreview(trustedClick(), 'winter')
+  assert.equal(component.result.previewId.value, null)
+  component.result.composing.value = false
+  component.result.selectPreview(trustedClick(), 'winter')
+  assert.equal(component.result.previewId.value, 'winter')
+  component.unmount()
+})
+
+test('template compiles, retains selected/select API, and stays text-only and side-effect free', () => {
+  const compiledTemplate = compileTemplate({
+    source: descriptor.template.content,
+    filename: filename.pathname,
+    id: 'room-festival-guide-test',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(compiledTemplate.errors, [])
+  assert.match(descriptor.template.content, /:aria-pressed="props\.selected === option\.id"/)
+  assert.match(source, /emit\('select', selected\)/)
+  assert.match(source, /data-room-festival-preview/)
+  assert.match(source, /data-room-festival-apply/)
+  assert.match(source, /data-room-festival-cancel/)
+  assert.doesNotMatch(source, /<img|<canvas|<video|<select|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
+})

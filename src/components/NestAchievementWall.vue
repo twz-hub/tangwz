@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
+import { visitorAchievementGoals } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
 const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
+const selectedView = ref<'earned' | 'goals'>('earned')
 const earnedBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => badge.unlocked))
-const earnedCategories = computed(() => [...new Set(earnedBadges.value.map(badge => badge.category))])
+const goalBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => !badge.unlocked))
+const goals = computed(() => visitorAchievementGoals(props.state))
+const categories = computed(() => [...new Set((selectedView.value === 'earned' ? earnedBadges.value : goalBadges.value).map(badge => badge.category))])
 const visibleBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
+const visibleGoals = computed(() => goals.value.filter(goal => selectedCategory.value === 'all' || goal.category === selectedCategory.value))
+watch(
+  () => `${props.state.interactions.join(',')}|${props.state.memoryWon === true}|${props.state.photoCaptured === true}`,
+  (current, previous) => {
+    selectedCategory.value = 'all'
+    if (current === '|false|false' && previous !== current) selectedView.value = 'earned'
+  },
+)
+
+function containGameplayKey(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' && event.key !== 'Tab') event.stopPropagation()
+}
 
 const icons = {
   'first-pet': 'M8.5 11c1.1 0 2-1.6 2-3.5S9.6 4 8.5 4s-2 1.6-2 3.5S7.4 11 8.5 11m7 0c1.1 0 2-1.6 2-3.5S16.6 4 15.5 4s-2 1.6-2 3.5 0.9 3.5 2 3.5M4.5 15c1.1 0 2-1.1 2-2.5S5.6 10 4.5 10s-2 1.1-2 2.5S3.4 15 4.5 15m15 0c1.1 0 2-1.1 2-2.5S20.6 10 19.5 10s-2 1.1-2 2.5.9 2.5 2 2.5M12 12c-2.3 0-3.3 2.4-5 4-1.6 1.5-.6 5 1.7 5 1.2 0 2.1-.6 3.3-.6s2.1.6 3.3.6c2.3 0 3.3-3.5 1.7-5-1.7-1.6-2.7-4-5-4',
@@ -24,21 +40,31 @@ function labelForCategory(category: VisitorAchievementCategory): string {
 
 onBeforeUnmount(() => {
   selectedCategory.value = 'all'
+  selectedView.value = 'earned'
 })
 </script>
 
 <template>
-  <section class="achievement-wall" :aria-labelledby="`${id}-title`" @keydown.stop @keyup.stop>
+  <section class="achievement-wall" :aria-labelledby="`${id}-title`" @keydown="containGameplayKey" @keyup="containGameplayKey">
     <h2 :id="`${id}-title`">本机探访徽章</h2>
     <p class="storage" role="status">
       {{ storageAvailable ? '进度保留在此浏览器本机；本图鉴只读，不会上传或更改进度。' : '浏览器存储不可用：进度仅在当前页面内存中保留；本图鉴不会上传或更改进度。' }}
     </p>
+    <p class="local-note">待完成建议只根据现有本机进度生成，不记录姓名、文字、私密书页、照片内容或时间，也不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
+    <p v-if="selectedView === 'earned'" class="next-goal" role="status">
+      {{ goals.length ? `下一步建议：${goals[0].title}。${goals[0].guidance}` : '当前没有待完成建议；本机徽章已全部获得。' }}
+    </p>
 
-    <div v-if="earnedBadges.length" class="filters" role="group" aria-label="筛选已获得的徽章">
-      <button type="button" :aria-pressed="selectedCategory === 'all'" @click="selectedCategory = 'all'">全部已获得</button>
+    <div class="view-filter" role="group" aria-label="选择徽章列表">
+      <button type="button" :aria-pressed="selectedView === 'earned'" @click="selectedView = 'earned'; selectedCategory = 'all'">已获得</button>
+      <button type="button" :aria-pressed="selectedView === 'goals'" @click="selectedView = 'goals'; selectedCategory = 'all'">待完成建议</button>
+    </div>
+
+    <div v-if="selectedView === 'earned' ? earnedBadges.length : goals.length" class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
+      <button type="button" :aria-pressed="selectedCategory === 'all'" @click="selectedCategory = 'all'">{{ selectedView === 'earned' ? '全部已获得' : '全部建议' }}</button>
       <button
-        v-for="category in earnedCategories"
+        v-for="category in categories"
         :key="category"
         type="button"
         :aria-pressed="selectedCategory === category"
@@ -46,8 +72,8 @@ onBeforeUnmount(() => {
       >{{ labelForCategory(category) }}</button>
     </div>
 
-    <p v-if="!earnedBadges.length" class="empty" role="status">还没有获得徽章，完成小窝里的真实互动后会在这里看到记录。</p>
-    <ul v-else class="badges" aria-label="已获得的本机探访徽章">
+    <p v-if="selectedView === 'earned' && !earnedBadges.length" class="empty" role="status">还没有获得徽章，完成小窝里的真实互动后会在这里看到记录。</p>
+    <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章">
       <li v-for="badge in visibleBadges" :key="badge.id" class="badge">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
@@ -56,21 +82,32 @@ onBeforeUnmount(() => {
         </div>
       </li>
     </ul>
+    <template v-else>
+      <p v-if="!visibleGoals.length" class="empty" role="status">当前没有待完成建议；这里只展示已有进度对应的只读信息。</p>
+      <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议">
+        <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
+          <h3>{{ goal.title }}</h3>
+          <p>{{ goal.guidance }}</p>
+        </li>
+      </ul>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .achievement-wall { min-width: 0; color: #fff; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
-.storage, .earned-count, .empty { margin: 8px 0; color: #e0e8df; }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.filters button[aria-pressed='true'] { outline: 2px solid #fff; outline-offset: 1px; }
-.badges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
-.badge { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
+.storage, .earned-count, .empty, .local-note, .next-goal { margin: 8px 0; color: #e0e8df; }
+.local-note, .next-goal { font-size: 13px; }
+.view-filter, .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.view-filter button[aria-pressed='true'], .filters button[aria-pressed='true'] { outline: 2px solid #fff; outline-offset: 1px; }
+.badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
+.badge, .goal { min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
+.badge { display: flex; align-items: flex-start; gap: 12px; }
 .badge svg { flex: 0 0 28px; margin-top: 2px; color: #fff; }
-.badge-copy { min-width: 0; }
+.badge-copy, .goal { min-width: 0; }
 h3 { margin: 0; font-size: 15px; font-weight: 550; }
-.badge-copy p { margin: 4px 0 0; color: #e0e8df; }
+.badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
 button { min-width: 44px; min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
 button:hover { background: #ffffff12; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }

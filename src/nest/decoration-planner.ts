@@ -1,5 +1,5 @@
 import { decorationShopCatalog, decorationShopToggleId } from './decoration-shop.ts'
-import { FURNITURE_LAYOUTS, isFurnitureLayoutId, type FurnitureLayoutId } from './furniture-editor.ts'
+import { FURNITURE_LAYOUTS, isFurnitureLayoutId, sampleFurnitureLayout, type FurnitureLayoutId } from './furniture-editor.ts'
 import type { RoomGrowthState } from './room-growth.ts'
 import type { RoomFestival } from './room-festivals.ts'
 
@@ -7,7 +7,35 @@ import type { RoomFestival } from './room-festivals.ts'
 export function decorationLayoutPlan(state: RoomGrowthState, layout: unknown) {
   const catalog = decorationShopCatalog(state)
   const option = FURNITURE_LAYOUTS.find(item => item.id === layout) ?? FURNITURE_LAYOUTS[0]
-  return { layout: option, items: catalog.items, placed: catalog.items.filter(item => item.selected) }
+  const placements = sampleFurnitureLayout(option.id)
+  const items = catalog.items.map(item => {
+    // Both catalogs use the existing room-growth ids; never accept caller coordinates.
+    const placement = placements.find(pose => pose.id === item.id)!
+    const [, y, z] = placement.position
+    return { ...item, placement, placementLabel: item.selected
+      ? `左墙 · Y ${y.toFixed(2)} / Z ${z.toFixed(2)}`
+      : item.unlocked ? '已收起，不占位置' : '尚未解锁，不占位置' }
+  })
+  const placed = items.filter(item => item.selected)
+  const guidance = !items.some(item => item.unlocked)
+    ? '还没有已解锁的墙饰。完成真实物件互动后可解锁；预演不会解锁或摆放墙饰。'
+    : !placed.length
+      ? '已解锁的墙饰均已收起。可用下方“摆放”按钮放回；采用布局不会自动摆放墙饰。'
+      : ''
+  return { layout: option, items, placed, guidance }
+}
+
+/** Compare only visible, unlocked keepsakes using the scene's exact preset samples. */
+export function decorationLayoutComparison(state: RoomGrowthState, current: unknown, draft: unknown) {
+  const before = decorationLayoutPlan(state, current)
+  const after = decorationLayoutPlan(state, draft)
+  const items = before.items.filter(item => item.unlocked).map(item => {
+    const next = after.items.find(candidate => candidate.id === item.id)!
+    const changed = item.selected && (item.placement.rotationY !== next.placement.rotationY
+      || item.placement.position.some((value, index) => value !== next.placement.position[index]))
+    return { id: item.id, title: item.title, beforeLabel: item.placementLabel, afterLabel: next.placementLabel, changed }
+  })
+  return { before, after, items, changedCount: items.filter(item => item.changed).length }
 }
 
 /** Check the current parent selection at activation; a draft cannot unlock or place anything. */

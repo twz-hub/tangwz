@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第十四块 Nest（2026-12-12，本地验收）
+- [x] 猫互动四期：新增三张固定预写互动卡（摸猫/逗猫棒/毛线球），选择只展示说明，二次可信点击才请求现有场景动作；父级绑定本地面板 token、场景 generation 与 scene 引用，真实进度仍只由当前场景的真实互动 revision 记录。关闭、隐藏、停用、卸载和 IME 状态均清理/隔离，不增加完成、存储或网络行为。
+- [x] 节日二期：沿用无装饰/春日/冬日现有主题，新增固定灵感与纯文字预览；只有可信“应用主题”才调用既有父级 setter。取消、隐藏、禁用、状态变化和卸载清除预览；不新增节日日期判断、场景资源或效果。
+- [x] 访客成就二期：在既有 v1 本机白名单进度上派生未完成建议，可筛选已获得/待完成；空状态亦可浏览六项建议。只读、不增加 schema/事件/奖励，不记录访客身份、日期或文本。
+- [x] 装饰系统二期：现有白名单墙饰布局显示精确预设位置的前后文本对照、已收起/未解锁提示与取消预演；应用和摆放仍由原父级布局/解锁守卫处理。状态、主题、关闭、隐藏、禁用和卸载清除预览，不改变墙饰解锁或额外家具。
+- [x] 合并定向回归 101/101，0失败/取消/跳过；完整串行 `npm run check` 944/944 Node 测试、0失败/取消/跳过，Worker/Functions 与 Vue 类型、生产构建、92资源引用检查（缺失/孤儿0）及全部既有性能预算通过。构建仅提示本地 `%VITE_API_BASE%` 未设置。性能证据 `output/nest-fourteenth-performance/`：最新构建首包 JS/CSS gzip 67,195/9,041 B，Nest 静态闭包 315,585/19,368 B、Nest chunk 41,051 B、Three 155,078 B；Pages routes 97/100，12条静态路由闭包预算均通过。旧预存 artifact 不能确认为第十三块精确 HEAD 基线，因此不作块间性能差值结论；上述 gzip 是本地估算，不代表线上传输、GPU、FPS或浏览器验收。
+- 验收边界：未运行 Ego/浏览器/实体设备/六机位视觉基线；未部署、改写历史、合并 main、操作 Worker/D1/生产数据/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 与两条受保护 TODO 保持未触碰。用户已授权本地全绿后提交并向 origin/alt 各推一次，推送结果以外部 STATUS 的远端 SHA 核验记录为准；随后停止等评审，不开始第十五块。
+
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.
 - [x] Final full engineering check: 404/404 Node tests, Worker/Functions/frontend types, production build, 57 resource references (missing/orphaned 0), all unchanged performance budgets pass. The initial check found a typed ear-metadata cast error after passing tests; explicitly initialized metadata fixes it. Final log: `output/cartoon-cat-20261212/check-final.log`. Branch-only commit/push follows this record; no browser acceptance is implied.

@@ -32,17 +32,25 @@ function panel(extra = {}) {
   const props = vue.reactive({ state: all(), selectedLayout: 'original', theme: 'none', disabled: false, visible: true, ...extra })
   const events = []
   const module = { exports: {} }
+  const mounted = []
+  const cleanup = []
+  const listeners = new Map()
+  const document = {
+    hidden: false,
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+  }
   const imports = {
-    vue: { ...vue, useId: () => 'planner-test' },
+    vue: { ...vue, useId: () => 'planner-test', onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback) },
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': editor,
   }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, MouseEvent: TestMouseEvent,
+    module, exports: module.exports, MouseEvent: TestMouseEvent, document,
     require(name) { assert.ok(Object.hasOwn(imports, name), name); return imports[name] },
   })
   const result = module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
-  return { props, result, events }
+  return { props, result, events, mounted, cleanup, listeners, document }
 }
 
 function key(key, extra = {}) {
@@ -57,6 +65,16 @@ test('planner derives only existing catalog/layout/theme state and never owns a 
   assert.deepEqual(plan.placed.map(item => item.id), ['wall-sprig', 'woven-banner'])
   assert.deepEqual(plan.items.map(item => item.id), growth.ROOM_GROWTH_DECORATIONS.map(item => item.id))
   assert.equal(planner.decorationLayoutPlan(state, '__proto__').layout.id, 'original')
+  const comparison = planner.decorationLayoutComparison(state, 'original', 'airy')
+  assert.equal(comparison.changedCount, 2)
+  assert.deepEqual(comparison.items.filter(item => item.changed).map(item => item.id), ['wall-sprig', 'woven-banner'])
+  assert.equal(comparison.items.find(item => item.id === 'wall-sprig').beforeLabel, '左墙 · Y 2.48 / Z -1.72')
+  assert.equal(comparison.items.find(item => item.id === 'wall-sprig').afterLabel, '左墙 · Y 2.54 / Z -1.78')
+  assert.equal(planner.decorationLayoutComparison(state, 'airy', 'airy').changedCount, 0)
+  const empty = planner.decorationLayoutPlan(growth.createRoomGrowthState(), 'original')
+  assert.match(empty.guidance, /完成真实物件互动/)
+  const cleared = planner.decorationLayoutPlan({ ...all(), selected: [] }, 'original')
+  assert.match(cleared.guidance, /均已收起/)
   assert.equal(planner.decorationLayoutCommitId('original', 'airy'), 'airy')
   assert.equal(planner.decorationLayoutCommitId('airy', 'airy'), null)
   assert.equal(planner.decorationLayoutCommitId('original', '__proto__'), null)
@@ -106,16 +124,48 @@ test('component accepts trusted preview, emits existing ids, and keeps parent st
   await vue.nextTick()
   control.result.selectPreview(click(), 'airy')
   assert.equal(control.result.previewLayout.value, null)
+
+  const lifecycle = panel()
+  lifecycle.mounted.forEach(callback => callback())
+  assert.equal(lifecycle.listeners.has('visibilitychange'), true)
+  lifecycle.result.selectPreview(click(), 'airy')
+  lifecycle.document.hidden = true
+  lifecycle.listeners.get('visibilitychange')()
+  assert.equal(lifecycle.result.previewLayout.value, null)
+  lifecycle.document.hidden = false
+  lifecycle.result.selectPreview(click(), 'airy')
+  lifecycle.document.hidden = true
+  lifecycle.result.selectPreview(click(), 'compact')
+  lifecycle.result.applyPreview(click())
+  assert.equal(lifecycle.result.previewLayout.value, 'airy', 'hidden trusted clicks cannot change or apply a preview')
+  assert.deepEqual(lifecycle.events, [])
+  lifecycle.cleanup.forEach(callback => callback())
+  assert.equal(lifecycle.listeners.has('visibilitychange'), false)
+  assert.equal(lifecycle.result.previewLayout.value, null)
 })
 
 test('component keyboard guard isolates room movement while preserving native Tab/Escape and IME safety', () => {
   const control = panel()
-  for (const name of ['Tab', 'Escape']) {
-    const event = key(name)
-    control.result.guardKeyboard(event)
-    assert.equal(event.stopped, false)
-    assert.equal(event.prevented, false)
-  }
+  const tab = key('Tab')
+  control.result.guardKeyboard(tab)
+  assert.equal(tab.stopped, false)
+  assert.equal(tab.prevented, false)
+  const escapeWithoutDraft = key('Escape')
+  control.result.guardKeyboard(escapeWithoutDraft)
+  assert.equal(escapeWithoutDraft.stopped, false)
+  assert.equal(escapeWithoutDraft.prevented, false)
+
+  control.result.selectPreview(click(), 'airy')
+  const cancelDraft = key('Escape')
+  control.result.guardKeyboard(cancelDraft)
+  assert.equal(control.result.previewLayout.value, null)
+  assert.equal(cancelDraft.stopped, true)
+  assert.equal(cancelDraft.prevented, true)
+  const escapeAfterCancel = key('Escape')
+  control.result.guardKeyboard(escapeAfterCancel)
+  assert.equal(escapeAfterCancel.stopped, false, 'a later Escape bubbles to the enclosing menu')
+  assert.equal(escapeAfterCancel.prevented, false)
+
   for (const name of ['Enter', ' ', 'ArrowDown', 'w']) {
     const event = key(name)
     control.result.guardKeyboard(event)

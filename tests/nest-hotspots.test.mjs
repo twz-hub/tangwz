@@ -65,6 +65,7 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/components/NestStation.vue': {},
     '@/components/NestVisitorNote.vue': {},
     '@/components/NestVisitorGreetings.vue': {},
+    '@/components/NestCatInteractionCards.vue': {},
     '@/components/NestDecorationShop.vue': {},
     '@/components/NestAchievementWall.vue': {},
     '@/components/NestCatStatus.vue': {},

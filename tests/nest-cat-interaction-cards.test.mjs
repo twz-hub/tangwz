@@ -1,0 +1,321 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as cards from '../src/nest/cat-interaction-cards.ts'
+
+const filename = new URL('../src/components/NestCatInteractionCards.vue', import.meta.url)
+const source = readFileSync(filename, 'utf8')
+const { descriptor, errors } = parse(source, { filename: filename.pathname })
+assert.deepEqual(errors, [])
+const script = compileScript(descriptor, { id: 'cat-interaction-cards-test', inlineTemplate: true })
+const compiled = ts.transpileModule(script.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  reportDiagnostics: true,
+})
+assert.deepEqual(compiled.diagnostics, [])
+
+// Trusted branches are simulated here; this is not browser gesture acceptance.
+class TestMouseEvent extends Event {
+  constructor(type = 'click', { trusted = false, detail = 1 } = {}) {
+    super(type)
+    this.detail = detail
+    if (trusted) Object.defineProperty(this, 'isTrusted', { value: true })
+  }
+}
+const click = (detail = 1) => new TestMouseEvent('click', { trusted: true, detail })
+
+function panel(initialProps = {}, { hidden = false } = {}) {
+  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  const root = node('root')
+  const renderer = vue.createRenderer({
+    createElement: type => node(type),
+    createText: text => node('#text', text),
+    createComment: text => node('#comment', text),
+    setText(value, text) { value.text = text },
+    setElementText(value, text) { value.text = text; value.children = [] },
+    parentNode: value => value.parent,
+    nextSibling(value) {
+      const siblings = value.parent?.children ?? []
+      return siblings[siblings.indexOf(value) + 1] ?? null
+    },
+    patchProp(value, key, previous, next) { value.props[key] = next },
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value)
+      else parent.children.splice(index, 0, value)
+    },
+    remove(value) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = null
+    },
+  })
+  const listeners = new Map()
+  const document = {
+    hidden,
+    addEventListener(name, handler) {
+      assert.equal(listeners.has(name), false, 'register a single visibility listener')
+      listeners.set(name, handler)
+    },
+    removeEventListener(name, handler) { if (listeners.get(name) === handler) listeners.delete(name) },
+  }
+  const module = { exports: {} }
+  const imports = { vue, '@/nest/cat-interaction-cards': cards }
+  vm.runInNewContext(compiled.outputText, {
+    module, exports: module.exports, document, MouseEvent: TestMouseEvent,
+    require(name) {
+      assert.ok(Object.hasOwn(imports, name), `Unexpected interaction card dependency: ${name}`)
+      return imports[name]
+    },
+  })
+  const props = vue.reactive({ sessionToken: 7, sceneGeneration: 12, ...initialProps })
+  const events = []
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
+    ...props, onPerform: (event, action, sessionToken, sceneGeneration) => events.push(['perform', event, action, sessionToken, sceneGeneration]),
+  }) })
+  app.mount(root)
+  const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
+  const choices = () => all().filter(value => value.props['data-cat-interaction-card'])
+  const perform = () => all().find(value => Object.hasOwn(value.props, 'data-cat-interaction-perform'))
+  const section = () => all().find(value => value.type === 'section')
+  return { app, props, events, listeners, document, all, choices, perform, section,
+    text: () => all().map(value => value.text).join(' '),
+    async select(index = 0, ...events) { choices()[index].props.onClick(events.length ? events[0] : click()); await vue.nextTick() },
+    async visibility(value) { document.hidden = value; listeners.get('visibilitychange')(); await vue.nextTick() },
+  }
+}
+
+function keyEvent(key, overrides = {}) {
+  return { key, isComposing: false, keyCode: 0, stopped: false, prevented: false,
+    stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...overrides }
+}
+
+function assertCleared(panel) {
+  assert.equal(panel.perform(), undefined)
+  assert.ok(panel.choices().every(choice => choice.props['aria-pressed'] === false))
+}
+
+test('three immutable authored cards expose only pet/wand/yarn and reject non-ID values', () => {
+  assert.deepEqual(cards.CAT_INTERACTION_CARDS.map(card => card.id), ['pet', 'wand', 'yarn'])
+  assert.ok(Object.isFrozen(cards.CAT_INTERACTION_CARDS))
+  assert.equal(new Set(cards.CAT_INTERACTION_CARDS.map(card => card.description)).size, 3)
+  for (const card of cards.CAT_INTERACTION_CARDS) {
+    assert.ok(Object.isFrozen(card))
+    assert.equal(cards.isCatInteractionAction(card.id), true)
+    assert.match(card.description, /选择卡片还不会/)
+    assert.ok(card.label && card.performLabel)
+  }
+  for (const invalid of [undefined, null, '', 'cat', 'feed', 'PET', 'pet ', '__proto__', 'constructor', 1, ['pet'], { id: 'pet' }]) {
+    assert.equal(cards.isCatInteractionAction(invalid), false)
+  }
+})
+
+test('compiled component selects and explains without dispatch; explicit perform emits only one fixed ID', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  assertCleared(c)
+  for (let index = 0; index < 3; index++) {
+    const card = cards.CAT_INTERACTION_CARDS[index]
+    await c.select(index, click(index % 2))
+    assert.equal(c.events.length, index, 'selecting is never performing or completing')
+    assert.match(c.text(), new RegExp(card.description))
+    assert.equal(c.choices()[index].props['aria-pressed'], true)
+    assert.equal(c.perform().text, card.performLabel)
+    const handler = c.perform().props.onClick
+    const event = click(0) // Native keyboard activation has no pointer detail.
+    handler(event)
+    handler(click()) // A stale/double click cannot reuse the consumed selection.
+    await vue.nextTick()
+    assert.deepEqual(c.events.at(-1), ['perform', event, card.id, 7, 12])
+    assert.equal(c.events.at(-1)[1], event, 'preserve original MouseEvent for parent revalidation')
+    assertCleared(c)
+  }
+  assert.deepEqual(c.events.map(([name, , action]) => [name, action]), [['perform', 'pet'], ['perform', 'wand'], ['perform', 'yarn']])
+})
+
+test('both selection and perform require trusted MouseEvent clicks', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const invalid = [undefined, null, new Event('click'), new TestMouseEvent(),
+    new TestMouseEvent('pointerdown', { trusted: true }), { type: 'click', isTrusted: true }]
+  for (const event of invalid) {
+    await c.select(0, event)
+    assertCleared(c)
+  }
+  await c.select(1)
+  const handler = c.perform().props.onClick
+  for (const event of invalid) handler(event)
+  assert.deepEqual(c.events, [])
+  const event = click()
+  handler(event)
+  assert.deepEqual(c.events, [['perform', event, 'wand', 7, 12]])
+})
+
+test('disabled clears selection, disables choices, and invalidates saved confirmation handlers', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select(2)
+  const stale = c.perform().props.onClick
+  c.props.disabled = true
+  await vue.nextTick()
+  assertCleared(c)
+  assert.ok(c.choices().every(button => button.props.disabled))
+  await c.select()
+  stale(click())
+  assert.deepEqual(c.events, [])
+  c.props.disabled = false
+  await vue.nextTick()
+  stale(click())
+  assertCleared(c)
+  assert.deepEqual(c.events, [])
+})
+
+test('panel token or scene generation changes invalidate selection and emit exact current identities only after reselection', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  for (const property of ['sessionToken', 'sceneGeneration']) {
+    await c.select(1)
+    const stale = c.perform().props.onClick
+    c.props[property] += 1
+    await vue.nextTick()
+    assertCleared(c)
+    stale(click())
+    assert.deepEqual(c.events, [])
+  }
+  await c.select(2)
+  const event = click()
+  c.perform().props.onClick(event)
+  assert.deepEqual(c.events, [['perform', event, 'yarn', 8, 13]])
+})
+
+test('parent hide and document hide clear selection with no automatic resume or action', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select()
+  const stale = c.perform().props.onClick
+  c.props.visible = false
+  await vue.nextTick()
+  assert.equal(c.section(), undefined)
+  stale(click())
+  c.props.visible = true
+  await vue.nextTick()
+  assertCleared(c)
+  stale(click())
+  await c.select(1)
+  const beforeHide = c.perform().props.onClick
+  // The click guard reads live visibility even before visibilitychange arrives.
+  c.document.hidden = true
+  beforeHide(click())
+  await c.visibility(true)
+  assert.equal(c.section(), undefined)
+  await c.visibility(false)
+  assertCleared(c)
+  beforeHide(click())
+  assert.deepEqual(c.events, [])
+})
+
+test('initially hidden/disabled panels cannot act; unmount clears state and removes its listener', async () => {
+  for (const options of [{ props: { visible: false } }, { props: { disabled: true } }, { hidden: true }]) {
+    const c = panel(options.props, options)
+    await vue.nextTick()
+    assert.equal(c.perform(), undefined)
+    assert.equal(c.listeners.has('visibilitychange'), true)
+    if (c.choices().length) await c.select()
+    assert.deepEqual(c.events, [])
+    c.app.unmount()
+    assert.equal(c.listeners.size, 0)
+  }
+  const c = panel()
+  await c.select()
+  const select = c.choices()[0].props.onClick
+  const stale = c.perform().props.onClick
+  c.app.unmount()
+  select(click())
+  stale(click())
+  assert.deepEqual(c.events, [])
+  assert.equal(c.listeners.size, 0)
+})
+
+test('keyboard guards isolate room controls and preserve Escape/Tab, including during IME', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const root = c.section()
+  for (const guard of [root.props.onKeydown, root.props.onKeyup]) {
+    for (const key of ['Escape', 'Tab']) {
+      const plain = keyEvent(key)
+      guard(plain)
+      assert.equal(plain.stopped, false)
+      assert.equal(plain.prevented, false)
+      for (const overrides of [{ isComposing: true }, { keyCode: 229 }]) {
+        const event = keyEvent(key, overrides)
+        guard(event)
+        assert.equal(event.stopped, true)
+        assert.equal(event.prevented, key === 'Escape')
+      }
+    }
+    for (const key of ['Enter', ' ', 'ArrowUp', 'w']) {
+      const event = keyEvent(key)
+      guard(event)
+      assert.equal(event.stopped, true)
+      assert.equal(event.prevented, false, 'native activation/navigation stays available')
+    }
+    for (const event of [keyEvent('Enter', { isComposing: true }), keyEvent(' ', { keyCode: 229 })]) {
+      guard(event)
+      assert.equal(event.stopped, true)
+      assert.equal(event.prevented, true)
+    }
+  }
+  root.props.onCompositionstart(keyEvent(''))
+  await c.select()
+  assertCleared(c)
+  const enter = keyEvent('Enter')
+  root.props.onKeydown(enter)
+  assert.equal(enter.prevented, true)
+  const escapeDuringComposition = keyEvent('Escape')
+  root.props.onKeydown(escapeDuringComposition)
+  assert.equal(escapeDuringComposition.stopped, true, 'composition Escape must not close the parent panel')
+  assert.equal(escapeDuringComposition.prevented, true, 'composition Escape cancels the IME/menu key action')
+  root.props.onCompositionend(keyEvent(''))
+  const ordinaryEscape = keyEvent('Escape')
+  root.props.onKeydown(ordinaryEscape)
+  assert.equal(ordinaryEscape.stopped, false)
+  assert.equal(ordinaryEscape.prevented, false)
+  await c.select()
+  const handler = c.perform().props.onClick
+  root.props.onCompositionstart(keyEvent(''))
+  handler(click(0))
+  assert.deepEqual(c.events, [])
+  root.props.onFocusout()
+  const event = click(0)
+  handler(event)
+  assert.deepEqual(c.events, [['perform', event, 'pet', 7, 12]])
+})
+
+test('accessible fixed content has no text input, completion claim, scene, persistence or network dependency', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const section = c.section()
+  for (const key of ['aria-labelledby', 'aria-describedby']) {
+    assert.ok(c.all().some(node => node.props.id === section.props[key]))
+  }
+  assert.deepEqual(c.choices().map(button => button.text), cards.CAT_INTERACTION_CARDS.map(card => card.label))
+  assert.ok(c.choices().every(button => button.props.type === 'button'))
+  await c.select()
+  assert.ok(c.all().some(node => node.props.id === c.perform().props['aria-describedby']))
+  assert.match(c.text(), /是否可用及完成进度以场景为准/)
+  assert.equal(c.all().filter(node => ['input', 'textarea', 'form', 'progress', 'dialog'].includes(node.type)).length, 0)
+  const model = readFileSync(new URL('../src/nest/cat-interaction-cards.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(source + model, /localStorage|sessionStorage|indexedDB|fetch\s*\(|sendBeacon|setTimeout|setInterval|requestAnimationFrame|v-html|contenteditable|three|new (?:Date|Audio|Image)|emit\(['"](?:complete|progress|win)/)
+  assert.deepEqual(Object.keys(script.bindings).filter(key => ['snapshot', 'status', 'text', 'progress', 'completed'].includes(key)), [])
+  assert.equal(descriptor.styles.length, 1)
+  assert.equal(descriptor.styles[0].scoped, true)
+  assert.match(descriptor.styles[0].content, /min-height: 44px/)
+  assert.match(descriptor.styles[0].content, /min-width: 44px/)
+  assert.match(descriptor.styles[0].content, /button:focus-visible\s*\{[^}]*outline:/)
+  assert.doesNotMatch(descriptor.styles[0].content, /\b(?:animation|transition|transform)\s*:/)
+})

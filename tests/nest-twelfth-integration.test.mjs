@@ -13,6 +13,7 @@ import * as greetings from '../src/nest/visitor-greetings.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as achievementGuide from '../src/nest/visitor-achievement-guide.ts'
 import * as bubbles from '../src/nest/voice-bubbles.ts'
 import * as rankings from '../src/nest/visitor-leaderboard.ts'
 import * as care from '../src/nest/cat-growth.ts'
@@ -73,6 +74,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/cat-status': catStatus,
     '@/nest/room-growth': growth,
     '@/nest/visitor-achievements': achievements,
+    '@/nest/visitor-achievement-guide': achievementGuide,
     '@/nest/cat-growth': care,
     '@/nest/cat-collection': collection,
     '@/nest/visitor-board': board,
@@ -94,7 +96,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
   }
-  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner']) {
+  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestCatInteractionCards', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner']) {
     shared[`@/components/${name}.vue`] = { default: { name } }
   }
   function load(source, imports = shared) {

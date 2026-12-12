@@ -11,6 +11,7 @@ import * as planner from '../src/nest/decoration-planner.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as roomFestivalGuide from '../src/nest/room-festival-guide.ts'
 import * as visitorReaction from '../src/nest/visitor-reaction.ts'
 import * as greetings from '../src/nest/visitor-greetings.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
@@ -164,6 +165,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/visitor-activity': activity,
     '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/room-festival-guide': roomFestivalGuide,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
     '@/nest/room-growth': growth,
@@ -188,6 +190,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
+    '@/components/NestCatInteractionCards.vue': { default: {} },
     '@/components/NestRoomGrowth.vue': { default: {} },
     '@/components/NestDecorationShop.vue': { default: {} },
     '@/components/NestAchievementWall.vue': { default: {} },

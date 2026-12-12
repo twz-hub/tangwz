@@ -5,6 +5,7 @@ import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
 // Keep the small companion panel in the lazy Nest route, without separate Pages asset routes.
 import NestVisitorGreetings from '@/components/NestVisitorGreetings.vue'
+import NestCatInteractionCards from '@/components/NestCatInteractionCards.vue'
 import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
 import NestDecorationShop from '@/components/NestDecorationShop.vue'
 import NestAchievementWall from '@/components/NestAchievementWall.vue'
@@ -71,9 +72,12 @@ const visitorActivityOpen = ref(false)
 const diaryLane13Open = ref(false)
 const diaryLane13Date = shallowRef(new Date())
 const decorationPlannerOpen = ref(false)
-const localPanel = ref<'growth' | 'collection' | 'board' | 'greetings' | 'shop' | 'achievement-wall' | 'status' | 'decoration-planner'>()
+const localPanel = ref<'growth' | 'collection' | 'board' | 'greetings' | 'shop' | 'achievement-wall' | 'status' | 'decoration-planner' | 'cat-interactions'>()
 const greetingStatus = ref('')
 let panelToken = 0
+let catInteractionSessionToken = -1
+let catInteractionSceneGeneration = -1
+let catInteractionScene: EnhancedNestSceneType | null = null
 let shopToggleHandler: (id: unknown) => void = () => {}
 let sceneGeneration = 0
 const voiceBubbles = shallowRef(createVoiceBubbleQueue())
@@ -369,6 +373,9 @@ function clearBoard(): void {
 
 function clearLocalPanel(clearActivity = true): void {
   panelToken++
+  catInteractionSessionToken = -1
+  catInteractionSceneGeneration = -1
+  catInteractionScene = null
   shopToggleHandler = () => {}
   visitorActivityOpen.value = false
   if (clearActivity) visitorActivityLog.clear()
@@ -486,7 +493,7 @@ function selectCatOutfit(value: 'none' | 'bow' | 'scarf'): void {
 }
 
 function selectRoomFestival(value: 'none' | 'spring' | 'winter'): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (disposed || document.hidden || !actionsOpen.value || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
   roomFestival.value = value
   scene?.setRoomFestival(value)
 }
@@ -780,11 +787,34 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     clearLocalPanel()
     const token = panelToken
     localPanel.value = panel
+    if (panel === 'cat-interactions') {
+      catInteractionSessionToken = token
+      catInteractionSceneGeneration = sceneGeneration
+      catInteractionScene = scene
+    }
     if (panel === 'shop') shopToggleHandler = id => {
       if (panelToken === token && localPanel.value === 'shop') toggleGrowth(id)
     }
     if (panel === 'status') sampleCatStatusSnapshot()
   }
+}
+
+function performCatInteraction(event: MouseEvent, action: unknown, sessionToken: number, eventGeneration: number): void {
+  const expectedScene = catInteractionScene
+  const expectedGeneration = catInteractionSceneGeneration
+  if (!(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
+    || (action !== 'pet' && action !== 'wand' && action !== 'yarn')
+    || sessionToken !== catInteractionSessionToken || sessionToken !== panelToken
+    || eventGeneration !== catInteractionSceneGeneration || expectedGeneration !== sceneGeneration || !expectedScene || expectedScene !== catInteractionScene || expectedScene !== scene
+    || !actionsOpen.value || localPanel.value !== 'cat-interactions' || !featureAvailable()
+    || !visitorReactionAvailable.value || document.hidden) return
+
+  // A card only requests an existing scene action. It never records completion;
+  // recordInteraction remains bound to a genuine current scene revision.
+  actionsOpen.value = false
+  clearLocalPanel()
+  if (action === 'pet') petCat()
+  else playToy(action)
 }
 
 function resetCatCollection(): void {
@@ -1284,7 +1314,7 @@ onBeforeUnmount(() => {
             <p v-if="actionsOpen && state.catSeasonalActivity" class="room-local-feature seasonal-cat-note">{{ state.catSeasonalActivity.title }}：{{ state.catSeasonalActivity.description }} <span>（访客本地季节小动作）</span></p>
             <template v-if="actionsOpen">
               <NestCatOutfits class="room-local-feature" :selected="catOutfit" @select="selectCatOutfit" />
-              <NestRoomFestivals class="room-local-feature" :selected="roomFestival" @select="selectRoomFestival" />
+              <NestRoomFestivals class="room-local-feature" :selected="roomFestival" :disabled="!visitorReactionAvailable" @select="selectRoomFestival" />
               <NestFurnitureEditor class="room-local-feature" :selected="furnitureLayout" :disabled="!visitorReactionAvailable" @select="selectFurniture" @reset="selectFurniture('original')" />
               <NestVoiceBubbles class="room-local-feature" :state="voiceBubbles" @dismiss="dismissBubble" @advance="advanceBubble" />
             </template>
@@ -1348,6 +1378,10 @@ onBeforeUnmount(() => {
             <div v-if="actionsOpen && localPanel === 'collection'" id="nest-cat-collection" class="room-diary"><NestCatCollection :state="catCollection" @reset="resetCatCollection" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'board'" aria-controls="nest-visitor-board" @click="toggleLocalPanel('board')">本页访客留言板</button>
             <div v-if="actionsOpen && localPanel === 'board'" id="nest-visitor-board" class="room-diary"><NestVisitorBoard :board="visitorBoard" /></div>
+            <button type="button" :aria-expanded="actionsOpen && localPanel === 'cat-interactions'" aria-controls="nest-cat-interactions" @click="toggleLocalPanel('cat-interactions')">猫咪互动卡</button>
+            <div v-if="actionsOpen && localPanel === 'cat-interactions'" id="nest-cat-interactions" class="room-local-feature">
+              <NestCatInteractionCards :disabled="!visitorReactionAvailable" :session-token="catInteractionSessionToken" :scene-generation="catInteractionSceneGeneration" @perform="performCatInteraction" />
+            </div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'greetings'" aria-controls="nest-visitor-greetings" @click="toggleLocalPanel('greetings')">给麦麦打个招呼</button>
             <div v-if="actionsOpen && localPanel === 'greetings'" id="nest-visitor-greetings" class="room-local-feature">
               <NestVisitorGreetings :disabled="!actionsOpen || !visitorReactionAvailable" :status="greetingStatus" @greet="greetVisitor" />

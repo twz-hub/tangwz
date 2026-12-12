@@ -1,28 +1,106 @@
 <script setup lang="ts">
-import { useId } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide } from '@/nest/room-festival-guide'
 import type { RoomFestival } from '@/nest/room-festivals'
 
 const id = useId()
-const props = defineProps<{ selected: RoomFestival }>()
+const props = withDefaults(defineProps<{ selected: RoomFestival; disabled?: boolean; visible?: boolean }>(), {
+  disabled: false,
+  visible: true,
+})
 const emit = defineEmits<{ select: [selected: RoomFestival] }>()
 
-const options: ReadonlyArray<{ id: RoomFestival; label: string }> = [
-  { id: 'none', label: '无装饰' },
-  { id: 'spring', label: '春日' },
-  { id: 'winter', label: '冬日' },
-]
+const previewId = ref<RoomFestival | null>(null)
+const composing = ref(false)
+let consumeEscapeKeyup = false
+
+const options = ROOM_FESTIVAL_GUIDE
+const preview = () => roomFestivalGuide(previewId.value)
+const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
+
+function clearPreview(): void {
+  previewId.value = null
+  consumeEscapeKeyup = false
+}
+
+watch(() => [props.selected, props.disabled, props.visible] as const, clearPreview)
+
+function onDocumentVisibilityChange(): void {
+  if (document.hidden) clearPreview()
+}
+
+onMounted(() => document.addEventListener('visibilitychange', onDocumentVisibilityChange))
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  clearPreview()
+})
+
+function trustedClick(event: MouseEvent): boolean {
+  return props.visible && !props.disabled && !composing.value
+    && (typeof document === 'undefined' || !document.hidden)
+    && typeof MouseEvent !== 'undefined' && event instanceof MouseEvent
+    && event.type === 'click' && event.isTrusted
+}
+
+function selectPreview(event: MouseEvent, value: unknown): void {
+  const option = roomFestivalGuide(value)
+  if (!trustedClick(event) || !option) return
+  previewId.value = option.id
+}
+
+function applyPreview(event: MouseEvent): void {
+  if (!trustedClick(event)) return
+  const selected = roomFestivalCommitId(props.selected, previewId.value, props.disabled)
+  if (!selected) return
+  emit('select', selected)
+  clearPreview()
+}
+
+function cancelPreview(event: MouseEvent): void {
+  if (trustedClick(event)) clearPreview()
+}
+
+function guardKeyboard(event: KeyboardEvent): void {
+  const target = event.target as { closest?: (selectors: string) => unknown } | null
+  const nativeSelect = Boolean(target?.closest?.('select'))
+  if (nativeSelect) return
+
+  if (composing.value || event.isComposing || event.keyCode === 229) {
+    event.stopPropagation()
+    if (event.key === 'Enter' || event.key === ' ') event.preventDefault()
+    return
+  }
+
+  if (event.key === 'Escape') {
+    if (event.type === 'keyup' && consumeEscapeKeyup) {
+      consumeEscapeKeyup = false
+      event.stopPropagation()
+      return
+    }
+    if (!previewId.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    clearPreview()
+    if (event.type === 'keydown') consumeEscapeKeyup = true
+    return
+  }
+
+  if (event.key !== 'Tab') event.stopPropagation()
+}
 </script>
 
 <template>
-  <section class="room-festivals" :aria-labelledby="`${id}-festival-heading`" data-room-festivals>
+  <section v-if="props.visible" class="room-festivals" :aria-labelledby="`${id}-festival-heading`"
+    :aria-describedby="`${id}-festival-copy`" data-room-festivals @keydown="guardKeyboard" @keyup="guardKeyboard"
+    @click.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
     <div class="festival-copy">
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
-      <p>手动选择的小装饰，不代表真实节假日日历。</p>
+      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
     </div>
     <div class="festival-options" role="group" aria-label="选择房间装饰主题">
-      <button v-for="option in options" :key="option.id" type="button"
+      <button v-for="option in options" :key="option.id" type="button" :disabled="props.disabled"
         :data-room-festival="option.id" :aria-pressed="props.selected === option.id"
-        :aria-label="`${option.label}装饰主题`" @click="emit('select', option.id)">
+        :aria-label="`${option.label}装饰主题`" @click="selectPreview($event, option.id)">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path v-if="option.id === 'spring'" d="M12 21v-7m0 1c-4 0-6-2-6-5 4 0 6 2 6 5Zm0-3c0-4 2-6 6-6 0 4-2 6-6 6Zm0-4a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" />
           <path v-else-if="option.id === 'winter'" d="M12 3v18m-7.8-13.5 15.6 9m-15.6 0 15.6-9M12 3l-1.8 2m1.8-2 1.8 2m-9.6 3.5 2.5-.2m-2.5.2 1.1 2.2m11.3 4.5 2.5.2m-2.5-.2 1.1-2.2M5.7 16.5l2.5.2m-2.5-.2 1.1-2.2m11.3-4.5 2.5-.2m-2.5.2-1.1-2.2M12 21l-1.8-2m1.8 2 1.8-2" />
@@ -31,6 +109,17 @@ const options: ReadonlyArray<{ id: RoomFestival; label: string }> = [
         <span>{{ option.label }}</span>
       </button>
     </div>
+    <div class="festival-preview" data-room-festival-preview role="status" aria-live="polite" aria-atomic="true">
+      <strong>{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
+      <p>{{ displayedGuide().inspiration }}</p>
+      <p>{{ displayedGuide().preview }}</p>
+    </div>
+    <div v-if="preview()" class="festival-actions">
+      <button type="button" class="festival-apply" data-room-festival-apply :disabled="props.disabled || previewId === props.selected"
+        @click="applyPreview($event)">应用主题</button>
+      <button type="button" class="festival-cancel" data-room-festival-cancel :disabled="props.disabled"
+        @click="cancelPreview($event)">取消预览</button>
+    </div>
   </section>
 </template>
 
@@ -38,14 +127,23 @@ const options: ReadonlyArray<{ id: RoomFestival; label: string }> = [
 .room-festivals { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 0 4px; color: #fff; }
 .festival-copy { min-width: 0; }
 .festival-copy h3 { margin: 0; font-size: 13px; font-weight: 600; }
-.festival-copy p { margin: 5px 0 0; color: #e4e7ec; font-size: 10px; line-height: 1.55; }
+.festival-copy > p { margin: 5px 0 0; color: #e4e7ec; font-size: 10px; line-height: 1.55; }
 .festival-options { display: flex; flex: 0 0 auto; gap: 4px; }
-.festival-options button { display: grid; justify-items: center; align-content: center; gap: 2px; width: 52px; min-height: 44px; padding: 4px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; font-size: 10px; cursor: pointer; }
+.festival-options button, .festival-actions button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 52px; min-height: 44px; padding: 4px 7px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; font-size: 10px; cursor: pointer; touch-action: manipulation; }
 .festival-options button[aria-pressed='true'] { border-color: #ffffff35; background: #ffffff12; }
-.festival-options button:hover { background: #ffffff18; }
-.festival-options button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.festival-options button:hover:not(:disabled), .festival-actions button:hover:not(:disabled) { background: #ffffff18; }
+.festival-options button:focus-visible, .festival-actions button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.festival-options button:disabled, .festival-actions button:disabled { color: #d5d9e0; cursor: default; }
 .festival-options svg { width: 19px; height: 19px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.festival-preview { flex: 1 1 100%; min-width: 0; padding: 8px 10px; border-left: 2px solid #ffffff55; color: #f3f4f6; font-size: 10px; line-height: 1.55; }
+.festival-preview strong { color: #fff; font-size: 11px; }
+.festival-preview p { margin: 3px 0 0; }
+.festival-actions { display: flex; flex: 1 1 100%; justify-content: flex-end; gap: 6px; }
+.festival-actions button { min-width: 72px; border-color: #ffffff30; font-size: 11px; }
+.festival-actions .festival-apply { background: #ffffff12; }
 @media (max-width: 380px) {
   .room-festivals { align-items: flex-start; flex-direction: column; gap: 7px; }
+  .festival-options { max-width: 100%; }
+  .festival-preview, .festival-actions { flex-basis: auto; width: 100%; }
 }
 </style>

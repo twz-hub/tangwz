@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import {
+  decorationLayoutComparison,
   decorationLayoutCommitId,
   decorationLayoutPlan,
   decorationPlanToggleId,
@@ -29,6 +30,9 @@ const plan = computed(() => decorationLayoutPlan(props.state, props.selectedLayo
 const preview = computed(() => previewLayout.value
   ? decorationLayoutPlan(props.state, previewLayout.value)
   : null)
+const comparison = computed(() => previewLayout.value
+  ? decorationLayoutComparison(props.state, props.selectedLayout, previewLayout.value)
+  : null)
 const themeLabel = computed(() => decorationThemeLabel(props.theme))
 
 function clearPreview(): void {
@@ -36,10 +40,22 @@ function clearPreview(): void {
 }
 
 watch(() => [props.state, props.selectedLayout, props.theme, props.disabled, props.visible], clearPreview)
+
+function visibilityChanged(): void {
+  if (document.hidden) clearPreview()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  visibilityChanged()
+})
 onBeforeUnmount(clearPreview)
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
 
 function trustedClick(event: MouseEvent): boolean {
-  return props.visible && !props.disabled && !composing.value
+  return props.visible && !props.disabled && !document.hidden && !composing.value
     && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
 }
 
@@ -68,6 +84,12 @@ function guardKeyboard(event: KeyboardEvent): void {
     if (event.key === 'Enter' || event.key === ' ') event.preventDefault()
     return
   }
+  if (event.key === 'Escape' && previewLayout.value) {
+    clearPreview()
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation()
 }
 </script>
@@ -90,19 +112,32 @@ function guardKeyboard(event: KeyboardEvent): void {
       </button>
     </div>
     <p class="preview" aria-live="polite" aria-atomic="true">
-      {{ preview ? `预演：${preview.layout.label}。${preview.placed.length ? `当前摆放 ${preview.placed.map(item => item.title).join('、')}。` : '尚未摆放已解锁的墙饰。'}` : `当前布局：${plan.layout.label}。选择一个布局查看介绍。` }}
+      {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
-    <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
-      @click="applyPreview($event)">采用预演布局</button>
+    <ul v-if="comparison?.items.some(item => item.changed)" class="comparison" aria-label="墙饰位置前后对比">
+      <li v-for="item in comparison.items.filter(item => item.changed)" :key="item.id">
+        <strong>{{ item.title }}</strong><span>之前：{{ item.beforeLabel }}</span><span>之后：{{ item.afterLabel }}</span>
+      </li>
+    </ul>
+    <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
+    <div class="preview-actions">
+      <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
+        @click="applyPreview($event)">采用预演布局</button>
+      <button v-if="previewLayout" type="button" class="cancel" data-decoration-plan-cancel :disabled="disabled"
+        @click="clearPreview">取消预演</button>
+    </div>
 
     <ul class="decorations" aria-label="已有墙饰">
       <li v-for="item in plan.items" :key="item.id">
         <span><strong>{{ item.title }}</strong><small>{{ item.unlocked ? item.selected ? '已摆放' : '已解锁' : '未解锁' }}</small></span>
+        <small class="placement">{{ item.placementLabel }}</small>
         <button type="button" :data-decoration-plan-toggle="item.id" :disabled="disabled || !item.unlocked"
           :aria-pressed="item.selected" :aria-label="`${item.title}，${item.unlocked ? item.selected ? '已摆放，点击收起' : '已解锁，点击摆放' : '尚未解锁'}`"
           @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}</button>
       </li>
     </ul>
+    <p v-if="!preview && !plan.items.some(item => item.unlocked)" class="guidance">{{ plan.guidance }}</p>
+    <p v-else-if="!preview && !plan.placed.length" class="guidance">{{ plan.guidance }}</p>
     <p class="privacy">预演和按钮只调用当前访问中的已有装饰状态，不购买、不上传、不新增保存；关闭或离开后预演清空。</p>
   </section>
 </template>
@@ -120,10 +155,18 @@ button[aria-pressed='true'] { border-color: #ffffff40; background: #ffffff10; }
 button:hover:not(:disabled) { background: #ffffff12; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:disabled { color: #d5d9e0; cursor: default; }
-.apply { margin-top: 5px; width: 100%; justify-content: center; border-color: #ffffff30; }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.apply, .cancel { justify-content: center; border-color: #ffffff30; }
+.apply { flex: 1 1 180px; }
+.cancel { flex: 0 0 auto; }
+.guidance, .comparison { margin: 7px 0 0; color: #fff; }
+.comparison { display: grid; gap: 5px; padding: 0; list-style: none; }
+.comparison li { display: grid; gap: 1px; padding-left: 8px; border-left: 2px solid #ffffff40; }
+.comparison span, .placement { color: #e4e7ec; }
 .decorations { display: grid; gap: 5px; margin: 12px 0 0; padding: 0; list-style: none; }
 .decorations li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .decorations li > span { display: grid; min-width: 0; flex: 1; }
 .decorations small { color: #d5d9e0; }
+.placement { flex: 0 1 auto; }
 .decorations button { flex: 0 0 auto; justify-content: center; }
 </style>
