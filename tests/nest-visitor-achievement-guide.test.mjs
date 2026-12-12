@@ -120,7 +120,20 @@ test('condition summaries agree with every existing v1 badge rule and shared che
         : `条件共 ${required} 项，已记录 ${recorded} 项；还需 ${remaining} 项。`)
       const goal = goals.find(goal => goal.id === snapshot.id)
       assert.equal(Boolean(goal), !snapshot.unlocked)
-      if (goal) assert.equal(goal.conditionSummary, snapshot.conditionSummary)
+      const missing = snapshot.conditions.filter(condition => !condition.completed)
+      assert.deepEqual(snapshot.remainingConditions, remaining === 0 ? [] : missing)
+      assert.equal(snapshot.remainingSummary, remaining === 0
+        ? '没有尚需完成的必需条件。'
+        : snapshot.id === 'room-explorer'
+          ? `还需任选 ${remaining} 种；以下为尚未记录的可选物件，六种物件任选四种，不必全部完成。`
+          : `尚需完成以下全部 ${remaining} 项条件。`)
+      // Remaining lists reuse the canonical condition objects, not a second set of rules.
+      assert.ok(snapshot.remainingConditions.every(condition => snapshot.conditions.includes(condition)))
+      if (goal) {
+        assert.equal(goal.conditionSummary, snapshot.conditionSummary)
+        assert.equal(goal.remainingSummary, snapshot.remainingSummary)
+        assert.deepEqual(goal.remainingConditions, snapshot.remainingConditions)
+      }
     }
   }
 })
@@ -131,6 +144,14 @@ test('explorer summary keeps all six recorded kinds while remaining stops at the
     const explorer = visitorAchievementSnapshots(state).find(snapshot => snapshot.id === 'room-explorer')
     assert.equal(explorer.conditionSummary, `六种物件任选四种：已记录 ${count} 种，门槛 4 种；还需 ${Math.max(0, 4 - count)} 种。`)
     assert.equal(explorer.unlocked, count >= 4)
+    assert.equal(explorer.conditions.filter(condition => !condition.completed).length, 6 - count)
+    if (count >= 4) {
+      assert.equal(explorer.remainingSummary, '没有尚需完成的必需条件。')
+      assert.deepEqual(explorer.remainingConditions, [])
+    } else {
+      assert.match(explorer.remainingSummary, /还需任选 1 种.*六种物件任选四种，不必全部完成/)
+      assert.deepEqual(explorer.remainingConditions.map(condition => condition.id), [...VISITOR_ACHIEVEMENT_OBJECTS.slice(3)])
+    }
   }
 })
 
@@ -142,6 +163,12 @@ test('summaries safely canonicalize duplicates, foreign signals, invalid version
     '六种物件任选四种：已记录 2 种，门槛 4 种；还需 2 种。')
   assert.equal(snapshots.find(snapshot => snapshot.id === 'visit-trifecta').conditionSummary,
     '条件共 3 项，已记录 1 项；还需 2 项。')
+  const explorer = snapshots.find(snapshot => snapshot.id === 'room-explorer')
+  assert.deepEqual(explorer.remainingConditions.map(condition => condition.id), ['curtain', 'fire', 'art', 'yarn'])
+  assert.match(explorer.remainingSummary, /还需任选 2 种/)
+  const trifecta = snapshots.find(snapshot => snapshot.id === 'visit-trifecta')
+  assert.deepEqual(trifecta.remainingConditions.map(condition => condition.id), ['memory', 'photo'])
+  assert.match(trifecta.remainingSummary, /全部 2 项条件/)
   assert.deepEqual(malformed, before)
   for (const state of [null, undefined, {}, { ...malformed, version: 2 }, { ...malformed, interactions: null }, { ...malformed, interactions: 'cat' }]) {
     assert.deepEqual(visitorAchievementSnapshots(state), visitorAchievementSnapshots(createVisitorAchievementState()))
@@ -151,7 +178,7 @@ test('summaries safely canonicalize duplicates, foreign signals, invalid version
 
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {
   const goals = visitorAchievementGoals(createVisitorAchievementState())
-  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditionSummary,conditions,guidance,id,requirement,title'))
+  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditionSummary,conditions,guidance,id,remainingConditions,remainingSummary,requirement,title'))
   const text = JSON.stringify(goals)
   assert.doesNotMatch(text, /localStorage|sessionStorage|fetch|revision|identity|姓名|照片内容|日期|时间|奖励/)
   assert.match(text, /顺序游戏不计入/)

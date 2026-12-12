@@ -14,6 +14,8 @@ export interface VisitorAchievementSnapshot {
   unlocked: boolean
   requirement: string
   conditionSummary: string
+  remainingSummary: string
+  remainingConditions: VisitorAchievementSnapshot['conditions']
   conditions: readonly {
     id: VisitorAchievementObject | 'memory' | 'photo'
     label: string
@@ -70,6 +72,12 @@ function conditionSnapshots(progress: VisitorAchievementState): VisitorAchieveme
       conditionSummary: badge.id === 'room-explorer'
         ? `六种物件任选四种：已记录 ${recorded} 种，门槛 ${required} 种；还需 ${remaining} 种。`
         : `条件共 ${required} 项，已记录 ${recorded} 项；还需 ${remaining} 项。`,
+      remainingSummary: remaining === 0
+        ? '没有尚需完成的必需条件。'
+        : badge.id === 'room-explorer'
+          ? `还需任选 ${remaining} 种；以下为尚未记录的可选物件，六种物件任选四种，不必全部完成。`
+          : `尚需完成以下全部 ${remaining} 项条件。`,
+      remainingConditions: remaining === 0 ? [] : badgeConditions.filter(condition => !condition.completed),
       conditions: badgeConditions,
     }
   })

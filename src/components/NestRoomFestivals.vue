@@ -122,6 +122,13 @@ function guardKeyboard(event: KeyboardEvent): void {
       <ul aria-label="现有主题与当前选择对照">
         <li v-for="entry in catalogComparison()" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
           <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>：{{ entry.guide.motif }}。
+          <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
+            当前 → {{ entry.guide.label }}：
+            收起：{{ entry.effects.removed.length ? entry.effects.removed.map(item => item.motif).join('、') : '无' }}；
+            展示：{{ entry.effects.shown.length ? entry.effects.shown.map(item => item.motif).join('、') : '无' }}。
+          </p>
+          <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
+          <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
         </li>
       </ul>
     </details>

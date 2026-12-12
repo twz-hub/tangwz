@@ -79,3 +79,17 @@ export function getCatInteractionReceiptRelation(action: unknown, receipt: unkno
   }
   return `当前回执对应“${confirmed.label}”，不是所选“${selected.label}”的完成确认；选择或请求不会改变回执。`
 }
+
+export interface CatInteractionCatalogEntry extends CatInteractionCard {
+  readonly requestExplanation: string
+  readonly receiptRelation: string
+}
+
+/** Comparing fixed cards never selects an action or interprets arbitrary receipt text. */
+export function getCatInteractionCatalog(receipt: unknown): readonly CatInteractionCatalogEntry[] {
+  return Object.freeze(CAT_INTERACTION_CARDS.map(card => Object.freeze({
+    ...card,
+    requestExplanation: getCatInteractionRequestExplanation(card.id),
+    receiptRelation: getCatInteractionReceiptRelation(card.id, receipt),
+  })))
+}

@@ -322,7 +322,76 @@ test('rendered badge status and summaries use the same safe snapshot for invalid
       await vue.nextTick()
       const summaries = wall.findAll('p').filter(node => node.props.class === 'condition-summary').map(node => wall.text(node))
       assert.deepEqual(summaries, snapshots.filter(snapshot => !snapshot.unlocked).map(snapshot => snapshot.conditionSummary))
+      for (const snapshot of snapshots.filter(snapshot => !snapshot.unlocked)) {
+        const details = wall.findAll('details').find(node => wall.text(node).startsWith(`${snapshot.title}：`))
+        assert.ok(wall.findAll('p', details).some(node => wall.text(node) === snapshot.remainingSummary))
+        const remainingList = wall.findAll('dl', details).find(node => node.props['aria-label'] === '尚需条件')
+        assert.deepEqual(wall.findAll('dt', remainingList).map(node => wall.text(node)), snapshot.remainingConditions.map(condition => condition.label))
+      }
     }
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('remaining conditions react within existing disclosures without requiring all six explorer objects', async () => {
+  const state = vue.reactive({ ...empty(), interactions: [...OBJECTS.slice(0, 3)] })
+  const wall = mountWall(state, false)
+  function assertRemaining(earned) {
+    const snapshots = achievementGuide.visitorAchievementSnapshots(wall.state.value).filter(snapshot => snapshot.unlocked === earned)
+    for (const snapshot of snapshots) {
+      const details = wall.findAll('details').find(node => wall.text(node).startsWith(`${snapshot.title}：`))
+      assert.ok(details)
+      assert.equal(details.props.open, undefined)
+      assert.equal(details.props.onToggle, undefined)
+      assert.ok(wall.findAll('p', details).some(node => wall.text(node) === snapshot.remainingSummary))
+      const lists = wall.findAll('dl', details).filter(node => node.props['aria-label'] === '尚需条件')
+      assert.equal(lists.length, snapshot.remainingConditions.length ? 1 : 0)
+      if (lists.length) {
+        assert.deepEqual(wall.findAll('dt', lists[0]).map(node => wall.text(node)), snapshot.remainingConditions.map(condition => condition.label))
+        assert.ok(wall.findAll('dd', lists[0]).every(node => wall.text(node) === (snapshot.id === 'room-explorer' ? '可选物件' : '必需条件')))
+      }
+      assert.equal(wall.findAll('button', details).length, 0)
+      assert.equal(wall.findAll('input', details).length, 0)
+    }
+  }
+  try {
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assertRemaining(false)
+    const explorerGoal = wall.findAll('details').find(node => wall.text(node).startsWith('小窝探访者：'))
+    assert.match(wall.text(explorerGoal), /还需任选 1 种.*六种物件任选四种，不必全部完成/)
+    assert.equal(wall.findAll('dl', explorerGoal).find(node => node.props['aria-label'] === '尚需条件').children.filter(node => node.type === 'div').length, 3)
+    for (const count of [4, 5, 6]) {
+      state.interactions.push(OBJECTS[count - 1])
+      await vue.nextTick()
+      const before = JSON.stringify(state)
+      wall.click('已获得')
+      await vue.nextTick()
+      assertRemaining(true)
+      const explorer = wall.findAll('details').find(node => wall.text(node).startsWith('小窝探访者：'))
+      assert.match(wall.text(explorer), /没有尚需完成的必需条件/)
+      assert.equal(wall.findAll('dd', explorer).filter(node => wall.text(node) === '尚无本机记录').length, 6 - count)
+      assert.equal(wall.findAll('dl', explorer).filter(node => node.props['aria-label'] === '尚需条件').length, 0)
+      wall.click('待完成建议')
+      await vue.nextTick()
+      assertRemaining(false)
+      assert.equal(JSON.stringify(state), before)
+    }
+    state.memoryWon = true
+    await vue.nextTick()
+    assertRemaining(false)
+    state.photoCaptured = true
+    await vue.nextTick()
+    assertRemaining(false)
+    wall.click('已获得')
+    await vue.nextTick()
+    assertRemaining(true)
+    assert.equal(wall.findAll('details').length, 6)
+    assert.equal(wall.findAll('dl').filter(node => node.props['aria-label'] === '尚需条件').length, 0)
+    assert.equal(wall.text().match(/没有尚需完成的必需条件/g)?.length, 6)
+    assert.equal(wall.findAll('section')[0].props.onToggle, undefined)
+    assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
   } finally {
     wall.app.unmount()
   }

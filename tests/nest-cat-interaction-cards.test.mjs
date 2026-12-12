@@ -174,6 +174,126 @@ test('request guide fails closed for unknown and prototype-like actions without 
   }
 })
 
+test('comparison catalog derives immutable fixed descriptions and request/receipt relations without history', () => {
+  for (const receipt of [null, 'pet', 'wand', 'yarn']) {
+    const catalog = cards.getCatInteractionCatalog(receipt)
+    assert.ok(Object.isFrozen(catalog))
+    assert.deepEqual(catalog.map(entry => entry.id), ['pet', 'wand', 'yarn'])
+    for (const [index, entry] of catalog.entries()) {
+      assert.ok(Object.isFrozen(entry))
+      assert.deepEqual(entry, {
+        ...cards.CAT_INTERACTION_CARDS[index],
+        requestExplanation: cards.getCatInteractionRequestExplanation(entry.id),
+        receiptRelation: cards.getCatInteractionReceiptRelation(entry.id, receipt),
+      })
+      assert.throws(() => { entry.description = 'changed' }, TypeError)
+    }
+    assert.deepEqual(cards.getCatInteractionCatalog(receipt), catalog, 'comparison stores no selection or request history')
+  }
+})
+
+test('comparison catalog rejects unknown receipts and helpers reject unknown actions without coercion or text leakage', () => {
+  const hostile = { toString() { throw new Error('must not coerce visitor input') } }
+  const invalidValues = [undefined, null, '', 'feed', 'PET', 'pet ', '__proto__', 'constructor', 'toString',
+    '<script>visitor</script>', 1, true, ['pet'], { id: 'pet' }, hostile, Symbol('pet')]
+  const emptyCatalog = cards.getCatInteractionCatalog(null)
+  for (const invalid of invalidValues) {
+    assert.deepEqual(cards.getCatInteractionCatalog(invalid), emptyCatalog)
+    assert.equal(cards.getCatInteractionRequestExplanation(invalid), '')
+    assert.equal(cards.getCatInteractionReceiptRelation(invalid, 'pet'), '')
+    assert.equal(cards.getCatInteractionRequestGuide(invalid, true), null)
+    assert.equal(cards.isCatInteractionAction(invalid), false)
+  }
+})
+
+test('rendered comparison catalog precedes selection and lists all fixed cards in one collapsed native disclosure', t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
+  assert.equal(details.type, 'details')
+  assert.ok(!details.props.open)
+  assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
+  assert.equal(details.children.find(node => node.type === 'summary').text, '三种互动 · 选择前对照')
+  assert.ok(c.all().indexOf(details) < c.all().indexOf(c.choices()[0]))
+  const entries = c.all(details).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
+  assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
+  for (const [index, entry] of entries.entries()) {
+    const expected = cards.getCatInteractionCatalog('wand')[index]
+    const texts = c.all(entry).map(node => node.text)
+    for (const value of [expected.label, expected.description, expected.requestExplanation, expected.receiptRelation]) {
+      assert.ok(texts.includes(value), `catalog renders fixed content: ${value}`)
+    }
+  }
+  assert.equal(c.all(details).some(node => ['button', 'input', 'select', 'textarea', 'form'].includes(node.type)), false)
+  assertCleared(c)
+  assert.deepEqual(c.events, [])
+})
+
+test('comparison receipt relations react to parent receipts before any selection and fail closed for invalid input', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const entries = () => c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
+  const invalid = '<script>untrusted-receipt</script>'
+  for (const receipt of ['pet', 'wand', 'yarn', null, invalid, { id: 'pet' }]) {
+    c.props.receipt = receipt
+    await vue.nextTick()
+    for (const entry of entries()) {
+      const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
+      assert.equal(relation.text, cards.getCatInteractionReceiptRelation(entry.props['data-cat-interaction-catalog-entry'], receipt))
+    }
+    assert.ok(!c.text().includes(invalid))
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+  }
+  c.props.receipt = 'pet'
+  c.props.disabled = true
+  await vue.nextTick()
+  for (const entry of entries()) {
+    const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
+    assert.equal(relation.text, cards.getCatInteractionReceiptRelation(entry.props['data-cat-interaction-catalog-entry'], null),
+      'ineligible panel must not expose a stale parent receipt through comparison')
+  }
+  c.props.disabled = false
+  await vue.nextTick()
+  assert.match(c.all(entries()[0]).map(node => node.text).join(' '), /同类/)
+  await c.visibility(true)
+  assert.equal(entries().length, 0)
+  await c.visibility(false)
+  assertCleared(c)
+  assert.deepEqual(c.events, [])
+})
+
+test('native catalog disclosure has no handlers or selection/request side effects and preserves native summary keys', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
+  assert.ok(c.all(details).every(node => !Object.keys(node.props).some(key => key.startsWith('on'))))
+  const summary = details.children.find(node => node.type === 'summary')
+  const originalProps = { ...c.props }
+  for (const open of [true, false, true]) {
+    // Model the browser-owned open property, not real browser disclosure activation.
+    details.props.open = open
+    await vue.nextTick()
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+    assert.deepEqual({ ...c.props }, originalProps)
+  }
+  for (const handler of [c.section().props.onKeydown, c.section().props.onKeyup]) {
+    for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab', 'Escape']) {
+      const event = keyEvent(key, { target: summary })
+      handler(event)
+      assert.equal(event.prevented, false, 'native summary activation/navigation is not prevented')
+      assert.equal(event.stopped, key !== 'Tab' && key !== 'Escape')
+    }
+  }
+  await c.select(2)
+  details.props.open = false
+  await vue.nextTick()
+  assert.equal(c.choices()[2].props['aria-pressed'], true, 'comparison cannot replace an explicit selection')
+  assert.deepEqual(c.events, [])
+  assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
+})
+
 test('selected guide is a collapsed native disclosure with action-specific steps and no automatic dispatch', async t => {
   const c = panel({ receipt: 'pet' })
   t.after(() => c.app.unmount())

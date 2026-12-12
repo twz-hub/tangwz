@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -19,6 +19,8 @@ const requestExplanation = computed(() => getCatInteractionRequestExplanation(se
 const receiptRelation = computed(() => getCatInteractionReceiptRelation(selection.value, props.receipt))
 const composing = ref(false)
 const documentHidden = ref(false)
+const catalog = computed(() => getCatInteractionCatalog(
+  props.disabled || !props.visible || documentHidden.value ? null : props.receipt))
 const requestGuide = computed(() => getCatInteractionRequestGuide(selection.value,
   props.visible && !props.disabled && !documentHidden.value && !composing.value))
 const receiptLabel = computed(() => {
@@ -99,6 +101,18 @@ onBeforeUnmount(() => {
     <h3 :id="`${id}-title`">陪麦麦玩一会儿</h3>
     <p :id="`${id}-note`" class="note">先选卡片阅读说明，再点击开始。这里只请求互动，是否可用及完成进度以场景为准；不收集文字，也不保存或上传。</p>
     <p class="note" role="status" data-cat-interaction-receipt aria-live="polite" aria-atomic="true">{{ receiptLabel }}</p>
+    <details class="request-guide" data-cat-interaction-catalog>
+      <summary>三种互动 · 选择前对照</summary>
+      <p class="note">这里只对照说明，无需选择卡片；展开不会请求互动。下列“所选”指对应卡片，当前回执不证明下一次请求完成。</p>
+      <ol>
+        <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">
+          <strong>{{ card.label }}</strong>
+          <p class="description">{{ card.description }}</p>
+          <p class="explanation">{{ card.requestExplanation }}</p>
+          <p class="receipt-relation">{{ card.receiptRelation }}</p>
+        </li>
+      </ol>
+    </details>
     <ul class="cards" role="list" aria-label="选择猫咪互动">
       <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
         <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">{{ card.label }}</button>

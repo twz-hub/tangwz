@@ -343,6 +343,90 @@ test('catalog comparison derives all three fixed motifs and exactly one current 
   assert.equal(JSON.stringify(ROOM_FESTIVAL_GUIDE), original)
 })
 
+test('catalog visibility effects match the shared checklist for all nine current-to-candidate pairs and are deeply frozen', () => {
+  const expected = {
+    none: { none: [[], []], spring: [[], ['spring']], winter: [[], ['winter']] },
+    spring: { none: [['spring'], []], spring: [[], []], winter: [['spring'], ['winter']] },
+    winter: { none: [['winter'], []], spring: [['winter'], ['spring']], winter: [[], []] },
+  }
+  for (const [current, candidates] of Object.entries(expected)) {
+    for (const entry of roomFestivalCatalogComparison(current)) {
+      const { effects } = entry
+      assert.deepEqual(effects, roomFestivalApplicationChecklist(current, entry.guide.id),
+        'catalog effects must use the existing application checklist')
+      assert.deepEqual([effects.removed.map(item => item.id), effects.shown.map(item => item.id)], candidates[entry.guide.id])
+      assert.equal(effects.changed, !entry.current)
+      assert.ok(Object.isFrozen(effects))
+      for (const value of [effects.removed, effects.shown, effects.unchanged, effects.conditions,
+        ...effects.removed, ...effects.shown, ...effects.conditions]) assert.ok(Object.isFrozen(value))
+      assert.throws(() => { effects.changed = !effects.changed }, TypeError)
+      assert.throws(() => { effects.removed.push(ROOM_FESTIVAL_GUIDE[1]) }, TypeError)
+      assert.throws(() => { effects.shown.push(ROOM_FESTIVAL_GUIDE[2]) }, TypeError)
+      assert.throws(() => { effects.unchanged[0] = 'changed' }, TypeError)
+      assert.equal(effects.conditions.find(condition => condition.id === 'confirm').met, false)
+    }
+  }
+})
+
+test('catalog and checklist reject malformed themes without coercing them or inventing candidates', () => {
+  const malformed = [null, undefined, '', 'summer', 'SPRING', ' spring ', 0, false, NaN,
+    {}, ['winter'], new String('spring'), Symbol('winter'),
+    { toString() { assert.fail('theme input must not be coerced') } }]
+  for (const value of malformed) {
+    assert.equal(roomFestivalCatalogComparison(value), null)
+    for (const guide of ROOM_FESTIVAL_GUIDE) {
+      assert.equal(roomFestivalApplicationChecklist(value, guide.id), null)
+      assert.equal(roomFestivalApplicationChecklist(guide.id, value), null)
+    }
+  }
+})
+
+test('rendered catalog shows all nine visibility effects before preview and reacts only to current props', async () => {
+  const component = renderedPanel()
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    component.update({ selected: current.id })
+    await vue.nextTick()
+    const catalog = component.find('data-room-festival-catalog')
+    assert.match(textOf(catalog.children[0]), new RegExp(`当前：${current.label}`))
+    for (const entry of roomFestivalCatalogComparison(current.id)) {
+      const row = component.all(catalog).find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
+      const effects = row.children.find(value => value.props['data-room-festival-catalog-effects'] !== undefined)
+      assert.ok(effects)
+      if (entry.effects.changed) {
+        assert.match(textOf(effects), new RegExp(`当前 → ${entry.guide.label}`))
+        assert.match(textOf(effects), new RegExp(`收起：${entry.effects.removed.map(item => item.motif).join('、') || '无'}`))
+        assert.match(textOf(effects), new RegExp(`展示：${entry.effects.shown.map(item => item.motif).join('、') || '无'}`))
+      } else {
+        assert.match(textOf(effects), /与当前主题相同；现有装饰显隐保持不变，不执行主题变化/)
+      }
+      for (const unchanged of entry.effects.unchanged) assert.ok(textOf(row).includes(unchanged))
+    }
+    assert.equal(component.find('data-room-festival-apply'), undefined, 'catalog reads never create a preview')
+    assert.deepEqual(component.events, [])
+  }
+  component.unmount()
+})
+
+test('catalog disclosure leaves an existing preview and its explicit confirmation untouched', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+  await vue.nextTick()
+  const catalog = component.find('data-room-festival-catalog')
+  const before = textOf(catalog)
+  for (const open of [true, false, true]) {
+    catalog.props.open = open
+    await vue.nextTick()
+    assert.equal(textOf(catalog), before, 'catalog remains based on current spring, not previewed winter')
+    assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
+    assert.equal(component.find('data-room-festival-apply').props.disabled, false)
+    assert.deepEqual(component.events, [], 'disclosure is not the second apply step')
+  }
+  component.find('data-room-festival-apply').props.onClick(trustedClick())
+  await vue.nextTick()
+  assert.deepEqual(component.events, ['winter'])
+  component.unmount()
+})
+
 test('real template exposes a collapsed read-only catalog before choices and never wires opening to an action', async () => {
   const component = renderedPanel({ selected: 'spring' })
   const catalog = component.find('data-room-festival-catalog')

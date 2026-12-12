@@ -79,7 +79,7 @@
 - 构建报告 `output/nest-nineteenth-performance/summary-final.json`：Pages routes97/100，首包JS/CSS gzip67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B。没有精确重建第十八块HEAD基线，不作差值归因；本地Node gzip估算不代表线上传输/GPU/FPS。无新增路由、scene资源、网络或schema，未放宽预算。
 - 未做Ego/浏览器/实体设备/六机位验收，工程检查不代替视觉验收。功能提交 `cc85c02` 及交付文档提交 `69d0db5ec752d6acb7d89b0d72c1ce9a05b20498` 均已推送，双端最终SHA一致，工作区干净；用户已评审通过69d0db5。实际每端推送两次，未满足单次要求，后续仓库记录全部推前完成，最终核验只更新外部STATUS。未部署或操作生产。
 
-## 第二十块成长五期、天气五期与装饰五期（2026-12-13，本地实现与验收中）
+## 第二十块成长五期、天气五期与装饰五期（2026-12-13，已双推且评审通过5b8bb48）
 
 - 下一成长阶段仅复用既有阶段和本次访问去重条件；不新增进度，不改变真实revision和翻牌胜局守卫。
 - 天气固定目录对照不触发预演或应用，不读取实时天气或另建时钟；自动模式和手动插画边界不变。
@@ -87,6 +87,15 @@
 - 合并聚焦64/64（成长28、天气26、装饰10）、相邻Nest集成19/19通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node1007/1007，无失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92资源缺失/孤儿0及既有预算全部通过。日志 `output/nest-twentieth-performance/check-final.log`；仅本机 `%VITE_API_BASE%` 未设置警告。
 - 最终构建 `output/nest-twentieth-performance/summary-final.json`：Pages routes97/100、首包JS/CSS gzip67,201/9,041 B、Nest静态闭包320,644/19,786 B、Nest chunk46,109 B、Three155,078 B，均在预算内。无精确第十九块HEAD重建基线，不作差值归因；Node gzip不代表真实传输/GPU/FPS。无新增CSS、路由、scene资源、存储schema或网络。
 - 未做Ego/浏览器/实体设备/六机位验收。仓库文档已在唯一一次双端推送前完成，最终SHA/推送核验仅回填外部STATUS。
+
+## 第二十一块互动八期、节日六期与成就六期（2026-12-13，本地实现与验收中）
+
+- 互动目录在选卡前可阅读既有三卡固定说明和当前回执关系；不选择、不请求，旧回执不证明下一次请求完成。
+- 节日目录复用原应用清单，对照当前主题到每个既有候选的装饰收起/展示效果；没有预演、应用或日历副作用。
+- 成就余下条件只由原v1白名单快照派生，探索仍六种任选四种；已获探索徽章不把余下可选物件列为必做。
+- 合并聚焦67/67（互动21、节日25、成就21），相邻生命周期/输入/成就集成59/59通过；主题转换覆盖9种组合，成就覆盖256种条件组合。日志 `output/nest-twentyfirst-performance/focused.log`、`adjacent.log`。独立只读审查未发现新增阻塞，另独立聚焦60/60通过。串行完整 `npm run check` 退出0：Node1017/1017、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及全部既有预算通过；源文件哈希复核一致。日志 `output/nest-twentyfirst-performance/check-final.log`；仅本机 `%VITE_API_BASE%` 未设置警告。
+- 构建测量 `output/nest-twentyfirst-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,203/9,041 B、Nest静态闭包321,119/19,789 B、Nest chunk46,582 B、Three155,078 B。没有精确重建第二十块HEAD作基线，不作差值归因；Node gzip非线上传输/GPU/FPS，模拟组件事件不代表真实键盘/IME/布局验收。
+- 不新增CSS、路由、场景资源、存储schema、进度或网络；可信操作、父级setter与真实完成守卫不变。未做Ego/浏览器/实体设备验收，未部署或操作生产。仓库文档推前完成，最终SHA/推送核验仅更新外部STATUS。
 
 ## 视觉验收边界
 

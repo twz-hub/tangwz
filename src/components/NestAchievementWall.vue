@@ -87,6 +87,13 @@ onBeforeUnmount(() => {
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件</summary>
             <p>{{ badge.requirement }}</p>
+            <p>{{ badge.remainingSummary }}</p>
+            <dl v-if="badge.remainingConditions.length" aria-label="尚需条件">
+              <div v-for="condition in badge.remainingConditions" :key="condition.id" class="condition">
+                <dt>{{ condition.label }}</dt>
+                <dd>{{ badge.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
+              </div>
+            </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
             <dl>
               <div v-for="condition in badge.conditions" :key="condition.id" class="condition">
@@ -108,6 +115,13 @@ onBeforeUnmount(() => {
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件</summary>
             <p>{{ goal.requirement }}</p>
+            <p>{{ goal.remainingSummary }}</p>
+            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件">
+              <div v-for="condition in goal.remainingConditions" :key="condition.id" class="condition">
+                <dt>{{ condition.label }}</dt>
+                <dd>{{ goal.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
+              </div>
+            </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
             <dl>
               <div v-for="condition in goal.conditions" :key="condition.id" class="condition">

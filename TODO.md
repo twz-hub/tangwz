@@ -54,13 +54,22 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建测量 `output/nest-nineteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B，均在既有预算内。没有精确重建第十八块HEAD作基线，不作增减归因；Node gzip非实测线上传输/GPU/FPS。
 - [x] 验收边界：未做Ego/浏览器/实体设备/六机位验收；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secrets或改写历史。功能提交 `cc85c02` 后另有交付文档提交 `69d0db5ec752d6acb7d89b0d72c1ce9a05b20498`；两端最终SHA一致、工作区干净。第十九块实际每端推送两次，偏离用户“只推一次”要求，本轮如实更正；用户已评审通过69d0db5。后续每块先完成仓库文档再单次推送，最终SHA仅回填外部STATUS，不追加文档推送。
 
-### 第二十块 Nest（2026-12-13，本地实现与验收中）
+### 第二十块 Nest（2026-12-13，已双推且评审通过5b8bb48）
 - [x] 成长五期：从原有成长阶段派生下一阶段及缺少的去重体验，全部完成后如实提示；玩耍仍是玩具或翻牌胜局任选，不新增记账。
 - [x] 天气五期：选择前可读的固定离线插画目录对照，当前模式仅来自父级；展开不预演/应用、不读取日历或实时天气。
 - [x] 装饰五期：已有安全布局的只读目录及已摆放墙饰移动数，收起/未解锁不被自动摆放；沿用原预演与父级setter。
 - [x] 聚焦64/64（成长28、天气26、装饰10），相邻Nest集成19/19；独立只读审查无阻塞。串行 `npm run check` 退出0：Node1007/1007、无失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92项资源缺失/孤儿0及既有性能预算全部通过。仅本机 `%VITE_API_BASE%` 未设置提示。证据 `output/nest-twentieth-performance/check-final.log`。
 - [x] 构建报告 `output/nest-twentieth-performance/summary-final.json`：Pages97/100，首包JS/CSS gzip67,201/9,041 B，Nest静态闭包320,644/19,786 B、Nest chunk46,109 B、Three155,078 B，均在既有预算内。无精确重建第十九块HEAD基线，不作差值归因；Node gzip估算不代表线上传输/GPU/FPS。
 - [ ] Ego/浏览器/实体设备验收待办。无新schema/网络/scene资源/路由/CSS；生产及两条受保护TODO红线不变。仓库内记录在推送前一次性完成。
+
+### 第二十一块 Nest（2026-12-13，本地实现与验收中）
+- [x] 互动八期：选择前可阅读三卡固定说明和当前回执关系；目录展开不选卡或发出互动请求。
+- [x] 节日六期：主题目录列出当前到各候选的现有装饰收起/展示效果；查看不预演或应用。
+- [x] 成就六期：由同一v1白名单条件快照列出余下条件，探索达四种后不再要求补齐全部六种。
+- [x] 合并聚焦67/67（互动21、节日25、成就21），相邻生命周期/输入/成就集成59/59通过；覆盖主题9种转换及成就256种条件组合。日志 `output/nest-twentyfirst-performance/focused.log`、`adjacent.log`。
+- [x] 串行 `npm run check` 退出0：Node1017/1017，0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及全部既有预算通过。仅本机 `%VITE_API_BASE%` 未设置警告。源文件哈希复核一致，日志 `output/nest-twentyfirst-performance/check-final.log`。独立只读审查未发现新增阻塞，另独立聚焦60/60通过；自定义renderer/事件模型不代表浏览器验收。
+- [x] 构建报告 `output/nest-twentyfirst-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,203/9,041 B、Nest静态闭包321,119/19,789 B、Nest chunk46,582 B、Three155,078 B。无精确第二十块HEAD重建基线，不作差值归因；Node gzip非线上传输/GPU/FPS验收。
+- [ ] Ego/浏览器/实体设备验收仍待办；不新增进度/schema/网络/存储/scene资源/路由/CSS，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅回填外部STATUS。
 
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.
