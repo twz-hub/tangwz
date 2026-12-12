@@ -291,7 +291,7 @@ test('duplicate pages stop at the uncertain offset; empty guidance never bypasse
     h.state.nextOffset.value = 10_001
     await h.state.loadMore()
     assert.equal(h.calls.length, 1)
-    assert.match(h.state.discoveryScope.value, /分页范围上限/)
+    assert.match(h.state.discoveryScope.value, /已加载/)
     assert.equal(h.state.moreResults.value, false)
   } finally { h.unmount() }
 })
@@ -319,5 +319,5 @@ test('search history, loaded tag counts and actionable empty guidance compile wi
   assert.match(result.code, /removeHistory/)
   assert.match(result.code, /resetFilters/)
   assert.match(result.code, /已加载标签云/)
-  assert.match(result.code, /每次查找最多读取 3 批摘要/)
+  assert.match(result.code, /Enter 查找更多/)
 })

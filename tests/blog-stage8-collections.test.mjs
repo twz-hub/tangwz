@@ -140,11 +140,25 @@ function createHarness({
 
 test('collection parser recognizes only explicit, canonical, bounded public tags', () => {
   assert.equal(parseBlogCollectionTag('系列:漫游札记').tag, '系列:漫游札记')
+  assert.equal(parseBlogCollectionTag('系列：漫游札记').tag, '系列：漫游札记')
   assert.equal(parseBlogCollectionTag('专栏:阅读').kind, 'column')
   for (const malformed of [
     '', 'ordinary-topic', '系列:', '系列: 有前导空格', '专栏: 名称 ',
     `系列:${'名'.repeat(81)}`, '系列:control\u0001tag', null, 42, {},
   ]) assert.equal(parseBlogCollectionTag(malformed), null)
+})
+
+test('series collection selection includes both accepted namespace spellings when names match', async () => {
+  const rows = [post('half', '系列:Road'), post('full', '系列：Road'), post('column', '专栏:Road')]
+  for (const collection of ['系列:Road', '系列：Road', '专栏:Road']) {
+    const h = createHarness({ posts: rows, query: { collection } })
+    try {
+      await settle()
+      assert.equal(h.state.selectedCollection.value, collection)
+      const expected = collection === '系列:Road' || collection === '系列：Road' ? ['half', 'full'] : ['column']
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), expected)
+    } finally { h.stop() }
+  }
 })
 
 test('loaded public summaries group names in first-seen order and count duplicate tags/slugs once', () => {
@@ -248,7 +262,7 @@ test('real list template exposes bounded loaded-window collections and collectio
   })
   assert.deepEqual(compiled.errors, [])
   assert.match(descriptor.template.content, /最多展示|展示前/)
-  assert.match(descriptor.template.content, /仅统计已加载的/)
+  assert.match(descriptor.template.content, /仅统计已加载 \$\{posts\.length\} 篇/)
   assert.match(descriptor.template.content, /data-collection-option/)
   assert.match(descriptor.template.content, /:aria-pressed="selectedCollection === collection\.tag"/)
   assert.match(descriptor.template.content, /@click="selectCollection\(collection\.tag\)"/)

@@ -10,14 +10,14 @@ import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
 
 const source = readFileSync(new URL('../src/views/BlogPostView.vue', import.meta.url), 'utf8')
-const names = { compare: 'BlogCompareReading', gallery: 'BlogImageGallery', mindMap: 'BlogMindMap', comments: 'BlogComments', versions: 'BlogVersionCompare' }
+const names = { compare: 'BlogCompareReading', gallery: 'BlogImageGallery', mindMap: 'BlogMindMap', comments: 'BlogComments', versions: 'BlogVersionCompare', series: 'BlogSeriesNavigation' }
 const editingSource = readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8')
 const editingModule = { exports: {} }
 vm.runInNewContext(ts.transpileModule(editingSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, {
   module: editingModule, exports: editingModule.exports,
   require(id) {
     const name = Object.values(names).find(name => id === `@/components/${name}.vue`)
-    assert.ok(name && name !== names.gallery, `Unexpected editing-tool dependency ${id}`)
+    assert.ok(name, `Unexpected editing-tool dependency ${id}`)
     return { name }
   },
 })
@@ -181,7 +181,7 @@ test('editing-tools barrel defines only lazy named panel exports and keeps galle
     assert.match(editingSource, new RegExp(`export \\{ default as ${tool} \\} from ['"]@/components/${name}\\.vue['"]`))
     assert.equal(editingTools[tool]?.name, name)
   }
-  assert.equal(Object.keys(editingTools).sort().join(','), 'comments,compare,mindMap,versions')
+  assert.equal(Object.keys(editingTools).sort().join(','), 'comments,compare,mindMap,series,versions')
   assert.equal(Object.hasOwn(editingTools, 'gallery'), false)
 })
 

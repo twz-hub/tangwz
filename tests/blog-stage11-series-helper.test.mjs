@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import ts from 'typescript'
+import { parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+
+const transpile = text => ts.transpileModule(text, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+} }).outputText
+const helperSource = readFileSync(new URL('../src/lib/blog-series-navigation.ts', import.meta.url), 'utf8')
+const helperModule = { exports: {} }
+vm.runInNewContext(transpile(helperSource), {
+  module: helperModule,
+  exports: helperModule.exports,
+  require(id) {
+    assert.equal(id, '@/lib/blog-collections')
+    return { parseBlogCollectionTag }
+  },
+})
+const { deriveBlogSeries } = helperModule.exports
+
+const plain = value => JSON.parse(JSON.stringify(value))
+const summary = (slug, title, tags, created_at) => ({
+  slug, title, tags, created_at, updated_at: created_at ?? 0, summary: '', author: 'tangwz',
+})
+const current = (slug, title, tags, created_at) => ({
+  slug, title, tags, created_at, updated_at: created_at, summary: '', author: 'tangwz',
+  content_md: '', status: 'published',
+})
+
+test('derives exact series groups from a bounded loaded window and preserves current article', () => {
+  const groups = deriveBlogSeries(current('current', 'Current', 'Topic, 系列：Road,系列:Road,系列:Other', 200), [
+    summary('older', 'Older', '系列：Road', 100),
+    summary('newer', 'Newer', '系列:Road, 系列:Other', 300),
+    summary('older', 'Duplicate slug', '系列：Road', 50),
+    summary('unrelated', 'Unrelated', 'ordinary', 400),
+  ])
+
+  assert.deepEqual(plain(groups.map(({ tag, label }) => [tag, label])), [
+    ['系列：Road', 'Road'], ['系列:Road', 'Road'], ['系列:Other', 'Other'],
+  ])
+  assert.deepEqual(plain(groups[0].posts.map(item => [item.slug, item.isCurrent])), [['current', true], ['older', false]])
+  assert.deepEqual(plain(groups[1].posts.map(item => [item.slug, item.isCurrent])), [['newer', false], ['current', true]])
+  assert.equal(groups[0].collectionTo.path, '/blog')
+  assert.deepEqual(plain(groups[0].collectionTo.query), { collection: '系列：Road' })
+  assert.equal(parseBlogCollectionTag(groups[0].collectionTo.query.collection).tag, '系列：Road', 'the generated filter URL remains parseable')
+  assert.equal(groups[0].scopeLabel, '仅含当前文章与已加载文章，不代表完整系列')
+  assert.equal(groups[0].orderLabel, '按发布日期排序，非章节顺序')
+  assert.deepEqual(plain(groups[1].posts[0].to), { name: 'blog-post', params: { slug: 'newer' } })
+})
+
+test('accepts series tags at the shared maximum collection-name length', () => {
+  const name = '长'.repeat(80)
+  const groups = deriveBlogSeries(current('current', 'Current', `系列:${name}`, 10), [])
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].tag, `系列:${name}`)
+})
+
+test('uses newest-first date order, stable slug ties, and invalid dates last', () => {
+  const groups = deriveBlogSeries(current('current', 'Current', '系列:Timeline', 100), [
+    summary('tie-b', 'Tie B', '系列:Timeline', 200),
+    summary('tie-a', 'Tie A', '系列:Timeline', 200),
+    summary('invalid-z', 'Invalid Z', '系列:Timeline', Number.NaN),
+    summary('invalid-a', 'Invalid A', '系列:Timeline', Number.POSITIVE_INFINITY),
+  ])
+  assert.deepEqual(plain(groups[0].posts.map(({ slug, createdAt }) => [slug, createdAt])), [
+    ['tie-a', 200], ['tie-b', 200], ['current', 100], ['invalid-a', null], ['invalid-z', null],
+  ])
+})
+
+test('caps summaries, title, tags, and group count without mutating inputs', () => {
+  const currentPost = current('current', 'C'.repeat(300), Array.from({ length: 15 }, (_, i) => `系列:S${i}`).join(','), 500)
+  const rows = Array.from({ length: 14 }, (_, index) => summary(`p${index}`, `Title ${index}`, '系列:S0', 400 - index))
+  rows.push(summary('too-late', 'Beyond window', '系列:S0', 999))
+  const beforeCurrent = structuredClone(currentPost)
+  const beforeRows = structuredClone(rows)
+  const groups = deriveBlogSeries(currentPost, rows)
+
+  assert.equal(groups.length, 12)
+  assert.equal(groups[0].posts.length, 13, 'current plus at most twelve loaded summary positions')
+  assert.ok(groups[0].posts.every(item => item.slug !== 'too-late'))
+  assert.equal(groups[0].posts.find(item => item.isCurrent).title.length, 200)
+  assert.deepEqual(currentPost, beforeCurrent)
+  assert.deepEqual(rows, beforeRows)
+})
+
+test('handles missing current summary membership and rejects malformed/oversized inputs safely', () => {
+  const groups = deriveBlogSeries(current('current', 'Current', '系列:Present,系列:bad\u0001tag', 10), [
+    summary('x'.repeat(201), 'Invalid slug', '系列:Present', 20),
+    summary('oversized-tags', 'Oversized', 'x'.repeat(1001), 30),
+    summary('valid', 'Valid', '系列:Present', 20),
+  ])
+  assert.equal(groups.length, 1)
+  assert.deepEqual(plain(groups[0].posts.map(item => item.slug)), ['valid', 'current'])
+  assert.deepEqual(plain(deriveBlogSeries(current('bad', 'Bad', '普通标签', 1), [])), [])
+  assert.deepEqual(plain(deriveBlogSeries(current('bad', 'Bad', 'x'.repeat(1001), 1), [])), [])
+})

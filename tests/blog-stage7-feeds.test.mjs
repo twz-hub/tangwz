@@ -80,10 +80,9 @@ test('mounted feeds keep actual same-origin MIME anchors and explain formats, re
     ])
     const text = h.text()
     for (const phrase of ['最近 40 篇公开文章摘要', '不含全文或全部历史', 'RSS 就选 RSS', '也可选 Atom', '选一种即可', '添加订阅', '粘贴地址', 'XML', '不含草稿或私密内容', '无法确认阅读器是否添加成功']) assert.ok(text.includes(phrase), phrase)
-    assert.equal(h.all('details').length, 1)
-    assert.equal(Boolean(h.all('details')[0].props.open), false)
-    assert.equal(h.all('summary').length, 1)
-    assert.match(h.text(h.all('summary')[0]), /如何订阅/)
+    assert.equal(h.all('details').length, 2)
+    assert.ok(h.all('details').every(node => !node.open))
+    assert.deepEqual(h.all('summary').map(node => h.text(node)), ['订阅选项与 OPML 导出', '如何订阅 / 手动复制'])
     assert.equal(h.all('p').find(node => node.props.role === 'status').props['aria-live'], 'polite')
     const inputs = h.all('input'), labels = h.all('label')
     assert.equal(new Set(inputs.map(input => input.props.id)).size, 2)
@@ -158,7 +157,7 @@ test('unavailable, throwing and rejected clipboards reveal manual fields without
       input.selectionStart = 4; input.selectionEnd = 8
       const before = h.dom.length
       await h.copy(0); await settle()
-      assert.equal(h.all('details')[0].props.open, true)
+      assert.equal(h.all('details')[1].props.open, true)
       assert.match(h.status(), /自动复制未成功.*手动复制/)
       assert.equal(h.focused, input)
       assert.equal(input.selectionStart, 4); assert.equal(input.selectionEnd, 8)
@@ -235,16 +234,16 @@ test('late permission rejection preserves focus and selection moved by the user 
 test('native details toggle stays in sync across opening, closing and later copy failures', async () => {
   const h = mount({ navigator: {} })
   try {
-    const details = h.all('details')[0]
-    details.props.open = true; details.props.onToggle({ currentTarget: details }); await settle()
-    assert.equal(details.props.open, true)
-    details.props.open = false; details.props.onToggle({ currentTarget: details }); await settle()
-    assert.equal(details.props.open, false)
+    const [subscription, help] = h.all('details')
+    subscription.props.open = true; subscription.props.onToggle({ currentTarget: subscription }); await settle()
+    assert.equal(subscription.props.open, true)
+    subscription.props.open = false; subscription.props.onToggle({ currentTarget: subscription }); await settle()
+    assert.equal(subscription.props.open, false)
     await h.copy(0); await settle()
-    assert.equal(details.props.open, true)
-    details.props.open = false; details.props.onToggle({ currentTarget: details }); await settle()
+    assert.equal(help.props.open, true)
+    help.props.open = false; help.props.onToggle({ currentTarget: help }); await settle()
     await h.copy(1); await settle()
-    assert.equal(details.props.open, true)
+    assert.equal(help.props.open, true)
   } finally { h.unmount() }
 })
 

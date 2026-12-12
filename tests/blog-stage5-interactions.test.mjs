@@ -297,7 +297,7 @@ test('compiled article shares the static viewer and keys explicitly opened local
     assert.match(descriptor.template.content, /:aria-expanded="interactionsOpen" @click="toggleInteractions"/)
     assert.match(descriptor.template.content, /class="copy-status" role="status" aria-live="polite"/)
     assert.match(descriptor.template.content, /<h1[^>]*class="post-title"/)
-    assert.match(descriptor.template.content, /<h2 id="related-reading-title"/)
+    assert.match(descriptor.template.content, /class="related-reading" aria-labelledby="related-reading-title"/)
     for (const selector of ['.retry-btn', '.post-outline summary', '.post-outline a', '.pn-link', '.related-link']) {
       const focusRule = descriptor.styles[0].content.split('\n').find(line => line.includes(`${selector}:focus-visible`))
       assert.match(focusRule, /outline: 2px solid var\(--accent-soft\); outline-offset: 2px/)

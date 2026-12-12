@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const { descriptor, errors } = parse(read('src/components/HomeActivityWall.vue'))
+assert.deepEqual(errors, [])
+const id = 'data-v-home-wall'
+const transpile = source => ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const componentCode = transpile(compileScript(descriptor, { id, inlineTemplate: true }).content)
+const helperCode = transpile(read('src/lib/home-activity-wall.ts'))
+const forbidden = name => () => assert.fail(`Presentation panel attempted ${name}`)
+function evaluate(code, imports) {
+  const module = { exports: {} }
+  const browser = {}
+  for (const name of ['localStorage', 'sessionStorage', 'indexedDB']) {
+    Object.defineProperty(browser, name, { get: forbidden(name) })
+  }
+  vm.runInNewContext(code, {
+    module, exports: module.exports, window: browser, document: browser,
+    fetch: forbidden('fetch'), setTimeout: forbidden('setTimeout'), setInterval: forbidden('setInterval'),
+    require(name) {
+      assert.ok(Object.hasOwn(imports, name), `Unexpected dependency: ${name}`)
+      return imports[name]
+    },
+  })
+  return module.exports
+}
+const helper = evaluate(helperCode, {})
+const component = evaluate(componentCode, {
+  vue,
+  '@/lib/home-activity-wall': helper,
+  '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
+}).default
+
+const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null })
+const renderer = vue.createRenderer({
+  createElement: tag => node(tag), createText: text => node('text', text), createComment: text => node('comment', text),
+  setText: (item, text) => { item.text = text },
+  setElementText: (item, text) => { item.text = text; item.children = [] },
+  parentNode: item => item.parent,
+  nextSibling: item => item.parent?.children[item.parent.children.indexOf(item) + 1] ?? null,
+  patchProp: (item, key, _old, value) => { item.props[key] = value },
+  insert(item, parent, anchor = null) {
+    if (item.parent) item.parent.children.splice(item.parent.children.indexOf(item), 1)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, item)
+    item.parent = parent
+  },
+  remove(item) {
+    if (item.parent) item.parent.children.splice(item.parent.children.indexOf(item), 1)
+    item.parent = null
+  },
+})
+const descendants = item => [item, ...item.children.flatMap(descendants)]
+const text = item => !item || item.tag === 'comment' ? '' : item.text + item.children.map(text).join('')
+const post = (slug, author = 'tangwz', created_at = 1797033600000) => ({
+  slug, author, title: `Title ${slug}`, summary: `Summary ${slug}`, tags: '', created_at, updated_at: created_at,
+})
+const moment = (id, author = 'lixq', created_at = 1797033601000) => ({
+  id, author, content: `Moment ${id}`, created_at,
+})
+function mount(initial = {}, count = 1) {
+  const props = vue.reactive({ posts: [post('first')], moments: [moment(1)], postsStatus: 'ready', ...initial })
+  const root = node('root')
+  const app = renderer.createApp({ render: () => vue.h('div', Array.from({ length: count }, (_, index) => vue.h(component, { ...props, key: index }))) })
+  app.component('RouterLink', {
+    props: ['to'],
+    setup: (props, { slots }) => () => vue.h('a', { href: props.to }, slots.default?.()),
+  })
+  app.mount(root)
+  const nodes = () => descendants(root)
+  const selects = () => nodes().filter(item => item.tag === 'select')
+  return {
+    props, root, nodes, selects,
+    cards: () => nodes().filter(item => item.tag === 'article'),
+    links: () => nodes().filter(item => item.tag === 'a'),
+    messages: () => nodes().filter(item => item.props.role === 'status').map(text).join(' '),
+    async select(index, value) { selects()[index].props.onChange({ target: { value } }); await vue.nextTick() },
+    async update(values) { Object.assign(props, values); await vue.nextTick() },
+    async clear() { nodes().find(item => item.tag === 'button').props.onClick(); await vue.nextTick() },
+    unmount: () => app.unmount(),
+  }
+}
+
+test('real Vue panel renders bounded semantic cards, safe public destinations and one text excerpt per moment', () => {
+  const posts = [post('first'), post('second', 'lixq'), post('third'), post('outside-post')]
+  const moments = [moment(1), moment(2, 'tangwz'), moment(3)]
+  const h = mount({ posts, moments })
+  try {
+    assert.equal(h.cards().length, 5)
+    assert.deepEqual(h.links().map(item => item.props.href), ['/love', '/love', '/blog/first', '/blog/second', '/blog/third'])
+    assert.equal(h.nodes().filter(item => item.tag === 'ol').length, 1)
+    assert.equal(h.nodes().filter(item => item.tag === 'li').length, 5)
+    assert.equal(h.nodes().filter(item => item.tag === 'time').length, 5)
+    assert.ok(h.nodes().filter(item => item.tag === 'time').every(item => Number.isFinite(Date.parse(item.props.datetime))))
+    assert.equal(text(h.root).includes('outside-post'), false)
+    assert.equal(text(h.root).includes('Moment 3'), false)
+    assert.equal(text(h.root).split('Moment 1').length - 1, 1)
+    assert.match(text(h.root), /最多 3 篇文章与 2 条公开动态/)
+    assert.match(text(h.root), /不代表完整历史/)
+    assert.match(text(h.root), /不会自动刷新或补页/)
+    assert.ok(h.nodes().every(item => !['img', 'picture', 'audio', 'video', 'iframe', 'script', 'canvas', 'svg'].includes(item.tag)))
+    assert.deepEqual(posts.map(item => item.slug), ['first', 'second', 'third', 'outside-post'])
+  } finally { h.unmount() }
+})
+
+test('native select interactions combine type and author and clear an intentionally empty combination', async () => {
+  const h = mount({ posts: [post('first'), post('second', 'lixq')], moments: [moment(1)] })
+  try {
+    await h.select(0, 'posts')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/first', '/blog/second'])
+    await h.select(1, 'tangwz')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/first'])
+    await h.select(0, 'moments')
+    assert.equal(h.cards().length, 0)
+    assert.match(h.messages(), /没有符合当前筛选/)
+    assert.equal(h.selects()[1].props.value, 'tangwz', 'valid empty combinations do not silently broaden filters')
+    await h.clear()
+    assert.equal(h.cards().length, 3)
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+    assert.equal(h.nodes().find(item => item.tag === 'button').props.disabled, true)
+  } finally { h.unmount() }
+})
+
+test('reactive loaded props preserve valid filters, remove obsolete authors and reset on clear or remount', async () => {
+  const h = mount()
+  try {
+    await h.select(0, 'posts')
+    await h.select(1, 'tangwz')
+    await h.update({ posts: [post('replacement')], moments: [moment(2)] })
+    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'tangwz'])
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/replacement'])
+    await h.update({ posts: [post('new-author', 'lixq')], moments: [moment(3)] })
+    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'all'])
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/new-author'])
+    assert.deepEqual(h.selects()[1].children.filter(item => item.tag === 'option').map(item => item.props.value), ['all', 'lixq'])
+    await h.update({ posts: [], moments: [], postsStatus: 'empty' })
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+    assert.match(h.messages(), /本次尚无可展示/)
+    await h.update({ moments: [moment(4, 'tangwz')] })
+    assert.equal(h.cards().length, 1)
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+  } finally { h.unmount() }
+  const fresh = mount()
+  try { assert.deepEqual(fresh.selects().map(item => item.props.value), ['all', 'all']) }
+  finally { fresh.unmount() }
+})
+
+test('loading, empty and failed article states announce limits while existing public cards remain usable', async () => {
+  const h = mount({ posts: [], postsStatus: 'loading' })
+  try {
+    assert.match(h.messages(), /文章摘要仍在读取/)
+    assert.equal(h.nodes().find(item => item.tag === 'section').props['aria-busy'], true)
+    assert.deepEqual(h.links().map(item => item.props.href), ['/love'])
+    await h.select(0, 'moments')
+    await h.update({ posts: [post('loaded')], postsStatus: 'ready' })
+    assert.equal(h.selects()[0].props.value, 'moments')
+    assert.equal(h.cards().length, 1)
+    await h.update({ postsStatus: 'error' })
+    assert.match(h.messages(), /文章摘要暂时无法读取/)
+    assert.equal(h.nodes().find(item => item.tag === 'section').props['aria-busy'], false)
+    await h.clear()
+    assert.equal(h.cards().length, 2, 'an error does not discard already supplied cards')
+    await h.update({ posts: [], postsStatus: 'empty' })
+    assert.match(h.messages(), /本次没有公开文章摘要/)
+    assert.equal(h.cards().length, 1)
+  } finally { h.unmount() }
+})
+
+test('multiple mounted panels have unique native labels and isolated keyboard-compatible filters', async () => {
+  const h = mount({}, 2)
+  try {
+    const controls = h.selects()
+    const ids = controls.map(item => item.props.id)
+    assert.equal(new Set(ids).size, 4)
+    for (const control of controls) {
+      assert.ok(h.nodes().some(item => item.tag === 'label' && item.props.for === control.props.id))
+      assert.ok(h.nodes().some(item => item.props.id === control.props['aria-describedby']))
+      assert.equal(control.props.tabindex, undefined, 'native selects remain in the normal tab order')
+      assert.equal(control.props.onKeydown, undefined, 'native keyboard behavior is not intercepted')
+    }
+    await h.select(0, 'posts')
+    assert.equal(h.selects()[0].props.value, 'posts')
+    assert.equal(h.selects()[2].props.value, 'all')
+    assert.equal(h.cards().length, 3)
+  } finally { h.unmount() }
+})
+
+test('untrusted loaded text remains plain text and absent or invalid source data does not create fake cards', () => {
+  const h = mount({
+    posts: [post('safe', 'tangwz'), post('other', 'unknown')],
+    moments: [{ ...moment(1), content: '<img src=x onerror=alert(1)> 😺' }, moment(0)],
+  })
+  try {
+    assert.equal(h.cards().length, 2)
+    assert.match(text(h.root), /<img src=x onerror=alert\(1\)>/)
+    assert.ok(h.nodes().every(item => item.props.innerHTML === undefined && item.tag !== 'img'))
+    assert.deepEqual(h.links().map(item => item.props.href), ['/love', '/blog/safe'])
+  } finally { h.unmount() }
+})
+
+test('compiled CSS keeps home tokens, 44px targets, focus visibility, wrapping and a readable print view', () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeActivityWall.vue', id, scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /select\[data-v-home-wall\],button\[data-v-home-wall\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
+  assert.match(style.code, /\.activity-link\[data-v-home-wall\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
+  assert.match(style.code, /:focus-visible[^}]*outline:\s*2px solid var\(--home-accent-focus\)/)
+  assert.match(style.code, /flex-wrap:\s*wrap/)
+  assert.match(style.code, /overflow-wrap:\s*anywhere/)
+  assert.match(style.code, /@media print/)
+  assert.match(style.code, /\.activity-filters\[data-v-home-wall\]\s*\{\s*display:\s*none/)
+  assert.match(style.code, /break-inside:\s*avoid/)
+  assert.match(style.code, /color:\s*#000/)
+})

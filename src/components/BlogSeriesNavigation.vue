@@ -1,0 +1,95 @@
+<script setup lang="ts">
+import { computed, ref, useId, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import type { PostSummary } from '@/lib/api'
+import { deriveBlogSeries, type BlogSeriesCurrentPost } from '@/lib/blog-series-navigation'
+
+const props = defineProps<{
+  slug: string
+  title: string
+  tags: string
+  createdAt: number
+  posts: PostSummary[]
+  loading?: boolean
+  error?: boolean
+}>()
+
+const titleId = useId()
+const selectId = useId()
+const selectedTag = ref('')
+const current = computed<BlogSeriesCurrentPost>(() => ({
+  slug: props.slug,
+  title: props.title,
+  tags: props.tags,
+  createdAt: props.createdAt,
+}))
+const groups = computed(() => deriveBlogSeries(current.value, props.posts))
+const selectedGroup = computed(() => groups.value.find(group => group.tag === selectedTag.value) ?? groups.value[0])
+
+watch(() => [props.slug, props.tags] as const, () => {
+  selectedTag.value = ''
+}, { flush: 'sync' })
+watch(groups, value => {
+  if (!value.some(group => group.tag === selectedTag.value)) selectedTag.value = ''
+})
+
+function selectSeries(event: Event): void {
+  selectedTag.value = (event.target as HTMLSelectElement).value
+}
+</script>
+
+<template>
+  <section class="series-navigation" :aria-labelledby="titleId" :aria-busy="!!loading">
+    <details class="series-disclosure" open>
+      <summary class="series-summary">
+        <span :id="titleId">系列目录</span>
+        <span class="series-summary-hint">明确展开 · 已加载范围</span>
+      </summary>
+      <div class="series-content">
+        <p v-if="loading" class="series-state" role="status">正在整理已加载的近期文章摘要；不会额外请求。</p>
+        <p v-if="error" class="series-state" role="status">近期文章摘要加载失败。以下目录仅来自当前文章与已成功加载的摘要。</p>
+        <p v-if="!groups.length && !loading" class="series-state" role="status">当前文章没有可用的系列目录。</p>
+        <template v-if="groups.length">
+          <label class="series-picker" :for="selectId">
+            选择系列
+            <select :id="selectId" :value="selectedGroup?.tag ?? ''" @change="selectSeries">
+              <option v-for="group in groups" :key="group.tag" :value="group.tag">{{ group.label }}</option>
+            </select>
+          </label>
+          <template v-if="selectedGroup">
+            <p class="series-scope">{{ selectedGroup.scopeLabel }}。{{ selectedGroup.orderLabel }}；日期顺序不代表编辑章节顺序。不会推断未加载文章或完整篇数。</p>
+            <ol class="series-list">
+              <li v-for="item in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
+                <span v-if="item.isCurrent" class="series-current" aria-current="page">正在阅读</span>
+                <RouterLink v-else :to="item.to" class="series-link">{{ item.title }}</RouterLink>
+                <time v-if="item.createdAt !== null" class="series-date" :datetime="new Date(item.createdAt).toISOString()">{{ new Date(item.createdAt).toLocaleDateString() }}</time>
+                <span v-else class="series-date">日期未知</span>
+              </li>
+            </ol>
+            <RouterLink class="series-collection" :to="selectedGroup.collectionTo">查看此系列标签下的文章</RouterLink>
+          </template>
+        </template>
+      </div>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.series-navigation { min-width: 0; margin-block: 20px; color: var(--blog-ink); }
+.series-disclosure { border: 1px solid var(--blog-line); border-radius: 12px; background: var(--surface-0, rgba(9,14,28,.5)); }
+.series-summary { display: flex; min-height: 44px; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; color: var(--blog-ink-strong); cursor: pointer; font-weight: 650; }
+.series-summary-hint { color: var(--blog-ink-muted); font-size: .78rem; font-weight: 400; }
+.series-content { padding: 0 14px 16px; }
+.series-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--blog-ink-muted); font-size: .85rem; }
+.series-picker select { min-width: min(100%, 220px); max-width: 100%; min-height: 44px; padding: 7px 10px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0, #111827); color: var(--blog-ink-strong); font: inherit; }
+.series-scope, .series-state { margin: 10px 0; color: var(--blog-ink-muted); font-size: .82rem; line-height: 1.6; overflow-wrap: anywhere; }
+.series-list { display: grid; gap: 4px; margin: 10px 0; padding-inline-start: 1.5rem; }
+.series-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; padding: 7px 4px; }
+.series-current { color: var(--blog-ink-strong); font-weight: 700; }
+.series-link, .series-collection { min-height: 44px; display: inline-flex; align-items: center; color: var(--blog-ink-strong); text-underline-offset: .2em; overflow-wrap: anywhere; }
+.series-date { color: var(--blog-ink-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.series-collection { margin-top: 4px; }
+.series-summary:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--blog-ink-strong); outline-offset: 3px; }
+@media (max-width: 420px) { .series-summary { align-items: flex-start; flex-direction: column; } }
+@media print { .series-navigation { display: none !important; } }
+</style>

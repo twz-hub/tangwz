@@ -276,13 +276,7 @@ const moreResults = computed(() => hasMore.value && !paginationLimitReached.valu
 const shouldSearchMore = computed(() => savedOnly.value ? missingSavedSlugs.value.length > 0 : filtering.value)
 const DISCOVERY_PAGE_LIMIT = 3
 const COLLECTION_DISPLAY_LIMIT = 12
-const discoveryScope = computed(() => {
-  if (loading.value || errorText.value) return ''
-  const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
-  const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
-  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (missingSavedSlugs.value.length > 0 && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
-  return `${range}。${limitNote || (filtering.value ? '搜索、标签与专栏/系列均只匹配已加载摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索、标签与专栏/系列发现内容。')}`
-})
+const discoveryScope = computed(() => loading.value || errorText.value ? '' : `${posts.value.length} 篇，${savedOnly.value ? '本机收藏' : paginationLimitReached.value ? '已加载范围达上限' : hasMore.value ? '已加载范围内筛选' : '公开文章'}`)
 const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
@@ -528,6 +522,7 @@ const filteredPosts = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
   const collection = selectedCollection.value
+  const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
   let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
   const matchDate = matchArchive
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
@@ -538,7 +533,8 @@ const filteredPosts = computed(() => {
       entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
       searchIndex.set(post, entry)
     }
-    return (!tag || entry.tags.includes(tag)) && (!collection || entry.tags.includes(collection))
+    const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
+    return (!tag || entry.tags.includes(tag)) && matchesCollection
       && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
@@ -643,7 +639,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </svg>
           </button>
         </div>
-        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；输入只筛选已加载文章，Enter 分批查找更多。有最近搜索时按上下方向键进入记录，记录内用上下键切换，Enter 仅选用，Escape 返回搜索框并保留关键词。</span>
+        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；Enter 查找更多。上下键使用记录，Enter 选用，Escape 返回搜索框。</span>
         <button
           ref="filterToggle"
           class="icon-btn filter-toggle"
@@ -689,7 +685,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <button v-if="mobileLayout" class="clear-btn filter-close" type="button" @click="closeMobileFilters(true)">收起筛选</button>
           <div class="side-section" aria-labelledby="blog-history-title">
             <h2 id="blog-history-title" class="side-title">最近搜索</h2>
-            <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
+            <p id="blog-search-help" class="side-empty">筛选已加载内容；Enter 查找更多。最近 6 条存本机。</p>
             <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
             <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
             <ul v-else ref="historyList" class="history-list" aria-labelledby="blog-history-title">
@@ -724,10 +720,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
           <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
             <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
-            <p class="side-empty">
-              {{ hasMore ? `仅统计已加载的 ${posts.length} 篇；加载更多后分组和篇数可能变化。` : `统计已加载全部 ${posts.length} 篇公开文章。` }}
-              <template v-if="collectionGroupsTruncated">按文章摘要中的首见顺序展示前 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template>
-            </p>
+            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template></p>
             <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
             <ul v-else class="collection-list">
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">

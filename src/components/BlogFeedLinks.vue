@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, useId } from 'vue'
+import { onBeforeUnmount, ref, shallowRef, useId, type Component } from 'vue'
 
 // Use the actual page origin, not a canonical host, <base>, query or caller-supplied URL.
 let origin = ''
@@ -48,7 +48,37 @@ function syncHelp(event: Event): void {
   if (alive && event.currentTarget instanceof HTMLDetailsElement) helpOpen.value = event.currentTarget.open
 }
 
-onBeforeUnmount(() => { alive = false })
+const subscriptionDetails = ref<HTMLDetailsElement>()
+const subscriptionOpen = ref(false)
+const subscriptionPanel = shallowRef<Component>()
+const subscriptionLoading = ref(false)
+const subscriptionError = ref(false)
+let subscriptionRevision = 0
+
+async function syncSubscription(): Promise<void> {
+  subscriptionOpen.value = subscriptionDetails.value?.open === true
+  if (!subscriptionOpen.value || subscriptionPanel.value || subscriptionLoading.value) return
+  const revision = ++subscriptionRevision
+  subscriptionLoading.value = true
+  subscriptionError.value = false
+  try {
+    const panel = (await import('@/components/BlogSubscriptionPanel.vue')).default
+    if (alive && subscriptionOpen.value && revision === subscriptionRevision) subscriptionPanel.value = panel
+  } catch {
+    if (alive && subscriptionOpen.value && revision === subscriptionRevision) subscriptionError.value = true
+  } finally {
+    if (alive && revision === subscriptionRevision) subscriptionLoading.value = false
+  }
+}
+
+function closeSubscription(): void {
+  const details = subscriptionDetails.value
+  if (!details) return
+  details.open = subscriptionOpen.value = false
+  details.querySelector('summary')?.focus({ preventScroll: true })
+}
+
+onBeforeUnmount(() => { alive = false; subscriptionRevision++ })
 </script>
 
 <template>
@@ -66,6 +96,12 @@ onBeforeUnmount(() => { alive = false })
         </button>
       </li>
     </ul>
+    <details ref="subscriptionDetails" @toggle="syncSubscription">
+      <summary>订阅选项与 OPML 导出</summary>
+      <component :is="subscriptionPanel" v-if="subscriptionOpen && subscriptionPanel" :open="subscriptionOpen" @close="closeSubscription" />
+      <p v-else-if="subscriptionOpen && subscriptionLoading" class="feed-description" role="status">正在加载订阅选项…</p>
+      <button v-else-if="subscriptionOpen && subscriptionError" class="subscription-retry" type="button" @click="syncSubscription">重试</button>
+    </details>
     <details :open="helpOpen" @toggle="syncHelp">
       <summary>如何订阅 / 手动复制</summary>
       <ol class="feed-help">

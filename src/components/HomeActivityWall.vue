@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { computed, ref, useId, watch } from 'vue'
+import type { PostSummary } from '@/lib/api'
+import { resolveProfile } from '@/composables/useSiteConfig'
+import { buildHomeActivityWall, filterHomeActivityWall } from '@/lib/home-activity-wall'
+
+const props = defineProps<{
+  posts: PostSummary[]
+  moments: { id: number; author: string; content: string; created_at: number }[]
+  postsStatus: 'loading' | 'ready' | 'empty' | 'error'
+}>()
+const id = useId()
+const kind = ref<'all' | 'posts' | 'moments'>('all')
+const author = ref<'all' | 'tangwz' | 'lixq'>('all')
+const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
+const authors = computed(() => (['tangwz', 'lixq'] as const)
+  .filter(value => entries.value.some(entry => entry.author === value)))
+const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value }))
+
+// Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
+watch(entries, (items) => {
+  if (!items.length) resetFilters()
+  else if (author.value !== 'all' && !items.some(item => item.author === author.value)) author.value = 'all'
+}, { flush: 'sync' })
+
+function resetFilters(): void {
+  kind.value = 'all'
+  author.value = 'all'
+}
+function changeKind(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'all' || value === 'posts' || value === 'moments') kind.value = value
+}
+function changeAuthor(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'all' || authors.value.some(item => item === value)) author.value = value as typeof author.value
+}
+function dateLabel(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
+}
+</script>
+
+<template>
+  <section class="activity-wall" aria-label="公开活动墙" :aria-describedby="`${id}-scope`" :aria-busy="postsStatus === 'loading'">
+    <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。</p>
+    <div class="activity-filters" role="group" aria-label="筛选本次公开片段">
+      <label :for="`${id}-kind`">内容类型
+        <select :id="`${id}-kind`" :value="kind" :aria-describedby="`${id}-scope`" @change="changeKind">
+          <option value="all">全部类型</option>
+          <option value="posts">博客文章</option>
+          <option value="moments">公开动态</option>
+        </select>
+      </label>
+      <label :for="`${id}-author`">作者
+        <select :id="`${id}-author`" :value="author" :aria-describedby="`${id}-scope`" @change="changeAuthor">
+          <option value="all">全部作者</option>
+          <option v-for="value in authors" :key="value" :value="value">{{ resolveProfile(value).name }}</option>
+        </select>
+      </label>
+      <button type="button" :disabled="kind === 'all' && author === 'all'" @click="resetFilters">清除筛选</button>
+    </div>
+    <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
+    <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
+    <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
+    <ol v-if="visibleEntries.length" class="activity-list" aria-label="本次公开片段，按发布时间从新到旧排列">
+      <li v-for="entry in visibleEntries" :key="entry.key">
+        <article class="activity-card">
+          <div class="activity-meta">
+            <span>{{ entry.kind === 'post' ? '博客文章' : '情侣空间 · 公开动态' }}</span>
+            <span>{{ resolveProfile(entry.author).name }}</span>
+            <time :datetime="new Date(entry.createdAt).toISOString()">{{ dateLabel(entry.createdAt) }}</time>
+          </div>
+          <RouterLink class="activity-link" :to="entry.href">
+            <h3>{{ entry.kind === 'post' ? entry.title : '公开动态' }}</h3>
+            <span v-if="entry.kind === 'moment'" class="activity-destination">前往情侣空间</span>
+          </RouterLink>
+          <p v-if="entry.kind === 'moment' || entry.text" class="activity-excerpt">{{ entry.kind === 'moment' ? entry.title : entry.text }}</p>
+        </article>
+      </li>
+    </ol>
+    <p v-else class="activity-state" role="status">{{ entries.length ? '本次已读取的片段中，没有符合当前筛选的内容。可清除筛选查看其他片段。' : '本次尚无可展示的公开片段。' }}</p>
+  </section>
+</template>
+
+<style scoped>
+.activity-wall { min-width: 0; color: var(--home-ink); font-family: var(--home-font-body); overflow-wrap: anywhere; }
+.activity-scope,.activity-state,.activity-meta,.activity-destination { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.activity-scope,.activity-state { margin: var(--home-space-2) 0; }
+.activity-filters { display: flex; align-items: end; flex-wrap: wrap; gap: var(--home-space-3); margin: var(--home-space-4) 0; }
+.activity-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: var(--home-space-1); min-width: 0; max-width: 100%; font-size: var(--home-size-meta); }
+select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
+select { width: 100%; color-scheme: dark; }
+button { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+button:disabled { color: var(--home-ink-muted); cursor: default; }
+.activity-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0; }
+.activity-list li { min-width: 0; }
+.activity-card { padding: var(--home-space-4) 0; border-top: 1px solid var(--home-ink-line); }
+.activity-meta { display: flex; flex-wrap: wrap; gap: var(--home-space-1) var(--home-space-3); }
+time { font-family: var(--home-font-mono); font-variant-numeric: tabular-nums; }
+.activity-link { display: flex; align-items: center; flex-wrap: wrap; gap: var(--home-space-1) var(--home-space-3); min-width: 44px; min-height: 44px; border-radius: 4px; color: var(--home-ink-strong); }
+h3 { margin: 0; min-width: 0; font-size: var(--home-size-body); font-weight: 500; line-height: var(--home-leading-body); }
+.activity-excerpt { margin: var(--home-space-1) 0 0; white-space: pre-wrap; font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+:is(select,button,.activity-link):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 3px; }
+button:not(:disabled):active,.activity-link:active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover,.activity-link:hover { color: var(--home-accent-soft); }
+}
+@media print {
+  .activity-wall { color: #000; text-shadow: none; }
+  .activity-wall :is(p,span,time,a,h3) { color: inherit; }
+  .activity-filters { display: none; }
+  .activity-card { break-inside: avoid; border-color: #999; }
+}
+</style>

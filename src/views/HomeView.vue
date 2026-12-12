@@ -403,8 +403,8 @@ onUnmounted(() => {
               >{{ timelineStage === 'code' ? '正在打开…' : timelineStage === 'loading' ? '正在读取…' : timelineStage === 'code-error' ? '重试打开时间线' : timelineStage === 'error' ? '重试公开动态' : '加载公开动态' }}</button>
             </header>
             <p :id="`${timelineId}-scope`" class="timeline-scope">
-              点击后合并上方最多 3 篇公开文章与两人最新一页动态（最多 2 条），按发布时间排列，不代表完整历史。不读取私密内容。
-              首页不显示或预加载动态照片，但现有接口仍会随响应传输图片数据，每条最多约 1.6 MB；省流时可不加载。
+              点击后按时间合并最多 3 篇已加载文章和 2 条公开动态，不含私密内容，不是完整历史。
+              不展示动态照片，但接口仍传输图片数据（每条最多约 1.6 MB）；省流时可跳过。
             </p>
             <component
               :is="timelineComponent"

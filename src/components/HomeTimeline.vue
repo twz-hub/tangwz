@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import type { CoupleMoment, PostSummary } from '@/lib/api'
-import { resolveProfile } from '@/composables/useSiteConfig'
 import { fetchJson } from '@/utils'
+import HomeActivityWall from '@/components/HomeActivityWall.vue'
 
 const props = defineProps<{
   profileKey: string
@@ -93,33 +93,6 @@ function excerpt(value: string, limit: number): string {
   return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : value
 }
 
-function validDate(timestamp: number): Date | undefined {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return undefined
-  const date = new Date(timestamp)
-  return Number.isFinite(date.getTime()) ? date : undefined
-}
-function dateLabel(timestamp: number): string {
-  const date = validDate(timestamp)
-  if (!date) return '日期未提供'
-  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
-}
-function authorLabel(author: string, kind: 'post' | 'moment'): string {
-  if (author === 'tangwz' || author === 'lixq') return resolveProfile(author).name
-  return kind === 'post' ? '博客作者' : '动态作者'
-}
-
-const entries = computed(() => [
-  ...props.posts.slice(0, 3).map(post => ({
-    key: `post:${post.slug}`, kind: 'post' as const, author: post.author,
-    title: post.title, text: post.summary, timestamp: post.created_at,
-    to: { name: 'blog-post', params: { slug: post.slug } },
-  })),
-  ...moments.value.map(moment => ({
-    key: `moment:${moment.id}`, kind: 'moment' as const, author: moment.author,
-    title: '公开动态', text: moment.content || '这条公开动态没有文字；首页不展示照片。',
-    timestamp: moment.created_at, to: '/love',
-  })),
-].sort((a, b) => (validDate(b.timestamp)?.getTime() ?? 0) - (validDate(a.timestamp)?.getTime() ?? 0)))
 </script>
 
 <template>
@@ -134,20 +107,7 @@ const entries = computed(() => [
       <p v-if="postsStatus === 'loading'" class="timeline-state">文章摘要仍在读取，动态结果不受影响。</p>
       <p v-else-if="postsStatus === 'error'" class="timeline-state">文章摘要暂不可用，时间线仅含本次成功读取的动态。</p>
       <p v-else-if="postsStatus === 'empty'" class="timeline-state">本次没有公开文章摘要。</p>
-      <ol v-if="entries.length" class="timeline-list">
-        <li v-for="entry in entries" :key="entry.key">
-          <div class="timeline-meta">
-            <span>{{ entry.kind === 'post' ? '博客文章' : '情侣空间 · 公开动态' }}</span>
-            <span>{{ authorLabel(entry.author, entry.kind) }}</span>
-            <time :datetime="validDate(entry.timestamp)?.toISOString()">{{ dateLabel(entry.timestamp) }}</time>
-          </div>
-          <RouterLink class="timeline-link" :to="entry.to">
-            <h3>{{ entry.title }}</h3>
-            <span v-if="entry.kind === 'moment'" class="timeline-destination">前往情侣空间</span>
-          </RouterLink>
-          <p v-if="entry.text" class="timeline-excerpt">{{ entry.text }}</p>
-        </li>
-      </ol>
+      <HomeActivityWall :posts="posts" :moments="moments" :posts-status="postsStatus" />
     </template>
   </div>
 </template>
