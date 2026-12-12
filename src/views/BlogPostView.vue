@@ -14,7 +14,6 @@ import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import BackTop from '@/components/BackTop.vue'
-import BlogPostInteractions from '@/components/BlogPostInteractions.vue'
 import BlogReadingMode from '@/components/BlogReadingMode.vue'
 import PageNav from '@/components/PageNav.vue'
 
@@ -32,6 +31,33 @@ const titleRef = ref<HTMLElement>()
 const pageRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
 const outlineRef = ref<HTMLDetailsElement>()
+const interactionsPanel = shallowRef<Component>()
+const interactionsOpen = ref(false)
+const interactionsActivated = ref(false)
+const interactionsLoading = ref(false)
+const interactionsError = ref('')
+async function toggleInteractions(): Promise<void> {
+  if (!post.value || loading.value || interactionsLoading.value || disposed) return
+  if (interactionsPanel.value) {
+    interactionsActivated.value = true
+    interactionsOpen.value = !interactionsOpen.value
+    return
+  }
+  const id = loadId
+  interactionsError.value = ''
+  interactionsLoading.value = true
+  try {
+    const component = (await import('@/components/BlogPostInteractions.vue')).default
+    if (disposed || id !== loadId) return
+    interactionsPanel.value = component
+    interactionsActivated.value = true
+    interactionsOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) interactionsError.value = '反馈与笔记加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) interactionsLoading.value = false
+  }
+}
 const paragraphPanel = shallowRef<Component>()
 const paragraphPanelOpen = ref(false)
 const paragraphPanelLoading = ref(false)
@@ -40,12 +66,12 @@ const readAloudPanel = shallowRef<Component>()
 const readAloudOpen = ref(false)
 const readAloudLoading = ref(false)
 const readAloudError = ref('')
-type ArticleTool = 'compare' | 'gallery' | 'mindMap'
+type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions'
 const articleTool = ref<ArticleTool | null>(null)
 const articleToolLoading = ref(false)
 const articleToolError = ref('')
 const articleTools = shallowRef<Partial<Record<ArticleTool, Component>>>({})
-const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图' }
+const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图', comments: '评论草稿', versions: '版本对比' }
 let articleToolRevision = 0
 async function toggleArticleTool(tool: ArticleTool): Promise<void> {
   const revision = ++articleToolRevision
@@ -59,11 +85,9 @@ async function toggleArticleTool(tool: ArticleTool): Promise<void> {
   const id = loadId
   articleToolLoading.value = true
   try {
-    const component = tool === 'compare'
-      ? (await import('@/components/BlogCompareReading.vue')).default
-      : tool === 'gallery'
-        ? (await import('@/components/BlogImageGallery.vue')).default
-        : (await import('@/components/BlogMindMap.vue')).default
+    const component = tool === 'gallery'
+      ? (await import('@/components/BlogImageGallery.vue')).default
+      : (await import('@/lib/blog-editing-tools'))[tool]
     if (disposed || id !== loadId || revision !== articleToolRevision) return
     articleTools.value = { ...articleTools.value, [tool]: component }
   } catch {
@@ -234,6 +258,10 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  interactionsOpen.value = false
+  interactionsActivated.value = false
+  interactionsLoading.value = false
+  interactionsError.value = ''
   articleToolRevision += 1
   articleTool.value = null
   articleToolLoading.value = false
@@ -735,7 +763,7 @@ const readMinutes = computed(() => {
         <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
         <section class="article-tool-entry" aria-label="更多阅读工具">
           <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
-            <button v-for="tool in (['compare', 'gallery', 'mindMap'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+            <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
           </div>
           <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
           <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
@@ -812,7 +840,12 @@ const readMinutes = computed(() => {
         <p v-else class="related-state">最近 12 篇中暂无其他相同系列标签的文章。</p>
       </section>
 
-      <BlogPostInteractions v-if="post && !loading" :key="post.slug" :slug="post.slug" :title="post.title" />
+      <section v-if="post && !loading" class="interaction-entry" aria-label="阅读反馈与本地笔记">
+        <button type="button" class="continue-reading" :disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions">{{ interactionsLoading ? '正在加载反馈与笔记…' : interactionsOpen ? '收起反馈与本地笔记' : '打开阅读反馈与本地笔记' }}</button>
+        <p class="related-scope">反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论。</p>
+        <p v-if="interactionsError" role="status">{{ interactionsError }}</p>
+        <component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title" />
+      </section>
 
       <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
         <h2 id="related-reading-title">同主题，接着读</h2>
@@ -877,7 +910,7 @@ const readMinutes = computed(() => {
 .article-tool-entry { margin-top: 12px; }
 .article-tool-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .article-tool-entry > p { color: var(--blog-ink-muted); overflow-wrap: anywhere; }
-@media print { .read-aloud-entry, .article-tool-entry { display: none; } }
+@media print { .read-aloud-entry, .article-tool-entry, .interaction-entry { display: none; } }
 .markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
 .markdown :deep(li + li) { margin-top: .35em; }
 .markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }

@@ -85,6 +85,7 @@ test('real Vue list archive drilldown preserves existing filters and performs no
   const imports = {
     vue: { ...vue, onMounted: noop, onUnmounted: noop },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: (...args) => calls.push(args), resolve: () => ({ query: route.query }) }), onBeforeRouteLeave: noop },
+    '@/components/BlogAnnualArchive.vue': { default: {} },
     '@/lib/blog-archive': blogArchive,
     '@/lib/blog-collections': collections,
     '@/lib/api': { fetchPosts: (...args) => { calls.push(args); return Promise.resolve({ posts: [], hasMore: false }) } },
@@ -98,9 +99,13 @@ test('real Vue list archive drilldown preserves existing filters and performs no
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => ({ posts: rows, listPath: '/blog', hasMore: true, nextOffset: 2 }), clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop },
   }
   const script = compileScript(parse(source).descriptor, { id: 'archive-behavior' })
-  const code = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  let testScript = script.content
+    .replaceAll("import('@/components/BlogAnnualArchive.vue')", "Promise.resolve({ default: {} })")
+    .replaceAll("import('@/lib/blog-archive')", "Promise.resolve(blogArchive)")
+  testScript = testScript.replace('export default', 'module.exports.default =')
+  const code = ts.transpileModule(testScript, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const module = { exports: {} }
-  vm.runInNewContext(code, { module, exports: module.exports, AbortController, Date, setTimeout: () => 1, clearTimeout: noop, require(id) {
+  vm.runInNewContext(code, { module, exports: module.exports, blogArchive, AbortController, Date, setTimeout: () => 1, clearTimeout: noop, require(id) {
     if (id.endsWith('.vue')) return {}
     assert.ok(Object.hasOwn(imports, id), id)
     return imports[id]
@@ -108,6 +113,9 @@ test('real Vue list archive drilldown preserves existing filters and performs no
   const scope = vue.effectScope()
   try {
     const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
+    assert.equal(state.archivePanel.value, undefined, 'archive component remains unloaded until explicitly opened')
+    await state.openArchive()
+    assert.ok(state.archivePanel.value, `archive dynamic load failed: ${state.archiveError.value}`)
     state.archiveFilter.value = { year: 2024, month: 1 }
     await vue.nextTick()
     assert.deepEqual(Array.from(state.filteredPosts.value, post => post.slug), ['jan'])
@@ -135,8 +143,11 @@ test('list integrates archive as loaded-scope local filtering without a fetch pa
     compilerOptions: { bindingMetadata: script.bindings },
   })
   assert.deepEqual(compiled.errors, [])
-  assert.match(source, /<BlogAnnualArchive[^>]+:posts="posts"[^>]+:partial="hasMore"/)
-  assert.match(source, /matchesBlogArchiveFilter\(post, archiveFilter\.value\)/)
+  assert.match(source, /<details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive"/)
+  assert.match(source, /<component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore"/)
+  assert.match(source, /import\('\@\/components\/BlogAnnualArchive\.vue'\)/)
+  assert.match(source, /matchDate\(post, archiveFilter\.value\)/)
+  assert.doesNotMatch(source, /^import\s+BlogAnnualArchive/m)
   assert.match(source, /clearArchiveFilter\(\)/)
   assert.doesNotMatch(source, /query: .*archive/)
 })

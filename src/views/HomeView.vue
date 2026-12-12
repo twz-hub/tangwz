@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
 import HomeGreeting from '@/components/HomeGreeting.vue'
-import HomeTimeline from '@/components/HomeTimeline.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
@@ -13,6 +12,7 @@ import TimePanel from '@/components/TimePanel.vue'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
+import { loadHomeWidgetPreferences, type HomeWidgetKey } from '@/lib/home-widget-market'
 
 const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
@@ -71,13 +71,16 @@ const homeTools = [
   { key: 'music', label: '音乐与状态' },
   { key: 'podcast', label: '播客' },
   { key: 'countdown', label: '倒计时' },
+  { key: 'market', label: '小组件市场' },
 ] as const
-type HomeToolKey = typeof homeTools[number]['key']
-const homeToolLoaders = {
-  music: () => import('@/components/HomeMusicStatus.vue'),
-  podcast: () => import('@/components/HomePodcastPlayer.vue'),
-  countdown: () => import('@/components/HomeCountdown.vue'),
+const enabledWidgets = ref<readonly HomeWidgetKey[]>(loadHomeWidgetPreferences(profileKey.value))
+const visibleHomeTools = computed(() => homeTools.filter(tool => tool.key === 'market' || enabledWidgets.value.includes(tool.key)))
+function updateWidgets(enabled: readonly HomeWidgetKey[]): void {
+  enabledWidgets.value = enabled
 }
+watch(profileKey, key => { enabledWidgets.value = loadHomeWidgetPreferences(key) }, { flush: 'sync' })
+type HomeToolKey = typeof homeTools[number]['key']
+const loadMediaTools = () => import('@/lib/home-media-tools')
 const homeToolsId = useId()
 const selectedHomeTool = ref<HomeToolKey>()
 const homeToolComponent = shallowRef<Component>()
@@ -103,8 +106,8 @@ async function loadHomeTool(key: HomeToolKey): Promise<void> {
   homeToolLoading.value = true
   homeToolError.value = false
   try {
-    const component = await homeToolLoaders[key]()
-    if (isCurrent()) homeToolComponent.value = component.default
+    const component = (await loadMediaTools())[key]
+    if (isCurrent()) homeToolComponent.value = component
   } catch {
     if (isCurrent()) homeToolError.value = true
   } finally {
@@ -113,7 +116,7 @@ async function loadHomeTool(key: HomeToolKey): Promise<void> {
 }
 
 function toggleHomeTool(key: HomeToolKey): void {
-  if (homeDisposed || !homeToolsActive.value) return
+  if (homeDisposed || !homeToolsActive.value || (key !== 'market' && !enabledWidgets.value.includes(key))) return
   const closing = selectedHomeTool.value === key
   closeHomeTool()
   if (closing) return
@@ -121,9 +124,53 @@ function toggleHomeTool(key: HomeToolKey): void {
   void loadHomeTool(key)
 }
 
-// import() 无法中止下载；以代际作废回包，避免恢复视图后自动挂载旧播放器。
+const timelineId = useId()
+const timelineTitle = ref<HTMLElement>()
+const timelineButton = ref<HTMLButtonElement>()
+const timelineComponent = shallowRef<Component>()
+const timelineStage = ref<'idle' | 'code' | 'code-error' | 'loading' | 'error' | 'done'>('idle')
+const timelineAttempt = ref(0)
+let timelineRevision = 0
+
+function resetTimeline(): void {
+  timelineRevision += 1
+  timelineStage.value = 'idle'
+  timelineComponent.value = undefined
+  timelineAttempt.value = 0
+}
+
+async function loadTimeline(): Promise<void> {
+  if (homeDisposed || !homeToolsActive.value || !['idle', 'code-error', 'error'].includes(timelineStage.value)) return
+  const revision = ++timelineRevision
+  if (!timelineComponent.value) {
+    timelineStage.value = 'code'
+    try {
+      const { default: component } = await import('@/components/HomeTimeline.vue')
+      if (revision !== timelineRevision) return
+      timelineComponent.value = component
+    } catch {
+      if (revision === timelineRevision) timelineStage.value = 'code-error'
+      return
+    }
+  }
+  timelineStage.value = 'loading'
+  timelineAttempt.value += 1
+}
+
+function settleTimeline(success: boolean): void {
+  if (!homeToolsActive.value || timelineStage.value !== 'loading') return
+  if (success && timelineButton.value?.matches(':focus')) {
+    // 按钮完成后移除；仅当焦点仍在该按钮时移到区块标题。
+    timelineTitle.value?.focus({ preventScroll: true })
+  }
+  timelineStage.value = success ? 'done' : 'error'
+}
+
+// import() 无法中止下载；以代际作废回包，恢复视图后不自动挂载旧工具。
 watch([profileKey, minimal, changingProfile], ([profile, isMinimal, changing], [previousProfile]) => {
-  if (profile !== previousProfile || isMinimal || changing) closeHomeTool()
+  if (profile === previousProfile && !isMinimal && !changing) return
+  closeHomeTool()
+  resetTimeline()
 }, { flush: 'sync' })
 
 watch(profileKey, (next) => {
@@ -221,6 +268,7 @@ async function toggleLayout(): Promise<void> {
 
 onUnmounted(() => {
   homeDisposed = true
+  resetTimeline()
   closeHomeTool()
   latestRequestRevision += 1
   latestController?.abort()
@@ -338,18 +386,46 @@ onUnmounted(() => {
               </ol>
             </div>
           </section>
-          <HomeTimeline
-            v-if="!minimal"
-            class="m-timeline"
-            :profile-key="profileKey"
-            :active="!minimal && !changingProfile"
-            :posts="latestPosts"
-            :posts-status="latestStatus"
-          />
+          <section v-if="!minimal" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
+            <header class="latest-header">
+              <div>
+                <p class="timeline-eyebrow">公开内容 · 有限时间线</p>
+                <h2 :id="`${timelineId}-title`" ref="timelineTitle" tabindex="-1">最近的片段</h2>
+              </div>
+              <button
+                v-if="timelineStage !== 'done'"
+                ref="timelineButton"
+                type="button"
+                class="timeline-load"
+                :aria-disabled="changingProfile || timelineStage === 'code' || timelineStage === 'loading'"
+                :aria-describedby="`${timelineId}-scope`"
+                @click="loadTimeline"
+              >{{ timelineStage === 'code' ? '正在打开…' : timelineStage === 'loading' ? '正在读取…' : timelineStage === 'code-error' ? '重试打开时间线' : timelineStage === 'error' ? '重试公开动态' : '加载公开动态' }}</button>
+            </header>
+            <p :id="`${timelineId}-scope`" class="timeline-scope">
+              点击后合并上方最多 3 篇公开文章与两人最新一页动态（最多 2 条），按发布时间排列，不代表完整历史。不读取私密内容。
+              首页不显示或预加载动态照片，但现有接口仍会随响应传输图片数据，每条最多约 1.6 MB；省流时可不加载。
+            </p>
+            <component
+              :is="timelineComponent"
+              v-if="timelineComponent"
+              :profile-key="profileKey"
+              :active="homeToolsActive"
+              :posts="latestPosts"
+              :posts-status="latestStatus"
+              :attempt="timelineAttempt"
+              @settled="settleTimeline"
+            />
+            <p v-else class="timeline-state" role="status">
+              <template v-if="timelineStage === 'code'">正在加载时间线组件，尚未请求公开动态…</template>
+              <template v-else-if="timelineStage === 'code-error'">时间线组件暂时无法打开，尚未请求公开动态，可重试。</template>
+              <template v-else>公开动态尚未读取，由你决定是否加载。</template>
+            </p>
+          </section>
           <section v-if="!minimal && !changingProfile" class="home-tools enter" style="--d: 0.16s" aria-label="可选主页工具">
             <div class="home-tools-row" role="group" aria-label="音乐与状态、播客和倒计时">
               <button
-                v-for="tool in homeTools"
+                v-for="tool in visibleHomeTools"
                 :key="tool.key"
                 type="button"
                 class="home-tool-button"
@@ -375,6 +451,8 @@ onUnmounted(() => {
                 :key="`${profileKey}-${selectedHomeTool}`"
                 :active="homeToolsActive"
                 :profile-key="profileKey"
+                :enabled="enabledWidgets"
+                @update:enabled="updateWidgets"
               />
             </div>
           </section>
@@ -499,6 +577,7 @@ onUnmounted(() => {
 }
 
 .home-latest,
+.home-timeline,
 .home-tools,
 .home-footprints-host,
 .home-journeys {
@@ -528,6 +607,29 @@ onUnmounted(() => {
 
 .latest-header h2,
 .journeys-header h2 { font-size: var(--home-size-title); font-weight: 500; line-height: var(--home-leading-tight); color: var(--home-ink-strong); }
+
+.timeline-eyebrow { margin-bottom: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.timeline-load {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.timeline-load[aria-disabled='true'] { cursor: default; }
+.timeline-scope,.timeline-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.timeline-scope { margin-top: var(--home-space-3); }
+.timeline-state { margin-top: var(--home-space-2); }
+.home-timeline :is(p, h2, button) { min-width: 0; overflow-wrap: anywhere; }
+.home-timeline :is(h2, button):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.timeline-load:not([aria-disabled='true']):active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .timeline-load:not([aria-disabled='true']):hover { color: var(--home-accent-soft); }
+}
 
 .latest-more {
   display: inline-flex;

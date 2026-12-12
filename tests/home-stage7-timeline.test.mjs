@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 
 const source = readFileSync(new URL('../src/components/HomeTimeline.vue', import.meta.url), 'utf8')
+const homeSource = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
 const script = compileScript(descriptor, { id: 'home-stage7-timeline' }).content
 const code = ts.transpileModule(script.replaceAll('import.meta.env.VITE_API_BASE', 'undefined'), {
@@ -14,11 +15,11 @@ const code = ts.transpileModule(script.replaceAll('import.meta.env.VITE_API_BASE
 }).outputText
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function mount({ active = true, profileKey = 'tangwz', posts = [] } = {}) {
+function mount({ active = true, profileKey = 'tangwz', posts = [], attempt = 0 } = {}) {
   const scope = vue.effectScope()
   const unmounted = []
-  const props = vue.reactive({ profileKey, active, posts, postsStatus: 'ready' })
-  const calls = []
+  const props = vue.reactive({ profileKey, active, posts, postsStatus: 'ready', attempt })
+  const calls = [], events = []
   const imports = {
     vue: { ...vue, onUnmounted: fn => unmounted.push(fn) },
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
@@ -37,9 +38,9 @@ function mount({ active = true, profileKey = 'tangwz', posts = [] } = {}) {
     },
   })
   const component = module.exports.default
-  const state = scope.run(() => component.setup(props, { expose() {} }))
+  const state = scope.run(() => component.setup(props, { expose() {}, emit: (...event) => events.push(event) }))
   return {
-    state, props, calls,
+    state, props, calls, events,
     unmount() { scope.stop(); unmounted.forEach(fn => fn()) },
   }
 }
@@ -64,6 +65,7 @@ test('explicit loading requests one bounded public page, drops images, truncates
     await loading
     await flush()
     assert.equal(h.state.status.value, 'ready')
+    assert.deepEqual(h.events, [['settled', true]])
     assert.equal(h.state.moments.value.length, 2)
     assert.equal(h.state.moments.value[0].images, undefined)
     assert.equal(Array.from(h.state.moments.value[0].content).length, 281)
@@ -80,6 +82,7 @@ test('malformed public records fail closed without inventing a timeline item', a
     await loading
     await flush()
     assert.equal(h.state.status.value, 'error')
+    assert.deepEqual(h.events, [['settled', false]])
     assert.equal(h.state.moments.value.length, 0)
     assert.equal(h.state.entries.value.length, 0)
   } finally { h.unmount() }
@@ -120,8 +123,8 @@ test('profile changes and disposal abort active work and discard transports that
 test('timeline source stays public, image-free in the template, and advertises its finite payload limitation', () => {
   assert.match(source, /\/api\/couple\/moments\?limit=\$\{MOMENT_LIMIT\}/)
   assert.match(source, /credentials: 'omit'/)
-  assert.match(source, /现有接口仍会随响应传输图片数据/)
+  assert.match(homeSource, /首页不显示或预加载动态照片，但现有接口仍会随响应传输图片数据/)
   assert.doesNotMatch(source, /<img|new Image|preload|localStorage|Authorization/)
-  assert.match(source, /min-height: 44px/)
-  assert.match(source, /overflow-wrap: anywhere/)
+  assert.match(homeSource, /min-height: 44px/)
+  assert.match(homeSource, /overflow-wrap: anywhere/)
 })

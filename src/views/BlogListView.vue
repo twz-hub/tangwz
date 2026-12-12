@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -9,7 +9,6 @@ import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
 import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
-import BlogAnnualArchive from '@/components/BlogAnnualArchive.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -25,7 +24,7 @@ import {
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
-import { matchesBlogArchiveFilter, type BlogArchiveFilter } from '@/lib/blog-archive'
+import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
@@ -57,7 +56,49 @@ const collectionQuery = restoreFilters && restored.listPath
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
 // Local-only drilldown deliberately never occupies query keys or the browse
 // snapshot: returning from an article starts with the existing URL filters.
+const reportPanel = shallowRef<Component>()
+const reportDetails = ref<HTMLDetailsElement>()
+const reportOpen = ref(false)
+const reportLoading = ref(false)
+const reportError = ref(false)
+async function toggleReadingReport(event: Event): Promise<void> {
+  reportOpen.value = (event.currentTarget as HTMLDetailsElement).open
+  if (!reportOpen.value || reportPanel.value || reportLoading.value || disposed) return
+  reportLoading.value = true
+  reportError.value = false
+  try {
+    const component = (await import('@/components/BlogReadingYearReport.vue')).default
+    if (!disposed) reportPanel.value = component
+  } catch { if (!disposed) reportError.value = true }
+  finally { if (!disposed) reportLoading.value = false }
+}
+function closeReadingReport(): void {
+  reportOpen.value = false
+  if (reportDetails.value) {
+    reportDetails.value.open = false
+    reportDetails.value.querySelector('summary')?.focus()
+  }
+}
 const archiveFilter = ref<BlogArchiveFilter>({ year: null, month: null })
+const archivePanel = shallowRef<Component>()
+const archiveLoading = ref(false)
+const archiveError = ref(false)
+let matchArchive: typeof matchesBlogArchiveFilter | undefined
+async function openArchive(event?: Event): Promise<void> {
+  if ((event && !(event.currentTarget as HTMLDetailsElement).open) || archivePanel.value || archiveLoading.value || disposed) return
+  archiveError.value = false
+  archiveLoading.value = true
+  try {
+    const [panel, dates] = await Promise.all([import('@/components/BlogAnnualArchive.vue'), import('@/lib/blog-archive')])
+    if (disposed) return
+    matchArchive = dates.matchesBlogArchiveFilter
+    archivePanel.value = panel.default
+  } catch {
+    if (!disposed) archiveError.value = true
+  } finally {
+    if (!disposed) archiveLoading.value = false
+  }
+}
 const archiveFiltering = computed(() => archiveFilter.value.year !== null || archiveFilter.value.month !== null)
 function clearArchiveFilter(): void {
   archiveFilter.value = { year: null, month: null }
@@ -488,7 +529,8 @@ const filteredPosts = computed(() => {
   const tag = activeTag.value
   const collection = selectedCollection.value
   let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
-  if (archiveFiltering.value) source = source.filter(post => matchesBlogArchiveFilter(post, archiveFilter.value))
+  const matchDate = matchArchive
+  if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
     let entry = searchIndex.get(post)
@@ -750,7 +792,19 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <SocialLinks class="profile-socials" />
           </section>
 
-          <BlogAnnualArchive v-if="!loading && !errorText" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
+          <details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive">
+            <summary>年度归档</summary>
+            <component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
+            <p v-else-if="archiveLoading" role="status">正在加载年度归档…</p>
+            <button v-else-if="archiveError" class="saved-filter" type="button" @click="openArchive()">年度归档加载失败，重试</button>
+          </details>
+
+          <details v-if="!loading && !errorText" ref="reportDetails" class="archive-disclosure" @toggle="toggleReadingReport">
+            <summary>本机阅读年报</summary>
+            <component :is="reportPanel" v-if="reportOpen && reportPanel" :open="reportOpen" @close="closeReadingReport" />
+            <p v-else-if="reportLoading" role="status">正在加载本机阅读年报…</p>
+            <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
+          </details>
 
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
@@ -1229,6 +1283,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-socials {
   gap: 10px;
 }
+
+.archive-disclosure summary { min-height: 44px; padding: 10px 12px; line-height: 24px; cursor: pointer; }
 
 /* ---------- 统计 ---------- */
 .stats,

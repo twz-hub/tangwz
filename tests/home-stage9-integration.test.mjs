@@ -14,8 +14,9 @@ const source = read('src/views/HomeView.vue')
 const descriptor = parse(source).descriptor
 const script = compileScript(descriptor, { id: 'home-stage9-integration' })
 // Replace only import() transport, not the loader functions or any production guards.
-const transportScript = script.content.replace(/import\('(@\/components\/Home(?:MusicStatus|PodcastPlayer|Countdown|Footprints)\.vue)'\)/g,
-  (_, path) => `__loadTool('${path}')`)
+const transportScript = script.content
+  .replace("import('@/lib/home-media-tools')", '__loadMediaTools()')
+  .replace(/import\('(@\/components\/HomeFootprints\.vue)'\)/g, (_, path) => `__loadTool('${path}')`)
 const code = transpile(transportScript)
 const template = compileTemplate({
   source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage9-integration',
@@ -23,9 +24,10 @@ const template = compileTemplate({
 })
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
 const paths = {
-  music: '@/components/HomeMusicStatus.vue',
-  podcast: '@/components/HomePodcastPlayer.vue',
-  countdown: '@/components/HomeCountdown.vue',
+  music: '@/lib/home-media-tools',
+  podcast: '@/lib/home-media-tools',
+  countdown: '@/lib/home-media-tools',
+  market: '@/lib/home-media-tools',
 }
 const configKey = Symbol('test-site-config')
 const profileKey = Symbol('test-profile')
@@ -39,7 +41,14 @@ function evaluate(text, imports, extra = {}) {
   return module.exports
 }
 
-function harness({ minimalMode = false, rendered = false } = {}) {
+function harness({ minimalMode = false, rendered = false, preferences = {} } = {}) {
+  const values = new Map(Object.entries(preferences).map(([profile, enabled]) => [`tangwz:home-widgets:${profile}`, JSON.stringify(enabled)]))
+  const storageCalls = []
+  const storage = {
+    getItem(key) { storageCalls.push(['get', key]); return values.get(key) ?? null },
+    setItem(key, value) { storageCalls.push(['set', key]); values.set(key, value) },
+  }
+  const widgetPreferences = evaluate(transpile(read('src/lib/home-widget-market.ts')), {}, { window: { localStorage: storage } })
   const route = vue.reactive({ meta: { profile: 'tangwz' } })
   const minimal = vue.ref(minimalMode)
   const requests = [], unmounted = []
@@ -54,6 +63,7 @@ function harness({ minimalMode = false, rendered = false } = {}) {
     '@/composables/useSiteConfig': siteConfig,
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },
+    '@/lib/home-widget-market': widgetPreferences,
   }
   for (const name of ['DevicePanel', 'HeroCard', 'HomeGreeting', 'HomeTimeline', 'PageFooter', 'SiteList', 'TimePanel']) {
     imports[`@/components/${name}.vue`] = { default: Blank }
@@ -63,11 +73,16 @@ function harness({ minimalMode = false, rendered = false } = {}) {
     AbortController,
     window: { matchMedia: () => ({ matches: true }) },
     __loadTool(path) { const pending = Promise.withResolvers(); requests.push({ path, ...pending }); return pending.promise },
+    __loadMediaTools() {
+      const pending = Promise.withResolvers()
+      requests.push({ path: '@/lib/home-media-tools', ...pending })
+      return pending.promise
+    },
   }).default
   if (!rendered) {
     const scope = vue.effectScope()
     const state = scope.run(() => component.setup({}, { expose() {} }))
-    return { state, route, minimal, requests, unmount() { scope.stop(); unmounted.forEach(fn => fn()) } }
+    return { state, route, minimal, requests, storageCalls, values, unmount() { scope.stop(); unmounted.forEach(fn => fn()) } }
   }
   // A tiny host renderer exercises real Vue provide/inject, keyed mounts and click bindings.
   const node = (type, text = '') => ({ type, text, children: [], props: {}, style: {}, parent: null })
@@ -98,7 +113,7 @@ function harness({ minimalMode = false, rendered = false } = {}) {
   app.mount(root)
   const find = (predicate, current = root) => predicate(current) ? current : current.children.map(child => find(predicate, child)).find(Boolean)
   const buttons = label => find(el => el.type === 'button' && el.text === label)
-  return { state: app._instance.setupState, route, minimal, requests, configs, root, buttons, unmount: () => app.unmount() }
+  return { state: app._instance.setupState, route, minimal, requests, configs, root, buttons, storageCalls, values, widgetPreferences, find, unmount: () => app.unmount() }
 }
 
 for (const key of Object.keys(paths)) {
@@ -114,7 +129,7 @@ for (const key of Object.keys(paths)) {
       await h.state.loadHomeTool(key)
       assert.equal(h.requests.length, 1, 'retry while pending cannot start another import')
       const component = { name: `fixture-${key}` }
-      h.requests[0].resolve({ default: component })
+      h.requests[0].resolve({ [key]: component })
       await flush()
       assert.equal(h.state.homeToolComponent.value, component)
       assert.equal(h.state.homeToolLoading.value, false)
@@ -126,19 +141,19 @@ for (const key of Object.keys(paths)) {
   })
 }
 
-test('failed imports expose retry state, and an explicit retry loads the selected tool', async () => {
+for (const key of ['podcast', 'market']) test(`${key} failed imports expose retry state, and an explicit retry loads the selected tool`, async () => {
   const h = harness()
   try {
-    h.state.toggleHomeTool('podcast')
+    h.state.toggleHomeTool(key)
     h.requests[0].reject(new Error('offline chunk'))
     await flush()
     assert.equal(h.state.homeToolError.value, true)
     assert.equal(h.state.homeToolLoading.value, false)
     assert.equal(h.state.homeToolComponent.value, undefined)
-    const retry = h.state.loadHomeTool('podcast')
+    const retry = h.state.loadHomeTool(key)
     assert.equal(h.state.homeToolError.value, false)
     assert.equal(h.requests.length, 2)
-    h.requests[1].resolve({ default: { name: 'retry-result' } })
+    h.requests[1].resolve({ [key]: { name: 'retry-result' } })
     await retry
     assert.equal(h.state.homeToolComponent.value.name, 'retry-result')
   } finally { h.unmount() }
@@ -159,23 +174,23 @@ test('close and tool replacement discard late imports without overwriting curren
     assert.equal(h.state.selectedHomeTool.value, 'countdown')
     assert.equal(h.state.homeToolLoading.value, true)
     assert.equal(h.state.homeToolError.value, false)
-    h.requests[2].resolve({ default: { name: 'current' } })
+    h.requests[2].resolve({ countdown: { name: 'current' } })
     await flush()
     assert.equal(h.state.homeToolComponent.value.name, 'current')
   } finally { h.unmount() }
 })
 
 for (const mode of ['minimal', 'profile', 'changingProfile', 'unmount']) {
-  test(`${mode} cancels late tool success/failure and cannot auto-open after restoration`, async () => {
+  for (const key of ['music', 'market']) test(`${mode} cancels late ${key} success/failure and cannot auto-open after restoration`, async () => {
     for (const outcome of ['resolve', 'reject']) {
       const h = harness()
-      h.state.toggleHomeTool('music')
+      h.state.toggleHomeTool(key)
       if (mode === 'minimal') h.minimal.value = true
       if (mode === 'profile') h.route.meta.profile = 'lixq'
       if (mode === 'changingProfile') h.state.changingProfile.value = true
       if (mode === 'unmount') h.unmount()
       assert.equal(h.state.selectedHomeTool.value, undefined)
-      h.requests[0][outcome](outcome === 'resolve' ? { default: { name: 'obsolete' } } : new Error('obsolete'))
+      h.requests[0][outcome](outcome === 'resolve' ? { [key]: { name: 'obsolete' } } : new Error('obsolete'))
       await flush()
       assert.equal(h.state.homeToolComponent.value, undefined)
       assert.equal(h.state.homeToolError.value, false)
@@ -220,7 +235,7 @@ test('rendered tools inherit the keyed ProfileScope config and unmount on close,
   }
   const open = async label => {
     h.buttons(label).props.onClick()
-    h.requests.at(-1).resolve({ default: Tool })
+    h.requests.at(-1).resolve({ music: Tool, podcast: Tool, countdown: Tool })
     await flush()
   }
   try {
@@ -254,6 +269,82 @@ test('rendered tools inherit the keyed ProfileScope config and unmount on close,
   assert.deepEqual(released, ['tangwz', 'tangwz', 'tangwz', 'lixq'])
 })
 
+test('stored preferences hide tools independently for both profiles without loading hidden modules', async () => {
+  const h = harness({ rendered: true, preferences: { tangwz: ['music'], lixq: ['countdown'] } })
+  try {
+    assert.ok(h.buttons('音乐与状态'))
+    assert.equal(h.buttons('播客'), undefined)
+    assert.equal(h.buttons('倒计时'), undefined)
+    assert.ok(h.buttons('小组件市场'))
+    h.state.toggleHomeTool('podcast')
+    assert.equal(h.requests.length, 0, 'a stale hidden-tool callback must not import the family')
+    h.route.meta.profile = 'lixq'
+    await flush()
+    h.state.changingProfile = false
+    await flush()
+    assert.equal(h.buttons('音乐与状态'), undefined)
+    assert.equal(h.buttons('播客'), undefined)
+    assert.ok(h.buttons('倒计时'))
+    assert.ok(h.buttons('小组件市场'))
+    assert.equal(h.requests.length, 0)
+    assert.deepEqual(h.storageCalls, [['get', 'tangwz:home-widgets:tangwz'], ['get', 'tangwz:home-widgets:lixq']])
+  } finally { h.unmount() }
+})
+
+test('real market update event immediately changes visible buttons and restores saved per-profile choices', async () => {
+  const h = harness({ rendered: true, preferences: { tangwz: [], lixq: ['countdown'] } })
+  const market = parse(read('src/components/HomeWidgetMarket.vue')).descriptor
+  const marketScript = compileScript(market, { id: 'stage10-market-integration' })
+  const Market = evaluate(transpile(marketScript.content), { vue, '@/lib/home-widget-market': h.widgetPreferences }).default
+  const marketTemplate = compileTemplate({ source: market.template.content, filename: 'HomeWidgetMarket.vue', id: 'stage10-market-integration', compilerOptions: { bindingMetadata: marketScript.bindings } })
+  assert.deepEqual(marketTemplate.errors, [])
+  Market.render = evaluate(transpile(marketTemplate.code), { vue }).render
+  const open = async () => {
+    h.buttons('小组件市场').props.onClick()
+    h.requests.at(-1).resolve({ market: Market })
+    await flush()
+  }
+  const toggle = label => h.find(el => el.type === 'button' && el.props['aria-label'] === `显示${label}`)
+  try {
+    assert.equal(h.requests.length, 0)
+    assert.equal(h.buttons('音乐与状态'), undefined)
+    assert.equal(h.buttons('播客'), undefined)
+    assert.equal(h.buttons('倒计时'), undefined)
+    await open()
+    assert.equal(h.requests.length, 1)
+    assert.equal(toggle('播客').props['aria-pressed'], false)
+    toggle('播客').props.onClick()
+    await flush()
+    assert.ok(h.buttons('播客'))
+    assert.equal(toggle('播客').props['aria-pressed'], true)
+    assert.equal(h.values.get('tangwz:home-widgets:tangwz'), '["podcast"]')
+    assert.equal(h.values.get('tangwz:home-widgets:lixq'), '["countdown"]')
+    assert.equal(h.requests.length, 1, 'enabling a media tool only reveals its button')
+    h.buttons('恢复默认显示').props.onClick()
+    await flush()
+    for (const label of ['音乐与状态', '播客', '倒计时']) assert.ok(h.buttons(label))
+    assert.equal(h.values.get('tangwz:home-widgets:tangwz'), '["music","podcast","countdown"]')
+    h.route.meta.profile = 'lixq'
+    await flush()
+    h.state.changingProfile = false
+    await flush()
+    assert.equal(h.buttons('音乐与状态'), undefined)
+    assert.ok(h.buttons('倒计时'))
+    await open()
+    toggle('倒计时').props.onClick()
+    await flush()
+    assert.equal(h.buttons('倒计时'), undefined)
+    assert.equal(h.values.get('tangwz:home-widgets:lixq'), '[]')
+    assert.ok(h.buttons('小组件市场'))
+    h.route.meta.profile = 'tangwz'
+    await flush()
+    h.state.changingProfile = false
+    await flush()
+    for (const label of ['音乐与状态', '播客', '倒计时']) assert.ok(h.buttons(label))
+    assert.equal(h.requests.length, 2, 'profile restoration does not reopen the market or media')
+  } finally { h.unmount() }
+})
+
 test('optional config stays unconfigured and template retains lazy footprints, accessible retry and no cold media', () => {
   assert.deepEqual(template.errors, [])
   const configs = evaluate(transpile(read('src/config.ts')), {})
@@ -261,12 +352,15 @@ test('optional config stays unconfigured and template retains lazy footprints, a
     for (const key of ['music', 'status', 'podcasts', 'countdown']) assert.equal(Object.hasOwn(config, key), false)
   }
   assert.match(read('src/config.ts'), /自托管音频的根相对路径/)
-  for (const name of ['HomeMusicStatus', 'HomePodcastPlayer', 'HomeCountdown']) {
-    assert.match(source, new RegExp(`import\\('@/components/${name}\\.vue'\\)`))
-    assert.doesNotMatch(source, new RegExp(`import ${name} from`))
+  assert.match(source, /import\('@\/lib\/home-media-tools'\)/)
+  assert.doesNotMatch(source, /import\s+(?:HomeMusicStatus|HomePodcastPlayer|HomeCountdown)\s+from/)
+  const mediaTools = read('src/lib/home-media-tools.ts')
+  for (const name of ['HomeMusicStatus', 'HomePodcastPlayer', 'HomeCountdown', 'HomeWidgetMarket']) {
+    assert.match(mediaTools, new RegExp(`from '@/components/${name}\\.vue'`))
   }
   assert.match(source, /import\('@\/components\/HomeFootprints\.vue'\)/)
   assert.match(source, /@click="loadHomeTool\(selectedHomeTool\)"/)
   assert.match(source, /:aria-expanded="selectedHomeTool === tool.key"/)
   assert.doesNotMatch(source, /<audio|new Audio|autoplay|modulepreload|prefetch/)
+  assert.match(source, /visibleHomeTools/)
 })

@@ -37,6 +37,12 @@ export function readReadingMemory(slug: string): { record: ReadingRecord | null;
   return { record: value ? { ...value } : null, sessionOnly }
 }
 
+/** A bounded, copied snapshot for the explicitly opened local report; no article IDs. */
+export function readReadingMemorySnapshot(): { records: ReadingRecord[]; sessionOnly: boolean } {
+  load()
+  return { records: Array.from(records.values(), value => ({ ...value })), sessionOnly }
+}
+
 export function writeReadingMemory(slug: string, ratio: number): boolean {
   load()
   if (!validSlug(slug) || !Number.isFinite(ratio) || ratio < 0 || ratio > 1) return sessionOnly

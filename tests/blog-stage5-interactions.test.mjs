@@ -264,7 +264,7 @@ test('solid accent controls and restricted-storage note meet AA text contrast us
   assert.match(componentSource, /\.reaction-button:is\(:hover,\[aria-pressed='true'\]\) \.reaction-count \{ color: var\(--surface-0\)/)
 })
 
-test('compiled article shares the static viewer and keys accessible local interaction UI to loaded post', async () => {
+test('compiled article shares the static viewer and keys explicitly opened local interaction UI to loaded post', async () => {
   const descriptor = parse(articleSource).descriptor
   const compiled = transpile(compileScript(descriptor, { id: 'stage5-article' }).content)
   const viewer = { name: 'SharedLightbox' }
@@ -293,7 +293,8 @@ test('compiled article shares the static viewer and keys accessible local intera
     state.lightbox.value = { images: ['photo.jpg'], index: 0 }
     assert.equal(state.lightbox.value.images[0], 'photo.jpg')
     assert.match(descriptor.template.content, /<Lightbox\s+v-if="lightbox"/)
-    assert.match(descriptor.template.content, /<BlogPostInteractions v-if="post && !loading" :key="post.slug" :slug="post.slug" :title="post.title"/)
+    assert.match(descriptor.template.content, /<component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title"/)
+    assert.match(descriptor.template.content, /:aria-expanded="interactionsOpen" @click="toggleInteractions"/)
     assert.match(descriptor.template.content, /class="copy-status" role="status" aria-live="polite"/)
     assert.match(descriptor.template.content, /<h1[^>]*class="post-title"/)
     assert.match(descriptor.template.content, /<h2 id="related-reading-title"/)

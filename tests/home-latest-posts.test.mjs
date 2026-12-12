@@ -27,6 +27,7 @@ function mount({ minimalMode = false } = {}) {
     'vue-router': { useRoute: () => route },
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
+    '@/lib/home-widget-market': { DEFAULT_HOME_WIDGETS: ['music', 'podcast', 'countdown'], loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'], saveHomeWidgetPreferences: () => true },
     '@/lib/api': { fetchPosts(limit, offset, signal) {
       const pending = Promise.withResolvers()
       calls.push({ limit, offset, signal, ...pending })
