@@ -19,6 +19,8 @@ const notice = ref('')
 const preferenceNotice = ref('')
 const copying = ref(false)
 const exporting = ref(false)
+const copyFailed = ref(false)
+const exportFailed = ref(false)
 const pageUrl = ref('')
 const addressField = shallowRef<HTMLInputElement | null>(null)
 const feed = computed(() => visible.value ? createBlogSubscription(pageUrl.value, format.value) : null)
@@ -45,6 +47,8 @@ function reset(): void {
   preferenceNotice.value = ''
   copying.value = false
   exporting.value = false
+  copyFailed.value = false
+  exportFailed.value = false
   releaseDownload()
 }
 
@@ -79,6 +83,8 @@ function chooseFormat(event: Event): void {
   if (value !== 'rss' && value !== 'atom') return
   format.value = value
   notice.value = ''
+  copyFailed.value = false
+  exportFailed.value = false
   releaseDownload()
 }
 
@@ -105,12 +111,16 @@ async function copyAddress(): Promise<void> {
     return
   }
   copying.value = true
+  copyFailed.value = false
   notice.value = '正在复制地址…'
   try {
     await navigator.clipboard.writeText(selected.url)
     if (current(epoch)) notice.value = '地址已复制，请在阅读器中添加；本站无法确认是否订阅成功。'
   } catch {
-    if (current(epoch)) notice.value = '自动复制未成功，请点选下方只读地址，用 Ctrl/Cmd+C 或手机复制菜单手动复制。'
+    if (current(epoch)) {
+      copyFailed.value = true
+      notice.value = '自动复制未成功，请点选下方只读地址，用 Ctrl/Cmd+C 或手机复制菜单手动复制。'
+    }
   } finally {
     releaseBlogSubscriptionClipboard()
     if (current(epoch)) copying.value = false
@@ -129,6 +139,7 @@ async function exportOpml(): Promise<void> {
   const epoch = generation
   if (!current(epoch) || !feed.value || exporting.value) return
   exporting.value = true
+  exportFailed.value = false
   notice.value = ''
   releaseDownload()
   let anchor: HTMLAnchorElement | undefined
@@ -151,7 +162,8 @@ async function exportOpml(): Promise<void> {
   } catch {
     if (current(epoch)) {
       releaseDownload()
-      notice.value = '无法导出 OPML，请手动复制地址到阅读器。'
+      exportFailed.value = true
+      notice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。'
     }
   } finally {
     anchor?.remove()
@@ -168,7 +180,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
       <h2 :id="`${id}-title`">订阅文章</h2>
       <button type="button" @click="close">关闭订阅面板</button>
     </header>
-    <p :id="`${id}-scope`">RSS 和 Atom 提供同一批最近 40 篇已发布的公开文章摘要，不含全文、全部历史、草稿或私密内容，选一种即可。</p>
+    <p :id="`${id}-scope`">RSS 和 Atom 提供同一批最近 40 篇已发布的公开文章摘要，不含全文、全部历史、草稿或私密内容，选一种即可。订阅源由阅读器按需读取；本站不显示或验证源的最后更新时间。</p>
     <p>复制地址到阅读器添加订阅，或导出 OPML 后自行导入。本站不收集邮箱、不发送邮件，也无法确认阅读器是否添加成功。</p>
     <label class="blog-subscription-panel__format" :for="`${id}-format`">
       订阅格式
@@ -193,6 +205,10 @@ onBeforeUnmount(() => { disposed = true; reset() })
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
+    <div v-if="copyFailed || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
+      <button v-if="copyFailed" type="button" :disabled="copying" @click="copyAddress">重试复制地址</button>
+      <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
+    </div>
   </section>
 </template>
 
@@ -212,6 +228,10 @@ onBeforeUnmount(() => { disposed = true; reset() })
 .blog-subscription-panel input { display: block; width: 100%; }
 .blog-subscription-panel a { display: inline-flex; min-height: 44px; align-items: center; color: inherit; overflow-wrap: anywhere; }
 .blog-subscription-panel__status { color: var(--blog-ink-muted); }
+.blog-subscription-panel__retry-actions { display: flex; flex-wrap: wrap; gap: var(--blog-space-2, 8px); }
+.blog-subscription-panel__retry-actions button { min-width: 44px; min-height: 44px; cursor: pointer; touch-action: manipulation; }
+@media (max-width: 360px) { .blog-subscription-panel__actions, .blog-subscription-panel__retry-actions { display: grid; grid-template-columns: minmax(0, 1fr); } .blog-subscription-panel__actions > *, .blog-subscription-panel__retry-actions > * { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .blog-subscription-panel * { scroll-behavior: auto; } }
 @media (hover: hover) { .blog-subscription-panel :is(button:not(:disabled), a):hover { text-decoration: underline; } }
 @media print { .blog-subscription-panel { display: none !important; } }
 </style>

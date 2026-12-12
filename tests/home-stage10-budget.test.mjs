@@ -33,7 +33,10 @@ test('Home keeps the timeline and optional media family outside the cold static 
   assert.match(timeline, /credentials: 'omit'/)
   assert.match(timeline, /emit\('settled', true\)/)
   assert.match(timeline, /emit\('settled', false\)/)
-  assert.match(compiled.content, /import\('@\/lib\/home-media-tools'\)/)
+  const optional = readSync('src/components/HomeOptionalTools.vue')
+  const optionalCompiled = compileScript(parse(optional).descriptor, { id: 'home-stage10-optional' }).content
+  assert.match(compiled.content, /import\('@\/components\/HomeOptionalTools\.vue'\)/)
+  assert.match(optionalCompiled, /import\('@\/lib\/home-media-tools'\)/)
   for (const tool of ['music', 'podcast', 'countdown']) assert.match(mediaTools, new RegExp(`export \\{ default as ${tool} \\}`))
   const entryImports = staticImports(compiled.content)
   assert.ok(entryImports.includes('@/components/DevicePanel.vue'))

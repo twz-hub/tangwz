@@ -6,6 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as collections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 
 const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
@@ -32,6 +33,7 @@ function harness() {
     vue: { ...vue, onMounted: noop, onUnmounted: callback => unmounts.push(callback) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: noop, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/lib/blog-collections': collections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: () => assert.fail('report disclosure must not fetch posts') },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },

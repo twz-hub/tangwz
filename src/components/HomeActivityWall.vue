@@ -7,6 +7,7 @@ import { buildHomeActivityWall, filterHomeActivityWall } from '@/lib/home-activi
 const props = defineProps<{
   posts: PostSummary[]
   moments: { id: number; author: string; content: string; created_at: number }[]
+  postsReadAt?: number
   postsStatus: 'loading' | 'ready' | 'empty' | 'error'
 }>()
 const id = useId()
@@ -44,6 +45,7 @@ function dateLabel(timestamp: number): string {
 <template>
   <section class="activity-wall" aria-label="公开活动墙" :aria-describedby="`${id}-scope`" :aria-busy="postsStatus === 'loading'">
     <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。</p>
+    <p v-if="postsReadAt" class="activity-state">文章摘要接收于 <time :datetime="new Date(postsReadAt).toISOString()">{{ new Date(postsReadAt).toLocaleString() }}</time>（本机时间）。时间线按内容发布时间排序，不按接收时间排序。</p>
     <div class="activity-filters" role="group" aria-label="筛选本次公开片段">
       <label :for="`${id}-kind`">内容类型
         <select :id="`${id}-kind`" :value="kind" :aria-describedby="`${id}-scope`" @change="changeKind">
@@ -63,13 +65,14 @@ function dateLabel(timestamp: number): string {
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
+    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条。</p>
     <ol v-if="visibleEntries.length" class="activity-list" aria-label="本次公开片段，按发布时间从新到旧排列">
       <li v-for="entry in visibleEntries" :key="entry.key">
         <article class="activity-card">
           <div class="activity-meta">
             <span>{{ entry.kind === 'post' ? '博客文章' : '情侣空间 · 公开动态' }}</span>
             <span>{{ resolveProfile(entry.author).name }}</span>
-            <time :datetime="new Date(entry.createdAt).toISOString()">{{ dateLabel(entry.createdAt) }}</time>
+            <time :datetime="new Date(entry.createdAt).toISOString()">发布于 {{ dateLabel(entry.createdAt) }}</time>
           </div>
           <RouterLink class="activity-link" :to="entry.href">
             <h3>{{ entry.kind === 'post' ? entry.title : '公开动态' }}</h3>
@@ -91,6 +94,7 @@ function dateLabel(timestamp: number): string {
 .activity-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: var(--home-space-1); min-width: 0; max-width: 100%; font-size: var(--home-size-meta); }
 select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 select { width: 100%; color-scheme: dark; }
+select option { background: #151824; color: #fff; }
 button { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 button:disabled { color: var(--home-ink-muted); cursor: default; }
 .activity-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0; }

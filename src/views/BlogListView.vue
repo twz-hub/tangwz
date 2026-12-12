@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -7,8 +7,6 @@ import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
-import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
-import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -24,6 +22,7 @@ import {
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
+import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
 const siteConfig = useSiteConfig()
@@ -122,6 +121,13 @@ function cancelHistoryFocus(): void {
   focusedHistory.value = ''
 }
 const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
+const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/BlogSearchHighlight.vue'))
+const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
+  search.value,
+  filteredPosts.value.length > 0,
+  allTags.value,
+  collectionGroups.value,
+))
 
 function plainSearchKey(event: KeyboardEvent): boolean {
   return !event.isComposing && event.keyCode !== 229 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
@@ -282,6 +288,22 @@ let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
 let syncingQuery: { q: string; tag: string; saved: string; collection: string } | undefined
 const requests = new AbortController()
+const feedLinksComponent = shallowRef<Component>()
+const feedLinksLoading = ref(false)
+const feedLinksError = ref(false)
+async function loadFeedLinks(): Promise<void> {
+  if (disposed || feedLinksLoading.value || feedLinksComponent.value) return
+  feedLinksLoading.value = true
+  feedLinksError.value = false
+  try {
+    const panel = await import('@/components/BlogFeedLinks.vue')
+    if (!disposed) feedLinksComponent.value = panel.default
+  } catch {
+    if (!disposed) feedLinksError.value = true
+  } finally {
+    if (!disposed) feedLinksLoading.value = false
+  }
+}
 
 function cancelQueryTimer(): void {
   clearTimeout(queryTimer)
@@ -561,6 +583,11 @@ function selectCollection(tag: string): void {
   finishMobileFilterSelection()
 }
 
+function selectSearchSuggestion(suggestion: { kind: 'tag' | 'collection'; value: string }): void {
+  if (suggestion.kind === 'collection') selectCollection(suggestion.value)
+  else toggleTag(suggestion.value)
+}
+
 function returnToCollectionIndex(): void {
   selectedCollection.value = ''
   if (mobileLayout.value) filtersOpen.value = true
@@ -758,7 +785,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </RouterLink>
           </nav>
 
-          <BlogFeedLinks />
+          <component :is="feedLinksComponent" v-if="feedLinksComponent" />
+          <button v-else type="button" class="tag-chip" :aria-disabled="feedLinksLoading" @click="loadFeedLinks">{{ feedLinksLoading ? '正在打开订阅…' : feedLinksError ? '重试打开订阅' : '打开博客订阅' }}</button>
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
@@ -849,8 +877,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <div v-else-if="filteredPosts.length === 0" class="state">
               <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : listFiltering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
               <p v-if="listFiltering">试试其他年月、更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
-              <p v-else-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
-              <p v-else-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
+              <ul v-if="searchSuggestions.length" class="search-suggestions" aria-label="已加载标签建议">
+                <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
+                  <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
+                    <span>{{ suggestion.label }}</span><span class="tag-count">{{ suggestion.count }}</span>
+                  </button>
+                </li>
+              </ul>
+              <p v-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
+              <p v-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
               <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
               <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
@@ -1189,7 +1224,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
-.collection-list {
+.collection-list,
+.search-suggestions {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -1197,7 +1233,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   list-style: none;
 }
 
-.collection-chip {
+.collection-chip,
+.suggestion-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;

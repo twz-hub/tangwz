@@ -1,0 +1,100 @@
+import { createBlogOfflinePackage, type BlogOfflineArticle, type BlogOfflinePackage } from './blog-offline-package.ts'
+
+export const BLOG_OFFLINE_STORAGE_KEY = 'tangwz:blog-offline-library:v1'
+export const BLOG_OFFLINE_STORAGE_LIMIT = 4_000_000
+export const BLOG_OFFLINE_STORAGE_COUNT = 10
+export const BLOG_OFFLINE_STORAGE_TTL = 30 * 24 * 60 * 60 * 1000
+const ARTICLE_LIMIT = 1_500_000
+const MAX_DATE = 8_640_000_000_000_000
+
+type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+interface SavedArticle { article: BlogOfflineArticle; savedAt: number; expiresAt: number }
+interface Envelope { version: 1; origin: string; entries: SavedArticle[] }
+export interface BlogOfflineEntry {
+  slug: string; title: string; savedAt: number; expiresAt: number; expired: boolean
+}
+export interface BlogOfflineInventory { entries: BlogOfflineEntry[]; estimatedBytes: number }
+export type BlogOfflineStorageCode = 'unavailable' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
+export class BlogOfflineStorageError extends Error {
+  readonly code: BlogOfflineStorageCode
+  constructor(code: BlogOfflineStorageCode) { super(code); this.name = 'BlogOfflineStorageError'; this.code = code }
+}
+const fail = (code: BlogOfflineStorageCode): never => { throw new BlogOfflineStorageError(code) }
+
+function checkContext(origin: string, now: number): void {
+  try {
+    const url = new URL(origin)
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin || url.username || url.password ||
+      !Number.isSafeInteger(now) || now < 0 || now > MAX_DATE - BLOG_OFFLINE_STORAGE_TTL) fail('invalid')
+  } catch { fail('invalid') }
+}
+function isArticle(value: unknown): value is BlogOfflineArticle {
+  if (!value || typeof value !== 'object') return false
+  const a = value as BlogOfflineArticle
+  return typeof a.slug === 'string' && /^[a-z0-9-]{1,200}$/.test(a.slug) &&
+    typeof a.title === 'string' && !!a.title.trim() && a.title.length <= 4_000 &&
+    typeof a.author === 'string' && a.author.length <= 4_000 &&
+    typeof a.content_md === 'string' && a.content_md.length <= ARTICLE_LIMIT &&
+    new TextEncoder().encode(a.content_md).byteLength <= ARTICLE_LIMIT &&
+    Number.isSafeInteger(a.created_at) && a.created_at >= 0 && a.created_at <= MAX_DATE
+}
+function snapshot(a: BlogOfflineArticle): BlogOfflineArticle {
+  return { slug: a.slug, title: a.title, author: a.author, content_md: a.content_md, created_at: a.created_at }
+}
+function read(storage: StoragePort, origin: string, now: number): { data: Envelope; bytes: number } {
+  checkContext(origin, now)
+  let raw: string | null
+  try { raw = storage.getItem(BLOG_OFFLINE_STORAGE_KEY) } catch { return fail('unavailable') }
+  if (raw === null) return { data: { version: 1, origin, entries: [] }, bytes: 0 }
+  // Conservative UTF-16 estimate, including JSON overhead. Never parse an unbounded envelope.
+  if (typeof raw !== 'string' || raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('corrupt')
+  try {
+    const data = JSON.parse(raw) as Envelope
+    if (!data || data.version !== 1 || data.origin !== origin || !Array.isArray(data.entries) ||
+      data.entries.length > BLOG_OFFLINE_STORAGE_COUNT) return fail('corrupt')
+    const slugs = new Set<string>()
+    for (const entry of data.entries) {
+      if (!entry || !isArticle(entry.article) || !Number.isSafeInteger(entry.savedAt) || entry.savedAt < 0 ||
+        entry.savedAt > now || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt > MAX_DATE ||
+        entry.expiresAt !== entry.savedAt + BLOG_OFFLINE_STORAGE_TTL || slugs.has(entry.article.slug)) return fail('corrupt')
+      slugs.add(entry.article.slug)
+    }
+    return { data, bytes: raw.length * 2 }
+  } catch { return fail('corrupt') }
+}
+export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
+  const { data, bytes } = read(storage, origin, now)
+  return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
+    savedAt: e.savedAt, expiresAt: e.expiresAt, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+}
+/** Explicit writes only. Expired entries are evicted on a successful save, never live entries.
+ * One atomic setItem preserves the old library on quota/security failures. */
+export function saveBlogOfflineArticle(storage: StoragePort, origin: string, article: BlogOfflineArticle, now = Date.now()): BlogOfflineInventory {
+  if (!isArticle(article)) return fail('invalid')
+  // Validate output bounds now, not after promising that this snapshot is readable.
+  try { createBlogOfflinePackage(article, origin) } catch { return fail('invalid') }
+  const { data } = read(storage, origin, now)
+  const entries = data.entries.filter(e => e.expiresAt > now && e.article.slug !== article.slug)
+  entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL })
+  const raw = JSON.stringify({ version: 1, origin, entries })
+  if (entries.length > BLOG_OFFLINE_STORAGE_COUNT || raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  return listBlogOfflineArticles(storage, origin, now)
+}
+/** Storage is untrusted: do not persist or execute stored HTML. Rebuild from a validated
+ * text snapshot with today's fixed CSP, escaped metadata, disabled HTML, links and images. */
+export function retrieveBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): BlogOfflinePackage {
+  const entry = read(storage, origin, now).data.entries.find(e => e.article.slug === slug)
+  if (!entry) return fail('missing')
+  if (entry.expiresAt <= now) return fail('expired')
+  return createBlogOfflinePackage(snapshot(entry.article), origin)
+}
+export function removeBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): void {
+  const { data } = read(storage, origin, now)
+  data.entries = data.entries.filter(e => e.article.slug !== slug)
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(data)) } catch { fail('unavailable') }
+}
+export function clearBlogOfflineArticles(storage: StoragePort): void {
+  // Works even if the envelope is corrupt. Never clear unrelated same-origin storage.
+  try { storage.removeItem(BLOG_OFFLINE_STORAGE_KEY) } catch { fail('unavailable') }
+}

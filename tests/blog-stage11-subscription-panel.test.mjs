@@ -197,6 +197,7 @@ test('copy is serialized, manual fallback does not steal focus, and success desc
   write.reject(new Error('clipboard denied'))
   await h.settle()
   assert.match(h.status(), /自动复制未成功.*手动复制/)
+  assert.ok(h.button('重试复制地址'), 'a failed clipboard action can be explicitly retried')
   assert.equal(h.focused, null)
   assert.equal(h.all('input')[0].props.readonly, '')
   const success = mount(t, { open: true })
@@ -330,7 +331,8 @@ test('invalid address and download capability failures keep manual fallback and 
   for (const option of [{ opmlFails: true }, { blobThrows: true }, { clickThrows: true }]) {
     const h = mount(t, { open: true, ...option })
     await h.fire(h.button('导出所选订阅 OPML'))
-    assert.match(h.status(), /无法导出 OPML，请手动复制/)
+    assert.match(h.status(), /无法导出 OPML，请重试或手动复制/)
+    assert.ok(h.button('重试导出 OPML'), 'a failed export action can be explicitly retried')
     assert.equal(h.calls.downloads.length, 0)
     assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
     if (option.clickThrows) {

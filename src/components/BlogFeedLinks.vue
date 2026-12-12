@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, useId, type Component } from 'vue'
+import { nextTick, onBeforeUnmount, ref, shallowRef, useId, type Component } from 'vue'
 
 // Use the actual page origin, not a canonical host, <base>, query or caller-supplied URL.
 let origin = ''
@@ -53,11 +53,17 @@ const subscriptionOpen = ref(false)
 const subscriptionPanel = shallowRef<Component>()
 const subscriptionLoading = ref(false)
 const subscriptionError = ref(false)
+const subscriptionRetry = ref<HTMLButtonElement>()
 let subscriptionRevision = 0
 
 async function syncSubscription(): Promise<void> {
   subscriptionOpen.value = subscriptionDetails.value?.open === true
-  if (!subscriptionOpen.value || subscriptionPanel.value || subscriptionLoading.value) return
+  if (!subscriptionOpen.value) {
+    subscriptionRevision++
+    subscriptionLoading.value = false
+    return
+  }
+  if (subscriptionPanel.value || subscriptionLoading.value) return
   const revision = ++subscriptionRevision
   subscriptionLoading.value = true
   subscriptionError.value = false
@@ -65,7 +71,13 @@ async function syncSubscription(): Promise<void> {
     const panel = (await import('@/components/BlogSubscriptionPanel.vue')).default
     if (alive && subscriptionOpen.value && revision === subscriptionRevision) subscriptionPanel.value = panel
   } catch {
-    if (alive && subscriptionOpen.value && revision === subscriptionRevision) subscriptionError.value = true
+    if (alive && subscriptionOpen.value && revision === subscriptionRevision) {
+      subscriptionError.value = true
+      await nextTick()
+      if (alive && subscriptionOpen.value && revision === subscriptionRevision) {
+        subscriptionRetry.value?.focus({ preventScroll: true })
+      }
+    }
   } finally {
     if (alive && revision === subscriptionRevision) subscriptionLoading.value = false
   }
@@ -84,7 +96,7 @@ onBeforeUnmount(() => { alive = false; subscriptionRevision++ })
 <template>
   <section class="feed-links" aria-label="博客订阅">
     <h2>订阅文章</h2>
-    <p class="feed-description">最近 40 篇公开文章摘要，不含全文或全部历史。</p>
+    <p class="feed-description">最近 40 篇公开文章摘要，不含全文或全部历史。订阅文件由阅读器按需读取；本页不会请求订阅源，也不会判断最后更新时间。</p>
     <ul>
       <li v-for="feed in feeds" :key="feed.path">
         <a :href="feed.address || feed.path" :type="feed.type" :aria-label="`${feed.name} 文章订阅`">
@@ -99,8 +111,16 @@ onBeforeUnmount(() => { alive = false; subscriptionRevision++ })
     <details ref="subscriptionDetails" @toggle="syncSubscription">
       <summary>订阅选项与 OPML 导出</summary>
       <component :is="subscriptionPanel" v-if="subscriptionOpen && subscriptionPanel" :open="subscriptionOpen" @close="closeSubscription" />
-      <p v-else-if="subscriptionOpen && subscriptionLoading" class="feed-description" role="status">正在加载订阅选项…</p>
-      <button v-else-if="subscriptionOpen && subscriptionError" class="subscription-retry" type="button" @click="syncSubscription">重试</button>
+      <div v-else-if="subscriptionOpen && subscriptionLoading" class="subscription-skeleton" role="status" aria-live="polite" aria-busy="true">
+        <span class="sr-only">正在加载订阅选项…</span>
+        <span aria-hidden="true"></span>
+        <span aria-hidden="true"></span>
+        <span aria-hidden="true"></span>
+      </div>
+      <div v-else-if="subscriptionOpen && subscriptionError" class="subscription-error" role="alert">
+        <p class="feed-description">订阅选项暂时没有加载成功。RSS / Atom 链接仍可直接使用。</p>
+        <button ref="subscriptionRetry" class="subscription-retry" type="button" @click="syncSubscription">重新加载订阅选项</button>
+      </div>
     </details>
     <details :open="helpOpen" @toggle="syncHelp">
       <summary>如何订阅 / 手动复制</summary>
@@ -146,4 +166,15 @@ onBeforeUnmount(() => { alive = false; subscriptionRevision++ })
 .feed-manual { display: block; }
 .feed-manual input { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px; color: var(--blog-ink); background: transparent; border: 1px solid var(--blog-line); border-radius: 4px; font: 12px/1.6 var(--blog-font-mono); }
 .feed-status { min-height: 20px; margin: var(--blog-space-1) 0 0; color: var(--blog-ink-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.subscription-skeleton { display: grid; gap: 8px; min-width: 0; padding-block: 10px; }
+.subscription-skeleton > span:not(.sr-only) { display: block; height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--blog-line) 72%, transparent); animation: subscription-pulse 1.2s ease-in-out infinite alternate; }
+.subscription-skeleton > span:nth-of-type(2) { width: 78%; }
+.subscription-skeleton > span:nth-of-type(3) { width: 56%; }
+.subscription-error { min-width: 0; }
+.subscription-retry { min-width: 44px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; }
+.subscription-retry:focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@keyframes subscription-pulse { from { opacity: .45; } to { opacity: 1; } }
+@media (max-width: 360px) { .feed-links ul > li { grid-template-columns: minmax(0, 1fr) 44px; } .feed-links a { font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .subscription-skeleton > span:not(.sr-only) { animation: none; opacity: .7; } }
 </style>

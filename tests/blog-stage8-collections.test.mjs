@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { extractBlogCollections, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const viewSource = source('src/views/BlogListView.vue')
@@ -79,6 +80,7 @@ function createHarness({
     '@/config': { blogConfig: { since: '2020-01-01', notice: '', now: '' }, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/api': { fetchPosts: (...args) => { calls.push({ fetch: args }); return fetchPosts(...args) } },
     '@/lib/blog-collections': { extractBlogCollections, parseBlogCollectionTag },
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Blog', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },

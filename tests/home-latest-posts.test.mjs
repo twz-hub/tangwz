@@ -88,6 +88,27 @@ test('empty discovery and a failed request remain distinct and do not invent art
   failed.unmount()
 })
 
+test('failed bounded discovery can be explicitly retried and records response receipt, not publication time', async () => {
+  const page = mount()
+  try {
+    page.calls[0].reject(new Error('offline'))
+    await flush()
+    assert.equal(page.state.latestStatus.value, 'error')
+    assert.equal(page.state.latestReadAt.value, 0)
+    page.state.retryLatestPosts()
+    assert.equal(page.calls.length, 2)
+    assert.equal(page.calls[1].limit, 3)
+    assert.equal(page.calls[1].offset, 0)
+    assert.equal(page.state.latestRetrying.value, true)
+    page.calls[1].resolve({ posts: [post('retry')], hasMore: true })
+    await flush()
+    assert.equal(page.state.latestStatus.value, 'ready')
+    assert.ok(page.state.latestReadAt.value > 0)
+    assert.equal(page.state.latestRetrying.value, false)
+    assert.equal(page.calls.length, 2, 'retry does not walk later pages')
+  } finally { page.unmount() }
+})
+
 test('switching profiles cancels old discovery and ignores its late success and failure', async () => {
   const page = mount()
   try {

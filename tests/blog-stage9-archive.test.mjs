@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import * as vue from 'vue'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 import * as collections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import {
   archiveMonths,
   getBlogArchiveDate,
@@ -88,6 +89,7 @@ test('real Vue list archive drilldown preserves existing filters and performs no
     '@/components/BlogAnnualArchive.vue': { default: {} },
     '@/lib/blog-archive': blogArchive,
     '@/lib/blog-collections': collections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: (...args) => { calls.push(args); return Promise.resolve({ posts: [], hasMore: false }) } },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },

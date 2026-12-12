@@ -9,6 +9,7 @@ const props = defineProps<{
   active: boolean
   posts: PostSummary[]
   postsStatus: 'loading' | 'ready' | 'empty' | 'error'
+  postsReadAt?: number
   attempt: number
 }>()
 const emit = defineEmits<{ settled: [success: boolean] }>()
@@ -19,6 +20,7 @@ const MOMENT_LIMIT = 2
 type MomentExcerpt = Pick<CoupleMoment, 'id' | 'author' | 'content' | 'created_at'>
 const moments = ref<MomentExcerpt[]>([])
 const status = ref<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
+const momentsReadAt = ref(0)
 let controller: AbortController | undefined
 let revision = 0
 let disposed = false
@@ -29,6 +31,7 @@ function reset(): void {
   controller = undefined
   moments.value = []
   status.value = 'idle'
+  momentsReadAt.value = 0
 }
 
 watch(() => [props.profileKey, props.active], reset, { flush: 'sync' })
@@ -59,7 +62,8 @@ async function loadPublicUpdates(): Promise<void> {
     const page = data.moments.slice(0, MOMENT_LIMIT)
     if (page.some(moment => !moment || !Number.isSafeInteger(moment.id) || moment.id <= 0
       || typeof moment.author !== 'string' || typeof moment.content !== 'string'
-      || typeof moment.created_at !== 'number')) throw new Error('Invalid public update')
+      || !Number.isSafeInteger(moment.created_at) || moment.created_at <= 0
+      || !Number.isFinite(new Date(moment.created_at).getTime()))) throw new Error('Invalid public update')
     const ids = new Set<number>()
     moments.value = page.filter(moment => {
       if (ids.has(moment.id)) return false
@@ -71,6 +75,7 @@ async function loadPublicUpdates(): Promise<void> {
       content: excerpt(moment.content, 280),
       created_at: moment.created_at,
     }))
+    momentsReadAt.value = new Date().getTime()
     status.value = moments.value.length ? 'ready' : 'empty'
     emit('settled', true)
   } catch {
@@ -103,29 +108,16 @@ function excerpt(value: string, limit: number): string {
       <template v-else-if="status === 'empty'">本次动态页为空；下方仅展示已读取的文章，不自动补页。</template>
       <template v-else-if="status === 'ready'">本次已读取 {{ moments.length }} 条公开动态，不再补页或自动刷新。</template>
     </p>
+    <div v-if="status === 'loading'" class="timeline-skeleton" aria-hidden="true"><span v-for="n in 2" :key="n"></span></div>
+    <p v-if="momentsReadAt" class="timeline-state">动态接收于 <time :datetime="new Date(momentsReadAt).toISOString()">{{ new Date(momentsReadAt).toLocaleString() }}</time>（本机时间）；非实时快照，停留期间可能已有更新，不表示服务器已重新验证。</p>
     <template v-if="status !== 'idle'">
-      <p v-if="postsStatus === 'loading'" class="timeline-state">文章摘要仍在读取，动态结果不受影响。</p>
-      <p v-else-if="postsStatus === 'error'" class="timeline-state">文章摘要暂不可用，时间线仅含本次成功读取的动态。</p>
-      <p v-else-if="postsStatus === 'empty'" class="timeline-state">本次没有公开文章摘要。</p>
-      <HomeActivityWall :posts="posts" :moments="moments" :posts-status="postsStatus" />
+      <HomeActivityWall :posts="posts" :moments="moments" :posts-status="postsStatus" :posts-read-at="postsReadAt" />
     </template>
   </div>
 </template>
 
 <style scoped>
-.timeline-state,.timeline-meta,.timeline-destination { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
-.timeline-state { margin-top: var(--home-space-2); }
-.timeline-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0 0 0 var(--home-space-4); border-left: 1px solid var(--home-ink-line); }
-.timeline-list li { min-width: 0; padding-bottom: var(--home-space-5); }
-.timeline-meta { display: flex; flex-wrap: wrap; gap: 4px var(--home-space-3); }
-.timeline-meta time { font-family: var(--home-font-mono); font-variant-numeric: tabular-nums; }
-.timeline-link { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--home-space-3); min-height: 44px; border-radius: 4px; color: var(--home-ink-strong); }
-h3 { font-size: var(--home-size-body); font-weight: 500; }
-.timeline-excerpt { white-space: pre-wrap; font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
-.timeline-content :is(p, h3, span, time) { min-width: 0; overflow-wrap: anywhere; }
-.timeline-link:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
-.timeline-link:active { color: var(--home-accent-soft); }
-@media (hover: hover) and (pointer: fine) {
-  .timeline-link:hover { color: var(--home-accent-soft); }
-}
+.timeline-state { margin-top: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); overflow-wrap: anywhere; }
+.timeline-skeleton { display: grid; gap: var(--home-space-3); margin-top: var(--home-space-3); }
+.timeline-skeleton span { display: block; height: 44px; border-left: 2px solid var(--home-ink-line); background: linear-gradient(transparent 8px, var(--home-ink-line) 8px 16px, transparent 16px 28px, var(--home-ink-line) 28px 34px, transparent 34px); }
 </style>

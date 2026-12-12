@@ -12,34 +12,40 @@ import TimePanel from '@/components/TimePanel.vue'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
-import { loadHomeWidgetPreferences, type HomeWidgetKey } from '@/lib/home-widget-market'
 
 const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
-const footprintsId = useId()
-const footprintsOpen = ref(false)
-const footprintsLoading = ref(false)
-const footprintsError = ref(false)
-const footprintsComponent = shallowRef<Component>()
+const optionalId = useId()
+const optionalOpen = ref(false)
+const optionalLoading = ref(false)
+const optionalError = ref(false)
+const optionalComponent = shallowRef<Component>()
 let homeDisposed = false
-// 足迹代码仅由显式打开加载；不进入 Home 的冷启动静态依赖闭包。
-async function toggleFootprints(): Promise<void> {
-  footprintsOpen.value = !footprintsOpen.value
-  if (!footprintsOpen.value || footprintsComponent.value || footprintsLoading.value) return
-  footprintsLoading.value = true
-  footprintsError.value = false
+let optionalRevision = 0
+async function openOptionalTools(): Promise<void> {
+  if (!homeToolsActive.value || optionalLoading.value) return
+  optionalOpen.value = true
+  if (optionalComponent.value) return
+  const revision = ++optionalRevision
+  optionalLoading.value = true
+  optionalError.value = false
   try {
-    const component = await import('@/components/HomeFootprints.vue')
-    if (!homeDisposed) footprintsComponent.value = component.default
+    const { default: component } = await import('@/components/HomeOptionalTools.vue')
+    if (revision === optionalRevision && !homeDisposed) optionalComponent.value = component
   } catch {
-    if (!homeDisposed) footprintsError.value = true
+    if (revision === optionalRevision && !homeDisposed) optionalError.value = true
   } finally {
-    if (!homeDisposed) footprintsLoading.value = false
+    if (revision === optionalRevision && !homeDisposed) optionalLoading.value = false
   }
 }
-watch(minimal, value => { if (value) footprintsOpen.value = false }, { flush: 'sync' })
+function closeOptionalTools(): void {
+  optionalRevision += 1
+  optionalOpen.value = false
+  optionalLoading.value = false
+  optionalError.value = false
+}
 const profiles = [
   { key: 'tangwz', name: resolveProfile('tangwz').name },
   { key: 'lixq', name: resolveProfile('lixq').name },
@@ -59,6 +65,16 @@ const recommendedPosts = computed(() => {
   ]
 })
 const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
+// Local response receipt time, not a server validation time or the article's publication date.
+const latestReadAt = ref(0)
+const latestRetrying = ref(false)
+const latestTitle = ref<HTMLElement>()
+const latestRetryButton = ref<HTMLButtonElement>()
+function retryLatestPosts(): void {
+  if (homeDisposed || minimal.value || latestController || latestStatus.value !== 'error') return
+  latestRetrying.value = true
+  void loadLatestPosts()
+}
 let latestController: AbortController | undefined
 let latestRequestRevision = 0
 let layoutRevision = 0
@@ -66,63 +82,7 @@ let layoutAnimations: Animation[] = []
 const profileDirection = ref('profile-next')
 const changingProfile = ref(false)
 
-// 三项可选工具共用一行入口；模块只在点击后导入，不预取音频或挂载隐藏播放器。
-const homeTools = [
-  { key: 'music', label: '音乐与状态' },
-  { key: 'podcast', label: '播客' },
-  { key: 'countdown', label: '倒计时' },
-  { key: 'market', label: '小组件市场' },
-] as const
-const enabledWidgets = ref<readonly HomeWidgetKey[]>(loadHomeWidgetPreferences(profileKey.value))
-const visibleHomeTools = computed(() => homeTools.filter(tool => tool.key === 'market' || enabledWidgets.value.includes(tool.key)))
-function updateWidgets(enabled: readonly HomeWidgetKey[]): void {
-  enabledWidgets.value = enabled
-}
-watch(profileKey, key => { enabledWidgets.value = loadHomeWidgetPreferences(key) }, { flush: 'sync' })
-type HomeToolKey = typeof homeTools[number]['key']
-const loadMediaTools = () => import('@/lib/home-media-tools')
-const homeToolsId = useId()
-const selectedHomeTool = ref<HomeToolKey>()
-const homeToolComponent = shallowRef<Component>()
-const homeToolLoading = ref(false)
-const homeToolError = ref(false)
-let homeToolRevision = 0
 const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !changingProfile.value)
-
-function closeHomeTool(): void {
-  homeToolRevision += 1
-  selectedHomeTool.value = undefined
-  homeToolComponent.value = undefined
-  homeToolLoading.value = false
-  homeToolError.value = false
-}
-
-async function loadHomeTool(key: HomeToolKey): Promise<void> {
-  if (homeDisposed || !homeToolsActive.value || selectedHomeTool.value !== key || homeToolLoading.value) return
-  const revision = ++homeToolRevision
-  const requestProfile = profileKey.value
-  const isCurrent = (): boolean => !homeDisposed && homeToolsActive.value
-    && revision === homeToolRevision && requestProfile === profileKey.value && selectedHomeTool.value === key
-  homeToolLoading.value = true
-  homeToolError.value = false
-  try {
-    const component = (await loadMediaTools())[key]
-    if (isCurrent()) homeToolComponent.value = component
-  } catch {
-    if (isCurrent()) homeToolError.value = true
-  } finally {
-    if (isCurrent()) homeToolLoading.value = false
-  }
-}
-
-function toggleHomeTool(key: HomeToolKey): void {
-  if (homeDisposed || !homeToolsActive.value || (key !== 'market' && !enabledWidgets.value.includes(key))) return
-  const closing = selectedHomeTool.value === key
-  closeHomeTool()
-  if (closing) return
-  selectedHomeTool.value = key
-  void loadHomeTool(key)
-}
 
 const timelineId = useId()
 const timelineTitle = ref<HTMLElement>()
@@ -169,7 +129,7 @@ function settleTimeline(success: boolean): void {
 // import() 无法中止下载；以代际作废回包，恢复视图后不自动挂载旧工具。
 watch([profileKey, minimal, changingProfile], ([profile, isMinimal, changing], [previousProfile]) => {
   if (profile === previousProfile && !isMinimal && !changing) return
-  closeHomeTool()
+  closeOptionalTools()
   resetTimeline()
 }, { flush: 'sync' })
 
@@ -192,15 +152,19 @@ watch([profileKey, minimal], () => {
   latestController = undefined
   latestPosts.value = []
   latestStatus.value = 'loading'
+  latestReadAt.value = 0
+  latestRetrying.value = false
 }, { immediate: true, flush: 'sync' })
 
 async function loadLatestPosts(): Promise<void> {
+  if (homeDisposed || minimal.value) return
   const revision = ++latestRequestRevision
   const requestProfile = profileKey.value
   latestController?.abort()
   const controller = new AbortController()
   latestController = controller
   latestPosts.value = []
+  latestReadAt.value = 0
   latestStatus.value = 'loading'
   const isCurrent = (): boolean => !controller.signal.aborted
     && revision === latestRequestRevision && requestProfile === profileKey.value
@@ -208,11 +172,16 @@ async function loadLatestPosts(): Promise<void> {
     const page = await fetchPosts(3, 0, controller.signal)
     if (!isCurrent()) return
     latestPosts.value = page.posts.slice(0, 3)
+    latestReadAt.value = new Date().getTime()
+    if (latestRetryButton.value?.matches(':focus')) latestTitle.value?.focus({ preventScroll: true })
     latestStatus.value = latestPosts.value.length ? 'ready' : 'empty'
   } catch {
     if (isCurrent()) latestStatus.value = 'error'
   } finally {
-    if (latestController === controller) latestController = undefined
+    if (latestController === controller) {
+      latestController = undefined
+      latestRetrying.value = false
+    }
   }
 }
 
@@ -269,7 +238,7 @@ async function toggleLayout(): Promise<void> {
 onUnmounted(() => {
   homeDisposed = true
   resetTimeline()
-  closeHomeTool()
+  closeOptionalTools()
   latestRequestRevision += 1
   latestController?.abort()
   layoutRevision += 1
@@ -343,7 +312,7 @@ onUnmounted(() => {
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
-                <h2 id="home-latest-title">最近写下</h2>
+                <h2 id="home-latest-title" ref="latestTitle" tabindex="-1">最近写下</h2>
               </div>
               <RouterLink class="latest-more" to="/blog">
                 全部文章
@@ -363,9 +332,13 @@ onUnmounted(() => {
               <p id="home-latest-scope" class="latest-scope">仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。</p>
             </div>
             <div class="latest-content" :aria-busy="latestStatus === 'loading'">
-              <p v-if="latestStatus === 'loading'" class="latest-state" role="status">正在读取公开文章…</p>
+              <p v-if="latestReadAt" class="latest-scope">摘要接收于 <time :datetime="new Date(latestReadAt).toISOString()">{{ new Date(latestReadAt).toLocaleString() }}</time>（本机时间）；非实时快照，停留期间可能已有更新。</p>
+              <template v-if="latestStatus === 'loading'">
+                <p class="latest-state" role="status">正在读取公开文章…</p>
+                <div class="home-skeleton" aria-hidden="true"><span v-for="n in 3" :key="n"></span></div>
+              </template>
               <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
-              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章，稍后可到博客看看。</p>
+              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
               <ol v-else class="latest-list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
                   <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
@@ -384,6 +357,7 @@ onUnmounted(() => {
                   </RouterLink>
                 </li>
               </ol>
+              <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
             </div>
           </section>
           <section v-if="!minimal" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
@@ -413,6 +387,7 @@ onUnmounted(() => {
               :active="homeToolsActive"
               :posts="latestPosts"
               :posts-status="latestStatus"
+              :posts-read-at="latestReadAt"
               :attempt="timelineAttempt"
               @settled="settleTimeline"
             />
@@ -422,57 +397,15 @@ onUnmounted(() => {
               <template v-else>公开动态尚未读取，由你决定是否加载。</template>
             </p>
           </section>
-          <section v-if="!minimal && !changingProfile" class="home-tools enter" style="--d: 0.16s" aria-label="可选主页工具">
-            <div class="home-tools-row" role="group" aria-label="音乐与状态、播客和倒计时">
-              <button
-                v-for="tool in visibleHomeTools"
-                :key="tool.key"
-                type="button"
-                class="home-tool-button"
-                :aria-expanded="selectedHomeTool === tool.key"
-                :aria-controls="`${homeToolsId}-${tool.key}`"
-                @click="toggleHomeTool(tool.key)"
-              >{{ tool.label }}</button>
-            </div>
-            <div
-              v-if="selectedHomeTool"
-              :id="`${homeToolsId}-${selectedHomeTool}`"
-              class="home-tool-content"
-              :aria-busy="homeToolLoading"
-            >
-              <p v-if="homeToolLoading" class="home-tool-state" role="status">正在打开工具…</p>
-              <div v-else-if="homeToolError" class="home-tool-state">
-                <p role="alert">工具代码暂时无法加载，请检查网络后重试；尚未打开播放器或读取媒体。</p>
-                <button type="button" class="home-tool-button" @click="loadHomeTool(selectedHomeTool)">重试加载</button>
+          <section v-if="!minimal && !changingProfile" class="home-tools" aria-label="可选主页工具">
+            <button type="button" class="timeline-load" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
+            <div v-if="optionalOpen" :id="optionalId" :aria-busy="optionalLoading">
+              <p v-if="optionalLoading" class="timeline-state" role="status">正在打开工具入口，尚未读取媒体或足迹…</p>
+              <div v-else-if="optionalError">
+                <p class="timeline-state" role="status">工具入口暂时无法打开，可重试；尚未读取媒体或足迹。</p>
+                <button type="button" class="timeline-load" @click="openOptionalTools">重试打开工具</button>
               </div>
-              <component
-                :is="homeToolComponent"
-                v-else-if="homeToolComponent"
-                :key="`${profileKey}-${selectedHomeTool}`"
-                :active="homeToolsActive"
-                :profile-key="profileKey"
-                :enabled="enabledWidgets"
-                @update:enabled="updateWidgets"
-              />
-            </div>
-          </section>
-          <section v-if="!minimal" class="home-footprints-host enter" style="--d: 0.16s" aria-live="polite">
-            <button
-              type="button"
-              class="footprints-open"
-              :aria-expanded="footprintsOpen"
-              :aria-controls="footprintsId"
-              @click="toggleFootprints"
-            >{{ footprintsOpen ? '隐藏本机足迹' : '查看本机足迹（可选）' }}</button>
-            <div v-if="footprintsOpen" :id="footprintsId">
-            <p v-if="footprintsLoading" class="footprints-loader" role="status">正在打开本机足迹说明…</p>
-            <p v-else-if="footprintsError" class="footprints-loader" role="alert">本机足迹暂时无法打开；没有读取或写入任何数据。</p>
-            <component
-              :is="footprintsComponent"
-              v-else-if="footprintsOpen && footprintsComponent"
-              :active="!minimal && !changingProfile"
-              :profile-key="profileKey"
-            />
+              <component :is="optionalComponent" v-else-if="optionalComponent" :profile-key="profileKey" :active="homeToolsActive" />
             </div>
           </section>
           <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
@@ -676,7 +609,12 @@ onUnmounted(() => {
 .latest-sort select option { background: #151824; color: #fff; }
 .latest-scope { flex: 1 1 250px; margin: 0; }
 
+.home-skeleton { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-4); padding: var(--home-space-4) 0; }
+.home-skeleton span { height: 72px; border-radius: 4px; background: linear-gradient(transparent 0 8px, var(--home-ink-line) 8px 22px, transparent 22px 36px, var(--home-ink-line) 36px 44px, transparent 44px 54px, var(--home-ink-line) 54px 62px, transparent 62px); }
+.home-tools :is(button, p),.latest-scope { min-width: 0; overflow-wrap: anywhere; }
+.home-tools button:focus-visible,.home-latest :is(button, h2):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
 .latest-content,.journey-links { margin-top: var(--home-space-3); }
+.journey-links { margin-top: var(--home-space-3); }
 .home-tools-row { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
 .home-tool-button { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink); font: inherit; font-size: var(--home-size-meta); overflow-wrap: anywhere; cursor: pointer; }
 .home-tool-button[aria-expanded='true'],.home-tool-button:active { color: var(--home-accent-soft); }
@@ -971,6 +909,8 @@ onUnmounted(() => {
     display: contents;
   }
 
+  .home-skeleton { grid-template-columns: 1fr; }
+
   .latest-list {
     grid-template-columns: 1fr;
     gap: 0;
@@ -1026,12 +966,16 @@ onUnmounted(() => {
   .toolbar-button:first-child .control-tooltip { left: 0; --tooltip-x: 0%; }
   .toolbar-button:last-child .control-tooltip { right: 0; left: auto; --tooltip-x: 0%; }
 
+  .journey-link { flex-wrap: wrap; }
+  .journey-access { white-space: normal; }
+
   .profile-option {
     padding: 5px 6px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .profile-next-enter-active,.profile-next-leave-active,.profile-previous-enter-active,.profile-previous-leave-active,.toolbar-button,.profile-option,.switch-indicator,.control-tooltip { transition: none; }
   .journey-link,.journey-link:hover { transform: none; transition: none; }
   .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,

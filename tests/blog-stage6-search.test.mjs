@@ -1,4 +1,5 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -40,6 +41,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async next => { route.query = next.query }, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: async (_limit, offset) => { calls.push(offset); return { posts: [{ slug: `page-${offset}`, title: 'Alpha', summary: '', tags: '' }], hasMore: true } } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },

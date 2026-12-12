@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
+import { onBeforeUnmount, ref, shallowRef, useId, watch, type Component } from 'vue'
 
 const props = defineProps<{ slug: string; title: string; content: string; author: string; createdAt: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -9,6 +9,23 @@ const ready = shallowRef<OfflinePackage | null>(null)
 const busy = ref(false)
 const notice = ref('')
 const closed = ref(false)
+const library = shallowRef<Component>()
+const libraryBusy = ref(false)
+const libraryNotice = ref('')
+async function openLibrary(): Promise<void> {
+  if (disposed || closed.value || libraryBusy.value) return
+  libraryBusy.value = true
+  libraryNotice.value = ''
+  const current = revision
+  try {
+    const component = (await import('@/components/BlogOfflineLibrary.vue')).default
+    if (!disposed && !closed.value && current === revision) library.value = component
+  } catch {
+    if (!disposed && !closed.value && current === revision) libraryNotice.value = '本机阅读库加载失败，请重试。'
+  } finally {
+    if (!disposed && !closed.value && current === revision) libraryBusy.value = false
+  }
+}
 let revision = 0
 let disposed = false
 let objectUrl = ''
@@ -27,6 +44,9 @@ function reset(): void {
   ready.value = null
   busy.value = false
   notice.value = ''
+  library.value = undefined
+  libraryBusy.value = false
+  libraryNotice.value = ''
 }
 
 function generationError(error: unknown): string {
@@ -108,6 +128,9 @@ onBeforeUnmount(() => { disposed = true; reset() })
     </div>
     <p v-if="ready" class="offline-summary">已准备：{{ ready.filename }}；已省略 {{ ready.omittedImages }} 张图片。</p>
     <p role="status" aria-live="polite">{{ notice }}</p>
+    <button v-if="!library" type="button" :disabled="libraryBusy" :aria-expanded="false" @click="openLibrary">{{ libraryBusy ? '正在加载本机阅读库…' : '管理本机离线阅读库' }}</button>
+    <p v-if="libraryNotice" role="status">{{ libraryNotice }}</p>
+    <component v-if="library" :is="library" :slug="slug" :title="title" :content="content" :author="author" :created-at="createdAt" />
   </section>
 </template>
 
