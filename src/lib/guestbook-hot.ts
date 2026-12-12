@@ -1149,5 +1149,201 @@ export function buildGuestbookHotV7<T extends GuestbookMessageLike>(
   }
 }
 
+export interface TopicClusterItem {
+  topic: string
+  messageCount: number
+  reactionCount: number
+  replyCount: number
+  uniqueAuthors: number
+  clusterScore: number
+  heatLabel: string
+  sampleMessageId: number
+}
+
+export interface ComputeTopicClustersOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  limit?: number
+}
+
+export function computeTopicClusters(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeTopicClustersOptions = {},
+): TopicClusterItem[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const clusters = new Map<
+    string,
+    {
+      messageCount: number
+      reactionCount: number
+      replyCount: number
+      authors: Set<string>
+      bestMsgId: number
+      bestMsgScore: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches) continue
+    const uniqueTokens = new Set(matches)
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const msgScore = rx * 10 + rp * 8 + 1
+    const author = msg.nickname.trim() || '匿名'
+
+    for (const topic of uniqueTokens) {
+      const cur = clusters.get(topic)
+      if (!cur) {
+        clusters.set(topic, {
+          messageCount: 1,
+          reactionCount: rx,
+          replyCount: rp,
+          authors: new Set([author]),
+          bestMsgId: msg.id,
+          bestMsgScore: msgScore,
+        })
+      } else {
+        cur.messageCount += 1
+        cur.reactionCount += rx
+        cur.replyCount += rp
+        cur.authors.add(author)
+        if (msgScore > cur.bestMsgScore) {
+          cur.bestMsgScore = msgScore
+          cur.bestMsgId = msg.id
+        }
+      }
+    }
+  }
+
+  return Array.from(clusters.entries())
+    .map(([topic, s]) => {
+      const uniqueAuthors = s.authors.size
+      const clusterScore = s.messageCount * 10 + s.reactionCount * 6 + s.replyCount * 8 + uniqueAuthors * 5
+      const heatLabel =
+        clusterScore >= 40 ? '🔥 热门焦点' : clusterScore >= 18 ? '💬 讨论升温' : '🌱 新兴话题'
+      return {
+        topic,
+        messageCount: s.messageCount,
+        reactionCount: s.reactionCount,
+        replyCount: s.replyCount,
+        uniqueAuthors,
+        clusterScore,
+        heatLabel,
+        sampleMessageId: s.bestMsgId,
+      }
+    })
+    .sort((a, b) => b.clusterScore - a.clusterScore || b.messageCount - a.messageCount || a.topic.localeCompare(b.topic, 'zh-CN'))
+    .slice(0, limit)
+}
+
+export interface DecayHotItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  rawScore: number
+  decayedScore: number
+  decayFactor: number
+  freshnessLabel: string
+}
+
+export interface ComputeDecayHotOptions {
+  reactions?: ReactionSummaryLike
+  pinnedIds?: Iterable<number>
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  halfLifeHours?: number
+  limit?: number
+}
+
+export function computeDecayAdjustedHotness<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeDecayHotOptions = {},
+): DecayHotItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, Math.min(336, options.halfLifeHours ?? 36))
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+
+  const scored: Omit<DecayHotItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const ageHours = Math.max(0, (nowMs - msg.created_at) / 3_600_000)
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const lengthBonus = Math.min(12, Math.floor(msg.content.trim().length / 20))
+    const pinBonus = pinnedSet.has(msg.id) ? 12 : 0
+    const rawScore = rx * 10 + rp * 8 + lengthBonus + pinBonus
+    const decayFactor = Math.round(Math.pow(0.5, ageHours / halfLifeHours) * 1000) / 1000
+    const decayedScore = Math.round(rawScore * decayFactor * 10) / 10
+    const freshnessLabel =
+      ageHours <= 6 ? '⚡ 刚刚爆发' : ageHours <= 24 ? '🔥 当下热议' : '🕰️ 经典余温'
+
+    scored.push({
+      message: msg,
+      rawScore,
+      decayedScore,
+      decayFactor,
+      freshnessLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.decayedScore - a.decayedScore ||
+        b.rawScore - a.rawScore ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export interface GuestbookHotV8Options extends GuestbookHotV7Options {
+  topicClusterLimit?: number
+  decayLimit?: number
+  halfLifeHours?: number
+}
+
+export interface GuestbookHotV8Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV7Result<T> {
+  topicClusters: TopicClusterItem[]
+  decayHotTop: DecayHotItem<T>[]
+  dominantMoodLabel: string
+}
+
+export function buildGuestbookHotV8<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV8Options = {},
+): GuestbookHotV8Result<T> {
+  const v7 = buildGuestbookHotV7(messages, options)
+  const topicClusters = computeTopicClusters(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    limit: options.topicClusterLimit ?? 4,
+  })
+  const decayHotTop = computeDecayAdjustedHotness(messages, {
+    reactions: options.reactions,
+    pinnedIds: options.pinnedIds,
+    repliesByParent: options.repliesByParent,
+    nowMs: options.nowMs,
+    halfLifeHours: options.halfLifeHours ?? 36,
+    limit: options.decayLimit ?? 4,
+  })
+  const dominantMoodLabel =
+    topicClusters.length > 0
+      ? `${topicClusters[0]!.topic} · ${topicClusters[0]!.heatLabel}`
+      : v7.communityHealthLabel
+
+  return {
+    ...v7,
+    topicClusters,
+    decayHotTop,
+    dominantMoodLabel,
+  }
+}
+
 
 

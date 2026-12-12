@@ -1131,3 +1131,162 @@ export function buildTravelBudgetV7Summary(
     alertCount,
   }
 }
+
+export interface BudgetRunwayForecast {
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  targetBudgetCny: number
+  actualSpentCny: number
+  unpaidPlannedCny: number
+  burnRatePerDayCny: number
+  projectedTotalCny: number
+  projectedVarianceCny: number
+  projectedStatus: 'under' | 'on_track' | 'over'
+  recommendedDailyCapCny: number
+}
+
+export interface PendingPaymentItem {
+  id: string
+  name: string
+  category: BudgetCategory
+  amountCny: number
+  refundable: boolean
+}
+
+export interface PendingPaymentsSummary {
+  unpaidCount: number
+  unpaidTotalCny: number
+  refundableCount: number
+  refundableTotalCny: number
+  topPending: PendingPaymentItem[]
+}
+
+export interface TravelBudgetV8Summary {
+  v7: TravelBudgetV7Summary
+  runway: BudgetRunwayForecast
+  pending: PendingPaymentsSummary
+}
+
+export function forecastBudgetRunway(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): BudgetRunwayForecast {
+  const safeDays = Math.max(1, Math.floor(tripDays || 1))
+  const safeElapsed = Math.min(safeDays, Math.max(0, Math.floor(elapsedDays || 0)))
+  const remainingDays = Math.max(0, safeDays - safeElapsed)
+  const safeTarget = targetBudget > 0 ? roundMoney(targetBudget) : 0
+
+  let actualSpentCny = 0
+  let unpaidPlannedCny = 0
+  let totalActiveCny = 0
+
+  for (const it of items) {
+    const active = getItemActiveCny(it)
+    const actual = getItemActualCny(it)
+    totalActiveCny = roundMoney(totalActiveCny + active)
+    if (it.paid || actual > 0) {
+      actualSpentCny = roundMoney(actualSpentCny + (actual > 0 ? actual : active))
+    } else {
+      unpaidPlannedCny = roundMoney(unpaidPlannedCny + active)
+    }
+  }
+
+  const burnRatePerDayCny =
+    safeElapsed > 0 ? roundMoney(actualSpentCny / safeElapsed) : roundMoney(totalActiveCny / safeDays)
+
+  const projectedTotalCny =
+    safeElapsed > 0
+      ? roundMoney(Math.max(totalActiveCny, actualSpentCny + burnRatePerDayCny * remainingDays))
+      : totalActiveCny
+
+  const projectedVarianceCny = roundMoney(projectedTotalCny - safeTarget)
+  const projectedStatus: 'under' | 'on_track' | 'over' =
+    safeTarget > 0 && projectedTotalCny > safeTarget * 1.05
+      ? 'over'
+      : safeTarget > 0 && projectedTotalCny < safeTarget * 0.9
+        ? 'under'
+        : 'on_track'
+
+  const recommendedDailyCapCny =
+    remainingDays > 0 ? roundMoney(Math.max(0, safeTarget - actualSpentCny) / remainingDays) : 0
+
+  return {
+    tripDays: safeDays,
+    elapsedDays: safeElapsed,
+    remainingDays,
+    targetBudgetCny: safeTarget,
+    actualSpentCny,
+    unpaidPlannedCny,
+    burnRatePerDayCny,
+    projectedTotalCny,
+    projectedVarianceCny,
+    projectedStatus,
+    recommendedDailyCapCny,
+  }
+}
+
+export function summarizePendingPayments(items: readonly BudgetItem[]): PendingPaymentsSummary {
+  let unpaidCount = 0
+  let unpaidTotalCny = 0
+  let refundableCount = 0
+  let refundableTotalCny = 0
+  const pendingList: PendingPaymentItem[] = []
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (it.refundable) {
+      refundableCount += 1
+      refundableTotalCny = roundMoney(refundableTotalCny + amountCny)
+    }
+    if (!it.paid) {
+      unpaidCount += 1
+      unpaidTotalCny = roundMoney(unpaidTotalCny + amountCny)
+      pendingList.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        amountCny,
+        refundable: Boolean(it.refundable),
+      })
+    }
+  }
+
+  pendingList.sort((a, b) => b.amountCny - a.amountCny)
+
+  return {
+    unpaidCount,
+    unpaidTotalCny,
+    refundableCount,
+    refundableTotalCny,
+    topPending: pendingList.slice(0, 5),
+  }
+}
+
+export function buildTravelBudgetV8Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV8Summary {
+  const v7 = buildTravelBudgetV7Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const runway = forecastBudgetRunway(items, targetBudget, tripDays, elapsedDays)
+  const pending = summarizePendingPayments(items)
+
+  return {
+    v7,
+    runway,
+    pending,
+  }
+}

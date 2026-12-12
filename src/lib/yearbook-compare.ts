@@ -1211,3 +1211,107 @@ export function buildYearbookCompareV7(report: YearbookCompareReport): YearbookC
     v7Headline: `${qPart} · ${balancePart} · ${echoPart}`,
   }
 }
+
+export interface SeasonalShiftSummary {
+  peakSeasonA: SeasonCompareItem | null
+  peakSeasonB: SeasonCompareItem | null
+  biggestGainSeason: SeasonCompareItem | null
+  biggestDropSeason: SeasonCompareItem | null
+  seasonalConcentrationA: number
+}
+
+export interface TopicTurnoverSummary {
+  sharedCount: number
+  emergingCount: number
+  fadingCount: number
+  turnoverRate: number
+  continuityTrend: 'high-continuity' | 'balanced-shift' | 'fresh-chapter' | 'empty'
+}
+
+export interface YearbookCompareV8Summary {
+  seasonalShift: SeasonalShiftSummary
+  topicTurnover: TopicTurnoverSummary
+  v8Headline: string
+}
+
+export function computeSeasonalShift(seasons: readonly SeasonCompareItem[]): SeasonalShiftSummary {
+  let peakSeasonA: SeasonCompareItem | null = null
+  let peakSeasonB: SeasonCompareItem | null = null
+  let biggestGainSeason: SeasonCompareItem | null = null
+  let biggestDropSeason: SeasonCompareItem | null = null
+  let totalA = 0
+
+  for (const s of seasons) {
+    totalA += Math.max(0, s.countA)
+    if (s.countA > 0 && (!peakSeasonA || s.countA > peakSeasonA.countA)) {
+      peakSeasonA = s
+    }
+    if (s.countB > 0 && (!peakSeasonB || s.countB > peakSeasonB.countB)) {
+      peakSeasonB = s
+    }
+    if (s.delta > 0 && (!biggestGainSeason || s.delta > biggestGainSeason.delta)) {
+      biggestGainSeason = s
+    }
+    if (s.delta < 0 && (!biggestDropSeason || s.delta < biggestDropSeason.delta)) {
+      biggestDropSeason = s
+    }
+  }
+
+  const seasonalConcentrationA =
+    totalA > 0 && peakSeasonA ? Math.round((peakSeasonA.countA / totalA) * 1000) / 10 : 0
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    biggestGainSeason,
+    biggestDropSeason,
+    seasonalConcentrationA,
+  }
+}
+
+export function computeTopicTurnover(topics: TopicEvolutionResult): TopicTurnoverSummary {
+  const sharedCount = topics.sharedTopics.length
+  const emergingCount = topics.emergingInA.length
+  const fadingCount = topics.fadingFromB.length
+  const total = sharedCount + emergingCount + fadingCount
+  const turnoverRate = total > 0 ? Math.round(((emergingCount + fadingCount) / total) * 1000) / 10 : 0
+
+  let continuityTrend: TopicTurnoverSummary['continuityTrend'] = 'empty'
+  if (total > 0) {
+    if (turnoverRate <= 40) continuityTrend = 'high-continuity'
+    else if (turnoverRate < 75) continuityTrend = 'balanced-shift'
+    else continuityTrend = 'fresh-chapter'
+  }
+
+  return {
+    sharedCount,
+    emergingCount,
+    fadingCount,
+    turnoverRate,
+    continuityTrend,
+  }
+}
+
+export function buildYearbookCompareV8(report: YearbookCompareReport): YearbookCompareV8Summary {
+  const seasonalShift = computeSeasonalShift(report.seasonal)
+  const topicTurnover = computeTopicTurnover(report.topics)
+
+  const seasonPart = seasonalShift.peakSeasonA
+    ? `旺季 ${seasonalShift.peakSeasonA.label}`
+    : '暂无旺季数据'
+  const turnoverPart = `主题更替率 ${topicTurnover.turnoverRate}%`
+  const trendPart =
+    topicTurnover.continuityTrend === 'high-continuity'
+      ? '延续性强'
+      : topicTurnover.continuityTrend === 'balanced-shift'
+        ? '稳步演进'
+        : topicTurnover.continuityTrend === 'fresh-chapter'
+          ? '全新篇章'
+          : '暂无主题'
+
+  return {
+    seasonalShift,
+    topicTurnover,
+    v8Headline: `${seasonPart} · ${turnoverPart} · ${trendPart}`,
+  }
+}

@@ -7,7 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
-  buildTravelBudgetV7Summary,
+  buildTravelBudgetV8Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -413,8 +413,8 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
-const v7Summary = computed(() =>
-  buildTravelBudgetV7Summary(
+const v8Summary = computed(() =>
+  buildTravelBudgetV8Summary(
     items.value,
     targetBudget.value,
     tripDays.value,
@@ -423,6 +423,7 @@ const v7Summary = computed(() =>
     categoryCaps,
   ),
 )
+const v7Summary = computed(() => v8Summary.value.v7)
 </script>
 
 <template>
@@ -805,6 +806,33 @@ const v7Summary = computed(() =>
             预算健康度 {{ v7Summary.health.grade }} ({{ v7Summary.health.score }}分)
           </span>
           <strong class="travel-budget-settlement-text">{{ v7Summary.health.headline }}</strong>
+        </div>
+        <div class="travel-budget-templates" style="margin-bottom: 12px">
+          <h5>八期预算趋势预测与待付概览</h5>
+          <div class="travel-budget-tpl-grid">
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>预测总支出</strong>
+                <span>¥{{ formatMoney(v8Summary.runway.projectedTotalCny) }}</span>
+              </div>
+              <p>
+                日均消耗 ¥{{ formatMoney(v8Summary.runway.burnRatePerDayCny) }} · 剩余日均可用 ¥{{
+                  formatMoney(v8Summary.runway.recommendedDailyCapCny)
+                }}
+              </p>
+            </div>
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>待付款项 ({{ v8Summary.pending.unpaidCount }} 笔)</strong>
+                <span>¥{{ formatMoney(v8Summary.pending.unpaidTotalCny) }}</span>
+              </div>
+              <p>
+                可退款 {{ v8Summary.pending.refundableCount }} 笔 · 合计 ¥{{
+                  formatMoney(v8Summary.pending.refundableTotalCny)
+                }}
+              </p>
+            </div>
+          </div>
         </div>
         <div v-if="optimizationSuggestions.length" class="travel-budget-templates">
           <h5>四期智能预算诊断与调优建议</h5>

@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV7,
+  buildHubSearchV8,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -294,8 +294,8 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const searchV7State = computed(() =>
-  buildHubSearchV7(searchEntries.value, effectiveSearchInput.value, {
+const searchV8State = computed(() =>
+  buildHubSearchV8(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
@@ -305,11 +305,12 @@ const searchV7State = computed(() =>
   }),
 )
 
-const usedFuzzySearch = computed(() => searchV7State.value.usedFuzzy)
-const querySuggestion = computed(() => searchV7State.value.suggestion)
+const usedFuzzySearch = computed(() => searchV8State.value.usedFuzzy)
+const querySuggestion = computed(() => searchV8State.value.suggestion)
+const searchIntent = computed(() => searchV8State.value.intent)
 
 const filteredEntries = computed(() =>
-  sortHubSearchEntries(searchV7State.value.results, sortMode.value, effectiveSearchInput.value),
+  sortHubSearchEntries(searchV8State.value.results, sortMode.value, effectiveSearchInput.value),
 )
 
 const showSearchPanel = computed(
@@ -575,6 +576,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
         </template>
         <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
           匹配 {{ filteredEntries.length }} 项
+        </span>
+        <span
+          v-if="effectiveSearchInput && searchIntent.intent !== 'general'"
+          class="hub-shortcuts-hint"
+        >
+          {{ searchIntent.label }}
         </span>
         <button
           v-if="querySuggestion"

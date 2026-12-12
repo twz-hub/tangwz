@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV7,
+  buildGuestbookHotV8,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV7 = computed(() =>
-  buildGuestbookHotV7(props.messages, {
+const hotV8 = computed(() =>
+  buildGuestbookHotV8(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -177,8 +177,13 @@ const hotV7 = computed(() =>
     momentumLimit: 3,
     resonanceLimit: 3,
     quietGemLimit: 3,
+    topicClusterLimit: 4,
+    decayLimit: 4,
+    halfLifeHours: 36,
   }),
 )
+
+const hotV7 = hotV8
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -528,6 +533,41 @@ onUnmounted(() => {
           >
             <span>@{{ gem.message.nickname || '匿名' }}</span>
             <span class="gb-topic-count">{{ gem.gemReason }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV8.topicClusters.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">
+          八期话题聚类 · {{ hotV8.dominantMoodLabel }}
+        </span>
+        <div class="gb-hot-chips" role="group" aria-label="话题聚类">
+          <button
+            v-for="cluster in hotV8.topicClusters"
+            :key="`cluster-${cluster.topic}`"
+            type="button"
+            class="gb-hot-topic"
+            :class="{ 'is-active': props.filterQuery === cluster.topic }"
+            :title="`${cluster.topic} · ${cluster.messageCount}条留言 · ${cluster.uniqueAuthors}位访客 · 聚类分 ${cluster.clusterScore}`"
+            @click="selectTopicItem(cluster.topic)"
+          >
+            <span>{{ cluster.topic }}</span>
+            <span class="gb-topic-count">{{ cluster.heatLabel }} · {{ cluster.messageCount }}条</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV8.decayHotTop.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">八期半衰热力榜（36h 衰减窗口）</span>
+        <div class="gb-hot-chips" role="group" aria-label="半衰热力榜">
+          <button
+            v-for="item in hotV8.decayHotTop"
+            :key="`decay-${item.message.id}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`衰减分 ${item.decayedScore}（原始 ${item.rawScore} · 衰减系数 ${item.decayFactor}）`"
+            @click="selectPreviewItem(item.message)"
+          >
+            <span>{{ item.freshnessLabel }} · @{{ item.message.nickname || '匿名' }}</span>
+            <span class="gb-topic-count">{{ item.decayedScore }}</span>
           </button>
         </div>
       </div>

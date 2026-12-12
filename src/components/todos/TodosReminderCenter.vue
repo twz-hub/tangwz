@@ -12,12 +12,16 @@ import {
   buildRemindersIcsCalendar,
   buildTodoReminderV5Digest,
   buildTodoReminderV6Health,
+  buildTodoReminderV7DigestGroups,
   computePresetDueAt,
   computeSnoozedDueAt,
+  deferQuietHoursReminders,
   deferRemindersForFocusWindow,
   detectReminderScheduleConflicts,
   evaluateOverdueEscalations,
+  evaluateSnoozeLimitAlerts,
   formatReminderBriefingMarkdown,
+  formatV7DigestPlainText,
   isWithinQuietHours,
   rescheduleOverdueWithSpacing,
   resolveScheduleConflictsWithSpacing,
@@ -91,6 +95,20 @@ function toggleQuietHours(): void {
 }
 
 const quietActiveNow = computed(() => isWithinQuietHours(props.nowMs, quietHours.value))
+
+const v7Digest = computed(() => buildTodoReminderV7DigestGroups(allPendingScheduledModel.value))
+const snoozeLimitAlerts = computed(() =>
+  evaluateSnoozeLimitAlerts(allPendingScheduledModel.value.items, 3),
+)
+const quietDeferPreview = computed(() =>
+  deferQuietHoursReminders(
+    props.reminders,
+    allPendingScheduledModel.value.items,
+    quietHours.value,
+    15,
+    false,
+  ),
+)
 
 const bucketFilters: Array<{ key: 'all' | ReminderBucket; label: string }> = [
   { key: 'all', label: '全部已设提醒' },
@@ -384,6 +402,29 @@ function sendTestNotification(): void {
   }
   showFeedback('已发送提醒检测')
 }
+
+function applyQuietHoursDefer(): void {
+  const result = quietDeferPreview.value
+  if (result.deferredIds.length === 0) {
+    showFeedback('当前无落入免打扰时段的普通提醒')
+    return
+  }
+  for (const id of result.deferredIds) {
+    const cfg = result.updatedReminders[String(id)]
+    if (cfg) emit('updateReminder', id, cfg)
+  }
+  showFeedback(`已顺延 ${result.deferredIds.length} 项免打扰时段提醒`)
+}
+
+async function copyV7Digest(): Promise<void> {
+  const text = formatV7DigestPlainText(v7Digest.value)
+  try {
+    await navigator.clipboard.writeText(text)
+    showFeedback('已复制分组摘要')
+  } catch {
+    showFeedback(v7Digest.value.headline)
+  }
+}
 </script>
 
 <template>
@@ -425,6 +466,13 @@ function sendTestNotification(): void {
         <span class="rc-badge glass-chip" :title="v6Health.headline">
           健康度 {{ v6Health.score }} · {{ v6Health.gradeLabel }}
         </span>
+        <span
+          v-if="snoozeLimitAlerts.length > 0"
+          class="rc-badge is-overdue"
+          :title="`${snoozeLimitAlerts[0].content} 已顺延 ${snoozeLimitAlerts[0].snoozeCount} 次`"
+        >
+          ⚠️ 多次顺延 {{ snoozeLimitAlerts.length }}
+        </span>
         <span class="rc-badge glass-chip">
           未设 {{ centerModel.summary.unscheduledCount }}
         </span>
@@ -442,6 +490,17 @@ function sendTestNotification(): void {
           @click="toggleQuietHours"
         >
           {{ quietHours.enabled ? (quietActiveNow ? '🌙 免打扰生效中' : '🌙 免打扰已开启') : '夜间免打扰 (23:00-08:00)' }}
+        </button>
+        <button
+          v-if="quietHours.enabled && quietDeferPreview.deferredIds.length > 0"
+          type="button"
+          class="rc-btn"
+          @click="applyQuietHoursDefer"
+        >
+          顺延免打扰 ({{ quietDeferPreview.deferredIds.length }})
+        </button>
+        <button type="button" class="rc-btn" :title="v7Digest.headline" @click="copyV7Digest">
+          复制分组摘要
         </button>
         <button type="button" class="rc-btn" @click="exportIcsFile">导出日历 (.ics)</button>
         <button type="button" class="rc-btn" @click="copyScheduleSummary">复制日程</button>

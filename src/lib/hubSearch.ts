@@ -1471,3 +1471,95 @@ export function buildHubSearchV7(
     kindCounts,
   }
 }
+
+export type HubSearchIntent = 'command' | 'route' | 'tag' | 'author' | 'category' | 'general'
+
+export interface HubSearchIntentInfo {
+  intent: HubSearchIntent
+  label: string
+}
+
+export interface HubSearchGroup {
+  kind: HubSearchKind
+  label: string
+  items: HubSearchEntry[]
+}
+
+export interface HubSearchV8Result extends HubSearchV7Result {
+  groups: HubSearchGroup[]
+  intent: HubSearchIntentInfo
+  hasExactMatch: boolean
+}
+
+const GROUP_LABELS: Record<HubSearchKind, string> = {
+  action: '快捷指令',
+  route: '站内页面',
+  post: '博客文章',
+}
+
+const GROUP_ORDER: readonly HubSearchKind[] = ['action', 'route', 'post']
+
+export function detectHubSearchIntent(rawQuery: string): HubSearchIntentInfo {
+  const trimmed = rawQuery.trim()
+  if (trimmed.startsWith('>') || /^macro:/i.test(trimmed) || /(?:^|\s)type:action\b/i.test(trimmed)) {
+    return { intent: 'command', label: '指令模式' }
+  }
+  if (trimmed.startsWith('/') || /(?:^|\s)type:route\b/i.test(trimmed)) {
+    return { intent: 'route', label: '路由直达' }
+  }
+  const parsed = parseHubSearchQuery(trimmed)
+  if (parsed.tagFilter) {
+    return { intent: 'tag', label: `标签 #${parsed.tagFilter}` }
+  }
+  const authorMatch = trimmed.match(/(?:^|\s)@([^\s]+)/)
+  if (parsed.authorFilter || authorMatch) {
+    const author = parsed.authorFilter ?? authorMatch![1]
+    return { intent: 'author', label: `作者 @${author}` }
+  }
+  if (parsed.categoryFilter) {
+    return { intent: 'category', label: `分类 ${parsed.categoryFilter}` }
+  }
+  return { intent: 'general', label: '全站检索' }
+}
+
+export function groupHubSearchResults(
+  entries: readonly HubSearchEntry[],
+): HubSearchGroup[] {
+  const buckets: Record<HubSearchKind, HubSearchEntry[]> = {
+    action: [],
+    route: [],
+    post: [],
+  }
+  for (const entry of entries) {
+    buckets[entry.kind].push(entry)
+  }
+  const groups: HubSearchGroup[] = []
+  for (const kind of GROUP_ORDER) {
+    if (buckets[kind].length > 0) {
+      groups.push({
+        kind,
+        label: GROUP_LABELS[kind],
+        items: buckets[kind],
+      })
+    }
+  }
+  return groups
+}
+
+export function buildHubSearchV8(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV6Options = {},
+): HubSearchV8Result {
+  const v7 = buildHubSearchV7(entries, rawQuery, options)
+  const groups = groupHubSearchResults(v7.results)
+  const intent = detectHubSearchIntent(rawQuery)
+  const hasExactMatch = v7.results.length > 0 && !v7.usedFuzzy
+
+  return {
+    ...v7,
+    groups,
+    intent,
+    hasExactMatch,
+  }
+}
