@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
-import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
+import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherKind, type RoomWeatherSample } from './room-weather.ts'
 import { sampleRoomWeatherLink } from './room-weather-link.ts'
 import { sampleRoomLightDetail, type RoomLightDetailOut } from './room-light-detail.ts'
 import type { CatSeasonalActivity } from './cat-seasonal-activity.ts'
@@ -112,6 +112,8 @@ export class NestScene {
   private roomWeather: RoomWeatherSample | undefined
   private roomTimeMode: RoomTimeMode = 'auto'
   private weatherLinked = false
+  /** Visit-local illustration override; manual choices never drive window light. */
+  private weatherPreviewMode: 'auto' | RoomWeatherKind = 'auto'
   private roomLightDetailEnabled = false
   private readonly roomLightDetailSample: RoomLightDetailOut = { windowScale: 1, contactOpacity: 1, warmth: 0 }
   private catSeasonalActivity: CatSeasonalActivity | null = null
@@ -442,6 +444,7 @@ export class NestScene {
       current.lerp(target, alpha)
     }
     const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
+    const actualWeatherKind = weather.kind
     const detail = sampleRoomLightDetail(atmosphere, this.view === 'inside' && this.roomLightDetailEnabled, this.roomTimeMode, this.roomLightDetailSample)
     this.room.contactMaterial.opacity = 0.42 * detail.contactOpacity
     const transmission = (1 - this.curtainProgress)
@@ -477,9 +480,13 @@ export class NestScene {
     setMap(windowBase.material, windowPhaseMaps[atmosphere.phaseFrom])
     setMap(windowOverlay.material, windowPhaseMaps[atmosphere.phaseTo])
     windowOverlay.material.opacity = atmosphere.phaseMix
+    // Apply manual choice only to the existing window illustration, after actual
+    // calendar weather has already driven any explicitly enabled light linkage.
+    if (this.weatherPreviewMode !== 'auto') weather.kind = this.weatherPreviewMode
     updateRoomWeather(this.decor.windowWeather, weather, this.elapsed,
       !this.reducedMotion && this.quality !== 'low' && this.canShowCatExpression(),
       atmosphere.windowStrength)
+    weather.kind = actualWeatherKind
     updateRoomSeasonalProp(this.decor.seasonalProp, weather.season)
   }
 
@@ -963,6 +970,14 @@ export class NestScene {
   setRoomWeatherLink(enabled: boolean): void {
     if (this.disposed || enabled === this.weatherLinked) return
     this.weatherLinked = enabled
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.shadowsDirty = true
+    this.requestRender()
+  }
+
+  setRoomWeatherPreview(mode: 'auto' | RoomWeatherKind): void {
+    if (this.disposed || !['auto', 'rain', 'cloud', 'snow'].includes(mode) || mode === this.weatherPreviewMode) return
+    this.weatherPreviewMode = mode
     this.updateAtmosphere(this.clockDate, 0, true)
     this.shadowsDirty = true
     this.requestRender()

@@ -18,6 +18,10 @@ import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
 import * as catCollection from '../src/nest/cat-collection.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
 import { createVisitorBoard } from '../src/nest/visitor-board.ts'
+import * as visitorActivity from '../src/nest/visitor-activity.ts'
+import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as planner from '../src/nest/decoration-planner.ts'
+import * as furniture from '../src/nest/furniture-editor.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -39,6 +43,7 @@ const lazyViewComponents = [
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
+  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner',
 ]
 
 function fixture(t, code = hotspotCode, initial = {}) {
@@ -76,6 +81,10 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/visitor-greetings': { isVisitorGreetingMood: value => ['calm', 'curious', 'affectionate', 'playful'].includes(value) },
     '@/nest/cat-collection': catCollection,
     '@/nest/visitor-board': { createVisitorBoard },
+    '@/nest/visitor-activity': visitorActivity,
+    '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/decoration-planner': planner,
+    '@/nest/furniture-editor': furniture,
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,

@@ -21,6 +21,10 @@ import * as board from '../src/nest/visitor-board.ts'
 import * as games from '../src/nest/cat-games.ts'
 import * as shop from '../src/nest/decoration-shop.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
+import * as visitorActivity from '../src/nest/visitor-activity.ts'
+import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as planner from '../src/nest/decoration-planner.ts'
+import * as furniture from '../src/nest/furniture-editor.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -72,6 +76,10 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/cat-growth': care,
     '@/nest/cat-collection': collection,
     '@/nest/visitor-board': board,
+    '@/nest/visitor-activity': visitorActivity,
+    '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/decoration-planner': planner,
+    '@/nest/furniture-editor': furniture,
     '@/nest/visitor-reaction': reaction,
     '@/nest/visitor-greetings': greetings,
     '@/nest/accessibility-policy': accessibility,
@@ -86,7 +94,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
   }
-  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos']) {
+  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner']) {
     shared[`@/components/${name}.vue`] = { default: { name } }
   }
   function load(source, imports = shared) {

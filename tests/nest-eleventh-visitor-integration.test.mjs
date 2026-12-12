@@ -19,6 +19,10 @@ import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
 import * as catCollection from '../src/nest/cat-collection.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
 import { createVisitorBoard } from '../src/nest/visitor-board.ts'
+import * as visitorActivity from '../src/nest/visitor-activity.ts'
+import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as planner from '../src/nest/decoration-planner.ts'
+import * as furniture from '../src/nest/furniture-editor.ts'
 
 const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
 const viewSource = readFileSync(viewFilename, 'utf8')
@@ -55,6 +59,10 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/nest/cat-growth': { createCatGrowthVisit },
+    '@/nest/visitor-activity': visitorActivity,
+    '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/decoration-planner': planner,
+    '@/nest/furniture-editor': furniture,
     '@/nest/cat-collection': catCollection,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
     '@/nest/visitor-board': { createVisitorBoard },
@@ -65,6 +73,9 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/content/nest-objects': objectContent,
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
+    '@/components/NestCatDiaryLane13.vue': { default: {} },
+    '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
     '@/components/NestDecorationShop.vue': { default: {} },

@@ -18,6 +18,10 @@ import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
 import * as catCollection from '../src/nest/cat-collection.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
 import { createVisitorBoard } from '../src/nest/visitor-board.ts'
+import * as visitorActivity from '../src/nest/visitor-activity.ts'
+import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as planner from '../src/nest/decoration-planner.ts'
+import * as furniture from '../src/nest/furniture-editor.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -37,6 +41,10 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/visitor-greetings': { isVisitorGreetingMood: value => ['calm', 'curious', 'affectionate', 'playful'].includes(value) },
     '@/nest/cat-collection': catCollection,
     '@/nest/visitor-board': { createVisitorBoard },
+    '@/nest/visitor-activity': visitorActivity,
+    '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/decoration-planner': planner,
+    '@/nest/furniture-editor': furniture,
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/nest/build-cat': catModule, '@/nest/enhanced-scene': enhancedModule,
@@ -44,6 +52,9 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/content/nest-objects': objectContent,
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
+    '@/components/NestCatDiaryLane13.vue': { default: {} },
+    '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
     '@/components/NestDecorationShop.vue': { default: {} },
@@ -113,7 +124,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/cat-status'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/cat-status'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
