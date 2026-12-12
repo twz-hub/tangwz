@@ -4,6 +4,7 @@ import type { GuestbookMessage } from '@/lib/api'
 import { safeStorage } from '@/utils'
 import {
   analyzeThreadConversation,
+  buildCollapsedThreadPreview,
   buildGuestbookThreadTree,
   buildSmartThreadDigest,
   buildThreadMarkdownTranscript,
@@ -13,6 +14,10 @@ import {
   extractReplyTargetContext,
   flattenThreadReplies,
   formatQuoteReplySnippet,
+  formatReplyChainQuote,
+  formatReplyPermalinkHash,
+  resolveThreadAuthorBadge,
+  sortWithPinnedReply,
   summarizeGuestbookThread,
   summarizeThreadParticipants,
   toggleBranchId,
@@ -95,6 +100,7 @@ const isThreadExpanded = ref(false)
 const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
 const highlightedFloorId = ref<number | null>(null)
+const pinnedReplyId = ref<number | null>(null)
 
 const rootAuthor = computed(() => props.rootMessage.nickname.trim() || '匿名')
 
@@ -152,7 +158,7 @@ const hasThreadFilter = computed(() =>
 )
 
 const displayedReplies = computed(() => {
-  const list = flattenedReplies.value
+  const list = sortWithPinnedReply(flattenedReplies.value, pinnedReplyId.value)
   if (isThreadExpanded.value || hasThreadFilter.value || list.length <= DEFAULT_COLLAPSED_THRESHOLD) {
     return list
   }
@@ -173,6 +179,7 @@ watch(
     threadQuery.value = ''
     contextTargetId.value = null
     highlightedFloorId.value = null
+    pinnedReplyId.value = null
   },
 )
 
@@ -228,6 +235,39 @@ async function copyQuoteSnippet(msg: GuestbookMessage): Promise<void> {
   }
 }
 
+function togglePinnedReply(replyId: number): void {
+  pinnedReplyId.value = pinnedReplyId.value === replyId ? null : replyId
+}
+
+async function copyReplyPermalink(replyId: number): Promise<void> {
+  const hash = formatReplyPermalinkHash(props.rootMessage.id, replyId)
+  const url = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}${hash}` : hash
+  try {
+    await navigator.clipboard?.writeText(url)
+    copyTranscriptHint.value = '已复制楼层链接'
+    setTimeout(() => {
+      copyTranscriptHint.value = ''
+    }, 1800)
+  } catch {
+    copyTranscriptHint.value = '复制失败'
+  }
+}
+
+async function copyContextChainQuote(): Promise<void> {
+  if (!activeContext.value) return
+  const text = formatReplyChainQuote(activeContext.value.chain)
+  if (!text) return
+  try {
+    await navigator.clipboard?.writeText(text)
+    copyTranscriptHint.value = '已复制对话链'
+    setTimeout(() => {
+      copyTranscriptHint.value = ''
+    }, 1800)
+  } catch {
+    copyTranscriptHint.value = '复制失败'
+  }
+}
+
 function toggleAuthorFilter(name: string): void {
   selectedAuthor.value = selectedAuthor.value === name ? null : name
 }
@@ -236,6 +276,7 @@ function toggleContextChain(id: number): void {
   if (contextTargetId.value === id) {
     contextTargetId.value = null
     highlightedFloorId.value = null
+    pinnedReplyId.value = null
   } else {
     contextTargetId.value = id
     isThreadExpanded.value = true
@@ -378,9 +419,14 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-context-title">
           对话上下文链（{{ activeContext.chain.length }} 层）
         </span>
-        <button type="button" class="gb-context-close" @click="contextTargetId = null">
-          收起上下文 ×
-        </button>
+        <div class="gb-reply-meta">
+          <button type="button" class="gb-context-close" @click="copyContextChainQuote">
+            复制对话链
+          </button>
+          <button type="button" class="gb-context-close" @click="contextTargetId = null">
+            收起上下文 ×
+          </button>
+        </div>
       </div>
       <ol class="gb-context-chain">
         <li
@@ -407,6 +453,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           {
             'is-active-target': props.activeReplyId === node.message.id,
             'is-highlighted': highlightedFloorId === node.message.id,
+            'is-pinned-reply': pinnedReplyId === node.message.id,
           },
         ]"
         :style="{ '--visual-depth': node.visualDepth }"
@@ -416,6 +463,12 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             <span class="gb-floor-badge" :title="`第 ${node.floorNumber} 楼`">#{{ node.floorNumber }}F</span>
             <span v-if="node.depth >= 2" class="gb-floor-badge">L{{ node.depth }}</span>
             <span class="gb-reply-author">{{ node.message.nickname.trim() || '匿名' }}</span>
+            <span
+              v-if="resolveThreadAuthorBadge(node, rootAuthor, { hotBranchRootId: threadAnalytics.hotBranchRootId, pinnedReplyId }).isPinnedReply"
+              class="gb-stat-badge is-heat-hot"
+            >
+              📌 置顶
+            </span>
             <span v-if="(node.message.nickname.trim() || '匿名') === rootAuthor" class="gb-op-tag">楼主</span>
             <span v-if="threadAnalytics.hotBranchRootId === node.message.id && threadAnalytics.hotBranchReplyCount >= 2" class="gb-stat-badge">
               🔥 热门分支
@@ -434,6 +487,22 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 
           <div class="gb-reply-meta">
             <span class="gb-reply-time">{{ props.timeAgo(node.message.created_at) }}</span>
+            <button
+              type="button"
+              class="gb-ctrl-chip"
+              :class="{ 'is-active': pinnedReplyId === node.message.id }"
+              :aria-pressed="pinnedReplyId === node.message.id"
+              @click="togglePinnedReply(node.message.id)"
+            >
+              {{ pinnedReplyId === node.message.id ? '取消置顶' : '置顶' }}
+            </button>
+            <button
+              type="button"
+              class="gb-ctrl-chip"
+              @click="copyReplyPermalink(node.message.id)"
+            >
+              链接
+            </button>
             <button
               type="button"
               class="gb-ctrl-chip"
@@ -497,7 +566,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 
         <!-- 子分支已折叠提示条 -->
         <div v-if="node.isCollapsedBranch && node.hiddenDescendantCount > 0" class="gb-collapsed-notice">
-          <span>已折叠 {{ node.hiddenDescendantCount }} 条子回复</span>
+          <span>{{ buildCollapsedThreadPreview(threadSummary.totalReplies, node.hiddenDescendantCount) }}</span>
           <button type="button" class="gb-unfold-link" @click="toggleBranchCollapse(node.message.id)">
             点击展开
           </button>

@@ -645,3 +645,119 @@ export function buildYearbookChapterSummaries(
 
   return Array.from(chapters.values())
 }
+
+export interface YearbookColophonInfo {
+  title: string
+  year: number
+  authorsLine: string
+  dedication: string
+  specSummary: string
+  editionLabel: string
+}
+
+export interface YearbookPrintLayoutValidation {
+  valid: boolean
+  warnings: string[]
+  safeAreaMm: number
+  recommendedMinMarginMm: number
+}
+
+export interface YearbookPrintIndexLine {
+  index: number
+  title: string
+  date: string
+  page: number
+  formatted: string
+}
+
+export interface YearbookPrintIndexSummary {
+  totalEntries: number
+  startPage: number
+  endPage: number
+  lines: YearbookPrintIndexLine[]
+}
+
+export function buildYearbookColophonInfo(
+  options: Pick<YearbookOptions, 'year' | 'title' | 'names'>,
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookColophonInfo {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const cleanNames = options.names.map((n) => n.trim()).filter(Boolean)
+  const authorsLine = cleanNames.length ? cleanNames.join(' & ') : 'Tangwz & Lixq'
+  const dedication = cfg.headerFooterNote?.trim() || `${options.year} 年度记忆归档，谨以此册留存共同走过的每一天。`
+  const orientationLabel = cfg.orientation === 'landscape' ? '横向' : '纵向'
+  const columnLabel = cfg.columnLayout === 'two-column' ? '双栏' : '单栏'
+  const specSummary = `${cfg.paperSize} ${orientationLabel} · ${MARGIN_MM[cfg.marginPreset]} 页边距 · ${FONT_PX[cfg.fontScale]}px · ${columnLabel}`
+
+  return {
+    title: options.title?.trim() || `${options.year} 年度回忆册`,
+    year: options.year,
+    authorsLine,
+    dedication,
+    specSummary,
+    editionLabel: `PRINT STUDIO V5 · ${options.year} 典藏印本`,
+  }
+}
+
+export function validateYearbookPrintLayout(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintLayoutValidation {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const marginMm = cfg.marginPreset === 'compact' ? 12 : cfg.marginPreset === 'wide' ? 24 : 18
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const recommendedMinMarginMm = cfg.includeBleedMarks ? 15 : 12
+  const safeAreaMm = Math.max(0, marginMm - bleedCrop.bleedMm)
+  const warnings: string[] = []
+
+  if (cfg.paperSize === 'A5' && cfg.columnLayout === 'two-column') {
+    warnings.push('A5 尺幅搭配双栏排版可能导致每行字数偏少，建议改用单栏或 A4/B5。')
+  }
+  if (cfg.paperSize === 'A5' && cfg.fontScale === 'lg') {
+    warnings.push('A5 尺幅搭配 18px 大字号会显著增加总页数，建议改用 14px 或 16px。')
+  }
+  if (cfg.includeBleedMarks && marginMm < recommendedMinMarginMm) {
+    warnings.push(`开启裁切出血线时建议页边距不少于 ${recommendedMinMarginMm}mm，当前紧凑边距可能贴近裁切区。`)
+  }
+  if (cfg.pageBreakPerMemory && cfg.orientation === 'landscape') {
+    warnings.push('横向版式下每篇独立成页会增加纸张消耗，印前请确认双面打印设置。')
+  }
+
+  return {
+    valid: warnings.length === 0,
+    warnings,
+    safeAreaMm,
+    recommendedMinMarginMm,
+  }
+}
+
+export function buildYearbookPrintIndexSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+  maxLines = 8,
+): YearbookPrintIndexSummary {
+  const toc = buildYearbookPrintToc(records, rawConfig)
+  if (!toc.length) {
+    return {
+      totalEntries: 0,
+      startPage: 0,
+      endPage: 0,
+      lines: [],
+    }
+  }
+
+  const limit = Math.max(1, Math.floor(maxLines))
+  const lines: YearbookPrintIndexLine[] = toc.slice(0, limit).map((entry) => ({
+    index: entry.index,
+    title: entry.title,
+    date: entry.date,
+    page: entry.estimatedPage,
+    formatted: `${entry.index}. ${entry.title} · ${entry.date} · p.${entry.estimatedPage}`,
+  }))
+
+  return {
+    totalEntries: toc.length,
+    startPage: toc[0].estimatedPage,
+    endPage: toc[toc.length - 1].estimatedPage,
+    lines,
+  }
+}

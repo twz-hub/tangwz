@@ -695,3 +695,89 @@ export function buildHubComparisonDigest(
     summaryText: hasChanges ? parts.join(' · ') : '较上次无变化',
   }
 }
+
+export type HubCardComparisonDeltaMap = Partial<Record<HubDataMetricCard['id'], string>>
+
+export function buildCardComparisonDeltaMap(
+  current: HubDataSummaryReport,
+  previous: HubDataSummaryReport | null | undefined,
+): HubCardComparisonDeltaMap {
+  if (!previous) return {}
+  const map: HubCardComparisonDeltaMap = {}
+  const postsDiff = current.postCount - previous.postCount
+  if (postsDiff !== 0) map.posts = postsDiff > 0 ? `+${postsDiff} 篇` : `${postsDiff} 篇`
+
+  const gbDiff = current.guestbookCount - previous.guestbookCount
+  if (gbDiff !== 0) map.guestbook = gbDiff > 0 ? `+${gbDiff} 条` : `${gbDiff} 条`
+
+  const wishDiff = current.wishCompletionPct - previous.wishCompletionPct
+  if (wishDiff !== 0) map.couple = wishDiff > 0 ? `+${wishDiff}%` : `${wishDiff}%`
+
+  const devDiff = current.onlineDeviceCount - previous.onlineDeviceCount
+  if (devDiff !== 0) map.devices = devDiff > 0 ? `+${devDiff} 台` : `${devDiff} 台`
+
+  return map
+}
+
+export function moveHubCardInOrder(
+  currentOrder: readonly HubDataMetricCard['id'][],
+  cardId: HubDataMetricCard['id'],
+  direction: 'left' | 'right',
+): HubDataMetricCard['id'][] {
+  const list = [...currentOrder]
+  const idx = list.indexOf(cardId)
+  if (idx === -1) return list
+  const targetIdx = direction === 'left' ? idx - 1 : idx + 1
+  if (targetIdx < 0 || targetIdx >= list.length) return list
+  const [item] = list.splice(idx, 1)
+  if (item) {
+    list.splice(targetIdx, 0, item)
+  }
+  return list
+}
+
+export function reorderHubCards(
+  cards: readonly HubDataMetricCard[],
+  customOrder: readonly HubDataMetricCard['id'][],
+  pinnedIds: readonly string[] = [],
+): HubDataMetricCard[] {
+  const orderMap = new Map<string, number>(customOrder.map((id, idx) => [id, idx]))
+  const pinnedSet = new Set(pinnedIds)
+  return [...cards].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+    const aOrd = orderMap.get(a.id) ?? 99
+    const bOrd = orderMap.get(b.id) ?? 99
+    return aOrd - bOrd
+  })
+}
+
+export interface HubSnapshotExportBundle {
+  version: 5
+  generatedAt: string
+  markdown: string
+  json: string
+  comparisonDigest: HubSnapshotComparison
+}
+
+export function buildHubSnapshotExportBundle(
+  report: HubDataSummaryReport,
+  options: {
+    generatedAtMs?: number
+    milestones?: HubMilestoneItem[]
+    previousReport?: HubDataSummaryReport | null
+  } = {},
+): HubSnapshotExportBundle {
+  const generatedAtMs = options.generatedAtMs ?? Date.now()
+  return {
+    version: 5,
+    generatedAt: new Date(generatedAtMs).toISOString(),
+    markdown: formatHubDataMarkdown(report),
+    json: exportHubDataJson(report, {
+      generatedAtMs,
+      milestones: options.milestones,
+    }),
+    comparisonDigest: buildHubComparisonDigest(report, options.previousReport),
+  }
+}

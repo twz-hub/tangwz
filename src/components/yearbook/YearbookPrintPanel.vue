@@ -7,9 +7,12 @@ import {
   buildYearbookBleedCropConfig,
   buildYearbookBookletImposition,
   buildYearbookChapterSummaries,
+  buildYearbookColophonInfo,
+  buildYearbookPrintIndexSummary,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
   getYearbookPrintThemePreset,
+  validateYearbookPrintLayout,
   YEARBOOK_PRINT_THEME_PRESETS,
   type YearbookColorMode,
   type YearbookColumnLayout,
@@ -56,6 +59,25 @@ const bookletSheets = computed(() =>
 
 const bleedCropConfig = computed(() =>
   buildYearbookBleedCropConfig(config.value),
+)
+
+const layoutValidation = computed(() =>
+  validateYearbookPrintLayout(config.value),
+)
+
+const colophonInfo = computed(() =>
+  buildYearbookColophonInfo(
+    {
+      year: props.year,
+      title: props.title,
+      names: props.names,
+    },
+    config.value,
+  ),
+)
+
+const indexSummary = computed(() =>
+  buildYearbookPrintIndexSummary(props.records, config.value, 5),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -200,10 +222,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 </script>
 
 <template>
-  <section class="ybp-panel glass" aria-label="年鉴打印四期工作台">
+  <section class="ybp-panel glass" aria-label="年鉴打印五期工作台">
     <header class="ybp-head">
       <div>
-        <span class="ybp-kicker">PRINT STUDIO V4 · 印前装帧与版式</span>
+        <span class="ybp-kicker">PRINT STUDIO V5 · 印前装帧与版式</span>
         <h4>年鉴打印工作台</h4>
       </div>
       <div class="ybp-presets" role="group" aria-label="快速装帧预设">
@@ -350,6 +372,23 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <span>
         {{ bleedCropConfig.enabled ? `出血 ${bleedCropConfig.bleedMm}mm / 裁切线 ${bleedCropConfig.cropMarkLengthMm}mm` : `安全边距 ${bleedCropConfig.safeMarginMm}mm` }}
       </span>
+      <span>·</span>
+      <span>安全净距 {{ layoutValidation.safeAreaMm }}mm</span>
+      <span v-if="indexSummary.totalEntries > 0">·</span>
+      <span v-if="indexSummary.totalEntries > 0">
+        目录索引 {{ indexSummary.totalEntries }} 篇（p.{{ indexSummary.startPage }}–{{ indexSummary.endPage }}）
+      </span>
+    </div>
+
+    <div v-if="showBookletSummary" class="ybp-v5-colophon glass-chip" aria-label="版权页与题记预览">
+      <div class="ybp-v5-colophon-head">
+        <strong>{{ colophonInfo.editionLabel }}</strong>
+        <span>{{ colophonInfo.authorsLine }} · {{ colophonInfo.specSummary }}</span>
+      </div>
+      <p class="ybp-v5-dedication">{{ colophonInfo.dedication }}</p>
+      <ul v-if="layoutValidation.warnings.length" class="ybp-v5-warnings" aria-label="版式校验提示">
+        <li v-for="(warn, idx) in layoutValidation.warnings" :key="idx">⚠️ {{ warn }}</li>
+      </ul>
     </div>
 
     <!-- 印前检查提示与快捷动作 -->
@@ -465,6 +504,33 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   font-size: 0.76rem;
   color: var(--text-normal);
   font-variant-numeric: tabular-nums;
+}
+.ybp-v5-colophon {
+  padding: 8px 10px;
+  border-radius: 10px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--text-normal);
+}
+.ybp-v5-colophon-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-strong);
+}
+.ybp-v5-dedication {
+  margin: 0;
+  color: var(--text-dim);
+}
+.ybp-v5-warnings {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  color: #fde68a;
 }
 .ybp-audits {
   list-style: none;

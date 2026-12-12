@@ -896,3 +896,104 @@ export function buildSmartThreadDigest(
   return parts.join(' · ')
 }
 
+// --- 留言楼中楼六期 (Guestbook Nested v6) ---
+
+export interface ThreadAuthorBadge {
+  isOp: boolean
+  isReplyToOp: boolean
+  isHotBranchRoot: boolean
+  isPinnedReply: boolean
+  label: string | null
+}
+
+/**
+ * 解析单个楼层节点的作者徽章（置顶 > 楼主 > 热门分支）。
+ */
+export function resolveThreadAuthorBadge(
+  node: Pick<GuestbookReplyMeta, 'message' | 'replyToNickname'>,
+  rootAuthor: string,
+  options: { hotBranchRootId?: number | null; pinnedReplyId?: number | null } = {},
+): ThreadAuthorBadge {
+  const mentionInfo = extractNodeMentionChain(node, rootAuthor)
+  const isHotBranchRoot =
+    typeof options.hotBranchRootId === 'number' && node.message.id === options.hotBranchRootId
+  const isPinnedReply =
+    typeof options.pinnedReplyId === 'number' && node.message.id === options.pinnedReplyId
+
+  let label: string | null = null
+  if (isPinnedReply) label = '📌 置顶'
+  else if (mentionInfo.isOp) label = '楼主'
+  else if (isHotBranchRoot) label = '🔥 热门分支'
+
+  return {
+    isOp: mentionInfo.isOp,
+    isReplyToOp: mentionInfo.isReplyToOp,
+    isHotBranchRoot,
+    isPinnedReply,
+    label,
+  }
+}
+
+/**
+ * 将置顶回复提前到列表首位，其余项保持原有顺序。
+ */
+export function sortWithPinnedReply<T extends { message: { id: number } }>(
+  items: readonly T[],
+  pinnedReplyId: number | null,
+): T[] {
+  if (pinnedReplyId === null) return [...items]
+  const pinned: T[] = []
+  const rest: T[] = []
+  for (const item of items) {
+    if (item.message.id === pinnedReplyId) pinned.push(item)
+    else rest.push(item)
+  }
+  return [...pinned, ...rest]
+}
+
+/**
+ * 生成折叠分支的紧凑提示文案。
+ */
+export function buildCollapsedThreadPreview(totalReplies: number, hiddenCount: number): string {
+  const safeHidden = Math.max(0, hiddenCount)
+  const safeTotal = Math.max(safeHidden, totalReplies)
+  return `已折叠 ${safeHidden} 条子回复（本楼共 ${safeTotal} 条）`
+}
+
+/**
+ * 判断分支是否达到自动折叠深度阈值。
+ */
+export function shouldAutoCollapseBranch(
+  node: Pick<GuestbookReplyMeta, 'depth' | 'children'>,
+  maxAutoExpandDepth = 2,
+): boolean {
+  return node.children.length > 0 && node.depth >= maxAutoExpandDepth
+}
+
+/**
+ * 生成楼层永久锚点 Hash。
+ */
+export function formatReplyPermalinkHash(rootId: number, replyId: number): string {
+  return `#gb-thread-${rootId}-reply-${replyId}`
+}
+
+/**
+ * 格式化多级对话链的紧凑引用文本。
+ */
+export function formatReplyChainQuote(
+  chain: readonly GuestbookMessage[],
+  maxSteps = 3,
+): string {
+  if (chain.length === 0) return ''
+  const limit = Math.max(1, maxSteps)
+  const slice = chain.length > limit ? chain.slice(chain.length - limit) : chain
+  return slice
+    .map((msg) => {
+      const name = normalizeNickname(msg.nickname)
+      const excerpt = buildContentExcerpt(msg.content, 20) ?? ''
+      return `@${name}: ${excerpt}`
+    })
+    .join(' → ')
+}
+
+

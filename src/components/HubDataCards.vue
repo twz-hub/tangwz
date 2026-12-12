@@ -10,21 +10,27 @@ import {
 import { blogConfig, coupleConfig } from '@/config'
 import {
   applyHubLayoutPreset,
+  buildCardComparisonDeltaMap,
   buildCardSparklinePoints,
   buildHubActionPrompts,
+  buildHubComparisonDigest,
   buildHubDataSummary,
+  buildHubSnapshotExportBundle,
   computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
   evaluateHubCardHealth,
   exportHubDataJson,
   filterAndSortHubCards,
-  formatHubDataMarkdown,
   HUB_LAYOUT_PRESETS,
+  moveHubCardInOrder,
   normalizeProgressRing,
+  reorderHubCards,
   togglePinnedHubCard,
   type HubCardCategory,
+  type HubDataMetricCard,
   type HubDataSnapshotInput,
+  type HubDataSummaryReport,
   type HubLayoutPreset,
   type HubViewMode,
 } from '@/lib/hubDataCards'
@@ -33,12 +39,25 @@ import { safeStorage } from '@/utils'
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
 const VIEW_MODE_STORAGE_KEY = 'tangwz:hub-view-mode'
 const PRESET_STORAGE_KEY = 'tangwz:hub-layout-preset'
+const ORDER_STORAGE_KEY = 'tangwz:hub-card-order'
+const PREV_SNAPSHOT_STORAGE_KEY = 'tangwz:hub-prev-snapshot'
+
+const DEFAULT_CARD_ORDER: HubDataMetricCard['id'][] = [
+  'days',
+  'posts',
+  'guestbook',
+  'couple',
+  'devices',
+  'habits',
+]
 
 const router = useRouter()
 const loading = ref(true)
 const activeCategory = ref<HubCardCategory>('all')
 const activePreset = ref<HubLayoutPreset>('balanced')
 const pinnedIds = ref<string[]>([])
+const customOrder = ref<HubDataMetricCard['id'][]>([...DEFAULT_CARD_ORDER])
+const previousReport = ref<HubDataSummaryReport | null>(null)
 const viewMode = ref<HubViewMode>('detailed')
 const copiedMd = ref(false)
 const copiedJson = ref(false)
@@ -65,10 +84,39 @@ function loadPinnedCards(): string[] {
   }
 }
 
+function loadCustomOrder(): HubDataMetricCard['id'][] {
+  try {
+    const raw = safeStorage.get(ORDER_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (!Array.isArray(parsed)) return [...DEFAULT_CARD_ORDER]
+    const valid = parsed.filter((x): x is HubDataMetricCard['id'] =>
+      DEFAULT_CARD_ORDER.includes(x as HubDataMetricCard['id']),
+    )
+    return valid.length === DEFAULT_CARD_ORDER.length ? valid : [...DEFAULT_CARD_ORDER]
+  } catch {
+    return [...DEFAULT_CARD_ORDER]
+  }
+}
+
+function loadPreviousReport(): HubDataSummaryReport | null {
+  try {
+    const raw = safeStorage.get(PREV_SNAPSHOT_STORAGE_KEY)
+    return raw ? (JSON.parse(raw) as HubDataSummaryReport) : null
+  } catch {
+    return null
+  }
+}
+
 function handleTogglePin(cardId: string, ev: Event) {
   ev.stopPropagation()
   pinnedIds.value = togglePinnedHubCard(pinnedIds.value, cardId)
   safeStorage.set(PIN_STORAGE_KEY, JSON.stringify(pinnedIds.value))
+}
+
+function handleMoveCard(cardId: HubDataMetricCard['id'], direction: 'left' | 'right', ev: Event) {
+  ev.stopPropagation()
+  customOrder.value = moveHubCardInOrder(customOrder.value, cardId, direction)
+  safeStorage.set(ORDER_STORAGE_KEY, JSON.stringify(customOrder.value))
 }
 
 async function loadSnapshot() {
@@ -88,11 +136,15 @@ async function loadSnapshot() {
     wishes: wishesRes.status === 'fulfilled' ? wishesRes.value : [],
     devices: statusRes.status === 'fulfilled' ? statusRes.value : undefined,
   }
+  const nextReport = buildHubDataSummary(rawData.value)
+  safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
   loading.value = false
 }
 
 onMounted(() => {
   pinnedIds.value = loadPinnedCards()
+  customOrder.value = loadCustomOrder()
+  previousReport.value = loadPreviousReport()
   const savedMode = safeStorage.get(VIEW_MODE_STORAGE_KEY)
   if (savedMode === 'compact' || savedMode === 'detailed') {
     viewMode.value = savedMode
@@ -105,6 +157,10 @@ onMounted(() => {
 })
 
 const report = computed(() => buildHubDataSummary(rawData.value))
+const comparisonDigest = computed(() => buildHubComparisonDigest(report.value, previousReport.value))
+const cardComparisonDeltas = computed(() =>
+  buildCardComparisonDeltaMap(report.value, previousReport.value),
+)
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
 const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
@@ -116,12 +172,16 @@ const topActionPrompt = computed(
 )
 const visibleCards = computed(() => {
   if (activeCategory.value !== 'all') {
-    return filterAndSortHubCards(report.value.cards, {
+    const filtered = filterAndSortHubCards(report.value.cards, {
       category: activeCategory.value,
       pinnedIds: pinnedIds.value,
     })
+    return reorderHubCards(filtered, customOrder.value, pinnedIds.value)
   }
-  return applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
+  const presetCards = applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
+  return activePreset.value === 'balanced'
+    ? reorderHubCards(presetCards, customOrder.value, pinnedIds.value)
+    : presetCards
 })
 
 function cycleLayoutPreset() {
@@ -145,8 +205,11 @@ function toggleViewMode() {
 
 async function copyPulseMarkdown() {
   try {
-    const md = formatHubDataMarkdown(report.value)
-    await navigator.clipboard.writeText(md)
+    const bundle = buildHubSnapshotExportBundle(report.value, {
+      milestones: milestones.value,
+      previousReport: previousReport.value,
+    })
+    await navigator.clipboard.writeText(bundle.markdown)
     copiedMd.value = true
     setTimeout(() => {
       copiedMd.value = false
@@ -158,8 +221,13 @@ async function copyPulseMarkdown() {
 
 async function copyPulseJson() {
   try {
-    const json = exportHubDataJson(report.value, { milestones: milestones.value })
-    await navigator.clipboard.writeText(json)
+    const bundle = buildHubSnapshotExportBundle(report.value, {
+      milestones: milestones.value,
+      previousReport: previousReport.value,
+    })
+    await navigator.clipboard.writeText(
+      bundle.json || exportHubDataJson(report.value, { milestones: milestones.value }),
+    )
     copiedJson.value = true
     setTimeout(() => {
       copiedJson.value = false
@@ -182,6 +250,9 @@ async function copyPulseJson() {
         <span class="hub-trend-pill">{{ crossTrend.summaryLabel }}</span>
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
+        </span>
+        <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
+          较上次：{{ comparisonDigest.summaryText }}
         </span>
         <button
           v-if="topActionPrompt"
@@ -288,7 +359,30 @@ async function copyPulseJson() {
         <div class="metric-top">
           <span class="metric-title">{{ card.label }}</span>
           <div class="metric-top-right">
+            <span v-if="cardComparisonDeltas[card.id]" class="metric-compare-delta">
+              {{ cardComparisonDeltas[card.id] }}
+            </span>
             <span v-if="card.badge" class="metric-badge">{{ card.badge }}</span>
+            <template v-if="viewMode === 'detailed'">
+              <button
+                type="button"
+                class="order-btn"
+                aria-label="向左移动卡片"
+                title="向左移动"
+                @click="handleMoveCard(card.id, 'left', $event)"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                class="order-btn"
+                aria-label="向右移动卡片"
+                title="向右移动"
+                @click="handleMoveCard(card.id, 'right', $event)"
+              >
+                ›
+              </button>
+            </template>
             <button
               type="button"
               class="pin-btn"
@@ -461,6 +555,15 @@ async function copyPulseJson() {
   color: #fde68a;
 }
 
+.hub-compare-pill {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(236, 72, 153, 0.14);
+  border: 1px solid rgba(244, 114, 182, 0.3);
+  color: #fbcfe8;
+}
+
 .hub-action-prompt {
   font-size: 0.68rem;
   padding: 2px 9px;
@@ -556,6 +659,29 @@ async function copyPulseJson() {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.82);
+}
+
+.metric-compare-delta {
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(236, 72, 153, 0.16);
+  color: #fbcfe8;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 0.8rem;
+  line-height: 1;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.order-btn:hover {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .pin-btn {

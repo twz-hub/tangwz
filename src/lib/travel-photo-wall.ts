@@ -976,3 +976,82 @@ export function buildTravelPhotoExportManifest(
     })),
   }
 }
+
+export type TravelPhotoCaptionTemplateId = 'minimal' | 'journal' | 'postcard' | 'poetic'
+
+export interface TravelPhotoCaptionTemplate {
+  id: TravelPhotoCaptionTemplateId
+  label: string
+  description: string
+}
+
+export const TRAVEL_PHOTO_CAPTION_TEMPLATES: readonly TravelPhotoCaptionTemplate[] = [
+  { id: 'minimal', label: '极简', description: '地点 · 日期 · 原图说' },
+  { id: 'journal', label: '手账', description: '季节手账体记录' },
+  { id: 'postcard', label: '明信片', description: '寄自某城的问候' },
+  { id: 'poetic', label: '诗意', description: '短句与标签留白' },
+]
+
+export function applyTravelPhotoCaptionTemplate(
+  photo: TravelWallPhotoItem,
+  templateId: TravelPhotoCaptionTemplateId = 'journal',
+  authorName?: (author: string) => string,
+): string {
+  const resolveAuthor = authorName ?? ((who: string) => (who === 'lixq' ? 'Lixq' : 'Tangwz'))
+  const seasonLabel = TRAVEL_SEASON_LABELS[photo.season ?? inferPhotoSeason(photo.visitedOn)]
+  const body = (photo.caption || photo.noteExcerpt || '把这一刻留在相册里').trim()
+  const tagLine = photo.tags?.length ? ` ${photo.tags.slice(0, 3).map((t) => `#${t}`).join(' ')}` : ''
+
+  if (templateId === 'minimal') {
+    return `${photo.city} · ${photo.placeName}（${photo.visitedOn}）— ${body}`
+  }
+  if (templateId === 'postcard') {
+    return `寄自${photo.city}的${seasonLabel}明信片：${photo.visitedOn} 在「${photo.placeName}」，${body} —— ${resolveAuthor(photo.author)}${tagLine}`
+  }
+  if (templateId === 'poetic') {
+    return `「${body}」\n—— ${photo.visitedOn} · ${photo.city} · ${photo.placeName}${tagLine}`
+  }
+  return `[${photo.visitedOn} · ${seasonLabel}] ${photo.city} · ${photo.placeName}：${body}（${resolveAuthor(photo.author)}）${tagLine}`
+}
+
+export interface TravelPhotoShareBundle {
+  version: 6
+  title: string
+  summaryLine: string
+  itemCount: number
+  cities: string[]
+  markdown: string
+  manifest: TravelPhotoExportManifest
+}
+
+export function buildTravelPhotoShareBundle(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    title?: string
+    authorName?: (author: string) => string
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+    exportedAt?: string
+  } = {},
+): TravelPhotoShareBundle {
+  const title = (options.title || '我们的旅行相册精选').trim()
+  const stats = summarizeTravelPhotoWall([...items])
+  const summaryLine = `共 ${items.length} 张照片 · ${stats.totalCities} 座城市 · ${stats.placesWithPhotos} 处足迹`
+  const markdown = formatTravelPhotoWallMarkdown(items, {
+    title,
+    authorName: options.authorName,
+    favoritedIds: options.favoritedIds,
+  })
+  const manifest = buildTravelPhotoExportManifest(items, {
+    exportedAt: options.exportedAt,
+  })
+
+  return {
+    version: 6,
+    title,
+    summaryLine,
+    itemCount: items.length,
+    cities: stats.cities,
+    markdown,
+    manifest,
+  }
+}

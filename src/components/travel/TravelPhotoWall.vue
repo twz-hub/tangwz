@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getPlace, type Place, type PlaceSummary } from '@/lib/couple-travel'
 import { safeStorage } from '@/utils'
 import {
+  applyTravelPhotoCaptionTemplate,
   buildTravelPhotoCollections,
   buildTravelPhotoExportManifest,
+  buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
   computeTravelPhotoCollageLayout,
@@ -18,7 +20,9 @@ import {
   summarizeTravelPhotoMetadata,
   summarizeTravelPhotoWall,
   toggleFavoritePhotoId,
+  TRAVEL_PHOTO_CAPTION_TEMPLATES,
   TRAVEL_SEASON_LABELS,
+  type TravelPhotoCaptionTemplateId,
   type TravelPhotoCollection,
   type TravelSeasonKey,
   type TravelWallPhotoItem,
@@ -57,6 +61,7 @@ const seasonFilter = ref<'all' | TravelSeasonKey>('all')
 const tagFilter = ref('all')
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const onlyFavorited = ref(false)
+const onlyCaptioned = ref(false)
 const activeCollectionId = ref<string>('all')
 const searchQuery = ref('')
 const sortMode = ref<'newest' | 'oldest' | 'city' | 'place' | 'caption'>('newest')
@@ -155,6 +160,7 @@ const filteredPhotos = computed<TravelWallPhotoItem[]>(() => {
     author: authorFilter.value,
     onlyFavorited: onlyFavorited.value,
     favoritedIds: favoritedSet.value,
+    hasCaption: onlyCaptioned.value,
     query: searchQuery.value,
     sort: sortMode.value,
   })
@@ -247,6 +253,7 @@ async function exportBatchManifestJson(): Promise<void> {
 const storyOpen = ref(false)
 const storyIndex = ref(0)
 const storyAutoPlay = ref(false)
+const storyTemplate = ref<TravelPhotoCaptionTemplateId>('journal')
 let storyTimer: ReturnType<typeof setInterval> | undefined
 
 const storySlides = computed(() =>
@@ -262,6 +269,47 @@ const currentStorySlide = computed(() => {
   const idx = Math.max(0, Math.min(storyIndex.value, list.length - 1))
   return list[idx] ?? null
 })
+
+const storyFormattedCaption = computed(() => {
+  const slide = currentStorySlide.value
+  if (!slide) return ''
+  return applyTravelPhotoCaptionTemplate(slide.photo, storyTemplate.value, props.authorName)
+})
+
+async function copyStoryCaption(): Promise<void> {
+  if (!storyFormattedCaption.value) return
+  try {
+    await navigator.clipboard?.writeText(storyFormattedCaption.value)
+    copyNotice.value = '已复制故事文案'
+    setTimeout(() => {
+      if (alive) copyNotice.value = ''
+    }, 2400)
+  } catch {
+    copyNotice.value = '复制未成功'
+  }
+}
+
+async function copyShareBundle(): Promise<void> {
+  const targets =
+    batchMode.value && selectedKeys.value.length > 0
+      ? filteredPhotos.value.filter((p) => selectedKeySet.value.has(makePhotoUniqueKey(p)))
+      : filteredPhotos.value
+  if (!targets.length) return
+  const bundle = buildTravelPhotoShareBundle(targets, {
+    title: '我们的旅行相册精选',
+    authorName: props.authorName,
+    favoritedIds: favoritedSet.value,
+  })
+  try {
+    await navigator.clipboard?.writeText(`${bundle.title}\n${bundle.summaryLine}\n\n${bundle.markdown}`)
+    copyNotice.value = `已复制 ${bundle.itemCount} 张分享包`
+    setTimeout(() => {
+      if (alive) copyNotice.value = ''
+    }, 2400)
+  } catch {
+    copyNotice.value = '复制未成功'
+  }
+}
 
 function stopStoryTimer(): void {
   if (storyTimer) {
@@ -314,6 +362,11 @@ function handleStoryKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'End') {
     event.preventDefault()
     storyIndex.value = Math.max(0, storySlides.value.length - 1)
+  } else if (event.key === 'f' || event.key === 'F' || event.key === 's' || event.key === 'S') {
+    if (currentStorySlide.value) {
+      event.preventDefault()
+      handleToggleFavorite(currentStorySlide.value.photo)
+    }
   } else if (event.key === 'Escape') {
     event.preventDefault()
     toggleStoryPlayer()
@@ -338,6 +391,7 @@ const hasActiveFilter = computed(
     tagFilter.value !== 'all' ||
     authorFilter.value !== 'all' ||
     onlyFavorited.value ||
+    onlyCaptioned.value ||
     activeCollectionId.value !== 'all' ||
     Boolean(searchQuery.value.trim()),
 )
@@ -349,6 +403,7 @@ function resetFilters(): void {
   tagFilter.value = 'all'
   authorFilter.value = 'all'
   onlyFavorited.value = false
+  onlyCaptioned.value = false
   activeCollectionId.value = 'all'
   searchQuery.value = ''
   sortMode.value = 'newest'
@@ -522,7 +577,22 @@ onBeforeUnmount(() => {
             <span class="tpw-badge">{{ currentStorySlide.index + 1 }} / {{ currentStorySlide.total }}</span>
           </div>
           <p class="tpw-sub">{{ currentStorySlide.subtitle }}</p>
-          <p class="tpw-text">{{ currentStorySlide.caption }}</p>
+          <p class="tpw-text">{{ storyFormattedCaption }}</p>
+          <div class="tpw-pill-group" role="group" aria-label="故事文案模板">
+            <button
+              v-for="tpl in TRAVEL_PHOTO_CAPTION_TEMPLATES"
+              :key="tpl.id"
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': storyTemplate === tpl.id }"
+              :title="tpl.description"
+              :aria-pressed="storyTemplate === tpl.id"
+              @click="storyTemplate = tpl.id"
+            >
+              {{ tpl.label }}
+            </button>
+            <button type="button" class="tpw-pill" @click="copyStoryCaption">复制故事文案</button>
+          </div>
           <div class="tpw-header-actions">
             <button type="button" class="tpw-pill" aria-label="上一张故事照片" @click="stepStory(-1)">上一张</button>
             <button
@@ -673,6 +743,15 @@ onBeforeUnmount(() => {
             >
               ★ 只看星标 ({{ favoritedIds.length }})
             </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': onlyCaptioned }"
+              :aria-pressed="onlyCaptioned"
+              @click="onlyCaptioned = !onlyCaptioned"
+            >
+              仅看带图说
+            </button>
           </div>
 
           <div class="tpw-pill-group" role="group" aria-label="照片墙布局模式">
@@ -752,10 +831,14 @@ onBeforeUnmount(() => {
               <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="clearBatchSelection">清空</button>
               <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="batchFavoriteSelected">批量星标</button>
             </template>
+            <button type="button" class="tpw-pill" @click="copyShareBundle">
+              复制分享包
+            </button>
             <button type="button" class="tpw-pill" @click="exportBatchManifestJson">
               导出清单 JSON
             </button>
           </div>
+          <span class="sr-only" aria-live="polite">{{ copyNotice }}</span>
         </div>
       </div>
 

@@ -764,3 +764,130 @@ export function groupCalendarTodosSmart(
   return { overdue, today, upcoming, later }
 }
 
+// --- Todos 日历五期 (Todos Calendar v5) ---
+
+export interface CalendarAuthorStats {
+  total: number
+  pending: number
+  done: number
+  overdue: number
+}
+
+export interface CalendarBalanceInsight {
+  tangwz: CalendarAuthorStats
+  lixq: CalendarAuthorStats
+  heavierAuthor: 'tangwz' | 'lixq' | 'balanced'
+}
+
+export interface CalendarIcsOptions {
+  calendarName?: string
+  includeDone?: boolean
+  authorName?: (author: string) => string
+}
+
+/**
+ * 五期新增：统计双人在当月的待办分布与协作均衡度。
+ */
+export function computeAuthorBalanceInsight(
+  monthModel: CalendarMonthModel,
+): CalendarBalanceInsight {
+  const tangwz: CalendarAuthorStats = { total: 0, pending: 0, done: 0, overdue: 0 }
+  const lixq: CalendarAuthorStats = { total: 0, pending: 0, done: 0, overdue: 0 }
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      const target = item.author === 'lixq' ? lixq : tangwz
+      target.total += 1
+      if (item.done) {
+        target.done += 1
+      } else {
+        target.pending += 1
+        if (item.isOverdue) target.overdue += 1
+      }
+    }
+  }
+
+  let heavierAuthor: 'tangwz' | 'lixq' | 'balanced' = 'balanced'
+  if (tangwz.pending > lixq.pending) heavierAuthor = 'tangwz'
+  else if (lixq.pending > tangwz.pending) heavierAuthor = 'lixq'
+
+  return { tangwz, lixq, heavierAuthor }
+}
+
+/**
+ * 五期新增：从指定日期起向后查找当月第一个无待办且无逾期的空闲日。
+ */
+export function findNextFreeDay(
+  monthModel: CalendarMonthModel,
+  fromDateKey: string,
+): string | null {
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    if (cell.dateKey <= fromDateKey) continue
+    if (cell.pendingCount === 0 && cell.overdueCount === 0) {
+      return cell.dateKey
+    }
+  }
+  return null
+}
+
+function escapeIcsText(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+}
+
+/**
+ * 五期新增：将当月日历待办导出为标准 iCalendar (.ics) 文本。
+ */
+export function exportMonthTodosIcs(
+  monthModel: CalendarMonthModel,
+  options: CalendarIcsOptions = {},
+): string {
+  const {
+    calendarName = `${monthModel.monthLabel} 待办日历`,
+    includeDone = true,
+    authorName = (who) => (who === 'lixq' ? 'Lixq' : 'Tangwz'),
+  } = options
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Tangwz//TodosCalendar v5//ZH',
+    `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
+  ]
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (!includeDone && item.done) continue
+      const compactDate = item.dateKey.replace(/-/g, '')
+      const uid = `todo-${item.id}-${compactDate}@tangwz`
+      const summary = escapeIcsText(`${item.done ? '[已完成] ' : ''}${item.content}`)
+      const desc = escapeIcsText(`负责人：${authorName(item.author)}`)
+      const priority = item.priority === 'high' ? 1 : item.priority === 'medium' ? 5 : 9
+
+      lines.push('BEGIN:VEVENT')
+      lines.push(`UID:${uid}`)
+      if (item.timeLabel) {
+        const hhmm = item.timeLabel.replace(':', '')
+        lines.push(`DTSTART:${compactDate}T${hhmm}00`)
+      } else {
+        lines.push(`DTSTART;VALUE=DATE:${compactDate}`)
+      }
+      lines.push(`SUMMARY:${summary}`)
+      lines.push(`DESCRIPTION:${desc}`)
+      lines.push(`PRIORITY:${priority}`)
+      lines.push(`STATUS:${item.done ? 'COMPLETED' : 'NEEDS-ACTION'}`)
+      lines.push('END:VEVENT')
+    }
+  }
+
+  lines.push('END:VCALENDAR')
+  return lines.join('\r\n')
+}
+
+

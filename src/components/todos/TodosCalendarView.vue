@@ -7,10 +7,13 @@ import {
   buildMonthAgendaList,
   buildTodosCalendarMonth,
   buildTodosCalendarWeek,
+  computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
+  exportMonthTodosIcs,
+  findNextFreeDay,
   getDayAgenda,
   groupCalendarTodosSmart,
   stepDateKey,
@@ -89,6 +92,15 @@ const monthAgendaList = computed(() =>
 const smartGroups = computed(() =>
   groupCalendarTodosSmart(monthModel.value, effectiveNowMs.value),
 )
+
+const authorBalance = computed(() =>
+  computeAuthorBalanceInsight(monthModel.value),
+)
+
+const nextFreeDateKey = computed(() => {
+  if (!selectedDayCell.value) return null
+  return findNextFreeDay(monthModel.value, selectedDayCell.value.dateKey)
+})
 
 const monthCompletionPct = computed(() => {
   const total = monthModel.value.summary.pendingInMonth + monthModel.value.summary.doneInMonth
@@ -252,6 +264,28 @@ async function copyMonthAgenda(): Promise<void> {
   }
 }
 
+function downloadMonthIcs(): void {
+  const ics = exportMonthTodosIcs(monthModel.value, { authorName: props.authorName })
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `todos-${monthModel.value.year}-${String(monthModel.value.month).padStart(2, '0')}.ics`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function postponeDayToNextFreeDay(): void {
+  const day = selectedDayCell.value
+  const targetKey = nextFreeDateKey.value
+  if (!day || !targetKey) return
+  for (const item of day.items) {
+    if (item.done) continue
+    const time = item.timeLabel ?? '18:00'
+    emit('update-due', item.id, `${targetKey}T${time}`, item.priority)
+  }
+}
+
 function scheduleTodoToSelectedDay(todoId?: number): void {
   const day = selectedDayCell.value
   if (!day) return
@@ -390,6 +424,10 @@ function priorityLabel(p: TodoPriority): string {
         <button type="button" class="cal-pill" @click="copyMonthAgenda">
           {{ copyAgendaHint || '导出月历清单' }}
         </button>
+
+        <button type="button" class="cal-pill" @click="downloadMonthIcs">
+          导出 .ics
+        </button>
       </div>
     </header>
 
@@ -424,6 +462,12 @@ function priorityLabel(p: TodoPriority): string {
       </span>
       <span v-if="smartGroups.upcoming.length > 0" class="cal-stat-chip glass-chip">
         近7日待办 <b>{{ smartGroups.upcoming.length }}</b>
+      </span>
+      <span
+        v-if="authorBalance.tangwz.total > 0 || authorBalance.lixq.total > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        协作 {{ authorName('tangwz') }} <b>{{ authorBalance.tangwz.pending }}</b> · {{ authorName('lixq') }} <b>{{ authorBalance.lixq.pending }}</b>
       </span>
       <span class="cal-stat-chip glass-chip">
         {{ focusDaySummary.recommendedAction }}
@@ -582,6 +626,15 @@ function priorityLabel(p: TodoPriority): string {
           </button>
           <button type="button" class="cal-pill is-mini" @click="batchPostponeDayPending(7)">
             顺延至下周
+          </button>
+          <button
+            v-if="nextFreeDateKey"
+            type="button"
+            class="cal-pill is-mini"
+            :title="`移至本月下一个空闲日 ${nextFreeDateKey}`"
+            @click="postponeDayToNextFreeDay"
+          >
+            移至空闲日 ({{ nextFreeDateKey.slice(5) }})
           </button>
         </div>
 
