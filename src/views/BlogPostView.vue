@@ -25,8 +25,10 @@ const errorText = ref('')
 const canRetry = ref(false)
 const titleRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
+const outlineRef = ref<HTMLDetailsElement>()
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
+const activeHeadingId = ref('')
 const copyStatus = ref('')
 let loadId = 0
 let loadController: AbortController | undefined
@@ -83,6 +85,8 @@ const renderedArticle = computed(() => {
   return { html: md.renderer.render(tokens, md.options, {}), headings }
 })
 
+const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
+
 function clearCopyTimers(): void {
   for (const timer of copyTimers.values()) window.clearTimeout(timer)
   copyTimers.clear()
@@ -103,6 +107,7 @@ async function loadPost(slug: string): Promise<void> {
   nextPostNav.value = null
   lightbox.value = null
   progress.value = 0
+  activeHeadingId.value = ''
   relatedPosts.value = []
   relatedLoading.value = false
   relatedError.value = false
@@ -304,14 +309,24 @@ async function onHeadingLink(event: MouseEvent): Promise<void> {
   const hash = link.getAttribute('href') ?? ''
   const target = headingForHash(hash)
   if (!target) return
+  const articleId = loadId
   event.preventDefault()
+  // Fold before the router measures the target, so hiding the menu cannot shift the final anchor.
+  if (outlineRef.value && window.matchMedia('(max-width: 720px)').matches) {
+    outlineRef.value.open = false
+    await nextTick()
+  }
+  if (articleId !== loadId || !target.isConnected) return
   const nextHash = `#${target.id}`
   if (route.hash !== nextHash) await router.replace({ query: route.query, hash: nextHash })
   else {
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     target.scrollIntoView({ block: 'start', behavior })
   }
-  if (target.isConnected) target.focus({ preventScroll: true })
+  if (articleId === loadId && target.isConnected) {
+    activeHeadingId.value = target.id
+    target.focus({ preventScroll: true })
+  }
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
@@ -331,6 +346,18 @@ function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
   lightbox.value = { images, index: Math.max(0, imageElements.indexOf(target)) }
 }
 
+// Cache only the rendered heading elements; scroll never reparses Markdown.
+let readingHeadings: HTMLElement[] = []
+function updateActiveHeading(): void {
+  let active = ''
+  const threshold = Math.min(160, window.innerHeight * 0.25)
+  for (const heading of readingHeadings) {
+    if (heading.getBoundingClientRect().top > threshold) break
+    active = heading.id
+  }
+  activeHeadingId.value = active
+}
+
 // ---------- 阅读进度：只测正文，目录、相邻文章和推荐不计入 ----------
 function queueProgressUpdate(): void {
   if (progressFrame !== undefined) return
@@ -339,8 +366,10 @@ function queueProgressUpdate(): void {
     const body = markdownRef.value
     if (!post.value || !body) {
       progress.value = 0
+      activeHeadingId.value = ''
       return
     }
+    updateActiveHeading()
     const rect = body.getBoundingClientRect()
     const distance = rect.height - window.innerHeight
     // Start when the article body reaches the viewport and finish when its end does.
@@ -351,6 +380,7 @@ function queueProgressUpdate(): void {
 }
 
 watch(markdownRef, (body) => {
+  readingHeadings = Array.from(body?.querySelectorAll<HTMLElement>('h2[id], h3[id]') ?? [])
   progressObserver?.disconnect()
   progressObserver = undefined
   if (body && typeof ResizeObserver !== 'undefined') {
@@ -373,6 +403,7 @@ onUnmounted(() => {
   clearCopyTimers()
   progressObserver?.disconnect()
   progressObserver = undefined
+  readingHeadings = []
   window.removeEventListener('scroll', queueProgressUpdate)
   window.removeEventListener('resize', queueProgressUpdate)
   if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
@@ -419,15 +450,15 @@ const readMinutes = computed(() => {
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
-        <details v-if="renderedArticle.headings.length >= 3" class="post-outline" @toggle="queueProgressUpdate">
-          <summary>目录 <span>{{ renderedArticle.headings.length }} 节</span></summary>
+        <details v-if="renderedArticle.headings.length" ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate">
+          <summary>目录 <span>{{ renderedArticle.headings.length }} 节<template v-if="activeHeadingId"> · {{ activeHeadingTitle }}</template></span></summary>
           <nav aria-label="文章目录" @click="onHeadingLink">
             <a
               v-for="heading in renderedArticle.headings"
               :key="heading.id"
               :href="`#${encodeURIComponent(heading.id)}`"
               :class="{ 'is-nested': heading.level === 3 }"
-              :aria-current="route.hash === `#${heading.id}` ? 'location' : undefined"
+              :aria-current="activeHeadingId === heading.id ? 'location' : undefined"
             >{{ heading.title }}</a>
           </nav>
         </details>
@@ -487,527 +518,70 @@ const readMinutes = computed(() => {
 </template>
 
 <style scoped>
-.post-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-  z-index: 1;
-  padding: 6vh 16px 5vh;
-}
-
-.container {
-  width: min(840px, 100%);
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-
-.state {
-  padding: 26px;
-  text-align: center;
-  color: var(--text-dim);
-}
-
-.retry-btn {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-strong);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.post {
-  min-width: 0;
-  padding: clamp(24px, 5vw, 52px);
-  background: var(--blog-reading-surface, rgba(9, 14, 28, 0.64));
-}
-
-.post-header {
-  padding-bottom: var(--blog-space-5, 24px);
-  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-}
-
-.post.has-anchor {
-  animation: none;
-}
-
-.post-title {
-  max-width: 24ch;
-  font-size: clamp(28px, 3.6vw, 42px);
-  font-weight: 750;
-  letter-spacing: -0.025em;
-  color: var(--blog-ink-strong, var(--text-strong));
-  line-height: 1.28;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-
-.post-meta {
-  margin-top: var(--blog-space-4, 16px);
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--blog-ink-muted, var(--text-normal));
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  gap: 8px;
-}
-
-.meta-dot {
-  color: var(--text-dim);
-}
-
-.post-outline {
-  margin-top: 18px;
-  padding: 0 14px;
-  border-inline-start: 2px solid var(--accent);
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--text-normal);
-  font-size: 14px;
-}
-
-.post-outline summary {
-  cursor: pointer;
-  min-height: 44px;
-  padding-block: 10px;
-  line-height: 24px;
-  color: var(--text-strong);
-  font-weight: 600;
-}
-
-.post-outline summary span {
-  margin-left: 8px;
-  color: var(--text-normal);
-  font-size: 12px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-.post-outline nav {
-  display: grid;
-  padding-bottom: 8px;
-}
-
-.post-outline a {
-  display: block;
-  min-height: 44px;
-  padding: 11px 10px;
-  border-radius: 6px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  transition: background 0.2s, color 0.2s;
-}
-
-.post-outline a.is-nested {
-  padding-left: 24px;
-}
-
-.post-outline a:hover,
-.post-outline a:focus-visible,
-.post-outline a[aria-current='location'] {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.copy-status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* ---------- 阅读排版 ---------- */
-.markdown {
-  min-width: 0;
-  margin-top: var(--blog-space-6, 32px);
-  font-size: var(--blog-reading-size, clamp(1rem, .95rem + .25vw, 1.125rem));
-  line-height: var(--blog-reading-leading, 1.85);
-  color: var(--blog-ink, rgba(255, 255, 255, 0.9));
-  overflow-wrap: anywhere;
-  text-underline-offset: 0.2em;
-}
-
+.post-page { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; padding: 6vh 16px 5vh; }
+.container { width: min(840px,100%); margin: auto; display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
+.state { padding: 26px; text-align: center; color: var(--blog-ink-muted); }
+.retry-btn { min-height: 44px; padding: 0 12px; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }
+.post { min-width: 0; padding: clamp(24px,5vw,52px); background: rgba(9,14,28,.64); }
+.post-header { padding-bottom: 24px; border-bottom: 1px solid var(--blog-line); }
+.post.has-anchor { animation: none; }
+.post-title { max-width: 24ch; font-size: clamp(28px,3.6vw,42px); line-height: 1.28; font-weight: 750; text-wrap: balance; overflow-wrap: anywhere; }
+.post-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--blog-ink-muted); overflow-wrap: anywhere; }
+.post-outline { margin-top: 18px; padding: 0 14px; border-inline-start: 2px solid var(--accent); background: rgba(255,255,255,.045); font-size: 14px; }
+.post-outline summary { min-height: 44px; padding-block: 10px; line-height: 24px; cursor: pointer; overflow-wrap: anywhere; }
+.post-outline summary span { margin-left: 8px; font-size: 12px; color: var(--blog-ink-muted); }
+.post-outline nav { display: grid; padding-bottom: 8px; }
+.post-outline a { min-height: 44px; padding: 11px 10px; overflow-wrap: anywhere; }
+.post-outline a.is-nested { padding-left: 24px; }
+.post-outline a:is(:hover,:focus-visible,[aria-current='location']) { color: var(--blog-ink-strong); background: var(--glass-hover); }
+.copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.markdown { min-width: 0; margin-top: 32px; color: var(--blog-ink); font-size: var(--blog-reading-size); line-height: var(--blog-reading-leading); overflow-wrap: anywhere; text-underline-offset: .2em; }
 .markdown :deep(> :first-child) { margin-top: 0; }
 .markdown :deep(> :last-child) { margin-bottom: 0; }
-.markdown :deep(strong) { color: var(--blog-ink-strong, var(--text-strong)); }
-.markdown :deep(li + li) { margin-top: 0.35em; }
-.markdown :deep(li > :is(ul, ol)) { margin-block: 0.5em; }
-
-.markdown :deep(h1),
-.markdown :deep(h2),
-.markdown :deep(h3),
-.markdown :deep(h4) {
-  margin: 2em 0 0.75em;
-  color: var(--blog-ink-strong, var(--text-strong));
-  line-height: 1.4;
-  letter-spacing: -0.015em;
-  text-wrap: balance;
-  scroll-margin-top: 24px;
-}
-
-.markdown :deep(:is(h1, h2, h3, h4).is-linked-heading) {
-  color: var(--accent-soft);
-  box-shadow: -3px 0 var(--accent);
-  padding-inline-start: 12px;
-}
-
-.markdown :deep(h1) {
-  font-size: 1.65em;
-}
-
-.markdown :deep(h2) {
-  font-size: 1.4em;
-  padding-bottom: 0.35em;
-  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-}
-
-.markdown :deep(h3) {
-  font-size: 1.16em;
-}
-
-.markdown :deep(p) {
-  margin: 1.2em 0;
-}
-
-.markdown :deep(a) {
-  color: var(--blog-accent-soft, var(--accent-soft));
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-}
-
+.markdown :deep(:is(h1,h2,h3,h4)) { margin: 2em 0 .75em; color: var(--blog-ink-strong); line-height: 1.4; scroll-margin-top: 24px; }
+.markdown :deep(h1) { font-size: 1.65em; }
+.markdown :deep(h2) { font-size: 1.4em; padding-bottom: .35em; border-bottom: 1px solid var(--blog-line); }
+.markdown :deep(h3) { font-size: 1.16em; }
+.markdown :deep(.is-linked-heading) { color: var(--accent-soft); box-shadow: -3px 0 var(--accent); padding-inline-start: 12px; }
+.markdown :deep(:is(p,ul,ol)) { margin: 1.2em 0; }
+.markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
+.markdown :deep(li + li) { margin-top: .35em; }
+.markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }
+.markdown :deep(a) { color: var(--accent-soft); text-decoration: underline; }
 .markdown :deep(a:hover) { text-decoration-thickness: 2px; }
-.markdown :deep(a:focus-visible) { outline: 2px solid currentColor; outline-offset: 3px; }
-
-.markdown :deep(ul),
-.markdown :deep(ol) {
-  margin: 1.2em 0;
-  padding-inline-start: 1.6em;
-}
-
-.markdown :deep(blockquote) {
-  margin: 1.5em 0;
-  padding: 0.8em 1.2em;
-  border-inline-start: 3px solid var(--blog-accent, var(--accent));
-  border-radius: 0 12px 12px 0;
-  background: color-mix(in srgb, var(--blog-accent, var(--accent)) 9%, transparent);
-  color: var(--blog-ink-muted, var(--text-normal));
-  font-style: italic;
-}
-
-.markdown :deep(code) {
-  font-family: var(--blog-font-mono, Consolas, 'Courier New', monospace);
-  font-size: 0.88em;
-  background: rgba(2, 6, 23, 0.52);
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-  border-radius: 5px;
-  padding: 0.15em 0.4em;
-}
-
-.markdown :deep(pre) {
-  position: relative;
-  margin: 1.5em 0;
-  padding: 1.1em 1.2em;
-  background: rgba(2, 6, 23, 0.62);
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-  border-radius: 10px;
-  overflow-x: auto;
-  overflow-wrap: normal;
-  line-height: 1.65;
-}
-
-/* 代码块右上角复制按钮（v-html 后 JS 装饰） */
-.markdown :deep(.code-copy) {
-  position: sticky;
-  float: right;
-  right: 0;
-  top: 0;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin: -4px -6px 4px 12px;
-  padding: 0;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-dim);
-  font-size: 12px;
-  cursor: pointer;
-  touch-action: manipulation;
-  opacity: 0.6;
-  transition:
-    opacity 0.2s,
-    color 0.2s,
-    background 0.2s;
-}
-
-.markdown :deep(pre:hover .code-copy),
-.markdown :deep(.code-copy:focus-visible),
-.markdown :deep(.code-copy.is-done) {
-  opacity: 1;
-}
-
-.markdown :deep(.code-copy:hover) {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.markdown :deep(.code-copy.is-done) {
-  color: #6ee7b7;
-  border-color: rgba(110, 231, 183, 0.4);
-}
-
-.markdown :deep(pre code) {
-  display: block;
-  clear: both;
-  background: none;
-  border: none;
-  padding: 0;
-  font-family: var(--blog-font-mono, Consolas, 'Courier New', monospace);
-  font-size: 0.88em;
-}
-
-.markdown :deep(.article-image) {
-  display: block;
-  margin: 1.7em auto;
-  text-align: center;
-}
-
-.markdown :deep(img) {
-  display: inline-block;
-  max-width: 100%;
-  height: auto;
-  border-radius: 10px;
-  cursor: zoom-in;
-}
-
-.markdown :deep(.image-caption) {
-  display: block;
-  margin-top: 0.55em;
-  color: var(--blog-ink-muted, var(--text-normal));
-  font-size: 0.82em;
-  line-height: 1.55;
-}
-
-.markdown :deep(img:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-}
-
-.markdown :deep(table) {
-  display: block;
-  max-width: 100%;
-  margin: 1.6em 0;
-  overflow-x: auto;
-  border-collapse: collapse;
-  border-spacing: 0;
-  font-size: 0.92em;
-  line-height: 1.6;
-}
-
-.markdown :deep(th),
-.markdown :deep(td) {
-  min-width: 96px;
-  padding: 0.65em 0.85em;
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.14));
-  text-align: start;
-  vertical-align: top;
-}
-
-.markdown :deep(tbody tr:nth-child(even)) { background: rgba(255, 255, 255, 0.025); }
-.markdown :deep(tbody tr:hover) { background: rgba(255, 255, 255, 0.06); }
-.markdown :deep(th) {
-  color: var(--blog-ink-strong, var(--text-strong));
-  background: rgba(255, 255, 255, 0.07);
-  font-weight: 650;
-}
-
-@media (hover: none) {
-  .markdown :deep(.code-copy) {
-    width: 44px;
-    height: 44px;
-    opacity: 1;
-  }
-}
-
-/* ---------- 上一篇 / 下一篇 ---------- */
-.pn-nav {
-  display: flex;
-  gap: 12px;
-}
-
-.pn-link {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 4px;
-  padding: 14px 18px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s var(--ease-spring),
-    border-color 0.25s,
-    transform 0.25s var(--ease-spring);
-}
-
-.pn-link.is-next {
-  text-align: right;
-}
-
-.pn-link:hover {
-  background: var(--glass-hover);
-  border-color: rgba(255, 255, 255, 0.18);
-  transform: translateY(-2px);
-}
-
-.pn-dir {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.pn-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-strong);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-
+.markdown :deep(:is(a,img):focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; }
+.markdown :deep(blockquote) { margin: 1.5em 0; padding: .8em 1.2em; border-inline-start: 3px solid var(--accent); background: rgba(129,140,248,.09); color: var(--blog-ink-muted); }
+.markdown :deep(code) { padding: .15em .4em; border-radius: 5px; background: rgba(2,6,23,.52); font-family: var(--blog-font-mono); font-size: .88em; }
+.markdown :deep(pre) { margin: 1.5em 0; padding: 1.1em 1.2em; border: 1px solid var(--blog-line); border-radius: 10px; background: rgba(2,6,23,.62); overflow-x: auto; overflow-wrap: normal; line-height: 1.65; }
+.markdown :deep(pre code) { display: block; clear: both; padding: 0; background: none; }
+.markdown :deep(.code-copy) { position: sticky; top: 0; right: 0; float: right; display: grid; place-items: center; width: 44px; height: 44px; margin: -4px -6px 4px 12px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0); color: var(--blog-ink); cursor: pointer; touch-action: manipulation; }
+.markdown :deep(.code-copy:is(:hover,:focus-visible,.is-done)) { color: var(--accent-soft); }
+.markdown :deep(.article-image) { display: block; margin: 1.7em auto; text-align: center; }
+.markdown :deep(img) { max-width: 100%; height: auto; border-radius: 10px; cursor: zoom-in; }
+.markdown :deep(.image-caption) { display: block; margin-top: .55em; font-size: .82em; line-height: 1.55; color: var(--blog-ink-muted); }
+.markdown :deep(table) { display: block; max-width: 100%; margin: 1.6em 0; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
+.markdown :deep(:is(th,td)) { min-width: 96px; padding: .65em .85em; border: 1px solid var(--blog-line); text-align: start; vertical-align: top; }
+.markdown :deep(th) { background: var(--glass-hover); color: var(--blog-ink-strong); }
+.markdown :deep(hr) { margin: 2.4em 0; border: 0; border-top: 1px solid var(--blog-line); }
+.pn-nav { display: flex; gap: 12px; }
+.pn-link { flex: 1; min-width: 0; display: grid; gap: 4px; padding: 14px 18px; border: 1px solid var(--blog-line); border-radius: 8px; }
+.pn-link.is-next { text-align: right; }
+.pn-link:hover,.related-link:hover { background: var(--glass-hover); }
+.pn-dir,.related-date { color: var(--blog-ink-muted); font-size: 12px; }
+.pn-title { overflow-wrap: anywhere; color: var(--blog-ink-strong); font-size: 14px; }
+.read-progress { position: fixed; inset: 0 0 auto; z-index: 60; height: 3px; transform-origin: 0 50%; background: var(--accent); }
+.related-reading { padding: 24px; border: 1px solid var(--blog-line); border-radius: 14px; background: rgba(9,14,28,.5); }
+.related-reading h2 { color: var(--blog-ink-strong); font-size: 1.15rem; }
+.related-scope,.related-state { margin-top: 8px; font-size: .85rem; color: var(--blog-ink-muted); }
+.related-list { display: grid; gap: 12px; margin-top: 24px; list-style: none; }
+.related-link { display: block; padding: 12px 16px; border: 1px solid var(--blog-line); border-radius: 10px; }
+.related-link h3 { margin: 3px 0; font-size: 1rem; color: var(--blog-ink-strong); overflow-wrap: anywhere; }
+.related-link p { color: var(--blog-ink-muted); font-size: .88rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 560px) {
-  .pn-nav {
-    flex-direction: column;
-  }
-
-  .pn-link.is-next {
-    text-align: left;
-  }
-
-  .pn-spacer {
-    display: none;
-  }
-}
-
-/* ---------- 阅读进度条 ---------- */
-.read-progress {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 2.5px;
-  z-index: 60;
-  transform-origin: 0 50%;
-  background: linear-gradient(90deg, #818cf8, #e879f9, #f472b6);
-  box-shadow: 0 0 10px rgba(129, 140, 248, 0.6);
-}
-
-.markdown :deep(hr) {
-  margin: 2.4em 0;
-  border: none;
-  border-top: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-}
-
-.related-reading {
-  padding: var(--blog-space-6, 32px) clamp(20px, 5vw, 52px);
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-  border-radius: 14px;
-  background: var(--blog-reading-surface, rgba(9, 14, 28, 0.5));
-}
-
-.related-reading h2 {
-  margin: 0;
-  color: var(--blog-ink-strong, var(--text-strong));
-  font-size: 1.15rem;
-}
-
-.related-scope,
-.related-state {
-  margin: var(--blog-space-2, 8px) 0 0;
-  color: var(--blog-ink-muted, var(--text-normal));
-  font-size: 0.85rem;
-  line-height: 1.6;
-}
-
-.related-list {
-  display: grid;
-  gap: var(--blog-space-3, 12px);
-  margin: var(--blog-space-5, 24px) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.related-link {
-  display: block;
-  padding: var(--blog-space-3, 12px) var(--blog-space-4, 16px);
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
-  border-radius: 10px;
-  color: inherit;
-  text-decoration: none;
-  transition: background .2s, border-color .2s, transform .2s var(--ease-spring);
-}
-
-.related-link:hover,
-.related-link:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--blog-accent-soft, var(--accent-soft));
-  transform: translateY(-1px);
-}
-
-.related-date {
-  color: var(--blog-ink-muted, var(--text-dim));
-  font-size: .76rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.related-link h3 {
-  margin: 3px 0;
-  color: var(--blog-ink-strong, var(--text-strong));
-  font-size: 1rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.related-link p {
-  margin: 0;
-  color: var(--blog-ink-muted, var(--text-normal));
-  font-size: .88rem;
-  line-height: 1.6;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .related-link,
-  .related-link:hover,
-  .related-link:focus-visible {
-    transform: none;
-    transition: none;
-  }
-}
-
-@media (max-width: 560px) {
-  .post {
-    padding: 24px 20px 30px;
-  }
-
-  .post-title {
-    font-size: 26px;
-  }
+  .pn-nav { flex-direction: column; }
+  .pn-link.is-next { text-align: left; }
+  .pn-spacer { display: none; }
+  .post { padding: 24px 20px 30px; }
+  .post-title { font-size: 26px; }
 }
 </style>

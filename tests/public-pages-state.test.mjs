@@ -58,7 +58,7 @@ async function article(fetchPost) {
 
 test('following a Chinese article heading retains query parameters and yields a directly shareable fragment', async () => {
   const { state, router, heading } = await article(noop)
-  state.markdownRef.value = { contains: value => value === heading }
+  state.markdownRef.value = { contains: value => value === heading, querySelectorAll: () => [] }
   let prevented = false
   await state.onHeadingLink({ button: 0, preventDefault() { prevented = true },
     target: { closest: () => ({ getAttribute: () => `#${encodeURIComponent(heading.id)}` }) } })

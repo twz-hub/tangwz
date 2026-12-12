@@ -56,7 +56,6 @@ const visibleLinks = computed(() => links.filter((link) =>
 
 <style scoped>
 .page-nav {
-  --nav-surface: rgb(22 28 34 / .76);
   width: min(100%, 1180px);
   min-height: 44px;
   margin: 0 auto;
@@ -66,18 +65,22 @@ const visibleLinks = computed(() => links.filter((link) =>
   gap: 16px;
 }
 
-.back-link {
+.back-link,
+.shortcut {
   min-height: 44px;
-  min-width: 0;
   display: inline-flex;
   align-items: center;
+  font-size: 13px;
+}
+
+.back-link {
+  min-width: 0;
   gap: 7px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--glass-border);
-  background: var(--nav-surface);
+  background: rgb(22 28 34 / .76);
   color: var(--text-strong);
-  font-size: 13px;
   transition: color 0.2s, background 0.2s;
 }
 
@@ -97,20 +100,16 @@ const visibleLinks = computed(() => links.filter((link) =>
   padding: 0 2px;
   border: 1px solid var(--glass-border);
   border-radius: 8px;
-  background: var(--nav-surface);
+  background: rgb(22 28 34 / .76);
 }
 
 .shortcut {
-  min-height: 44px;
   min-width: 44px;
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 0 12px;
   border-radius: 6px;
   color: var(--text-strong);
-  font-size: 13px;
   white-space: nowrap;
   transition: background .2s;
 }

@@ -69,6 +69,7 @@ function listHarness({ fetchPosts, initial = rows(0), restored = true, restoreOf
   return {
     state, route, savedSlugs, listeners, timers,
     mount() { for (const fn of mounted) fn() },
+    submit() { state.submitSearch({ isComposing: false, keyCode: 13, preventDefault: noop }) },
     unmount() { if (disposed) return; disposed = true; for (const fn of unmounted) fn(); scope.stop() },
   }
 }
@@ -82,6 +83,7 @@ test('search discovery stops after three summary pages and resumes only on an ex
   } })
   try {
     h.state.search.value = 'needle'
+    h.submit()
     await settle()
     assert.deepEqual(requests.map(item => item.offset), [50, 100, 150])
     assert.ok(requests.every(item => item.limit === 50))
@@ -130,6 +132,7 @@ test('loaded-range search and exact tag filtering keep partial results when a la
   try {
     h.state.search.value = 'needle'
     h.state.activeTag.value = 'Notes'
+    h.submit()
     await settle()
     assert.deepEqual(offsets, [1, 3])
     assert.deepEqual(Array.from(h.state.filteredPosts.value, post => post.slug), ['initial', 'loaded'])
@@ -157,6 +160,7 @@ test('a bounded batch deduplicates displayed summaries but advances using raw se
   } })
   try {
     h.state.search.value = 'essay'
+    h.submit()
     await settle()
     assert.deepEqual(offsets, [1, 3])
     assert.deepEqual(Array.from(h.state.posts.value, post => post.slug), ['same', 'second', 'third'])
@@ -173,6 +177,7 @@ test('duplicate-only pagination stops honestly and allows retry without skipping
   } })
   try {
     h.state.search.value = 'new'
+    h.submit()
     await settle()
     assert.deepEqual(offsets, [1])
     assert.ok(h.state.loadMoreError.value)
@@ -194,6 +199,7 @@ test('concurrent load actions share the active batch and unmount cancels it with
   } })
   h.mount()
   h.state.search.value = 'needle'
+  h.submit()
   await settle()
   await h.state.loadMore()
   assert.equal(requests.length, 1)
@@ -246,6 +252,7 @@ test('the public offset ceiling stops discovery honestly without requesting beyo
   } })
   try {
     h.state.search.value = 'nothing'
+    h.submit()
     await settle()
     assert.deepEqual(offsets, [])
     assert.equal(h.state.moreResults.value, false)
@@ -253,6 +260,26 @@ test('the public offset ceiling stops discovery honestly without requesting beyo
     await h.state.loadMore()
     assert.deepEqual(offsets, [])
     assert.match(h.state.discoveryScope.value, /未加载部分无法继续查找/)
+  } finally { h.unmount() }
+})
+
+test('a discovery batch stops immediately after the last supported offset even while hasMore stays true', async () => {
+  const offsets = []
+  const h = listHarness({ initial: [row('known')], restoreOffset: 10_000, fetchPosts: async (_limit, offset) => {
+    offsets.push(offset)
+    return { posts: rows(offset), hasMore: true }
+  } })
+  try {
+    h.state.search.value = 'missing'
+    h.submit()
+    await settle()
+    assert.deepEqual(offsets, [10_000])
+    assert.equal(h.state.nextOffset.value, 10_050)
+    assert.equal(h.state.moreResults.value, false)
+    assert.equal(h.state.hasMore.value, true, 'unread rows must not look like a complete catalog')
+    assert.match(h.state.discoveryScope.value, /未加载部分无法继续查找/)
+    await h.state.loadMore()
+    assert.deepEqual(offsets, [10_000])
   } finally { h.unmount() }
 })
 

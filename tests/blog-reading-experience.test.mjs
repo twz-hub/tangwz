@@ -32,20 +32,23 @@ const response = (slug, previous = null, next = null, tags) => ({ post: full(slu
 
 // Execute the compiled, actual script setup with Vue's own refs/computed/watchers.
 // Lifecycle registration is captured so disposal is exercised without a browser DOM.
-function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasMore: false }) }) {
+function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasMore: false }), mobile = false }) {
   const scope = vue.effectScope()
   const mounted = [], unmounted = [], metadata = [], frames = new Map(), listeners = new Map(), observers = []
+  const elements = new Map()
+  const replacements = []
   let frameId = 0
+  let exposedState
   const route = vue.reactive({ params: { slug: '' }, path: '/blog/', query: {}, hash: '' })
-  const body = {}
-  const document = { body, activeElement: body, documentElement: { scrollHeight: 10000 }, getElementById: () => null }
+  const body = { contains: target => target?.parentElement === body }
+  const document = { body, activeElement: body, documentElement: { scrollHeight: 10000 }, getElementById: id => elements.get(id) ?? null }
   const window = {
     innerHeight: 800, scrollY: 0,
     requestAnimationFrame(fn) { frames.set(++frameId, fn); return frameId },
     cancelAnimationFrame(id) { frames.delete(id) },
     addEventListener(type, fn) { listeners.set(type, fn) },
     removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type) },
-    setTimeout, clearTimeout, matchMedia: () => ({ matches: true }),
+    setTimeout, clearTimeout, matchMedia: query => ({ matches: query.includes('max-width: 720px') ? mobile : true }),
   }
   class ResizeObserver {
     constructor(callback) { this.callback = callback; this.targets = new Set(); this.disconnected = false; observers.push(this) }
@@ -54,7 +57,13 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
     disconnect() { this.disconnected = true; this.targets.clear() }
   }
   const imports = {
-    'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async (value) => Object.assign(route, value) }) },
+    'vue-router': {
+      useRoute: () => route,
+      useRouter: () => ({ replace: async (value) => {
+        replacements.push({ value, outlineOpen: exposedState?.outlineRef.value?.open })
+        Object.assign(route, value)
+      } }),
+    },
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost, fetchPosts },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
@@ -65,6 +74,7 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, Date, setTimeout, clearTimeout, document, window, ResizeObserver,
+    Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) }
       if (id.endsWith('.vue')) return {}
@@ -74,8 +84,9 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
   let disposed = false
+  exposedState = state
   return {
-    state, route, metadata, document, window, frames, listeners, observers,
+    state, route, metadata, document, window, elements, replacements, frames, listeners, observers,
     mount() { for (const fn of mounted) fn() },
     async navigate(slug) { route.path = `/blog/${slug}`; route.params.slug = slug; await settle() },
     flushFrames() { const pending = [...frames.values()]; frames.clear(); for (const fn of pending) fn() },
@@ -328,6 +339,110 @@ test('reading progress measures only the article body, responds to layout change
   assert.equal(h.observers.at(-1).disconnected, true)
   assert.equal(h.listeners.size, 0)
   assert.equal(h.frames.size, 0)
+})
+
+test('TOC active heading follows scroll and body replacement discards stale cached headings', async () => {
+  const h = articleHarness({ fetchPost: async slug => response(slug) })
+  const parent = {}
+  const heading = (id, top) => ({ id, parentElement: null, isConnected: true, classList: { add: noop, remove: noop }, getBoundingClientRect: () => ({ top }), focus: noop })
+  const first = heading('first', 24)
+  const second = heading('second', 220)
+  first.parentElement = second.parentElement = parent
+  const body = {
+    parentElement: parent,
+    getBoundingClientRect: () => ({ top: -24, bottom: 1776, height: 1800 }),
+    querySelectorAll: selector => selector === 'h2[id], h3[id]' ? [first, second] : [],
+    contains: target => target === first || target === second,
+  }
+  try {
+    h.mount()
+    await h.navigate('essay')
+    h.state.markdownRef.value = body
+    await settle()
+    h.flushFrames()
+    assert.equal(h.state.activeHeadingId.value, 'first')
+    second.getBoundingClientRect = () => ({ top: 80 })
+    h.listeners.get('scroll')()
+    h.flushFrames()
+    assert.equal(h.state.activeHeadingId.value, 'second')
+    assert.equal(h.replacements.length, 0, 'scroll tracking must not rewrite the URL hash')
+
+    const replacementHeading = heading('replacement', 300)
+    replacementHeading.parentElement = parent
+    const replacement = {
+      parentElement: parent,
+      getBoundingClientRect: () => ({ top: 24, bottom: 300, height: 276 }),
+      querySelectorAll: selector => selector === 'h2[id], h3[id]' ? [replacementHeading] : [],
+      contains: target => target === replacementHeading,
+    }
+    h.state.markdownRef.value = replacement
+    await settle()
+    h.flushFrames()
+    assert.equal(h.state.activeHeadingId.value, '')
+    second.getBoundingClientRect = () => ({ top: -600 })
+    h.state.queueProgressUpdate()
+    h.flushFrames()
+    assert.equal(h.state.activeHeadingId.value, '', 'old body headings must not remain active after replacement')
+  } finally { h.unmount() }
+})
+
+test('mobile TOC selection folds details before replacing the hash and focuses the selected heading', async () => {
+  const h = articleHarness({ fetchPost: async slug => response(slug), mobile: true })
+  const parent = {}
+  let focused = false
+  let scrolled = false
+  const target = {
+    id: 'second-section', parentElement: null, isConnected: true, classList: { add: noop, remove: noop },
+    getBoundingClientRect: () => ({ top: 20 }),
+    focus: () => { focused = true },
+    scrollIntoView: () => { scrolled = true },
+  }
+  target.parentElement = parent
+  const body = {
+    parentElement: parent,
+    getBoundingClientRect: () => ({ top: 24, bottom: 1800, height: 1776 }),
+    querySelectorAll: selector => selector === 'h2[id], h3[id]' ? [target] : [],
+    contains: value => value === target,
+  }
+  const outline = { open: true }
+  h.elements.set(target.id, target)
+  try {
+    await h.navigate('essay')
+    h.state.markdownRef.value = body
+    h.state.outlineRef.value = outline
+    h.route.query = { q: '中文', tag: 'Notes' }
+    await settle()
+    const anchor = { getAttribute: () => '#second-section', closest: () => anchor }
+    let prevented = false
+    await h.state.onHeadingLink({
+      button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+      target: anchor, preventDefault: () => { prevented = true },
+    })
+    assert.equal(prevented, true)
+    assert.equal(outline.open, false)
+    assert.equal(h.replacements.length, 1)
+    assert.equal(h.replacements[0].outlineOpen, false, 'details must close before router.replace')
+    assert.equal(h.replacements[0].value.query.q, '中文')
+    assert.equal(h.replacements[0].value.query.tag, 'Notes')
+    assert.equal(h.replacements[0].value.hash, '#second-section')
+    assert.equal(focused, true)
+    assert.equal(scrolled, false, 'new hash navigation lets the router perform scrolling')
+    assert.equal(h.state.activeHeadingId.value, 'second-section')
+  } finally { h.unmount() }
+})
+
+test('heading IDs remain unique and stable for repeated Unicode titles', async () => {
+  const h = articleHarness({ fetchPost: async slug => ({
+    post: { ...full(slug, ''), content_md: '## 中文 标题\n\n第一段\n\n## 中文 标题\n\n第二段\n\n### 中文 标题\n\n第三段' },
+    previous: null, next: null,
+  }) })
+  try {
+    await h.navigate('unicode')
+    assert.equal(h.state.renderedArticle.value.headings.map(heading => heading.id).join('|'), '中文-标题|中文-标题-2|中文-标题-3')
+    assert.match(h.state.renderedArticle.value.html, /id="中文-标题"/)
+    assert.match(h.state.renderedArticle.value.html, /id="中文-标题-2"/)
+    assert.match(h.state.renderedArticle.value.html, /id="中文-标题-3"/)
+  } finally { h.unmount() }
 })
 
 test('optional related discovery tolerates missing tags and reserves its heading id', async () => {

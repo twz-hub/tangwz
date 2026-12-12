@@ -104,7 +104,7 @@ function onPointerCancel(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')

@@ -73,45 +73,22 @@ function backToTop(): void {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(18px) saturate(1.6);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
   color: var(--text-normal);
   display: grid;
   place-items: center;
   cursor: pointer;
   touch-action: manipulation;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 10px 26px rgba(2, 6, 23, 0.45);
-  transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.25s var(--ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .back-top:hover {
     background: rgba(129, 140, 248, 0.25);
     color: var(--text-strong);
-    transform: translateY(-3px);
   }
 }
 
 .back-top:active {
   transform: scale(0.94);
-}
-
-.top-btn-enter-active,
-.top-btn-leave-active {
-  transition:
-    opacity 0.22s ease,
-    transform 0.22s var(--ease-spring);
-}
-
-.top-btn-enter-from,
-.top-btn-leave-to {
-  opacity: 0;
-  transform: translateY(10px);
 }
 
 @media (max-width: 540px) {

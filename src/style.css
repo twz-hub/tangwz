@@ -46,7 +46,6 @@
     sans-serif;
   --home-font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
 
-  --home-size-display: clamp(2.75rem, 6vw, 4.5rem);
   --home-size-title: clamp(1.15rem, 2vw, 1.5rem);
   --home-size-body: 1rem;
   --home-size-meta: 0.75rem;
@@ -61,20 +60,15 @@
   --home-space-5: 24px;
   --home-space-6: 32px;
   --home-space-7: 48px;
-  --home-space-section: clamp(32px, 5vw, 72px);
 
   --home-ink-strong: rgba(255, 255, 255, 0.96);
   --home-ink: rgba(255, 255, 255, 0.84);
   --home-ink-muted: rgba(255, 255, 255, 0.68);
-  --home-ink-faint: rgba(255, 255, 255, 0.5);
   --home-ink-line: rgba(255, 255, 255, 0.18);
   --home-ink-shadow: rgba(2, 6, 23, 0.58);
 
-  --home-accent: #818cf8;
   --home-accent-soft: #c4b5fd;
-  --home-accent-pink: #f472b6;
   --home-accent-focus: rgba(224, 231, 255, 0.92);
-  --home-accent-gradient: linear-gradient(115deg, #818cf8 0%, #e879f9 52%, #f472b6 100%);
 }
 
 /* Blog-only editorial tokens; independent of the homepage ancestor scope. */

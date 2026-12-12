@@ -52,6 +52,80 @@ const savedToggle = ref<HTMLButtonElement>()
 const postList = ref<HTMLUListElement>()
 const filtersOpen = ref(restored?.filtersOpen ?? false)
 const searchInput = ref<HTMLInputElement>()
+const HISTORY_KEY = 'tangwz:blog-search-history'
+const HISTORY_LIMIT = 6
+const HISTORY_TEXT_LIMIT = 80
+const searchHistory = ref<string[]>([])
+const historySessionOnly = ref(false)
+
+function validHistory(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const text = item.trim()
+    if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
+    if (!result.some(entry => entry.toLowerCase() === text.toLowerCase())) result.push(text)
+    if (result.length === HISTORY_LIMIT) break
+  }
+  return result
+}
+
+function loadSearchHistory(): void {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_KEY)
+    searchHistory.value = raw && raw.length <= 10_000 ? validHistory(JSON.parse(raw)) : []
+  } catch {
+    // 损坏或禁用的存储不阻止当前会话搜索，也不自动覆盖旧内容。
+    historySessionOnly.value = true
+  }
+}
+
+function saveSearchHistory(): void {
+  try {
+    if (searchHistory.value.length) window.localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory.value))
+    else window.localStorage.removeItem(HISTORY_KEY)
+    historySessionOnly.value = false
+  } catch {
+    historySessionOnly.value = true
+  }
+}
+
+function rememberSearch(text: string): void {
+  const entry = validHistory([text])[0]
+  if (!entry) return
+  searchHistory.value = validHistory([entry, ...searchHistory.value])
+  saveSearchHistory()
+}
+
+function selectHistory(text: string): void {
+  search.value = text
+  rememberSearch(text)
+  searchInput.value?.focus()
+}
+
+async function removeHistory(text?: string): Promise<void> {
+  searchHistory.value = text ? searchHistory.value.filter(entry => entry !== text) : []
+  saveSearchHistory()
+  await nextTick()
+  searchInput.value?.focus()
+}
+
+function submitSearch(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229 || !search.value.trim()) return
+  event.preventDefault()
+  rememberSearch(search.value)
+  void syncQuery()
+  void loadMore()
+}
+
+function resetFilters(): void {
+  search.value = ''
+  activeTag.value = ''
+  savedOnly.value = false
+  searchInput.value?.focus()
+}
+
 const filterToggle = ref<HTMLButtonElement>()
 const filterHost = ref<HTMLElement>()
 const sidebar = ref<HTMLElement>()
@@ -190,6 +264,7 @@ async function loadInitial(): Promise<void> {
 }
 
 onMounted(() => {
+  loadSearchHistory()
   mobileQuery = window.matchMedia('(max-width: 900px)')
   syncLayout()
   mobileQuery.addEventListener('change', syncLayout)
@@ -250,14 +325,15 @@ async function loadMore(): Promise<void> {
   }
 }
 
-// 只响应用户筛选／地址变化；posts、hasMore 或 missingSavedSlugs 改变都不能自动续批。
-watch([search, activeTag], () => {
+// 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
+watch(search, scheduleQuery)
+watch(activeTag, () => {
   scheduleQuery()
-  if (shouldSearchMore.value) void loadMore()
+  if (activeTag.value) void loadMore()
 })
 watch(savedOnly, () => {
   void syncQuery()
-  if (shouldSearchMore.value) void loadMore()
+  if (savedOnly.value && savedNotLoaded.value) void loadMore()
 })
 watch(savedSlugs, () => {
   if (savedOnly.value && savedNotLoaded.value) void loadMore()
@@ -379,7 +455,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             type="search"
             placeholder="搜索标题、摘要或标签…"
             aria-label="搜索文章"
-            aria-describedby="blog-discovery-scope"
+            aria-describedby="blog-discovery-scope blog-search-help"
+            @keydown.enter="submitSearch"
           />
           <button
             v-if="search"
@@ -435,8 +512,21 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           aria-label="文章筛选与导航"
           @keydown.esc="escapeMobileFilters"
         >
+          <div class="side-section" aria-labelledby="blog-history-title">
+            <h3 id="blog-history-title" class="side-title">最近搜索</h3>
+            <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
+            <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
+            <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
+            <ul v-else class="history-list">
+              <li v-for="text in searchHistory" :key="text" class="history-row">
+                <button class="tag-chip history-term" type="button" @click="selectHistory(text)">{{ text }}</button>
+                <button class="clear-btn" type="button" :aria-label="`删除搜索记录：${text}`" @click="removeHistory(text)">删除</button>
+              </li>
+            </ul>
+            <button v-if="searchHistory.length" class="clear-btn" type="button" @click="removeHistory()">清空搜索记录</button>
+          </div>
           <div class="side-section">
-            <h3 class="side-title">按标签发现</h3>
+            <h3 class="side-title">已加载标签云</h3>
             <p class="side-empty">标签与数量来自已加载文章{{ hasMore ? '，加载后会继续补充' : '' }}。</p>
             <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">已加载文章暂无标签</p>
             <div class="tag-chips">
@@ -446,6 +536,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 class="tag-chip"
                 :class="{ 'is-active': activeTag === tag.name }"
                 :aria-pressed="activeTag === tag.name"
+                :aria-label="`${tag.name}，已加载 ${tag.count} 篇`"
                 type="button"
                 @click="toggleTag(tag.name)"
               >
@@ -542,13 +633,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <p>{{ errorText }}</p>
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
-            <p v-else-if="filteredPosts.length === 0 && (filtering || savedOnly) && moreResults" class="state" role="status">
-              {{ loadingMore ? '正在查找更多文章…' : '本页已加载范围内没有匹配项；可以继续查找。' }}
-            </p>
-            <EmptyState
-              v-else-if="filteredPosts.length === 0"
-              :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'"
-            />
+            <div v-else-if="filteredPosts.length === 0" class="state">
+              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
+              <p v-if="filtering">试试更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
+              <p v-else-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
+              <p v-else-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
+              <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
+              <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
+              <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
+            </div>
             <ul v-else ref="postList" class="post-list">
               <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
                 class="post-card spotlight" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
@@ -863,6 +956,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 12.5px;
   color: var(--text-dim);
 }
+
+.history-list { list-style: none; display: grid; gap: 4px; }
+.history-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.history-term { flex: 1; min-width: 0; text-align: start; }
+.history-row .clear-btn { flex-shrink: 0; }
 
 .tag-count {
   margin-inline-start: 4px;
