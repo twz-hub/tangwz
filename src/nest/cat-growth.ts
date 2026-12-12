@@ -8,11 +8,19 @@ export interface CatGrowthState {
   readonly care: readonly CatGrowthCare[]
   readonly memoryWon: boolean
 }
+/** Read-only presentation derived from a snapshot, never additional visit progress. */
+export interface CatGrowthCondition {
+  readonly id: 'pet' | 'play' | 'feed'
+  readonly label: string
+  readonly completed: boolean
+  readonly guidance: string
+}
 export interface CatGrowthMilestone {
   readonly id: 'hello' | 'playmate' | 'companion'
   readonly title: string
   readonly description: string
   readonly unlocked: boolean
+  readonly conditions: readonly CatGrowthCondition[]
 }
 export interface CatGrowthVisit {
   getState(): CatGrowthState
@@ -51,11 +59,19 @@ function validState(value: unknown): value is CatGrowthState {
 export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMilestone[] {
   const progress = validState(state) ? state : emptyState()
   const pet = progress.care.includes('cat')
+  const feed = progress.care.includes('feed')
   const play = progress.memoryWon || progress.care.includes('wand') || progress.care.includes('yarn')
+  const condition = (id: CatGrowthCondition['id'], label: string, completed: boolean, guidance: string): CatGrowthCondition =>
+    Object.freeze({ id, label, completed, guidance: completed ? '本次访问已体验。' : guidance })
+  const petCondition = () => condition('pet', '摸摸麦麦', pet, '在场景里摸摸麦麦一次。')
+  const playCondition = () => condition('play', '一起玩', play, '任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌。')
+  const feedCondition = () => condition('feed', '喂食', feed, '在场景里喂食麦麦一次。')
+  const milestone = (id: CatGrowthMilestone['id'], title: string, description: string, unlocked: boolean, conditions: CatGrowthCondition[]) =>
+    Object.freeze({ id, title, description, unlocked, conditions: Object.freeze(conditions) })
   return Object.freeze([
-    Object.freeze({ id: 'hello' as const, title: '初次靠近', description: '在场景里摸摸麦麦。', unlocked: pet }),
-    Object.freeze({ id: 'playmate' as const, title: '一起玩过', description: '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', unlocked: pet && play }),
-    Object.freeze({ id: 'companion' as const, title: '安心相伴', description: '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', unlocked: pet && play && progress.care.includes('feed') }),
+    milestone('hello', '初次靠近', '在场景里摸摸麦麦。', pet, [petCondition()]),
+    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', pet && play, [petCondition(), playCondition()]),
+    milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', pet && play && feed, [petCondition(), playCondition(), feedCondition()]),
   ])
 }
 

@@ -96,7 +96,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
   }
-  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestCatInteractionCards', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner']) {
+  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestCatInteractionCards', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview']) {
     shared[`@/components/${name}.vue`] = { default: { name } }
   }
   function load(source, imports = shared) {

@@ -181,7 +181,7 @@ function fixture() {
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { host.writes.push(args); return true } } },
     '@/components/NestCatInteractionCards.vue': componentModule,
   }
-  for (const name of ['NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestStation', 'NestVisitorNote',
+  for (const name of ['NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview', 'NestStation', 'NestVisitorNote',
     'NestVisitorGreetings', 'NestRoomGrowth', 'NestDecorationShop', 'NestAchievementWall', 'NestCatStatus', 'NestAudioControls',
     'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames', 'NestCatOutfits', 'NestRoomFestivals',
     'NestAchievements', 'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard']) {

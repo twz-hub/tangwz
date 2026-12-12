@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as growth from '../src/nest/cat-growth.ts'
@@ -173,6 +174,34 @@ test('milestones fail closed on corrupt versions, care values, flags and overful
   assert.ok(Object.isFrozen(items) && items.every(Object.isFrozen))
 })
 
+test('each stage derives its fixed real conditions and remaining visit-local guidance', () => {
+  const stages = growth.catGrowthMilestones(fresh())
+  assert.deepEqual(stages.map(stage => [stage.id, stage.conditions.map(({ id, completed }) => [id, completed])]), [
+    ['hello', [['pet', false]]],
+    ['playmate', [['pet', false], ['play', false]]],
+    ['companion', [['pet', false], ['play', false], ['feed', false]]],
+  ])
+  assert.ok(stages.every(stage => Object.isFrozen(stage) && Object.isFrozen(stage.conditions)
+    && stage.conditions.every(Object.isFrozen)))
+  assert.match(stages[1].conditions[1].guidance, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
+  assert.match(stages[0].conditions[0].guidance, /摸摸麦麦一次/)
+  assert.match(stages[2].conditions[2].guidance, /喂食麦麦一次/)
+
+  const yarnWithoutPet = growth.catGrowthMilestones({ version: 1, care: ['yarn'], memoryWon: false })
+  assert.equal(yarnWithoutPet[1].conditions[1].completed, true, 'toy is a genuine play condition')
+  assert.equal(yarnWithoutPet[1].unlocked, false, 'play alone does not skip the pet prerequisite')
+  const petOnly = growth.catGrowthMilestones({ version: 1, care: ['cat'], memoryWon: false })
+  assert.equal(petOnly[0].unlocked, true)
+  assert.equal(petOnly[1].conditions[0].completed, true)
+  assert.equal(petOnly[1].conditions[1].completed, false)
+  assert.match(petOnly[1].conditions[1].guidance, /任选一次/)
+
+  const wonVisit = growth.catGrowthMilestones({ version: 1, care: ['cat', 'feed'], memoryWon: true })
+  assert.deepEqual(wonVisit.map(stage => stage.unlocked), [true, true, true])
+  assert.ok(wonVisit.flatMap(stage => stage.conditions).filter(item => item.completed)
+    .every(item => item.guidance === '本次访问已体验。'))
+})
+
 test('no grinding, decay or history: stress snapshots stay finite and contain only whitelist facts', () => {
   const visit = fullVisit(), accept = visit.beginScene()
   for (let revision = 1; revision <= 10000; revision++) {
@@ -245,6 +274,24 @@ function component(props) {
   return module.exports.default.setup(props, { expose() {} })
 }
 
+const inlineScript = compileScript(descriptor, { id: 'cat-growth-render-test', inlineTemplate: true })
+const inlineCompiled = ts.transpileModule(inlineScript.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  reportDiagnostics: true,
+})
+assert.deepEqual(inlineCompiled.diagnostics, [])
+const inlineModule = { exports: {} }
+vm.runInNewContext(inlineCompiled.outputText, {
+  module: inlineModule,
+  exports: inlineModule.exports,
+  require(id) {
+    if (id === 'vue') return vue
+    if (id === '@/nest/cat-growth') return growth
+    assert.fail(`Unexpected cat growth component dependency ${id}`)
+  },
+})
+const CompiledPanel = inlineModule.exports.default
+
 test('compiled panel is read-only and reacts to parent snapshots without resetting progress', () => {
   const visit = growth.createCatGrowthVisit(), props = vue.reactive({ state: visit.getState(), active: true })
   const panel = component(props)
@@ -262,6 +309,28 @@ test('compiled panel is read-only and reacts to parent snapshots without resetti
   assert.equal(visit.getState(), props.state)
   props.state = null
   assert.equal(panel.current.value, '慢慢认识')
+})
+
+test('compiled Vue template renders read-only condition guidance from visit snapshots', async () => {
+  const visit = fullVisit()
+  const completedSnapshot = visit.getState()
+  const completeHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: completedSnapshot, active: true }))
+  assert.match(completeHtml, /安心相伴体验条件/)
+  assert.match(completeHtml, /摸摸麦麦 · 已完成/)
+  assert.match(completeHtml, /一起玩 · 已完成/)
+  assert.match(completeHtml, /喂食 · 已完成/)
+  assert.doesNotMatch(completeHtml, /还可体验/)
+  assert.equal(visit.getState(), completedSnapshot, 'rendering the panel never changes visit state')
+
+  const emptyVisit = growth.createCatGrowthVisit()
+  const emptyState = emptyVisit.getState()
+  const previewHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: emptyState, active: false }))
+  assert.match(previewHtml, /摸摸麦麦 · 还可体验/)
+  assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
+  assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
+  assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
+  assert.equal(visit.getState(), completedSnapshot)
 })
 
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {

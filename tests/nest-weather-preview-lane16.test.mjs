@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as weather from '../src/nest/offline-weather-preview.ts'
+
+const filename = new URL('../src/components/NestWeatherPreview.vue', import.meta.url)
+const source = readFileSync(filename, 'utf8')
+const { descriptor, errors } = parse(source, { filename: filename.pathname })
+assert.deepEqual(errors, [])
+// Compile the actual SFC template and script together, then mount with Vue's
+// renderer. Trusted events below are explicit Node stand-ins, not browser proof.
+const script = compileScript(descriptor, { id: 'weather-lane16', inlineTemplate: true })
+const compiled = ts.transpileModule(script.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+class TestMouseEvent extends Event {
+  constructor(type = 'click', trusted = true) {
+    super(type, { cancelable: true })
+    if (trusted) Object.defineProperty(this, 'isTrusted', { value: true })
+  }
+}
+const click = () => new TestMouseEvent()
+const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+const renderer = vue.createRenderer({
+  createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
+  setText: (target, text) => { target.text = text },
+  setElementText: (target, text) => { target.children = []; target.text = text },
+  patchProp: (target, key, _previous, value) => { target.props[key] = value },
+  parentNode: target => target.parent,
+  nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
+  remove(target) {
+    if (target.parent) target.parent.children.splice(target.parent.children.indexOf(target), 1)
+    target.parent = null
+  },
+  insert(target, parent, anchor = null) {
+    if (target.parent) target.parent.children.splice(target.parent.children.indexOf(target), 1)
+    const index = anchor ? parent.children.indexOf(anchor) : -1
+    parent.children.splice(index < 0 ? parent.children.length : index, 0, target)
+    target.parent = parent
+  },
+})
+
+function panel(t, initial = {}) {
+  const listeners = new Map()
+  const document = {
+    hidden: false,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) },
+  }
+  const module = { exports: {} }
+  const forbidden = () => { throw new Error('unexpected weather UI side effect') }
+  vm.runInNewContext(compiled, {
+    module, exports: module.exports, MouseEvent: TestMouseEvent, document,
+    Date: forbidden, fetch: forbidden, setTimeout: forbidden, setInterval: forbidden,
+    requestAnimationFrame: forbidden,
+    get localStorage() { return forbidden() }, get sessionStorage() { return forbidden() },
+    require(name) {
+      if (name === 'vue') return vue
+      if (name === '@/nest/offline-weather-preview') return weather
+      throw new Error(`Unexpected import: ${name}`)
+    },
+  })
+  let props = { selected: 'auto', disabled: false, visible: true, ...initial }
+  const events = []
+  const root = node('root')
+  const render = () => renderer.render(vue.h(module.exports.default, {
+    ...props, onSelect: mode => events.push(mode),
+  }), root)
+  render()
+  let disposed = false
+  const unmount = () => { if (!disposed) { renderer.render(null, root); disposed = true } }
+  t.after(unmount)
+  const walk = target => [target, ...target.children.flatMap(walk)]
+  const find = attr => walk(root).find(target => Object.hasOwn(target.props, attr))
+  const option = mode => walk(root).find(target => target.props['data-weather-mode'] === mode)
+  return {
+    root, events, document, listeners, unmount, find, option,
+    update(change) { props = { ...props, ...change }; render() },
+    preview(mode, event = click()) { option(mode).props.onClick(event) },
+    apply(event = click()) { find('data-weather-apply')?.props.onClick(event) },
+    hide() { document.hidden = true; listeners.get('visibilitychange')() },
+    text() { return walk(root).map(target => target.text).join(' ') },
+  }
+}
+const flush = () => vue.nextTick()
+function key(key, extra = {}) {
+  return { key, type: 'keydown', keyCode: 0, isComposing: false, stopped: false, prevented: false,
+    stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...extra }
+}
+
+// Each test below exercises this assignment's code only, without launching the app.
+test('four immutable authored meanings and all current-to-proposed pairs are finite', () => {
+  assert.deepEqual(weather.OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => option.mode), ['auto', 'rain', 'cloud', 'snow'])
+  assert.ok(Object.isFrozen(weather.OFFLINE_WEATHER_PREVIEW_GUIDE))
+  for (const current of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+    assert.ok(Object.isFrozen(current))
+    assert.ok(current.label && current.description)
+    assert.equal(weather.offlineWeatherPreviewGuide(current.mode), current)
+    for (const proposed of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+      const comparison = weather.offlineWeatherPreviewComparison(current.mode, proposed.mode)
+      assert.equal(comparison.current, current)
+      assert.equal(comparison.proposed, proposed)
+      assert.equal(comparison.changed, current !== proposed)
+    }
+  }
+  for (const invalid of ['storm', '', null, undefined, {}, '__proto__']) {
+    assert.equal(weather.offlineWeatherPreviewGuide(invalid), null)
+    assert.equal(weather.offlineWeatherPreviewComparison('auto', invalid), null)
+    assert.equal(weather.offlineWeatherPreviewComparison(invalid, 'rain'), null)
+  }
+})
+
+test('existing controller contract and supplied-date sampling remain unchanged', () => {
+  const date = new Date(2026, 0, 15, 18, 30)
+  const controller = weather.createOfflineWeatherPreviewController()
+  assert.deepEqual(Object.keys(controller), ['getMode', 'setMode', 'reset', 'sample'])
+  const out = controller.sample(date)
+  const before = { ...out, cycle: { ...out.cycle } }
+  const dateTime = date.getTime()
+  for (const mode of ['rain', 'cloud', 'snow']) {
+    controller.setMode(mode)
+    assert.equal(controller.sample(date, out), out)
+    assert.equal(out.kind, mode)
+    assert.equal(out.previewMode, mode)
+    assert.equal(out.season, before.season)
+    assert.deepEqual(out.cycle, before.cycle)
+    assert.equal(date.getTime(), dateTime)
+  }
+  controller.reset()
+  assert.deepEqual(controller.sample(date, out), before)
+})
+
+test('compiled Vue renders four modes and requires a distinct trusted second click to emit only a mode', async t => {
+  const component = panel(t)
+  assert.equal(component.option('auto').props['aria-pressed'], true)
+  assert.match(component.text(), /非实时天气/)
+  assert.match(component.text(), /真实猫作息、庭院时段或窗光采样/)
+  const first = click()
+  component.preview('rain', first)
+  await flush()
+  assert.deepEqual(component.events, [])
+  assert.match(component.text(), /当前 → 拟议：自动 → 细雨/)
+  component.apply(first)
+  component.apply(new TestMouseEvent('click', false))
+  component.apply(new TestMouseEvent('mousedown'))
+  assert.deepEqual(component.events, [])
+  const prevented = click()
+  prevented.preventDefault()
+  component.apply(prevented)
+  assert.deepEqual(component.events, [])
+  const apply = component.find('data-weather-apply').props.onClick
+  apply(click())
+  apply(click())
+  assert.deepEqual(component.events, ['rain'])
+  await flush()
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.equal(component.option('auto').props['aria-pressed'], true, 'parent still owns selection')
+})
+
+test('all modes including return to auto use parent-controlled selection and text-only comparison', async t => {
+  for (const mode of ['auto', 'rain', 'cloud', 'snow']) {
+    const component = panel(t, { selected: mode === 'auto' ? 'snow' : 'auto' })
+    component.preview(mode)
+    await flush()
+    assert.match(component.text(), /当前 → 拟议/)
+    component.apply()
+    assert.deepEqual(component.events, [mode])
+    component.update({ selected: mode })
+    assert.equal(component.option(mode).props['aria-pressed'], true)
+  }
+})
+
+test('untrusted selection and unchanged/invalid modes never produce an application', async t => {
+  const component = panel(t)
+  component.preview('rain', new TestMouseEvent('click', false))
+  await flush()
+  assert.equal(component.find('data-weather-apply'), undefined)
+  component.preview('auto')
+  await flush()
+  assert.equal(component.find('data-weather-apply').props.disabled, true)
+  component.apply()
+  assert.deepEqual(component.events, [])
+  component.update({ selected: 'storm' })
+  component.preview('rain')
+  await flush()
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.match(component.text(), /未知插画模式/)
+})
+
+test('explicit cancellation discards preview without emitting and requires a trusted click', async t => {
+  const component = panel(t)
+  component.preview('snow')
+  await flush()
+  const cancel = component.find('data-weather-cancel').props.onClick
+  cancel(new TestMouseEvent('click', false))
+  await flush()
+  assert.ok(component.find('data-weather-comparison'))
+  cancel(click())
+  await flush()
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.deepEqual(component.events, [])
+})
+
+for (const [name, change, restore] of [
+  ['selected', { selected: 'cloud' }, { selected: 'auto' }],
+  ['disabled', { disabled: true }, { disabled: false }],
+  ['visible', { visible: false }, { visible: true }],
+]) {
+  test(`${name} prop changes synchronously invalidate pending confirmation and do not revive it`, async t => {
+    const component = panel(t)
+    component.preview('rain')
+    await flush()
+    const staleApply = component.find('data-weather-apply').props.onClick
+    component.update(change)
+    staleApply(click())
+    component.update(restore)
+    staleApply(click())
+    await flush()
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.deepEqual(component.events, [])
+    component.preview('snow')
+    await flush()
+    component.apply()
+    assert.deepEqual(component.events, ['snow'])
+  })
+}
+
+test('document hiding clears preview, blocks hidden clicks, and resuming does not revive a proposal', async t => {
+  const component = panel(t)
+  component.preview('rain')
+  await flush()
+  const staleApply = component.find('data-weather-apply').props.onClick
+  component.hide()
+  staleApply(click())
+  component.preview('snow')
+  await flush()
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  staleApply(click())
+  assert.deepEqual(component.events, [])
+})
+
+test('unmount removes listener and rejects retained selection/application callbacks', async t => {
+  const component = panel(t)
+  const select = component.option('snow').props.onClick
+  component.preview('rain')
+  await flush()
+  const apply = component.find('data-weather-apply').props.onClick
+  assert.equal(component.listeners.size, 1)
+  component.unmount()
+  assert.equal(component.listeners.size, 0)
+  select(click())
+  apply(click())
+  assert.deepEqual(component.events, [])
+  assert.equal(component.root.children.length, 0)
+})
+
+test('IME state and keyCode 229 block activation without hijacking native keys or Tab', async t => {
+  const component = panel(t)
+  const section = component.find('data-weather-preview')
+  section.props.onCompositionstart({ stopPropagation() {} })
+  component.preview('rain')
+  await flush()
+  assert.equal(component.find('data-weather-apply'), undefined)
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = key('Enter', extra)
+    section.props.onKeydown(event)
+    assert.equal(event.stopped, true)
+    assert.equal(event.prevented, true)
+  }
+  section.props.onCompositionend({ stopPropagation() {} })
+  component.preview('rain')
+  await flush()
+  for (const tag of ['input', 'textarea', 'select', 'summary', '[contenteditable]']) {
+    const event = key('ArrowDown', { target: { closest: selector => selector.includes(tag) } })
+    section.props.onKeydown(event)
+    assert.equal(event.stopped, true, 'parent menu/scene cannot consume native control keys')
+    assert.equal(event.prevented, false, 'native control keeps its default action')
+  }
+  for (const value of ['Enter', ' ', 'ArrowDown', 'w']) {
+    const event = key(value)
+    section.props.onKeydown(event)
+    assert.equal(event.stopped, true)
+    assert.equal(event.prevented, false, 'button activation is left to native click synthesis')
+  }
+  const tab = key('Tab')
+  section.props.onKeydown(tab)
+  assert.equal(tab.stopped, false)
+  assert.equal(tab.prevented, false)
+  assert.deepEqual(component.events, [])
+})
+
+test('Escape cancels one pending preview, consumes paired keyup, then reaches the parent', async t => {
+  const component = panel(t)
+  const section = component.find('data-weather-preview')
+  const initialEscape = key('Escape')
+  section.props.onKeydown(initialEscape)
+  assert.equal(initialEscape.stopped, false)
+  component.preview('cloud')
+  await flush()
+  const escape = key('Escape')
+  section.props.onKeydown(escape)
+  assert.equal(escape.stopped, true)
+  assert.equal(escape.prevented, true)
+  const keyup = key('Escape', { type: 'keyup' })
+  section.props.onKeyup(keyup)
+  assert.equal(keyup.stopped, true)
+  const nextEscape = key('Escape')
+  section.props.onKeydown(nextEscape)
+  assert.equal(nextEscape.stopped, false)
+  await flush()
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.deepEqual(component.events, [])
+})
+
+test('hiding during composition resets transient IME state and initially disabled/invisible panels reject clicks', async t => {
+  const component = panel(t)
+  component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+  component.hide()
+  component.document.hidden = false
+  component.preview('rain')
+  await flush()
+  component.apply()
+  assert.deepEqual(component.events, ['rain'])
+  const disabled = panel(t, { disabled: true })
+  disabled.preview('rain')
+  await flush()
+  assert.equal(disabled.find('data-weather-apply'), undefined)
+  const invisible = panel(t, { visible: false })
+  assert.equal(invisible.find('data-weather-preview'), undefined)
+})
+
+test('SFC stays text-only, has no scene dependencies or new resources, clocks, network or storage', () => {
+  assert.ok(descriptor.styles.every(style => style.scoped))
+  assert.equal(descriptor.styles.length, 1)
+  assert.doesNotMatch(source, /<img|<svg|<canvas|<video|v-html|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|new Date|Date\.now|setInterval|setTimeout|requestAnimationFrame|from ['"].*(?:scene|three)/)
+  assert.match(source, /emit\('select', mode\)/)
+  assert.match(source, /@click="applyPreview\(\$event\)"/)
+})

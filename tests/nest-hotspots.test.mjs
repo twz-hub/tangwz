@@ -43,7 +43,7 @@ const lazyViewComponents = [
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
-  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner',
+  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview',
 ]
 
 function fixture(t, code = hotspotCode, initial = {}) {

@@ -13,6 +13,7 @@ import NestCatStatus from '@/components/NestCatStatus.vue'
 import NestCatDiaryLane13 from '@/components/NestCatDiaryLane13.vue'
 import NestDecorationPlanner from '@/components/NestDecorationPlanner.vue'
 import NestVisitorActivity from '@/components/NestVisitorActivity.vue'
+import NestWeatherPreview from '@/components/NestWeatherPreview.vue'
 import { ROOM_GROWTH_KEY, parseRoomGrowth, recordRoomGrowthInteraction, serializeRoomGrowth, toggleRoomGrowthDecoration, type RoomGrowthState } from '@/nest/room-growth'
 import { VISITOR_ACHIEVEMENTS_KEY, serializeVisitorAchievements, applyVisitorAchievementEvent, createVisitorAchievementState, loadVisitorAchievements } from '@/nest/visitor-achievements'
 import type { NestCatSound } from '@/nest/nest-audio'
@@ -1322,10 +1323,8 @@ onBeforeUnmount(() => {
               <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'day', label: '日光' }, { value: 'night', label: '夜灯' }] as const)" :key="option.value" type="button" :aria-pressed="roomTimeMode === option.value" @click="changeRoomTime(option.value)">{{ option.label }}</button>
             </div>
             <button type="button" :aria-pressed="weatherLinked && roomTimeMode === 'auto'" :disabled="roomTimeMode !== 'auto'" @click="toggleWeatherLink">季节窗光联动 · 非实时天气</button>
-            <div class="room-time-options" role="group" aria-label="窗外季节插画（仅本次访问）">
-              <span>窗外插画 · 非实时天气</span>
-              <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'rain', label: '细雨' }, { value: 'cloud', label: '云影' }, { value: 'snow', label: '小雪' }] as const)" :key="option.value" type="button" :aria-pressed="weatherPreviewMode === option.value" @click="setWeatherPreview(option.value)">{{ option.label }}</button>
-            </div>
+            <NestWeatherPreview class="room-local-feature" :selected="weatherPreviewMode"
+              :visible="actionsOpen && featureAvailable()" :disabled="!featureAvailable()" @select="setWeatherPreview" />
             <button type="button" :aria-pressed="roomLightDetailEnabled" @click="toggleRoomLightDetail">室内柔光与接触影细节</button>
             <p v-if="actionsOpen && state.catSeasonalActivity" class="room-local-feature seasonal-cat-note">{{ state.catSeasonalActivity.title }}：{{ state.catSeasonalActivity.description }} <span>（访客本地季节小动作）</span></p>
             <template v-if="actionsOpen">

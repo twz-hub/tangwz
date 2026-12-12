@@ -38,6 +38,33 @@ export function decorationLayoutComparison(state: RoomGrowthState, current: unkn
   return { before, after, items, changedCount: items.filter(item => item.changed).length }
 }
 
+/** Read-only adoption checks and complete impacts, including keepsakes not on the wall. */
+export function decorationLayoutChecklist(state: RoomGrowthState, current: FurnitureLayoutId, draft: unknown, disabled = false) {
+  if (!isFurnitureLayoutId(draft)) return null
+  const comparison = decorationLayoutComparison(state, current, draft)
+  const commitId = decorationLayoutCommitId(current, draft, disabled)
+  const items = comparison.before.items.map(item => {
+    const change = comparison.items.find(candidate => candidate.id === item.id)
+    const effect = !item.unlocked ? 'locked' : !item.selected ? 'stored' : change?.changed ? 'moved' : 'unchanged'
+    return {
+      id: item.id, title: item.title,
+      conditionLabel: `${item.unlocked ? '已解锁' : '未解锁'}：需要完成 ${item.required} 种真实物件互动`,
+      effect,
+      effectLabel: effect === 'locked' ? '未解锁，不占位置；采用布局不会解锁或摆放。'
+        : effect === 'stored' ? '已解锁但已收起，不占位置；采用布局不会自动摆放。'
+          : effect === 'moved' ? '已摆放，将移动到预演位置。' : '已摆放，位置不变。',
+      beforeLabel: item.placementLabel,
+      afterLabel: change?.afterLabel ?? item.placementLabel,
+    }
+  })
+  const conditions = [
+    { id: 'layout', met: isFurnitureLayoutId(draft), label: '使用已有安全布局白名单' },
+    { id: 'different', met: draft !== current, label: '预演布局与当前布局不同' },
+    { id: 'available', met: !disabled, label: '当前允许操作装饰' },
+  ]
+  return { items, conditions, commitId, changedCount: comparison.changedCount }
+}
+
 /** Check the current parent selection at activation; a draft cannot unlock or place anything. */
 export function decorationLayoutCommitId(current: FurnitureLayoutId, draft: unknown, disabled = false): FurnitureLayoutId | null {
   return !disabled && isFurnitureLayoutId(draft) && draft !== current ? draft : null

@@ -19,6 +19,12 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
         <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>
         <span class="milestone-description">{{ item.description }}</span>
+        <ul class="condition-list" :aria-label="`${item.title}体验条件`">
+          <li v-for="condition in item.conditions" :key="condition.id" :data-cat-growth-condition="condition.id">
+            <span>{{ condition.label }} · {{ condition.completed ? '已完成' : '还可体验' }}</span>
+            <span class="condition-guidance">{{ condition.guidance }}</span>
+          </li>
+        </ul>
       </li>
     </ol>
     <p v-if="!active">场景暂不可互动，已有体验仍在；恢复后可以继续。</p>
@@ -34,5 +40,8 @@ p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
 ol { display: grid; gap: 10px; margin: 12px 0; padding-inline-start: 22px; }
 li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7; }
 .milestone-title, .milestone-description { display: block; }
-.milestone-description, .growth-privacy { color: #d5d9e0; }
+.milestone-description, .growth-privacy, .condition-guidance { color: #d5d9e0; }
+.condition-list { display: grid; gap: 4px; margin: 5px 0 0; padding-inline-start: 16px; }
+.condition-list li { padding-inline-start: 0; }
+.condition-guidance { display: block; }
 </style>

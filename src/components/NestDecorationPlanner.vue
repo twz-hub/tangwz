@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import {
+  decorationLayoutChecklist,
   decorationLayoutComparison,
   decorationLayoutCommitId,
   decorationLayoutPlan,
@@ -32,6 +33,9 @@ const preview = computed(() => previewLayout.value
   : null)
 const comparison = computed(() => previewLayout.value
   ? decorationLayoutComparison(props.state, props.selectedLayout, previewLayout.value)
+  : null)
+const checklist = computed(() => previewLayout.value
+  ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
   : null)
 const themeLabel = computed(() => decorationThemeLabel(props.theme))
 
@@ -114,12 +118,28 @@ function guardKeyboard(event: KeyboardEvent): void {
     <p class="preview" aria-live="polite" aria-atomic="true">
       {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
-    <ul v-if="comparison?.items.some(item => item.changed)" class="comparison" aria-label="墙饰位置前后对比">
-      <li v-for="item in comparison.items.filter(item => item.changed)" :key="item.id">
-        <strong>{{ item.title }}</strong><span>之前：{{ item.beforeLabel }}</span><span>之后：{{ item.afterLabel }}</span>
-      </li>
-    </ul>
+    <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
+      <h4>采用条件</h4>
+      <ul class="conditions">
+        <li v-for="condition in checklist.conditions" :key="condition.id">
+          <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span>{{ condition.label }}
+        </li>
+      </ul>
+      <p class="impact-summary">{{ checklist.changedCount }} 件已摆放墙饰将移动；其他墙饰按下列状态保持不变或不占位置。</p>
+      <h4>完整影响</h4>
+      <ul class="comparison" aria-label="全部墙饰采用影响">
+        <li v-for="item in checklist.items" :key="item.id" :data-impact="item.effect">
+          <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
+          <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">
+            <span>之前：{{ item.beforeLabel }}</span><span>之后：{{ item.afterLabel }}</span>
+          </template>
+        </li>
+      </ul>
+    </section>
     <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
+    <p v-if="checklist" class="adoption" role="status">
+      {{ checklist.commitId ? '条件满足；点击下方按钮才会采用此布局。' : '当前不满足采用条件；预演不会改变布局。' }}
+    </p>
     <div class="preview-actions">
       <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
         @click="applyPreview($event)">采用预演布局</button>
@@ -159,8 +179,12 @@ button:disabled { color: #d5d9e0; cursor: default; }
 .apply, .cancel { justify-content: center; border-color: #ffffff30; }
 .apply { flex: 1 1 180px; }
 .cancel { flex: 0 0 auto; }
-.guidance, .comparison { margin: 7px 0 0; color: #fff; }
-.comparison { display: grid; gap: 5px; padding: 0; list-style: none; }
+.guidance, .comparison, .checklist { margin: 7px 0 0; color: #fff; }
+.checklist h4 { margin: 8px 0 0; font-size: 12px; }
+.conditions, .comparison { display: grid; gap: 5px; padding: 0; list-style: none; }
+.conditions li { display: flex; gap: 6px; }
+.impact-summary, .adoption { margin: 7px 0 0; color: #fff; }
+
 .comparison li { display: grid; gap: 1px; padding-left: 8px; border-left: 2px solid #ffffff40; }
 .comparison span, .placement { color: #e4e7ec; }
 .decorations { display: grid; gap: 5px; margin: 12px 0 0; padding: 0; list-style: none; }

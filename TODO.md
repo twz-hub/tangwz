@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-12-12 (Asia/Shanghai)
+Status checked: 2026-12-13 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -14,13 +14,21 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 合并定向回归 101/101，0失败/取消/跳过；完整串行 `npm run check` 944/944 Node 测试、0失败/取消/跳过，Worker/Functions 与 Vue 类型、生产构建、92资源引用检查（缺失/孤儿0）及全部既有性能预算通过。构建仅提示本地 `%VITE_API_BASE%` 未设置。性能证据 `output/nest-fourteenth-performance/`：最新构建首包 JS/CSS gzip 67,195/9,041 B，Nest 静态闭包 315,585/19,368 B、Nest chunk 41,051 B、Three 155,078 B；Pages routes 97/100，12条静态路由闭包预算均通过。旧预存 artifact 不能确认为第十三块精确 HEAD 基线，因此不作块间性能差值结论；上述 gzip 是本地估算，不代表线上传输、GPU、FPS或浏览器验收。
 - 验收边界：未运行 Ego/浏览器/实体设备/六机位视觉基线；未部署、改写历史、合并 main、操作 Worker/D1/生产数据/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 与两条受保护 TODO 保持未触碰。用户已授权本地全绿后提交并向 origin/alt 各推一次，推送结果以外部 STATUS 的远端 SHA 核验记录为准；随后停止等评审，不开始第十五块。
 
-### 第十五块 Nest（2026-12-12，本地全量验收通过，待双推）
+### 第十五块 Nest（2026-12-12，已双推并停止等评审）
 - [x] 猫互动五期：只有场景确认收到后才显示固定标签，并仅按既有符合条件的真实互动 revision 记账；不新增进度事件、存储或网络行为。聚焦回归 14/14 已通过。
 - [x] 节日三期：对既有主题做当前→拟议图案的纯文字对照；不新增场景资源、存储、网络或日历判断。聚焦回归 14/14 已通过。
 - [x] 访客成就三期：只读展示由 v1 六项物件标记、记忆胜局和真实照片状态派生的条件清单；不新增 schema、奖励或写入行为。聚焦回归 11/11 已通过。
 - [x] 三条聚焦线均通过，合并聚焦回归 39/39，0失败/跳过/取消：猫互动14/14、节日14/14、成就11/11。最终串行 `npm run check` 退出码0：Node 949/949，类型检查、生产构建、92项资源引用检查（缺失/孤儿0）及所有现有性能预算通过；日志 `output/nest-fifteenth-performance/check-final.log`。本机 Vite 提示 `%VITE_API_BASE%` 未设置，构建成功。此前并发检查窗口已先等待再单独执行，未把其他分支失败计入此轮。
 - [x] 新构建体积估算：首包 JS/CSS gzip 67,200/9,041 B，Nest 静态闭包 316,164/19,460 B，Nest chunk 41,630 B，Three 155,078 B，Pages routes 97/100；均在既有12路由性能预算内。测量 `output/nest-fifteenth-performance/`。第十四块构建 artifact 无法证明精确 HEAD 基线，未报告性能差值；Node gzip 不代表线上传输/GPU/FPS。未做 Ego/浏览器/实体设备验收。
-- [ ] 交付边界：本地全量检查已通过；尚未提交/推送。未部署、操作 Worker/D1/生产数据/Cloudflare、合并 main、触碰 B lane/subhub-worker、执行错误 `0005_auth_rate_limit.sql`，或修改两条受保护 TODO。按用户授权，提交后 origin/alt 各推一次；核实远端 SHA 与干净工作区后更新 STATUS 并停止等评审。
+- [x] 交付边界：本地全量检查通过后提交 `6a3572a4cf6d23e7c06bd1b772ecac28df372287`，origin/alt 各推一次；两端远端 SHA 已核实一致，工作区干净，STATUS 已更新。本块停止等评审。未部署、操作 Worker/D1/生产数据/Cloudflare、合并 main、触碰 B lane/subhub-worker、执行错误 `0005_auth_rate_limit.sql`，或修改两条受保护 TODO。
+
+### 第十六块 Nest（三期，2026-12-13，本地验收进行中）
+- [x] 猫成长三期：从现有本次访问进度派生固定阶段条件与剩余指引；不新增事件、成长记账、持久化或网络。
+- [x] 离线天气三期：固定解释现有自动/雨/云/雪插画语义，显示当前→拟议纯文字预览；可信第二次确认才经既有父级setter应用，隐藏、禁用、props变化及卸载作废预演。不触碰真实时钟、猫作息、庭院时段或窗光采样。
+- [x] 装饰三期：只读完整展示现有墙饰采用条件及已摆放移动/不变、已解锁收起、未解锁影响；沿用原父级setter/白名单，不解锁、不自动摆放。
+- [x] 三线聚焦回归55/55通过；集成新静态面板后，初次全量检查暴露既有NestView harness未注册新增组件，导致49项旧集成测试按预期失败（919/968通过）；补齐五处显式 fixture 注册、未删除/跳过任何测试，受影响Nest集成补验100/100通过。独立只读复审未发现阻塞项。
+- [x] 最终串行 `npm run check` 退出码0：Node 968/968、Worker/Functions与Vue类型、生产构建、92个资源引用缺失/孤儿0及所有既有性能预算通过；日志 `output/nest-sixteenth-performance/check-final.log`，保留初次失败 `check-initial-failed.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。Pages routes 97/100；首包JS/CSS gzip 67,200/9,041 B，Nest静态闭包318,080/19,628 B、Nest chunk 43,544 B、Three 155,078 B，均在既有预算内；报告 `output/nest-sixteenth-performance/summary-final.json`。没有精确重建第十五块HEAD artifact作基线，故不作变化归因；gzip不是线上传输/GPU/FPS指标。
+- [x] 验收边界：未做Ego/浏览器/实体设备/六机位视觉验收；仅改现有 `/nest` 懒加载功能及测试/文档，无新Pages路由、scene资源、存储schema或网络；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`及两条受保护TODO，未合并main、读取secret或改写历史。本地全绿后按授权提交并向origin/alt各推一次，核实双端SHA和干净工作区、更新STATUS并停止等评审。
 
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.

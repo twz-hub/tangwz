@@ -187,6 +187,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
     '@/components/NestDecorationPlanner.vue': { default: {} },
+    '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
@@ -351,10 +352,15 @@ test('NestView exposes all block13 lifecycle bridges in its actual template and 
   assert.match(viewSource, /:state="roomGrowth"/)
   assert.match(viewSource, /:selected-layout="furnitureLayout"/)
   assert.match(viewSource, /:theme="roomFestival"/)
+  assert.match(viewSource, /<NestWeatherPreview/)
+  assert.match(viewSource, /:selected="weatherPreviewMode"/)
+  assert.match(viewSource, /:visible="actionsOpen && featureAvailable\(\)"/)
+  assert.match(viewSource, /:disabled="!featureAvailable\(\)"/)
+  assert.match(viewSource, /@select="setWeatherPreview"/)
   assert.match(viewSource, /setRoomWeatherPreview/)
 })
 
-test('NestView weather preview bridge forwards only the preview mode and preserves room time state', () => {
+test('NestView weather preview bridge forwards only the mode when the feature is available', () => {
   const calls = []
   const scene = {
     setRoomWeatherPreview: mode => calls.push(['preview', mode]),
@@ -372,6 +378,12 @@ test('NestView weather preview bridge forwards only the preview mode and preserv
   assert.equal(state.state.value.gardenLightsOn, gardenLights)
   state.setWeatherPreview('auto')
   assert.deepEqual(calls, [['preview', 'rain'], ['preview', 'auto']])
+  state.actionsOpen.value = false
+  state.setWeatherPreview('cloud')
+  state.actionsOpen.value = true
+  fixture.document.hidden = true
+  state.setWeatherPreview('snow')
+  assert.deepEqual(calls, [['preview', 'rain'], ['preview', 'auto']], 'closed or hidden feature cannot update scene')
 })
 
 test('NestView activity and diary bridges clear visit-local state across close and refresh', () => {

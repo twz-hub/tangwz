@@ -77,6 +77,7 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
     '@/components/NestDecorationPlanner.vue': { default: {} },
+    '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
     '@/components/NestCatInteractionCards.vue': { default: {} },

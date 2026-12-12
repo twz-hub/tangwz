@@ -84,6 +84,28 @@ test('planner derives only existing catalog/layout/theme state and never owns a 
   assert.equal(planner.decorationThemeLabel('winter'), '冬日')
 })
 
+test('adoption checklist covers every catalog item and derives eligibility from the existing allowlist', () => {
+  const mixed = { version: 1, interactions: ['cat', 'tea', 'curtain', 'art'], selected: ['wall-sprig'] }
+  const result = planner.decorationLayoutChecklist(mixed, 'original', 'airy')
+  assert.deepEqual(result.items.map(item => item.id), growth.ROOM_GROWTH_DECORATIONS.map(item => item.id))
+  assert.deepEqual(result.items.map(item => item.effect), ['moved', 'stored', 'locked'])
+  assert.deepEqual(result.items.map(item => item.effectLabel), [
+    '已摆放，将移动到预演位置。',
+    '已解锁但已收起，不占位置；采用布局不会自动摆放。',
+    '未解锁，不占位置；采用布局不会解锁或摆放。',
+  ])
+  assert.equal(result.commitId, 'airy')
+  assert.equal(result.conditions.every(condition => condition.met), true)
+  assert.equal(planner.decorationLayoutChecklist(mixed, 'airy', 'airy').commitId, null)
+  assert.equal(planner.decorationLayoutChecklist(mixed, 'original', 'airy', true).commitId, null)
+  assert.equal(planner.decorationLayoutChecklist(mixed, 'original', '__proto__'), null)
+  const nonePlaced = planner.decorationLayoutChecklist({ ...all(), selected: [] }, 'original', 'airy')
+  assert.deepEqual(nonePlaced.items.map(item => item.effect), ['stored', 'stored', 'stored'])
+  assert.equal(nonePlaced.commitId, 'airy', 'existing layout adoption remains available with no placed keepsakes')
+  const unchanged = planner.decorationLayoutChecklist(mixed, 'original', 'original')
+  assert.equal(unchanged.items[0].effect, 'unchanged')
+})
+
 test('planner toggle delegates live unlock guard and does not alter parent state', () => {
   const state = { ...all(), selected: [] }
   assert.equal(planner.decorationPlanToggleId(state, 'wall-sprig'), 'wall-sprig')
@@ -142,6 +164,65 @@ test('component accepts trusted preview, emits existing ids, and keeps parent st
   lifecycle.cleanup.forEach(callback => callback())
   assert.equal(lifecycle.listeners.has('visibilitychange'), false)
   assert.equal(lifecycle.result.previewLayout.value, null)
+})
+
+test('compiled Vue component renders the complete readonly adoption checklist', async () => {
+  const tree = compileTemplate({
+    source: descriptor.template.content, filename: filename.pathname, id: 'planner-render-test',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(tree.errors, [])
+  const inline = compileScript(descriptor, { id: 'planner-render-test', inlineTemplate: true })
+  const output = ts.transpileModule(inline.content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const module = { exports: {} }
+  vm.runInNewContext(output, {
+    module, exports: module.exports, MouseEvent: TestMouseEvent,
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    require(name) {
+      if (name === 'vue') return vue
+      if (name === '@/nest/decoration-planner') return planner
+      if (name === '@/nest/furniture-editor') return editor
+      assert.fail(`Unexpected decoration planner dependency ${name}`)
+    },
+  })
+  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  const root = node('root')
+  const renderer = vue.createRenderer({
+    createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
+    setText(value, text) { value.text = text }, setElementText(value, text) { value.text = text; value.children = [] },
+    parentNode: value => value.parent,
+    nextSibling(value) { const list = value.parent?.children ?? []; return list[list.indexOf(value) + 1] ?? null },
+    patchProp(value, key, _old, next) { value.props[key] = next },
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value); else parent.children.splice(index, 0, value)
+    },
+    remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
+  })
+  const state = vue.reactive({ version: 1, interactions: ['cat', 'tea', 'curtain', 'art'], selected: ['wall-sprig'] })
+  const events = []
+  const Host = vue.defineComponent({ setup() { return () => vue.h(module.exports.default, {
+    state, selectedLayout: 'original', theme: 'none', onSelectLayout: value => events.push(value),
+  }) } })
+  const app = renderer.createApp(Host)
+  app.mount(root)
+  const allNodes = () => { const result = []; const visit = value => { result.push(value); value.children.forEach(visit) }; visit(root); return result }
+  const textContent = () => allNodes().map(value => value.text).join(' ')
+  const previewButton = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'airy')
+  previewButton.props.onClick(click())
+  await vue.nextTick()
+  assert.match(textContent(), /采用条件/)
+  assert.match(textContent(), /完整影响/)
+  assert.match(textContent(), /一枝墙绿 已解锁.*已摆放，将移动到预演位置/)
+  assert.match(textContent(), /小小置物架 已解锁.*已解锁但已收起，不占位置/)
+  assert.match(textContent(), /柔软挂毯 未解锁.*未解锁，不占位置/)
+  assert.match(textContent(), /点击下方按钮才会采用此布局/)
+  assert.equal(allNodes().filter(value => value.props['data-impact']).length, 3)
+  app.unmount()
 })
 
 test('component keyboard guard isolates room movement while preserving native Tab/Escape and IME safety', () => {
