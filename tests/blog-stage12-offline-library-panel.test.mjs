@@ -47,12 +47,12 @@ test('library is loaded only after explicit user activation and storage is not t
 function mountLibrary(initial = undefined) {
   const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
   const values = new Map(initial === undefined ? [] : [[offline.BLOG_OFFLINE_STORAGE_KEY, initial]])
-  const calls = [], listeners = new Map()
+  const calls = [], storageCalls = [], listeners = new Map()
   let failWrite = false, clock = now, stopped = false
   const storage = {
-    getItem: key => values.get(key) ?? null,
-    setItem(key, value) { if (failWrite) throw new Error('private failure'); values.set(key, value) },
-    removeItem: key => values.delete(key),
+    getItem(key) { storageCalls.push('getItem'); return values.get(key) ?? null },
+    setItem(key, value) { storageCalls.push('setItem'); if (failWrite) throw new Error('private failure'); values.set(key, value) },
+    removeItem(key) { storageCalls.push('removeItem'); return values.delete(key) },
   }
   const helpers = { ...offline }
   for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
@@ -88,7 +88,7 @@ function mountLibrary(initial = undefined) {
   const all = node => [node, ...node.children.flatMap(all)]
   const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
   const button = label => all(root).find(node => node.type === 'button' && text(node) === label)
-  return { origin, now, storage, calls, listeners, text: () => text(root), button,
+  return { origin, now, storage, calls, storageCalls, listeners, text: () => text(root), button,
     click(label) { const node = button(label); assert.ok(node, `Missing button: ${label}`); return node.props.onClick({ currentTarget: node }) },
     nodes: type => all(root).filter(node => node.type === type),
     set clock(value) { clock = value }, set failWrite(value) { failWrite = value },
@@ -228,6 +228,47 @@ test('validity summary disappears on invalid storage rather than presenting zero
     assert.doesNotMatch(h.text(), /有效期内 \d+ 篇 · 已过期 \d+ 篇/)
     assert.equal(h.button('清理过期副本').props.disabled, true)
     assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), '{')
+  } finally { h.stop() }
+})
+
+test('cancelling clear restores focus to its toggle without reading, writing or changing the snapshot', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    const toggle = h.button('清空本机阅读库')
+    h.storageCalls.length = 0
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.equal(toggle.props['aria-expanded'], true)
+    const group = h.nodes('div').find(node => node.props.role === 'group')
+    assert.equal(group.props.id, toggle.props['aria-controls'])
+    const cancel = h.button('取消清空')
+    cancel.focus()
+    await h.click('取消清空'); await vue.nextTick()
+    assert.equal(h.button('取消清空'), undefined)
+    assert.equal(toggle.props['aria-expanded'], false)
+    assert.equal(toggle.focused, 1, 'focus returns to the persistent disclosure control')
+    assert.equal(h.button('刷新本机列表').focused, 0)
+    assert.deepEqual(h.storageCalls, [], 'opening and cancelling confirmation never accesses storage')
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    assert.match(h.text(), /有效期内 1 篇 · 已过期 0 篇/)
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'), 'confirmation can be reopened after cancellation')
+  } finally { h.stop() }
+})
+
+test('cancelling clear does not focus a detached control when the panel unmounts before the next tick', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const toggle = h.button('清空本机阅读库')
+    h.storageCalls.length = 0
+    const pending = h.click('取消清空')
+    h.stop()
+    await pending; await vue.nextTick()
+    assert.equal(toggle.focused, 0)
+    assert.deepEqual(h.storageCalls, [])
+    assert.equal(h.listeners.size, 0)
   } finally { h.stop() }
 })
 

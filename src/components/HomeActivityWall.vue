@@ -102,7 +102,7 @@ function dateLabel(timestamp: number): string {
       </label>
       <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
     </div>
-    <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。</p>
+    <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。{{ months.length ? `本次可选月份：${months.join('、')}。` : '' }}</p>
     <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>

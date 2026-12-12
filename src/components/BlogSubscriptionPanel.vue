@@ -268,7 +268,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
       <div v-if="opmlOpen" :id="`${id}-opml-preview`" class="blog-subscription-panel__opml">
         <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
         <template v-if="opmlPreview">
-          <button type="button" :disabled="copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
+          <button type="button" :disabled="copying || copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
           <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，聚焦或点击全选）</label>
           <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
         </template>
@@ -279,7 +279,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
     <div v-if="copyFailed || (copyOpmlFailed && opmlOpen) || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
-      <button v-if="copyOpmlFailed && opmlOpen" type="button" :disabled="copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
+      <button v-if="copyOpmlFailed && opmlOpen" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
       <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
     </div>
   </section>

@@ -553,6 +553,48 @@ test('stale focus events cannot select address or OPML fields after collapse, re
   assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length, 0)
 })
 
+for (const failed of [false, true]) {
+  test(`OPML copy controls wait for a pending address copy and recover after ${failed ? 'failure' : 'success'}`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, realHelper: true }
+    const h = mount(t, options)
+    if (failed) await h.choose('atom')
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    options.clipboard = { promise: Promise.reject(new Error('denied')) }
+    await h.fire(h.button('复制 OPML 文本'))
+    assert.ok(h.button('重试复制 OPML 文本'))
+    const pending = deferred()
+    options.clipboard = pending
+    try {
+      h.invoke(h.button('复制订阅地址'))
+      await vue.nextTick()
+      assert.equal(h.button('复制 OPML 文本').props.disabled, true)
+      assert.equal(h.button('重试复制 OPML 文本').props.disabled, true)
+      assert.equal(h.all('select')[0].props.disabled, true)
+      const before = h.status()
+      await h.fire(h.all('textarea')[0], 'onFocus')
+      await h.fire(h.all('textarea')[0])
+      assert.equal(h.selections, 2, 'manual keyboard and pointer selection remain available')
+      assert.equal(h.status(), before)
+      assert.equal(h.calls.copies.length, 2, 'selecting text does not start a competing clipboard write')
+      failed ? pending.reject(new Error('denied')) : pending.resolve()
+      await h.settle()
+      assert.equal(h.button('复制 OPML 文本').props.disabled, false)
+      assert.equal(h.button('重试复制 OPML 文本').props.disabled, false)
+      assert.match(h.status(), failed ? /自动复制未成功.*手动复制/ : /地址已复制.*无法确认是否订阅成功/)
+      delete options.clipboard
+      await h.fire(h.button('重试复制 OPML 文本'))
+      assert.equal(h.calls.copies.length, 3)
+      assert.equal(h.calls.copies[2], h.all('textarea')[0].value)
+      assert.match(h.status(), /OPML 文本已复制.*不代表订阅已添加/)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
   assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)

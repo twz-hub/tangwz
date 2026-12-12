@@ -20,7 +20,7 @@ const source = readFileSync(new URL('../src/components/BlogSeriesNavigation.vue'
 const compiled = compileScript(parse(source).descriptor, { id: 'stage13-series-directory', inlineTemplate: true }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function mount(t, initial = {}) {
+function mount(t, initial = {}, instances = 1) {
   const module = { exports: {} }
   vm.runInNewContext(code, {
     module, exports: module.exports,
@@ -45,7 +45,7 @@ function mount(t, initial = {}) {
     insert(node, parent, anchor = null) { remove(node); node.parent = parent; parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node) },
     remove, patchProp(node, key, _old, value) { if (key === 'value') node.value = value ?? ''; if (value === null || value === undefined) delete node.props[key]; else node.props[key] = value },
   })
-  const app = renderer.createApp({ render: () => vue.h(component, props) })
+  const app = renderer.createApp({ render: () => Array.from({ length: instances }, () => vue.h(component, props)) })
   const root = new Node('root')
   app.mount(root)
   t.after(() => app.unmount())
@@ -130,6 +130,55 @@ test('picker counts react to loaded summaries and partial failures without imply
   await vue.nextTick()
   assert.equal(h.all('select')[0].value, '系列:gamma')
   assert.deepEqual(h.all('option').map(h.text), ['gamma · 已加载 1 项'])
+})
+
+test('native picker describes its partial loaded directory and ordering across updates', async t => {
+  const h = mount(t, { tags: '系列:alpha,系列：beta', loading: true })
+  const select = h.all('select')[0]
+  const scope = h.all('p').find(item => item.props.class === 'series-scope')
+  assert.ok(scope.props.id, 'the existing explanation has an instance-specific target')
+  assert.equal(select.props['aria-describedby'], scope.props.id)
+  assert.match(h.text(scope), /仅含当前文章与已加载文章，不代表完整系列/)
+  assert.match(h.text(scope), /日期顺序不代表编辑章节顺序/)
+  assert.equal(select.props['aria-label'], undefined, 'the native associated label is not overridden')
+
+  select.value = '系列：beta'
+  select.props.onChange({ target: select })
+  h.props.posts = [{ slug: 'beta', title: 'Beta entry', tags: '系列：beta', created_at: 1000 }]
+  h.props.loading = false
+  h.props.error = true
+  await vue.nextTick()
+  const updatedScope = h.all('p').find(item => item.props.id === select.props['aria-describedby'])
+  assert.ok(updatedScope, 'switching series and partial failure retain a live description target')
+  assert.match(h.text(updatedScope), /不会推断未加载文章或完整篇数/)
+  assert.deepEqual(JSON.parse(JSON.stringify(h.all('a').find(item => item.props.to?.query).props.to)), {
+    path: '/blog', query: { collection: '系列：beta' },
+  })
+  assert.deepEqual(h.all('a', h.all('ol')[0]).map(item => item.props.to.params.slug), ['beta'])
+
+  h.props.tags = '普通标签'
+  await vue.nextTick()
+  assert.equal(h.all('select').length, 0)
+  assert.equal(h.all('p').some(item => item.props.id === scope.props.id), false)
+  h.props.tags = '系列:gamma'
+  h.props.loading = true
+  await vue.nextTick()
+  const restoredSelect = h.all('select')[0]
+  assert.ok(h.all('p').some(item => item.props.id === restoredSelect.props['aria-describedby']),
+    'the description returns with the picker even while summaries are loading')
+})
+
+test('each series picker references only its own explanation when instances share a page', t => {
+  const h = mount(t, {}, 2)
+  const selects = h.all('select')
+  const scopes = h.all('p').filter(item => item.props.class === 'series-scope')
+  assert.equal(selects.length, 2)
+  assert.ok(scopes.every(scope => scope.props.id))
+  assert.equal(new Set(scopes.map(scope => scope.props.id)).size, 2)
+  selects.forEach((select, index) => {
+    assert.equal(select.props['aria-describedby'], scopes[index].props.id)
+    assert.equal(h.all('label')[index].props.for, select.props.id)
+  })
 })
 
 test('picker count observes the existing twelve-summary window rather than all supplied summaries', t => {

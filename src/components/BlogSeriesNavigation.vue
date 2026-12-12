@@ -16,6 +16,7 @@ const props = defineProps<{
 
 const titleId = useId()
 const selectId = useId()
+const scopeId = useId()
 const selectedTag = ref('')
 const current = computed<BlogSeriesCurrentPost>(() => ({
   slug: props.slug,
@@ -62,12 +63,12 @@ function selectSeries(event: Event): void {
         <template v-if="groups.length">
           <label class="series-picker" :for="selectId">
             选择系列
-            <select :id="selectId" :value="selectedGroup?.tag ?? ''" @change="selectSeries">
+            <select :id="selectId" :aria-describedby="scopeId" :value="selectedGroup?.tag ?? ''" @change="selectSeries">
               <option v-for="group in groups" :key="group.tag" :value="group.tag">{{ group.label }} · 已加载 {{ group.posts.length }} 项</option>
             </select>
           </label>
           <template v-if="selectedGroup">
-            <p class="series-scope">{{ selectedGroup.scopeLabel }}。{{ selectedGroup.orderLabel }}；日期顺序不代表编辑章节顺序。不会推断未加载文章或完整篇数。</p>
+            <p :id="scopeId" class="series-scope">{{ selectedGroup.scopeLabel }}。{{ selectedGroup.orderLabel }}；日期顺序不代表编辑章节顺序。不会推断未加载文章或完整篇数。</p>
             <p v-if="selectedPosition" class="series-position" role="status">当前文章位于本系列已加载目录第 {{ selectedPosition.current }} / {{ selectedPosition.total }} 项；按发布日期排序，不代表章节顺序或完整系列进度。</p>
             <nav v-if="selectedPosition" class="series-adjacent" aria-label="本系列已加载目录相邻文章">
               <RouterLink v-if="selectedPosition.previous" class="series-link series-step" :to="selectedPosition.previous.to">

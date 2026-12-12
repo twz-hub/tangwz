@@ -170,6 +170,58 @@ test('snapshot type counts follow supplied cards rather than article request sta
   } finally { h.unmount() }
 })
 
+test('month help lists only months represented by valid unique items in the bounded snapshot', async () => {
+  const date = month => new Date(2026, month - 1, 15, 12).getTime()
+  const h = mount({
+    posts: [post('one', 'tangwz', date(2)), post('one', 'tangwz', date(3)), post('bad', 'unknown', date(4)), post('outside', 'tangwz', date(5))],
+    moments: [moment(1, 'lixq', date(1)), moment(2, 'tangwz', date(2)), moment(3, 'lixq', date(6))],
+  })
+  const input = () => h.searchInputs().find(item => item.props.type === 'month')
+  const help = () => h.nodes().find(item => item.props.id === input().props['aria-describedby'])
+  const counts = () => h.selects()[0].children.filter(item => item.tag === 'option').map(text)
+  try {
+    assert.match(text(help()), /本次可选月份：2026-02、2026-01。/)
+    assert.doesNotMatch(text(help()), /2026-0[3-6]/)
+    const initialHelp = text(help())
+    const initialCounts = counts()
+    await h.select(0, 'posts')
+    await h.select(1, 'tangwz')
+    await h.select(2, 'oldest')
+    input().props.onChange({ target: { value: '2026-02' } })
+    h.searchInputs()[0].props.onInput({ target: { value: 'no matching snippet' } })
+    await vue.nextTick()
+    assert.equal(h.cards().length, 0)
+    assert.equal(text(help()), initialHelp, 'available months describe the snapshot, not the current matches')
+    assert.deepEqual(counts(), initialCounts)
+    await h.clear()
+    assert.equal(h.cards().length, 3)
+    assert.equal(text(help()), initialHelp)
+  } finally { h.unmount() }
+})
+
+test('month help follows supplied snapshot changes and omits the list for an empty snapshot', async () => {
+  const date = month => new Date(2026, month - 1, 15, 12).getTime()
+  const h = mount({ posts: [], moments: [], postsStatus: 'loading' })
+  const help = () => {
+    const input = h.searchInputs().find(item => item.props.type === 'month')
+    return h.nodes().find(item => item.props.id === input.props['aria-describedby'])
+  }
+  try {
+    assert.doesNotMatch(text(help()), /本次可选月份/)
+    assert.match(text(help()), /不会补载历史/)
+    await h.update({ posts: [post('late', 'tangwz', date(7))], postsStatus: 'ready' })
+    assert.match(text(help()), /本次可选月份：2026-07。/)
+    await h.update({ postsStatus: 'error' })
+    assert.match(text(help()), /本次可选月份：2026-07。/)
+    await h.update({ posts: [], moments: [moment(9, 'lixq', date(8))] })
+    assert.match(text(help()), /本次可选月份：2026-08。/)
+    assert.doesNotMatch(text(help()), /2026-07/)
+    await h.update({ moments: [], postsStatus: 'empty' })
+    assert.doesNotMatch(text(help()), /本次可选月份/)
+    assert.equal(h.cards().length, 0)
+  } finally { h.unmount() }
+})
+
 test('native select interactions combine type and author and clear an intentionally empty combination', async () => {
   const h = mount({ posts: [post('first'), post('second', 'lixq')], moments: [moment(1)] })
   try {
