@@ -441,6 +441,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const catalogNode = () => allNodes().find(value => value.props['data-decoration-layout-catalog'] !== undefined)
   const catalogRows = () => allNodes().filter(value => value.props['data-decoration-layout-option'] !== undefined)
   const applyButton = () => allNodes().find(value => value.props['data-decoration-plan-apply'] !== undefined)
+  const readinessSeen = new Set()
   const verifyCatalog = () => {
     assert.equal(catalogNode().type, 'details')
     assert.equal(catalogNode().children[0].type, 'summary')
@@ -485,7 +486,13 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(conditionsDetail.props['data-decoration-layout-conditions'], expected[index].id)
       assert.equal(conditionsDetail.props.onToggle, undefined)
       assert.equal(conditionsDetail.props.onClick, undefined)
-      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：采用条件（只读）`)
+      const readiness = expected[index].current ? '当前布局，无需重复采用'
+        : expected[index].commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足'
+      readinessSeen.add(readiness)
+      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 查看采用条件（只读）`)
+      assert.doesNotMatch(conditionsDetail.children[0].text, /已经采用|场景已接受|已完成/)
+      assert.equal(conditionsDetail.props.onKeydown, undefined)
+      assert.equal(conditionsDetail.props.onKeyup, undefined)
       assert.equal(conditionsDetail.children[0].props.onClick, undefined)
       assert.equal(conditionsDetail.children[0].props.onKeydown, undefined)
       assert.equal(conditionsDetail.children[1].props['aria-label'], `${expected[index].label}的采用条件`)
@@ -576,6 +583,9 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     }
   }
   assert.equal(renderedCombinations, 432, 'all three candidates rendered in every state/current/disabled combination')
+  assert.deepEqual([...readinessSeen].sort(), [
+    '当前布局，无需重复采用', '布局条件满足，仍需有效预演与确认', '布局条件未满足',
+  ].sort(), 'compact summaries cover current, eligible and disabled states without claiming application')
   for (const current of ['__proto__', 'constructor', 'airy\0', '']) {
     props.selectedLayout = current
     await vue.nextTick()

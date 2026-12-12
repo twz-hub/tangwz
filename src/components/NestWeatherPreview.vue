@@ -139,9 +139,10 @@ function guardKeyboard(event: KeyboardEvent): void {
       <summary>选择前查看四种插画对照</summary>
       <template v-if="catalog">
         <p>当前：{{ catalog.current.label }}。{{ catalog.current.description }}</p>
-        <div v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"
+        <details v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"
           :data-weather-catalog-changed="option.changed" :data-weather-catalog-eligible="option.panelEligible">
-          <p>{{ option.label }}{{ option.changed ? '' : '（当前）' }}：{{ option.description }}</p>
+          <summary data-weather-candidate-label>{{ option.label }}{{ option.changed ? '' : '（当前）' }} · {{ option.changed ? '候选不同' : '无需切换' }} · {{ option.panelEligible ? '面板具备资格' : '面板暂无资格' }} · 目录待满足 {{ option.unmetConditions.length }} 项</summary>
+          <p>{{ option.label }}：{{ option.description }}</p>
           <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。</p>
           <p data-weather-catalog-summary>{{ option.summary }}</p>
           <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet>
@@ -151,7 +152,7 @@ function guardKeyboard(event: KeyboardEvent): void {
           <ul>
             <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
           </ul>
-        </div>
+        </details>
       </template>
       <p v-else>当前插画模式无效，无法对照或预演。</p>
       <p>以下未满足项仅按目录自身未创建预演列出，不代替实际预演状态；面板资格不代表场景已接受。展开不会选择、预演或应用；切换仍需可信点击选择后再单独确认，确认必须是另一次可信点击，且预演仍有效、可用并与当前模式不同，才由原父级校验并请求切换。</p>

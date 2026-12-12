@@ -146,7 +146,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             </ul>
           </details>
           <details class="current-summary" :data-decoration-layout-conditions="option.id">
-            <summary>{{ option.label }}：采用条件（只读）</summary>
+            <summary>{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 查看采用条件（只读）</summary>
             <ul :aria-label="`${option.label}的采用条件`">
               <li v-for="condition in option.conditions" :key="condition.id" :data-layout-condition="condition.id">
                 <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span><span>{{ condition.label }}</span>

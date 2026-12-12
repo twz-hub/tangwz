@@ -84,7 +84,7 @@ function panel(t, initial = {}) {
     preview(mode, event = click()) { option(mode).props.onClick(event) },
     apply(event = click()) { find('data-weather-apply')?.props.onClick(event) },
     hide() { document.hidden = true; listeners.get('visibilitychange')() },
-    catalogOptions() { return walk(find('data-weather-catalog')).filter(target => Object.hasOwn(target.props, 'data-weather-catalog-mode')) },
+    catalogOptions() { const catalog = find('data-weather-catalog'); return catalog ? walk(catalog).filter(target => Object.hasOwn(target.props, 'data-weather-catalog-mode')) : [] },
     text(target = root) { return walk(target).map(target => target.text).join(' ') },
   }
 }
@@ -194,6 +194,131 @@ test('native preselection disclosure lists all authored modes against current pa
   }
 })
 
+// The host renderer does not implement browser disclosure layout. This projection
+// follows native closed-details semantics to inspect the initially visible copy.
+function disclosedText(target) {
+  const children = target.type === 'details' && !target.props.open
+    ? target.children.filter(child => child.type === 'summary') : target.children
+  return [target.text, ...children.map(disclosedText)].join(' ')
+}
+function candidateLabel(component, row) {
+  return component.text(row.children.find(child => child.type === 'summary'))
+}
+function assertCandidateLabel(component, row, model) {
+  assert.equal(candidateLabel(component, row),
+    `${model.label}${model.changed ? '' : '（当前）'} · ${model.changed ? '候选不同' : '无需切换'} · ${model.panelEligible ? '面板具备资格' : '面板暂无资格'} · 目录待满足 ${model.unmetConditions.length} 项`)
+}
+
+for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+  test(`${selected}: nested native candidate disclosures stay closed, reactive and read-only across panel states`, async t => {
+    const component = panel(t, { selected })
+    const assertRows = (eligible, reason = '') => {
+      const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+      const catalog = component.find('data-weather-catalog')
+      const rows = component.catalogOptions()
+      assert.equal(rows.length, 4)
+      for (const [index, row] of rows.entries()) {
+        const option = model.options[index]
+        assert.equal(row.type, 'details')
+        assert.equal(row.props.open, undefined, 'each candidate starts closed without a binding')
+        assert.equal(row.props.onToggle, undefined)
+        assert.equal(row.props.onClick, undefined)
+        const summary = row.children.find(child => child.type === 'summary')
+        assert.ok(summary)
+        assert.equal(summary.props.onClick, undefined)
+        assert.equal(summary.props.onKeydown, undefined)
+        assertCandidateLabel(component, row, option)
+        const compact = disclosedText(row)
+        assert.ok(compact.includes(option.label))
+        assert.ok(!compact.includes(option.description))
+        assert.ok(!compact.includes('当前 → 候选'))
+        assert.ok(!compact.includes(option.summary))
+        assert.ok(!compact.includes('尚未满足：'))
+        assert.ok(!compact.includes(option.effects[0].text))
+        assert.ok(component.text(row).includes(option.summary))
+        for (const unmet of option.unmetConditions) assert.ok(component.text(row).includes(unmet.text))
+        for (const effect of option.effects) assert.ok(component.text(row).includes(effect.text))
+        const pressed = weather.OFFLINE_WEATHER_PREVIEW_MODES.map(mode => component.option(mode).props['aria-pressed'])
+        for (const open of [true, false, true]) {
+          row.props.open = open // host stand-in for a native toggle, not a Vue handler
+          catalog.props.open = true
+          component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+          assertCandidateLabel(component, row, option)
+          assert.equal(component.find('data-weather-comparison'), undefined)
+          assert.equal(component.find('data-weather-apply'), undefined)
+          assert.deepEqual(component.events, [])
+          assert.deepEqual(weather.OFFLINE_WEATHER_PREVIEW_MODES.map(mode => component.option(mode).props['aria-pressed']), pressed)
+          if (open) assert.ok(disclosedText(row).includes(option.description))
+        }
+        delete row.props.open
+      }
+      delete catalog.props.open
+    }
+    assert.equal(component.find('data-weather-catalog').props.open, undefined)
+    assertRows(true)
+    component.update({ disabled: true })
+    await flush()
+    assertRows(false, '面板禁用')
+    component.update({ disabled: false })
+    await flush()
+    component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+    await flush()
+    assertRows(false, '输入法组合中')
+    component.preview(selected === 'rain' ? 'snow' : 'rain')
+    await flush()
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    component.find('data-weather-preview').props.onCompositionend({ stopPropagation() {} })
+    await flush()
+    assertRows(true)
+    component.hide()
+    await flush()
+    assertRows(false, '页面后台')
+    component.document.hidden = false
+    component.listeners.get('visibilitychange')()
+    await flush()
+    assertRows(true)
+    component.update({ visible: false })
+    await flush()
+    assert.equal(component.find('data-weather-catalog'), undefined)
+    assert.deepEqual(component.catalogOptions(), [])
+    component.update({ visible: true })
+    await flush()
+    assert.equal(component.find('data-weather-catalog').props.open, undefined)
+    assertRows(true)
+  })
+}
+
+test('opening individual candidate details never changes a pending preview or supplies a second confirmation', async t => {
+  const component = panel(t, { selected: 'cloud' })
+  const first = click()
+  component.preview('rain', first)
+  await flush()
+  const pending = component.text(component.find('data-weather-comparison'))
+  const apply = component.find('data-weather-apply').props.onClick
+  for (const row of component.catalogOptions()) {
+    for (const open of [true, false]) {
+      row.props.open = open
+      component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+      await flush()
+      assert.equal(component.text(component.find('data-weather-comparison')), pending)
+      assert.equal(component.find('data-weather-apply').props.onClick, apply)
+      assert.equal(component.option('cloud').props['aria-pressed'], true)
+      assert.deepEqual(component.events, [])
+    }
+  }
+  component.apply(first)
+  assert.deepEqual(component.events, [], 'native browsing cannot replace the original selection event')
+  component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+  await flush()
+  apply(click())
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  component.find('data-weather-preview').props.onCompositionend({ stopPropagation() {} })
+  await flush()
+  apply(click())
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.deepEqual(component.events, [], 'ending composition cannot replay the old preview')
+})
+
 test('catalog renderer derives unmet explanations reactively and browsing remains read-only', async t => {
   const component = panel(t, { selected: 'auto' })
   const rows = () => component.catalogOptions()
@@ -278,6 +403,7 @@ test('catalog reacts to all parent modes without selecting and retains the origi
     const model = weather.offlineWeatherPreviewCatalog(selected)
     const rows = component.catalogOptions()
     assert.deepEqual(rows.map(row => row.props['data-weather-catalog-changed']), model.options.map(option => option.changed))
+    for (const [index, row] of rows.entries()) assertCandidateLabel(component, row, model.options[index])
     assert.equal(component.option(selected).props['aria-pressed'], true)
     assert.equal(component.find('data-weather-comparison'), undefined)
     assert.equal(component.find('data-weather-apply'), undefined)

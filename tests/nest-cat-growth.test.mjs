@@ -541,7 +541,7 @@ test('rendered next-stage details show only missing conditions or an honest done
   }
 })
 
-test('rendered milestone summaries show satisfied and missing unique conditions inline, including inactive and done states', async () => {
+test('rendered milestone details retain satisfied and missing unique conditions, including inactive and done states', async () => {
   for (const [state, expected] of [
     [fresh(), [[0, '暂无', 1, '摸摸麦麦'], [0, '暂无', 2, '摸摸麦麦、一起玩'], [0, '暂无', 3, '摸摸麦麦、一起玩、喂食']]],
     [{ ...fresh(), care: ['feed', 'yarn'] }, [[0, '暂无', 1, '摸摸麦麦'], [1, '一起玩', 1, '摸摸麦麦'], [2, '一起玩、喂食', 1, '摸摸麦麦']]],
@@ -840,7 +840,15 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
         assert.deepEqual(comparisons.map(target => target.props['data-cat-growth-comparison']), ids)
         for (const [stageIndex, comparison] of comparisons.entries()) {
           assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
-          assert.equal(comparison.children.find(target => target.type === 'summary')?.text, '逐项对照条件（体验顺序不限）')
+          const satisfied = requirements[stageIndex].filter(id => done[id]).length
+          assert.equal(text(comparison.children.find(target => target.type === 'summary')),
+            `已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+          const remaining = all(comparison).filter(target => target.props['data-cat-growth-remaining'] === ids[stageIndex])
+          assert.equal(remaining.length, 1, 'verbose remaining guidance stays inside its own disclosure')
+          const missing = requirements[stageIndex].filter(id => !done[id])
+          if (missing.length) {
+            assert.match(text(remaining[0]), new RegExp(`${active ? '还可体验' : '恢复场景后还可体验'} ${missing.length} 项：${missing.map(id => labels[id]).join('、')}`))
+          } else assert.match(text(remaining[0]), /没有待补条件，无需重复体验/)
           const conditions = all(comparison).filter(target => 'data-cat-growth-condition' in target.props)
           assert.deepEqual(conditions.map(target => target.props['data-cat-growth-condition']), requirements[stageIndex])
           for (const condition of conditions) {
@@ -880,8 +888,15 @@ test('all-stage comparison disclosures are closed initially and browsing preserv
   try {
     const comparisons = all(root).filter(target => 'data-cat-growth-comparison' in target.props)
     assert.equal(comparisons.length, 3)
-    for (const comparison of comparisons) {
+    for (const [index, comparison] of comparisons.entries()) {
       assert.equal(comparison.props.open, undefined, 'keep detailed explanations out of the compact default list')
+      const stage = growth.catGrowthMilestones(snapshot)[index]
+      const summary = comparison.children.find(target => target.type === 'summary')
+      assert.equal(summary.text, `已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
+      assert.deepEqual(comparison.parent.children.filter(target => !target.type.startsWith('#')).map(target => target.type),
+        ['span', 'details'], 'only the stage title and compact disclosure remain outside the closed content')
+      assert.equal(comparison.children.some(target => target.props.class === 'milestone-description'), true)
+      assert.equal(comparison.children.some(target => target.props['data-cat-growth-remaining'] === stage.id), true)
       comparison.props.open = true
       await vue.nextTick()
       comparison.props.open = false
@@ -896,6 +911,83 @@ test('all-stage comparison disclosures are closed initially and browsing preserv
     assert.equal(visit.getState().memoryWon, false, 'no compulsory game')
   } finally {
     app.unmount()
+  }
+})
+
+test('mounted compact stage counts reset with the parent visit and browsing never accesses storage or network', async () => {
+  const names = ['localStorage', 'sessionStorage', 'fetch']
+  const previous = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name))
+  const accesses = []
+  const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+  const props = vue.shallowReactive({ state: visit.getState(), active: true })
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const comparisons = () => all(root).filter(target => 'data-cat-growth-comparison' in target.props)
+  const assertCounts = expected => {
+    assert.deepEqual(comparisons().map(target => text(target.children.find(child => child.type === 'summary'))),
+      expected.map((count, index) => `已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`))
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.ok(!app._instance.subTree.component.emitted)
+  }
+  try {
+    for (const name of names) Object.defineProperty(globalThis, name, { configurable: true, get() {
+      accesses.push(name)
+      throw Error(`read-only panel must not access ${name}`)
+    } })
+    app.mount(root)
+    assertCounts([0, 0, 0])
+    assert.ok(comparisons().every(target => target.props.open === undefined))
+    // Multiple real play alternatives still contribute just one unique condition.
+    accept(completed('yarn', 1))
+    accept(completed('wand', 2))
+    visit.recordMemoryWin('memory')
+    props.state = visit.getState()
+    await vue.nextTick()
+    assertCounts([0, 1, 1])
+    accept(completed('feed', 3))
+    props.state = visit.getState()
+    props.active = false
+    await vue.nextTick()
+    assertCounts([0, 1, 2])
+    const paused = visit.getState()
+    for (const comparison of comparisons()) {
+      assert.match(text(comparison), /恢复场景后还可体验 1 项：摸摸麦麦/)
+      comparison.props.open = true
+      await vue.nextTick()
+      comparison.props.open = false
+      await vue.nextTick()
+    }
+    assert.equal(visit.getState(), paused, 'disclosure browsing does not change inactive visit progress')
+    props.active = true
+    await vue.nextTick()
+    assertCounts([0, 1, 2])
+    assert.doesNotMatch(text(root), /恢复场景后还可体验/)
+    accept(completed('cat', 4))
+    props.state = visit.getState()
+    await vue.nextTick()
+    assertCounts([1, 2, 3])
+    assert.ok(comparisons().every(target => /没有待补条件，无需重复体验/.test(text(target))))
+    assert.match(text(root), /本次阶段已全部体验/)
+    assert.equal(all(root).filter(target => 'data-cat-growth-summary' in target.props).length, 3, 'visit summary is preserved')
+    visit.dispose()
+    props.state = visit.getState()
+    props.active = false
+    await vue.nextTick()
+    assertCounts([0, 0, 0])
+    assert.match(text(root), /下一阶段：初次靠近/)
+    assert.equal(accept(completed('cat', 5)), false, 'view reset cannot revive a disposed scene stream')
+    assert.deepEqual(visit.getState(), fresh())
+    app.unmount()
+    assert.deepEqual(accesses, [])
+    assert.deepEqual(visit.getState(), fresh())
+  } finally {
+    if (app._instance) app.unmount()
+    names.forEach((name, index) => {
+      if (previous[index]) Object.defineProperty(globalThis, name, previous[index])
+      else delete globalThis[name]
+    })
   }
 })
 
