@@ -16,6 +16,9 @@ test('measurement argument parser enforces finite bounded integers', () => {
   assert.throws(() => parseArgs(['--samples']), /Missing value/)
   assert.throws(() => parseArgs(['--samples', 'Infinity']), RangeError)
   assert.throws(() => parseArgs(['--unknown']), /Unknown argument/)
+  assert.throws(() => parseArgs(['--frames', '601']), RangeError)
+  assert.throws(() => parseArgs(['--frames', '0']), RangeError)
+  assert.equal(parseArgs(['--frames', '120']).frames, 120)
 })
 
 test('offline scene measurement restores globals and stays within draw/texture budgets', async () => {
@@ -24,10 +27,24 @@ test('offline scene measurement restores globals and stays within draw/texture b
 
   const realDateBefore = globalThis.Date
   const randomBefore = Math.random
-  const result = await runMeasurement({ samples: 1, warmup: 0 })
+  const result = await runMeasurement({ samples: 1, warmup: 0, frames: 5 })
 
   assert.equal(globalThis.Date, realDateBefore)
   assert.equal(Math.random, randomBefore)
+  assert.equal(result.schemaVersion, 2)
+  assert.match(result.percentileMethod, /nearest rank/)
+  for (const [name, stats] of Object.entries(result.frameSimulation.cases)) {
+    assert.equal(stats.cpuMs.samples, 5)
+    assert.equal(stats.totalCpuPerRunMs.samples, 1)
+    assert.ok(stats.cpuMs.maxMs >= stats.cpuMs.p99Ms)
+    assert.ok(stats.cpuMs.p99Ms >= stats.cpuMs.p95Ms)
+    if (name === 'reducedRoom') {
+      assert.equal(stats.rawIntervalMs.samples, 0, 'static minute redraws are not animation intervals')
+    } else {
+      assert.equal(stats.rawIntervalMs.samples, 5)
+      assert.equal(stats.rawIntervalMs.p95Ms, 80, 'raw interval is not capped at 50ms')
+    }
+  }
 
   const before = result.sceneStats.beforeBatch.all
   const after = result.sceneStats.afterBatch.all

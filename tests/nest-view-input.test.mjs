@@ -9,12 +9,13 @@ import * as objectContent from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
 import * as visitorReaction from '../src/nest/visitor-reaction.ts'
+import * as growth from '../src/nest/room-growth.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {} } = {}) {
+function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {} } = {}) {
   const module = { exports: {} }
   const writes = []
   const loads = []
@@ -31,9 +32,12 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
+    '@/components/NestRoomGrowth.vue': { default: {} },
+    '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,
+    '@/nest/room-growth': growth,
     '@/lib/nest-object-discoveries': discoveries,
-    '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
+    '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
@@ -45,7 +49,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
   const captures = []
-  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop') }
+  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {} }
   state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
   state.joystickRef.value = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 104, height: 104 }) }
   function down(pointerId, clientX, clientY, isPrimary = true) {
@@ -82,8 +86,10 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
+  assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
+  assert.equal(state.audioMounted.value, false)
   assert.deepEqual(calls, ['stop', 'dispose', 'construct', ['resize', 640, 480], 'start'])
   assert.equal(state.ready.value, false)
   frames[0]()
@@ -156,16 +162,17 @@ test('only completed object interactions record discoveries once across repeated
   const { state, writes } = view()
   state.recordInteraction(undefined)
   state.recordInteraction({ kind: 'lamp', revision: 1 })
-  assert.equal(writes.length, 0)
+  assert.deepEqual(writes.map(([key]) => key), [growth.ROOM_GROWTH_KEY])
   state.recordInteraction({ kind: 'tea', revision: 2 })
   state.recordInteraction({ kind: 'tea', revision: 2 })
   state.recordInteraction({ kind: 'tea', revision: 3 })
   assert.deepEqual([...state.discoveredObjects.value], ['tea'])
-  assert.equal(writes.length, 1)
+  assert.equal(writes.filter(([key]) => key === discoveries.OBJECT_DISCOVERIES_KEY).length, 1)
   state.recordInteraction({ kind: 'cat', revision: 4 })
   assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
   assert.equal(state.latestObject.value.id, 'cat')
-  assert.deepEqual(writes.map(([key]) => key), [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
+  assert.deepEqual(writes.filter(([key]) => key !== growth.ROOM_GROWTH_KEY).map(([key]) => key),
+    [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
 })
 
 test('cat booklet records only completed pet, feed and play, including feed without atlas entry', () => {

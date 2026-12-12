@@ -4,6 +4,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { SHELF_BOOKS, shelfBookAt } from './bookshelf-catalog.ts'
 import { createBedsideLandscape } from './bedside-landscape.ts'
 import { createRoomWeather, createRoomSeasonalProp, type RoomWeather, type RoomSeasonalProp } from './room-weather.ts'
+import { createCatWand, type CatWand } from './cat-toys.ts'
+import { createRoomGrowthDecor } from './room-growth-decor.ts'
 import {
   box,
   fabricTexture,
@@ -21,6 +23,8 @@ function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
 
 export interface RoomDecor {
   group: THREE.Group
+  catWand: CatWand
+  growth: ReturnType<typeof createRoomGrowthDecor>
   fireGroup: THREE.Group
   firePlanes: THREE.Sprite[]
   fireLight: THREE.PointLight
@@ -57,6 +61,9 @@ export interface RoomDecor {
 /** 房间内的固定陈设与可互动灯具。 */
 export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor {
   const g = new THREE.Group()
+  const catWand = createCatWand()
+  const growth = createRoomGrowthDecor()
+  g.add(catWand.group, growth.group)
   const firePlanes: THREE.Sprite[] = []
   const fireGroup = new THREE.Group()
   const leaves: THREE.Mesh[] = []
@@ -1029,6 +1036,8 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
 
   return {
     group: g,
+    catWand,
+    growth,
     fireGroup,
     firePlanes,
     fireLight,

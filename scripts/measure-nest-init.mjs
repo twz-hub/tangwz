@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 import * as THREE from 'three'
 import { installDomStub } from '../tests/helpers/dom-stub.mjs'
+import { FrameMetrics, summarizeMilliseconds } from '../src/nest/frame-metrics.ts'
 
 const TEXTURE_SLOTS = [
   'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap',
@@ -18,7 +19,7 @@ const TEXTURE_SLOTS = [
 
 const MAX_SAMPLES = 100
 const MAX_WARMUP = 50
-const FIXED_TIMESTAMP_MS = new Date(2026, 11, 12, 12, 0, 0, 0).getTime()
+const FIXED_TIMESTAMP_MS = new Date(2026, 11, 12, 16, 30, 0, 0).getTime()
 
 export function parseBoundedInteger(raw, name, min, max) {
   if (typeof raw === 'string' && raw.trim() === '') {
@@ -49,6 +50,7 @@ export function parseArgs(argv) {
     out: null,
     compare: null,
     nestDir: resolve('src/nest'),
+    frames: 180,
   }
   const nextValue = (flag, index) => {
     const val = argv[index + 1]
@@ -59,6 +61,7 @@ export function parseArgs(argv) {
     const token = argv[i]
     if (token === '--samples') args.samples = parseBoundedInteger(nextValue(token, i++), '--samples', 1, MAX_SAMPLES)
     else if (token === '--warmup') args.warmup = parseBoundedInteger(nextValue(token, i++), '--warmup', 0, MAX_WARMUP)
+    else if (token === '--frames') args.frames = parseBoundedInteger(nextValue(token, i++), '--frames', 1, 600)
     else if (token === '--json') args.json = true
     else if (token === '--out') args.out = resolve(nextValue(token, i++))
     else if (token === '--compare') args.compare = resolve(nextValue(token, i++))
@@ -69,20 +72,7 @@ export function parseArgs(argv) {
 }
 
 function summarize(values) {
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  const median = sorted.length % 2 === 1
-    ? sorted[mid]
-    : (sorted[mid - 1] + sorted[mid]) / 2
-  const p95Index = Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.95))
-  const round = (n) => Number(n.toFixed(3))
-  return {
-    samples: sorted.length,
-    minMs: round(sorted[0]),
-    medianMs: round(median),
-    p95Ms: round(sorted[p95Index]),
-    maxMs: round(sorted[sorted.length - 1]),
-  }
+  return summarizeMilliseconds(values)
 }
 
 function geometryTriangles(geometry) {
@@ -277,6 +267,7 @@ function installSceneRuntimeStubs() {
   const noop = () => {}
   replace(window, 'matchMedia', () => ({ matches: false, addEventListener: noop, removeEventListener: noop }))
   replace(window, 'clearTimeout', noop)
+  replace(window, 'setTimeout', () => 0)
   replace(document, 'addEventListener', noop)
   replace(document, 'removeEventListener', noop)
   replace(globalThis, 'cancelAnimationFrame', noop)
@@ -319,9 +310,12 @@ async function loadNestModules(nestDir) {
   const sceneUrl = pathToFileURL(resolve(nestDir, 'scene.ts')).href
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === 'three' && context.parentURL?.startsWith(sceneUrl)) {
-        return { url: facade, shortCircuit: true }
+      if (specifier === 'three') {
+        return { url: context.parentURL?.startsWith(sceneUrl) ? facade : threeUrl, shortCircuit: true }
       }
+      // Archived sources need not contain node_modules. Both trees use the same
+      // installed Three version and current measurement harness for comparability.
+      if (specifier.startsWith('three/')) return next(specifier, { ...context, parentURL: import.meta.url })
       return next(specifier, context)
     },
   })
@@ -385,6 +379,54 @@ function disposeGraph(root, extraTextures = []) {
   resources.forEach((g) => g.dispose())
 }
 
+// This deliberately calls the production frame path, with a no-op renderer and
+// fixed synthetic timestamps. CPU includes simulation/controls, never GPU work.
+export function measureFrameSimulation(EnhancedNestScene, buildCat, canvas, { samples, warmup, frames }) {
+  const cases = {}
+  const intervalsMs = [1000 / 60, 1000 / 60, 1000 / 60, 1000 / 30, 80]
+  for (const [name, view, mode, reduced] of [
+    ['courtyard', 'far', 'overview', false],
+    ['roomOverview', 'inside', 'overview', false],
+    ['roomWalk', 'inside', 'walk', false],
+    ['reducedRoom', 'inside', 'overview', true],
+  ]) {
+    const totals = []
+    const metrics = new FrameMetrics(samples * frames)
+    for (let run = 0; run < warmup + samples; run++) {
+      const enhanced = new EnhancedNestScene(canvas, reduced, buildCat, () => {}, { autoConfig: false, adaptivePerformance: false })
+      const nest = enhanced.getNestScene()
+      try {
+        nest.applyView(view, mode, 'entry')
+        enhanced.start()
+        let timestamp = 1000
+        // Prime outside measurements: first/restored frame has no raw interval.
+        nest.renderFrame(timestamp)
+        let total = 0
+        for (let frame = 0; frame < frames; frame++) {
+          timestamp += intervalsMs[frame % intervalsMs.length]
+          const start = performance.now()
+          nest.renderFrame(timestamp)
+          const cpuMs = performance.now() - start
+          total += cpuMs
+          if (run >= warmup) metrics.record(nest.getFrameInterval(), cpuMs)
+        }
+        if (run >= warmup) totals.push(total)
+      } finally {
+        enhanced.dispose()
+      }
+    }
+    cases[name] = { ...metrics.snapshot(), totalCpuPerRunMs: summarize(totals) }
+  }
+  return {
+    framesPerRun: frames,
+    runs: samples,
+    warmupRuns: warmup,
+    syntheticIntervalsMs: intervalsMs,
+    adaptivePerformance: false,
+    cases,
+  }
+}
+
 function collectExtraTextures(decor) {
   return [
     ...decor.tvMaps,
@@ -411,6 +453,11 @@ function formatCompare(baseline, current) {
       enhancedSceneInit: delta(baseline.timings.enhancedSceneInit.medianMs, current.timings.enhancedSceneInit.medianMs),
       trackedResourcesCycle: delta(baseline.timings.trackedResourcesCycle.medianMs, current.timings.trackedResourcesCycle.medianMs),
     },
+    frameCpuMedianMs: Object.fromEntries(Object.entries(current.frameSimulation?.cases ?? {}).map(([name, value]) => [
+      name, baseline.frameSimulation?.cases?.[name]
+        ? delta(baseline.frameSimulation.cases[name].cpuMs.medianMs, value.cpuMs.medianMs)
+        : null,
+    ])),
     afterBatchAll: {
       drawObjects: delta(baseline.sceneStats.afterBatch.all.drawObjects, current.sceneStats.afterBatch.all.drawObjects),
       renderedTriangles: delta(baseline.sceneStats.afterBatch.all.renderedTriangles, current.sceneStats.afterBatch.all.renderedTriangles),
@@ -427,6 +474,7 @@ export async function runMeasurement(options = {}) {
     samples: parseBoundedInteger(options.samples ?? 9, 'samples', 1, MAX_SAMPLES),
     warmup: parseBoundedInteger(options.warmup ?? 2, 'warmup', 0, MAX_WARMUP),
     nestDir: resolve(options.nestDir ?? 'src/nest'),
+    frames: parseBoundedInteger(options.frames ?? 180, 'frames', 1, 600),
   }
   const restoreDom = installDomStub()
   const runtime = installSceneRuntimeStubs()
@@ -557,17 +605,26 @@ export async function runMeasurement(options = {}) {
     }
 
     return {
+      schemaVersion: 2,
       measuredAt: new runtime.RealDate().toISOString(),
+      percentileMethod: 'median averages middle pair; p95/p99 use nearest rank ceil(p*n)',
+      frameSimulation: measureFrameSimulation(EnhancedNestScene, buildCat, runtime.canvas, args),
       environment: {
         nodeVersion: process.version,
         platform: process.platform,
         arch: process.arch,
         nestDir: relative(process.cwd(), args.nestDir) || '.',
         sourceFingerprint: fingerprint,
+        measurementToolSha256: createHash('sha256')
+          .update(await readFile(new URL(import.meta.url)))
+          .update(await readFile(new URL('../src/nest/frame-metrics.ts', import.meta.url)))
+          .digest('hex').slice(0, 16),
+        simulationLocalDate: '2026-12-12T16:30:00 (visitor local, awake routine)',
       },
       boundaries: [
         'Offline Node.js CPU + dom-stub measurement: no GPU driver, WebGL shader compilation, texture upload/mipmap generation, real Canvas2D rasterization, browser layout/network, or actual first paint.',
-        'Repeated-sample median (after warmup) reflects steady-state V8 CPU construction/batching time.',
+        'Repeated-sample median (after warmup) reflects steady-state V8 CPU construction/batching time; this is not cold module loading or browser first paint.',
+        'Frame CPU is the actual production renderFrame simulation with no-op renderer; raw intervals are fixed scheduler inputs, NOT measured GPU/display FPS. Reduced static frames intentionally have no valid intervals.',
         'Cat and room changes may alter mesh/triangle/material counts; compare source fingerprints and rerun on the integrated feature branch.',
       ],
       batchSummary: {
@@ -628,6 +685,10 @@ async function main() {
     console.log('Median CPU timings (ms):')
     for (const [stage, stats] of Object.entries(output.timings)) {
       console.log(`  ${stage}: median=${stats.medianMs}ms (min=${stats.minMs}, p95=${stats.p95Ms}, max=${stats.maxMs})`)
+    }
+    console.log('Synthetic frame CPU (no GPU/FPS measurement):')
+    for (const [name, stats] of Object.entries(output.frameSimulation.cases)) {
+      console.log(`  ${name}: CPU p50=${stats.cpuMs.medianMs}, p95=${stats.cpuMs.p95Ms}, p99=${stats.cpuMs.p99Ms}ms; input interval p50=${stats.rawIntervalMs.medianMs}, p95=${stats.rawIntervalMs.p95Ms}, p99=${stats.rawIntervalMs.p99Ms}ms`)
     }
     if (output.comparison) {
       console.log('Comparison vs baseline:')

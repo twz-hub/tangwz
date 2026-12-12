@@ -3,6 +3,9 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 
 import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
+import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
+import { ROOM_GROWTH_KEY, parseRoomGrowth, recordRoomGrowthInteraction, serializeRoomGrowth, toggleRoomGrowthDecoration, type RoomGrowthState } from '@/nest/room-growth'
+import type { NestCatSound } from '@/nest/nest-audio'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
@@ -17,6 +20,10 @@ import { useProfileHome } from '@/composables/useProfileHome'
 
 const { homePath } = useProfileHome()
 const NestHotspots = defineAsyncComponent(() => import('@/components/NestHotspots.vue'))
+const NestAudioControls = defineAsyncComponent({
+  loader: () => import('@/components/NestAudioControls.vue'),
+  errorComponent: { render: () => '声音控件暂时不可用' },
+})
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
@@ -52,8 +59,12 @@ const settledInside = ref(false)
 const actionsOpen = ref(false)
 const actionsRef = ref<HTMLElement | null>(null)
 const actionsButton = ref<HTMLButtonElement | null>(null)
+const audioMounted = ref(false)
+const audioControls = ref<{ playCat(kind: NestCatSound): boolean }>()
+const roomGrowth = shallowRef(parseRoomGrowth(safeStorage.get(ROOM_GROWTH_KEY)))
+const growthStored = ref(true)
+const toyUnavailable = ref(false)
 const visitorOpen = ref(false)
-const visitorTrigger = ref<HTMLButtonElement | null>(null)
 const roomTimeMode = ref<RoomTimeMode>('auto')
 const acceptVisitorReaction = createVisitorReactionGate()
 const state = ref<NestState>({
@@ -70,10 +81,13 @@ const hotspotsEnabled = ref(false)
 const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
   && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorOpen.value)
 const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value)
+// Keep sound across room camera moves, but never across privacy overlays or exit.
+const audioPaused = computed(() => !ready.value || !inside.value || error.value || state.value.phase === 'leaving'
+  || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || visitorOpen.value)
 const hotspotsVisible = computed(() => hotspotsAvailable.value && hotspotsEnabled.value && !dragging.value && !actionsOpen.value)
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
-  tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '换幅挂画',
+  tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '毛线球', wand: '逗猫棒', art: '换幅挂画',
   tea: '喝杯热茶', book: '翻开我们的书', curtain: '窗帘', door: '进屋', gardenLight: '庭院灯', chime: '轻碰风铃',
   bed: '躺在床上', swing: '荡秋千', feed: '喂猫咪', bench: '坐在长椅上', tree: '摇一摇树',
   birdbath: '小鸟饮水', plant: '给绿萝浇水',
@@ -277,9 +291,12 @@ async function toggleActions(): Promise<void> {
   if (visitorOpen.value) return
   stopMoving()
   actionsOpen.value = !actionsOpen.value
+  toyUnavailable.value = false
   if (actionsOpen.value) {
+    // Only fetch and mount audio controls after the first explicit menu open.
+    audioMounted.value = true
     await nextTick()
-    actionsRef.value?.querySelector<HTMLButtonElement>('.actions-panel button')?.focus()
+    actionsRef.value?.querySelector<HTMLButtonElement>('.actions-panel button:not(:disabled)')?.focus()
   }
 }
 
@@ -288,7 +305,7 @@ function closeActions(event: Event): void {
 }
 
 function actionsKey(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return
+  if (!actionsOpen.value || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     actionsOpen.value = false
@@ -296,7 +313,7 @@ function actionsKey(event: KeyboardEvent): void {
     return
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  const buttons = [...(actionsRef.value?.querySelectorAll<HTMLButtonElement>('.actions-panel button') ?? [])]
+  const buttons = [...(actionsRef.value?.querySelectorAll<HTMLButtonElement>('.actions-panel button:not(:disabled)') ?? [])]
   if (!buttons.length) return
   event.preventDefault()
   const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -307,10 +324,11 @@ function actionsKey(event: KeyboardEvent): void {
 
 function performAction(kind: NestObjectId | 'book'): void {
   if (visitorOpen.value) return
+  if (kind === 'yarn') { playToy('yarn'); return }
   stopMoving()
   actionsOpen.value = false
   if (walking.value) {
-    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', yarn: 'yarn', cat: 'cat', fire: 'fire' } as const
+    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', cat: 'cat', fire: 'fire' } as const
     scene?.visit(destination[kind])
   }
   scene?.activate(kind)
@@ -328,9 +346,42 @@ function activateHotspot(kind: string): void {
   scene?.activate(kind as NestInteraction)
 }
 
+function updateRoomGrowth(next: RoomGrowthState): void {
+  if (next === roomGrowth.value) return
+  const previous = roomGrowth.value.selected
+  roomGrowth.value = next
+  growthStored.value = safeStorage.set(ROOM_GROWTH_KEY, serializeRoomGrowth(next))
+  if (previous.length !== next.selected.length || previous.some((id, i) => id !== next.selected[i])) {
+    scene?.setRoomGrowth(next.selected)
+  }
+}
+
+function toggleGrowth(id: unknown): void {
+  if (!actionsOpen.value || !visitorReactionAvailable.value || visitorOpen.value) return
+  updateRoomGrowth(toggleRoomGrowthDecoration(roomGrowth.value, id))
+}
+
+function playToy(kind: 'wand' | 'yarn'): void {
+  if (!visitorReactionAvailable.value || visitorOpen.value || document.hidden) return
+  stopMoving()
+  if (scene?.playCatToy(kind)) {
+    toyUnavailable.value = false
+    actionsOpen.value = false
+    canvasRef.value?.focus({ preventScroll: true })
+  } else {
+    toyUnavailable.value = true
+  }
+}
+
 function recordInteraction(interaction: NestState['interaction']): void {
-  if (!interaction || interaction.revision === lastInteractionRevision) return
+  if (!interaction || interaction.revision <= lastInteractionRevision) return
   lastInteractionRevision = interaction.revision
+  toyUnavailable.value = false
+  updateRoomGrowth(recordRoomGrowthInteraction(roomGrowth.value, interaction.kind))
+  if (!audioPaused.value) {
+    if (interaction.kind === 'cat' || interaction.kind === 'feed') audioControls.value?.playCat('meow')
+    if (interaction.kind === 'wand' || interaction.kind === 'yarn') audioControls.value?.playCat('toy')
+  }
   if (isCatAction(interaction.kind)) {
     catNotes.value = noteCatAction(catNotes.value, interaction.kind, new Date().getTime())
     catStored.value = safeStorage.set(CAT_NOTES_KEY, JSON.stringify(catNotes.value))
@@ -359,8 +410,7 @@ async function closeVisitorNote(): Promise<void> {
   visitorOpen.value = false
   await nextTick()
   if (disposed || state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
-  if (visitorTrigger.value?.isConnected) visitorTrigger.value.focus({ preventScroll: true })
-  else actionsButton.value?.focus({ preventScroll: true })
+  actionsButton.value?.focus({ preventScroll: true })
 }
 
 function reactToVisitor(mood: VisitorMood): VisitorReactionResult {
@@ -428,7 +478,7 @@ async function visitAtlasObject(id: NestObjectId): Promise<void> {
   const destination = { tea: 'table', curtain: 'window', art: 'art', yarn: 'yarn', cat: 'cat', fire: 'fire' } as const
   stopMoving()
   scene.visit(destination[id])
-  scene.activate(id)
+  scene.activate(id, true)
   canvasRef.value?.focus({ preventScroll: true })
 }
 
@@ -481,6 +531,7 @@ async function initialize(): Promise<void> {
       { autoConfig: true, adaptivePerformance: true },
     )
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
+    if (roomGrowth.value.selected.length) scene.setRoomGrowth(roomGrowth.value.selected)
     resize()
     scene.start()
     readyFrame = requestAnimationFrame(() => { ready.value = true })
@@ -787,8 +838,8 @@ onBeforeUnmount(() => {
             <span class="actions-touch-label" aria-hidden="true">互动</span>
             <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
           </button>
-          <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
-            <button ref="visitorTrigger" type="button" aria-haspopup="dialog" @click="openVisitorNote">
+          <div v-show="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
+            <button type="button" aria-haspopup="dialog" @click="openVisitorNote">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM4 4h16v12H5.2L4 17.2V4zm3 3h10v2H7V7zm0 4h7v2H7v-2z" /></svg>
               <span>本机小纸条 · 麦麦</span>
             </button>
@@ -816,10 +867,19 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
               <span>换幅挂画</span>
             </button>
-            <button type="button" @click="performAction('yarn')">
+            <button type="button" @click="playToy('yarn')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.yarn" /></svg>
-              <span>毛线逗猫</span>
+              <span>拨动毛线球</span>
             </button>
+            <button type="button" @click="playToy('wand')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m4 21 12-17c4 2 4 6 2 8"/><circle cx="17" cy="15" r="2"/></svg>
+              <span>晃动逗猫棒</span>
+            </button>
+            <p class="toy-feedback" role="status" :class="{ 'sr-only': !toyUnavailable }">{{ toyUnavailable ? '等麦麦停下来再试试。' : '' }}</p>
+            <div v-if="audioMounted" class="room-audio">
+              <NestAudioControls ref="audioControls" :visible="ready" :paused="audioPaused" :environment="state.curtainsOpen ? 'wind' : 'room'" />
+            </div>
+            <NestRoomGrowth class="room-growth-panel" :state="roomGrowth" :storage-available="growthStored" :disabled="!visitorReactionAvailable" @toggle="toggleGrowth" />
           </div>
         </div>
       </div>
@@ -1251,6 +1311,10 @@ onBeforeUnmount(() => {
 .room-time-options button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
 .actions-panel button:hover, .actions-panel button:focus-visible { background: rgba(237, 243, 240, 0.1); }
 .actions-panel button[aria-pressed='true'] svg { color: #e6ba9d; }
+.room-audio, .room-growth-panel, .toy-feedback { grid-column: 1 / -1; min-width: 0; }
+.room-audio { padding: 4px 0; }
+.toy-feedback { margin: 0; padding: 4px 8px; font-size: 12px; color: #e6ba9d; }
+.toy-feedback.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
 .nest-feedback {
   position: absolute;

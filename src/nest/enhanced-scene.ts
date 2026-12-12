@@ -116,11 +116,13 @@ export class EnhancedNestScene {
   private dust: THREE.Points | null = null
   private dustPositions: Float32Array | null = null
   private readonly contactShadows: THREE.Mesh[] = []
+  private catContactShadow: THREE.Mesh | null = null
   private catBehavior: CatBehavior = 'idle'
   private catMood: CatMood = 'calm'
   private catTimer = 0
   private catBlend = 0
   private catReactionRemaining = 0
+  private catToyReactionActive = false
   private catRoutine?: CatRoutineSample
   private elapsed = 0
   private readonly catNavigation = new CatNavigationController(20261212)
@@ -183,7 +185,18 @@ export class EnhancedNestScene {
   visit(spot: NestSpot): void { this.nest.visit(spot) }
   setMovement(forward: number, sideways: number): void { this.nest.setMovement(forward, sideways) }
   stopMoving(): void { this.nest.stopMoving() }
-  activate(kind: NestInteraction): void { this.nest.activate(kind) }
+  activate(kind: NestInteraction, fromAtlas = false): void { this.nest.activate(kind, fromAtlas) }
+  playCatToy(kind: 'wand' | 'yarn'): boolean {
+    this.syncCatToyAvailability()
+    return this.nest.playCatToy(kind)
+  }
+  setRoomGrowth(ids: readonly string[]): void { this.nest.setRoomGrowth(ids) }
+
+  private syncCatToyAvailability(): void {
+    const pose = this.catNavigationSample?.pose
+    this.nest.setCatToyAvailability?.(pose !== 'jump' && pose !== 'walk',
+      this.config.enhancedCatAnimation && this.presetName !== 'low')
+  }
   reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
   setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
   selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
@@ -215,6 +228,13 @@ export class EnhancedNestScene {
     if (motion) this.elapsed += dt
     const interactionMood = this.nest.consumeCatInteractionMood()
     const furniture = this.nest.consumeCatFurnitureInteraction?.() ?? null
+    if (this.catToyReactionActive && this.nest.isCatToyPlaying?.() === false) {
+      this.catReactionRemaining = 0
+      this.catTimer = 0
+      this.catToyReactionActive = false
+    }
+    if (furniture === 'wand' || furniture === 'yarn') this.catToyReactionActive = true
+    if (interactionMood && interactionMood !== 'playful') this.catToyReactionActive = false
     if (!motion || !this.config.enhancedCatAnimation) this.catReactionRemaining = 0
     else if (interactionMood || furniture) this.catReactionRemaining = 2.4
     else this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
@@ -235,7 +255,7 @@ export class EnhancedNestScene {
       }
     }
     const furnitureMood: CatInteractionMood | null = furniture
-      ? furniture === 'yarn' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
+      ? furniture === 'yarn' || furniture === 'wand' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
       : null
     this.updateCat(motion ? dt : 0, interactionMood ?? furnitureMood)
     if (typeof this.nest.canShowCatExpression === 'function') {
@@ -245,8 +265,8 @@ export class EnhancedNestScene {
           reaction: this.catReactionRemaining > 0,
         })
     }
-    const catShadow = this.contactShadows?.find(shadow => shadow.name === 'nest-cat-contact-shadow')
-    if (catShadow) updateCatContactShadow(this.nest.getRoom(), catShadow, this.catNavigationSample, this.config.aoIntensity)
+    this.syncCatToyAvailability()
+    if (this.catContactShadow) updateCatContactShadow(this.nest.getRoom(), this.catContactShadow, this.catNavigationSample, this.config.aoIntensity)
     this.updateDust(motion ? dt : 0)
     this.updateMarkers(motion ? dt : 0)
   }
@@ -281,6 +301,7 @@ export class EnhancedNestScene {
     this.markers.length = 0
     this.contactShadows.forEach((shadow) => shadow.removeFromParent())
     this.contactShadows.length = 0
+    this.catContactShadow = null
     this.dust?.removeFromParent()
     this.dust = null
     this.dustPositions = null
@@ -343,6 +364,7 @@ export class EnhancedNestScene {
     room.group.add(shadow)
     updateCatContactShadow(room, shadow, this.catNavigationSample, this.config.aoIntensity)
     this.contactShadows.push(shadow)
+    this.catContactShadow = shadow
     this.resources.track(shadow)
   }
 
@@ -497,7 +519,7 @@ export class EnhancedNestScene {
     // 互动情绪必须无条件消费：增强动画被配置关掉时，主循环写入的 mood 若不清空，
     // 重新开启的瞬间会把陈旧情绪一次性回放出来
     const interactionMood = pendingMood === undefined ? this.nest.consumeCatInteractionMood() : pendingMood
-    if (!this.config.enhancedCatAnimation || this.nest.isReducedMotion()) {
+    if (!this.config.enhancedCatAnimation || this.nest.isReducedMotion() || this.presetName === 'low') {
       // The base sampler resets owned channels before this overlay runs.
       // Consume the event but never select/replay a random pose in static mode.
       this.catBehavior = 'idle'

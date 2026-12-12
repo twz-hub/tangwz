@@ -8,13 +8,15 @@ import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSea
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
 import { applyCatMotion } from './cat-motion.ts'
+import { CatToyController, type CatToyKind } from './cat-toys.ts'
+import { applyRoomGrowthDecor } from './room-growth-decor.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
 import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } from './walkthrough.ts'
 
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
-export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree' | 'birdbath' | 'plant'
+export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'wand' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree' | 'birdbath' | 'plant'
 export type NestMode = 'overview' | 'walk'
 export type RoomTimeMode = 'auto' | 'day' | 'night'
 export type VisitorMood = 'calm' | 'curious' | 'affectionate' | 'playful'
@@ -148,7 +150,11 @@ export class NestScene {
   private shadowElapsed = 0
   private shadowsDirty = false
   private artwork: THREE.Object3D | null = null
-  private yarnY = 0
+  private yarnRest = new THREE.Vector3()
+  private catToys?: CatToyController
+  private catToyNavigationSafe = true
+  private catToyOwnsReaction = false
+  private toyMotionAllowed = true
   private elapsed = 0
   private lastFrame = 0
   /** Unclamped render interval; animation integration still caps long frames. */
@@ -263,7 +269,7 @@ export class NestScene {
       }
     })
     this.teaRest.copy(this.room.teaGroup.position)
-    this.yarnY = this.room.yarn.position.y
+    this.yarnRest.copy(this.room.yarn.position)
     this.room.cat.traverse((object) => { object.userData = { ...object.userData, interactive: true, kind: 'cat' } })
     this.decor.lampShade.userData = { ...this.decor.lampShade.userData, interactive: true, kind: 'lamp' }
     this.artwork = this.decor.artwork
@@ -619,13 +625,24 @@ export class NestScene {
     if (this.pendingInteraction) {
       const kind = this.pendingInteraction
       this.pendingInteraction = null
-      this.activate(kind)
+      if (kind === 'yarn') {
+        if (!this.playCatToy('yarn')) this.emitState()
+      } else this.activate(kind)
     } else {
       this.emitState()
     }
   }
 
-activate(kind: NestInteraction): void {
+  activate(kind: NestInteraction, fromAtlas = false): void {
+    if (kind === 'yarn' || kind === 'wand') {
+      // The atlas explicitly promises to visit the yarn station first. Ordinary
+      // toy clicks never queue; the atlas handoff is cancelled on pause/hide.
+      if (fromAtlas && kind === 'yarn' && this.transition?.target === 'inside'
+        && this.transition.spot === 'yarn' && this.running && !document.hidden && !this.bookOpen) {
+        this.pendingInteraction = kind
+      } else this.playCatToy(kind)
+      return
+    }
     // 户外交互
     if (kind === 'gardenLight' || kind === 'chime' || kind === 'swing' || kind === 'bench' || kind === 'tree' || kind === 'birdbath') {
       if (this.transition) return
@@ -723,6 +740,12 @@ activate(kind: NestInteraction): void {
       }
     }
     if (kind === 'cat') {
+      // Petting takes ownership immediately, including a burst of toy clicks.
+      this.catToyOwnsReaction = false
+      this.catToys?.reset()
+      this.activity.yarn = 0
+      this.catFurnitureInteractions = this.catFurnitureInteractions?.filter(event => event !== 'wand' && event !== 'yarn') ?? []
+      this.updateCatToys(0)
       this.activity.cat = 2.4
       // All reactions share the physical nuzzle/squint; the overlay adds a distinct mood.
       const reactions = [
@@ -740,14 +763,8 @@ activate(kind: NestInteraction): void {
       this.fireIntensity = Math.min(3, this.fireIntensity + 0.6)
       this.feedback = this.fireIntensity > 2.2 ? '炉火熊熊燃烧' : this.fireIntensity > 1.6 ? '炉火变旺了' : '炉火更暖了'
     }
-    if (kind === 'yarn') {
-      this.activity.yarn = 1.6
-      this.activity.cat = 2.2
-      // 逗猫时猫咪会更兴奋，更可能去扑
-      this.feedback = '猫咪的眼睛跟着毛线球转'
-      this.catInteractionMood = 'playful'
-    }
     if (kind === 'feed') {
+      this.catToyOwnsReaction = false
       this.activity.cat = 2.8
       // 喂食时猫咪会低头吃食物，显得很满足
       const feedReactions = ['猫咪吃得香喷喷', '小猫咪一边吃一边满足地叫', '猫咪摇着尾巴享受食物']
@@ -798,6 +815,79 @@ activate(kind: NestInteraction): void {
     this.requestRender()
   }
 
+  /** Presentation-only toy: no camera movement, routes or cat-root transforms. */
+  playCatToy(kind: CatToyKind): boolean {
+    if ((kind !== 'wand' && kind !== 'yarn') || !this.canShowCatExpression()
+      || this.catToyNavigationSafe === false) return false
+    this.catToys ??= new CatToyController()
+    const motion = !this.reducedMotion && this.quality !== 'low' && this.toyMotionAllowed !== false
+    this.catToys.kick(kind, motion)
+    this.catToyOwnsReaction = true
+    this.activity.cat = motion || this.reducedMotion ? 2.4 : 0
+    this.activity.yarn = motion ? 2.4 : 0
+    this.catInteractionMood = 'playful'
+    this.catFurnitureInteractions ??= []
+    if (this.catFurnitureInteractions.length >= 8) this.catFurnitureInteractions.shift()
+    this.catFurnitureInteractions.push(kind)
+    this.feedback = kind === 'wand'
+      ? motion ? '轻轻晃动逗猫棒，麦麦竖起耳朵' : '麦麦竖起耳朵，看着逗猫棒'
+      : motion ? '毛线球轻轻滚动，麦麦的眼睛跟着它转' : '麦麦好奇地看着毛线球'
+    this.feedbackTime = 2.8
+    this.interaction = { kind, revision: (this.interaction?.revision ?? 0) + 1 }
+    this.updateCatToys(0)
+    this.emitState()
+    this.requestRender()
+    return true
+  }
+
+  isCatToyPlaying(): boolean { return Boolean(this.catToys?.getSample().kind) }
+
+  /** Enhanced navigation owns this gate; never freeze an authored jump for play. */
+  setCatToyAvailability(safe: boolean, motion: boolean): void {
+    this.catToyNavigationSafe = safe
+    this.toyMotionAllowed = motion
+  }
+
+  setRoomGrowth(ids: readonly string[]): void {
+    if (this.disposed || !this.decor?.growth) return
+    if (applyRoomGrowthDecor(this.decor.growth, ids)) {
+      this.shadowsDirty = true
+      this.requestRender()
+    }
+  }
+
+  private updateCatToys(dt: number): void {
+    if (!this.catToys || !this.decor?.catWand || !this.yarnRest) return
+    const active = this.canShowCatExpression()
+    if (!active && this.catToys.getSample().kind) {
+      this.activity.yarn = 0
+      if (this.catToyOwnsReaction) {
+        this.activity.cat = 0
+        this.catToyOwnsReaction = false
+        if (this.catInteractionMood === 'playful') this.catInteractionMood = null
+      }
+      this.catFurnitureInteractions = this.catFurnitureInteractions.filter(kind => kind !== 'wand' && kind !== 'yarn')
+    }
+    const sample = this.catToys.update(dt,
+      !this.reducedMotion && this.quality !== 'low' && this.toyMotionAllowed !== false, active)
+    const yarn = this.room.yarn
+    const x = this.yarnRest.x + (sample.kind === 'yarn' ? sample.x : 0)
+    const y = this.yarnRest.y + (sample.kind === 'yarn' ? sample.lift : 0)
+    const z = this.yarnRest.z + (sample.kind === 'yarn' ? sample.z : 0)
+    const turn = sample.kind === 'yarn' ? sample.turn : 0
+    const wand = this.decor.catWand
+    const wandTurn = -0.34 + (sample.kind === 'wand' ? sample.turn * 0.35 : 0)
+    const lureTurn = sample.kind === 'wand' ? sample.lure : 0
+    if (yarn.position.x !== x || yarn.position.y !== y || yarn.position.z !== z
+      || yarn.rotation.z !== turn || wand.group.rotation.z !== wandTurn || wand.string.rotation.z !== lureTurn) {
+      this.shadowsDirty = true
+    }
+    yarn.position.set(x, y, z)
+    yarn.rotation.z = turn
+    wand.group.rotation.z = wandTurn
+    wand.string.rotation.z = lureTurn
+  }
+
   consumeCatInteractionMood(): 'calm' | 'curious' | 'affectionate' | 'playful' | null {
     const mood = this.catInteractionMood
     this.catInteractionMood = null
@@ -831,6 +921,7 @@ activate(kind: NestInteraction): void {
     const now = performance.now()
     if (!Number.isFinite(now) || now - this.visitorReactionAt < 1000) return false
     this.visitorReactionAt = now
+    this.catToyOwnsReaction = false
     this.activity.cat = 2.4
     this.catInteractionMood = mood
     this.requestRender()
@@ -1114,6 +1205,8 @@ activate(kind: NestInteraction): void {
   stop(): void {
     if (!this.running) return
     this.running = false
+    if (this.pendingInteraction === 'yarn') this.pendingInteraction = null
+    this.updateCatToys(0)
     cancelAnimationFrame(this.frameId)
     this.frameId = 0
     window.clearTimeout(this.idleTimer)
@@ -1332,11 +1425,7 @@ activate(kind: NestInteraction): void {
       }
       positions.needsUpdate = true
     }
-    const yarnTurn = motion && this.activity.yarn > 0 ? Math.sin(t * 9) * this.activity.yarn : 0
-    const yarnHeight = this.yarnY + (motion && this.activity.yarn > 0 ? Math.abs(Math.sin(t * 7)) * 0.025 : 0)
-    if (this.room.yarn.rotation.z !== yarnTurn || this.room.yarn.position.y !== yarnHeight) this.shadowsDirty = true
-    this.room.yarn.rotation.z = yarnTurn
-    this.room.yarn.position.y = yarnHeight
+    this.updateCatToys(dt)
     if (this.artwork) {
       const artTurn = motion && this.activity.art > 0 ? Math.sin(this.activity.art * 16) * this.activity.art * 0.035 : 0
       if (this.artwork.rotation.z !== artTurn) this.shadowsDirty = true
@@ -1468,6 +1557,8 @@ activate(kind: NestInteraction): void {
 
   private onVisibilityChange = (): void => {
     if (document.hidden) {
+      if (this.pendingInteraction === 'yarn') this.pendingInteraction = null
+      this.updateCatToys(0)
       this.walk.stop()
       cancelAnimationFrame(this.frameId)
       this.frameId = 0
@@ -1482,6 +1573,7 @@ activate(kind: NestInteraction): void {
   dispose(): void {
     this.disposed = true
     this.running = false
+    this.updateCatToys(0)
     cancelAnimationFrame(this.frameId)
     cancelAnimationFrame(this.pickFrame)
     this.pickFrame = 0
