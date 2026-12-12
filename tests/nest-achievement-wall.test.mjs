@@ -223,7 +223,7 @@ test('storage-unavailable state remains read-only and filters reset when a wall 
 })
 
 test('section preserves native details, IME, Tab and Escape keyboard behavior', () => {
-  const wall = mountWall()
+  const wall = mountWall(all())
   try {
     const section = wall.findAll('section')[0]
     assert.ok(wall.findAll('details').every(node => node.type === 'details'))
@@ -252,11 +252,90 @@ test('section preserves native details, IME, Tab and Escape keyboard behavior', 
   }
 })
 
+test('earned and pending cards show compact shared condition summaries outside native details', async () => {
+  const state = [interact('cat'), interact('tea'), interact('curtain'), interact('fire'), { type: 'game-won', game: 'memory' }].reduce(apply, empty())
+  const before = structuredClone(state)
+  const wall = mountWall(state, false)
+  function assertSummaries(earned, category = 'all') {
+    const snapshots = achievementGuide.visitorAchievementSnapshots(wall.state.value)
+      .filter(snapshot => snapshot.unlocked === earned && (category === 'all' || snapshot.category === category))
+    const cards = wall.findAll('li')
+    assert.equal(cards.length, snapshots.length)
+    for (const snapshot of snapshots) {
+      const card = cards.find(node => wall.text(node).includes(snapshot.title))
+      assert.ok(card)
+      const paragraphs = wall.findAll('p', card)
+      const summary = paragraphs.find(node => node.props.class === 'condition-summary')
+      assert.equal(wall.text(summary), snapshot.conditionSummary)
+      // Summary stays visible when the original native disclosure is closed.
+      assert.ok(card === summary.parent || summary.parent.props.class === 'badge-copy')
+      const details = wall.findAll('details', card)
+      assert.equal(details.length, 1)
+      assert.equal(details[0].props.open, undefined)
+      assert.equal(wall.findAll('summary', details[0]).length, 1)
+    }
+  }
+  try {
+    assertSummaries(true)
+    assert.match(wall.text(), /六种物件任选四种：已记录 4 种，门槛 4 种；还需 0 种/)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assertSummaries(true, 'objects')
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assertSummaries(false)
+    assert.match(wall.text(), /条件共 6 项，已记录 4 项；还需 2 项/)
+    assert.match(wall.text(), /条件共 3 项，已记录 2 项；还需 1 项/)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assertSummaries(false, 'activities')
+    assert.deepEqual(state, before)
+    assert.doesNotMatch(wall.text(), /%|百分比|领取|奖励已|今天完成|本次已完成/)
+    wall.state.value = empty()
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 0)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assertSummaries(false)
+    assert.match(wall.text(), /六种物件任选四种：已记录 0 种，门槛 4 种；还需 4 种/)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('rendered badge status and summaries use the same safe snapshot for invalid inputs', async () => {
+  const wall = mountWall(all())
+  try {
+    for (const invalid of [
+      { ...all(), version: 2 },
+      { ...all(), interactions: null },
+      null,
+      { version: 1, interactions: ['cat', 'cat', 'unknown'], memoryWon: 1, photoCaptured: 'true' },
+    ]) {
+      wall.state.value = invalid
+      await vue.nextTick()
+      wall.click('已获得')
+      await vue.nextTick()
+      const snapshots = achievementGuide.visitorAchievementSnapshots(invalid)
+      assert.equal(wall.findAll('li').length, snapshots.filter(snapshot => snapshot.unlocked).length)
+      wall.click('待完成建议')
+      await vue.nextTick()
+      const summaries = wall.findAll('p').filter(node => node.props.class === 'condition-summary').map(node => wall.text(node))
+      assert.deepEqual(summaries, snapshots.filter(snapshot => !snapshot.unlocked).map(snapshot => snapshot.conditionSummary))
+    }
+  } finally {
+    wall.app.unmount()
+  }
+})
+
 test('component has no persistence, network, identity, date or scene-writing surface', async () => {
   assert.doesNotMatch(source, /localStorage|sessionStorage|fetch\(|sendBeacon|defineEmits|emit\(|Date\(|setTimeout|setInterval|revision|identity|text input|v-html/)
-  assert.match(source, /visitorAchievementBadges\(props\.state\)\.filter\(badge => badge\.unlocked\)/)
+  assert.match(source, /snapshots\.value\.filter\(snapshot => snapshot\.unlocked\)/)
   assert.match(source, /onBeforeUnmount\(\(\) => \{\s*selectedCategory\.value = 'all'/s)
   const html = await renderToString(vue.createSSRApp({ render: () => vue.h(CompiledWall, { state: all(), storageAvailable: true }) }))
   assert.match(html, /aria-label="已获得的本机探访徽章"/)
+  assert.equal((html.match(/class="condition-summary"/g) ?? []).length, 6)
+  assert.match(html, /六种物件任选四种：已记录 6 种，门槛 4 种；还需 0 种。/)
+  assert.match(html, /条件共 3 项，已记录 3 项；还需 0 项。/)
   assert.doesNotMatch(html, /data:image|private|secret|revision/)
 })

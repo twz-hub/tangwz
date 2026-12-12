@@ -51,6 +51,20 @@ export function roomFestivalComparison(current: unknown, proposed: unknown): Roo
   return Object.freeze({ current: currentGuide, proposed: proposedGuide, changed: currentGuide.id !== proposedGuide.id })
 }
 
+export interface RoomFestivalCatalogEntry {
+  readonly guide: RoomFestivalGuide
+  readonly current: boolean
+}
+
+/** Compare the fixed catalog without choosing a preview or consulting a calendar. */
+export function roomFestivalCatalogComparison(current: unknown): readonly RoomFestivalCatalogEntry[] | null {
+  if (!roomFestivalGuide(current)) return null
+  return Object.freeze(ROOM_FESTIVAL_GUIDE.map(guide => Object.freeze({
+    guide,
+    current: !roomFestivalComparison(current, guide.id)!.changed,
+  })))
+}
+
 export interface RoomFestivalApplicationChecklist {
   readonly changed: boolean
   readonly removed: readonly RoomFestivalGuide[]

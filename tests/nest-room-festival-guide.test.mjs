@@ -5,7 +5,8 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
+import * as festivalGuide from '../src/nest/room-festival-guide.ts'
+const { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCatalogComparison, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } = festivalGuide
 
 const filename = new URL('../src/components/NestRoomFestivals.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
@@ -43,7 +44,7 @@ function panel(initial = {}) {
       onMounted: callback => mounted.push(callback),
       onBeforeUnmount: callback => cleanup.push(callback),
     },
-    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide },
+    '@/nest/room-festival-guide': festivalGuide,
   }
   vm.runInNewContext(compiled, {
     module,
@@ -62,6 +63,70 @@ function panel(initial = {}) {
     unmount() { for (const callback of cleanup) callback(); scope.stop() },
   }
 }
+
+// Execute the real inline template with Vue lifecycle/prop updates, without a browser.
+const renderedScript = compileScript(descriptor, { id: 'festival-catalog-render-test', inlineTemplate: true })
+const renderedCode = ts.transpileModule(renderedScript.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+function renderedPanel(initial = {}) {
+  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  const root = node('root')
+  const listeners = new Map()
+  const document = {
+    hidden: false,
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+  }
+  const renderer = vue.createRenderer({
+    createElement: type => node(type),
+    createText: text => node('#text', text),
+    createComment: text => node('#comment', text),
+    setText(value, text) { value.text = text },
+    setElementText(value, text) { value.text = text; value.children = [] },
+    parentNode: value => value.parent,
+    nextSibling(value) {
+      const siblings = value.parent?.children ?? []
+      return siblings[siblings.indexOf(value) + 1] ?? null
+    },
+    patchProp(value, name, _previous, next) { value.props[name] = next },
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value)
+      else parent.children.splice(index, 0, value)
+    },
+    remove(value) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = null
+    },
+  })
+  const module = { exports: {} }
+  vm.runInNewContext(renderedCode, {
+    module, exports: module.exports, document, MouseEvent: TestMouseEvent,
+    require(name) {
+      if (name === 'vue') return vue
+      if (name === '@/nest/room-festival-guide') return festivalGuide
+      assert.fail(`Unexpected festival dependency ${name}`)
+    },
+  })
+  const props = { selected: 'none', disabled: false, visible: true, ...initial }
+  const events = []
+  const render = () => renderer.render(vue.h(module.exports.default, {
+    ...props, onSelect: value => events.push(value),
+  }), root)
+  const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
+  const find = name => all().find(value => value.props[name] !== undefined)
+  render()
+  return {
+    all, find, events, document, listeners,
+    update(next) { Object.assign(props, next); render() },
+    unmount() { renderer.render(null, root) },
+  }
+}
+const textOf = node => [node.text, ...node.children.map(textOf)].join(' ')
 
 function key(key, extra = {}) {
   return { key, type: 'keydown', isComposing: false, keyCode: 0, stopped: false, prevented: false,
@@ -253,6 +318,152 @@ test('Escape reaches parent without a preview, cancels local preview, guards IME
   component.result.composing.value = false
   component.result.selectPreview(trustedClick(), 'winter')
   assert.equal(component.result.previewId.value, 'winter')
+  component.unmount()
+})
+
+test('catalog comparison derives all three fixed motifs and exactly one current choice from the shared guide', () => {
+  const original = JSON.stringify(ROOM_FESTIVAL_GUIDE)
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    const catalog = roomFestivalCatalogComparison(current.id)
+    assert.ok(Object.isFrozen(catalog))
+    assert.deepEqual(catalog.map(entry => entry.guide.id), ['none', 'spring', 'winter'])
+    assert.equal(catalog.filter(entry => entry.current).length, 1)
+    for (const [index, entry] of catalog.entries()) {
+      assert.ok(Object.isFrozen(entry))
+      assert.equal(entry.guide, ROOM_FESTIVAL_GUIDE[index], 'motifs reuse the guide, not a second catalog')
+      assert.equal(entry.current, entry.guide.id === current.id)
+      assert.equal(roomFestivalApplicationChecklist(current.id, entry.guide.id).changed, !entry.current)
+      assert.throws(() => { entry.current = !entry.current }, TypeError)
+    }
+    assert.throws(() => { catalog.push(catalog[0]) }, TypeError)
+  }
+  for (const invalid of [null, undefined, '', 'summer', 'SPRING', {}, 0, ['winter']]) {
+    assert.equal(roomFestivalCatalogComparison(invalid), null)
+  }
+  assert.equal(JSON.stringify(ROOM_FESTIVAL_GUIDE), original)
+})
+
+test('real template exposes a collapsed read-only catalog before choices and never wires opening to an action', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const catalog = component.find('data-room-festival-catalog')
+  assert.equal(catalog.type, 'details')
+  assert.equal(catalog.props.open, undefined, 'native disclosure starts collapsed')
+  const summary = catalog.children[0]
+  assert.equal(summary.type, 'summary')
+  assert.match(textOf(summary), /当前：春日/)
+  assert.equal(summary.props.tabindex, undefined, 'summary retains its native focus behavior')
+  assert.equal(summary.props.role, undefined, 'do not replace native disclosure semantics')
+  const entries = component.all().filter(value => value.props['data-room-festival-catalog-entry'] !== undefined)
+  assert.deepEqual(entries.map(value => value.props['data-room-festival-catalog-entry']), ['none', 'spring', 'winter'])
+  for (const [index, entry] of entries.entries()) assert.ok(textOf(entry).includes(ROOM_FESTIVAL_GUIDE[index].motif))
+  assert.match(textOf(entries[1]), /当前选择/)
+  assert.equal(entries.filter(entry => textOf(entry).includes('当前选择')).length, 1)
+  assert.match(textOf(catalog), /不按日历自动推荐或切换/)
+  assert.match(textOf(catalog), /展开目录不会预览或应用/)
+  assert.ok(component.all().indexOf(catalog) < component.all().indexOf(component.find('data-room-festival')))
+  assert.ok(!component.all(catalog).some(value => ['button', 'input', 'select'].includes(value.type)))
+  assert.ok(!Object.keys(catalog.props).some(name => /^on/.test(name)))
+  assert.ok(!Object.keys(summary.props).some(name => /^on/.test(name)))
+  // Model only the host-owned disclosure state; browser default activation is not simulated here.
+  catalog.props.open = true
+  await vue.nextTick()
+  assert.equal(component.find('data-room-festival-apply'), undefined)
+  assert.match(textOf(component.find('data-room-festival-preview')), /当前主题：春日/)
+  assert.deepEqual(component.events, [])
+  component.unmount()
+})
+
+test('rendered catalog tracks only parent selection, not previews, and keeps trusted confirmation and no-op guards', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const choose = id => component.all().find(value => value.props['data-room-festival'] === id).props.onClick(trustedClick())
+  choose('winter')
+  await vue.nextTick()
+  assert.match(textOf(component.find('data-room-festival-catalog')), /当前：春日/)
+  assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
+  assert.deepEqual(component.events, [])
+  component.find('data-room-festival-apply').props.onClick(new TestMouseEvent())
+  assert.deepEqual(component.events, [])
+  component.find('data-room-festival-apply').props.onClick(trustedClick())
+  await vue.nextTick()
+  assert.deepEqual(component.events, ['winter'])
+  assert.match(textOf(component.find('data-room-festival-catalog')), /当前：春日/, 'only the parent can change selection')
+  component.update({ selected: 'winter' })
+  await vue.nextTick()
+  assert.match(textOf(component.find('data-room-festival-catalog')), /当前：冬日/)
+  choose('winter')
+  await vue.nextTick()
+  assert.equal(component.find('data-room-festival-apply').props.disabled, true)
+  component.find('data-room-festival-apply').props.onClick(trustedClick())
+  assert.deepEqual(component.events, ['winter'])
+  component.unmount()
+})
+
+test('rendered lifecycle invalidates pending apply across prop changes, hiding and unmount without catalog side effects', async () => {
+  const component = renderedPanel()
+  const choose = () => component.all().find(value => value.props['data-room-festival'] === 'spring').props.onClick(trustedClick())
+  const invalidate = async action => {
+    choose()
+    await vue.nextTick()
+    const staleApply = component.find('data-room-festival-apply').props.onClick
+    action()
+    staleApply(trustedClick())
+    await vue.nextTick()
+    assert.equal(component.find('data-room-festival-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  await invalidate(() => component.update({ selected: 'winter' }))
+  assert.match(textOf(component.find('data-room-festival-catalog')), /当前：冬日/)
+  await invalidate(() => component.update({ disabled: true }))
+  assert.ok(component.find('data-room-festival-catalog'), 'disabled applications do not disable reading the catalog')
+  component.update({ disabled: false })
+  await invalidate(() => component.update({ visible: false }))
+  assert.equal(component.find('data-room-festival-catalog'), undefined)
+  component.update({ visible: true })
+  assert.equal(component.find('data-room-festival-catalog').props.open, undefined, 'remounted disclosure starts collapsed')
+  await invalidate(() => {
+    component.document.hidden = true
+    component.listeners.get('visibilitychange')()
+  })
+  component.document.hidden = false
+  await invalidate(() => component.unmount())
+  assert.equal(component.listeners.size, 0)
+  assert.equal(component.find('data-room-festival-catalog'), undefined)
+})
+
+test('summary activation and native editing defaults survive key isolation, Tab and IME while Escape still cancels previews', () => {
+  const component = panel()
+  const target = { closest: selector => selector.includes('summary') }
+  for (const type of ['keydown', 'keyup']) for (const name of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'a']) {
+    const event = key(name, { type, target })
+    component.result.guardKeyboard(event)
+    assert.equal(event.prevented, false, `${name} native default is preserved`)
+    assert.equal(event.stopped, true, 'non-Tab keys do not drive parent menu navigation')
+  }
+  const tab = key('Tab', { target })
+  component.result.guardKeyboard(tab)
+  assert.equal(tab.prevented, false)
+  assert.equal(tab.stopped, false)
+  const escape = key('Escape', { target })
+  component.result.guardKeyboard(escape)
+  assert.equal(escape.stopped, false, 'no preview means Escape can close the parent')
+  for (const native of ['input', 'textarea', 'summary', '[contenteditable="true"]']) {
+    const event = key('Enter', { isComposing: true, target: { closest: selector => selector.includes(native) } })
+    component.result.guardKeyboard(event)
+    assert.equal(event.prevented, false, `IME default on ${native} is preserved`)
+  }
+  preview(component, 'winter')
+  const ime = key('Escape', { keyCode: 229, target })
+  component.result.guardKeyboard(ime)
+  assert.equal(component.result.previewId.value, 'winter', 'IME Escape does not cancel a preview')
+  const cancel = key('Escape', { target })
+  component.result.guardKeyboard(cancel)
+  assert.equal(component.result.previewId.value, null)
+  assert.equal(cancel.stopped, true)
+  assert.equal(cancel.prevented, true)
+  const paired = key('Escape', { target, type: 'keyup' })
+  component.result.guardKeyboard(paired)
+  assert.equal(paired.stopped, true)
+  assert.deepEqual(component.events, [])
   component.unmount()
 })
 

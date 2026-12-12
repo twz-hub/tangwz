@@ -1,25 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
+import { createVisitorAchievementState, visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
 import { visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
 const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
-const earnedBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => badge.unlocked))
-const goalBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => !badge.unlocked))
-const earnedSnapshots = computed(() => visitorAchievementSnapshots(props.state).filter(snapshot => snapshot.unlocked))
+const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
+const snapshots = computed(() => visitorAchievementSnapshots(props.state))
+const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
+  ...snapshot,
+  description: badgeCatalog.find(badge => badge.id === snapshot.id)!.description,
+})))
 const goals = computed(() => visitorAchievementGoals(props.state))
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
-const categories = computed(() => [...new Set((selectedView.value === 'earned' ? earnedBadges.value : goalBadges.value).map(badge => badge.category))])
-const visibleEarnedSnapshots = computed(() => earnedSnapshots.value.filter(snapshot => selectedCategory.value === 'all' || snapshot.category === selectedCategory.value))
+const categories = computed(() => [...new Set((selectedView.value === 'earned' ? earnedBadges.value : goals.value).map(badge => badge.category))])
 const visibleGoals = computed(() => goals.value.filter(goal => selectedCategory.value === 'all' || goal.category === selectedCategory.value))
 watch(
-  () => `${props.state.interactions.join(',')}|${props.state.memoryWon === true}|${props.state.photoCaptured === true}`,
+  () => snapshots.value.flatMap(snapshot => snapshot.conditions.map(condition => Number(condition.completed))).join(''),
   (current, previous) => {
     selectedCategory.value = 'all'
-    if (current === '|false|false' && previous !== current) selectedView.value = 'earned'
+    if (!current.includes('1') && previous !== current) selectedView.value = 'earned'
   },
 )
 
@@ -81,12 +83,13 @@ onBeforeUnmount(() => {
         <div class="badge-copy">
           <h3>{{ badge.title }}</h3>
           <p>{{ badge.description }}</p>
+          <p class="condition-summary">{{ badge.conditionSummary }}</p>
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件</summary>
-            <p>{{ visibleEarnedSnapshots.find(snapshot => snapshot.id === badge.id)?.requirement }}</p>
+            <p>{{ badge.requirement }}</p>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
             <dl>
-              <div v-for="condition in visibleEarnedSnapshots.find(snapshot => snapshot.id === badge.id)?.conditions" :key="condition.id" class="condition">
+              <div v-for="condition in badge.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ condition.completed ? '已有本机记录' : '尚无本机记录' }}</dd>
               </div>
@@ -101,6 +104,7 @@ onBeforeUnmount(() => {
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>
           <p>{{ goal.guidance }}</p>
+          <p class="condition-summary">{{ goal.conditionSummary }}</p>
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件</summary>
             <p>{{ goal.requirement }}</p>
@@ -132,6 +136,7 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .badge-copy, .goal { min-width: 0; }
 h3 { margin: 0; font-size: 15px; font-weight: 550; }
 .badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
+.condition-summary { font-size: 13px; }
 .conditions { margin-top: 8px; }
 .conditions summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .conditions > p { margin: 4px 0; color: #e0e8df; font-size: 13px; }

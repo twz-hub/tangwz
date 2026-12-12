@@ -4,6 +4,7 @@ import {
   VISITOR_ACHIEVEMENT_OBJECTS,
   applyVisitorAchievementEvent,
   createVisitorAchievementState,
+  visitorAchievementBadges,
 } from '../src/nest/visitor-achievements.ts'
 import { visitorAchievementGoals, visitorAchievementSnapshots } from '../src/nest/visitor-achievement-guide.ts'
 
@@ -96,9 +97,61 @@ test('snapshots canonicalize malformed progress to the fixed v1 allowlist', () =
   assert.doesNotMatch(JSON.stringify(snapshots), /date|identity|revision|storage|reward/i)
 })
 
+test('condition summaries agree with every existing v1 badge rule and shared checklist', () => {
+  // Exhaust all 256 combinations of the eight existing allowlisted signals.
+  for (let mask = 0; mask < 256; mask++) {
+    const state = Object.freeze({
+      version: 1,
+      interactions: Object.freeze(VISITOR_ACHIEVEMENT_OBJECTS.filter((_object, index) => mask & (1 << index))),
+      memoryWon: Boolean(mask & 64),
+      photoCaptured: Boolean(mask & 128),
+    })
+    const snapshots = visitorAchievementSnapshots(state)
+    const badges = visitorAchievementBadges(state)
+    const goals = visitorAchievementGoals(state)
+    for (const snapshot of snapshots) {
+      const recorded = snapshot.conditions.filter(condition => condition.completed).length
+      const required = snapshot.id === 'room-explorer' ? 4 : snapshot.conditions.length
+      const remaining = Math.max(0, required - recorded)
+      assert.equal(snapshot.unlocked, badges.find(badge => badge.id === snapshot.id).unlocked)
+      assert.equal(remaining === 0, snapshot.unlocked)
+      assert.equal(snapshot.conditionSummary, snapshot.id === 'room-explorer'
+        ? `六种物件任选四种：已记录 ${recorded} 种，门槛 ${required} 种；还需 ${remaining} 种。`
+        : `条件共 ${required} 项，已记录 ${recorded} 项；还需 ${remaining} 项。`)
+      const goal = goals.find(goal => goal.id === snapshot.id)
+      assert.equal(Boolean(goal), !snapshot.unlocked)
+      if (goal) assert.equal(goal.conditionSummary, snapshot.conditionSummary)
+    }
+  }
+})
+
+test('explorer summary keeps all six recorded kinds while remaining stops at the four-kind threshold', () => {
+  for (const count of [3, 4, 5, 6]) {
+    const state = earn(...VISITOR_ACHIEVEMENT_OBJECTS.slice(0, count).map(interaction))
+    const explorer = visitorAchievementSnapshots(state).find(snapshot => snapshot.id === 'room-explorer')
+    assert.equal(explorer.conditionSummary, `六种物件任选四种：已记录 ${count} 种，门槛 4 种；还需 ${Math.max(0, 4 - count)} 种。`)
+    assert.equal(explorer.unlocked, count >= 4)
+  }
+})
+
+test('summaries safely canonicalize duplicates, foreign signals, invalid versions and missing arrays', () => {
+  const malformed = { version: 1, interactions: ['cat', 'cat', 'tea', 'unknown', 'memory', 'photo'], memoryWon: 1, photoCaptured: 'true' }
+  const before = structuredClone(malformed)
+  const snapshots = visitorAchievementSnapshots(malformed)
+  assert.equal(snapshots.find(snapshot => snapshot.id === 'room-explorer').conditionSummary,
+    '六种物件任选四种：已记录 2 种，门槛 4 种；还需 2 种。')
+  assert.equal(snapshots.find(snapshot => snapshot.id === 'visit-trifecta').conditionSummary,
+    '条件共 3 项，已记录 1 项；还需 2 项。')
+  assert.deepEqual(malformed, before)
+  for (const state of [null, undefined, {}, { ...malformed, version: 2 }, { ...malformed, interactions: null }, { ...malformed, interactions: 'cat' }]) {
+    assert.deepEqual(visitorAchievementSnapshots(state), visitorAchievementSnapshots(createVisitorAchievementState()))
+    assert.deepEqual(visitorAchievementGoals(state), visitorAchievementGoals(createVisitorAchievementState()))
+  }
+})
+
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {
   const goals = visitorAchievementGoals(createVisitorAchievementState())
-  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditions,guidance,id,requirement,title'))
+  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditionSummary,conditions,guidance,id,requirement,title'))
   const text = JSON.stringify(goals)
   assert.doesNotMatch(text, /localStorage|sessionStorage|fetch|revision|identity|姓名|照片内容|日期|时间|奖励/)
   assert.match(text, /顺序游戏不计入/)

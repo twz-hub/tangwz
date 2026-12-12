@@ -40,6 +40,34 @@ export function getCatInteractionRequestExplanation(action: unknown): string {
   return `点击“${card.performLabel}”只会请求“${card.label}”，不代表请求成功或互动完成；是否可用及实际完成仍以场景真实互动确认为准。`
 }
 
+export interface CatInteractionRequestGuide {
+  readonly action: CatInteractionAction
+  readonly label: string
+  readonly canRequest: boolean
+  readonly readiness: string
+  readonly steps: readonly string[]
+}
+
+/** Read-only panel eligibility, not a prediction of scene acceptance or completion. */
+export function getCatInteractionRequestGuide(action: unknown, panelAllowsRequest: unknown): CatInteractionRequestGuide | null {
+  const card = CAT_INTERACTION_CARDS.find(card => card.id === action)
+  if (!card) return null
+  const canRequest = panelAllowsRequest === true
+  return Object.freeze({
+    action: card.id,
+    label: card.label,
+    canRequest,
+    readiness: canRequest
+      ? '本面板当前允许请求；场景仍会复核是否可用，不保证开始或完成。'
+      : '本面板当前不允许请求；恢复可用后仍须由你明确点击开始。',
+    steps: Object.freeze([
+      `阅读所选“${card.label}”说明；选择或展开步骤不会开始互动。`,
+      `由你可信点击“${card.performLabel}”才发送请求；发送请求不代表成功或完成。`,
+      '只有当前有效场景新的真实互动 revision 才能确认互动；已有回执不能证明下一次请求已完成。',
+    ]),
+  })
+}
+
 /** A receipt identifies an action category, not a response to this selection/request. */
 export function getCatInteractionReceiptRelation(action: unknown, receipt: unknown): string {
   const selected = CAT_INTERACTION_CARDS.find(card => card.id === action)

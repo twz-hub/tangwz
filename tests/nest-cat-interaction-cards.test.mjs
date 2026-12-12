@@ -97,6 +97,8 @@ function keyEvent(key, overrides = {}) {
 
 function assertCleared(panel) {
   assert.equal(panel.perform(), undefined)
+  assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-guide')), false)
+  assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')), false)
   assert.ok(panel.choices().every(choice => choice.props['aria-pressed'] === false))
 }
 
@@ -135,6 +137,102 @@ test('fixed helper explanations distinguish requests from matching and unrelated
     assert.match(unrelated, /不是所选/)
     assert.match(unrelated, /选择或请求不会改变回执/)
   }
+})
+
+test('request guide derives immutable fixed steps and strict panel eligibility for every allowed card', () => {
+  for (const card of cards.CAT_INTERACTION_CARDS) {
+    const guide = cards.getCatInteractionRequestGuide(card.id, true)
+    assert.equal(guide.action, card.id)
+    assert.equal(guide.label, card.label)
+    assert.equal(guide.canRequest, true)
+    assert.match(guide.readiness, /本面板当前允许请求/)
+    assert.match(guide.readiness, /不保证开始或完成/)
+    assert.equal(guide.steps.length, 3)
+    assert.match(guide.steps[0], new RegExp(card.label))
+    assert.match(guide.steps[0], /选择或展开步骤不会开始互动/)
+    assert.match(guide.steps[1], new RegExp(card.performLabel))
+    assert.match(guide.steps[1], /可信点击/)
+    assert.match(guide.steps[1], /发送请求不代表成功或完成/)
+    assert.match(guide.steps[2], /当前有效场景新的真实互动 revision/)
+    assert.match(guide.steps[2], /已有回执不能证明下一次请求已完成/)
+    assert.ok(Object.isFrozen(guide) && Object.isFrozen(guide.steps))
+    assert.throws(() => { guide.steps[0] = 'changed' }, TypeError)
+    for (const blocked of [false, undefined, null, 1, 'true', {}, []]) {
+      const unavailable = cards.getCatInteractionRequestGuide(card.id, blocked)
+      assert.equal(unavailable.canRequest, false)
+      assert.match(unavailable.readiness, /本面板当前不允许请求/)
+      assert.match(unavailable.readiness, /仍须由你明确点击开始/)
+      assert.deepEqual(unavailable.steps, guide.steps)
+    }
+    assert.deepEqual(cards.getCatInteractionRequestGuide(card.id, true), guide, 'no hidden request/history state')
+  }
+})
+
+test('request guide fails closed for unknown and prototype-like actions without visitor text', () => {
+  for (const action of [undefined, null, '', 'cat', 'feed', 'PET', 'pet ', '__proto__', 'constructor', 'toString', 1, ['pet'], { id: 'pet' }, '<script>visitor</script>']) {
+    for (const allowed of [true, false]) assert.equal(cards.getCatInteractionRequestGuide(action, allowed), null)
+  }
+})
+
+test('selected guide is a collapsed native disclosure with action-specific steps and no automatic dispatch', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  let previousDetails
+  for (let index = 0; index < 3; index++) {
+    const card = cards.CAT_INTERACTION_CARDS[index]
+    await c.select(index)
+    const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-guide'))
+    assert.equal(details.type, 'details')
+    assert.ok(!details.props.open, 'extra text is initially collapsed')
+    assert.equal(details.children.find(node => node.type === 'summary').text, `${card.label} · 请求步骤与确认边界`)
+    const ordered = details.children.find(node => node.type === 'ol')
+    assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), cards.getCatInteractionRequestGuide(card.id, true).steps)
+    assert.ok(!Object.keys(details.props).some(key => key.startsWith('on')), 'disclosure needs no scripted action')
+    assert.match(c.text(), /本面板当前允许请求/)
+    assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
+    assert.equal(c.perform().props.disabled, false)
+    if (previousDetails) assert.notEqual(details, previousDetails, 'switching actions resets the native disclosure')
+    previousDetails = details
+    assert.deepEqual(c.events, [], 'selection and guide rendering never request or confirm')
+  }
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  assert.match(c.text(), /同类/)
+  assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
+  assert.deepEqual(c.events, [])
+})
+
+test('readiness follows composition and focus recovery without claiming scene acceptance or changing receipts', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  await c.select(1)
+  const readiness = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')).text
+  const handler = c.perform().props.onClick
+  c.section().props.onCompositionstart(keyEvent(''))
+  await vue.nextTick()
+  assert.match(readiness(), /本面板当前不允许请求/)
+  assert.equal(c.perform().props.disabled, true)
+  handler(click())
+  assert.deepEqual(c.events, [])
+  assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
+  c.section().props.onCompositionend(keyEvent(''))
+  await vue.nextTick()
+  assert.match(readiness(), /本面板当前允许请求/)
+  assert.equal(c.perform().props.disabled, false)
+  c.section().props.onCompositionstart(keyEvent(''))
+  await vue.nextTick()
+  c.section().props.onFocusout()
+  await vue.nextTick()
+  assert.match(readiness(), /本面板当前允许请求/)
+  assert.deepEqual(c.events, [], 'recovery does not auto-request')
+  handler(click())
+  await vue.nextTick()
+  assertCleared(c)
+  assert.equal(c.events.length, 1)
+  assert.match(c.text(), /场景已确认：逗猫棒互动。/, 'existing receipt stays unchanged, not a next-request result')
+  await c.select(1)
+  assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
+  assert.equal(c.events.length, 1)
 })
 
 test('compiled component selects and explains without dispatch; explicit perform emits only one fixed ID', async t => {
@@ -395,7 +493,9 @@ test('accessible fixed content has no text input, completion claim, scene, persi
   assert.deepEqual(c.choices().map(button => button.text), cards.CAT_INTERACTION_CARDS.map(card => card.label))
   assert.ok(c.choices().every(button => button.props.type === 'button'))
   await c.select()
-  assert.ok(c.all().some(node => node.props.id === c.perform().props['aria-describedby']))
+  for (const id of c.perform().props['aria-describedby'].split(' ')) {
+    assert.ok(c.all().some(node => node.props.id === id))
+  }
   assert.match(c.text(), /是否可用及完成进度以场景为准/)
   assert.equal(c.all().filter(node => ['input', 'textarea', 'form', 'progress', 'dialog'].includes(node.type)).length, 0)
   const model = readFileSync(new URL('../src/nest/cat-interaction-cards.ts', import.meta.url), 'utf8')

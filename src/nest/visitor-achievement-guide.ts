@@ -13,6 +13,7 @@ export interface VisitorAchievementSnapshot {
   title: string
   unlocked: boolean
   requirement: string
+  conditionSummary: string
   conditions: readonly {
     id: VisitorAchievementObject | 'memory' | 'photo'
     label: string
@@ -29,7 +30,7 @@ const objectNames: Record<VisitorAchievementObject, string> = {
 }
 
 function guideProgress(state: VisitorAchievementState): VisitorAchievementState {
-  return state.version === 1 ? {
+  return state?.version === 1 && Array.isArray(state.interactions) ? {
     version: 1,
     interactions: VISITOR_ACHIEVEMENT_OBJECTS.filter(object => state.interactions.includes(object)),
     memoryWon: state.memoryWon === true,
@@ -55,14 +56,23 @@ function conditionSnapshots(progress: VisitorAchievementState): VisitorAchieveme
     'object-collector': objectConditions,
     'visit-trifecta': [catCondition, memoryCondition, photoCondition],
   }
-  return visitorAchievementBadges(progress).map(badge => ({
-    id: badge.id,
-    category: badge.category,
-    title: badge.title,
-    unlocked: badge.unlocked,
-    requirement: badge.id === 'room-explorer' ? '以下六种物件任选四种，不必全部完成。' : '以下条件需全部完成。',
-    conditions: conditions[badge.id],
-  }))
+  return visitorAchievementBadges(progress).map(badge => {
+    const badgeConditions = conditions[badge.id]
+    const recorded = badgeConditions.filter(condition => condition.completed).length
+    const required = badge.id === 'room-explorer' ? 4 : badgeConditions.length
+    const remaining = Math.max(0, required - recorded)
+    return {
+      id: badge.id,
+      category: badge.category,
+      title: badge.title,
+      unlocked: badge.unlocked,
+      requirement: badge.id === 'room-explorer' ? '以下六种物件任选四种，不必全部完成。' : '以下条件需全部完成。',
+      conditionSummary: badge.id === 'room-explorer'
+        ? `六种物件任选四种：已记录 ${recorded} 种，门槛 ${required} 种；还需 ${remaining} 种。`
+        : `条件共 ${required} 项，已记录 ${recorded} 项；还需 ${remaining} 项。`,
+      conditions: badgeConditions,
+    }
+  })
 }
 
 /** Fixed authored suggestions, not completion events. Reads only the existing v1 allowlist.

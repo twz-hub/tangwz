@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCatalogComparison, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
 import type { RoomFestival } from '@/nest/room-festivals'
 
 const id = useId()
@@ -17,6 +17,7 @@ let consumeEscapeKeyup = false
 let disposed = false
 
 const options = ROOM_FESTIVAL_GUIDE
+const catalogComparison = () => roomFestivalCatalogComparison(props.selected)
 const preview = () => roomFestivalGuide(previewId.value)
 const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
 const comparison = () => roomFestivalComparison(props.selected, previewId.value)
@@ -81,10 +82,11 @@ function guardKeyboard(event: KeyboardEvent): void {
   const target = event.target as { closest?: (selectors: string) => unknown } | null
   const nativeSelect = Boolean(target?.closest?.('select'))
   if (nativeSelect) return
+  const nativeControl = Boolean(target?.closest?.('input, textarea, summary, [contenteditable="true"]'))
 
   if (composing.value || event.isComposing || event.keyCode === 229) {
     event.stopPropagation()
-    if (event.key === 'Enter' || event.key === ' ') event.preventDefault()
+    if (!nativeControl && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
     return
   }
 
@@ -114,6 +116,15 @@ function guardKeyboard(event: KeyboardEvent): void {
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
       <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
     </div>
+    <details class="festival-catalog festival-checklist" data-room-festival-catalog>
+      <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }}</summary>
+      <p>仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
+      <ul aria-label="现有主题与当前选择对照">
+        <li v-for="entry in catalogComparison()" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
+          <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>：{{ entry.guide.motif }}。
+        </li>
+      </ul>
+    </details>
     <div class="festival-options" role="group" aria-label="选择房间装饰主题">
       <button v-for="option in options" :key="option.id" type="button" :disabled="props.disabled"
         :data-room-festival="option.id" :aria-pressed="props.selected === option.id"
@@ -163,11 +174,12 @@ function guardKeyboard(event: KeyboardEvent): void {
 .festival-copy { min-width: 0; }
 .festival-copy h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .festival-copy > p { margin: 5px 0 0; color: #e4e7ec; font-size: 10px; line-height: 1.55; }
+.festival-catalog summary { min-height: 44px; align-content: center; cursor: pointer; }
 .festival-options { display: flex; flex: 0 0 auto; gap: 4px; }
 .festival-options button, .festival-actions button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 52px; min-height: 44px; padding: 4px 7px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; font-size: 10px; cursor: pointer; touch-action: manipulation; }
 .festival-options button[aria-pressed='true'] { border-color: #ffffff35; background: #ffffff12; }
 .festival-options button:hover:not(:disabled), .festival-actions button:hover:not(:disabled) { background: #ffffff18; }
-.festival-options button:focus-visible, .festival-actions button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.festival-options button:focus-visible, .festival-actions button:focus-visible, .festival-catalog summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .festival-options button:disabled, .festival-actions button:disabled { color: #d5d9e0; cursor: default; }
 .festival-options svg { width: 19px; height: 19px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .festival-preview { flex: 1 1 100%; min-width: 0; padding: 8px 10px; border-left: 2px solid #ffffff55; color: #f3f4f6; font-size: 10px; line-height: 1.55; }
@@ -183,6 +195,6 @@ function guardKeyboard(event: KeyboardEvent): void {
 @media (max-width: 380px) {
   .room-festivals { align-items: flex-start; flex-direction: column; gap: 7px; }
   .festival-options { max-width: 100%; }
-  .festival-preview, .festival-actions { flex-basis: auto; width: 100%; }
+  .festival-catalog, .festival-preview, .festival-actions { flex-basis: auto; width: 100%; }
 }
 </style>

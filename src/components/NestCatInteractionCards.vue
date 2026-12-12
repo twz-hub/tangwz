@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -19,6 +19,8 @@ const requestExplanation = computed(() => getCatInteractionRequestExplanation(se
 const receiptRelation = computed(() => getCatInteractionReceiptRelation(selection.value, props.receipt))
 const composing = ref(false)
 const documentHidden = ref(false)
+const requestGuide = computed(() => getCatInteractionRequestGuide(selection.value,
+  props.visible && !props.disabled && !documentHidden.value && !composing.value))
 const receiptLabel = computed(() => {
   if (props.disabled || !props.visible || documentHidden.value) return ''
   switch (props.receipt) {
@@ -103,11 +105,16 @@ onBeforeUnmount(() => {
       </li>
     </ul>
     <p :id="`${id}-description`" class="description" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
-    <template v-if="selectedCard">
-      <p class="explanation" data-cat-interaction-explanation>{{ requestExplanation }}</p>
-      <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>
+    <template v-if="selectedCard && requestGuide">
+      <p class="readiness" :id="`${id}-readiness`" data-cat-interaction-readiness>{{ requestGuide.readiness }}</p>
+      <details :key="requestGuide.action" class="request-guide" data-cat-interaction-guide>
+        <summary>{{ requestGuide.label }} · 请求步骤与确认边界</summary>
+        <ol><li v-for="step in requestGuide.steps" :key="step">{{ step }}</li></ol>
+        <p class="explanation" data-cat-interaction-explanation>{{ requestExplanation }}</p>
+        <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>
+      </details>
       <div class="actions">
-        <button type="button" data-cat-interaction-perform :disabled="disabled" :aria-describedby="`${id}-description`" @click="perform">{{ selectedCard.performLabel }}</button>
+        <button type="button" data-cat-interaction-perform :disabled="!requestGuide.canRequest" :aria-describedby="`${id}-description ${id}-readiness`" @click="perform">{{ selectedCard.performLabel }}</button>
         <button type="button" data-cat-interaction-cancel @click="cancelSelection">取消选择</button>
       </div>
     </template>
@@ -127,6 +134,11 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:disabled { opacity: .6; cursor: default; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .actions button { flex: 1 1 160px; }
-.explanation, .receipt-relation { margin: 8px 0; color: #d3e0d8; }
+.readiness, .explanation, .receipt-relation { margin: 8px 0; color: #d3e0d8; }
+.request-guide { margin: 8px 0; }
+summary { padding: 8px 0; min-height: 44px; box-sizing: border-box; cursor: pointer; }
+summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.request-guide ol { padding-left: 22px; margin: 8px 0; color: #d3e0d8; }
+.request-guide li + li { margin-top: 4px; }
 @media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
 </style>
