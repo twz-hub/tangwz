@@ -181,10 +181,11 @@ export class EnhancedNestScene {
       this.governor.update(this.monitor.fps)
       this.presetName = this.governor.currentPreset.name
     }
-    this.elapsed += dt
-    this.updateCat(dt)
-    this.updateDust(dt)
-    this.updateMarkers(dt)
+    const motion = !this.nest.isReducedMotion()
+    if (motion) this.elapsed += dt
+    this.updateCat(motion ? dt : 0)
+    this.updateDust(motion ? dt : 0)
+    this.updateMarkers(motion ? dt : 0)
   }
 
   getPerformanceStats(): EnhancedPerformanceStats {
@@ -311,7 +312,7 @@ export class EnhancedNestScene {
   }
 
   private updateDust(dt: number): void {
-    if (!this.dust || !this.dustPositions || !this.config.postEffects) return
+    if (!this.dust || !this.dustPositions || !this.config.postEffects || dt <= 0) return
     const positions = this.dustPositions
     const count = positions.length / 3
     for (let i = 0; i < count; i++) {
@@ -405,8 +406,8 @@ export class EnhancedNestScene {
       const target = distance < 3.4 ? 1 : 0
       const material = marker.sprite.material as THREE.SpriteMaterial
       const speed = target > material.opacity ? 6 : 2.4
-      material.opacity = THREE.MathUtils.damp(material.opacity, target, speed, dt)
-      const pulse = 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
+      material.opacity = this.nest.isReducedMotion() ? target : THREE.MathUtils.damp(material.opacity, target, speed, dt)
+      const pulse = this.nest.isReducedMotion() ? 1 : 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
       marker.sprite.scale.setScalar(marker.size * pulse)
       marker.sprite.position.copy(world)
       marker.sprite.visible = material.opacity > 0.02
@@ -420,7 +421,15 @@ export class EnhancedNestScene {
     // 互动情绪必须无条件消费：增强动画被配置关掉时，主循环写入的 mood 若不清空，
     // 重新开启的瞬间会把陈旧情绪一次性回放出来
     const interactionMood = this.nest.consumeCatInteractionMood()
-    if (!this.config.enhancedCatAnimation) return
+    if (!this.config.enhancedCatAnimation || this.nest.isReducedMotion()) {
+      // The base sampler resets owned channels before this overlay runs.
+      // Consume the event but never select/replay a random pose in static mode.
+      this.catBehavior = 'idle'
+      this.catMood = interactionMood ?? 'calm'
+      this.catTimer = 0
+      this.catBlend = 0
+      return
+    }
     const room = this.nest.getRoom()
     if (interactionMood) {
       this.catBehavior = CAT_INTERACTION_BEHAVIORS[interactionMood]
@@ -445,15 +454,16 @@ export class EnhancedNestScene {
 /**
  * 把某个行为对应的姿态写到猫身上。
  *
- * 主循环每帧重算猫的呼吸、注意力与甩尾，但它不碰 rotation.y/x，
- * 所以这里对 rotation 用赋值、对主循环也写的量用叠加，避免逐帧累积。
+ * applyCatMotion 必须先在每帧采样基础姿态：它会重写 root scale XYZ、
+ * head position Y/rotation XYZ、tail rotation XYZ、eye scale Y、
+ * paw rotation X/Z 与 ear rotation X/Z，包括增强层使用的通道。
+ * 因此本层对伸展、睡眠、玩耍使用叠加/乘法，不可脱离基础采样逐帧调用。
  *
- * 关键：rotation.y/x 这类"主循环不管、只有行为状态机管"的通道，
- * 每个行为都必须显式写全——否则切换行为时会残留上一段的姿势
- * （例如从 lookAround 切到 sleep，猫会歪着头睡觉）。
+ * head rotation X/Y 与 ear rotation X 在基础采样中为零，本层直接赋值；
+ * 每个行为仍显式写全，便于行为切换时清除上一段转头或压耳的姿势。
+ * 关闭增强层/减少动态效果时，由基础采样恢复这些通道，而非保留旧姿态。
  *
- * 眼睛除外：主循环每帧都会按眨眼和注意力重算 eye.scale.y，
- * 这里绝不能覆写，否则猫就永远不眨眼了。
+ * eye scale Y 保留基础采样的眨眼和注意力，睡眠只能继续收窄，不能重新撑开。
  */
 export function applyCatPose(
   room: RoomCore,
@@ -493,7 +503,7 @@ export function applyCatPose(
       head.rotation.x = 0
       room.catEars.forEach((ear) => { ear.rotation.x = 0 })
       // 在主循环算出的眼睛尺度上继续收窄，睡着时几乎完全闭眼。
-      room.catEyes.forEach((eye) => { eye.scale.y = Math.max(0.06, eye.scale.y * (1 - 0.95 * blend)) })
+      room.catEyes.forEach((eye) => { eye.scale.y *= 1 - 0.95 * blend })
       break
     }
     case 'play': {

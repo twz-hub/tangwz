@@ -9,6 +9,8 @@ const restore = installDomStub()
 const { buildCat } = await import('../src/nest/build-cat.ts')
 const { buildRoom } = await import('../src/nest/build-room.ts')
 const { applyCatPose, catBehaviorForMood } = await import('../src/nest/enhanced-scene.ts')
+const { applyCatMotion } = await import('../src/nest/cat-motion.ts')
+const { TrackedResources } = await import('../src/nest/resource-manager.ts')
 process.on('exit', restore)
 
 /** 造一个可独立操作姿态的房间，避免每个用例都建整间屋。 */
@@ -47,7 +49,7 @@ test('lookAround turns the head on both axes', () => {
 
 test('switching from lookAround to sleep straightens the head', () => {
   // 回归：从 lookAround 切到 sleep 时，头必须归零，
-  // 否则猫会歪着头睡觉（rotation.y/x 只有行为状态机管，主循环不重算）。
+  // 否则在没有重新采样基础姿态的直接行为切换中会残留歪头。
   const room = makeRoom()
   applyCatPose(room, 'lookAround', 1, 1.2)
   assert.ok(Math.abs(room.catHead.rotation.y) > 0.01, 'precondition: head is turned')
@@ -133,8 +135,75 @@ test('idle clears a pose left over from any previous behaviour', () => {
   for (const ear of room.catEars) assert.equal(ear.rotation.x, 0)
 })
 
+function withMotionRig(run) {
+  const model = buildCat()
+  const resources = new TrackedResources()
+  resources.track(model.group)
+  const rig = {
+    cat: model.group, catHead: model.head, catTail: model.tail,
+    catEyes: model.eyes, catPaw: model.paw, catEars: model.ears,
+  }
+  try { run(rig) } finally { resources.dispose() }
+}
+
+function motionPose(rig) {
+  return [
+    ...rig.cat.scale.toArray(), rig.catHead.position.y,
+    ...rig.catHead.rotation.toArray().slice(0, 3),
+    ...rig.catTail.rotation.toArray().slice(0, 3),
+    ...rig.catEyes.map((eye) => eye.scale.y),
+    rig.catPaw.rotation.x, rig.catPaw.rotation.z,
+    ...rig.catEars.flatMap((ear) => [ear.rotation.x, ear.rotation.y, ear.rotation.z]),
+  ]
+}
+
+test('every enhanced behavior transition matches a fresh base sample without accumulating', () => {
+  withMotionRig((rig) => {
+    const behaviors = ['idle', 'groom', 'stretch', 'lookAround', 'sleep', 'play']
+    const sample = (behavior) => {
+      applyCatMotion(rig, 0.8, 0.65, true)
+      applyCatPose(rig, behavior, 0.5, 0.8)
+      return motionPose(rig)
+    }
+    const expected = new Map(behaviors.map((behavior) => [behavior, sample(behavior)]))
+    for (const previous of behaviors) {
+      for (const next of behaviors) {
+        sample(previous)
+        assert.deepEqual(sample(next), expected.get(next), `${previous} -> ${next}`)
+      }
+    }
+    for (let frame = 0; frame < 600; frame++) {
+      const behavior = behaviors[frame % behaviors.length]
+      assert.deepEqual(sample(behavior), expected.get(behavior))
+    }
+    applyCatMotion(rig, 0, 0, false)
+    const rest = motionPose(rig)
+    for (const behavior of behaviors) {
+      sample(behavior)
+      applyCatMotion(rig, 5.04, 0, false)
+      assert.deepEqual(motionPose(rig), rest, `${behavior} releases to static rest`)
+    }
+  })
+})
+
+test('sleep narrows sampled eyes without reopening a full blink', () => {
+  withMotionRig((rig) => {
+    for (const attention of [0, 0.65, 1]) {
+      for (const time of [0.8, 5.04]) {
+        applyCatMotion(rig, time, attention, true)
+        const sampled = rig.catEyes.map((eye) => eye.scale.y)
+        applyCatPose(rig, 'sleep', 1, time)
+        rig.catEyes.forEach((eye, index) => {
+          assert.ok(eye.scale.y <= sampled[index], 'sleep never opens the sampled eye')
+          assert.ok(Math.abs(eye.scale.y - sampled[index] * 0.05) < 1e-12)
+        })
+      }
+    }
+  })
+})
+
 test('the head turn never grows without bound over many frames', () => {
-  // 回归：主循环不碰 rotation.y，如果状态机用 += 就会逐帧累积到失控。
+  // 回归：增强层的转头使用赋值；即使直接重复应用也不会逐帧累积。
   const room = makeRoom()
   let max = 0
   for (let i = 0; i < 600; i++) {

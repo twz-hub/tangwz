@@ -5,6 +5,7 @@ import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
+import { applyCatMotion } from './cat-motion.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -13,6 +14,13 @@ import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } fro
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
 export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree' | 'birdbath' | 'plant'
 export type NestMode = 'overview' | 'walk'
+export interface NestHotspot {
+  kind: 'cat' | 'tea' | 'lamp' | 'curtain'
+  label: string
+  /** CSS pixels relative to the canvas, not the document. */
+  x: number
+  y: number
+}
 export type { NestSpot } from './walkthrough.ts'
 export interface NestState {
   phase: NestPhase
@@ -130,7 +138,6 @@ export class NestScene {
   private shadowElapsed = 0
   private shadowsDirty = false
   private artwork: THREE.Object3D | null = null
-  private catHeadY = 0
   private yarnY = 0
   private elapsed = 0
   private lastFrame = 0
@@ -251,7 +258,6 @@ export class NestScene {
         }
       }
     })
-    this.catHeadY = this.room.catHead.position.y
     this.teaRest.copy(this.room.teaGroup.position)
     this.yarnY = this.room.yarn.position.y
     this.room.cat.traverse((object) => { object.userData = { ...object.userData, interactive: true, kind: 'cat' } })
@@ -658,11 +664,11 @@ activate(kind: NestInteraction): void {
     }
     if (kind === 'cat') {
       this.activity.cat = 2.4
-      // 摸猫时有不同反应：平静时蹭手，好奇时抬头看，亲密时打滚
+      // All reactions share the physical nuzzle/squint; the overlay adds a distinct mood.
       const reactions = [
-        { text: '猫咪蹭了蹭你的手', mood: 'calm' as const },
-        { text: '猫咪抬起头看了看你', mood: 'curious' as const },
-        { text: '猫咪在你手上打了个滚', mood: 'affectionate' as const },
+        { text: '麦麦把脸颊贴进你的手心', mood: 'calm' as const },
+        { text: '麦麦竖起耳朵，好奇地看着你', mood: 'curious' as const },
+        { text: '麦麦眯起眼睛，轻轻蹭着你的手', mood: 'affectionate' as const },
       ]
       const reaction = reactions[Math.floor(Math.random() * reactions.length)]!
       this.feedback = reaction.text
@@ -818,6 +824,48 @@ activate(kind: NestInteraction): void {
       this.hovered = null
       this.emitState()
     }
+  }
+
+  /** Sampled by the optional touch overlay at <=8Hz, never by the render loop.
+   * Reuse real picking so a hint cannot reveal or activate an object through a wall.
+   * Books deliberately keep their own per-volume picking/selection semantics.
+   */
+  getInteractionHotspots(): NestHotspot[] {
+    if (this.disposed || this.view !== 'inside' || this.phase !== 'inside'
+      || this.transition || this.bookOpen || this.pointerStart
+      || this.walkLookPointerId !== null || this.walk.moving) return []
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (rect.width < 100 || rect.height < 100) return []
+    this.camera.updateWorldMatrix(true, false)
+    // Sampling can precede the next render (especially in reduced-motion mode).
+    // Refresh descendants too: raycasting does not update their world matrices.
+    this.room.group.updateWorldMatrix(true, true)
+    const candidates: Array<[NestHotspot['kind'], string, THREE.Object3D | undefined, number]> = [
+      ['cat', '摸摸麦麦', this.room.catHead, 0],
+      ['tea', '喝杯茶', this.room.teaGroup, 0.05],
+      ['lamp', this.lightsOn ? '关灯' : '开灯', this.decor.lampShade, 0],
+      ['curtain', this.curtainsOpen ? '拉上窗帘' : '拉开窗帘', this.decor.curtains[0], 0],
+    ]
+    const result: NestHotspot[] = []
+    const point = new THREE.Vector3()
+    for (const [kind, label, anchor, lift] of candidates) {
+      if (!anchor) continue
+      let visible = true
+      for (let node: THREE.Object3D | null = anchor; node; node = node.parent) {
+        if (!node.visible) { visible = false; break }
+      }
+      if (!visible) continue
+      anchor.localToWorld(point.set(0, lift, 0)).project(this.camera)
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.z < -1 || point.z > 1) continue
+      const x = (point.x + 1) * rect.width / 2
+      const y = (1 - point.y) * rect.height / 2
+      // Reserve a full touch target/label; never clamp offscreen targets into view.
+      if (x < 48 || x > rect.width - 48 || y < 36 || y > rect.height - 48) continue
+      if (this.pick(rect.left + x, rect.top + y)?.kind !== kind) continue
+      if (result.some((other) => Math.abs(other.x - x) < 96 && Math.abs(other.y - y) < 52)) continue
+      result.push({ kind, label, x, y })
+    }
+    return result
   }
 
   private updateHover(clientX: number, clientY: number): void {
@@ -1094,23 +1142,13 @@ activate(kind: NestInteraction): void {
       sprite.position.set(Math.cos(angle) * seed.r, seed.y - 0.5 + Math.sin(t * 0.7 + seed.a) * 0.08, Math.sin(angle) * seed.r)
       sprite.material.opacity = 0.3 + Math.sin(t + seed.a) * 0.12
     })
-    const attention = motion && this.activity.cat > 0
+    const attention = this.activity.cat > 0
     const previousAttention = this.catAttention
-    this.catAttention = motion ? THREE.MathUtils.damp(this.catAttention, attention ? 1 : 0, attention ? 9 : 6, dt) : 0
+    this.catAttention = motion
+      ? THREE.MathUtils.damp(this.catAttention, attention ? 1 : 0, attention ? 9 : 6, dt)
+      : attention ? 0.65 : 0
     if (!attention && this.catAttention < 0.0005) this.catAttention = 0
-    this.room.cat.scale.y = motion ? 1 + Math.sin(t * 2) * 0.012 : 1
-    this.room.catHead.rotation.z = this.catAttention * (0.24 + Math.sin(t * 3) * 0.035)
-    this.room.catHead.position.y = this.catHeadY + this.room.catHead.rotation.z * 0.06
-    this.room.catTail.rotation.y = motion ? Math.sin(t * 2) * (0.08 + this.catAttention * 0.17) : 0
-    const blinkTime = t % 5.2
-    const blink = motion && blinkTime > 4.88 ? Math.sin((blinkTime - 4.88) / 0.32 * Math.PI) ** 2 : 0
-    for (const eye of this.room.catEyes) eye.scale.y = Math.max(0.06, 1 - blink * 0.94 - this.catAttention * 0.48)
-    this.room.catPaw.rotation.x = -this.catAttention * (0.9 + Math.sin(t * 4) * 0.12)
-    this.room.catPaw.rotation.z = this.catAttention * Math.sin(t * 5) * 0.09
-    this.room.catEars.forEach((ear, index) => {
-      ear.rotation.z = Number(ear.userData.baseRotationZ)
-        + this.catAttention * Math.sin(t * 2.8 + index) * 0.08
-    })
+    applyCatMotion(this.room, t, this.catAttention, motion)
     if (motion && (this.catAttention > 0 || previousAttention > 0)) this.shadowsDirty = true
     // 待机呼吸/摆尾也在动但幅度极小：累计形变超过可见阈值才标脏，影子能跟上又不会 24Hz 常驻重绘
     if (
@@ -1365,4 +1403,5 @@ activate(kind: NestInteraction): void {
   getDecor(): ReturnType<typeof buildRoomDecor> { return this.decor }
   getView(): View { return this.view }
   getMode(): NestMode { return this.mode }
+  isReducedMotion(): boolean { return this.reducedMotion }
 }

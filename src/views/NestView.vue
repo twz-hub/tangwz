@@ -13,6 +13,7 @@ import { safeStorage } from '@/utils'
 import { useProfileHome } from '@/composables/useProfileHome'
 
 const { homePath } = useProfileHome()
+const NestHotspots = defineAsyncComponent(() => import('@/components/NestHotspots.vue'))
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
@@ -43,6 +44,7 @@ const canvasKey = ref(0)
 const ready = ref(false)
 const error = ref(false)
 const dragging = ref(false)
+const canvasPointers = new Set<number>()
 const settledInside = ref(false)
 const actionsOpen = ref(false)
 const actionsRef = ref<HTMLElement | null>(null)
@@ -56,6 +58,11 @@ const busy = computed(() => state.value.phase === 'entering' || state.value.phas
 const inside = computed(() => settledInside.value)
 const walking = computed(() => state.value.mode === 'walk')
 const roomActionsEnabled = computed(() => inside.value && walking.value && state.value.phase !== 'leaving')
+// A visit-local preference: touch visitors get discoverable targets without hover.
+const hotspotsEnabled = ref(false)
+const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
+  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value)
+const hotspotsVisible = computed(() => hotspotsAvailable.value && hotspotsEnabled.value && !dragging.value && !actionsOpen.value)
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
   tv: '电视', lamp: '落地灯', sofa: '坐在沙发上', cat: '摸摸猫', fire: '添一把火', yarn: '逗猫', art: '换幅挂画',
@@ -239,8 +246,13 @@ async function switchShelfBook(id: ShelfBookId): Promise<void> {
   shelfSwitching.value = false
 }
 
+function pauseInput(): void {
+  stopMoving()
+  cancelPointer()
+}
+
 function visibilityChanged(): void {
-  if (document.hidden) { stopMoving(); actionsOpen.value = false }
+  if (document.hidden) { pauseInput(); actionsOpen.value = false }
 }
 
 async function toggleActions(): Promise<void> {
@@ -283,6 +295,17 @@ function performAction(kind: NestObjectId | 'book'): void {
   }
   scene?.activate(kind)
   canvasRef.value?.focus({ preventScroll: true })
+}
+
+function sampleHotspots(): Array<{ kind: string; label: string; x: number; y: number }> {
+  return scene?.getNestScene().getInteractionHotspots() ?? []
+}
+
+function activateHotspot(kind: string): void {
+  if (!hotspotsVisible.value || !['cat', 'tea', 'lamp', 'curtain'].includes(kind)) return
+  stopMoving()
+  // Spatial targets are already in view; unlike the menu, don't move the camera.
+  scene?.activate(kind as NestInteraction)
 }
 
 function recordInteraction(interaction: NestState['interaction']): void {
@@ -368,6 +391,7 @@ async function initialize(): Promise<void> {
   latestObject.value = undefined
   ready.value = false
   error.value = false
+  canvasPointers.clear()
   dragging.value = false
   settledInside.value = false
   scene?.dispose()
@@ -426,17 +450,28 @@ function contextLost(event: Event): void {
 
 function onDown(event: PointerEvent): void {
   scene?.pointerDown(event)
-  if (event.isPrimary && event.button === 0 && !busy.value) dragging.value = true
+  if (event.button === 0 && !busy.value) {
+    canvasPointers.add(event.pointerId)
+    dragging.value = true
+  }
+}
+
+function endCanvasPointer(event: PointerEvent): void {
+  const tracked = canvasPointers.delete(event.pointerId)
+  // An outside release must cancel picking, not leave a stale canvas press.
+  if (tracked && event.target !== canvasRef.value) scene?.pointerCancel()
+  dragging.value = canvasPointers.size > 0
 }
 
 function onUp(event: PointerEvent): void {
   scene?.pointerUp(event)
-  dragging.value = false
+  endCanvasPointer(event)
 }
 
-function cancelPointer(): void {
+function cancelPointer(event?: PointerEvent): void {
   scene?.pointerCancel()
-  dragging.value = false
+  if (event) endCanvasPointer(event)
+  else { canvasPointers.clear(); dragging.value = false }
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -479,7 +514,10 @@ function onPageKey(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  window.addEventListener('blur', stopMoving)
+  hotspotsEnabled.value = window.matchMedia('(pointer: coarse)').matches
+  window.addEventListener('blur', pauseInput)
+  document.addEventListener('pointerup', endCanvasPointer, true)
+  document.addEventListener('pointercancel', endCanvasPointer, true)
   window.addEventListener('keydown', onPageKey)
   window.addEventListener('keyup', onKeyUp)
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -492,7 +530,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   stopMoving()
-  window.removeEventListener('blur', stopMoving)
+  window.removeEventListener('blur', pauseInput)
+  document.removeEventListener('pointerup', endCanvasPointer, true)
+  document.removeEventListener('pointercancel', endCanvasPointer, true)
   window.removeEventListener('keydown', onPageKey)
   window.removeEventListener('keyup', onKeyUp)
   document.removeEventListener('visibilitychange', visibilityChanged)
@@ -558,6 +598,11 @@ onBeforeUnmount(() => {
         @blur="releaseKeys"
         @webglcontextlost="contextLost"
       ></canvas>
+      <NestHotspots v-if="hotspotsAvailable" :enabled="hotspotsVisible" :sample="sampleHotspots" @activate="activateHotspot" />
+      <button v-if="hotspotsAvailable" class="hotspots-toggle" type="button" :aria-pressed="hotspotsEnabled" aria-label="物件热点" @click="hotspotsEnabled = !hotspotsEnabled">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v8M8 12h8" /></svg>
+        <span>热点</span>
+      </button>
       <aside v-if="ready && inside && latestObject && !state.bookOpen && !atlasOpen && !busy" class="object-note" aria-label="物件的小故事">
         <button type="button" class="object-note-read" :aria-label="`读读${latestObject.title}的故事`" @click="openAtlas(latestObject.id)"><small>小窝物件图鉴</small><span>{{ latestObject.title }}<span aria-hidden="true"> ↗</span></span></button>
         <button type="button" class="object-note-dismiss" aria-label="收起故事提示" @click="latestObject = undefined"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
@@ -679,6 +724,7 @@ onBeforeUnmount(() => {
             @click="toggleActions"
           >
             <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path :d="icons.more" /></svg>
+            <span class="actions-touch-label" aria-hidden="true">互动</span>
             <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
           </button>
           <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
@@ -808,6 +854,18 @@ onBeforeUnmount(() => {
 
 .spot-picker option { background: #192522; color: #edf3f0; }
 .spot-picker svg { position: absolute; right: 8px; pointer-events: none; }
+
+.hotspots-toggle { position: absolute; z-index: 3; left: 12px; bottom: 12px; display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 72px; min-height: 44px; padding: 8px 10px; border: 1px solid #ffffff38; border-radius: 22px; background: #13201eeb; color: #fff; font-size: 12px; cursor: pointer; touch-action: manipulation; }
+.hotspots-toggle[aria-pressed='true'] { border-color: #ffffff99; background: #354c42ed; }
+.hotspots-toggle:active { background: #496158; }
+.hotspots-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.is-walk .hotspots-toggle { top: calc(max(20px, env(safe-area-inset-top)) + 100px); bottom: auto; left: max(12px, env(safe-area-inset-left)); }
+.actions-touch-label { display: none; }
+@media (pointer: coarse), (hover: none) {
+  .actions-toggle { grid-template-rows: 18px 14px; align-content: center; gap: 1px; }
+  .actions-toggle svg { width: 18px; height: 18px; }
+  .actions-touch-label { display: block; font-size: 11px; line-height: 14px; color: #fff; }
+}
 
 .nest-stage {
   position: absolute;
