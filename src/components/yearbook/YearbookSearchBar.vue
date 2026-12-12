@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { safeStorage } from '@/utils'
 import {
+  DEFAULT_YEARBOOK_SEARCH_PRESETS,
   parseYearbookSearchQuery,
+  recordYearbookSearchHistory,
+  removeYearbookSavedSearch,
+  upsertYearbookSavedSearch,
+  yearbookSeasonLabels,
   yearbookSourceLabels,
+  type YearbookSavedSearch,
+  type YearbookSeason,
   type YearbookSortMode,
   type YearbookSource,
-} from '@/lib/yearbook'
+} from '@/lib/yearbook-search'
+
+const SAVED_SEARCHES_KEY = 'tangwz:yb-saved-searches-v3'
+const SEARCH_HISTORY_KEY = 'tangwz:yb-search-history-v3'
 
 const props = withDefaults(
   defineProps<{
@@ -31,6 +42,10 @@ const emit = defineEmits<{
 }>()
 
 const showSyntaxHelp = ref(false)
+const showPresetsPanel = ref(false)
+const customPresetLabel = ref('')
+const savedSearches = ref<YearbookSavedSearch[]>([])
+const searchHistory = ref<string[]>([])
 
 const sortOptions: ReadonlyArray<{ key: YearbookSortMode; label: string }> = [
   { key: 'date-desc', label: '最新优先' },
@@ -39,15 +54,82 @@ const sortOptions: ReadonlyArray<{ key: YearbookSortMode; label: string }> = [
   { key: 'photos-desc', label: '照片最多' },
 ]
 
+const seasonQuickOptions: ReadonlyArray<{ season: YearbookSeason; label: string; token: string }> = [
+  { season: 'spring', label: '🌸 春季', token: 'season:spring' },
+  { season: 'summer', label: '☀️ 夏季', token: 'season:summer' },
+  { season: 'autumn', label: '🍁 秋季', token: 'season:autumn' },
+  { season: 'winter', label: '❄️ 冬季', token: 'season:winter' },
+]
+
+onMounted(() => {
+  try {
+    const rawSaved = safeStorage.get(SAVED_SEARCHES_KEY)
+    if (rawSaved) {
+      const parsedSaved = JSON.parse(rawSaved)
+      if (Array.isArray(parsedSaved)) {
+        savedSearches.value = parsedSaved.filter(
+          (entry) => entry && typeof entry.id === 'string' && typeof entry.query === 'string',
+        )
+      }
+    }
+  } catch {
+    savedSearches.value = []
+  }
+
+  try {
+    const rawHist = safeStorage.get(SEARCH_HISTORY_KEY)
+    if (rawHist) {
+      const parsedHist = JSON.parse(rawHist)
+      if (Array.isArray(parsedHist)) {
+        searchHistory.value = parsedHist.filter((item) => typeof item === 'string' && item.trim())
+      }
+    }
+  } catch {
+    searchHistory.value = []
+  }
+})
+
+function persistSavedSearches(next: YearbookSavedSearch[]): void {
+  savedSearches.value = next
+  safeStorage.set(SAVED_SEARCHES_KEY, JSON.stringify(next))
+}
+
+function persistSearchHistory(next: string[]): void {
+  searchHistory.value = next
+  safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(next))
+}
+
+function pushToHistory(q: string): void {
+  const clean = q.trim()
+  if (!clean) return
+  persistSearchHistory(recordYearbookSearchHistory(searchHistory.value, clean, 8))
+}
+
 const parsed = computed(() => parseYearbookSearchQuery(props.modelValue))
 const hasQuery = computed(() => props.modelValue.trim().length > 0)
 
-function updateQuery(next: string): void {
+const allPresets = computed<YearbookSavedSearch[]>(() => {
+  const custom = savedSearches.value
+  const customIds = new Set(custom.map((c) => c.id))
+  const defaults = DEFAULT_YEARBOOK_SEARCH_PRESETS.filter((d) => !customIds.has(d.id))
+  return [...custom, ...defaults]
+})
+
+function updateQuery(next: string, recordHist = false): void {
   emit('update:modelValue', next)
+  if (recordHist && next.trim()) {
+    pushToHistory(next)
+  }
 }
 
 function handleInput(event: Event): void {
   updateQuery((event.target as HTMLInputElement).value)
+}
+
+function handleInputCommit(): void {
+  if (props.modelValue.trim()) {
+    pushToHistory(props.modelValue)
+  }
 }
 
 function clearQuery(): void {
@@ -58,11 +140,66 @@ function selectSort(mode: YearbookSortMode): void {
   emit('update:sortMode', mode)
 }
 
+function applyPreset(preset: YearbookSavedSearch): void {
+  updateQuery(preset.query, true)
+  if (preset.sortMode) {
+    selectSort(preset.sortMode)
+  }
+}
+
+function saveCurrentAsPreset(): void {
+  const q = props.modelValue.trim()
+  if (!q) return
+  const label = customPresetLabel.value.trim() || `⭐ ${q.slice(0, 18)}`
+  const next = upsertYearbookSavedSearch(savedSearches.value, {
+    label,
+    query: q,
+    sortMode: props.sortMode ?? 'date-desc',
+    pinned: true,
+  })
+  persistSavedSearches(next)
+  customPresetLabel.value = ''
+  pushToHistory(q)
+}
+
+function deleteSavedPreset(id: string): void {
+  persistSavedSearches(removeYearbookSavedSearch(savedSearches.value, id))
+}
+
+function clearSearchHistory(): void {
+  persistSearchHistory([])
+}
+
 function isTokenActive(token: string): boolean {
   const lower = token.toLowerCase()
   const p = parsed.value
   if (lower === 'has:photo' || lower === 'has:photos') {
-    return p.hasPhotos === true
+    return p.hasPhotos === true && p.minPhotos === undefined
+  }
+  if (lower.startsWith('photos:') || lower.startsWith('minphotos:')) {
+    const num = Number(lower.split(':')[1]?.replace(/^(?:>=|>|=)/, '') ?? '')
+    return p.minPhotos === num
+  }
+  if (lower.startsWith('season:')) {
+    const val = lower.slice(7) as YearbookSeason
+    return p.season === val
+  }
+  if (lower.startsWith('from:') || lower.startsWith('after:') || lower.startsWith('since:')) {
+    const val = lower.split(':')[1] ?? ''
+    return p.dateFrom === val
+  }
+  if (lower.startsWith('to:') || lower.startsWith('before:') || lower.startsWith('until:')) {
+    const val = lower.split(':')[1] ?? ''
+    return p.dateTo === val
+  }
+  if (lower.startsWith('-#') || lower.startsWith('!#')) {
+    return p.excludedTags.includes(lower.slice(2))
+  }
+  if (lower.startsWith('-tag:') || lower.startsWith('!tag:')) {
+    return p.excludedTags.includes(lower.slice(5))
+  }
+  if ((lower.startsWith('-') || lower.startsWith('!')) && lower.length > 1) {
+    return p.excludedKeywords.includes(lower.slice(1))
   }
   if (lower.startsWith('#')) {
     const tag = lower.slice(1)
@@ -101,6 +238,28 @@ function toggleSyntaxToken(token: string): void {
     ) {
       return true
     }
+    if (
+      (lowerToken.startsWith('photos:') || lowerToken.startsWith('minphotos:')) &&
+      (ex.startsWith('photos:') || ex.startsWith('minphotos:'))
+    ) {
+      return true
+    }
+    if (lowerToken.startsWith('season:') && ex.startsWith('season:')) return true
+    if (
+      (lowerToken.startsWith('from:') || lowerToken.startsWith('after:') || lowerToken.startsWith('since:')) &&
+      (ex.startsWith('from:') || ex.startsWith('after:') || ex.startsWith('since:'))
+    ) {
+      return true
+    }
+    if (
+      (lowerToken.startsWith('to:') || lowerToken.startsWith('before:') || lowerToken.startsWith('until:')) &&
+      (ex.startsWith('to:') || ex.startsWith('before:') || ex.startsWith('until:'))
+    ) {
+      return true
+    }
+    if (lowerToken.startsWith('-#') && (ex === `-tag:${lowerToken.slice(2)}` || ex === `!#${lowerToken.slice(2)}`)) {
+      return true
+    }
     if (lowerToken.startsWith('#') && ex === `tag:${lowerToken.slice(1)}`) return true
     if (lowerToken.startsWith('tag:') && ex === `#${lowerToken.slice(4)}`) return true
     if (
@@ -117,31 +276,70 @@ function toggleSyntaxToken(token: string): void {
   const active = isTokenActive(token)
   if (active) {
     const nextTokens = rawTokens.filter((t) => !isSameCategory(t))
-    updateQuery(nextTokens.join(' '))
+    updateQuery(nextTokens.join(' '), true)
   } else {
     const filtered = rawTokens.filter((t) => {
+      const ex = t.toLowerCase()
       if (lowerToken.startsWith('author:') || lowerToken.startsWith('by:')) {
-        const ex = t.toLowerCase()
         return !ex.startsWith('author:') && !ex.startsWith('by:')
       }
       if (lowerToken.startsWith('source:')) {
-        return !t.toLowerCase().startsWith('source:')
+        return !ex.startsWith('source:')
       }
       if (lowerToken.startsWith('month:')) {
-        return !t.toLowerCase().startsWith('month:')
+        return !ex.startsWith('month:')
+      }
+      if (lowerToken.startsWith('season:')) {
+        return !ex.startsWith('season:')
+      }
+      if (lowerToken.startsWith('photos:') || lowerToken.startsWith('minphotos:')) {
+        return !ex.startsWith('photos:') && !ex.startsWith('minphotos:')
+      }
+      if (lowerToken.startsWith('from:') || lowerToken.startsWith('after:') || lowerToken.startsWith('since:')) {
+        return !ex.startsWith('from:') && !ex.startsWith('after:') && !ex.startsWith('since:')
+      }
+      if (lowerToken.startsWith('to:') || lowerToken.startsWith('before:') || lowerToken.startsWith('until:')) {
+        return !ex.startsWith('to:') && !ex.startsWith('before:') && !ex.startsWith('until:')
       }
       return true
     })
     filtered.push(token)
-    updateQuery(filtered.join(' '))
+    updateQuery(filtered.join(' '), true)
   }
 }
 
 const activeFilterPills = computed(() => {
   const p = parsed.value
   const pills: Array<{ key: string; label: string; token: string }> = []
-  if (p.hasPhotos) {
+  if (p.minPhotos !== undefined) {
+    pills.push({
+      key: `photos:${p.minPhotos}`,
+      label: `照片 ≥ ${p.minPhotos} 张`,
+      token: `photos:>=${p.minPhotos}`,
+    })
+  } else if (p.hasPhotos) {
     pills.push({ key: 'photo', label: '含照片', token: 'has:photo' })
+  }
+  if (p.season) {
+    pills.push({
+      key: `season:${p.season}`,
+      label: `季节: ${yearbookSeasonLabels[p.season] ?? p.season}`,
+      token: `season:${p.season}`,
+    })
+  }
+  if (p.dateFrom) {
+    pills.push({
+      key: `from:${p.dateFrom}`,
+      label: `起: ${p.dateFrom}`,
+      token: `from:${p.dateFrom}`,
+    })
+  }
+  if (p.dateTo) {
+    pills.push({
+      key: `to:${p.dateTo}`,
+      label: `止: ${p.dateTo}`,
+      token: `to:${p.dateTo}`,
+    })
   }
   if (p.author) {
     pills.push({ key: `author:${p.author}`, label: `作者: ${p.author}`, token: `author:${p.author}` })
@@ -163,6 +361,12 @@ const activeFilterPills = computed(() => {
   for (const tag of p.tags) {
     pills.push({ key: `tag:${tag}`, label: `#${tag}`, token: `#${tag}` })
   }
+  for (const exTag of p.excludedTags) {
+    pills.push({ key: `ex-tag:${exTag}`, label: `排除 #${exTag}`, token: `-#${exTag}` })
+  }
+  for (const exKw of p.excludedKeywords) {
+    pills.push({ key: `ex-kw:${exKw}`, label: `排除 "${exKw}"`, token: `-${exKw}` })
+  }
   return pills
 })
 </script>
@@ -179,9 +383,10 @@ const activeFilterPills = computed(() => {
           :value="modelValue"
           type="search"
           class="yb-sb-input"
-          placeholder="搜索标题、正文、#标签，或输入 has:photo author:tangwz month:08…"
+          placeholder="搜索标题、#标签、-排除词，或输入 season:spring photos:>=3 from:2026-05…"
           aria-label="搜索年鉴记录"
           @input="handleInput"
+          @change="handleInputCommit"
         />
         <span class="yb-sb-count" role="status" aria-live="polite">
           <template v-if="hasQuery">匹配 {{ matchedCount }} / {{ totalCount }} 条</template>
@@ -195,6 +400,17 @@ const activeFilterPills = computed(() => {
           @click="clearQuery"
         >
           清空
+        </button>
+        <button
+          type="button"
+          class="yb-sb-help-btn"
+          :class="{ active: showPresetsPanel }"
+          :aria-expanded="showPresetsPanel"
+          aria-label="智能预设与历史"
+          title="查看保存的搜索预设与最近搜索"
+          @click="showPresetsPanel = !showPresetsPanel"
+        >
+          预设
         </button>
         <button
           type="button"
@@ -253,6 +469,28 @@ const activeFilterPills = computed(() => {
       </button>
 
       <button
+        type="button"
+        class="yb-sb-chip glass-chip"
+        :class="{ active: isTokenActive('photos:>=3') }"
+        :aria-pressed="isTokenActive('photos:>=3')"
+        @click="toggleSyntaxToken('photos:>=3')"
+      >
+        🖼️ 多图(3+)
+      </button>
+
+      <button
+        v-for="sOpt in seasonQuickOptions"
+        :key="sOpt.season"
+        type="button"
+        class="yb-sb-chip glass-chip"
+        :class="{ active: isTokenActive(sOpt.token) }"
+        :aria-pressed="isTokenActive(sOpt.token)"
+        @click="toggleSyntaxToken(sOpt.token)"
+      >
+        {{ sOpt.label }}
+      </button>
+
+      <button
         v-for="author in suggestions?.authors ?? []"
         :key="`author-${author}`"
         type="button"
@@ -289,13 +527,92 @@ const activeFilterPills = computed(() => {
       </button>
     </div>
 
+    <div
+      v-if="showPresetsPanel"
+      class="yb-sb-presets-panel"
+      role="region"
+      aria-label="智能预设与搜索历史"
+    >
+      <div class="yb-sb-preset-group">
+        <span class="yb-sb-row-label">智能预设</span>
+        <div class="yb-sb-preset-list">
+          <div
+            v-for="preset in allPresets"
+            :key="preset.id"
+            class="yb-sb-preset-pill-wrap"
+          >
+            <button
+              type="button"
+              class="yb-sb-chip glass-chip"
+              :class="{ active: modelValue.trim() === preset.query }"
+              @click="applyPreset(preset)"
+            >
+              {{ preset.label }}
+            </button>
+            <button
+              v-if="savedSearches.some((s) => s.id === preset.id)"
+              type="button"
+              class="yb-sb-preset-del"
+              :aria-label="`删除预设 ${preset.label}`"
+              title="删除自定义预设"
+              @click.stop="deleteSavedPreset(preset.id)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="hasQuery" class="yb-sb-save-row">
+        <input
+          v-model="customPresetLabel"
+          type="text"
+          class="yb-sb-save-input"
+          placeholder="输入预设名称（可选）…"
+          aria-label="自定义搜索预设名称"
+          maxlength="24"
+        />
+        <button
+          type="button"
+          class="yb-sb-clear"
+          @click="saveCurrentAsPreset"
+        >
+          + 保存当前查询为预设
+        </button>
+      </div>
+
+      <div v-if="searchHistory.length" class="yb-sb-preset-group">
+        <span class="yb-sb-row-label">最近搜索</span>
+        <div class="yb-sb-preset-list">
+          <button
+            v-for="hist in searchHistory"
+            :key="hist"
+            type="button"
+            class="yb-sb-chip glass-chip"
+            @click="updateQuery(hist, true)"
+          >
+            🕒 {{ hist }}
+          </button>
+          <button
+            type="button"
+            class="yb-sb-clear"
+            @click="clearSearchHistory"
+          >
+            清空历史
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showSyntaxHelp" class="yb-sb-syntax-help" role="region" aria-label="搜索语法说明">
       <span class="yb-sb-syntax-item"><code>#旅行</code> 或 <code>tag:旅行</code> 按标签</span>
+      <span class="yb-sb-syntax-item"><code>-加班</code> 或 <code>-#焦虑</code> 排除词/标签</span>
+      <span class="yb-sb-syntax-item"><code>season:春|夏|秋|冬</code> 按季节</span>
+      <span class="yb-sb-syntax-item"><code>from:YYYY-MM-DD</code> <code>to:YYYY-MM-DD</code> 日期区间</span>
+      <span class="yb-sb-syntax-item"><code>photos:>=3</code> 最少照片数</span>
       <span class="yb-sb-syntax-item"><code>author:tangwz</code> 按作者</span>
       <span class="yb-sb-syntax-item"><code>source:diary|daily|album|moment</code> 按来源</span>
-      <span class="yb-sb-syntax-item"><code>month:08</code> 按月份</span>
-      <span class="yb-sb-syntax-item"><code>has:photo</code> 仅看含图记录</span>
-      <span class="yb-sb-syntax-item">多关键词空格分隔（同时命中）</span>
+      <span class="yb-sb-syntax-item"><code>month:08</code> 按月份 · <code>has:photo</code> 含图</span>
     </div>
   </section>
 </template>
@@ -442,6 +759,54 @@ const activeFilterPills = computed(() => {
 .yb-sb-pill-x {
   opacity: 0.75;
   font-weight: 700;
+}
+
+.yb-sb-presets-panel {
+  display: grid;
+  gap: 0.45rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.yb-sb-preset-group,
+.yb-sb-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.yb-sb-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.yb-sb-preset-pill-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.yb-sb-preset-del {
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.yb-sb-save-input {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 11, 24, 0.32);
+  color: inherit;
+  font-size: 0.75rem;
+  outline: none;
 }
 
 .yb-sb-syntax-help {

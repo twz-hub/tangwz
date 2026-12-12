@@ -1,5 +1,6 @@
 export type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
 export type CollabHandoffState = 'none' | 'needs-review' | 'waiting-partner' | 'co-working'
+export type TodoBlockerState = 'clear' | 'blocked' | 'waiting-external'
 
 export interface TodoSubtask {
   id: string
@@ -8,11 +9,23 @@ export interface TodoSubtask {
   done: boolean
 }
 
+export interface TodoCollabCheckin {
+  id: string
+  author: TodoAssignee
+  message: string
+  createdAt: number
+}
+
 export interface TodoCollabMeta {
   assignee?: TodoAssignee
   handoff?: CollabHandoffState
   note?: string
   subtasks?: TodoSubtask[]
+  effortPoints?: number
+  blocker?: TodoBlockerState
+  blockerReason?: string
+  targetDate?: string
+  checkins?: TodoCollabCheckin[]
   updatedAt?: number
 }
 
@@ -27,12 +40,22 @@ export const HANDOFF_LABELS: Record<CollabHandoffState, string> = {
   'co-working': '双人共创',
 }
 
+export const BLOCKER_LABELS: Record<TodoBlockerState, string> = {
+  clear: '顺畅',
+  blocked: '受阻',
+  'waiting-external': '等外部',
+}
+
 export function isTodoAssignee(val: unknown): val is TodoAssignee {
   return val === 'tangwz' || val === 'lixq' || val === 'shared'
 }
 
 export function isCollabHandoffState(val: unknown): val is CollabHandoffState {
   return val === 'none' || val === 'needs-review' || val === 'waiting-partner' || val === 'co-working'
+}
+
+export function isTodoBlockerState(val: unknown): val is TodoBlockerState {
+  return val === 'clear' || val === 'blocked' || val === 'waiting-external'
 }
 
 export function sanitizeTodoCollabMap(raw: unknown): TodoCollabMap {
@@ -71,6 +94,43 @@ export function sanitizeTodoCollabMap(raw: unknown): TodoCollabMap {
         })
       }
       if (subtasks.length > 0) meta.subtasks = subtasks
+    }
+    if (typeof rec.effortPoints === 'number' && Number.isFinite(rec.effortPoints)) {
+      meta.effortPoints = Math.max(1, Math.min(13, Math.round(rec.effortPoints)))
+    }
+    if (isTodoBlockerState(rec.blocker)) {
+      meta.blocker = rec.blocker
+    }
+    if (typeof rec.blockerReason === 'string') {
+      const trimmedReason = rec.blockerReason.trim().slice(0, 100)
+      if (trimmedReason) meta.blockerReason = trimmedReason
+    }
+    if (typeof rec.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.targetDate.trim())) {
+      meta.targetDate = rec.targetDate.trim()
+    }
+    if (Array.isArray(rec.checkins)) {
+      const checkins: TodoCollabCheckin[] = []
+      const seenCheckinIds = new Set<string>()
+      for (const chk of rec.checkins) {
+        if (!chk || typeof chk !== 'object' || Array.isArray(chk)) continue
+        const c = chk as Record<string, unknown>
+        const id = typeof c.id === 'string' ? c.id.trim() : ''
+        const message = typeof c.message === 'string' ? c.message.trim().slice(0, 140) : ''
+        if (!id || !message || seenCheckinIds.has(id)) continue
+        seenCheckinIds.add(id)
+        const createdAt =
+          typeof c.createdAt === 'number' && Number.isFinite(c.createdAt) && c.createdAt > 0
+            ? Math.trunc(c.createdAt)
+            : 1
+        checkins.push({
+          id,
+          author: isTodoAssignee(c.author) ? c.author : 'shared',
+          message,
+          createdAt,
+        })
+        if (checkins.length >= 20) break
+      }
+      if (checkins.length > 0) meta.checkins = checkins
     }
     if (typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0) {
       meta.updatedAt = Math.trunc(rec.updatedAt)
@@ -126,7 +186,7 @@ export function upsertTodoSubtask(
     }
   }
 
-  const newId = targetId || `sub-${nowMs}-${ currentList.length + 1 }`
+  const newId = targetId || `sub-${nowMs}-${currentList.length + 1}`
   currentList.push({
     id: newId,
     title,
@@ -176,6 +236,73 @@ export function removeTodoSubtask(
   }
 }
 
+export function appendTodoCollabCheckin(
+  meta: TodoCollabMeta | undefined,
+  input: { id?: string; author: TodoAssignee; message: string },
+  nowMs = Date.now(),
+  maxLogs = 15,
+): TodoCollabMeta {
+  const base: TodoCollabMeta = meta ? { ...meta } : {}
+  const message = input.message.trim().slice(0, 140)
+  if (!message) return base
+  const author: TodoAssignee = isTodoAssignee(input.author) ? input.author : 'shared'
+  const current = Array.isArray(base.checkins) ? [...base.checkins] : []
+  const newItem: TodoCollabCheckin = {
+    id: input.id?.trim() || `chk-${nowMs}-${current.length + 1}`,
+    author,
+    message,
+    createdAt: nowMs,
+  }
+  const limit = Math.max(1, Math.min(20, Math.trunc(maxLogs)))
+  const nextCheckins = [...current, newItem].slice(-limit)
+  return {
+    ...base,
+    checkins: nextCheckins,
+    updatedAt: nowMs,
+  }
+}
+
+export function setTodoCollabBlocker(
+  meta: TodoCollabMeta | undefined,
+  blocker: TodoBlockerState,
+  reason = '',
+  nowMs = Date.now(),
+): TodoCollabMeta {
+  const base: TodoCollabMeta = meta ? { ...meta } : {}
+  const safeBlocker: TodoBlockerState = isTodoBlockerState(blocker) ? blocker : 'clear'
+  const trimmedReason = reason.trim().slice(0, 100)
+  const next: TodoCollabMeta = {
+    ...base,
+    blocker: safeBlocker,
+    updatedAt: nowMs,
+  }
+  if (safeBlocker === 'clear' || !trimmedReason) {
+    delete next.blockerReason
+  } else {
+    next.blockerReason = trimmedReason
+  }
+  return next
+}
+
+export function setTodoEffortPoints(
+  meta: TodoCollabMeta | undefined,
+  points: number | undefined,
+  nowMs = Date.now(),
+): TodoCollabMeta {
+  const base: TodoCollabMeta = meta ? { ...meta } : {}
+  if (points === undefined || !Number.isFinite(points)) {
+    const next = { ...base, updatedAt: nowMs }
+    delete next.effortPoints
+    return next
+  }
+  const clamped = Math.max(1, Math.min(13, Math.round(points)))
+  return {
+    ...base,
+    effortPoints: clamped,
+    updatedAt: nowMs,
+  }
+}
+
 export function batchAssignTodos(
   assignees: Record<string, TodoAssignee>,
   todoIds: readonly number[],
@@ -200,6 +327,10 @@ export interface TodosCollabLaneItem {
   note: string
   subtaskDone: number
   subtaskTotal: number
+  effortPoints: number
+  blocker: TodoBlockerState
+  blockerReason: string
+  checkinCount: number
 }
 
 export interface TodosCollabBoardSummary {
@@ -244,6 +375,13 @@ export function buildTodosCollabBoard(
     const subtasks = Array.isArray(meta?.subtasks) ? meta.subtasks : []
     const subDone = subtasks.filter((s) => s.done).length
     const subTotal = subtasks.length
+    const effortPoints =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const blocker: TodoBlockerState = meta?.blocker && isTodoBlockerState(meta.blocker) ? meta.blocker : 'clear'
+    const blockerReason = meta?.blockerReason?.trim() ?? ''
+    const checkinCount = Array.isArray(meta?.checkins) ? meta.checkins.length : 0
 
     if (todo.done) totalDone++
     if (assignee === 'shared' || handoff === 'co-working') sharedCount++
@@ -260,6 +398,10 @@ export function buildTodosCollabBoard(
       note,
       subtaskDone: subDone,
       subtaskTotal: subTotal,
+      effortPoints,
+      blocker,
+      blockerReason,
+      checkinCount,
     })
   }
 
@@ -306,6 +448,262 @@ export function buildTodosCollabBoard(
     },
     handoffCounts,
   }
+}
+
+export interface RebalanceRecommendation {
+  overloadedAssignee: 'tangwz' | 'lixq' | null
+  underloadedAssignee: 'tangwz' | 'lixq' | null
+  candidateTodoIds: number[]
+  estimatedPointsShift: number
+  summaryText: string
+}
+
+export function suggestWorkloadRebalance(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: { assignees?: Record<string, TodoAssignee>; collabMap?: TodoCollabMap } = {},
+): RebalanceRecommendation {
+  const pendingByPartner: Record<'tangwz' | 'lixq', Array<{ id: number; points: number }>> = {
+    tangwz: [],
+    lixq: [],
+  }
+  const pointsByPartner: Record<'tangwz' | 'lixq', number> = {
+    tangwz: 0,
+    lixq: 0,
+  }
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    if (assignee !== 'tangwz' && assignee !== 'lixq') continue
+    const rawPts = options.collabMap?.[String(todo.id)]?.effortPoints
+    const pts = typeof rawPts === 'number' && Number.isFinite(rawPts) ? Math.max(1, Math.min(13, Math.round(rawPts))) : 1
+    pendingByPartner[assignee].push({ id: todo.id, points: pts })
+    pointsByPartner[assignee] += pts
+  }
+
+  const countDiff = pendingByPartner.tangwz.length - pendingByPartner.lixq.length
+  const pointsDiff = pointsByPartner.tangwz - pointsByPartner.lixq
+
+  let overloaded: 'tangwz' | 'lixq' | null = null
+  let underloaded: 'tangwz' | 'lixq' | null = null
+  if (countDiff >= 2 || pointsDiff >= 3) {
+    overloaded = 'tangwz'
+    underloaded = 'lixq'
+  } else if (countDiff <= -2 || pointsDiff <= -3) {
+    overloaded = 'lixq'
+    underloaded = 'tangwz'
+  }
+
+  if (!overloaded || !underloaded) {
+    return {
+      overloadedAssignee: null,
+      underloadedAssignee: null,
+      candidateTodoIds: [],
+      estimatedPointsShift: 0,
+      summaryText: '当前双方待办与能量点分布均衡，无需重排',
+    }
+  }
+
+  const pool = [...pendingByPartner[overloaded]].sort((a, b) => a.points - b.points || a.id - b.id)
+  const targetPointShift = Math.max(1, Math.ceil(Math.abs(pointsDiff) / 2))
+  const targetCountShift = Math.max(1, Math.floor(Math.abs(countDiff) / 2))
+  const candidateTodoIds: number[] = []
+  let shiftedPoints = 0
+
+  for (const item of pool) {
+    if (candidateTodoIds.length >= targetCountShift && shiftedPoints >= targetPointShift) break
+    candidateTodoIds.push(item.id)
+    shiftedPoints += item.points
+  }
+
+  const overLabel = overloaded === 'tangwz' ? 'Tangwz' : 'Lixq'
+  const underLabel = underloaded === 'tangwz' ? 'Tangwz' : 'Lixq'
+
+  return {
+    overloadedAssignee: overloaded,
+    underloadedAssignee: underloaded,
+    candidateTodoIds,
+    estimatedPointsShift: shiftedPoints,
+    summaryText: `建议将 ${overLabel} 的 ${candidateTodoIds.length} 项待办（约 ${shiftedPoints} pt）转为共同协作或交由 ${underLabel} 分担`,
+  }
+}
+
+export function applyWorkloadRebalance(
+  assignees: Record<string, TodoAssignee>,
+  collabMap: TodoCollabMap,
+  recommendation: RebalanceRecommendation,
+  target: TodoAssignee = 'shared',
+  nowMs = Date.now(),
+): { assignees: Record<string, TodoAssignee>; collabMap: TodoCollabMap } {
+  if (!recommendation.candidateTodoIds.length) {
+    return { assignees: { ...assignees }, collabMap: { ...collabMap } }
+  }
+  const effectiveTarget: TodoAssignee = isTodoAssignee(target)
+    ? target
+    : (recommendation.underloadedAssignee ?? 'shared')
+  const nextAssignees = batchAssignTodos(assignees, recommendation.candidateTodoIds, effectiveTarget)
+  const nextCollab: TodoCollabMap = { ...collabMap }
+  for (const id of recommendation.candidateTodoIds) {
+    const key = String(id)
+    const prev = nextCollab[key]
+    nextCollab[key] = {
+      ...prev,
+      assignee: effectiveTarget,
+      handoff: effectiveTarget === 'shared' ? 'co-working' : (prev?.handoff ?? 'waiting-partner'),
+      updatedAt: nowMs,
+    }
+  }
+  return { assignees: nextAssignees, collabMap: nextCollab }
+}
+
+export interface CollabVelocityMetrics {
+  totalEffortPoints: number
+  completedEffortPoints: number
+  effortCompletionPct: number
+  blockedCount: number
+  checkinCount: number
+  tangwzPoints: number
+  lixqPoints: number
+  sharedPoints: number
+}
+
+export function computeCollabVelocityMetrics(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: { assignees?: Record<string, TodoAssignee>; collabMap?: TodoCollabMap } = {},
+): CollabVelocityMetrics {
+  let totalEffortPoints = 0
+  let completedEffortPoints = 0
+  let blockedCount = 0
+  let checkinCount = 0
+  let tangwzPoints = 0
+  let lixqPoints = 0
+  let sharedPoints = 0
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    const pts =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    totalEffortPoints += pts
+    if (todo.done) completedEffortPoints += pts
+    if (!todo.done && (meta?.blocker === 'blocked' || meta?.blocker === 'waiting-external')) {
+      blockedCount++
+    }
+    if (Array.isArray(meta?.checkins)) {
+      checkinCount += meta.checkins.length
+    }
+    if (assignee === 'tangwz') tangwzPoints += pts
+    else if (assignee === 'lixq') lixqPoints += pts
+    else sharedPoints += pts
+  }
+
+  const effortCompletionPct =
+    totalEffortPoints > 0 ? Math.round((completedEffortPoints / totalEffortPoints) * 100) : 0
+
+  return {
+    totalEffortPoints,
+    completedEffortPoints,
+    effortCompletionPct,
+    blockedCount,
+    checkinCount,
+    tangwzPoints,
+    lixqPoints,
+    sharedPoints,
+  }
+}
+
+export interface CollabPlaybookTemplate {
+  id: string
+  name: string
+  handoff: CollabHandoffState
+  effortPoints: number
+  subtasks: Array<{ title: string; assignee: TodoAssignee }>
+}
+
+export const COLLAB_PLAYBOOK_TEMPLATES: ReadonlyArray<CollabPlaybookTemplate> = [
+  {
+    id: 'weekend-trip',
+    name: '周末出行筹备',
+    handoff: 'co-working',
+    effortPoints: 5,
+    subtasks: [
+      { title: '预订往返车票与住宿', assignee: 'tangwz' },
+      { title: '整理打卡路线与美食清单', assignee: 'lixq' },
+      { title: '核对随身证件与充电设备', assignee: 'shared' },
+    ],
+  },
+  {
+    id: 'anniversary-surprise',
+    name: '纪念日惊喜企划',
+    handoff: 'needs-review',
+    effortPoints: 8,
+    subtasks: [
+      { title: '挑选纪念日礼物与手写贺卡', assignee: 'shared' },
+      { title: '预订晚餐餐厅与窗边座位', assignee: 'tangwz' },
+      { title: '布置拍照氛围道具与鲜花', assignee: 'lixq' },
+    ],
+  },
+  {
+    id: 'home-refresh',
+    name: '家务采购大扫除',
+    handoff: 'waiting-partner',
+    effortPoints: 3,
+    subtasks: [
+      { title: '盘点日用品与生鲜采购清单', assignee: 'lixq' },
+      { title: '客厅与书房收纳清洁', assignee: 'tangwz' },
+      { title: '更换床品与绿植浇水护理', assignee: 'shared' },
+    ],
+  },
+]
+
+export function applyCollabPlaybookTemplate(
+  meta: TodoCollabMeta | undefined,
+  templateId: string,
+  nowMs = Date.now(),
+): TodoCollabMeta {
+  const tpl = COLLAB_PLAYBOOK_TEMPLATES.find((item) => item.id === templateId)
+  if (!tpl) return meta ? { ...meta } : {}
+
+  let next: TodoCollabMeta = {
+    ...(meta ?? {}),
+    handoff: tpl.handoff,
+    effortPoints: tpl.effortPoints,
+    updatedAt: nowMs,
+  }
+
+  const existingTitles = new Set((next.subtasks ?? []).map((s) => s.title))
+  tpl.subtasks.forEach((sub, idx) => {
+    if (!existingTitles.has(sub.title)) {
+      next = upsertTodoSubtask(
+        next,
+        { id: `tpl-${tpl.id}-${nowMs}-${idx + 1}`, title: sub.title, assignee: sub.assignee },
+        nowMs,
+      )
+      existingTitles.add(sub.title)
+    }
+  })
+
+  return next
+}
+
+export function exportCollabBoardJson(
+  board: TodosCollabBoardSummary,
+  velocity: CollabVelocityMetrics,
+): string {
+  return JSON.stringify(
+    {
+      version: 3,
+      synergyScore: board.synergyScore,
+      workloadBalance: board.workloadBalance,
+      handoffCounts: board.handoffCounts,
+      velocity,
+      lanes: board.lanes,
+    },
+    null,
+    2,
+  )
 }
 
 export function formatCollabSummaryMarkdown(

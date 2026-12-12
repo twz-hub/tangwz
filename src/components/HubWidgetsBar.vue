@@ -3,15 +3,29 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { coupleConfig } from '@/config'
 import {
   computeHubCountdownSummary,
+  computeHubFocusStreak,
   filterHubQuotes,
+  formatAmbientMixSummary,
+  formatHubDashboardMarkdown,
   formatPomoClock,
+  HUB_AMBIENT_SCENES,
+  HUB_CAPSULE_STORAGE_KEY,
+  HUB_HISTORY_STORAGE_KEY,
   HUB_MOOD_OPTIONS,
   HUB_POMO_PRESETS,
   HUB_QUOTES_V2,
   normalizeHubDailyState,
   recordFocusCompletion,
+  removeHubCoupleCapsule,
+  sanitizeHubCoupleCapsules,
+  sanitizeHubFocusHistory,
   toggleQuoteFavorite,
+  upsertHubCoupleCapsule,
+  upsertHubFocusHistory,
+  type HubAmbientSceneKey,
+  type HubCoupleCapsule,
   type HubDailyState,
+  type HubFocusHistoryEntry,
   type HubMoodKey,
   type HubPomoPresetKey,
   type HubQuoteCategory,
@@ -24,6 +38,8 @@ const props = defineProps<{
 
 const DAILY_STORAGE_KEY = 'tangwz:hub-daily-state'
 const QUOTE_FAV_STORAGE_KEY = 'tangwz:hub-quote-favorites'
+const GOAL_MINUTES_OPTIONS = [30, 60, 90, 120] as const
+const CAPSULE_EMOJIS = ['✨', '☕', '💻', '🌙', '💌'] as const
 
 function getTodayDateKey(): string {
   const now = new Date()
@@ -58,15 +74,106 @@ function loadFavoriteQuotes(): string[] {
   return []
 }
 
+function loadFocusHistory(initialDaily: HubDailyState): HubFocusHistoryEntry[] {
+  const raw = safeStorage.get(HUB_HISTORY_STORAGE_KEY)
+  let base: HubFocusHistoryEntry[] = []
+  if (raw) {
+    try {
+      base = sanitizeHubFocusHistory(JSON.parse(raw))
+    } catch {
+      base = []
+    }
+  }
+  const existingToday = base.find((item) => item.date === initialDaily.date)
+  return upsertHubFocusHistory(base, initialDaily, existingToday?.targetMinutes ?? 60)
+}
+
+function loadCoupleCapsules(): HubCoupleCapsule[] {
+  const raw = safeStorage.get(HUB_CAPSULE_STORAGE_KEY)
+  if (!raw) return []
+  try {
+    return sanitizeHubCoupleCapsules(JSON.parse(raw))
+  } catch {
+    return []
+  }
+}
+
 const dailyState = ref<HubDailyState>(loadDailyState())
+const focusHistory = ref<HubFocusHistoryEntry[]>(loadFocusHistory(dailyState.value))
+const targetMinutes = ref<number>(
+  focusHistory.value.find((item) => item.date === dailyState.value.date)?.targetMinutes ?? 60,
+)
+const coupleCapsules = ref<HubCoupleCapsule[]>(loadCoupleCapsules())
+const capsuleAuthor = ref<'tangwz' | 'lixq'>('tangwz')
+const capsuleEmoji = ref<string>('✨')
+const capsuleText = ref<string>('')
+const ambientKey = ref<HubAmbientSceneKey>('off')
+const copiedBrief = ref(false)
+
 const favoriteQuoteIds = ref<string[]>(loadFavoriteQuotes())
 const quoteCategory = ref<HubQuoteCategory>('all')
 const favoritesOnly = ref(false)
 const quoteIdx = ref(Math.floor(Math.random() * HUB_QUOTES_V2.length))
 const drawerOpen = ref(false)
 
+function syncFocusHistory(): void {
+  const next = upsertHubFocusHistory(focusHistory.value, dailyState.value, targetMinutes.value)
+  focusHistory.value = next
+  safeStorage.set(HUB_HISTORY_STORAGE_KEY, JSON.stringify(next))
+}
+
 function persistDailyState(): void {
   safeStorage.set(DAILY_STORAGE_KEY, JSON.stringify(dailyState.value))
+  syncFocusHistory()
+}
+
+function selectTargetMinutes(mins: number): void {
+  targetMinutes.value = mins
+  syncFocusHistory()
+}
+
+const focusStreak = computed(() =>
+  computeHubFocusStreak(focusHistory.value, dailyState.value.date),
+)
+
+const currentAmbient = computed(
+  () => HUB_AMBIENT_SCENES.find((s) => s.key === ambientKey.value) ?? HUB_AMBIENT_SCENES[0]!,
+)
+
+const ambientMixSummary = computed(() => formatAmbientMixSummary(ambientKey.value, 65))
+
+function cycleAmbient(): void {
+  const idx = HUB_AMBIENT_SCENES.findIndex((s) => s.key === ambientKey.value)
+  const next = HUB_AMBIENT_SCENES[(idx + 1) % HUB_AMBIENT_SCENES.length] ?? HUB_AMBIENT_SCENES[0]!
+  ambientKey.value = next.key
+}
+
+function selectAmbient(key: HubAmbientSceneKey): void {
+  ambientKey.value = key
+}
+
+function cycleCapsuleEmoji(): void {
+  const idx = CAPSULE_EMOJIS.indexOf(capsuleEmoji.value as (typeof CAPSULE_EMOJIS)[number])
+  capsuleEmoji.value = CAPSULE_EMOJIS[(idx + 1) % CAPSULE_EMOJIS.length] ?? '✨'
+}
+
+function submitCoupleCapsule(): void {
+  const trimmed = capsuleText.value.trim()
+  if (!trimmed) return
+  const next = upsertHubCoupleCapsule(coupleCapsules.value, {
+    author: capsuleAuthor.value,
+    statusText: trimmed,
+    emoji: capsuleEmoji.value,
+  })
+  coupleCapsules.value = next
+  capsuleText.value = ''
+  safeStorage.set(HUB_CAPSULE_STORAGE_KEY, JSON.stringify(next))
+}
+
+function deleteCoupleCapsule(id: string): void {
+  const next = removeHubCoupleCapsule(coupleCapsules.value, id)
+  coupleCapsules.value = next
+  safeStorage.set(HUB_CAPSULE_STORAGE_KEY, JSON.stringify(next))
 }
 
 function selectMood(mood: HubMoodKey): void {
@@ -212,6 +319,30 @@ const countdown = computed(() =>
   computeHubCountdownSummary(props.anniversary || coupleConfig.anniversary),
 )
 
+const dashboardMarkdown = computed(() =>
+  formatHubDashboardMarkdown({
+    countdown: countdown.value,
+    daily: dailyState.value,
+    streak: focusStreak.value,
+    quote: currentQuoteItem.value,
+    capsules: coupleCapsules.value,
+  }),
+)
+
+async function copyDashboardMarkdown(): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(dashboardMarkdown.value)
+    }
+    copiedBrief.value = true
+    window.setTimeout(() => {
+      copiedBrief.value = false
+    }, 1800)
+  } catch {
+    copiedBrief.value = false
+  }
+}
+
 onBeforeUnmount(() => {
   if (pomoTimer !== null) window.clearInterval(pomoTimer)
 })
@@ -232,6 +363,16 @@ onBeforeUnmount(() => {
         >
           <span aria-hidden="true">{{ currentMoodOption.icon }}</span>
           <span>{{ currentMoodOption.label }}</span>
+        </button>
+        <button
+          type="button"
+          class="hub-mood-pill"
+          :title="ambientMixSummary"
+          :aria-label="`切换氛围白噪音，当前 ${currentAmbient.label}`"
+          @click="cycleAmbient"
+        >
+          <span aria-hidden="true">{{ currentAmbient.icon }}</span>
+          <span>{{ currentAmbient.label }}</span>
         </button>
       </div>
 
@@ -303,15 +444,17 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="drawerOpen" class="hub-widgets-drawer glass" aria-label="Hub 小组件二期面板">
+    <div v-if="drawerOpen" class="hub-widgets-drawer glass" aria-label="Hub 小组件三期面板">
       <div class="hub-drawer-grid">
         <div class="hub-drawer-card glass-chip">
           <div class="hub-drawer-head">
             <span class="hub-drawer-title">纪念日与百日里程碑</span>
-            <span class="hub-drawer-badge">第 {{ countdown.daysTogether }} 天</span>
+            <button type="button" class="hub-mini-tab" @click="copyDashboardMarkdown">
+              {{ copiedBrief ? '✓ 已复制简报' : '复制今日简报' }}
+            </button>
           </div>
           <p class="hub-drawer-line">
-            <span>{{ countdown.nextAnniversaryYears }} 周年（{{ countdown.nextAnniversaryDate }}）</span>
+            <span>第 {{ countdown.daysTogether }} 天 · {{ countdown.nextAnniversaryYears }} 周年（{{ countdown.nextAnniversaryDate }}）</span>
             <strong>{{ countdown.daysUntilAnniversary === 0 ? '就在今天' : `还有 ${countdown.daysUntilAnniversary} 天` }}</strong>
           </p>
           <p class="hub-drawer-line">
@@ -325,8 +468,8 @@ onBeforeUnmount(() => {
 
         <div class="hub-drawer-card glass-chip">
           <div class="hub-drawer-head">
-            <span class="hub-drawer-title">专注时钟预设</span>
-            <span class="hub-drawer-badge">今日 {{ dailyState.focusSessions }} 次 · {{ dailyState.focusMinutes }}m</span>
+            <span class="hub-drawer-title">专注时钟与 7 日热力</span>
+            <span class="hub-drawer-badge">连续 {{ focusStreak.streakDays }} 天 · 近7日 {{ focusStreak.weeklyMinutes }}m</span>
           </div>
           <div class="hub-chip-row">
             <button
@@ -340,11 +483,38 @@ onBeforeUnmount(() => {
               {{ preset.label }}
             </button>
           </div>
+          <div class="hub-chip-row">
+            <button
+              v-for="mins in GOAL_MINUTES_OPTIONS"
+              :key="mins"
+              type="button"
+              class="hub-mini-tab"
+              :class="{ 'is-active': targetMinutes === mins }"
+              @click="selectTargetMinutes(mins)"
+            >
+              目标 {{ mins }}m
+            </button>
+          </div>
+          <div class="hub-streak-bars" aria-label="近 7 日专注时长分布">
+            <div
+              v-for="day in focusStreak.last7Days"
+              :key="day.date"
+              class="hub-streak-col"
+              :title="`${day.date}：${day.minutes} 分钟`"
+            >
+              <span
+                class="hub-streak-bar"
+                :class="{ 'is-met': day.metGoal }"
+                :style="{ height: `${Math.max(15, Math.min(100, Math.round((day.minutes / Math.max(10, targetMinutes)) * 100)))}%` }"
+              ></span>
+              <span class="hub-streak-label">{{ day.label }}</span>
+            </div>
+          </div>
         </div>
 
         <div class="hub-drawer-card glass-chip">
           <div class="hub-drawer-head">
-            <span class="hub-drawer-title">语录频道</span>
+            <span class="hub-drawer-title">语录频道与白噪音伴侣</span>
             <span class="hub-drawer-badge">收藏 {{ favoriteQuoteIds.length }}</span>
           </div>
           <div class="hub-chip-row">
@@ -372,11 +542,23 @@ onBeforeUnmount(() => {
               ★ 收藏夹
             </button>
           </div>
+          <div class="hub-chip-row">
+            <button
+              v-for="scene in HUB_AMBIENT_SCENES"
+              :key="scene.key"
+              type="button"
+              class="hub-mini-tab"
+              :class="{ 'is-active': ambientKey === scene.key }"
+              @click="selectAmbient(scene.key)"
+            >
+              {{ scene.icon }} {{ scene.label }}
+            </button>
+          </div>
         </div>
 
         <div class="hub-drawer-card glass-chip">
           <div class="hub-drawer-head">
-            <span class="hub-drawer-title">今日心情与微便签</span>
+            <span class="hub-drawer-title">今日心情与双人状态胶囊</span>
             <span class="hub-drawer-badge">{{ dailyState.memo.length }}/80</span>
           </div>
           <div class="hub-chip-row">
@@ -400,6 +582,43 @@ onBeforeUnmount(() => {
             aria-label="今日随手微便签"
             @input="updateMemo(($event.target as HTMLInputElement).value)"
           />
+          <div class="hub-capsule-row">
+            <button
+              type="button"
+              class="hub-mini-tab"
+              @click="capsuleAuthor = capsuleAuthor === 'tangwz' ? 'lixq' : 'tangwz'"
+            >
+              {{ capsuleAuthor === 'tangwz' ? 'Tangwz' : 'Lixq' }}
+            </button>
+            <button type="button" class="hub-mini-tab" @click="cycleCapsuleEmoji">
+              {{ capsuleEmoji }}
+            </button>
+            <input
+              v-model="capsuleText"
+              type="text"
+              maxlength="60"
+              class="hub-memo-input"
+              placeholder="留个实时微状态胶囊…"
+              aria-label="双人微状态胶囊输入"
+              @keydown.enter.prevent="submitCoupleCapsule"
+            />
+            <button type="button" class="hub-mini-tab is-active" @click="submitCoupleCapsule">
+              投递
+            </button>
+          </div>
+          <div v-if="coupleCapsules.length > 0" class="hub-chip-row">
+            <span v-for="cap in coupleCapsules" :key="cap.id" class="hub-mood-pill">
+              <span>{{ cap.emoji }} {{ cap.author === 'tangwz' ? 'T' : 'L' }}: {{ cap.statusText }}</span>
+              <button
+                type="button"
+                class="hub-quote-fav"
+                aria-label="删除此条微状态胶囊"
+                @click="deleteCoupleCapsule(cap.id)"
+              >
+                ×
+              </button>
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -503,7 +722,7 @@ onBeforeUnmount(() => {
 
 .hub-drawer-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 8px;
 }
 
@@ -553,10 +772,17 @@ onBeforeUnmount(() => {
   background: linear-gradient(90deg, #818cf8, #f472b6);
 }
 
-.hub-chip-row {
+.hub-chip-row,
+.hub-capsule-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
+}
+
+.hub-capsule-row .hub-memo-input {
+  flex: 1;
+  min-width: 110px;
 }
 
 .hub-mini-tab {
@@ -589,5 +815,39 @@ onBeforeUnmount(() => {
 
 .hub-memo-input:focus {
   border-color: rgba(129, 140, 248, 0.55);
+}
+
+.hub-streak-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  align-items: end;
+  height: 36px;
+  padding-top: 4px;
+}
+
+.hub-streak-col {
+  display: grid;
+  justify-items: center;
+  align-items: end;
+  gap: 2px;
+  height: 100%;
+}
+
+.hub-streak-bar {
+  width: 100%;
+  max-width: 14px;
+  border-radius: 3px;
+  background: rgba(129, 140, 248, 0.38);
+}
+
+.hub-streak-bar.is-met {
+  background: linear-gradient(180deg, #34d399, #818cf8);
+}
+
+.hub-streak-label {
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -47,11 +47,48 @@ export interface TravelMapAggregation {
   clusters: DestinationCluster[]
 }
 
+export type TravelMapSeason = 'all' | 'spring' | 'summer' | 'autumn' | 'winter'
+
 export interface TravelMapFilterOptions {
   region?: string
   year?: string
+  season?: TravelMapSeason
+  author?: 'all' | 'tangwz' | 'lixq'
   recordKind?: 'all' | 'trip' | 'place'
   query?: string
+}
+
+export interface TravelTrajectoryStop {
+  step: number
+  id: string
+  destination: string
+  region: string
+  date: string
+  kind: 'trip' | 'place'
+  name: string
+  x: number
+  y: number
+  legKm: number
+  cumulativeKm: number
+}
+
+export interface TravelTrajectorySummary {
+  stops: TravelTrajectoryStop[]
+  totalDistanceKm: number
+  farthestCity: string | null
+  farthestKm: number
+  regionsVisited: string[]
+  spanDays: number
+}
+
+export interface RegionalCoverageItem {
+  region: string
+  visitedCities: number
+  totalKnownCities: number
+  coveragePct: number
+  recordCount: number
+  photoCount: number
+  unlocked: boolean
 }
 
 export interface TravelMapCorridor {
@@ -284,6 +321,8 @@ export function filterTravelMapAggregation(
   options: TravelMapFilterOptions = {},
 ): TravelMapAggregation {
   const year = (options.year ?? 'all').trim()
+  const season = options.season ?? 'all'
+  const author = options.author ?? 'all'
   const recordKind = options.recordKind ?? 'all'
   const query = (options.query ?? '').trim().toLowerCase()
   const regionFilter = (options.region ?? 'all').trim()
@@ -295,6 +334,8 @@ export function filterTravelMapAggregation(
           const dest = t.destination.trim()
           if (!dest) return false
           if (year !== 'all' && year !== '' && !t.start_date.startsWith(year)) return false
+          if (season !== 'all' && inferTravelSeason(t.start_date) !== season) return false
+          if (author !== 'all' && t.author !== author) return false
           if (query) {
             const reg = inferRegion(dest).toLowerCase()
             if (
@@ -315,6 +356,8 @@ export function filterTravelMapAggregation(
           const dest = p.city.trim()
           if (!dest) return false
           if (year !== 'all' && year !== '' && !p.visited_on.startsWith(year)) return false
+          if (season !== 'all' && inferTravelSeason(p.visited_on) !== season) return false
+          if (author !== 'all' && p.author !== author) return false
           if (query) {
             const reg = inferRegion(dest).toLowerCase()
             if (
@@ -345,6 +388,308 @@ export function filterTravelMapAggregation(
     regions: base.regions,
     clusters,
   }
+}
+
+export function inferTravelSeason(date: string): Exclude<TravelMapSeason, 'all'> | 'unknown' {
+  const m = Number((date ?? '').trim().slice(5, 7))
+  if (!Number.isInteger(m) || m < 1 || m > 12) return 'unknown'
+  if (m >= 3 && m <= 5) return 'spring'
+  if (m >= 6 && m <= 8) return 'summer'
+  if (m >= 9 && m <= 11) return 'autumn'
+  return 'winter'
+}
+
+export function estimateMapDistanceKm(x1: number, y1: number, x2: number, y2: number): number {
+  return Math.round(Math.hypot(x2 - x1, y2 - y1) * 4.2)
+}
+
+export function buildTravelTrajectory(
+  trips: Trip[],
+  places: PlaceSummary[],
+  originCity = '北京',
+): TravelTrajectorySummary {
+  const raw: Array<{
+    id: string
+    destination: string
+    region: string
+    date: string
+    kind: 'trip' | 'place'
+    name: string
+    x: number
+    y: number
+  }> = []
+
+  for (const t of trips) {
+    const dest = (t.destination ?? '').trim()
+    const date = (t.start_date ?? '').trim()
+    if (!dest || !date) continue
+    const region = inferRegion(dest)
+    const pt = resolveMapPoint(dest, region)
+    raw.push({
+      id: `trip:${t.id}`,
+      destination: dest,
+      region,
+      date,
+      kind: 'trip',
+      name: t.title,
+      x: pt.x,
+      y: pt.y,
+    })
+  }
+
+  for (const p of places) {
+    const dest = (p.city ?? '').trim()
+    const date = (p.visited_on ?? '').trim()
+    if (!dest || !date) continue
+    const region = inferRegion(dest)
+    const pt = resolveMapPoint(dest, region)
+    raw.push({
+      id: `place:${p.id}`,
+      destination: dest,
+      region,
+      date,
+      kind: 'place',
+      name: p.name,
+      x: pt.x,
+      y: pt.y,
+    })
+  }
+
+  raw.sort((a, b) => a.date.localeCompare(b.date) || a.destination.localeCompare(b.destination))
+
+  if (raw.length === 0) {
+    return {
+      stops: [],
+      totalDistanceKm: 0,
+      farthestCity: null,
+      farthestKm: 0,
+      regionsVisited: [],
+      spanDays: 0,
+    }
+  }
+
+  const originPt = resolveMapPoint(originCity, inferRegion(originCity))
+  const stops: TravelTrajectoryStop[] = []
+  let cumulativeKm = 0
+  let farthestCity: string | null = null
+  let farthestKm = -1
+  const regionSet = new Set<string>()
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i]
+    const prev = i > 0 ? raw[i - 1] : null
+    const legKm = prev ? estimateMapDistanceKm(prev.x, prev.y, item.x, item.y) : 0
+    cumulativeKm += legKm
+    regionSet.add(item.region)
+
+    const distFromOrigin = estimateMapDistanceKm(originPt.x, originPt.y, item.x, item.y)
+    if (distFromOrigin > farthestKm) {
+      farthestKm = distFromOrigin
+      farthestCity = item.destination
+    }
+
+    stops.push({
+      step: i + 1,
+      id: item.id,
+      destination: item.destination,
+      region: item.region,
+      date: item.date,
+      kind: item.kind,
+      name: item.name,
+      x: item.x,
+      y: item.y,
+      legKm,
+      cumulativeKm,
+    })
+  }
+
+  const firstMs = Date.parse(`${raw[0].date}T00:00:00Z`)
+  const lastMs = Date.parse(`${raw[raw.length - 1].date}T00:00:00Z`)
+  const spanDays =
+    Number.isFinite(firstMs) && Number.isFinite(lastMs) && lastMs >= firstMs
+      ? Math.round((lastMs - firstMs) / 86_400_000) + 1
+      : 1
+
+  return {
+    stops,
+    totalDistanceKm: cumulativeKm,
+    farthestCity,
+    farthestKm: Math.max(0, farthestKm),
+    regionsVisited: [...regionSet],
+    spanDays,
+  }
+}
+
+const MAIN_REGIONS = ['华北', '华东', '华中', '华南', '西南', '西北', '东北', '海外'] as const
+
+export function computeRegionalCoverage(agg: TravelMapAggregation): {
+  items: RegionalCoverageItem[]
+  unlockedRegions: number
+  totalRegionsPool: number
+  overallCoveragePct: number
+  topRegion: string | null
+} {
+  const knownByRegion = new Map<string, number>()
+  for (const reg of MAIN_REGIONS) knownByRegion.set(reg, 0)
+  for (const info of Object.values(CITY_COORDS)) {
+    knownByRegion.set(info.region, (knownByRegion.get(info.region) ?? 0) + 1)
+  }
+
+  const items: RegionalCoverageItem[] = MAIN_REGIONS.map((region) => {
+    const regClusters = agg.clusters.filter((c) => c.region === region)
+    const visitedCities = regClusters.length
+    const totalKnownCities = Math.max(1, knownByRegion.get(region) ?? 1)
+    const recordCount = regClusters.reduce((s, c) => s + c.count, 0)
+    const photoCount = regClusters.reduce((s, c) => s + c.photoCount, 0)
+    const coveragePct = Math.min(100, Math.round((visitedCities / totalKnownCities) * 100))
+    return {
+      region,
+      visitedCities,
+      totalKnownCities,
+      coveragePct,
+      recordCount,
+      photoCount,
+      unlocked: visitedCities > 0,
+    }
+  })
+
+  const unlockedRegions = items.filter((i) => i.unlocked).length
+  const totalRegionsPool = MAIN_REGIONS.length
+  const overallCoveragePct = Math.round((unlockedRegions / totalRegionsPool) * 100)
+  const topItem = [...items]
+    .filter((i) => i.recordCount > 0)
+    .sort((a, b) => b.recordCount - a.recordCount || b.visitedCities - a.visitedCities)[0]
+
+  return {
+    items,
+    unlockedRegions,
+    totalRegionsPool,
+    overallCoveragePct,
+    topRegion: topItem ? topItem.region : null,
+  }
+}
+
+export function exportTravelMapGeoJson(
+  agg: TravelMapAggregation,
+  corridors: TravelMapCorridor[] = [],
+): string {
+  const features: Array<Record<string, unknown>> = []
+  for (const c of agg.clusters) {
+    const lon = Number((70 + (c.x / 1000) * 70).toFixed(4))
+    const lat = Number((55 - (c.y / 560) * 45).toFixed(4))
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [lon, lat],
+      },
+      properties: {
+        kind: 'cluster',
+        id: c.id,
+        destination: c.destination,
+        region: c.region,
+        count: c.count,
+        tripCount: c.tripCount,
+        placeCount: c.placeCount,
+        photoCount: c.photoCount,
+        firstDate: c.firstDate,
+        lastDate: c.lastDate,
+        svgX: c.x,
+        svgY: c.y,
+      },
+    })
+  }
+
+  for (const cor of corridors) {
+    const lon1 = Number((70 + (cor.fromX / 1000) * 70).toFixed(4))
+    const lat1 = Number((55 - (cor.fromY / 560) * 45).toFixed(4))
+    const lon2 = Number((70 + (cor.toX / 1000) * 70).toFixed(4))
+    const lat2 = Number((55 - (cor.toY / 560) * 45).toFixed(4))
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [lon1, lat1],
+          [lon2, lat2],
+        ],
+      },
+      properties: {
+        kind: 'corridor',
+        id: cor.id,
+        from: cor.from,
+        to: cor.to,
+        count: cor.count,
+        distanceScore: cor.distanceScore,
+        latestDate: cor.latestDate,
+      },
+    })
+  }
+
+  return JSON.stringify(
+    {
+      type: 'FeatureCollection',
+      features,
+    },
+    null,
+    2,
+  )
+}
+
+export function formatTravelMapMarkdownReport(
+  agg: TravelMapAggregation,
+  corridors: TravelMapCorridor[] = [],
+  trajectory?: TravelTrajectorySummary,
+): string {
+  const coverage = computeRegionalCoverage(agg)
+  const lines: string[] = [
+    '# 旅行地图三期 · 足迹与轨迹报告',
+    '',
+    `- **打卡目的地**：${agg.totalDestinations} 城`,
+    `- **跨越区域**：${agg.totalRegions} 个（已解锁 ${coverage.unlockedRegions}/${coverage.totalRegionsPool} 大区，覆盖率 ${coverage.overallCoveragePct}%）`,
+    `- **累计记录**：${agg.totalRecords} 条（含照片 ${agg.totalPhotos} 张）`,
+  ]
+
+  if (trajectory && trajectory.stops.length > 0) {
+    lines.push(
+      `- **累计轨迹里程**：约 ${trajectory.totalDistanceKm} km（跨度 ${trajectory.spanDays} 天，最远抵达 ${trajectory.farthestCity ?? '未知'} ${trajectory.farthestKm} km）`,
+    )
+  }
+
+  lines.push('', '## 区域覆盖度')
+  for (const item of coverage.items) {
+    const status = item.unlocked ? '已点亮' : '待探索'
+    lines.push(
+      `- **${item.region}**（${status}）：${item.visitedCities}/${item.totalKnownCities} 城（${item.coveragePct}%），${item.recordCount} 条记录`,
+    )
+  }
+
+  if (agg.clusters.length > 0) {
+    lines.push('', '## 热门目的地')
+    for (const c of agg.clusters.slice(0, 8)) {
+      lines.push(
+        `- **${c.destination}**（${c.region}）：${c.count} 次（行程 ${c.tripCount} / 足迹 ${c.placeCount}，照片 ${c.photoCount} 张，${c.firstDate} ~ ${c.lastDate}）`,
+      )
+    }
+  }
+
+  if (corridors.length > 0) {
+    lines.push('', '## 城际走廊')
+    for (const cor of corridors.slice(0, 6)) {
+      lines.push(`- **${cor.from} ↔ ${cor.to}**：${cor.count} 次往返/串联（最近：${cor.latestDate}）`)
+    }
+  }
+
+  if (trajectory && trajectory.stops.length > 0) {
+    lines.push('', '## 时序轨迹回放')
+    for (const stop of trajectory.stops) {
+      lines.push(
+        `${stop.step}. **${stop.date} · ${stop.destination}**（${stop.name}）— 单段 ${stop.legKm} km / 累计 ${stop.cumulativeKm} km`,
+      )
+    }
+  }
+
+  return lines.join('\n')
 }
 
 export function buildTravelMapCorridors(trips: Trip[], places: PlaceSummary[]): TravelMapCorridor[] {

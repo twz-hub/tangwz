@@ -1,22 +1,38 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  CUSTOM_KAOMOJI_STORAGE_KEY,
+  FAVORITE_STICKERS_STORAGE_KEY,
   GUESTBOOK_STICKERS_V2,
+  GUESTBOOK_STICKER_COMBOS_V3,
   STICKER_CATEGORIES,
+  buildStickerComboText,
+  computeStickerMoodMatrix,
   filterStickersByCategory,
+  recommendStickersForDraft,
+  removeCustomKaomoji,
+  sanitizeCustomKaomojiList,
+  sanitizeStickerTokenList,
   summarizeStickerUsage,
+  toggleFavoriteSticker,
+  upsertCustomKaomoji,
+  type CustomKaomojiItem,
   type GuestbookStickerItem,
   type StickerCategory,
+  type StickerComboPack,
 } from '@/lib/guestbook-stickers'
+import { safeStorage } from '@/utils'
 
 const props = withDefaults(
   defineProps<{
     recentTokens?: string[]
-    messages?: ReadonlyArray<{ content: string }>
+    messages?: ReadonlyArray<{ content: string; nickname?: string }>
+    draftText?: string
   }>(),
   {
     recentTokens: () => [],
     messages: () => [],
+    draftText: '',
   },
 )
 
@@ -25,26 +41,166 @@ const emit = defineEmits<{
   'select-kaomoji': [kaomoji: string]
 }>()
 
-const activeCategory = ref<StickerCategory | 'all'>('all')
+const activeCategory = ref<StickerCategory | 'all' | 'fav'>('all')
 const searchQuery = ref('')
+const activeSection = ref<'stickers' | 'combos' | 'workshop' | 'matrix'>('stickers')
 
-const filteredStickers = computed(() =>
-  filterStickersByCategory(activeCategory.value, searchQuery.value),
+const favoriteTokens = ref<string[]>(
+  sanitizeStickerTokenList(safeStorage.get(FAVORITE_STICKERS_STORAGE_KEY)),
 )
 
-const recentStickers = computed<GuestbookStickerItem[]>(() => {
-  const byToken = new Map(GUESTBOOK_STICKERS_V2.map((s) => [s.token, s]))
-  return props.recentTokens
-    .map((token) => byToken.get(token))
-    .filter((item): item is GuestbookStickerItem => Boolean(item))
+const customKaomojis = ref<CustomKaomojiItem[]>(
+  sanitizeCustomKaomojiList(safeStorage.get(CUSTOM_KAOMOJI_STORAGE_KEY)),
+)
+
+const customLabel = ref('')
+const customKaomojiText = ref('')
+const copiedMatrix = ref(false)
+
+const byTokenMap = computed(() => new Map(GUESTBOOK_STICKERS_V2.map((s) => [s.token, s])))
+
+const favoriteStickers = computed<GuestbookStickerItem[]>(() =>
+  favoriteTokens.value
+    .map((token) => byTokenMap.value.get(token))
+    .filter((item): item is GuestbookStickerItem => Boolean(item)),
+)
+
+function isFavorite(token: string): boolean {
+  return favoriteTokens.value.includes(token)
+}
+
+function onToggleFavorite(token: string): void {
+  favoriteTokens.value = toggleFavoriteSticker(favoriteTokens.value, token)
+  safeStorage.set(FAVORITE_STICKERS_STORAGE_KEY, JSON.stringify(favoriteTokens.value))
+}
+
+const filteredStickers = computed(() => {
+  if (activeCategory.value === 'fav') {
+    const q = searchQuery.value.trim().toLowerCase()
+    if (!q) return favoriteStickers.value
+    return favoriteStickers.value.filter(
+      (item) =>
+        item.key.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        item.kaomoji.toLowerCase().includes(q),
+    )
+  }
+  return filterStickersByCategory(activeCategory.value, searchQuery.value)
 })
 
+const recentStickers = computed<GuestbookStickerItem[]>(() =>
+  props.recentTokens
+    .map((token) => byTokenMap.value.get(token))
+    .filter((item): item is GuestbookStickerItem => Boolean(item)),
+)
+
+const smartRecommendations = computed(() => recommendStickersForDraft(props.draftText, 4))
 const usageSummary = computed(() => summarizeStickerUsage(props.messages))
+const moodMatrix = computed(() => computeStickerMoodMatrix(props.messages))
+
+function selectCombo(combo: StickerComboPack): void {
+  emit('select-sticker', buildStickerComboText(combo, true))
+}
+
+function addCustomKaomoji(): void {
+  const label = customLabel.value.trim()
+  const kaomoji = customKaomojiText.value.trim()
+  if (!label || !kaomoji) return
+  customKaomojis.value = upsertCustomKaomoji(customKaomojis.value, { label, kaomoji })
+  safeStorage.set(CUSTOM_KAOMOJI_STORAGE_KEY, JSON.stringify(customKaomojis.value))
+  customLabel.value = ''
+  customKaomojiText.value = ''
+}
+
+function deleteCustomKaomoji(id: string): void {
+  customKaomojis.value = removeCustomKaomoji(customKaomojis.value, id)
+  safeStorage.set(CUSTOM_KAOMOJI_STORAGE_KEY, JSON.stringify(customKaomojis.value))
+}
+
+async function copyMoodMarkdown(): Promise<void> {
+  try {
+    await navigator.clipboard?.writeText(moodMatrix.value.markdownSummary)
+    copiedMatrix.value = true
+    setTimeout(() => {
+      copiedMatrix.value = false
+    }, 1800)
+  } catch {
+    copiedMatrix.value = false
+  }
+}
 </script>
 
 <template>
   <div class="gb-sticker-popover" role="region" aria-label="留言表情与颜文字面板">
     <div class="gb-sp-head">
+      <div class="gb-sp-tabs" role="tablist" aria-label="表情模式切换">
+        <button
+          type="button"
+          role="tab"
+          class="gb-sp-tab"
+          :class="{ 'is-active': activeSection === 'stickers' }"
+          :aria-selected="activeSection === 'stickers'"
+          @click="activeSection = 'stickers'"
+        >
+          表情库
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="gb-sp-tab"
+          :class="{ 'is-active': activeSection === 'combos' }"
+          :aria-selected="activeSection === 'combos'"
+          @click="activeSection = 'combos'"
+        >
+          组合连发
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="gb-sp-tab"
+          :class="{ 'is-active': activeSection === 'workshop' }"
+          :aria-selected="activeSection === 'workshop'"
+          @click="activeSection = 'workshop'"
+        >
+          自制颜文字工坊
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="gb-sp-tab"
+          :class="{ 'is-active': activeSection === 'matrix' }"
+          :aria-selected="activeSection === 'matrix'"
+          @click="activeSection = 'matrix'"
+        >
+          情绪矩阵
+        </button>
+      </div>
+      <input
+        v-if="activeSection === 'stickers'"
+        v-model="searchQuery"
+        type="search"
+        class="field gb-sp-search"
+        placeholder="搜索表情或颜文字…"
+        aria-label="搜索表情或颜文字"
+      />
+    </div>
+
+    <div v-if="smartRecommendations.length > 0" class="gb-sp-recent" role="group" aria-label="智能推荐表情">
+      <span class="gb-sp-sub">智能推荐</span>
+      <button
+        v-for="item in smartRecommendations"
+        :key="`rec-${item.token}`"
+        type="button"
+        class="gb-sp-chip"
+        :title="`推荐插入 ${item.token} (${item.kaomoji})`"
+        @click="emit('select-sticker', item.token)"
+      >
+        <span aria-hidden="true">{{ item.icon }}</span>
+        <span>{{ item.key }}</span>
+      </button>
+    </div>
+
+    <template v-if="activeSection === 'stickers'">
       <div class="gb-sp-tabs" role="tablist" aria-label="表情分类">
         <button
           v-for="cat in STICKER_CATEGORIES"
@@ -58,55 +214,159 @@ const usageSummary = computed(() => summarizeStickerUsage(props.messages))
         >
           {{ cat.label }}
         </button>
+        <button
+          type="button"
+          role="tab"
+          class="gb-sp-tab"
+          :class="{ 'is-active': activeCategory === 'fav' }"
+          :aria-selected="activeCategory === 'fav'"
+          @click="activeCategory = 'fav'"
+        >
+          收藏夹 ({{ favoriteStickers.length }})
+        </button>
       </div>
-      <input
-        v-model="searchQuery"
-        type="search"
-        class="field gb-sp-search"
-        placeholder="搜索表情或颜文字…"
-        aria-label="搜索表情或颜文字"
-      />
-    </div>
 
-    <div v-if="recentStickers.length > 0" class="gb-sp-recent" role="group" aria-label="最近使用表情">
-      <span class="gb-sp-sub">最近使用</span>
+      <div v-if="favoriteStickers.length > 0 && activeCategory !== 'fav'" class="gb-sp-recent" role="group" aria-label="收藏夹快捷栏">
+        <span class="gb-sp-sub">收藏夹</span>
+        <button
+          v-for="item in favoriteStickers"
+          :key="`fav-${item.token}`"
+          type="button"
+          class="gb-sp-chip"
+          :title="`插入收藏 ${item.token}`"
+          @click="emit('select-sticker', item.token)"
+        >
+          <span aria-hidden="true">★ {{ item.icon }}</span>
+          <span>{{ item.key }}</span>
+        </button>
+      </div>
+
+      <div v-if="recentStickers.length > 0" class="gb-sp-recent" role="group" aria-label="最近使用表情">
+        <span class="gb-sp-sub">最近使用</span>
+        <button
+          v-for="item in recentStickers"
+          :key="`recent-${item.token}`"
+          type="button"
+          class="gb-sp-chip"
+          :title="`插入 ${item.token} (${item.kaomoji})`"
+          @click="emit('select-sticker', item.token)"
+        >
+          <span aria-hidden="true">{{ item.icon }}</span>
+          <span>{{ item.key }}</span>
+        </button>
+      </div>
+
+      <div v-if="filteredStickers.length > 0" class="gb-sp-grid" role="group" aria-label="表情与颜文字列表">
+        <div v-for="item in filteredStickers" :key="item.token" class="gb-sp-card">
+          <div class="gb-sp-card-top">
+            <button
+              type="button"
+              class="gb-sp-main"
+              :title="`${item.label} ${item.token}`"
+              :aria-label="`插入${item.key}表情包`"
+              @click="emit('select-sticker', item.token)"
+            >
+              <span class="gb-sp-icon" aria-hidden="true">{{ item.icon }}</span>
+              <span class="gb-sp-name">{{ item.key }}</span>
+            </button>
+            <button
+              type="button"
+              class="gb-sp-star"
+              :aria-pressed="isFavorite(item.token)"
+              :aria-label="isFavorite(item.token) ? `取消收藏${item.key}` : `收藏${item.key}`"
+              @click="onToggleFavorite(item.token)"
+            >
+              {{ isFavorite(item.token) ? '★' : '☆' }}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="gb-sp-kao"
+            :title="`仅插入颜文字 ${item.kaomoji}`"
+            :aria-label="`插入${item.key}颜文字 ${item.kaomoji}`"
+            @click="emit('select-kaomoji', item.kaomoji)"
+          >
+            {{ item.kaomoji }}
+          </button>
+        </div>
+      </div>
+      <p v-else class="gb-sp-empty">未找到匹配的表情或颜文字</p>
+    </template>
+
+    <div v-else-if="activeSection === 'combos'" class="gb-sp-combos" role="group" aria-label="表情组合连发">
       <button
-        v-for="item in recentStickers"
-        :key="`recent-${item.token}`"
+        v-for="combo in GUESTBOOK_STICKER_COMBOS_V3"
+        :key="combo.id"
         type="button"
-        class="gb-sp-chip"
-        :title="`插入 ${item.token} (${item.kaomoji})`"
-        @click="emit('select-sticker', item.token)"
+        class="gb-sp-combo-card"
+        @click="selectCombo(combo)"
       >
-        <span aria-hidden="true">{{ item.icon }}</span>
-        <span>{{ item.key }}</span>
+        <div class="gb-sp-combo-head">
+          <strong>{{ combo.title }}</strong>
+          <span>{{ combo.previewText }}</span>
+        </div>
+        <span class="gb-sp-sub">{{ combo.description }} · {{ combo.kaomojiSuffix }}</span>
       </button>
     </div>
 
-    <div v-if="filteredStickers.length > 0" class="gb-sp-grid" role="group" aria-label="表情与颜文字列表">
-      <div v-for="item in filteredStickers" :key="item.token" class="gb-sp-card">
-        <button
-          type="button"
-          class="gb-sp-main"
-          :title="`${item.label} ${item.token}`"
-          :aria-label="`插入${item.key}表情包`"
-          @click="emit('select-sticker', item.token)"
-        >
-          <span class="gb-sp-icon" aria-hidden="true">{{ item.icon }}</span>
-          <span class="gb-sp-name">{{ item.key }}</span>
-        </button>
-        <button
-          type="button"
-          class="gb-sp-kao"
-          :title="`仅插入颜文字 ${item.kaomoji}`"
-          :aria-label="`插入${item.key}颜文字 ${item.kaomoji}`"
-          @click="emit('select-kaomoji', item.kaomoji)"
-        >
-          {{ item.kaomoji }}
+    <div v-else-if="activeSection === 'workshop'" class="gb-sp-workshop" role="group" aria-label="自制颜文字工坊">
+      <div class="form-row">
+        <input
+          v-model="customLabel"
+          type="text"
+          class="field gb-sp-search"
+          maxlength="16"
+          placeholder="名称（如：开心转圈）"
+          aria-label="颜文字名称"
+        />
+        <input
+          v-model="customKaomojiText"
+          type="text"
+          class="field gb-sp-search"
+          maxlength="36"
+          placeholder="颜文字（如：(ﾉ>ω<)ﾉ）"
+          aria-label="自制颜文字内容"
+        />
+        <button type="button" class="gb-sp-tab is-active" @click="addCustomKaomoji">保存颜文字</button>
+      </div>
+      <div v-if="customKaomojis.length > 0" class="gb-sp-recent">
+        <div v-for="item in customKaomojis" :key="item.id" class="gb-sp-chip">
+          <button
+            type="button"
+            class="gb-sp-kao-insert"
+            :title="`插入 ${item.kaomoji}`"
+            @click="emit('select-kaomoji', item.kaomoji)"
+          >
+            <strong>{{ item.label }}</strong>
+            <span>{{ item.kaomoji }}</span>
+          </button>
+          <button
+            type="button"
+            class="gb-sp-star"
+            :aria-label="`删除自制颜文字 ${item.label}`"
+            @click="deleteCustomKaomoji(item.id)"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <p v-else class="gb-sp-empty">还没有自制颜文字，输入名称与符号即可收藏复用</p>
+    </div>
+
+    <div v-else-if="activeSection === 'matrix'" class="gb-sp-matrix" role="group" aria-label="情绪矩阵与复制简报">
+      <div class="gb-sp-recent">
+        <span class="gb-sp-chip">暖心 {{ moodMatrix.byCategory.warm }}</span>
+        <span class="gb-sp-chip">庆祝 {{ moodMatrix.byCategory.celebrate }}</span>
+        <span class="gb-sp-chip">日常 {{ moodMatrix.byCategory.daily }}</span>
+        <span class="gb-sp-chip">颜文字 {{ moodMatrix.byCategory.kaomoji }}</span>
+        <span class="gb-sp-sub">
+          覆盖率 {{ moodMatrix.stickerDensityPct }}% · 活跃访客 {{ moodMatrix.activeStickerAuthors }} 人
+        </span>
+        <button type="button" class="gb-sp-tab is-active" @click="copyMoodMarkdown">
+          {{ copiedMatrix ? '已复制简报' : '复制情绪简报' }}
         </button>
       </div>
     </div>
-    <p v-else class="gb-sp-empty">未找到匹配的表情或颜文字</p>
 
     <div v-if="usageSummary.totalStickers > 0" class="gb-sp-stats">
       <span class="gb-sp-sub">全站表情热度（共 {{ usageSummary.totalStickers }} 次）：</span>
@@ -133,13 +393,13 @@ const usageSummary = computed(() => summarizeStickerUsage(props.messages))
   background: rgba(15, 23, 42, 0.42);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
-.gb-sp-head, .gb-sp-tabs, .gb-sp-recent, .gb-sp-stats {
+.gb-sp-head, .gb-sp-tabs, .gb-sp-recent, .gb-sp-stats, .gb-sp-combo-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.gb-sp-head { justify-content: space-between; }
+.gb-sp-head, .gb-sp-combo-head { justify-content: space-between; }
 .gb-sp-search { max-width: 170px; padding: 4px 8px; font-size: 12px; }
 .gb-sp-sub, .gb-sp-empty { font-size: 11.5px; color: rgba(255, 255, 255, 0.62); margin: 0; }
 .gb-sp-tab, .gb-sp-chip {
@@ -160,12 +420,13 @@ const usageSummary = computed(() => summarizeStickerUsage(props.messages))
   background: rgba(236, 72, 153, 0.22);
   color: #fff;
 }
-.gb-sp-grid {
+.gb-sp-grid, .gb-sp-combos {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
   gap: 6px;
 }
-.gb-sp-card {
+.gb-sp-combos { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.gb-sp-card, .gb-sp-combo-card {
   display: flex;
   flex-direction: column;
   border-radius: 9px;
@@ -173,8 +434,18 @@ const usageSummary = computed(() => summarizeStickerUsage(props.messages))
   background: rgba(255, 255, 255, 0.03);
   overflow: hidden;
 }
-.gb-sp-main, .gb-sp-kao {
-  display: flex;
+.gb-sp-combo-card {
+  gap: 3px;
+  padding: 6px 8px;
+  text-align: left;
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gb-sp-card-top { display: flex; align-items: center; }
+.gb-sp-main, .gb-sp-kao, .gb-sp-star, .gb-sp-kao-insert {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
@@ -186,10 +457,14 @@ const usageSummary = computed(() => summarizeStickerUsage(props.messages))
   font-size: 12px;
   cursor: pointer;
 }
+.gb-sp-main { flex: 1; }
+.gb-sp-star { font-size: 11px; color: #f472b6; padding: 2px 5px; }
 .gb-sp-kao {
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   font-size: 11px;
   color: rgba(255, 255, 255, 0.68);
 }
-.gb-sp-main:hover, .gb-sp-kao:hover, .gb-sp-chip:hover { background: rgba(255, 255, 255, 0.09); }
+.gb-sp-main:hover, .gb-sp-kao:hover, .gb-sp-chip:hover, .gb-sp-combo-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
 </style>

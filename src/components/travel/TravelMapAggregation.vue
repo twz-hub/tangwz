@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   aggregateTravelMap,
   buildTravelMapCorridors,
   buildTravelMapSummaryText,
+  buildTravelTrajectory,
   computeClusterHeatTier,
+  computeRegionalCoverage,
+  exportTravelMapGeoJson,
   extractTravelMapYears,
   filterTravelMapAggregation,
+  formatTravelMapMarkdownReport,
+  inferRegion,
+  inferTravelSeason,
   type DestinationCluster,
+  type TravelMapSeason,
 } from '@/lib/travel-map-aggregation'
 import type { PlaceSummary, Trip } from '@/lib/couple-travel'
 
@@ -23,19 +30,81 @@ const emit = defineEmits<{
 
 const selectedRegion = ref<string>('all')
 const selectedYear = ref<string>('all')
+const selectedSeason = ref<TravelMapSeason>('all')
+const selectedAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const recordKind = ref<'all' | 'trip' | 'place'>('all')
 const searchQuery = ref<string>('')
-const viewMode = ref<'clusters' | 'heatmap' | 'corridors'>('clusters')
+const viewMode = ref<'clusters' | 'heatmap' | 'corridors' | 'trajectory' | 'coverage'>('clusters')
+const activeStep = ref<number>(0)
 const copyStatus = ref<string>('')
 
 const availableYears = computed(() => extractTravelMapYears(props.trips, props.places))
 
 const totalAggregation = computed(() => aggregateTravelMap(props.trips, props.places))
 
+const filteredRecords = computed(() => {
+  const year = selectedYear.value.trim()
+  const season = selectedSeason.value
+  const author = selectedAuthor.value
+  const kind = recordKind.value
+  const query = searchQuery.value.trim().toLowerCase()
+  const regionFilter = selectedRegion.value.trim()
+
+  const trips =
+    kind === 'place'
+      ? []
+      : props.trips.filter((t) => {
+          const dest = t.destination.trim()
+          if (!dest) return false
+          const reg = inferRegion(dest)
+          if (regionFilter !== 'all' && reg !== regionFilter) return false
+          if (year !== 'all' && year !== '' && !t.start_date.startsWith(year)) return false
+          if (season !== 'all' && inferTravelSeason(t.start_date) !== season) return false
+          if (author !== 'all' && t.author !== author) return false
+          if (query) {
+            if (
+              !dest.toLowerCase().includes(query) &&
+              !t.title.toLowerCase().includes(query) &&
+              !reg.toLowerCase().includes(query)
+            ) {
+              return false
+            }
+          }
+          return true
+        })
+
+  const places =
+    kind === 'trip'
+      ? []
+      : props.places.filter((p) => {
+          const dest = p.city.trim()
+          if (!dest) return false
+          const reg = inferRegion(dest)
+          if (regionFilter !== 'all' && reg !== regionFilter) return false
+          if (year !== 'all' && year !== '' && !p.visited_on.startsWith(year)) return false
+          if (season !== 'all' && inferTravelSeason(p.visited_on) !== season) return false
+          if (author !== 'all' && p.author !== author) return false
+          if (query) {
+            if (
+              !dest.toLowerCase().includes(query) &&
+              !p.name.toLowerCase().includes(query) &&
+              !reg.toLowerCase().includes(query)
+            ) {
+              return false
+            }
+          }
+          return true
+        })
+
+  return { trips, places }
+})
+
 const filteredAggregation = computed(() =>
   filterTravelMapAggregation(props.trips, props.places, {
     region: selectedRegion.value,
     year: selectedYear.value,
+    season: selectedSeason.value,
+    author: selectedAuthor.value,
     recordKind: recordKind.value,
     query: searchQuery.value,
   }),
@@ -56,6 +125,48 @@ const corridors = computed(() => {
   )
 })
 
+const trajectory = computed(() =>
+  buildTravelTrajectory(filteredRecords.value.trips, filteredRecords.value.places),
+)
+
+const regionalCoverage = computed(() => computeRegionalCoverage(filteredAggregation.value))
+
+watch(
+  () => trajectory.value.stops.length,
+  (len) => {
+    if (len === 0) {
+      activeStep.value = 0
+    } else if (activeStep.value <= 0 || activeStep.value > len) {
+      activeStep.value = len
+    }
+  },
+  { immediate: true },
+)
+
+const trajectoryPoints = computed(() => {
+  const limit = activeStep.value > 0 ? activeStep.value : trajectory.value.stops.length
+  return trajectory.value.stops
+    .slice(0, limit)
+    .map((s) => `${s.x},${s.y}`)
+    .join(' ')
+})
+
+const activeTrajectoryStop = computed(() => {
+  if (trajectory.value.stops.length === 0) return null
+  const idx = Math.max(0, Math.min(trajectory.value.stops.length - 1, activeStep.value - 1))
+  return trajectory.value.stops[idx] ?? null
+})
+
+function stepNext(): void {
+  const len = trajectory.value.stops.length
+  if (len === 0) return
+  activeStep.value = activeStep.value >= len ? 1 : activeStep.value + 1
+}
+
+function resetTrajectoryStep(): void {
+  activeStep.value = trajectory.value.stops.length
+}
+
 const activeCluster = computed<DestinationCluster | null>(() => {
   if (props.activeCity === 'all') return null
   return (
@@ -69,6 +180,8 @@ const hasActiveFilters = computed(
   () =>
     selectedRegion.value !== 'all' ||
     selectedYear.value !== 'all' ||
+    selectedSeason.value !== 'all' ||
+    selectedAuthor.value !== 'all' ||
     recordKind.value !== 'all' ||
     searchQuery.value.trim() !== '',
 )
@@ -84,6 +197,8 @@ function toggleCity(city: string): void {
 function resetAllFilters(): void {
   selectedRegion.value = 'all'
   selectedYear.value = 'all'
+  selectedSeason.value = 'all'
+  selectedAuthor.value = 'all'
   recordKind.value = 'all'
   searchQuery.value = ''
   if (props.activeCity !== 'all') {
@@ -91,19 +206,39 @@ function resetAllFilters(): void {
   }
 }
 
-async function copySummary(): Promise<void> {
-  const text = buildTravelMapSummaryText(filteredAggregation.value, corridors.value)
+async function copyWithNotice(text: string, label: string): Promise<void> {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
     }
-    copyStatus.value = '已复制地图摘要'
+    copyStatus.value = label
   } catch {
     copyStatus.value = '复制失败'
   }
   setTimeout(() => {
     copyStatus.value = ''
   }, 2400)
+}
+
+async function copySummary(): Promise<void> {
+  await copyWithNotice(
+    buildTravelMapSummaryText(filteredAggregation.value, corridors.value),
+    '已复制地图摘要',
+  )
+}
+
+async function copyMarkdownReport(): Promise<void> {
+  await copyWithNotice(
+    formatTravelMapMarkdownReport(filteredAggregation.value, corridors.value, trajectory.value),
+    '已复制 Markdown 报告',
+  )
+}
+
+async function exportGeoJson(): Promise<void> {
+  await copyWithNotice(
+    exportTravelMapGeoJson(filteredAggregation.value, corridors.value),
+    '已复制 GeoJSON',
+  )
 }
 </script>
 
@@ -112,11 +247,17 @@ async function copySummary(): Promise<void> {
     <header class="tma-head">
       <div>
         <h3>旅行地图聚合</h3>
-        <p>{{ filteredAggregation.totalDestinations }} 个目的地 · {{ filteredAggregation.totalRegions }} 个区域 · {{ filteredAggregation.totalRecords }} 次出发与足迹</p>
+        <p>{{ filteredAggregation.totalDestinations }} 个目的地 · {{ filteredAggregation.totalRegions }} 个区域 · {{ filteredAggregation.totalRecords }} 次出发与足迹 · 约 {{ trajectory.totalDistanceKm }} km</p>
       </div>
       <div class="tma-actions">
         <button type="button" class="tma-reset" @click="copySummary">
           {{ copyStatus || '复制地图摘要' }}
+        </button>
+        <button type="button" class="tma-reset" @click="copyMarkdownReport">
+          复制 Markdown 报告
+        </button>
+        <button type="button" class="tma-reset" @click="exportGeoJson">
+          导出 GeoJSON
         </button>
         <button v-if="hasActiveFilters || activeCity !== 'all'" type="button" class="tma-reset" @click="resetAllFilters">
           重置筛选
@@ -129,6 +270,20 @@ async function copySummary(): Promise<void> {
         <select v-model="selectedYear" class="tma-select" aria-label="按年份筛选">
           <option value="all">全部年份</option>
           <option v-for="yr in availableYears" :key="yr" :value="yr">{{ yr }} 年</option>
+        </select>
+
+        <select v-model="selectedSeason" class="tma-select" aria-label="按季节筛选">
+          <option value="all">全部季节</option>
+          <option value="spring">春</option>
+          <option value="summer">夏</option>
+          <option value="autumn">秋</option>
+          <option value="winter">冬</option>
+        </select>
+
+        <select v-model="selectedAuthor" class="tma-select" aria-label="按作者筛选">
+          <option value="all">全部作者</option>
+          <option value="tangwz">Tangwz</option>
+          <option value="lixq">Lixq</option>
         </select>
 
         <div class="tma-segmented" role="group" aria-label="记录类型筛选">
@@ -150,6 +305,8 @@ async function copySummary(): Promise<void> {
         <button type="button" :class="{ 'is-active': viewMode === 'clusters' }" @click="viewMode = 'clusters'">聚合气泡</button>
         <button type="button" :class="{ 'is-active': viewMode === 'heatmap' }" @click="viewMode = 'heatmap'">热力图层</button>
         <button type="button" :class="{ 'is-active': viewMode === 'corridors' }" @click="viewMode = 'corridors'">路线走廊</button>
+        <button type="button" :class="{ 'is-active': viewMode === 'trajectory' }" @click="viewMode = 'trajectory'">轨迹回放</button>
+        <button type="button" :class="{ 'is-active': viewMode === 'coverage' }" @click="viewMode = 'coverage'">区域解锁</button>
       </div>
     </div>
 
@@ -203,6 +360,24 @@ async function copySummary(): Promise<void> {
             />
           </g>
 
+          <g v-if="viewMode === 'trajectory' && trajectory.stops.length > 0" class="tma-trajectory" aria-label="时序旅行轨迹">
+            <polyline
+              v-if="trajectoryPoints"
+              class="tma-traj-line"
+              :points="trajectoryPoints"
+            />
+            <g
+              v-for="stop in trajectory.stops.slice(0, activeStep || trajectory.stops.length)"
+              :key="stop.id"
+              class="tma-traj-step"
+              :class="{ 'is-current': activeTrajectoryStop?.id === stop.id }"
+              @click="activeStep = stop.step"
+            >
+              <circle class="tma-traj-badge" :cx="stop.x + 12" :cy="stop.y - 12" r="9" />
+              <text class="tma-traj-num" :x="stop.x + 12" :y="stop.y - 9">{{ stop.step }}</text>
+            </g>
+          </g>
+
           <g
             v-for="cluster in visibleClusters"
             :key="cluster.id"
@@ -229,6 +404,26 @@ async function copySummary(): Promise<void> {
             <text class="tma-label" :x="cluster.x" :y="cluster.y + cluster.radius + 14">{{ cluster.destination }}</text>
           </g>
         </svg>
+
+        <div v-if="viewMode === 'trajectory' && trajectory.stops.length > 0" class="tma-stepper" aria-label="轨迹步进控制">
+          <div class="tma-stepper-info">
+            <strong>第 {{ activeStep }} / {{ trajectory.stops.length }} 站</strong>
+            <span v-if="activeTrajectoryStop">
+              {{ activeTrajectoryStop.date }} · {{ activeTrajectoryStop.destination }}（{{ activeTrajectoryStop.name }}，累计 {{ activeTrajectoryStop.cumulativeKm }} km）
+            </span>
+          </div>
+          <div class="tma-stepper-btns">
+            <input
+              v-model.number="activeStep"
+              type="range"
+              min="1"
+              :max="trajectory.stops.length"
+              aria-label="轨迹进度滑块"
+            />
+            <button type="button" class="tma-reset" @click="stepNext">下一步</button>
+            <button type="button" class="tma-reset" @click="resetTrajectoryStep">重置</button>
+          </div>
+        </div>
       </div>
 
       <div class="tma-summary">
@@ -245,8 +440,27 @@ async function copySummary(): Promise<void> {
             </span>
           </div>
         </div>
+        <div v-if="viewMode === 'trajectory' && trajectory.stops.length > 0" class="tma-corridor-box">
+          <strong>轨迹里程统计</strong>
+          <small>总里程约 {{ trajectory.totalDistanceKm }} km · 跨度 {{ trajectory.spanDays }} 天 · 最远 {{ trajectory.farthestCity ?? '—' }} ({{ trajectory.farthestKm }} km)</small>
+        </div>
+        <div v-if="viewMode === 'coverage'" class="tma-coverage-panel" aria-label="八大区域覆盖度">
+          <div class="tma-coverage-head">
+            <strong>已点亮 {{ regionalCoverage.unlockedRegions }}/{{ regionalCoverage.totalRegionsPool }} 大区</strong>
+            <span>总覆盖 {{ regionalCoverage.overallCoveragePct }}%</span>
+          </div>
+          <div v-for="item in regionalCoverage.items" :key="item.region" class="tma-cov-row">
+            <div class="tma-cov-meta">
+              <span>{{ item.region }} <em>{{ item.unlocked ? '已解锁' : '待探索' }}</em></span>
+              <small>{{ item.visitedCities }}/{{ item.totalKnownCities }} 城 · {{ item.coveragePct }}%</small>
+            </div>
+            <div class="tma-cov-track">
+              <div class="tma-cov-fill" :style="{ width: `${item.coveragePct}%` }"></div>
+            </div>
+          </div>
+        </div>
         <p v-if="visibleClusters.length === 0" class="tma-empty">当前筛选条件下暂无匹配的目的地记录。</p>
-        <ul v-else class="tma-list">
+        <ul v-else-if="viewMode !== 'coverage'" class="tma-list">
           <li v-for="cluster in visibleClusters" :key="cluster.id">
             <button
               type="button"
@@ -289,6 +503,14 @@ async function copySummary(): Promise<void> {
 .tma-svg { width: 100%; height: auto; display: block; }
 .tma-grid line { stroke: rgba(255, 255, 255, 0.06); stroke-width: 1; }
 .tma-corridor-line { stroke: rgba(236, 72, 153, 0.48); stroke-dasharray: 5 4; stroke-linecap: round; }
+.tma-traj-line { fill: none; stroke: rgba(56, 189, 248, 0.78); stroke-width: 2.2; stroke-dasharray: 6 4; }
+.tma-traj-step { cursor: pointer; }
+.tma-traj-badge { fill: rgba(14, 165, 233, 0.88); stroke: #fff; stroke-width: 1.2; }
+.tma-traj-step.is-current .tma-traj-badge { fill: rgba(244, 63, 94, 0.95); }
+.tma-traj-num { fill: #fff; font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.tma-stepper { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 0.76rem; }
+.tma-stepper-info { display: flex; flex-direction: column; gap: 2px; }
+.tma-stepper-btns { display: flex; align-items: center; gap: 6px; }
 .tma-marker { cursor: pointer; outline: none; }
 .tma-dot { fill: rgba(99, 102, 241, 0.75); stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.5; transition: transform 0.16s ease, fill 0.16s ease; }
 .tma-marker.heat-medium .tma-dot { fill: rgba(139, 92, 246, 0.82); }
@@ -302,6 +524,13 @@ async function copySummary(): Promise<void> {
 .tma-corridor-box { padding: 7px 9px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.03); display: flex; flex-direction: column; gap: 4px; font-size: 0.76rem; }
 .tma-corridor-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tma-corridor-tag { padding: 2px 7px; border-radius: 999px; background: rgba(236, 72, 153, 0.14); font-size: 0.72rem; }
+.tma-coverage-panel { display: flex; flex-direction: column; gap: 6px; font-size: 0.76rem; }
+.tma-coverage-head { display: flex; justify-content: space-between; align-items: center; }
+.tma-cov-row { display: flex; flex-direction: column; gap: 3px; }
+.tma-cov-meta { display: flex; justify-content: space-between; align-items: center; }
+.tma-cov-meta em { font-style: normal; font-size: 0.7rem; opacity: 0.75; margin-left: 4px; }
+.tma-cov-track { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.tma-cov-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #ec4899); }
 .tma-empty { margin: 8px 0; font-size: 0.8rem; opacity: 0.68; }
 .tma-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .tma-city-card { width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }

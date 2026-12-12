@@ -1,15 +1,26 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  BLOCKER_LABELS,
+  COLLAB_PLAYBOOK_TEMPLATES,
   HANDOFF_LABELS,
+  appendTodoCollabCheckin,
+  applyCollabPlaybookTemplate,
+  applyWorkloadRebalance,
   batchAssignTodos,
   buildTodosCollabBoard,
+  computeCollabVelocityMetrics,
+  exportCollabBoardJson,
   formatCollabSummaryMarkdown,
   removeTodoSubtask,
+  setTodoCollabBlocker,
+  setTodoEffortPoints,
+  suggestWorkloadRebalance,
   toggleTodoSubtask,
   upsertTodoSubtask,
   type CollabHandoffState,
   type TodoAssignee,
+  type TodoBlockerState,
   type TodoCollabMap,
   type TodoCollabMeta,
 } from '@/lib/todosCollab'
@@ -33,16 +44,36 @@ const emit = defineEmits<{
   'toggle-todo': [id: number]
 }>()
 
-const handoffFilter = ref<'all' | CollabHandoffState>('all')
+const handoffFilter = ref<'all' | CollabHandoffState | 'blocked'>('all')
 const selectedIds = ref<number[]>([])
 const expandedTodoId = ref<number | null>(null)
 const subtaskDrafts = ref<Record<number, string>>({})
 const subtaskAssignees = ref<Record<number, TodoAssignee>>({})
+const checkinDrafts = ref<Record<number, string>>({})
+const checkinAuthors = ref<Record<number, TodoAssignee>>({})
 const copied = ref(false)
+const jsonExported = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+const EFFORT_OPTIONS = [1, 2, 3, 5, 8] as const
+const BLOCKER_OPTIONS: TodoBlockerState[] = ['clear', 'blocked', 'waiting-external']
 
 const board = computed(() =>
   buildTodosCollabBoard(props.todos, {
+    assignees: props.assignees,
+    collabMap: props.collabMap,
+  }),
+)
+
+const velocity = computed(() =>
+  computeCollabVelocityMetrics(props.todos, {
+    assignees: props.assignees,
+    collabMap: props.collabMap,
+  }),
+)
+
+const recommendation = computed(() =>
+  suggestWorkloadRebalance(props.todos, {
     assignees: props.assignees,
     collabMap: props.collabMap,
   }),
@@ -57,6 +88,9 @@ const lanesConfig = computed<Array<{ key: TodoAssignee; label: string }>>(() => 
 function filterLaneItems(key: TodoAssignee) {
   const list = board.value.lanes[key]
   if (handoffFilter.value === 'all') return list
+  if (handoffFilter.value === 'blocked') {
+    return list.filter((item) => item.blocker === 'blocked' || item.blocker === 'waiting-external')
+  }
   return list.filter((item) => item.handoff === handoffFilter.value)
 }
 
@@ -100,6 +134,25 @@ function saveNote(todoId: number, note: string): void {
   }))
 }
 
+function onSetEffort(todoId: number, points: number): void {
+  updateMeta(todoId, (prev) => setTodoEffortPoints(prev, points))
+}
+
+function onSetBlocker(todoId: number, blocker: TodoBlockerState): void {
+  const currentReason = props.collabMap[String(todoId)]?.blockerReason ?? ''
+  updateMeta(todoId, (prev) => setTodoCollabBlocker(prev, blocker, currentReason))
+}
+
+function onSaveBlockerReason(todoId: number, reason: string): void {
+  const currentBlocker = props.collabMap[String(todoId)]?.blocker ?? 'blocked'
+  updateMeta(todoId, (prev) => setTodoCollabBlocker(prev, currentBlocker, reason))
+}
+
+function onApplyTemplate(todoId: number, templateId: string): void {
+  if (!templateId) return
+  updateMeta(todoId, (prev) => applyCollabPlaybookTemplate(prev, templateId))
+}
+
 function addSubtask(todoId: number): void {
   const title = (subtaskDrafts.value[todoId] ?? '').trim()
   if (!title) return
@@ -114,6 +167,21 @@ function onToggleSubtask(todoId: number, subId: string): void {
 
 function onRemoveSubtask(todoId: number, subId: string): void {
   updateMeta(todoId, (prev) => removeTodoSubtask(prev, subId))
+}
+
+function addCheckin(todoId: number): void {
+  const message = (checkinDrafts.value[todoId] ?? '').trim()
+  if (!message) return
+  const author = checkinAuthors.value[todoId] ?? 'shared'
+  updateMeta(todoId, (prev) => appendTodoCollabCheckin(prev, { author, message }))
+  checkinDrafts.value = { ...checkinDrafts.value, [todoId]: '' }
+}
+
+function runAutoRebalance(): void {
+  if (!recommendation.value.candidateTodoIds.length) return
+  const res = applyWorkloadRebalance(props.assignees, props.collabMap, recommendation.value, 'shared')
+  emit('update:assignees', res.assignees)
+  emit('update:collabMap', res.collabMap)
 }
 
 function toggleSelect(todoId: number): void {
@@ -156,24 +224,56 @@ async function copySummary(): Promise<void> {
     copied.value = false
   }
 }
+
+async function copyBoardJson(): Promise<void> {
+  const payload = exportCollabBoardJson(board.value, velocity.value)
+  try {
+    await navigator.clipboard.writeText(payload)
+    jsonExported.value = true
+    setTimeout(() => {
+      jsonExported.value = false
+    }, 2000)
+  } catch {
+    jsonExported.value = false
+  }
+}
 </script>
 
 <template>
   <section class="collab-panel glass enter" style="--d: 0.18s" aria-label="双人协作看板">
     <header class="cp-head">
       <div>
-        <h2 class="cp-title">双人协作二期 · 默契看板</h2>
+        <h2 class="cp-title">双人协作三期 · 默契与冲刺看板</h2>
         <p class="cp-sub">{{ board.workloadBalance.suggestion }}</p>
       </div>
       <div class="cp-head-actions">
         <span class="cp-score glass-chip" title="综合完成率、共创占比、子步骤推进与负载均衡">
           默契度 <strong>{{ board.synergyScore }}</strong>/100
         </span>
+        <span class="cp-score glass-chip">
+          能量点 <strong>{{ velocity.completedEffortPoints }}/{{ velocity.totalEffortPoints }}</strong> ({{ velocity.effortCompletionPct }}%)
+        </span>
+        <span class="cp-score glass-chip">
+          阻塞项 <strong>{{ velocity.blockedCount }}</strong>
+        </span>
+        <span class="cp-score glass-chip">
+          协作打卡 <strong>{{ velocity.checkinCount }}</strong>
+        </span>
         <button type="button" class="cp-btn glass-chip" @click="copySummary">
           {{ copied ? '已复制简报' : '复制协作简报' }}
         </button>
+        <button type="button" class="cp-btn glass-chip" @click="copyBoardJson">
+          {{ jsonExported ? '已导出JSON' : '导出JSON' }}
+        </button>
       </div>
     </header>
+
+    <div v-if="recommendation.candidateTodoIds.length > 0" class="cp-rebalance glass-chip" role="status">
+      <span class="cp-rebalance-text">智能减负调度建议：{{ recommendation.summaryText }}</span>
+      <button type="button" class="cp-mini-btn cp-rebalance-btn" @click="runAutoRebalance">
+        一键均衡负载
+      </button>
+    </div>
 
     <div class="cp-toolbar">
       <div class="cp-filters" role="group" aria-label="交接状态筛选">
@@ -188,6 +288,9 @@ async function copySummary(): Promise<void> {
         </button>
         <button type="button" class="cp-chip" :class="{ active: handoffFilter === 'needs-review' }" @click="handoffFilter = 'needs-review'">
           需对方确认 ({{ board.handoffCounts['needs-review'] }})
+        </button>
+        <button type="button" class="cp-chip" :class="{ active: handoffFilter === 'blocked' }" @click="handoffFilter = 'blocked'">
+          受阻/待援 ({{ velocity.blockedCount }})
         </button>
       </div>
 
@@ -219,12 +322,16 @@ async function copySummary(): Promise<void> {
                 {{ item.done ? '✓' : '○' }}
               </button>
               <span class="cp-card-text" @click="expandedTodoId = expandedTodoId === item.id ? null : item.id">{{ item.content }}</span>
+              <span class="cp-pt-tag">{{ item.effortPoints }}pt</span>
             </div>
 
             <div class="cp-card-meta">
               <button type="button" class="cp-badge" :data-handoff="item.handoff" title="点击切换交接状态" @click="cycleHandoff(item.id, item.handoff)">
                 {{ HANDOFF_LABELS[item.handoff] }}
               </button>
+              <span v-if="item.blocker !== 'clear'" class="cp-badge cp-blocker-tag" :data-blocker="item.blocker">
+                {{ BLOCKER_LABELS[item.blocker] }}
+              </span>
               <div class="cp-assign-switch">
                 <button type="button" :class="{ on: lane.key === 'tangwz' }" @click="setAssignee(item.id, 'tangwz')">T</button>
                 <button type="button" :class="{ on: lane.key === 'shared' }" @click="setAssignee(item.id, 'shared')">共</button>
@@ -238,6 +345,54 @@ async function copySummary(): Promise<void> {
             <p v-if="item.note && expandedTodoId !== item.id" class="cp-note-preview">{{ item.note }}</p>
 
             <div v-if="expandedTodoId === item.id" class="cp-detail">
+              <div class="cp-v3-row">
+                <div class="cp-assign-switch" role="group" aria-label="能量点估算">
+                  <button
+                    v-for="pt in EFFORT_OPTIONS"
+                    :key="pt"
+                    type="button"
+                    :class="{ on: (collabMap[String(item.id)]?.effortPoints ?? 1) === pt }"
+                    @click="onSetEffort(item.id, pt)"
+                  >
+                    {{ pt }}pt
+                  </button>
+                </div>
+
+                <div class="cp-assign-switch" role="group" aria-label="阻塞状态">
+                  <button
+                    v-for="st in BLOCKER_OPTIONS"
+                    :key="st"
+                    type="button"
+                    :class="{ on: (collabMap[String(item.id)]?.blocker ?? 'clear') === st }"
+                    @click="onSetBlocker(item.id, st)"
+                  >
+                    {{ BLOCKER_LABELS[st] }}
+                  </button>
+                </div>
+
+                <select
+                  class="field cp-tpl-select"
+                  aria-label="套用协作模板"
+                  value=""
+                  @change="onApplyTemplate(item.id, ($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = ''"
+                >
+                  <option value="">套用协作模板...</option>
+                  <option v-for="tpl in COLLAB_PLAYBOOK_TEMPLATES" :key="tpl.id" :value="tpl.id">
+                    {{ tpl.name }} ({{ tpl.effortPoints }}pt)
+                  </option>
+                </select>
+              </div>
+
+              <input
+                v-if="(collabMap[String(item.id)]?.blocker ?? 'clear') !== 'clear'"
+                type="text"
+                class="field cp-note-input"
+                :value="collabMap[String(item.id)]?.blockerReason ?? ''"
+                placeholder="填写受阻/等待原因（如：等周末天气预报确认）..."
+                maxlength="100"
+                @change="onSaveBlockerReason(item.id, ($event.target as HTMLInputElement).value)"
+              />
+
               <input
                 type="text"
                 class="field cp-note-input"
@@ -279,6 +434,37 @@ async function copySummary(): Promise<void> {
                 />
                 <button type="button" class="cp-mini-btn" @click="addSubtask(item.id)">添加</button>
               </div>
+
+              <div class="cp-checkins">
+                <span class="cp-sub-who">接力打卡日志 ({{ (collabMap[String(item.id)]?.checkins ?? []).length }})</span>
+                <ul v-if="(collabMap[String(item.id)]?.checkins ?? []).length > 0" class="cp-subtasks">
+                  <li v-for="chk in collabMap[String(item.id)]?.checkins" :key="chk.id" class="cp-sub-item">
+                    <span class="cp-sub-who">[{{ chk.author === 'shared' ? '共同' : authorName(chk.author) }}]</span>
+                    <span class="cp-sub-title">{{ chk.message }}</span>
+                  </li>
+                </ul>
+                <div class="cp-sub-form">
+                  <select
+                    class="field cp-sub-select"
+                    :value="checkinAuthors[item.id] ?? 'shared'"
+                    @change="checkinAuthors = { ...checkinAuthors, [item.id]: ($event.target as HTMLSelectElement).value as TodoAssignee }"
+                  >
+                    <option value="shared">共同</option>
+                    <option value="tangwz">{{ authorName('tangwz') }}</option>
+                    <option value="lixq">{{ authorName('lixq') }}</option>
+                  </select>
+                  <input
+                    type="text"
+                    class="field cp-sub-input"
+                    :value="checkinDrafts[item.id] ?? ''"
+                    placeholder="记录接力进展打卡..."
+                    maxlength="140"
+                    @input="checkinDrafts = { ...checkinDrafts, [item.id]: ($event.target as HTMLInputElement).value }"
+                    @keydown.enter.prevent="addCheckin(item.id)"
+                  />
+                  <button type="button" class="cp-mini-btn" @click="addCheckin(item.id)">打卡</button>
+                </div>
+              </div>
             </div>
           </li>
         </ul>
@@ -292,15 +478,17 @@ async function copySummary(): Promise<void> {
 .cp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .cp-title{margin:0;font-size:15px;color:var(--text-strong)}
 .cp-sub{margin:3px 0 0;font-size:12px;color:rgba(255,255,255,.72)}
-.cp-head-actions{display:flex;align-items:center;gap:8px}
+.cp-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cp-score{padding:4px 10px;border-radius:999px;font-size:12px;color:var(--text-normal)}
 .cp-score strong{color:#f472b6;font-size:14px}
 .cp-btn{padding:5px 12px;border-radius:999px;font-size:12px;color:var(--text-strong);cursor:pointer}
+.cp-rebalance{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;font-size:12px}
+.cp-rebalance-btn{border-color:rgba(236,72,153,.5);color:#fbcfe8}
 .cp-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.cp-filters,.cp-batch{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cp-filters,.cp-batch,.cp-v3-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .cp-chip,.cp-mini-btn{padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:rgba(255,255,255,.8);cursor:pointer}
 .cp-chip.active{border-color:rgba(236,72,153,.5);background:rgba(236,72,153,.18);color:#fff}
-.cp-batch-label{font-size:12px;color:rgba(255,255,255,.7)}
+.cp-batch-label,.cp-pt-tag{font-size:11px;color:rgba(255,255,255,.65)}
 .cp-lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .cp-lane{padding:12px;border-radius:14px;display:grid;align-content:start;gap:10px}
 .cp-lane-head{display:flex;justify-content:space-between;align-items:center}
@@ -315,15 +503,15 @@ async function copySummary(): Promise<void> {
 .cp-card-text{font-size:13px;color:var(--text-strong);flex:1;cursor:pointer;word-break:break-word}
 .cp-card-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .cp-badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:rgba(255,255,255,.85);cursor:pointer}
-.cp-badge[data-handoff="needs-review"]{border-color:rgba(251,191,36,.45);color:#fde68a}
+.cp-badge[data-handoff="needs-review"],.cp-blocker-tag{border-color:rgba(251,191,36,.45);color:#fde68a}
 .cp-badge[data-handoff="waiting-partner"]{border-color:rgba(99,102,241,.45);color:#c7d2fe}
 .cp-badge[data-handoff="co-working"]{border-color:rgba(236,72,153,.45);color:#fbcfe8}
 .cp-assign-switch{display:inline-flex;border-radius:999px;overflow:hidden;border:1px solid rgba(255,255,255,.14)}
 .cp-assign-switch button{background:transparent;border:none;color:rgba(255,255,255,.65);font-size:11px;padding:1px 6px;cursor:pointer}
 .cp-assign-switch button.on{background:rgba(236,72,153,.28);color:#fff}
 .cp-note-preview{margin:0;font-size:11px;color:rgba(255,255,255,.62)}
-.cp-detail{display:grid;gap:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.1)}
-.cp-note-input,.cp-sub-input,.cp-sub-select{font-size:12px;padding:4px 8px;height:28px}
+.cp-detail,.cp-checkins{display:grid;gap:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.1)}
+.cp-note-input,.cp-sub-input,.cp-sub-select,.cp-tpl-select{font-size:12px;padding:4px 8px;height:28px}
 .cp-subtasks{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .cp-sub-item{display:flex;align-items:center;gap:6px;font-size:12px}
 .cp-sub-item.done .cp-sub-title{text-decoration:line-through;opacity:.55}
@@ -331,6 +519,6 @@ async function copySummary(): Promise<void> {
 .cp-sub-who{font-size:11px;color:rgba(255,255,255,.55)}
 .cp-sub-form{display:flex;gap:4px;align-items:center}
 .cp-sub-select{width:72px}
-.cp-sub-input{flex:1}
+.cp-sub-input,.cp-tpl-select{flex:1}
 @media (max-width:860px){.cp-lanes{grid-template-columns:1fr}}
 </style>
