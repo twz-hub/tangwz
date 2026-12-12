@@ -17,6 +17,7 @@ const order = ref<'newest' | 'oldest'>('newest')
 const month = ref('all')
 const query = ref('')
 const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
+const postCount = computed(() => entries.value.filter(entry => entry.kind === 'post').length)
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
 const months = computed(() => homeActivityWallMonths(entries.value))
@@ -71,14 +72,14 @@ function dateLabel(timestamp: number): string {
 
 <template>
   <section class="activity-wall" aria-label="公开活动墙" :aria-describedby="`${id}-scope`" :aria-busy="postsStatus === 'loading'">
-    <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。排序依据内容发布时间，不是接收时间。</p>
+    <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。类型数量为本次可展示片段数，不随筛选变化。排序依据内容发布时间，不是接收时间。</p>
     <p v-if="postsReadAt" class="activity-state">文章摘要接收于 <time :datetime="new Date(postsReadAt).toISOString()">{{ new Date(postsReadAt).toLocaleString() }}</time>（本机时间）。时间线按内容发布时间排序，不按接收时间排序。</p>
     <div class="activity-filters" role="group" aria-label="筛选本次公开片段">
       <label :for="`${id}-kind`">内容类型
         <select :id="`${id}-kind`" :value="kind" :aria-describedby="`${id}-scope`" @change="changeKind">
-          <option value="all">全部类型</option>
-          <option value="posts">博客文章</option>
-          <option value="moments">公开动态</option>
+          <option value="all">全部类型（本次 {{ entries.length }} 条）</option>
+          <option value="posts">博客文章（本次 {{ postCount }} 篇）</option>
+          <option value="moments">公开动态（本次 {{ entries.length - postCount }} 条）</option>
         </select>
       </label>
       <label :for="`${id}-author`">作者

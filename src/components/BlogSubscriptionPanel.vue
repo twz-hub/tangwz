@@ -259,8 +259,8 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ preferenceNotice }}</p>
     <template v-if="feed">
       <label class="blog-subscription-panel__address" :for="`${id}-address`">
-        {{ format === 'rss' ? 'RSS' : 'Atom' }} 地址（只读，点击全选后可手动复制）
-        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" readonly spellcheck="false" autocomplete="off" @click="selectAddress" />
+        {{ format === 'rss' ? 'RSS' : 'Atom' }} 地址（只读，聚焦或点击全选后可手动复制）
+        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
@@ -269,8 +269,8 @@ onBeforeUnmount(() => { disposed = true; reset() })
         <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
         <template v-if="opmlPreview">
           <button type="button" :disabled="copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
-          <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，点击全选）</label>
-          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @click="selectOpml" />
+          <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，聚焦或点击全选）</label>
+          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
         </template>
         <p v-else role="status">OPML 文本暂时无法生成，请收起后重试，或手动复制上方订阅地址。</p>
       </div>

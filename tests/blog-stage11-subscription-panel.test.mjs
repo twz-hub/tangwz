@@ -470,6 +470,89 @@ test('real OPML preview retains the actual HTTP(S) origin and never embeds route
   }
 })
 
+for (const format of ['rss', 'atom']) {
+  test(`keyboard focus selects the ${format} address and OPML without copying, saving or downloading`, async t => {
+    const h = mount(t, { open: true, realHelper: true })
+    if (format === 'atom') await h.choose(format)
+    assert.equal(h.selections, 0, 'opening and changing format do not select or move focus')
+    assert.equal(h.focused, null)
+    const [address] = h.all('input')
+    const before = h.status()
+    await h.fire(address, 'onFocus')
+    assert.equal(h.focused, address)
+    assert.equal(h.selections, 1)
+    assert.equal(address.value, `https://preview.example/${format === 'rss' ? 'feed' : 'atom'}.xml`)
+    assert.equal(address.props.readonly, '')
+    assert.ok(h.all('label').some(label => label.props.for === address.props.id && /聚焦或点击全选/.test(h.text(label))))
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    assert.equal(h.focused, address, 'expanding preview does not move focus')
+    assert.equal(h.selections, 1)
+    const [opml] = h.all('textarea')
+    await h.fire(opml, 'onFocus')
+    assert.equal(h.focused, opml)
+    assert.equal(h.selections, 2)
+    assert.equal(opml.value, helperModule.exports.createBlogSubscriptionOpml('https://preview.example/blog', format))
+    assert.equal(opml.props.readonly, '')
+    assert.ok(h.all('label').some(label => label.props.for === opml.props.id && /聚焦或点击全选/.test(h.text(label))))
+    await h.fire(opml)
+    assert.equal(h.selections, 3, 'pointer reselection remains available after keyboard focus')
+    assert.equal(h.status(), before, 'selecting text never claims a copy or subscription')
+    assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+  })
+}
+
+test('keyboard manual selection after clipboard failure leaves both explicit retries working', async t => {
+  panelClipboardBusy = false
+  const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }
+  const h = mount(t, options)
+  await h.fire(h.button('复制订阅地址'))
+  const failure = h.status()
+  await h.fire(h.all('input')[0], 'onFocus')
+  assert.equal(h.status(), failure)
+  assert.equal(h.calls.copies.length, 1, 'focus does not retry a failed clipboard write')
+  delete options.clipboard
+  await h.fire(h.button('重试复制地址'))
+  assert.equal(h.calls.copies.length, 2)
+  assert.match(h.status(), /地址已复制.*无法确认是否订阅成功/)
+
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  options.clipboard = { promise: Promise.reject(new Error('denied')) }
+  await h.fire(h.button('复制 OPML 文本'))
+  const opmlFailure = h.status()
+  await h.fire(h.all('textarea')[0], 'onFocus')
+  assert.equal(h.status(), opmlFailure)
+  assert.equal(h.calls.copies.length, 3)
+  delete options.clipboard
+  await h.fire(h.button('重试复制 OPML 文本'))
+  assert.equal(h.calls.copies.length, 4)
+  assert.equal(h.calls.copies[3], h.all('textarea')[0].value)
+  assert.match(h.status(), /OPML 文本已复制.*不代表订阅已添加/)
+  assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
+test('stale focus events cannot select address or OPML fields after collapse, reopen or unmount', async t => {
+  const h = mount(t, { open: true })
+  const address = h.all('input')[0]
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const opml = h.all('textarea')[0]
+  await h.fire(h.button('收起 OPML 文本'))
+  h.invoke(opml, 'onFocus')
+  assert.equal(h.selections, 0)
+  await h.open(false)
+  h.invoke(address, 'onFocus')
+  await h.open()
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  h.invoke(address, 'onFocus')
+  h.invoke(opml, 'onFocus')
+  assert.equal(h.focused, null)
+  assert.equal(h.selections, 0)
+  const currentFields = [h.all('input')[0], h.all('textarea')[0]]
+  h.unmount()
+  for (const field of currentFields) h.invoke(field, 'onFocus')
+  assert.equal(h.selections, 0)
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length, 0)
+})
+
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
   assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)

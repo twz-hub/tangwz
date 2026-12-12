@@ -25,6 +25,7 @@ let downloadTimer: ReturnType<typeof setTimeout> | undefined
 const days = BLOG_OFFLINE_STORAGE_TTL / 86_400_000
 const usage = computed(() => `${(estimatedBytes.value / 1_000_000).toFixed(2)} / ${(BLOG_OFFLINE_STORAGE_LIMIT / 1_000_000).toFixed(0)} MB`)
 const currentEntry = computed(() => entries.value.find(entry => entry.slug === props.slug))
+const expiredCount = computed(() => entries.value.filter(entry => entry.expired).length)
 const date = (value: number) => new Date(value).toLocaleString()
 const publishedDate = (value: number) => new Date(value).toLocaleDateString()
 
@@ -179,6 +180,7 @@ onBeforeUnmount(() => {
     <p :id="`${id}-cleanup`">“清理过期副本”按点击时重新读取的有效期删除，无法撤销；保留未过期副本，不影响已下载文件，无需先保存当前文章。</p>
     <p v-if="currentEntry">当前文章已有本机副本（{{ currentEntry.expired ? '已过期' : '仍在有效期内' }}）。更新会用当前页面内容替换旧快照，并从现在重新计算有效期。</p>
     <p v-if="loaded">已存 {{ entries.length }} / {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇 · 估算 {{ usage }}</p>
+    <p v-if="loaded">有效期内 {{ entries.length - expiredCount }} 篇 · 已过期 {{ expiredCount }} 篇（以刷新列表时为准）</p>
     <div class="library-actions">
       <button type="button" @click="save">{{ currentEntry ? '更新本机文章副本' : '保存当前文章到本机' }}</button>
       <button ref="refreshButton" type="button" @click="refresh">刷新本机列表</button>

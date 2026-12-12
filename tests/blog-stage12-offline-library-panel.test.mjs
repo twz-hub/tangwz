@@ -167,6 +167,70 @@ test('failed cleanup preserves displayed and stored copies, reports bounded feed
   } finally { corrupt.stop() }
 })
 
+test('validity counts use the last refreshed inventory, including the exact expiry boundary, without writing', async () => {
+  const h = mountLibrary()
+  try {
+    await vue.nextTick()
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇（以刷新列表时为准）/)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', h.now), h.now)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('live', h.now), h.now + 1)
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL - 1
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 2 篇 · 已过期 0 篇（以刷新列表时为准）/)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    await vue.nextTick()
+    assert.match(h.text(), /有效期内 2 篇 · 已过期 0 篇/, 'counts do not imply a live expiry timer')
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 1 篇 · 已过期 1 篇（以刷新列表时为准）/)
+    assert.equal(h.button('清理过期副本').props.disabled, false)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL + 1
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 2 篇/)
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    assert.ok(h.calls.every(name => name === 'listBlogOfflineArticles'))
+  } finally { h.stop() }
+})
+
+test('validity counts follow explicit save, cleanup, removal and clear without disabling stale cleanup', async () => {
+  const h = mountLibrary()
+  try {
+    await vue.nextTick()
+    assert.equal(h.button('清理过期副本').props.disabled, false, 'even an empty displayed list must allow a fresh cleanup read')
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', h.now), h.now)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    await h.click('清理过期副本'); await vue.nextTick()
+    assert.match(h.text(), /已清理 1 篇过期副本/)
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇/)
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 1 篇 · 已过期 0 篇/)
+    h.click('更新本机文章副本'); await vue.nextTick()
+    assert.match(h.text(), /已存 1 \/ 10 篇/)
+    assert.match(h.text(), /有效期内 1 篇 · 已过期 0 篇/)
+    await h.click('移除副本'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇/)
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    await h.click('确认清空全部副本'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇/)
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), null)
+  } finally { h.stop() }
+})
+
+test('validity summary disappears on invalid storage rather than presenting zero or stale counts', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    assert.match(h.text(), /有效期内 1 篇 · 已过期 0 篇/)
+    h.storage.setItem(offline.BLOG_OFFLINE_STORAGE_KEY, '{')
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /格式损坏/)
+    assert.doesNotMatch(h.text(), /有效期内 \d+ 篇 · 已过期 \d+ 篇/)
+    assert.equal(h.button('清理过期副本').props.disabled, true)
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), '{')
+  } finally { h.stop() }
+})
+
 test('all library controls retain 44px targets, visible keyboard focus, labels and restoration hooks', () => {
   assert.match(source, /currentEntry = computed\(\(\) => entries\.value\.find\(entry => entry\.slug === props\.slug\)\)/)
   assert.match(source, /currentEntry \? '更新本机文章副本' : '保存当前文章到本机'/)

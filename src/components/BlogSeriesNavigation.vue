@@ -63,7 +63,7 @@ function selectSeries(event: Event): void {
           <label class="series-picker" :for="selectId">
             选择系列
             <select :id="selectId" :value="selectedGroup?.tag ?? ''" @change="selectSeries">
-              <option v-for="group in groups" :key="group.tag" :value="group.tag">{{ group.label }}</option>
+              <option v-for="group in groups" :key="group.tag" :value="group.tag">{{ group.label }} · 已加载 {{ group.posts.length }} 项</option>
             </select>
           </label>
           <template v-if="selectedGroup">

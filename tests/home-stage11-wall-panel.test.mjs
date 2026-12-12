@@ -112,6 +112,64 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
   } finally { h.unmount() }
 })
 
+test('type counts describe only valid unique cards in the bounded loaded snapshot', () => {
+  const h = mount({
+    posts: [post('first'), post('first'), post('invalid', 'unknown'), post('outside')],
+    moments: [moment(1), moment(0), moment(2)],
+  })
+  try {
+    const options = h.selects()[0].children.filter(item => item.tag === 'option')
+    assert.deepEqual(options.map(text), ['全部类型（本次 2 条）', '博客文章（本次 1 篇）', '公开动态（本次 1 条）'])
+    assert.equal(h.cards().length, 2)
+    assert.match(text(h.root), /类型数量为本次可展示片段数，不随筛选变化/)
+    assert.match(text(h.root), /不代表完整历史/)
+  } finally { h.unmount() }
+})
+
+test('snapshot type counts remain unchanged by combined local controls and an empty match', async () => {
+  const h = mount({
+    posts: [post('one'), post('two', 'lixq')],
+    moments: [moment(1), moment(2, 'tangwz')],
+  })
+  const labels = () => h.selects()[0].children.filter(item => item.tag === 'option').map(text)
+  const expected = ['全部类型（本次 4 条）', '博客文章（本次 2 篇）', '公开动态（本次 2 条）']
+  try {
+    await h.select(0, 'posts')
+    await h.select(1, 'tangwz')
+    await h.select(2, 'oldest')
+    const month = h.searchInputs().find(item => item.props.type === 'month')
+    const date = new Date(1797033600000)
+    month.props.onChange({ target: { value: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` } })
+    await vue.nextTick()
+    assert.equal(h.cards().length, 1)
+    assert.deepEqual(labels(), expected)
+    h.searchInputs()[0].props.onInput({ target: { value: 'no matching snippet' } })
+    await vue.nextTick()
+    assert.equal(h.cards().length, 0)
+    assert.deepEqual(labels(), expected)
+    await h.clear()
+    assert.equal(h.cards().length, 4)
+    assert.deepEqual(labels(), expected)
+  } finally { h.unmount() }
+})
+
+test('snapshot type counts follow supplied cards rather than article request status', async () => {
+  const h = mount({ posts: [], postsStatus: 'loading' })
+  const labels = () => h.selects()[0].children.filter(item => item.tag === 'option').map(text)
+  try {
+    assert.deepEqual(labels(), ['全部类型（本次 1 条）', '博客文章（本次 0 篇）', '公开动态（本次 1 条）'])
+    await h.select(0, 'posts')
+    assert.equal(h.cards().length, 0, 'a zero-count type remains selectable without fetching')
+    await h.update({ posts: [post('late')], postsStatus: 'ready' })
+    assert.deepEqual(labels(), ['全部类型（本次 2 条）', '博客文章（本次 1 篇）', '公开动态（本次 1 条）'])
+    assert.equal(h.cards().length, 1)
+    await h.update({ postsStatus: 'error' })
+    assert.deepEqual(labels(), ['全部类型（本次 2 条）', '博客文章（本次 1 篇）', '公开动态（本次 1 条）'])
+    await h.update({ posts: [], moments: [], postsStatus: 'empty' })
+    assert.deepEqual(labels(), ['全部类型（本次 0 条）', '博客文章（本次 0 篇）', '公开动态（本次 0 条）'])
+  } finally { h.unmount() }
+})
+
 test('native select interactions combine type and author and clear an intentionally empty combination', async () => {
   const h = mount({ posts: [post('first'), post('second', 'lixq')], moments: [moment(1)] })
   try {

@@ -78,6 +78,72 @@ test('empty current titles fall back to the slug without inventing a route', t =
   assert.equal(h.all('a').some(link => link.props.to?.params?.slug === 'current-slug'), false)
 })
 
+test('series picker counts only each exact loaded directory including the current article once', async t => {
+  const h = mount(t, { tags: '系列:alpha,系列：alpha,系列:beta', posts: [
+    { slug: 'current', title: 'Stale current', tags: '系列:alpha', created_at: 1000 },
+    { slug: 'shared', title: 'Shared', tags: '系列:alpha,系列:beta', created_at: 5000 },
+    { slug: 'shared', title: 'Duplicate', tags: '系列:alpha', created_at: 4000 },
+    { slug: 'wide', title: 'Full-width series', tags: '系列：alpha', created_at: 2000 },
+    { slug: 'beta-only', title: 'Beta only', tags: '系列:beta', created_at: 1000 },
+    { slug: 'unrelated', title: 'Not in a series', tags: 'alpha', created_at: 6000 },
+  ] })
+  assert.deepEqual(h.all('option').map(item => [item.props.value, h.text(item)]), [
+    ['系列:alpha', 'alpha · 已加载 2 项'],
+    ['系列：alpha', 'alpha · 已加载 2 项'],
+    ['系列:beta', 'beta · 已加载 3 项'],
+  ])
+  const select = h.all('select')[0]
+  const label = h.all('label').find(item => item.props.for === select.props.id)
+  assert.ok(label, 'the picker retains its native associated label')
+  assert.equal(select.props.onKeydown, undefined)
+  select.value = '系列:beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  assert.equal(h.all('li').length, 3)
+  assert.deepEqual(JSON.parse(JSON.stringify(h.all('a').find(item => item.props.to?.query).props.to)), {
+    path: '/blog', query: { collection: '系列:beta' },
+  }, 'count text never becomes part of the exact collection route')
+  assert.deepEqual(h.all('a', h.all('ol')[0]).map(item => item.props.to.params.slug), ['shared', 'beta-only'])
+})
+
+test('picker counts react to loaded summaries and partial failures without implying a complete total', async t => {
+  const h = mount(t, { tags: '系列:alpha,系列:beta', loading: true })
+  assert.deepEqual(h.all('option').map(h.text), ['alpha · 已加载 1 项', 'beta · 已加载 1 项'])
+  const select = h.all('select')[0]
+  select.value = '系列:beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  h.props.posts = [{ slug: 'beta', title: 'Beta entry', tags: '系列:beta', created_at: 1000 }]
+  h.props.loading = false
+  h.props.error = true
+  await vue.nextTick()
+  assert.deepEqual(h.all('option').map(h.text), ['alpha · 已加载 1 项', 'beta · 已加载 2 项'])
+  assert.equal(h.all('select')[0].value, '系列:beta', 'late summaries do not reset selection')
+  assert.equal(h.all('li').length, 2)
+  assert.match(h.text(h.all('section')[0]), /加载失败.*不代表完整系列/)
+  h.props.posts = []
+  await vue.nextTick()
+  assert.equal(h.text(h.all('option')[1]), 'beta · 已加载 1 项')
+  assert.equal(h.all('a', h.all('ol')[0]).length, 0, 'removed summaries cannot leave stale targets')
+  h.props.slug = 'next'
+  h.props.tags = '系列:gamma'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].value, '系列:gamma')
+  assert.deepEqual(h.all('option').map(h.text), ['gamma · 已加载 1 项'])
+})
+
+test('picker count observes the existing twelve-summary window rather than all supplied summaries', t => {
+  const posts = Array.from({ length: 14 }, (_, index) => ({
+    slug: `loaded-${index}`, title: `Loaded ${index}`, tags: '系列:alpha', created_at: 1000 + index,
+  }))
+  const h = mount(t, { posts })
+  assert.equal(h.text(h.all('option')[0]), 'alpha · 已加载 13 项')
+  assert.equal(h.all('li').length, 13, 'current plus the existing maximum of twelve summaries')
+  assert.equal(h.all('a').some(item => item.props.to?.params?.slug === 'loaded-12'), false)
+  assert.match(h.text(h.all('section')[0]), /不会推断未加载文章或完整篇数/)
+  assert.doesNotMatch(h.text(h.all('option')[0]), /共|全部|完整|章节|进度/)
+})
+
 test('directory remains responsive and keeps native focus and link semantics', () => {
   assert.match(source, /@media \(max-width: 520px\)[^{]*\{[^}]*\.series-list li[^}]*grid-template-columns:\s*2ch minmax\(0, 1fr\)/s)
   assert.match(source, /\.series-link, \.series-collection[^}]*min-height:\s*44px/s)
