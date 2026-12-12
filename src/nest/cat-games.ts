@@ -1,5 +1,5 @@
 // Entirely local, deterministic rules: no clock, timers, persistence or scene dependencies.
-export type CatGameId = 'memory'
+export type CatGameId = 'memory' | 'sequence'
 export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw'
 export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
   Object.freeze({ id: 'cat', label: '麦麦', path: 'M4 11 3 3l6 4h6l6-4-1 8v5c0 4-16 4-16 0v-5Zm4 1h1v2H8Zm7 0h1v2h-1Zm-5 4h4l-2 2-2-2Z' }),
@@ -57,4 +57,43 @@ export function flipMemoryCard(round: MemoryRound, index: number): MemoryRound {
 /** Mismatches stay face up until the player explicitly continues; no speed requirement. */
 export function concealMemoryMismatch(round: MemoryRound): MemoryRound {
   return round.phase === 'mismatch' ? snapshot({ ...round, revealed: [], phase: 'playing' }) : round
+}
+
+export type SequenceStepId = 'wake' | 'stretch' | 'wash' | 'rest'
+export const SEQUENCE_STEPS: ReadonlyArray<Readonly<{ id: SequenceStepId; label: string }>> = Object.freeze([
+  Object.freeze({ id: 'wake', label: '醒来' }),
+  Object.freeze({ id: 'stretch', label: '伸懒腰' }),
+  Object.freeze({ id: 'wash', label: '洗脸' }),
+  Object.freeze({ id: 'rest', label: '趴下休息' }),
+])
+export const SEQUENCE_MAX_ATTEMPTS = 20
+export interface SequenceRound {
+  readonly order: readonly SequenceStepId[]
+  readonly attempts: number
+  readonly phase: 'playing' | 'incorrect' | 'won' | 'exhausted'
+}
+function sequenceSnapshot(round: SequenceRound): SequenceRound {
+  return Object.freeze({ ...round, order: Object.freeze([...round.order]) })
+}
+export function createSequenceRound(): SequenceRound {
+  return sequenceSnapshot({ order: [], attempts: 0, phase: 'playing' })
+}
+/** Pick each routine step once, in the order the player chooses. No implicit checking. */
+export function chooseSequenceStep(round: SequenceRound, step: SequenceStepId): SequenceRound {
+  if (round.phase !== 'playing' || round.order.length >= SEQUENCE_STEPS.length || round.order.includes(step) || !SEQUENCE_STEPS.some(item => item.id === step)) return round
+  return sequenceSnapshot({ ...round, order: [...round.order, step] })
+}
+export function undoSequenceStep(round: SequenceRound): SequenceRound {
+  return round.phase === 'playing' && round.order.length ? sequenceSnapshot({ ...round, order: round.order.slice(0, -1) }) : round
+}
+/** Only a complete, explicitly submitted permutation counts as an attempt. */
+export function checkSequenceOrder(round: SequenceRound): SequenceRound {
+  if (round.phase !== 'playing' || round.order.length !== SEQUENCE_STEPS.length) return round
+  const attempts = Math.min(SEQUENCE_MAX_ATTEMPTS, round.attempts + 1)
+  const correct = SEQUENCE_STEPS.every((step, index) => round.order[index] === step.id)
+  return sequenceSnapshot({ ...round, attempts, phase: correct ? 'won' : attempts === SEQUENCE_MAX_ATTEMPTS ? 'exhausted' : 'incorrect' })
+}
+/** A wrong answer remains visible until the player explicitly chooses to try again. */
+export function retrySequenceRound(round: SequenceRound): SequenceRound {
+  return round.phase === 'incorrect' ? sequenceSnapshot({ ...round, order: [], phase: 'playing' }) : round
 }

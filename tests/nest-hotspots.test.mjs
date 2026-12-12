@@ -16,6 +16,7 @@ import * as voiceBubbles from '../src/nest/voice-bubbles.ts'
 import * as visitorLeaderboard from '../src/nest/visitor-leaderboard.ts'
 import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
 import * as catCollection from '../src/nest/cat-collection.ts'
+import * as catStatus from '../src/nest/cat-status.ts'
 import { createVisitorBoard } from '../src/nest/visitor-board.ts'
 
 function compile(path) {
@@ -59,6 +60,10 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/components/NestStation.vue': {},
     '@/components/NestVisitorNote.vue': {},
     '@/components/NestVisitorGreetings.vue': {},
+    '@/components/NestDecorationShop.vue': {},
+    '@/components/NestAchievementWall.vue': {},
+    '@/components/NestCatStatus.vue': {},
+    '@/nest/cat-status': catStatus,
     '@/components/NestRoomGrowth.vue': {},
     '@/nest/visitor-reaction': visitor,
     '@/nest/room-growth': growth,

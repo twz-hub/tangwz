@@ -17,6 +17,7 @@ import * as bubbles from '../src/nest/voice-bubbles.ts'
 import * as rankings from '../src/nest/visitor-leaderboard.ts'
 import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
 import * as catCollection from '../src/nest/cat-collection.ts'
+import * as catStatus from '../src/nest/cat-status.ts'
 import { createVisitorBoard } from '../src/nest/visitor-board.ts'
 
 const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
@@ -66,6 +67,10 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
     '@/components/NestVisitorGreetings.vue': { default: {} },
+    '@/components/NestDecorationShop.vue': { default: {} },
+    '@/components/NestAchievementWall.vue': { default: {} },
+    '@/components/NestCatStatus.vue': { default: {} },
+    '@/nest/cat-status': catStatus,
     '@/components/NestRoomGrowth.vue': { default: {} },
     '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,

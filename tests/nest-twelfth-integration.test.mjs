@@ -1,0 +1,473 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as objects from '../src/content/nest-objects.ts'
+import * as discoveries from '../src/lib/nest-object-discoveries.ts'
+import * as station from '../src/content/nest-station.ts'
+import * as reaction from '../src/nest/visitor-reaction.ts'
+import * as greetings from '../src/nest/visitor-greetings.ts'
+import * as growth from '../src/nest/room-growth.ts'
+import * as accessibility from '../src/nest/accessibility-policy.ts'
+import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as bubbles from '../src/nest/voice-bubbles.ts'
+import * as rankings from '../src/nest/visitor-leaderboard.ts'
+import * as care from '../src/nest/cat-growth.ts'
+import * as collection from '../src/nest/cat-collection.ts'
+import * as board from '../src/nest/visitor-board.ts'
+import * as games from '../src/nest/cat-games.ts'
+import * as shop from '../src/nest/decoration-shop.ts'
+import * as catStatus from '../src/nest/cat-status.ts'
+
+const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+function compile(name, isView = false) {
+  const filename = new URL(`../src/${isView ? 'views' : 'components'}/${name}.vue`, import.meta.url)
+  const { descriptor, errors } = parse(readFileSync(filename, 'utf8'))
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: `twelfth-${name}`, inlineTemplate: !isView })
+  if (!isView) return { script: transpile(script.content) }
+  const template = compileTemplate({ source: descriptor.template.content, filename: filename.pathname,
+    id: `twelfth-${name}`, compilerOptions: { bindingMetadata: script.bindings, expressionPlugins: ['typescript'] } })
+  assert.deepEqual(template.errors, [])
+  return { script: transpile(script.content), template: transpile(template.code) }
+}
+const code = Object.fromEntries(['NestDecorationShop', 'NestAchievementWall', 'NestCatStatus', 'NestCatGames'].map(name => [name, compile(name)]))
+const viewCode = compile('NestView', true)
+
+class TrustedMouseEvent {
+  constructor(trusted = true) { this.type = 'click'; this.isTrusted = trusted }
+}
+
+// A small native-host stand-in runs real Vue renders, watchers, emits and child lifecycles.
+// The parent uses its actual compiled template, not a reconstructed event/prop recipe.
+function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
+  const writes = [], mounted = [], unmounted = [], calls = [], events = [], frames = []
+  const listeners = new Map()
+  class HTMLElement {
+    isConnected = true
+    focus() { calls.push('focus') }
+  }
+  const document = {
+    hidden: false, activeElement: new HTMLElement(), body: { style: { overflow: 'auto' } },
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+    querySelector() { return null },
+  }
+  const forbidden = name => () => assert.fail(`Unexpected ${name} in local feature integration`)
+  const window = { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {} }
+  Object.defineProperty(window, 'localStorage', { get() { throw new Error('storage unavailable') } })
+  const shared = {
+    vue,
+    '@/nest/decoration-shop': shop,
+    '@/nest/cat-games': games,
+    '@/nest/cat-status': catStatus,
+    '@/nest/room-growth': growth,
+    '@/nest/visitor-achievements': achievements,
+    '@/nest/cat-growth': care,
+    '@/nest/cat-collection': collection,
+    '@/nest/visitor-board': board,
+    '@/nest/visitor-reaction': reaction,
+    '@/nest/visitor-greetings': greetings,
+    '@/nest/accessibility-policy': accessibility,
+    '@/nest/voice-bubbles': bubbles,
+    '@/nest/visitor-leaderboard': rankings,
+    '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/content/nest-objects': objects, '@/content/nest-station': station,
+    '@/lib/nest-object-discoveries': discoveries,
+    '@/nest/bookshelf-catalog': { getShelfBook() {} },
+    '@/nest/build-cat': {}, '@/nest/enhanced-scene': enhancedModule,
+    '@/config': { coupleConfig: { names: ['A', 'B'] } },
+    '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
+    '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
+  }
+  for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos']) {
+    shared[`@/components/${name}.vue`] = { default: { name } }
+  }
+  function load(source, imports = shared) {
+    const module = { exports: {} }
+    vm.runInNewContext(source, {
+      module, exports: module.exports, console, document, window, HTMLElement, Node: HTMLElement,
+      MouseEvent: TrustedMouseEvent, performance: { now: () => 10000 },
+      fetch: forbidden('network request'), XMLHttpRequest: forbidden('XHR'),
+      localStorage: new Proxy({}, { get: forbidden('direct storage access') }),
+      sessionStorage: new Proxy({}, { get: forbidden('session storage access') }),
+      setTimeout: forbidden('timer'), setInterval: forbidden('interval'),
+      requestAnimationFrame: callback => { frames.push(callback); return frames.length }, cancelAnimationFrame() {},
+      ResizeObserver: class { observe() {} disconnect() {} },
+      require(id) { assert.ok(id in imports, `Unregistered integration dependency: ${id}`); return imports[id] },
+    })
+    return module.exports
+  }
+  const components = Object.fromEntries(Object.entries(code).map(([name, source]) => [name, load(source.script).default]))
+  for (const [name, component] of Object.entries(components)) shared[`@/components/${name}.vue`] = { default: component }
+  const scope = vue.effectScope()
+  const viewImports = { ...shared, vue: { ...vue,
+    onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => unmounted.push(callback),
+    resolveComponent: name => ({ name }),
+    // The full parent tree is inspected for child VNodes, not mounted as a browser page.
+    withDirectives: vnode => vnode,
+  } }
+  const state = scope.run(() => load(viewCode.script, viewImports).default.setup({}, { expose() {} }))
+  const renderView = load(viewCode.template, viewImports).render
+  state.scene = {
+    stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'), dispose: () => calls.push('dispose'),
+    setRoomGrowth: value => calls.push(['growth', value]),
+  }
+  state.state.value = { ...state.state.value, phase: 'inside', mode: 'walk', bookOpen: false }
+  state.ready.value = true
+  state.settledInside.value = true
+  state.actionsOpen.value = true
+  function parentNodes() {
+    const result = []
+    function visit(node) {
+      if (!node || typeof node !== 'object') return
+      result.push(node)
+      if (Array.isArray(node.children)) node.children.forEach(visit)
+    }
+    visit(renderView({}, [], {}, vue.proxyRefs(state), {}, {}))
+    return result
+  }
+  function node(type, text = '') {
+    const value = { type, text, children: [], props: {}, parent: null }
+    if (type === 'dialog') {
+      value.open = false
+      value.showModal = () => { value.open = true }
+      value.close = () => { value.open = false; value.props.onClose?.({}) }
+    }
+    return value
+  }
+  const root = node('root'), body = node('body')
+  const renderer = vue.createRenderer({
+    createElement: node, createText: text => node('#text', text), createComment: text => node('#comment', text),
+    setText(value, text) { value.text = text },
+    setElementText(value, text) { value.text = text; value.children = [] },
+    patchProp(value, key, _previous, next) { value.props[key] = next },
+    parentNode: value => value.parent,
+    nextSibling: value => value.parent?.children[value.parent.children.indexOf(value) + 1] ?? null,
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      parent.children.splice(index < 0 ? parent.children.length : index, 0, value)
+      value.parent = parent
+    },
+    remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
+    querySelector(selector) { assert.equal(selector, 'body'); return body },
+  })
+  let alive = true
+  function unmount() {
+    if (!alive) return
+    alive = false
+    renderer.render(null, root)
+    unmounted.forEach(callback => callback())
+    scope.stop()
+  }
+  t.after(unmount)
+  function all() {
+    const result = []
+    function visit(value) { result.push(value); value.children.forEach(visit) }
+    visit(root); visit(body)
+    return result
+  }
+  function childVNode(name) { return parentNodes().find(value => value.type === components[name]) }
+  async function sync(name) {
+    await vue.nextTick()
+    const vnode = childVNode(name)
+    renderer.render(vnode && name === 'NestCatGames'
+      ? vue.cloneVNode(vnode, { onCompleted: (...args) => events.push(args) })
+      : vnode ?? null, root)
+    await vue.nextTick()
+  }
+  async function panel(name, component) {
+    state.toggleLocalPanel(name)
+    await sync(component)
+  }
+  async function click(value, trusted = true) {
+    assert.ok(value, 'Expected rendered control')
+    value.props.onClick(new TrustedMouseEvent(trusted))
+    await vue.nextTick()
+  }
+  return {
+    state, writes, calls, events, frames, document, listeners, components, parentNodes, childVNode, sync, panel, click, unmount,
+    all, find: predicate => all().find(predicate), text: () => all().map(value => value.text).join(' '),
+  }
+}
+
+const control = (f, attribute, value) => f.find(node => node.props[attribute] === value)
+const buttonText = (f, label) => f.find(node => node.type === 'button' && node.text === label)
+
+function unlockFirstDecoration(state) {
+  let next = growth.createRoomGrowthState()
+  for (const kind of ['cat', 'tea']) next = growth.recordRoomGrowthInteraction(next, kind)
+  state.roomGrowth.value = next
+}
+
+function earnTwoCategories(state) {
+  let next = achievements.createVisitorAchievementState()
+  next = achievements.applyVisitorAchievementEvent(next, { type: 'interaction', object: 'cat' })
+  next = achievements.applyVisitorAchievementEvent(next, { type: 'game-won', game: 'memory' })
+  state.achievements.value = next
+}
+
+test('real shop controls cannot equip locked items; only an unlocked trusted click reaches existing growth persistence', async t => {
+  const f = fixture(t, { storageFails: true })
+  await f.panel('shop', 'NestDecorationShop')
+  assert.ok(f.childVNode('NestDecorationShop'), 'shop is wired through the production local panel')
+  for (const id of growth.ROOM_GROWTH_DECORATIONS.map(item => item.id)) {
+    const button = control(f, 'data-decoration-toggle', id)
+    assert.equal(button.props.disabled, true)
+    await f.click(button) // Deliberately bypass native disabled behavior to exercise the live guard.
+  }
+  await f.click(control(f, 'data-decoration-preview', 'woven-banner'))
+  assert.match(f.text(), /柔软挂毯：/)
+  assert.deepEqual(f.writes, [])
+  assert.deepEqual(f.calls, [])
+  assert.deepEqual(f.state.roomGrowth.value, growth.createRoomGrowthState())
+  unlockFirstDecoration(f.state)
+  await f.sync('NestDecorationShop')
+  const unlocked = control(f, 'data-decoration-toggle', 'wall-sprig')
+  assert.equal(unlocked.props.disabled, false)
+  await f.click(unlocked, false)
+  assert.deepEqual(f.writes, [])
+  await f.click(unlocked)
+  assert.deepEqual([...f.state.roomGrowth.value.selected], [])
+  assert.deepEqual(f.writes.map(([key]) => key), [growth.ROOM_GROWTH_KEY])
+  assert.equal(f.state.growthStored.value, false, 'denied persistence retains the new in-memory selection')
+  assert.equal(f.state.achievements.value.memoryWon, false)
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.calls[0][0], 'growth')
+  assert.deepEqual([...f.calls[0][1]], [], 'unlocking auto-equips; the first click removes the decoration')
+  await f.sync('NestDecorationShop')
+  assert.match(f.text(), /仅本页会话保留/)
+  await f.click(control(f, 'data-decoration-toggle', 'wall-sprig'))
+  assert.deepEqual([...f.state.roomGrowth.value.selected], ['wall-sprig'])
+  assert.deepEqual([...f.calls[1][1]], ['wall-sprig'], 'the second click equips through the same scene bridge')
+  assert.deepEqual(f.writes.map(([key]) => key), [growth.ROOM_GROWTH_KEY, growth.ROOM_GROWTH_KEY])
+})
+
+test('achievement wall derives only earned badges; viewing and changing filters never awards or persists', async t => {
+  const f = fixture(t)
+  await f.panel('achievement-wall', 'NestAchievementWall')
+  assert.ok(f.childVNode('NestAchievementWall'))
+  assert.match(f.text(), /还没有获得徽章/)
+  assert.equal(f.all().filter(node => node.type === 'h3').length, 0)
+  earnTwoCategories(f.state)
+  const before = achievements.serializeVisitorAchievements(f.state.achievements.value)
+  await f.sync('NestAchievementWall')
+  assert.deepEqual(f.all().filter(node => node.type === 'h3').map(node => node.text), ['初次摸摸', '记忆搭档'])
+  await f.click(buttonText(f, '游戏与拍照'))
+  assert.deepEqual(f.all().filter(node => node.type === 'h3').map(node => node.text), ['记忆搭档'])
+  assert.equal(buttonText(f, '游戏与拍照').props['aria-pressed'], true)
+  const event = { stopped: false, prevented: false, stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true } }
+  f.find(node => node.type === 'section').props.onKeydown(event)
+  assert.equal(event.stopped, true)
+  assert.equal(event.prevented, false, 'native keyboard activation is not suppressed')
+  assert.equal(achievements.serializeVisitorAchievements(f.state.achievements.value), before)
+  assert.deepEqual(f.writes, [])
+  assert.deepEqual(f.calls, [])
+})
+
+test('menu close, visibility loss, panel replacement and unmount discard readonly wall filters and shop previews', async t => {
+  const f = fixture(t)
+  earnTwoCategories(f.state)
+  for (const reason of ['toggle', 'escape', 'hidden', 'replace']) {
+    f.document.hidden = false
+    f.state.actionsOpen.value = true
+    await f.panel('achievement-wall', 'NestAchievementWall')
+    await f.click(buttonText(f, '游戏与拍照'))
+    if (reason === 'toggle') await f.state.toggleActions()
+    if (reason === 'escape') f.state.actionsKey({ key: 'Escape', preventDefault() {} })
+    if (reason === 'hidden') { f.document.hidden = true; f.state.visibilityChanged() }
+    if (reason === 'replace') f.state.toggleLocalPanel('shop')
+    await f.sync('NestAchievementWall')
+    assert.equal(f.childVNode('NestAchievementWall'), undefined, reason)
+    assert.equal(f.all().filter(node => node.type === 'h3').length, 0, reason)
+    f.document.hidden = false
+    f.state.actionsOpen.value = true
+    await f.panel('achievement-wall', 'NestAchievementWall')
+    assert.equal(buttonText(f, '全部已获得').props['aria-pressed'], true, reason)
+    f.state.clearLocalPanel()
+    await f.sync('NestAchievementWall')
+  }
+  await f.panel('shop', 'NestDecorationShop')
+  await f.click(control(f, 'data-decoration-preview', 'wall-sprig'))
+  assert.match(f.text(), /一枝墙绿：/)
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  await f.sync('NestDecorationShop')
+  assert.equal(f.childVNode('NestDecorationShop'), undefined)
+  f.document.hidden = false
+  f.state.actionsOpen.value = true
+  await f.panel('shop', 'NestDecorationShop')
+  assert.match(f.text(), /选择查看介绍，仅预览文字/)
+  f.unmount()
+  assert.equal(f.state.disposed, true)
+  assert.equal(f.all().filter(node => node.type === 'section').length, 0, 'unmount destroys the child and its local preview')
+  assert.deepEqual(f.writes, [])
+})
+
+async function openGame(f) {
+  await f.state.openFeature('game')
+  await f.sync('NestCatGames')
+  assert.equal(f.state.gameOpen.value, true)
+  assert.equal(f.find(node => node.type === 'dialog').open, true)
+}
+
+async function winMemory(f, seed = 1) {
+  const round = games.createMemoryRound(seed)
+  for (const pair of games.MEMORY_PAIRS) {
+    for (const [index, card] of round.cards.entries()) {
+      if (card.pair === pair.id) await f.click(control(f, 'data-memory-card', index))
+    }
+  }
+}
+
+test('real sequence win emits its own id without awarding memory care, badges, rankings or storage', async t => {
+  const f = fixture(t)
+  const before = JSON.stringify(f.state.catGrowth.value)
+  await openGame(f)
+  assert.equal(f.all().filter(node => node.props['data-memory-card'] !== undefined).length, 0)
+  await f.click(control(f, 'data-game-select', 'sequence'))
+  assert.equal(f.all().filter(node => node.props['data-sequence-step'] !== undefined).length, 0, 'selecting never starts a round')
+  await f.click(control(f, 'data-game-start', ''))
+  for (const { id } of games.SEQUENCE_STEPS) await f.click(control(f, 'data-sequence-step', id))
+  await f.click(control(f, 'data-sequence-submit', ''))
+  assert.deepEqual(f.events, [['sequence', 1]])
+  assert.match(f.text(), /顺序正确/)
+  assert.equal(f.state.achievements.value.memoryWon, false)
+  assert.equal(f.state.leaderboard.value.entries.length, 0)
+  assert.equal(JSON.stringify(f.state.catGrowth.value), before)
+  assert.deepEqual(f.writes, [])
+  await f.click(control(f, 'data-sequence-submit', ''))
+  assert.deepEqual(f.events, [['sequence', 1]], 'already won sequence emits only once')
+  await f.click(control(f, 'data-game-select', 'memory'))
+  await f.click(control(f, 'data-game-start', ''))
+  await winMemory(f)
+  assert.deepEqual(f.events, [['sequence', 1], ['memory', 4]])
+  assert.equal(f.state.achievements.value.memoryWon, true)
+  assert.equal(f.state.leaderboard.value.entries.length, 1)
+  assert.deepEqual(f.writes.map(([key]) => key), [achievements.VISITOR_ACHIEVEMENTS_KEY])
+})
+
+test('game close, hide and unmount clear rounds, native modality and old child handlers', async t => {
+  for (const reason of ['close', 'hidden', 'unmount']) {
+    const f = fixture(t)
+    await openGame(f)
+    await f.click(control(f, 'data-game-select', 'sequence'))
+    await f.click(control(f, 'data-game-start', ''))
+    for (const { id } of games.SEQUENCE_STEPS) await f.click(control(f, 'data-sequence-step', id))
+    const submit = control(f, 'data-sequence-submit', '')
+    const dialog = f.find(node => node.type === 'dialog')
+    assert.equal(f.document.body.style.overflow, 'hidden')
+    if (reason === 'close') await f.click(f.find(node => node.props['aria-label'] === '关闭游戏并清空本轮'))
+    if (reason === 'hidden') {
+      f.document.hidden = true
+      f.listeners.get('visibilitychange')?.()
+      f.state.visibilityChanged()
+    }
+    if (reason === 'unmount') f.unmount()
+    else await f.sync('NestCatGames')
+    assert.equal(f.state.gameOpen.value, false, reason)
+    assert.equal(dialog.open, false, reason)
+    assert.equal(f.document.body.style.overflow, 'auto', reason)
+    assert.equal(f.listeners.size, 0, reason)
+    await f.click(submit)
+    assert.deepEqual(f.events, [], reason)
+    assert.deepEqual(f.writes, [], reason)
+    if (reason !== 'unmount') {
+      f.document.hidden = false
+      await openGame(f)
+      assert.equal(f.all().filter(node => node.props['data-memory-card'] !== undefined || node.props['data-sequence-step'] !== undefined).length, 0, reason)
+      assert.equal(control(f, 'data-game-select', 'memory').props['aria-pressed'], true)
+      await f.click(submit)
+      assert.deepEqual(f.events, [], 'old child cannot complete against the replacement modal')
+    }
+  }
+})
+
+test('status panel updates from real scene callbacks with only allowlisted labels and no polling or awards', async t => {
+  let callback
+  let behavior = 'idle'
+  let mood = 'curious'
+  const f = fixture(t, { enhancedModule: { EnhancedNestScene: class {
+    constructor(_canvas, _reduced, _builder, onState) { callback = onState }
+    getCatBehavior() { return behavior }
+    getCatMood() { return mood }
+    resize() {}
+    start() {}
+    stopMoving() {}
+    pointerCancel() {}
+    dispose() {}
+  } } })
+  f.state.canvasRef.value = {}
+  await f.state.initialize()
+  assert.equal(f.state.error.value, false)
+  assert.equal(typeof callback, 'function')
+  f.frames.at(-1)()
+  const sample = { ...f.state.state.value, phase: 'inside', mode: 'walk', bookOpen: false,
+    catSeasonalActivity: { title: '听一听花开' } }
+  callback(sample)
+  f.state.actionsOpen.value = true
+  await f.panel('status', 'NestCatStatus')
+  assert.ok(f.childVNode('NestCatStatus'))
+  assert.match(f.text(), /安静待着/)
+  assert.match(f.text(), /好奇/)
+  assert.match(f.text(), /听一听花开/)
+  assert.match(f.text(), /未知/, 'routine is not inferred without a getter')
+  behavior = 'stretch'
+  mood = 'affectionate'
+  callback({ ...sample, catSeasonalActivity: { title: '给尾巴暖一暖' } })
+  await f.sync('NestCatStatus')
+  assert.match(f.text(), /伸展身体/)
+  assert.match(f.text(), /亲昵/)
+  assert.match(f.text(), /给尾巴暖一暖/)
+  behavior = 'untrusted-health-diagnosis'
+  mood = 'untrusted-mood'
+  callback({ ...sample, catSeasonalActivity: { title: 'untrusted-weather' } })
+  await f.sync('NestCatStatus')
+  assert.doesNotMatch(f.text(), /untrusted/)
+  assert.deepEqual(f.writes, [])
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  await f.sync('NestCatStatus')
+  assert.equal(f.childVNode('NestCatStatus'), undefined)
+  f.unmount()
+  callback(sample)
+  assert.equal(f.all().filter(node => node.type === 'section').length, 0)
+  assert.deepEqual(f.writes, [])
+})
+
+test('captured parent completion callbacks reject old sessions, hidden views, replaced scenes and unmount', async t => {
+  const f = fixture(t)
+  await openGame(f)
+  const obsolete = f.childVNode('NestCatGames').props.onCompleted
+  await f.state.closeFeature()
+  await f.sync('NestCatGames')
+  obsolete('memory', 4)
+  await openGame(f)
+  obsolete('memory', 4)
+  assert.equal(f.state.achievements.value.memoryWon, false)
+  const current = f.childVNode('NestCatGames').props.onCompleted
+  f.document.hidden = true
+  current('memory', 4)
+  f.state.visibilityChanged()
+  await f.sync('NestCatGames')
+  f.document.hidden = false
+  await openGame(f)
+  current('memory', 4)
+  const replaced = f.childVNode('NestCatGames').props.onCompleted
+  f.state.scene = { ...f.state.scene }
+  replaced('memory', 4)
+  assert.deepEqual(f.writes, [])
+  assert.equal(f.state.achievements.value.memoryWon, false)
+  assert.equal(f.state.leaderboard.value.entries.length, 0)
+  f.unmount()
+  replaced('memory', 4)
+  assert.deepEqual(f.writes, [])
+})

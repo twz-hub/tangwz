@@ -151,11 +151,13 @@ function component(settings = {}) {
   const find = predicate => all().find(predicate)
   const dialog = () => find(value => value.type === 'dialog')
   const cards = () => all().filter(value => value.props['data-memory-card'] !== undefined)
+  const sequenceSteps = () => all().filter(value => value.props['data-sequence-step'] !== undefined)
   async function click(value) { assert.ok(value); value.props.onClick?.({}); await vue.nextTick() }
   const start = () => click(find(value => value.props['data-game-start'] !== undefined))
+  const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, click, start, flip, text, find,
+  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, click, start, selectGame, flip, text, find,
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {
@@ -165,6 +167,84 @@ function key(key, extra = {}) {
 async function win(c, seed = 1) {
   for (const pair of pairs(games.createMemoryRound(seed))) for (const index of pair) await c.flip(index)
 }
+
+test('sequence routine is immutable, explicitly submitted, and bounded to twenty attempts', () => {
+  let round = games.createSequenceRound()
+  assert.deepEqual(round, { order: [], attempts: 0, phase: 'playing' })
+  const first = games.chooseSequenceStep(round, 'wake')
+  assert.deepEqual(round.order, [])
+  assert.deepEqual(first.order, ['wake'])
+  assert.equal(games.chooseSequenceStep(first, 'wake'), first)
+  let wrong = games.chooseSequenceStep(first, 'wash')
+  wrong = games.chooseSequenceStep(wrong, 'stretch')
+  wrong = games.chooseSequenceStep(wrong, 'rest')
+  const failed = games.checkSequenceOrder(wrong)
+  assert.equal(failed.phase, 'incorrect')
+  assert.equal(failed.attempts, 1)
+  assert.deepEqual(failed.order, ['wake', 'wash', 'stretch', 'rest'])
+  assert.equal(games.checkSequenceOrder(failed), failed)
+  let retry = games.retrySequenceRound(failed)
+  assert.deepEqual(retry.order, [])
+  assert.equal(retry.attempts, 1)
+  for (const step of ['wake', 'stretch', 'wash', 'rest']) retry = games.chooseSequenceStep(retry, step)
+  const victory = games.checkSequenceOrder(retry)
+  assert.equal(victory.phase, 'won')
+  assert.equal(victory.attempts, 2)
+  assert.equal(games.checkSequenceOrder(victory), victory)
+  let exhausted = games.createSequenceRound()
+  for (let attempt = 0; attempt < games.SEQUENCE_MAX_ATTEMPTS; attempt++) {
+    for (const step of ['wake', 'wash', 'stretch', 'rest']) exhausted = games.chooseSequenceStep(exhausted, step)
+    exhausted = games.checkSequenceOrder(exhausted)
+    if (attempt + 1 < games.SEQUENCE_MAX_ATTEMPTS) exhausted = games.retrySequenceRound(exhausted)
+  }
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.attempts, games.SEQUENCE_MAX_ATTEMPTS)
+  assert.equal(games.chooseSequenceStep(exhausted, 'wake'), exhausted)
+  assert.ok(Object.isFrozen(victory) && Object.isFrozen(victory.order))
+})
+
+test('actual Vue mount keeps sequence separate, emits one bounded completion and rejects stale controls', async () => {
+  const c = component()
+  await c.selectGame('sequence')
+  assert.equal(c.cards().length, 0)
+  assert.match(c.text(), /开始排序/)
+  await c.start()
+  assert.equal(c.sequenceSteps().length, 4)
+  assert.notDeepEqual(c.sequenceSteps().map(value => value.props['data-sequence-step']), games.SEQUENCE_STEPS.map(step => step.id), 'button order must not reveal the solution')
+  assert.equal(c.events.length, 0)
+  const step = id => c.sequenceSteps().find(value => value.props['data-sequence-step'] === id)
+  const oldStep = step('wake').props.onClick
+  await c.click(step('wake'))
+  assert.match(c.text(), /已排好 1 \/ 4/)
+  await c.click(step('stretch')); await c.click(step('wash')); await c.click(step('rest'))
+  const staleSubmit = c.find(value => value.props['data-sequence-submit'] !== undefined).props.onClick
+  await c.click(c.find(value => value.props['data-sequence-submit'] !== undefined))
+  assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+  await c.start()
+  oldStep({})
+  staleSubmit({})
+  await vue.nextTick()
+  assert.match(c.text(), /已排好 0 \/ 4/)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+  for (const id of ['wake', 'stretch', 'wash', 'rest']) await c.click(step(id))
+  await c.click(c.find(value => value.props['data-sequence-submit'] !== undefined))
+  assert.deepEqual(c.events, [['completed', 'sequence', 1], ['completed', 'sequence', 1]])
+  assert.equal(c.events.some(event => event[1] === 'memory'), false)
+  c.unmount()
+})
+
+test('actual Vue sequence close and hidden lifecycle clear the round without completion', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await c.click(c.sequenceSteps()[0])
+  const staleStep = c.sequenceSteps()[1].props.onClick
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  staleStep({})
+  await vue.nextTick()
+  assert.equal(c.sequenceSteps().length, 0)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
 
 test('actual Vue mount has no autoplay, explicit start conceals all labels and native buttons remain focusable', async () => {
   const c = component()

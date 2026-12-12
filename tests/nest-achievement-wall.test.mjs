@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as achievements from '../src/nest/visitor-achievements.ts'
+
+const { createVisitorAchievementState: empty, applyVisitorAchievementEvent: apply, visitorAchievementBadges: badges, VISITOR_ACHIEVEMENT_OBJECTS: OBJECTS } = achievements
+const interact = object => ({ type: 'interaction', object })
+const all = () => [...OBJECTS.map(interact), { type: 'game-won', game: 'memory' }, { type: 'photo-captured' }].reduce(apply, empty())
+
+const filename = new URL('../src/components/NestAchievementWall.vue', import.meta.url)
+const source = readFileSync(filename, 'utf8')
+const { descriptor, errors } = parse(source)
+assert.deepEqual(errors, [])
+const script = compileScript(descriptor, { id: 'achievement-wall-test', inlineTemplate: true })
+const compiled = ts.transpileModule(script.content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const module = { exports: {} }
+vm.runInNewContext(compiled, {
+  module,
+  exports: module.exports,
+  require(id) {
+    if (id === 'vue') return vue
+    if (id === '@/nest/visitor-achievements') return achievements
+    assert.fail(`Unexpected achievement wall dependency ${id}`)
+  },
+})
+const CompiledWall = module.exports.default
+
+function mountWall(initial = empty(), storageAvailable = true) {
+  const element = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  const renderer = vue.createRenderer({
+    createElement: element,
+    createText: text => element('#text', text),
+    createComment: text => element('#comment', text),
+    setText(node, text) { node.text = text },
+    setElementText(node, text) { node.text = text; node.children = [] },
+    patchProp(node, key, _previous, next) { node.props[key] = next },
+    parentNode: node => node.parent,
+    nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    insert(node, parent, anchor = null) {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      parent.children.splice(index < 0 ? parent.children.length : index, 0, node)
+      node.parent = parent
+    },
+    remove(node) {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+      node.parent = null
+    },
+  })
+  const state = vue.shallowRef(initial)
+  const available = vue.ref(storageAvailable)
+  const root = element('root')
+  const app = renderer.createApp({ render: () => vue.h(CompiledWall, { state: state.value, storageAvailable: available.value }) })
+  app.mount(root)
+  function findAll(type, node = root) {
+    return [...(node.type === type ? [node] : []), ...node.children.flatMap(child => findAll(type, child))]
+  }
+  function text(node = root) {
+    return node.text + node.children.map(text).join('')
+  }
+  function click(label) {
+    const button = findAll('button').find(node => text(node) === label)
+    assert.ok(button, `Missing button ${label}`)
+    button.props.onClick()
+  }
+  return { app, state, available, findAll, text, click }
+}
+
+test('wall renders no awards for an empty visitor state and shows a truthful local-only notice', () => {
+  const wall = mountWall()
+  try {
+    assert.equal(wall.findAll('li').length, 0)
+    assert.equal(wall.findAll('svg').length, 0)
+    assert.match(wall.text(), /本机探访徽章/)
+    assert.match(wall.text(), /已获得 0 枚徽章/)
+    assert.match(wall.text(), /进度保留在此浏览器本机/)
+    assert.match(wall.text(), /还没有获得徽章/)
+    assert.equal(wall.findAll('button').length, 0)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('wall derives earned monochrome cards only from existing achievement badges', async () => {
+  const wall = mountWall()
+  try {
+    wall.state.value = all()
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, badges(all()).filter(badge => badge.unlocked).length)
+    assert.equal(wall.findAll('li').length, 6)
+    assert.equal(wall.findAll('svg').length, 6)
+    assert.ok(wall.findAll('svg').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.focusable === 'false' && svg.props.fill === 'currentColor'))
+    assert.doesNotMatch(wall.text(), /未获得/)
+    assert.match(wall.text(), /初次摸摸/)
+    assert.match(wall.text(), /一趟满载而归/)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('category filters stay within earned badges and expose one pressed native button', async () => {
+  const wall = mountWall(all())
+  try {
+    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(wall.findAll('li').length, 6)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 3)
+    assert.ok(wall.findAll('li').every(node => /初次摸摸|小窝探访者|小窝六景/.test(wall.text(node))))
+    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 3)
+    assert.ok(wall.findAll('li').every(node => /记忆搭档|留住一帧|一趟满载而归/.test(wall.text(node))))
+    wall.click('全部已获得')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 6)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('storage-unavailable state remains read-only and filters reset when a wall is unmounted', async () => {
+  const wall = mountWall(all(), false)
+  try {
+    assert.match(wall.text(), /浏览器存储不可用/)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 3)
+  } finally {
+    wall.app.unmount()
+  }
+  const remounted = mountWall(all(), false)
+  try {
+    assert.equal(remounted.findAll('li').length, 6)
+    assert.match(remounted.text(), /本图鉴不会上传或更改进度/)
+  } finally {
+    remounted.app.unmount()
+  }
+})
+
+test('section stops scene key propagation without cancelling native keyboard controls', () => {
+  const wall = mountWall()
+  try {
+    const section = wall.findAll('section')[0]
+    for (const handler of ['onKeydown', 'onKeyup']) {
+      let stopped = false
+      let prevented = false
+      section.props[handler]({ key: ' ', stopPropagation() { stopped = true }, preventDefault() { prevented = true } })
+      assert.equal(stopped, true)
+      assert.equal(prevented, false)
+    }
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('component has no persistence, network, identity, date or scene-writing surface', async () => {
+  assert.doesNotMatch(source, /localStorage|sessionStorage|fetch\(|sendBeacon|defineEmits|emit\(|Date\(|setTimeout|setInterval|revision|identity|text input|v-html/)
+  assert.match(source, /visitorAchievementBadges\(props\.state\)\.filter\(badge => badge\.unlocked\)/)
+  assert.match(source, /onBeforeUnmount\(\(\) => \{\s*selectedCategory\.value = 'all'/s)
+  const html = await renderToString(vue.createSSRApp({ render: () => vue.h(CompiledWall, { state: all(), storageAvailable: true }) }))
+  assert.match(html, /aria-label="已获得的本机探访徽章"/)
+  assert.doesNotMatch(html, /data:image|private|secret|revision/)
+})
