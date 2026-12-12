@@ -453,20 +453,26 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
       assert.equal(row.children[0].text, `${expected[index].label}${expected[index].current ? ' · 当前布局' : ''}`)
-      assert.equal(row.children[1].props['data-decoration-layout-effect-summary'], expected[index].id)
+      const detail = row.children[1]
+      const effectSummary = descendants(detail.children[0]).find(child => child.props['data-decoration-layout-effect-summary'] !== undefined)
+      assert.ok(effectSummary, 'counts belong to the native impact disclosure summary')
+      assert.equal(effectSummary.parent, detail.children[0])
+      assert.equal(effectSummary.props['data-decoration-layout-effect-summary'], expected[index].id)
       const counts = expected[index].effectCounts
-      assert.equal(row.children[1].text, `采用时：移动 ${counts.moved} · 原位不变 ${counts.unchanged} · 已收起 ${counts.stored} · 未解锁 ${counts.locked}（件墙饰）`)
+      assert.equal(effectSummary.text, `采用时：移动 ${counts.moved} · 原位不变 ${counts.unchanged} · 已收起 ${counts.stored} · 未解锁 ${counts.locked}（件墙饰）`)
       assert.equal(counts.moved, expected[index].changedCount)
       assert.equal(counts.moved + counts.unchanged + counts.stored + counts.locked, growth.ROOM_GROWTH_DECORATIONS.length)
       assert.equal(row.props.onClick, undefined)
       assert.equal(descendants(row).some(child => child.type === 'button'), false)
-      const detail = row.children[2]
+      assert.equal(row.children.filter(child => child.type === 'span').length, 0, 'no duplicate standalone impact count row')
       assert.equal(detail.type, 'details')
       assert.equal(detail.props['data-decoration-layout-detail'], expected[index].id)
       assert.equal(detail.props.onToggle, undefined)
       assert.equal(detail.props.onClick, undefined)
       assert.equal(detail.children[0].type, 'summary')
-      assert.equal(detail.children[0].text, `${expected[index].label}：逐件位置与影响（只读）`)
+      assert.equal(nodeText(detail.children[0]), `${expected[index].label}：逐件位置与影响（只读） · ${effectSummary.text}`)
+      assert.doesNotMatch(nodeText(detail.children[0]), /已采用|场景已接受|已完成/)
+      assert.equal(effectSummary.props.onClick, undefined)
       assert.equal(detail.children[0].props.onClick, undefined)
       assert.equal(detail.children[0].props.onKeydown, undefined)
       assert.equal(detail.children[1].props['aria-label'], `${expected[index].label}的全部墙饰影响`)
@@ -481,7 +487,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
         assert.equal(nodeText(impact), `${item.title} ${item.conditionLabel} ${item.effectLabel}${positionText}`)
         assert.equal(impact.props.onClick, undefined)
       })
-      const conditionsDetail = row.children[3]
+      const conditionsDetail = row.children[2]
       assert.equal(conditionsDetail.type, 'details')
       assert.equal(conditionsDetail.props['data-decoration-layout-conditions'], expected[index].id)
       assert.equal(conditionsDetail.props.onToggle, undefined)
@@ -526,7 +532,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       .map(value => value.props['aria-pressed'])
     const beforeSelection = previewSelection()
     // Only the host's native open bit changes; there are no Vue selection/toggle handlers.
-    const disclosures = [catalogNode(), ...catalogRows().flatMap(row => [row.children[2], row.children[3]])]
+    const disclosures = [catalogNode(), ...catalogRows().flatMap(row => [row.children[1], row.children[2]])]
     const section = allNodes().find(value => value.props['data-decoration-planner'] !== undefined)
     for (const detail of disclosures) {
       detail.props.open = !detail.props.open
@@ -549,8 +555,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   }
   assert.equal(catalogNode().props.open, undefined, 'catalog is compact before any preview')
   catalogRows().forEach(row => {
-    assert.equal(row.children[2].props.open, undefined, 'each optional impact disclosure starts closed')
-    assert.equal(row.children[3].props.open, undefined, 'each optional adoption disclosure starts closed')
+    assert.equal(row.children[1].props.open, undefined, 'each optional impact disclosure starts closed')
+    assert.equal(row.children[2].props.open, undefined, 'each optional adoption disclosure starts closed')
   })
   assert.ok(allNodes().indexOf(catalogNode()) < allNodes().findIndex(value => value.props['data-decoration-plan-preview']))
   await viewCatalog()

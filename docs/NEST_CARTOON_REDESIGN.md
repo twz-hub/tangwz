@@ -169,6 +169,14 @@
 - 相邻输入/指针生命周期/访客v1成就/面板57/57通过。第三个独立只读审查无已验证阻塞，独立聚焦107/107通过；script/CSS、规范模型和保护TODO不变。报告`output/nest-twentyninth-performance/independent-review.json`；全部代理退出后最终串行 `npm run check` 退出0：Node1082/1082、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0和原预算通过，仅本机`%VITE_API_BASE%`警告，日志`output/nest-twentyninth-performance/check-final.log`。构建测量`summary-final.json`：Pages97/100、首包JS/CSS gzip67,198/9,041 B、Nest闭包323,480/19,789 B、Nest chunk48,947 B、Three155,078 B；无parent重建基线不归因，gzip非线上/GPU/FPS。严格3子代理、禁止嵌套委派/fork skill，协调者直接完成成就。
 - CSS、规范模型、原父级setter及真实完成规则、预算/路由/场景资源/网络/存储/进度保持不变；Ego/浏览器/实体设备待验，renderer不等于浏览器原生折叠或布局验收。未部署或操作生产；仓库文档推前完成，本地全绿后单一提交且origin/alt各推一次，推后只更新外部STATUS并停止等评审。
 
+## 第三十块成长十期、天气十期与装饰十期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 成长下一阶段summary在原阶段标题后显示missingConditions余下数，inactive提示恢复场景后继续，全部完成空态不变；聚焦41/41通过。
+- 天气实际预演应用清单summary复用原application.conditions显示满足数/总数，明确非场景接受或已应用；不使用目录未建预演模型。聚焦46/46（renderer37、模型9）通过，含16种当前/候选组合、资格/IME/隐藏失效与恢复不重放。
+- 装饰原effectCounts放进逐件位置影响summary，无重复独立计数行；只读折叠与采用条件入口保留。聚焦14/14通过，原432种renderer矩阵继续核验计数、条件/生命周期与只读副作用。
+- 分项101/101、相邻25/25通过。第三个独立只读审查无已验证阻塞，独立101/101通过；报告`output/nest-thirtieth-performance/independent-review.json`。全部代理退出后最终串行`npm run check`退出0：Node1094/1094、无失败/取消/跳过，Worker/Functions/Vue类型、构建、92资源缺失/孤儿0与原预算通过，仅本机`%VITE_API_BASE%`警告，日志`output/nest-thirtieth-performance/check-final.log`。测量`summary-final.json`：Pages97/100、首包JS/CSS gzip67,196/9,041 B、Nest闭包323,536/19,788 B、chunk49,008 B、Three155,078 B；gzip非线上/GPU/FPS，无parent基线不归因。严格3子代理、无嵌套委派/fork skill，协调者完成装饰。script/CSS、规范模型、父级setter/真实完成规则、预算/路由/资源/网络/存储/进度及保护TODO不变。
+- Ego/浏览器/实体设备未验；renderer不等于原生浏览器操作或布局验收。未部署或操作生产；仓库文档推前完成，全绿后单一提交、origin/alt各推一次，推后仅外部STATUS记录SHA并停止等评审。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

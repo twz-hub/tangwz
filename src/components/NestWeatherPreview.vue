@@ -168,7 +168,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>{{ comparison()!.proposed.description }}</p>
       <p>{{ comparison()!.changed ? '仅文字预演，尚未应用。确认后才请求切换现有插画。' : '模式未改变，无需应用。' }}</p>
       <details v-if="application()" data-weather-application>
-        <summary>查看应用条件与影响范围</summary>
+        <summary>查看应用条件与影响范围 · 已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项（条件摘要不代表场景已接受或已应用）</summary>
         <h4>应用条件</h4>
         <ul data-weather-conditions>
           <li v-for="condition in application()!.conditions" :key="condition.key"

@@ -82,6 +82,16 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第三十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十期：下一阶段summary复用原missingConditions数量，保留标题与全部完成空态，停用提示恢复后继续；聚焦41/41通过，含32种状态/无效快照/访问重置与只读展开。
+- [x] 天气十期：实际文字预演的应用清单summary从原conditions派生满足数/总数，不混用目录预演，明确不代表场景接受或已应用；聚焦46/46（renderer37、模型9）通过。
+- [x] 装饰十期：原effectCounts计数移入逐件位置与影响summary，保留采用条件独立入口，无重复独立计数行；原432状态renderer矩阵及生命周期验证14/14通过。
+- [x] 分项101/101、相邻装饰商店/房间成长/窗光联动25/25通过；日志`output/nest-thirtieth-performance/`。源哈希、CSS与保护TODO核验通过。
+- [x] 第三个独立只读审查无已验证阻塞，独立101/101通过；三个script/CSS、规范模型、父级NestView及保护TODO不变。报告`output/nest-thirtieth-performance/independent-review.json`。严格3子代理、无嵌套委派/fork skill，协调者完成装饰。
+- [x] 最终串行 `npm run check` 退出0：Node1094/1094、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及原预算通过；仅本机`%VITE_API_BASE%`警告。日志`output/nest-thirtieth-performance/check-final.log`。
+- [x] 最终构建测量`summary-final.json`：Pages97/100、首包JS/CSS gzip67,196/9,041 B、Nest闭包323,536/19,788 B、Nest chunk49,008 B、Three155,078 B；Node gzip非线上/GPU/FPS，无parent重建基线不归因。
+- [ ] Ego/浏览器/实体设备待验；script/CSS、规范模型/父级setter/真实完成规则、预算/路由/场景资源/网络/存储/进度与两条保护TODO不变，生产红线不变。本地全绿、文档齐备后单一提交且origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第二十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十二期：将只读三卡目录的长说明收进既有默认关闭details，摘要保留卡名和原readinessLabel，沿用原面板资格、可信请求与真实回执规则；聚焦33/33通过。
 - [x] 节日十期：主题目录长图案说明收进原details；摘要仅从当前主题与原enabled条件提示当前/不可用/仍需预览确认，不预测场景接受。guide33与festivals7合计40/40通过。

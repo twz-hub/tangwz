@@ -463,6 +463,163 @@ test('catalog summary preserves native keyboard and IME defaults without creatin
   section.props.onCompositionend({ stopPropagation() {} })
 })
 
+function assertApplicationSummary(component, selected, proposed) {
+  const model = weather.offlineWeatherPreviewApplication(selected, proposed, true, {
+    available: true, unavailableReason: '',
+  })
+  const application = component.find('data-weather-application')
+  assert.ok(application, 'only an actual text preview exposes the application checklist')
+  const summary = application.children.find(child => child.type === 'summary')
+  const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  assert.equal(component.text(summary),
+    `查看应用条件与影响范围 · 已满足 ${satisfied}/${model.conditions.length} 项（条件摘要不代表场景已接受或已应用）`)
+  const rows = component.find('data-weather-conditions').children.filter(child => child.type === 'li')
+  assert.deepEqual(rows.map(row => [row.props['data-condition'], row.props['data-satisfied'], component.text(row)]),
+    model.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))
+  assert.ok(component.text(summary).includes(`已满足 ${rows.filter(row => row.props['data-satisfied']).length}/${rows.length} 项`))
+  const effects = component.find('data-weather-effects').children.filter(child => child.type === 'li')
+  assert.deepEqual(effects.map(row => [row.props['data-effect'], component.text(row)]),
+    model.effects.map(effect => [effect.key, effect.text]))
+  assert.equal(component.find('data-weather-apply').props.disabled, !model.canApply)
+  assert.match(component.text(application), /不代表场景已接受/)
+  assert.match(component.text(application), model.canApply ? /确认仅向原父级请求切换/ : /模式未改变，不可确认/)
+  assert.equal(summary.props.onClick, undefined)
+  assert.equal(summary.props.onKeydown, undefined)
+  assert.equal(application.props.onToggle, undefined)
+  return { application, summary }
+}
+
+for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+  test(`${selected}: actual application summary counts changed and unchanged previews, not catalog prerequisites`, async t => {
+    const component = panel(t, { selected })
+    assert.equal(component.find('data-weather-application'), undefined)
+    for (const proposed of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+      component.preview(proposed)
+      await flush()
+      const { application } = assertApplicationSummary(component, selected, proposed)
+      assert.equal(application.props.open, undefined)
+      assert.ok(disclosedText(application).includes(selected === proposed ? '已满足 2/4 项' : '已满足 4/4 项'))
+      assert.ok(!disclosedText(application).includes('不改变猫作息。'), 'effects remain inside collapsed details')
+      if (selected !== proposed) {
+        const catalog = component.catalogOptions().find(row => row.props['data-weather-catalog-mode'] === proposed)
+        assert.match(candidateLabel(component, catalog), /目录待满足 1 项/)
+        assert.match(component.text(application), /已满足 4\/4 项/, 'actual preview satisfies the condition missing from the catalog')
+      }
+      const before = component.text(application)
+      for (const open of [true, false, true]) {
+        application.props.open = open // native-disclosure stand-in, not browser proof
+        component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+        await flush()
+        assert.equal(component.text(application), before)
+        assert.deepEqual(component.events, [], 'reading the count never confirms the preview')
+        assert.equal(component.option(selected).props['aria-pressed'], true)
+      }
+      component.find('data-weather-cancel').props.onClick(click())
+      await flush()
+      assert.equal(component.find('data-weather-application'), undefined)
+    }
+  })
+}
+
+for (const [name, change, restore] of [
+  ['disabled', { disabled: true }, { disabled: false }],
+  ['visible', { visible: false }, { visible: true }],
+  ['selected', { selected: 'cloud' }, { selected: 'auto' }],
+]) {
+  test(`${name}: eligibility changes discard counted application details and recovery never replays them`, async t => {
+    const component = panel(t)
+    component.preview('rain')
+    await flush()
+    assertApplicationSummary(component, 'auto', 'rain')
+    const staleApply = component.find('data-weather-apply').props.onClick
+    component.update(change)
+    staleApply(click()) // invalidation must be synchronous, before a render tick
+    await flush()
+    assert.equal(component.find('data-weather-application'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    component.update(restore)
+    staleApply(click())
+    await flush()
+    assert.equal(component.find('data-weather-application'), undefined)
+    assert.deepEqual(component.events, [])
+    component.preview('snow')
+    await flush()
+    assertApplicationSummary(component, 'auto', 'snow')
+    component.apply()
+    await flush()
+    assert.deepEqual(component.events, ['snow'])
+    assert.equal(component.find('data-weather-application'), undefined)
+    assert.equal(component.option('auto').props['aria-pressed'], true, 'summary never owns the parent setter')
+  })
+}
+
+for (const invalidation of ['IME', 'document hidden']) {
+  test(`${invalidation}: counted preview is invalidated immediately and cannot replay after recovery`, async t => {
+    const component = panel(t)
+    component.preview('rain')
+    await flush()
+    assertApplicationSummary(component, 'auto', 'rain')
+    const staleApply = component.find('data-weather-apply').props.onClick
+    if (invalidation === 'IME') {
+      component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+    } else {
+      component.hide()
+    }
+    staleApply(click())
+    component.preview('snow')
+    await flush()
+    assert.equal(component.find('data-weather-application'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    assert.deepEqual(component.events, [])
+    if (invalidation === 'IME') {
+      component.find('data-weather-preview').props.onCompositionend({ stopPropagation() {} })
+    } else {
+      component.document.hidden = false
+      component.listeners.get('visibilitychange')()
+    }
+    staleApply(click())
+    await flush()
+    assert.equal(component.find('data-weather-application'), undefined)
+    assert.deepEqual(component.events, [])
+    component.preview('cloud')
+    await flush()
+    assertApplicationSummary(component, 'auto', 'cloud')
+    component.apply()
+    await flush()
+    staleApply(click())
+    assert.deepEqual(component.events, ['cloud'], 'only a fresh trusted selection and confirmation emits once')
+    assert.equal(component.find('data-weather-application'), undefined)
+  })
+}
+
+test('a fully satisfied application summary is not acceptance, application or a substitute for distinct trusted clicks', async t => {
+  const component = panel(t)
+  component.preview('rain', new TestMouseEvent('click', false))
+  await flush()
+  assert.equal(component.find('data-weather-application'), undefined)
+  const first = click()
+  component.preview('rain', first)
+  await flush()
+  const { application } = assertApplicationSummary(component, 'auto', 'rain')
+  assert.match(component.text(component.find('data-weather-comparison')), /仅文字预演，尚未应用/)
+  application.props.open = true
+  component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+  component.apply(first)
+  component.apply(new TestMouseEvent('click', false))
+  component.apply(new TestMouseEvent('mousedown'))
+  const prevented = click()
+  prevented.preventDefault()
+  component.apply(prevented)
+  await flush()
+  assertApplicationSummary(component, 'auto', 'rain')
+  assert.deepEqual(component.events, [], '4/4 conditions and disclosure do not accept or apply the scene')
+  component.apply()
+  await flush()
+  assert.deepEqual(component.events, ['rain'])
+  assert.equal(component.find('data-weather-application'), undefined)
+  assert.equal(component.option('auto').props['aria-pressed'], true, 'emission does not claim the parent accepted the request')
+})
+
 test('compiled Vue renders four modes and requires a distinct trusted second click to emit only a mode', async t => {
   const component = panel(t)
   assert.equal(component.option('auto').props['aria-pressed'], true)

@@ -529,7 +529,7 @@ test('rendered next-stage details show only missing conditions or an honest done
     assert.ok(guide)
     assert.deepEqual([...guide.matchAll(/data-cat-growth-missing="([^"]+)"/g)].map(match => match[1]), missing)
     if (stage) {
-      assert.match(guide, new RegExp(`<summary>下一阶段：${stage}</summary>`))
+      assert.match(guide, new RegExp(`<summary>下一阶段：${stage} · 还余 ${missing.length} 项条件（恢复场景后可继续）</summary>`))
       assert.match(guide, /这里只提供指引，不会记录完成/)
     } else {
       assert.match(guide, /<summary>本次阶段已全部体验<\/summary>/)
@@ -989,6 +989,120 @@ test('mounted compact stage counts reset with the parent visit and browsing neve
       else delete globalThis[name]
     })
   }
+})
+
+test('mounted next-stage summary keeps the title and canonical remaining count across snapshots without browse events', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const snapshots = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+    care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+  app.mount(root)
+  try {
+    for (const state of [...snapshots, null]) {
+      const before = JSON.stringify(state), expected = growth.catGrowthNextStageGuide(state)
+      props.state = state
+      for (const active of [true, false, true]) {
+        props.active = active
+        await vue.nextTick()
+        const guides = all(root).filter(target => 'data-cat-growth-next' in target.props)
+        assert.equal(guides.length, 1)
+        const guide = guides[0], summary = guide.children.find(target => target.type === 'summary')
+        assert.equal(guide.type, 'details')
+        assert.equal(text(summary), expected.stage
+          ? `下一阶段：${expected.stage.title} · 还余 ${expected.missingConditions.length} 项条件${active ? '' : '（恢复场景后可继续）'}`
+          : '本次阶段已全部体验')
+        if (!expected.stage) {
+          assert.match(text(guide), /没有待补条件.*无需重复互动或补玩游戏/)
+          assert.doesNotMatch(text(summary), /还余|恢复场景|下一阶段/)
+        } else {
+          assert.match(text(guide), /玩耍任选一种，不要求赢游戏.*体验顺序不限/)
+          assert.deepEqual(all(guide).flatMap(target => target.props['data-cat-growth-missing'] ?? []),
+            expected.missingConditions.map(condition => condition.id))
+        }
+        for (const open of [true, false]) {
+          guide.props.open = open
+          await vue.nextTick()
+          assert.equal(props.state, state)
+          assert.equal(JSON.stringify(state), before)
+          assert.ok(!app._instance.subTree.component.emitted, 'native disclosure must not emit progress or requests')
+          assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        }
+      }
+    }
+  } finally {
+    app.unmount()
+  }
+  assert.equal(snapshots.length, 32)
+})
+
+test('mounted next-stage summary restores inactive guidance and resets only with the parent visit', async () => {
+  const visit = growth.createCatGrowthVisit(), stale = visit.beginScene()
+  stale(completed('cat', 8))
+  const accept = visit.beginScene()
+  const props = vue.shallowReactive({ state: visit.getState(), active: true })
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
+  const assertSummary = expected => {
+    assert.equal(text(guide().children.find(target => target.type === 'summary')), expected)
+    assert.ok(!app._instance.subTree.component.emitted)
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+  }
+  app.mount(root)
+  try {
+    assert.equal(guide().props.open, undefined, 'summary starts compact, with no new disclosure state')
+    assertSummary('下一阶段：一起玩过 · 还余 1 项条件')
+    const paused = visit.getState()
+    props.active = false
+    await vue.nextTick()
+    assertSummary('下一阶段：一起玩过 · 还余 1 项条件（恢复场景后可继续）')
+    for (const open of [true, false]) {
+      guide().props.open = open
+      await vue.nextTick()
+      assert.equal(visit.getState(), paused)
+      assertSummary('下一阶段：一起玩过 · 还余 1 项条件（恢复场景后可继续）')
+    }
+    props.active = true
+    await vue.nextTick()
+    assertSummary('下一阶段：一起玩过 · 还余 1 项条件')
+    assert.equal(visit.getState(), paused, 'resuming is guidance only, not care')
+    assert.equal(stale(completed('feed', 9)), false, 'browsing cannot restore an obsolete scene')
+    accept(completed('yarn', 1))
+    props.state = visit.getState()
+    await vue.nextTick()
+    assertSummary('下一阶段：安心相伴 · 还余 1 项条件')
+    assert.equal(visit.getState().memoryWon, false, 'a toy remains sufficient play without a game')
+    accept(completed('feed', 2))
+    props.state = visit.getState()
+    await vue.nextTick()
+    assertSummary('本次阶段已全部体验')
+    const done = visit.getState()
+    props.active = false
+    await vue.nextTick()
+    assertSummary('本次阶段已全部体验')
+    assert.match(text(guide()), /没有待补条件.*无需重复互动或补玩游戏/)
+    assert.equal(visit.getState(), done)
+    visit.dispose()
+    props.state = visit.getState()
+    await vue.nextTick()
+    assertSummary('下一阶段：初次靠近 · 还余 1 项条件（恢复场景后可继续）')
+    assert.deepEqual(visit.getState(), fresh())
+    assert.equal(accept(completed('cat', 3)), false, 'reset cannot revive the disposed visit')
+    const nextVisit = growth.createCatGrowthVisit(), nextSnapshot = nextVisit.getState()
+    props.state = nextSnapshot
+    props.active = true
+    await vue.nextTick()
+    assertSummary('下一阶段：初次靠近 · 还余 1 项条件')
+    assert.equal(nextVisit.getState(), nextSnapshot, 'a new parent visit is not advanced by the view')
+  } finally {
+    app.unmount()
+  }
+  assert.deepEqual(visit.getState(), fresh())
 })
 
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {
