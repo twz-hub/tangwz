@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -9,10 +9,39 @@ import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 import { safeStorage } from '@/utils'
 
+const AVATAR_TONES = [
+  'linear-gradient(135deg, #818cf8, #6366f1)',
+  'linear-gradient(135deg, #f472b6, #ec4899)',
+  'linear-gradient(135deg, #38bdf8, #0284c7)',
+  'linear-gradient(135deg, #34d399, #059669)',
+  'linear-gradient(135deg, #fbbf24, #d97706)',
+  'linear-gradient(135deg, #c084fc, #9333ea)',
+]
+
+function avatarTone(name: string): string {
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return AVATAR_TONES[hash % AVATAR_TONES.length]!
+}
+
+function avatarInitial(name: string): string {
+  const ch = Array.from(name.trim())[0]
+  return ch ? ch.toUpperCase() : '匿'
+}
+
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
 const refreshing = ref(false)
+const filterQuery = ref('')
+
+const filteredMessages = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  if (!q) return messages.value
+  return messages.value.filter((m) =>
+    m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
+  )
+})
 
 function savedNickname(): string {
   return safeStorage.get('tangwz:gb-nick') ?? ''
@@ -127,7 +156,10 @@ function timeAgo(ts: number): string {
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
         <div class="field-heading">
           <label for="guestbook-message">留言内容</label>
-          <span id="guestbook-count" class="count">{{ content.length }}/500</span>
+          <span class="heading-meta">
+            <span class="hint">Ctrl / ⌘ + Enter 发布</span>
+            <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/500</span>
+          </span>
         </div>
         <textarea
           id="guestbook-message"
@@ -158,16 +190,56 @@ function timeAgo(ts: number): string {
 
       <!-- 留言墙 -->
       <section v-reveal class="wall glass" :aria-busy="refreshing">
-        <h2 class="wall-title">最近留言 <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span></h2>
-        <p v-if="loading" class="empty">加载中…</p>
+        <div class="wall-title">
+          <h2>最近留言</h2>
+          <div class="wall-actions">
+            <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span>
+            <button
+              class="icon-btn"
+              type="button"
+              aria-label="刷新留言"
+              title="刷新留言"
+              :disabled="refreshing"
+              @click="loadMessages"
+            >
+              <svg :class="{ spinning: refreshing }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div v-if="!loading && messages.length > 3" class="wall-search">
+          <input
+            v-model="filterQuery"
+            class="field search-field"
+            type="search"
+            aria-label="搜索留言"
+            placeholder="搜索留言或昵称…"
+          />
+          <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
+        </div>
+        <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
+          <div v-for="n in 3" :key="n" class="sk-card">
+            <div class="sk-head">
+              <span class="skeleton sk-av"></span>
+              <span class="skeleton sk-name"></span>
+            </div>
+            <span class="skeleton sk-line"></span>
+            <span class="skeleton sk-line short"></span>
+          </div>
+        </div>
         <div v-if="!loading && loadFailed" class="empty" role="alert">
           {{ messages.length ? '留言刷新失败。' : '留言加载失败。' }}
           <button class="retry-btn" type="button" :disabled="refreshing" @click="loadMessages">重试</button>
         </div>
         <EmptyState v-if="!loading && !loadFailed && messages.length === 0" text="还没有留言，来做第一个吧" />
-        <ul v-if="messages.length > 0" class="message-list">
+        <div v-else-if="!loading && messages.length > 0 && filteredMessages.length === 0" class="empty">
+          没有找到匹配的留言。
+          <button class="retry-btn" type="button" @click="filterQuery = ''">清除筛选</button>
+        </div>
+        <ul v-if="filteredMessages.length > 0" class="message-list">
           <li
-            v-for="(message, i) in messages"
+            v-for="(message, i) in filteredMessages"
             :key="message.id"
             v-reveal
             class="message spotlight"
@@ -175,7 +247,12 @@ function timeAgo(ts: number): string {
             :style="{ '--rd': `${(i % 6) * 0.05}s` }"
           >
             <div class="message-head">
-              <span class="message-name">{{ message.nickname }}</span>
+              <div class="message-author">
+                <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
+                  {{ avatarInitial(message.nickname) }}
+                </span>
+                <span class="message-name">{{ message.nickname }}</span>
+              </div>
               <span class="message-time">{{ timeAgo(message.created_at) }}</span>
             </div>
             <p class="message-content">{{ message.content }}</p>
@@ -223,7 +300,7 @@ function timeAgo(ts: number): string {
 .gb-sub {
   margin-top: 4px;
   font-size: 13.5px;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .composer {
@@ -236,13 +313,26 @@ function timeAgo(ts: number): string {
 .wall-title {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 12px;
   color: var(--text-strong);
   font-weight: 600;
 }
 
-.field-heading { font-size: 15px; }
+.field-heading { font-size: 15px; flex-wrap: wrap; }
+
+.heading-meta,
+.wall-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.6);
+}
 
 .form-row {
   display: grid;
@@ -267,9 +357,7 @@ function timeAgo(ts: number): string {
   color: var(--text-strong);
 }
 
-.field::placeholder {
-  color: var(--text-dim);
-}
+.field::placeholder { color: rgba(255, 255, 255, 0.54); }
 
 .field:focus-visible {
   outline: none;
@@ -279,18 +367,19 @@ function timeAgo(ts: number): string {
     0 0 0 3px rgba(129, 140, 248, 0.25);
 }
 
-textarea.field {
-  resize: vertical;
-  line-height: 1.7;
-}
+textarea.field { resize: vertical; line-height: 1.7; }
 
 .count {
-  align-self: center;
   flex-shrink: 0;
   font-size: 12px;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.68);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
+}
+
+.count.is-warn {
+  color: var(--accent-pink);
+  font-weight: 600;
 }
 
 .btn {
@@ -305,30 +394,45 @@ textarea.field {
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.4),
     0 6px 18px rgba(99, 102, 241, 0.4);
-  transition:
-    filter 0.2s,
-    transform 0.25s var(--ease-spring);
+  transition: filter 0.2s, transform 0.25s var(--ease-spring);
 }
 
-.btn:hover:not(:disabled) {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
+.btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+.btn:disabled { opacity: 0.55; cursor: wait; }
+
+.icon-btn,
+.clear-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  cursor: pointer;
 }
 
-.btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
+.icon-btn:hover:not(:disabled),
+.clear-btn:hover {
+  color: var(--text-strong);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
-.error {
-  color: var(--danger);
-  background: rgba(127, 29, 29, 0.18);
+.spinning { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.wall-search {
+  display: flex;
+  gap: 8px;
 }
 
-.success {
-  color: var(--success);
-  background: rgba(6, 78, 59, 0.2);
-}
+.search-field { min-height: 44px; }
+
+.error { color: var(--danger); background: rgba(127, 29, 29, 0.18); }
+.success { color: var(--success); background: rgba(6, 78, 59, 0.2); }
 
 .error,
 .success {
@@ -354,43 +458,62 @@ textarea.field {
   gap: 14px;
 }
 
-.wall-title {
-  font-size: 17px;
-}
+.wall-title h2 { font-size: 17px; }
+.empty { color: rgba(255, 255, 255, 0.7); font-size: 13.5px; }
 
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
+.sk-list,
 .message-list {
   list-style: none;
   display: grid;
   gap: 10px;
 }
 
+.sk-card,
 .message {
   min-width: 0;
   padding: 14px 16px;
   border-radius: var(--radius-chip);
   background: rgba(8, 14, 32, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s,
-    border-color 0.25s;
+  transition: background 0.25s, border-color 0.25s;
 }
 
-.message:hover {
-  border-color: rgba(255, 255, 255, 0.16);
-}
+.sk-card { display: grid; gap: 10px; }
+.sk-head { display: flex; align-items: center; gap: 10px; }
+.sk-av { width: 28px; height: 28px; border-radius: 50%; }
+.sk-name { width: 96px; height: 14px; }
+.sk-line { width: 100%; height: 14px; }
+.sk-line.short { width: 64%; }
+
+.message:hover { border-color: rgba(255, 255, 255, 0.16); }
 
 .message-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
-  gap: 2px 10px;
+  gap: 6px 10px;
+}
+
+.message-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.message-avatar {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
 }
 
 .message-name {
@@ -405,25 +528,27 @@ textarea.field {
 }
 
 .message-content {
-  margin-top: 6px;
-  font-size: 16px;
+  margin-top: 8px;
+  font-size: 15.5px;
   color: var(--text-strong);
-  line-height: 1.8;
+  line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 @media (max-width: 560px) {
   .composer,
-  .wall {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-
-  .form-row {
-    gap: 8px;
-  }
-
+  .wall { padding-left: 16px; padding-right: 16px; }
+  .form-row { gap: 8px; }
   .field { font-size: 16px; }
+  .btn { padding: 9px 14px; }
+}
+
+@media (max-width: 360px) {
+  .hint { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning { animation: none; }
 }
 </style>

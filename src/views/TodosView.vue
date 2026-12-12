@@ -35,11 +35,23 @@ const adding = ref(false)
 /** 正在翻转的待办 id：防连点翻转两次 */
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
+const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 let refreshId = 0
 let listRevision = 0
 
-const pending = computed(() => todos.value.filter((t) => !t.done))
+const filterOptions = [
+  { key: 'all', label: '全部' },
+  { key: 'tangwz', label: 'Tangwz' },
+  { key: 'lixq', label: 'Lixq' },
+] as const
+
 const done = computed(() => todos.value.filter((t) => t.done))
+const filteredTodos = computed(() => filterAuthor.value === 'all'
+  ? todos.value
+  : todos.value.filter((t) => t.author === filterAuthor.value))
+const visiblePending = computed(() => filteredTodos.value.filter((t) => !t.done))
+const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
+const progressPct = computed(() => todos.value.length ? Math.round((done.value.length / todos.value.length) * 100) : 0)
 
 const payerNames = computed(() => ({
   tangwz: 'Tangwz',
@@ -106,6 +118,7 @@ function lock(): void {
   content.value = ''
   composerError.value = ''
   actionError.value = ''
+  filterAuthor.value = 'all'
 }
 
 async function refreshTodos(currentSession: number): Promise<void> {
@@ -227,10 +240,38 @@ function authorName(key: string): string {
         <header class="page-header enter" style="--d: 0.1s">
           <div>
             <h1 class="page-title">想做的事</h1>
-            <p class="page-sub">两个人一起，一件一件去实现 · 已完成 {{ done.length }}</p>
+            <p class="page-sub">两个人一起，一件一件去实现</p>
           </div>
-          <button class="btn ghost" type="button" @click="lock">上锁</button>
+          <div class="header-actions">
+            <span v-if="author" class="identity-badge" :data-author="author">
+              当前：{{ authorName(author) }}
+            </span>
+            <button class="btn ghost" type="button" @click="lock">上锁</button>
+          </div>
         </header>
+
+        <!-- 进度总览 & 作者筛选 -->
+        <section class="summary glass enter" style="--d: 0.13s">
+          <div class="progress-head">
+            <span>愿望进度</span>
+            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · {{ progressPct }}%</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" :style="{ width: `${progressPct}%` }"></div>
+          </div>
+          <div class="filter-pills" role="group" aria-label="按作者筛选">
+            <button
+              v-for="opt in filterOptions"
+              :key="opt.key"
+              class="filter-pill"
+              type="button"
+              :aria-pressed="filterAuthor === opt.key"
+              @click="filterAuthor = opt.key"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </section>
 
         <!-- 添加 -->
         <section class="composer glass enter" style="--d: 0.16s">
@@ -239,6 +280,7 @@ function authorName(key: string): string {
               v-model="content"
               class="field"
               maxlength="100"
+              aria-label="想做的事"
               placeholder="想去做什么？比如：一起去看一次极光"
               @keydown.enter="onComposerEnter"
             />
@@ -250,10 +292,10 @@ function authorName(key: string): string {
 
         <!-- 待完成 -->
         <section class="group glass enter" style="--d: 0.22s">
-          <h2 class="group-title">还没做的（{{ pending.length }}）</h2>
-          <EmptyState v-if="pending.length === 0" text="都做完啦，再想点新花样" />
-          <ul class="todo-list">
-            <li v-for="todo in pending" :key="todo.id" class="todo-item">
+          <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
+          <EmptyState v-if="visiblePending.length === 0" :text="filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`" />
+          <ul v-else class="todo-list">
+            <li v-for="todo in visiblePending" :key="todo.id" class="todo-item">
               <button
                 v-if="isMine(todo)"
                 class="check"
@@ -261,9 +303,14 @@ function authorName(key: string): string {
                 :disabled="toggling.has(todo.id)"
                 :aria-label="'标记完成：' + todo.content"
                 @click="toggle(todo.id)"
-              ></button>
+              >
+                <span class="check-dot"></span>
+              </button>
+              <span v-else class="check-slot" aria-hidden="true">
+                <span class="check-dot is-readonly"></span>
+              </span>
               <span class="todo-content">{{ todo.content }}</span>
-              <span class="todo-author">{{ authorName(todo.author) }}</span>
+              <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
               <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
@@ -272,10 +319,10 @@ function authorName(key: string): string {
         </section>
 
         <!-- 已完成 -->
-        <section v-if="done.length > 0" class="group glass done-group enter" style="--d: 0.28s">
-          <h2 class="group-title">已经做了的（{{ done.length }}）</h2>
+        <section v-if="visibleDone.length > 0" class="group glass done-group enter" style="--d: 0.28s">
+          <h2 class="group-title">已经做了的（{{ visibleDone.length }}）</h2>
           <ul class="todo-list">
-            <li v-for="todo in done" :key="todo.id" class="todo-item is-done">
+            <li v-for="todo in visibleDone" :key="todo.id" class="todo-item is-done">
               <button
                 v-if="isMine(todo)"
                 class="check checked"
@@ -284,10 +331,13 @@ function authorName(key: string): string {
                 aria-label="恢复未完成"
                 @click="toggle(todo.id)"
               >
-                ✓
+                <span class="check-dot checked">✓</span>
               </button>
+              <span v-else class="check-slot" aria-hidden="true">
+                <span class="check-dot checked is-readonly">✓</span>
+              </span>
               <span class="todo-content">{{ todo.content }}</span>
-              <span class="todo-author">{{ authorName(todo.author) }}</span>
+              <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
               <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
@@ -317,19 +367,8 @@ function authorName(key: string): string {
   margin: 0 auto;
   flex: 1;
   display: grid;
-  gap: 20px;
+  gap: 18px;
   align-content: start;
-}
-
-.back {
-  justify-self: start;
-  font-size: 13.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.back:hover {
-  color: var(--text-strong);
 }
 
 .login {
@@ -341,21 +380,15 @@ function authorName(key: string): string {
   text-align: center;
 }
 
-.login-title {
-  font-size: 24px;
-  color: var(--text-strong);
-}
-
-.login-sub {
-  font-size: 13.5px;
-  color: var(--text-dim);
-  margin-bottom: 6px;
-}
+.login-title { font-size: 24px; color: var(--text-strong); }
+.login-sub { font-size: 13.5px; color: rgba(255, 255, 255, 0.7); margin-bottom: 6px; }
 
 .page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .page-title {
@@ -368,17 +401,101 @@ function authorName(key: string): string {
   -webkit-text-fill-color: transparent;
 }
 
-.page-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--text-dim);
+.page-sub { margin-top: 4px; font-size: 13px; color: rgba(255, 255, 255, 0.7); }
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.composer {
-  padding: 18px 20px;
+.identity-badge,
+.todo-author {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  flex-shrink: 0;
 }
+
+.identity-badge[data-author='lixq'],
+.todo-author[data-author='lixq'] {
+  background: rgba(244, 114, 182, 0.16);
+  color: #fbcfe8;
+  border-color: rgba(244, 114, 182, 0.3);
+}
+
+.summary {
+  padding: 16px 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.progress-stats {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #818cf8, #e879f9 60%, #f472b6);
+  transition: width 0.45s var(--ease-soft);
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-pill {
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.filter-pill[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #fff;
+  font-weight: 600;
+}
+
+.composer { padding: 18px 20px; }
+.composer .form-row .field { min-width: 0; }
 
 .field {
+  min-height: 44px;
   padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -389,9 +506,7 @@ function authorName(key: string): string {
   color: var(--text-strong);
 }
 
-.field::placeholder {
-  color: var(--text-dim);
-}
+.field::placeholder { color: rgba(255, 255, 255, 0.56); }
 
 .field:focus-visible {
   outline: none;
@@ -402,6 +517,7 @@ function authorName(key: string): string {
 }
 
 .btn {
+  min-height: 44px;
   padding: 9px 18px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -409,15 +525,10 @@ function authorName(key: string): string {
   color: var(--text-strong);
   cursor: pointer;
   flex-shrink: 0;
-  transition:
-    background 0.2s,
-    transform 0.25s var(--ease-spring);
+  transition: background 0.2s, transform 0.25s var(--ease-spring);
 }
 
-.btn:hover:not(:disabled) {
-  background: var(--glass-hover);
-  transform: translateY(-1px);
-}
+.btn:hover:not(:disabled) { background: var(--glass-hover); transform: translateY(-1px); }
 
 .btn.primary {
   background: linear-gradient(145deg, #818cf8, #6366f1 55%, #d946ef);
@@ -429,19 +540,9 @@ function authorName(key: string): string {
     0 6px 18px rgba(99, 102, 241, 0.4);
 }
 
-.btn.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.btn.ghost {
-  font-size: 13px;
-  padding: 8px 14px;
-}
-
-.error {
-  color: #fca5a5;
-  font-size: 13px;
-}
+.btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.ghost { font-size: 13px; padding: 8px 14px; }
+.error { color: #fca5a5; font-size: 13px; }
 
 .group {
   padding: 22px 26px;
@@ -453,147 +554,113 @@ function authorName(key: string): string {
 .group-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.72);
   letter-spacing: 0.06em;
 }
 
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
-.todo-list {
-  list-style: none;
-  display: grid;
-  gap: 8px;
-}
+.todo-list { list-style: none; display: grid; gap: 8px; }
 
 .todo-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.todo-item.is-done {
-  opacity: 0.6;
-}
-
 .todo-item.is-done .todo-content {
+  color: rgba(255, 255, 255, 0.68);
   text-decoration: line-through;
 }
 
-/* 圆形勾选按钮：点击切换完成状态 */
-.check {
+.check,
+.check-slot {
+  width: 44px;
+  height: 44px;
+  margin: -6px 0 -6px -8px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.check { cursor: pointer; touch-action: manipulation; }
+
+.check-dot {
   width: 22px;
   height: 22px;
-  flex-shrink: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  background: none;
+  border: 2px solid rgba(255, 255, 255, 0.34);
   color: #fff;
   font-size: 12px;
   line-height: 1;
-  cursor: pointer;
   display: grid;
   place-items: center;
-  transition:
-    border-color 0.2s,
-    background 0.2s;
+  transition: border-color 0.2s, background 0.2s, transform 0.15s;
 }
 
-.check:hover {
-  border-color: #f472b6;
-}
+.check:hover .check-dot { border-color: #f472b6; }
+.check:active .check-dot { transform: scale(0.88); }
 
-.check:active {
-  transform: scale(0.88);
-}
-
-.check.checked {
+.check-dot.checked {
   background: linear-gradient(145deg, #818cf8, #ec4899);
   border-color: transparent;
   animation: check-pop 0.35s var(--ease-spring);
 }
 
+.check-dot.is-readonly {
+  border-style: dashed;
+  opacity: 0.5;
+  animation: none;
+}
+
 @keyframes check-pop {
-  0% {
-    transform: scale(0.7);
-  }
-  60% {
-    transform: scale(1.22);
-  }
-  100% {
-    transform: scale(1);
-  }
+  0% { transform: scale(0.7); }
+  60% { transform: scale(1.22); }
+  100% { transform: scale(1); }
 }
 
 .todo-content {
   flex: 1;
   min-width: 0;
   font-size: 14.5px;
-  color: var(--text-normal);
+  color: var(--text-strong);
   line-height: 1.6;
-}
-
-.todo-author {
-  font-size: 12px;
-  color: var(--text-dim);
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .mini {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  margin: -6px -6px -6px 0;
   border: none;
+  border-radius: 10px;
   background: none;
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.68);
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.mini:hover {
-  color: var(--text-strong);
-}
-
-.mini.danger:hover {
-  color: #fca5a5;
-}
+.mini:hover { color: var(--text-strong); }
+.mini.danger:hover { color: #fca5a5; }
 
 @media (max-width: 560px) {
-  .login {
-    padding: 28px 20px;
-  }
+  .login { padding: 28px 20px; }
+  .page-title { font-size: 27px; }
+  .summary, .composer, .group { padding-left: 16px; padding-right: 16px; }
+  .todo-item { flex-wrap: wrap; gap: 4px 8px; }
+  .todo-content { flex-basis: calc(100% - 44px); }
+  .todo-author { margin-left: 36px; }
+  .mini { margin-left: auto; }
+}
 
-  .page-header {
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .page-title {
-    font-size: 27px;
-  }
-
-  .composer,
-  .group {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-
-  .todo-item {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-  }
-
-  .todo-content {
-    flex-basis: calc(100% - 34px);
-  }
-
-  .todo-author {
-    margin-left: 32px;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill, .check-dot { transition: none; animation: none; }
 }
 </style>

@@ -3,24 +3,43 @@ import { computed } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import PageNav from '@/components/PageNav.vue'
-import { lixqConfig, tangwzConfig } from '@/config'
+import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
-const stack = ['Vue 3', 'Vite', 'TypeScript', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
+const stack = ['Vue 3', 'Vite', 'TypeScript', 'Three.js', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
+
+const directory = [
+  { name: 'Blog', desc: '文章、随笔与技术笔记', to: '/blog', icon: 'M4 5h16M4 12h16M4 19h10' },
+  { name: '情侣空间', desc: '纪念日、心愿单与日常动态', to: '/love', icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z' },
+  { name: '我们的小窝', desc: '3D 小猫庭院与互动场景', to: '/nest', icon: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z' },
+  { name: '一起出发', desc: '旅行计划、行前清单与手记', to: '/trips', icon: 'm3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15' },
+  { name: '年度回忆册', desc: '挑选珍藏瞬间并离线留存', to: '/memories', icon: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15' },
+  { name: '想做的事', desc: '两个人的私密愿望清单', to: '/todos', icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
+  { name: '留言板', desc: '路过就留下一句话吧', to: '/guestbook', icon: 'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8l-4 4V6a1 1 0 0 1 1-1Z' },
+]
 
 const siteSettings = useSiteSettings()
-
 const coupleProfile = useCoupleProfile()
+
+const runningDays = computed(() => {
+  const [y, m, d] = blogConfig.since.split('-').map(Number)
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const sinceUtc = Date.UTC(y ?? 2026, (m ?? 10) - 1, d ?? 24)
+  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+})
 
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
+    quote: tangwzConfig.quote,
     avatar: siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || tangwzConfig.avatar,
     url: '/tangwz',
   },
   {
     name: lixqConfig.name,
+    quote: lixqConfig.quote,
     avatar: siteSettings.value?.lixq_avatar || coupleProfile.value?.avatar2 || lixqConfig.avatar,
     url: '/lixq',
   },
@@ -35,30 +54,21 @@ const profiles = computed(() => [
       <header class="about-header enter-blur" style="--d: 0.1s">
         <h1 class="about-title">关于本站</h1>
         <p class="about-sub">一个小小的、属于我们两个人的角落</p>
+        <div class="status-strip">
+          <span class="status-pill"><span class="status-dot" aria-hidden="true"></span>已运行 {{ runningDays }} 天</span>
+          <span class="status-pill">零追踪 · 无广告</span>
+          <span class="status-pill">自建边缘小站</span>
+        </div>
       </header>
 
-      <!-- 这个站 -->
-      <section class="card glass enter" style="--d: 0.16s">
-        <h2 class="card-title">这个站</h2>
-        <p class="card-text">
-          这里是 Tangwz 和 Lixq 的小站：没有广告，没有算法，只有想记录的生活、
-          几个常用入口，和一颗一直在跳的心。
-        </p>
-        <p class="card-text">
-          首页是两个人的门户，各自有一片小天地；
-          情侣空间里藏着在一起的日子和只属于我们的动态；
-          Blog 会慢慢把想写的东西都搬进来。
-        </p>
-      </section>
-
       <!-- 我们 -->
-      <section class="card glass enter" style="--d: 0.22s">
+      <section class="card glass enter" style="--d: 0.16s">
         <h2 class="card-title">我们</h2>
         <div class="us-grid">
           <RouterLink
             v-for="profile in profiles"
             :key="profile.name"
-            class="us-card"
+            class="us-card glass-chip spotlight"
             :to="profile.url"
           >
             <div class="us-avatar">
@@ -66,20 +76,47 @@ const profiles = computed(() => [
               <span v-else>{{ profile.name[0] }}</span>
             </div>
             <span class="us-name">{{ profile.name }}</span>
+            <p class="us-quote">{{ profile.quote }}</p>
             <span class="us-go">进入主页 →</span>
           </RouterLink>
         </div>
       </section>
 
-      <!-- 技术栈 -->
+      <!-- 站内漫游 -->
+      <section class="card glass enter" style="--d: 0.22s">
+        <h2 class="card-title">站内漫游</h2>
+        <nav class="dir-grid" aria-label="站内漫游">
+          <RouterLink
+            v-for="item in directory"
+            :key="item.to"
+            class="dir-item glass-chip spotlight"
+            :to="item.to"
+          >
+            <span class="dir-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="item.icon" />
+              </svg>
+            </span>
+            <span class="dir-copy">
+              <span class="dir-name">{{ item.name }}</span>
+              <span class="dir-desc">{{ item.desc }}</span>
+            </span>
+            <span class="dir-arrow" aria-hidden="true">→</span>
+          </RouterLink>
+        </nav>
+      </section>
+
+      <!-- 技术架构与约定 -->
       <section class="card glass enter" style="--d: 0.28s">
-        <h2 class="card-title">技术栈</h2>
+        <h2 class="card-title">技术架构与约定</h2>
         <div class="stack-chips">
           <span v-for="item in stack" :key="item" class="stack-chip">{{ item }}</span>
         </div>
         <p class="card-text">
-          全站跑在 Cloudflare 免费额度里：前端部署在 Pages，后端是一个 Worker 配 D1 数据库，
-          负责设备心跳、文章和留言的存取。
+          前端由 Vue 3 + Vite 构建并托管在 Cloudflare Pages；后端是一个零运行时依赖的 Cloudflare Worker 配 D1 数据库，负责设备心跳、博客文章、情侣动态、行程手记与留言存取。
+        </p>
+        <p class="card-text">
+          全站不接入第三方统计脚本或广告，年度回忆册支持生成独立离线页面长期留存，属于我们的生活只留在自己的手里。
         </p>
       </section>
 
@@ -100,7 +137,7 @@ const profiles = computed(() => [
 }
 
 .container {
-  width: min(680px, 100%);
+  width: min(720px, 100%);
   margin: 0 auto;
   flex: 1;
   display: grid;
@@ -121,7 +158,35 @@ const profiles = computed(() => [
 .about-sub {
   margin-top: 4px;
   font-size: 13.5px;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.status-strip {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12px;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.7);
 }
 
 .card {
@@ -133,7 +198,7 @@ const profiles = computed(() => [
 .card-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-dim);
+  color: rgba(255, 255, 255, 0.72);
   letter-spacing: 0.08em;
 }
 
@@ -145,7 +210,7 @@ const profiles = computed(() => [
 
 .us-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -154,22 +219,18 @@ const profiles = computed(() => [
   justify-items: center;
   gap: 8px;
   padding: 20px 16px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
   transition:
-    background 0.25s var(--ease-spring),
+    border-color 0.25s,
     transform 0.25s var(--ease-spring);
 }
 
-.us-card:hover {
-  background: var(--glass-hover);
-  transform: translateY(-3px);
-}
-
-.us-card:focus-visible {
-  background: var(--glass-hover);
-  transform: translateY(-3px);
+.us-card:hover,
+.us-card:focus-visible,
+.dir-item:hover,
+.dir-item:focus-visible {
+  border-color: rgba(255, 255, 255, 0.24);
+  transform: translateY(-2px);
 }
 
 .us-avatar {
@@ -203,43 +264,119 @@ const profiles = computed(() => [
 }
 
 .us-name {
-  font-size: 15px;
+  font-size: 15.5px;
+  font-weight: 600;
   color: var(--text-strong);
+}
+
+.us-quote {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-normal);
+  text-wrap: balance;
 }
 
 .us-go {
   font-size: 12.5px;
-  color: var(--text-dim);
+  color: var(--accent-soft);
   transition: color 0.2s;
 }
 
-.us-card:hover .us-go {
-  color: var(--accent);
+.dir-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dir-item {
+  min-height: 62px;
+  min-width: 0;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition:
+    border-color 0.25s,
+    transform 0.25s var(--ease-spring);
+}
+
+.dir-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.dir-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(129, 140, 248, 0.14);
+  color: var(--accent-soft);
+}
+
+.dir-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.dir-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dir-desc {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+  overflow-wrap: anywhere;
+}
+
+.dir-arrow {
+  color: rgba(255, 255, 255, 0.6);
+  transition: transform 0.25s var(--ease-spring), color 0.2s;
+}
+
+.dir-item:hover .dir-arrow,
+.dir-item:focus-visible .dir-arrow {
+  transform: translateX(3px);
+  color: var(--text-strong);
 }
 
 .stack-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .stack-chip {
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
   color: var(--text-normal);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 @media (max-width: 560px) {
   .card {
-    padding-left: 18px;
-    padding-right: 18px;
+    padding: 20px 18px;
   }
 
-  .us-grid {
+  .us-grid,
+  .dir-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .us-card,
+  .dir-item,
+  .dir-arrow {
+    transform: none;
+    transition: none;
   }
 }
 </style>
