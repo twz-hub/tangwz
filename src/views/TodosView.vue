@@ -19,6 +19,144 @@ const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 const ORDER_KEY = 'tangwz:todos-order'
 const REMINDERS_KEY = 'tangwz:todo-reminders'
+const HABITS_KEY = 'tangwz:habit-checkins'
+
+interface HabitItem {
+  id: string
+  name: string
+  dates: string[]
+}
+
+const DEFAULT_HABITS: string[] = ['早睡', '喝水', '运动', '阅读']
+
+function formatLocalDateKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function loadHabits(): HabitItem[] {
+  try {
+    const raw = safeStorage.get(HABITS_KEY)
+    if (raw === null) {
+      return DEFAULT_HABITS.map((name, idx) => ({
+        id: `starter-${idx + 1}`,
+        name,
+        dates: [],
+      }))
+    }
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is HabitItem =>
+        Boolean(item)
+        && typeof item === 'object'
+        && typeof item.id === 'string'
+        && typeof item.name === 'string'
+        && Array.isArray(item.dates),
+      )
+      .map((item) => ({
+        id: item.id,
+        name: item.name.trim().slice(0, 20),
+        dates: Array.from(new Set(item.dates.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort(),
+      }))
+      .filter((item) => item.name.length > 0)
+  } catch {
+    return DEFAULT_HABITS.map((name, idx) => ({
+      id: `starter-${idx + 1}`,
+      name,
+      dates: [],
+    }))
+  }
+}
+
+const habits = ref<HabitItem[]>(loadHabits())
+const newHabitName = ref('')
+
+function saveHabits(): void {
+  safeStorage.set(HABITS_KEY, JSON.stringify(habits.value))
+}
+
+const todayDateKey = computed(() => formatLocalDateKey(new Date(nowMs.value)))
+
+const habitLast7Days = computed(() => {
+  const base = new Date(nowMs.value)
+  const days: Array<{ key: string; label: string; isToday: boolean }> = []
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset)
+    const key = formatLocalDateKey(d)
+    days.push({
+      key,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      isToday: offset === 0,
+    })
+  }
+  return days
+})
+
+const habitDoneToday = computed(() =>
+  habits.value.filter((h) => h.dates.includes(todayDateKey.value)).length,
+)
+
+function isHabitCheckedToday(habit: HabitItem): boolean {
+  return habit.dates.includes(todayDateKey.value)
+}
+
+function getHabitStreak(habit: HabitItem): number {
+  if (!habit.dates.length) return 0
+  const dateSet = new Set(habit.dates)
+  const base = new Date(nowMs.value)
+  let cursor = new Date(base.getFullYear(), base.getMonth(), base.getDate())
+  if (!dateSet.has(formatLocalDateKey(cursor))) {
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1)
+    if (!dateSet.has(formatLocalDateKey(cursor))) return 0
+  }
+  let streak = 0
+  while (dateSet.has(formatLocalDateKey(cursor))) {
+    streak++
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1)
+  }
+  return streak
+}
+
+function toggleHabitToday(id: string): void {
+  const today = todayDateKey.value
+  habits.value = habits.value.map((habit) => {
+    if (habit.id !== id) return habit
+    const exists = habit.dates.includes(today)
+    const dates = exists
+      ? habit.dates.filter((d) => d !== today)
+      : [...habit.dates, today].sort()
+    return { ...habit, dates }
+  })
+  saveHabits()
+}
+
+function addHabit(): void {
+  const name = newHabitName.value.trim().slice(0, 20)
+  if (!name) return
+  habits.value = [
+    ...habits.value,
+    {
+      id: `habit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      dates: [],
+    },
+  ]
+  newHabitName.value = ''
+  saveHabits()
+}
+
+function onHabitEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  addHabit()
+}
+
+function removeHabit(id: string): void {
+  habits.value = habits.value.filter((h) => h.id !== id)
+  saveHabits()
+}
 
 type TodoPriority = 'normal' | 'medium' | 'high'
 interface TodoReminder {
@@ -738,6 +876,75 @@ function authorName(key: string): string {
           </ul>
         </section>
 
+        <!-- 习惯打卡 -->
+        <section class="group glass enter habit-panel" style="--d: 0.31s" aria-label="习惯打卡">
+          <div class="group-head">
+            <h2 class="group-title">习惯打卡</h2>
+            <span class="habit-progress-badge glass-chip">{{ habitDoneToday }} / {{ habits.length }} 已打卡</span>
+          </div>
+          <div class="form-row habit-composer">
+            <input
+              v-model="newHabitName"
+              class="field"
+              maxlength="20"
+              aria-label="新增每日习惯"
+              placeholder="新增每日习惯，如：冥想、背单词"
+              @keydown.enter="onHabitEnter"
+            />
+            <button class="btn primary" type="button" :disabled="!newHabitName.trim()" @click="addHabit">添加</button>
+          </div>
+          <EmptyState v-if="!habits.length" text="还没有习惯，添加一个开始每日打卡吧" />
+          <ul v-else class="habit-list">
+            <li
+              v-for="habit in habits"
+              :key="habit.id"
+              class="habit-item"
+              :class="{ 'is-checked': isHabitCheckedToday(habit) }"
+            >
+              <button
+                class="check-btn"
+                type="button"
+                :aria-label="isHabitCheckedToday(habit) ? `取消今日打卡：${habit.name}` : `今日打卡：${habit.name}`"
+                :aria-pressed="isHabitCheckedToday(habit)"
+                @click="toggleHabitToday(habit.id)"
+              >
+                <span class="check-dot" :class="{ checked: isHabitCheckedToday(habit) }">
+                  {{ isHabitCheckedToday(habit) ? '✓' : '' }}
+                </span>
+              </button>
+              <div class="habit-main">
+                <div class="habit-title-row">
+                  <span class="habit-name">{{ habit.name }}</span>
+                  <div class="habit-metrics">
+                    <span class="habit-metric">连续 {{ getHabitStreak(habit) }} 天</span>
+                    <span class="habit-metric">累计 {{ habit.dates.length }} 次</span>
+                  </div>
+                </div>
+                <div class="habit-dots" :aria-label="`${habit.name} 最近7天打卡记录`">
+                  <span
+                    v-for="day in habitLast7Days"
+                    :key="day.key"
+                    class="habit-day-dot"
+                    :class="{
+                      'is-done': habit.dates.includes(day.key),
+                      'is-today': day.isToday,
+                    }"
+                    :title="`${day.label} ${habit.dates.includes(day.key) ? '已打卡' : '未打卡'}`"
+                  />
+                </div>
+              </div>
+              <button
+                class="mini danger"
+                type="button"
+                :aria-label="`删除习惯：${habit.name}`"
+                @click="removeHabit(habit.id)"
+              >
+                删除
+              </button>
+            </li>
+          </ul>
+        </section>
+
         <PageFooter class="enter" style="--d: 0.34s" />
       </template>
     </main>
@@ -1200,4 +1407,95 @@ function authorName(key: string): string {
   .progress-fill, .check-dot { transition: none; animation: none; }
 }
 .todo-item[draggable="true"]{cursor:grab}.todo-item.is-dragging{opacity:.45}.todo-item.is-drag-over{outline:1px dashed rgba(255,255,255,.45)}
+
+.habit-progress-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.habit-composer {
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
+.habit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.habit-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.habit-item.is-checked {
+  background: rgba(99, 102, 241, 0.1);
+  border-color: rgba(165, 180, 252, 0.24);
+}
+
+.habit-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.habit-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.habit-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.habit-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.habit-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.habit-day-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.habit-day-dot.is-done {
+  background: linear-gradient(135deg, #a5b4fc, #f472b6);
+  border-color: rgba(244, 114, 182, 0.6);
+}
+
+.habit-day-dot.is-today {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+}
 </style>

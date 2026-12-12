@@ -158,3 +158,32 @@
 @media (prefers-reduced-motion: reduce) {
   .travel-page *, .travel-page *::before, .travel-page *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+.travel-budget { padding: 20px 0; border-bottom: 1px solid var(--tb2); }
+.travel-budget-body { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
+.travel-budget-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.travel-budget-stat { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--tb); background: rgba(255, 255, 255, 0.04); }
+.travel-budget-stat span { font-size: 12px; color: #b9d0c4; }
+.travel-budget-stat strong { font-size: 16px; font-weight: 600; color: #fff; }
+.travel-budget-stat.is-ok strong { color: #8be0c4; }
+.travel-budget-stat.is-over strong { color: #fda4af; }
+.travel-budget-meter { display: flex; flex-direction: column; gap: 6px; }
+.travel-budget-meter-head { display: flex; justify-content: space-between; font-size: 12px; color: #b9d0c4; }
+.travel-budget-meter .travel-progress { width: 100%; }
+.travel-budget-meter .travel-progress span.is-over { background: linear-gradient(90deg, #e11d48, #fda4af); }
+.travel-budget-bars { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--tb2); background: rgba(255, 255, 255, 0.03); }
+.travel-budget-bar-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
+.travel-budget-cat { color: #d5ebe0; }
+.travel-budget-bar-track { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.travel-budget-bar-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #55a88b, #8be0c4); }
+.travel-budget-bar-val { color: #b9d0c4; white-space: nowrap; }
+.travel-budget-form { display: flex; flex-direction: column; gap: 10px; }
+.travel-budget-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.travel-budget-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(190, 226, 210, 0.12); background: rgba(255, 255, 255, 0.04); flex-wrap: wrap; }
+.travel-budget-item-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.travel-budget-item-info strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.travel-budget-item-info small { color: #b9d0c4; font-size: 12px; }
+.travel-budget-item-amounts { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #d5ebe0; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .travel-budget-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

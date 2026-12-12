@@ -103,16 +103,71 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const refreshing = ref(false)
 const filterQuery = ref('')
+const selectedAuthor = ref<string | null>(null)
 const sortOrder = ref<'newest' | 'oldest'>('newest')
 const composerInput = ref<HTMLTextAreaElement | null>(null)
+const wallSection = ref<HTMLElement | null>(null)
+
+interface AvatarWallAuthor {
+  nickname: string
+  count: number
+  latestAt: number
+  latestContent: string
+  tone: string
+  initial: string
+}
+
+const avatarWallAuthors = computed<AvatarWallAuthor[]>(() => {
+  const map = new Map<string, AvatarWallAuthor>()
+  for (const m of messages.value) {
+    const name = m.nickname.trim() || '匿名'
+    const existing = map.get(name)
+    if (!existing) {
+      map.set(name, {
+        nickname: name,
+        count: 1,
+        latestAt: m.created_at,
+        latestContent: m.content,
+        tone: avatarTone(name),
+        initial: avatarInitial(name),
+      })
+    } else {
+      existing.count += 1
+      if (m.created_at > existing.latestAt) {
+        existing.latestAt = m.created_at
+        existing.latestContent = m.content
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.latestAt - a.latestAt)
+})
+
+function toggleAuthorFilter(author: string): void {
+  if (selectedAuthor.value === author) {
+    selectedAuthor.value = null
+    return
+  }
+  selectedAuthor.value = author
+  wallSection.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
+function clearAllFilters(): void {
+  filterQuery.value = ''
+  selectedAuthor.value = null
+}
 
 const filteredMessages = computed(() => {
   const q = filterQuery.value.trim().toLowerCase()
-  const base = !q
-    ? messages.value
-    : messages.value.filter((m) =>
-        m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
-      )
+  const author = selectedAuthor.value
+  let base = messages.value
+  if (author) {
+    base = base.filter((m) => (m.nickname.trim() || '匿名') === author)
+  }
+  if (q) {
+    base = base.filter((m) =>
+      m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
+    )
+  }
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
 
@@ -288,8 +343,54 @@ function timeAgo(ts: number): string {
         <p v-if="composerSuccess" class="success" role="status">{{ composerSuccess }}</p>
       </section>
 
+      <!-- 留言头像墙 -->
+      <section
+        v-if="!loading && avatarWallAuthors.length > 0"
+        v-reveal
+        class="avatar-wall glass"
+        aria-label="留言头像墙"
+      >
+        <div class="wall-title">
+          <h2>留言头像墙</h2>
+          <div class="wall-actions">
+            <button
+              v-if="selectedAuthor"
+              class="glass-chip author-filter-chip"
+              type="button"
+              @click="selectedAuthor = null"
+            >
+              <span>筛选：{{ selectedAuthor }}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+            <span class="count">{{ avatarWallAuthors.length }} 位访客</span>
+          </div>
+        </div>
+        <div class="avatar-wall-grid" role="group" aria-label="按访客筛选留言">
+          <button
+            v-for="author in avatarWallAuthors"
+            :key="author.nickname"
+            type="button"
+            class="avatar-wall-item"
+            :class="{ 'is-active': selectedAuthor === author.nickname }"
+            :aria-pressed="selectedAuthor === author.nickname"
+            :title="`${author.nickname} · ${author.count} 条留言 · 最近 ${timeAgo(author.latestAt)}`"
+            :aria-label="`筛选 ${author.nickname} 的 ${author.count} 条留言`"
+            @click="toggleAuthorFilter(author.nickname)"
+          >
+            <span class="wall-squircle" :style="{ background: author.tone }" aria-hidden="true">
+              {{ author.initial }}
+            </span>
+            <span v-if="author.count > 1" class="wall-count" aria-hidden="true">{{ author.count }}</span>
+            <span class="wall-tooltip" role="tooltip">
+              <strong>{{ author.nickname }}</strong>
+              <span>{{ author.count }} 条 · {{ timeAgo(author.latestAt) }}</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
       <!-- 留言墙 -->
-      <section v-reveal class="wall glass" :aria-busy="refreshing">
+      <section ref="wallSection" v-reveal class="wall glass" :aria-busy="refreshing">
         <div class="wall-title">
           <h2>最近留言</h2>
           <div class="wall-actions">
@@ -344,7 +445,7 @@ function timeAgo(ts: number): string {
         <EmptyState v-if="!loading && !loadFailed && messages.length === 0" text="还没有留言，来做第一个吧" />
         <div v-else-if="!loading && messages.length > 0 && filteredMessages.length === 0" class="empty">
           没有找到匹配的留言。
-          <button class="retry-btn" type="button" @click="filterQuery = ''">清除筛选</button>
+          <button class="retry-btn" type="button" @click="clearAllFilters">清除筛选</button>
         </div>
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">
@@ -783,4 +884,117 @@ textarea.field { resize: vertical; line-height: 1.7; }
 .reaction-btn.is-reacted{border-color:rgba(129,140,248,.55);background:rgba(99,102,241,.22);color:var(--text-strong)}
 .reaction-btn:focus-visible,.pin-btn:focus-visible,.reply-btn:focus-visible,.sort-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .reaction-count{font-size:11.5px;font-variant-numeric:tabular-nums}
+
+.avatar-wall {
+  padding: 20px 24px;
+  display: grid;
+  gap: 14px;
+}
+
+.avatar-wall-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.avatar-wall-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), border-color 0.2s, box-shadow 0.2s;
+}
+
+.avatar-wall-item:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.avatar-wall-item.is-active {
+  border-color: rgba(244, 114, 182, 0.7);
+  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.24);
+}
+
+.avatar-wall-item:focus-visible,
+.author-filter-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wall-squircle {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.wall-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: var(--text-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.wall-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-strong);
+  font-size: 11.5px;
+  white-space: nowrap;
+  display: grid;
+  gap: 1px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 10;
+  transition: opacity 0.16s, transform 0.16s;
+}
+
+.wall-tooltip span {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.avatar-wall-item:hover .wall-tooltip,
+.avatar-wall-item:focus-visible .wall-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.author-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text-strong);
+  cursor: pointer;
+}
 </style>

@@ -13,6 +13,7 @@ import {
   buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
   yearbookSourceLabels, type YearbookRecord, type YearbookSource,
 } from '@/lib/yearbook'
+import { computeDaysTogether, downloadYearbookPoster } from '@/utils/yearbookExport'
 
 interface BookState { entries: JournalSummary[]; offset: number; hasMore: boolean; loaded: boolean; loading: boolean; error: string; retryMore: boolean }
 interface Candidate {
@@ -72,6 +73,7 @@ const notice = ref('')
 const printFrame = ref<HTMLIFrameElement>()
 const printDocument = ref('')
 const printing = ref(false)
+const exportingPoster = ref(false)
 let alive = true
 let session = 0
 let dataRevision = 0
@@ -540,6 +542,62 @@ async function printReady(): Promise<void> {
   } finally { if (revision === previewRevision) printing.value = false }
 }
 
+async function exportPoster() {
+  if (exportingPoster.value || !yearValid.value) return
+  exportingPoster.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const prefix = `${year.value}-`
+    const counts = { diary: 0, daily: 0, album: 0, moment: 0 }
+    let totalPhotos = 0
+    const months = new Set<string>()
+    for (const book of books) {
+      for (const entry of bookStates.value[book].entries) {
+        if (!entry.entry_date.startsWith(prefix)) continue
+        counts[book] += 1
+        totalPhotos += entry.photo_count || 0
+        months.add(entry.entry_date.slice(0, 7))
+      }
+    }
+    for (const item of moments.value) {
+      const d = localDate(item.created_at)
+      if (!d.startsWith(prefix)) continue
+      counts.moment += 1
+      totalPhotos += item.images.length
+      months.add(d.slice(0, 7))
+    }
+    const yearCandidates = candidates.value.filter((c) => c.date.startsWith(prefix))
+    const firstRecord = previewRecords.value[0]
+    const firstCandidate = yearCandidates[0]
+    const highlight = firstRecord
+      ? { title: firstRecord.title, date: firstRecord.date, excerpt: firstRecord.content }
+      : firstCandidate
+        ? { title: firstCandidate.title, date: firstCandidate.date, excerpt: firstCandidate.excerpt }
+        : null
+
+    await downloadYearbookPoster({
+      year: year.value,
+      title: title.value.trim() || `${year.value} 年度回忆册`,
+      names: [names.value[0]!, names.value[1]!],
+      daysTogether: computeDaysTogether(profile.value?.anniversary),
+      stats: {
+        ...counts,
+        totalEntries: counts.diary + counts.daily + counts.album + counts.moment,
+        totalPhotos,
+        activeMonths: months.size,
+      },
+      highlight,
+      quote: profile.value?.quotes || undefined,
+    })
+    if (alive) notice.value = `已导出 PNG（tangwz-yearbook-${year.value}.png）`
+  } catch (err) {
+    if (alive) error.value = err instanceof Error ? err.message : '导出年鉴海报失败，请稍后重试。'
+  } finally {
+    if (alive) exportingPoster.value = false
+  }
+}
+
 watch(year, () => { clearSelection(); title.value = `${year.value || ''} 年度回忆册` })
 watch(title, () => { clearPreview(); notice.value = '' })
 onMounted(() => { if (token.value) void login(token.value) })
@@ -690,7 +748,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
             <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>

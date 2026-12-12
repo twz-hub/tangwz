@@ -43,6 +43,10 @@ function fixture(api = {}) {
         remove: key => storage.delete(key),
       },
     },
+    '@/utils/yearbookExport': {
+      computeDaysTogether: () => 0,
+      downloadYearbookPoster: async () => {},
+    },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, URL, URLSearchParams, Blob, Date,
