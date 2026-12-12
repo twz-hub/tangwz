@@ -22,15 +22,19 @@ import {
   evaluateHubCardHealth,
   exportHubDataJson,
   filterAndSortHubCards,
+  HUB_DEFAULT_CARD_ORDER,
   HUB_LAYOUT_PRESETS,
   moveHubCardInOrder,
   normalizeProgressRing,
   reorderHubCards,
+  resetHubCardOrder,
+  resolveCardTrendDirection,
   togglePinnedHubCard,
   type HubCardCategory,
   type HubDataMetricCard,
   type HubDataSnapshotInput,
   type HubDataSummaryReport,
+  type HubDensityMode,
   type HubLayoutPreset,
   type HubViewMode,
 } from '@/lib/hubDataCards'
@@ -46,15 +50,9 @@ const VIEW_MODE_STORAGE_KEY = 'tangwz:hub-view-mode'
 const PRESET_STORAGE_KEY = 'tangwz:hub-layout-preset'
 const ORDER_STORAGE_KEY = 'tangwz:hub-card-order'
 const PREV_SNAPSHOT_STORAGE_KEY = 'tangwz:hub-prev-snapshot'
+const DENSITY_STORAGE_KEY = 'tangwz:hub-density'
 
-const DEFAULT_CARD_ORDER: HubDataMetricCard['id'][] = [
-  'days',
-  'posts',
-  'guestbook',
-  'couple',
-  'devices',
-  'habits',
-]
+const DEFAULT_CARD_ORDER: HubDataMetricCard['id'][] = [...HUB_DEFAULT_CARD_ORDER]
 
 const router = useRouter()
 const loading = ref(true)
@@ -64,6 +62,7 @@ const pinnedIds = ref<string[]>([])
 const customOrder = ref<HubDataMetricCard['id'][]>([...DEFAULT_CARD_ORDER])
 const previousReport = ref<HubDataSummaryReport | null>(null)
 const viewMode = ref<HubViewMode>('detailed')
+const densityMode = ref<HubDensityMode>('cozy')
 const copiedMd = ref(false)
 const copiedJson = ref(false)
 
@@ -154,6 +153,10 @@ onMounted(() => {
   if (savedMode === 'compact' || savedMode === 'detailed') {
     viewMode.value = savedMode
   }
+  const savedDensity = safeStorage.get(DENSITY_STORAGE_KEY)
+  if (savedDensity === 'cozy' || savedDensity === 'dense') {
+    densityMode.value = savedDensity
+  }
   const savedPreset = safeStorage.get(PRESET_STORAGE_KEY)
   if (HUB_LAYOUT_PRESETS.some((p) => p.id === savedPreset)) {
     activePreset.value = savedPreset as HubLayoutPreset
@@ -208,6 +211,31 @@ const currentPresetLabel = computed(
 function toggleViewMode() {
   viewMode.value = viewMode.value === 'detailed' ? 'compact' : 'detailed'
   safeStorage.set(VIEW_MODE_STORAGE_KEY, viewMode.value)
+}
+
+function toggleDensityMode() {
+  densityMode.value = densityMode.value === 'cozy' ? 'dense' : 'cozy'
+  safeStorage.set(DENSITY_STORAGE_KEY, densityMode.value)
+}
+
+const hasCustomArrangement = computed(
+  () =>
+    pinnedIds.value.length > 0 ||
+    customOrder.value.some((id, idx) => id !== DEFAULT_CARD_ORDER[idx]),
+)
+
+function resetCardArrangement() {
+  pinnedIds.value = []
+  customOrder.value = resetHubCardOrder()
+  safeStorage.set(PIN_STORAGE_KEY, JSON.stringify([]))
+  safeStorage.set(ORDER_STORAGE_KEY, JSON.stringify(customOrder.value))
+}
+
+function trendArrow(card: HubDataMetricCard): string {
+  const dir = resolveCardTrendDirection(card)
+  if (dir === 'up') return '↑'
+  if (dir === 'down') return '↓'
+  return '→'
 }
 
 async function copyPulseMarkdown() {
@@ -306,6 +334,23 @@ async function copyPulseJson() {
         <button
           type="button"
           class="glass-chip hub-refresh-btn"
+          title="切换卡片密度"
+          @click="toggleDensityMode"
+        >
+          {{ densityMode === 'dense' ? '密度：高' : '密度：舒' }}
+        </button>
+        <button
+          v-if="hasCustomArrangement"
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          title="恢复默认排序与置顶"
+          @click="resetCardArrangement"
+        >
+          重置排序
+        </button>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
           @click="copyPulseMarkdown"
         >
           {{ copiedMd ? '已复制摘要' : '复制摘要' }}
@@ -353,7 +398,10 @@ async function copyPulseJson() {
       </div>
     </div>
 
-    <div class="hub-data-grid" :class="{ 'is-compact': viewMode === 'compact' }">
+    <div
+      class="hub-data-grid"
+      :class="{ 'is-compact': viewMode === 'compact', 'is-dense': densityMode === 'dense' }"
+    >
       <div
         v-for="card in visibleCards"
         :key="card.id"
@@ -428,7 +476,13 @@ async function copyPulseJson() {
         </div>
         <div v-if="viewMode === 'detailed'" class="metric-foot">
           <span class="metric-sub">{{ card.subtext }}</span>
-          <span v-if="card.trendDelta" class="metric-delta">{{ card.trendDelta }}</span>
+          <span
+            v-if="card.trendDelta"
+            class="metric-delta"
+            :data-trend="resolveCardTrendDirection(card)"
+          >
+            {{ trendArrow(card) }} {{ card.trendDelta }}
+          </span>
         </div>
       </div>
     </div>
@@ -524,6 +578,16 @@ async function copyPulseJson() {
 
 .hub-data-grid.is-compact .hub-metric-card {
   padding: 10px 12px;
+}
+
+.hub-data-grid.is-dense {
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 7px;
+}
+
+.hub-data-grid.is-dense .hub-metric-card {
+  padding: 9px 11px;
+  gap: 3px;
 }
 
 .hub-vitality-badge {
@@ -762,5 +826,13 @@ async function copyPulseJson() {
   color: rgba(165, 180, 252, 0.85);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.metric-delta[data-trend='up'] {
+  color: #a7f3d0;
+}
+
+.metric-delta[data-trend='down'] {
+  color: #fde68a;
 }
 </style>

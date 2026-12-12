@@ -15,6 +15,8 @@ export type YearbookColorMode = 'warm' | 'ink-saving' | 'high-contrast'
 export type YearbookPhotoLayout = 'grid-2' | 'single-large' | 'text-only'
 export type YearbookCoverStyle = 'classic-frame' | 'minimal' | 'editorial'
 export type YearbookColumnLayout = 'single' | 'two-column'
+export type YearbookTypographyTheme = 'serif' | 'sans' | 'editorial-mono'
+export type YearbookBindingStyle = 'saddle-stitch' | 'perfect-bound' | 'loose-leaf'
 export type YearbookPrintThemePresetId =
   | 'classic-warm'
   | 'pure-ink-saving'
@@ -83,6 +85,8 @@ export interface YearbookPrintConfig {
   pageBreakPerMemory: boolean
   coverStyle: YearbookCoverStyle
   columnLayout: YearbookColumnLayout
+  typographyTheme?: YearbookTypographyTheme
+  bindingStyle?: YearbookBindingStyle
   includeBleedMarks: boolean
   headerFooterNote?: string
 }
@@ -125,6 +129,8 @@ export const DEFAULT_YEARBOOK_PRINT_CONFIG: YearbookPrintConfig = {
   pageBreakPerMemory: false,
   coverStyle: 'classic-frame',
   columnLayout: 'single',
+  typographyTheme: 'serif',
+  bindingStyle: 'saddle-stitch',
   includeBleedMarks: false,
   headerFooterNote: '',
 }
@@ -194,6 +200,14 @@ export function normalizeYearbookPrintConfig(
       : 'classic-frame'
   const columnLayout: YearbookColumnLayout =
     base.columnLayout === 'two-column' ? 'two-column' : 'single'
+  const typographyTheme: YearbookTypographyTheme =
+    base.typographyTheme === 'sans' || base.typographyTheme === 'editorial-mono'
+      ? base.typographyTheme
+      : 'serif'
+  const bindingStyle: YearbookBindingStyle =
+    base.bindingStyle === 'perfect-bound' || base.bindingStyle === 'loose-leaf'
+      ? base.bindingStyle
+      : 'saddle-stitch'
 
   return {
     paperSize,
@@ -209,6 +223,8 @@ export function normalizeYearbookPrintConfig(
     pageBreakPerMemory: Boolean(base.pageBreakPerMemory),
     coverStyle,
     columnLayout,
+    typographyTheme,
+    bindingStyle,
     includeBleedMarks: Boolean(base.includeBleedMarks),
     headerFooterNote: (base.headerFooterNote ?? '').trim().slice(0, 80),
   }
@@ -695,7 +711,7 @@ export function buildYearbookColophonInfo(
     authorsLine,
     dedication,
     specSummary,
-    editionLabel: `PRINT STUDIO V5 · ${options.year} 典藏印本`,
+    editionLabel: `PRINT STUDIO V6 · ${options.year} 典藏印本`,
   }
 }
 
@@ -759,5 +775,67 @@ export function buildYearbookPrintIndexSummary(
     startPage: toc[0].estimatedPage,
     endPage: toc[toc.length - 1].estimatedPage,
     lines,
+  }
+}
+
+export interface YearbookPaginationPlan {
+  totalPages: number
+  coverPages: number
+  tocPages: number
+  contentPages: number
+  colophonPages: number
+  bindingStyle: YearbookBindingStyle
+  bindingLabel: string
+  recommendedSpineMm: number
+  typographyTheme: YearbookTypographyTheme
+  typographyLabel: string
+  pageBreakSummary: string
+}
+
+const TYPOGRAPHY_LABELS: Record<YearbookTypographyTheme, string> = {
+  serif: '典藏宋体',
+  sans: '现代黑体',
+  'editorial-mono': '刊物等宽混排',
+}
+
+const BINDING_LABELS: Record<YearbookBindingStyle, string> = {
+  'saddle-stitch': '骑马钉装订',
+  'perfect-bound': '无线胶装',
+  'loose-leaf': '活页打孔',
+}
+
+export function buildYearbookPaginationPlan(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPaginationPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const { estimate } = auditYearbookPrintReadiness(records, cfg)
+  const coverPages = cfg.includeCover ? 1 : 0
+  const tocPages = cfg.includeToc && records.length > 0 ? 1 : 0
+  const colophonPages = cfg.includeSignatureLine ? 1 : 0
+  const contentPages = Math.max(0, estimate.estimatedPages - coverPages - tocPages)
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const typographyTheme = cfg.typographyTheme ?? 'serif'
+  const recommendedSpineMm =
+    bindingStyle === 'perfect-bound'
+      ? Math.max(2, Number((estimate.duplexSheets * 0.12).toFixed(1)))
+      : 0
+
+  const pageBreakSummary = cfg.pageBreakPerMemory
+    ? `每篇独立成页 · 正文 ${contentPages} 页`
+    : `连续流式排版 · 正文 ${contentPages} 页`
+
+  return {
+    totalPages: estimate.estimatedPages,
+    coverPages,
+    tocPages,
+    contentPages,
+    colophonPages,
+    bindingStyle,
+    bindingLabel: BINDING_LABELS[bindingStyle],
+    recommendedSpineMm,
+    typographyTheme,
+    typographyLabel: TYPOGRAPHY_LABELS[typographyTheme],
+    pageBreakSummary,
   }
 }

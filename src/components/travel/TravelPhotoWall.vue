@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getPlace, type Place, type PlaceSummary } from '@/lib/couple-travel'
 import { safeStorage } from '@/utils'
 import {
+  applyBatchTagsToPhotos,
   applyTravelPhotoCaptionTemplate,
   buildTravelPhotoCollections,
   buildTravelPhotoExportManifest,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
+  clusterTravelPhotosByProximity,
   computeTravelPhotoCollageLayout,
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
@@ -65,9 +67,11 @@ const onlyCaptioned = ref(false)
 const activeCollectionId = ref<string>('all')
 const searchQuery = ref('')
 const sortMode = ref<'newest' | 'oldest' | 'city' | 'place' | 'caption'>('newest')
-const layoutMode = ref<'grid' | 'polaroid' | 'city' | 'timeline' | 'collage' | 'story'>('grid')
+const layoutMode = ref<'grid' | 'polaroid' | 'city' | 'timeline' | 'collage' | 'story' | 'cluster'>('grid')
 const batchMode = ref(false)
 const selectedKeys = ref<string[]>([])
+const batchTagInput = ref('')
+const customTagsMap = ref<Record<string, string[]>>({})
 
 function loadFavoritedIds(): string[] {
   try {
@@ -139,9 +143,24 @@ const cachedPlacesList = computed<Place[]>(() => {
   return list
 })
 
-const allWallPhotos = computed<TravelWallPhotoItem[]>(() =>
-  extractTravelWallPhotos(cachedPlacesList.value),
-)
+const allWallPhotos = computed<TravelWallPhotoItem[]>(() => {
+  const base = extractTravelWallPhotos(cachedPlacesList.value)
+  const extraMap = customTagsMap.value
+  if (!Object.keys(extraMap).length) return base
+  return base.map((item) => {
+    const extra = extraMap[makePhotoUniqueKey(item)]
+    if (!extra?.length) return item
+    const merged = [...item.tags]
+    const seen = new Set(merged.map((t) => t.toLowerCase()))
+    for (const tag of extra) {
+      if (!seen.has(tag.toLowerCase())) {
+        seen.add(tag.toLowerCase())
+        merged.push(tag)
+      }
+    }
+    return { ...item, tags: merged }
+  })
+})
 
 const stats = computed(() =>
   summarizeTravelPhotoWall(allWallPhotos.value, props.places),
@@ -197,6 +216,13 @@ const collageCells = computed(() =>
   computeTravelPhotoCollageLayout(filteredPhotos.value, favoritedSet.value),
 )
 
+const photoClusters = computed(() =>
+  clusterTravelPhotosByProximity(filteredPhotos.value, {
+    maxGapDays: 3,
+    favoritedIds: favoritedSet.value,
+  }),
+)
+
 const selectedKeySet = computed(() => new Set(selectedKeys.value))
 
 function toggleBatchSelect(photo: TravelWallPhotoItem): void {
@@ -227,6 +253,31 @@ function batchFavoriteSelected(): void {
   favoritedIds.value = next
   safeStorage.set(FAV_STORAGE_KEY, JSON.stringify(next))
   copyNotice.value = `已星标 ${selectedKeys.value.length} 张`
+  setTimeout(() => {
+    if (alive) copyNotice.value = ''
+  }, 2400)
+}
+
+function applyBatchTagToSelected(): void {
+  const rawTags = batchTagInput.value
+    .split(/[\s,，]+/)
+    .map((t) => t.trim().replace(/^#+/, ''))
+    .filter(Boolean)
+  if (!selectedKeys.value.length || !rawTags.length) return
+
+  const updated = applyBatchTagsToPhotos(allWallPhotos.value, selectedKeys.value, {
+    addTags: rawTags,
+  })
+  const nextMap: Record<string, string[]> = { ...customTagsMap.value }
+  for (const item of updated) {
+    const key = makePhotoUniqueKey(item)
+    if (selectedKeySet.value.has(key)) {
+      nextMap[key] = [...item.tags]
+    }
+  }
+  customTagsMap.value = nextMap
+  batchTagInput.value = ''
+  copyNotice.value = `已为 ${selectedKeys.value.length} 张添加标签`
   setTimeout(() => {
     if (alive) copyNotice.value = ''
   }, 2400)
@@ -565,12 +616,15 @@ onBeforeUnmount(() => {
         aria-label="旅行故事幻灯片"
         @keydown="handleStoryKeydown"
       >
-        <img
-          :src="currentStorySlide.photo.dataUrl"
-          :alt="currentStorySlide.caption"
-          class="tpw-story-img"
-          @click="handlePhotoClick(currentStorySlide.photo)"
-        />
+        <Transition name="tpw-story-fade" mode="out-in">
+          <img
+            :key="`${currentStorySlide.photo.placeId}-${currentStorySlide.photo.id}`"
+            :src="currentStorySlide.photo.dataUrl"
+            :alt="currentStorySlide.caption"
+            class="tpw-story-img"
+            @click="handlePhotoClick(currentStorySlide.photo)"
+          />
+        </Transition>
         <div class="tpw-story-meta">
           <div class="tpw-meta-line">
             <strong>{{ currentStorySlide.title }}</strong>
@@ -803,6 +857,14 @@ onBeforeUnmount(() => {
             >
               故事章节
             </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': layoutMode === 'cluster' }"
+              @click="layoutMode = 'cluster'"
+            >
+              行程聚类
+            </button>
           </div>
 
           <button v-if="hasActiveFilter" type="button" class="tpw-link" @click="resetFilters">
@@ -830,6 +892,22 @@ onBeforeUnmount(() => {
               <button type="button" class="tpw-pill" @click="selectAllFiltered">全选 ({{ filteredPhotos.length }})</button>
               <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="clearBatchSelection">清空</button>
               <button type="button" class="tpw-pill" :disabled="!selectedKeys.length" @click="batchFavoriteSelected">批量星标</button>
+              <input
+                v-model="batchTagInput"
+                type="text"
+                class="tpw-batch-tag-input"
+                placeholder="输入标签（空格分隔）"
+                aria-label="批量添加标签"
+                @keydown.enter.prevent="applyBatchTagToSelected"
+              />
+              <button
+                type="button"
+                class="tpw-pill"
+                :disabled="!selectedKeys.length || !batchTagInput.trim()"
+                @click="applyBatchTagToSelected"
+              >
+                批量加标签
+              </button>
             </template>
             <button type="button" class="tpw-pill" @click="copyShareBundle">
               复制分享包
@@ -969,6 +1047,73 @@ onBeforeUnmount(() => {
             <div class="tpw-grid">
               <figure
                 v-for="photo in chapter.photos"
+                :key="`${photo.placeId}-${photo.id}`"
+                class="tpw-item glass-chip"
+              >
+                <div class="tpw-img-wrap">
+                  <button
+                    type="button"
+                    class="tpw-img-btn"
+                    :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
+                    @click="batchMode ? toggleBatchSelect(photo) : handlePhotoClick(photo)"
+                  >
+                    <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                  </button>
+                  <button
+                    v-if="batchMode"
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': selectedKeySet.has(makePhotoUniqueKey(photo)) }"
+                    :aria-label="selectedKeySet.has(makePhotoUniqueKey(photo)) ? '取消选中' : '选中照片'"
+                    @click.stop="toggleBatchSelect(photo)"
+                  >
+                    {{ selectedKeySet.has(makePhotoUniqueKey(photo)) ? '✓' : '' }}
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                    :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                    @click.stop="handleToggleFavorite(photo)"
+                  >
+                    {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+                  </button>
+                </div>
+                <figcaption class="tpw-caption">
+                  <div class="tpw-meta-line">
+                    <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
+                      {{ photo.placeName }}
+                    </button>
+                    <time>{{ photo.visitedOn }}</time>
+                  </div>
+                  <p v-if="photo.caption" class="tpw-text">{{ photo.caption }}</p>
+                </figcaption>
+              </figure>
+            </div>
+          </article>
+        </div>
+
+        <!-- 七期新增：行程聚类视图 -->
+        <div v-else-if="layoutMode === 'cluster'" class="tpw-story-chapters" aria-label="行程聚类视图">
+          <article
+            v-for="cluster in photoClusters"
+            :key="cluster.id"
+            class="tpw-chapter-card glass-chip"
+          >
+            <header class="tpw-chapter-header">
+              <img :src="cluster.coverDataUrl" :alt="cluster.city" class="tpw-chapter-cover" loading="lazy" />
+              <div class="tpw-chapter-meta">
+                <strong>{{ cluster.city }} · {{ cluster.photoCount }} 张瞬间</strong>
+                <p class="tpw-sub">{{ cluster.startDate }} ~ {{ cluster.endDate }} · 涉及 {{ cluster.placeCount }} 处足迹</p>
+                <div v-if="cluster.tags.length" class="tpw-tags-row">
+                  <span v-for="t in cluster.tags" :key="t" class="tpw-badge">#{{ t }}</span>
+                </div>
+              </div>
+            </header>
+            <div class="tpw-grid">
+              <figure
+                v-for="photo in cluster.photos"
                 :key="`${photo.placeId}-${photo.id}`"
                 class="tpw-item glass-chip"
               >
@@ -1293,6 +1438,13 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .tpw-collage-grid .tpw-item.is-hero,
   .tpw-collage-grid .tpw-item.is-wide { grid-column: span 1; }
+}
+.tpw-story-fade-enter-active, .tpw-story-fade-leave-active { transition: opacity 0.22s ease, transform 0.22s ease; }
+.tpw-story-fade-enter-from { opacity: 0; transform: translateX(8px); }
+.tpw-story-fade-leave-to { opacity: 0; transform: translateX(-8px); }
+.tpw-batch-tag-input {
+  padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(13, 18, 42, 0.65); color: var(--text-strong); font-size: 0.76rem; width: 135px;
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

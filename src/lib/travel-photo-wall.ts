@@ -1055,3 +1055,153 @@ export function buildTravelPhotoShareBundle(
     manifest,
   }
 }
+
+export interface TravelPhotoCluster {
+  id: string
+  city: string
+  startDate: string
+  endDate: string
+  photoCount: number
+  placeCount: number
+  coverDataUrl: string
+  tags: string[]
+  photos: TravelWallPhotoItem[]
+}
+
+function parseIsoDayMs(dateStr: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateStr || '').trim())
+  if (!m) return null
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+}
+
+export function clusterTravelPhotosByProximity(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    maxGapDays?: number
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): TravelPhotoCluster[] {
+  if (!items.length) return []
+  const maxGapDays = Math.max(0, options.maxGapDays ?? 3)
+  const maxGapMs = maxGapDays * 86_400_000
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const sorted = [...items].sort(
+    (a, b) =>
+      a.city.localeCompare(b.city, 'zh-CN') ||
+      a.visitedOn.localeCompare(b.visitedOn) ||
+      a.placeId - b.placeId ||
+      a.photoIndex - b.photoIndex,
+  )
+
+  const rawGroups: TravelWallPhotoItem[][] = []
+  let currentGroup: TravelWallPhotoItem[] = []
+  let prevCity = ''
+  let prevMs: number | null = null
+
+  for (const item of sorted) {
+    const city = item.city || '未知城市'
+    const curMs = parseIsoDayMs(item.visitedOn)
+
+    if (!currentGroup.length) {
+      currentGroup = [item]
+      prevCity = city
+      prevMs = curMs
+      continue
+    }
+
+    const sameCity = city === prevCity
+    const withinGap =
+      curMs !== null && prevMs !== null
+        ? Math.abs(curMs - prevMs) <= maxGapMs
+        : item.visitedOn === currentGroup[currentGroup.length - 1]!.visitedOn
+
+    if (sameCity && withinGap) {
+      currentGroup.push(item)
+      if (curMs !== null) prevMs = curMs
+    } else {
+      rawGroups.push(currentGroup)
+      currentGroup = [item]
+      prevCity = city
+      prevMs = curMs
+    }
+  }
+  if (currentGroup.length) rawGroups.push(currentGroup)
+
+  const clusters: TravelPhotoCluster[] = rawGroups.map((group, idx) => {
+    const ordered = [...group].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const first = ordered[0]!
+    const cover =
+      ordered.find((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id)) ??
+      ordered.find((p) => Boolean(p.caption.trim())) ??
+      first
+    const dates = ordered.map((p) => p.visitedOn).filter(Boolean).sort()
+    const startDate = dates[0] ?? ''
+    const endDate = dates[dates.length - 1] ?? startDate
+    const placeIds = new Set(ordered.map((p) => p.placeId))
+    const tags = [...new Set(ordered.flatMap((p) => p.tags ?? []))].slice(0, 6)
+
+    return {
+      id: `cluster:${first.city}:${startDate || idx}`,
+      city: first.city,
+      startDate,
+      endDate,
+      photoCount: ordered.length,
+      placeCount: placeIds.size,
+      coverDataUrl: cover.dataUrl,
+      tags,
+      photos: ordered,
+    }
+  })
+
+  return clusters.sort(
+    (a, b) =>
+      b.endDate.localeCompare(a.endDate) ||
+      b.photoCount - a.photoCount ||
+      a.city.localeCompare(b.city, 'zh-CN'),
+  )
+}
+
+export function applyBatchTagsToPhotos(
+  items: readonly TravelWallPhotoItem[],
+  targetKeys: ReadonlySet<string> | readonly string[],
+  options: {
+    addTags?: readonly string[]
+    removeTags?: readonly string[]
+  } = {},
+): TravelWallPhotoItem[] {
+  const keySet = targetKeys instanceof Set ? targetKeys : new Set(targetKeys)
+  const toAdd = (options.addTags ?? [])
+    .map((t) => t.trim().replace(/^#+/, ''))
+    .filter(Boolean)
+  const toRemove = new Set(
+    (options.removeTags ?? [])
+      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
+      .filter(Boolean),
+  )
+
+  return items.map((item) => {
+    const uKey = makePhotoUniqueKey(item)
+    if (!keySet.has(uKey) && !keySet.has(item.id)) return item
+
+    const nextTags = (item.tags ?? []).filter((t) => !toRemove.has(t.toLowerCase()))
+    const seen = new Set(nextTags.map((t) => t.toLowerCase()))
+    for (const tag of toAdd) {
+      const lower = tag.toLowerCase()
+      if (!seen.has(lower)) {
+        seen.add(lower)
+        nextTags.push(tag)
+      }
+    }
+
+    return {
+      ...item,
+      tags: nextTags,
+    }
+  })
+}

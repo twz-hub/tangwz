@@ -6,16 +6,20 @@ import {
   analyzeThreadConversation,
   buildCollapsedThreadPreview,
   buildGuestbookThreadTree,
+  buildReplyMentionPreview,
   buildSmartThreadDigest,
   buildThreadMarkdownTranscript,
   collapseAllDeepBranches,
+  computeAutoCollapsedBranches,
   computeThreadActivityBadge,
+  countVisibleThreadReplies,
   expandAllBranches,
   extractReplyTargetContext,
   flattenThreadReplies,
   formatQuoteReplySnippet,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
+  parseReplyPermalinkHash,
   resolveThreadAuthorBadge,
   sortWithPinnedReply,
   summarizeGuestbookThread,
@@ -170,6 +174,17 @@ const activeContext = computed(() => {
   return extractReplyTargetContext(combinedMessages.value, contextTargetId.value)
 })
 
+const visibilityStats = computed(() => countVisibleThreadReplies(flattenedReplies.value))
+
+function applyPermalinkHighlightFromHash(): void {
+  if (typeof window === 'undefined') return
+  const parsed = parseReplyPermalinkHash(window.location.hash)
+  if (parsed && parsed.rootId === props.rootMessage.id) {
+    isThreadExpanded.value = true
+    highlightedFloorId.value = parsed.replyId
+  }
+}
+
 watch(
   () => props.rootMessage.id,
   () => {
@@ -180,7 +195,9 @@ watch(
     contextTargetId.value = null
     highlightedFloorId.value = null
     pinnedReplyId.value = null
+    applyPermalinkHighlightFromHash()
   },
+  { immediate: true },
 )
 
 function toggleFloorBookmark(msgId: number): void {
@@ -215,7 +232,8 @@ function toggleBranchCollapse(id: number): void {
 }
 
 function collapseDeepBranches(): void {
-  collapsedBranchIds.value = collapseAllDeepBranches(threadTree.value, 1)
+  const auto = computeAutoCollapsedBranches(threadTree.value, 2)
+  collapsedBranchIds.value = auto.size > 0 ? auto : collapseAllDeepBranches(threadTree.value, 1)
 }
 
 function expandAllThreadBranches(): void {
@@ -446,6 +464,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
     <ul v-if="displayedReplies.length > 0" class="gb-reply-list">
       <li
         v-for="node in displayedReplies"
+        :id="formatReplyPermalinkHash(props.rootMessage.id, node.message.id).slice(1)"
         :key="node.message.id"
         class="gb-reply-item"
         :class="[
@@ -460,7 +479,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
       >
         <div class="gb-reply-head">
           <div class="gb-reply-author-wrap">
-            <span class="gb-floor-badge" :title="`第 ${node.floorNumber} 楼`">#{{ node.floorNumber }}F</span>
+            <span class="gb-floor-badge" :title="buildReplyMentionPreview(node)">#{{ node.floorNumber }}F</span>
             <span v-if="node.depth >= 2" class="gb-floor-badge">L{{ node.depth }}</span>
             <span class="gb-reply-author">{{ node.message.nickname.trim() || '匿名' }}</span>
             <span
@@ -589,7 +608,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         {{
           isThreadExpanded
             ? '收起回复'
-            : `展开全部 ${flattenedReplies.length} 条回复`
+            : `展开全部 ${flattenedReplies.length} 条回复${visibilityStats.hiddenByCollapse > 0 ? `（另有 ${visibilityStats.hiddenByCollapse} 条已折叠）` : ''}`
         }}
       </button>
     </div>

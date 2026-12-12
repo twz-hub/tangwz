@@ -8,12 +8,14 @@ import {
   buildYearbookBookletImposition,
   buildYearbookChapterSummaries,
   buildYearbookColophonInfo,
+  buildYearbookPaginationPlan,
   buildYearbookPrintIndexSummary,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
   getYearbookPrintThemePreset,
   validateYearbookPrintLayout,
   YEARBOOK_PRINT_THEME_PRESETS,
+  type YearbookBindingStyle,
   type YearbookColorMode,
   type YearbookColumnLayout,
   type YearbookCoverStyle,
@@ -24,6 +26,7 @@ import {
   type YearbookPrintConfig,
   type YearbookPrintOrientation,
   type YearbookPrintThemePresetId,
+  type YearbookTypographyTheme,
 } from '@/lib/yearbook-print'
 
 const props = defineProps<{
@@ -78,6 +81,10 @@ const colophonInfo = computed(() =>
 
 const indexSummary = computed(() =>
   buildYearbookPrintIndexSummary(props.records, config.value, 5),
+)
+
+const paginationPlan = computed(() =>
+  buildYearbookPaginationPlan(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -189,6 +196,16 @@ const PAPER_SIZES: YearbookPaperSize[] = ['A4', 'A5', 'B5', 'Letter']
 const ORIENTATIONS: Array<{ key: YearbookPrintOrientation; label: string }> = [
   { key: 'portrait', label: '纵向' },
   { key: 'landscape', label: '横向' },
+]
+const TYPOGRAPHY_THEMES: Array<{ key: YearbookTypographyTheme; label: string }> = [
+  { key: 'serif', label: '典藏宋体' },
+  { key: 'sans', label: '现代黑体' },
+  { key: 'editorial-mono', label: '刊物等宽混排' },
+]
+const BINDING_STYLES: Array<{ key: YearbookBindingStyle; label: string }> = [
+  { key: 'saddle-stitch', label: '骑马钉装订' },
+  { key: 'perfect-bound', label: '无线胶装' },
+  { key: 'loose-leaf', label: '活页打孔' },
 ]
 const MARGINS: Array<{ key: YearbookMarginPreset; label: string }> = [
   { key: 'compact', label: '紧凑 12mm' },
@@ -326,6 +343,24 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
           </option>
         </select>
       </label>
+
+      <label class="ybp-field">
+        <span>字体主题</span>
+        <select v-model="config.typographyTheme" aria-label="字体主题">
+          <option v-for="t in TYPOGRAPHY_THEMES" :key="t.key" :value="t.key">
+            {{ t.label }}
+          </option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>装订方式</span>
+        <select v-model="config.bindingStyle" aria-label="装订方式">
+          <option v-for="b in BINDING_STYLES" :key="b.key" :value="b.key">
+            {{ b.label }}
+          </option>
+        </select>
+      </label>
     </div>
 
     <!-- 装帧开关与题记 -->
@@ -378,6 +413,12 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <span v-if="indexSummary.totalEntries > 0">
         目录索引 {{ indexSummary.totalEntries }} 篇（p.{{ indexSummary.startPage }}–{{ indexSummary.endPage }}）
       </span>
+      <span>·</span>
+      <span>
+        {{ paginationPlan.typographyLabel }} · {{ paginationPlan.bindingLabel }}<template v-if="paginationPlan.recommendedSpineMm > 0">（书脊约 {{ paginationPlan.recommendedSpineMm }}mm）</template>
+      </span>
+      <span>·</span>
+      <span>{{ paginationPlan.pageBreakSummary }}</span>
     </div>
 
     <div v-if="showBookletSummary" class="ybp-v5-colophon glass-chip" aria-label="版权页与题记预览">

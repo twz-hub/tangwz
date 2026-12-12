@@ -996,4 +996,79 @@ export function formatReplyChainQuote(
     .join(' → ')
 }
 
+// --- 留言楼中楼七期 (Guestbook Nested v7) ---
+
+export interface ParsedReplyPermalink {
+  rootId: number
+  replyId: number
+}
+
+/**
+ * 解析楼层永久锚点 Hash（与 formatReplyPermalinkHash 配对）。
+ */
+export function parseReplyPermalinkHash(hash: string): ParsedReplyPermalink | null {
+  const match = /^#?gb-thread-(\d+)-reply-(\d+)$/.exec((hash ?? '').trim())
+  if (!match) return null
+  const rootId = Number(match[1])
+  const replyId = Number(match[2])
+  if (!Number.isFinite(rootId) || !Number.isFinite(replyId) || rootId <= 0 || replyId <= 0) {
+    return null
+  }
+  return { rootId, replyId }
+}
+
+/**
+ * 基于深度阈值自动收集需要默认折叠的深层分支 ID 集合。
+ */
+export function computeAutoCollapsedBranches(
+  tree: readonly GuestbookReplyMeta[],
+  maxAutoExpandDepth = 2,
+): Set<number> {
+  const collapsed = new Set<number>()
+  function walk(nodes: readonly GuestbookReplyMeta[]): void {
+    for (const node of nodes) {
+      if (shouldAutoCollapseBranch(node, maxAutoExpandDepth)) {
+        collapsed.add(node.message.id)
+      }
+      if (node.children.length > 0) {
+        walk(node.children)
+      }
+    }
+  }
+  walk(tree)
+  return collapsed
+}
+
+/**
+ * 生成单条回复的紧凑提及预览文本（如 `#2F @Tangwz → @Lixq：…`）。
+ */
+export function buildReplyMentionPreview(
+  node: Pick<GuestbookReplyMeta, 'message' | 'replyToNickname' | 'floorNumber'>,
+  maxLen = 40,
+): string {
+  const author = normalizeNickname(node.message.nickname)
+  const target = node.replyToNickname ? ` → @${normalizeNickname(node.replyToNickname)}` : ''
+  const excerpt = buildContentExcerpt(node.message.content, maxLen) ?? ''
+  return `#${node.floorNumber}F @${author}${target}${excerpt ? `：${excerpt}` : ''}`
+}
+
+/**
+ * 统计当前展开列表中可见回复数与因分支折叠而隐藏的后代回复数。
+ */
+export function countVisibleThreadReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+): { visible: number; hiddenByCollapse: number } {
+  let hiddenByCollapse = 0
+  for (const item of flattened) {
+    if (item.isCollapsedBranch && item.hiddenDescendantCount > 0) {
+      hiddenByCollapse += item.hiddenDescendantCount
+    }
+  }
+  return {
+    visible: flattened.length,
+    hiddenByCollapse,
+  }
+}
+
+
 

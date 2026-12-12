@@ -10,11 +10,13 @@ import {
   computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
+  computeOverdueDaysCount,
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
   exportMonthTodosIcs,
   findNextFreeDay,
   getDayAgenda,
+  getOverdueTodosInMonth,
   groupCalendarTodosSmart,
   stepDateKey,
   stepYearMonth,
@@ -53,6 +55,7 @@ const currentMonth = ref(initialDate.getMonth() + 1)
 const calendarMode = ref<'month' | 'week' | 'agenda'>('month')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const filterStatus = ref<'all' | 'pending' | 'done'>('all')
+const onlyOverdue = ref(false)
 const includeUnscheduledByCreated = ref(true)
 const selectedDateKey = ref(toLocalDateKey(initialDate) ?? `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}-01`)
 const copyAgendaHint = ref('')
@@ -95,6 +98,12 @@ const smartGroups = computed(() =>
 
 const authorBalance = computed(() =>
   computeAuthorBalanceInsight(monthModel.value),
+)
+
+const todayKey = computed(() => toLocalDateKey(effectiveNowMs.value) ?? '')
+
+const overdueTodosInMonth = computed(() =>
+  getOverdueTodosInMonth(monthModel.value),
 )
 
 const nextFreeDateKey = computed(() => {
@@ -145,6 +154,12 @@ const selectedDayCell = computed<CalendarDayCell | null>(() => {
 const focusDaySummary = computed(() =>
   buildFocusDaySummary(selectedDayCell.value),
 )
+
+const selectedDayItems = computed(() => {
+  const items = selectedDayCell.value?.items ?? []
+  if (!onlyOverdue.value) return items
+  return items.filter((item) => item.isOverdue && !item.done)
+})
 
 const unscheduledTodos = computed(() => {
   return props.todos.filter((todo) => {
@@ -284,6 +299,16 @@ function postponeDayToNextFreeDay(): void {
     const time = item.timeLabel ?? '18:00'
     emit('update-due', item.id, `${targetKey}T${time}`, item.priority)
   }
+}
+
+function rescueOverdueToToday(): void {
+  const targetKey = todayKey.value
+  if (!targetKey) return
+  for (const item of overdueTodosInMonth.value) {
+    const time = item.timeLabel ?? '18:00'
+    emit('update-due', item.id, `${targetKey}T${time}`, item.priority)
+  }
+  onlyOverdue.value = false
 }
 
 function scheduleTodoToSelectedDay(todoId?: number): void {
@@ -448,6 +473,24 @@ function priorityLabel(p: TodoPriority): string {
       >
         已逾期 <b>{{ monthModel.summary.overdueInMonth }}</b>
       </span>
+      <button
+        v-if="overdueTodosInMonth.length > 0"
+        type="button"
+        class="cal-pill is-mini"
+        :aria-pressed="onlyOverdue"
+        @click="onlyOverdue = !onlyOverdue"
+      >
+        {{ onlyOverdue ? '显示全部日程' : `仅看逾期 (${overdueTodosInMonth.length})` }}
+      </button>
+      <button
+        v-if="overdueTodosInMonth.length > 0 && todayKey"
+        type="button"
+        class="cal-pill is-mini"
+        title="将本月所有逾期未完成待办顺延至今天"
+        @click="rescueOverdueToToday"
+      >
+        逾期移至今日
+      </button>
       <span class="cal-stat-chip glass-chip">
         活跃天数 <b>{{ monthModel.summary.activeDaysCount }}</b>
       </span>
@@ -649,13 +692,13 @@ function priorityLabel(p: TodoPriority): string {
         </div>
 
         <!-- 当日事项列表 -->
-        <div v-if="selectedDayCell.items.length === 0" class="cal-empty">
-          当日暂无排期事项，可在下方快速新建或排期
+        <div v-if="selectedDayItems.length === 0" class="cal-empty">
+          {{ onlyOverdue ? '当日暂无逾期事项' : '当日暂无排期事项，可在下方快速新建或排期' }}
         </div>
 
         <ul v-else class="cal-agenda-list">
           <li
-            v-for="item in selectedDayCell.items"
+            v-for="item in selectedDayItems"
             :key="item.id"
             class="cal-agenda-item"
             :class="{ 'is-done': item.done, 'is-overdue': item.isOverdue }"
@@ -679,7 +722,9 @@ function priorityLabel(p: TodoPriority): string {
                   <span class="cal-badge" :data-priority="item.priority">{{ priorityLabel(item.priority) }}</span>
                   <span v-if="item.timeLabel" class="cal-badge">{{ item.timeLabel }}</span>
                   <span v-else-if="item.source === 'created'" class="cal-badge">创建日</span>
-                  <span v-if="item.isOverdue" class="cal-badge is-overdue">已逾期</span>
+                  <span v-if="item.isOverdue" class="cal-badge is-overdue">
+                    {{ computeOverdueDaysCount(item.dateKey, todayKey) > 0 ? `逾期 ${computeOverdueDaysCount(item.dateKey, todayKey)} 天` : '已逾期' }}
+                  </span>
                 </div>
               </div>
 
@@ -840,6 +885,7 @@ function priorityLabel(p: TodoPriority): string {
 .cal-habit-box, .cal-quick-panel, .cal-unscheduled-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 .cal-agenda-list { list-style: none; display: grid; gap: 8px; }
 .cal-agenda-item { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); display: grid; gap: 6px; }
+.cal-agenda-item.is-overdue { border-color: rgba(244, 63, 94, 0.35); background: rgba(244, 63, 94, 0.05); }
 .cal-item-row { flex-wrap: nowrap; }
 .cal-check { width: 22px; height: 22px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
 .cal-check-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.36); color: #fff; font-size: 10px; display: grid; place-items: center; }

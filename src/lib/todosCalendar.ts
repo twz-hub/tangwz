@@ -890,4 +890,40 @@ export function exportMonthTodosIcs(
   return lines.join('\r\n')
 }
 
+// --- Todos 日历六期 (Todos Calendar v6) ---
+
+/**
+ * 六期新增：计算指定日期相对今天的逾期天数（非逾期或无效日期返回 0）。
+ */
+export function computeOverdueDaysCount(dateKey: string, todayKey: string): number {
+  const m1 = DATE_ONLY_RE.exec((dateKey || '').trim())
+  const m2 = DATE_ONLY_RE.exec((todayKey || '').trim())
+  if (!m1 || !m2) return 0
+  const d1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]))
+  const d2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]))
+  const diffDays = Math.floor((d2 - d1) / 86_400_000)
+  return diffDays > 0 ? diffDays : 0
+}
+
+/**
+ * 六期新增：提取当月所有未完成且已逾期的待办事项，按日期升序、优先级降序排列。
+ */
+export function getOverdueTodosInMonth(monthModel: CalendarMonthModel): CalendarTodoItem[] {
+  const result: CalendarTodoItem[] = []
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (!item.done && item.isOverdue) {
+        result.push(item)
+      }
+    }
+  }
+  result.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey)
+    return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]
+  })
+  return result
+}
+
+
 

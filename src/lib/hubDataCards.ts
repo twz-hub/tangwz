@@ -49,6 +49,10 @@ export interface SiteVitalityIndex {
 
 export type HubViewMode = 'detailed' | 'compact'
 
+export type HubDensityMode = 'cozy' | 'dense'
+
+export type HubCardTrendDirection = 'up' | 'flat' | 'down'
+
 export type HubLayoutPreset = 'balanced' | 'focus-love' | 'focus-content' | 'compact-pin'
 
 export interface HubLayoutPresetSpec {
@@ -753,8 +757,36 @@ export function reorderHubCards(
   })
 }
 
+export const HUB_DEFAULT_CARD_ORDER: readonly HubDataMetricCard['id'][] = [
+  'days',
+  'posts',
+  'guestbook',
+  'couple',
+  'devices',
+  'habits',
+]
+
+export function resetHubCardOrder(): HubDataMetricCard['id'][] {
+  return [...HUB_DEFAULT_CARD_ORDER]
+}
+
+export function resolveCardTrendDirection(card: HubDataMetricCard): HubCardTrendDirection {
+  const pts = card.sparkline
+  if (pts && pts.length >= 2) {
+    const first = pts[0] ?? 0
+    const last = pts[pts.length - 1] ?? 0
+    if (last > first) return 'up'
+    if (last < first) return 'down'
+  }
+  if (card.trendDelta) {
+    if (card.trendDelta.includes('+')) return 'up'
+    if (card.trendDelta.includes('-')) return 'down'
+  }
+  return 'flat'
+}
+
 export interface HubSnapshotExportBundle {
-  version: 5
+  version: 6
   generatedAt: string
   markdown: string
   json: string
@@ -771,7 +803,7 @@ export function buildHubSnapshotExportBundle(
 ): HubSnapshotExportBundle {
   const generatedAtMs = options.generatedAtMs ?? Date.now()
   return {
-    version: 5,
+    version: 6,
     generatedAt: new Date(generatedAtMs).toISOString(),
     markdown: formatHubDataMarkdown(report),
     json: exportHubDataJson(report, {
