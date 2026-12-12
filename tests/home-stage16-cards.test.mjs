@@ -11,7 +11,7 @@ const source = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url
 const descriptor = parse(source).descriptor
 
 // Render the real card markup without mounting Home or triggering its requests.
-const cards = descriptor.template.content.match(/<ol v-else class="latest-list">[\s\S]*?<\/ol>/)[0].replace(' v-else', '')
+const cards = descriptor.template.content.match(/<ol v-else class="latest-list"[^>]*>[\s\S]*?<\/ol>/)[0].replace(' v-else', '')
 const compiledCards = compileTemplate({ source: cards, filename: 'HomeView.vue', id: 'home-card-label' })
 assert.deepEqual(compiledCards.errors, [])
 const module = { exports: {} }
@@ -60,6 +60,26 @@ test('title-only link names preserve other-author cards and cards without summar
     }
     assert.doesNotMatch(html, /class="article-summary"/)
     assert.equal((html.match(/aria-hidden="true"/g) ?? []).length, 4, 'card numbers and arrows stay decorative')
+  }
+})
+
+test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-list', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.latest-list\[data-v-home-card-list\]\s*\{[^}]*list-style:\s*none;/)
+
+  for (const profile of ['tangwz', 'lixq']) {
+    for (const count of [1, 3]) {
+      const posts = Array.from({ length: count }, (_, index) => ({
+        slug: `article-${index}`, title: `文章 ${index + 1}`, summary: '', author: profile, created_at: 1797120000000,
+      }))
+      const html = await renderCards(posts, profile)
+      assert.match(html, /^<ol\b[^>]*\brole="list"[^>]*>/,
+        'explicit list semantics survive list-style:none in WebKit accessibility trees')
+      assert.equal((html.match(/<li\b/g) ?? []).length, count)
+      assert.equal((html.match(/<a\b/g) ?? []).length, count)
+      assert.doesNotMatch(html, /role="(?:presentation|none)"|tabindex=/)
+    }
   }
 })
 

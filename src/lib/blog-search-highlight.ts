@@ -13,6 +13,11 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
   if (!query || query.length > SEARCH_QUERY_LIMIT) return plain()
   const needle = query.trim().toLowerCase()
   if (!needle) return plain()
+  // UTF-16 substring matching must not turn a lone surrogate into a full mark.
+  for (const character of needle) {
+    const code = character.charCodeAt(0)
+    if (character.length === 1 && code >= 0xd800 && code <= 0xdfff) return plain()
+  }
   let prefix = text.slice(0, HIGHLIGHT_TEXT_LIMIT)
   // Never end the inspected prefix halfway through a supplementary character.
   const last = prefix.charCodeAt(prefix.length - 1)

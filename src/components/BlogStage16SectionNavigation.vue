@@ -13,6 +13,7 @@ const emit = defineEmits<{ navigate: [id: string] }>()
 const selectedHeadingId = ref('')
 const selectedHeading = computed(() => props.headings.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
+watch(selectedHeading, heading => { if (!heading) selectedHeadingId.value = '' }, { flush: 'sync' })
 function goToSelectedHeading(): void {
   if (selectedHeading.value) emit('navigate', selectedHeading.value.id)
 }

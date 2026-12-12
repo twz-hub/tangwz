@@ -137,13 +137,34 @@ test('current-heading changes and replacement lists reset pending choices withou
   assert.deepEqual(h.emitted, [])
 })
 
-test('removing a selected heading in place disables Go and empty articles keep only bounded adjacent controls', async t => {
+test('unrelated in-place heading edits preserve a valid pending choice without navigating', async t => {
   const h = harness(t)
   await h.select('end')
-  h.props.headings.pop()
+  h.props.headings[0].title = '新的开篇'
+  h.props.headings.splice(1, 1)
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, 'end')
+  assert.equal(h.go().props.disabled, false)
+  assert.deepEqual(h.emitted, [])
+})
+
+test('removing a selected heading discards its choice even if restored; empty articles retain bounded adjacent controls', async t => {
+  const h = harness(t)
+  await h.select('end')
+  const removed = h.props.headings.pop()
   await vue.nextTick()
   assert.equal(h.go().props.disabled, true)
+  assert.equal(h.all('select')[0].props.value, '', 'removing the chosen destination restores the native placeholder')
   h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  h.props.headings.push(removed)
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '', 'a restored ID must not resurrect a discarded choice')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [], 'restoring a heading still requires a fresh explicit choice')
+  await h.select(removed.id)
+  assert.equal(h.go().props.disabled, false, 'the restored heading remains available for a fresh choice')
   assert.deepEqual(h.emitted, [])
   h.props.headings = []
   await vue.nextTick()

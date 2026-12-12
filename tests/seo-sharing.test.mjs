@@ -101,6 +101,29 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   }
 })
 
+test('article metadata collapses ASCII whitespace before applying public text limits', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/wrapped-copy?ref=share#part', {
+    title: '  A\r\n\t  wrapped title  ',
+    summary: `  Opening${' \r\n\t'.repeat(100)}retained summary  `,
+    author: 'Lixq', status: 'published',
+  })
+  assert.equal(meta.articleTitle, 'A wrapped title')
+  assert.equal(meta.description, 'Opening retained summary')
+  const unicodeTitle = '雪  与　光'
+  assert.equal(articleMetadata('/blog/unicode', { title: unicodeTitle }).articleTitle, unicodeTitle)
+  applyMetadata(meta)
+  assert.equal(document.title, 'A wrapped title · Blog')
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'property', 'og:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).description, meta.description)
+  assert.equal(jsonLd(head).author.name, 'Lixq')
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
+})
+
 test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
   const head = useFakeDocument(t)
   const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']

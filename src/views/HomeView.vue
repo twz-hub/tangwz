@@ -339,7 +339,7 @@ onUnmounted(() => {
               </template>
               <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
-              <ol v-else class="latest-list">
+              <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
                   <RouterLink class="latest-article" :aria-label="post.title" :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>

@@ -94,6 +94,25 @@ test('literal Unicode highlighting preserves all source text and never treats ma
   assert.doesNotMatch(highlightSource, /v-html|innerHTML|RegExp/)
 })
 
+test('incomplete supplementary query characters never falsely highlight a complete character', async () => {
+  const component = evaluate(compileScript(parse(highlightSource).descriptor, { id: 'complete-highlight', inlineTemplate: true }).content,
+    { vue, '@/lib/blog-search-highlight': helpers }).default
+  const text = 'before 😀 after 𐐀'
+  for (const query of ['\ud83d', '\ude00', 'before \ud83d', '\ud801', '\udc28']) {
+    const parts = helpers.highlightSearchText(text, query)
+    assert.equal(parts.map(part => part.text).join(''), text)
+    assert.equal(parts.some(part => part.matched), false, `Incomplete query ${JSON.stringify(query)}`)
+    const html = await renderToString(vue.createSSRApp(component, { text, query }))
+    assert.doesNotMatch(html, /<mark /)
+  }
+  // Complete surrogate pairs still match, including supplementary case folding.
+  for (const [query, expected] of [['😀', '😀'], ['𐐨', '𐐀']]) {
+    const parts = helpers.highlightSearchText(text, query)
+    assert.deepEqual(Array.from(parts.filter(part => part.matched), part => part.text), [expected])
+    assert.equal(parts.map(part => part.text).join(''), text)
+  }
+})
+
 test('highlight work bounds query, inspected prefix and number of marks without truncating visible text', () => {
   for (const query of ['', '  ', 'x'.repeat(81), 'x'.repeat(1_000_000)]) {
     const parts = helpers.highlightSearchText('xx', query)
