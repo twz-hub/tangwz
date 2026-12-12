@@ -21,6 +21,8 @@ export interface HomeActivityItem {
 export interface HomeActivityWallFilter {
   kind: 'all' | 'posts' | 'moments'
   author: 'all' | 'tangwz' | 'lixq'
+  /** Local publication month (`YYYY-MM`) within the bounded loaded items. */
+  month?: string
   /** Literal search within displayed titles/excerpts only, never the full source payload. */
   query?: string
 }
@@ -124,6 +126,18 @@ function searchText(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
 }
 
+function monthKey(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** Distinct local publication months represented by the already-loaded items. */
+export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
+  return Array.isArray(items)
+    ? [...new Set(items.map(item => monthKey(item.createdAt)))].sort((a, b) => b.localeCompare(a))
+    : []
+}
+
 /** Apply local controls to normalized display items without mutating or fetching sources. */
 export function filterHomeActivityWall(
   items: readonly HomeActivityItem[],
@@ -132,9 +146,11 @@ export function filterHomeActivityWall(
   if (!Array.isArray(items)) return []
   const validKind = filter?.kind === 'all' || filter?.kind === 'posts' || filter?.kind === 'moments'
   const validAuthor = filter?.author === 'all' || filter?.author === 'tangwz' || filter?.author === 'lixq'
-  if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')) return []
+  if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')
+    || (filter.month !== undefined && (typeof filter.month !== 'string' || !/^\d{4,}-(0[1-9]|1[0-2])$/u.test(filter.month)))) return []
   const query = searchText(filter.query ?? '')
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
     && (filter.author === 'all' || item.author === filter.author)
+    && (filter.month === undefined || monthKey(item.createdAt) === filter.month)
     && (!query || searchText(item.title).includes(query) || searchText(item.text).includes(query)))
 }

@@ -19,8 +19,10 @@ const notice = ref('')
 const preferenceNotice = ref('')
 const savedFormat = ref<BlogSubscriptionFormat | null>(null)
 const copying = ref(false)
+const copyingOpml = ref(false)
 const exporting = ref(false)
 const copyFailed = ref(false)
+const copyOpmlFailed = ref(false)
 const exportFailed = ref(false)
 const pageUrl = ref('')
 const addressField = shallowRef<HTMLInputElement | null>(null)
@@ -55,8 +57,10 @@ function reset(): void {
   preferenceNotice.value = ''
   savedFormat.value = null
   copying.value = false
+  copyingOpml.value = false
   exporting.value = false
   copyFailed.value = false
+  copyOpmlFailed.value = false
   exportFailed.value = false
   opmlOpen.value = false
   releaseDownload()
@@ -93,7 +97,7 @@ function close(): void {
 }
 
 function chooseFormat(event: Event): void {
-  if (!current(generation) || copying.value || exporting.value) return
+  if (!current(generation) || copying.value || copyingOpml.value || exporting.value) return
   const value = (event.currentTarget as HTMLSelectElement).value
   if (value !== 'rss' && value !== 'atom') return
   format.value = value
@@ -102,6 +106,7 @@ function chooseFormat(event: Event): void {
     ? `当前选择与本机保存的 ${value === 'rss' ? 'RSS' : 'Atom'} 格式一致。`
     : `当前选择为 ${value === 'rss' ? 'RSS' : 'Atom'}，只用于本次打开；点击“在本浏览器记住选择”才会保存。`
   copyFailed.value = false
+  copyOpmlFailed.value = false
   exportFailed.value = false
   releaseDownload()
 }
@@ -167,6 +172,31 @@ function selectOpml(event: Event): void {
   field.select()
 }
 
+async function copyOpml(): Promise<void> {
+  const epoch = generation
+  const xml = opmlPreview.value
+  if (!current(epoch) || !xml || copyingOpml.value) return
+  if (!acquireBlogSubscriptionClipboard()) {
+    notice.value = '上一次复制仍在处理中，请稍后重试；也可点选下方 OPML 文本手动复制。'
+    return
+  }
+  copyingOpml.value = true
+  copyOpmlFailed.value = false
+  notice.value = '正在复制 OPML 文本…'
+  try {
+    await navigator.clipboard.writeText(xml)
+    if (current(epoch)) notice.value = 'OPML 文本已复制；请自行保存并导入阅读器，这不代表订阅已添加。'
+  } catch {
+    if (current(epoch)) {
+      copyOpmlFailed.value = true
+      notice.value = '自动复制 OPML 未成功，请点选下方只读文本手动复制，或重试。'
+    }
+  } finally {
+    releaseBlogSubscriptionClipboard()
+    if (current(epoch)) copyingOpml.value = false
+  }
+}
+
 async function exportOpml(): Promise<void> {
   const epoch = generation
   if (!current(epoch) || !feed.value || exporting.value) return
@@ -216,14 +246,14 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p>复制地址到阅读器添加订阅，或导出 OPML 后自行导入。本站不收集邮箱、不发送邮件，也无法确认阅读器是否添加成功。</p>
     <label class="blog-subscription-panel__format" :for="`${id}-format`">
       订阅格式
-      <select :id="`${id}-format`" :value="format" :disabled="copying || exporting" @change="chooseFormat">
+      <select :id="`${id}-format`" :value="format" :disabled="copying || copyingOpml || exporting" @change="chooseFormat">
         <option value="rss">RSS</option>
         <option value="atom">Atom</option>
       </select>
     </label>
     <div class="blog-subscription-panel__actions">
       <button type="button" @click="saveChoice">在本浏览器记住选择</button>
-      <button type="button" :disabled="!feed || copying" @click="copyAddress">{{ copying ? '正在复制…' : '复制订阅地址' }}</button>
+      <button type="button" :disabled="!feed || copying || copyingOpml" @click="copyAddress">{{ copying ? '正在复制…' : '复制订阅地址' }}</button>
       <button type="button" :disabled="!feed || exporting" @click="exportOpml">{{ exporting ? '正在准备…' : '导出所选订阅 OPML' }}</button>
     </div>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ preferenceNotice }}</p>
@@ -238,6 +268,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
       <div v-if="opmlOpen" :id="`${id}-opml-preview`" class="blog-subscription-panel__opml">
         <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
         <template v-if="opmlPreview">
+          <button type="button" :disabled="copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
           <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，点击全选）</label>
           <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @click="selectOpml" />
         </template>
@@ -246,8 +277,9 @@ onBeforeUnmount(() => { disposed = true; reset() })
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
-    <div v-if="copyFailed || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
-      <button v-if="copyFailed" type="button" :disabled="copying" @click="copyAddress">重试复制地址</button>
+    <div v-if="copyFailed || (copyOpmlFailed && opmlOpen) || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
+      <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
+      <button v-if="copyOpmlFailed && opmlOpen" type="button" :disabled="copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
       <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
     </div>
   </section>

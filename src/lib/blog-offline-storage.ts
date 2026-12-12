@@ -11,7 +11,7 @@ type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 interface SavedArticle { article: BlogOfflineArticle; savedAt: number; expiresAt: number }
 interface Envelope { version: 1; origin: string; entries: SavedArticle[] }
 export interface BlogOfflineEntry {
-  slug: string; title: string; savedAt: number; expiresAt: number; expired: boolean
+  slug: string; title: string; author: string; createdAt: number; savedAt: number; expiresAt: number; expired: boolean
 }
 export interface BlogOfflineInventory { entries: BlogOfflineEntry[]; estimatedBytes: number }
 export type BlogOfflineStorageCode = 'unavailable' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
@@ -64,7 +64,8 @@ function read(storage: StoragePort, origin: string, now: number): { data: Envelo
 }
 function inventory(data: Envelope, bytes: number, now: number): BlogOfflineInventory {
   return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
-    savedAt: e.savedAt, expiresAt: e.expiresAt, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+    author: e.article.author, createdAt: e.article.created_at, savedAt: e.savedAt, expiresAt: e.expiresAt,
+    expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
 }
 export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
   const { data, bytes } = read(storage, origin, now)

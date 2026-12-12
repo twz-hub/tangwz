@@ -81,10 +81,14 @@ function selectSeries(event: Event): void {
               </RouterLink>
               <span v-else class="series-boundary">已加载目录中没有下一项</span>
             </nav>
-            <ol class="series-list">
-              <li v-for="item in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
-                <span v-if="item.isCurrent" class="series-current" aria-current="page">正在阅读</span>
-                <RouterLink v-else :to="item.to" class="series-link">{{ item.title }}</RouterLink>
+            <ol class="series-list" aria-label="本系列已加载文章目录">
+              <li v-for="(item, index) in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
+                <span class="series-index" aria-hidden="true">{{ index + 1 }}</span>
+                <span v-if="item.isCurrent" class="series-current">
+                  <span class="series-entry-title">{{ item.title || item.slug }}</span>
+                  <span class="series-current-label" aria-current="page">正在阅读</span>
+                </span>
+                <RouterLink v-else :to="item.to" class="series-link">{{ item.title || item.slug }}</RouterLink>
                 <time v-if="item.createdAt !== null" class="series-date" :datetime="new Date(item.createdAt).toISOString()">{{ new Date(item.createdAt).toLocaleDateString() }}</time>
                 <span v-else class="series-date">日期未知</span>
               </li>
@@ -106,9 +110,13 @@ function selectSeries(event: Event): void {
 .series-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--blog-ink-muted); font-size: .85rem; }
 .series-picker select { min-width: min(100%, 220px); max-width: 100%; min-height: 44px; padding: 7px 10px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0, #111827); color: var(--blog-ink-strong); font: inherit; }
 .series-scope, .series-state { margin: 10px 0; color: var(--blog-ink-muted); font-size: .82rem; line-height: 1.6; overflow-wrap: anywhere; }
-.series-list { display: grid; gap: 4px; margin: 10px 0; padding-inline-start: 1.5rem; }
-.series-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; padding: 7px 4px; }
-.series-current { color: var(--blog-ink-strong); font-weight: 700; }
+.series-list { display: grid; gap: 2px; margin: 10px 0; padding: 0; list-style: none; }
+.series-list li { display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-width: 0; padding: 4px; border-radius: 8px; }
+.series-list li.is-current { background: color-mix(in srgb, var(--blog-line) 35%, transparent); }
+.series-index { color: var(--blog-ink-muted); font-size: .78rem; font-variant-numeric: tabular-nums; text-align: right; }
+.series-current { display: flex; min-height: 44px; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--blog-ink-strong); font-weight: 700; overflow-wrap: anywhere; }
+.series-current-label { color: var(--blog-ink-muted); font-size: .78rem; font-weight: 500; }
+.series-entry-title { overflow-wrap: anywhere; }
 .series-link, .series-collection { min-height: 44px; display: inline-flex; align-items: center; color: var(--blog-ink-strong); text-underline-offset: .2em; overflow-wrap: anywhere; }
 .series-adjacent { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .series-step { flex: 1 1 180px; min-width: 44px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 8px; }
@@ -117,6 +125,7 @@ function selectSeries(event: Event): void {
 .series-date { color: var(--blog-ink-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .series-collection { margin-top: 4px; }
 .series-summary:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--blog-ink-strong); outline-offset: 3px; }
+@media (max-width: 520px) { .series-list li { grid-template-columns: 2ch minmax(0, 1fr); } .series-date { grid-column: 2; } }
 @media (max-width: 420px) { .series-summary { align-items: flex-start; flex-direction: column; } }
 @media print { .series-navigation { display: none !important; } }
 </style>

@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
-import { buildHomeActivityWall, filterHomeActivityWall } from '@/lib/home-activity-wall'
+import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
   posts: PostSummary[]
@@ -14,23 +14,31 @@ const id = useId()
 const kind = ref<'all' | 'posts' | 'moments'>('all')
 const author = ref<'all' | 'tangwz' | 'lixq'>('all')
 const order = ref<'newest' | 'oldest'>('newest')
+const month = ref('all')
 const query = ref('')
 const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
-const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value, query: query.value })
-  .sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
+const months = computed(() => homeActivityWallMonths(entries.value))
+const visibleEntries = computed(() => filterHomeActivityWall(entries.value, {
+  kind: kind.value, author: author.value, query: query.value,
+  ...(month.value === 'all' ? {} : { month: month.value }),
+}).sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
 
 // Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
 watch(entries, (items) => {
   if (!items.length) resetFilters()
-  else if (author.value !== 'all' && !items.some(item => item.author === author.value)) author.value = 'all'
+  else {
+    if (author.value !== 'all' && !items.some(item => item.author === author.value)) author.value = 'all'
+    if (month.value !== 'all' && !homeActivityWallMonths(items).includes(month.value)) month.value = 'all'
+  }
 }, { flush: 'sync' })
 
 function resetFilters(): void {
   kind.value = 'all'
   author.value = 'all'
   order.value = 'newest'
+  month.value = 'all'
   query.value = ''
 }
 function changeQuery(event: Event): void {
@@ -39,6 +47,13 @@ function changeQuery(event: Event): void {
 function changeOrder(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   if (value === 'newest' || value === 'oldest') order.value = value
+}
+function changeMonth(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const value = input.value
+  if (!value) month.value = 'all'
+  else if (/^\d{4}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
+  else input.value = month.value === 'all' ? '' : month.value
 }
 function changeKind(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
@@ -81,13 +96,17 @@ function dateLabel(timestamp: number): string {
       <label :for="`${id}-query`">片段文字搜索
         <input :id="`${id}-query`" type="search" :value="query" maxlength="120" :aria-describedby="`${id}-search-scope`" @input="changeQuery">
       </label>
-      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
+      <label :for="`${id}-month`">发布时间月份（留空为全部）
+        <input :id="`${id}-month`" type="month" :value="month === 'all' ? '' : month" :min="months.at(-1)" :max="months[0]" :aria-describedby="`${id}-month-scope`" @change="changeMonth">
+      </label>
+      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
     </div>
+    <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。</p>
     <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
-    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ query ? '已应用文字搜索；' : '' }}{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
+    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ month !== 'all' ? `已按本机月份 ${month} 筛选；` : '' }}{{ query ? '已应用文字搜索；' : '' }}{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
     <ol v-if="visibleEntries.length" class="activity-list" :aria-label="`本次公开片段，按发布时间${order === 'newest' ? '从新到旧' : '从旧到新'}排列`">
       <li v-for="entry in visibleEntries" :key="entry.key">
         <article class="activity-card">

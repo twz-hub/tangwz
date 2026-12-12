@@ -26,6 +26,7 @@ const days = BLOG_OFFLINE_STORAGE_TTL / 86_400_000
 const usage = computed(() => `${(estimatedBytes.value / 1_000_000).toFixed(2)} / ${(BLOG_OFFLINE_STORAGE_LIMIT / 1_000_000).toFixed(0)} MB`)
 const currentEntry = computed(() => entries.value.find(entry => entry.slug === props.slug))
 const date = (value: number) => new Date(value).toLocaleString()
+const publishedDate = (value: number) => new Date(value).toLocaleDateString()
 
 function failure(error: unknown): void {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : ''
@@ -194,6 +195,7 @@ onBeforeUnmount(() => {
     <ul v-if="entries.length" class="library-list">
       <li v-for="entry in entries" :key="entry.slug">
         <strong>{{ entry.title }}</strong>
+        <p>作者：{{ entry.author || '未署名' }} · 发布：<time :datetime="new Date(entry.createdAt).toISOString()">{{ publishedDate(entry.createdAt) }}</time></p>
         <p>保存：<time :datetime="new Date(entry.savedAt).toISOString()">{{ date(entry.savedAt) }}</time></p>
         <p>{{ entry.expired ? '已过期' : '有效期至' }}：<time :datetime="new Date(entry.expiresAt).toISOString()">{{ date(entry.expiresAt) }}</time>（以刷新列表时为准）</p>
         <div class="library-actions">
