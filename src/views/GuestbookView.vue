@@ -22,8 +22,9 @@ import {
 } from '@/lib/guestbook-moderation'
 import { safeStorage } from '@/utils'
 
-const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/GuestbookHotBoard.vue'))
-const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/GuestbookModerationPanel.vue'))
+const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
+const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
+const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
 
 const AVATAR_TONES = [
   'linear-gradient(135deg, #818cf8, #6366f1)',
@@ -245,23 +246,9 @@ function clearAllFilters(): void {
 }
 
 const groupedMessages = computed(() => groupGuestbookReplies(messages.value))
-const expandedThreads = ref<Record<number, boolean>>({})
 
 function repliesFor(id: number): GuestbookMessage[] {
   return getRepliesFor(groupedMessages.value.repliesByParent, id)
-}
-
-function visibleReplies(id: number): GuestbookMessage[] {
-  const list = repliesFor(id)
-  if (list.length <= 2 || expandedThreads.value[id]) return list
-  return list.slice(0, 2)
-}
-
-function toggleThread(id: number): void {
-  expandedThreads.value = {
-    ...expandedThreads.value,
-    [id]: !expandedThreads.value[id],
-  }
 }
 
 const filteredMessages = computed(() => {
@@ -821,43 +808,15 @@ function timeAgo(ts: number): string {
                   </span>
                 </button>
               </div>
-              <div v-if="repliesFor(message.id).length > 0" class="reply-thread">
-                <ul class="reply-list">
-                  <li v-for="reply in visibleReplies(message.id)" :key="reply.id" class="reply-item">
-                    <div class="reply-head">
-                      <span class="reply-author">{{ reply.nickname }}</span>
-                      <span class="reply-meta">
-                        <span class="message-time">{{ timeAgo(reply.created_at) }}</span>
-                        <button
-                          class="reply-btn"
-                          type="button"
-                          :aria-label="`回复 ${reply.nickname}`"
-                          @click="replyTo(reply, true)"
-                        >
-                          回复
-                        </button>
-                      </span>
-                    </div>
-                    <p class="reply-content">
-                      <template v-for="(part, idx) in parseMessageParts(reply.content)" :key="idx">
-                        <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
-                          <span aria-hidden="true">{{ part.sticker.icon }}</span>
-                          <span>{{ part.sticker.key }}</span>
-                        </span>
-                        <template v-else>{{ part.value }}</template>
-                      </template>
-                    </p>
-                  </li>
-                </ul>
-                <button
-                  v-if="repliesFor(message.id).length > 2"
-                  class="reply-toggle"
-                  type="button"
-                  @click="toggleThread(message.id)"
-                >
-                  {{ expandedThreads[message.id] ? '收起回复' : `展开全部 ${repliesFor(message.id).length} 条回复` }}
-                </button>
-              </div>
+              <GuestbookThreadNode
+                v-if="repliesFor(message.id).length > 0"
+                :root-message="message"
+                :all-messages="messages"
+                :replies="repliesFor(message.id)"
+                :time-ago="timeAgo"
+                :active-reply-id="replyTarget?.id ?? null"
+                @reply="replyTo"
+              />
             </li>
           </ul>
         </div>
@@ -916,35 +875,15 @@ function timeAgo(ts: number): string {
                 </span>
               </button>
             </div>
-            <div v-if="repliesFor(message.id).length > 0" class="reply-thread">
-              <ul class="reply-list">
-                <li v-for="reply in visibleReplies(message.id)" :key="reply.id" class="reply-item">
-                  <div class="reply-head">
-                    <span class="reply-author">{{ reply.nickname }}</span>
-                    <span class="reply-meta">
-                      <span class="message-time">{{ timeAgo(reply.created_at) }}</span>
-                      <button
-                        class="reply-btn"
-                        type="button"
-                        :aria-label="`回复 ${reply.nickname}`"
-                        @click="replyTo(reply, true)"
-                      >
-                        回复
-                      </button>
-                    </span>
-                  </div>
-                  <p class="reply-content">{{ reply.content }}</p>
-                </li>
-              </ul>
-              <button
-                v-if="repliesFor(message.id).length > 2"
-                class="reply-toggle"
-                type="button"
-                @click="toggleThread(message.id)"
-              >
-                {{ expandedThreads[message.id] ? '收起回复' : `展开全部 ${repliesFor(message.id).length} 条回复` }}
-              </button>
-            </div>
+            <GuestbookThreadNode
+              v-if="repliesFor(message.id).length > 0"
+              :root-message="message"
+              :all-messages="messages"
+              :replies="repliesFor(message.id)"
+              :time-ago="timeAgo"
+              :active-reply-id="replyTarget?.id ?? null"
+              @reply="replyTo"
+            />
           </li>
         </ul>
         </template>

@@ -1,17 +1,81 @@
 import type { GuestbookMessage } from './api'
 
+export type ThreadSortMode = 'oldest' | 'newest' | 'author_first'
+
+export interface GuestbookReplyMeta {
+  message: GuestbookMessage
+  rootId: number
+  parentId: number
+  replyToNickname: string | null
+  replyToContentExcerpt: string | null
+  depth: number
+  floorNumber: number
+  children: GuestbookReplyMeta[]
+}
+
+export interface FlattenedGuestbookReply extends GuestbookReplyMeta {
+  visualDepth: number
+  isCollapsedBranch: boolean
+  hiddenDescendantCount: number
+}
+
+export interface FlattenThreadOptions {
+  sort?: ThreadSortMode
+  filterAuthor?: string | null
+  collapseIds?: ReadonlySet<number>
+  maxVisualDepth?: number
+  rootAuthor?: string | null
+}
+
+export interface ThreadSummary {
+  rootId: number
+  totalReplies: number
+  maxDepth: number
+  participantCount: number
+  participants: string[]
+  latestReplyAt: number | null
+  hasSubThreads: boolean
+}
+
+export interface ReplyTargetContext {
+  target: GuestbookMessage
+  root: GuestbookMessage
+  chain: GuestbookMessage[]
+}
+
 export interface GroupedGuestbookReplies {
   topLevel: GuestbookMessage[]
   repliesByParent: Record<number, GuestbookMessage[]>
+  threadTreesByRoot?: Record<number, GuestbookReplyMeta[]>
+  summariesByRoot?: Record<number, ThreadSummary>
 }
 
-/**
- * 将留言列表按 parent_id 分组为顶层留言与楼中楼回复。
- * - 若 parent_id 缺失、无效或指向不存在的留言（孤儿回复），回退为顶层留言，避免丢失内容。
- * - 多层回复（回复某条回复）会沿着父链归并到所属顶层留言下，防止循环引用。
- * - 同一顶层留言下的回复按时间正序（created_at ASC, id ASC）排列。
- */
-export function groupGuestbookReplies(messages: GuestbookMessage[]): GroupedGuestbookReplies {
+const DEFAULT_EXCERPT_LIMIT = 36
+const DEFAULT_MAX_DEPTH = 12
+const DEFAULT_MAX_VISUAL_DEPTH = 3
+
+function normalizeNickname(raw: string | undefined | null): string {
+  const trimmed = (raw ?? '').trim()
+  return trimmed || '匿名'
+}
+
+function buildContentExcerpt(raw: string | undefined | null, maxLen = DEFAULT_EXCERPT_LIMIT): string | null {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return null
+  const chars = Array.from(cleaned)
+  if (chars.length <= maxLen) return cleaned
+  return `${chars.slice(0, maxLen).join('')}…`
+}
+
+function compareChronological(a: GuestbookMessage, b: GuestbookMessage): number {
+  return a.created_at - b.created_at || a.id - b.id
+}
+
+function resolveThreadStructure(messages: readonly GuestbookMessage[]): {
+  byId: Map<number, GuestbookMessage>
+  resolveRootId: (msg: GuestbookMessage) => number | null
+  resolveDepthAndParent: (msg: GuestbookMessage, rootId: number) => { parentId: number; depth: number }
+} {
   const byId = new Map<number, GuestbookMessage>()
   for (const msg of messages) {
     byId.set(msg.id, msg)
@@ -49,6 +113,271 @@ export function groupGuestbookReplies(messages: GuestbookMessage[]): GroupedGues
     return rootId
   }
 
+  function resolveDepthAndParent(
+    msg: GuestbookMessage,
+    rootId: number,
+  ): { parentId: number; depth: number } {
+    const rawParentId =
+      typeof msg.parent_id === 'number' && msg.parent_id > 0 && msg.parent_id !== msg.id && byId.has(msg.parent_id)
+        ? msg.parent_id
+        : rootId
+
+    let depth = 1
+    const visited = new Set<number>([msg.id])
+    let cursor = byId.get(rawParentId)
+
+    while (cursor && cursor.id !== rootId && depth < DEFAULT_MAX_DEPTH) {
+      if (visited.has(cursor.id)) break
+      visited.add(cursor.id)
+      if (typeof cursor.parent_id !== 'number' || cursor.parent_id <= 0 || cursor.parent_id === cursor.id) {
+        break
+      }
+      const nextParent = byId.get(cursor.parent_id)
+      if (!nextParent) break
+      depth += 1
+      cursor = nextParent
+    }
+
+    return { parentId: rawParentId, depth }
+  }
+
+  return { byId, resolveRootId, resolveDepthAndParent }
+}
+
+/**
+ * 构建指定顶层留言下的树形回复结构，同时计算每个节点的 depth、floorNumber、replyToNickname、replyToContentExcerpt 与 children。
+ */
+export function buildGuestbookThreadTree(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): GuestbookReplyMeta[] {
+  const { byId, resolveRootId, resolveDepthAndParent } = resolveThreadStructure(messages)
+  const threadMessages: GuestbookMessage[] = []
+
+  for (const msg of messages) {
+    if (msg.id === rootId) continue
+    if (resolveRootId(msg) === rootId) {
+      threadMessages.push(msg)
+    }
+  }
+
+  threadMessages.sort(compareChronological)
+
+  const nodeMap = new Map<number, GuestbookReplyMeta>()
+
+  for (let i = 0; i < threadMessages.length; i++) {
+    const msg = threadMessages[i]!
+    const { parentId, depth } = resolveDepthAndParent(msg, rootId)
+    const parentMsg = byId.get(parentId) ?? byId.get(rootId)
+    const replyToNickname = parentMsg ? normalizeNickname(parentMsg.nickname) : null
+    const replyToContentExcerpt = parentMsg ? buildContentExcerpt(parentMsg.content) : null
+
+    nodeMap.set(msg.id, {
+      message: msg,
+      rootId,
+      parentId,
+      replyToNickname,
+      replyToContentExcerpt,
+      depth,
+      floorNumber: i + 1,
+      children: [],
+    })
+  }
+
+  const roots: GuestbookReplyMeta[] = []
+  for (const msg of threadMessages) {
+    const node = nodeMap.get(msg.id)!
+    const parentNode = node.parentId !== rootId ? nodeMap.get(node.parentId) : undefined
+    if (parentNode && parentNode.message.id !== node.message.id) {
+      parentNode.children.push(node)
+    } else {
+      roots.push(node)
+    }
+  }
+
+  return roots
+}
+
+function countAllDescendants(node: GuestbookReplyMeta): number {
+  let total = 0
+  for (const child of node.children) {
+    total += 1 + countAllDescendants(child)
+  }
+  return total
+}
+
+function subtreeHasAuthor(node: GuestbookReplyMeta, author: string): boolean {
+  if (normalizeNickname(node.message.nickname) === author) return true
+  for (const child of node.children) {
+    if (subtreeHasAuthor(child, author)) return true
+  }
+  return false
+}
+
+function sortMetaNodes(
+  nodes: readonly GuestbookReplyMeta[],
+  sortMode: ThreadSortMode,
+  rootAuthor: string | null,
+): GuestbookReplyMeta[] {
+  const copy = [...nodes]
+  if (sortMode === 'newest') {
+    copy.sort((a, b) => b.message.created_at - a.message.created_at || b.message.id - a.message.id)
+    return copy
+  }
+  if (sortMode === 'author_first') {
+    copy.sort((a, b) => {
+      const aScore =
+        (rootAuthor && normalizeNickname(a.message.nickname) === rootAuthor ? 2 : 0) +
+        (a.children.length > 0 ? 1 : 0)
+      const bScore =
+        (rootAuthor && normalizeNickname(b.message.nickname) === rootAuthor ? 2 : 0) +
+        (b.children.length > 0 ? 1 : 0)
+      if (bScore !== aScore) return bScore - aScore
+      return compareChronological(a.message, b.message)
+    })
+    return copy
+  }
+  copy.sort((a, b) => compareChronological(a.message, b.message))
+  return copy
+}
+
+/**
+ * 将楼中楼树按指定排序、作者筛选与分支折叠状态展开为渲染列表。
+ */
+export function flattenThreadReplies(
+  tree: readonly GuestbookReplyMeta[],
+  options: FlattenThreadOptions = {},
+): Array<GuestbookReplyMeta & { visualDepth: number; isCollapsedBranch: boolean; hiddenDescendantCount: number }> {
+  const sortMode: ThreadSortMode = options.sort ?? 'oldest'
+  const filterAuthor = options.filterAuthor ? normalizeNickname(options.filterAuthor) : null
+  const collapseIds = options.collapseIds ?? new Set<number>()
+  const maxVisualDepth = Math.max(1, options.maxVisualDepth ?? DEFAULT_MAX_VISUAL_DEPTH)
+  const rootAuthor = options.rootAuthor ? normalizeNickname(options.rootAuthor) : null
+
+  const result: FlattenedGuestbookReply[] = []
+
+  function walk(nodes: readonly GuestbookReplyMeta[]): void {
+    const ordered = sortMetaNodes(nodes, sortMode, rootAuthor)
+    for (const node of ordered) {
+      const selfMatches = !filterAuthor || normalizeNickname(node.message.nickname) === filterAuthor
+      const branchMatches = !filterAuthor || subtreeHasAuthor(node, filterAuthor)
+      if (!branchMatches) continue
+
+      const isCollapsedBranch = collapseIds.has(node.message.id) && node.children.length > 0
+      const hiddenDescendantCount = isCollapsedBranch ? countAllDescendants(node) : 0
+      const visualDepth = Math.min(Math.max(1, node.depth), maxVisualDepth)
+
+      if (selfMatches) {
+        result.push({
+          ...node,
+          visualDepth,
+          isCollapsedBranch,
+          hiddenDescendantCount,
+        })
+      }
+
+      if (!isCollapsedBranch && node.children.length > 0) {
+        walk(node.children)
+      }
+    }
+  }
+
+  walk(tree)
+  return result
+}
+
+/**
+ * 统计指定顶层留言的楼中楼参与人数、最大嵌套深度、参与者名单和最后回复时间。
+ */
+export function summarizeGuestbookThread(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadSummary {
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const rootMsg = messages.find((m) => m.id === rootId)
+  const participantSet = new Set<string>()
+  if (rootMsg) {
+    participantSet.add(normalizeNickname(rootMsg.nickname))
+  }
+
+  let totalReplies = 0
+  let maxDepth = 0
+  let latestReplyAt: number | null = null
+
+  function traverse(nodes: readonly GuestbookReplyMeta[]): void {
+    for (const node of nodes) {
+      totalReplies += 1
+      if (node.depth > maxDepth) maxDepth = node.depth
+      if (latestReplyAt === null || node.message.created_at > latestReplyAt) {
+        latestReplyAt = node.message.created_at
+      }
+      participantSet.add(normalizeNickname(node.message.nickname))
+      if (node.children.length > 0) {
+        traverse(node.children)
+      }
+    }
+  }
+
+  traverse(tree)
+
+  const participants = Array.from(participantSet)
+  return {
+    rootId,
+    totalReplies,
+    maxDepth,
+    participantCount: participants.length,
+    participants,
+    latestReplyAt,
+    hasSubThreads: maxDepth >= 2,
+  }
+}
+
+/**
+ * 给定任意一条留言 ID，回溯其从顶层主帖到当前楼层的完整对话上下文链。
+ */
+export function extractReplyTargetContext(
+  messages: readonly GuestbookMessage[],
+  targetId: number,
+): ReplyTargetContext | null {
+  const { byId } = resolveThreadStructure(messages)
+  const target = byId.get(targetId)
+  if (!target) return null
+
+  const chainReversed: GuestbookMessage[] = [target]
+  const visited = new Set<number>([target.id])
+  let current: GuestbookMessage = target
+
+  while (
+    typeof current.parent_id === 'number' &&
+    current.parent_id > 0 &&
+    current.parent_id !== current.id &&
+    !visited.has(current.parent_id)
+  ) {
+    const parent = byId.get(current.parent_id)
+    if (!parent) break
+    visited.add(parent.id)
+    chainReversed.push(parent)
+    current = parent
+  }
+
+  const chain = chainReversed.reverse()
+  const root = chain[0]!
+  return {
+    target,
+    root,
+    chain,
+  }
+}
+
+/**
+ * 将留言列表按 parent_id 分组为顶层留言与楼中楼回复。
+ * - 若 parent_id 缺失、无效或指向不存在的留言（孤儿回复），回退为顶层留言，避免丢失内容。
+ * - 多层回复（回复某条回复）会沿着父链归并到所属顶层留言下，防止循环引用。
+ * - 同一顶层留言下的回复按时间正序（created_at ASC, id ASC）排列。
+ */
+export function groupGuestbookReplies(messages: GuestbookMessage[]): GroupedGuestbookReplies {
+  const { resolveRootId } = resolveThreadStructure(messages)
+
   const topLevel: GuestbookMessage[] = []
   const repliesByParent: Record<number, GuestbookMessage[]> = {}
 
@@ -63,7 +392,7 @@ export function groupGuestbookReplies(messages: GuestbookMessage[]): GroupedGues
   }
 
   for (const list of Object.values(repliesByParent)) {
-    list.sort((a, b) => a.created_at - b.created_at || a.id - b.id)
+    list.sort(compareChronological)
   }
 
   return { topLevel, repliesByParent }

@@ -6,8 +6,9 @@ import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
 
-const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/TodosGanttChart.vue'))
-const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todos/TodosReminderCenter.vue'))
+const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosGanttChart))
+const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosReminderCenter))
+const TodosCalendarView = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCalendarView))
 import {
   QUADRANT_META,
   classifyTodoQuadrant,
@@ -262,10 +263,10 @@ function cycleAssignee(todo: CoupleTodo): void {
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
 }
 const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
-const viewMode = ref<'list' | 'quadrant' | 'gantt' | 'reminders'>(
-  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' ? savedViewMode : 'list',
+const viewMode = ref<'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar'>(
+  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' || savedViewMode === 'calendar' ? savedViewMode : 'list',
 )
-function setViewMode(mode: 'list' | 'quadrant' | 'gantt' | 'reminders'): void {
+function setViewMode(mode: 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar'): void {
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
 }
@@ -1094,6 +1095,14 @@ function authorName(key: string): string {
               <button
                 class="filter-pill"
                 type="button"
+                :aria-pressed="viewMode === 'calendar'"
+                @click="setViewMode('calendar')"
+              >
+                日历视图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
                 :aria-pressed="showWeeklyReport"
                 @click="showWeeklyReport = !showWeeklyReport"
               >
@@ -1396,6 +1405,21 @@ function authorName(key: string): string {
           @update-reminder="updateReminderConfig"
           @request-permission="requestNotificationPermission"
           @toggle-todo="toggle"
+        />
+
+        <!-- 日历视图 -->
+        <TodosCalendarView
+          v-else-if="viewMode === 'calendar'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :habits="habits"
+          :now-ms="nowMs"
+          :author-name="authorName"
+          @toggle="toggle"
+          @update-due="(id, dueAt, priority) => updateReminderConfig(id, dueAt || priority !== 'normal' ? { ...(dueAt ? { dueAt } : {}), ...(priority !== 'normal' ? { priority } : {}), notified: false } : null)"
+          @quick-add="(text) => { content = text; add() }"
         />
 
         <!-- 四象限视图 -->

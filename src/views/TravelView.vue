@@ -8,13 +8,14 @@ import { downloadTravelOfflinePack } from '@/utils/travelOfflinePack'
 const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 // 路线图集异步加载：其样式不计入 TravelView 首访闭包预算，解锁后才渲染
 const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/TravelRouteAtlas.vue'))
-const TravelMapAggregation = defineAsyncComponent(() => import('@/components/travel/TravelMapAggregation.vue'))
+const TravelMapAggregation = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelMapAggregation))
 const TravelEditorStyles = defineAsyncComponent(() => import('@/components/TravelEditorStyles.vue'))
-const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/TripPlannerPanel.vue'))
+const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TripPlannerPanel))
 const TravelBudgetCalc = defineAsyncComponent(() => import('@/components/TravelBudgetCalc.vue'))
-const TravelStoryPlayer = defineAsyncComponent(() => import('@/components/travel/TravelStoryPlayer.vue'))
-const TravelRouteAnimator = defineAsyncComponent(() => import('@/components/travel/TravelRouteAnimator.vue'))
-const TravelPhotoWall = defineAsyncComponent(() => import('@/components/travel/TravelPhotoWall.vue'))
+const TravelStoryPlayer = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelStoryPlayer))
+const TravelRouteAnimator = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelRouteAnimator))
+const TravelPhotoWall = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelPhotoWall))
+const TravelFootprintStats = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelFootprintStats))
 
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -701,6 +702,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <TravelRouteAtlas v-if="!placeEditor" :places="filteredPlaces" :all-places="places" :selected-id="selectedPlace?.id ?? null" :active-city="placesCity" :disabled="working" @select="openPlace" @filter-city="placesCity = $event" />
           <TravelRouteAnimator v-if="!placeEditor && (filteredPlaces.length || selectedTrip?.itinerary.length)" :places="filteredPlaces" :trip="selectedTrip" />
           <TravelMapAggregation v-if="!placeEditor" :trips="trips" :places="places" :active-city="placesCity" @filter-city="placesCity = $event" />
+          <TravelFootprintStats v-if="!placeEditor" :trips="trips" :places="places" :active-city="placesCity" :author-name="authorName" @filter-city="placesCity = $event" @filter-year="placesYear = $event" />
           <TravelPhotoWall v-if="!placeEditor" :places="places" :selected-place="selectedPlace" :token="token" :disabled="working" :author-name="authorName" @select-place="openPlace" @open-lightbox="lightbox = $event" />
           <div class="travel-place-filter"><div class="travel-filter-fields"><label>年份<select v-model="placesYear"><option value="all">全部年份</option><option v-for="year in years" :key="year" :value="year">{{ year }} 年</option></select></label><label>城市<select v-model="placesCity"><option value="all">全部城市</option><option v-for="city in cities" :key="city" :value="city">{{ city }}</option></select></label><button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">重置筛选</button></div><span>{{ filteredPlaces.length }} / {{ places.length }} 条记录</span></div>
           <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>

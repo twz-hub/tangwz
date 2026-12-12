@@ -1,0 +1,393 @@
+import type { CoupleTodo } from '@/lib/api'
+import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
+
+export type CalendarEventKind = 'due' | 'created' | 'habit'
+
+export interface CalendarTodoItem {
+  id: number
+  content: string
+  author: 'tangwz' | 'lixq'
+  done: boolean
+  dateKey: string
+  timeLabel: string | null
+  source: 'due' | 'created'
+  priority: 'high' | 'medium' | 'normal'
+  isOverdue: boolean
+}
+
+export interface CalendarDayCell {
+  dateKey: string
+  dayOfMonth: number
+  inCurrentMonth: boolean
+  isToday: boolean
+  isWeekend: boolean
+  items: CalendarTodoItem[]
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  highPriorityCount: number
+  habitCheckins: string[]
+}
+
+export interface CalendarMonthSummary {
+  totalScheduledInMonth: number
+  pendingInMonth: number
+  doneInMonth: number
+  overdueInMonth: number
+  activeDaysCount: number
+  busiestDay: { dateKey: string; count: number } | null
+  habitCheckinTotal: number
+}
+
+export interface CalendarMonthModel {
+  year: number
+  month: number
+  monthLabel: string
+  weeks: CalendarDayCell[][]
+  cells: CalendarDayCell[]
+  summary: CalendarMonthSummary
+}
+
+export interface BuildTodosCalendarMonthOptions {
+  year: number
+  month: number
+  todos: readonly CoupleTodo[]
+  reminders?: Record<string, TodoReminderConfig>
+  habits?: readonly { id: string; name: string; dates: string[] }[]
+  nowMs?: number
+  includeUnscheduledByCreated?: boolean
+  filterAuthor?: 'all' | 'tangwz' | 'lixq'
+  filterStatus?: 'all' | 'pending' | 'done'
+}
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DATETIME_PREFIX_RE = /^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/
+
+function formatDateObjToLocalKey(date: Date): string | null {
+  const time = date.getTime()
+  if (Number.isNaN(time)) return null
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function toLocalDateKey(input: number | string | Date): string | null {
+  if (input instanceof Date) {
+    return formatDateObjToLocalKey(input)
+  }
+  if (typeof input === 'number') {
+    if (!Number.isFinite(input) || input <= 0) return null
+    return formatDateObjToLocalKey(new Date(input))
+  }
+  if (typeof input === 'string') {
+    const trimmed = input.trim()
+    if (!trimmed) return null
+    const dateOnlyMatch = DATE_ONLY_RE.exec(trimmed)
+    if (dateOnlyMatch) {
+      const y = Number(dateOnlyMatch[1])
+      const m = Number(dateOnlyMatch[2])
+      const d = Number(dateOnlyMatch[3])
+      const constructed = new Date(y, m - 1, d)
+      if (
+        constructed.getFullYear() === y &&
+        constructed.getMonth() === m - 1 &&
+        constructed.getDate() === d
+      ) {
+        return trimmed
+      }
+      return null
+    }
+    const dtMatch = DATETIME_PREFIX_RE.exec(trimmed)
+    if (dtMatch && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+      return toLocalDateKey(dtMatch[1]!)
+    }
+    return formatDateObjToLocalKey(new Date(trimmed))
+  }
+  return null
+}
+
+export function extractTimeLabel(dueAt?: string): string | null {
+  if (!dueAt || typeof dueAt !== 'string') return null
+  const trimmed = dueAt.trim()
+  const match = DATETIME_PREFIX_RE.exec(trimmed)
+  if (!match) return null
+  const timePart = match[2]!
+  const [hhStr, mmStr] = timePart.split(':')
+  const hh = Number(hhStr)
+  const mm = Number(mmStr)
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+export function stepYearMonth(
+  year: number,
+  month: number,
+  deltaMonths: number,
+): { year: number; month: number } {
+  const safeYear = Number.isFinite(year) ? Math.trunc(year) : new Date().getFullYear()
+  const safeMonth = Number.isFinite(month) ? Math.trunc(month) : new Date().getMonth() + 1
+  const safeDelta = Number.isFinite(deltaMonths) ? Math.trunc(deltaMonths) : 0
+  const totalMonths = safeYear * 12 + (safeMonth - 1) + safeDelta
+  const nextYear = Math.floor(totalMonths / 12)
+  const nextMonth0 = ((totalMonths % 12) + 12) % 12
+  return {
+    year: nextYear,
+    month: nextMonth0 + 1,
+  }
+}
+
+function normalizeAuthor(author: string): 'tangwz' | 'lixq' {
+  return author === 'lixq' ? 'lixq' : 'tangwz'
+}
+
+function normalizePriority(priority?: TodoPriority | string): 'high' | 'medium' | 'normal' {
+  if (priority === 'high' || priority === 'medium') return priority
+  return 'normal'
+}
+
+const PRIORITY_WEIGHT: Record<'high' | 'medium' | 'normal', number> = {
+  high: 3,
+  medium: 2,
+  normal: 1,
+}
+
+function computeIsOverdue(
+  done: boolean,
+  source: 'due' | 'created',
+  dateKey: string,
+  dueAt: string | undefined,
+  nowMs: number,
+  todayKey: string,
+): boolean {
+  if (done || source !== 'due') return false
+  if (dueAt) {
+    const trimmed = dueAt.trim()
+    if (DATETIME_PREFIX_RE.test(trimmed)) {
+      const parsedMs = new Date(trimmed).getTime()
+      if (!Number.isNaN(parsedMs)) {
+        return parsedMs < nowMs
+      }
+    }
+  }
+  return dateKey < todayKey
+}
+
+export function buildTodosCalendarMonth(
+  options: BuildTodosCalendarMonthOptions,
+): CalendarMonthModel {
+  const {
+    year,
+    month,
+    todos,
+    reminders = {},
+    habits = [],
+    nowMs = Date.now(),
+    includeUnscheduledByCreated = true,
+    filterAuthor = 'all',
+    filterStatus = 'all',
+  } = options
+
+  const normalizedYM = stepYearMonth(year, month, 0)
+  const targetYear = normalizedYM.year
+  const targetMonth = normalizedYM.month
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+
+  const firstOfMonth = new Date(targetYear, targetMonth - 1, 1)
+  // 周一作为每周第一天：周日(0) -> 6, 周一(1) -> 0, ..., 周六(6) -> 5
+  const leadingDays = (firstOfMonth.getDay() + 6) % 7
+  const gridStartDate = new Date(targetYear, targetMonth - 1, 1 - leadingDays)
+
+  const itemsByDate = new Map<string, CalendarTodoItem[]>()
+
+  for (const todo of todos) {
+    const author = normalizeAuthor(todo.author)
+    if (filterAuthor !== 'all' && author !== filterAuthor) continue
+    if (filterStatus === 'pending' && todo.done) continue
+    if (filterStatus === 'done' && !todo.done) continue
+
+    const rem = reminders[String(todo.id)]
+    const rawDueAt = rem?.dueAt?.trim()
+    const dueDateKey = rawDueAt ? toLocalDateKey(rawDueAt) : null
+
+    let dateKey: string | null = null
+    let source: 'due' | 'created' = 'due'
+    let timeLabel: string | null = null
+
+    if (dueDateKey) {
+      dateKey = dueDateKey
+      source = 'due'
+      timeLabel = extractTimeLabel(rawDueAt)
+    } else if (includeUnscheduledByCreated) {
+      dateKey = toLocalDateKey(todo.created_at)
+      source = 'created'
+      timeLabel = null
+    }
+
+    if (!dateKey) continue
+
+    const priority = normalizePriority(rem?.priority)
+    const isOverdue = computeIsOverdue(
+      todo.done,
+      source,
+      dateKey,
+      rawDueAt,
+      nowMs,
+      todayKey,
+    )
+
+    const item: CalendarTodoItem = {
+      id: todo.id,
+      content: todo.content,
+      author,
+      done: todo.done,
+      dateKey,
+      timeLabel,
+      source,
+      priority,
+      isOverdue,
+    }
+
+    const bucket = itemsByDate.get(dateKey)
+    if (bucket) {
+      bucket.push(item)
+    } else {
+      itemsByDate.set(dateKey, [item])
+    }
+  }
+
+  for (const list of itemsByDate.values()) {
+    list.sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1
+      if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1
+      const pwDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]
+      if (pwDiff !== 0) return pwDiff
+      if (a.timeLabel && b.timeLabel && a.timeLabel !== b.timeLabel) {
+        return a.timeLabel.localeCompare(b.timeLabel)
+      }
+      if (a.timeLabel && !b.timeLabel) return -1
+      if (!a.timeLabel && b.timeLabel) return 1
+      return a.id - b.id
+    })
+  }
+
+  const habitsByDate = new Map<string, string[]>()
+  for (const habit of habits) {
+    const habitName = habit.name?.trim()
+    if (!habitName || !Array.isArray(habit.dates)) continue
+    for (const rawDate of habit.dates) {
+      const key = toLocalDateKey(rawDate)
+      if (!key) continue
+      const existing = habitsByDate.get(key)
+      if (existing) {
+        if (!existing.includes(habitName)) existing.push(habitName)
+      } else {
+        habitsByDate.set(key, [habitName])
+      }
+    }
+  }
+
+  const cells: CalendarDayCell[] = []
+  let totalScheduledInMonth = 0
+  let pendingInMonth = 0
+  let doneInMonth = 0
+  let overdueInMonth = 0
+  let activeDaysCount = 0
+  let habitCheckinTotal = 0
+  let busiestDay: { dateKey: string; count: number } | null = null
+
+  for (let i = 0; i < 42; i++) {
+    const cellDate = new Date(
+      gridStartDate.getFullYear(),
+      gridStartDate.getMonth(),
+      gridStartDate.getDate() + i,
+    )
+    const dateKey = formatDateObjToLocalKey(cellDate) ?? ''
+    const dayOfMonth = cellDate.getDate()
+    const inCurrentMonth =
+      cellDate.getFullYear() === targetYear && cellDate.getMonth() === targetMonth - 1
+    const dayOfWeek = cellDate.getDay()
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
+    const isToday = dateKey === todayKey
+
+    const dayItems = itemsByDate.get(dateKey) ?? []
+    const habitCheckins = habitsByDate.get(dateKey) ?? []
+
+    let pendingCount = 0
+    let doneCount = 0
+    let overdueCount = 0
+    let highPriorityCount = 0
+
+    for (const item of dayItems) {
+      if (item.done) {
+        doneCount += 1
+      } else {
+        pendingCount += 1
+        if (item.isOverdue) overdueCount += 1
+        if (item.priority === 'high') highPriorityCount += 1
+      }
+    }
+
+    if (inCurrentMonth) {
+      totalScheduledInMonth += dayItems.length
+      pendingInMonth += pendingCount
+      doneInMonth += doneCount
+      overdueInMonth += overdueCount
+      habitCheckinTotal += habitCheckins.length
+      if (dayItems.length > 0 || habitCheckins.length > 0) {
+        activeDaysCount += 1
+      }
+      if (dayItems.length > 0) {
+        if (!busiestDay || dayItems.length > busiestDay.count) {
+          busiestDay = { dateKey, count: dayItems.length }
+        }
+      }
+    }
+
+    cells.push({
+      dateKey,
+      dayOfMonth,
+      inCurrentMonth,
+      isToday,
+      isWeekend,
+      items: dayItems,
+      pendingCount,
+      doneCount,
+      overdueCount,
+      highPriorityCount,
+      habitCheckins,
+    })
+  }
+
+  const weeks: CalendarDayCell[][] = []
+  for (let w = 0; w < 6; w++) {
+    weeks.push(cells.slice(w * 7, (w + 1) * 7))
+  }
+
+  return {
+    year: targetYear,
+    month: targetMonth,
+    monthLabel: `${targetYear} 年 ${targetMonth} 月`,
+    weeks,
+    cells,
+    summary: {
+      totalScheduledInMonth,
+      pendingInMonth,
+      doneInMonth,
+      overdueInMonth,
+      activeDaysCount,
+      busiestDay,
+      habitCheckinTotal,
+    },
+  }
+}
+
+export function getDayAgenda(
+  monthModel: CalendarMonthModel,
+  dateKey: string,
+): CalendarDayCell | null {
+  if (!dateKey) return null
+  return monthModel.cells.find((cell) => cell.dateKey === dateKey) ?? null
+}

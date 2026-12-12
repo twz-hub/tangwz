@@ -2,17 +2,32 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useMinimal } from '@/composables/useMinimal'
 import { lixqConfig, tangwzConfig } from '@/config'
-import { fetchPosts } from '@/lib/api'
-import { buildRouteEntries, postsToSearchEntries, rankHubSearch, type HubSearchEntry } from '@/lib/hubSearch'
+import { fetchPosts, type PostSummary } from '@/lib/api'
+import {
+  buildQuickActionEntries,
+  buildRouteEntries,
+  extractPopularPostTags,
+  highlightSearchMatch,
+  postsToSearchEntries,
+  recordSearchHistory,
+  searchHubEntriesV2,
+  type HubSearchEntry,
+  type HubSearchScope,
+} from '@/lib/hubSearch'
 import { safeStorage } from '@/utils'
 
 const HubDataCards = defineAsyncComponent(() => import('@/components/HubDataCards.vue'))
 
 const router = useRouter()
+const { toggle: toggleMinimal } = useMinimal()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
+const searchFocused = ref(false)
+const activeScope = ref<HubSearchScope>('all')
 const activeIndex = ref(0)
+const rawPosts = ref<PostSummary[]>([])
 const postEntries = ref<HubSearchEntry[]>([])
 const postsLoaded = ref(false)
 const postsLoading = ref(false)
@@ -20,6 +35,7 @@ let postsAbort: AbortController | null = null
 
 const PINNED_STORAGE_KEY = 'tangwz:hub-pinned-shortcuts'
 const RECENT_STORAGE_KEY = 'tangwz:hub-recent-routes'
+const SEARCH_HISTORY_KEY = 'tangwz:hub-search-history'
 
 type ShortcutCategory = 'all' | 'pinned' | 'core' | 'life'
 
@@ -50,6 +66,7 @@ function readStringArray(key: string, fallback: string[]): string[] {
 
 const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINNED_IDS))
 const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
+const searchHistory = ref<string[]>(readStringArray(SEARCH_HISTORY_KEY, []))
 const activeCategory = ref<ShortcutCategory>('all')
 
 const allShortcuts = computed<HubShortcutItem[]>(() => [
@@ -141,6 +158,24 @@ function recordRecentRoute(to: string): void {
   safeStorage.set(RECENT_STORAGE_KEY, JSON.stringify(next))
 }
 
+function saveQueryHistory(q: string): void {
+  const next = recordSearchHistory(searchHistory.value, q, 6)
+  searchHistory.value = next
+  safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(next))
+}
+
+function clearSearchHistory(): void {
+  searchHistory.value = []
+  safeStorage.remove(SEARCH_HISTORY_KEY)
+}
+
+function applyQuickQuery(q: string): void {
+  searchQuery.value = q
+  searchFocused.value = true
+  searchInputRef.value?.focus()
+  void ensurePostsLoaded()
+}
+
 function navigateShortcut(to: string): void {
   recordRecentRoute(to)
   void router.push(to)
@@ -168,6 +203,7 @@ async function ensurePostsLoaded(): Promise<void> {
   postsAbort = new AbortController()
   try {
     const { posts } = await fetchPosts(50, 0, postsAbort.signal)
+    rawPosts.value = posts
     postEntries.value = postsToSearchEntries(posts)
     postsLoaded.value = true
   } catch {
@@ -180,10 +216,31 @@ async function ensurePostsLoaded(): Promise<void> {
 
 const searchEntries = computed<HubSearchEntry[]>(() => [
   ...buildRouteEntries(tangwzConfig.name, lixqConfig.name),
+  ...buildQuickActionEntries(),
   ...postEntries.value,
 ])
 
-const filteredEntries = computed(() => rankHubSearch(searchEntries.value, searchQuery.value))
+const popularTags = computed(() => extractPopularPostTags(rawPosts.value, 6))
+
+const effectiveSearchInput = computed(() => {
+  const q = searchQuery.value.trim()
+  if (q) return q
+  if (activeScope.value === 'action') return '>'
+  return ''
+})
+
+const filteredEntries = computed(() =>
+  searchHubEntriesV2(searchEntries.value, effectiveSearchInput.value, {
+    scope: activeScope.value,
+    recentRoutes: recentRoutes.value,
+    pinnedIds: pinnedIds.value,
+    limit: 12,
+  }),
+)
+
+const showSearchPanel = computed(
+  () => searchFocused.value || Boolean(searchQuery.value.trim()) || activeScope.value !== 'all',
+)
 
 watch(searchQuery, (val) => {
   if (val.trim()) void ensurePostsLoaded()
@@ -192,6 +249,46 @@ watch(searchQuery, (val) => {
 watch(filteredEntries, (list) => {
   if (activeIndex.value >= list.length) activeIndex.value = 0
 })
+
+const toolOpen = ref(false)
+const pickerOptions = ['火锅', '烤肉', '日料', '轻食', '家常菜', '面条', '奶茶散步']
+const pickerResult = ref('')
+const quickNote = ref('')
+
+function rollPicker(): void {
+  const idx = Math.floor(Math.random() * pickerOptions.length)
+  pickerResult.value = pickerOptions[idx] ?? pickerOptions[0]!
+}
+
+function executeEntry(entry: HubSearchEntry): void {
+  if (searchQuery.value.trim()) {
+    saveQueryHistory(searchQuery.value)
+  }
+  if (entry.kind === 'action') {
+    if (entry.action === 'toggle-minimal') {
+      toggleMinimal()
+      searchQuery.value = ''
+      searchFocused.value = false
+      return
+    }
+    if (entry.action === 'roll-food') {
+      toolOpen.value = true
+      rollPicker()
+      searchQuery.value = ''
+      searchFocused.value = false
+      return
+    }
+  }
+  recordRecentRoute(entry.to)
+  searchFocused.value = false
+  void router.push(entry.to)
+}
+
+function kindBadgeLabel(kind: HubSearchEntry['kind']): string {
+  if (kind === 'post') return '文章'
+  if (kind === 'action') return '指令'
+  return '页面'
+}
 
 function onGlobalKeydown(event: KeyboardEvent): void {
   const isCmdK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
@@ -204,6 +301,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   const isSlash = event.key === '/' && !isTyping && !event.ctrlKey && !event.metaKey && !event.altKey
   if (isCmdK || isSlash) {
     event.preventDefault()
+    searchFocused.value = true
     searchInputRef.value?.focus()
     void ensurePostsLoaded()
     return
@@ -232,7 +330,9 @@ onBeforeUnmount(() => {
 function onSearchKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     searchQuery.value = ''
+    activeScope.value = 'all'
     activeIndex.value = 0
+    searchFocused.value = false
     searchInputRef.value?.blur()
     return
   }
@@ -247,21 +347,8 @@ function onSearchKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'Enter') {
     event.preventDefault()
     const target = list[activeIndex.value] ?? list[0]
-    if (target) {
-      recordRecentRoute(target.to)
-      void router.push(target.to)
-    }
+    if (target) executeEntry(target)
   }
-}
-
-const toolOpen = ref(false)
-const pickerOptions = ['火锅', '烤肉', '日料', '轻食', '家常菜', '面条', '奶茶散步']
-const pickerResult = ref('')
-const quickNote = ref('')
-
-function rollPicker(): void {
-  const idx = Math.floor(Math.random() * pickerOptions.length)
-  pickerResult.value = pickerOptions[idx] ?? pickerOptions[0]!
 }
 </script>
 
@@ -277,43 +364,112 @@ function rollPicker(): void {
         v-model="searchQuery"
         type="search"
         class="hub-search-input"
-        placeholder="搜索入口或文章：Tangwz / Blog / 情侣空间 / 旅行 / 小窝…"
+        placeholder="搜索入口、文章或输入 > 唤起快捷指令（支持 #标签 多词组合）…"
         aria-label="搜索 Hub 入口与文章"
-        @focus="ensurePostsLoaded"
+        @focus="searchFocused = true; ensurePostsLoaded()"
         @keydown="onSearchKeydown"
       />
-      <kbd v-if="!searchQuery" class="hub-search-kbd" aria-hidden="true">/ · ⌘K</kbd>
+      <kbd v-if="!searchQuery && !searchFocused" class="hub-search-kbd" aria-hidden="true">/ · ⌘K</kbd>
       <button
         v-else
         type="button"
         class="hub-search-clear"
-        aria-label="清空搜索"
-        @click="searchQuery = ''"
+        aria-label="清空并收起搜索"
+        @click="searchQuery = ''; activeScope = 'all'; searchFocused = false"
       >
-        清空
+        {{ searchQuery ? '清空' : '收起' }}
       </button>
     </div>
-    <div v-if="searchQuery.trim()" class="hub-search-results" role="listbox" aria-label="搜索结果">
-      <RouterLink
+
+    <div v-if="showSearchPanel" class="hub-search-meta">
+      <div class="hub-shortcuts-tabs" role="tablist" aria-label="搜索范围筛选">
+        <button
+          v-for="tab in ([
+            { key: 'all', label: '全部' },
+            { key: 'route', label: '页面' },
+            { key: 'post', label: '文章' },
+            { key: 'action', label: '指令 (>)' },
+          ] as const)"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="hub-shortcut-tab"
+          :class="{ 'is-active': activeScope === tab.key }"
+          :aria-selected="activeScope === tab.key"
+          @click="activeScope = tab.key"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+      <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
+        匹配 {{ filteredEntries.length }} 项
+      </span>
+    </div>
+
+    <div v-if="showSearchPanel && !effectiveSearchInput" class="hub-search-assist">
+      <div v-if="searchHistory.length > 0" class="hub-assist-row">
+        <span class="hub-shortcuts-hint">最近搜索：</span>
+        <button
+          v-for="item in searchHistory"
+          :key="item"
+          type="button"
+          class="hub-shortcut-tab"
+          @click="applyQuickQuery(item)"
+        >
+          {{ item }}
+        </button>
+        <button type="button" class="hub-shortcut-tab" aria-label="清空搜索历史" @click="clearSearchHistory">
+          清空历史
+        </button>
+      </div>
+      <div class="hub-assist-row">
+        <span class="hub-shortcuts-hint">快捷探索：</span>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('> ')">
+          &gt; 快捷指令
+        </button>
+        <button
+          v-for="item in popularTags"
+          :key="item.tag"
+          type="button"
+          class="hub-shortcut-tab"
+          @click="applyQuickQuery(`#${item.tag}`)"
+        >
+          #{{ item.tag }} ({{ item.count }})
+        </button>
+      </div>
+    </div>
+
+    <div v-if="effectiveSearchInput" class="hub-search-results" role="listbox" aria-label="搜索结果">
+      <button
         v-for="(entry, idx) in filteredEntries"
         :key="entry.id"
+        type="button"
         class="hub-search-item glass-chip"
         :class="{ 'is-active': idx === activeIndex }"
-        :to="entry.to"
         role="option"
         :aria-selected="idx === activeIndex"
-        @click="recordRecentRoute(entry.to)"
+        @click="executeEntry(entry)"
       >
         <div class="hub-search-copy">
           <span class="hub-search-title">
-            <span class="hub-search-kind">{{ entry.kind === 'post' ? '文章' : '页面' }}</span>
-            <span>{{ entry.title }}</span>
+            <span class="hub-search-kind" :data-kind="entry.kind">{{ kindBadgeLabel(entry.kind) }}</span>
+            <span>
+              <template v-for="(seg, sIdx) in highlightSearchMatch(entry.title, searchQuery)" :key="sIdx">
+                <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
+                <span v-else>{{ seg.text }}</span>
+              </template>
+            </span>
           </span>
-          <span class="hub-search-sub">{{ entry.subtitle }}</span>
+          <span class="hub-search-sub">
+            <template v-for="(seg, sIdx) in highlightSearchMatch(entry.subtitle, searchQuery)" :key="sIdx">
+              <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
+              <span v-else>{{ seg.text }}</span>
+            </template>
+          </span>
         </div>
-        <span class="hub-search-go" aria-hidden="true">→</span>
-      </RouterLink>
-      <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口</p>
+        <span class="hub-search-go" aria-hidden="true">{{ entry.shortcutHint || '→' }}</span>
+      </button>
+      <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口或文章</p>
     </div>
   </section>
 
@@ -424,19 +580,33 @@ function rollPicker(): void {
   border-radius: 18px;
 }
 .hub-search-bar,
+.hub-search-meta,
 .hub-shortcuts-head,
 .hub-tools-head,
-.hub-tool-row {
+.hub-tool-row,
+.hub-assist-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
+.hub-search-meta,
 .hub-shortcuts-head,
 .hub-tools-head {
   justify-content: space-between;
   flex-wrap: wrap;
   font-size: 13px;
   color: var(--muted);
+}
+.hub-search-meta,
+.hub-search-assist {
+  margin-top: 10px;
+}
+.hub-search-assist {
+  display: grid;
+  gap: 6px;
+}
+.hub-assist-row {
+  flex-wrap: wrap;
 }
 .hub-shortcuts-title-wrap {
   display: inline-flex;
@@ -497,6 +667,16 @@ function rollPicker(): void {
   padding: 1px 6px;
   flex-shrink: 0;
 }
+.hub-search-kind[data-kind='action'] {
+  color: #c4b5fd;
+  border-color: rgba(196, 181, 253, 0.35);
+}
+.hub-hl {
+  background: rgba(244, 114, 182, 0.25);
+  color: #fbcfe8;
+  border-radius: 3px;
+  padding: 0 2px;
+}
 .hub-shortcut-recent {
   border-radius: 999px;
   border: 1px solid rgba(244, 114, 182, 0.35);
@@ -541,6 +721,9 @@ function rollPicker(): void {
 }
 .hub-search-item,
 .hub-shortcut-card {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -628,3 +811,4 @@ function rollPicker(): void {
   padding: 6px 10px;
 }
 </style>
+

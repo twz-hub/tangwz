@@ -1,0 +1,572 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { CoupleTodo } from '@/lib/api'
+import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
+import {
+  buildTodosCalendarMonth,
+  getDayAgenda,
+  stepYearMonth,
+  toLocalDateKey,
+  type CalendarDayCell,
+  type CalendarTodoItem,
+} from '@/lib/todosCalendar'
+
+const props = withDefaults(
+  defineProps<{
+    todos: CoupleTodo[]
+    reminders: Record<string, TodoReminderConfig>
+    habits?: Array<{ id: string; name: string; dates: string[] }>
+    nowMs?: number
+    authorName: (author: string) => string
+  }>(),
+  {
+    habits: () => [],
+    nowMs: undefined,
+  },
+)
+
+const emit = defineEmits<{
+  toggle: [id: number]
+  'update-due': [id: number, dueAt: string, priority: 'high' | 'medium' | 'normal']
+  'quick-add': [content: string, dateKey: string]
+}>()
+
+const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const
+
+const effectiveNowMs = computed(() => props.nowMs ?? Date.now())
+const initialDate = new Date(props.nowMs ?? Date.now())
+
+const currentYear = ref(initialDate.getFullYear())
+const currentMonth = ref(initialDate.getMonth() + 1)
+const filterStatus = ref<'all' | 'pending' | 'done'>('all')
+const includeUnscheduledByCreated = ref(true)
+const selectedDateKey = ref(toLocalDateKey(initialDate) ?? `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}-01`)
+
+const editingTodoId = ref<number | null>(null)
+const draftTime = ref('18:00')
+const draftPriority = ref<TodoPriority>('normal')
+const quickAddTitle = ref('')
+const selectedUnscheduledId = ref<string>('')
+
+const monthModel = computed(() =>
+  buildTodosCalendarMonth({
+    year: currentYear.value,
+    month: currentMonth.value,
+    todos: props.todos,
+    reminders: props.reminders,
+    habits: props.habits,
+    nowMs: effectiveNowMs.value,
+    includeUnscheduledByCreated: includeUnscheduledByCreated.value,
+    filterStatus: filterStatus.value,
+  }),
+)
+
+function ensureValidSelection(): void {
+  const existing = getDayAgenda(monthModel.value, selectedDateKey.value)
+  if (existing) return
+  const todayCell = monthModel.value.cells.find((c) => c.isToday && c.inCurrentMonth)
+  if (todayCell) {
+    selectedDateKey.value = todayCell.dateKey
+    return
+  }
+  const firstInMonth = monthModel.value.cells.find((c) => c.inCurrentMonth)
+  if (firstInMonth) {
+    selectedDateKey.value = firstInMonth.dateKey
+  }
+}
+
+watch(
+  () => [currentYear.value, currentMonth.value],
+  () => {
+    ensureValidSelection()
+    editingTodoId.value = null
+  },
+)
+
+const selectedDayCell = computed<CalendarDayCell | null>(() => {
+  return (
+    getDayAgenda(monthModel.value, selectedDateKey.value) ??
+    monthModel.value.cells.find((c) => c.inCurrentMonth) ??
+    monthModel.value.cells[0] ??
+    null
+  )
+})
+
+const unscheduledTodos = computed(() => {
+  return props.todos.filter((todo) => {
+    if (todo.done) return false
+    const dueAt = props.reminders[String(todo.id)]?.dueAt?.trim()
+    return !dueAt
+  })
+})
+
+function shiftMonth(delta: number): void {
+  const next = stepYearMonth(currentYear.value, currentMonth.value, delta)
+  currentYear.value = next.year
+  currentMonth.value = next.month
+}
+
+function jumpToToday(): void {
+  const now = new Date(effectiveNowMs.value)
+  currentYear.value = now.getFullYear()
+  currentMonth.value = now.getMonth() + 1
+  const todayKey = toLocalDateKey(now)
+  if (todayKey) selectedDateKey.value = todayKey
+}
+
+function selectCell(cell: CalendarDayCell): void {
+  selectedDateKey.value = cell.dateKey
+  editingTodoId.value = null
+  if (!cell.inCurrentMonth) {
+    const parts = cell.dateKey.split('-')
+    const y = Number(parts[0])
+    const m = Number(parts[1])
+    if (Number.isInteger(y) && Number.isInteger(m)) {
+      currentYear.value = y
+      currentMonth.value = m
+    }
+  }
+}
+
+function onCellKeydown(event: KeyboardEvent, index: number): void {
+  let offset = 0
+  if (event.key === 'ArrowLeft') offset = -1
+  else if (event.key === 'ArrowRight') offset = 1
+  else if (event.key === 'ArrowUp') offset = -7
+  else if (event.key === 'ArrowDown') offset = 7
+  else return
+
+  event.preventDefault()
+  const nextIdx = index + offset
+  if (nextIdx >= 0 && nextIdx < monthModel.value.cells.length) {
+    const target = monthModel.value.cells[nextIdx]
+    if (target) selectCell(target)
+    return
+  }
+
+  const currentCell = monthModel.value.cells[index]
+  if (!currentCell) return
+  const parts = currentCell.dateKey.split('-').map(Number)
+  if (parts.length !== 3) return
+  const nextDate = new Date(parts[0]!, parts[1]! - 1, parts[2]! + offset)
+  const nextKey = toLocalDateKey(nextDate)
+  if (!nextKey) return
+  currentYear.value = nextDate.getFullYear()
+  currentMonth.value = nextDate.getMonth() + 1
+  selectedDateKey.value = nextKey
+}
+
+function openDueEditor(item: CalendarTodoItem): void {
+  if (editingTodoId.value === item.id) {
+    editingTodoId.value = null
+    return
+  }
+  editingTodoId.value = item.id
+  draftTime.value = item.timeLabel ?? '18:00'
+  draftPriority.value = item.priority
+}
+
+function saveDueEditor(item: CalendarTodoItem): void {
+  const time = /^\d{2}:\d{2}$/.test(draftTime.value.trim()) ? draftTime.value.trim() : '18:00'
+  const dueAt = `${item.dateKey}T${time}`
+  emit('update-due', item.id, dueAt, draftPriority.value)
+  editingTodoId.value = null
+}
+
+function scheduleTodoToSelectedDay(todoId?: number): void {
+  const day = selectedDayCell.value
+  if (!day) return
+  const id = typeof todoId === 'number' ? todoId : Number(selectedUnscheduledId.value)
+  if (!Number.isInteger(id) || id <= 0) return
+  const existingPriority = props.reminders[String(id)]?.priority ?? 'normal'
+  emit('update-due', id, `${day.dateKey}T18:00`, existingPriority)
+  if (!todoId) selectedUnscheduledId.value = ''
+}
+
+function submitQuickAdd(): void {
+  const content = quickAddTitle.value.trim()
+  const day = selectedDayCell.value
+  if (!content || !day) return
+  emit('quick-add', content, day.dateKey)
+  quickAddTitle.value = ''
+}
+
+function priorityLabel(p: TodoPriority): string {
+  if (p === 'high') return '紧急'
+  if (p === 'medium') return '重要'
+  return '普通'
+}
+</script>
+
+<template>
+  <section class="cal-card glass" aria-label="待办日历视图">
+    <!-- 月历顶栏 -->
+    <header class="cal-toolbar">
+      <div class="cal-nav-group">
+        <strong class="cal-month-title">{{ monthModel.monthLabel }}</strong>
+        <div class="cal-pill-group" role="group" aria-label="月份切换">
+          <button type="button" class="cal-pill" @click="shiftMonth(-1)">← 上个月</button>
+          <button type="button" class="cal-pill" @click="jumpToToday">今天</button>
+          <button type="button" class="cal-pill" @click="shiftMonth(1)">下个月 →</button>
+        </div>
+      </div>
+
+      <div class="cal-filter-group">
+        <div class="cal-pill-group" role="group" aria-label="状态筛选">
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterStatus === 'all'"
+            @click="filterStatus = 'all'"
+          >
+            全部
+          </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterStatus === 'pending'"
+            @click="filterStatus = 'pending'"
+          >
+            待办
+          </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterStatus === 'done'"
+            @click="filterStatus = 'done'"
+          >
+            已完成
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="cal-pill"
+          :aria-pressed="includeUnscheduledByCreated"
+          @click="includeUnscheduledByCreated = !includeUnscheduledByCreated"
+        >
+          显示创建日
+        </button>
+      </div>
+    </header>
+
+    <!-- 月度统计摘要条 -->
+    <div class="cal-summary-bar" aria-label="月度待办统计摘要">
+      <span class="cal-stat-chip glass-chip">
+        本月事项 <b>{{ monthModel.summary.totalScheduledInMonth }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        待完成 <b>{{ monthModel.summary.pendingInMonth }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        已完成 <b>{{ monthModel.summary.doneInMonth }}</b>
+      </span>
+      <span
+        class="cal-stat-chip glass-chip"
+        :class="{ 'is-overdue': monthModel.summary.overdueInMonth > 0 }"
+      >
+        已逾期 <b>{{ monthModel.summary.overdueInMonth }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        活跃天数 <b>{{ monthModel.summary.activeDaysCount }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        习惯打卡 <b>{{ monthModel.summary.habitCheckinTotal }}</b> 次
+      </span>
+    </div>
+
+    <!-- 主体：左/上 7x6 月历网格 + 右/下 选中日期日程栏 -->
+    <div class="cal-body">
+      <div class="cal-grid-wrap">
+        <div class="cal-weekdays" aria-hidden="true">
+          <span v-for="w in WEEKDAY_HEADERS" :key="w" class="cal-weekday">{{ w }}</span>
+        </div>
+
+        <div class="cal-grid" role="grid" :aria-label="monthModel.monthLabel">
+          <button
+            v-for="(cell, idx) in monthModel.cells"
+            :key="cell.dateKey"
+            type="button"
+            role="gridcell"
+            class="cal-cell"
+            :class="{
+              'is-outside': !cell.inCurrentMonth,
+              'is-today': cell.isToday,
+              'is-weekend': cell.isWeekend,
+              'is-selected': selectedDayCell?.dateKey === cell.dateKey,
+              'has-overdue': cell.overdueCount > 0,
+            }"
+            :aria-selected="selectedDayCell?.dateKey === cell.dateKey"
+            :aria-label="`${cell.dateKey}，待办 ${cell.pendingCount} 项，已完成 ${cell.doneCount} 项`"
+            @click="selectCell(cell)"
+            @keydown="onCellKeydown($event, idx)"
+          >
+            <div class="cal-cell-top">
+              <span class="cal-day-num">{{ cell.dayOfMonth }}</span>
+              <span v-if="cell.isToday" class="cal-today-tag">今</span>
+              <span
+                v-if="cell.habitCheckins.length > 0"
+                class="cal-habit-star"
+                :title="`习惯打卡：${cell.habitCheckins.join('、')}`"
+              >
+                ✨{{ cell.habitCheckins.length }}
+              </span>
+            </div>
+
+            <div class="cal-cell-badges">
+              <span
+                v-if="cell.overdueCount > 0 || cell.highPriorityCount > 0"
+                class="cal-dot is-urgent"
+                :title="`紧急/逾期 ${Math.max(cell.overdueCount, cell.highPriorityCount)} 项`"
+              >
+                {{ Math.max(cell.overdueCount, cell.highPriorityCount) }}
+              </span>
+              <span
+                v-if="cell.pendingCount > 0"
+                class="cal-dot is-pending"
+                :title="`待完成 ${cell.pendingCount} 项`"
+              >
+                {{ cell.pendingCount }}
+              </span>
+              <span
+                v-if="cell.doneCount > 0"
+                class="cal-dot is-done"
+                :title="`已完成 ${cell.doneCount} 项`"
+              >
+                {{ cell.doneCount }}
+              </span>
+            </div>
+
+            <div v-if="cell.items.length > 0" class="cal-cell-previews">
+              <span
+                v-for="preview in cell.items.slice(0, 2)"
+                :key="preview.id"
+                class="cal-preview-line"
+                :class="{
+                  'is-done': preview.done,
+                  'is-urgent': !preview.done && (preview.isOverdue || preview.priority === 'high'),
+                }"
+              >
+                {{ preview.content }}
+              </span>
+              <span v-if="cell.items.length > 2" class="cal-preview-more">
+                +{{ cell.items.length - 2 }} 项
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 选中日期详情与日程侧栏 -->
+      <aside v-if="selectedDayCell" class="cal-agenda" aria-label="选中日期日程">
+        <div class="cal-agenda-head">
+          <div>
+            <strong class="cal-agenda-date">{{ selectedDayCell.dateKey }}</strong>
+            <span v-if="selectedDayCell.isToday" class="cal-badge is-today">今天</span>
+          </div>
+          <span class="cal-agenda-meta">
+            待办 {{ selectedDayCell.pendingCount }} · 完成 {{ selectedDayCell.doneCount }}
+          </span>
+        </div>
+
+        <!-- 当日习惯打卡 -->
+        <div v-if="selectedDayCell.habitCheckins.length > 0" class="cal-habit-box">
+          <span class="cal-sub-label">✨ 当日已打卡习惯</span>
+          <div class="cal-habit-tags">
+            <span v-for="hName in selectedDayCell.habitCheckins" :key="hName" class="cal-badge is-habit">
+              ✓ {{ hName }}
+            </span>
+          </div>
+        </div>
+
+        <!-- 当日事项列表 -->
+        <div v-if="selectedDayCell.items.length === 0" class="cal-empty">
+          当日暂无排期事项，可在下方快速新建或排期
+        </div>
+
+        <ul v-else class="cal-agenda-list">
+          <li
+            v-for="item in selectedDayCell.items"
+            :key="item.id"
+            class="cal-agenda-item"
+            :class="{ 'is-done': item.done, 'is-overdue': item.isOverdue }"
+          >
+            <div class="cal-item-row">
+              <button
+                type="button"
+                class="cal-check"
+                :aria-label="`${item.done ? '恢复未完成' : '标记完成'}：${item.content}`"
+                @click="emit('toggle', item.id)"
+              >
+                <span class="cal-check-dot" :class="{ checked: item.done }">
+                  {{ item.done ? '✓' : '' }}
+                </span>
+              </button>
+
+              <div class="cal-item-info">
+                <span class="cal-item-title">{{ item.content }}</span>
+                <div class="cal-item-tags">
+                  <span class="cal-badge" :data-author="item.author">{{ authorName(item.author) }}</span>
+                  <span class="cal-badge" :data-priority="item.priority">{{ priorityLabel(item.priority) }}</span>
+                  <span v-if="item.timeLabel" class="cal-badge">{{ item.timeLabel }}</span>
+                  <span v-else-if="item.source === 'created'" class="cal-badge">创建日</span>
+                  <span v-if="item.isOverdue" class="cal-badge is-overdue">已逾期</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="cal-pill is-mini"
+                :aria-expanded="editingTodoId === item.id"
+                @click="openDueEditor(item)"
+              >
+                {{ editingTodoId === item.id ? '收起' : '排期' }}
+              </button>
+            </div>
+
+            <form
+              v-if="editingTodoId === item.id"
+              class="cal-item-editor form-row"
+              @submit.prevent="saveDueEditor(item)"
+            >
+              <input
+                v-model="draftTime"
+                type="time"
+                class="field is-compact"
+                :aria-label="`时间：${item.content}`"
+              />
+              <select
+                v-model="draftPriority"
+                class="field is-compact"
+                :aria-label="`优先级：${item.content}`"
+              >
+                <option value="normal">普通</option>
+                <option value="medium">重要</option>
+                <option value="high">紧急</option>
+              </select>
+              <button type="submit" class="cal-pill is-primary">保存</button>
+            </form>
+          </li>
+        </ul>
+
+        <!-- 按日快速安排：新建事项 + 一键排入未排期事项 -->
+        <div class="cal-quick-panel">
+          <form class="form-row" @submit.prevent="submitQuickAdd">
+            <input
+              v-model="quickAddTitle"
+              type="text"
+              class="field"
+              :placeholder="`在 ${selectedDayCell.dateKey} 新建并排期事项…`"
+              :aria-label="`在 ${selectedDayCell.dateKey} 新建待办事项`"
+            />
+            <button type="submit" class="cal-pill is-primary" :disabled="!quickAddTitle.trim()">
+              新建排期
+            </button>
+          </form>
+
+          <div v-if="unscheduledTodos.length > 0" class="cal-unscheduled-box">
+            <span class="cal-sub-label">将未设提醒待办排入 {{ selectedDayCell.dateKey }} (18:00)</span>
+            <div class="form-row">
+              <select
+                v-model="selectedUnscheduledId"
+                class="field"
+                aria-label="选择未排期待办事项"
+              >
+                <option value="">选择待排期事项（共 {{ unscheduledTodos.length }} 项）…</option>
+                <option v-for="u in unscheduledTodos" :key="u.id" :value="String(u.id)">
+                  {{ u.content }}（{{ authorName(u.author) }}）
+                </option>
+              </select>
+              <button
+                type="button"
+                class="cal-pill is-primary"
+                :disabled="!selectedUnscheduledId"
+                @click="scheduleTodoToSelectedDay()"
+              >
+                排入该日
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.cal-card { padding: 18px 20px; display: grid; gap: 14px; }
+.cal-toolbar, .cal-nav-group, .cal-filter-group, .cal-pill-group, .cal-summary-bar, .cal-cell-top, .cal-cell-badges, .cal-agenda-head, .cal-habit-tags, .cal-item-row, .cal-item-tags {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.cal-toolbar, .cal-agenda-head, .cal-cell-top { justify-content: space-between; }
+.cal-month-title, .cal-agenda-date { font-size: 15px; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.cal-pill, .cal-stat-chip, .cal-badge, .cal-dot { border-radius: 999px; font-size: 12px; }
+.cal-pill {
+  min-height: 28px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04); color: var(--text-normal); cursor: pointer;
+}
+.cal-pill[aria-pressed='true'], .cal-pill.is-primary {
+  background: rgba(244, 114, 182, 0.18); border-color: rgba(244, 114, 182, 0.5); color: #fff; font-weight: 600;
+}
+.cal-pill:disabled { opacity: 0.45; cursor: default; }
+.cal-pill.is-mini { min-height: 24px; padding: 0 8px; font-size: 11px; }
+.cal-stat-chip { padding: 3px 10px; color: var(--text-normal); font-variant-numeric: tabular-nums; }
+.cal-stat-chip.is-overdue, .cal-badge.is-overdue {
+  background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.4); color: #fecdd3;
+}
+.cal-body { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr); gap: 14px; align-items: start; }
+.cal-grid-wrap, .cal-agenda {
+  border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(2, 6, 23, 0.2); padding: 10px;
+}
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.cal-weekdays { margin-bottom: 6px; text-align: center; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+.cal-cell {
+  min-height: 76px; padding: 6px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02); color: var(--text-normal); text-align: left;
+  display: flex; flex-direction: column; gap: 4px; cursor: pointer;
+}
+.cal-cell.is-outside { opacity: 0.42; }
+.cal-cell.is-today { border-color: rgba(244, 114, 182, 0.55); background: rgba(244, 114, 182, 0.08); }
+.cal-cell.is-selected { outline: 2px solid #f472b6; background: rgba(244, 114, 182, 0.14); }
+.cal-day-num { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cal-today-tag, .cal-habit-star { font-size: 10px; padding: 0 5px; border-radius: 999px; }
+.cal-today-tag { background: rgba(244, 114, 182, 0.28); color: #fff; }
+.cal-habit-star { color: #fde68a; margin-left: auto; }
+.cal-cell-badges { gap: 4px; }
+.cal-dot { padding: 0 5px; font-size: 10px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.cal-dot.is-urgent { background: rgba(244, 63, 94, 0.28); color: #fecdd3; }
+.cal-dot.is-pending { background: rgba(129, 140, 248, 0.25); color: #e0e7ff; }
+.cal-dot.is-done { background: rgba(52, 211, 153, 0.22); color: #a7f3d0; }
+.cal-cell-previews { display: grid; gap: 2px; margin-top: auto; }
+.cal-preview-line, .cal-preview-more { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-preview-line.is-done { text-decoration: line-through; opacity: 0.55; }
+.cal-preview-line.is-urgent { color: #fecdd3; }
+.cal-preview-more { color: rgba(255, 255, 255, 0.55); }
+.cal-agenda { display: grid; gap: 12px; }
+.cal-agenda-meta, .cal-sub-label { font-size: 12px; color: rgba(255, 255, 255, 0.68); }
+.cal-habit-box, .cal-quick-panel, .cal-unscheduled-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.cal-agenda-list { list-style: none; display: grid; gap: 8px; }
+.cal-agenda-item { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); display: grid; gap: 6px; }
+.cal-item-row { flex-wrap: nowrap; }
+.cal-check { width: 22px; height: 22px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+.cal-check-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.36); color: #fff; font-size: 10px; display: grid; place-items: center; }
+.cal-check-dot.checked { background: linear-gradient(145deg, #818cf8, #ec4899); border-color: transparent; }
+.cal-item-info { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.cal-item-title { font-size: 13px; color: var(--text-strong); word-break: break-word; }
+.cal-agenda-item.is-done .cal-item-title { text-decoration: line-through; opacity: 0.58; }
+.cal-badge { padding: 1px 7px; font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.12); }
+.cal-badge.is-today, .cal-badge[data-author='lixq'] { background: rgba(244, 114, 182, 0.16); color: #fbcfe8; }
+.cal-badge[data-author='tangwz'] { background: rgba(129, 140, 248, 0.16); color: #c7d2fe; }
+.cal-badge[data-priority='high'] { background: rgba(244, 63, 94, 0.2); color: #fecdd3; }
+.cal-badge[data-priority='medium'], .cal-badge.is-habit { background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+.cal-empty { padding: 16px 8px; text-align: center; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); }
+.cal-item-editor .field.is-compact, .cal-quick-panel .field {
+  min-height: 30px; padding: 3px 8px; border-radius: 8px; font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(2, 6, 23, 0.4); color: var(--text-strong);
+}
+@media (max-width: 860px) {
+  .cal-body { grid-template-columns: 1fr; }
+  .cal-cell-previews { display: none; }
+  .cal-cell { min-height: 54px; }
+}
+</style>

@@ -908,7 +908,7 @@ onBeforeUnmount(() => {
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
     <YearbookSlideshow
       v-if="slideshowOpen && preview.length"
-      :entries="preview.map((item) => ({ id: item.key, title: item.title, date: item.date, authorLabel: item.author, summary: item.content, images: item.inlinePhotos.map((p) => p.dataUrl) }))"
+      :entries="preview.map((item) => ({ id: item.key, title: item.title, date: item.date, authorLabel: item.author, summary: item.content, source: item.source, images: item.inlinePhotos.map((p) => p.dataUrl) }))"
       @close="slideshowOpen = false"
     />
   </div>
