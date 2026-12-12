@@ -1,5 +1,6 @@
 name: Site checks
 on:
+  push:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
