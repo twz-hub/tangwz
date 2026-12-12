@@ -1,23 +1,34 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  CUSTOM_COMBOS_STORAGE_KEY,
   CUSTOM_KAOMOJI_STORAGE_KEY,
   FAVORITE_STICKERS_STORAGE_KEY,
   GUESTBOOK_STICKERS_V2,
   GUESTBOOK_STICKER_COMBOS_V3,
   STICKER_CATEGORIES,
+  buildStickerBurstText,
   buildStickerComboText,
   computeStickerMoodMatrix,
+  exportStickerWorkshopPack,
   filterStickersByCategory,
+  importStickerWorkshopPack,
+  pinFavoriteSticker,
   recommendStickersForDraft,
+  removeCustomCombo,
   removeCustomKaomoji,
+  resolveStickerShortcutIndex,
+  sanitizeCustomComboList,
   sanitizeCustomKaomojiList,
   sanitizeStickerTokenList,
   summarizeStickerUsage,
   toggleFavoriteSticker,
+  upsertCustomCombo,
   upsertCustomKaomoji,
   type CustomKaomojiItem,
+  type CustomStickerCombo,
   type GuestbookStickerItem,
+  type StickerBurstCount,
   type StickerCategory,
   type StickerComboPack,
 } from '@/lib/guestbook-stickers'
@@ -53,8 +64,19 @@ const customKaomojis = ref<CustomKaomojiItem[]>(
   sanitizeCustomKaomojiList(safeStorage.get(CUSTOM_KAOMOJI_STORAGE_KEY)),
 )
 
+const customCombos = ref<CustomStickerCombo[]>(
+  sanitizeCustomComboList(safeStorage.get(CUSTOM_COMBOS_STORAGE_KEY)),
+)
+
+const burstCount = ref<StickerBurstCount>(1)
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const customLabel = ref('')
 const customKaomojiText = ref('')
+const customComboTitle = ref('')
+const customComboTokens = ref<string[]>([])
+const customComboKaomoji = ref('')
+const packImportText = ref('')
+const packStatus = ref('')
 const copiedMatrix = ref(false)
 
 const byTokenMap = computed(() => new Map(GUESTBOOK_STICKERS_V2.map((s) => [s.token, s])))
@@ -128,10 +150,118 @@ async function copyMoodMarkdown(): Promise<void> {
     copiedMatrix.value = false
   }
 }
+
+function emitStickerWithBurst(token: string): void {
+  const text = buildStickerBurstText(token, burstCount.value)
+  if (text) emit('select-sticker', text)
+}
+
+function onPinFavorite(token: string): void {
+  favoriteTokens.value = pinFavoriteSticker(favoriteTokens.value, token)
+  safeStorage.set(FAVORITE_STICKERS_STORAGE_KEY, JSON.stringify(favoriteTokens.value))
+}
+
+function onPopoverKeydown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  const isTyping =
+    target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable
+  if (isTyping) return
+
+  if (event.key === '/' && activeSection.value === 'stickers') {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+    return
+  }
+
+  if (activeSection.value === 'stickers' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const idx = resolveStickerShortcutIndex(event.key, filteredStickers.value.length)
+    if (idx !== null) {
+      event.preventDefault()
+      emitStickerWithBurst(filteredStickers.value[idx]!.token)
+    }
+  }
+}
+
+function toggleComboDraftToken(token: string): void {
+  if (customComboTokens.value.includes(token)) {
+    customComboTokens.value = customComboTokens.value.filter((t) => t !== token)
+  } else if (customComboTokens.value.length < 4) {
+    customComboTokens.value = [...customComboTokens.value, token]
+  }
+}
+
+function saveCustomCombo(): void {
+  const title = customComboTitle.value.trim()
+  if (!title || customComboTokens.value.length === 0) return
+  customCombos.value = upsertCustomCombo(customCombos.value, {
+    title,
+    tokens: customComboTokens.value,
+    kaomojiSuffix: customComboKaomoji.value,
+  })
+  safeStorage.set(CUSTOM_COMBOS_STORAGE_KEY, JSON.stringify(customCombos.value))
+  customComboTitle.value = ''
+  customComboTokens.value = []
+  customComboKaomoji.value = ''
+}
+
+function deleteCustomCombo(id: string): void {
+  customCombos.value = removeCustomCombo(customCombos.value, id)
+  safeStorage.set(CUSTOM_COMBOS_STORAGE_KEY, JSON.stringify(customCombos.value))
+}
+
+function selectCustomCombo(combo: CustomStickerCombo): void {
+  const text = buildStickerComboText(
+    {
+      id: combo.id,
+      title: combo.title,
+      mood: 'warm',
+      tokens: combo.tokens,
+      kaomojiSuffix: combo.kaomojiSuffix,
+      previewText: '',
+      description: '',
+    },
+    true,
+  )
+  if (text) emit('select-sticker', text)
+}
+
+async function exportWorkshopPack(): Promise<void> {
+  const json = exportStickerWorkshopPack({
+    favorites: favoriteTokens.value,
+    customKaomojis: customKaomojis.value,
+    customCombos: customCombos.value,
+  })
+  packImportText.value = json
+  try {
+    await navigator.clipboard?.writeText(json)
+    packStatus.value = '已导出并复制到剪贴板'
+  } catch {
+    packStatus.value = '已生成导出 JSON'
+  }
+}
+
+function importWorkshopPack(): void {
+  const res = importStickerWorkshopPack(packImportText.value, {
+    favorites: favoriteTokens.value,
+    customKaomojis: customKaomojis.value,
+    customCombos: customCombos.value,
+  })
+  if (!res.ok) {
+    packStatus.value = '导入失败：JSON 格式无效'
+    return
+  }
+  favoriteTokens.value = res.favorites
+  customKaomojis.value = res.customKaomojis
+  customCombos.value = res.customCombos
+  safeStorage.set(FAVORITE_STICKERS_STORAGE_KEY, JSON.stringify(favoriteTokens.value))
+  safeStorage.set(CUSTOM_KAOMOJI_STORAGE_KEY, JSON.stringify(customKaomojis.value))
+  safeStorage.set(CUSTOM_COMBOS_STORAGE_KEY, JSON.stringify(customCombos.value))
+  packStatus.value = '导入合并成功'
+}
 </script>
 
 <template>
-  <div class="gb-sticker-popover" role="region" aria-label="留言表情与颜文字面板">
+  <div class="gb-sticker-popover" role="region" aria-label="留言表情与颜文字面板" @keydown="onPopoverKeydown">
     <div class="gb-sp-head">
       <div class="gb-sp-tabs" role="tablist" aria-label="表情模式切换">
         <button
@@ -175,14 +305,30 @@ async function copyMoodMarkdown(): Promise<void> {
           情绪矩阵
         </button>
       </div>
-      <input
-        v-if="activeSection === 'stickers'"
-        v-model="searchQuery"
-        type="search"
-        class="field gb-sp-search"
-        placeholder="搜索表情或颜文字…"
-        aria-label="搜索表情或颜文字"
-      />
+      <div v-if="activeSection === 'stickers'" class="gb-sp-tabs">
+        <input
+          ref="searchInputRef"
+          v-model="searchQuery"
+          type="search"
+          class="field gb-sp-search"
+          placeholder="搜索表情（/ 聚焦，1-9 快插）…"
+          aria-label="搜索表情或颜文字"
+        />
+        <div class="gb-sp-burst" role="group" aria-label="连发倍数">
+          <button
+            v-for="count in ([1, 2, 3] as const)"
+            :key="`burst-${count}`"
+            type="button"
+            class="gb-sp-tab"
+            :class="{ 'is-active': burstCount === count }"
+            :aria-pressed="burstCount === count"
+            :title="`点击表情连续插入 ${count} 次`"
+            @click="burstCount = count"
+          >
+            ×{{ count }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <div v-if="smartRecommendations.length > 0" class="gb-sp-recent" role="group" aria-label="智能推荐表情">
@@ -228,17 +374,30 @@ async function copyMoodMarkdown(): Promise<void> {
 
       <div v-if="favoriteStickers.length > 0 && activeCategory !== 'fav'" class="gb-sp-recent" role="group" aria-label="收藏夹快捷栏">
         <span class="gb-sp-sub">收藏夹</span>
-        <button
+        <div
           v-for="item in favoriteStickers"
           :key="`fav-${item.token}`"
-          type="button"
           class="gb-sp-chip"
-          :title="`插入收藏 ${item.token}`"
-          @click="emit('select-sticker', item.token)"
         >
-          <span aria-hidden="true">★ {{ item.icon }}</span>
-          <span>{{ item.key }}</span>
-        </button>
+          <button
+            type="button"
+            class="gb-sp-kao-insert"
+            :title="`插入收藏 ${item.token}`"
+            @click="emitStickerWithBurst(item.token)"
+          >
+            <span aria-hidden="true">★ {{ item.icon }}</span>
+            <span>{{ item.key }}</span>
+          </button>
+          <button
+            type="button"
+            class="gb-sp-star"
+            :title="`置顶 ${item.key}`"
+            :aria-label="`置顶收藏 ${item.key}`"
+            @click="onPinFavorite(item.token)"
+          >
+            📌
+          </button>
+        </div>
       </div>
 
       <div v-if="recentStickers.length > 0" class="gb-sp-recent" role="group" aria-label="最近使用表情">
@@ -264,7 +423,7 @@ async function copyMoodMarkdown(): Promise<void> {
               class="gb-sp-main"
               :title="`${item.label} ${item.token}`"
               :aria-label="`插入${item.key}表情包`"
-              @click="emit('select-sticker', item.token)"
+              @click="emitStickerWithBurst(item.token)"
             >
               <span class="gb-sp-icon" aria-hidden="true">{{ item.icon }}</span>
               <span class="gb-sp-name">{{ item.key }}</span>
@@ -293,20 +452,86 @@ async function copyMoodMarkdown(): Promise<void> {
       <p v-else class="gb-sp-empty">未找到匹配的表情或颜文字</p>
     </template>
 
-    <div v-else-if="activeSection === 'combos'" class="gb-sp-combos" role="group" aria-label="表情组合连发">
-      <button
-        v-for="combo in GUESTBOOK_STICKER_COMBOS_V3"
-        :key="combo.id"
-        type="button"
-        class="gb-sp-combo-card"
-        @click="selectCombo(combo)"
-      >
-        <div class="gb-sp-combo-head">
-          <strong>{{ combo.title }}</strong>
-          <span>{{ combo.previewText }}</span>
+    <div v-else-if="activeSection === 'combos'" class="gb-sp-workshop" role="group" aria-label="表情组合连发">
+      <div class="gb-sp-combos">
+        <button
+          v-for="combo in GUESTBOOK_STICKER_COMBOS_V3"
+          :key="combo.id"
+          type="button"
+          class="gb-sp-combo-card"
+          @click="selectCombo(combo)"
+        >
+          <div class="gb-sp-combo-head">
+            <strong>{{ combo.title }}</strong>
+            <span>{{ combo.previewText }}</span>
+          </div>
+          <span class="gb-sp-sub">{{ combo.description }} · {{ combo.kaomojiSuffix }}</span>
+        </button>
+        <div
+          v-for="combo in customCombos"
+          :key="combo.id"
+          class="gb-sp-combo-card"
+        >
+          <div class="gb-sp-combo-head">
+            <button
+              type="button"
+              class="gb-sp-kao-insert"
+              @click="selectCustomCombo(combo)"
+            >
+              <strong>{{ combo.title }}</strong>
+            </button>
+            <button
+              type="button"
+              class="gb-sp-star"
+              :aria-label="`删除自定义组合 ${combo.title}`"
+              @click="deleteCustomCombo(combo.id)"
+            >
+              ×
+            </button>
+          </div>
+          <button
+            type="button"
+            class="gb-sp-kao"
+            @click="selectCustomCombo(combo)"
+          >
+            {{ combo.tokens.join(' ') }} {{ combo.kaomojiSuffix }}
+          </button>
         </div>
-        <span class="gb-sp-sub">{{ combo.description }} · {{ combo.kaomojiSuffix }}</span>
-      </button>
+      </div>
+
+      <div class="form-row">
+        <input
+          v-model="customComboTitle"
+          type="text"
+          class="field gb-sp-search"
+          maxlength="20"
+          placeholder="自定义组合名（最多选4个表情）"
+          aria-label="自定义组合名称"
+        />
+        <input
+          v-model="customComboKaomoji"
+          type="text"
+          class="field gb-sp-search"
+          maxlength="36"
+          placeholder="可选颜文字后缀"
+          aria-label="自定义组合颜文字后缀"
+        />
+        <button type="button" class="gb-sp-tab is-active" @click="saveCustomCombo">保存组合</button>
+      </div>
+      <div class="gb-sp-recent" role="group" aria-label="选择组合表情">
+        <button
+          v-for="item in GUESTBOOK_STICKERS_V2"
+          :key="`combo-pick-${item.token}`"
+          type="button"
+          class="gb-sp-chip"
+          :class="{ 'is-active': customComboTokens.includes(item.token) }"
+          :aria-pressed="customComboTokens.includes(item.token)"
+          @click="toggleComboDraftToken(item.token)"
+        >
+          <span aria-hidden="true">{{ item.icon }}</span>
+          <span>{{ item.key }}</span>
+        </button>
+      </div>
     </div>
 
     <div v-else-if="activeSection === 'workshop'" class="gb-sp-workshop" role="group" aria-label="自制颜文字工坊">
@@ -351,6 +576,18 @@ async function copyMoodMarkdown(): Promise<void> {
         </div>
       </div>
       <p v-else class="gb-sp-empty">还没有自制颜文字，输入名称与符号即可收藏复用</p>
+      <div class="form-row">
+        <input
+          v-model="packImportText"
+          type="text"
+          class="field gb-sp-search"
+          placeholder="粘贴工坊包 JSON 导入或点击导出"
+          aria-label="工坊包导入导出 JSON"
+        />
+        <button type="button" class="gb-sp-tab" @click="exportWorkshopPack">导出工坊包</button>
+        <button type="button" class="gb-sp-tab is-active" @click="importWorkshopPack">导入合并</button>
+      </div>
+      <p v-if="packStatus" class="gb-sp-sub">{{ packStatus }}</p>
     </div>
 
     <div v-else-if="activeSection === 'matrix'" class="gb-sp-matrix" role="group" aria-label="情绪矩阵与复制简报">
@@ -393,7 +630,7 @@ async function copyMoodMarkdown(): Promise<void> {
   background: rgba(15, 23, 42, 0.42);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
-.gb-sp-head, .gb-sp-tabs, .gb-sp-recent, .gb-sp-stats, .gb-sp-combo-head {
+.gb-sp-head, .gb-sp-tabs, .gb-sp-recent, .gb-sp-stats, .gb-sp-combo-head, .gb-sp-burst {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -415,7 +652,7 @@ async function copyMoodMarkdown(): Promise<void> {
   font-size: 11.5px;
   cursor: pointer;
 }
-.gb-sp-tab.is-active {
+.gb-sp-tab.is-active, .gb-sp-chip.is-active {
   border-color: rgba(244, 114, 182, 0.55);
   background: rgba(236, 72, 153, 0.22);
   color: #fff;

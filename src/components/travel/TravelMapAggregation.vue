@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   aggregateTravelMap,
   buildTravelMapCorridors,
   buildTravelMapSummaryText,
   buildTravelTrajectory,
+  computeAuthorComparison,
   computeClusterHeatTier,
   computeRegionalCoverage,
+  computeSeasonBreakdown,
+  computeTravelDensityInsights,
   exportTravelMapGeoJson,
   extractTravelMapYears,
   filterTravelMapAggregation,
+  formatTravelMapJsonBundle,
   formatTravelMapMarkdownReport,
   inferRegion,
   inferTravelSeason,
@@ -34,8 +38,11 @@ const selectedSeason = ref<TravelMapSeason>('all')
 const selectedAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const recordKind = ref<'all' | 'trip' | 'place'>('all')
 const searchQuery = ref<string>('')
-const viewMode = ref<'clusters' | 'heatmap' | 'corridors' | 'trajectory' | 'coverage'>('clusters')
+const viewMode = ref<'clusters' | 'heatmap' | 'corridors' | 'trajectory' | 'coverage' | 'insights'>('clusters')
 const activeStep = ref<number>(0)
+const isPlaying = ref<boolean>(false)
+const playSpeed = ref<1 | 2>(1)
+let playTimer: ReturnType<typeof setInterval> | null = null
 const copyStatus = ref<string>('')
 
 const availableYears = computed(() => extractTravelMapYears(props.trips, props.places))
@@ -131,6 +138,22 @@ const trajectory = computed(() =>
 
 const regionalCoverage = computed(() => computeRegionalCoverage(filteredAggregation.value))
 
+const authorComparison = computed(() =>
+  computeAuthorComparison(filteredRecords.value.trips, filteredRecords.value.places),
+)
+
+const seasonBreakdown = computed(() =>
+  computeSeasonBreakdown(filteredRecords.value.trips, filteredRecords.value.places),
+)
+
+const densityInsights = computed(() =>
+  computeTravelDensityInsights(
+    filteredRecords.value.trips,
+    filteredRecords.value.places,
+    filteredAggregation.value,
+  ),
+)
+
 watch(
   () => trajectory.value.stops.length,
   (len) => {
@@ -164,8 +187,65 @@ function stepNext(): void {
 }
 
 function resetTrajectoryStep(): void {
+  stopPlayback()
   activeStep.value = trajectory.value.stops.length
 }
+
+function stopPlayback(): void {
+  if (playTimer) {
+    clearInterval(playTimer)
+    playTimer = null
+  }
+  isPlaying.value = false
+}
+
+function startPlayback(): void {
+  const len = trajectory.value.stops.length
+  if (len <= 1) return
+  if (activeStep.value >= len || activeStep.value <= 0) {
+    activeStep.value = 1
+  }
+  if (playTimer) clearInterval(playTimer)
+  isPlaying.value = true
+  const intervalMs = playSpeed.value === 2 ? 550 : 1050
+  playTimer = setInterval(() => {
+    const total = trajectory.value.stops.length
+    if (total === 0) {
+      stopPlayback()
+      return
+    }
+    if (activeStep.value >= total) {
+      stopPlayback()
+    } else {
+      activeStep.value += 1
+    }
+  }, intervalMs)
+}
+
+function togglePlayback(): void {
+  if (isPlaying.value) {
+    stopPlayback()
+  } else {
+    startPlayback()
+  }
+}
+
+function togglePlaySpeed(): void {
+  playSpeed.value = playSpeed.value === 1 ? 2 : 1
+  if (isPlaying.value) {
+    startPlayback()
+  }
+}
+
+watch(viewMode, (mode) => {
+  if (mode !== 'trajectory') {
+    stopPlayback()
+  }
+})
+
+onUnmounted(() => {
+  stopPlayback()
+})
 
 const activeCluster = computed<DestinationCluster | null>(() => {
   if (props.activeCity === 'all') return null
@@ -240,6 +320,19 @@ async function exportGeoJson(): Promise<void> {
     '已复制 GeoJSON',
   )
 }
+
+async function exportJsonBundle(): Promise<void> {
+  await copyWithNotice(
+    formatTravelMapJsonBundle(
+      filteredAggregation.value,
+      corridors.value,
+      trajectory.value,
+      densityInsights.value,
+      authorComparison.value,
+    ),
+    '已复制 JSON 洞察',
+  )
+}
 </script>
 
 <template>
@@ -258,6 +351,9 @@ async function exportGeoJson(): Promise<void> {
         </button>
         <button type="button" class="tma-reset" @click="exportGeoJson">
           导出 GeoJSON
+        </button>
+        <button type="button" class="tma-reset" @click="exportJsonBundle">
+          导出 JSON 洞察
         </button>
         <button v-if="hasActiveFilters || activeCity !== 'all'" type="button" class="tma-reset" @click="resetAllFilters">
           重置筛选
@@ -307,6 +403,7 @@ async function exportGeoJson(): Promise<void> {
         <button type="button" :class="{ 'is-active': viewMode === 'corridors' }" @click="viewMode = 'corridors'">路线走廊</button>
         <button type="button" :class="{ 'is-active': viewMode === 'trajectory' }" @click="viewMode = 'trajectory'">轨迹回放</button>
         <button type="button" :class="{ 'is-active': viewMode === 'coverage' }" @click="viewMode = 'coverage'">区域解锁</button>
+        <button type="button" :class="{ 'is-active': viewMode === 'insights' }" @click="viewMode = 'insights'">足迹洞察</button>
       </div>
     </div>
 
@@ -420,6 +517,12 @@ async function exportGeoJson(): Promise<void> {
               :max="trajectory.stops.length"
               aria-label="轨迹进度滑块"
             />
+            <button type="button" class="tma-reset" @click="togglePlayback">
+              {{ isPlaying ? '暂停' : '播放' }}
+            </button>
+            <button type="button" class="tma-reset" @click="togglePlaySpeed">
+              {{ playSpeed }}x
+            </button>
             <button type="button" class="tma-reset" @click="stepNext">下一步</button>
             <button type="button" class="tma-reset" @click="resetTrajectoryStep">重置</button>
           </div>
@@ -459,8 +562,58 @@ async function exportGeoJson(): Promise<void> {
             </div>
           </div>
         </div>
+        <div v-if="viewMode === 'insights'" class="tma-insights-panel" aria-label="足迹深度洞察">
+          <div class="tma-insight-grid">
+            <div class="tma-insight-stat">
+              <small>平均每城打卡</small>
+              <strong>{{ densityInsights.avgRecordsPerCity }} 次</strong>
+            </div>
+            <div class="tma-insight-stat">
+              <small>复访城市</small>
+              <strong>{{ densityInsights.repeatCities }} 城 ({{ densityInsights.repeatRatePct }}%)</strong>
+            </div>
+            <div class="tma-insight-stat">
+              <small>最忙碌年份</small>
+              <strong>{{ densityInsights.busiestYear ? `${densityInsights.busiestYear} (${densityInsights.busiestYearCount}次)` : '—' }}</strong>
+            </div>
+            <div class="tma-insight-stat">
+              <small>最偏爱季节</small>
+              <strong>{{ densityInsights.peakSeason ?? '—' }}</strong>
+            </div>
+          </div>
+
+          <div class="tma-corridor-box">
+            <strong>双人足迹对比</strong>
+            <div class="tma-author-compare">
+              <div class="tma-author-col">
+                <span>Tangwz</span>
+                <small>{{ authorComparison.tangwz.uniqueCities }} 城 · {{ authorComparison.tangwz.totalRecords }} 条 · {{ authorComparison.tangwz.estimatedKm }} km</small>
+              </div>
+              <div class="tma-author-col">
+                <span>Lixq</span>
+                <small>{{ authorComparison.lixq.uniqueCities }} 城 · {{ authorComparison.lixq.totalRecords }} 条 · {{ authorComparison.lixq.estimatedKm }} km</small>
+              </div>
+            </div>
+            <small v-if="authorComparison.sharedCities.length > 0">
+              共同打卡 {{ authorComparison.sharedCities.length }} 城：{{ authorComparison.sharedCities.slice(0, 5).join('、') }}
+            </small>
+          </div>
+
+          <div class="tma-coverage-panel">
+            <strong>四季出行分布</strong>
+            <div v-for="s in seasonBreakdown" :key="s.season" class="tma-cov-row">
+              <div class="tma-cov-meta">
+                <span>{{ s.label }}季</span>
+                <small>{{ s.count }} 次 · {{ s.pct }}%</small>
+              </div>
+              <div class="tma-cov-track">
+                <div class="tma-cov-fill" :style="{ width: `${s.pct}%` }"></div>
+              </div>
+            </div>
+          </div>
+        </div>
         <p v-if="visibleClusters.length === 0" class="tma-empty">当前筛选条件下暂无匹配的目的地记录。</p>
-        <ul v-else-if="viewMode !== 'coverage'" class="tma-list">
+        <ul v-else-if="viewMode !== 'coverage' && viewMode !== 'insights'" class="tma-list">
           <li v-for="cluster in visibleClusters" :key="cluster.id">
             <button
               type="button"
@@ -531,6 +684,13 @@ async function exportGeoJson(): Promise<void> {
 .tma-cov-meta em { font-style: normal; font-size: 0.7rem; opacity: 0.75; margin-left: 4px; }
 .tma-cov-track { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .tma-cov-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #ec4899); }
+.tma-insights-panel { display: flex; flex-direction: column; gap: 8px; font-size: 0.76rem; }
+.tma-insight-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.tma-insight-stat { padding: 7px 9px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); display: flex; flex-direction: column; gap: 2px; }
+.tma-insight-stat small { font-size: 0.7rem; opacity: 0.7; }
+.tma-author-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.tma-author-col { display: flex; flex-direction: column; gap: 2px; padding: 5px 7px; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.tma-author-col span { font-weight: 600; }
 .tma-empty { margin: 8px 0; font-size: 0.8rem; opacity: 0.68; }
 .tma-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .tma-city-card { width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }

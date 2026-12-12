@@ -8,9 +8,13 @@ import {
   applyCollabPlaybookTemplate,
   applyWorkloadRebalance,
   batchAssignTodos,
+  buildCollabActivityFeed,
   buildTodosCollabBoard,
+  collectHandoffNudges,
   computeCollabVelocityMetrics,
+  computePartnerWorkloadSummary,
   exportCollabBoardJson,
+  filterCollabActivityFeed,
   formatCollabSummaryMarkdown,
   removeTodoSubtask,
   setTodoCollabBlocker,
@@ -51,6 +55,9 @@ const subtaskDrafts = ref<Record<number, string>>({})
 const subtaskAssignees = ref<Record<number, TodoAssignee>>({})
 const checkinDrafts = ref<Record<number, string>>({})
 const checkinAuthors = ref<Record<number, TodoAssignee>>({})
+const showActivityFeed = ref(false)
+const feedAuthorFilter = ref<'all' | TodoAssignee>('all')
+const feedSearchQuery = ref('')
 const copied = ref(false)
 const jsonExported = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
@@ -78,6 +85,50 @@ const recommendation = computed(() =>
     collabMap: props.collabMap,
   }),
 )
+
+const workloadSummary = computed(() =>
+  computePartnerWorkloadSummary(props.todos, {
+    assignees: props.assignees,
+    collabMap: props.collabMap,
+  }),
+)
+
+const nudges = computed(() =>
+  collectHandoffNudges(props.todos, {
+    assignees: props.assignees,
+    collabMap: props.collabMap,
+  }),
+)
+
+const activityFeed = computed(() =>
+  buildCollabActivityFeed(props.todos, {
+    collabMap: props.collabMap,
+    limit: 30,
+  }),
+)
+
+const filteredActivityFeed = computed(() =>
+  filterCollabActivityFeed(activityFeed.value, {
+    author: feedAuthorFilter.value,
+    query: feedSearchQuery.value,
+  }),
+)
+
+function resolveNudge(todoId: number, blocker: TodoBlockerState, handoff: CollabHandoffState): void {
+  if (blocker !== 'clear') {
+    updateMeta(todoId, (prev) => setTodoCollabBlocker(prev, 'clear', ''))
+    return
+  }
+  if (handoff === 'needs-review' || handoff === 'waiting-partner') {
+    updateMeta(todoId, (prev) => ({
+      ...prev,
+      handoff: 'none',
+      updatedAt: Date.now(),
+    }))
+    return
+  }
+  expandedTodoId.value = todoId
+}
 
 const lanesConfig = computed<Array<{ key: TodoAssignee; label: string }>>(() => [
   { key: 'tangwz', label: `${props.authorName('tangwz')} 负责` },
@@ -243,7 +294,7 @@ async function copyBoardJson(): Promise<void> {
   <section class="collab-panel glass enter" style="--d: 0.18s" aria-label="双人协作看板">
     <header class="cp-head">
       <div>
-        <h2 class="cp-title">双人协作三期 · 默契与冲刺看板</h2>
+        <h2 class="cp-title">双人协作四期 · 负载平衡与动态看板</h2>
         <p class="cp-sub">{{ board.workloadBalance.suggestion }}</p>
       </div>
       <div class="cp-head-actions">
@@ -267,6 +318,55 @@ async function copyBoardJson(): Promise<void> {
         </button>
       </div>
     </header>
+
+    <div class="cp-workload-bar glass-chip" aria-label="双人负载概览">
+      <span>均衡度 <strong>{{ workloadSummary.balanceScore }}%</strong></span>
+      <span>{{ authorName('tangwz') }} 待办 {{ workloadSummary.partners.tangwz.pendingCount }} 项 ({{ workloadSummary.partners.tangwz.pendingPoints }}pt)</span>
+      <span>共同 {{ workloadSummary.partners.shared.pendingCount }} 项 ({{ workloadSummary.partners.shared.pendingPoints }}pt)</span>
+      <span>{{ authorName('lixq') }} 待办 {{ workloadSummary.partners.lixq.pendingCount }} 项 ({{ workloadSummary.partners.lixq.pendingPoints }}pt)</span>
+      <button type="button" class="cp-mini-btn" @click="showActivityFeed = !showActivityFeed">
+        {{ showActivityFeed ? '收起动态流' : `协作动态 (${activityFeed.length})` }}
+      </button>
+    </div>
+
+    <div v-if="nudges.length > 0" class="cp-nudges glass-chip" role="status">
+      <div class="cp-nudges-head">
+        <span>待关注提醒 ({{ nudges.length }})</span>
+      </div>
+      <ul class="cp-nudge-list">
+        <li v-for="nudge in nudges.slice(0, 3)" :key="nudge.todoId" class="cp-nudge-item" :data-priority="nudge.priority">
+          <span class="cp-nudge-text">{{ nudge.content }} · <em>{{ nudge.reason }}</em></span>
+          <button type="button" class="cp-mini-btn" @click="resolveNudge(nudge.todoId, nudge.blocker, nudge.handoff)">
+            {{ nudge.blocker !== 'clear' ? '解除阻塞' : nudge.handoff !== 'none' ? '确认接力' : '查看' }}
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <div v-if="showActivityFeed" class="cp-feed glass-chip" aria-label="协作动态审计流">
+      <div class="cp-feed-head">
+        <div class="cp-filters">
+          <button type="button" class="cp-chip" :class="{ active: feedAuthorFilter === 'all' }" @click="feedAuthorFilter = 'all'">全部</button>
+          <button type="button" class="cp-chip" :class="{ active: feedAuthorFilter === 'tangwz' }" @click="feedAuthorFilter = 'tangwz'">{{ authorName('tangwz') }}</button>
+          <button type="button" class="cp-chip" :class="{ active: feedAuthorFilter === 'shared' }" @click="feedAuthorFilter = 'shared'">共同</button>
+          <button type="button" class="cp-chip" :class="{ active: feedAuthorFilter === 'lixq' }" @click="feedAuthorFilter = 'lixq'">{{ authorName('lixq') }}</button>
+        </div>
+        <input
+          v-model="feedSearchQuery"
+          type="search"
+          class="field cp-feed-search"
+          placeholder="筛选打卡关键词..."
+          maxlength="40"
+        />
+      </div>
+      <div v-if="filteredActivityFeed.length === 0" class="cp-empty">暂无匹配的协作打卡记录</div>
+      <ul v-else class="cp-subtasks">
+        <li v-for="entry in filteredActivityFeed.slice(0, 10)" :key="entry.id" class="cp-sub-item">
+          <span class="cp-sub-who">[{{ entry.author === 'shared' ? '共同' : authorName(entry.author) }}]</span>
+          <span class="cp-sub-title">{{ entry.todoContent }}：{{ entry.message }}</span>
+        </li>
+      </ul>
+    </div>
 
     <div v-if="recommendation.candidateTodoIds.length > 0" class="cp-rebalance glass-chip" role="status">
       <span class="cp-rebalance-text">智能减负调度建议：{{ recommendation.summaryText }}</span>
@@ -520,5 +620,14 @@ async function copyBoardJson(): Promise<void> {
 .cp-sub-form{display:flex;gap:4px;align-items:center}
 .cp-sub-select{width:72px}
 .cp-sub-input,.cp-tpl-select{flex:1}
+.cp-workload-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;font-size:12px;color:rgba(255,255,255,.82)}
+.cp-workload-bar strong{color:#f472b6}
+.cp-nudges,.cp-feed{display:grid;gap:8px;padding:10px 12px;border-radius:10px;font-size:12px}
+.cp-nudges-head,.cp-feed-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.cp-nudge-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.cp-nudge-item{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cp-nudge-text{color:rgba(255,255,255,.88);word-break:break-word}
+.cp-nudge-text em{font-style:normal;color:#fde68a}
+.cp-feed-search{width:170px;height:26px;font-size:12px;padding:3px 8px}
 @media (max-width:860px){.cp-lanes{grid-template-columns:1fr}}
 </style>

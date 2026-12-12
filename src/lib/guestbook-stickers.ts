@@ -38,6 +38,7 @@ export const REACTION_PALETTE_V2 = ['❤️', '👍', '🎉', '🤗', '✨', '�
 
 export const FAVORITE_STICKERS_STORAGE_KEY = 'tangwz:gb-fav-stickers-v3'
 export const CUSTOM_KAOMOJI_STORAGE_KEY = 'tangwz:gb-custom-kaomoji-v3'
+export const CUSTOM_COMBOS_STORAGE_KEY = 'tangwz:gb-custom-combos-v4'
 
 const STICKER_MAP_V2 = new Map<string, GuestbookStickerItem>(
   GUESTBOOK_STICKERS_V2.map((item) => [item.token, item]),
@@ -520,5 +521,214 @@ export function computeStickerMoodMatrix(
     stickerDensityPct,
     activeStickerAuthors,
     markdownSummary,
+  }
+}
+
+// ============================================================================
+// v4: Pinning, Burst, Custom Combos, Keyboard Shortcuts & Workshop Pack I/O
+// ============================================================================
+
+export type StickerBurstCount = 1 | 2 | 3
+
+export function pinFavoriteSticker(
+  favorites: readonly string[],
+  token: string,
+  maxCount = 12,
+): string[] {
+  const limit = Math.max(1, maxCount)
+  const clean = sanitizeStickerTokenList(favorites, limit)
+  if (!STICKER_MAP_V2.has(token)) return clean
+  return [token, ...clean.filter((item) => item !== token)].slice(0, limit)
+}
+
+export function buildStickerBurstText(
+  token: string,
+  repeat: StickerBurstCount = 1,
+  kaomojiSuffix?: string,
+): string {
+  if (!STICKER_MAP_V2.has(token)) return ''
+  const count = repeat === 2 || repeat === 3 ? repeat : 1
+  const parts: string[] = Array.from({ length: count }, () => token)
+  const suffix = (kaomojiSuffix ?? '').trim()
+  if (suffix) parts.push(suffix)
+  return parts.join(' ').slice(0, 120).trim()
+}
+
+export interface CustomStickerCombo {
+  id: string
+  title: string
+  tokens: string[]
+  kaomojiSuffix: string
+  createdAt: number
+}
+
+export function sanitizeCustomComboList(raw: unknown, maxCount = 8): CustomStickerCombo[] {
+  const limit = Math.max(1, maxCount)
+  let items: unknown[] = []
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) items = parsed
+    } catch {
+      items = []
+    }
+  } else if (Array.isArray(raw)) {
+    items = raw
+  }
+
+  const seenIds = new Set<string>()
+  const result: CustomStickerCombo[] = []
+
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 20) : ''
+    const tokens = sanitizeStickerTokenList(rec.tokens, 4)
+    if (!title || tokens.length === 0) continue
+    const id =
+      typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim().slice(0, 40)
+        : `combo-${result.length + 1}`
+    if (seenIds.has(id)) continue
+    seenIds.add(id)
+    const kaomojiSuffix =
+      typeof rec.kaomojiSuffix === 'string' ? rec.kaomojiSuffix.trim().slice(0, 36) : ''
+    const createdAt =
+      typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+        ? Math.floor(rec.createdAt)
+        : 0
+    result.push({ id, title, tokens, kaomojiSuffix, createdAt })
+    if (result.length >= limit) break
+  }
+
+  return result
+}
+
+export function upsertCustomCombo(
+  list: readonly CustomStickerCombo[],
+  input: { id?: string; title: string; tokens: readonly string[]; kaomojiSuffix?: string },
+  nowMs = Date.now(),
+  maxCount = 8,
+): CustomStickerCombo[] {
+  const limit = Math.max(1, maxCount)
+  const clean = sanitizeCustomComboList(list, limit)
+  const title = (input.title ?? '').trim().slice(0, 20)
+  const tokens = sanitizeStickerTokenList(input.tokens, 4)
+  if (!title || tokens.length === 0) return clean
+
+  const kaomojiSuffix = (input.kaomojiSuffix ?? '').trim().slice(0, 36)
+  const targetId = input.id?.trim()
+  const existingIdx = targetId ? clean.findIndex((item) => item.id === targetId) : -1
+
+  if (existingIdx >= 0) {
+    const updated: CustomStickerCombo = {
+      ...clean[existingIdx]!,
+      title,
+      tokens,
+      kaomojiSuffix,
+    }
+    const rest = clean.filter((_, idx) => idx !== existingIdx)
+    return [updated, ...rest].slice(0, limit)
+  }
+
+  const nextItem: CustomStickerCombo = {
+    id: targetId || `combo-${Math.floor(nowMs)}-${clean.length + 1}`,
+    title,
+    tokens,
+    kaomojiSuffix,
+    createdAt: Math.floor(nowMs),
+  }
+  return [nextItem, ...clean].slice(0, limit)
+}
+
+export function removeCustomCombo(
+  list: readonly CustomStickerCombo[],
+  id: string,
+): CustomStickerCombo[] {
+  const clean = sanitizeCustomComboList(list)
+  const target = (id ?? '').trim()
+  if (!target) return clean
+  return clean.filter((item) => item.id !== target)
+}
+
+export function resolveStickerShortcutIndex(key: string, totalItems: number): number | null {
+  if (totalItems <= 0) return null
+  if (!/^[1-9]$/.test(key)) return null
+  const idx = Number(key) - 1
+  return idx < totalItems ? idx : null
+}
+
+export interface StickerWorkshopPackV4 {
+  version: 4
+  favorites: string[]
+  customKaomojis: CustomKaomojiItem[]
+  customCombos: CustomStickerCombo[]
+}
+
+export function exportStickerWorkshopPack(input: {
+  favorites: readonly string[]
+  customKaomojis: readonly CustomKaomojiItem[]
+  customCombos: readonly CustomStickerCombo[]
+}): string {
+  const payload: StickerWorkshopPackV4 = {
+    version: 4,
+    favorites: sanitizeStickerTokenList(input.favorites),
+    customKaomojis: sanitizeCustomKaomojiList(input.customKaomojis),
+    customCombos: sanitizeCustomComboList(input.customCombos),
+  }
+  return JSON.stringify(payload)
+}
+
+export function importStickerWorkshopPack(
+  rawJson: string,
+  current: {
+    favorites: readonly string[]
+    customKaomojis: readonly CustomKaomojiItem[]
+    customCombos: readonly CustomStickerCombo[]
+  },
+): {
+  ok: boolean
+  favorites: string[]
+  customKaomojis: CustomKaomojiItem[]
+  customCombos: CustomStickerCombo[]
+} {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        ok: false,
+        favorites: sanitizeStickerTokenList(current.favorites),
+        customKaomojis: sanitizeCustomKaomojiList(current.customKaomojis),
+        customCombos: sanitizeCustomComboList(current.customCombos),
+      }
+    }
+    const incomingFavs = sanitizeStickerTokenList(parsed.favorites)
+    const mergedFavs = sanitizeStickerTokenList([...incomingFavs, ...current.favorites])
+
+    const incomingKaos = sanitizeCustomKaomojiList(parsed.customKaomojis)
+    let mergedKaos = sanitizeCustomKaomojiList(current.customKaomojis)
+    for (const item of incomingKaos) {
+      mergedKaos = upsertCustomKaomoji(mergedKaos, item, item.createdAt || Date.now())
+    }
+
+    const incomingCombos = sanitizeCustomComboList(parsed.customCombos)
+    let mergedCombos = sanitizeCustomComboList(current.customCombos)
+    for (const combo of incomingCombos) {
+      mergedCombos = upsertCustomCombo(mergedCombos, combo, combo.createdAt || Date.now())
+    }
+
+    return {
+      ok: true,
+      favorites: mergedFavs,
+      customKaomojis: mergedKaos,
+      customCombos: mergedCombos,
+    }
+  } catch {
+    return {
+      ok: false,
+      favorites: sanitizeStickerTokenList(current.favorites),
+      customKaomojis: sanitizeCustomKaomojiList(current.customKaomojis),
+      customCombos: sanitizeCustomComboList(current.customCombos),
+    }
   }
 }

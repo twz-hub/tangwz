@@ -6,6 +6,7 @@ import {
   parseYearbookSearchQuery,
   recordYearbookSearchHistory,
   removeYearbookSavedSearch,
+  toggleYearbookSavedSearchPin,
   upsertYearbookSavedSearch,
   yearbookSeasonLabels,
   yearbookSourceLabels,
@@ -115,6 +116,10 @@ const allPresets = computed<YearbookSavedSearch[]>(() => {
   return [...custom, ...defaults]
 })
 
+const pinnedPresets = computed<YearbookSavedSearch[]>(() =>
+  savedSearches.value.filter((s) => s.pinned),
+)
+
 function updateQuery(next: string, recordHist = false): void {
   emit('update:modelValue', next)
   if (recordHist && next.trim()) {
@@ -164,6 +169,10 @@ function saveCurrentAsPreset(): void {
 
 function deleteSavedPreset(id: string): void {
   persistSavedSearches(removeYearbookSavedSearch(savedSearches.value, id))
+}
+
+function togglePresetPin(id: string): void {
+  persistSavedSearches(toggleYearbookSavedSearchPin(savedSearches.value, id))
 }
 
 function clearSearchHistory(): void {
@@ -226,6 +235,19 @@ function isTokenActive(token: string): boolean {
 }
 
 function toggleSyntaxToken(token: string): void {
+  if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) {
+    const inner = token.slice(1, -1).toLowerCase()
+    const next = props.modelValue
+      .replace(/"([^"]+)"|'([^']+)'/g, (full, dq: string | undefined, sq: string | undefined) => {
+        const phrase = (dq ?? sq ?? '').trim().toLowerCase()
+        return phrase === inner ? ' ' : full
+      })
+      .replace(/\s+/g, ' ')
+      .trim()
+    updateQuery(next, true)
+    return
+  }
+
   const rawTokens = props.modelValue.trim().split(/\s+/).filter(Boolean)
   const lowerToken = token.toLowerCase()
 
@@ -357,6 +379,9 @@ const activeFilterPills = computed(() => {
       label: `${Number(p.month)}月`,
       token: `month:${p.month}`,
     })
+  }
+  for (const phrase of p.exactPhrases) {
+    pills.push({ key: `phrase:${phrase}`, label: `精确: "${phrase}"`, token: `"${phrase}"` })
   }
   for (const tag of p.tags) {
     pills.push({ key: `tag:${tag}`, label: `#${tag}`, token: `#${tag}` })
@@ -527,6 +552,20 @@ const activeFilterPills = computed(() => {
       </button>
     </div>
 
+    <div v-if="pinnedPresets.length" class="yb-sb-quick-row" role="group" aria-label="置顶搜索预设">
+      <span class="yb-sb-row-label">置顶预设</span>
+      <button
+        v-for="preset in pinnedPresets"
+        :key="`pin-${preset.id}`"
+        type="button"
+        class="yb-sb-chip glass-chip"
+        :class="{ active: modelValue.trim() === preset.query }"
+        @click="applyPreset(preset)"
+      >
+        📌 {{ preset.label }}
+      </button>
+    </div>
+
     <div
       v-if="showPresetsPanel"
       class="yb-sb-presets-panel"
@@ -548,6 +587,16 @@ const activeFilterPills = computed(() => {
               @click="applyPreset(preset)"
             >
               {{ preset.label }}
+            </button>
+            <button
+              v-if="savedSearches.some((s) => s.id === preset.id)"
+              type="button"
+              class="yb-sb-preset-del"
+              :aria-label="preset.pinned ? `取消置顶 ${preset.label}` : `置顶 ${preset.label}`"
+              :title="preset.pinned ? '取消置顶' : '置顶到快捷栏'"
+              @click.stop="togglePresetPin(preset.id)"
+            >
+              {{ preset.pinned ? '★' : '☆' }}
             </button>
             <button
               v-if="savedSearches.some((s) => s.id === preset.id)"
@@ -612,6 +661,7 @@ const activeFilterPills = computed(() => {
       <span class="yb-sb-syntax-item"><code>photos:>=3</code> 最少照片数</span>
       <span class="yb-sb-syntax-item"><code>author:tangwz</code> 按作者</span>
       <span class="yb-sb-syntax-item"><code>source:diary|daily|album|moment</code> 按来源</span>
+      <span class="yb-sb-syntax-item"><code>"精确短语"</code> 完整短语匹配</span>
       <span class="yb-sb-syntax-item"><code>month:08</code> 按月份 · <code>has:photo</code> 含图</span>
     </div>
   </section>

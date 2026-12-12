@@ -365,7 +365,7 @@ test('Todos Collaboration v3 supports effort points, blockers, check-in logs, wo
   const board = buildTodosCollabBoard(todos, rebalanced)
   const jsonRaw = exportCollabBoardJson(board, velocity)
   const parsedJson = JSON.parse(jsonRaw)
-  assert.equal(parsedJson.version, 3)
+  assert.equal(parsedJson.version, 4)
   assert.equal(parsedJson.velocity.totalEffortPoints, 13)
 
   const panelVue = read('src/components/todos/TodosCollabPanel.vue')

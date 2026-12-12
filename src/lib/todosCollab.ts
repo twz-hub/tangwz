@@ -694,7 +694,7 @@ export function exportCollabBoardJson(
 ): string {
   return JSON.stringify(
     {
-      version: 3,
+      version: 4,
       synergyScore: board.synergyScore,
       workloadBalance: board.workloadBalance,
       handoffCounts: board.handoffCounts,
@@ -704,6 +704,217 @@ export function exportCollabBoardJson(
     null,
     2,
   )
+}
+
+export interface PartnerWorkloadItem {
+  assignee: TodoAssignee
+  pendingCount: number
+  doneCount: number
+  pendingPoints: number
+  blockedCount: number
+  handoffWaitingCount: number
+}
+
+export interface PartnerWorkloadSummary {
+  partners: Record<TodoAssignee, PartnerWorkloadItem>
+  totalPending: number
+  totalPendingPoints: number
+  balanceScore: number
+}
+
+export function computePartnerWorkloadSummary(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: { assignees?: Record<string, TodoAssignee>; collabMap?: TodoCollabMap } = {},
+): PartnerWorkloadSummary {
+  const partners: Record<TodoAssignee, PartnerWorkloadItem> = {
+    tangwz: { assignee: 'tangwz', pendingCount: 0, doneCount: 0, pendingPoints: 0, blockedCount: 0, handoffWaitingCount: 0 },
+    shared: { assignee: 'shared', pendingCount: 0, doneCount: 0, pendingPoints: 0, blockedCount: 0, handoffWaitingCount: 0 },
+    lixq: { assignee: 'lixq', pendingCount: 0, doneCount: 0, pendingPoints: 0, blockedCount: 0, handoffWaitingCount: 0 },
+  }
+
+  for (const todo of todos) {
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const meta = options.collabMap?.[String(todo.id)]
+    const pts =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const bucket = partners[assignee]
+    if (todo.done) {
+      bucket.doneCount++
+      continue
+    }
+    bucket.pendingCount++
+    bucket.pendingPoints += pts
+    if (meta?.blocker === 'blocked' || meta?.blocker === 'waiting-external') {
+      bucket.blockedCount++
+    }
+    if (meta?.handoff === 'needs-review' || meta?.handoff === 'waiting-partner') {
+      bucket.handoffWaitingCount++
+    }
+  }
+
+  const totalPending = partners.tangwz.pendingCount + partners.shared.pendingCount + partners.lixq.pendingCount
+  const totalPendingPoints = partners.tangwz.pendingPoints + partners.shared.pendingPoints + partners.lixq.pendingPoints
+  const soloPoints = partners.tangwz.pendingPoints + partners.lixq.pendingPoints
+  const diff = Math.abs(partners.tangwz.pendingPoints - partners.lixq.pendingPoints)
+  const balanceScore = soloPoints > 0 ? Math.max(0, Math.round((1 - diff / soloPoints) * 100)) : 100
+
+  return {
+    partners,
+    totalPending,
+    totalPendingPoints,
+    balanceScore,
+  }
+}
+
+export type CollabNudgePriority = 'high' | 'medium' | 'normal'
+
+export interface CollabHandoffNudge {
+  todoId: number
+  content: string
+  assignee: TodoAssignee
+  reason: string
+  priority: CollabNudgePriority
+  handoff: CollabHandoffState
+  blocker: TodoBlockerState
+}
+
+export function collectHandoffNudges(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: { assignees?: Record<string, TodoAssignee>; collabMap?: TodoCollabMap; staleDays?: number } = {},
+  nowMs = Date.now(),
+): CollabHandoffNudge[] {
+  const staleMs = Math.max(1, options.staleDays ?? 3) * 24 * 60 * 60 * 1000
+  const nudges: CollabHandoffNudge[] = []
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const handoff: CollabHandoffState = meta?.handoff && isCollabHandoffState(meta.handoff) ? meta.handoff : 'none'
+    const blocker: TodoBlockerState = meta?.blocker && isTodoBlockerState(meta.blocker) ? meta.blocker : 'clear'
+
+    if (blocker === 'blocked' || blocker === 'waiting-external') {
+      nudges.push({
+        todoId: todo.id,
+        content: todo.content,
+        assignee,
+        reason: meta?.blockerReason?.trim() || `${BLOCKER_LABELS[blocker]}，需要协作疏通`,
+        priority: 'high',
+        handoff,
+        blocker,
+      })
+      continue
+    }
+
+    if (handoff === 'needs-review' || handoff === 'waiting-partner') {
+      nudges.push({
+        todoId: todo.id,
+        content: todo.content,
+        assignee,
+        reason: HANDOFF_LABELS[handoff],
+        priority: 'medium',
+        handoff,
+        blocker,
+      })
+      continue
+    }
+
+    if (typeof meta?.updatedAt === 'number' && nowMs - meta.updatedAt >= staleMs) {
+      nudges.push({
+        todoId: todo.id,
+        content: todo.content,
+        assignee,
+        reason: '超过 3 天未更新进展',
+        priority: 'normal',
+        handoff,
+        blocker,
+      })
+    }
+  }
+
+  const rank: Record<CollabNudgePriority, number> = { high: 0, medium: 1, normal: 2 }
+  return nudges.sort((a, b) => rank[a.priority] - rank[b.priority] || a.todoId - b.todoId)
+}
+
+export interface CollabActivityFeedItem {
+  id: string
+  todoId: number
+  todoContent: string
+  author: TodoAssignee
+  message: string
+  createdAt: number
+  handoff: CollabHandoffState
+  blocker: TodoBlockerState
+}
+
+export function buildCollabActivityFeed(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: { collabMap?: TodoCollabMap; limit?: number } = {},
+): CollabActivityFeedItem[] {
+  const feed: CollabActivityFeedItem[] = []
+  const limit = Math.max(1, Math.min(100, Math.trunc(options.limit ?? 30)))
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    if (!meta?.checkins?.length) continue
+    const handoff: CollabHandoffState = meta.handoff && isCollabHandoffState(meta.handoff) ? meta.handoff : 'none'
+    const blocker: TodoBlockerState = meta.blocker && isTodoBlockerState(meta.blocker) ? meta.blocker : 'clear'
+    for (const chk of meta.checkins) {
+      feed.push({
+        id: chk.id,
+        todoId: todo.id,
+        todoContent: todo.content,
+        author: chk.author,
+        message: chk.message,
+        createdAt: chk.createdAt,
+        handoff,
+        blocker,
+      })
+    }
+  }
+
+  feed.sort((a, b) => b.createdAt - a.createdAt || b.todoId - a.todoId)
+  return feed.slice(0, limit)
+}
+
+export function filterCollabActivityFeed(
+  feed: ReadonlyArray<CollabActivityFeedItem>,
+  filter: { author?: 'all' | TodoAssignee; query?: string } = {},
+): CollabActivityFeedItem[] {
+  const author = filter.author ?? 'all'
+  const q = filter.query?.trim().toLowerCase() ?? ''
+  return feed.filter((item) => {
+    if (author !== 'all' && item.author !== author) return false
+    if (q) {
+      const hay = `${item.todoContent} ${item.message}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+}
+
+export function mergeTodoCollabMaps(
+  localMap: TodoCollabMap,
+  remoteMap: TodoCollabMap,
+): TodoCollabMap {
+  const merged: TodoCollabMap = {}
+  const allKeys = new Set([...Object.keys(localMap), ...Object.keys(remoteMap)])
+  for (const key of allKeys) {
+    const local = localMap[key]
+    const remote = remoteMap[key]
+    if (!local && remote) {
+      merged[key] = { ...remote }
+    } else if (local && !remote) {
+      merged[key] = { ...local }
+    } else if (local && remote) {
+      const localTs = local.updatedAt ?? 0
+      const remoteTs = remote.updatedAt ?? 0
+      merged[key] = localTs >= remoteTs ? { ...remote, ...local } : { ...local, ...remote }
+    }
+  }
+  return sanitizeTodoCollabMap(merged)
 }
 
 export function formatCollabSummaryMarkdown(

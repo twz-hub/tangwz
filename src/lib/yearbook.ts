@@ -19,6 +19,7 @@ export const yearbookSeasonLabels: Record<YearbookSeason, string> = {
 export interface ParsedYearbookQuery {
   raw: string
   keywords: string[]
+  exactPhrases: string[]
   tags: string[]
   excludedKeywords: string[]
   excludedTags: string[]
@@ -177,10 +178,12 @@ export function resolveSeasonFromMonth(month?: string): YearbookSeason | undefin
 export function parseYearbookSearchQuery(query: string): ParsedYearbookQuery {
   const raw = query ?? ''
   const keywords: string[] = []
+  const exactPhrases: string[] = []
   const tags: string[] = []
   const excludedKeywords: string[] = []
   const excludedTags: string[] = []
   const keywordSet = new Set<string>()
+  const exactPhraseSet = new Set<string>()
   const tagSet = new Set<string>()
   const exKeywordSet = new Set<string>()
   const exTagSet = new Set<string>()
@@ -195,10 +198,19 @@ export function parseYearbookSearchQuery(query: string): ParsedYearbookQuery {
 
   const trimmed = raw.trim()
   if (!trimmed) {
-    return { raw, keywords, tags, excludedKeywords, excludedTags }
+    return { raw, keywords, exactPhrases, tags, excludedKeywords, excludedTags }
   }
 
-  const tokens = trimmed.split(/\s+/).filter(Boolean)
+  const remainder = trimmed.replace(/"([^"]+)"|'([^']+)'/g, (_, dq: string | undefined, sq: string | undefined) => {
+    const phrase = (dq ?? sq ?? '').trim().toLowerCase()
+    if (phrase && !exactPhraseSet.has(phrase)) {
+      exactPhraseSet.add(phrase)
+      exactPhrases.push(phrase)
+    }
+    return ' '
+  })
+
+  const tokens = remainder.split(/\s+/).filter(Boolean)
   for (const token of tokens) {
     const lower = token.toLowerCase()
 
@@ -321,6 +333,7 @@ export function parseYearbookSearchQuery(query: string): ParsedYearbookQuery {
   const result: ParsedYearbookQuery = {
     raw,
     keywords,
+    exactPhrases,
     tags,
     excludedKeywords,
     excludedTags,
@@ -451,13 +464,14 @@ export function scoreYearbookCandidate(item: YearbookSearchable, parsed: ParsedY
   const photoBonus = Math.min(8, Math.max(0, photoCount))
   const tagFilterBonus = parsed.tags.length * 15
 
-  if (parsed.keywords.length === 0) {
+  if (parsed.keywords.length === 0 && parsed.exactPhrases.length === 0) {
     return 10 + tagFilterBonus + photoBonus
   }
 
   let totalScore = tagFilterBonus + photoBonus
 
-  for (const kw of parsed.keywords) {
+  const terms = [...parsed.exactPhrases, ...parsed.keywords]
+  for (const kw of terms) {
     let kwScore = 0
 
     if (titleLower.includes(kw)) {
@@ -506,6 +520,7 @@ export function scoreYearbookCandidate(item: YearbookSearchable, parsed: ParsedY
 function hasParsedFilter(parsed: ParsedYearbookQuery): boolean {
   return (
     parsed.keywords.length > 0 ||
+    parsed.exactPhrases.length > 0 ||
     parsed.tags.length > 0 ||
     parsed.excludedKeywords.length > 0 ||
     parsed.excludedTags.length > 0 ||
@@ -537,7 +552,7 @@ export function matchesYearbookQuery(item: YearbookSearchable, query: string): b
     parsed.season !== undefined ||
     parsed.minPhotos !== undefined
 
-  if (hasStructured || parsed.keywords.length > 1) {
+  if (hasStructured || parsed.keywords.length > 1 || parsed.exactPhrases.length > 0) {
     return scoreYearbookCandidate(item, parsed) > 0
   }
 
@@ -574,7 +589,7 @@ function escapeRegExp(str: string): string {
 export function highlightYearbookText(text: string, query: string): YearbookHighlightSegment[] {
   if (!text) return [{ text: '', matched: false }]
   const parsed = parseYearbookSearchQuery(query ?? '')
-  const terms = [...new Set([...parsed.keywords, ...parsed.tags])]
+  const terms = [...new Set([...parsed.exactPhrases, ...parsed.keywords, ...parsed.tags])]
     .map((t) => t.trim())
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
@@ -619,7 +634,7 @@ export function buildYearbookSearchSnippet(
   }
 
   const parsed = parseYearbookSearchQuery(query ?? '')
-  const terms = [...new Set([...parsed.keywords, ...parsed.tags])]
+  const terms = [...new Set([...parsed.exactPhrases, ...parsed.keywords, ...parsed.tags])]
     .map((t) => t.trim())
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
@@ -983,4 +998,47 @@ ${omitted ? `<p class="omitted">${omitted} 张远程或不可嵌入的照片未�
 ${articles}
 <footer class="footer">私密回忆册 · 仅包含手动选中的记录与可离线保存的照片 · ${names.map(escapeHtml).join(' &amp; ')}</footer>
 </body></html>`
+}
+
+
+export interface YearbookSearchMonthBucket {
+  month: string
+  label: string
+  count: number
+  photoCount: number
+}
+
+export function toggleYearbookSavedSearchPin(
+  list: ReadonlyArray<YearbookSavedSearch>,
+  id: string,
+): YearbookSavedSearch[] {
+  const next = list.map((item) =>
+    item.id === id ? { ...item, pinned: !item.pinned } : item,
+  )
+  return next.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+}
+
+export function buildYearbookSearchMonthSummary(
+  items: ReadonlyArray<YearbookSearchable>,
+  query: string,
+): YearbookSearchMonthBucket[] {
+  const matched = searchYearbookCandidates(items, query)
+  const buckets = new Map<string, YearbookSearchMonthBucket>()
+  for (const item of matched) {
+    const m = resolveCandidateMonth(item.date ?? '') ?? '00'
+    const existing = buckets.get(m)
+    const photos = Number.isFinite(item.photoCount) ? (item.photoCount ?? 0) : 0
+    if (existing) {
+      existing.count += 1
+      existing.photoCount += photos
+    } else {
+      buckets.set(m, {
+        month: m,
+        label: m === '00' ? '未知月份' : `${Number(m)}月`,
+        count: 1,
+        photoCount: photos,
+      })
+    }
+  }
+  return [...buckets.values()].sort((a, b) => a.month.localeCompare(b.month))
 }

@@ -106,6 +106,43 @@ export interface TravelMapCorridor {
 
 export type TravelMapHeatTier = 'low' | 'medium' | 'high' | 'peak'
 
+export interface TravelAuthorComparisonItem {
+  author: 'tangwz' | 'lixq'
+  label: string
+  tripCount: number
+  placeCount: number
+  totalRecords: number
+  uniqueCities: number
+  totalPhotos: number
+  regionsVisited: string[]
+  estimatedKm: number
+  topCity: string | null
+}
+
+export interface TravelAuthorComparison {
+  tangwz: TravelAuthorComparisonItem
+  lixq: TravelAuthorComparisonItem
+  sharedCities: string[]
+}
+
+export interface TravelSeasonBreakdownItem {
+  season: Exclude<TravelMapSeason, 'all'>
+  label: string
+  count: number
+  tripCount: number
+  placeCount: number
+  pct: number
+}
+
+export interface TravelDensityInsight {
+  avgRecordsPerCity: number
+  repeatCities: number
+  repeatRatePct: number
+  busiestYear: string | null
+  busiestYearCount: number
+  peakSeason: string | null
+}
+
 const CITY_COORDS: Record<string, { region: string; x: number; y: number }> = {
   北京: { region: '华北', x: 645, y: 175 },
   天津: { region: '华北', x: 668, y: 192 },
@@ -779,4 +816,161 @@ export function buildTravelMapSummaryText(
           .join('、')}`
       : ''
   return `旅行足迹地图摘要：共打卡 ${agg.totalDestinations} 个目的地、跨越 ${agg.totalRegions} 个区域，累计 ${agg.totalRecords} 条记录（含 ${agg.totalPhotos} 张照片）。热门目的地：${topCities}${corridorPart}。`
+}
+
+const SEASON_LABELS: Record<Exclude<TravelMapSeason, 'all'>, string> = {
+  spring: '春',
+  summer: '夏',
+  autumn: '秋',
+  winter: '冬',
+}
+
+export function computeAuthorComparison(trips: Trip[], places: PlaceSummary[]): TravelAuthorComparison {
+  const buildFor = (author: 'tangwz' | 'lixq', label: string): TravelAuthorComparisonItem => {
+    const aTrips = trips.filter((t) => t.author === author)
+    const aPlaces = places.filter((p) => p.author === author)
+    const agg = aggregateTravelMap(aTrips, aPlaces)
+    const traj = buildTravelTrajectory(aTrips, aPlaces)
+    return {
+      author,
+      label,
+      tripCount: aTrips.length,
+      placeCount: aPlaces.length,
+      totalRecords: agg.totalRecords,
+      uniqueCities: agg.totalDestinations,
+      totalPhotos: agg.totalPhotos,
+      regionsVisited: traj.regionsVisited,
+      estimatedKm: traj.totalDistanceKm,
+      topCity: agg.clusters[0]?.destination ?? null,
+    }
+  }
+
+  const tangwz = buildFor('tangwz', 'Tangwz')
+  const lixq = buildFor('lixq', 'Lixq')
+
+  const tCities = new Set(
+    [...trips.filter((t) => t.author === 'tangwz').map((t) => t.destination.trim()),
+     ...places.filter((p) => p.author === 'tangwz').map((p) => p.city.trim())].filter(Boolean),
+  )
+  const lCities = new Set(
+    [...trips.filter((t) => t.author === 'lixq').map((t) => t.destination.trim()),
+     ...places.filter((p) => p.author === 'lixq').map((p) => p.city.trim())].filter(Boolean),
+  )
+  const sharedCities = [...tCities].filter((c) => lCities.has(c)).sort((a, b) => a.localeCompare(b))
+
+  return { tangwz, lixq, sharedCities }
+}
+
+export function computeSeasonBreakdown(trips: Trip[], places: PlaceSummary[]): TravelSeasonBreakdownItem[] {
+  const counts: Record<Exclude<TravelMapSeason, 'all'>, { tripCount: number; placeCount: number }> = {
+    spring: { tripCount: 0, placeCount: 0 },
+    summer: { tripCount: 0, placeCount: 0 },
+    autumn: { tripCount: 0, placeCount: 0 },
+    winter: { tripCount: 0, placeCount: 0 },
+  }
+
+  for (const t of trips) {
+    const s = inferTravelSeason(t.start_date)
+    if (s !== 'unknown') counts[s].tripCount += 1
+  }
+  for (const p of places) {
+    const s = inferTravelSeason(p.visited_on)
+    if (s !== 'unknown') counts[s].placeCount += 1
+  }
+
+  const total = Object.values(counts).reduce((sum, item) => sum + item.tripCount + item.placeCount, 0)
+  const order: Array<Exclude<TravelMapSeason, 'all'>> = ['spring', 'summer', 'autumn', 'winter']
+  return order.map((season) => {
+    const { tripCount, placeCount } = counts[season]
+    const count = tripCount + placeCount
+    return {
+      season,
+      label: SEASON_LABELS[season],
+      count,
+      tripCount,
+      placeCount,
+      pct: total > 0 ? Math.round((count / total) * 100) : 0,
+    }
+  })
+}
+
+export function computeTravelDensityInsights(
+  trips: Trip[],
+  places: PlaceSummary[],
+  agg: TravelMapAggregation,
+): TravelDensityInsight {
+  const avgRecordsPerCity =
+    agg.totalDestinations > 0 ? Number((agg.totalRecords / agg.totalDestinations).toFixed(1)) : 0
+  const repeatCities = agg.clusters.filter((c) => c.count >= 2).length
+  const repeatRatePct =
+    agg.totalDestinations > 0 ? Math.round((repeatCities / agg.totalDestinations) * 100) : 0
+
+  const yearCounts = new Map<string, number>()
+  for (const t of trips) {
+    const y = (t.start_date ?? '').trim().slice(0, 4)
+    if (/^\d{4}$/.test(y)) yearCounts.set(y, (yearCounts.get(y) ?? 0) + 1)
+  }
+  for (const p of places) {
+    const y = (p.visited_on ?? '').trim().slice(0, 4)
+    if (/^\d{4}$/.test(y)) yearCounts.set(y, (yearCounts.get(y) ?? 0) + 1)
+  }
+
+  let busiestYear: string | null = null
+  let busiestYearCount = 0
+  for (const [y, cnt] of yearCounts.entries()) {
+    if (cnt > busiestYearCount || (cnt === busiestYearCount && busiestYear !== null && y > busiestYear)) {
+      busiestYear = y
+      busiestYearCount = cnt
+    }
+  }
+
+  const seasons = computeSeasonBreakdown(trips, places)
+  const topSeason = [...seasons].sort((a, b) => b.count - a.count)[0]
+  const peakSeason = topSeason && topSeason.count > 0 ? topSeason.label : null
+
+  return {
+    avgRecordsPerCity,
+    repeatCities,
+    repeatRatePct,
+    busiestYear,
+    busiestYearCount,
+    peakSeason,
+  }
+}
+
+export function formatTravelMapJsonBundle(
+  agg: TravelMapAggregation,
+  corridors: TravelMapCorridor[],
+  trajectory: TravelTrajectorySummary,
+  density: TravelDensityInsight,
+  authorComparison: TravelAuthorComparison,
+): string {
+  return JSON.stringify(
+    {
+      version: 'v4',
+      summary: {
+        totalDestinations: agg.totalDestinations,
+        totalRegions: agg.totalRegions,
+        totalRecords: agg.totalRecords,
+        totalPhotos: agg.totalPhotos,
+        totalDistanceKm: trajectory.totalDistanceKm,
+        spanDays: trajectory.spanDays,
+      },
+      density,
+      authorComparison,
+      corridors: corridors.slice(0, 12),
+      clusters: agg.clusters.map((c) => ({
+        destination: c.destination,
+        region: c.region,
+        count: c.count,
+        tripCount: c.tripCount,
+        placeCount: c.placeCount,
+        photoCount: c.photoCount,
+        firstDate: c.firstDate,
+        lastDate: c.lastDate,
+      })),
+    },
+    null,
+    2,
+  )
 }
