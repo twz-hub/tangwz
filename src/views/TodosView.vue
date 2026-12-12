@@ -10,6 +10,8 @@ const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/as
 const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosReminderCenter))
 const TodosCalendarView = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCalendarView))
 const TodosStatsPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosStatsPanel))
+const TodosCollabPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCollabPanel))
+import { type TodoCollabMap } from '@/lib/todosCollab'
 import {
   QUADRANT_META,
   classifyTodoQuadrant,
@@ -243,9 +245,24 @@ function loadTodoAssignees(): Record<string, TodoAssignee> {
 }
 
 const todoAssignees = ref<Record<string, TodoAssignee>>(loadTodoAssignees())
+const COLLAB_KEY = 'tangwz:todo-collab-v2'
+const collabMap = ref<TodoCollabMap>((() => {
+  try {
+    const p = JSON.parse(safeStorage.get(COLLAB_KEY) ?? '{}')
+    return p && typeof p === 'object' && !Array.isArray(p) ? (p as TodoCollabMap) : {}
+  } catch { return {} }
+})())
+function updateAssignees(next: Record<string, TodoAssignee>): void {
+  todoAssignees.value = next
+  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(next))
+}
+function updateCollabMap(next: TodoCollabMap): void {
+  collabMap.value = next
+  safeStorage.set(COLLAB_KEY, JSON.stringify(next))
+}
 
 function getTodoAssignee(todo: Pick<CoupleTodo, 'id' | 'author'>): TodoAssignee {
-  return todoAssignees.value[String(todo.id)] ?? todo.author
+  return collabMap.value[String(todo.id)]?.assignee ?? todoAssignees.value[String(todo.id)] ?? todo.author
 }
 
 function assigneeLabel(assignee: TodoAssignee): string {
@@ -264,10 +281,11 @@ function cycleAssignee(todo: CoupleTodo): void {
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
 }
 const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
-const viewMode = ref<'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats'>(
-  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' || savedViewMode === 'calendar' || savedViewMode === 'stats' ? savedViewMode : 'list',
+type TodosViewMode = 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats' | 'collab'
+const viewMode = ref<TodosViewMode>(
+  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' || savedViewMode === 'calendar' || savedViewMode === 'stats' || savedViewMode === 'collab' ? savedViewMode : 'list',
 )
-function setViewMode(mode: 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats'): void {
+function setViewMode(mode: TodosViewMode): void {
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
 }
@@ -1112,6 +1130,14 @@ function authorName(key: string): string {
               <button
                 class="filter-pill"
                 type="button"
+                :aria-pressed="viewMode === 'collab'"
+                @click="setViewMode('collab')"
+              >
+                协作看板
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
                 :aria-pressed="showWeeklyReport"
                 @click="showWeeklyReport = !showWeeklyReport"
               >
@@ -1441,6 +1467,18 @@ function authorName(key: string): string {
           :get-tags="getTodoTags"
           :author-name="authorName"
           :now-ms="nowMs"
+        />
+
+        <!-- 双人协作看板视图 -->
+        <TodosCollabPanel
+          v-else-if="viewMode === 'collab'"
+          :todos="filteredTodos"
+          :assignees="todoAssignees"
+          :collab-map="collabMap"
+          :author-name="authorName"
+          @update:assignees="updateAssignees"
+          @update:collab-map="updateCollabMap"
+          @toggle-todo="toggle"
         />
 
         <!-- 四象限视图 -->

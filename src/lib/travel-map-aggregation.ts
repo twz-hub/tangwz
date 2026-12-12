@@ -47,6 +47,28 @@ export interface TravelMapAggregation {
   clusters: DestinationCluster[]
 }
 
+export interface TravelMapFilterOptions {
+  region?: string
+  year?: string
+  recordKind?: 'all' | 'trip' | 'place'
+  query?: string
+}
+
+export interface TravelMapCorridor {
+  id: string
+  from: string
+  to: string
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  count: number
+  distanceScore: number
+  latestDate: string
+}
+
+export type TravelMapHeatTier = 'low' | 'medium' | 'high' | 'peak'
+
 const CITY_COORDS: Record<string, { region: string; x: number; y: number }> = {
   北京: { region: '华北', x: 645, y: 175 },
   天津: { region: '华北', x: 668, y: 192 },
@@ -245,4 +267,171 @@ export function aggregateTravelMap(trips: Trip[], places: PlaceSummary[]): Trave
     regions,
     clusters,
   }
+}
+
+export function computeClusterHeatTier(count: number, maxCount: number): TravelMapHeatTier {
+  if (count <= 0 || maxCount <= 0) return 'low'
+  const ratio = count / maxCount
+  if (ratio >= 0.8 && count >= 3) return 'peak'
+  if (ratio >= 0.5 || count >= 2) return 'high'
+  if (ratio >= 0.25) return 'medium'
+  return 'low'
+}
+
+export function filterTravelMapAggregation(
+  trips: Trip[],
+  places: PlaceSummary[],
+  options: TravelMapFilterOptions = {},
+): TravelMapAggregation {
+  const year = (options.year ?? 'all').trim()
+  const recordKind = options.recordKind ?? 'all'
+  const query = (options.query ?? '').trim().toLowerCase()
+  const regionFilter = (options.region ?? 'all').trim()
+
+  const filteredTrips =
+    recordKind === 'place'
+      ? []
+      : trips.filter((t) => {
+          const dest = t.destination.trim()
+          if (!dest) return false
+          if (year !== 'all' && year !== '' && !t.start_date.startsWith(year)) return false
+          if (query) {
+            const reg = inferRegion(dest).toLowerCase()
+            if (
+              !dest.toLowerCase().includes(query) &&
+              !t.title.toLowerCase().includes(query) &&
+              !reg.includes(query)
+            ) {
+              return false
+            }
+          }
+          return true
+        })
+
+  const filteredPlaces =
+    recordKind === 'trip'
+      ? []
+      : places.filter((p) => {
+          const dest = p.city.trim()
+          if (!dest) return false
+          if (year !== 'all' && year !== '' && !p.visited_on.startsWith(year)) return false
+          if (query) {
+            const reg = inferRegion(dest).toLowerCase()
+            if (
+              !dest.toLowerCase().includes(query) &&
+              !p.name.toLowerCase().includes(query) &&
+              !reg.includes(query)
+            ) {
+              return false
+            }
+          }
+          return true
+        })
+
+  const base = aggregateTravelMap(filteredTrips, filteredPlaces)
+  if (!regionFilter || regionFilter === 'all') {
+    return base
+  }
+
+  const clusters = base.clusters.filter((c) => c.region === regionFilter)
+  const totalRecords = clusters.reduce((sum, c) => sum + c.count, 0)
+  const totalPhotos = clusters.reduce((sum, c) => sum + c.photoCount, 0)
+
+  return {
+    totalRecords,
+    totalDestinations: clusters.length,
+    totalRegions: base.regions.length,
+    totalPhotos,
+    regions: base.regions,
+    clusters,
+  }
+}
+
+export function buildTravelMapCorridors(trips: Trip[], places: PlaceSummary[]): TravelMapCorridor[] {
+  const dated: Array<{ destination: string; date: string }> = []
+  for (const t of trips) {
+    const dest = t.destination.trim()
+    const date = (t.start_date ?? '').trim()
+    if (dest && date) dated.push({ destination: dest, date })
+  }
+  for (const p of places) {
+    const dest = p.city.trim()
+    const date = (p.visited_on ?? '').trim()
+    if (dest && date) dated.push({ destination: dest, date })
+  }
+
+  dated.sort((a, b) => a.date.localeCompare(b.date) || a.destination.localeCompare(b.destination))
+
+  const corridorMap = new Map<string, TravelMapCorridor>()
+  for (let i = 1; i < dated.length; i += 1) {
+    const prev = dated[i - 1]
+    const curr = dated[i]
+    if (prev.destination.toLowerCase() === curr.destination.toLowerCase()) continue
+
+    const [from, to] =
+      prev.destination.localeCompare(curr.destination) <= 0
+        ? [prev.destination, curr.destination]
+        : [curr.destination, prev.destination]
+    const id = `${from.toLowerCase()}->${to.toLowerCase()}`
+    const existing = corridorMap.get(id)
+    const latestDate = curr.date >= prev.date ? curr.date : prev.date
+    if (!existing) {
+      const fromPt = resolveMapPoint(from, inferRegion(from))
+      const toPt = resolveMapPoint(to, inferRegion(to))
+      const distanceScore = Math.round(Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y))
+      corridorMap.set(id, {
+        id,
+        from,
+        to,
+        fromX: fromPt.x,
+        fromY: fromPt.y,
+        toX: toPt.x,
+        toY: toPt.y,
+        count: 1,
+        distanceScore,
+        latestDate,
+      })
+    } else {
+      existing.count += 1
+      if (latestDate > existing.latestDate) existing.latestDate = latestDate
+    }
+  }
+
+  return [...corridorMap.values()].sort(
+    (a, b) => b.count - a.count || b.latestDate.localeCompare(a.latestDate) || b.distanceScore - a.distanceScore,
+  )
+}
+
+export function extractTravelMapYears(trips: Trip[], places: PlaceSummary[]): string[] {
+  const years = new Set<string>()
+  for (const t of trips) {
+    const y = (t.start_date ?? '').trim().slice(0, 4)
+    if (/^\d{4}$/.test(y)) years.add(y)
+  }
+  for (const p of places) {
+    const y = (p.visited_on ?? '').trim().slice(0, 4)
+    if (/^\d{4}$/.test(y)) years.add(y)
+  }
+  return [...years].sort((a, b) => b.localeCompare(a))
+}
+
+export function buildTravelMapSummaryText(
+  agg: TravelMapAggregation,
+  corridors: TravelMapCorridor[] = [],
+): string {
+  if (agg.totalRecords === 0) {
+    return '暂无匹配的旅行足迹记录。'
+  }
+  const topCities = agg.clusters
+    .slice(0, 3)
+    .map((c) => `${c.destination}(${c.count}次)`)
+    .join('、')
+  const corridorPart =
+    corridors.length > 0
+      ? `；主要路线走廊：${corridors
+          .slice(0, 2)
+          .map((c) => `${c.from}↔${c.to}(${c.count}次)`)
+          .join('、')}`
+      : ''
+  return `旅行足迹地图摘要：共打卡 ${agg.totalDestinations} 个目的地、跨越 ${agg.totalRegions} 个区域，累计 ${agg.totalRecords} 条记录（含 ${agg.totalPhotos} 张照片）。热门目的地：${topCities}${corridorPart}。`
 }

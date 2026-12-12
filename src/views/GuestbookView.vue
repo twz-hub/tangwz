@@ -25,11 +25,18 @@ import {
   filterModeratedMessages,
   type ModerationStateMap,
 } from '@/lib/guestbook-moderation'
+import {
+  GUESTBOOK_STICKERS_V2,
+  REACTION_PALETTE_V2 as REACTION_EMOJIS,
+  parseGuestbookStickers as parseMessageParts,
+  recordRecentSticker,
+} from '@/lib/guestbook-stickers'
 import { safeStorage } from '@/utils'
 
 const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
 const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
 const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
+const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
 
 const AVATAR_TONES = [
   'linear-gradient(135deg, #818cf8, #6366f1)',
@@ -51,37 +58,15 @@ function avatarInitial(name: string): string {
   return ch ? ch.toUpperCase() : '匿'
 }
 
-const REACTION_EMOJIS = ['❤️', '👍', '🎉', '🤗', '✨'] as const
-const GUESTBOOK_STICKERS = [
-  { key: '抱抱', token: '[抱抱]', icon: '🫂', kaomoji: '(つ´ω`)つ' },
-  { key: '比心', token: '[比心]', icon: '🫶', kaomoji: '(｡･ω･｡)ﾉ♡' },
-  { key: '加油', token: '[加油]', icon: '💪', kaomoji: '٩(ˊᗜˋ*)و' },
-  { key: '贴贴', token: '[贴贴]', icon: '✨', kaomoji: '(˘³˘)♥' },
-  { key: '打卡', token: '[打卡]', icon: '📌', kaomoji: '(•̀ᴗ•́)و' },
-  { key: '干杯', token: '[干杯]', icon: '🥂', kaomoji: '( ^_^)／▼' },
-] as const
-const STICKER_MAP = new Map<string, (typeof GUESTBOOK_STICKERS)[number]>(
-  GUESTBOOK_STICKERS.map((s) => [s.token, s]),
-)
-const STICKER_RE = /(\[(?:抱抱|比心|加油|贴贴|打卡|干杯)\])/g
-
-type MessagePart =
-  | { type: 'text'; value: string }
-  | { type: 'sticker'; sticker: (typeof GUESTBOOK_STICKERS)[number] }
-
-function parseMessageParts(text: string): MessagePart[] {
-  const parts: MessagePart[] = []
-  for (const seg of text.split(STICKER_RE)) {
-    if (!seg) continue
-    const sticker = STICKER_MAP.get(seg)
-    if (sticker) {
-      parts.push({ type: 'sticker', sticker })
-    } else {
-      parts.push({ type: 'text', value: seg })
-    }
-  }
-  return parts
-}
+const GUESTBOOK_STICKERS = GUESTBOOK_STICKERS_V2.slice(0, 6)
+const RECENT_STICKERS_KEY = 'tangwz:gb-recent-stickers'
+const stickerPanelOpen = ref(false)
+const recentStickers = ref<string[]>((() => {
+  try {
+    const parsed = JSON.parse(safeStorage.get(RECENT_STICKERS_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+})())
 
 function insertSticker(token: string): void {
   const cur = content.value
@@ -89,6 +74,8 @@ function insertSticker(token: string): void {
   const next = `${cur}${prefix}${token} `
   if (next.length <= 500) {
     content.value = next
+    recentStickers.value = recordRecentSticker(recentStickers.value, token)
+    safeStorage.set(RECENT_STICKERS_KEY, JSON.stringify(recentStickers.value))
   }
   composerInput.value?.focus()
 }
@@ -488,7 +475,22 @@ function timeAgo(ts: number): string {
             <span aria-hidden="true">{{ s.icon }}</span>
             <span>{{ s.key }}</span>
           </button>
+          <button
+            type="button"
+            class="sticker-btn"
+            :aria-expanded="stickerPanelOpen"
+            @click="stickerPanelOpen = !stickerPanelOpen"
+          >
+            {{ stickerPanelOpen ? '收起表情' : '更多表情 ▾' }}
+          </button>
         </div>
+        <GuestbookStickerPopover
+          v-if="stickerPanelOpen"
+          :recent-tokens="recentStickers"
+          :messages="messages"
+          @select-sticker="insertSticker"
+          @select-kaomoji="insertSticker"
+        />
         <div class="form-row">
           <input
             v-model="nickname"
@@ -871,7 +873,15 @@ function timeAgo(ts: number): string {
                 </button>
               </div>
             </div>
-            <p class="message-content">{{ message.content }}</p>
+            <p class="message-content">
+              <template v-for="(part, idx) in parseMessageParts(message.content)" :key="idx">
+                <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                  <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                  <span>{{ part.sticker.key }}</span>
+                </span>
+                <template v-else>{{ part.value }}</template>
+              </template>
+            </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
               <button
                 v-for="emoji in REACTION_EMOJIS"

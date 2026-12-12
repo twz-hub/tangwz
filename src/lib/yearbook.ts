@@ -91,7 +91,21 @@ ${articles}
 </body></html>`
 }
 
+export type YearbookSortMode = 'date-desc' | 'date-asc' | 'relevance' | 'photos-desc'
+
+export interface ParsedYearbookQuery {
+  raw: string
+  keywords: string[]
+  tags: string[]
+  author?: string
+  source?: YearbookSource
+  month?: string
+  hasPhotos?: boolean
+}
+
 export interface YearbookSearchable {
+  key?: string
+  source?: YearbookSource
   title: string
   excerpt?: string
   content?: string
@@ -100,11 +114,255 @@ export interface YearbookSearchable {
   location?: string
   tags?: string[]
   sourceLabel?: string
+  photoCount?: number
+}
+
+export interface YearbookHighlightSegment {
+  text: string
+  matched: boolean
+}
+
+const SOURCE_ALIASES: Record<string, YearbookSource> = {
+  diary: 'diary',
+  '我们的日记': 'diary',
+  '日记': 'diary',
+  daily: 'daily',
+  '日常碎片': 'daily',
+  '日常': 'daily',
+  album: 'album',
+  '照片夹': 'album',
+  '相册': 'album',
+  moment: 'moment',
+  '我们的动态': 'moment',
+  '动态': 'moment',
+}
+
+function normalizeMonthValue(raw: string): string | undefined {
+  const cleaned = raw.trim().replace(/月$/, '')
+  if (!/^\d{1,2}$/.test(cleaned)) return undefined
+  const num = Number(cleaned)
+  if (!Number.isInteger(num) || num < 1 || num > 12) return undefined
+  return String(num).padStart(2, '0')
+}
+
+export function parseYearbookSearchQuery(query: string): ParsedYearbookQuery {
+  const raw = query ?? ''
+  const keywords: string[] = []
+  const tags: string[] = []
+  const keywordSet = new Set<string>()
+  const tagSet = new Set<string>()
+  let author: string | undefined
+  let source: YearbookSource | undefined
+  let month: string | undefined
+  let hasPhotos: boolean | undefined
+
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { raw, keywords, tags }
+  }
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean)
+  for (const token of tokens) {
+    const lower = token.toLowerCase()
+
+    if (lower.startsWith('#') && lower.length > 1) {
+      const tag = lower.slice(1).replace(/^[#.,!?，。！？]+|[#.,!?，。！？]+$/g, '')
+      if (tag && !tagSet.has(tag)) {
+        tagSet.add(tag)
+        tags.push(tag)
+      }
+      continue
+    }
+
+    const colonIdx = lower.indexOf(':')
+    if (colonIdx > 0 && colonIdx < lower.length - 1) {
+      const prefix = lower.slice(0, colonIdx)
+      const val = lower.slice(colonIdx + 1)
+
+      if (prefix === 'tag') {
+        const tag = val.replace(/^#+/, '').trim()
+        if (tag && !tagSet.has(tag)) {
+          tagSet.add(tag)
+          tags.push(tag)
+        }
+        continue
+      }
+
+      if (prefix === 'author' || prefix === 'by') {
+        if (val) author = val
+        continue
+      }
+
+      if (prefix === 'source') {
+        const mapped = SOURCE_ALIASES[val]
+        if (mapped) {
+          source = mapped
+          continue
+        }
+      }
+
+      if (prefix === 'month') {
+        const normMonth = normalizeMonthValue(val)
+        if (normMonth) {
+          month = normMonth
+          continue
+        }
+      }
+
+      if (prefix === 'has' && (val === 'photo' || val === 'photos' || val === 'image' || val === 'images')) {
+        hasPhotos = true
+        continue
+      }
+    }
+
+    if (!keywordSet.has(lower)) {
+      keywordSet.add(lower)
+      keywords.push(lower)
+    }
+  }
+
+  const result: ParsedYearbookQuery = { raw, keywords, tags }
+  if (author !== undefined) result.author = author
+  if (source !== undefined) result.source = source
+  if (month !== undefined) result.month = month
+  if (hasPhotos !== undefined) result.hasPhotos = hasPhotos
+  return result
+}
+
+function collectCandidateTags(item: YearbookSearchable): string[] {
+  const result = new Set<string>()
+  for (const t of item.tags ?? []) {
+    const clean = t.trim().replace(/^#+/, '').toLowerCase()
+    if (clean) result.add(clean)
+  }
+  const text = `${item.title ?? ''} ${item.excerpt ?? ''} ${item.content ?? ''}`
+  for (const match of text.matchAll(/#([^\s#.,!?，。！？]+)/g)) {
+    const tag = match[1]?.trim().toLowerCase()
+    if (tag) result.add(tag)
+  }
+  return [...result]
+}
+
+function resolveCandidateMonth(date: string): string | undefined {
+  const m = /^\d{4}-(\d{2})/.exec(date ?? '')
+  return m ? m[1] : undefined
+}
+
+export function scoreYearbookCandidate(item: YearbookSearchable, parsed: ParsedYearbookQuery): number {
+  if (parsed.author) {
+    const itemAuthor = (item.author ?? '').trim().toLowerCase()
+    if (!itemAuthor || !itemAuthor.includes(parsed.author)) return 0
+  }
+
+  if (parsed.source) {
+    let itemSource = item.source
+    if (!itemSource && item.sourceLabel) {
+      itemSource = SOURCE_ALIASES[item.sourceLabel.trim().toLowerCase()]
+    }
+    if (!itemSource && item.key) {
+      const prefix = item.key.split(':')[0]?.toLowerCase()
+      if (prefix && prefix in SOURCE_ALIASES) itemSource = SOURCE_ALIASES[prefix]
+    }
+    if (itemSource !== parsed.source) return 0
+  }
+
+  if (parsed.month) {
+    const itemMonth = resolveCandidateMonth(item.date)
+    if (itemMonth !== parsed.month) return 0
+  }
+
+  if (parsed.hasPhotos) {
+    const count = Number.isFinite(item.photoCount) ? (item.photoCount ?? 0) : 0
+    if (count <= 0) return 0
+  }
+
+  const candidateTags = collectCandidateTags(item)
+  if (parsed.tags.length > 0) {
+    for (const reqTag of parsed.tags) {
+      const matched = candidateTags.some((t) => t === reqTag || t.includes(reqTag))
+      if (!matched) return 0
+    }
+  }
+
+  const photoBonus = Math.min(8, Math.max(0, item.photoCount ?? 0))
+  const tagFilterBonus = parsed.tags.length * 15
+
+  if (parsed.keywords.length === 0) {
+    return 10 + tagFilterBonus + photoBonus
+  }
+
+  const titleLower = (item.title ?? '').toLowerCase()
+  const locationLower = (item.location ?? '').toLowerCase()
+  const sourceLabelLower = (item.sourceLabel ?? (item.source ? yearbookSourceLabels[item.source] : '') ?? '').toLowerCase()
+  const excerptLower = (item.excerpt ?? '').toLowerCase()
+  const contentLower = (item.content ?? '').toLowerCase()
+  const dateLower = (item.date ?? '').toLowerCase()
+  const authorLower = (item.author ?? '').toLowerCase()
+
+  let totalScore = tagFilterBonus + photoBonus
+
+  for (const kw of parsed.keywords) {
+    let kwScore = 0
+
+    if (titleLower.includes(kw)) {
+      kwScore += 30
+      if (titleLower === kw) kwScore += 15
+      else if (titleLower.startsWith(kw)) kwScore += 6
+    }
+
+    if (candidateTags.some((t) => t === kw)) {
+      kwScore += 25
+    } else if (candidateTags.some((t) => t.includes(kw))) {
+      kwScore += 20
+    }
+
+    if (locationLower && locationLower.includes(kw)) {
+      kwScore += locationLower === kw ? 24 : 20
+    }
+
+    if (sourceLabelLower && sourceLabelLower.includes(kw)) {
+      kwScore += 20
+    }
+
+    if (excerptLower && excerptLower.includes(kw)) {
+      kwScore += 10
+    }
+
+    if (contentLower && contentLower.includes(kw)) {
+      kwScore += 10
+    }
+
+    if (dateLower && dateLower.includes(kw)) {
+      kwScore += 10
+    }
+
+    if (authorLower && authorLower.includes(kw)) {
+      kwScore += 10
+    }
+
+    if (kwScore === 0) return 0
+    totalScore += kwScore
+  }
+
+  return totalScore
 }
 
 export function matchesYearbookQuery(item: YearbookSearchable, query: string): boolean {
-  const q = query.trim().toLowerCase()
+  const q = query.trim()
   if (!q) return true
+  const parsed = parseYearbookSearchQuery(q)
+  const hasStructured =
+    parsed.tags.length > 0 ||
+    parsed.author !== undefined ||
+    parsed.source !== undefined ||
+    parsed.month !== undefined ||
+    parsed.hasPhotos !== undefined
+
+  if (hasStructured || parsed.keywords.length > 1) {
+    return scoreYearbookCandidate(item, parsed) > 0
+  }
+
+  const lower = q.toLowerCase()
   const haystack = [
     item.title,
     item.excerpt,
@@ -118,11 +376,165 @@ export function matchesYearbookQuery(item: YearbookSearchable, query: string): b
     .filter(Boolean)
     .join('\n')
     .toLowerCase()
-  return haystack.includes(q)
+  return haystack.includes(lower) || scoreYearbookCandidate(item, parsed) > 0
 }
 
 export function filterYearbookCandidates<T extends YearbookSearchable>(items: readonly T[], query: string): T[] {
   const q = query.trim()
   if (!q) return [...items]
   return items.filter((item) => matchesYearbookQuery(item, q))
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function highlightYearbookText(text: string, query: string): YearbookHighlightSegment[] {
+  if (!text) return [{ text: '', matched: false }]
+  const parsed = parseYearbookSearchQuery(query ?? '')
+  const terms = [...new Set([...parsed.keywords, ...parsed.tags])]
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+
+  if (terms.length === 0) {
+    return [{ text, matched: false }]
+  }
+
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi')
+  const segments: YearbookHighlightSegment[] = []
+  let lastIndex = 0
+
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0
+    const matchedText = match[0]
+    if (!matchedText) continue
+    if (index > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, index), matched: false })
+    }
+    segments.push({ text: matchedText, matched: true })
+    lastIndex = index + matchedText.length
+  }
+
+  if (lastIndex === 0) {
+    return [{ text, matched: false }]
+  }
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), matched: false })
+  }
+  return segments
+}
+
+export function searchYearbookCandidates<T extends YearbookSearchable>(
+  items: readonly T[],
+  query: string,
+  options?: { sort?: YearbookSortMode },
+): T[] {
+  const sortMode: YearbookSortMode = options?.sort ?? 'date-desc'
+  const q = (query ?? '').trim()
+  const parsed = parseYearbookSearchQuery(q)
+  const hasFilter =
+    q.length > 0 &&
+    (parsed.keywords.length > 0 ||
+      parsed.tags.length > 0 ||
+      parsed.author !== undefined ||
+      parsed.source !== undefined ||
+      parsed.month !== undefined ||
+      parsed.hasPhotos !== undefined)
+
+  const scored: Array<{ item: T; score: number; index: number }> = []
+  items.forEach((item, index) => {
+    if (!hasFilter) {
+      scored.push({ item, score: 10 + Math.min(8, Math.max(0, item.photoCount ?? 0)), index })
+      return
+    }
+    const score = scoreYearbookCandidate(item, parsed)
+    if (score > 0) {
+      scored.push({ item, score, index })
+    }
+  })
+
+  scored.sort((a, b) => {
+    if (sortMode === 'relevance') {
+      if (b.score !== a.score) return b.score - a.score
+      const dateCmp = (b.item.date ?? '').localeCompare(a.item.date ?? '')
+      if (dateCmp !== 0) return dateCmp
+      return a.index - b.index
+    }
+    if (sortMode === 'photos-desc') {
+      const photosA = a.item.photoCount ?? 0
+      const photosB = b.item.photoCount ?? 0
+      if (photosB !== photosA) return photosB - photosA
+      const dateCmp = (b.item.date ?? '').localeCompare(a.item.date ?? '')
+      if (dateCmp !== 0) return dateCmp
+      return a.index - b.index
+    }
+    if (sortMode === 'date-asc') {
+      const dateCmp = (a.item.date ?? '').localeCompare(b.item.date ?? '')
+      if (dateCmp !== 0) return dateCmp
+      const keyCmp = (a.item.key ?? '').localeCompare(b.item.key ?? '')
+      if (keyCmp !== 0) return keyCmp
+      return a.index - b.index
+    }
+    // default: 'date-desc'
+    const dateCmp = (b.item.date ?? '').localeCompare(a.item.date ?? '')
+    if (dateCmp !== 0) return dateCmp
+    const keyCmp = (a.item.key ?? '').localeCompare(b.item.key ?? '')
+    if (keyCmp !== 0) return keyCmp
+    return a.index - b.index
+  })
+
+  return scored.map((entry) => entry.item)
+}
+
+export function extractYearbookSearchSuggestions(
+  items: readonly YearbookSearchable[],
+  limit = 6,
+): { tags: string[]; authors: string[]; months: string[] } {
+  const safeLimit = Math.max(1, Math.floor(limit))
+  const tagCounts = new Map<string, { display: string; count: number }>()
+  const authorCounts = new Map<string, { display: string; count: number }>()
+  const monthSet = new Set<string>()
+
+  for (const item of items) {
+    for (const rawTag of item.tags ?? []) {
+      const clean = rawTag.trim().replace(/^#+/, '')
+      if (!clean) continue
+      const key = clean.toLowerCase()
+      const prev = tagCounts.get(key)
+      tagCounts.set(key, { display: prev?.display ?? clean, count: (prev?.count ?? 0) + 1 })
+    }
+    const text = `${item.title ?? ''} ${item.excerpt ?? ''} ${item.content ?? ''}`
+    for (const match of text.matchAll(/#([^\s#.,!?，。！？]+)/g)) {
+      const clean = match[1]?.trim()
+      if (!clean) continue
+      const key = clean.toLowerCase()
+      const prev = tagCounts.get(key)
+      tagCounts.set(key, { display: prev?.display ?? clean, count: (prev?.count ?? 0) + 1 })
+    }
+
+    const rawAuthor = (item.author ?? '').trim()
+    if (rawAuthor) {
+      const key = rawAuthor.toLowerCase()
+      const prev = authorCounts.get(key)
+      authorCounts.set(key, { display: prev?.display ?? rawAuthor, count: (prev?.count ?? 0) + 1 })
+    }
+
+    const m = resolveCandidateMonth(item.date)
+    if (m) monthSet.add(m)
+  }
+
+  const tags = [...tagCounts.values()]
+    .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+    .slice(0, safeLimit)
+    .map((entry) => entry.display)
+
+  const authors = [...authorCounts.values()]
+    .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+    .slice(0, safeLimit)
+    .map((entry) => entry.display)
+
+  const months = [...monthSet].sort((a, b) => a.localeCompare(b)).slice(0, 12)
+
+  return { tags, authors, months }
 }

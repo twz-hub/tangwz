@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const HubCommandBar = defineAsyncComponent(() => import('@/components/HubCommandBar.vue'))
+const HubWidgetsBar = defineAsyncComponent(() => import('@/components/HubWidgetsBar.vue'))
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -42,69 +43,6 @@ const profiles = computed(() => [
     url: '/lixq',
   },
 ])
-
-const HUB_QUOTES = [
-  '把普通的日子过得闪闪发光',
-  '慢慢来，一切都会如期而至',
-  '风吹过的时候，记得抬头看看天',
-  '今天也要好好吃饭，好好休息',
-  '山海自有归期，风雨自有相逢',
-]
-const quoteIdx = ref(Math.floor(Math.random() * HUB_QUOTES.length))
-const currentQuote = computed(() => HUB_QUOTES[quoteIdx.value] ?? HUB_QUOTES[0])
-function nextQuote(): void {
-  quoteIdx.value = (quoteIdx.value + 1) % HUB_QUOTES.length
-}
-
-const todayLabel = computed(() => {
-  const now = new Date()
-  const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()] ?? ''
-  const h = now.getHours()
-  const greet = h < 6 ? '夜深了' : h < 12 ? '早安' : h < 18 ? '午安' : '晚安'
-  return `${now.getMonth() + 1}月${now.getDate()}日 周${week} · ${greet}`
-})
-
-const POMO_SECONDS = 25 * 60
-const pomoLeft = ref(POMO_SECONDS)
-const pomoRunning = ref(false)
-let pomoTimer: number | null = null
-
-const pomoText = computed(() => {
-  const m = String(Math.floor(pomoLeft.value / 60)).padStart(2, '0')
-  const s = String(pomoLeft.value % 60).padStart(2, '0')
-  return `${m}:${s}`
-})
-
-function togglePomo(): void {
-  if (pomoRunning.value) {
-    if (pomoTimer !== null) window.clearInterval(pomoTimer)
-    pomoTimer = null
-    pomoRunning.value = false
-    return
-  }
-  if (pomoLeft.value <= 0) pomoLeft.value = POMO_SECONDS
-  pomoRunning.value = true
-  pomoTimer = window.setInterval(() => {
-    if (pomoLeft.value > 0) {
-      pomoLeft.value -= 1
-    } else {
-      if (pomoTimer !== null) window.clearInterval(pomoTimer)
-      pomoTimer = null
-      pomoRunning.value = false
-    }
-  }, 1000)
-}
-
-function resetPomo(): void {
-  if (pomoTimer !== null) window.clearInterval(pomoTimer)
-  pomoTimer = null
-  pomoRunning.value = false
-  pomoLeft.value = POMO_SECONDS
-}
-
-onBeforeUnmount(() => {
-  if (pomoTimer !== null) window.clearInterval(pomoTimer)
-})
 </script>
 
 <template>
@@ -160,21 +98,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <section class="hub-widgets enter" style="--d: 0.54s" aria-label="Hub 小组件">
-        <div class="hub-widget glass-chip">
-          <span class="hub-widget-dot" aria-hidden="true"></span>
-          <span>{{ todayLabel }}</span>
-        </div>
-        <button type="button" class="hub-widget hub-widget-btn glass-chip spotlight" title="点击切换一句" @click="nextQuote">
-          <span>{{ currentQuote }}</span>
-        </button>
-        <div class="hub-widget glass-chip">
-          <button type="button" class="hub-pomo-btn" :aria-label="pomoRunning ? '暂停专注计时' : '开始专注计时'" @click="togglePomo">
-            {{ pomoRunning ? '⏸' : '▶' }} {{ pomoText }}
-          </button>
-          <button v-if="pomoLeft !== POMO_SECONDS" type="button" class="hub-pomo-reset" aria-label="重置专注计时" @click="resetPomo">↺</button>
-        </div>
-      </section>
+      <HubWidgetsBar :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary" />
 
       <nav class="quick-links enter" style="--d: 0.58s" aria-label="公开入口">
         <RouterLink
@@ -791,40 +715,5 @@ onBeforeUnmount(() => {
     stroke-dashoffset: 0;
     animation: none;
   }
-}
-.hub-widgets {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-.hub-widget {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
-}
-.hub-widget-btn,
-.hub-pomo-btn,
-.hub-pomo-reset {
-  background: none;
-  border: 0;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.hub-pomo-btn,
-.hub-pomo-reset {
-  padding: 0;
-  font-variant-numeric: tabular-nums;
-}
-.hub-widget-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #34d399;
 }
 </style>

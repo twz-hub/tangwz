@@ -7,6 +7,7 @@ const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/YearbookSlideshow.vue'))
 const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookComparePanel.vue'))
 const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookMapPanel.vue'))
+const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/YearbookSearchBar.vue'))
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
@@ -14,8 +15,9 @@ import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSumm
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, filterYearbookCandidates, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
-  yearbookSourceLabels, type YearbookRecord, type YearbookSource,
+  buildYearbookHtml, extractYearbookSearchSuggestions, isInlineYearbookPhoto, searchYearbookCandidates,
+  sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, yearbookSourceLabels,
+  type YearbookRecord, type YearbookSortMode, type YearbookSource,
 } from '@/lib/yearbook'
 import {
   computeDaysTogether, computeMonthlyDistribution, downloadYearbookPoster, POSTER_THEMES,
@@ -70,6 +72,7 @@ const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
 const searchQuery = ref('')
+const searchSortMode = ref<YearbookSortMode>('date-desc')
 const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
@@ -169,16 +172,18 @@ const monthTimeline = computed(() => {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([month, count]) => ({ month, label: `${Number(month)}月`, count }))
 })
+const searchSuggestions = computed(() => extractYearbookSearchSuggestions(candidates.value))
 const filteredCandidates = computed(() => {
   const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
   const byMonth = monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
-  return filterYearbookCandidates(
+  return searchYearbookCandidates(
     byMonth.map((entry) => ({
       ...entry,
       content: entry.moment?.content ?? entry.excerpt,
       sourceLabel: yearbookSourceLabels[entry.source],
     })),
     searchQuery.value,
+    { sort: searchSortMode.value },
   )
 })
 
@@ -775,27 +780,13 @@ onBeforeUnmount(() => {
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
           <div v-if="anyLoaded" class="yb-filter-bar">
-            <div class="form-row yb-search-row">
-              <input
-                v-model="searchQuery"
-                type="search"
-                class="yb-field yb-search-input"
-                placeholder="搜索年鉴：标题、内容、日期或作者…"
-                aria-label="搜索年鉴记录"
-              />
-              <span v-if="searchQuery.trim()" class="yb-search-count" role="status">
-                匹配 {{ filteredCandidates.length }} 条
-              </span>
-              <button
-                v-if="searchQuery"
-                type="button"
-                class="yb-button yb-search-clear"
-                aria-label="清空搜索"
-                @click="searchQuery = ''"
-              >
-                清空
-              </button>
-            </div>
+            <YearbookSearchBar
+              v-model="searchQuery"
+              v-model:sort-mode="searchSortMode"
+              :total-count="candidates.length"
+              :matched-count="filteredCandidates.length"
+              :suggestions="searchSuggestions"
+            />
             <div class="yb-chips" role="group" aria-label="按来源筛选">
               <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
             </div>

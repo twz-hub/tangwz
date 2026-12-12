@@ -420,7 +420,7 @@ export type GuestbookFilterMode =
   | 'with-replies'
   | 'with-stickers'
 
-const STICKER_TOKEN_RE = /\[(?:抱抱|比心|加油|贴贴|打卡|干杯)\]/
+const STICKER_TOKEN_RE = /\[(?:抱抱|比心|贴贴|摸头|加油|干杯|撒花|好运|打卡|收到|喝茶|晚安|害羞|期待)\]/
 
 export function hasGuestbookSticker(text: string): boolean {
   return STICKER_TOKEN_RE.test(text)
