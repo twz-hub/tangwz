@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { createBedsideLandscape } from './bedside-landscape.ts'
-import type { CatQuality } from './build-cat.ts'
+import type { CatModel, CatQuality } from './build-cat.ts'
 import {
   box,
   fabricTexture,
@@ -23,11 +23,11 @@ export interface RoomCore {
   enclosure: THREE.Group
   obstacles: THREE.Box3[]
   cat: THREE.Group
-  catHead: THREE.Mesh
-  catTail: THREE.Mesh
+  catHead: CatModel['head']
+  catTail: THREE.Group
   catEyes: THREE.Group[]
   catPaw: THREE.Group
-  catEars: THREE.Mesh[]
+  catEars: CatModel['ears']
   teaGroup: THREE.Group
   teaSteam: THREE.Points
   bookCover: THREE.Group

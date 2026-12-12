@@ -13,14 +13,16 @@ const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', i
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view({ storageFails = false, atlasFails = false } = {}) {
+function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {} } = {}) {
   const module = { exports: {} }
   const writes = []
+  const loads = []
+  const frames = []
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
-    '@/nest/enhanced-scene': {}, '@/nest/cat-bake': {}, '@/nest/device-detection': {},
+    '@/nest/build-cat': catModule, '@/nest/enhanced-scene': enhancedModule,
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
     '@/content/nest-objects': objectContent,
     '@/content/nest-station': station,
@@ -30,7 +32,9 @@ function view({ storageFails = false, atlasFails = false } = {}) {
     '@/components/NestObjectAtlas.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
-    require(id) { if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
+    window: { matchMedia: () => ({ matches: true }) },
+    requestAnimationFrame(callback) { frames.push(callback); return frames.length },
+    require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
   })
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
@@ -42,8 +46,58 @@ function view({ storageFails = false, atlasFails = false } = {}) {
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes }
+  return { state, moves, captures, down, writes, loads, frames }
 }
+
+test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
+  const calls = []
+  const buildCat = () => {}
+  const canvas = vue.markRaw({})
+  const { state, loads, frames } = view({ catModule: { buildCat }, enhancedModule: {
+    EnhancedNestScene: class {
+      constructor(element, reducedMotion, builder, onState, options) {
+        assert.equal(element, canvas)
+        assert.equal(reducedMotion, true)
+        assert.equal(builder, buildCat)
+        assert.equal(typeof onState, 'function')
+        assert.equal(options.autoConfig, true)
+        assert.equal(options.adaptivePerformance, true)
+        calls.push('construct')
+      }
+      resize(width, height) { calls.push(['resize', width, height]) }
+      start() { calls.push('start') }
+    },
+  } })
+  assert.ok(!loads.includes('@/nest/build-cat'))
+  assert.ok(!loads.includes('@/nest/enhanced-scene'))
+  state.canvasRef.value = canvas
+  state.stageRef.value = { clientWidth: 640, clientHeight: 480 }
+  state.scene = { stopMoving() { calls.push('stop') }, dispose() { calls.push('dispose') } }
+  await state.initialize()
+  assert.equal(state.error.value, false)
+  assert.equal(state.canvasKey.value, 1)
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && id !== '@/nest/bookshelf-catalog'),
+    ['@/nest/build-cat', '@/nest/enhanced-scene'])
+  assert.deepEqual(calls, ['stop', 'dispose', 'construct', ['resize', 640, 480], 'start'])
+  assert.equal(state.ready.value, false)
+  frames[0]()
+  assert.equal(state.ready.value, true)
+})
+
+test('unmounting while deferred scene modules load does not construct or start a scene', async () => {
+  const { state, frames } = view({ enhancedModule: {
+    EnhancedNestScene: class { constructor() { assert.fail('disposed view must not construct a scene') } },
+  } })
+  state.canvasRef.value = {}
+  state.scene = { stopMoving() {}, dispose() {} }
+  const pending = state.initialize()
+  state.disposed = true
+  await pending
+  assert.equal(state.scene, null)
+  assert.equal(state.ready.value, false)
+  assert.equal(state.error.value, false)
+  assert.equal(frames.length, 0)
+})
 
 test('a second joystick touch cannot replace the first pointer or stop its movement on release', () => {
   const { state, moves, captures, down } = view()

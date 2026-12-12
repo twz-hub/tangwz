@@ -28,7 +28,6 @@
     "test:pages": "node scripts/check-pages.mjs",
     "test:telemetry": "node scripts/check-telemetry.mjs",
     "perf:baseline": "node scripts/performance-baseline.mjs",
-    "bake:cat": "node scripts/bake-cat.mjs",
     "image:prepare": "node scripts/prepare-image-for-model.mjs"
   },
   "dependencies": {

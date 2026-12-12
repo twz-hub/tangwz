@@ -1,410 +1,242 @@
 import * as THREE from 'three'
-import { fuseCatSurface } from './cat-surface.ts'
-import { addCatFur } from './cat-fur.ts'
-import { takeCatBake } from './cat-bake.ts'
-import {
-  CAT_IRIS_RADIUS_X, CAT_IRIS_RADIUS_Y, catEarGeometry, catEyeGeometry, catHeadFrontSurfaceZ, catIrisTexture, catMuzzleTintWeight, catNoseGeometry, catWhiskerGeometry,
-} from './cat-features.ts'
-
-function fur(color: number): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
-    color, roughness: 0.98, sheen: 0.16, sheenColor: 0xeee8e1, sheenRoughness: 0.98,
-  })
-}
 
 export type CatQuality = 'low' | 'medium' | 'high'
+export type CatHead = THREE.Group & { userData: { baseY: number } }
+export type CatEar = THREE.Mesh & { userData: { baseRotationZ: number } }
 
-/** 外壳烘焙分辨率与毛发量按设备档位降级，低端机进 /nest 不再卡数秒 */
-const BAKE_RESOLUTION: Record<CatQuality, number> = { low: 64, medium: 80, high: 96 }
-const FUR_STRANDS: Record<CatQuality, number> = { low: 42000, medium: 63000, high: 90000 }
-
-export function buildCat(quality: CatQuality = 'high'): {
+export interface CatModel {
   group: THREE.Group
-  head: THREE.Mesh
-  tail: THREE.Mesh
+  head: CatHead
+  tail: THREE.Group
   eyes: THREE.Group[]
   paw: THREE.Group
-  ears: THREE.Mesh[]
-} {
+  ears: CatEar[]
+}
+
+type Point = [number, number, number]
+
+const COLORS = {
+  coat: 0xeee3d3,
+  cream: 0xfbf4e6,
+  patch: 0xb9c4c9,
+  patchSoft: 0xcdd6da,
+  pink: 0xf2a7b8,
+  nose: 0xe58a97,
+  blush: 0xf6c3c8,
+  eye: 0x33302e,
+  iris: 0x8a5a3b,
+  line: 0x6b5d57,
+  whisker: 0xd8d2cc,
+} as const
+
+function earGeometry(width: number, height: number, depth: number): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape()
+  shape.moveTo(-width / 2, 0)
+  shape.quadraticCurveTo(-width / 2, height * 0.55, 0, height)
+  shape.quadraticCurveTo(width / 2, height * 0.55, width / 2, 0)
+  shape.quadraticCurveTo(0, -height * 0.12, -width / 2, 0)
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015,
+    bevelSegments: 2, curveSegments: 8,
+  })
+  geometry.translate(0, 0, -depth / 2)
+  return geometry
+}
+
+/** Seated toon Maimai, adapted from the standalone build-cat-toon prototype.
+ * Quality remains accepted by the scene factory; this lightweight model needs no bake or fur tier.
+ */
+export function buildCat(_quality: CatQuality = 'high'): CatModel {
   const group = new THREE.Group()
   group.name = 'nest-cat'
-  group.userData.dynamic = true
 
-  const coat = fur(0xffffff)
-  coat.vertexColors = true
-  coat.name = 'Maimai_WhiteCoat'
-  const darkCoat = fur(0xaebbc0)
-  darkCoat.name = 'Maimai_FaintMarkings'
-  const white = fur(0xf8f0e8)
-  const pink = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.96, side: THREE.DoubleSide })
-  const noseMaterial = fur(0xd99590)
-  const lip = fur(0xa18d88)
-  const toeCrease = fur(0x98847e)
-  const socket = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, vertexColors: true, roughness: 0.98, sheen: 0.08, sheenRoughness: 1,
-    side: THREE.DoubleSide,
-  })
-  const iris = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, map: catIrisTexture(), roughness: 0.82, clearcoat: 0, clearcoatRoughness: 1,
-    specularIntensity: 0.22, specularColor: 0xa9c1c5,
-  })
-  const pupil = new THREE.MeshPhysicalMaterial({
-    color: 0x101617, roughness: 0.58, clearcoat: 0, specularIntensity: 0.16,
-  })
-  const eyeGlint = new THREE.MeshBasicMaterial({ color: 0xfff8ed, toneMapped: false })
-  const eyelidMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffffff, vertexColors: true, roughness: 0.96, side: THREE.DoubleSide,
-  })
-  const whiskerMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.96 })
+  // Owned by this instance, including in Node (no canvas/document dependency).
+  const gradient = new THREE.DataTexture(new Uint8Array([90, 170, 255]), 3, 1, THREE.RedFormat)
+  gradient.name = 'Maimai_ToonGradient'
+  gradient.minFilter = gradient.magFilter = THREE.NearestFilter
+  gradient.generateMipmaps = false
+  gradient.needsUpdate = true
+  let remainingMaterials = 0
+  const toon = (color: number): THREE.MeshToonMaterial => {
+    const material = new THREE.MeshToonMaterial({ color, gradientMap: gradient })
+    remainingMaterials++
+    let disposed = false
+    // Both scene.dispose and TrackedResources dispose materials, but neither collects gradientMap.
+    // Keep the shared texture until the last distinct owner is released, even on partial teardown.
+    // Do not alias it to map: that would also sample it as the coat's diffuse color.
+    material.addEventListener('dispose', () => {
+      if (disposed) return
+      disposed = true
+      if (--remainingMaterials === 0) gradient.dispose()
+    })
+    return material
+  }
+  const coat = toon(COLORS.coat)
+  const cream = toon(COLORS.cream)
+  const patch = toon(COLORS.patch)
+  const patchSoft = toon(COLORS.patchSoft)
+  const pink = toon(COLORS.pink)
+  const line = toon(COLORS.line)
+  const whisker = toon(COLORS.whisker)
+  const iris = toon(COLORS.iris)
+  const pupil = toon(COLORS.eye)
+  const noseMaterial = toon(COLORS.nose)
+  const blush = toon(COLORS.blush)
+  const glint = new THREE.MeshBasicMaterial({ color: 0xffffff })
 
-  const eyes: THREE.Group[] = []
-  const ears: THREE.Mesh[] = []
-  const paw = new THREE.Group()
-
-  const sphere = new THREE.SphereGeometry(1, 28, 20)
-  const shellParts: THREE.Mesh[] = []
   const ellipsoid = (
-    material: THREE.Material,
-    scale: [number, number, number],
-    position: [number, number, number],
-    parent: THREE.Object3D = group,
+    material: THREE.Material, size: Point, position: Point, parent: THREE.Object3D,
+    name = '', detail = false,
   ): THREE.Mesh => {
-    const mesh = new THREE.Mesh(sphere, material)
-    mesh.scale.set(...scale)
+    const geometry = new THREE.SphereGeometry(1, detail ? 12 : 24, detail ? 8 : 16)
+    geometry.scale(...size)
+    const mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(...position)
+    mesh.name = name
     parent.add(mesh)
-    if (material === coat || material === darkCoat || (material === white && parent === group)) shellParts.push(mesh)
     return mesh
   }
-
-  const curve = (
-    points: [number, number, number][],
-    radius: number,
-    material: THREE.Material,
-    parent: THREE.Object3D = group,
+  const tube = (
+    points: Point[], radius: number, material: THREE.Material, parent: THREE.Object3D,
+    name = '', segments = 10, radialSegments = 6,
   ): THREE.Mesh => {
     const path = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)))
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(path, 20, radius, 7, false), material)
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(path, segments, radius, radialSegments, false), material)
+    mesh.name = name
     parent.add(mesh)
     return mesh
   }
 
-  ellipsoid(coat, [0.258, 0.218, 0.244], [0, 0.232, -0.04]).name = 'Maimai_Body'
-  ellipsoid(white, [0.181, 0.192, 0.171], [0, 0.342, 0.006]).name = 'Maimai_Neck'
+  // Broad haunches and a tapered chest read as a seated cat even at room-overview scale.
+  const profile = [
+    [0.001, 0], [0.26, 0], [0.345, 0.05], [0.365, 0.16], [0.345, 0.30],
+    [0.30, 0.44], [0.245, 0.56], [0.185, 0.65], [0.10, 0.70], [0.001, 0.715],
+  ].map(([x, y]) => new THREE.Vector2(x, y))
+  const bodyGeometry = new THREE.LatheGeometry(profile, 28)
+  bodyGeometry.scale(1, 1, 0.88)
+  const body = new THREE.Mesh(bodyGeometry, coat)
+  body.name = 'Maimai_Body'
+  group.add(body)
 
   for (const side of [-1, 1]) {
-    ellipsoid(coat, [0.143, 0.128, 0.142], [side * 0.126, 0.15, -0.068])
-    ellipsoid(darkCoat, [0.066, 0.029, 0.075], [side * 0.151, 0.035, 0.06])
-
-    const frontLeg = side === 1 ? paw : new THREE.Group()
-    frontLeg.name = side === 1 ? 'nest-cat-paw' : 'nest-cat-resting-paw'
-    frontLeg.position.set(side * 0.06, 0.34, 0.10)
-    group.add(frontLeg)
-
-    ellipsoid(white, [0.056, 0.083, 0.057], [-side * 0.006, -0.012, 0.018], frontLeg).name = `Maimai_UpperForeleg_${side}`
-    ellipsoid(white, [0.052, 0.092, 0.058], [0, -0.088, 0.031], frontLeg).name = `Maimai_LowerForeleg_${side}`
-    ellipsoid(white, [0.067, 0.046, 0.069], [0, -0.168, 0.052], frontLeg).name = `Maimai_FrontPaw_${side}`
-
-    for (const [index, offset] of [-0.034, 0, 0.034].entries()) {
-      const toeY = -0.171
-      const toeSurfaceZ = 0.052 + 0.069 * Math.sqrt(Math.max(
-        0, 1 - (offset / 0.067) ** 2 - ((toeY + 0.168) / 0.046) ** 2,
-      ))
-      ellipsoid(coat, [0.028, 0.024, 0.026], [
-        offset, toeY, toeSurfaceZ + 0.002 - 0.026,
-      ], frontLeg).name = `Maimai_PawToeVolume_${side}_${index}`
+    ellipsoid(coat, [0.16, 0.20, 0.24], [side * 0.27, 0.17, 0.02], group, `Maimai_Haunch_${side}`)
+    const foot = ellipsoid(cream, [0.105, 0.065, 0.16], [side * 0.27, 0.055, 0.24], group)
+    foot.rotation.y = side * -0.25
+    for (const offset of [-0.035, 0.035]) {
+      tube([[side * 0.27 + offset, 0.10, 0.345], [side * 0.27 + offset, 0.055, 0.385]],
+        0.006, line, group, `Maimai_HindToe_${side}_${offset}`, 4)
     }
-    for (const offset of [-0.018, 0.018]) {
-      const pawSurfaceZ = (x: number, y: number) =>
-        0.052 + 0.069 * Math.sqrt(Math.max(
-          0, 1 - (x / 0.067) ** 2 - ((y + 0.168) / 0.046) ** 2,
-        ))
-      curve([
-        [offset, -0.147, pawSurfaceZ(offset, -0.147) + 0.0011],
-        [offset, -0.177, pawSurfaceZ(offset, -0.177) + 0.0011],
-      ], 0.00072, toeCrease, frontLeg).name = `Maimai_Toe_${side}_${offset}`
+  }
+  ellipsoid(cream, [0.20, 0.30, 0.16], [0, 0.36, 0.17], group, 'Maimai_Bib')
+  const backPatch = ellipsoid(patchSoft, [0.20, 0.26, 0.14], [0.13, 0.42, -0.20], group)
+  backPatch.rotation.z = -0.3
+
+  const paw = new THREE.Group()
+  for (const side of [-1, 1]) {
+    const leg = side === 1 ? paw : new THREE.Group()
+    leg.name = side === 1 ? 'nest-cat-paw' : 'nest-cat-resting-paw'
+    leg.position.set(side * 0.12, 0.34, 0.27)
+    group.add(leg)
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.20, 4, 12), coat)
+    upper.position.y = -0.13
+    leg.add(upper)
+    ellipsoid(patchSoft, [0.082, 0.055, 0.105], [0, -0.295, 0.035], leg, `Maimai_FrontPaw_${side}`)
+    for (const offset of [-0.03, 0.03]) {
+      tube([[offset, -0.265, 0.125], [offset, -0.315, 0.135]], 0.005,
+        line, leg, `Maimai_Toe_${side}_${offset}`, 4)
     }
   }
 
-  const headGeometry = new THREE.SphereGeometry(0.185, 48, 36)
-  headGeometry.scale(0.98, 0.93, 0.94)
-  const head = new THREE.Mesh(headGeometry, coat)
+  const tail = new THREE.Group()
+  tail.name = 'nest-cat-tail'
+  tail.position.set(0.24, 0.10, -0.22)
+  group.add(tail)
+  tube([
+    [0, 0, 0], [0.20, -0.03, 0.02], [0.30, -0.045, 0.20],
+    [0.28, -0.045, 0.42], [0.12, -0.04, 0.56], [-0.06, -0.03, 0.60],
+  ], 0.068, coat, tail, 'Maimai_Tail', 28, 10)
+  ellipsoid(patch, [0.072, 0.068, 0.10], [-0.08, -0.03, 0.60], tail, 'Maimai_TailTip')
+  for (const [x, z, rotationY] of [[0.295, 0.30, 0.15], [0.20, 0.50, 0.75]] as const) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.069, 0.016, 6, 20), patchSoft)
+    ring.position.set(x, -0.045, z)
+    ring.rotation.y = rotationY
+    tail.add(ring)
+  }
+
+  const head: CatHead = Object.assign(new THREE.Group(), { userData: { baseY: 0 } })
   head.name = 'nest-cat-head'
-  head.scale.setScalar(0.98)
-  head.position.set(0, 0.535, 0.065)
-  head.userData.baseY = head.position.y
+  head.position.set(0, 0.86, 0.03)
   group.add(head)
-  shellParts.push(head)
-
-  const earGeometry = catEarGeometry(coat.color)
-
+  ellipsoid(coat, [0.335, 0.295, 0.30], [0, 0, 0], head, 'Maimai_Head')
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(earGeometry, pink)
+    ellipsoid(coat, [0.15, 0.13, 0.13], [side * 0.20, -0.13, 0.13], head, `Maimai_Cheek_${side}`)
+  }
+  const cap = ellipsoid(patch, [0.20, 0.16, 0.22], [-0.13, 0.17, -0.02], head, 'Maimai_Cap')
+  cap.rotation.z = 0.35
+  ellipsoid(cream, [0.15, 0.105, 0.10], [0, -0.145, 0.225], head, 'Maimai_Muzzle')
+
+  const ears: CatEar[] = []
+  const eyes: THREE.Group[] = []
+  for (const side of [-1, 1]) {
+    const ear: CatEar = Object.assign(
+      new THREE.Mesh(earGeometry(0.24, 0.30, 0.055), side === -1 ? patch : coat),
+      { userData: { baseRotationZ: side * -0.22 } },
+    )
     ear.name = `Maimai_Ear_${side}`
-    ear.scale.set(side * 1.04, 0.82, 1)
-    ear.position.set(side * 0.116, 0.083, -0.02)
-    ear.rotation.z = side * -0.18
+    ear.position.set(side * 0.20, 0.20, -0.02)
+    ear.rotation.z = side * -0.22
+    ear.rotation.y = side * 0.18
     ear.userData.baseRotationZ = ear.rotation.z
-    ears.push(ear)
     head.add(ear)
+    ears.push(ear)
+    const inner = new THREE.Mesh(earGeometry(0.135, 0.19, 0.02), pink)
+    inner.position.set(0, 0.035, 0.045)
+    ear.add(inner)
 
     const eye = new THREE.Group()
     eye.name = `nest-cat-eye-${side === -1 ? 'left' : 'right'}`
-    const eyeX = side * 0.053
-    const eyeY = 0.018
-    eye.position.set(eyeX, eyeY, catHeadFrontSurfaceZ(eyeX, eyeY) + 0.00012)
+    eye.position.set(side * 0.125, 0.015, 0.272)
+    eye.rotation.y = side * 0.28
     head.add(eye)
     eyes.push(eye)
-
-    const eyeGeometry = catEyeGeometry(coat.color, eyeX, eyeY)
-    const socketMesh = new THREE.Mesh(eyeGeometry.lens, socket)
-    socketMesh.name = 'Maimai_EyeSocket'
-    eye.add(socketMesh)
-
-    const irisGeometry = new THREE.CircleGeometry(1, 48)
-    const irisPositions = irisGeometry.getAttribute('position')
-    for (let i = 0; i < irisPositions.count; i++) {
-      const x = irisPositions.getX(i) * CAT_IRIS_RADIUS_X
-      const y = irisPositions.getY(i) * CAT_IRIS_RADIUS_Y
-      const radius = Math.hypot(irisPositions.getX(i), irisPositions.getY(i))
-      irisPositions.setZ(i,
-        catHeadFrontSurfaceZ(eyeX + x, eyeY + y) - catHeadFrontSurfaceZ(eyeX, eyeY)
-        + (1 - radius * radius) * 0.00012)
-    }
-    irisGeometry.computeVertexNormals()
-    const irisMesh = new THREE.Mesh(irisGeometry, iris)
-    irisMesh.name = 'Maimai_Iris'
-    irisMesh.scale.set(CAT_IRIS_RADIUS_X, CAT_IRIS_RADIUS_Y, 1)
-    irisMesh.position.set(0, 0, 0.00062)
-    eye.add(irisMesh)
-
-    const pupilMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), pupil)
-    pupilMesh.name = 'Maimai_VerticalPupil'
-    pupilMesh.scale.set(0.0072, 0.0108, 0.00028)
-    pupilMesh.position.set(0, -0.001, 0.00102)
-    eye.add(pupilMesh)
-
-    const glintGeometry = new THREE.SphereGeometry(1, 16, 12)
-    const glint = new THREE.Mesh(glintGeometry, eyeGlint)
-    glint.name = 'Maimai_EyeCatchlight'
-    glint.scale.set(0.0021, 0.0022, 0.00016)
-    glint.position.set(-0.0042, 0.0045, 0.00155)
-    eye.add(glint)
-    const glintSmall = new THREE.Mesh(glintGeometry.clone(), eyeGlint)
-    glintSmall.name = 'Maimai_EyeCatchlightSmall'
-    glintSmall.scale.set(0.00045, 0.00045, 0.0001)
-    glintSmall.position.set(0.0045, -0.005, 0.00148)
-    eye.add(glintSmall)
-
-    const eyelid = new THREE.Mesh(eyeGeometry.lids, eyelidMaterial)
-    eyelid.name = `Maimai_Eyelids_${side}`
-    eye.add(eyelid)
-
-    const whiskerRows = [
-      { startY: -0.049, endX: 0.119, endY: -0.025, bow: 0.013 },
-      { startY: -0.076, endX: 0.116, endY: -0.088, bow: 0.014 },
-    ]
-    for (const [i, row] of whiskerRows.entries()) {
-      const point = (x: number, y: number, lift = 0.003) =>
-        new THREE.Vector3(side * x, y, catHeadFrontSurfaceZ(side * x, y) + lift)
-      const path = new THREE.CatmullRomCurve3(Array.from({ length: 5 }, (_, sample) => {
-        const t = sample / 4
-        const x = THREE.MathUtils.lerp(0.041, row.endX, t)
-        const y = THREE.MathUtils.lerp(row.startY, row.endY, t)
-          + Math.sin(Math.PI * t) * row.bow
-        return point(x, y, THREE.MathUtils.lerp(0.0024, 0.0016, t))
-      }))
-      const whisker = new THREE.Mesh(catWhiskerGeometry(path), whiskerMaterial)
-      whisker.name = `Maimai_Whisker_${side}_${i}`
-      head.add(whisker)
-    }
+    ellipsoid(iris, [0.052, 0.068, 0.028], [0, 0, 0], eye, 'Maimai_Iris', true)
+    ellipsoid(pupil, [0.034, 0.052, 0.020], [0, 0, 0.016], eye, 'Maimai_Pupil', true)
+    ellipsoid(glint, [0.016, 0.016, 0.008], [-0.014, 0.024, 0.034], eye, 'Maimai_EyeCatchlight', true)
+    ellipsoid(glint, [0.007, 0.007, 0.005], [0.016, -0.02, 0.034], eye, 'Maimai_EyeCatchlightSmall', true)
   }
 
-  const nose = new THREE.Mesh(catNoseGeometry(), noseMaterial)
-  nose.name = 'Maimai_Nose'
-  nose.position.set(0, -0.036, catHeadFrontSurfaceZ(0, -0.036) - 0.0025)
-  nose.scale.set(1.22, 1.18, 1)
-  head.add(nose)
-
-  const mouthPoint = (x: number, y: number): [number, number, number] =>
-    [x, y, catHeadFrontSurfaceZ(x, y) + 0.0032]
-  curve([
-    mouthPoint(0, -0.046), mouthPoint(0, -0.059), mouthPoint(0, -0.065),
-  ], 0.00058, lip, head).name = 'Maimai_Philtrum'
+  ellipsoid(noseMaterial, [0.034, 0.024, 0.020], [0, -0.105, 0.318], head, 'Maimai_Nose', true)
   for (const side of [-1, 1]) {
-    curve([
-      mouthPoint(0, -0.065), mouthPoint(side * 0.013, -0.069), mouthPoint(side * 0.026, -0.06),
-    ], 0.00058, lip, head).name = `Maimai_Smile_${side}`
+    tube([[0, -0.135, 0.322], [side * 0.032, -0.158, 0.318], [side * 0.062, -0.142, 0.30]],
+      0.006, line, head, `Maimai_Smile_${side}`)
+    const cheek = ellipsoid(blush, [0.055, 0.032, 0.018], [side * 0.215, -0.115, 0.205], head, '', true)
+    cheek.rotation.y = side * 0.7
+    for (let i = 0; i < 3; i++) {
+      const y = -0.09 - i * 0.035
+      tube([
+        [side * 0.10, y, 0.27], [side * 0.24, y + 0.015 - i * 0.02, 0.24],
+        [side * 0.36, y + 0.02 - i * 0.045, 0.17],
+      ], 0.0035, whisker, head, `Maimai_Whisker_${side}_${i}`, 8, 5)
+    }
   }
 
-  // Long, thin tail with a faint gray rounded tip.
-  const tail = curve([
-    [0, 0, 0], [0.14, -0.035, -0.045], [0.26, -0.09, 0.04],
-    [0.31, -0.12, 0.21], [0.28, -0.12, 0.35], [0.18, -0.1, 0.4],
-  ], 0.032, coat)
-  tail.name = 'nest-cat-tail'
-  tail.position.set(0.1, 0.165, -0.11)
+  // Bake prototype units into geometry/positions, NOT group.scale (the frame loop overwrites it).
+  // Mesh scales stay at one, so child ear details and all animation pivots share room units.
+  group.updateMatrixWorld(true)
+  const bounds = new THREE.Box3().setFromObject(group)
+  const scale = 0.7 / (bounds.max.y - bounds.min.y)
+  group.traverse((object) => {
+    if (object === group) return
+    object.position.multiplyScalar(scale)
+    if (object instanceof THREE.Mesh) object.geometry.scale(scale, scale, scale)
+  })
+  for (const child of group.children) child.position.y -= bounds.min.y * scale
+  head.userData.baseY = head.position.y
 
-  ellipsoid(darkCoat, [0.015, 0.015, 0.015], [0.18, -0.1, 0.4], tail)
-
-  const surface = fuseCatSurface(group, coat, [group, head, paw, tail, ...ears], shellParts, tail, ears, {
-    resolution: BAKE_RESOLUTION[quality],
-    prebaked: takeCatBake(quality),
+  group.traverse((object) => {
+    Object.assign(object.userData, { interactive: true, kind: 'cat', dynamic: true })
+    if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
   })
   group.updateMatrixWorld(true)
-  surface.skeleton.update()
-  const gridMin = -0.23
-  const gridStep = 0.0015
-  const gridSize = 307
-  const depthGrid = new Float32Array(gridSize * gridSize).fill(Number.NaN)
-  const coatPositions = new Float32Array(surface.geometry.getAttribute('position').count * 3)
-  const coatPoint = new THREE.Vector3()
-  for (let i = 0; i < surface.geometry.getAttribute('position').count; i++) {
-    surface.getVertexPosition(i, coatPoint)
-    head.worldToLocal(surface.localToWorld(coatPoint))
-    coatPositions[i * 3] = coatPoint.x
-    coatPositions[i * 3 + 1] = coatPoint.y
-    coatPositions[i * 3 + 2] = coatPoint.z
-  }
-  const coatColors = surface.geometry.getAttribute('color')
-  const muzzleTint = new THREE.Color(0xffe4df)
-  for (let i = 0; i < coatColors.count; i++) {
-    const x = coatPositions[i * 3]!
-    const y = coatPositions[i * 3 + 1]!
-    const z = coatPositions[i * 3 + 2]!
-    if (z < 0.12) continue
-    const amount = catMuzzleTintWeight(x, y) * 0.40
-    if (amount < 0.002) continue
-    for (let channel = 0; channel < 3; channel++) {
-      const color = coatColors.getComponent(i, channel)
-      const target = channel === 0 ? muzzleTint.r : channel === 1 ? muzzleTint.g : muzzleTint.b
-      coatColors.setComponent(i, channel, THREE.MathUtils.lerp(color, target, amount))
-    }
-  }
-  coatColors.needsUpdate = true
-  const coatIndex = surface.geometry.index!
-  for (let triangle = 0; triangle < coatIndex.count; triangle += 3) {
-    const a = coatIndex.getX(triangle) * 3
-    const b = coatIndex.getX(triangle + 1) * 3
-    const c = coatIndex.getX(triangle + 2) * 3
-    const ax = coatPositions[a]!, ay = coatPositions[a + 1]!, az = coatPositions[a + 2]!
-    const bx = coatPositions[b]!, by = coatPositions[b + 1]!, bz = coatPositions[b + 2]!
-    const cx = coatPositions[c]!, cy = coatPositions[c + 1]!, cz = coatPositions[c + 2]!
-    const area = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-    if (Math.abs(area) < 1e-9) continue
-    const minX = Math.max(0, Math.floor((Math.min(ax, bx, cx) - gridMin) / gridStep))
-    const maxX = Math.min(gridSize - 1, Math.ceil((Math.max(ax, bx, cx) - gridMin) / gridStep))
-    const minY = Math.max(0, Math.floor((Math.min(ay, by, cy) - gridMin) / gridStep))
-    const maxY = Math.min(gridSize - 1, Math.ceil((Math.max(ay, by, cy) - gridMin) / gridStep))
-    for (let gy = minY; gy <= maxY; gy++) for (let gx = minX; gx <= maxX; gx++) {
-      const x = gridMin + gx * gridStep
-      const y = gridMin + gy * gridStep
-      const wa = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / area
-      const wb = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / area
-      const wc = 1 - wa - wb
-      if (wa < -1e-5 || wb < -1e-5 || wc < -1e-5) continue
-      const z = wa * az + wb * bz + wc * cz
-      const offset = gy * gridSize + gx
-      if (!Number.isFinite(depthGrid[offset]!) || z > depthGrid[offset]!) depthGrid[offset] = z
-    }
-  }
-  const shellDepthAt = (x: number, y: number): number | undefined => {
-    const gx = (x - gridMin) / gridStep
-    const gy = (y - gridMin) / gridStep
-    if (gx < 0 || gy < 0 || gx > gridSize - 1 || gy > gridSize - 1) return undefined
-    const x0 = Math.floor(gx), y0 = Math.floor(gy)
-    const x1 = Math.min(gridSize - 1, x0 + 1), y1 = Math.min(gridSize - 1, y0 + 1)
-    const tx = gx - x0, ty = gy - y0
-    const samples = [
-      [y0 * gridSize + x0, (1 - tx) * (1 - ty)],
-      [y0 * gridSize + x1, tx * (1 - ty)],
-      [y1 * gridSize + x0, (1 - tx) * ty],
-      [y1 * gridSize + x1, tx * ty],
-    ] as const
-    let weightedDepth = 0, totalWeight = 0
-    for (const [offset, weight] of samples) {
-      const depth = depthGrid[offset]!
-      if (!Number.isFinite(depth)) continue
-      weightedDepth += depth * weight
-      totalWeight += weight
-    }
-    return totalWeight > 0 ? weightedDepth / totalWeight : undefined
-  }
-  const conformToFace = (
-    mesh: THREE.Mesh,
-    parentOffset: THREE.Vector3,
-    parentSurfaceCorrection = 0,
-  ) => {
-    const positions = mesh.geometry.getAttribute('position')
-    const scale = mesh.scale
-    for (let i = 0; i < positions.count; i++) {
-      const x = parentOffset.x + mesh.position.x + positions.getX(i) * scale.x
-      const y = parentOffset.y + mesh.position.y + positions.getY(i) * scale.y
-      const expected = catHeadFrontSurfaceZ(x, y)
-      const actual = shellDepthAt(x, y)
-      if (actual === undefined) continue
-      const current = parentOffset.z + mesh.position.z + positions.getZ(i) * scale.z
-      positions.setZ(i, (
-        actual + current - expected - parentSurfaceCorrection - parentOffset.z - mesh.position.z
-      ) / scale.z)
-    }
-    positions.needsUpdate = true
-    mesh.geometry.computeVertexNormals()
-  }
-  for (const eye of eyes) {
-    const expected = catHeadFrontSurfaceZ(eye.position.x, eye.position.y)
-    const actual = shellDepthAt(eye.position.x, eye.position.y)
-    const correction = actual === undefined ? 0 : actual - expected
-    eye.position.z += correction
-    const eyeMeshes = eye.children.filter((child): child is THREE.Mesh => (child as THREE.Mesh).isMesh)
-    for (const mesh of eyeMeshes) conformToFace(mesh, eye.position, correction)
-  }
-  const faceMeshes = group.children.flatMap((child) => child.children)
-    .filter((child): child is THREE.Mesh =>
-      child instanceof THREE.Mesh
-       && child.name.startsWith('Maimai_Whisker_'))
-  for (const mesh of faceMeshes) conformToFace(mesh, new THREE.Vector3())
-  for (const mesh of [nose, ...['Maimai_Philtrum', 'Maimai_Smile_-1', 'Maimai_Smile_1']
-    .map((name) => group.getObjectByName(name) as THREE.Mesh)]) {
-    conformToFace(mesh, new THREE.Vector3())
-  }
-  const toeCreases: THREE.Mesh[] = []
-  group.traverse((object) => {
-    if (object instanceof THREE.Mesh && object.name.startsWith('Maimai_Toe_')) toeCreases.push(object)
-  })
-  const toeRaycaster = new THREE.Raycaster()
-  const toeDown = new THREE.Vector3(0, 0, -1)
-  const rayOrigin = new THREE.Vector3()
-  for (const crease of toeCreases) {
-    const tube = crease.geometry as THREE.TubeGeometry
-    const points: THREE.Vector3[] = []
-    for (let row = 0; row <= 20; row++) {
-      rayOrigin.copy(crease.localToWorld(tube.parameters.path.getPointAt(row / 20)))
-      rayOrigin.z += 0.1
-      toeRaycaster.set(rayOrigin, toeDown)
-      toeRaycaster.far = 0.3
-      const hit = toeRaycaster.intersectObject(surface, false)[0]
-      points.push(hit?.normal
-        ? crease.worldToLocal(hit.point.clone().addScaledVector(hit.normal, 0.001))
-        : tube.parameters.path.getPointAt(row / 20))
-    }
-    crease.geometry = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3(points), 20, tube.parameters.radius, 7, false,
-    )
-    tube.dispose()
-  }
-  const eyeZones = eyes.map((eye) => {
-    const center = eye.getWorldPosition(new THREE.Vector3())
-    return { x: center.x, y: center.y, halfWidth: 0.05, halfHeight: 0.042 }
-  })
-  addCatFur(surface, FUR_STRANDS[quality], eyeZones)
-
-  group.traverse((object) => {
-    object.userData = { ...object.userData, interactive: true, kind: 'cat', dynamic: true }
-    if (!(object instanceof THREE.Mesh)) return
-    object.castShadow = object.receiveShadow = true
-    if (object.name === 'Maimai_ShortFur') object.castShadow = object.receiveShadow = false
-  })
-
   return { group, head, tail, eyes, paw, ears }
 }

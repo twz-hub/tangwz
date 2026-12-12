@@ -1101,7 +1101,7 @@ activate(kind: NestInteraction): void {
     this.room.cat.scale.y = motion ? 1 + Math.sin(t * 2) * 0.012 : 1
     this.room.catHead.rotation.z = this.catAttention * (0.24 + Math.sin(t * 3) * 0.035)
     this.room.catHead.position.y = this.catHeadY + this.room.catHead.rotation.z * 0.06
-    this.room.catTail.rotation.z = motion ? Math.sin(t * 2) * (0.08 + this.catAttention * 0.17) : 0
+    this.room.catTail.rotation.y = motion ? Math.sin(t * 2) * (0.08 + this.catAttention * 0.17) : 0
     const blinkTime = t % 5.2
     const blink = motion && blinkTime > 4.88 ? Math.sin((blinkTime - 4.88) / 0.32 * Math.PI) ** 2 : 0
     for (const eye of this.room.catEyes) eye.scale.y = Math.max(0.06, 1 - blink * 0.94 - this.catAttention * 0.48)
@@ -1115,11 +1115,11 @@ activate(kind: NestInteraction): void {
     // 待机呼吸/摆尾也在动但幅度极小：累计形变超过可见阈值才标脏，影子能跟上又不会 24Hz 常驻重绘
     if (
       Math.abs(this.room.cat.scale.y - this.catShadowBaseline.scale) > 0.006 ||
-      Math.abs(this.room.catTail.rotation.z - this.catShadowBaseline.tail) > 0.05 ||
+      Math.abs(this.room.catTail.rotation.y - this.catShadowBaseline.tail) > 0.05 ||
       Math.abs(this.catAttention - this.catShadowBaseline.attention) > 0.06
     ) {
       this.catShadowBaseline.scale = this.room.cat.scale.y
-      this.catShadowBaseline.tail = this.room.catTail.rotation.z
+      this.catShadowBaseline.tail = this.room.catTail.rotation.y
       this.catShadowBaseline.attention = this.catAttention
       this.shadowsDirty = true
     }

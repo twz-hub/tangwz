@@ -4,8 +4,6 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import NestStation from '@/components/NestStation.vue'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
-import { preloadCatBake } from '@/nest/cat-bake'
-import { detectDeviceCapabilities, selectPreset } from '@/nest/device-detection'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
@@ -377,12 +375,10 @@ async function initialize(): Promise<void> {
   canvasKey.value += 1
   await nextTick()
   try {
-    const quality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
-    // Fetch the model implementation and its baked shell together; the scene still appears complete.
+    // Defer the model and scene implementation until the canvas is ready.
     const [catModule, enhancedModule] = await Promise.all([
       import('@/nest/build-cat'),
       import('@/nest/enhanced-scene'),
-      preloadCatBake(quality),
     ])
     if (disposed || !canvasRef.value) return
     scene = new enhancedModule.EnhancedNestScene(
