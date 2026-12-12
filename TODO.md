@@ -4,6 +4,15 @@ Status checked: 2026-12-12 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## Nest Cartoon Redesign (2026-12-12, Branch Only)
+
+- [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
+- [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.
+- [x] Final full engineering check: 404/404 Node tests, Worker/Functions/frontend types, production build, 57 resource references (missing/orphaned 0), all unchanged performance budgets pass. The initial check found a typed ear-metadata cast error after passing tests; explicitly initialized metadata fixes it. Final log: `output/cartoon-cat-20261212/check-final.log`. Branch-only commit/push follows this record; no browser acceptance is implied.
+- [ ] Complete cat touch feedback, mobile discoverability and the next lighting/foreground block, each with separate checks/commits.
+- [ ] Ego responsive/interaction acceptance and six-view baseline capture/review/re-record. Ego is unavailable in this Linux environment; no browser result, physical-device result or baseline update is claimed. Existing PNG baselines/tolerances remain unchanged. Scope: [redesign notes](docs/NEST_CARTOON_REDESIGN.md).
+- Boundary: only `wz/claude-tangwz-20261212`; no main merge, production deployment/migration/write or Cloudflare change. Do not touch the raw-IP retention or status-cache TODOs.
+
 ## GitHub Source Sync Preflight (2026-12-12)
 
 - [x] Review both repair batches independently and rerun `npm run check`: 402/402 Node tests, Worker/Functions/frontend types, production build, 57 asset references with no missing/orphaned files, and all performance budgets pass. The yearbook browser spec passes standalone TypeScript checking; `npm audit` reports zero known vulnerabilities. Evidence: `output/github-upload-20261212/`.

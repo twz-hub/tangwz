@@ -1,5 +1,5 @@
 {
   "version": 1,
   "include": ["/*"],
-  "exclude": ["/assets/*", "/nest/cat-coat-*", "/wallpaper*", "/favicon.svg", "/avatar*", "/icon-*", "/apple-touch-icon.png", "/manifest.webmanifest", "/robots.txt"]
+  "exclude": ["/assets/*", "/wallpaper*", "/favicon.svg", "/avatar*", "/icon-*", "/apple-touch-icon.png", "/manifest.webmanifest", "/robots.txt"]
 }

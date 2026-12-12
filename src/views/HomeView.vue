@@ -8,6 +8,7 @@ import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
+import { fetchPosts, type PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
 
@@ -23,6 +24,10 @@ const identity = ref<HTMLElement>()
 const clock = ref<HTMLElement>()
 const devices = ref<HTMLElement>()
 const sites = ref<HTMLElement>()
+const latestPosts = ref<PostSummary[]>([])
+const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
+let latestController: AbortController | undefined
+let latestRequestRevision = 0
 let layoutRevision = 0
 let layoutAnimations: Animation[] = []
 const profileDirection = ref('profile-next')
@@ -34,6 +39,54 @@ watch(profileKey, (next) => {
   layoutRevision += 1
   clearLayoutAnimations()
 })
+
+// 公开目录不支持作者筛选：明确展示两人的博客，不把另一人的文章归到当前主页。
+// 只读三条摘要，不补页、不取正文，也不增加 Markdown 的首屏依赖。
+watch([profileKey, minimal], () => {
+  if (!minimal.value) {
+    void loadLatestPosts()
+    return
+  }
+  latestRequestRevision += 1
+  latestController?.abort()
+  latestController = undefined
+  latestPosts.value = []
+  latestStatus.value = 'loading'
+}, { immediate: true, flush: 'sync' })
+
+async function loadLatestPosts(): Promise<void> {
+  const revision = ++latestRequestRevision
+  const requestProfile = profileKey.value
+  latestController?.abort()
+  const controller = new AbortController()
+  latestController = controller
+  latestPosts.value = []
+  latestStatus.value = 'loading'
+  const isCurrent = (): boolean => !controller.signal.aborted
+    && revision === latestRequestRevision && requestProfile === profileKey.value
+  try {
+    const page = await fetchPosts(3, 0, controller.signal)
+    if (!isCurrent()) return
+    latestPosts.value = page.posts.slice(0, 3)
+    latestStatus.value = latestPosts.value.length ? 'ready' : 'empty'
+  } catch {
+    if (isCurrent()) latestStatus.value = 'error'
+  } finally {
+    if (latestController === controller) latestController = undefined
+  }
+}
+
+function articleAuthor(author: string): string {
+  // 未识别的历史作者不套用当前身份。
+  return profiles.find((profile) => profile.key === author)?.name ?? '博客作者'
+}
+
+function articleDate(timestamp: number): string {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return ''
+  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
+}
 
 function clearLayoutAnimations(): void {
   for (const animation of layoutAnimations) animation.cancel()
@@ -74,13 +127,15 @@ async function toggleLayout(): Promise<void> {
 }
 
 onUnmounted(() => {
+  latestRequestRevision += 1
+  latestController?.abort()
   layoutRevision += 1
   clearLayoutAnimations()
 })
 </script>
 
 <template>
-  <div class="page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
+  <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
     <header class="home-toolbar enter" style="--d: 0s">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
@@ -140,6 +195,43 @@ onUnmounted(() => {
               <SiteList />
             </div>
           </div>
+          <section v-show="!minimal" class="home-latest enter" style="--d: 0.3s" aria-labelledby="home-latest-title">
+            <header class="latest-header">
+              <div>
+                <p class="latest-eyebrow">两人博客</p>
+                <h2 id="home-latest-title">最近写下</h2>
+              </div>
+              <RouterLink class="latest-more" to="/blog">
+                全部文章
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
+                </svg>
+              </RouterLink>
+            </header>
+            <div class="latest-content" :aria-busy="latestStatus === 'loading'">
+              <p v-if="latestStatus === 'loading'" class="latest-state" role="status">正在读取公开文章…</p>
+              <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
+              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章，稍后可到博客看看。</p>
+              <ol v-else class="latest-list">
+                <li v-for="(post, index) in latestPosts" :key="post.slug">
+                  <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
+                    <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
+                    <div class="article-copy">
+                      <h3>{{ post.title }}</h3>
+                      <p v-if="post.summary" class="article-summary">{{ post.summary }}</p>
+                      <p class="article-meta">
+                        <span>{{ articleAuthor(post.author) }}</span>
+                        <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>
+                      </p>
+                    </div>
+                    <svg class="article-arrow" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                      <path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
+                    </svg>
+                  </RouterLink>
+                </li>
+              </ol>
+            </div>
+          </section>
         </main>
         <PageFooter class="enter" style="--d: 0.3s" />
       </ProfileScope>
@@ -148,10 +240,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/*
- * 卡片按内容自然大小分配；两列拉伸到同高（四边对齐），
- * 列内用 space-between，高度差全部落进两卡之间的中缝——"中间可空，四边对齐"。
- */
+/* 身份与内容入口并列成版；信息按自然高度排布，不把文字拉进玻璃大壳。 */
 .page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -160,17 +249,19 @@ onUnmounted(() => {
   /* 抬到背景层之上（Backdrop 是 fixed z-index:0） */
   position: relative;
   z-index: 1;
+  font-family: var(--home-font-body, system-ui, sans-serif);
 }
 
 .container {
   flex: 1;
-  width: min(1520px, 100% - 64px);
+  width: min(1016px, 100% - 64px);
   margin: 0 auto;
-  padding: clamp(20px, 4vh, 44px) 0 24px;
+  padding: clamp(28px, 4vh, 48px) 0 var(--home-space-6, 32px);
   display: grid;
   /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
   grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
-  gap: 96px;
+  column-gap: 96px;
+  row-gap: var(--home-space-7, 48px);
   justify-content: center;
   align-content: center;
 }
@@ -209,7 +300,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 32px;
+  gap: var(--home-space-6, 32px);
   min-width: 0;
 }
 
@@ -218,6 +309,138 @@ onUnmounted(() => {
 .m-time,
 .m-sites {
   min-width: 0;
+}
+
+.home-latest {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-top: var(--home-space-5, 24px);
+  border-top: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.18));
+  color: var(--home-ink, rgba(255, 255, 255, 0.84));
+  text-shadow: 0 2px 12px var(--home-ink-shadow, rgba(2, 6, 23, 0.58));
+}
+
+.latest-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--home-space-3, 12px);
+}
+
+.latest-eyebrow {
+  margin-bottom: var(--home-space-2, 8px);
+  font-size: var(--home-size-meta, 0.75rem);
+  letter-spacing: var(--home-tracking-label, 0.14em);
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+}
+
+.latest-header h2 {
+  font-size: var(--home-size-title, 1.35rem);
+  font-weight: 500;
+  line-height: var(--home-leading-tight, 1.15);
+  color: var(--home-ink-strong, rgba(255, 255, 255, 0.96));
+}
+
+.latest-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--home-space-2, 8px);
+  min-height: 44px;
+  font-size: var(--home-size-meta, 0.75rem);
+  color: var(--home-ink, rgba(255, 255, 255, 0.84));
+  border-radius: 4px;
+}
+
+.latest-content {
+  margin-top: var(--home-space-3, 12px);
+}
+
+.latest-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--home-space-5, 24px);
+  list-style: none;
+}
+
+.latest-article {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  align-items: start;
+  gap: var(--home-space-3, 12px);
+  padding: var(--home-space-4, 16px) 0;
+  border-radius: 4px;
+  color: inherit;
+}
+
+.article-number {
+  padding-top: 3px;
+  font-family: var(--home-font-mono, monospace);
+  font-size: var(--home-size-meta, 0.75rem);
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+}
+
+.article-copy {
+  min-width: 0;
+}
+
+.article-copy h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--home-size-body, 1rem);
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--home-ink-strong, rgba(255, 255, 255, 0.96));
+}
+
+.article-summary {
+  margin-top: var(--home-space-1, 4px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--home-ink, rgba(255, 255, 255, 0.84));
+}
+
+.article-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--home-space-3, 12px);
+  margin-top: var(--home-space-2, 8px);
+  font-size: var(--home-size-meta, 0.75rem);
+  line-height: var(--home-leading-body, 1.6);
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+}
+
+.article-meta time {
+  font-family: var(--home-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.article-arrow {
+  margin-top: 3px;
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+}
+
+.latest-state {
+  padding: var(--home-space-4, 16px) 0;
+  font-size: 13px;
+  line-height: var(--home-leading-body, 1.6);
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+}
+
+.latest-more:focus-visible,
+.latest-article:focus-visible {
+  outline: 2px solid var(--home-accent-focus, rgba(224, 231, 255, 0.92));
+  outline-offset: 5px;
+}
+
+.latest-more:active,
+.latest-article:active h3 {
+  color: var(--home-accent-soft, #c4b5fd);
 }
 
 .is-minimal .container {
@@ -334,6 +557,16 @@ onUnmounted(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .latest-more:hover,
+  .latest-article:hover h3 {
+    color: var(--home-accent-soft, #c4b5fd);
+  }
+
+  .latest-more:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
   .toolbar-button:hover {
     color: #fff;
     background: var(--glass-hover);
@@ -381,22 +614,35 @@ onUnmounted(() => {
     row-gap: 28px;
   }
 
-  /* 列容器退场，让四张卡直接参与 container 的排序 */
+  /* 手机先身份、再入口和文章；时间与设备不抢占内容的首屏位置。 */
   .col-side,
   .col-main {
     display: contents;
+  }
+
+  .latest-list {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .latest-list li + li {
+    border-top: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.18));
   }
 
   .m-hero {
     order: 1;
   }
 
-  .m-time {
+  .home-latest {
     order: 3;
   }
 
-  .m-device {
+  .m-time {
     order: 4;
+  }
+
+  .m-device {
+    order: 5;
   }
 
   .m-sites {

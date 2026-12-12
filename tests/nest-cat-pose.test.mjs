@@ -28,7 +28,7 @@ test('each interaction mood produces a different cat pose', () => {
       room.catHead.position.y,
       room.catEars[0].rotation.x,
       room.catPaw.rotation.x,
-      room.catTail.rotation.z,
+      room.catTail.rotation.y,
       room.cat.scale.y,
     ]
   })

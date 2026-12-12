@@ -498,7 +498,8 @@ export function applyCatPose(
     }
     case 'play': {
       room.catPaw.rotation.x += -Math.sin(t * 6) * 0.45 * blend
-      room.catTail.rotation.z += Math.sin(t * 5) * 0.35 * blend
+      // The cartoon tail pivots on the floor; swing horizontally rather than through the cushion.
+      room.catTail.rotation.y += Math.sin(t * 5) * 0.22 * blend
       head.rotation.y = 0
       head.rotation.x = 0
       room.catEars.forEach((ear) => { ear.rotation.x = 0 })

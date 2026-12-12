@@ -9,10 +9,6 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# 猫外壳烘焙文件名不带哈希，重跑 bake:cat 后一天内生效
-/nest/*
-  Cache-Control: public, max-age=86400
-
 /wallpaper*
   Cache-Control: public, max-age=604800
 

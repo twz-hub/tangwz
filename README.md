@@ -142,12 +142,16 @@ npm run deploy     # 构建并上传 site-dist/ 到 Pages 项目 tangwz
 
 或 Git 连仓库：构建命令 `npm run build`，输出目录 `site-dist`。Pages Functions 为公开路由生成分享标签，未知地址返回真正的 404；有效深层路由仍加载 SPA。`POST /api/telemetry` 接收限量脱敏诊断数据，事件本身不入库，限频计数使用 D1。
 
+## 小窝卡通化分支
+
+麦麦已改为大头梨形坐姿、暖白灰斑的卡通模型，使用 Toon 材质，不再生成毛发或加载猫壳烘焙资源；`bake:cat` 已退役。头、爪、耳朵与尾巴仍参与现有互动。实现取舍和**尚待 Ego 浏览器验收／视觉基线重录**的范围见 [卡通化改造说明](docs/NEST_CARTOON_REDESIGN.md)。分支代码不代表生产已发布。
+
 ## 目录结构
 
 ```
 ├── index.html
-├── public/                    # favicon、avatar-240.webp（UI）/avatar.jpg（分享卡）、壁纸视频、PWA 图标、nest/ 猫外壳
-├── scripts/                   # maimai 猫模型离线管线（Python）与辅助脚本
+├── public/                    # favicon、avatar-240.webp（UI）/avatar.jpg（分享卡）、壁纸视频、PWA 图标
+├── scripts/                   # 构建/验证辅助脚本（maimai Python/Blender 文件为旧模型研究，不是当前管线）
 ├── src/
 │   ├── config.ts              # ★ 实例配置：改名字、链接都在这里
 │   ├── App.vue                # 外壳：背景 + RouterView

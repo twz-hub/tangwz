@@ -29,6 +29,54 @@
     sans-serif;
 }
 
+/*
+ * Home-only editorial language. HomeView owns the .home-page scope; keeping
+ * these values here instead of changing :root prevents other routes (notably
+ * the Nest scene) from inheriting the homepage's type, rhythm, or contrast.
+ */
+.home-page {
+  --home-font-display: 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive;
+  --home-font-body:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    sans-serif;
+  --home-font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  --home-size-display: clamp(2.75rem, 6vw, 4.5rem);
+  --home-size-title: clamp(1.15rem, 2vw, 1.5rem);
+  --home-size-body: 1rem;
+  --home-size-meta: 0.75rem;
+  --home-leading-tight: 1.15;
+  --home-leading-body: 1.6;
+  --home-tracking-label: 0.14em;
+
+  --home-space-1: 4px;
+  --home-space-2: 8px;
+  --home-space-3: 12px;
+  --home-space-4: 16px;
+  --home-space-5: 24px;
+  --home-space-6: 32px;
+  --home-space-7: 48px;
+  --home-space-section: clamp(32px, 5vw, 72px);
+
+  --home-ink-strong: rgba(255, 255, 255, 0.96);
+  --home-ink: rgba(255, 255, 255, 0.84);
+  --home-ink-muted: rgba(255, 255, 255, 0.68);
+  --home-ink-faint: rgba(255, 255, 255, 0.5);
+  --home-ink-line: rgba(255, 255, 255, 0.18);
+  --home-ink-shadow: rgba(2, 6, 23, 0.58);
+
+  --home-accent: #818cf8;
+  --home-accent-soft: #c4b5fd;
+  --home-accent-pink: #f472b6;
+  --home-accent-focus: rgba(224, 231, 255, 0.92);
+  --home-accent-gradient: linear-gradient(115deg, #818cf8 0%, #e879f9 52%, #f472b6 100%);
+}
+
 * {
   margin: 0;
   padding: 0;

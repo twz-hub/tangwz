@@ -43,9 +43,11 @@ const iconMap: Record<string, string> = {
         :to="site.url"
         :aria-label="site.name"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <path :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
         <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path :d="ARROW_PATH" />
@@ -61,9 +63,11 @@ const iconMap: Record<string, string> = {
         :aria-label="`${site.name}（在新标签页打开）`"
         :title="`${site.name}（在新标签页打开）`"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <path :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
         <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path :d="EXTERNAL_PATH" />
@@ -77,9 +81,11 @@ const iconMap: Record<string, string> = {
         :aria-label="`${site.name}（还未上线）`"
         title="还未上线"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <path :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
       </div>
     </div>
@@ -90,7 +96,7 @@ const iconMap: Record<string, string> = {
 .sites {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+  gap: var(--home-tile-gap, clamp(12px, 1.4vw, 18px));
   min-width: 0;
 }
 
@@ -98,7 +104,7 @@ const iconMap: Record<string, string> = {
   min-width: 0;
 }
 
-/* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
+/* 独立方形玻璃：不添加列表标题或外壳，让入口和背景保持呼吸感。 */
 .site-tile {
   position: relative;
   isolation: isolate;
@@ -106,171 +112,247 @@ const iconMap: Record<string, string> = {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--home-tile-content-gap, clamp(9px, 1.2vw, 13px));
   width: 100%;
   aspect-ratio: 1;
   min-width: 0;
-  padding: 12px 8px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.085);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-top-color: rgba(255, 255, 255, 0.23);
-  border-bottom-color: rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(20px) saturate(1.5);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  min-height: 80px;
+  padding: var(--home-tile-padding, clamp(10px, 1.5vw, 16px));
+  overflow: hidden;
+  border: 1px solid var(--home-tile-border, rgba(255, 255, 255, 0.13));
+  border-top-color: var(--home-tile-border-top, rgba(255, 255, 255, 0.25));
+  border-radius: var(--home-tile-radius, 20px);
+  background: var(--home-tile-surface, rgba(255, 255, 255, 0.075));
+  backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     inset 0 -1px 0 rgba(255, 255, 255, 0.025),
-    0 8px 24px rgba(2, 6, 23, 0.24);
-  color: rgba(255, 255, 255, 0.92);
+    0 9px 26px rgba(2, 6, 23, 0.2);
+  color: var(--home-ink-strong, rgba(255, 255, 255, 0.96));
+  font-family: var(--home-font-body, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
   touch-action: manipulation;
   transform: perspective(680px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
   transition:
     background 0.25s var(--ease-spring),
-    border-color 0.2s,
-    transform 0.25s var(--ease-spring),
-    box-shadow 0.25s;
+    border-color 0.2s ease,
+    box-shadow 0.25s var(--ease-spring),
+    transform 0.28s var(--ease-spring);
 }
 
 .site-tile::after {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: linear-gradient(140deg, rgba(255, 255, 255, 0.045), transparent 40%, transparent 74%, rgba(255, 255, 255, 0.015));
+  background:
+    radial-gradient(125% 65% at 50% -8%, rgba(255, 255, 255, 0.1), transparent 64%),
+    linear-gradient(140deg, rgba(255, 255, 255, 0.035), transparent 42%, transparent 76%, rgba(255, 255, 255, 0.018));
 }
 
-/* 图标随磁贴悬停轻轻弹大 */
-.tile-icon {
+.tile-icon-frame {
   position: relative;
   z-index: 2;
+  display: grid;
+  place-items: center;
+  width: var(--home-tile-icon-frame, clamp(38px, 35%, 50px));
+  aspect-ratio: 1;
   flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: var(--home-tile-icon-radius, 15px);
+  background: rgba(255, 255, 255, 0.055);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 12px rgba(2, 6, 23, 0.12);
+  transition:
+    background 0.25s var(--ease-spring),
+    border-color 0.25s ease,
+    transform 0.3s var(--ease-spring);
+}
+
+.tile-icon {
+  display: block;
+  width: var(--home-tile-icon-size, clamp(22px, 56%, 30px));
+  height: var(--home-tile-icon-size, clamp(22px, 56%, 30px));
   filter: drop-shadow(0 2px 4px rgba(2, 6, 23, 0.22));
-  transition: transform 0.35s var(--ease-spring);
-}
-
-.tile-arrow {
-  position: absolute;
-  top: 11px;
-  right: 11px;
-  z-index: 2;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateX(-4px);
-  transition: opacity 0.2s, transform 0.25s var(--ease-spring);
-}
-
-.site-tile:not(.is-disabled):focus-visible {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.34);
-  outline: 2px solid rgba(255, 255, 255, 0.72);
-  outline-offset: 4px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 8px 24px rgba(2, 6, 23, 0.28);
-}
-
-.site-tile:focus-visible .tile-arrow {
-  opacity: 0.85;
-  transform: translateX(0);
-}
-
-.site-tile[target='_blank'] .tile-arrow {
-  opacity: 0.68;
-  transform: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .site-tile:not(.is-disabled):hover .tile-icon {
-    transform: scale(1.07) translateY(-1px);
-  }
-
-  .site-tile:not(.is-disabled):hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.18);
-    border-top-color: rgba(255, 255, 255, 0.34);
-    transform: perspective(680px) translateY(-3px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.04),
-      0 14px 30px rgba(2, 6, 23, 0.32);
-  }
-
-  .site-tile:hover .tile-arrow {
-    opacity: 0.66;
-    transform: translateX(0);
-  }
-}
-
-.site-tile:not(.is-disabled):active {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: perspective(680px) scale(0.97);
-  box-shadow:
-    inset 0 2px 8px rgba(2, 6, 23, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 4px 12px rgba(2, 6, 23, 0.22);
-  transition-duration: 0.12s;
-}
-
-.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .site-name {
   position: relative;
   z-index: 2;
   max-width: 100%;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  letter-spacing: 0;
+  color: inherit;
+  font-size: var(--home-tile-label-size, clamp(0.76rem, 1.15vw, 0.88rem));
+  font-weight: var(--home-tile-label-weight, 560);
+  line-height: 1.3;
+  letter-spacing: var(--home-tile-label-spacing, 0.025em);
   text-align: center;
-  text-shadow: 0 1px 4px rgba(2, 6, 23, 0.35);
+  text-shadow: 0 1px 5px rgba(2, 6, 23, 0.38);
   overflow-wrap: anywhere;
+}
+
+.tile-arrow {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  z-index: 3;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  opacity: 0;
+  color: var(--home-ink-muted, rgba(255, 255, 255, 0.68));
+  transform: translateX(-4px);
+  transition: opacity 0.2s ease, transform 0.25s var(--ease-spring);
+}
+
+.site-tile[target='_blank'] .tile-arrow {
+  opacity: 0.62;
+  transform: none;
+}
+
+.site-tile:not(.is-disabled):focus-visible {
+  border-color: var(--home-tile-focus-border, rgba(255, 255, 255, 0.44));
+  outline: 2px solid var(--home-accent-focus, rgba(224, 231, 255, 0.92));
+  outline-offset: 5px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 5px rgba(129, 140, 248, 0.12),
+    0 10px 28px rgba(2, 6, 23, 0.28);
+}
+
+.site-tile:focus-visible .tile-arrow {
+  opacity: 0.9;
+  transform: translateX(0);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .site-tile:not(.is-disabled):hover {
+    border-color: rgba(255, 255, 255, 0.2);
+    border-top-color: rgba(255, 255, 255, 0.36);
+    background: var(--home-tile-surface-hover, rgba(255, 255, 255, 0.11));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.17),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.035),
+      0 14px 32px rgba(2, 6, 23, 0.29);
+    transform: perspective(680px) translateY(-3px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  }
+
+  .site-tile:not(.is-disabled):hover .tile-icon-frame {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.09);
+    transform: translateY(-1px) scale(1.04);
+  }
+
+  .site-tile:hover .tile-arrow {
+    opacity: 0.72;
+    transform: translateX(0);
+  }
+}
+
+.site-tile:not(.is-disabled):active {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  transform: perspective(680px) scale(0.975);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 12px rgba(2, 6, 23, 0.2);
+  transition-duration: 0.1s;
+}
+
+.is-disabled {
+  opacity: 0.46;
+  filter: saturate(0.45);
+  cursor: not-allowed;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .site-tile.spotlight:not(:focus-visible)::before {
+    opacity: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .site-tile {
+    min-height: 84px;
+  }
+
+  .site-tile:not(.is-disabled) .tile-arrow {
+    opacity: 0.38;
+    transform: none;
+  }
 }
 
 @media (max-width: 540px) {
   .sites {
-    gap: 12px;
+    gap: var(--home-tile-gap-mobile, 10px);
   }
 
   .site-tile {
-    border-radius: 16px;
-    gap: 10px;
+    border-radius: var(--home-tile-radius-mobile, 16px);
+    padding: 9px 6px;
   }
 
-  .tile-icon {
-    width: 26px;
-    height: 26px;
+  .tile-icon-frame {
+    border-radius: 13px;
   }
 }
 
 @media (max-width: 359px) {
-  .sites { gap: 8px; }
-  .site-tile { padding: 10px 4px; gap: 7px; }
-  .site-name { font-size: 13px; }
-  .tile-arrow { top: 6px; right: 6px; }
-}
-
-@media (hover: none), (pointer: coarse) {
-  .site-tile.spotlight::before {
-    opacity: 0;
+  .sites {
+    gap: var(--home-tile-gap-narrow, 8px);
   }
 
+  .site-tile {
+    padding: 8px 4px;
+    gap: 7px;
+  }
+
+  .tile-icon-frame {
+    width: 36px;
+    border-radius: 11px;
+  }
+
+  .tile-icon {
+    width: 21px;
+    height: 21px;
+  }
+
+  .site-name {
+    font-size: var(--home-tile-label-size-narrow, 0.75rem);
+  }
+
+  .tile-arrow {
+    top: 7px;
+    right: 7px;
+    width: 12px;
+    height: 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .site-tile.spotlight::before {
+    transition: none;
+  }
+
+  .cell {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
   .site-tile,
   .site-tile:not(.is-disabled):hover,
   .site-tile:not(.is-disabled):active,
-  .site-tile:not(.is-disabled):hover .tile-icon,
+  .tile-icon-frame,
+  .site-tile:not(.is-disabled):hover .tile-icon-frame,
   .tile-arrow,
   .site-tile:hover .tile-arrow,
   .site-tile:focus-visible .tile-arrow {
     transform: none;
+    transition: none;
   }
 }
 </style>
