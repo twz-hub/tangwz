@@ -77,6 +77,27 @@
   --home-accent-gradient: linear-gradient(115deg, #818cf8 0%, #e879f9 52%, #f472b6 100%);
 }
 
+/* Blog-only editorial tokens; independent of the homepage ancestor scope. */
+.blog-page,
+.post-page {
+  --blog-ink-strong: rgba(255, 255, 255, 0.96);
+  --blog-ink: rgba(255, 255, 255, 0.84);
+  --blog-ink-muted: rgba(255, 255, 255, 0.68);
+  --blog-accent: var(--accent);
+  --blog-accent-soft: var(--accent-soft);
+  --blog-line: rgba(255, 255, 255, 0.18);
+  --blog-space-1: 4px;
+  --blog-space-2: 8px;
+  --blog-space-3: 12px;
+  --blog-space-4: 16px;
+  --blog-space-5: 24px;
+  --blog-space-6: 32px;
+  --blog-space-7: 48px;
+  --blog-reading-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  --blog-reading-leading: 1.85;
+  --blog-font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
 * {
   margin: 0;
   padding: 0;

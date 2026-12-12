@@ -63,16 +63,19 @@ onBeforeUnmount(() => { alive = false; clearTimeout(resetTimer) })
 </template>
 
 <style scoped>
-.feed-links { min-width: 0; padding-top: 18px; border-top: 1px solid #ffffff12; color: #edf2f3; letter-spacing: 0; }
-.feed-links h3 { margin: 0 0 6px; font-size: 12px; line-height: 1.6; font-weight: 500; color: #cbd5da; }
+.feed-links { min-width: 0; padding-top: var(--blog-space-4); border-top: 1px solid var(--blog-line); color: var(--blog-ink); letter-spacing: 0; }
+.feed-links h3 { margin: 0 0 var(--blog-space-2); font-size: 12px; line-height: 1.6; font-weight: 500; color: var(--blog-ink-muted); }
 .feed-links ul { list-style: none; padding: 0; margin: 0; }
 .feed-links li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; min-width: 0; }
-.feed-links a { display: inline-flex; min-width: 0; min-height: 44px; gap: 9px; align-items: center; color: inherit; text-decoration: none; font-size: 12px; }
+.feed-links a { display: inline-flex; min-width: 0; min-height: 44px; gap: var(--blog-space-2); align-items: center; color: inherit; text-decoration: none; font: 12px/1.6 var(--blog-font-mono); border-radius: 4px; }
 .feed-links a span { overflow-wrap: anywhere; }
 .feed-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .feed-links button { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; padding: 0; color: inherit; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.feed-links button:hover, .feed-links a:hover { color: #fff; }
-.feed-links button:hover { background: #ffffff0d; }
-.feed-links a:focus-visible, .feed-links button:focus-visible { outline: 2px solid #cfdae3; outline-offset: 2px; }
-.feed-status { min-height: 17px; margin: 1px 0 0; color: #d3e5d5; font-size: 10px; line-height: 1.7; }
+.feed-links a, .feed-links button { touch-action: manipulation; }
+.feed-links :is(a, button):active { color: var(--blog-ink-strong); }
+@media (hover: hover) {
+  .feed-links :is(a, button):hover { color: var(--blog-ink-strong); background: var(--glass-hover); }
+}
+.feed-links :is(a, button):focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.feed-status { min-height: 20px; margin: var(--blog-space-1) 0 0; color: var(--blog-ink-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 </style>

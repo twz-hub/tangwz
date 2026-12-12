@@ -68,9 +68,18 @@ const savedNotLoaded = computed(() => missingSavedSlugs.value.length > 0)
 const unavailableSavedSlugs = computed(() =>
   !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
     ? missingSavedSlugs.value : [])
-const moreResults = computed(() => hasMore.value && (!savedOnly.value || savedNotLoaded.value))
+const paginationLimitReached = computed(() => hasMore.value && nextOffset.value > 10_000)
+const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || savedNotLoaded.value))
 const shouldSearchMore = computed(() => savedOnly.value ? savedNotLoaded.value : filtering.value)
-let nextOffset = restored?.nextOffset ?? 0
+const DISCOVERY_PAGE_LIMIT = 3
+const discoveryScope = computed(() => {
+  if (loading.value || errorText.value) return ''
+  const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
+  const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
+  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (savedNotLoaded.value && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
+  return `${range}。${limitNote || (filtering.value ? '搜索仅匹配已加载文章的标题、摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索和标签发现内容。')}`
+})
+const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
 let syncingQuery: { q: string; tag: string; saved: string } | undefined
@@ -170,14 +179,14 @@ async function loadInitial(): Promise<void> {
     if (disposed) return
     posts.value = page.posts
     hasMore.value = page.hasMore
-    nextOffset = page.posts.length
+    nextOffset.value = page.posts.length
   } catch {
     if (disposed) return
     errorText.value = '文章服务暂时不可用，稍后再来看看。'
   } finally {
     if (!disposed) loading.value = false
   }
-  if (shouldSearchMore.value && !disposed) void loadMore()
+  // 首屏只读取一页；带 URL 筛选时也先展示这个已知范围，更多由用户继续加载。
 }
 
 onMounted(() => {
@@ -187,7 +196,6 @@ onMounted(() => {
   document.addEventListener('pointerdown', closeOutside)
   document.addEventListener('focusin', closeOutside)
   if (!restored) void loadInitial()
-  else if (shouldSearchMore.value && !loadMoreError.value) void loadMore()
   if (restoreFilters) void syncQuery()
 })
 onBeforeRouteLeave((to, from) => {
@@ -196,7 +204,7 @@ onBeforeRouteLeave((to, from) => {
     saveBlogBrowseSnapshot({
       listPath: from.fullPath,
       posts: posts.value,
-      nextOffset,
+      nextOffset: nextOffset.value,
       hasMore: hasMore.value,
       search: search.value,
       activeTag: activeTag.value,
@@ -218,10 +226,12 @@ async function loadMore(): Promise<void> {
   if (disposed || loading.value || loadingMore.value || !moreResults.value) return
   loadingMore.value = true
   loadMoreError.value = ''
+  // 每次用户筛选／继续加载最多读取三页，不能由响应改变的派生状态续开下一批。
+  const pageLimit = shouldSearchMore.value ? DISCOVERY_PAGE_LIMIT : 1
   let pages = 0
   try {
     do {
-      const page = await fetchPosts(50, nextOffset, requests.signal)
+      const page = await fetchPosts(50, nextOffset.value, requests.signal)
       pages++
       if (disposed) return
       const existing = new Set(posts.value.map((post) => post.slug))
@@ -229,9 +239,9 @@ async function loadMore(): Promise<void> {
       if (nextPosts.length) posts.value = [...posts.value, ...nextPosts]
       // 重复页未确认读取成功；重试须从同一位置开始，避免跳过有效收藏。
       if (page.hasMore && nextPosts.length === 0) throw new Error('重复分页')
-      nextOffset += page.posts.length
+      nextOffset.value += page.posts.length
       hasMore.value = page.hasMore
-    } while (shouldSearchMore.value && hasMore.value && (!savedOnly.value || pages < 3))
+    } while (pages < pageLimit && shouldSearchMore.value && hasMore.value && !paginationLimitReached.value)
   } catch {
     if (disposed) return
     loadMoreError.value = '更多文章暂时加载失败，请稍后再试。'
@@ -240,7 +250,7 @@ async function loadMore(): Promise<void> {
   }
 }
 
-// 搜索和标签筛选覆盖全部文章；普通浏览仍按需分页。
+// 只响应用户筛选／地址变化；posts、hasMore 或 missingSavedSlugs 改变都不能自动续批。
 watch([search, activeTag], () => {
   scheduleQuery()
   if (shouldSearchMore.value) void loadMore()
@@ -249,7 +259,9 @@ watch(savedOnly, () => {
   void syncQuery()
   if (shouldSearchMore.value) void loadMore()
 })
-watch(savedNotLoaded, (missing) => { if (missing) void loadMore() })
+watch(savedSlugs, () => {
+  if (savedOnly.value && savedNotLoaded.value) void loadMore()
+})
 
 function toggleCardBookmark(slug: string): void {
   const removing = savedOnly.value && savedSlugs.value.has(slug)
@@ -365,8 +377,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             v-model="search"
             class="search"
             type="search"
-            placeholder="搜索文章…"
+            placeholder="搜索标题、摘要或标签…"
             aria-label="搜索文章"
+            aria-describedby="blog-discovery-scope"
           />
           <button
             v-if="search"
@@ -423,8 +436,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           @keydown.esc="escapeMobileFilters"
         >
           <div class="side-section">
-            <h3 class="side-title">按标签筛选</h3>
-            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
+            <h3 class="side-title">按标签发现</h3>
+            <p class="side-empty">标签与数量来自已加载文章{{ hasMore ? '，加载后会继续补充' : '' }}。</p>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">已加载文章暂无标签</p>
             <div class="tag-chips">
               <button
                 v-for="tag in allTags"
@@ -488,7 +502,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
-              <h2 class="section-title">{{ savedOnly ? '我的收藏' : filtering ? '筛选结果' : '全部文章' }}</h2>
+              <div class="posts-heading">
+                <p class="section-kicker">文字存档 · 从新到旧</p>
+                <h2 class="section-title">{{ savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
+              </div>
               <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
                 title="只看本机收藏的文章" @click="savedOnly = !savedOnly">
                 <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8"
@@ -498,7 +515,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 只看收藏
               </button>
               <span class="posts-count" aria-live="polite" aria-atomic="true">
-                {{ filteredPosts.length }}{{ moreResults ? '+' : '' }} 篇
+                当前显示 {{ filteredPosts.length }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <button
@@ -511,6 +528,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 </button>
               </span>
             </header>
+            <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
             <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
 
             <div v-if="loading" class="post-list" aria-hidden="true">
@@ -525,11 +543,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
             <p v-else-if="filteredPosts.length === 0 && (filtering || savedOnly) && moreResults" class="state" role="status">
-              {{ loadingMore ? '正在搜索更多文章…' : '还没有在已加载的文章中找到结果。' }}
+              {{ loadingMore ? '正在查找更多文章…' : '本页已加载范围内没有匹配项；可以继续查找。' }}
             </p>
             <EmptyState
               v-else-if="filteredPosts.length === 0"
-              :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '没有找到匹配的文章' : savedOnly ? '收藏的文章目前没有公开内容' : '这里还没有公开的文章'"
+              :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'"
             />
             <ul v-else ref="postList" class="post-list">
               <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
@@ -556,7 +574,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-if="loadMoreError && moreResults" class="state" role="alert">{{ loadMoreError }}</p>
             <div v-if="!loading && !errorText && moreResults" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? (filtering || savedOnly ? '搜索中…' : '加载中…') : loadMoreError ? '重试加载' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
+                {{ loadingMore ? (filtering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
               </button>
             </div>
           </section>
@@ -662,7 +680,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .brand-name {
   font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 21px;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .search-field {
@@ -684,7 +702,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   box-shadow:
     inset 0 2px 5px rgba(2, 6, 23, 0.35),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .search::placeholder {
@@ -744,7 +762,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .icon-btn.is-active,
 .icon-btn[aria-expanded='true'] {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .filter-toggle {
@@ -757,7 +775,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .icon-btn:hover,
   .search-clear:hover {
     background: var(--glass-hover);
-    color: var(--text-strong);
+    color: var(--blog-ink-strong, var(--text-strong));
   }
 }
 
@@ -810,7 +828,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .side-link:hover {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .side-notice {
@@ -849,7 +867,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .tag-count {
   margin-inline-start: 4px;
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--blog-ink-muted, var(--text-dim));
   font-variant-numeric: tabular-nums;
 }
 
@@ -878,9 +896,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .tag-chip.is-active {
-  background: rgba(129, 140, 248, 0.2);
-  border-color: rgba(129, 140, 248, 0.4);
-  color: var(--text-strong);
+  background: color-mix(in srgb, var(--blog-accent, #818cf8) 20%, transparent);
+  border-color: var(--blog-accent, rgba(129, 140, 248, 0.4));
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .side-now {
@@ -928,7 +946,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-name {
   font-size: 21px;
   font-weight: 700;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 
 .profile-motto {
@@ -1013,7 +1031,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .info-value {
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
   font-variant-numeric: tabular-nums;
 }
 
@@ -1030,6 +1048,27 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+}
+
+.posts-heading { display: grid; gap: 4px; }
+.section-kicker {
+  color: var(--blog-ink-muted, var(--text-dim));
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.posts-header .section-title {
+  color: var(--blog-ink-strong, var(--text-strong));
+  font-size: clamp(19px, 2.2vw, 24px);
+  line-height: 1.25;
+}
+.discovery-note {
+  margin-top: -8px;
+  color: var(--blog-ink-muted, var(--text-dim));
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .posts-count {
@@ -1058,7 +1097,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
 }
 .saved-filter:focus-visible { outline: 2px solid currentColor; }
 @media (hover: hover) {
@@ -1112,12 +1151,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .post-card {
   display: block;
-  padding: 18px 22px;
+  padding: var(--blog-space-5, 24px);
   border-radius: var(--radius-chip);
-  /* A restrained dark veil keeps white metadata legible over the daytime video
-     without turning the whole blog shell into opaque cards. */
+  /* A restrained dark veil keeps metadata legible over the moving backdrop. */
   background: rgba(8, 14, 32, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.1));
   transition:
     background 0.25s var(--ease-spring),
     transform 0.25s var(--ease-spring),
@@ -1161,9 +1199,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-title {
-  font-size: 17px;
+  font-size: clamp(17px, 1.65vw, 20px);
   font-weight: 700;
-  color: var(--text-strong);
+  line-height: 1.45;
+  color: var(--blog-ink-strong, var(--text-strong));
   text-shadow: 0 1px 12px rgba(4, 10, 26, 0.38);
 }
 
@@ -1178,14 +1217,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-summary {
-  margin-top: 6px;
-  font-size: 13.5px;
-  color: var(--text-normal);
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--blog-ink, var(--text-normal));
   text-shadow: 0 1px 10px rgba(4, 10, 26, 0.34);
 }
 
 .post-author {
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
   font-weight: 600;
 }
 
@@ -1220,7 +1260,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .btn.ghost:hover:not(:disabled) {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong, var(--text-strong));
   transform: translateY(-1px);
 }
 

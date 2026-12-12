@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import MarkdownIt from 'markdown-it'
 
-import { ApiError, fetchPost, type PostFull, type PostSummary } from '@/lib/api'
+import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
@@ -31,6 +31,11 @@ const copyStatus = ref('')
 let loadId = 0
 let loadController: AbortController | undefined
 let progressFrame: number | undefined
+let progressObserver: ResizeObserver | undefined
+const relatedPosts = ref<PostSummary[]>([])
+const relatedLoading = ref(false)
+const relatedError = ref(false)
+let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
 const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2zm0 16H8V7h11v14z'
 const CHECK_PATH = 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
@@ -46,16 +51,19 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   token.attrSet('tabindex', '0')
   token.attrSet('role', 'button')
   token.attrSet('aria-label', `查看图片：${token.content || '文章图片'}`)
-  return defaultImageRender
+  const image = defaultImageRender
     ? defaultImageRender(tokens, idx, options, env, self)
     : self.renderToken(tokens, idx, options)
+  // Alt text is also a visual reading aid; escape it rather than accepting raw HTML.
+  const caption = (token.content || '').trim()
+  return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
 }
 
 const renderedArticle = computed(() => {
   if (!post.value) return { html: '', headings: [] as Array<{ id: string; title: string; level: number }> }
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
-  const usedIds = new Set(['app', 'main-content'])
+  const usedIds = new Set(['app', 'main-content', 'related-reading-title'])
   for (const [index, token] of tokens.entries()) {
     if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
     const inline = tokens[index + 1]
@@ -95,6 +103,9 @@ async function loadPost(slug: string): Promise<void> {
   nextPostNav.value = null
   lightbox.value = null
   progress.value = 0
+  relatedPosts.value = []
+  relatedLoading.value = false
+  relatedError.value = false
   try {
     const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
@@ -102,6 +113,7 @@ async function loadPost(slug: string): Promise<void> {
     prevPost.value = result.previous
     nextPostNav.value = result.next
     applyMetadata(articleMetadata(route.path, result.post))
+    void loadRelatedPosts(result.post, id, loadController.signal)
   } catch (error) {
     if (id !== loadId) return
     const missing = error instanceof ApiError && error.status === 404
@@ -134,6 +146,33 @@ async function retryPost(): Promise<void> {
   if (anchor) anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
   const target = anchor ?? titleRef.value
   target?.focus({ preventScroll: true })
+}
+
+function articleTags(tags: unknown): Set<string> {
+  if (typeof tags !== 'string') return new Set()
+  return new Set(tags.split(',').map(tag => tag.trim()).filter(Boolean))
+}
+
+async function loadRelatedPosts(article: PostFull, id: number, signal: AbortSignal): Promise<void> {
+  const tags = articleTags(article.tags)
+  if (!tags.size || id !== loadId || signal.aborted || relatedRequestedId === id) return
+  relatedRequestedId = id
+  relatedLoading.value = true
+  try {
+    // One bounded recent-summary window, never an all-site or adjacent-article search.
+    const page = await fetchPosts(12, 0, signal)
+    if (id !== loadId || signal.aborted) return
+    const seen = new Set([article.slug])
+    relatedPosts.value = page.posts.slice(0, 12).filter(candidate => {
+      if (seen.has(candidate.slug)) return false
+      seen.add(candidate.slug)
+      return [...articleTags(candidate.tags)].some(tag => tags.has(tag))
+    }).slice(0, 3)
+  } catch {
+    if (id === loadId && !signal.aborted) relatedError.value = true
+  } finally {
+    if (id === loadId && !signal.aborted) relatedLoading.value = false
+  }
 }
 
 /** 上一篇（更新的）/下一篇（更旧的），列表按 created_at DESC */
@@ -292,24 +331,48 @@ function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
   lightbox.value = { images, index: Math.max(0, imageElements.indexOf(target)) }
 }
 
-// ---------- 阅读进度条：滚到底时恰好满格 ----------
+// ---------- 阅读进度：只测正文，目录、相邻文章和推荐不计入 ----------
 function queueProgressUpdate(): void {
   if (progressFrame !== undefined) return
   progressFrame = window.requestAnimationFrame(() => {
     progressFrame = undefined
-    const max = document.documentElement.scrollHeight - window.innerHeight
-    progress.value = post.value ? (max > 0 ? Math.max(0, Math.min(1, window.scrollY / max)) : 1) : 0
+    const body = markdownRef.value
+    if (!post.value || !body) {
+      progress.value = 0
+      return
+    }
+    const rect = body.getBoundingClientRect()
+    const distance = rect.height - window.innerHeight
+    // Start when the article body reaches the viewport and finish when its end does.
+    progress.value = distance > 0
+      ? Math.max(0, Math.min(1, -rect.top / distance))
+      : rect.bottom <= window.innerHeight ? 1 : 0
   })
 }
+
+watch(markdownRef, (body) => {
+  progressObserver?.disconnect()
+  progressObserver = undefined
+  if (body && typeof ResizeObserver !== 'undefined') {
+    progressObserver = new ResizeObserver(queueProgressUpdate)
+    progressObserver.observe(body)
+    // Header/font/TOC resizing can move the body without changing its own height.
+    if (body.parentElement) progressObserver.observe(body.parentElement)
+  }
+  queueProgressUpdate()
+}, { flush: 'post' })
 
 onMounted(() => {
   window.addEventListener('scroll', queueProgressUpdate, { passive: true })
   window.addEventListener('resize', queueProgressUpdate, { passive: true })
+  queueProgressUpdate()
 })
 onUnmounted(() => {
   ++loadId
   loadController?.abort()
   clearCopyTimers()
+  progressObserver?.disconnect()
+  progressObserver = undefined
   window.removeEventListener('scroll', queueProgressUpdate)
   window.removeEventListener('resize', queueProgressUpdate)
   if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
@@ -376,6 +439,7 @@ const readMinutes = computed(() => {
           @click="onMarkdownImage"
           @keydown="onMarkdownImage"
           @load.capture="queueProgressUpdate"
+          @error.capture="queueProgressUpdate"
         ></div>
         <p class="copy-status" role="status">{{ copyStatus }}</p>
       </article>
@@ -400,6 +464,23 @@ const readMinutes = computed(() => {
         </RouterLink>
       </nav>
 
+      <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
+        <h2 id="related-reading-title">同主题，接着读</h2>
+        <p class="related-scope">仅从最近 12 篇公开文章中，选取最多 3 篇同标签文章。</p>
+        <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
+        <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
+        <ul v-else-if="relatedPosts.length" class="related-list">
+          <li v-for="related in relatedPosts" :key="related.slug">
+            <RouterLink :to="`/blog/${related.slug}`" class="related-link">
+              <span class="related-date">{{ formatDate(related.created_at) }}</span>
+              <h3>{{ related.title }}</h3>
+              <p v-if="related.summary">{{ related.summary }}</p>
+            </RouterLink>
+          </li>
+        </ul>
+        <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
+      </section>
+
       <BackTop />
     </main>
   </div>
@@ -415,7 +496,7 @@ const readMinutes = computed(() => {
 }
 
 .container {
-  width: min(760px, 100%);
+  width: min(840px, 100%);
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -442,8 +523,13 @@ const readMinutes = computed(() => {
 
 .post {
   min-width: 0;
-  padding: 32px 36px 38px;
-  background: rgba(9, 14, 28, 0.54);
+  padding: clamp(24px, 5vw, 52px);
+  background: var(--blog-reading-surface, rgba(9, 14, 28, 0.64));
+}
+
+.post-header {
+  padding-bottom: var(--blog-space-5, 24px);
+  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
 }
 
 .post.has-anchor {
@@ -451,19 +537,21 @@ const readMinutes = computed(() => {
 }
 
 .post-title {
-  font-size: 32px;
-  font-weight: 700;
-  color: var(--text-strong);
-  line-height: 1.4;
+  max-width: 24ch;
+  font-size: clamp(28px, 3.6vw, 42px);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  color: var(--blog-ink-strong, var(--text-strong));
+  line-height: 1.28;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
 .post-meta {
-  margin-top: 10px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 12.5px;
-  color: var(--text-dim);
+  margin-top: var(--blog-space-4, 16px);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--blog-ink-muted, var(--text-normal));
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -541,19 +629,29 @@ const readMinutes = computed(() => {
 /* ---------- 阅读排版 ---------- */
 .markdown {
   min-width: 0;
-  margin-top: 22px;
-  font-size: 16px;
-  color: rgba(255, 255, 255, 0.86);
+  margin-top: var(--blog-space-6, 32px);
+  font-size: var(--blog-reading-size, clamp(1rem, .95rem + .25vw, 1.125rem));
+  line-height: var(--blog-reading-leading, 1.85);
+  color: var(--blog-ink, rgba(255, 255, 255, 0.9));
   overflow-wrap: anywhere;
+  text-underline-offset: 0.2em;
 }
+
+.markdown :deep(> :first-child) { margin-top: 0; }
+.markdown :deep(> :last-child) { margin-bottom: 0; }
+.markdown :deep(strong) { color: var(--blog-ink-strong, var(--text-strong)); }
+.markdown :deep(li + li) { margin-top: 0.35em; }
+.markdown :deep(li > :is(ul, ol)) { margin-block: 0.5em; }
 
 .markdown :deep(h1),
 .markdown :deep(h2),
 .markdown :deep(h3),
 .markdown :deep(h4) {
-  margin: 28px 0 12px;
-  color: var(--text-strong);
+  margin: 2em 0 0.75em;
+  color: var(--blog-ink-strong, var(--text-strong));
   line-height: 1.4;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
   scroll-margin-top: 24px;
 }
 
@@ -564,63 +662,67 @@ const readMinutes = computed(() => {
 }
 
 .markdown :deep(h1) {
-  font-size: 23px;
+  font-size: 1.65em;
 }
 
 .markdown :deep(h2) {
-  font-size: 20px;
+  font-size: 1.4em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
 }
 
 .markdown :deep(h3) {
-  font-size: 17px;
+  font-size: 1.16em;
 }
 
 .markdown :deep(p) {
-  margin: 1em 0;
-  line-height: 1.85;
+  margin: 1.2em 0;
 }
 
 .markdown :deep(a) {
-  color: var(--accent);
+  color: var(--blog-accent-soft, var(--accent-soft));
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
+
+.markdown :deep(a:hover) { text-decoration-thickness: 2px; }
+.markdown :deep(a:focus-visible) { outline: 2px solid currentColor; outline-offset: 3px; }
 
 .markdown :deep(ul),
 .markdown :deep(ol) {
-  margin: 12px 0;
-  padding-left: 24px;
-  line-height: 1.85;
+  margin: 1.2em 0;
+  padding-inline-start: 1.6em;
 }
 
 .markdown :deep(blockquote) {
-  margin: 16px 0;
-  padding: 10px 18px;
-  border-left: 3px solid var(--accent);
+  margin: 1.5em 0;
+  padding: 0.8em 1.2em;
+  border-inline-start: 3px solid var(--blog-accent, var(--accent));
   border-radius: 0 12px 12px 0;
-  background: rgba(129, 140, 248, 0.08);
-  color: var(--text-normal);
+  background: color-mix(in srgb, var(--blog-accent, var(--accent)) 9%, transparent);
+  color: var(--blog-ink-muted, var(--text-normal));
+  font-style: italic;
 }
 
 .markdown :deep(code) {
-  font-family: Consolas, 'Courier New', monospace;
-  font-size: 0.9em;
-  background: rgba(2, 6, 23, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 2px 6px;
+  font-family: var(--blog-font-mono, Consolas, 'Courier New', monospace);
+  font-size: 0.88em;
+  background: rgba(2, 6, 23, 0.52);
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+  border-radius: 5px;
+  padding: 0.15em 0.4em;
 }
 
 .markdown :deep(pre) {
   position: relative;
-  margin: 16px 0;
-  padding: 16px 18px;
-  background: rgba(2, 6, 23, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  margin: 1.5em 0;
+  padding: 1.1em 1.2em;
+  background: rgba(2, 6, 23, 0.62);
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
   overflow-x: auto;
   overflow-wrap: normal;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
 /* 代码块右上角复制按钮（v-html 后 JS 装饰） */
@@ -671,12 +773,30 @@ const readMinutes = computed(() => {
   background: none;
   border: none;
   padding: 0;
+  font-family: var(--blog-font-mono, Consolas, 'Courier New', monospace);
+  font-size: 0.88em;
+}
+
+.markdown :deep(.article-image) {
+  display: block;
+  margin: 1.7em auto;
+  text-align: center;
 }
 
 .markdown :deep(img) {
+  display: inline-block;
   max-width: 100%;
-  border-radius: 12px;
+  height: auto;
+  border-radius: 10px;
   cursor: zoom-in;
+}
+
+.markdown :deep(.image-caption) {
+  display: block;
+  margin-top: 0.55em;
+  color: var(--blog-ink-muted, var(--text-normal));
+  font-size: 0.82em;
+  line-height: 1.55;
 }
 
 .markdown :deep(img:focus-visible) {
@@ -687,22 +807,29 @@ const readMinutes = computed(() => {
 .markdown :deep(table) {
   display: block;
   max-width: 100%;
+  margin: 1.6em 0;
   overflow-x: auto;
   border-collapse: collapse;
-  margin: 16px 0;
+  border-spacing: 0;
+  font-size: 0.92em;
+  line-height: 1.6;
 }
 
 .markdown :deep(th),
 .markdown :deep(td) {
   min-width: 96px;
-  padding: 8px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 0.65em 0.85em;
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.14));
   text-align: start;
+  vertical-align: top;
 }
 
+.markdown :deep(tbody tr:nth-child(even)) { background: rgba(255, 255, 255, 0.025); }
+.markdown :deep(tbody tr:hover) { background: rgba(255, 255, 255, 0.06); }
 .markdown :deep(th) {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.04);
+  color: var(--blog-ink-strong, var(--text-strong));
+  background: rgba(255, 255, 255, 0.07);
+  font-weight: 650;
 }
 
 @media (hover: none) {
@@ -789,9 +916,89 @@ const readMinutes = computed(() => {
 }
 
 .markdown :deep(hr) {
-  margin: 24px 0;
+  margin: 2.4em 0;
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+}
+
+.related-reading {
+  padding: var(--blog-space-6, 32px) clamp(20px, 5vw, 52px);
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+  border-radius: 14px;
+  background: var(--blog-reading-surface, rgba(9, 14, 28, 0.5));
+}
+
+.related-reading h2 {
+  margin: 0;
+  color: var(--blog-ink-strong, var(--text-strong));
+  font-size: 1.15rem;
+}
+
+.related-scope,
+.related-state {
+  margin: var(--blog-space-2, 8px) 0 0;
+  color: var(--blog-ink-muted, var(--text-normal));
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.related-list {
+  display: grid;
+  gap: var(--blog-space-3, 12px);
+  margin: var(--blog-space-5, 24px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-link {
+  display: block;
+  padding: var(--blog-space-3, 12px) var(--blog-space-4, 16px);
+  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+  transition: background .2s, border-color .2s, transform .2s var(--ease-spring);
+}
+
+.related-link:hover,
+.related-link:focus-visible {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--blog-accent-soft, var(--accent-soft));
+  transform: translateY(-1px);
+}
+
+.related-date {
+  color: var(--blog-ink-muted, var(--text-dim));
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.related-link h3 {
+  margin: 3px 0;
+  color: var(--blog-ink-strong, var(--text-strong));
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.related-link p {
+  margin: 0;
+  color: var(--blog-ink-muted, var(--text-normal));
+  font-size: .88rem;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .related-link,
+  .related-link:hover,
+  .related-link:focus-visible {
+    transform: none;
+    transition: none;
+  }
 }
 
 @media (max-width: 560px) {
