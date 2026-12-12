@@ -193,6 +193,27 @@ test('picker count observes the existing twelve-summary window rather than all s
   assert.doesNotMatch(h.text(h.all('option')[0]), /共|全部|完整|章节|进度/)
 })
 
+test('markerless directories retain explicit list semantics across selection and membership updates', async t => {
+  const h = mount(t, { tags: '系列:alpha,系列：beta' }, 2)
+  const assertLists = () => {
+    assert.equal(h.all('ol').length, 2)
+    assert.ok(h.all('ol').every(list => list.props.role === 'list'),
+      'list-style: none must not remove directory list semantics in assistive technology')
+  }
+  assertLists()
+  const select = h.all('select')[0]
+  select.value = '系列：beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  assertLists()
+  h.props.tags = '普通标签'
+  await vue.nextTick()
+  assert.equal(h.all('ol').length, 0)
+  h.props.tags = '系列:gamma'
+  await vue.nextTick()
+  assertLists()
+})
+
 test('directory remains responsive and keeps native focus and link semantics', () => {
   assert.match(source, /@media \(max-width: 520px\)[^{]*\{[^}]*\.series-list li[^}]*grid-template-columns:\s*2ch minmax\(0, 1fr\)/s)
   assert.match(source, /\.series-link, \.series-collection[^}]*min-height:\s*44px/s)

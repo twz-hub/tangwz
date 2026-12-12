@@ -82,7 +82,7 @@ function selectSeries(event: Event): void {
               </RouterLink>
               <span v-else class="series-boundary">已加载目录中没有下一项</span>
             </nav>
-            <ol class="series-list" aria-label="本系列已加载文章目录">
+            <ol class="series-list" role="list" aria-label="本系列已加载文章目录">
               <li v-for="(item, index) in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
                 <span class="series-index" aria-hidden="true">{{ index + 1 }}</span>
                 <span v-if="item.isCurrent" class="series-current">

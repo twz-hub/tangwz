@@ -206,6 +206,39 @@ test('format preference distinguishes the current session from the saved browser
   assert.match(h.status(), /当前选择为 RSS，只用于本次打开.*才会保存/)
 })
 
+test('format selector describes its current preference state through the existing live notice', async t => {
+  for (const options of [
+    { open: true },
+    { open: true, preference: { ok: true, format: 'atom', stored: true } },
+    { open: true, storageThrows: true },
+  ]) {
+    const h = mount(t, options)
+    const [select] = h.all('select')
+    const descriptionId = select.props['aria-describedby']
+    assert.ok(descriptionId, 'format selector references its preference notice')
+    const description = () => h.all('p').find(node => node.props.id === descriptionId)
+    const initialNotice = description()
+    assert.ok(initialNotice, 'description resolves to a rendered paragraph')
+    assert.equal(initialNotice.props.role, 'status')
+    assert.equal(initialNotice.props['aria-live'], 'polite')
+    assert.match(h.text(initialNotice), options.storageThrows ? /本机存储不可用/ : options.preference ? /已读取本机保存的 Atom 选择/ : /当前使用默认 RSS/)
+    assert.ok(h.all('label').some(label => label.props.for === select.props.id), 'native selector label is preserved')
+    assert.equal(h.focused, null)
+
+    await h.choose('rss')
+    assert.equal(select.props['aria-describedby'], descriptionId)
+    assert.equal(description(), initialNotice, 'format changes update the existing description in place')
+    assert.match(h.text(description()), /当前选择为 RSS，只用于本次打开/)
+    assert.equal(h.calls.save.length + h.calls.copies.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+    await h.fire(h.button('在本浏览器记住选择'))
+    assert.equal(select.props['aria-describedby'], descriptionId)
+    assert.match(h.text(description()), options.storageThrows ? /无法保存本机选择/ : /已在本浏览器保存 RSS 格式选择/)
+    assert.equal(h.focused, null)
+    assert.equal(h.calls.copies.length + h.calls.urls.length + h.calls.downloads.length, 0)
+  }
+})
+
 test('copy is serialized, manual fallback does not steal focus, and success describes only clipboard', async t => {
   panelClipboardBusy = false
   const write = deferred()

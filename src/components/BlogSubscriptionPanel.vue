@@ -246,7 +246,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p>复制地址到阅读器添加订阅，或导出 OPML 后自行导入。本站不收集邮箱、不发送邮件，也无法确认阅读器是否添加成功。</p>
     <label class="blog-subscription-panel__format" :for="`${id}-format`">
       订阅格式
-      <select :id="`${id}-format`" :value="format" :disabled="copying || copyingOpml || exporting" @change="chooseFormat">
+      <select :id="`${id}-format`" :aria-describedby="`${id}-preference`" :value="format" :disabled="copying || copyingOpml || exporting" @change="chooseFormat">
         <option value="rss">RSS</option>
         <option value="atom">Atom</option>
       </select>
@@ -256,7 +256,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
       <button type="button" :disabled="!feed || copying || copyingOpml" @click="copyAddress">{{ copying ? '正在复制…' : '复制订阅地址' }}</button>
       <button type="button" :disabled="!feed || exporting" @click="exportOpml">{{ exporting ? '正在准备…' : '导出所选订阅 OPML' }}</button>
     </div>
-    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ preferenceNotice }}</p>
+    <p :id="`${id}-preference`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ preferenceNotice }}</p>
     <template v-if="feed">
       <label class="blog-subscription-panel__address" :for="`${id}-address`">
         {{ format === 'rss' ? 'RSS' : 'Atom' }} 地址（只读，聚焦或点击全选后可手动复制）

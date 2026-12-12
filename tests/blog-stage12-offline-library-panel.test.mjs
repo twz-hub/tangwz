@@ -257,6 +257,38 @@ test('cancelling clear restores focus to its toggle without reading, writing or 
   } finally { h.stop() }
 })
 
+test('Escape within clear confirmation cancels without storage access and restores focus without closing the reader', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const toggle = h.button('清空本机阅读库')
+    const group = h.nodes('div').find(node => node.props.role === 'group')
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.storageCalls.length = 0
+    h.button('取消清空').focus()
+    assert.equal(typeof group.props.onKeydown, 'function', 'confirmation must handle keyboard dismissal')
+    let prevented = 0, stopped = 0
+    const event = key => ({ key, preventDefault() { prevented++ }, stopPropagation() { stopped++ } })
+    group.props.onKeydown(event('Enter')); await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'), 'other keys do not dismiss confirmation')
+    assert.equal(prevented, 0)
+    assert.equal(stopped, 0)
+    await group.props.onKeydown(event('Escape')); await vue.nextTick()
+    assert.equal(h.button('确认清空全部副本'), undefined)
+    assert.equal(toggle.props['aria-expanded'], false)
+    assert.equal(toggle.focused, 1)
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1, 'Escape is consumed instead of dismissing an enclosing panel')
+    assert.equal(h.nodes('iframe').length, 1, 'cancelling a destructive action leaves reading intact')
+    assert.deepEqual(h.storageCalls, [])
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'), 'keyboard cancellation allows reopening')
+  } finally { h.stop() }
+})
+
 test('cancelling clear does not focus a detached control when the panel unmounts before the next tick', async () => {
   const h = mountLibrary()
   try {

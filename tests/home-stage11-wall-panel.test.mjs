@@ -112,6 +112,35 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
   } finally { h.unmount() }
 })
 
+test('markerless activity list retains explicit list semantics through local filtering and restoration', async () => {
+  const h = mount({
+    posts: [post('first'), post('second', 'lixq'), post('third'), post('outside')],
+    moments: [moment(1), moment(2), moment(3)],
+  })
+  const list = () => h.nodes().find(item => item.tag === 'ol')
+  const assertList = count => {
+    assert.equal(list().props.role, 'list', 'markerless lists need explicit semantics for assistive technology')
+    assert.equal(list().children.filter(item => item.tag === 'li').length, count)
+    assert.equal(h.links().length, count)
+  }
+  try {
+    assertList(5)
+    await h.select(2, 'oldest')
+    assertList(5)
+    assert.equal(list().props['aria-label'], '本次公开片段，按发布时间从旧到新排列')
+    await h.select(0, 'posts')
+    assertList(3)
+    h.searchInputs()[0].props.onInput({ target: { value: 'no matching snippet' } })
+    await vue.nextTick()
+    assert.equal(list(), undefined, 'empty matches do not expose an empty list')
+    assert.match(h.messages(), /没有符合当前筛选/)
+    await h.clear()
+    assertList(5)
+    assert.equal(list().props['aria-label'], '本次公开片段，按发布时间从新到旧排列')
+    assert.ok(h.links().every(item => item.props.href !== '/blog/outside'))
+  } finally { h.unmount() }
+})
+
 test('type counts describe only valid unique cards in the bounded loaded snapshot', () => {
   const h = mount({
     posts: [post('first'), post('first'), post('invalid', 'unknown'), post('outside')],
