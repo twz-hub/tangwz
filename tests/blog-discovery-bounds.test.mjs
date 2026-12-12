@@ -1,4 +1,5 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -53,6 +54,7 @@ function listHarness({ fetchPosts, initial = rows(0), restored = true, restoreOf
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },
   }
   const module = { exports: {} }

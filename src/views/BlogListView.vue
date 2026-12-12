@@ -9,6 +9,7 @@ import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
 import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
+import BlogAnnualArchive from '@/components/BlogAnnualArchive.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -24,6 +25,7 @@ import {
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
+import { matchesBlogArchiveFilter, type BlogArchiveFilter } from '@/lib/blog-archive'
 
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
@@ -53,6 +55,14 @@ const collectionQuery = restoreFilters && restored.listPath
   ? router.resolve(restored.listPath).query.collection
   : route.query.collection
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
+// Local-only drilldown deliberately never occupies query keys or the browse
+// snapshot: returning from an article starts with the existing URL filters.
+const archiveFilter = ref<BlogArchiveFilter>({ year: null, month: null })
+const archiveFiltering = computed(() => archiveFilter.value.year !== null || archiveFilter.value.month !== null)
+function clearArchiveFilter(): void {
+  archiveFilter.value = { year: null, month: null }
+}
+const archiveLabel = computed(() => `${archiveFilter.value.year === null ? '所有已加载年份' : `${archiveFilter.value.year} 年`}${archiveFilter.value.month === null ? '' : ` · ${archiveFilter.value.month} 月`}`)
 const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
 const savedToggle = ref<HTMLButtonElement>()
 const postList = ref<HTMLUListElement>()
@@ -195,6 +205,7 @@ function submitSearch(event: KeyboardEvent): void {
 }
 
 function resetFilters(): void {
+  clearArchiveFilter()
   search.value = ''
   activeTag.value = ''
   selectedCollection.value = ''
@@ -210,13 +221,14 @@ const collectionSection = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
 const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value))
+const listFiltering = computed(() => filtering.value || archiveFiltering.value)
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
   const loaded = new Set(posts.value.map(post => post.slug))
   return [...savedSlugs.value].filter(slug => !loaded.has(slug))
 })
 const unavailableSavedSlugs = computed(() =>
-  !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
+  !listFiltering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
     ? missingSavedSlugs.value : [])
 const paginationLimitReached = computed(() => hasMore.value && nextOffset.value > 10_000)
 const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || missingSavedSlugs.value.length > 0))
@@ -273,6 +285,7 @@ watch(() => [route.query.q, route.query.tag, route.query.saved, route.query.coll
   const collection = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
   if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved && syncingQuery.collection === collection) return
   cancelQueryTimer()
+  clearArchiveFilter()
   search.value = q
   activeTag.value = tag
   savedOnly.value = saved === '1'
@@ -410,6 +423,7 @@ async function loadMore(): Promise<void> {
 
 // 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
 watch(search, scheduleQuery)
+watch([search, activeTag, selectedCollection, savedOnly], clearArchiveFilter)
 watch(activeTag, () => {
   scheduleQuery()
   if (activeTag.value) void loadMore()
@@ -473,7 +487,8 @@ const filteredPosts = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
   const collection = selectedCollection.value
-  const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  if (archiveFiltering.value) source = source.filter(post => matchesBlogArchiveFilter(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
     let entry = searchIndex.get(post)
@@ -735,12 +750,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <SocialLinks class="profile-socials" />
           </section>
 
+          <BlogAnnualArchive v-if="!loading && !errorText" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
+
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
               <div class="posts-heading">
                 <p class="section-kicker">文字存档 · 从新到旧</p>
-                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
+                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : listFiltering ? '筛选结果' : '文章与随笔' }}</h2>
               </div>
               <button v-if="selectedCollection" class="saved-filter collection-back" type="button" @click="returnToCollectionIndex">返回专栏与系列</button>
               <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
@@ -756,11 +773,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <template v-if="selectedCollection">· {{ selectedCollection }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
+                <span v-if="archiveFiltering">· {{ archiveLabel }}（本次列表）</span>
                 <button
-                  v-if="activeTag || search || selectedCollection"
+                  v-if="activeTag || search || selectedCollection || archiveFiltering"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''; selectedCollection = ''"
+                  @click="activeTag = ''; search = ''; selectedCollection = ''; clearArchiveFilter()"
                 >
                   清除筛选
                 </button>
@@ -782,8 +800,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
             <div v-else-if="filteredPosts.length === 0" class="state">
-              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
-              <p v-if="filtering">试试更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
+              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : listFiltering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
+              <p v-if="listFiltering">试试其他年月、更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
               <p v-else-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
               <p v-else-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
@@ -815,7 +833,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-if="loadMoreError && moreResults" class="state" role="alert">{{ loadMoreError }}</p>
             <div v-if="!loading && !errorText && moreResults" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? (filtering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
+                {{ loadingMore ? (listFiltering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
               </button>
             </div>
           </section>

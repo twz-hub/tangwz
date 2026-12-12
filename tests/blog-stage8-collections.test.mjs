@@ -6,6 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { extractBlogCollections, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const viewSource = source('src/views/BlogListView.vue')
@@ -78,6 +79,7 @@ function createHarness({
     '@/config': { blogConfig: { since: '2020-01-01', notice: '', now: '' }, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/api': { fetchPosts: (...args) => { calls.push({ fetch: args }); return fetchPosts(...args) } },
     '@/lib/blog-collections': { extractBlogCollections, parseBlogCollectionTag },
+    '@/lib/blog-archive': blogArchive,
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Blog', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
@@ -91,7 +93,7 @@ function createHarness({
       takeBlogBrowseSnapshot: () => restore,
     },
   }
-  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight']) {
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) {
     imports[`@/components/${name}.vue`] = {}
   }
   const document = {

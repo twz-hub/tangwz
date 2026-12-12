@@ -1,4 +1,5 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -39,6 +40,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async next => { route.query = next.query }, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: async (_limit, offset) => { calls.push(offset); return { posts: [{ slug: `page-${offset}`, title: 'Alpha', summary: '', tags: '' }], hasMore: true } } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
@@ -49,7 +51,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop,
       takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
   }
-  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight']) imports[`@/components/${name}.vue`] = {}
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
   const component = evaluate(script.content, imports, {
     AbortController, Date, setTimeout: () => 1, clearTimeout: noop,

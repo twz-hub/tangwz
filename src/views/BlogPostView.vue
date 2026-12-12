@@ -40,6 +40,54 @@ const readAloudPanel = shallowRef<Component>()
 const readAloudOpen = ref(false)
 const readAloudLoading = ref(false)
 const readAloudError = ref('')
+type ArticleTool = 'compare' | 'gallery' | 'mindMap'
+const articleTool = ref<ArticleTool | null>(null)
+const articleToolLoading = ref(false)
+const articleToolError = ref('')
+const articleTools = shallowRef<Partial<Record<ArticleTool, Component>>>({})
+const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图' }
+let articleToolRevision = 0
+async function toggleArticleTool(tool: ArticleTool): Promise<void> {
+  const revision = ++articleToolRevision
+  articleToolLoading.value = false
+  articleToolError.value = ''
+  if (articleTool.value === tool) { articleTool.value = null; return }
+  if (!post.value || disposed) return
+  articleTool.value = tool
+  lightbox.value = null
+  if (articleTools.value[tool]) return
+  const id = loadId
+  articleToolLoading.value = true
+  try {
+    const component = tool === 'compare'
+      ? (await import('@/components/BlogCompareReading.vue')).default
+      : tool === 'gallery'
+        ? (await import('@/components/BlogImageGallery.vue')).default
+        : (await import('@/components/BlogMindMap.vue')).default
+    if (disposed || id !== loadId || revision !== articleToolRevision) return
+    articleTools.value = { ...articleTools.value, [tool]: component }
+  } catch {
+    if (!disposed && id === loadId && revision === articleToolRevision) {
+      articleToolError.value = '阅读工具加载失败，请重试。'
+      articleTool.value = null
+    }
+  } finally {
+    if (!disposed && id === loadId && revision === articleToolRevision) articleToolLoading.value = false
+  }
+}
+async function navigateMindMap(id: string): Promise<void> {
+  const target = headingForHash(`#${encodeURIComponent(id)}`)
+  if (!target || !/^H[1-4]$/.test(target.tagName)) return
+  const articleId = loadId
+  // Collapse before router positioning; hiding a map after scrolling would move the heading.
+  articleToolRevision += 1
+  articleTool.value = null
+  await nextTick()
+  if (articleId !== loadId || disposed || !target.isConnected) return
+  if (route.hash !== `#${target.id}`) await router.replace({ query: route.query, hash: `#${target.id}` })
+  else target.scrollIntoView({ block: 'start', behavior: 'auto' })
+  if (articleId === loadId && !disposed && target.isConnected) target.focus({ preventScroll: true })
+}
 async function openParagraphNotes(): Promise<void> {
   if (!post.value || paragraphPanelLoading.value || disposed) return
   const id = loadId
@@ -186,6 +234,10 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  articleToolRevision += 1
+  articleTool.value = null
+  articleToolLoading.value = false
+  articleToolError.value = ''
   paragraphPanelOpen.value = false
   paragraphPanelLoading.value = false
   paragraphPanelError.value = ''
@@ -681,6 +733,14 @@ const readMinutes = computed(() => {
           <p v-if="readAloudError" role="status">{{ readAloudError }}</p>
         </div>
         <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
+        <section class="article-tool-entry" aria-label="更多阅读工具">
+          <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
+            <button v-for="tool in (['compare', 'gallery', 'mindMap'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+          </div>
+          <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
+          <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
+          <component :is="articleTools[articleTool]" v-if="articleTool && articleTools[articleTool]" :key="`${post.slug}:${articleTool}`" :slug="post.slug" :title="post.title" :body="markdownRef ?? null" :content="post.content_md" @navigate="navigateMindMap" @open="lightbox = null" />
+        </section>
         <aside class="reading-memory" aria-label="本机阅读进度">
           <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
           <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
@@ -814,7 +874,10 @@ const readMinutes = computed(() => {
 .markdown :deep(p[data-paragraph]:focus-visible) { outline: 2px solid var(--accent-soft); outline-offset: 4px; }
 .markdown :deep(::highlight(blog-paragraph-quotes)) { background: #f4d87a; color: #172033; }
 .paragraph-tools,.read-aloud-entry { margin-top: 12px; font-size: .85rem; color: var(--blog-ink-muted); }
-@media print { .read-aloud-entry { display: none; } }
+.article-tool-entry { margin-top: 12px; }
+.article-tool-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.article-tool-entry > p { color: var(--blog-ink-muted); overflow-wrap: anywhere; }
+@media print { .read-aloud-entry, .article-tool-entry { display: none; } }
 .markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
 .markdown :deep(li + li) { margin-top: .35em; }
 .markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }

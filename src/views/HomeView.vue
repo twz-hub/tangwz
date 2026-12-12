@@ -66,6 +66,66 @@ let layoutAnimations: Animation[] = []
 const profileDirection = ref('profile-next')
 const changingProfile = ref(false)
 
+// 三项可选工具共用一行入口；模块只在点击后导入，不预取音频或挂载隐藏播放器。
+const homeTools = [
+  { key: 'music', label: '音乐与状态' },
+  { key: 'podcast', label: '播客' },
+  { key: 'countdown', label: '倒计时' },
+] as const
+type HomeToolKey = typeof homeTools[number]['key']
+const homeToolLoaders = {
+  music: () => import('@/components/HomeMusicStatus.vue'),
+  podcast: () => import('@/components/HomePodcastPlayer.vue'),
+  countdown: () => import('@/components/HomeCountdown.vue'),
+}
+const homeToolsId = useId()
+const selectedHomeTool = ref<HomeToolKey>()
+const homeToolComponent = shallowRef<Component>()
+const homeToolLoading = ref(false)
+const homeToolError = ref(false)
+let homeToolRevision = 0
+const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !changingProfile.value)
+
+function closeHomeTool(): void {
+  homeToolRevision += 1
+  selectedHomeTool.value = undefined
+  homeToolComponent.value = undefined
+  homeToolLoading.value = false
+  homeToolError.value = false
+}
+
+async function loadHomeTool(key: HomeToolKey): Promise<void> {
+  if (homeDisposed || !homeToolsActive.value || selectedHomeTool.value !== key || homeToolLoading.value) return
+  const revision = ++homeToolRevision
+  const requestProfile = profileKey.value
+  const isCurrent = (): boolean => !homeDisposed && homeToolsActive.value
+    && revision === homeToolRevision && requestProfile === profileKey.value && selectedHomeTool.value === key
+  homeToolLoading.value = true
+  homeToolError.value = false
+  try {
+    const component = await homeToolLoaders[key]()
+    if (isCurrent()) homeToolComponent.value = component.default
+  } catch {
+    if (isCurrent()) homeToolError.value = true
+  } finally {
+    if (isCurrent()) homeToolLoading.value = false
+  }
+}
+
+function toggleHomeTool(key: HomeToolKey): void {
+  if (homeDisposed || !homeToolsActive.value) return
+  const closing = selectedHomeTool.value === key
+  closeHomeTool()
+  if (closing) return
+  selectedHomeTool.value = key
+  void loadHomeTool(key)
+}
+
+// import() 无法中止下载；以代际作废回包，避免恢复视图后自动挂载旧播放器。
+watch([profileKey, minimal, changingProfile], ([profile, isMinimal, changing], [previousProfile]) => {
+  if (profile !== previousProfile || isMinimal || changing) closeHomeTool()
+}, { flush: 'sync' })
+
 watch(profileKey, (next) => {
   changingProfile.value = true
   profileDirection.value = next === 'lixq' ? 'profile-next' : 'profile-previous'
@@ -161,6 +221,7 @@ async function toggleLayout(): Promise<void> {
 
 onUnmounted(() => {
   homeDisposed = true
+  closeHomeTool()
   latestRequestRevision += 1
   latestController?.abort()
   layoutRevision += 1
@@ -285,6 +346,38 @@ onUnmounted(() => {
             :posts="latestPosts"
             :posts-status="latestStatus"
           />
+          <section v-if="!minimal && !changingProfile" class="home-tools enter" style="--d: 0.16s" aria-label="可选主页工具">
+            <div class="home-tools-row" role="group" aria-label="音乐与状态、播客和倒计时">
+              <button
+                v-for="tool in homeTools"
+                :key="tool.key"
+                type="button"
+                class="home-tool-button"
+                :aria-expanded="selectedHomeTool === tool.key"
+                :aria-controls="`${homeToolsId}-${tool.key}`"
+                @click="toggleHomeTool(tool.key)"
+              >{{ tool.label }}</button>
+            </div>
+            <div
+              v-if="selectedHomeTool"
+              :id="`${homeToolsId}-${selectedHomeTool}`"
+              class="home-tool-content"
+              :aria-busy="homeToolLoading"
+            >
+              <p v-if="homeToolLoading" class="home-tool-state" role="status">正在打开工具…</p>
+              <div v-else-if="homeToolError" class="home-tool-state">
+                <p role="alert">工具代码暂时无法加载，请检查网络后重试；尚未打开播放器或读取媒体。</p>
+                <button type="button" class="home-tool-button" @click="loadHomeTool(selectedHomeTool)">重试加载</button>
+              </div>
+              <component
+                :is="homeToolComponent"
+                v-else-if="homeToolComponent"
+                :key="`${profileKey}-${selectedHomeTool}`"
+                :active="homeToolsActive"
+                :profile-key="profileKey"
+              />
+            </div>
+          </section>
           <section v-if="!minimal" class="home-footprints-host enter" style="--d: 0.16s" aria-live="polite">
             <button
               type="button"
@@ -406,6 +499,7 @@ onUnmounted(() => {
 }
 
 .home-latest,
+.home-tools,
 .home-footprints-host,
 .home-journeys {
   grid-column: 1 / -1;
@@ -481,6 +575,14 @@ onUnmounted(() => {
 .latest-scope { flex: 1 1 250px; margin: 0; }
 
 .latest-content,.journey-links { margin-top: var(--home-space-3); }
+.home-tools-row { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.home-tool-button { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink); font: inherit; font-size: var(--home-size-meta); overflow-wrap: anywhere; cursor: pointer; }
+.home-tool-button[aria-expanded='true'],.home-tool-button:active { color: var(--home-accent-soft); }
+.home-tool-button:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.home-tool-content { margin-top: var(--home-space-3); min-width: 0; }
+.home-tool-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.home-tool-state > .home-tool-button { margin-top: var(--home-space-2); }
+@media (hover: hover) and (pointer: fine) { .home-tool-button:hover { color: var(--home-accent-soft); } }
 .footprints-open { min-height: 44px; padding: 8px 14px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-muted); font: inherit; font-size: var(--home-size-meta); cursor: pointer; }
 .footprints-open:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
 .footprints-open:active { color: var(--home-accent-soft); }
@@ -784,6 +886,7 @@ onUnmounted(() => {
 
   .home-latest { order: 3; }
   .m-timeline { order: 4; }
+  .home-tools { order: 5; }
   .home-journeys { order: 5; }
   .m-time { order: 6; }
   .m-device { order: 7; }
