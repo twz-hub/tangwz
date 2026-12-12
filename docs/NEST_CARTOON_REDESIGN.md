@@ -35,6 +35,15 @@
 - 装饰二期仅将已有布局采样转换为文本位置并对照解锁墙饰的前后位置，包含已收起/未解锁说明；应用仍走原父级家具布局/装饰守卫，不动额外家具、书架或存储。
 - 最终串行 `npm run check` 944/944、0失败/取消/跳过；Worker/Functions/Vue 类型、构建、92资源引用缺失/孤儿0及所有既有性能预算通过。构建提示本机 `%VITE_API_BASE%` 未设。`output/nest-fourteenth-performance/` 报告最新本地构建初始 JS/CSS gzip 67,195/9,041 B、Nest闭包315,585/19,368 B、Nest chunk 41,051 B、Three 155,078 B；Pages routes 97/100、所有12路由闭包预算通过。之前存在的 `site-dist` artifact 不能认证为精确第十三块基线，因此未作性能差值结论。gzip 是本地估算，不是线上流量或 GPU/FPS。无 Ego/浏览器/真机视觉验收。
 
+## 第十五块互动确认、节日对照与成就清单（2026-12-12，本地全量验收通过，待双推）
+
+- 猫互动五期仅在有效当前场景收到符合条件的新真实 interaction revision 后显示固定标签；请求/卡片选择不构成成功，feed/其他互动不变成猫互动回执。回执使用固定枚举映射，随隐藏、不适用状态、场景重建/失效和卸载清除；不增加进度事件、存储或网络。
+- 节日三期为既有主题显示当前→拟议图案的纯文字对照，只能经可信显式确认提交；不增加场景资源、存储、网络或日历判断。
+- 访客成就三期只读展示由 v1 六项物件标记、记忆胜局和真实照片状态派生的条件清单，明确四种任选规则；不增加 schema、奖励或写入。
+- 定向测试：猫互动14/14、节日14/14、成就11/11，合并39/39，0失败/跳过/取消。最终串行 `npm run check` 退出码0：Node 949/949，Worker/Functions/Vue类型、生产构建、92项资源引用（缺失/孤儿0）、原性能预算通过；日志 `output/nest-fifteenth-performance/check-final.log`。构建只有本地 `%VITE_API_BASE%` 未设置警告。
+- 构建估算：首包JS/CSS gzip 67,200/9,041 B，Nest静态闭包316,164/19,460 B，Nest chunk 41,630 B，Three 155,078 B；Pages routes 97/100。证据 `output/nest-fifteenth-performance/`。第十四块旧artifact无法证明精确 HEAD 基线，不作块间差值归因；gzip不代表线上传输、GPU或FPS。
+- 未做Ego/浏览器/实体设备/六机位验收；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误0005迁移/两条受保护TODO，未合并main。已等另一工作树的全检查窗口结束后串行执行本轮检查。尚未提交或推送；按授权提交后origin/alt各推一次，核对SHA与干净工作区并更新STATUS后停止等评审。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

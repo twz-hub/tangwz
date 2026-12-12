@@ -88,6 +88,17 @@ onBeforeUnmount(() => {
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>
           <p>{{ goal.guidance }}</p>
+          <details class="conditions">
+            <summary>{{ goal.title }}：查看完成条件</summary>
+            <p>{{ goal.requirement }}</p>
+            <p>以下仅展示本机已有记录；展开或查看不会完成互动。</p>
+            <dl>
+              <div v-for="condition in goal.conditions" :key="condition.id" class="condition">
+                <dt>{{ condition.label }}</dt>
+                <dd>{{ condition.completed ? '已有完成记录' : '尚无完成记录' }}</dd>
+              </div>
+            </dl>
+          </details>
         </li>
       </ul>
     </template>
@@ -108,6 +119,13 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .badge-copy, .goal { min-width: 0; }
 h3 { margin: 0; font-size: 15px; font-weight: 550; }
 .badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
+.conditions { margin-top: 8px; }
+.conditions summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.conditions > p { margin: 4px 0; color: #e0e8df; font-size: 13px; }
+.conditions dl { display: grid; gap: 4px; margin: 6px 0 0; }
+.condition { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; border-bottom: 1px solid #ffffff20; }
+.condition dt, .condition dd { margin: 0; }
+.condition dd { color: #d3e0d8; }
 button { min-width: 44px; min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
 button:hover { background: #ffffff12; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide } from '@/nest/room-festival-guide'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
 import type { RoomFestival } from '@/nest/room-festivals'
 
 const id = useId()
@@ -11,19 +11,28 @@ const props = withDefaults(defineProps<{ selected: RoomFestival; disabled?: bool
 const emit = defineEmits<{ select: [selected: RoomFestival] }>()
 
 const previewId = ref<RoomFestival | null>(null)
+const previewBaseId = ref<RoomFestival | null>(null)
 const composing = ref(false)
 let consumeEscapeKeyup = false
+let disposed = false
 
 const options = ROOM_FESTIVAL_GUIDE
 const preview = () => roomFestivalGuide(previewId.value)
 const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
+const comparison = () => roomFestivalComparison(props.selected, previewId.value)
+const canApplyPreview = () => !disposed && props.visible && !props.disabled && !composing.value
+  && (typeof document === 'undefined' || !document.hidden)
+  && previewBaseId.value === props.selected
+  && comparison()?.changed === true
+  && roomFestivalCommitId(props.selected, previewId.value, props.disabled) !== null
 
 function clearPreview(): void {
   previewId.value = null
+  previewBaseId.value = null
   consumeEscapeKeyup = false
 }
 
-watch(() => [props.selected, props.disabled, props.visible] as const, clearPreview)
+watch(() => [props.selected, props.disabled, props.visible] as const, clearPreview, { flush: 'sync' })
 
 function onDocumentVisibilityChange(): void {
   if (document.hidden) clearPreview()
@@ -31,12 +40,13 @@ function onDocumentVisibilityChange(): void {
 
 onMounted(() => document.addEventListener('visibilitychange', onDocumentVisibilityChange))
 onBeforeUnmount(() => {
+  disposed = true
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   clearPreview()
 })
 
 function trustedClick(event: MouseEvent): boolean {
-  return props.visible && !props.disabled && !composing.value
+  return !disposed && props.visible && !props.disabled && !composing.value
     && (typeof document === 'undefined' || !document.hidden)
     && typeof MouseEvent !== 'undefined' && event instanceof MouseEvent
     && event.type === 'click' && event.isTrusted
@@ -46,10 +56,12 @@ function selectPreview(event: MouseEvent, value: unknown): void {
   const option = roomFestivalGuide(value)
   if (!trustedClick(event) || !option) return
   previewId.value = option.id
+  previewBaseId.value = props.selected
 }
 
 function applyPreview(event: MouseEvent): void {
   if (!trustedClick(event)) return
+  if (!canApplyPreview()) return
   const selected = roomFestivalCommitId(props.selected, previewId.value, props.disabled)
   if (!selected) return
   emit('select', selected)
@@ -113,10 +125,15 @@ function guardKeyboard(event: KeyboardEvent): void {
       <strong>{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
       <p>{{ displayedGuide().inspiration }}</p>
       <p>{{ displayedGuide().preview }}</p>
+      <p v-if="comparison()" data-room-festival-comparison aria-label="当前到预览主题的装饰变化">
+        {{ comparison()!.current.label }}：{{ comparison()!.current.motif }} →
+        {{ comparison()!.proposed.label }}：{{ comparison()!.proposed.motif }}
+        <span v-if="!comparison()!.changed">（主题未改变，无法应用）</span>
+      </p>
     </div>
     <div v-if="preview()" class="festival-actions">
-      <button type="button" class="festival-apply" data-room-festival-apply :disabled="props.disabled || previewId === props.selected"
-        @click="applyPreview($event)">应用主题</button>
+      <button type="button" class="festival-apply" data-room-festival-apply :disabled="!canApplyPreview()"
+        @click="applyPreview($event)">{{ comparison()?.changed ? '应用主题' : '主题未改变' }}</button>
       <button type="button" class="festival-cancel" data-room-festival-cancel :disabled="props.disabled"
         @click="cancelPreview($event)">取消预览</button>
     </div>

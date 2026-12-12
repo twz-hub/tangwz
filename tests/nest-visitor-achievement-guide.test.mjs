@@ -39,9 +39,33 @@ test('goal suggestions derive only from v1 allowlisted interaction, memory-win a
   assert.deepEqual(visitorAchievementGoals(complete), [])
 })
 
+test('checklists expose all eight v1 signals with truthful any-four and all-required rules', () => {
+  const emptyGoals = visitorAchievementGoals(createVisitorAchievementState())
+  const explorer = emptyGoals.find(goal => goal.id === 'room-explorer')
+  assert.equal(explorer.requirement, '以下六种物件任选四种，不必全部完成。')
+  assert.deepEqual(explorer.conditions.map(condition => condition.id), [...VISITOR_ACHIEVEMENT_OBJECTS])
+  assert.ok(explorer.conditions.every(condition => !condition.completed))
+  assert.deepEqual([...new Set(emptyGoals.flatMap(goal => goal.conditions.map(condition => condition.id)))].sort(),
+    ['art', 'cat', 'curtain', 'fire', 'memory', 'photo', 'tea', 'yarn'])
+
+  const partial = earn(interaction('cat'), interaction('tea'), win)
+  const before = structuredClone(partial)
+  const goals = visitorAchievementGoals(partial)
+  const byId = Object.fromEntries(goals.map(goal => [goal.id, goal]))
+  assert.deepEqual(byId['room-explorer'].conditions.map(condition => condition.completed), [true, true, false, false, false, false])
+  assert.deepEqual(byId['object-collector'].conditions.map(condition => condition.completed), [true, true, false, false, false, false])
+  assert.deepEqual(byId['visit-trifecta'].conditions.map(condition => [condition.id, condition.completed]), [
+    ['cat', true], ['memory', true], ['photo', false],
+  ])
+  assert.deepEqual(byId['first-photo'].conditions.map(condition => [condition.id, condition.completed]), [['photo', false]])
+  assert.equal(byId['room-explorer'].requirement, '以下六种物件任选四种，不必全部完成。')
+  assert.ok(goals.filter(goal => goal.id !== 'room-explorer').every(goal => goal.requirement === '以下条件需全部完成。'))
+  assert.deepEqual(partial, before)
+})
+
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {
   const goals = visitorAchievementGoals(createVisitorAchievementState())
-  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,guidance,id,title'))
+  assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditions,guidance,id,requirement,title'))
   const text = JSON.stringify(goals)
   assert.doesNotMatch(text, /localStorage|sessionStorage|fetch|revision|identity|姓名|照片内容|日期|时间|奖励/)
   assert.match(text, /顺序游戏不计入/)

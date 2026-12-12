@@ -289,9 +289,11 @@ test('compiled NestView and real interaction cards dispatch pet, wand and yarn w
     ['yarn', [['stop-moving'], ['toy', 'yarn']], 'yarn', 'yarn'],
   ]) {
     f.calls.length = 0
+    const receiptBefore = f.state.catInteractionReceipt.value
     const { activityBefore, achievementsBefore } = await executeCard(f, action)
     assert.deepEqual(f.calls, expected, `parent delegates ${action} to the existing scene action`)
     assert.equal(f.state.actionsOpen.value, false, 'successful request closes the action menu')
+    assert.equal(f.state.catInteractionReceipt.value, receiptBefore, 'successful request alone does not change the scene receipt')
     assert.equal(f.state.localPanel.value, undefined, 'successful request closes and invalidates its local panel')
     assert.deepEqual(f.state.visitorActivityLog.entries, [], 'requesting an action clears the local panel; it does not record completion')
     assert.equal(f.state.achievements.value, achievementsBefore, 'card selection and request do not award achievements')
@@ -299,6 +301,7 @@ test('compiled NestView and real interaction cards dispatch pet, wand and yarn w
 
     const previousRevision = f.state.state.value.interaction?.revision ?? 0
     scene.emitInteraction(kind, previousRevision + 1)
+    assert.equal(f.state.catInteractionReceipt.value, action, 'only the matching real scene revision sets its fixed receipt')
     assert.equal(f.state.visitorActivityLog.entries.length, 1, 'only an actual scene revision records activity')
     if (achievementObject) {
       assert.ok(f.state.achievements.value.interactions.includes(achievementObject), 'allowlisted scene revisions may update their achievement')
@@ -307,6 +310,68 @@ test('compiled NestView and real interaction cards dispatch pet, wand and yarn w
       assert.equal(f.state.achievements.value, achievementsBefore, 'unlisted toy actions do not fabricate an achievement')
     }
   }
+})
+
+test('receipts require a deduplicated safe scene revision, survive panel closure, and clear on ineligibility or generation reset', async t => {
+  const f = fixture()
+  t.after(() => f.unmount())
+  const scene = await f.initializeScene()
+  const assertReceipt = (expected, message) => assert.equal(f.state.catInteractionReceipt.value, expected, message)
+
+  await f.openPanel()
+  await f.click(f.cardButton('pet'))
+  f.performButton().props.onClick(trustedClick())
+  assertReceipt(null)
+  assert.equal(f.state.actionsOpen.value, false)
+
+  scene.emitInteraction('cat', 1)
+  assertReceipt('pet')
+  assert.equal(f.state.actionsOpen.value, false, 'receipt does not require the action menu to stay open')
+  await f.openPanel()
+  await f.syncPanel()
+  assert.match(f.text(), /场景已确认：摸摸麦麦/)
+  scene.emitInteraction('cat', 1)
+  assertReceipt('pet')
+  scene.emitInteraction('feed', 2)
+  assertReceipt('pet')
+  scene.emitInteraction('tea', 3)
+  assertReceipt('pet')
+  scene.emitInteraction('wand', 4)
+  assertReceipt('wand')
+  scene.emitInteraction('yarn', 5)
+  assertReceipt('yarn')
+
+  scene.emitInteraction('cat', Number.MAX_SAFE_INTEGER + 1)
+  assertReceipt('yarn')
+  scene.emitInteraction('feed', 6)
+  assertReceipt('yarn', 'feed is not a receipt kind')
+
+  const callback = parentCallback(f)
+  callback.callback(trustedClick(), 'pet', callback.session - 1, callback.generation)
+  assertReceipt('yarn', 'stale callbacks cannot set or clear accepted receipts')
+
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  assertReceipt(null)
+  f.document.hidden = false
+  await f.initializeScene()
+  assertReceipt(null)
+  const replacement = f.scenes.at(-1)
+  replacement.emitInteraction('wand', 1)
+  assertReceipt('wand')
+
+  f.state.state.value = { ...f.state.state.value, phase: 'leaving' }
+  await vue.nextTick()
+  assertReceipt(null)
+  f.state.state.value = { ...f.state.state.value, phase: 'inside', bookOpen: true }
+  await vue.nextTick()
+  assertReceipt(null)
+  f.state.state.value = { ...f.state.state.value, bookOpen: false }
+  replacement.emitInteraction('yarn', 2)
+  assertReceipt('yarn')
+  f.state.error.value = true
+  await vue.nextTick()
+  assertReceipt(null)
 })
 
 test('captured callbacks reject stale panel tokens, replaced scenes, hidden documents and closed menus', async t => {

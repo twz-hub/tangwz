@@ -5,9 +5,10 @@ import { CAT_INTERACTION_CARDS, isCatInteractionAction, type CatInteractionActio
 const props = withDefaults(defineProps<{
   disabled?: boolean
   visible?: boolean
+  receipt?: CatInteractionAction | null
   sessionToken: number
   sceneGeneration: number
-}>(), { disabled: false, visible: true })
+}>(), { disabled: false, visible: true, receipt: null })
 const emit = defineEmits<{
   perform: [event: MouseEvent, action: CatInteractionAction, sessionToken: number, sceneGeneration: number]
 }>()
@@ -16,6 +17,15 @@ const selection = ref<CatInteractionAction | null>(null)
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
 const composing = ref(false)
 const documentHidden = ref(false)
+const receiptLabel = computed(() => {
+  if (props.disabled || !props.visible || documentHidden.value) return ''
+  switch (props.receipt) {
+    case 'pet': return '场景已确认：摸摸麦麦。'
+    case 'wand': return '场景已确认：逗猫棒互动。'
+    case 'yarn': return '场景已确认：毛线球互动。'
+    default: return ''
+  }
+})
 let active = true
 
 function clearSelection(): void {
@@ -80,6 +90,7 @@ onBeforeUnmount(() => {
     @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-title`">陪麦麦玩一会儿</h3>
     <p :id="`${id}-note`" class="note">先选卡片阅读说明，再点击开始。这里只请求互动，是否可用及完成进度以场景为准；不收集文字，也不保存或上传。</p>
+    <p class="note" role="status" data-cat-interaction-receipt aria-live="polite" aria-atomic="true">{{ receiptLabel }}</p>
     <ul class="cards" role="list" aria-label="选择猫咪互动">
       <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
         <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">{{ card.label }}</button>

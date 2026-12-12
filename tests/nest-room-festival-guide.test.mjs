@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
 
 const filename = new URL('../src/components/NestRoomFestivals.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
@@ -43,7 +43,7 @@ function panel(initial = {}) {
       onMounted: callback => mounted.push(callback),
       onBeforeUnmount: callback => cleanup.push(callback),
     },
-    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalGuide },
+    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide },
   }
   vm.runInNewContext(compiled, {
     module,
@@ -76,14 +76,46 @@ test('guide provides fixed authored copy for only the existing motifs', () => {
   assert.deepEqual(ROOM_FESTIVAL_GUIDE.map(option => option.id), ['none', 'spring', 'winter'])
   assert.equal(new Set(ROOM_FESTIVAL_GUIDE.map(option => option.inspiration)).size, 3)
   for (const option of ROOM_FESTIVAL_GUIDE) {
-    assert.ok(option.label.length && option.inspiration.length && option.preview.length)
+    assert.ok(option.label.length && option.motif.length && option.inspiration.length && option.preview.length)
     assert.equal(roomFestivalGuide(option.id), option)
   }
   assert.equal(roomFestivalGuide('summer'), null)
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const proposed of ROOM_FESTIVAL_GUIDE) {
+    const comparison = roomFestivalComparison(current.id, proposed.id)
+    assert.equal(comparison?.current, current)
+    assert.equal(comparison?.proposed, proposed)
+    assert.equal(comparison?.changed, current.id !== proposed.id)
+  }
+  assert.equal(roomFestivalComparison('none', 'summer'), null)
   assert.equal(roomFestivalCommitId('none', 'spring'), 'spring')
   assert.equal(roomFestivalCommitId('spring', 'spring'), null)
   assert.equal(roomFestivalCommitId('none', 'winter', true), null)
   assert.equal(roomFestivalCommitId('none', 'invalid'), null)
+})
+
+test('same-theme previews cannot apply and prop changes invalidate pending commits synchronously', () => {
+  const component = panel()
+  preview(component, 'none')
+  assert.equal(component.result.canApplyPreview(), false)
+  component.result.applyPreview(trustedClick())
+  assert.deepEqual(component.events, [], 'an unchanged theme never emits')
+
+  preview(component, 'spring')
+  assert.equal(component.result.canApplyPreview(), true)
+  component.props.selected = 'winter'
+  assert.equal(component.result.previewId.value, null, 'selection changes clear preview before another event can apply it')
+  component.result.applyPreview(trustedClick())
+  assert.deepEqual(component.events, [])
+
+  preview(component, 'spring')
+  assert.equal(component.result.canApplyPreview(), true, 'a new preview uses the latest parent selection')
+  component.result.applyPreview(trustedClick())
+  assert.deepEqual(component.events, [['select', 'spring']])
+  preview(component, 'winter')
+  component.unmount()
+  assert.equal(component.result.canApplyPreview(), false)
+  component.result.applyPreview(trustedClick())
+  assert.deepEqual(component.events, [['select', 'spring']], 'unmounted panels cannot apply stale state')
 })
 
 test('setup previews copy but emits only when a trusted click explicitly applies it', () => {

@@ -29,6 +29,7 @@ import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 import { createVisitorReactionGate } from '@/nest/visitor-reaction'
 import { isVisitorGreetingMood } from '@/nest/visitor-greetings'
+import type { CatInteractionAction } from '@/nest/cat-interaction-cards'
 import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
@@ -74,6 +75,7 @@ const diaryLane13Date = shallowRef(new Date())
 const decorationPlannerOpen = ref(false)
 const localPanel = ref<'growth' | 'collection' | 'board' | 'greetings' | 'shop' | 'achievement-wall' | 'status' | 'decoration-planner' | 'cat-interactions'>()
 const greetingStatus = ref('')
+const catInteractionReceipt = ref<CatInteractionAction | null>(null)
 let panelToken = 0
 let catInteractionSessionToken = -1
 let catInteractionSceneGeneration = -1
@@ -170,7 +172,11 @@ const visitorReactionAvailable = computed(() => ready.value && inside.value && !
 const audioPaused = computed(() => !ready.value || !inside.value || error.value || state.value.phase === 'leaving'
   || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || inputOverlayBlocked.value)
 watch(audioPaused, paused => { if (paused) audioControls.value?.stopMusic() })
-watch(actionsOpen, open => { if (!open) clearLocalPanel() })
+watch(actionsOpen, open => { if (!open) clearLocalPanel() }, { flush: 'sync' })
+// The receipt belongs to this scene visit, not to the requesting panel session.
+const catInteractionReceiptEligible = computed(() => visitorReactionAvailable.value
+  && state.value.phase === 'inside' && !inputOverlayBlocked.value)
+watch(catInteractionReceiptEligible, eligible => { if (!eligible) catInteractionReceipt.value = null }, { flush: 'sync' })
 const hotspotsVisible = computed(() => hotspotsAvailable.value && hotspotsEnabled.value && !dragging.value && !actionsOpen.value)
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
@@ -385,6 +391,7 @@ function clearLocalPanel(clearActivity = true): void {
 }
 
 function pageHidden(): void {
+  catInteractionReceipt.value = null
   actionsOpen.value = false
   clearLocalPanel()
 }
@@ -524,10 +531,15 @@ function playToy(kind: 'wand' | 'yarn'): void {
 }
 
 function recordInteraction(interaction: NestState['interaction'], recordCare: ReturnType<typeof catGrowthVisit.beginScene> = catGrowthVisit.beginScene()): void {
+  if (disposed || document.hidden || !catInteractionReceiptEligible.value) catInteractionReceipt.value = null
   if (!interaction || !Number.isSafeInteger(interaction.revision) || interaction.revision <= lastInteractionRevision) return
   lastInteractionRevision = interaction.revision
   const eligibleVisitInteraction = state.value.phase === 'inside' && !state.value.bookOpen && !busy.value && !document.hidden
   if (!eligibleVisitInteraction) return
+  if (!disposed && !error.value && catInteractionReceiptEligible.value) {
+    if (interaction.kind === 'cat') catInteractionReceipt.value = 'pet'
+    else if (interaction.kind === 'wand' || interaction.kind === 'yarn') catInteractionReceipt.value = interaction.kind
+  }
   if (interaction.kind === 'cat' || interaction.kind === 'feed') visitorActivityLog.record('care')
   else if (interaction.kind === 'wand' || interaction.kind === 'yarn') visitorActivityLog.record('play')
   else visitorActivityLog.record('explore')
@@ -902,6 +914,7 @@ function invalidateFeatures(): void {
 }
 
 async function initialize(): Promise<void> {
+  catInteractionReceipt.value = null
   const generation = ++sceneGeneration
   if (readyFrame) cancelAnimationFrame(readyFrame)
   clearBoard()
@@ -980,6 +993,7 @@ async function initialize(): Promise<void> {
   } catch {
     if (disposed || generation !== sceneGeneration) return
     sceneGeneration++
+    catInteractionReceipt.value = null
     error.value = true
     scene?.dispose()
     scene = null
@@ -991,6 +1005,7 @@ function contextLost(event: Event): void {
   audioControls.value?.stopMusic()
   event.preventDefault()
   sceneGeneration++
+  catInteractionReceipt.value = null
   clearBoard()
   actionsOpen.value = false
   invalidateFeatures()
@@ -1088,6 +1103,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  catInteractionReceipt.value = null
   visitorActivityLog.dispose()
   catGrowthVisit.dispose()
   visitorBoard.dispose()
@@ -1380,7 +1396,7 @@ onBeforeUnmount(() => {
             <div v-if="actionsOpen && localPanel === 'board'" id="nest-visitor-board" class="room-diary"><NestVisitorBoard :board="visitorBoard" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'cat-interactions'" aria-controls="nest-cat-interactions" @click="toggleLocalPanel('cat-interactions')">猫咪互动卡</button>
             <div v-if="actionsOpen && localPanel === 'cat-interactions'" id="nest-cat-interactions" class="room-local-feature">
-              <NestCatInteractionCards :disabled="!visitorReactionAvailable" :session-token="catInteractionSessionToken" :scene-generation="catInteractionSceneGeneration" @perform="performCatInteraction" />
+              <NestCatInteractionCards :disabled="!visitorReactionAvailable" :receipt="catInteractionReceipt" :session-token="catInteractionSessionToken" :scene-generation="catInteractionSceneGeneration" @perform="performCatInteraction" />
             </div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'greetings'" aria-controls="nest-visitor-greetings" @click="toggleLocalPanel('greetings')">给麦麦打个招呼</button>
             <div v-if="actionsOpen && localPanel === 'greetings'" id="nest-visitor-greetings" class="room-local-feature">

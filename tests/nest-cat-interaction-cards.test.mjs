@@ -138,6 +138,40 @@ test('compiled component selects and explains without dispatch; explicit perform
   assert.deepEqual(c.events.map(([name, , action]) => [name, action]), [['perform', 'pet'], ['perform', 'wand'], ['perform', 'yarn']])
 })
 
+test('receipt is a constrained live status and never follows selection or request dispatch', async t => {
+  const c = panel({ receipt: null })
+  t.after(() => c.app.unmount())
+  const receipt = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt'))
+  assert.equal(receipt().props['aria-live'], 'polite')
+  assert.equal(receipt().props.role, 'status')
+  assert.equal(receipt().text, '')
+  await c.select(0)
+  assert.equal(receipt().text, '', 'selection alone is not a receipt')
+  c.perform().props.onClick(click())
+  await vue.nextTick()
+  assert.equal(receipt().text, '', 'request dispatch is not a receipt')
+  for (const [value, expected] of [['pet', '场景已确认：摸摸麦麦。'], ['wand', '场景已确认：逗猫棒互动。'], ['yarn', '场景已确认：毛线球互动。']]) {
+    c.props.receipt = value
+    await vue.nextTick()
+    assert.equal(receipt().text, expected)
+  }
+  for (const invalid of ['cat', 'feed', 'explore', 'yes']) {
+    c.props.receipt = invalid
+    await vue.nextTick()
+    assert.equal(receipt().text, '', `unknown receipt ${invalid} is rejected`)
+  }
+  c.props.receipt = 'wand'
+  c.props.disabled = true
+  await vue.nextTick()
+  assert.equal(receipt().text, '', 'ineligible panel does not announce a receipt')
+  c.props.disabled = false
+  await vue.nextTick()
+  assert.equal(receipt().text, '场景已确认：逗猫棒互动。')
+  c.props.visible = false
+  await vue.nextTick()
+  assert.equal(receipt(), undefined, 'hidden panel unmounts its status region')
+})
+
 test('both selection and perform require trusted MouseEvent clicks', async t => {
   const c = panel()
   t.after(() => c.app.unmount())

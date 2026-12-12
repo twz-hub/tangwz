@@ -14,6 +14,14 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 合并定向回归 101/101，0失败/取消/跳过；完整串行 `npm run check` 944/944 Node 测试、0失败/取消/跳过，Worker/Functions 与 Vue 类型、生产构建、92资源引用检查（缺失/孤儿0）及全部既有性能预算通过。构建仅提示本地 `%VITE_API_BASE%` 未设置。性能证据 `output/nest-fourteenth-performance/`：最新构建首包 JS/CSS gzip 67,195/9,041 B，Nest 静态闭包 315,585/19,368 B、Nest chunk 41,051 B、Three 155,078 B；Pages routes 97/100，12条静态路由闭包预算均通过。旧预存 artifact 不能确认为第十三块精确 HEAD 基线，因此不作块间性能差值结论；上述 gzip 是本地估算，不代表线上传输、GPU、FPS或浏览器验收。
 - 验收边界：未运行 Ego/浏览器/实体设备/六机位视觉基线；未部署、改写历史、合并 main、操作 Worker/D1/生产数据/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 与两条受保护 TODO 保持未触碰。用户已授权本地全绿后提交并向 origin/alt 各推一次，推送结果以外部 STATUS 的远端 SHA 核验记录为准；随后停止等评审，不开始第十五块。
 
+### 第十五块 Nest（2026-12-12，本地全量验收通过，待双推）
+- [x] 猫互动五期：只有场景确认收到后才显示固定标签，并仅按既有符合条件的真实互动 revision 记账；不新增进度事件、存储或网络行为。聚焦回归 14/14 已通过。
+- [x] 节日三期：对既有主题做当前→拟议图案的纯文字对照；不新增场景资源、存储、网络或日历判断。聚焦回归 14/14 已通过。
+- [x] 访客成就三期：只读展示由 v1 六项物件标记、记忆胜局和真实照片状态派生的条件清单；不新增 schema、奖励或写入行为。聚焦回归 11/11 已通过。
+- [x] 三条聚焦线均通过，合并聚焦回归 39/39，0失败/跳过/取消：猫互动14/14、节日14/14、成就11/11。最终串行 `npm run check` 退出码0：Node 949/949，类型检查、生产构建、92项资源引用检查（缺失/孤儿0）及所有现有性能预算通过；日志 `output/nest-fifteenth-performance/check-final.log`。本机 Vite 提示 `%VITE_API_BASE%` 未设置，构建成功。此前并发检查窗口已先等待再单独执行，未把其他分支失败计入此轮。
+- [x] 新构建体积估算：首包 JS/CSS gzip 67,200/9,041 B，Nest 静态闭包 316,164/19,460 B，Nest chunk 41,630 B，Three 155,078 B，Pages routes 97/100；均在既有12路由性能预算内。测量 `output/nest-fifteenth-performance/`。第十四块构建 artifact 无法证明精确 HEAD 基线，未报告性能差值；Node gzip 不代表线上传输/GPU/FPS。未做 Ego/浏览器/实体设备验收。
+- [ ] 交付边界：本地全量检查已通过；尚未提交/推送。未部署、操作 Worker/D1/生产数据/Cloudflare、合并 main、触碰 B lane/subhub-worker、执行错误 `0005_auth_rate_limit.sql`，或修改两条受保护 TODO。按用户授权，提交后 origin/alt 各推一次；核实远端 SHA 与干净工作区后更新 STATUS 并停止等评审。
+
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.
 - [x] Final full engineering check: 404/404 Node tests, Worker/Functions/frontend types, production build, 57 resource references (missing/orphaned 0), all unchanged performance budgets pass. The initial check found a typed ear-metadata cast error after passing tests; explicitly initialized metadata fixes it. Final log: `output/cartoon-cat-20261212/check-final.log`. Branch-only commit/push follows this record; no browser acceptance is implied.

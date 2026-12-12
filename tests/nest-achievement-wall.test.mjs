@@ -96,6 +96,30 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
   }
 })
 
+test('pending-goal disclosures show read-only completion for each relevant v1 condition', async () => {
+  const state = [interact('cat'), interact('tea'), { type: 'game-won', game: 'memory' }].reduce(apply, empty())
+  const before = structuredClone(state)
+  const wall = mountWall(state)
+  try {
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assert.equal(wall.findAll('details').length, 4)
+    assert.equal(wall.findAll('summary').length, 4)
+    assert.match(wall.text(), /以下六种物件任选四种，不必全部完成/)
+    for (const label of ['与麦麦实际互动', '与茶杯实际互动', '与窗帘实际互动', '与壁炉实际互动', '与挂画实际互动', '与毛线球实际互动']) {
+      assert.match(wall.text(), new RegExp(label))
+    }
+    assert.match(wall.text(), /完整赢得一局记忆配对/)
+    assert.match(wall.text(), /成功生成一张非空场景照片/)
+    assert.equal(wall.text().match(/已有完成记录/g)?.length, 6)
+    assert.equal(wall.text().match(/尚无完成记录/g)?.length, 10)
+    assert.doesNotMatch(wall.text(), /完成进度|获得奖励|解锁奖励/)
+    assert.deepEqual(state, before)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
 test('wall derives earned monochrome cards only from existing achievement badges', async () => {
   const wall = mountWall()
   try {
