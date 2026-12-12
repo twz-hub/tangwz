@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageNav from '@/components/PageNav.vue'
-import Lightbox from '@/components/Lightbox.vue'
+const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/YearbookSlideshow.vue'))
 

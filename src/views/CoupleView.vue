@@ -17,6 +17,14 @@ import {
   buildDateDisplays,
   formatChineseDate,
 } from '@/lib/coupleCountdown'
+import {
+  collectAlbumPhotos,
+  filterAlbumPhotos,
+  formatAlbumDate,
+  type AlbumAuthorFilter,
+  type AlbumPhoto,
+} from '@/lib/coupleAlbum'
+import type { LightboxCaption } from '@/components/Lightbox.vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -276,49 +284,41 @@ const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
 const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
 
 // ---------- Couple 相册（聚合动态中的照片）----------
-interface AlbumPhoto {
-  src: string
-  momentId: number
-  author: string
-  content: string
-  createdAt: number
-}
+const albumAuthorFilter = ref<AlbumAuthorFilter>('all')
 
-const albumAuthorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
+const allAlbumPhotos = computed<AlbumPhoto[]>(() => collectAlbumPhotos(moments.value))
 
-const allAlbumPhotos = computed<AlbumPhoto[]>(() => {
-  const list: AlbumPhoto[] = []
-  for (const moment of moments.value) {
-    if (!moment.images?.length) continue
-    for (const src of moment.images) {
-      list.push({
-        src,
-        momentId: moment.id,
-        author: moment.author,
-        content: moment.content,
-        createdAt: moment.created_at,
-      })
-    }
-  }
-  return list
-})
-
-const visibleAlbumPhotos = computed<AlbumPhoto[]>(() => {
-  if (albumAuthorFilter.value === 'all') return allAlbumPhotos.value
-  return allAlbumPhotos.value.filter((photo) => photo.author.toLowerCase() === albumAuthorFilter.value)
-})
+const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
+  filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
+)
 
 function openAlbumLightbox(index: number): void {
-  const images = visibleAlbumPhotos.value.map((p) => p.src)
-  if (!images.length) return
-  openLightbox(images, index)
+  const photos = visibleAlbumPhotos.value
+  if (!photos.length) return
+  const images = photos.map((p) => p.src)
+  const captions: LightboxCaption[] = photos.map((p) => ({
+    text: p.content,
+    author: p.author,
+    date: formatAlbumDate(p.createdAt),
+  }))
+  openLightbox(images, index, captions, true)
 }
 
 // ---------- 图片查看器 ----------
-const lightbox = ref<{ images: string[]; index: number } | null>(null)
+const lightbox = ref<{
+  images: string[]
+  index: number
+  captions?: LightboxCaption[]
+  thumbnails?: boolean
+} | null>(null)
 
-function openLightbox(images: string[], index: number): void {
-  lightbox.value = { images, index }
+function openLightbox(
+  images: string[],
+  index: number,
+  captions?: LightboxCaption[],
+  thumbnails = false,
+): void {
+  lightbox.value = { images, index, captions, thumbnails }
 }
 
 function timeAgo(ts: number): string {
@@ -589,6 +589,8 @@ function timeAgo(ts: number): string {
         v-if="lightbox"
         :images="lightbox.images"
         :index="lightbox.index"
+        :captions="lightbox.captions"
+        :thumbnails="lightbox.thumbnails"
         @close="lightbox = null"
       />
 

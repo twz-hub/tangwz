@@ -133,6 +133,7 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
     '@/router': {}, '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
+    '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0 },
     '@/lib/api': {
       fetchGuestbook: async () => { calls.push('guestbook'); return [] },
       fetchSiteSettings: () => { calls.push('settings'); return settingsRequest.promise },
@@ -175,6 +176,7 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
     vue: { ...vue, onMounted() {}, onUnmounted() {} },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
+    '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0 },
     '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/lib/api': { fetchGuestbook: async () => [], postGuestbook: async (_nick, text) => posts.push(text) },
   }

@@ -13,6 +13,10 @@ import {
   type TodoQuadrantKey,
 } from '@/lib/todoQuadrants'
 import {
+  buildWeeklyReport,
+  formatWeeklyReportMarkdown,
+} from '@/lib/todosWeeklyReport'
+import {
   coupleCheckAuth,
   coupleCreateTodo,
   coupleDeleteTodo,
@@ -222,6 +226,40 @@ const viewMode = ref<'list' | 'quadrant'>(
 function setViewMode(mode: 'list' | 'quadrant'): void {
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
+}
+
+const showWeeklyReport = ref(false)
+const weeklyOffset = ref(0)
+const weeklyCopied = ref(false)
+let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
+
+const weeklyReport = computed(() =>
+  buildWeeklyReport(todos.value, {
+    referenceDate: nowMs.value,
+    weekOffset: weeklyOffset.value,
+    getTags: getTodoTags,
+  }),
+)
+
+const weeklyTitle = computed(() => {
+  if (weeklyOffset.value === 0) return '本周周报'
+  if (weeklyOffset.value === -1) return '上周周报'
+  if (weeklyOffset.value === 1) return '下周周报'
+  return '周报'
+})
+
+async function copyWeeklyMarkdown(): Promise<void> {
+  const md = formatWeeklyReportMarkdown(weeklyReport.value, authorName)
+  try {
+    await navigator.clipboard.writeText(md)
+    weeklyCopied.value = true
+    if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
+    weeklyCopyTimer = setTimeout(() => {
+      weeklyCopied.value = false
+    }, 2000)
+  } catch {
+    weeklyCopied.value = false
+  }
 }
 
 function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
@@ -978,7 +1016,77 @@ function authorName(key: string): string {
               >
                 四象限
               </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="showWeeklyReport"
+                @click="showWeeklyReport = !showWeeklyReport"
+              >
+                周报
+              </button>
             </div>
+          </div>
+        </section>
+
+        <!-- 周报 -->
+        <section v-if="showWeeklyReport" class="weekly-report glass enter" style="--d: 0.14s" aria-label="待办周报">
+          <div class="weekly-head">
+            <div class="weekly-title-group">
+              <strong class="weekly-title">{{ weeklyTitle }}</strong>
+              <span class="weekly-range">{{ weeklyReport.label }}</span>
+            </div>
+            <div class="weekly-actions">
+              <button class="filter-pill" type="button" @click="weeklyOffset -= 1">上周</button>
+              <button
+                class="filter-pill"
+                type="button"
+                :disabled="weeklyOffset === 0"
+                @click="weeklyOffset = 0"
+              >
+                本周
+              </button>
+              <button class="filter-pill" type="button" @click="weeklyOffset += 1">下周</button>
+              <button class="filter-pill weekly-copy" type="button" @click="copyWeeklyMarkdown">
+                {{ weeklyCopied ? '已复制' : '复制周报 Markdown' }}
+              </button>
+            </div>
+          </div>
+          <div class="weekly-stats">
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.addedCount }}</span>
+              <span class="weekly-stat-label">新增</span>
+            </div>
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.completedCount }}</span>
+              <span class="weekly-stat-label">已完成</span>
+            </div>
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.completionRate }}%</span>
+              <span class="weekly-stat-label">完成率</span>
+            </div>
+          </div>
+          <div v-if="weeklyReport.byAuthor.length || weeklyReport.byTag.length" class="weekly-breakdowns">
+            <div v-if="weeklyReport.byAuthor.length" class="weekly-chips">
+              <span class="weekly-sub">成员</span>
+              <span v-for="item in weeklyReport.byAuthor" :key="item.author" class="todo-tag">
+                {{ authorName(item.author) }} {{ item.completed }}/{{ item.total }}
+              </span>
+            </div>
+            <div v-if="weeklyReport.byTag.length" class="weekly-chips">
+              <span class="weekly-sub">标签</span>
+              <span v-for="item in weeklyReport.byTag" :key="item.tag" class="todo-tag">
+                #{{ item.tag }} {{ item.completed }}/{{ item.total }}
+              </span>
+            </div>
+          </div>
+          <div class="weekly-highlights">
+            <span class="weekly-sub">完成亮点</span>
+            <ul v-if="weeklyReport.highlights.length" class="weekly-list">
+              <li v-for="item in weeklyReport.highlights" :key="item.id">
+                {{ item.content }} · {{ authorName(item.author) }}
+              </li>
+            </ul>
+            <p v-else class="weekly-empty">本周暂无已完成事项</p>
           </div>
         </section>
 
@@ -1992,5 +2100,79 @@ function authorName(key: string): string {
   .tag-editor {
     padding-left: 0;
   }
+}
+
+.weekly-report {
+  padding: 16px 18px;
+  display: grid;
+  gap: 12px;
+}
+
+.weekly-head,
+.weekly-actions,
+.weekly-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.weekly-head {
+  justify-content: space-between;
+}
+
+.weekly-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.weekly-range,
+.weekly-sub,
+.weekly-empty {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.weekly-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.weekly-stat {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weekly-stat-num {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.weekly-stat-label {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.weekly-breakdowns {
+  display: grid;
+  gap: 6px;
+}
+
+.weekly-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}
+
+.weekly-copy {
+  border-color: rgba(236, 72, 153, 0.45);
 }
 </style>

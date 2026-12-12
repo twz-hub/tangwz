@@ -12,6 +12,7 @@ import {
   type GuestbookReactionEntry as ReactionEntry,
   type GuestbookReactionMap as ReactionMap,
 } from '@/lib/guestbook-hot'
+import { getRepliesFor, groupGuestbookReplies } from '@/lib/guestbook-replies'
 import { safeStorage } from '@/utils'
 
 const AVATAR_TONES = [
@@ -163,10 +164,30 @@ function clearAllFilters(): void {
   filterMode.value = 'all'
 }
 
+const groupedMessages = computed(() => groupGuestbookReplies(messages.value))
+const expandedThreads = ref<Record<number, boolean>>({})
+
+function repliesFor(id: number): GuestbookMessage[] {
+  return getRepliesFor(groupedMessages.value.repliesByParent, id)
+}
+
+function visibleReplies(id: number): GuestbookMessage[] {
+  const list = repliesFor(id)
+  if (list.length <= 2 || expandedThreads.value[id]) return list
+  return list.slice(0, 2)
+}
+
+function toggleThread(id: number): void {
+  expandedThreads.value = {
+    ...expandedThreads.value,
+    [id]: !expandedThreads.value[id],
+  }
+}
+
 const filteredMessages = computed(() => {
   const q = filterQuery.value.trim().toLowerCase()
   const author = selectedAuthor.value
-  let base = messages.value
+  let base = groupedMessages.value.topLevel
   if (author) {
     base = base.filter((m) => (m.nickname.trim() || '匿名') === author)
   }
@@ -197,12 +218,22 @@ const hotMessages = computed(() =>
   }),
 )
 
-function replyTo(nick: string): void {
-  const mention = `@${nick.trim() || '匿名'} `
-  if (!content.value.startsWith(mention)) {
-    content.value = `${mention}${content.value}`.slice(0, 500)
+const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
+
+function replyTo(message: GuestbookMessage, isNested = false): void {
+  const nick = message.nickname.trim() || '匿名'
+  replyTarget.value = { id: message.id, nickname: nick, content: message.content }
+  if (isNested) {
+    const mention = `@${nick} `
+    if (!content.value.startsWith(mention)) {
+      content.value = `${mention}${content.value}`.slice(0, 500)
+    }
   }
   composerInput.value?.focus()
+}
+
+function cancelReply(): void {
+  replyTarget.value = null
 }
 
 function savedNickname(): string {
@@ -282,12 +313,14 @@ async function submit(): Promise<void> {
   composerError.value = ''
   const submittedContent = content.value
   const submittedNickname = nickname.value.trim()
+  const submittedParentId = replyTarget.value?.id ?? null
   const previousIds = new Set(messages.value.map((message) => message.id))
   try {
-    await postGuestbook(submittedNickname, submittedContent)
+    await postGuestbook(submittedNickname, submittedContent, submittedParentId)
     if (disposed) return
     if (content.value === submittedContent) content.value = ''
-    composerSuccess.value = '留言已发布'
+    replyTarget.value = null
+    composerSuccess.value = submittedParentId ? '回复已发布' : '留言已发布'
     safeStorage.set('tangwz:gb-nick', submittedNickname)
     if (await loadMessages()) {
       freshId.value = messages.value.find((message) =>
@@ -329,11 +362,15 @@ function timeAgo(ts: number): string {
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
         <div class="field-heading">
-          <label for="guestbook-message">留言内容</label>
+          <label for="guestbook-message">{{ replyTarget ? `回复 @${replyTarget.nickname}` : '留言内容' }}</label>
           <span class="heading-meta">
             <span class="hint">Ctrl / ⌘ + Enter 发布</span>
             <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/500</span>
           </span>
+        </div>
+        <div v-if="replyTarget" class="reply-banner" role="status">
+          <span class="reply-banner-text">正在回复 <strong>@{{ replyTarget.nickname }}</strong>：{{ replyTarget.content }}</span>
+          <button class="reply-banner-cancel" type="button" @click="cancelReply">取消回复</button>
         </div>
         <textarea
           ref="composerInput"
@@ -554,7 +591,7 @@ function timeAgo(ts: number): string {
                     class="reply-btn"
                     type="button"
                     :aria-label="`回复 ${item.message.nickname}`"
-                    @click="replyTo(item.message.nickname)"
+                    @click="replyTo(item.message)"
                   >
                     回复
                   </button>
@@ -619,7 +656,7 @@ function timeAgo(ts: number): string {
                     class="reply-btn"
                     type="button"
                     :aria-label="`回复 ${message.nickname}`"
-                    @click="replyTo(message.nickname)"
+                    @click="replyTo(message)"
                   >
                     回复
                   </button>
@@ -641,6 +678,35 @@ function timeAgo(ts: number): string {
                   <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
                     {{ getReaction(message.id, emoji).count }}
                   </span>
+                </button>
+              </div>
+              <div v-if="repliesFor(message.id).length > 0" class="reply-thread">
+                <ul class="reply-list">
+                  <li v-for="reply in visibleReplies(message.id)" :key="reply.id" class="reply-item">
+                    <div class="reply-head">
+                      <span class="reply-author">{{ reply.nickname }}</span>
+                      <span class="reply-meta">
+                        <span class="message-time">{{ timeAgo(reply.created_at) }}</span>
+                        <button
+                          class="reply-btn"
+                          type="button"
+                          :aria-label="`回复 ${reply.nickname}`"
+                          @click="replyTo(reply, true)"
+                        >
+                          回复
+                        </button>
+                      </span>
+                    </div>
+                    <p class="reply-content">{{ reply.content }}</p>
+                  </li>
+                </ul>
+                <button
+                  v-if="repliesFor(message.id).length > 2"
+                  class="reply-toggle"
+                  type="button"
+                  @click="toggleThread(message.id)"
+                >
+                  {{ expandedThreads[message.id] ? '收起回复' : `展开全部 ${repliesFor(message.id).length} 条回复` }}
                 </button>
               </div>
             </li>
@@ -677,7 +743,7 @@ function timeAgo(ts: number): string {
                   class="reply-btn"
                   type="button"
                   :aria-label="`回复 ${message.nickname}`"
-                  @click="replyTo(message.nickname)"
+                  @click="replyTo(message)"
                 >
                   回复
                 </button>
@@ -699,6 +765,35 @@ function timeAgo(ts: number): string {
                 <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
                   {{ getReaction(message.id, emoji).count }}
                 </span>
+              </button>
+            </div>
+            <div v-if="repliesFor(message.id).length > 0" class="reply-thread">
+              <ul class="reply-list">
+                <li v-for="reply in visibleReplies(message.id)" :key="reply.id" class="reply-item">
+                  <div class="reply-head">
+                    <span class="reply-author">{{ reply.nickname }}</span>
+                    <span class="reply-meta">
+                      <span class="message-time">{{ timeAgo(reply.created_at) }}</span>
+                      <button
+                        class="reply-btn"
+                        type="button"
+                        :aria-label="`回复 ${reply.nickname}`"
+                        @click="replyTo(reply, true)"
+                      >
+                        回复
+                      </button>
+                    </span>
+                  </div>
+                  <p class="reply-content">{{ reply.content }}</p>
+                </li>
+              </ul>
+              <button
+                v-if="repliesFor(message.id).length > 2"
+                class="reply-toggle"
+                type="button"
+                @click="toggleThread(message.id)"
+              >
+                {{ expandedThreads[message.id] ? '收起回复' : `展开全部 ${repliesFor(message.id).length} 条回复` }}
               </button>
             </div>
           </li>
@@ -1216,6 +1311,90 @@ textarea.field { resize: vertical; line-height: 1.7; }
   color: var(--muted);
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.reply-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  font-size: 12px;
+}
+
+.reply-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.reply-banner-cancel,
+.reply-toggle {
+  border: 0;
+  background: transparent;
+  color: #a5b4fc;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.reply-thread {
+  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.reply-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reply-item {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.reply-author {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reply-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply-content {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.reply-toggle {
+  margin-top: 6px;
 }
 
 </style>

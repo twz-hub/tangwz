@@ -5,7 +5,18 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
  * 全站图片查看器：暗色蒙层 + 居中大图，ESC/点蒙层关闭，多图可左右切换。
  * 用法：<Lightbox v-if="lb" :images="lb.images" :index="lb.index" @close="lb = null" />
  */
-const props = defineProps<{ images: string[]; index: number }>()
+export interface LightboxCaption {
+  text?: string
+  author?: string
+  date?: string
+}
+
+const props = defineProps<{
+  images: string[]
+  index: number
+  captions?: LightboxCaption[]
+  thumbnails?: boolean
+}>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const current = ref(0)
@@ -17,6 +28,11 @@ const imageAttempt = ref(0)
 const imageRevision = ref(0)
 const direction = ref(1)
 const imageSource = computed(() => props.images[current.value] ?? '')
+const currentCaption = computed(() => props.captions?.[current.value])
+const hasCaption = computed(() => {
+  const c = currentCaption.value
+  return Boolean(c && (c.text || c.author || c.date))
+})
 let previousFocus: HTMLElement | null = null
 let previousOverflow = ''
 let previousPadding = ''
@@ -50,6 +66,12 @@ function next(): void {
   if (props.images.length < 2) return
   direction.value = 1
   current.value = (current.value + 1) % props.images.length
+}
+
+function jumpTo(targetIndex: number): void {
+  if (targetIndex === current.value || targetIndex < 0 || targetIndex >= props.images.length) return
+  direction.value = targetIndex > current.value ? 1 : -1
+  current.value = targetIndex
 }
 
 function onImageLoad(event: Event): void {
@@ -227,7 +249,32 @@ onUnmounted(() => {
             <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
-        <span v-if="images.length > 1" class="lb-count" aria-live="polite">{{ current + 1 }} / {{ images.length }}</span>
+        <div v-if="hasCaption || (thumbnails && images.length > 1) || images.length > 1" class="lb-footer" @click.stop>
+          <div v-if="hasCaption" class="lb-caption">
+            <p v-if="currentCaption?.author || currentCaption?.date" class="lb-caption-meta">
+              <span v-if="currentCaption?.author">{{ currentCaption.author }}</span>
+              <span v-if="currentCaption?.author && currentCaption?.date" aria-hidden="true">·</span>
+              <span v-if="currentCaption?.date">{{ currentCaption.date }}</span>
+            </p>
+            <p v-if="currentCaption?.text" class="lb-caption-text">{{ currentCaption.text }}</p>
+          </div>
+          <div v-if="thumbnails && images.length > 1" class="lb-thumbs" role="tablist" aria-label="缩略图导航">
+            <button
+              v-for="(src, i) in images"
+              :key="i"
+              type="button"
+              role="tab"
+              class="lb-thumb"
+              :class="{ 'is-active': i === current }"
+              :aria-selected="i === current"
+              :aria-label="`切换到第 ${i + 1} 张`"
+              @click="jumpTo(i)"
+            >
+              <img :src="src" alt="" loading="lazy" />
+            </button>
+          </div>
+          <span v-if="images.length > 1" class="lb-count" aria-live="polite">{{ current + 1 }} / {{ images.length }}</span>
+        </div>
       </div>
     </Transition>
   </Teleport>
@@ -341,11 +388,85 @@ onUnmounted(() => {
   right: 22px;
 }
 
-.lb-count {
+.lb-footer {
   position: absolute;
-  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(90vw, 720px);
+  z-index: 2;
+}
+
+.lb-caption {
+  text-align: center;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.6);
+  color: var(--text-normal);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.lb-caption-meta {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.lb-caption-text {
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lb-thumbs {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px;
+  scrollbar-width: none;
+}
+
+.lb-thumbs::-webkit-scrollbar {
+  display: none;
+}
+
+.lb-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.18s, border-color 0.18s;
+}
+
+.lb-thumb.is-active {
+  opacity: 1;
+  border-color: #f472b6;
+}
+
+.lb-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lb-count {
   font-size: 13px;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
@@ -448,8 +569,8 @@ onUnmounted(() => {
     top: calc(16px + env(safe-area-inset-top, 0px));
   }
 
-  .lb-count {
-    bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+  .lb-footer {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
 }
 

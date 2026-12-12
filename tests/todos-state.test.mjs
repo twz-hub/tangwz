@@ -29,6 +29,10 @@ function setup(api = {}) {
       groupTodosByQuadrant: () => ({ q1: [], q2: [], q3: [], q4: [] }),
       isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
     },
+    '@/lib/todosWeeklyReport': {
+      buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
+      formatWeeklyReportMarkdown: () => '',
+    },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
   }
   vm.runInNewContext(script, {

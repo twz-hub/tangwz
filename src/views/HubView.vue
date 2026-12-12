@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import { fetchPosts } from '@/lib/api'
+import { buildRouteEntries, postsToSearchEntries, rankHubSearch, type HubSearchEntry } from '@/lib/hubSearch'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -42,48 +44,75 @@ const profiles = computed(() => [
   },
 ])
 const router = useRouter()
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const activeIndex = ref(0)
+const postEntries = ref<HubSearchEntry[]>([])
+const postsLoaded = ref(false)
+const postsLoading = ref(false)
+let postsAbort: AbortController | null = null
 
-interface HubSearchEntry {
-  title: string
-  subtitle: string
-  to: string
-  keywords: string[]
+async function ensurePostsLoaded(): Promise<void> {
+  if (postsLoaded.value || postsLoading.value) return
+  postsLoading.value = true
+  postsAbort = new AbortController()
+  try {
+    const { posts } = await fetchPosts(50, 0, postsAbort.signal)
+    postEntries.value = postsToSearchEntries(posts)
+    postsLoaded.value = true
+  } catch {
+    // 离线或 API 不可用时静默降级，仍可搜索站内入口
+  } finally {
+    postsLoading.value = false
+    postsAbort = null
+  }
 }
 
 const searchEntries = computed<HubSearchEntry[]>(() => [
-  { title: tangwzConfig.name, subtitle: '个人主页 · /tangwz', to: '/tangwz', keywords: ['tangwz', '主页', '个人主页'] },
-  { title: lixqConfig.name, subtitle: '个人主页 · /lixq', to: '/lixq', keywords: ['lixq', '主页', '个人主页'] },
-  { title: 'Blog', subtitle: '博客文章 · /blog', to: '/blog', keywords: ['blog', '博客', '文章', '随笔'] },
-  { title: '情侣空间', subtitle: '日常与纪念日 · /love', to: '/love', keywords: ['love', '情侣', '空间', 'couple', '动态'] },
-  { title: '一起出发', subtitle: '旅行计划 · /trips', to: '/trips', keywords: ['travel', 'trips', '旅行', '出发', '行程'] },
-  { title: '年度回忆册', subtitle: '年度记录 · /memories', to: '/memories', keywords: ['yearbook', 'memories', '回忆', '年度', '回忆册'] },
-  { title: '想做的事', subtitle: '共同清单 · /todos', to: '/todos', keywords: ['todos', 'todo', '想做的事', '待办', '清单'] },
-  { title: '留言板', subtitle: '访客留言 · /guestbook', to: '/guestbook', keywords: ['guestbook', '留言', '留言板'] },
-  { title: '关于', subtitle: '站点介绍 · /about', to: '/about', keywords: ['about', '关于', '介绍'] },
-  { title: '我们的小窝', subtitle: '三维小窝 · /nest', to: '/nest', keywords: ['nest', '小窝', '猫', '3d'] },
+  ...buildRouteEntries(tangwzConfig.name, lixqConfig.name),
+  ...postEntries.value,
 ])
 
-const filteredEntries = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return []
-  return searchEntries.value.filter((entry) =>
-    entry.title.toLowerCase().includes(q)
-    || entry.subtitle.toLowerCase().includes(q)
-    || entry.to.toLowerCase().includes(q)
-    || entry.keywords.some((kw) => kw.toLowerCase().includes(q)),
-  )
+const filteredEntries = computed(() => rankHubSearch(searchEntries.value, searchQuery.value))
+
+watch(searchQuery, (val) => {
+  if (val.trim()) void ensurePostsLoaded()
 })
 
 watch(filteredEntries, (list) => {
   if (activeIndex.value >= list.length) activeIndex.value = 0
 })
 
+function onGlobalKeydown(event: KeyboardEvent): void {
+  const isCmdK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
+  const target = event.target as HTMLElement | null
+  const isTyping =
+    target?.tagName === 'INPUT'
+    || target?.tagName === 'TEXTAREA'
+    || target?.tagName === 'SELECT'
+    || Boolean(target?.isContentEditable)
+  const isSlash = event.key === '/' && !isTyping && !event.ctrlKey && !event.metaKey && !event.altKey
+  if (isCmdK || isSlash) {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+    void ensurePostsLoaded()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  postsAbort?.abort()
+})
+
 function onSearchKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     searchQuery.value = ''
     activeIndex.value = 0
+    searchInputRef.value?.blur()
     return
   }
   const list = filteredEntries.value
@@ -186,15 +215,18 @@ function rollPicker(): void {
             <path d="m20 20-3.5-3.5" />
           </svg>
           <input
+            ref="searchInputRef"
             v-model="searchQuery"
             type="search"
             class="hub-search-input"
-            placeholder="搜索入口：Tangwz / Lixq / Blog / 情侣空间 / 旅行 / 回忆册 / 小窝…"
-            aria-label="搜索 Hub 入口"
+            placeholder="搜索入口或文章：Tangwz / Blog / 情侣空间 / 旅行 / 小窝…"
+            aria-label="搜索 Hub 入口与文章"
+            @focus="ensurePostsLoaded"
             @keydown="onSearchKeydown"
           />
+          <kbd v-if="!searchQuery" class="hub-search-kbd" aria-hidden="true">/ · ⌘K</kbd>
           <button
-            v-if="searchQuery"
+            v-else
             type="button"
             class="hub-search-clear"
             aria-label="清空搜索"
@@ -206,7 +238,7 @@ function rollPicker(): void {
         <div v-if="searchQuery.trim()" class="hub-search-results" role="listbox" aria-label="搜索结果">
           <RouterLink
             v-for="(entry, idx) in filteredEntries"
-            :key="entry.to"
+            :key="entry.id"
             class="hub-search-item glass-chip"
             :class="{ 'is-active': idx === activeIndex }"
             :to="entry.to"
@@ -214,7 +246,10 @@ function rollPicker(): void {
             :aria-selected="idx === activeIndex"
           >
             <div class="hub-search-copy">
-              <span class="hub-search-title">{{ entry.title }}</span>
+              <span class="hub-search-title">
+                <span class="hub-search-kind">{{ entry.kind === 'post' ? '文章' : '页面' }}</span>
+                <span>{{ entry.title }}</span>
+              </span>
               <span class="hub-search-sub">{{ entry.subtitle }}</span>
             </div>
             <span class="hub-search-go" aria-hidden="true">→</span>
@@ -881,6 +916,18 @@ function rollPicker(): void {
 .hub-search-input::placeholder {
   color: var(--muted);
 }
+.hub-search-kbd,
+.hub-search-kind {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.hub-search-kbd {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
 .hub-search-clear {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.06);
@@ -918,8 +965,15 @@ function rollPicker(): void {
   min-width: 0;
 }
 .hub-search-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
+}
+.hub-search-kind {
+  border-radius: 999px;
+  padding: 1px 6px;
 }
 .hub-search-sub {
   font-size: 11.5px;

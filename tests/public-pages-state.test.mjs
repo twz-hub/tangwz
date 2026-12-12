@@ -234,6 +234,7 @@ test('couple counts and quotes follow local calendar days through DST and skip a
       '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
       '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
       '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': {},
+      '@/lib/coupleAlbum': { collectAlbumPhotos: () => [], filterAlbumPhotos: () => [], formatAlbumDate: () => '' },
       '@/lib/coupleCountdown': {
         calendarDay: (v) => { const d = typeof v === 'string' ? v.split('-').map(Number) : [v.getFullYear(), v.getMonth() + 1, v.getDate()]; return Math.floor(Date.UTC(d[0], d[1] - 1, d[2]) / 86400000) },
         computeYearMonthDayBreakdown: () => ({ years: 0, months: 0, days: 0 }),
