@@ -33,7 +33,7 @@ export interface PlaceSummary extends Omit<PlaceInput, 'photos'> {
 export interface Place extends PlaceSummary { photos: JournalPhoto[] }
 export interface ArchiveTripInput { version: number; book: 'diary' | 'album'; content: string; photos: JournalPhoto[] }
 
-const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
+const API_BASE = (import.meta.env?.VITE_API_BASE ?? '').replace(/\/+$/, '')
 function request<T>(token: string, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   return fetchJson<T>(`${API_BASE}/api/couple${path}`, 15_000, {
     method, signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
@@ -77,4 +77,17 @@ export async function updatePlace(token: string, id: number, input: PlaceInput, 
 }
 export async function deletePlace(token: string, id: number, version: number, signal?: AbortSignal): Promise<void> {
   await request(token, `/places/${id}`, 'DELETE', { version }, signal)
+}
+
+export function buildTravelShareText(trip: Trip, names: [string, string]): string {
+  const done = trip.checklist.filter((item) => item.done).length
+  const total = trip.checklist.length
+  const statusLabel = trip.status === 'completed' ? '已完成' : '规划中'
+  const lines = [
+    `✈️ ${trip.title} · ${trip.destination}`,
+    `👫 ${names[0]} & ${names[1]}`,
+    `📅 ${trip.start_date} ~ ${trip.end_date}（${statusLabel}）`,
+    `📝 行程 ${trip.itinerary.length} 项 · 准备清单 ${done}/${total}`,
+  ]
+  return lines.join('\n')
 }

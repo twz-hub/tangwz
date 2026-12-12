@@ -18,7 +18,7 @@ import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import {
   listTrips, createTrip, updateTrip, deleteTrip, importTripTodo, archiveTripJournal,
-  listPlaces, getPlace, createPlace, updatePlace, deletePlace,
+  listPlaces, getPlace, createPlace, updatePlace, deletePlace, buildTravelShareText,
   type Trip, type TripInput, type Place, type PlaceInput, type PlaceSummary,
 } from '@/lib/couple-travel'
 import { buildTravelStorySlides, type TravelStorySlide } from '@/lib/travel-story'
@@ -57,6 +57,7 @@ const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
 const posterOpen = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
+const shareCardOpen = ref(false)
 const placesYear = ref('all')
 const placesCity = ref('all')
 const dragTarget = ref<'place' | 'archive' | null>(null)
@@ -599,6 +600,23 @@ function downloadPoster(): void {
   link.href = canvas.toDataURL('image/png')
   link.click()
 }
+function openShareCard(): void {
+  if (!selectedTrip.value) return
+  shareCardOpen.value = true
+}
+function closeShareCard(): void {
+  shareCardOpen.value = false
+}
+async function copyShareCard(): Promise<void> {
+  if (!selectedTrip.value) return
+  const text = buildTravelShareText(selectedTrip.value, [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'])
+  try {
+    await navigator.clipboard.writeText(text)
+    notice.value = '已复制旅行分享卡文案'
+  } catch {
+    error.value = '复制失败，请手动选择复制'
+  }
+}
 function cancelEditing(): void {
   if (working.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
@@ -654,7 +672,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <div v-else class="travel-workspace">
             <aside class="travel-index" aria-label="行程列表"><button v-for="trip in trips" :key="trip.id" type="button" class="travel-index-item" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="chooseTrip(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button><p v-if="!trips.length && !loading" class="travel-state">还没有行程。</p><button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button></aside>
             <article v-if="selectedTrip" class="travel-detail">
-              <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
+              <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="openShareCard">分享卡</button><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
               <div class="travel-overview">
                 <span v-if="tripDays(selectedTrip)" class="travel-chip">共 {{ tripDays(selectedTrip) }} 天</span>
                 <span class="travel-chip">{{ sortedItinerary.length }} 站安排</span>
@@ -704,6 +722,28 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
         <footer class="travel-poster-foot">
           <button class="travel-link" type="button" @click="closePoster">关闭</button>
           <button class="travel-primary" type="button" @click="downloadPoster">下载 PNG</button>
+        </footer>
+      </div>
+    </div>
+    <div v-if="shareCardOpen && selectedTrip" class="travel-poster-backdrop" role="dialog" aria-modal="true" aria-label="旅行分享卡" @click.self="closeShareCard" @keydown.esc="closeShareCard">
+      <div class="travel-poster-modal travel-share-modal">
+        <header class="travel-poster-head">
+          <h3>旅行分享卡</h3>
+          <button class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+        </header>
+        <div class="travel-share-card">
+          <p class="travel-share-couple">{{ profile?.name1 || 'Tangwz' }} &amp; {{ profile?.name2 || 'Lixq' }}</p>
+          <h4>{{ selectedTrip.title }}</h4>
+          <p class="travel-share-meta">{{ selectedTrip.destination }} · {{ selectedTrip.start_date }} ~ {{ selectedTrip.end_date }}</p>
+          <div class="travel-share-stats">
+            <span>{{ selectedTrip.status === 'completed' ? '已完成' : '规划中' }}</span>
+            <span>行程 {{ selectedTrip.itinerary.length }} 项</span>
+            <span>准备 {{ checklistStats.done }}/{{ checklistStats.total }}</span>
+          </div>
+        </div>
+        <footer class="travel-poster-foot">
+          <button class="travel-link" type="button" @click="closeShareCard">关闭</button>
+          <button class="travel-primary" type="button" @click="copyShareCard">复制分享文案</button>
         </footer>
       </div>
     </div>

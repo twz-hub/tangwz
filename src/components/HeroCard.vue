@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 
-const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
+import Lightbox from '@/components/Lightbox.vue'
 import SocialLinks from '@/components/SocialLinks.vue'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'

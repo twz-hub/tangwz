@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
-import { fetchPosts } from '@/lib/api'
-import { buildRouteEntries, postsToSearchEntries, rankHubSearch, type HubSearchEntry } from '@/lib/hubSearch'
+
+const HubCommandBar = defineAsyncComponent(() => import('@/components/HubCommandBar.vue'))
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -43,102 +42,6 @@ const profiles = computed(() => [
     url: '/lixq',
   },
 ])
-const router = useRouter()
-const searchInputRef = ref<HTMLInputElement | null>(null)
-const searchQuery = ref('')
-const activeIndex = ref(0)
-const postEntries = ref<HubSearchEntry[]>([])
-const postsLoaded = ref(false)
-const postsLoading = ref(false)
-let postsAbort: AbortController | null = null
-
-async function ensurePostsLoaded(): Promise<void> {
-  if (postsLoaded.value || postsLoading.value) return
-  postsLoading.value = true
-  postsAbort = new AbortController()
-  try {
-    const { posts } = await fetchPosts(50, 0, postsAbort.signal)
-    postEntries.value = postsToSearchEntries(posts)
-    postsLoaded.value = true
-  } catch {
-    // 离线或 API 不可用时静默降级，仍可搜索站内入口
-  } finally {
-    postsLoading.value = false
-    postsAbort = null
-  }
-}
-
-const searchEntries = computed<HubSearchEntry[]>(() => [
-  ...buildRouteEntries(tangwzConfig.name, lixqConfig.name),
-  ...postEntries.value,
-])
-
-const filteredEntries = computed(() => rankHubSearch(searchEntries.value, searchQuery.value))
-
-watch(searchQuery, (val) => {
-  if (val.trim()) void ensurePostsLoaded()
-})
-
-watch(filteredEntries, (list) => {
-  if (activeIndex.value >= list.length) activeIndex.value = 0
-})
-
-function onGlobalKeydown(event: KeyboardEvent): void {
-  const isCmdK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
-  const target = event.target as HTMLElement | null
-  const isTyping =
-    target?.tagName === 'INPUT'
-    || target?.tagName === 'TEXTAREA'
-    || target?.tagName === 'SELECT'
-    || Boolean(target?.isContentEditable)
-  const isSlash = event.key === '/' && !isTyping && !event.ctrlKey && !event.metaKey && !event.altKey
-  if (isCmdK || isSlash) {
-    event.preventDefault()
-    searchInputRef.value?.focus()
-    void ensurePostsLoaded()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', onGlobalKeydown)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onGlobalKeydown)
-  postsAbort?.abort()
-})
-
-function onSearchKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    searchQuery.value = ''
-    activeIndex.value = 0
-    searchInputRef.value?.blur()
-    return
-  }
-  const list = filteredEntries.value
-  if (list.length === 0) return
-  if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    activeIndex.value = (activeIndex.value + 1) % list.length
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    activeIndex.value = (activeIndex.value - 1 + list.length) % list.length
-  } else if (event.key === 'Enter') {
-    event.preventDefault()
-    const target = list[activeIndex.value] ?? list[0]
-    if (target) void router.push(target.to)
-  }
-}
-
-const toolOpen = ref(false)
-const pickerOptions = ['火锅', '烤肉', '日料', '轻食', '家常菜', '面条', '奶茶散步']
-const pickerResult = ref('')
-const quickNote = ref('')
-
-function rollPicker(): void {
-  const idx = Math.floor(Math.random() * pickerOptions.length)
-  pickerResult.value = pickerOptions[idx] ?? pickerOptions[0]
-}
 
 const HUB_QUOTES = [
   '把普通的日子过得闪闪发光',
@@ -287,76 +190,7 @@ onBeforeUnmount(() => {
         </RouterLink>
       </nav>
 
-      <section class="hub-search glass enter" style="--d: 0.62s" aria-label="Hub 搜索">
-        <div class="hub-search-bar">
-          <svg class="hub-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            ref="searchInputRef"
-            v-model="searchQuery"
-            type="search"
-            class="hub-search-input"
-            placeholder="搜索入口或文章：Tangwz / Blog / 情侣空间 / 旅行 / 小窝…"
-            aria-label="搜索 Hub 入口与文章"
-            @focus="ensurePostsLoaded"
-            @keydown="onSearchKeydown"
-          />
-          <kbd v-if="!searchQuery" class="hub-search-kbd" aria-hidden="true">/ · ⌘K</kbd>
-          <button
-            v-else
-            type="button"
-            class="hub-search-clear"
-            aria-label="清空搜索"
-            @click="searchQuery = ''"
-          >
-            清空
-          </button>
-        </div>
-        <div v-if="searchQuery.trim()" class="hub-search-results" role="listbox" aria-label="搜索结果">
-          <RouterLink
-            v-for="(entry, idx) in filteredEntries"
-            :key="entry.id"
-            class="hub-search-item glass-chip"
-            :class="{ 'is-active': idx === activeIndex }"
-            :to="entry.to"
-            role="option"
-            :aria-selected="idx === activeIndex"
-          >
-            <div class="hub-search-copy">
-              <span class="hub-search-title">
-                <span class="hub-search-kind">{{ entry.kind === 'post' ? '文章' : '页面' }}</span>
-                <span>{{ entry.title }}</span>
-              </span>
-              <span class="hub-search-sub">{{ entry.subtitle }}</span>
-            </div>
-            <span class="hub-search-go" aria-hidden="true">→</span>
-          </RouterLink>
-          <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口</p>
-        </div>
-      </section>
-      <section class="hub-tools glass" aria-label="小工具集">
-        <div class="hub-tools-head">
-          <span>小工具集</span>
-          <button type="button" class="hub-tool-toggle" :aria-expanded="toolOpen" @click="toolOpen = !toolOpen">
-            {{ toolOpen ? '收起' : '展开' }}
-          </button>
-        </div>
-        <div v-if="toolOpen" class="hub-tools-body">
-          <div class="hub-tool-card glass-chip">
-            <span class="hub-tool-title">今天吃什么</span>
-            <div class="hub-tool-row">
-              <button type="button" class="hub-tool-btn" @click="rollPicker">随机抽一个</button>
-              <strong v-if="pickerResult">{{ pickerResult }}</strong>
-            </div>
-          </div>
-          <div class="hub-tool-card glass-chip">
-            <span class="hub-tool-title">字数速算（{{ quickNote.length }} 字）</span>
-            <input v-model="quickNote" type="text" class="hub-tool-input" placeholder="粘贴或输入文本统计字数…" aria-label="字数统计输入框" />
-          </div>
-        </div>
-      </section>
+      <HubCommandBar />
     </main>
   </div>
 </template>
@@ -958,174 +792,11 @@ onBeforeUnmount(() => {
     animation: none;
   }
 }
-.profile-card:focus-visible,
-.heart:focus-visible,
-.quick-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.quick-link {
-  min-height: 44px;
-}
-.hub-search {
-  margin-top: 16px;
-  padding: 10px 14px;
-  border-radius: 18px;
-}
-.hub-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.hub-search-icon {
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.hub-search-input {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: none;
-  color: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-}
-.hub-search-input::placeholder {
-  color: var(--muted);
-}
-.hub-search-kbd,
-.hub-search-kind {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: var(--muted);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-.hub-search-kbd {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 6px;
-  padding: 2px 7px;
-}
-.hub-search-clear {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  border-radius: 8px;
-  padding: 3px 9px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.hub-search-results {
-  margin-top: 10px;
-  display: grid;
-  gap: 6px;
-}
-.hub-search-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  text-decoration: none;
-  color: inherit;
-  transition: transform 0.18s var(--ease-spring), border-color 0.18s ease;
-}
-.hub-search-item:hover,
-.hub-search-item.is-active {
-  border-color: rgba(255, 255, 255, 0.28);
-  transform: translateY(-1px);
-}
-.hub-search-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.hub-search-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-}
-.hub-search-kind {
-  border-radius: 999px;
-  padding: 1px 6px;
-}
-.hub-search-sub {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.hub-search-go {
-  color: var(--muted);
-  font-size: 13px;
-  flex-shrink: 0;
-}
-.hub-search-empty {
-  margin: 4px 2px 2px;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.hub-tools {
-  margin-top: 16px;
-  padding: 12px 16px;
-  border-radius: 18px;
-}
-.hub-tools-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  color: var(--muted);
-}
-.hub-tool-toggle,
-.hub-tool-btn {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.hub-tools-body {
-  margin-top: 10px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-}
-.hub-tool-card {
-  padding: 10px 12px;
-  border-radius: 12px;
-  display: grid;
-  gap: 8px;
-}
-.hub-tool-title {
-  font-size: 12px;
-  color: var(--muted);
-}
-.hub-tool-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.hub-tool-input {
-  width: 100%;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  color: inherit;
-  font-size: 12.5px;
-  padding: 6px 10px;
-}
 .hub-widgets {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  max-width: 100%;
 }
 .hub-widget {
   display: inline-flex;
@@ -1136,18 +807,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.82);
 }
-.hub-widget-btn {
-  cursor: pointer;
-  border: 0;
-  color: rgba(255, 255, 255, 0.82);
-  font: inherit;
-}
-.hub-widget-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #34d399;
-}
+.hub-widget-btn,
 .hub-pomo-btn,
 .hub-pomo-reset {
   background: none;
@@ -1155,11 +815,16 @@ onBeforeUnmount(() => {
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+.hub-pomo-btn,
+.hub-pomo-reset {
   padding: 0;
   font-variant-numeric: tabular-nums;
 }
-.hub-pomo-reset {
-  opacity: 0.7;
-  margin-left: 2px;
+.hub-widget-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
 }
 </style>

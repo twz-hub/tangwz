@@ -168,14 +168,9 @@ const allExpanded = computed(
 )
 
 function ensureValidMilestoneSelection() {
-  if (!filteredMilestones.value.some((m) => m.id === selectedMilestoneId.value)) {
-    const first = filteredMilestones.value[0]
-    if (first) {
-      selectedMilestoneId.value = first.id
-      const next = new Set(expandedMilestoneIds.value)
-      next.add(first.id)
-      expandedMilestoneIds.value = next
-    }
+  const list = filteredMilestones.value
+  if (!list.some((m) => m.id === selectedMilestoneId.value) && list[0]) {
+    selectMilestone(list[0].id)
   }
 }
 
@@ -191,27 +186,17 @@ function selectTimelinePeriod(period: string) {
 
 function selectMilestone(id: string) {
   selectedMilestoneId.value = id
-  const next = new Set(expandedMilestoneIds.value)
-  next.add(id)
-  expandedMilestoneIds.value = next
+  expandedMilestoneIds.value = new Set(expandedMilestoneIds.value).add(id)
 }
 
 function toggleMilestoneExpand(id: string) {
   const next = new Set(expandedMilestoneIds.value)
-  if (next.has(id)) {
-    next.delete(id)
-  } else {
-    next.add(id)
-  }
+  if (!next.delete(id)) next.add(id)
   expandedMilestoneIds.value = next
 }
 
 function toggleExpandAll() {
-  if (allExpanded.value) {
-    expandedMilestoneIds.value = new Set()
-  } else {
-    expandedMilestoneIds.value = new Set(filteredMilestones.value.map((m) => m.id))
-  }
+  expandedMilestoneIds.value = new Set(allExpanded.value ? [] : filteredMilestones.value.map((m) => m.id))
 }
 
 function stepMilestone(direction: 'prev' | 'next') {
@@ -231,55 +216,43 @@ interface VisitRecord {
   lastVisit: string
 }
 
-const VISIT_STORAGE_KEY = 'tangwz:about-visits'
-const SESSION_COUNT_KEY = 'tangwz:about-session-visits'
 const visitStats = ref<VisitRecord>({ totalVisits: 1, firstVisit: '', lastVisit: '' })
 const sessionVisits = ref(1)
 const remoteTotalVisits = ref<number | null>(null)
 
 function formatVisitTime(iso: string): string {
-  if (!iso) return '刚刚'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '刚刚'
-  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  const d = iso ? new Date(iso) : null
+  return !d || Number.isNaN(d.getTime())
+    ? '刚刚'
+    : d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 onMounted(() => {
   const nowIso = new Date().toISOString()
   try {
-    const raw = localStorage.getItem(VISIT_STORAGE_KEY)
-    const parsed = raw ? (JSON.parse(raw) as Partial<VisitRecord>) : null
+    const parsed = JSON.parse(localStorage.getItem('tangwz:about-visits') || '{}') as Partial<VisitRecord>
     const next: VisitRecord = {
-      totalVisits: (typeof parsed?.totalVisits === 'number' && parsed.totalVisits > 0 ? parsed.totalVisits : 0) + 1,
-      firstVisit: typeof parsed?.firstVisit === 'string' && parsed.firstVisit ? parsed.firstVisit : nowIso,
+      totalVisits: (parsed.totalVisits && parsed.totalVisits > 0 ? parsed.totalVisits : 0) + 1,
+      firstVisit: parsed.firstVisit || nowIso,
       lastVisit: nowIso,
     }
-    localStorage.setItem(VISIT_STORAGE_KEY, JSON.stringify(next))
+    localStorage.setItem('tangwz:about-visits', JSON.stringify(next))
     visitStats.value = next
-
-    const sRaw = sessionStorage.getItem(SESSION_COUNT_KEY)
-    const sCount = (sRaw ? Number.parseInt(sRaw, 10) || 0 : 0) + 1
-    sessionStorage.setItem(SESSION_COUNT_KEY, String(sCount))
+    const sCount = (Number.parseInt(sessionStorage.getItem('tangwz:about-session-visits') || '0', 10) || 0) + 1
+    sessionStorage.setItem('tangwz:about-session-visits', String(sCount))
     sessionVisits.value = sCount
   } catch {
     visitStats.value = { totalVisits: 1, firstVisit: nowIso, lastVisit: nowIso }
   }
-
-  const apiBase = (import.meta.env.VITE_API_BASE as string | undefined) || ''
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), 2500)
-  fetch(`${apiBase}/api/site/stats`, { signal: controller.signal })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((data: { totalVisits?: number; visits?: number } | null) => {
-      const count = data?.totalVisits ?? data?.visits
-      if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
-        remoteTotalVisits.value = count
-      }
+  fetch(`${(import.meta.env.VITE_API_BASE as string | undefined) || ''}/api/site/stats`, {
+    signal: AbortSignal.timeout(2500),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d: { totalVisits?: number; visits?: number } | null) => {
+      const c = d?.totalVisits ?? d?.visits
+      if (typeof c === 'number' && c >= 0) remoteTotalVisits.value = c
     })
-    .catch(() => {
-      // 端点不可用时静默降级为本地访客计数
-    })
-    .finally(() => window.clearTimeout(timer))
+    .catch(() => {})
 })
 </script>
 

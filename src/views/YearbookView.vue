@@ -572,6 +572,9 @@ function download(): void {
   downloadTimer = setTimeout(disposeDownload, 1000)
 }
 
+function printYearbook(): void {
+  window.print()
+}
 async function print(): Promise<void> {
   if (!previewHtml.value || printing.value) return
   const revision = previewRevision
@@ -773,6 +776,7 @@ onBeforeUnmount(() => {
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'timeline' }" :aria-pressed="viewMode === 'timeline'" @click="viewMode = 'timeline'">时间轴</button>
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'album' }" :aria-pressed="viewMode === 'album'" @click="viewMode = 'album'">相册模式</button>
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'report' }" :aria-pressed="viewMode === 'report'" @click="viewMode = 'report'">年度报告</button>
+              <button type="button" class="glass-chip yb-mode-btn yb-print-btn" @click="printYearbook">打印年鉴</button>
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
@@ -1067,6 +1071,23 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+@media print {
+  .yb-mode-toggle,
+  .yb-report-actions,
+  .yb-button,
+  .yb-icon-button,
+  .yearbook-print-frame {
+    display: none !important;
+  }
+  .yb-report,
+  .yb-album-card {
+    background: #fff !important;
+    color: #1f2937 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
 }
 </style>
 

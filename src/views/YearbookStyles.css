@@ -98,3 +98,28 @@ h1 { margin: 0; color: var(--text-strong); font: 600 30px/1.45 inherit; }
   .yearbook-unlock { margin-top: 10px; padding: 22px 18px; }.yearbook-fields { gap: 15px; }.year-input { flex-basis: 115px; }.title-input { flex-basis: 145px; }.yb-steps, .yearbook-sources, .yearbook-candidate { padding: 0 12px; }.yearbook-candidate label { grid-template-columns: 18px minmax(0, 1fr); gap: 7px 12px; }.yearbook-candidate time { grid-column: 2; grid-row: 1; padding: 0; }.candidate-copy { grid-column: 2; grid-row: 2; }.yearbook-candidate input { grid-row: 1 / 3; }
 }
 @media (prefers-reduced-motion: reduce) { .yearbook-page * { scroll-behavior: auto !important; transition: none !important; } }
+
+@media print {
+  @page { size: A4; margin: 16mm; }
+  .yearbook-page { background: #fff !important; color: #1f2937 !important; min-height: auto; padding: 0 !important; }
+  .yearbook-page .page-nav,
+  .yearbook-auth,
+  .yearbook-steps,
+  .yearbook-filters,
+  .yearbook-actions,
+  .yearbook-notice,
+  .yearbook-error,
+  .yearbook-print-frame,
+  .yb-mode-btn,
+  .yb-icon-button,
+  .yb-button { display: none !important; }
+  .yearbook-header,
+  .yearbook-panel,
+  .yb-report,
+  .yearbook-candidate { background: #fff !important; color: #1f2937 !important; border-color: #d1d5db !important; box-shadow: none !important; backdrop-filter: none !important; break-inside: avoid; }
+  .yearbook-page h1,
+  .yearbook-page h2,
+  .yearbook-page h3,
+  .yearbook-page p,
+  .yearbook-page span { color: #1f2937 !important; text-shadow: none !important; }
+}

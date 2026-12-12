@@ -600,12 +600,11 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
-.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; margin: 0; border-block: 1px solid #ffffff1a; }
+.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; border-block: 1px solid #ffffff1a; }
 .together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 60px; padding: 8px; color: var(--text-strong); }
 .together-links svg { grid-row: span 2; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .together-links small { grid-column: 2; color: var(--text-dim); font-size: 11px; }
 .together-links a:focus-visible { outline: 2px solid #79c8b6; outline-offset: 3px; }
-@media(max-width: 360px) { .together-links { gap: 8px; }.together-links a { column-gap: 8px; font-size: 13px; } }
 .love-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -613,51 +612,57 @@ function timeAgo(ts: number): string {
   z-index: 1;
   padding: 8vh 16px 5vh;
 }
-
+.container,
+.love-layout,
+.love-left,
+.love-right,
+.milestone-box,
+.moments,
+.dates,
+.wishes,
+.album,
+.moment-list,
+.date-list,
+.wish-list,
+.moment-images,
+.album-grid {
+  display: grid;
+}
 .container {
   width: min(1240px, 100%);
   margin: 0 auto;
-  display: grid;
   gap: 16px;
 }
-
 .love-layout {
-  display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   align-items: start;
   gap: 20px;
 }
-
 .love-left,
 .love-right {
-  display: grid;
   min-width: 0;
   gap: 16px;
-}
-
-.love-left {
   min-height: 760px;
+}
+.love-left {
   grid-template-rows: auto minmax(160px, 1fr) auto;
 }
-
 .love-right {
-  min-height: 760px;
-  /* Preserve the initial split without stretching dates as the feed grows. */
   grid-template-rows: minmax(248px, auto) minmax(496px, 1fr);
 }
-
 .love-card {
   padding: 42px 32px 36px;
   text-align: center;
 }
-
-.avatars {
+.avatars,
+.names,
+.days,
+.together-breakdown {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 28px;
 }
-
+.avatars { gap: 28px; }
 .avatar {
   position: relative;
   width: 92px;
@@ -670,29 +675,10 @@ function timeAgo(ts: number): string {
   font-weight: 700;
   color: #fff;
   background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
-  box-shadow:
-    0 0 0 4px rgba(255, 255, 255, 0.14),
-    0 10px 28px rgba(129, 140, 248, 0.45);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.14), 0 10px 28px rgba(129, 140, 248, 0.45);
 }
-
-.avatar img {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.avatar span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-
-.placeholder-heart {
-  color: rgba(255, 255, 255, 0.9);
-}
-
+.avatar img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.avatar span { position: absolute; inset: 0; display: grid; place-items: center; }
 .heart {
   display: grid;
   place-items: center;
@@ -700,60 +686,17 @@ function timeAgo(ts: number): string {
   filter: drop-shadow(0 0 14px rgba(244, 114, 182, 0.65));
   animation: heart-beat 1.6s ease-in-out infinite;
   cursor: pointer;
-  transition: filter 0.3s;
 }
-
-.heart:hover {
-  filter: drop-shadow(0 0 22px rgba(244, 114, 182, 0.9));
-}
-
 @keyframes heart-beat {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  25% {
-    transform: scale(1.22);
-  }
-  45% {
-    transform: scale(1.05);
-  }
-  65% {
-    transform: scale(1.18);
-  }
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.22); }
+  45% { transform: scale(1.05); }
+  65% { transform: scale(1.18); }
 }
-
-.names {
-  margin-top: 22px;
-  font-size: 19px;
-  color: var(--text-strong);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-}
-
-.amp {
-  color: var(--text-dim);
-  font-family: 'Pacifico', cursive;
-  font-size: 16px;
-}
-
-.days-label {
-  margin-top: 30px;
-  font-size: 13px;
-  color: var(--text-dim);
-  letter-spacing: 0.12em;
-}
-
-.days {
-  margin-top: 2px;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 8px;
-}
-
+.names { margin-top: 22px; font-size: 19px; color: var(--text-strong); gap: 12px; }
+.amp { color: var(--text-dim); font-family: 'Pacifico', cursive; font-size: 16px; }
+.days-label { margin-top: 30px; font-size: 13px; color: var(--text-dim); letter-spacing: 0.12em; }
+.days { margin-top: 2px; align-items: baseline; gap: 8px; }
 .days-number {
   font-size: 64px;
   font-weight: 700;
@@ -765,18 +708,11 @@ function timeAgo(ts: number): string {
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.45));
 }
-
-.days-unit {
-  font-size: 20px;
-  color: var(--text-normal);
-}
-
+.days-unit { font-size: 20px; color: var(--text-normal); }
 .together-breakdown {
   margin-top: 10px;
   display: inline-flex;
   flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
   gap: 6px;
   padding: 4px 12px;
   border-radius: 999px;
@@ -785,27 +721,19 @@ function timeAgo(ts: number): string {
   font-size: 12.5px;
   color: var(--text-normal);
 }
-
-.breakdown-sep {
+.breakdown-sep,
+.milestone,
+.moments-title,
+.empty,
+.moment-time,
+.date-info,
+.wish-done,
+.album-count {
   color: var(--text-dim);
 }
-
-.milestone-box {
-  margin-top: 16px;
-  display: grid;
-  gap: 8px;
-  justify-items: center;
-}
-
-.milestone {
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-.milestone-gap {
-  color: rgba(244, 114, 182, 0.75);
-}
-
+.milestone-box { margin-top: 16px; gap: 8px; justify-items: center; }
+.milestone { font-size: 13px; }
+.milestone-gap { color: rgba(244, 114, 182, 0.75); }
 .milestone-bar {
   width: min(320px, 100%);
   height: 5px;
@@ -813,14 +741,12 @@ function timeAgo(ts: number): string {
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
-
-.milestone-fill {
+.milestone-fill,
+.date-progress-fill {
+  display: block;
   height: 100%;
-  border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), #f472b6);
-  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
-
 .quote {
   margin-top: 26px;
   padding-top: 22px;
@@ -828,30 +754,23 @@ function timeAgo(ts: number): string {
   font-size: 15px;
   color: var(--text-normal);
 }
-
-/* ---------- 动态区（公开只读） ---------- */
-.moments {
+.moments,
+.dates,
+.wishes,
+.album {
   padding: 24px 28px;
-  display: grid;
   align-content: start;
   gap: 14px;
 }
-
-.moments-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
-}
-
-.feed-heading {
+.moments-title { font-size: 14px; font-weight: 600; letter-spacing: 0.08em; }
+.feed-heading,
+.moments-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-
 .moment-filter {
   display: inline-flex;
   max-width: 100%;
@@ -859,7 +778,6 @@ function timeAgo(ts: number): string {
   border-radius: 14px;
   background: rgb(12 15 24 / 0.48);
 }
-
 .moment-filter button {
   display: inline-flex;
   align-items: center;
@@ -874,70 +792,39 @@ function timeAgo(ts: number): string {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  touch-action: manipulation;
 }
-
 .moment-filter button[aria-pressed='true'] {
   background: rgb(255 255 255 / 0.14);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24);
   color: #fff;
   font-weight: 600;
 }
-
-.moment-filter button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
-.moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-
-@media (hover: hover) and (pointer: fine) {
-  .moment-filter button[aria-pressed='false']:hover { background: rgb(255 255 255 / 0.07); color: #fff; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .moment-filter button { transition: background-color 150ms ease, color 150ms ease; }
-}
-
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
-.moment-list {
+.moment-filter button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.empty { font-size: 13.5px; }
+.moment-list,
+.date-list,
+.wish-list {
   list-style: none;
-  display: grid;
   gap: 10px;
 }
-
-.moment {
+.moment,
+.date-row {
   padding: 12px 16px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s,
-    border-color 0.25s;
 }
-
-.moment:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.moment-head {
+.moment-head,
+.date-main,
+.album-heading-main {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-
-.moment-author {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--accent);
-}
-
-.moment-time {
-  flex: 1;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
+.moment-author { font-size: 13.5px; font-weight: 600; color: var(--accent); }
+.moment-time, .date-info, .wish-done, .album-count { font-size: 12px; }
+.moment-time, .date-main { flex: 1; min-width: 0; }
 .moment-content {
   margin-top: 8px;
   font-size: 14.5px;
@@ -946,317 +833,46 @@ function timeAgo(ts: number): string {
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-/* ---------- 动态配图 ---------- */
-.moment-images {
-  margin-top: 10px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.moment-images button {
-  display: block;
+.moment-images { margin-top: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.moment-images button,
+.album-tile {
   position: relative;
-  aspect-ratio: 4 / 3;
-  min-width: 0;
   padding: 0;
-  border-radius: 10px;
-  overflow: hidden;
-  background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
   cursor: zoom-in;
 }
-
+.moment-images button { aspect-ratio: 4 / 3; min-width: 0; }
 .moment-images[data-count='1'] button { grid-column: span 2; aspect-ratio: 16 / 9; }
 .moment-images[data-count='3'] button:first-child { grid-row: span 2; aspect-ratio: auto; }
-.moment-images button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
-.moment-images img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .moment-images img { transition: transform 0.3s var(--ease-spring); }
-  .moment-images button:hover img { transform: scale(1.04); }
-}
-
-/* ---------- 加载更早的动态 ---------- */
-.load-more {
-  display: flex;
-  justify-content: center;
-}
-
+.moment-images img,
+.album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.moment-images img { position: absolute; inset: 0; }
+.load-more { display: flex; justify-content: center; }
 .btn.ghost {
   padding: 9px 20px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-normal);
   cursor: pointer;
-  transition:
-    background 0.2s,
-    transform 0.25s var(--ease-spring);
 }
-
-.btn.ghost:hover:not(:disabled) {
-  background: var(--glass-hover);
-  color: var(--text-strong);
-  transform: translateY(-1px);
-}
-
-/* ---------- 纪念日 ---------- */
-.dates {
-  padding: 24px 28px;
-  display: grid;
-  gap: 14px;
-}
-
-.date-list {
-  list-style: none;
-  display: grid;
-  gap: 10px;
-}
-
-.date-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px 12px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-  transition:
-    background 0.25s,
-    border-color 0.25s;
-}
-
-.date-row.is-highlight {
-  border-color: rgba(244, 114, 182, 0.28);
-  background: rgba(244, 114, 182, 0.06);
-}
-
-.date-row.is-past {
-  opacity: 0.78;
-}
-
-.date-row:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.date-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.date-title {
-  font-size: 14px;
-  color: var(--text-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.date-badge {
-  flex-shrink: 0;
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-dim);
-}
-
-.date-info {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.date-count {
-  font-size: 12.5px;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.date-count.is-today {
-  color: #f472b6;
-  font-weight: 700;
-}
-
-.date-count.is-tomorrow {
-  color: #fb7185;
-  font-weight: 600;
-}
-
-.date-count.is-soon {
-  color: #f472b6;
-}
-
-.date-count.is-past {
-  color: var(--text-dim);
-}
-
-.date-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.date-progress-fill {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, rgba(99, 102, 241, 0.65), rgba(244, 114, 182, 0.75));
-}
-
-/* ---------- 心愿清单 ---------- */
-.wishes,
-.album {
-  padding: 24px 28px;
-  display: grid;
-  gap: 14px;
-}
-
-.moments-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wish-done {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.wish-list {
-  list-style: none;
-  display: grid;
-  align-content: start;
-  gap: 8px;
-}
-
-.wish-item {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 14.5px;
-  color: var(--text-normal);
-}
-
-.wish-marker {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: #f472b6;
-  transform: translateY(-2px);
-}
-
-@media (max-width: 900px) {
-  .love-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .love-left,
-  .love-right {
-    min-height: 0;
-  }
-
-  .love-left {
-    grid-template-rows: auto auto auto;
-  }
-
-  .love-right {
-    grid-template-rows: auto auto;
-  }
-}
-
-@media (max-width: 560px) {
-  .love-card,
-  .moments,
-  .dates,
-  .wishes {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
-
-  .avatars {
-    gap: 18px;
-  }
-
-  .avatar {
-    width: 78px;
-    height: 78px;
-  }
-
-  .days-number {
-    font-size: 54px;
-  }
-
-  .date-row {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .date-count {
-    width: 100%;
-  }
-
-  .album {
-    padding: 20px 18px;
-  }
-
-  .album-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-}
-
-.album-heading-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.album-count {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.album-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 12px;
-}
-
-.album-tile {
-  position: relative;
-  aspect-ratio: 1;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.04);
-  cursor: zoom-in;
-  transition: transform 0.25s var(--ease-spring), border-color 0.25s;
-}
-
-.album-tile:hover,
-.album-tile:focus-visible {
-  transform: translateY(-2px);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-.album-tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
+.date-row { position: relative; display: flex; align-items: center; gap: 12px; overflow: hidden; }
+.date-row.is-highlight { border-color: rgba(244, 114, 182, 0.28); background: rgba(244, 114, 182, 0.06); }
+.date-row.is-past { opacity: 0.78; }
+.date-title, .album-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date-title { font-size: 14px; color: var(--text-strong); }
+.date-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-dim); }
+.date-count { font-size: 12.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.date-count.is-today, .date-count.is-soon, .date-count.is-tomorrow { color: #f472b6; font-weight: 600; }
+.date-count.is-past { color: var(--text-dim); }
+.date-progress { position: absolute; inset: auto 0 0; height: 2px; background: rgba(255, 255, 255, 0.04); }
+.wish-item { display: flex; align-items: baseline; gap: 10px; font-size: 14.5px; color: var(--text-normal); }
+.wish-marker { width: 6px; height: 6px; border-radius: 50%; background: #f472b6; transform: translateY(-2px); }
+.album-grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+.album-tile { aspect-ratio: 1; }
 .album-meta {
   position: absolute;
   inset: auto 0 0;
@@ -1268,23 +884,20 @@ function timeAgo(ts: number): string {
   color: rgba(255, 255, 255, 0.92);
   background: linear-gradient(to top, rgba(10, 12, 20, 0.72), transparent);
   opacity: 0;
-  transition: opacity 0.2s;
   pointer-events: none;
 }
-
-.album-tile:hover .album-meta,
-.album-tile:focus-visible .album-meta {
-  opacity: 1;
+.album-tile:hover .album-meta, .album-tile:focus-visible .album-meta { opacity: 1; }
+@media (max-width: 900px) {
+  .love-layout { grid-template-columns: minmax(0, 1fr); }
+  .love-left, .love-right { min-height: 0; grid-template-rows: auto; }
 }
-
-.album-author {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.album-time {
-  color: rgba(255, 255, 255, 0.72);
-  flex-shrink: 0;
+@media (max-width: 560px) {
+  .love-card, .moments, .dates, .wishes, .album { padding-inline: 18px; }
+  .avatars { gap: 18px; }
+  .avatar { width: 78px; height: 78px; }
+  .days-number { font-size: 54px; }
+  .date-row { flex-wrap: wrap; }
+  .date-count { width: 100%; }
+  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 }
 </style>
