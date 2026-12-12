@@ -9,6 +9,14 @@ import {
   type CoupleMoment,
   type CoupleWish,
 } from '@/lib/api'
+import {
+  calendarDay,
+  computeYearMonthDayBreakdown,
+  computeMilestoneInfo,
+  computeNextAnniversary,
+  buildDateDisplays,
+  formatChineseDate,
+} from '@/lib/coupleCountdown'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -63,17 +71,13 @@ const quotes = computed<string[]>(() => {
   return coupleConfig.quotes
 })
 
-const anniversaryText = computed(() => {
-  const a = anniversary.value
-  return `${a.getFullYear()}年${a.getMonth() + 1}月${a.getDate()}日`
-})
-
-function calendarDay(date: Date): number {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
-}
+const anniversaryText = computed(() => formatChineseDate(anniversary.value))
 
 const todayDay = computed(() => calendarDay(now.value))
 const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(anniversary.value) + 1))
+const ymdBreakdown = computed(() => computeYearMonthDayBreakdown(anniversary.value, now.value))
+const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value, now.value))
+const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
 
 /** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
@@ -133,19 +137,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onDaysVisibility)
   reducedMotion.removeEventListener('change', onMotionChange)
 })
-
-const nextMilestone = computed(() => {
-  const current = daysTogether.value
-  return (Math.floor((current - 1) / 100) + 1) * 100
-})
-
-const milestoneDate = computed(() => {
-  const date = new Date(anniversary.value.getTime())
-  date.setDate(date.getDate() + (nextMilestone.value - 1))
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
-})
-
-const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
 
 /** 今日情话：按一年中的第几天轮换，每天固定一句 */
 const todayQuote = computed(() => {
@@ -278,60 +269,8 @@ onBeforeUnmount(() => {
   disposed = true
 })
 
-interface DateDisplay {
-  title: string
-  date: string
-  label: string
-  sortKey: number
-}
-
-/** 每年重复的月日在平年落地：2月29日钳到当年该月最后一天，而不是滚成 3 月 1 日 */
-function annualDate(year: number, monthIndex: number, day: number): Date {
-  const lastDay = new Date(year, monthIndex + 1, 0).getDate()
-  return new Date(year, monthIndex, Math.min(day, lastDay))
-}
-
 /** 倒计时：repeat 的取今年/明年的月日，固定日期可显示"已过去" */
-const dateDisplays = computed<DateDisplay[]>(() => {
-  const today = new Date(now.value)
-  today.setHours(0, 0, 0, 0)
-  // 恋爱纪念日与"在一起天数"同源（anniversary），自动倒数、无需手动添加
-  const a = anniversary.value
-  let annivNext = annualDate(today.getFullYear(), a.getMonth(), a.getDate())
-  if (annivNext < today) annivNext = annualDate(today.getFullYear() + 1, a.getMonth(), a.getDate())
-  const annivDays = calendarDay(annivNext) - todayDay.value
-  const anniversaryEntry: DateDisplay = {
-    title: '恋爱纪念日',
-    date: `${a.getMonth() + 1}月${a.getDate()}日`,
-    label: annivDays === 0 ? '就是今天！' : `还有 ${annivDays} 天`,
-    sortKey: annivDays,
-  }
-  const manualEntries = dates.value.map((item) => {
-      const [y, m, d] = item.date.split('-').map(Number)
-      if (item.repeat) {
-        let next = annualDate(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
-        if (next < today) next = annualDate(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
-        const days = calendarDay(next) - todayDay.value
-        return {
-          title: item.title,
-          date: `${(m ?? 1)}月${(d ?? 1)}日`,
-          label: days === 0 ? '就是今天！' : `还有 ${days} 天`,
-          sortKey: days,
-        }
-      }
-      const target = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-      const days = calendarDay(target) - todayDay.value
-      if (days === 0) {
-        return { title: item.title, date: item.date, label: '就是今天！', sortKey: 0 }
-      }
-      if (days > 0) {
-        return { title: item.title, date: item.date, label: `还有 ${days} 天`, sortKey: days }
-      }
-      return { title: item.title, date: item.date, label: `已过去 ${-days} 天`, sortKey: 99_999 + -days }
-    })
-  manualEntries.sort((a, b) => a.sortKey - b.sortKey)
-  return [anniversaryEntry, ...manualEntries]
-})
+const dateDisplays = computed(() => buildDateDisplays(anniversary.value, dates.value, now.value))
 
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
 const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
@@ -400,10 +339,24 @@ function timeAgo(ts: number): string {
           <span class="days-unit">天</span>
         </p>
 
-        <p class="milestone enter-blur" style="--d: 0.62s">
-          自 {{ anniversaryText }} 相遇 · 第 {{ nextMilestone }} 天在 {{ milestoneDate }}
-          <span class="milestone-gap">（还有 {{ daysToMilestone }} 天）</span>
+        <p class="together-breakdown enter-blur" style="--d: 0.58s">
+          <span>{{ ymdBreakdown.text }}</span>
+          <span class="breakdown-sep" aria-hidden="true">·</span>
+          <span>
+            <template v-if="nextAnniversary.daysRemaining === 0">今天是第 {{ nextAnniversary.yearsCount }} 周年！</template>
+            <template v-else>距第 {{ nextAnniversary.yearsCount }} 周年还有 {{ nextAnniversary.daysRemaining }} 天</template>
+          </span>
         </p>
+
+        <div class="milestone-box enter-blur" style="--d: 0.62s">
+          <p class="milestone">
+            <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
+            <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
+          </p>
+          <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
+            <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
+          </div>
+        </div>
 
         <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
@@ -445,11 +398,34 @@ function timeAgo(ts: number): string {
               <button class="btn ghost" type="button" @click="loadDates">重试</button>
             </p>
             <ul class="date-list">
-              <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
-                <span class="date-title">{{ item.title }}</span>
+              <li
+                v-for="item in dateDisplays"
+                :key="item.title + item.date"
+                class="date-row spotlight"
+                :class="{ 'is-highlight': item.isHighlight, 'is-past': item.status === 'past' }"
+              >
+                <div class="date-main">
+                  <span class="date-title">{{ item.title }}</span>
+                  <span v-if="item.badge" class="date-badge">{{ item.badge }}</span>
+                </div>
                 <span class="date-info">{{ item.date }}</span>
-                <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
+                <span
+                  class="date-count"
+                  :class="{
+                    'is-today': item.status === 'today',
+                    'is-tomorrow': item.status === 'tomorrow',
+                    'is-soon': item.status === 'upcoming' && item.daysRemaining <= 7,
+                    'is-past': item.status === 'past',
+                  }"
+                >
                   {{ item.label }}
+                </span>
+                <span
+                  v-if="item.status !== 'past'"
+                  class="date-progress"
+                  aria-hidden="true"
+                >
+                  <span class="date-progress-fill" :style="{ width: `${Math.round(item.progress * 100)}%` }"></span>
                 </span>
               </li>
             </ul>
@@ -701,14 +677,54 @@ function timeAgo(ts: number): string {
   color: var(--text-normal);
 }
 
+.together-breakdown {
+  margin-top: 10px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+  color: var(--text-normal);
+}
+
+.breakdown-sep {
+  color: var(--text-dim);
+}
+
+.milestone-box {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+}
+
 .milestone {
-  margin-top: 18px;
   font-size: 13px;
   color: var(--text-dim);
 }
 
 .milestone-gap {
   color: rgba(244, 114, 182, 0.75);
+}
+
+.milestone-bar {
+  width: min(320px, 100%);
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.milestone-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #f472b6);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .quote {
@@ -905,16 +921,27 @@ function timeAgo(ts: number): string {
 }
 
 .date-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  padding: 10px 16px 12px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
   transition:
     background 0.25s,
     border-color 0.25s;
+}
+
+.date-row.is-highlight {
+  border-color: rgba(244, 114, 182, 0.28);
+  background: rgba(244, 114, 182, 0.06);
+}
+
+.date-row.is-past {
+  opacity: 0.78;
 }
 
 .date-row:hover {
@@ -922,10 +949,29 @@ function timeAgo(ts: number): string {
   border-color: rgba(255, 255, 255, 0.16);
 }
 
-.date-title {
+.date-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.date-title {
   font-size: 14px;
   color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.date-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
 }
 
 .date-info {
@@ -942,6 +988,34 @@ function timeAgo(ts: number): string {
 .date-count.is-today {
   color: #f472b6;
   font-weight: 700;
+}
+
+.date-count.is-tomorrow {
+  color: #fb7185;
+  font-weight: 600;
+}
+
+.date-count.is-soon {
+  color: #f472b6;
+}
+
+.date-count.is-past {
+  color: var(--text-dim);
+}
+
+.date-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.date-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.65), rgba(244, 114, 182, 0.75));
 }
 
 /* ---------- 心愿清单 ---------- */

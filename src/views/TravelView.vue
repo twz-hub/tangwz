@@ -10,6 +10,7 @@ const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/TravelR
 const TravelEditorStyles = defineAsyncComponent(() => import('@/components/TravelEditorStyles.vue'))
 const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/TripPlannerPanel.vue'))
 const TravelBudgetCalc = defineAsyncComponent(() => import('@/components/TravelBudgetCalc.vue'))
+const TravelStoryPlayer = defineAsyncComponent(() => import('@/components/travel/TravelStoryPlayer.vue'))
 
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -18,6 +19,7 @@ import {
   listPlaces, getPlace, createPlace, updatePlace, deletePlace,
   type Trip, type TripInput, type Place, type PlaceInput, type PlaceSummary,
 } from '@/lib/couple-travel'
+import { buildTravelStorySlides, type TravelStorySlide } from '@/lib/travel-story'
 import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
 
 const route = useRoute()
@@ -50,6 +52,7 @@ const archiveBook = ref<'diary' | 'album'>('diary')
 const archiveContent = ref('')
 const archivePhotos = ref<PlaceInput['photos']>([])
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
+const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
 const placesYear = ref('all')
 const placesCity = ref('all')
 const dragTarget = ref<'place' | 'archive' | null>(null)
@@ -402,6 +405,11 @@ function handlePhotoDrop(event: DragEvent, target: 'place' | 'archive'): void {
   void appendPhotoFiles(files, target)
 }
 function resetPlaceFilters(): void { placesYear.value = 'all'; placesCity.value = 'all' }
+function openStoryMode(place: Place): void {
+  const slides = buildTravelStorySlides([place])
+  if (!slides.length) return
+  storyState.value = { title: place.name, slides }
+}
 function cancelEditing(): void {
   if (working.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
@@ -487,7 +495,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
             <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
-            <article v-if="selectedPlace" class="travel-detail"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div v-if="selectedPlace.author === author" class="travel-detail-tools"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <article v-if="selectedPlace" class="travel-detail"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>
         </section>
@@ -495,6 +503,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       </template>
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
+    <TravelStoryPlayer v-if="storyState" :slides="storyState.slides" :title="storyState.title" @close="storyState = null" />
   </div>
 </template>
 

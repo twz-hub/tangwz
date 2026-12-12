@@ -6,6 +6,13 @@ import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
 import {
+  QUADRANT_META,
+  classifyTodoQuadrant,
+  groupTodosByQuadrant,
+  isTodoQuadrantKey,
+  type TodoQuadrantKey,
+} from '@/lib/todoQuadrants'
+import {
   coupleCheckAuth,
   coupleCreateTodo,
   coupleDeleteTodo,
@@ -19,6 +26,8 @@ const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 const ORDER_KEY = 'tangwz:todos-order'
 const REMINDERS_KEY = 'tangwz:todo-reminders'
+const QUADRANTS_KEY = 'tangwz:todo-quadrants'
+const VIEW_MODE_KEY = 'tangwz:todos-view-mode'
 const HABITS_KEY = 'tangwz:habit-checkins'
 
 interface HabitItem {
@@ -207,6 +216,79 @@ const adding = ref(false)
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
+const viewMode = ref<'list' | 'quadrant'>(
+  safeStorage.get(VIEW_MODE_KEY) === 'quadrant' ? 'quadrant' : 'list',
+)
+function setViewMode(mode: 'list' | 'quadrant'): void {
+  viewMode.value = mode
+  safeStorage.set(VIEW_MODE_KEY, mode)
+}
+
+function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
+  try {
+    const raw = safeStorage.get(QUADRANTS_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, TodoQuadrantKey> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (isTodoQuadrantKey(v)) out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+const quadrantMap = ref<Record<string, TodoQuadrantKey>>(loadQuadrantMap())
+const quadrantDraggingId = ref<number | null>(null)
+const quadrantDragOverKey = ref<TodoQuadrantKey | null>(null)
+
+function getTodoQuadrant(todo: CoupleTodo): TodoQuadrantKey {
+  return classifyTodoQuadrant(todo, {
+    quadrantMap: quadrantMap.value,
+    reminders: reminders.value,
+    nowMs: nowMs.value,
+  })
+}
+
+function setTodoQuadrant(id: number, quadrant: TodoQuadrantKey): void {
+  quadrantMap.value = {
+    ...quadrantMap.value,
+    [String(id)]: quadrant,
+  }
+  safeStorage.set(QUADRANTS_KEY, JSON.stringify(quadrantMap.value))
+}
+
+function onQuadrantSelectChange(id: number, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (isTodoQuadrantKey(value)) {
+    setTodoQuadrant(id, value)
+  }
+}
+
+function onQuadrantDragStart(id: number): void {
+  quadrantDraggingId.value = id
+}
+
+function onQuadrantDragOver(key: TodoQuadrantKey): void {
+  if (quadrantDraggingId.value !== null) {
+    quadrantDragOverKey.value = key
+  }
+}
+
+function onQuadrantDrop(key: TodoQuadrantKey): void {
+  const id = quadrantDraggingId.value
+  quadrantDraggingId.value = null
+  quadrantDragOverKey.value = null
+  if (id !== null) {
+    setTodoQuadrant(id, key)
+  }
+}
+
+function onQuadrantDragEnd(): void {
+  quadrantDraggingId.value = null
+  quadrantDragOverKey.value = null
+}
 let refreshId = 0
 let listRevision = 0
 
@@ -256,6 +338,13 @@ function onDragEnd(): void {
   dragOverId.value = null
 }
 const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
+const quadrantGroups = computed(() =>
+  groupTodosByQuadrant(filteredTodos.value, {
+    quadrantMap: quadrantMap.value,
+    reminders: reminders.value,
+    nowMs: nowMs.value,
+  }),
+)
 const pendingCount = computed(() => todos.value.length - done.value.length)
 const progressPct = computed(() => todos.value.length ? Math.round((done.value.length / todos.value.length) * 100) : 0)
 
@@ -723,17 +812,37 @@ function authorName(key: string): string {
               通知已开启
             </span>
           </div>
-          <div class="filter-pills" role="group" aria-label="按作者筛选">
-            <button
-              v-for="opt in filterOptions"
-              :key="opt.key"
-              class="filter-pill"
-              type="button"
-              :aria-pressed="filterAuthor === opt.key"
-              @click="filterAuthor = opt.key"
-            >
-              {{ opt.label }}
-            </button>
+          <div class="summary-controls">
+            <div class="filter-pills" role="group" aria-label="按作者筛选">
+              <button
+                v-for="opt in filterOptions"
+                :key="opt.key"
+                class="filter-pill"
+                type="button"
+                :aria-pressed="filterAuthor === opt.key"
+                @click="filterAuthor = opt.key"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <div class="filter-pills view-toggle" role="group" aria-label="视图切换">
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'list'"
+                @click="setViewMode('list')"
+              >
+                列表视图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'quadrant'"
+                @click="setViewMode('quadrant')"
+              >
+                四象限
+              </button>
+            </div>
           </div>
         </section>
 
@@ -754,8 +863,9 @@ function authorName(key: string): string {
         <p v-if="composerError" class="error enter" role="alert">{{ composerError }}</p>
         <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
-        <!-- 待完成 -->
-        <section class="group glass enter" style="--d: 0.22s">
+        <template v-if="viewMode === 'list'">
+          <!-- 待完成 -->
+          <section class="group glass enter" style="--d: 0.22s">
           <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
           <EmptyState v-if="visiblePending.length === 0" :text="filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`" />
           <ul v-else class="todo-list">
@@ -873,7 +983,78 @@ function authorName(key: string): string {
                 删除
               </button>
             </li>
-          </ul>
+            </ul>
+          </section>
+        </template>
+
+        <!-- 四象限视图 -->
+        <section v-else class="quadrant-grid enter" style="--d: 0.22s" aria-label="四象限视图">
+          <div
+            v-for="quad in QUADRANT_META"
+            :key="quad.key"
+            class="quadrant-card glass"
+            :class="[`is-${quad.key}`, { 'is-drag-over': quadrantDragOverKey === quad.key }]"
+            @dragover.prevent="onQuadrantDragOver(quad.key)"
+            @drop.prevent="onQuadrantDrop(quad.key)"
+          >
+            <div class="quadrant-head">
+              <div>
+                <h2 class="quadrant-title">{{ quad.label }}</h2>
+                <p class="quadrant-hint">{{ quad.hint }}</p>
+              </div>
+              <span class="quadrant-count glass-chip">{{ quadrantGroups[quad.key].length }}</span>
+            </div>
+            <p v-if="quadrantGroups[quad.key].length === 0" class="quadrant-empty">暂无事项</p>
+            <ul v-else class="quadrant-list">
+              <li
+                v-for="todo in quadrantGroups[quad.key]"
+                :key="todo.id"
+                class="quadrant-item"
+                :class="{ 'is-done': todo.done, 'is-dragging': quadrantDraggingId === todo.id }"
+                draggable="true"
+                @dragstart="onQuadrantDragStart(todo.id)"
+                @dragend="onQuadrantDragEnd"
+              >
+                <div class="quadrant-item-main">
+                  <button
+                    v-if="isMine(todo)"
+                    class="check"
+                    :class="{ checked: todo.done }"
+                    type="button"
+                    :disabled="toggling.has(todo.id)"
+                    :aria-label="(todo.done ? '恢复未完成：' : '标记完成：') + todo.content"
+                    @click="toggle(todo.id)"
+                  >
+                    <span class="check-dot" :class="{ checked: todo.done }">{{ todo.done ? '✓' : '' }}</span>
+                  </button>
+                  <span v-else class="check-slot" aria-hidden="true">
+                    <span class="check-dot is-readonly" :class="{ checked: todo.done }">{{ todo.done ? '✓' : '' }}</span>
+                  </span>
+                  <span class="todo-content">{{ todo.content }}</span>
+                </div>
+                <div class="quadrant-item-meta">
+                  <span
+                    v-if="getDueBadge(todo)"
+                    class="due-badge"
+                    :class="`is-${getDueBadge(todo)!.tone}`"
+                  >
+                    {{ getDueBadge(todo)!.label }}
+                  </span>
+                  <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
+                  <select
+                    class="quadrant-select"
+                    :value="getTodoQuadrant(todo)"
+                    :aria-label="`调整象限：${todo.content}`"
+                    @change="onQuadrantSelectChange(todo.id, $event)"
+                  >
+                    <option v-for="opt in QUADRANT_META" :key="opt.key" :value="opt.key">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+              </li>
+            </ul>
+          </div>
         </section>
 
         <!-- 习惯打卡 -->
@@ -1498,4 +1679,29 @@ function authorName(key: string): string {
 .habit-day-dot.is-today {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
 }
+
+.summary-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.quadrant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.quadrant-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 190px; }
+.quadrant-card.is-drag-over { outline: 2px dashed rgba(244, 114, 182, 0.65); }
+
+.quadrant-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.quadrant-title { margin: 0; font-size: 15px; }
+.quadrant-hint, .quadrant-empty { margin: 4px 0 0; font-size: 12px; opacity: 0.6; }
+.quadrant-count { padding: 2px 9px; font-size: 12px; border-radius: 999px; }
+.quadrant-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+
+.quadrant-item { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.08); cursor: grab; }
+.quadrant-item.is-done .todo-content { text-decoration: line-through; opacity: 0.5; }
+.quadrant-item-main, .quadrant-item-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.quadrant-item-meta { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.quadrant-select { background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; color: inherit; font-size: 12px; padding: 3px 8px; }
+@media (max-width: 720px) { .quadrant-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

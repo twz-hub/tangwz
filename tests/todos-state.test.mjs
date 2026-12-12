@@ -23,6 +23,12 @@ function setup(api = {}) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
+    '@/lib/todoQuadrants': {
+      QUADRANT_META: [],
+      classifyTodoQuadrant: () => 'q4',
+      groupTodosByQuadrant: () => ({ q1: [], q2: [], q3: [], q4: [] }),
+      isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
+    },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
   }
   vm.runInNewContext(script, {

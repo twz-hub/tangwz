@@ -7,6 +7,11 @@ import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
+import {
+  rankHotGuestbookMessages,
+  type GuestbookReactionEntry as ReactionEntry,
+  type GuestbookReactionMap as ReactionMap,
+} from '@/lib/guestbook-hot'
 import { safeStorage } from '@/utils'
 
 const AVATAR_TONES = [
@@ -32,13 +37,6 @@ function avatarInitial(name: string): string {
 const REACTION_EMOJIS = ['❤️', '👍', '🎉', '🤗', '✨'] as const
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
-
-interface ReactionEntry {
-  count: number
-  reacted: boolean
-}
-
-type ReactionMap = Record<string, Record<string, ReactionEntry>>
 
 function loadReactions(): ReactionMap {
   try {
@@ -104,6 +102,7 @@ const loadFailed = ref(false)
 const refreshing = ref(false)
 const filterQuery = ref('')
 const selectedAuthor = ref<string | null>(null)
+const wallTab = ref<'all' | 'hot'>('all')
 const sortOrder = ref<'newest' | 'oldest'>('newest')
 const composerInput = ref<HTMLTextAreaElement | null>(null)
 const wallSection = ref<HTMLElement | null>(null)
@@ -173,6 +172,14 @@ const filteredMessages = computed(() => {
 
 const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+const hotMessages = computed(() =>
+  rankHotGuestbookMessages(filteredMessages.value, {
+    reactions: reactions.value,
+    pinnedIds: pinnedIds.value,
+    nowMs: now.value.getTime(),
+    limit: 5,
+  }),
+)
 
 function replyTo(nick: string): void {
   const mention = `@${nick.trim() || '匿名'} `
@@ -392,11 +399,37 @@ function timeAgo(ts: number): string {
       <!-- 留言墙 -->
       <section ref="wallSection" v-reveal class="wall glass" :aria-busy="refreshing">
         <div class="wall-title">
-          <h2>最近留言</h2>
+          <div class="wall-heading-group">
+            <h2>{{ wallTab === 'hot' ? '留言热榜' : '最近留言' }}</h2>
+            <div v-if="messages.length > 0" class="wall-tabs" role="tablist" aria-label="留言视图切换">
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'all' }"
+                :aria-selected="wallTab === 'all'"
+                @click="wallTab = 'all'"
+              >
+                全部留言
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'hot' }"
+                :aria-selected="wallTab === 'hot'"
+                @click="wallTab = 'hot'"
+              >
+                留言热榜
+              </button>
+            </div>
+          </div>
           <div class="wall-actions">
-            <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span>
+            <span v-if="!loading && (!loadFailed || messages.length)" class="count">
+              {{ wallTab === 'hot' ? `Top ${hotMessages.length}` : `已显示 ${messages.length} 条` }}
+            </span>
             <button
-              v-if="messages.length > 1"
+              v-if="wallTab === 'all' && messages.length > 1"
               class="sort-btn"
               type="button"
               :aria-pressed="sortOrder === 'oldest'"
@@ -447,6 +480,79 @@ function timeAgo(ts: number): string {
           没有找到匹配的留言。
           <button class="retry-btn" type="button" @click="clearAllFilters">清除筛选</button>
         </div>
+        <div v-if="wallTab === 'hot' && hotMessages.length > 0" class="hot-section" aria-label="留言热榜">
+          <ul class="message-list">
+            <li
+              v-for="(item, i) in hotMessages"
+              :key="`hot-${item.message.id}`"
+              v-reveal
+              class="message spotlight is-hot"
+              :class="{ 'is-pinned': item.isPinned, 'is-fresh': item.message.id === freshId }"
+              :style="{ '--rd': `${(i % 6) * 0.05}s` }"
+            >
+              <div class="message-head">
+                <div class="message-author">
+                  <span
+                    class="hot-rank"
+                    :class="`is-top-${item.rank}`"
+                    :aria-label="`第 ${item.rank} 名`"
+                  >
+                    #{{ item.rank }}
+                  </span>
+                  <span class="message-avatar" :style="{ background: avatarTone(item.message.nickname) }" aria-hidden="true">
+                    {{ avatarInitial(item.message.nickname) }}
+                  </span>
+                  <span class="message-name">{{ item.message.nickname }}</span>
+                  <span v-if="item.isPinned" class="pin-badge">置顶</span>
+                  <span class="hot-score-badge" :title="`综合热度 ${item.score}`">
+                    热度 {{ item.score }}
+                    <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }} 回应</template>
+                  </span>
+                </div>
+                <div class="message-meta">
+                  <span class="message-time">{{ timeAgo(item.message.created_at) }}</span>
+                  <button
+                    class="pin-btn"
+                    :class="{ 'is-pinned': item.isPinned }"
+                    type="button"
+                    :aria-pressed="item.isPinned"
+                    :aria-label="item.isPinned ? `取消置顶 ${item.message.nickname} 的留言` : `置顶 ${item.message.nickname} 的留言`"
+                    @click="togglePin(item.message.id)"
+                  >
+                    {{ item.isPinned ? '取消置顶' : '置顶' }}
+                  </button>
+                  <button
+                    class="reply-btn"
+                    type="button"
+                    :aria-label="`回复 ${item.message.nickname}`"
+                    @click="replyTo(item.message.nickname)"
+                  >
+                    回复
+                  </button>
+                </div>
+              </div>
+              <p class="message-content">{{ item.message.content }}</p>
+              <div class="message-reactions" role="group" :aria-label="`${item.message.nickname} 留言的表情回应`">
+                <button
+                  v-for="emoji in REACTION_EMOJIS"
+                  :key="emoji"
+                  type="button"
+                  class="reaction-btn"
+                  :class="{ 'is-reacted': getReaction(item.message.id, emoji).reacted }"
+                  :aria-pressed="getReaction(item.message.id, emoji).reacted"
+                  :aria-label="`${emoji} 回应 (${getReaction(item.message.id, emoji).count})`"
+                  @click="toggleReaction(item.message.id, emoji)"
+                >
+                  <span aria-hidden="true">{{ emoji }}</span>
+                  <span v-if="getReaction(item.message.id, emoji).count > 0" class="reaction-count">
+                    {{ getReaction(item.message.id, emoji).count }}
+                  </span>
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <template v-else-if="wallTab === 'all'">
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">
             <span class="pin-badge">置顶留言</span>
@@ -568,6 +674,7 @@ function timeAgo(ts: number): string {
             </div>
           </li>
         </ul>
+        </template>
       </section>
 
       <PageFooter class="enter" style="--d: 0.3s" />
@@ -997,4 +1104,89 @@ textarea.field { resize: vertical; line-height: 1.7; }
   color: var(--text-strong);
   cursor: pointer;
 }
+.wall-heading-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wall-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.wall-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+
+.wall-tab:hover {
+  color: var(--text);
+}
+
+.wall-tab.is-active {
+  color: #fff;
+  background: rgba(99, 102, 241, 0.36);
+}
+
+.hot-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.hot-rank.is-top-1 {
+  color: #fef08a;
+  background: rgba(234, 179, 8, 0.24);
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.hot-rank.is-top-2 {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.24);
+  border-color: rgba(203, 213, 225, 0.42);
+}
+
+.hot-rank.is-top-3 {
+  color: #fed7aa;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(251, 146, 60, 0.4);
+}
+
+.hot-score-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 </style>

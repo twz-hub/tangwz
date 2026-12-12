@@ -10,7 +10,7 @@ import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSumm
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
+  buildYearbookHtml, filterYearbookCandidates, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
   yearbookSourceLabels, type YearbookRecord, type YearbookSource,
 } from '@/lib/yearbook'
 import { computeDaysTogether, downloadYearbookPoster } from '@/utils/yearbookExport'
@@ -62,6 +62,7 @@ const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
+const searchQuery = ref('')
 const viewMode = ref<'timeline' | 'album'>('timeline')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
@@ -174,7 +175,15 @@ const monthTimeline = computed(() => {
 })
 const filteredCandidates = computed(() => {
   const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
-  return monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+  const byMonth = monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+  return filterYearbookCandidates(
+    byMonth.map((entry) => ({
+      ...entry,
+      content: entry.moment?.content ?? entry.excerpt,
+      sourceLabel: yearbookSourceLabels[entry.source],
+    })),
+    searchQuery.value,
+  )
 })
 
 interface AlbumPhoto {
@@ -699,6 +708,27 @@ onBeforeUnmount(() => {
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
           <div v-if="anyLoaded" class="yb-filter-bar">
+            <div class="form-row yb-search-row">
+              <input
+                v-model="searchQuery"
+                type="search"
+                class="yb-field yb-search-input"
+                placeholder="搜索年鉴：标题、内容、日期或作者…"
+                aria-label="搜索年鉴记录"
+              />
+              <span v-if="searchQuery.trim()" class="yb-search-count" role="status">
+                匹配 {{ filteredCandidates.length }} 条
+              </span>
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="yb-button yb-search-clear"
+                aria-label="清空搜索"
+                @click="searchQuery = ''"
+              >
+                清空
+              </button>
+            </div>
             <div class="yb-chips" role="group" aria-label="按来源筛选">
               <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
             </div>
@@ -711,7 +741,7 @@ onBeforeUnmount(() => {
           <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
           <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
           <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
-          <p v-else-if="!filteredCandidates.length" class="yb-state">当前筛选下还没有这一年的记录。</p>
+          <p v-else-if="!filteredCandidates.length" class="yb-state">{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
           <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">
             <li v-for="entry in filteredCandidates" :key="entry.key" class="yearbook-candidate" :class="{ 'is-selected': selection.has(entry.key) }" :data-memory-key="entry.key">
               <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>

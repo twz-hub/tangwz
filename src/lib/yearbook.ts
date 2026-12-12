@@ -90,3 +90,39 @@ ${articles}
 <footer class="footer">私密回忆册 · 仅包含手动选中的记录与可离线保存的照片 · ${names.map(escapeHtml).join(' &amp; ')}</footer>
 </body></html>`
 }
+
+export interface YearbookSearchable {
+  title: string
+  excerpt?: string
+  content?: string
+  date: string
+  author?: string
+  location?: string
+  tags?: string[]
+  sourceLabel?: string
+}
+
+export function matchesYearbookQuery(item: YearbookSearchable, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const haystack = [
+    item.title,
+    item.excerpt,
+    item.content,
+    item.date,
+    item.author,
+    item.location,
+    item.sourceLabel,
+    ...(item.tags ?? []),
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase()
+  return haystack.includes(q)
+}
+
+export function filterYearbookCandidates<T extends YearbookSearchable>(items: readonly T[], query: string): T[] {
+  const q = query.trim()
+  if (!q) return [...items]
+  return items.filter((item) => matchesYearbookQuery(item, q))
+}

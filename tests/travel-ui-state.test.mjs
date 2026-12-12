@@ -31,6 +31,7 @@ function fixture(api = {}, { confirm = () => true } = {}) {
     '@/lib/api': { coupleCheckAuth: async (token) => token === 'lixq' ? 'lixq' : 'tangwz' },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/couple-travel': travel,
+    '@/lib/travel-story': { buildTravelStorySlides: () => [] },
     '@/utils': {
       HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
       safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
