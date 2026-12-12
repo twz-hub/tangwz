@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import DatePicker from '@/components/DatePicker.vue'
@@ -55,6 +55,8 @@ const archiveContent = ref('')
 const archivePhotos = ref<PlaceInput['photos']>([])
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
+const posterOpen = ref(false)
+const posterCanvas = ref<HTMLCanvasElement | null>(null)
 const placesYear = ref('all')
 const placesCity = ref('all')
 const dragTarget = ref<'place' | 'archive' | null>(null)
@@ -412,6 +414,191 @@ function openStoryMode(place: Place): void {
   if (!slides.length) return
   storyState.value = { title: place.name, slides }
 }
+function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let out = text
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1)
+  return `${out}…`
+}
+function renderPosterCanvas(): void {
+  const canvas = posterCanvas.value
+  if (!canvas) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const W = 720
+  const H = 1040
+  const dpr = 2
+  canvas.width = W * dpr
+  canvas.height = H * dpr
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+  // Background gradient
+  const bg = ctx.createLinearGradient(0, 0, W, H)
+  bg.addColorStop(0, '#071315')
+  bg.addColorStop(0.55, '#0b1e22')
+  bg.addColorStop(1, '#081218')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, W, H)
+
+  // Ambient glow blobs
+  const glow1 = ctx.createRadialGradient(140, 140, 10, 140, 140, 280)
+  glow1.addColorStop(0, 'rgba(139, 224, 196, 0.22)')
+  glow1.addColorStop(1, 'rgba(139, 224, 196, 0)')
+  ctx.fillStyle = glow1
+  ctx.fillRect(0, 0, W, H)
+
+  const glow2 = ctx.createRadialGradient(W - 110, H - 180, 10, W - 110, H - 180, 300)
+  glow2.addColorStop(0, 'rgba(99, 102, 241, 0.18)')
+  glow2.addColorStop(1, 'rgba(99, 102, 241, 0)')
+  ctx.fillStyle = glow2
+  ctx.fillRect(0, 0, W, H)
+
+  // Outer glass card
+  ctx.strokeStyle = 'rgba(190, 226, 210, 0.2)'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.roundRect(36, 36, W - 72, H - 72, 24)
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)'
+  ctx.fill()
+  ctx.stroke()
+
+  // Header
+  ctx.fillStyle = '#8be0c4'
+  ctx.font = '600 14px system-ui, -apple-system, sans-serif'
+  ctx.fillText(`${authorName('tangwz')} & ${authorName('lixq')} · TRAVEL FOOTPRINT`, 72, 92)
+
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '700 38px system-ui, -apple-system, sans-serif'
+  ctx.fillText('旅行足迹海报', 72, 142)
+
+  ctx.fillStyle = '#b9d0c4'
+  ctx.font = '400 15px system-ui, -apple-system, sans-serif'
+  ctx.fillText(`生成于 ${today()}`, 72, 174)
+
+  // Stats grid (2x2)
+  const totalTrips = trips.value.length
+  const totalPlaces = places.value.length
+  const totalCities = cities.value.length
+  const totalDays = trips.value.reduce((sum, t) => sum + (tripDays(t) ?? 0), 0)
+  const totalPhotos = places.value.reduce((sum, p) => sum + (p.photo_count || 0), 0)
+  const stats = [
+    { label: '行程计划', value: String(totalTrips), unit: '次' },
+    { label: '走过城市', value: String(totalCities), unit: '座' },
+    { label: '足迹站点', value: String(totalPlaces), unit: '处' },
+    { label: totalDays > 0 ? '累计天数' : '珍藏照片', value: String(totalDays > 0 ? totalDays : totalPhotos), unit: totalDays > 0 ? '天' : '张' },
+  ]
+  const cardW = (W - 144 - 20) / 2
+  const cardH = 104
+  stats.forEach((item, idx) => {
+    const col = idx % 2
+    const row = Math.floor(idx / 2)
+    const x = 72 + col * (cardW + 20)
+    const y = 212 + row * (cardH + 16)
+    ctx.beginPath()
+    ctx.roundRect(x, y, cardW, cardH, 16)
+    ctx.fillStyle = 'rgba(139, 224, 196, 0.06)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(190, 226, 210, 0.16)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+
+    ctx.fillStyle = '#b9d0c4'
+    ctx.font = '500 14px system-ui, -apple-system, sans-serif'
+    ctx.fillText(item.label, x + 22, y + 34)
+
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '700 34px system-ui, -apple-system, sans-serif'
+    ctx.fillText(item.value, x + 22, y + 78)
+    const valW = ctx.measureText(item.value).width
+    ctx.fillStyle = '#8be0c4'
+    ctx.font = '500 15px system-ui, -apple-system, sans-serif'
+    ctx.fillText(item.unit, x + 28 + valW, y + 77)
+  })
+
+  // Recent destinations section
+  const listTop = 474
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '600 18px system-ui, -apple-system, sans-serif'
+  ctx.fillText('近期足迹与目的地', 72, listTop)
+
+  const recentPlaces = places.value.slice(0, 6).map((p) => ({
+    title: p.name,
+    sub: p.city || '未知城市',
+    date: p.visited_on,
+  }))
+  const recentTrips = trips.value.slice(0, 6).map((t) => ({
+    title: t.title,
+    sub: t.destination,
+    date: t.start_date,
+  }))
+  const items = recentPlaces.length ? recentPlaces : recentTrips
+
+  if (!items.length) {
+    ctx.beginPath()
+    ctx.roundRect(72, listTop + 24, W - 144, 120, 16)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)'
+    ctx.fill()
+    ctx.fillStyle = '#9cb4a8'
+    ctx.font = '400 15px system-ui, -apple-system, sans-serif'
+    ctx.fillText('还没有足迹记录，去记下第一站吧。', 96, listTop + 90)
+  } else {
+    items.forEach((item, idx) => {
+      const y = listTop + 24 + idx * 72
+      ctx.beginPath()
+      ctx.roundRect(72, y, W - 144, 60, 12)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.04)'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(190, 226, 210, 0.1)'
+      ctx.stroke()
+
+      // Dot
+      ctx.beginPath()
+      ctx.arc(96, y + 30, 5, 0, Math.PI * 2)
+      ctx.fillStyle = '#8be0c4'
+      ctx.fill()
+
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '600 16px system-ui, -apple-system, sans-serif'
+      ctx.fillText(truncateText(ctx, item.title, 300), 116, y + 27)
+
+      ctx.fillStyle = '#b9d0c4'
+      ctx.font = '400 13px system-ui, -apple-system, sans-serif'
+      ctx.fillText(truncateText(ctx, item.sub, 280), 116, y + 47)
+
+      ctx.fillStyle = '#8be0c4'
+      ctx.font = '500 13px system-ui, -apple-system, sans-serif'
+      const dateW = ctx.measureText(item.date).width
+      ctx.fillText(item.date, W - 96 - dateW, y + 35)
+    })
+  }
+
+  // Footer
+  ctx.strokeStyle = 'rgba(190, 226, 210, 0.14)'
+  ctx.beginPath()
+  ctx.moveTo(72, H - 104)
+  ctx.lineTo(W - 72, H - 104)
+  ctx.stroke()
+
+  ctx.fillStyle = '#9cb4a8'
+  ctx.font = '400 13px system-ui, -apple-system, sans-serif'
+  ctx.fillText('www.tangwz.cn · 一起出发，把走过的路留在这里', 72, H - 72)
+}
+async function openPoster(): Promise<void> {
+  posterOpen.value = true
+  await nextTick()
+  renderPosterCanvas()
+}
+function closePoster(): void {
+  posterOpen.value = false
+}
+function downloadPoster(): void {
+  const canvas = posterCanvas.value
+  if (!canvas) return
+  const link = document.createElement('a')
+  link.download = `travel-footprint-${today()}.png`
+  link.href = canvas.toDataURL('image/png')
+  link.click()
+}
 function cancelEditing(): void {
   if (working.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
@@ -430,7 +617,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       <PageNav back-to="/love" back-label="情侣空间" />
       <header class="travel-heading">
         <div><p class="travel-kicker">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</p><h1>一起出发</h1></div>
-        <div class="travel-header-actions"><RouterLink to="/memories">年度回忆册</RouterLink><button v-if="author" class="travel-icon" type="button" aria-label="锁上出行记录" title="锁上出行记录" :disabled="busy || imageBusy" @click="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.lock" /></svg></button></div>
+        <div class="travel-header-actions"><button v-if="author" class="travel-poster-btn" type="button" :disabled="working" @click="openPoster">足迹海报</button><RouterLink to="/memories">年度回忆册</RouterLink><button v-if="author" class="travel-icon" type="button" aria-label="锁上出行记录" title="锁上出行记录" :disabled="busy || imageBusy" @click="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.lock" /></svg></button></div>
       </header>
 
       <form v-if="!author" class="travel-unlock" @submit.prevent="login()">
@@ -507,6 +694,19 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
     <TravelStoryPlayer v-if="storyState" :slides="storyState.slides" :title="storyState.title" @close="storyState = null" />
+    <div v-if="posterOpen" class="travel-poster-backdrop" role="dialog" aria-modal="true" aria-label="旅行足迹海报" @click.self="closePoster" @keydown.esc="closePoster">
+      <div class="travel-poster-modal">
+        <header class="travel-poster-head">
+          <h3>旅行足迹海报</h3>
+          <button class="travel-icon" type="button" aria-label="关闭海报" @click="closePoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+        </header>
+        <div class="travel-poster-body"><canvas ref="posterCanvas" class="travel-poster-canvas" /></div>
+        <footer class="travel-poster-foot">
+          <button class="travel-link" type="button" @click="closePoster">关闭</button>
+          <button class="travel-primary" type="button" @click="downloadPoster">下载 PNG</button>
+        </footer>
+      </div>
+    </div>
   </div>
 </template>
 

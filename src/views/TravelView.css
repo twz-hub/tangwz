@@ -187,3 +187,11 @@
 @media (max-width: 760px) {
   .travel-budget-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.travel-poster-btn { min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; border-radius: 12px; border: 1px solid rgba(190, 226, 210, 0.18); background: var(--tbg); color: #eef5f0; white-space: nowrap; }
+.travel-poster-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(4, 10, 12, 0.78); backdrop-filter: blur(12px); }
+.travel-poster-modal { width: min(520px, 100%); max-height: 90dvh; display: flex; flex-direction: column; border-radius: 20px; border: 1px solid rgba(190, 226, 210, 0.22); background: rgba(8, 20, 22, 0.94); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); overflow: hidden; }
+.travel-poster-head, .travel-poster-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--tb2); }
+.travel-poster-head h3 { margin: 0; font-size: 16px; font-weight: 600; color: #fff; }
+.travel-poster-body { padding: 16px; overflow: auto; display: flex; justify-content: center; }
+.travel-poster-canvas { width: 100%; max-width: 420px; height: auto; border-radius: 14px; border: 1px solid rgba(190, 226, 210, 0.16); display: block; }
+.travel-poster-foot { border-bottom: 0; border-top: 1px solid var(--tb2); justify-content: flex-end; }

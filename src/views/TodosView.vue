@@ -219,7 +219,47 @@ const adding = ref(false)
 /** 正在翻转的待办 id：防连点翻转两次 */
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
-const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
+const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
+const ASSIGNEES_KEY = 'tangwz:todo-assignees'
+type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
+
+function loadTodoAssignees(): Record<string, TodoAssignee> {
+  try {
+    const raw = safeStorage.get(ASSIGNEES_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, TodoAssignee> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === 'tangwz' || v === 'lixq' || v === 'shared') out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+const todoAssignees = ref<Record<string, TodoAssignee>>(loadTodoAssignees())
+
+function getTodoAssignee(todo: Pick<CoupleTodo, 'id' | 'author'>): TodoAssignee {
+  return todoAssignees.value[String(todo.id)] ?? todo.author
+}
+
+function assigneeLabel(assignee: TodoAssignee): string {
+  if (assignee === 'shared') return '共同'
+  return assignee === 'tangwz' ? 'Tangwz' : 'Lixq'
+}
+
+function cycleAssignee(todo: CoupleTodo): void {
+  const order: TodoAssignee[] = ['tangwz', 'lixq', 'shared']
+  const current = getTodoAssignee(todo)
+  const next = order[(order.indexOf(current) + 1) % order.length]!
+  todoAssignees.value = {
+    ...todoAssignees.value,
+    [String(todo.id)]: next,
+  }
+  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+}
 const viewMode = ref<'list' | 'quadrant'>(
   safeStorage.get(VIEW_MODE_KEY) === 'quadrant' ? 'quadrant' : 'list',
 )
@@ -334,6 +374,7 @@ const filterOptions = [
   { key: 'all', label: '全部' },
   { key: 'tangwz', label: 'Tangwz' },
   { key: 'lixq', label: 'Lixq' },
+  { key: 'shared', label: '共同' },
 ] as const
 
 const selectedTag = ref<string>('all')
@@ -441,7 +482,7 @@ const done = computed(() => todos.value.filter((t) => t.done))
 const filteredTodos = computed(() => {
   const byAuthor = filterAuthor.value === 'all'
     ? todos.value
-    : todos.value.filter((t) => t.author === filterAuthor.value)
+    : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
   if (selectedTag.value === 'all') return byAuthor
   return byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
 })
@@ -1186,7 +1227,16 @@ function authorName(key: string): string {
                 >
                   {{ getDueBadge(todo)!.label }}
                 </span>
-                <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
+                <button
+                  type="button"
+                  class="todo-assignee-btn"
+                  :data-assignee="getTodoAssignee(todo)"
+                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
+                  @click="cycleAssignee(todo)"
+                >
+                  {{ assigneeLabel(getTodoAssignee(todo)) }}
+                </button>
                 <button
                   class="mini"
                   type="button"
@@ -1364,7 +1414,16 @@ function authorName(key: string): string {
                   >
                     {{ getDueBadge(todo)!.label }}
                   </span>
-                  <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
+                  <button
+                  type="button"
+                  class="todo-assignee-btn"
+                  :data-assignee="getTodoAssignee(todo)"
+                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
+                  @click="cycleAssignee(todo)"
+                >
+                  {{ assigneeLabel(getTodoAssignee(todo)) }}
+                </button>
                   <select
                     class="quadrant-select"
                     :value="getTodoQuadrant(todo)"
@@ -2174,5 +2233,20 @@ function authorName(key: string): string {
 
 .weekly-copy {
   border-color: rgba(236, 72, 153, 0.45);
+}
+
+.todo-assignee-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.todo-assignee-btn[data-assignee='shared'] {
+  border-color: rgba(236, 72, 153, 0.4);
+  background: rgba(236, 72, 153, 0.14);
 }
 </style>

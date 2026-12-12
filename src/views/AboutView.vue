@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -224,6 +224,63 @@ function resetTimelineFilters() {
   activeTimelinePeriod.value = '全部'
   ensureValidMilestoneSelection()
 }
+
+interface VisitRecord {
+  totalVisits: number
+  firstVisit: string
+  lastVisit: string
+}
+
+const VISIT_STORAGE_KEY = 'tangwz:about-visits'
+const SESSION_COUNT_KEY = 'tangwz:about-session-visits'
+const visitStats = ref<VisitRecord>({ totalVisits: 1, firstVisit: '', lastVisit: '' })
+const sessionVisits = ref(1)
+const remoteTotalVisits = ref<number | null>(null)
+
+function formatVisitTime(iso: string): string {
+  if (!iso) return '刚刚'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '刚刚'
+  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+onMounted(() => {
+  const nowIso = new Date().toISOString()
+  try {
+    const raw = localStorage.getItem(VISIT_STORAGE_KEY)
+    const parsed = raw ? (JSON.parse(raw) as Partial<VisitRecord>) : null
+    const next: VisitRecord = {
+      totalVisits: (typeof parsed?.totalVisits === 'number' && parsed.totalVisits > 0 ? parsed.totalVisits : 0) + 1,
+      firstVisit: typeof parsed?.firstVisit === 'string' && parsed.firstVisit ? parsed.firstVisit : nowIso,
+      lastVisit: nowIso,
+    }
+    localStorage.setItem(VISIT_STORAGE_KEY, JSON.stringify(next))
+    visitStats.value = next
+
+    const sRaw = sessionStorage.getItem(SESSION_COUNT_KEY)
+    const sCount = (sRaw ? Number.parseInt(sRaw, 10) || 0 : 0) + 1
+    sessionStorage.setItem(SESSION_COUNT_KEY, String(sCount))
+    sessionVisits.value = sCount
+  } catch {
+    visitStats.value = { totalVisits: 1, firstVisit: nowIso, lastVisit: nowIso }
+  }
+
+  const apiBase = (import.meta.env.VITE_API_BASE as string | undefined) || ''
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 2500)
+  fetch(`${apiBase}/api/site/stats`, { signal: controller.signal })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { totalVisits?: number; visits?: number } | null) => {
+      const count = data?.totalVisits ?? data?.visits
+      if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+        remoteTotalVisits.value = count
+      }
+    })
+    .catch(() => {
+      // 端点不可用时静默降级为本地访客计数
+    })
+    .finally(() => window.clearTimeout(timer))
+})
 </script>
 
 <template>
@@ -298,6 +355,32 @@ function resetTimelineFilters() {
         <p class="card-text">
           全站不接入第三方统计脚本或广告，年度回忆册支持生成独立离线页面长期留存，属于我们的生活只留在自己的手里。
         </p>
+      </section>
+
+      <!-- 访客足迹 -->
+      <section class="card glass enter" style="--d: 0.295s" aria-label="访客足迹">
+        <div class="visit-head">
+          <h2 class="card-title">访客足迹</h2>
+          <span class="status-pill">{{ remoteTotalVisits !== null ? '云端同步' : '本地记录' }}</span>
+        </div>
+        <div class="visit-grid">
+          <div class="visit-item glass-chip">
+            <span class="visit-label">累计访问</span>
+            <strong class="visit-val">{{ remoteTotalVisits ?? visitStats.totalVisits }} 次</strong>
+          </div>
+          <div class="visit-item glass-chip">
+            <span class="visit-label">本次会话</span>
+            <strong class="visit-val">{{ sessionVisits }} 次</strong>
+          </div>
+          <div class="visit-item glass-chip">
+            <span class="visit-label">首次到访</span>
+            <strong class="visit-val">{{ formatVisitTime(visitStats.firstVisit) }}</strong>
+          </div>
+          <div class="visit-item glass-chip">
+            <span class="visit-label">最近访问</span>
+            <strong class="visit-val">{{ formatVisitTime(visitStats.lastVisit) }}</strong>
+          </div>
+        </div>
       </section>
 
       <!-- 技能图谱 -->
@@ -577,4 +660,10 @@ function resetTimelineFilters() {
 @media (max-width: 640px) { .principles-grid { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .card { padding: 20px 18px; } .us-grid, .dir-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .us-card, .dir-item, .dir-arrow, .skill-filter-chip { transform: none; transition: none; } }
+.visit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.visit-head .card-title { margin-bottom: 0; }
+.visit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.visit-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; }
+.visit-label { font-size: 12px; color: var(--text-muted); }
+.visit-val { font-size: 14px; font-weight: 600; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 </style>

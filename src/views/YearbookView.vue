@@ -65,7 +65,7 @@ const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
 const searchQuery = ref('')
-const viewMode = ref<'timeline' | 'album'>('timeline')
+const viewMode = ref<'timeline' | 'album' | 'report'>('timeline')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
@@ -239,6 +239,71 @@ function openAlbumLightbox(index: number): void {
   const images = albumPhotos.value.map((p) => p.src)
   if (!images.length) return
   lightbox.value = { images, index }
+}
+
+const annualReport = computed(() => {
+  const list = candidates.value
+  const totalEntries = list.length
+  let totalPhotos = 0
+  const monthCounts = new Map<string, number>()
+  const sourceCountsMap: Record<YearbookSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+  const tagCounts = new Map<string, number>()
+
+  for (const entry of list) {
+    totalPhotos += entry.photoCount
+    sourceCountsMap[entry.source] += 1
+    const m = entry.date.slice(5, 7)
+    if (m) monthCounts.set(m, (monthCounts.get(m) ?? 0) + 1)
+    const text = `${entry.title} ${entry.excerpt} ${entry.moment?.content ?? ''}`
+    for (const match of text.matchAll(/#([^\s#.,!?，。！？]+)/g)) {
+      const tag = match[1]?.trim()
+      if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+    }
+  }
+
+  let busiestMonth: { label: string; count: number } | null = null
+  for (const [m, count] of monthCounts.entries()) {
+    if (!busiestMonth || count > busiestMonth.count) {
+      busiestMonth = { label: `${Number(m)}月`, count }
+    }
+  }
+
+  const chronological = [...list].sort((a, b) => a.date.localeCompare(b.date))
+  const firstMemory = chronological[0] ?? null
+  const lastMemory = chronological.length ? chronological[chronological.length - 1]! : null
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([tag, count]) => ({ tag, count }))
+
+  return {
+    totalEntries,
+    totalPhotos,
+    activeMonths: monthCounts.size,
+    busiestMonth,
+    sourceCounts: sourceCountsMap,
+    firstMemory,
+    lastMemory,
+    topTags,
+  }
+})
+
+async function copyReportSummary(): Promise<void> {
+  const r = annualReport.value
+  const lines = [
+    `${year.value} 年度报告 · ${names.value[0]} & ${names.value[1]}`,
+    `共记录 ${r.totalEntries} 条回忆，珍藏 ${r.totalPhotos} 张照片，活跃 ${r.activeMonths} 个月`,
+    r.busiestMonth ? `最忙碌月份：${r.busiestMonth.label}（${r.busiestMonth.count} 条）` : '',
+    r.firstMemory ? `年度第一条：${r.firstMemory.date}《${r.firstMemory.title}》` : '',
+    r.lastMemory ? `年度最近一条：${r.lastMemory.date}《${r.lastMemory.title}》` : '',
+    r.topTags.length ? `热门标签：${r.topTags.map((t) => `#${t.tag}(${t.count})`).join(' ')}` : '',
+  ].filter(Boolean)
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    if (alive) notice.value = '已复制年度报告摘要'
+  } catch {
+    if (alive) error.value = '复制失败，请手动选择文本。'
+  }
 }
 const preview = computed(() => previewRecords.value.map((record) => {
   const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
@@ -703,10 +768,11 @@ onBeforeUnmount(() => {
         <section class="yearbook-picking" aria-labelledby="yearbook-picking-heading">
           <header class="yearbook-section-header">
             <h2 id="yearbook-picking-heading">留在这一册</h2>
-            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
+            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : viewMode === 'report' ? `${annualReport.totalEntries} 条回忆` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
             <div v-if="anyLoaded" class="yb-mode-toggle glass" role="group" aria-label="视图模式">
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'timeline' }" :aria-pressed="viewMode === 'timeline'" @click="viewMode = 'timeline'">时间轴</button>
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'album' }" :aria-pressed="viewMode === 'album'" @click="viewMode = 'album'">相册模式</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'report' }" :aria-pressed="viewMode === 'report'" @click="viewMode = 'report'">年度报告</button>
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
@@ -750,6 +816,50 @@ onBeforeUnmount(() => {
               <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
             </li>
           </ul>
+          <section v-else-if="viewMode === 'report'" class="yb-report glass" aria-label="年度报告">
+            <header class="yb-report-head">
+              <div>
+                <p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p>
+                <h3>{{ year }} 年度报告</h3>
+              </div>
+              <div class="yb-report-actions">
+                <button type="button" class="yb-button" @click="copyReportSummary">复制摘要</button>
+                <button type="button" class="yb-button primary" :disabled="exportingPoster" @click="exportPoster">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>
+                  {{ exportingPoster ? '正在导出…' : '导出报告' }}
+                </button>
+              </div>
+            </header>
+            <div class="yb-report-grid">
+              <div class="yb-report-stat"><span>回忆总数</span><strong>{{ annualReport.totalEntries }}</strong></div>
+              <div class="yb-report-stat"><span>珍藏照片</span><strong>{{ annualReport.totalPhotos }}</strong></div>
+              <div class="yb-report-stat"><span>最忙碌月份</span><strong>{{ annualReport.busiestMonth ? `${annualReport.busiestMonth.label} · ${annualReport.busiestMonth.count} 条` : '—' }}</strong></div>
+              <div class="yb-report-stat"><span>活跃月份</span><strong>{{ annualReport.activeMonths }} 个月</strong></div>
+            </div>
+            <div class="yb-report-sources">
+              <span v-for="src in (['diary', 'daily', 'album', 'moment'] as const)" :key="src" class="yb-pill">
+                {{ yearbookSourceLabels[src] }} {{ annualReport.sourceCounts[src] }}
+              </span>
+            </div>
+            <div v-if="annualReport.firstMemory || annualReport.lastMemory" class="yb-report-milestones">
+              <div v-if="annualReport.firstMemory" class="yb-report-milestone">
+                <span>年度第一条</span>
+                <strong>{{ annualReport.firstMemory.title }}</strong>
+                <small>{{ annualReport.firstMemory.date }} · {{ yearbookSourceLabels[annualReport.firstMemory.source] }}</small>
+              </div>
+              <div v-if="annualReport.lastMemory" class="yb-report-milestone">
+                <span>年度最近一条</span>
+                <strong>{{ annualReport.lastMemory.title }}</strong>
+                <small>{{ annualReport.lastMemory.date }} · {{ yearbookSourceLabels[annualReport.lastMemory.source] }}</small>
+              </div>
+            </div>
+            <div v-if="annualReport.topTags.length" class="yb-report-tags">
+              <span>热门标签</span>
+              <div class="yb-chips">
+                <span v-for="item in annualReport.topTags" :key="item.tag" class="yb-pill">#{{ item.tag }} ({{ item.count }})</span>
+              </div>
+            </div>
+          </section>
           <template v-else>
             <p v-if="!albumPhotos.length" class="yb-state glass" role="status">当前筛选下还没有包含照片的回忆。</p>
             <div v-else class="yb-album-grid" role="list" aria-label="回忆相册">
@@ -901,6 +1011,62 @@ onBeforeUnmount(() => {
   gap: 0.5rem;
   font-size: 0.78rem;
   opacity: 0.8;
+}
+
+.yb-report {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border-radius: 1rem;
+}
+
+.yb-report-head,
+.yb-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.yb-report-head h3 {
+  margin: 0.15rem 0 0;
+  font-size: 1.25rem;
+}
+
+.yb-report-grid,
+.yb-report-milestones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.yb-report-stat,
+.yb-report-milestone {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.yb-report-stat span,
+.yb-report-milestone span,
+.yb-report-tags > span {
+  font-size: 0.78rem;
+  opacity: 0.75;
+}
+
+.yb-report-stat strong {
+  font-size: 1.1rem;
+}
+
+.yb-report-sources,
+.yb-report-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 </style>
 

@@ -139,6 +139,69 @@ function rollPicker(): void {
   const idx = Math.floor(Math.random() * pickerOptions.length)
   pickerResult.value = pickerOptions[idx] ?? pickerOptions[0]
 }
+
+const HUB_QUOTES = [
+  '把普通的日子过得闪闪发光',
+  '慢慢来，一切都会如期而至',
+  '风吹过的时候，记得抬头看看天',
+  '今天也要好好吃饭，好好休息',
+  '山海自有归期，风雨自有相逢',
+]
+const quoteIdx = ref(Math.floor(Math.random() * HUB_QUOTES.length))
+const currentQuote = computed(() => HUB_QUOTES[quoteIdx.value] ?? HUB_QUOTES[0])
+function nextQuote(): void {
+  quoteIdx.value = (quoteIdx.value + 1) % HUB_QUOTES.length
+}
+
+const todayLabel = computed(() => {
+  const now = new Date()
+  const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()] ?? ''
+  const h = now.getHours()
+  const greet = h < 6 ? '夜深了' : h < 12 ? '早安' : h < 18 ? '午安' : '晚安'
+  return `${now.getMonth() + 1}月${now.getDate()}日 周${week} · ${greet}`
+})
+
+const POMO_SECONDS = 25 * 60
+const pomoLeft = ref(POMO_SECONDS)
+const pomoRunning = ref(false)
+let pomoTimer: number | null = null
+
+const pomoText = computed(() => {
+  const m = String(Math.floor(pomoLeft.value / 60)).padStart(2, '0')
+  const s = String(pomoLeft.value % 60).padStart(2, '0')
+  return `${m}:${s}`
+})
+
+function togglePomo(): void {
+  if (pomoRunning.value) {
+    if (pomoTimer !== null) window.clearInterval(pomoTimer)
+    pomoTimer = null
+    pomoRunning.value = false
+    return
+  }
+  if (pomoLeft.value <= 0) pomoLeft.value = POMO_SECONDS
+  pomoRunning.value = true
+  pomoTimer = window.setInterval(() => {
+    if (pomoLeft.value > 0) {
+      pomoLeft.value -= 1
+    } else {
+      if (pomoTimer !== null) window.clearInterval(pomoTimer)
+      pomoTimer = null
+      pomoRunning.value = false
+    }
+  }, 1000)
+}
+
+function resetPomo(): void {
+  if (pomoTimer !== null) window.clearInterval(pomoTimer)
+  pomoTimer = null
+  pomoRunning.value = false
+  pomoLeft.value = POMO_SECONDS
+}
+
+onBeforeUnmount(() => {
+  if (pomoTimer !== null) window.clearInterval(pomoTimer)
+})
 </script>
 
 <template>
@@ -193,6 +256,22 @@ function rollPicker(): void {
           </div>
         </template>
       </div>
+
+      <section class="hub-widgets enter" style="--d: 0.54s" aria-label="Hub 小组件">
+        <div class="hub-widget glass-chip">
+          <span class="hub-widget-dot" aria-hidden="true"></span>
+          <span>{{ todayLabel }}</span>
+        </div>
+        <button type="button" class="hub-widget hub-widget-btn glass-chip spotlight" title="点击切换一句" @click="nextQuote">
+          <span>{{ currentQuote }}</span>
+        </button>
+        <div class="hub-widget glass-chip">
+          <button type="button" class="hub-pomo-btn" :aria-label="pomoRunning ? '暂停专注计时' : '开始专注计时'" @click="togglePomo">
+            {{ pomoRunning ? '⏸' : '▶' }} {{ pomoText }}
+          </button>
+          <button v-if="pomoLeft !== POMO_SECONDS" type="button" class="hub-pomo-reset" aria-label="重置专注计时" @click="resetPomo">↺</button>
+        </div>
+      </section>
 
       <nav class="quick-links enter" style="--d: 0.58s" aria-label="公开入口">
         <RouterLink
@@ -1040,5 +1119,47 @@ function rollPicker(): void {
   color: inherit;
   font-size: 12.5px;
   padding: 6px 10px;
+}
+.hub-widgets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.hub-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.hub-widget-btn {
+  cursor: pointer;
+  border: 0;
+  color: rgba(255, 255, 255, 0.82);
+  font: inherit;
+}
+.hub-widget-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+}
+.hub-pomo-btn,
+.hub-pomo-reset {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.hub-pomo-reset {
+  opacity: 0.7;
+  margin-left: 2px;
 }
 </style>

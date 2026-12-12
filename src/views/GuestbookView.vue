@@ -36,6 +36,46 @@ function avatarInitial(name: string): string {
 }
 
 const REACTION_EMOJIS = ['❤️', '👍', '🎉', '🤗', '✨'] as const
+const GUESTBOOK_STICKERS = [
+  { key: '抱抱', token: '[抱抱]', icon: '🫂', kaomoji: '(つ´ω`)つ' },
+  { key: '比心', token: '[比心]', icon: '🫶', kaomoji: '(｡･ω･｡)ﾉ♡' },
+  { key: '加油', token: '[加油]', icon: '💪', kaomoji: '٩(ˊᗜˋ*)و' },
+  { key: '贴贴', token: '[贴贴]', icon: '✨', kaomoji: '(˘³˘)♥' },
+  { key: '打卡', token: '[打卡]', icon: '📌', kaomoji: '(•̀ᴗ•́)و' },
+  { key: '干杯', token: '[干杯]', icon: '🥂', kaomoji: '( ^_^)／▼' },
+] as const
+const STICKER_MAP = new Map<string, (typeof GUESTBOOK_STICKERS)[number]>(
+  GUESTBOOK_STICKERS.map((s) => [s.token, s]),
+)
+const STICKER_RE = /(\[(?:抱抱|比心|加油|贴贴|打卡|干杯)\])/g
+
+type MessagePart =
+  | { type: 'text'; value: string }
+  | { type: 'sticker'; sticker: (typeof GUESTBOOK_STICKERS)[number] }
+
+function parseMessageParts(text: string): MessagePart[] {
+  const parts: MessagePart[] = []
+  for (const seg of text.split(STICKER_RE)) {
+    if (!seg) continue
+    const sticker = STICKER_MAP.get(seg)
+    if (sticker) {
+      parts.push({ type: 'sticker', sticker })
+    } else {
+      parts.push({ type: 'text', value: seg })
+    }
+  }
+  return parts
+}
+
+function insertSticker(token: string): void {
+  const cur = content.value
+  const prefix = cur && !/\s$/.test(cur) ? ' ' : ''
+  const next = `${cur}${prefix}${token} `
+  if (next.length <= 500) {
+    content.value = next
+  }
+  composerInput.value?.focus()
+}
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
 
@@ -386,6 +426,21 @@ function timeAgo(ts: number): string {
         <p v-if="sensitiveHints.length" class="gb-sensitive-hint" role="status">
           提示：检测到可能包含{{ sensitiveHints.join('、') }}，建议文明友好交流、避免外链或广告。
         </p>
+        <div class="sticker-picker" role="group" aria-label="插入表情包">
+          <span class="sticker-label">表情包</span>
+          <button
+            v-for="s in GUESTBOOK_STICKERS"
+            :key="s.key"
+            type="button"
+            class="sticker-btn"
+            :title="`${s.key} ${s.kaomoji}`"
+            :aria-label="`插入${s.key}表情包`"
+            @click="insertSticker(s.token)"
+          >
+            <span aria-hidden="true">{{ s.icon }}</span>
+            <span>{{ s.key }}</span>
+          </button>
+        </div>
         <div class="form-row">
           <input
             v-model="nickname"
@@ -597,7 +652,15 @@ function timeAgo(ts: number): string {
                   </button>
                 </div>
               </div>
-              <p class="message-content">{{ item.message.content }}</p>
+              <p class="message-content">
+                <template v-for="(part, idx) in parseMessageParts(item.message.content)" :key="idx">
+                  <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                    <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                    <span>{{ part.sticker.key }}</span>
+                  </span>
+                  <template v-else>{{ part.value }}</template>
+                </template>
+              </p>
               <div class="message-reactions" role="group" :aria-label="`${item.message.nickname} 留言的表情回应`">
                 <button
                   v-for="emoji in REACTION_EMOJIS"
@@ -662,7 +725,15 @@ function timeAgo(ts: number): string {
                   </button>
                 </div>
               </div>
-              <p class="message-content">{{ message.content }}</p>
+              <p class="message-content">
+                <template v-for="(part, idx) in parseMessageParts(message.content)" :key="idx">
+                  <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                    <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                    <span>{{ part.sticker.key }}</span>
+                  </span>
+                  <template v-else>{{ part.value }}</template>
+                </template>
+              </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
                 <button
                   v-for="emoji in REACTION_EMOJIS"
@@ -697,7 +768,15 @@ function timeAgo(ts: number): string {
                         </button>
                       </span>
                     </div>
-                    <p class="reply-content">{{ reply.content }}</p>
+                    <p class="reply-content">
+                      <template v-for="(part, idx) in parseMessageParts(reply.content)" :key="idx">
+                        <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                          <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                          <span>{{ part.sticker.key }}</span>
+                        </span>
+                        <template v-else>{{ part.value }}</template>
+                      </template>
+                    </p>
                   </li>
                 </ul>
                 <button
@@ -1395,6 +1474,50 @@ textarea.field { resize: vertical; line-height: 1.7; }
 
 .reply-toggle {
   margin-top: 6px;
+}
+
+.sticker-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.sticker-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sticker-btn,
+.gb-sticker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sticker-btn {
+  cursor: pointer;
+  transition: background 0.2s var(--ease-spring), border-color 0.2s;
+}
+
+.sticker-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.gb-sticker-badge {
+  margin: 0 2px;
+  vertical-align: middle;
+  background: rgba(236, 72, 153, 0.14);
+  border-color: rgba(236, 72, 153, 0.32);
 }
 
 </style>
