@@ -84,6 +84,33 @@ test('filters independently by activity kind and author without changing source 
   assert.equal(items.length, 4)
 })
 
+test('local keyword search matches literal normalized titles and excerpts alongside existing filters', () => {
+  const items = buildHomeActivityWall([
+    post('one', 10, { title: '周末 Café', summary: '春天散步' }),
+    post('two', 20, { author: 'lixq', summary: 'CAFE [周末]' }),
+  ], [moment(1, 30, { content: '一起春天散步' })])
+  const keys = filter => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', ...filter }), item => item.key)
+  assert.deepEqual(keys({ query: '  ｃａｆｅ  ' }), ['post:two'])
+  assert.deepEqual(keys({ query: 'Café' }).slice(-1), ['post:one'])
+  assert.deepEqual(keys({ query: '春天散步' }), ['moment:1', 'post:one'])
+  assert.deepEqual(keys({ query: '[周末]' }), ['post:two'], 'query is literal text, not a regex')
+  assert.deepEqual(keys({ query: '春天散步', kind: 'posts', author: 'lixq' }), [])
+  assert.deepEqual(keys({ query: '  \t ' }), Array.from(items, item => item.key))
+  assert.deepEqual(keys({ query: null }), [], 'invalid search values do not silently broaden results')
+  assert.equal(items.length, 3)
+})
+
+test('search only sees displayed text inside the bounded loaded window, not tags, links, photos or truncated tails', () => {
+  const items = buildHomeActivityWall([
+    post('secret-slug', 10, { title: '显示标题', summary: 'a'.repeat(280) + '隐藏尾部', tags: '隐藏标签' }),
+    post('two', 20), post('three', 30), post('outside', 40, { summary: '未读取内容' }),
+  ], [moment(1, 50, { content: '可见动态', images: ['隐藏照片'] })])
+  for (const query of ['secret-slug', '隐藏尾部', '隐藏标签', '隐藏照片', '未读取内容']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 0)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '显示标题' }).length, 1)
+})
+
 test('bounds Unicode excerpts by code point and does not mutate input arrays or records', () => {
   const long = '🙂漢字'.repeat(100)
   const posts = [post('unicode', 20, { title: long, summary: long })]

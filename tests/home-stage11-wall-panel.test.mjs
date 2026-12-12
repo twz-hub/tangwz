@@ -76,8 +76,9 @@ function mount(initial = {}, count = 1) {
   app.mount(root)
   const nodes = () => descendants(root)
   const selects = () => nodes().filter(item => item.tag === 'select')
+  const searchInputs = () => nodes().filter(item => item.tag === 'input')
   return {
-    props, root, nodes, selects,
+    props, root, nodes, selects, searchInputs,
     cards: () => nodes().filter(item => item.tag === 'article'),
     links: () => nodes().filter(item => item.tag === 'a'),
     messages: () => nodes().filter(item => item.props.role === 'status').map(text).join(' '),
@@ -129,6 +130,61 @@ test('native select interactions combine type and author and clear an intentiona
     assert.equal(h.cards().length, 3)
     assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
     assert.equal(h.nodes().find(item => item.tag === 'button').props.disabled, true)
+  } finally { h.unmount() }
+})
+
+test('native local search combines with filters and sorting, announces misses, and clears without new work', async () => {
+  const h = mount({
+    posts: [
+      { ...post('older', 'tangwz', 1000), title: '一起散步' },
+      { ...post('newer', 'lixq', 3000), summary: '周末散步' },
+    ],
+    moments: [{ ...moment(1, 'lixq', 2000), content: '散步回来' }],
+  })
+  const search = () => h.searchInputs()[0]
+  const input = async value => { search().props.onInput({ target: { value } }); await vue.nextTick() }
+  try {
+    assert.equal(search().props.type, 'search')
+    assert.equal(search().props.maxlength, '120')
+    assert.ok(h.nodes().some(item => item.tag === 'label' && item.props.for === search().props.id))
+    assert.ok(h.nodes().some(item => item.props.id === search().props['aria-describedby']))
+    assert.equal(search().props.onKeydown, undefined, 'typing and IME completion do not submit or steal focus')
+    assert.match(text(h.root), /仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史/)
+    await input(' 散步 ')
+    assert.equal(h.cards().length, 3)
+    assert.equal(h.nodes().find(item => item.tag === 'button').props.disabled, false)
+    assert.match(h.messages(), /已应用文字搜索/)
+    await h.select(1, 'lixq')
+    await h.select(2, 'oldest')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/love', '/blog/newer'])
+    await h.select(0, 'posts')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/newer'])
+    await input('找不到')
+    assert.equal(h.cards().length, 0)
+    assert.match(h.messages(), /没有符合当前筛选/)
+    assert.equal(search().props.value, '找不到', 'a miss must not silently remove the query')
+    await h.clear()
+    assert.equal(search().props.value, '')
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/newer', '/love', '/blog/older'])
+    await input('') // Native search clear reports the empty input without requiring a submit.
+    assert.equal(h.cards().length, 3)
+  } finally { h.unmount() }
+})
+
+test('search survives late article results but stays isolated between mounted walls and resets with an empty source', async () => {
+  const h = mount({ posts: [], postsStatus: 'loading' }, 2)
+  const searches = () => h.searchInputs()
+  try {
+    assert.notEqual(searches()[0].props.id, searches()[1].props.id)
+    searches()[0].props.onInput({ target: { value: 'Title late' } })
+    await vue.nextTick()
+    assert.equal(searches()[1].props.value, '')
+    await h.update({ posts: [post('late')], postsStatus: 'ready' })
+    assert.equal(searches()[0].props.value, 'Title late')
+    assert.equal(h.cards().length, 3, 'first wall matches the late article, second wall remains unfiltered')
+    await h.update({ posts: [], moments: [], postsStatus: 'empty' })
+    assert.ok(searches().every(item => item.props.value === ''))
   } finally { h.unmount() }
 })
 
@@ -232,6 +288,7 @@ test('compiled CSS keeps home tokens, 44px targets, focus visibility, wrapping a
   const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeActivityWall.vue', id, scoped: true })
   assert.deepEqual(style.errors, [])
   assert.match(style.code, /select\[data-v-home-wall\],button\[data-v-home-wall\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
+  assert.match(style.code, /input\[data-v-home-wall\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
   assert.match(style.code, /\.activity-link\[data-v-home-wall\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
   assert.match(style.code, /:focus-visible[^}]*outline:\s*2px solid var\(--home-accent-focus\)/)
   assert.match(style.code, /flex-wrap:\s*wrap/)

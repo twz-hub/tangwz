@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
@@ -10,6 +10,11 @@ const source = readFileSync(new URL('../src/components/BlogSubscriptionPanel.vue
 const code = ts.transpileModule(compileScript(parse(source).descriptor, {
   id: 'stage11-subscription', inlineTemplate: true,
 }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+
+const helperModule = { exports: {} }
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/blog-subscription.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: helperModule, exports: helperModule.exports, URL })
 
 let panelClipboardBusy = false
 const deferred = () => {
@@ -30,12 +35,15 @@ function mount(t, options = {}) {
     releaseBlogSubscriptionClipboard() { panelClipboardBusy = false },
     createBlogSubscription(pageUrl, format) {
       calls.feeds.push({ pageUrl, format })
+      if (options.realHelper) return helperModule.exports.createBlogSubscription(pageUrl, format)
       if (options.invalidOrigin || !pageUrl) return null
       const origin = new URL(pageUrl).origin
       return { format, title: '博客订阅', url: origin + (format === 'atom' ? '/atom.xml' : '/feed.xml'), type: format === 'atom' ? 'application/atom+xml' : 'application/rss+xml', htmlUrl: origin + '/blog', scope: 'recent40-summary' }
     },
     createBlogSubscriptionOpml(pageUrl, format) {
       calls.opml.push({ pageUrl, format })
+      if (options.realHelper) return helperModule.exports.createBlogSubscriptionOpml(pageUrl, format)
+      if (options.opmlThrows) throw new Error('OPML unavailable')
       if (options.opmlFails) return null
       return `<opml><outline xmlUrl="${new URL(pageUrl).origin}/${format === 'atom' ? 'atom' : 'feed'}.xml"/></opml>`
     },
@@ -354,6 +362,122 @@ test('invalid address and download capability failures keep manual fallback and 
       assert.equal(h.timers.size, 0)
     }
   }
+})
+
+test('OPML text is generated only on explicit expansion, with labelled read-only manual selection', async t => {
+  const h = mount(t, { open: true, realHelper: true })
+  const toggle = h.button('查看 / 手动保存 OPML 文本')
+  assert.equal(toggle.props['aria-expanded'], false)
+  assert.equal(h.all('textarea').length, 0)
+  assert.equal(h.calls.opml.length, 0)
+  await h.fire(toggle)
+  assert.equal(toggle.props['aria-expanded'], true)
+  const [field] = h.all('textarea')
+  assert.equal(field.props.readonly, '')
+  assert.ok(h.all('label').some(label => label.props.for === field.props.id && /RSS OPML/.test(h.text(label))))
+  assert.ok(h.all('div').some(node => node.props.id === toggle.props['aria-controls']))
+  assert.ok(h.all('p').some(node => node.props.id === field.props['aria-describedby'] && /UTF-8.*\.opml/.test(h.text(node))))
+  assert.equal(field.value, helperModule.exports.createBlogSubscriptionOpml('https://preview.example/blog?q=ignored#ignored', 'rss'))
+  assert.equal(h.focused, null, 'expansion never steals focus')
+  await h.fire(field)
+  assert.equal(h.focused, field)
+  assert.equal(h.selections, 1)
+  assert.doesNotMatch(h.status(), /已复制|已添加/)
+  assert.equal(h.calls.copies.length + h.calls.urls.length + h.calls.save.length + h.calls.downloads.length, 0)
+  await h.fire(h.button('收起 OPML 文本'))
+  assert.equal(h.all('textarea').length, 0)
+  assert.equal(toggle.props['aria-expanded'], false)
+})
+
+test('OPML preview tracks the selected format without saving or exporting, and matches the downloaded bytes', async t => {
+  const h = mount(t, { open: true, realHelper: true })
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  await h.choose('atom')
+  const [field] = h.all('textarea')
+  assert.match(field.value, /xmlUrl="https:\/\/preview.example\/atom.xml"/)
+  assert.doesNotMatch(field.value, /feed.xml|q=ignored|#ignored/)
+  assert.ok(h.all('label').some(label => label.props.for === field.props.id && /Atom OPML/.test(h.text(label))))
+  assert.deepEqual(h.calls.save, [])
+  assert.equal(h.calls.urls.length, 0)
+  await h.fire(h.button('导出所选订阅 OPML'))
+  assert.equal(await h.calls.urls[0].blob.text(), field.value)
+  assert.equal(h.calls.downloads[0].download, 'blog-subscription-atom.opml')
+})
+
+test('blocked downloads leave a working manual OPML fallback without clipboard, focus or download side effects', async t => {
+  const h = mount(t, { open: true, blobThrows: true, realHelper: true })
+  await h.fire(h.button('导出所选订阅 OPML'))
+  assert.match(h.status(), /无法导出 OPML.*手动保存后导入/)
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.match(h.all('textarea')[0].value, /^<\?xml/)
+  assert.equal(h.focused, null)
+  assert.equal(h.calls.copies.length + h.calls.downloads.length + h.calls.urls.length, 0)
+  assert.match(h.text(h.all('section')[0]), /复制或保存文本不代表订阅已添加/)
+})
+
+test('OPML generation failures retain the address and can be retried by collapsing and reopening', async t => {
+  for (const failure of [{ opmlFails: true }, { opmlThrows: true }]) {
+    const options = { open: true, ...failure }
+    const h = mount(t, options)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    assert.equal(h.all('textarea').length, 0)
+    assert.match(h.text(h.all('section')[0]), /OPML 文本暂时无法生成/)
+    assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
+    await h.fire(h.button('收起 OPML 文本'))
+    options.opmlFails = options.opmlThrows = false
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    assert.match(h.all('textarea')[0].value, /feed.xml/)
+    assert.equal(h.focused, null)
+  }
+})
+
+test('closing clears the OPML preview; stale preview fields cannot steal focus after hide or reopen', async t => {
+  const h = mount(t, { open: true })
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const staleField = h.all('textarea')[0]
+  await h.fire(h.button('收起 OPML 文本'))
+  h.invoke(staleField)
+  assert.equal(h.focused, null)
+  await h.open(false); await h.open()
+  assert.equal(h.all('textarea').length, 0)
+  assert.equal(h.button('查看 / 手动保存 OPML 文本').props['aria-expanded'], false)
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  h.invoke(staleField)
+  assert.equal(h.focused, null)
+  await h.fire(h.all('textarea')[0])
+  assert.equal(h.selections, 1)
+  const currentField = h.all('textarea')[0]
+  h.unmount()
+  h.invoke(currentField)
+  assert.equal(h.selections, 1)
+})
+
+test('real OPML preview retains the actual HTTP(S) origin and never embeds route, query, fragment or another host', async t => {
+  for (const href of ['https://preview.pages.dev:8443/blog?token=secret#private', 'http://127.0.0.1:5173/blog?q=secret', 'http://[::1]:5173/blog']) {
+    const h = mount(t, { open: true, href, realHelper: true })
+    await h.choose('atom')
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const xml = h.all('textarea')[0].value
+    assert.ok(xml.includes(`xmlUrl="${new URL(href).origin}/atom.xml"`))
+    assert.doesNotMatch(xml, /secret|private|pages\.dev:8443\/blog\?|https:\/\/www\.tangwz\.cn/)
+    assert.equal(h.calls.copies.length + h.calls.downloads.length + h.calls.save.length, 0)
+  }
+  for (const href of ['file:///blog/index.html', 'about:blank', 'https://user:secret@preview.example/blog']) {
+    const h = mount(t, { open: true, href, realHelper: true })
+    assert.equal(h.button('查看 / 手动保存 OPML 文本'), undefined)
+    assert.equal(h.all('textarea').length, 0)
+    assert.equal(h.calls.opml.length, 0)
+  }
+})
+
+test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
+  const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
+  assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)
+  assert.doesNotMatch(feeds, /import\s+[^\n]+from\s+['"][^'"]*(?:BlogSubscriptionPanel|blog-subscription)/)
+  assert.doesNotMatch(source, /\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\s*\(|https?:\/\//)
+  const descriptor = parse(source).descriptor
+  assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'BlogSubscriptionPanel.vue', id: 'subscription-preview' }).errors, [])
+  assert.deepEqual(compileStyle({ source: descriptor.styles[0].content, filename: 'BlogSubscriptionPanel.vue', id: 'subscription-preview', scoped: true }).errors, [])
 })
 
 test('subscription styles are scoped, use blog tokens, preserve 44px controls and hide panel in print', () => {

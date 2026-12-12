@@ -62,10 +62,25 @@ function read(storage: StoragePort, origin: string, now: number): { data: Envelo
     return { data, bytes: raw.length * 2 }
   } catch { return fail('corrupt') }
 }
-export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
-  const { data, bytes } = read(storage, origin, now)
+function inventory(data: Envelope, bytes: number, now: number): BlogOfflineInventory {
   return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
     savedAt: e.savedAt, expiresAt: e.expiresAt, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+}
+export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
+  const { data, bytes } = read(storage, origin, now)
+  return inventory(data, bytes, now)
+}
+/** Explicit cleanup only: re-read at activation and keep every still-valid snapshot.
+ * A no-op never writes; one atomic write preserves the library if storage rejects it. */
+export function cleanupExpiredBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory & { removedCount: number } {
+  const { data, bytes } = read(storage, origin, now)
+  const entries = data.entries.filter(entry => entry.expiresAt > now)
+  const removedCount = data.entries.length - entries.length
+  if (!removedCount) return { ...inventory(data, bytes, now), removedCount }
+  const next: Envelope = { version: 1, origin, entries }
+  const raw = JSON.stringify(next)
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  return { ...inventory(next, raw.length * 2, now), removedCount }
 }
 /** Explicit writes only. Expired entries are evicted on a successful save, never live entries.
  * One atomic setItem preserves the old library on quota/security failures. */

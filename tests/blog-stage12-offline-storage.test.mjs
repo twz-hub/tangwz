@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_KEY, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
-  BlogOfflineStorageError, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle,
+  BlogOfflineStorageError, cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle,
   retrieveBlogOfflineArticle, saveBlogOfflineArticle,
 } from '../src/lib/blog-offline-storage.ts'
 
@@ -112,6 +112,81 @@ test('remove and clear are scoped to this library key, and clear works despite c
   assert.deepEqual(s.keys(), ['unrelated'])
   s.failRemove = true
   code(() => clearBlogOfflineArticles(s), 'unavailable')
+})
+
+test('explicit expiry cleanup uses the exact boundary, preserves live snapshots and reports updated usage without saving an article', () => {
+  const s = storage()
+  s.setItem('unrelated', 'preserve')
+  saveBlogOfflineArticle(s, origin, article('expired'), now)
+  saveBlogOfflineArticle(s, origin, article('live'), now + 1)
+  const live = JSON.parse(s.value).entries.find(entry => entry.article.slug === 'live')
+  const before = s.value
+  const atExpiry = now + BLOG_OFFLINE_STORAGE_TTL
+  assert.equal(listBlogOfflineArticles(s, origin, atExpiry).entries.filter(entry => entry.expired).length, 1)
+  assert.equal(s.value, before, 'listing expired copies never cleans up automatically')
+  const result = cleanupExpiredBlogOfflineArticles(s, origin, atExpiry)
+  assert.equal(result.removedCount, 1)
+  assert.deepEqual(result.entries.map(entry => entry.slug), ['live'])
+  assert.equal(result.entries[0].expired, false)
+  assert.equal(result.estimatedBytes, s.value.length * 2)
+  assert.ok(result.estimatedBytes < before.length * 2)
+  assert.deepEqual(JSON.parse(s.value).entries, [live], 'cleanup never renews or changes a valid snapshot')
+  assert.deepEqual(s.keys(), ['unrelated', BLOG_OFFLINE_STORAGE_KEY])
+  assert.match(retrieveBlogOfflineArticle(s, origin, 'live', atExpiry).html, /完整正文 live/)
+  code(() => retrieveBlogOfflineArticle(s, origin, 'expired', atExpiry), 'missing')
+  const empty = cleanupExpiredBlogOfflineArticles(s, origin, atExpiry + 1)
+  assert.equal(empty.removedCount, 1)
+  assert.deepEqual(empty.entries, [])
+  assert.deepEqual(JSON.parse(s.value).entries, [])
+})
+
+test('expiry cleanup re-reads a renewed snapshot instead of deleting based on an old inventory', () => {
+  const s = storage()
+  saveBlogOfflineArticle(s, origin, article('renewed'), now)
+  const atExpiry = now + BLOG_OFFLINE_STORAGE_TTL
+  assert.equal(listBlogOfflineArticles(s, origin, atExpiry).entries[0].expired, true)
+  saveBlogOfflineArticle(s, origin, article('renewed', { title: '其他标签页更新', content_md: '# 新快照' }), atExpiry)
+  const updated = s.value
+  const result = cleanupExpiredBlogOfflineArticles(s, origin, atExpiry + 1)
+  assert.equal(result.removedCount, 0)
+  assert.equal(result.entries[0].title, '其他标签页更新')
+  assert.equal(result.entries[0].savedAt, atExpiry)
+  assert.equal(s.value, updated)
+})
+
+test('expiry cleanup is a write-free no-op for absent or live-only libraries, including denied writes', () => {
+  const empty = storage()
+  empty.failWrite = true
+  assert.deepEqual(cleanupExpiredBlogOfflineArticles(empty, origin, now), { entries: [], estimatedBytes: 0, removedCount: 0 })
+  assert.equal(empty.value, undefined)
+  const s = storage()
+  saveBlogOfflineArticle(s, origin, article('live'), now)
+  const before = s.value
+  s.failWrite = true
+  assert.equal(cleanupExpiredBlogOfflineArticles(s, origin, now + BLOG_OFFLINE_STORAGE_TTL - 1).removedCount, 0)
+  assert.equal(s.value, before)
+})
+
+test('expiry cleanup fails closed and preserves bytes on quota, read, corruption, origin or invalid-time errors', () => {
+  const s = storage()
+  saveBlogOfflineArticle(s, origin, article('expired'), now)
+  const before = s.value
+  const atExpiry = now + BLOG_OFFLINE_STORAGE_TTL
+  s.failWrite = true
+  code(() => cleanupExpiredBlogOfflineArticles(s, origin, atExpiry), 'unavailable')
+  assert.equal(s.value, before)
+  s.failWrite = false
+  s.failRead = true
+  code(() => cleanupExpiredBlogOfflineArticles(s, origin, atExpiry), 'unavailable')
+  s.failRead = false
+  code(() => cleanupExpiredBlogOfflineArticles(s, 'https://other.example', atExpiry), 'corrupt')
+  code(() => cleanupExpiredBlogOfflineArticles(s, origin, -1), 'invalid')
+  assert.equal(s.value, before)
+  for (const raw of ['{', 'x'.repeat(BLOG_OFFLINE_STORAGE_LIMIT / 2 + 1)]) {
+    const corrupt = storage(raw)
+    code(() => cleanupExpiredBlogOfflineArticles(corrupt, origin, atExpiry), 'corrupt')
+    assert.equal(corrupt.value, raw)
+  }
 })
 
 test('bounds metadata, body and canonical origin before writing', () => {

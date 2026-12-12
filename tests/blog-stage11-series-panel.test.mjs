@@ -73,7 +73,7 @@ test('mounted directory is immediately visible; each series shows bounded loaded
   assert.equal(details.props.open, '', 'the explicit article tool opens the directory')
   assert.equal(h.all('select').length, 1)
   assert.equal(h.all('option').length, 2)
-  const links = h.all('a')
+  const links = h.all('a', h.all('ol')[0]).concat(h.all('a').filter(link => link.props.to?.query))
   assert.deepEqual(links.map(link => h.text(link)), ['Later', 'Earlier', '查看此系列标签下的文章'])
   const plain = value => JSON.parse(JSON.stringify(value))
   assert.deepEqual(plain(links[0].props.to), { name: 'blog-post', params: { slug: 'later' } })
@@ -124,8 +124,71 @@ test('empty, loading and failed-summary states are honest and do not invent comp
   assert.match(h.text(h.all('section')[0]), /没有可用的系列目录/)
 })
 
+test('adjacent navigation links follow the selected loaded directory, not chapter or date-direction claims', t => {
+  const h = harness(t, { posts: [
+    { slug: 'older', title: 'Older entry', tags: '系列:alpha', created_at: 1000 },
+    { slug: 'newer', title: 'Newer entry', tags: '系列:alpha', created_at: 5000 },
+    { slug: 'unrelated', title: 'Not in series', tags: '随笔', created_at: 4000 },
+  ] })
+  const nav = h.all('nav')[0]
+  assert.equal(nav.props['aria-label'], '本系列已加载目录相邻文章')
+  const links = h.all('a', nav)
+  assert.deepEqual(links.map(link => link.props.to.params.slug), ['newer', 'older'])
+  assert.match(h.text(links[0]), /已加载上一项.*Newer entry/)
+  assert.match(h.text(links[1]), /已加载下一项.*Older entry/)
+  assert.ok(links.every(link => link.props.class.includes('series-link')))
+  assert.ok(links.every(link => link.props.tabindex === undefined && !link.props.onKeydown), 'native RouterLinks retain keyboard navigation without custom interception')
+  assert.doesNotMatch(h.text(nav), /上一章|下一章|完整系列|更新一篇|更早一篇/)
+})
+
+test('adjacent boundaries and targets react to series selection and changed current article', async t => {
+  const h = harness(t, { posts: [
+    { slug: 'older', title: 'Older', tags: '系列:alpha', created_at: 1000 },
+    { slug: 'newer', title: 'Newer', tags: '系列:beta', created_at: 5000 },
+  ] })
+  assert.match(h.text(h.all('nav')[0]), /已加载目录中没有上一项/)
+  assert.deepEqual(h.all('a', h.all('nav')[0]).map(link => link.props.to.params.slug), ['older'])
+  const select = h.all('select')[0]
+  select.value = '系列:beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  assert.match(h.text(h.all('nav')[0]), /已加载目录中没有下一项/)
+  assert.deepEqual(h.all('a', h.all('nav')[0]).map(link => link.props.to.params.slug), ['newer'])
+  h.props.slug = 'older'
+  h.props.createdAt = 1000
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].value, '系列:alpha')
+  assert.equal(h.all('a', h.all('nav')[0]).length, 0, 'duplicate current summary is not a self link')
+  assert.match(h.text(h.all('nav')[0]), /已加载目录中没有上一项.*已加载目录中没有下一项/)
+})
+
+test('single loaded entry and later summaries expose only available adjacent targets, even after a partial failure', async t => {
+  const h = harness(t, { loading: true })
+  const initial = h.all('nav')[0]
+  assert.equal(h.all('a', initial).length, 0)
+  assert.match(h.text(initial), /已加载目录中没有上一项.*已加载目录中没有下一项/)
+  h.props.posts = [
+    { slug: 'tie-a', title: '', tags: '系列:alpha', created_at: 3000 },
+    { slug: 'unknown-date', title: 'Date unknown', tags: '系列:alpha', created_at: null },
+  ]
+  h.props.loading = false
+  h.props.error = true
+  await vue.nextTick()
+  const nav = h.all('nav')[0]
+  assert.deepEqual(h.all('a', nav).map(link => link.props.to.params.slug), ['tie-a'], 'same-date slug tie follows the existing directory order')
+  assert.match(h.text(nav), /已加载下一项.*tie-a/, 'empty titles still have an accessible route name')
+  h.props.posts = [{ slug: 'unknown-date', title: 'Date unknown', tags: '系列:alpha', created_at: null }]
+  await vue.nextTick()
+  assert.deepEqual(h.all('a', h.all('nav')[0]).map(link => link.props.to.params.slug), ['unknown-date'])
+  h.props.tags = '随笔'
+  await vue.nextTick()
+  assert.equal(h.all('nav').length, 0, 'removed membership cannot retain stale navigation')
+})
+
 test('panel keeps print hidden and native controls at touch-friendly minimum size', () => {
   assert.match(source, /@media print\s*\{[^}]*\.series-navigation\s*\{\s*display:\s*none/s)
   assert.match(source, /\.series-picker select[^}]*min-height:\s*44px/s)
   assert.match(source, /\.series-link, \.series-collection[^}]*min-height:\s*44px/s)
+  assert.match(source, /\.series-step\s*\{[^}]*min-width:\s*44px/s)
+  assert.match(source, /a:focus-visible\s*\{[^}]*outline:\s*2px/s)
 })

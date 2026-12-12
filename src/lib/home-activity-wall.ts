@@ -21,6 +21,8 @@ export interface HomeActivityItem {
 export interface HomeActivityWallFilter {
   kind: 'all' | 'posts' | 'moments'
   author: 'all' | 'tangwz' | 'lixq'
+  /** Literal search within displayed titles/excerpts only, never the full source payload. */
+  query?: string
 }
 
 export const HOME_ACTIVITY_POST_LIMIT = 3
@@ -118,7 +120,11 @@ export function buildHomeActivityWall(
     .map(({ item }) => item)
 }
 
-/** Apply the wall's type and author controls without mutating its source items. */
+function searchText(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+}
+
+/** Apply local controls to normalized display items without mutating or fetching sources. */
 export function filterHomeActivityWall(
   items: readonly HomeActivityItem[],
   filter: HomeActivityWallFilter,
@@ -126,7 +132,9 @@ export function filterHomeActivityWall(
   if (!Array.isArray(items)) return []
   const validKind = filter?.kind === 'all' || filter?.kind === 'posts' || filter?.kind === 'moments'
   const validAuthor = filter?.author === 'all' || filter?.author === 'tangwz' || filter?.author === 'lixq'
-  if (!validKind || !validAuthor) return []
+  if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')) return []
+  const query = searchText(filter.query ?? '')
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
-    && (filter.author === 'all' || item.author === filter.author))
+    && (filter.author === 'all' || item.author === filter.author)
+    && (!query || searchText(item.title).includes(query) || searchText(item.text).includes(query)))
 }

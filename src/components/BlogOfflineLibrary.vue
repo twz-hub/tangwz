@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
-  clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticle,
+  cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticle,
   saveBlogOfflineArticle, type BlogOfflineEntry,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflinePackage } from '@/lib/blog-offline-package'
@@ -119,6 +119,23 @@ async function remove(slug: string): Promise<void> {
     if (!disposed) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
+async function cleanupExpired(): Promise<void> {
+  if (disposed) return
+  try {
+    // Do not trust the displayed expiry flags: a different tab may have updated a copy.
+    const inventory = cleanupExpiredBlogOfflineArticles(window.localStorage, window.location.origin)
+    entries.value = inventory.entries
+    estimatedBytes.value = inventory.estimatedBytes
+    loaded.value = true
+    reader.value = null
+    revoke()
+    notice.value = inventory.removedCount
+      ? `已清理 ${inventory.removedCount} 篇过期副本，未过期副本和已下载文件不受影响。`
+      : '没有需要清理的过期副本；本机列表已刷新。'
+    await nextTick()
+    if (!disposed) refreshButton.value?.focus()
+  } catch (error) { failure(error) }
+}
 async function clear(): Promise<void> {
   if (disposed || !confirmation.value) return
   try {
@@ -157,12 +174,14 @@ onBeforeUnmount(() => {
     <h3 :id="`${id}-heading`">本机离线阅读库</h3>
     <p :id="`${id}-scope`">仅在点击保存后存入当前浏览器、当前来源的文字快照，不上传、不自动缓存文章。最多 {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇，估算容量上限 {{ BLOG_OFFLINE_STORAGE_LIMIT / 1_000_000 }} MB，有效期 {{ days }} 天；保存时替换同篇并清理过期副本，不会自动挤掉未过期文章。</p>
     <p>容量按存储字符串 UTF-16 大小估算（含元信息），不是磁盘用量或浏览器剩余配额。浏览器可能提前拒绝写入、清理或驱逐数据；无痕模式、清理网站数据或换来源后可能丢失。不要作为唯一备份。</p>
-    <p>保留正文与样式，图片全部省略、链接仅留文字。副本只代表保存时的版本；过期条目仍列出但不能打开，清理并不保证定时执行。网站外壳并非离线应用：断网后可能无法进入此面板，请提前独立下载 HTML。</p>
+    <p>保留正文与样式，图片全部省略、链接仅留文字。副本只代表保存时的版本；过期条目仍列出但不能打开，不会定时清理。网站外壳并非离线应用：断网后可能无法进入此面板，请提前独立下载 HTML。</p>
+    <p :id="`${id}-cleanup`">“清理过期副本”按点击时重新读取的有效期删除，无法撤销；保留未过期副本，不影响已下载文件，无需先保存当前文章。</p>
     <p v-if="currentEntry">当前文章已有本机副本（{{ currentEntry.expired ? '已过期' : '仍在有效期内' }}）。更新会用当前页面内容替换旧快照，并从现在重新计算有效期。</p>
     <p v-if="loaded">已存 {{ entries.length }} / {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇 · 估算 {{ usage }}</p>
     <div class="library-actions">
       <button type="button" @click="save">{{ currentEntry ? '更新本机文章副本' : '保存当前文章到本机' }}</button>
       <button ref="refreshButton" type="button" @click="refresh">刷新本机列表</button>
+      <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
       <button type="button" :aria-expanded="confirmation" :aria-controls="`${id}-clear`" @click="confirmation = !confirmation">清空本机阅读库</button>
     </div>
     <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库">

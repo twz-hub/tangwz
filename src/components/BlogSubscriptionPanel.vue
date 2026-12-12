@@ -24,7 +24,14 @@ const copyFailed = ref(false)
 const exportFailed = ref(false)
 const pageUrl = ref('')
 const addressField = shallowRef<HTMLInputElement | null>(null)
+const opmlOpen = ref(false)
+const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
 const feed = computed(() => visible.value ? createBlogSubscription(pageUrl.value, format.value) : null)
+const opmlPreview = computed(() => {
+  if (!visible.value || !opmlOpen.value || !feed.value) return ''
+  try { return createBlogSubscriptionOpml(pageUrl.value, format.value) ?? '' }
+  catch { return '' }
+})
 let disposed = false
 let generation = 0
 let objectUrl: string | null = null
@@ -51,6 +58,7 @@ function reset(): void {
   exporting.value = false
   copyFailed.value = false
   exportFailed.value = false
+  opmlOpen.value = false
   releaseDownload()
 }
 
@@ -146,6 +154,19 @@ function selectAddress(event: Event): void {
   field.select()
 }
 
+function toggleOpml(): void {
+  if (!current(generation) || !feed.value) return
+  opmlOpen.value = !opmlOpen.value
+}
+
+function selectOpml(event: Event): void {
+  if (!current(generation) || !opmlOpen.value || !opmlPreview.value) return
+  const field = event.currentTarget as HTMLTextAreaElement
+  if (field !== opmlField.value) return
+  field.focus({ preventScroll: true })
+  field.select()
+}
+
 async function exportOpml(): Promise<void> {
   const epoch = generation
   if (!current(epoch) || !feed.value || exporting.value) return
@@ -174,7 +195,7 @@ async function exportOpml(): Promise<void> {
     if (current(epoch)) {
       releaseDownload()
       exportFailed.value = true
-      notice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。'
+      notice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。也可展开 OPML 文本，手动保存后导入。'
     }
   } finally {
     anchor?.remove()
@@ -213,6 +234,15 @@ onBeforeUnmount(() => { disposed = true; reset() })
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
+      <button type="button" :aria-expanded="opmlOpen" :aria-controls="`${id}-opml-preview`" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
+      <div v-if="opmlOpen" :id="`${id}-opml-preview`" class="blog-subscription-panel__opml">
+        <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
+        <template v-if="opmlPreview">
+          <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，点击全选）</label>
+          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @click="selectOpml" />
+        </template>
+        <p v-else role="status">OPML 文本暂时无法生成，请收起后重试，或手动复制上方订阅地址。</p>
+      </div>
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
@@ -230,13 +260,16 @@ onBeforeUnmount(() => { disposed = true; reset() })
 .blog-subscription-panel p { margin-block: var(--blog-space-2, 8px); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 .blog-subscription-panel__format { display: flex; flex-wrap: wrap; align-items: center; gap: var(--blog-space-2, 8px); margin-block: var(--blog-space-3, 12px); font-size: 13px; }
 .blog-subscription-panel__actions { display: flex; flex-wrap: wrap; gap: var(--blog-space-2, 8px); }
-.blog-subscription-panel :is(button, select, input) { box-sizing: border-box; min-width: 0; min-height: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--blog-line); border-radius: 6px; background: transparent; color: inherit; font: 13px/1.6 var(--blog-font-mono); }
+.blog-subscription-panel :is(button, select, input, textarea) { box-sizing: border-box; min-width: 0; min-height: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--blog-line); border-radius: 6px; background: transparent; color: inherit; font: 13px/1.6 var(--blog-font-mono); }
 .blog-subscription-panel :is(button, select, a) { cursor: pointer; touch-action: manipulation; }
 .blog-subscription-panel select { color-scheme: dark; background: var(--blog-paper, #101218); }
 .blog-subscription-panel button:disabled, .blog-subscription-panel select:disabled { opacity: 0.5; cursor: default; }
-.blog-subscription-panel :is(button, select, input, a):focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 3px; }
+.blog-subscription-panel :is(button, select, input, textarea, a):focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 3px; }
 .blog-subscription-panel__address { display: block; font-size: 13px; line-height: 1.8; }
-.blog-subscription-panel input { display: block; width: 100%; }
+.blog-subscription-panel input, .blog-subscription-panel textarea { display: block; width: 100%; }
+.blog-subscription-panel__opml { min-width: 0; }
+.blog-subscription-panel__opml label { display: block; margin-block: var(--blog-space-2, 8px); font-size: 13px; line-height: 1.8; }
+.blog-subscription-panel textarea { resize: vertical; overflow-wrap: anywhere; white-space: pre-wrap; }
 .blog-subscription-panel a { display: inline-flex; min-height: 44px; align-items: center; color: inherit; overflow-wrap: anywhere; }
 .blog-subscription-panel__status { color: var(--blog-ink-muted); }
 .blog-subscription-panel__retry-actions { display: flex; flex-wrap: wrap; gap: var(--blog-space-2, 8px); }

@@ -6,6 +6,7 @@ import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import vm from 'node:vm'
 import * as vue from 'vue'
+import * as offline from '../src/lib/blog-offline-storage.ts'
 
 const source = readFileSync(new URL('../src/components/BlogOfflineLibrary.vue', import.meta.url), 'utf8')
 const parent = readFileSync(new URL('../src/components/BlogOfflinePackage.vue', import.meta.url), 'utf8')
@@ -22,6 +23,7 @@ test('library is loaded only after explicit user activation and storage is not t
     if (id === 'vue') return vue
     if (id === '@/lib/blog-offline-storage') return {
       BLOG_OFFLINE_STORAGE_COUNT: 10, BLOG_OFFLINE_STORAGE_LIMIT: 4_000_000, BLOG_OFFLINE_STORAGE_TTL: 30 * 86_400_000,
+      cleanupExpiredBlogOfflineArticles() { throw new Error('SSR storage access') },
       clearBlogOfflineArticles() { throw new Error('SSR storage access') }, listBlogOfflineArticles() { throw new Error('SSR storage access') },
       removeBlogOfflineArticle() { throw new Error('SSR storage access') }, retrieveBlogOfflineArticle() { throw new Error('SSR storage access') },
       saveBlogOfflineArticle() { throw new Error('SSR storage access') },
@@ -40,6 +42,129 @@ test('library is loaded only after explicit user activation and storage is not t
   assert.match(html, /估算容量上限/)
   assert.match(html, /过期条目仍列出/)
   assert.doesNotMatch(html, /<iframe/)
+})
+
+function mountLibrary(initial = undefined) {
+  const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
+  const values = new Map(initial === undefined ? [] : [[offline.BLOG_OFFLINE_STORAGE_KEY, initial]])
+  const calls = [], listeners = new Map()
+  let failWrite = false, clock = now, stopped = false
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem(key, value) { if (failWrite) throw new Error('private failure'); values.set(key, value) },
+    removeItem: key => values.delete(key),
+  }
+  const helpers = { ...offline }
+  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
+    helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
+  }
+  const module = { exports: {} }
+  vm.runInNewContext(code, { module, exports: module.exports,
+    require: name => { if (name === 'vue') return vue; if (name === '@/lib/blog-offline-storage') return helpers; throw new Error(name) },
+    window: { localStorage: storage, location: { origin },
+      addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type) },
+    URL: { revokeObjectURL() { throw new Error('no download URL should exist') } },
+    document: { createElement() { throw new Error('cleanup must not download') } },
+    setTimeout() { throw new Error('cleanup must not schedule work') }, clearTimeout() {},
+  })
+  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0, focus() { this.focused++ } })
+  const renderer = vue.createRenderer({
+    createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
+    setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
+    parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    patchProp(node, key, _old, value) { node.props[key] = value },
+    insert(node, parent, anchor = null) {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      parent.children.splice(index < 0 ? parent.children.length : index, 0, node); node.parent = parent
+    },
+    remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null },
+  })
+  const root = make('root')
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
+    slug: 'current', title: '当前文章', content: '# 当前', author: 'author', createdAt: now,
+  }) })
+  app.mount(root)
+  const all = node => [node, ...node.children.flatMap(all)]
+  const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
+  const button = label => all(root).find(node => node.type === 'button' && text(node) === label)
+  return { origin, now, storage, calls, listeners, text: () => text(root), button,
+    click(label) { const node = button(label); assert.ok(node, `Missing button: ${label}`); return node.props.onClick({ currentTarget: node }) },
+    nodes: type => all(root).filter(node => node.type === type),
+    set clock(value) { clock = value }, set failWrite(value) { failWrite = value },
+    stop() { if (!stopped) { app.unmount(); stopped = true } },
+  }
+}
+const fixtureArticle = (slug, now) => ({ slug, title: `副本 ${slug}`, content_md: `# 正文 ${slug}`, author: 'Tangwz', created_at: now })
+
+test('explicit cleanup re-reads storage, removes expired copies only, updates inventory and restores focus', async () => {
+  const h = mountLibrary()
+  try {
+    await vue.nextTick()
+    assert.deepEqual(h.calls, ['listBlogOfflineArticles'], 'opening the library never writes or cleans up')
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', h.now), h.now)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('live', h.now), h.now + 1)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /已存 2 \/ 10 篇/)
+    assert.match(h.text(), /已过期/)
+    await h.click('阅读副本'); await vue.nextTick() // The first (newest) entry is still live.
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(h.nodes('iframe')[0].props.sandbox, '')
+    await h.click('清理过期副本'); await vue.nextTick()
+    assert.match(h.text(), /已清理 1 篇过期副本/)
+    assert.match(h.text(), /已存 1 \/ 10 篇/)
+    assert.doesNotMatch(h.text(), /副本 expired/)
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.equal(h.button('刷新本机列表').focused, 1)
+    assert.equal(h.calls.filter(name => name === 'saveBlogOfflineArticle').length, 0)
+    assert.deepEqual(offline.listBlogOfflineArticles(h.storage, h.origin, h.now + offline.BLOG_OFFLINE_STORAGE_TTL).entries.map(entry => entry.slug), ['live'])
+  } finally { h.stop() }
+  assert.equal(h.listeners.size, 0)
+})
+
+test('cleanup uses renewed copies from storage and reports a truthful no-op without writing or extending expiry', async () => {
+  const h = mountLibrary()
+  try {
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('renewed', h.now), h.now)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /已过期/)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('renewed', h.now), h.now + offline.BLOG_OFFLINE_STORAGE_TTL)
+    const renewed = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.failWrite = true
+    await h.click('清理过期副本'); await vue.nextTick()
+    assert.match(h.text(), /没有需要清理的过期副本/)
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), renewed)
+    assert.equal(h.button('阅读副本').props.disabled, false)
+  } finally { h.stop() }
+})
+
+test('failed cleanup preserves displayed and stored copies, reports bounded feedback and can retry; corrupt libraries cannot clean up', async () => {
+  const h = mountLibrary()
+  try {
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', h.now), h.now)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.click('刷新本机列表'); await vue.nextTick()
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.failWrite = true
+    await h.click('清理过期副本'); await vue.nextTick()
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    assert.match(h.text(), /已存 1 \/ 10 篇/)
+    assert.match(h.text(), /操作未完成/)
+    assert.doesNotMatch(h.text(), /已清理|private failure/)
+    h.failWrite = false
+    await h.click('清理过期副本'); await vue.nextTick()
+    assert.match(h.text(), /本机阅读库为空/)
+    assert.match(h.text(), /已清理 1 篇/)
+  } finally { h.stop() }
+  const corrupt = mountLibrary('{')
+  try {
+    await vue.nextTick()
+    assert.equal(corrupt.button('清理过期副本').props.disabled, true)
+    assert.match(corrupt.text(), /格式损坏/)
+    assert.equal(corrupt.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), '{')
+  } finally { corrupt.stop() }
 })
 
 test('all library controls retain 44px targets, visible keyboard focus, labels and restoration hooks', () => {

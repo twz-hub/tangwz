@@ -14,10 +14,11 @@ const id = useId()
 const kind = ref<'all' | 'posts' | 'moments'>('all')
 const author = ref<'all' | 'tangwz' | 'lixq'>('all')
 const order = ref<'newest' | 'oldest'>('newest')
+const query = ref('')
 const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
-const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value })
+const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value, query: query.value })
   .sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
 
 // Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
@@ -30,6 +31,10 @@ function resetFilters(): void {
   kind.value = 'all'
   author.value = 'all'
   order.value = 'newest'
+  query.value = ''
+}
+function changeQuery(event: Event): void {
+  query.value = (event.target as HTMLInputElement).value.slice(0, 120)
 }
 function changeOrder(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
@@ -73,12 +78,16 @@ function dateLabel(timestamp: number): string {
           <option value="oldest">最早发布优先</option>
         </select>
       </label>
-      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest'" @click="resetFilters">清除筛选与排序</button>
+      <label :for="`${id}-query`">片段文字搜索
+        <input :id="`${id}-query`" type="search" :value="query" maxlength="120" :aria-describedby="`${id}-search-scope`" @input="changeQuery">
+      </label>
+      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
     </div>
+    <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
-    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
+    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ query ? '已应用文字搜索；' : '' }}{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
     <ol v-if="visibleEntries.length" class="activity-list" :aria-label="`本次公开片段，按发布时间${order === 'newest' ? '从新到旧' : '从旧到新'}排列`">
       <li v-for="entry in visibleEntries" :key="entry.key">
         <article class="activity-card">
@@ -108,7 +117,9 @@ function dateLabel(timestamp: number): string {
 select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 select { width: 100%; color-scheme: dark; }
 select option { background: #151824; color: #fff; }
-button { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
+input::placeholder { color: var(--home-ink-muted); }
 button:disabled { color: var(--home-ink-muted); cursor: default; }
 .activity-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0; }
 .activity-list li { min-width: 0; }
@@ -118,7 +129,7 @@ time { font-family: var(--home-font-mono); font-variant-numeric: tabular-nums; }
 .activity-link { display: flex; align-items: center; flex-wrap: wrap; gap: var(--home-space-1) var(--home-space-3); min-width: 44px; min-height: 44px; border-radius: 4px; color: var(--home-ink-strong); }
 h3 { margin: 0; min-width: 0; font-size: var(--home-size-body); font-weight: 500; line-height: var(--home-leading-body); }
 .activity-excerpt { margin: var(--home-space-1) 0 0; white-space: pre-wrap; font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
-:is(select,button,.activity-link):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 3px; }
+:is(select,input,button,.activity-link):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 3px; }
 button:not(:disabled):active,.activity-link:active { color: var(--home-accent-soft); }
 @media (hover: hover) and (pointer: fine) {
   button:not(:disabled):hover,.activity-link:hover { color: var(--home-accent-soft); }
