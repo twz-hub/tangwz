@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { safeStorage } from '@/utils'
 
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
+
+const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/TodosGanttChart.vue'))
 import {
   QUADRANT_META,
   classifyTodoQuadrant,
@@ -260,10 +262,11 @@ function cycleAssignee(todo: CoupleTodo): void {
   }
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
 }
-const viewMode = ref<'list' | 'quadrant'>(
-  safeStorage.get(VIEW_MODE_KEY) === 'quadrant' ? 'quadrant' : 'list',
+const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
+const viewMode = ref<'list' | 'quadrant' | 'gantt'>(
+  savedViewMode === 'quadrant' || savedViewMode === 'gantt' ? savedViewMode : 'list',
 )
-function setViewMode(mode: 'list' | 'quadrant'): void {
+function setViewMode(mode: 'list' | 'quadrant' | 'gantt'): void {
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
 }
@@ -1060,6 +1063,14 @@ function authorName(key: string): string {
               <button
                 class="filter-pill"
                 type="button"
+                :aria-pressed="viewMode === 'gantt'"
+                @click="setViewMode('gantt')"
+              >
+                甘特图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
                 :aria-pressed="showWeeklyReport"
                 @click="showWeeklyReport = !showWeeklyReport"
               >
@@ -1334,6 +1345,19 @@ function authorName(key: string): string {
             </ul>
           </section>
         </template>
+
+        <!-- 甘特图视图 -->
+        <TodosGanttChart
+          v-else-if="viewMode === 'gantt'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :assignees="todoAssignees"
+          :now-ms="nowMs"
+          :current-author="author"
+          @toggle="toggle"
+        />
 
         <!-- 四象限视图 -->
         <section v-else class="quadrant-grid enter" style="--d: 0.22s" aria-label="四象限视图">

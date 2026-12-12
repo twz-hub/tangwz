@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -11,9 +11,12 @@ import {
   rankHotGuestbookMessages,
   type GuestbookReactionEntry as ReactionEntry,
   type GuestbookReactionMap as ReactionMap,
+  type HotTimeRange,
 } from '@/lib/guestbook-hot'
 import { getRepliesFor, groupGuestbookReplies } from '@/lib/guestbook-replies'
 import { safeStorage } from '@/utils'
+
+const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/GuestbookHotBoard.vue'))
 
 const AVATAR_TONES = [
   'linear-gradient(135deg, #818cf8, #6366f1)',
@@ -144,6 +147,8 @@ const refreshing = ref(false)
 const filterQuery = ref('')
 const selectedAuthor = ref<string | null>(null)
 const wallTab = ref<'all' | 'hot'>('all')
+const hotTimeRange = ref<HotTimeRange>('all')
+const hotLimit = ref(5)
 const sortOrder = ref<'newest' | 'oldest'>('newest')
 const filterMode = ref<'all' | 'pinned' | 'reacted' | 'recent'>('all')
 const filterModes = [
@@ -256,8 +261,10 @@ const hotMessages = computed(() =>
   rankHotGuestbookMessages(filteredMessages.value, {
     reactions: reactions.value,
     pinnedIds: pinnedIds.value,
+    repliesByParent: groupedMessages.value.repliesByParent,
+    timeRange: hotTimeRange.value,
     nowMs: now.value.getTime(),
-    limit: 5,
+    limit: hotLimit.value,
   }),
 )
 
@@ -604,6 +611,17 @@ function timeAgo(ts: number): string {
           没有找到匹配的留言。
           <button class="retry-btn" type="button" @click="clearAllFilters">清除筛选</button>
         </div>
+        <GuestbookHotBoard
+          v-if="!loading && wallTab === 'hot' && messages.length > 0"
+          v-model:time-range="hotTimeRange"
+          v-model:limit="hotLimit"
+          :messages="messages"
+          :reactions="reactions"
+          :selected-author="selectedAuthor"
+          :filter-query="filterQuery"
+          @select-author="toggleAuthorFilter"
+          @select-query="filterQuery = filterQuery === $event ? '' : $event"
+        />
         <div v-if="wallTab === 'hot' && hotMessages.length > 0" class="hot-section" aria-label="留言热榜">
           <ul class="message-list">
             <li
@@ -628,9 +646,11 @@ function timeAgo(ts: number): string {
                   </span>
                   <span class="message-name">{{ item.message.nickname }}</span>
                   <span v-if="item.isPinned" class="pin-badge">置顶</span>
+                  <span v-if="item.badge" class="pin-badge">{{ item.badge }}</span>
                   <span class="hot-score-badge" :title="`综合热度 ${item.score}`">
                     热度 {{ item.score }}
                     <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }} 回应</template>
+                    <template v-if="item.replyCount > 0"> · {{ item.replyCount }} 回复</template>
                   </span>
                 </div>
                 <div class="message-meta">

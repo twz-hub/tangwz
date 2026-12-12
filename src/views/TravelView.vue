@@ -13,6 +13,7 @@ const TravelEditorStyles = defineAsyncComponent(() => import('@/components/Trave
 const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/TripPlannerPanel.vue'))
 const TravelBudgetCalc = defineAsyncComponent(() => import('@/components/TravelBudgetCalc.vue'))
 const TravelStoryPlayer = defineAsyncComponent(() => import('@/components/travel/TravelStoryPlayer.vue'))
+const TravelRouteAnimator = defineAsyncComponent(() => import('@/components/travel/TravelRouteAnimator.vue'))
 
 import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -681,7 +682,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
                   <div class="travel-progress" aria-hidden="true"><span :style="{ width: `${checklistStats.pct}%` }" /></div>
                 </div>
               </div>
-              <div class="travel-itinerary"><h4>每日安排</h4><p v-if="!sortedItinerary.length" class="travel-state">还没有安排。</p><ol><li v-for="day in sortedItinerary" :key="day.id"><div class="travel-stop-meta"><span class="travel-day-badge">{{ dayLabel(selectedTrip, day.date) }}</span><time>{{ day.date }}</time></div><div class="travel-stop-card"><p>{{ day.content }}</p></div></li></ol></div>
+              <div class="travel-itinerary"><h4>每日安排</h4><TravelRouteAnimator v-if="sortedItinerary.length" :places="filteredPlaces" :trip="selectedTrip" /><p v-if="!sortedItinerary.length" class="travel-state">还没有安排。</p><ol><li v-for="day in sortedItinerary" :key="day.id"><div class="travel-stop-meta"><span class="travel-day-badge">{{ dayLabel(selectedTrip, day.date) }}</span><time>{{ day.date }}</time></div><div class="travel-stop-card"><p>{{ day.content }}</p></div></li></ol></div>
               <div class="travel-checklist"><div class="travel-editor-heading"><h4>准备清单</h4><RouterLink to="/todos" class="travel-link">想做的事</RouterLink></div><p v-if="!selectedTrip.checklist.length" class="travel-state">还没有准备事项。</p><ul><li v-for="(item, index) in selectedTrip.checklist" :key="item.id"><label><input type="checkbox" :checked="item.done" :disabled="working" @change="toggleChecklist(index)" /><span :class="{ done: item.done }">{{ item.content }}</span></label><button class="travel-link" type="button" :disabled="working || Boolean(item.todo_id)" @click="importTodo(item.id)">{{ item.todo_id ? '已加入' : '加入待办' }}</button></li></ul></div>
               <TravelBudgetCalc :trip-id="selectedTrip.id" :trip-title="selectedTrip.title" />
               <div v-if="selectedTrip.status === 'completed'" class="travel-archive"><p v-if="selectedTrip.journal_id" class="travel-notice">已存入书架 <RouterLink to="/nest">去翻一翻</RouterLink></p><button v-else class="travel-link" type="button" :disabled="working" @click="archiveOpen = !archiveOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.book" /></svg>{{ archiveOpen ? '收起归档' : '把这次旅行写进书里' }}</button>
@@ -697,6 +698,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
         <section v-else id="place-panel" role="tabpanel" aria-labelledby="place-tab">
           <div class="travel-section-head"><h2>一起去过的地方</h2><button class="travel-primary" type="button" :disabled="working" @click="startPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.plus" /></svg>记下一站</button></div>
           <TravelRouteAtlas v-if="!placeEditor" :places="filteredPlaces" :all-places="places" :selected-id="selectedPlace?.id ?? null" :active-city="placesCity" :disabled="working" @select="openPlace" @filter-city="placesCity = $event" />
+          <TravelRouteAnimator v-if="!placeEditor && (filteredPlaces.length || selectedTrip?.itinerary.length)" :places="filteredPlaces" :trip="selectedTrip" />
           <TravelMapAggregation v-if="!placeEditor" :trips="trips" :places="places" :active-city="placesCity" @filter-city="placesCity = $event" />
           <div class="travel-place-filter"><div class="travel-filter-fields"><label>年份<select v-model="placesYear"><option value="all">全部年份</option><option v-for="year in years" :key="year" :value="year">{{ year }} 年</option></select></label><label>城市<select v-model="placesCity"><option value="all">全部城市</option><option v-for="city in cities" :key="city" :value="city">{{ city }}</option></select></label><button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">重置筛选</button></div><span>{{ filteredPlaces.length }} / {{ places.length }} 条记录</span></div>
           <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>

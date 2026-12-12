@@ -11,7 +11,13 @@ const script = ts.transpileModule(source, {
 
 const module = { exports: {} }
 vm.runInNewContext(script, { module, exports: module.exports })
-const { countMessageReactions, scoreGuestbookMessage, rankHotGuestbookMessages } = module.exports
+const {
+  countMessageReactions,
+  scoreGuestbookMessage,
+  rankHotGuestbookMessages,
+  rankActiveGuestbookAuthors,
+  extractHotGuestbookTopics,
+} = module.exports
 
 const NOW = 1_700_000_000_000
 
@@ -59,4 +65,36 @@ test('rankHotGuestbookMessages ranks by engagement, pin status, length, and rece
   assert.equal(ranked[0].reactionCount, 4)
   assert.equal(ranked[1].isPinned, true)
   assert.ok(scoreGuestbookMessage(messages[2], { reactions, nowMs: NOW }).score > 40)
+})
+
+test('guestbook hotlist v2 supports reply boost, timeRange filter, active authors, and hot topics', () => {
+  const messages = [
+    { id: 10, nickname: 'Alice', content: 'Old post [抱抱] #旅行', created_at: NOW - 45 * 86_400_000 },
+    { id: 11, nickname: 'Bob', content: 'Recent post [抱抱] [比心] #旅行', created_at: NOW - 3 * 86_400_000 },
+    { id: 12, nickname: 'Alice', content: 'Reply msg', created_at: NOW - 2 * 86_400_000, parent_id: 11 },
+  ]
+  const repliesByParent = new Map([[11, [messages[2]]]])
+  const reactions = {
+    '11': { '❤️': { count: 2, reacted: true } },
+  }
+
+  const recent7d = rankHotGuestbookMessages([messages[0], messages[1]], {
+    reactions,
+    repliesByParent,
+    timeRange: '7d',
+    nowMs: NOW,
+  })
+  assert.equal(recent7d.length, 1)
+  assert.equal(recent7d[0].message.id, 11)
+  assert.equal(recent7d[0].replyCount, 1)
+  assert.ok(recent7d[0].badge.length > 0)
+
+  const authors = rankActiveGuestbookAuthors(messages, reactions, 5)
+  assert.equal(authors.length, 2)
+  assert.ok(authors.some((a) => a.nickname === 'Alice' && a.messageCount === 2))
+  assert.ok(authors.some((a) => a.nickname === 'Bob' && a.reactionReceived === 2))
+
+  const topics = extractHotGuestbookTopics(messages, 5)
+  assert.ok(topics.some((t) => t.topic === '[抱抱]' && t.count === 2))
+  assert.ok(topics.some((t) => t.topic === '#旅行' && t.count === 2))
 })

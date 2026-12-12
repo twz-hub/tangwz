@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { lixqConfig, tangwzConfig } from '@/config'
 import { fetchPosts } from '@/lib/api'
 import { buildRouteEntries, postsToSearchEntries, rankHubSearch, type HubSearchEntry } from '@/lib/hubSearch'
+import { safeStorage } from '@/utils'
 
 const router = useRouter()
 const searchInputRef = ref<HTMLInputElement | null>(null)
@@ -14,6 +15,150 @@ const postEntries = ref<HubSearchEntry[]>([])
 const postsLoaded = ref(false)
 const postsLoading = ref(false)
 let postsAbort: AbortController | null = null
+
+const PINNED_STORAGE_KEY = 'tangwz:hub-pinned-shortcuts'
+const RECENT_STORAGE_KEY = 'tangwz:hub-recent-routes'
+
+type ShortcutCategory = 'all' | 'pinned' | 'core' | 'life'
+
+interface HubShortcutItem {
+  id: string
+  title: string
+  subtitle: string
+  to: string
+  category: 'core' | 'life'
+  icon: string
+}
+
+const DEFAULT_PINNED_IDS = ['tangwz', 'lixq', 'love', 'trips', 'memories', 'todos']
+
+function readStringArray(key: string, fallback: string[]): string[] {
+  const raw = safeStorage.get(key)
+  if (!raw) return [...fallback]
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    }
+  } catch {
+    // 忽略损坏的本地缓存
+  }
+  return [...fallback]
+}
+
+const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINNED_IDS))
+const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
+const activeCategory = ref<ShortcutCategory>('all')
+
+const allShortcuts = computed<HubShortcutItem[]>(() => [
+  {
+    id: 'tangwz',
+    title: `${tangwzConfig.name} 主页`,
+    subtitle: '/tangwz',
+    to: '/tangwz',
+    category: 'core',
+    icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
+  },
+  {
+    id: 'lixq',
+    title: `${lixqConfig.name} 主页`,
+    subtitle: '/lixq',
+    to: '/lixq',
+    category: 'core',
+    icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
+  },
+  {
+    id: 'love',
+    title: '情侣空间',
+    subtitle: '/love',
+    to: '/love',
+    category: 'core',
+    icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z',
+  },
+  {
+    id: 'trips',
+    title: '一起出发',
+    subtitle: '/trips',
+    to: '/trips',
+    category: 'life',
+    icon: 'M3 17h18M5 17l2-9h10l2 9M9 8V5h6v3',
+  },
+  {
+    id: 'memories',
+    title: '年度回忆册',
+    subtitle: '/memories',
+    to: '/memories',
+    category: 'life',
+    icon: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H19v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z',
+  },
+  {
+    id: 'todos',
+    title: '想做的事',
+    subtitle: '/todos',
+    to: '/todos',
+    category: 'life',
+    icon: 'm9 12 2 2 4-4m5 2a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
+  },
+  {
+    id: 'nest',
+    title: '我们的小窝',
+    subtitle: '/nest',
+    to: '/nest',
+    category: 'life',
+    icon: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z',
+  },
+  {
+    id: 'admin',
+    title: '撰写/管理',
+    subtitle: '/admin',
+    to: '/admin',
+    category: 'core',
+    icon: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z',
+  },
+])
+
+function isPinned(id: string): boolean {
+  return pinnedIds.value.includes(id)
+}
+
+function isRecent(to: string): boolean {
+  return recentRoutes.value.includes(to)
+}
+
+function togglePin(id: string): void {
+  const next = isPinned(id)
+    ? pinnedIds.value.filter((item) => item !== id)
+    : [...pinnedIds.value, id]
+  pinnedIds.value = next
+  safeStorage.set(PINNED_STORAGE_KEY, JSON.stringify(next))
+}
+
+function recordRecentRoute(to: string): void {
+  const next = [to, ...recentRoutes.value.filter((item) => item !== to)].slice(0, 6)
+  recentRoutes.value = next
+  safeStorage.set(RECENT_STORAGE_KEY, JSON.stringify(next))
+}
+
+function navigateShortcut(to: string): void {
+  recordRecentRoute(to)
+  void router.push(to)
+}
+
+const orderedShortcuts = computed<HubShortcutItem[]>(() => {
+  const pinnedSet = new Set(pinnedIds.value)
+  const list = allShortcuts.value.filter((item) => {
+    if (activeCategory.value === 'pinned') return pinnedSet.has(item.id)
+    if (activeCategory.value === 'core' || activeCategory.value === 'life') {
+      return item.category === activeCategory.value
+    }
+    return true
+  })
+  return [...list].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 0 : 1
+    const bPin = pinnedSet.has(b.id) ? 0 : 1
+    return aPin - bPin
+  })
+})
 
 async function ensurePostsLoaded(): Promise<void> {
   if (postsLoaded.value || postsLoading.value) return
@@ -59,6 +204,17 @@ function onGlobalKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     searchInputRef.value?.focus()
     void ensurePostsLoaded()
+    return
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !isTyping) {
+    const digit = Number.parseInt(event.key, 10)
+    if (digit >= 1 && digit <= 6) {
+      const targetShortcut = orderedShortcuts.value[digit - 1]
+      if (targetShortcut) {
+        event.preventDefault()
+        navigateShortcut(targetShortcut.to)
+      }
+    }
   }
 }
 
@@ -89,7 +245,10 @@ function onSearchKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'Enter') {
     event.preventDefault()
     const target = list[activeIndex.value] ?? list[0]
-    if (target) void router.push(target.to)
+    if (target) {
+      recordRecentRoute(target.to)
+      void router.push(target.to)
+    }
   }
 }
 
@@ -141,6 +300,7 @@ function rollPicker(): void {
         :to="entry.to"
         role="option"
         :aria-selected="idx === activeIndex"
+        @click="recordRecentRoute(entry.to)"
       >
         <div class="hub-search-copy">
           <span class="hub-search-title">
@@ -154,6 +314,79 @@ function rollPicker(): void {
       <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口</p>
     </div>
   </section>
+
+  <section class="hub-shortcuts glass enter" style="--d: 0.66s" aria-label="Hub 快捷入口">
+    <div class="hub-shortcuts-head">
+      <div class="hub-shortcuts-title-wrap">
+        <span class="hub-shortcuts-title">快捷直达</span>
+        <span class="hub-shortcuts-hint">Alt+1~6 速达 · ★ 置顶常用</span>
+      </div>
+      <div class="hub-shortcuts-tabs" role="tablist" aria-label="快捷入口分类">
+        <button
+          v-for="tab in ([
+            { key: 'all', label: '全部' },
+            { key: 'pinned', label: `置顶 (${pinnedIds.length})` },
+            { key: 'core', label: '主页与空间' },
+            { key: 'life', label: '记录与清单' },
+          ] as const)"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="hub-shortcut-tab"
+          :class="{ 'is-active': activeCategory === tab.key }"
+          :aria-selected="activeCategory === tab.key"
+          @click="activeCategory = tab.key"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="orderedShortcuts.length > 0" class="hub-shortcuts-grid">
+      <div
+        v-for="(item, idx) in orderedShortcuts"
+        :key="item.id"
+        class="hub-shortcut-card glass-chip spotlight"
+        :class="{ 'is-pinned': isPinned(item.id) }"
+      >
+        <RouterLink
+          class="hub-shortcut-link"
+          :to="item.to"
+          :aria-label="`前往 ${item.title} (${item.subtitle})`"
+          @click="recordRecentRoute(item.to)"
+        >
+          <span class="hub-shortcut-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path :d="item.icon" />
+            </svg>
+          </span>
+          <span class="hub-shortcut-main">
+            <span class="hub-shortcut-name-row">
+              <span class="hub-shortcut-name">{{ item.title }}</span>
+              <span v-if="isRecent(item.to)" class="hub-shortcut-recent">最近</span>
+            </span>
+            <span class="hub-shortcut-sub">{{ item.subtitle }}</span>
+          </span>
+        </RouterLink>
+        <div class="hub-shortcut-actions">
+          <kbd v-if="idx < 6" class="hub-search-kbd" aria-hidden="true">Alt+{{ idx + 1 }}</kbd>
+          <button
+            type="button"
+            class="hub-shortcut-pin"
+            :class="{ 'is-pinned': isPinned(item.id) }"
+            :aria-pressed="isPinned(item.id)"
+            :aria-label="isPinned(item.id) ? `取消置顶 ${item.title}` : `置顶 ${item.title}`"
+            :title="isPinned(item.id) ? '取消置顶' : '置顶常用'"
+            @click.stop="togglePin(item.id)"
+          >
+            {{ isPinned(item.id) ? '★' : '☆' }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <p v-else class="hub-search-empty">暂无置顶入口，点击卡片右侧 ☆ 即可收藏常用入口</p>
+  </section>
+
   <section class="hub-tools glass" aria-label="小工具集">
     <div class="hub-tools-head">
       <span>小工具集</span>
@@ -179,6 +412,7 @@ function rollPicker(): void {
 
 <style scoped>
 .hub-search,
+.hub-shortcuts,
 .hub-tools {
   width: 100%;
   margin-top: 16px;
@@ -186,20 +420,35 @@ function rollPicker(): void {
   border-radius: 18px;
 }
 .hub-search-bar,
+.hub-shortcuts-head,
 .hub-tools-head,
 .hub-tool-row {
   display: flex;
   align-items: center;
   gap: 10px;
 }
+.hub-shortcuts-head,
 .hub-tools-head {
   justify-content: space-between;
+  flex-wrap: wrap;
   font-size: 13px;
   color: var(--muted);
 }
+.hub-shortcuts-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hub-shortcuts-title {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+.hub-shortcuts-hint,
 .hub-search-icon,
 .hub-search-go,
 .hub-search-sub,
+.hub-shortcut-sub,
 .hub-search-empty,
 .hub-tool-title {
   color: var(--muted);
@@ -224,6 +473,8 @@ function rollPicker(): void {
 .hub-search-kbd,
 .hub-search-kind,
 .hub-search-clear,
+.hub-shortcut-tab,
+.hub-shortcut-pin,
 .hub-tool-toggle,
 .hub-tool-btn,
 .hub-tool-input {
@@ -235,58 +486,138 @@ function rollPicker(): void {
   font-size: 12px;
 }
 .hub-search-kbd,
-.hub-search-kind {
+.hub-search-kind,
+.hub-shortcut-recent {
   color: var(--muted);
   font-size: 11px;
   padding: 1px 6px;
   flex-shrink: 0;
 }
+.hub-shortcut-recent {
+  border-radius: 999px;
+  border: 1px solid rgba(244, 114, 182, 0.35);
+  color: #fbcfe8;
+  background: rgba(244, 114, 182, 0.12);
+}
+.hub-shortcuts-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hub-shortcut-tab {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+.hub-shortcut-tab.is-active,
+.hub-shortcut-tab:hover {
+  color: var(--text-strong);
+  border-color: rgba(255, 255, 255, 0.28);
+}
 .hub-search-clear,
+.hub-shortcut-pin,
 .hub-tool-toggle,
 .hub-tool-btn {
   cursor: pointer;
 }
 .hub-search-results,
+.hub-shortcuts-grid,
 .hub-tools-body {
   margin-top: 10px;
   display: grid;
   gap: 8px;
 }
+.hub-shortcuts-grid {
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+}
 .hub-tools-body {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
-.hub-search-item {
+.hub-search-item,
+.hub-shortcut-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 8px;
+  padding: 8px 10px;
   border-radius: 12px;
   text-decoration: none;
   color: inherit;
   transition: transform 0.18s var(--ease-spring), border-color 0.18s ease;
 }
 .hub-search-item:hover,
-.hub-search-item.is-active {
+.hub-search-item.is-active,
+.hub-shortcut-card:hover {
   border-color: rgba(255, 255, 255, 0.28);
   transform: translateY(-1px);
 }
+.hub-shortcut-card.is-pinned {
+  border-color: rgba(244, 114, 182, 0.24);
+}
+.hub-shortcut-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  text-decoration: none;
+}
+.hub-shortcut-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+}
+.hub-shortcut-main,
 .hub-search-copy,
 .hub-tool-card {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
-.hub-tool-card {
-  padding: 10px 12px;
-  border-radius: 12px;
-  gap: 8px;
-}
+.hub-shortcut-name-row,
 .hub-search-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
+  min-width: 0;
+}
+.hub-shortcut-name {
+  font-weight: 500;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-shortcut-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.hub-shortcut-pin {
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--muted);
+}
+.hub-shortcut-pin.is-pinned {
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.38);
+}
+.hub-tool-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  gap: 8px;
 }
 .hub-tool-input {
   width: 100%;

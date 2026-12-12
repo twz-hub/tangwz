@@ -5,6 +5,7 @@ import PageNav from '@/components/PageNav.vue'
 const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/YearbookSlideshow.vue'))
+const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookComparePanel.vue'))
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
@@ -99,40 +100,26 @@ const currentStep = computed(() => previewRecords.value.length ? 3 : anyLoaded.v
 const showCompare = ref(false)
 const compareYear = ref(currentYear - 1)
 
-function summarizeYear(targetYear: number) {
-  const prefix = `${targetYear}-`
-  let entries = 0
-  let photos = 0
-  const months = new Set<string>()
-  for (const book of books) {
-    for (const entry of bookStates.value[book].entries) {
-      if (!entry.entry_date.startsWith(prefix)) continue
-      entries += 1
-      photos += entry.photo_count || 0
-      months.add(entry.entry_date.slice(0, 7))
-    }
-  }
-  for (const item of moments.value) {
-    const d = localDate(item.created_at)
-    if (!d.startsWith(prefix)) continue
-    entries += 1
-    photos += item.images.length
-    months.add(d.slice(0, 7))
-  }
-  return { entries, photos, months: months.size }
-}
-
-const compareSummary = computed(() => {
-  const a = summarizeYear(year.value)
-  const b = summarizeYear(compareYear.value)
-  return {
-    a,
-    b,
-    deltaEntries: a.entries - b.entries,
-    deltaPhotos: a.photos - b.photos,
-    deltaMonths: a.months - b.months,
-  }
-})
+const allCompareItems = computed(() => [
+  ...books.flatMap((book) =>
+    bookStates.value[book].entries.map((entry) => ({
+      source: book,
+      date: entry.entry_date,
+      photoCount: entry.photo_count || 0,
+      author: entry.author,
+      title: entry.title,
+      excerpt: entry.excerpt,
+    })),
+  ),
+  ...moments.value.map((moment) => ({
+    source: 'moment' as const,
+    date: localDate(moment.created_at),
+    photoCount: moment.images.length,
+    author: moment.author,
+    title: moment.content.trim().split('\n')[0]?.slice(0, 60) || '一起留下的照片',
+    excerpt: moment.content.slice(0, 160),
+  })),
+])
 
 const discoveredYears = computed(() => {
   const set = new Set<number>([currentYear])
@@ -721,32 +708,14 @@ onBeforeUnmount(() => {
             <button v-for="y in discoveredYears" :key="y" type="button" class="yb-chip" :class="{ active: year === y }" :aria-pressed="year === y" :disabled="previewLoading" @click="year = y">{{ y }} 年</button>
             <button v-if="anyLoaded" type="button" class="yb-chip" :class="{ active: showCompare }" :aria-pressed="showCompare" @click="showCompare = !showCompare">年度对比</button>
           </div>
-          <div v-if="showCompare && anyLoaded" class="yb-compare glass" aria-label="年度对比">
-            <div class="yb-compare-head">
-              <strong>{{ year }} 年 vs</strong>
-              <select v-model.number="compareYear" class="yb-compare-select" aria-label="选择对比年份">
-                <option v-for="y in discoveredYears" :key="y" :value="y">{{ y }} 年</option>
-                <option v-if="!discoveredYears.includes(currentYear - 1)" :value="currentYear - 1">{{ currentYear - 1 }} 年</option>
-              </select>
-            </div>
-            <div class="yb-compare-grid">
-              <div class="yb-compare-item">
-                <span class="yb-compare-label">记录总数</span>
-                <strong>{{ compareSummary.a.entries }}</strong>
-                <span class="yb-compare-sub">去年/对比 {{ compareSummary.b.entries }}（{{ compareSummary.deltaEntries >= 0 ? `+${compareSummary.deltaEntries}` : compareSummary.deltaEntries }}）</span>
-              </div>
-              <div class="yb-compare-item">
-                <span class="yb-compare-label">照片总数</span>
-                <strong>{{ compareSummary.a.photos }}</strong>
-                <span class="yb-compare-sub">对比 {{ compareSummary.b.photos }}（{{ compareSummary.deltaPhotos >= 0 ? `+${compareSummary.deltaPhotos}` : compareSummary.deltaPhotos }}）</span>
-              </div>
-              <div class="yb-compare-item">
-                <span class="yb-compare-label">活跃月份</span>
-                <strong>{{ compareSummary.a.months }}</strong>
-                <span class="yb-compare-sub">对比 {{ compareSummary.b.months }}（{{ compareSummary.deltaMonths >= 0 ? `+${compareSummary.deltaMonths}` : compareSummary.deltaMonths }}）</span>
-              </div>
-            </div>
-          </div>
+          <YearbookComparePanel
+            v-if="showCompare && anyLoaded"
+            v-model:compare-year="compareYear"
+            :items="allCompareItems"
+            :primary-year="year"
+            :available-years="discoveredYears"
+            :author-name="authorName"
+          />
           <p v-if="!yearValid" class="yb-error" role="alert">年份应在 1900 至 2199 之间。</p>
           <div class="yearbook-load-actions">
             <button class="yb-button primary" type="button" :disabled="loading || previewLoading" @click="loadAllSources"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.refresh" /></svg>全部读取</button>
