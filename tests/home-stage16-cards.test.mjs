@@ -63,6 +63,27 @@ test('title-only link names preserve other-author cards and cards without summar
   }
 })
 
+test('keyboard-visible card focus reveals the full title while idle previews stay bounded', async () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-stage16-cards', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.article-copy h3[^}]*-webkit-line-clamp:\s*2;/)
+  assert.match(style.code, /\.latest-article:focus-visible h3\[data-v-home-stage16-cards\]\s*\{\s*-webkit-line-clamp:\s*unset;\s*\}/)
+  assert.doesNotMatch(style.code, /\.latest-article:hover h3[^}]*-webkit-line-clamp:/)
+  assert.match(style.code, /\.latest-article\[data-v-home-stage16-cards\]\s*\{[^}]*display:\s*grid;[^}]*transition:\s*border-color 0\.2s;/)
+  assert.doesNotMatch(style.code, /\.article-copy(?: h3)?\[data-v-home-stage16-cards\]\s*\{[^}]*[;{]\s*(?:position:\s*absolute|(?:max-)?height:|transition:)/)
+  assert.match(style.code, /\.article-summary[^}]*-webkit-line-clamp:\s*2;/)
+
+  const title = '无需额外点击即可读完的长标题'.repeat(20)
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards([{ slug: 'full-title', title, summary: '摘要仍为两行预览', author: profile, created_at: 1797120000000 }], profile)
+    assert.ok(html.includes(`aria-label="${title}"`))
+    assert.ok(html.includes(`<h3>${title}</h3>`))
+    assert.equal((html.match(/<a\b/g) ?? []).length, 1)
+    assert.match(html, /class="article-current-profile">当前主页/)
+    assert.doesNotMatch(html, /tabindex=|<button\b|<input\b/)
+  }
+})
+
 test('recent article cards identify authors matching the active profile without changing article links', () => {
   const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage16-cards' })
   assert.deepEqual(template.errors, [])

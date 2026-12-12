@@ -151,6 +151,47 @@ test('compiled empty-result suggestions rank loaded exact series first without f
   } finally { h.unmount() }
 })
 
+test('loaded suggestions use the same locale-independent case folding as search and deduplication', t => {
+  const localeLower = String.prototype.toLocaleLowerCase
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return localeLower.call(this, 'tr') })
+  assert.equal('INDEX'.toLocaleLowerCase(), 'ındex')
+  const tags = [{ name: 'INDEX', count: 1 }, { name: 'index', count: 9 }]
+  const collections = [{ key: 'series:INDEX', name: 'INDEX', tag: '系列:INDEX', kindLabel: '系列', count: 2 }]
+  const expected = [
+    { kind: 'tag', label: 'INDEX', value: 'INDEX', count: 1 },
+    { kind: 'collection', label: '系列 · INDEX', value: '系列:INDEX', count: 2 },
+  ]
+  assert.deepEqual(suggestLoadedBlogFilters(' index ', false, tags, collections), expected)
+  assert.deepEqual(suggestLoadedBlogFilters(' INDEX ', false, tags, collections), expected)
+  assert.deepEqual(suggestLoadedBlogFilters('index', false, tags, collections, 1), [expected[0]])
+  assert.deepEqual(suggestLoadedBlogFilters('index', true, tags, collections), [])
+})
+
+test('locale-independent suggestions agree with compiled loaded search without requests or filter changes', async t => {
+  const localeLower = String.prototype.toLocaleLowerCase
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return localeLower.call(this, 'tr') })
+  const h = harness({ initial: [row('one', 'INDEX,系列:INDEX')] })
+  try {
+    h.state.hasMore.value = false
+    h.state.search.value = 'index'
+    h.state.activeTag.value = 'Unloaded tag'
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    assert.deepEqual(values(h.state.searchSuggestions.value).map(item => item.value), ['INDEX', '系列:INDEX', '系列:INDEX'])
+    assert.equal(h.state.search.value, 'index')
+    assert.equal(h.state.activeTag.value, 'Unloaded tag')
+    assert.equal(h.state.savedOnly.value, false)
+    assert.equal(h.state.searchHistory.value.length, 0)
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.storage.writes.length, 0)
+    h.state.activeTag.value = ''
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 1)
+    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(h.calls.length, 0)
+  } finally { h.unmount() }
+})
+
 test('history load and keystrokes stay local; Enter records only an explicit bounded search', async () => {
   const storage = memoryStorage(JSON.stringify(['old search']))
   const h = harness({ storage })

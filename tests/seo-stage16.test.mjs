@@ -35,7 +35,7 @@ test('Open Graph metadata matches the declared Chinese locale and square site im
     assert.equal(fields['og:image'], `${SITE_ORIGIN}/avatar.jpg`)
     assert.equal(fields['og:image:width'], '1080')
     assert.equal(fields['og:image:height'], '1080')
-    assert.equal(fields['og:image:alt'], 'Tangwz 和 Lixq 的头像')
+    assert.equal(fields['og:image:alt'], 'Tangwz 的头像')
   }
 })
 

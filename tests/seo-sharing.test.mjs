@@ -88,9 +88,9 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   assert.equal(fields['og:url'], `${SITE_ORIGIN}/blog/a-post`)
   assert.equal(fields['og:type'], 'article')
   assert.equal(fields['og:site_name'], 'Tangwz & Lixq')
-  assert.equal(fields['og:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields['og:image:alt'], 'Tangwz 的头像')
   assert.equal(fields['twitter:card'], 'summary')
-  assert.equal(fields['twitter:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields['twitter:image:alt'], 'Tangwz 的头像')
   assert.equal(fields.author, 'Tangwz')
   assert.equal(fields['article:published_time'], '2026-12-12T00:00:00.000Z')
   assert.equal(fields['article:modified_time'], '2026-12-13T00:00:00.000Z')
@@ -123,6 +123,28 @@ test('Open Graph uses the shared site identity without replacing page titles or 
       assert.equal(jsonLd(head).author.name, meta.author)
     }
   }
+})
+
+test('shared image alt describes Tangwz’s asset, not the current page owner or article author', (t) => {
+  const head = useFakeDocument(t)
+  const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']
+    .map((path) => pageMetadata(path))
+  const article = articleMetadata('/blog/lixq-post', {
+    title: 'Lixq’s post', summary: 'Public summary', author: 'Lixq', status: 'published',
+  })
+
+  for (const meta of [...pages, article]) {
+    applyMetadata(meta)
+    for (const [attribute, prefix] of [['property', 'og'], ['name', 'twitter']]) {
+      assert.equal(metaContent(head, attribute, `${prefix}:image`), `${SITE_ORIGIN}/avatar.jpg`)
+      assert.equal(metaContent(head, attribute, `${prefix}:image:alt`), 'Tangwz 的头像')
+      assert.equal(metaContent(head, attribute, `${prefix}:title`), meta.title)
+    }
+    assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz & Lixq')
+    assert.equal(jsonLd(head).isPartOf.name, 'Tangwz & Lixq')
+  }
+  assert.equal(metaContent(head, 'name', 'author'), 'Lixq')
+  assert.equal(jsonLd(head).author.name, 'Lixq')
 })
 
 test('route updates replace article sharing metadata and remove stale schema on private or error pages', (t) => {

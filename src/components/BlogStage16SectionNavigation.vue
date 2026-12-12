@@ -39,7 +39,7 @@ const position = computed(() => {
         <span>选择要前往的标题</span>
         <select :value="selectedHeadingId" @change="selectedHeadingId = ($event.target as HTMLSelectElement).value">
           <option disabled value="">请选择标题</option>
-          <option v-for="(heading, index) in headings" :key="heading.id" :value="heading.id">{{ index + 1 }} · {{ heading.level === 3 ? '子标题：' : '' }}{{ heading.title }}</option>
+          <option v-for="(heading, index) in headings" :key="heading.id" :value="heading.id">{{ index + 1 }} · {{ heading.level === 3 ? '子标题：' : '' }}{{ heading.title }}{{ heading.id === activeHeadingId ? ' · 正在阅读' : '' }}</option>
         </select>
       </label>
       <button type="button" class="continue-reading" :disabled="!selectedHeading" :aria-label="selectedHeading ? `前往所选标题：${selectedHeading.title}` : '请先选择标题'" @click="goToSelectedHeading">前往所选标题</button>

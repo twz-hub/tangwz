@@ -70,6 +70,42 @@ test('native chooser is labelled and bounded to existing headings; changing sele
   assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
 })
 
+test('native chooser marks only the exact current heading without disabling it or adding controls', t => {
+  const h = harness(t, { activeHeadingId: '重复标题-2' })
+  const options = h.all('option')
+  assert.equal(h.text(options[2]), '2 · 子标题：重复标题')
+  assert.equal(h.text(options[3]), '3 · 重复标题 · 正在阅读')
+  assert.equal(options[3].props.disabled, undefined, 'the current heading remains a native selectable option')
+  assert.equal(options.filter(node => h.text(node).includes('正在阅读')).length, 1)
+  assert.equal(h.all('select')[0].props.value, '', 'current-position context does not preselect a destination')
+  assert.equal(h.all('button').length, 3, 'reuse existing controls only')
+  assert.deepEqual(h.emitted, [])
+})
+
+test('current-option marker follows reading position, not a pending choice, and disappears for unknown positions', async t => {
+  const h = harness(t, { activeHeadingId: '开篇' })
+  const currentOptions = () => h.all('option').filter(node => h.text(node).includes('正在阅读'))
+  await h.select('end')
+  assert.deepEqual(currentOptions().map(node => node.props.value), ['开篇'])
+  assert.deepEqual(h.emitted, [], 'selection alone still cannot change hash, position or focus')
+  h.props.activeHeadingId = 'end'
+  await vue.nextTick()
+  assert.deepEqual(currentOptions().map(node => node.props.value), ['end'])
+  assert.equal(h.text(currentOptions()[0]), '4 · <script>不是 HTML</script> · 正在阅读')
+  assert.equal(h.all('script').length, 0)
+  assert.equal(h.all('select')[0].props.value, '', 'position changes still discard pending selections')
+  assert.equal(h.go().props.disabled, true)
+  for (const id of ['missing-heading', '']) {
+    h.props.activeHeadingId = id
+    await vue.nextTick()
+    assert.equal(currentOptions().length, 0, 'unknown/pre-heading position must not invent a current option')
+  }
+  h.props.headings = []
+  await vue.nextTick()
+  assert.equal(h.all('select').length, 0)
+  assert.deepEqual(h.emitted, [])
+})
+
 test('explicit Go preserves Unicode IDs verbatim and stale or empty choices cannot emit', async t => {
   const h = harness(t)
   h.go().props.onClick()

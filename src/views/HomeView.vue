@@ -679,6 +679,10 @@ onUnmounted(() => {
   color: var(--home-ink-strong);
 }
 
+.latest-article:focus-visible h3 {
+  -webkit-line-clamp: unset;
+}
+
 .article-summary {
   display: -webkit-box;
   -webkit-box-orient: vertical;

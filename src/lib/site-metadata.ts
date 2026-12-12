@@ -133,12 +133,12 @@ export function metadataFields(meta: PageMetadata): Record<string, string> {
     'og:image': `${SITE_ORIGIN}/avatar.jpg`,
     'og:image:width': '1080',
     'og:image:height': '1080',
-    'og:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
+    'og:image:alt': 'Tangwz \u7684\u5934\u50cf',
     'twitter:card': 'summary',
     'twitter:title': meta.title,
     'twitter:description': meta.description,
     'twitter:image': `${SITE_ORIGIN}/avatar.jpg`,
-    'twitter:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
+    'twitter:image:alt': 'Tangwz \u7684\u5934\u50cf',
   }
   if (meta.type === 'article') {
     if (meta.author) fields.author = meta.author
