@@ -82,16 +82,25 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
-### 第二十五块 Nest（2026-12-13，本地实现与验收中）
+### 第二十六块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长八期：各阶段条件改为默认收起的只读逐项对照，沿用原条件/状态；玩耍任选、体验顺序不限。成长聚焦38/38通过。
+- [x] 天气八期：候选目录从原应用条件派生未满足条件说明，区分当前同选项/面板无资格/目录尚无可信预演，目录不等于预演或场景接受；聚焦31/31通过。
+- [x] 装饰八期：从同一checklist.items派生移动/原位不变/已收起/未解锁四类墙饰数量，零移动不代表已采用；聚焦14/14通过。
+- [x] 合并聚焦83/83、相邻18/18通过，日志 `output/nest-twentysixth-performance/focused.log`、`adjacent.log`；三组件CSS及受保护TODO未变。
+- [x] 原第四个独立只读审查未发现新增阻塞，冻结后独立聚焦83/83通过；自定义Vue renderer不是浏览器/实体设备验收。
+- [x] 串行完整 `npm run check` 退出0：Node1066/1066、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有性能预算全通过；仅本机 `%VITE_API_BASE%` 未设置警告，源哈希复核未变。日志 `output/nest-twentysixth-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100、首包JS/CSS gzip67,196/9,041 B、Nest闭包323,216/19,788 B、Nest chunk48,687 B、Three155,078 B；未精确重建第二十五块HEAD基线，不作变化归因，gzip非线上传输/GPU/FPS。
+- [x] 流程偏差如实记录：误启动第五个重复审查代理后立即停止，未改文件且结果不采用；显式启动5个，且原审查代理调用skill另触发一次fork，实际至少6次代理执行，不满足最多4子代理要求，已向用户披露，不再新增。
+- [ ] Ego/浏览器/实体设备待验；不新增路由/场景资源/网络/存储schema/进度。仓库文档推前完成，origin/alt各推一次后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十五块 Nest（2026-12-13，已双推且评审通过 e3d063e）
 - [x] 互动十期：选择前只读比较各卡面板资格，沿用原可信请求和真实回执语义。聚焦30/30通过。
 - [x] 节日八期：从现有效果模型汇总候选收起/展示/不变类别，计数不是物件数；查看不预演或应用。聚焦35/35（guide28、festivals7）通过。
 - [x] 成就八期：从原v1条件与分类派生总数/已获/待完成摘要，分类完成不等于全部完成，探索保持六选四。聚焦32/32（guide14、wall18）通过。
 - [x] 合并聚焦97/97、相邻59/59通过；三组件CSS和受保护TODO未变。日志 `output/nest-twentyfifth-performance/focused.log`、`adjacent.log`。
 - [x] 独立只读审查无新增阻塞，独立聚焦97/97通过。自定义Vue renderer不代表浏览器/实体设备验收。
-- [x] 独立只读审查无新增阻塞、独立聚焦97/97通过；自定义renderer不等于浏览器/实体设备验收。
-- [x] 最终串行 `npm run check` 退出0：Node1059/1059、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92项资源完整性（缺失/孤儿0）及所有既有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。首轮与其它工作树全量测试并发导致worker promise pending失败，已保留首轮日志；该轮不计通过，重跑结果见 `check-final.log`。
+- [x] 最终串行 `npm run check` 退出0：Node1059/1059、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92项资源完整性（缺失/孤儿0）及所有既有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。首轮出现worker promise pending失败，当时亦有其它工作树全量测试在运行；并发是否为根因未证实。首轮不计通过，独立失败日志未留存，成功重跑覆盖了原路径，结果见 `check-final.log`。
 - [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,199/9,041 B、Nest闭包322,984/19,789 B、Nest chunk48,452 B、Three155,078 B，均在原预算内。没有精确重建第二十四块HEAD artifact作基线，不归因变化；gzip非线上/GPU/FPS数据。
-- [ ] Ego/浏览器/实体设备待验；生产/受保护TODO红线不变。
 - [ ] Ego/浏览器/实体设备仍待验；生产与受保护TODO红线不变。仓库文档推前完成，origin/alt各推一次后最终SHA仅更新外部STATUS并停止等评审。
 
 ### 第二十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）

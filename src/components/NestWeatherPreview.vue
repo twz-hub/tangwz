@@ -142,20 +142,19 @@ function guardKeyboard(event: KeyboardEvent): void {
         <div v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"
           :data-weather-catalog-changed="option.changed" :data-weather-catalog-eligible="option.panelEligible">
           <p>{{ option.label }}{{ option.changed ? '' : '（当前）' }}：{{ option.description }}</p>
-          <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。
-            {{ option.changed ? '模式不同；仅供对照，尚未选择或预演。' : '模式未改变，无需应用。' }}
-            {{ option.panelEligible ? '当前面板具备可信选择资格；仍须实际选择后再确认。' : '当前面板不具备可应用资格；目录不是预演。' }}</p>
-          <ul>
-            <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
+          <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。</p>
+          <p data-weather-catalog-summary>{{ option.summary }}</p>
+          <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet>
+            <li v-for="condition in option.unmetConditions" :key="condition.key"
+              :data-unmet-condition="condition.key">尚未满足：{{ condition.text }}</li>
           </ul>
           <ul>
-            <li v-for="condition in option.conditions" :key="condition.key"
-              :data-weather-catalog-condition="condition.key" :data-satisfied="condition.satisfied">{{ condition.text }}</li>
+            <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
           </ul>
         </div>
       </template>
       <p v-else>当前插画模式无效，无法对照或预演。</p>
-      <p>仅供文字对照，展开不会选择、预演或应用；切换仍需可信点击选择后再单独确认，且预演仍有效、可用并与当前模式不同，才由原父级校验并请求切换。</p>
+      <p>以下未满足项仅按目录自身未创建预演列出，不代替实际预演状态；面板资格不代表场景已接受。展开不会选择、预演或应用；切换仍需可信点击选择后再单独确认，确认必须是另一次可信点击，且预演仍有效、可用并与当前模式不同，才由原父级校验并请求切换。</p>
     </details>
     <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演">
       <button v-for="option in options" :key="option.mode" type="button" :disabled="props.disabled"

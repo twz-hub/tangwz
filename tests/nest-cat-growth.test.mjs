@@ -774,6 +774,131 @@ test('mounted next-stage counts react across 32 combinations, malformed snapshot
   assert.equal(invalid.length, 15)
 })
 
+test('all-stage comparison shares canonical conditions at every prefix of each optional play order', () => {
+  const permutations = items => items.length ? items.flatMap((item, index) =>
+    permutations(items.filter((_, other) => other !== index)).map(rest => [item, ...rest])) : [[]]
+  const requirements = [['pet'], ['pet', 'play'], ['pet', 'play', 'feed']]
+  let checked = 0
+  for (const play of ['wand', 'yarn', 'memory']) {
+    for (const order of permutations(['cat', 'feed', play])) {
+      const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+      const done = { pet: false, play: false, feed: false }
+      for (let prefix = 0; prefix <= order.length; prefix++) {
+        if (prefix) {
+          const kind = order[prefix - 1]
+          if (kind === 'memory') visit.recordMemoryWin(kind)
+          else accept(completed(kind, prefix))
+          done[kind === 'cat' ? 'pet' : kind === 'feed' ? 'feed' : 'play'] = true
+        }
+        const snapshot = visit.getState(), before = JSON.stringify(snapshot)
+        const stages = growth.catGrowthMilestones(snapshot)
+        const canonical = new Map(stages[2].conditions.map(condition => [condition.id, condition]))
+        stages.forEach((stage, index) => {
+          assert.deepEqual(stage.conditions.map(condition => condition.id), requirements[index])
+          assert.deepEqual(stage.satisfiedConditions.map(condition => condition.id), requirements[index].filter(id => done[id]))
+          assert.deepEqual(stage.missingConditions.map(condition => condition.id), requirements[index].filter(id => !done[id]))
+          assert.equal(stage.unlocked, requirements[index].every(id => done[id]))
+          for (const condition of stage.conditions) {
+            assert.equal(condition, canonical.get(condition.id), 'all stages share one canonical condition, not separate progress')
+            assert.ok(Object.isFrozen(condition))
+          }
+        })
+        assert.equal(visit.getState(), snapshot)
+        assert.equal(JSON.stringify(snapshot), before)
+        checked++
+      }
+    }
+  }
+  assert.equal(checked, 72, 'out-of-order partial experience is compared too, not only final completion')
+})
+
+test('mounted all-stage comparisons stay compact and reactive, fail closed and never emit or mutate when browsed', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.reactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const requirements = [['pet'], ['pet', 'play'], ['pet', 'play', 'feed']]
+  const ids = ['hello', 'playmate', 'companion']
+  const labels = { pet: '摸摸麦麦', play: '一起玩', feed: '喂食' }
+  const snapshots = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+    care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+  const invalid = [null, { ...fresh(), version: 2 }, { ...fresh(), care: ['cat', 'cat'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'feed', 'visitor'], memoryWon: true },
+    { ...fresh(), care: ['cat', , 'feed'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'feed', 'wand'], memoryWon: 1 }]
+  app.mount(root)
+  try {
+    for (const [index, state] of [...snapshots, ...invalid].entries()) {
+      const before = JSON.stringify(state)
+      const done = { pet: index < 32 && !!(index & 1), play: index < 32 && !!(index & 28), feed: index < 32 && !!(index & 2) }
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const comparisons = all(root).filter(target => 'data-cat-growth-comparison' in target.props)
+        assert.deepEqual(comparisons.map(target => target.props['data-cat-growth-comparison']), ids)
+        for (const [stageIndex, comparison] of comparisons.entries()) {
+          assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
+          assert.equal(comparison.children.find(target => target.type === 'summary')?.text, '逐项对照条件（体验顺序不限）')
+          const conditions = all(comparison).filter(target => 'data-cat-growth-condition' in target.props)
+          assert.deepEqual(conditions.map(target => target.props['data-cat-growth-condition']), requirements[stageIndex])
+          for (const condition of conditions) {
+            const id = condition.props['data-cat-growth-condition']
+            assert.ok(text(condition).includes(`${labels[id]} · ${done[id] ? '已完成' : '还可体验'}`))
+            if (id === 'play' && !done.play) assert.match(text(condition), /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
+          }
+          // Native open/close only changes disclosure visibility, never view state or care.
+          for (const open of [true, false]) {
+            comparison.props.open = open
+            await vue.nextTick()
+            assert.equal(vue.toRaw(props.state), state)
+            assert.equal(JSON.stringify(state), before)
+            assert.ok(!app._instance.subTree.component.emitted, 'browsing has no component events')
+          }
+        }
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+        assert.match(text(root), /毛线球、逗猫棒、完整翻牌胜局任选一种.*不要求赢游戏/)
+      }
+    }
+  } finally {
+    app.unmount()
+  }
+  assert.equal(snapshots.length, 32)
+  assert.equal(invalid.length, 6)
+})
+
+test('all-stage comparison disclosures are closed initially and browsing preserves live scene ordering', async () => {
+  const visit = growth.createCatGrowthVisit(), stale = visit.beginScene()
+  stale(completed('feed', 8))
+  const accept = visit.beginScene(), snapshot = visit.getState()
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root'), app = renderer.createApp(CompiledPanel, { state: snapshot })
+  const all = target => [target, ...target.children.flatMap(all)]
+  app.mount(root)
+  try {
+    const comparisons = all(root).filter(target => 'data-cat-growth-comparison' in target.props)
+    assert.equal(comparisons.length, 3)
+    for (const comparison of comparisons) {
+      assert.equal(comparison.props.open, undefined, 'keep detailed explanations out of the compact default list')
+      comparison.props.open = true
+      await vue.nextTick()
+      comparison.props.open = false
+      await vue.nextTick()
+    }
+    assert.equal(visit.getState(), snapshot)
+    assert.equal(stale(completed('cat', 9)), false, 'browsing cannot reactivate an old scene')
+    assert.equal(accept(completed('cat', 1)), true)
+    assert.equal(accept(completed('wand', 1)), false, 'same revision still cannot grant another condition')
+    assert.equal(accept(completed('yarn', 2)), true)
+    assert.deepEqual(unlocked(visit.getState()), ['hello', 'playmate', 'companion'])
+    assert.equal(visit.getState().memoryWon, false, 'no compulsory game')
+  } finally {
+    app.unmount()
+  }
+})
+
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-growth-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])

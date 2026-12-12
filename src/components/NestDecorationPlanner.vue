@@ -133,7 +133,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <ul aria-label="现有安全布局">
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
           <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
-          <span>相对当前：{{ option.changedCount }} 件已摆放墙饰将移动</span>
+          <span :data-decoration-layout-effect-summary="option.id">采用时：移动 {{ option.effectCounts.moved }} · 原位不变 {{ option.effectCounts.unchanged }} · 已收起 {{ option.effectCounts.stored }} · 未解锁 {{ option.effectCounts.locked }}（件墙饰）</span>
           <details class="current-summary" :data-decoration-layout-detail="option.id">
             <summary>{{ option.label }}：逐件位置与影响（只读）</summary>
             <ul :aria-label="`${option.label}的全部墙饰影响`">

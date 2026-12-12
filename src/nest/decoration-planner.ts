@@ -66,7 +66,15 @@ export function decorationLayoutCatalog(state: RoomGrowthState, current: unknown
   const currentId = decorationLayoutPlan(state, current).layout.id
   return FURNITURE_LAYOUTS.map(option => {
     const checklist = decorationLayoutChecklist(state, currentId, option.id, disabled)!
+    // Count the checklist's existing exclusive effects, not a second placement/unlock model.
+    const effectCounts = {
+      moved: checklist.items.filter(item => item.effect === 'moved').length,
+      unchanged: checklist.items.filter(item => item.effect === 'unchanged').length,
+      stored: checklist.items.filter(item => item.effect === 'stored').length,
+      locked: checklist.items.filter(item => item.effect === 'locked').length,
+    }
     return { id: option.id, label: option.label, current: currentId === option.id,
+      effectCounts,
       conditions: checklist.conditions,
       commitId: checklist.commitId,
       adoptionLabel: currentId === option.id ? '这是当前布局，无需重复采用。'

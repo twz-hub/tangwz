@@ -56,12 +56,15 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
           <template v-if="item.missingConditions.length">{{ active ? '还可体验' : '恢复场景后还可体验' }} {{ item.missingConditions.length }} 项：{{ item.missingConditions.map(condition => condition.label).join('、') }}。</template>
           <template v-else>没有待补条件，无需重复体验。</template>
         </p>
-        <ul class="condition-list" :aria-label="`${item.title}体验条件`">
-          <li v-for="condition in item.conditions" :key="condition.id" :data-cat-growth-condition="condition.id">
-            <span>{{ condition.label }} · {{ condition.completed ? '已完成' : '还可体验' }}</span>
-            <span class="condition-guidance">{{ condition.guidance }}</span>
-          </li>
-        </ul>
+        <details class="play-details" :data-cat-growth-comparison="item.id">
+          <summary>逐项对照条件（体验顺序不限）</summary>
+          <ul class="condition-list" :aria-label="`${item.title}体验条件`">
+            <li v-for="condition in item.conditions" :key="condition.id" :data-cat-growth-condition="condition.id">
+              <span>{{ condition.label }} · {{ condition.completed ? '已完成' : '还可体验' }}</span>
+              <span class="condition-guidance">{{ condition.guidance }}</span>
+            </li>
+          </ul>
+        </details>
       </li>
     </ol>
     <p v-if="!active">场景暂不可互动，已有体验仍在；恢复后可以继续。</p>

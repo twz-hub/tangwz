@@ -38,6 +38,8 @@ export function offlineWeatherPreviewGuide(value: unknown): OfflineWeatherPrevie
 export interface OfflineWeatherPreviewCatalogOption extends OfflineWeatherPreviewGuide {
   readonly changed: boolean
   readonly panelEligible: boolean
+  readonly unmetConditions: readonly OfflineWeatherPreviewCondition[]
+  readonly summary: string
   readonly conditions: readonly OfflineWeatherPreviewCondition[]
   readonly effects: readonly OfflineWeatherPreviewEffect[]
 }
@@ -57,14 +59,23 @@ export function offlineWeatherPreviewCatalog(
   const guide = offlineWeatherPreviewGuide(current)
   if (!guide) return null
   const options = Object.freeze(OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => {
-    const comparison = offlineWeatherPreviewComparison(guide.mode, option.mode)!
     const application = offlineWeatherPreviewApplication(guide.mode, option.mode, false, {
       available: panelAvailable, unavailableReason,
     })!
+    const changed = application.conditions.find(condition => condition.key === 'different-choice')!.satisfied
+    const panelEligible = application.conditions.find(condition => condition.key === 'panel-eligible')!.satisfied
+    const unmetConditions = Object.freeze(application.conditions.filter(condition => !condition.satisfied))
+    const summary = !changed
+      ? '候选与当前相同；无需预演或应用。'
+      : !panelEligible
+        ? '候选与当前不同，但面板当前不具备选择与确认资格。'
+        : '候选与当前不同且面板具备资格；目录尚未创建预演，也未确认或应用。'
     return Object.freeze({
       ...option,
-      changed: comparison.changed,
-      panelEligible: application.conditions.find(condition => condition.key === 'panel-eligible')!.satisfied,
+      changed,
+      panelEligible,
+      unmetConditions,
+      summary,
       conditions: application.conditions,
       effects: application.effects,
     })

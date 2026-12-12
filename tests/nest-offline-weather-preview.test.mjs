@@ -120,6 +120,14 @@ test('all 16 preselection pairs derive frozen status, effects and unavailable co
       assert.deepEqual(option.conditions, application.conditions)
       assert.equal(option.conditions.find(condition => condition.key === 'panel-eligible').satisfied, true)
       assert.equal(option.conditions.find(condition => condition.key === 'available').satisfied, false)
+      assert.deepEqual(option.unmetConditions.map(condition => condition.key),
+        option.conditions.filter(condition => !condition.satisfied).map(condition => condition.key))
+      assert.deepEqual(option.unmetConditions.map(condition => condition.key),
+        option.changed ? ['available'] : ['different-choice', 'available'])
+      assert.equal(option.summary, option.changed
+        ? '候选与当前不同且面板具备资格；目录尚未创建预演，也未确认或应用。'
+        : '候选与当前相同；无需预演或应用。')
+      assert.ok(Object.isFrozen(option.unmetConditions) && option.unmetConditions.every(Object.isFrozen))
       assert.ok(Object.isFrozen(option.effects) && option.effects.every(Object.isFrozen))
       assert.ok(Object.isFrozen(option.conditions) && option.conditions.every(Object.isFrozen))
       assert.equal(Object.hasOwn(option, 'canApply'), false, 'catalog is not an application controller')
@@ -127,6 +135,40 @@ test('all 16 preselection pairs derive frozen status, effects and unavailable co
   }
   assert.equal(pairs, 16)
   assert.equal(controller.getMode(), 'snow', 'catalog cannot change an existing controller')
+})
+
+test('catalog unmet-condition matrix distinguishes same choice, eligible candidates, and ineligible panels', t => {
+  forbidGlobals(t)
+  let pairs = 0
+  for (const current of OFFLINE_WEATHER_PREVIEW_MODES) {
+    for (const [eligible, reason] of [[true, ''], [false, '隐藏、禁用、输入法组合或页面后台']]) {
+      const catalog = offlineWeatherPreviewCatalog(current, eligible, reason)
+      assert.ok(catalog)
+      for (const option of catalog.options) {
+        pairs++
+        const sourceConditions = offlineWeatherPreviewApplication(current, option.mode, false, {
+          available: eligible, unavailableReason: reason,
+        }).conditions
+        assert.deepEqual(option.conditions, sourceConditions, 'catalog retains original application conditions')
+        assert.deepEqual(option.unmetConditions, sourceConditions.filter(condition => !condition.satisfied),
+          'unmet list is filtered from the original truth mapping')
+        assert.equal(option.panelEligible, eligible)
+        if (option.mode === current) {
+          assert.equal(option.summary, '候选与当前相同；无需预演或应用。')
+          assert.deepEqual(option.unmetConditions.map(condition => condition.key), eligible
+            ? ['different-choice', 'available'] : ['different-choice', 'panel-eligible', 'available'])
+        } else if (eligible) {
+          assert.equal(option.summary, '候选与当前不同且面板具备资格；目录尚未创建预演，也未确认或应用。')
+          assert.deepEqual(option.unmetConditions.map(condition => condition.key), ['available'])
+        } else {
+          assert.equal(option.summary, '候选与当前不同，但面板当前不具备选择与确认资格。')
+          assert.deepEqual(option.unmetConditions.map(condition => condition.key), ['panel-eligible', 'available'])
+          assert.match(option.unmetConditions[0].text, /隐藏、禁用、输入法组合或页面后台/)
+        }
+      }
+    }
+  }
+  assert.equal(pairs, 32)
 })
 
 test('preselection catalog fails closed for invalid values without coercion or auto fallback', t => {

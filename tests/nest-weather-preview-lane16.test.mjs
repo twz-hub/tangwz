@@ -163,15 +163,21 @@ test('native preselection disclosure lists all authored modes against current pa
       assert.equal(row.props['data-weather-catalog-changed'], comparison.changed)
       assert.equal(row.props['data-weather-catalog-eligible'], true)
       assert.ok(component.text(row).includes(`当前 → 候选：${guide.label} → ${option.label}`))
-      assert.match(component.text(row), comparison.changed ? /模式不同.*尚未选择或预演/ : /模式未改变，无需应用/)
-      const effects = row.children.find(child => child.type === 'ul').children.filter(child => child.type === 'li')
+      const summary = row.children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-summary'))
+      assert.ok(summary)
+      assert.match(component.text(summary), comparison.changed
+        ? /候选与当前不同.*尚未创建预演，也未确认或应用/
+        : /候选与当前相同；无需预演或应用/)
+      const unmetList = row.children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet'))
+      assert.ok(unmetList, 'catalog always lacks its own trusted preview/confirmation')
+      assert.deepEqual(unmetList.children.filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']),
+        application.conditions.filter(condition => !condition.satisfied).map(condition => condition.key))
+      const effects = row.children.find(child => child.type === 'ul' && child !== unmetList).children.filter(child => child.type === 'li')
       assert.deepEqual(effects.map(effect => [effect.props['data-weather-catalog-effect'], component.text(effect)]),
         application.effects.map(effect => [effect.key, effect.text]))
-      const conditions = row.children.filter(child => child.type === 'ul')[1].children.filter(child => child.type === 'li')
-      assert.deepEqual(conditions.map(condition => [condition.props['data-weather-catalog-condition'], condition.props['data-satisfied'], component.text(condition)]),
-        application.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))
-      assert.match(component.text(row), /不代表场景已接受/)
-      assert.match(component.text(row), comparison.changed ? /当前面板允许可信选择/ : /无需应用/)
+      assert.deepEqual(unmetList.children.filter(condition => condition.type === 'li').map(condition => component.text(condition)),
+        application.conditions.filter(condition => !condition.satisfied).map(condition => `尚未满足：${condition.text}`))
+      assert.match(component.text(row), comparison.changed ? /面板具备资格/ : /无需预演或应用/)
       assert.equal(row.props.onClick, undefined)
       assert.ok(row.children.every(child => child.props.onClick === undefined))
     }
@@ -186,6 +192,56 @@ test('native preselection disclosure lists all authored modes against current pa
       assert.deepEqual(component.events, [])
     }
   }
+})
+
+test('catalog renderer derives unmet explanations reactively and browsing remains read-only', async t => {
+  const component = panel(t, { selected: 'auto' })
+  const rows = () => component.catalogOptions()
+  const row = mode => rows().find(item => item.props['data-weather-catalog-mode'] === mode)
+  assert.match(component.text(row('rain')), /面板具备资格；目录尚未创建预演，也未确认或应用/)
+  assert.deepEqual(row('rain').children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet'))
+    .children.filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']), ['available'])
+  assert.deepEqual(component.events, [])
+
+  component.update({ disabled: true })
+  await flush()
+  assert.equal(row('rain').props['data-weather-catalog-eligible'], false)
+  assert.match(component.text(row('rain')), /面板当前不具备选择与确认资格/)
+  const unmet = row('rain').children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet'))
+  assert.deepEqual(unmet.children.filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']), ['panel-eligible', 'available'])
+  assert.match(component.text(unmet), /面板禁用/)
+
+  component.update({ disabled: false })
+  await flush()
+  assert.equal(row('rain').props['data-weather-catalog-eligible'], true)
+  assert.deepEqual(row('rain').children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet'))
+    .children.filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']), ['available'])
+  assert.equal(component.find('data-weather-comparison'), undefined, 'restored eligibility does not create a preview')
+  assert.deepEqual(component.events, [])
+})
+
+test('IME catalog eligibility explains blocked choices without creating a preview and clears on composition end', async t => {
+  const component = panel(t)
+  const section = component.find('data-weather-preview')
+  section.props.onCompositionstart({ stopPropagation() {} })
+  await flush()
+  const row = component.catalogOptions().find(item => item.props['data-weather-catalog-mode'] === 'rain')
+  assert.equal(row.props['data-weather-catalog-eligible'], false)
+  assert.match(component.text(row), /面板当前不具备选择与确认资格/)
+  assert.deepEqual(row.children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet')).children
+    .filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']), ['panel-eligible', 'available'])
+  component.preview('rain')
+  await flush()
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.deepEqual(component.events, [])
+  section.props.onCompositionend({ stopPropagation() {} })
+  await flush()
+  const restored = component.catalogOptions().find(item => item.props['data-weather-catalog-mode'] === 'rain')
+  assert.equal(restored.props['data-weather-catalog-eligible'], true)
+  assert.deepEqual(restored.children.find(child => Object.hasOwn(child.props, 'data-weather-catalog-unmet'))
+    .children.filter(item => item.type === 'li').map(item => item.props['data-unmet-condition']), ['available'])
+  assert.equal(component.find('data-weather-comparison'), undefined, 'IME completion never replays a choice')
+  assert.deepEqual(component.events, [])
 })
 
 test('catalog tracks only parent modes, fails closed for invalid input, and never replaces a pending selection', async t => {
