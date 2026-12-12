@@ -163,7 +163,7 @@ test('Yearbook Compare v4 supports same-calendar-day echoes, quarterly momentum,
 
   const jsonRaw = exportYearbookCompareJson(report)
   const parsed = JSON.parse(jsonRaw)
-  assert.equal(parsed.version, 4)
+  assert.equal(parsed.version, 5)
   assert.equal(parsed.sameDayEchoesCount, 1)
 
   const cmpVue = read('src/components/yearbook/YearbookComparePanel.vue')
@@ -205,7 +205,7 @@ test('Guestbook Hotlist v4 supports author honor badges, nested thread heat anal
   const pulse = computeGuestbookPulse(messages, reactions, undefined, nowMs)
   const hotTop = rankHotGuestbookMessages(messages.filter((m) => !m.parent_id), { reactions, nowMs })
   const snap = JSON.parse(exportGuestbookHotSnapshotJson(hotTop, pulse, threads, badges))
-  assert.equal(snap.version, 4)
+  assert.equal(snap.version, 5)
   assert.equal(snap.hotThreads.length, 1)
 
   const hotVue = read('src/components/guestbook/GuestbookHotBoard.vue')

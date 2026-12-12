@@ -7,6 +7,7 @@ import {
   advanceRecurringReminderWithStreak,
   batchSnoozeOverdueReminders,
   buildReminderCenterModel,
+  buildReminderDailyDigest,
   buildRemindersIcsCalendar,
   computePresetDueAt,
   computeSnoozedDueAt,
@@ -14,6 +15,7 @@ import {
   evaluateOverdueEscalations,
   formatReminderBriefingMarkdown,
   isWithinQuietHours,
+  rescheduleOverdueWithSpacing,
   type EnrichedTodoReminderItem,
   type QuietHoursConfig,
   type ReminderBucket,
@@ -142,6 +144,10 @@ const overdueEscalations = computed(() =>
   evaluateOverdueEscalations(allPendingScheduledModel.value.items, props.nowMs),
 )
 
+const dailyDigest = computed(() =>
+  buildReminderDailyDigest(allPendingScheduledModel.value),
+)
+
 function priorityLabel(p: TodoPriority): string {
   if (p === 'high') return '紧急'
   if (p === 'medium') return '重要'
@@ -253,6 +259,24 @@ function batchSnoozeOverdue(preset: '1h' | '3h' | 'tomorrow9am'): void {
     if (cfg) emit('updateReminder', id, cfg)
   }
   showFeedback(`已顺延 ${overdueIds.length} 项逾期提醒`)
+}
+
+function batchSpreadOverdue(): void {
+  const overdueItems = allPendingScheduledModel.value.items.filter((i) => i.bucket === 'overdue')
+  if (overdueItems.length === 0) return
+  const overdueIds = overdueItems.map((i) => i.id)
+  const updatedMap = rescheduleOverdueWithSpacing(
+    props.reminders,
+    overdueIds,
+    props.nowMs,
+    30,
+    quietHours.value,
+  )
+  for (const id of overdueIds) {
+    const cfg = updatedMap[String(id)]
+    if (cfg) emit('updateReminder', id, cfg)
+  }
+  showFeedback(`已智能错峰顺延 ${overdueIds.length} 项逾期提醒`)
 }
 
 function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
@@ -393,6 +417,13 @@ function sendTestNotification(): void {
       </div>
     </header>
 
+    <div class="rc-digest" role="status" aria-live="polite">
+      <span>{{ dailyDigest.digestText }}</span>
+      <span v-if="dailyDigest.topActionItems.length > 0" class="rc-digest-top">
+        优先：{{ dailyDigest.topActionItems.map((i) => i.content).join(' / ') }}
+      </span>
+    </div>
+
     <div class="rc-toolbar">
       <div class="rc-search-sort">
         <input
@@ -416,6 +447,9 @@ function sendTestNotification(): void {
         </button>
         <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('tomorrow9am')">
           全部顺延至明早 09:00
+        </button>
+        <button type="button" class="rc-snooze is-batch" @click="batchSpreadOverdue">
+          智能错峰顺延
         </button>
       </div>
     </div>
@@ -673,4 +707,10 @@ function sendTestNotification(): void {
   border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(2, 6, 23, 0.4); color: var(--text-strong);
 }
 .rc-note-input { flex: 1; min-width: 180px; }
+.rc-digest {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 6px 10px; border-radius: 10px; font-size: 12px;
+  background: rgba(255, 255, 255, 0.04); color: var(--text-normal);
+}
+.rc-digest-top { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 </style>

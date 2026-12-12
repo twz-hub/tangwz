@@ -638,11 +638,13 @@ export function exportGuestbookHotSnapshotJson(
   pulse: GuestbookPulseSummary,
   threads: readonly GuestbookThreadTreeAnalysis[] = [],
   honorAuthors: readonly GuestbookAuthorBadgeItem[] = [],
+  velocityWindow?: GuestbookVelocityWindow,
 ): string {
   return JSON.stringify(
     {
-      version: 4,
+      version: 5,
       pulse,
+      velocityWindow,
       hotTop: hotItems.map((it) => ({
         rank: it.rank,
         id: it.message.id,
@@ -658,6 +660,151 @@ export function exportGuestbookHotSnapshotJson(
     null,
     2,
   )
+}
+
+export interface HotnessBreakdown {
+  totalScore: number
+  risingScore: number
+  reactionScore: number
+  replyBonus: number
+  pinBonus: number
+  lengthBonus: number
+  recencyBonus: number
+  summary: string
+}
+
+export function explainGuestbookHotness(
+  message: GuestbookMessageLike,
+  options: Omit<RankHotGuestbookOptions, 'limit'> = {},
+): HotnessBreakdown {
+  const scored = scoreGuestbookMessage(message, options)
+  const nowMs = options.nowMs ?? Date.now()
+  const ageDays = Math.max(0, (nowMs - message.created_at) / DAY_MS)
+  const reactionScore = scored.reactionCount * 10
+  const replyBonus = scored.replyCount * 8
+  const pinBonus = scored.isPinned ? 25 : 0
+  const lengthBonus = Math.min(12, Math.floor(message.content.trim().length / 20))
+  const recencyBonus = Math.max(0, 8 - Math.floor(ageDays / 7))
+
+  const parts: string[] = []
+  if (reactionScore > 0) parts.push(`回应+${reactionScore}`)
+  if (replyBonus > 0) parts.push(`回复+${replyBonus}`)
+  if (pinBonus > 0) parts.push(`置顶+${pinBonus}`)
+  if (lengthBonus > 0) parts.push(`篇幅+${lengthBonus}`)
+  if (recencyBonus > 0) parts.push(`时效+${recencyBonus}`)
+
+  return {
+    totalScore: scored.score,
+    risingScore: scored.risingScore,
+    reactionScore,
+    replyBonus,
+    pinBonus,
+    lengthBonus,
+    recencyBonus,
+    summary: parts.length > 0 ? `热度 ${scored.score}（${parts.join(' · ')}）` : `热度 ${scored.score}`,
+  }
+}
+
+export interface GuestbookAuthorStreak {
+  nickname: string
+  currentStreakDays: number
+  activeDays: number
+  totalMessages: number
+  streakLabel: string
+}
+
+export function computeAuthorStreaks(
+  messages: readonly GuestbookMessageLike[],
+  nowMs = Date.now(),
+  limit = 10,
+): GuestbookAuthorStreak[] {
+  if (limit <= 0 || messages.length === 0) return []
+  const todayKey = Math.floor(nowMs / DAY_MS)
+  const byAuthor = new Map<string, { days: Set<number>; totalMessages: number }>()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const dayKey = Math.floor(msg.created_at / DAY_MS)
+    const cur = byAuthor.get(nick)
+    if (!cur) {
+      byAuthor.set(nick, { days: new Set([dayKey]), totalMessages: 1 })
+    } else {
+      cur.days.add(dayKey)
+      cur.totalMessages += 1
+    }
+  }
+
+  const results: GuestbookAuthorStreak[] = []
+  for (const [nickname, data] of byAuthor.entries()) {
+    let anchor = data.days.has(todayKey) ? todayKey : data.days.has(todayKey - 1) ? todayKey - 1 : -1
+    let currentStreakDays = 0
+    if (anchor >= 0) {
+      while (data.days.has(anchor)) {
+        currentStreakDays += 1
+        anchor -= 1
+      }
+    }
+    const streakLabel = currentStreakDays >= 2 ? `🔥${currentStreakDays}天连签` : '✨活跃'
+    results.push({
+      nickname,
+      currentStreakDays,
+      activeDays: data.days.size,
+      totalMessages: data.totalMessages,
+      streakLabel,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.currentStreakDays - a.currentStreakDays || b.activeDays - a.activeDays || b.totalMessages - a.totalMessages)
+    .slice(0, limit)
+}
+
+export interface GuestbookVelocityWindow {
+  windowHours: number
+  currentCount: number
+  previousCount: number
+  deltaPct: number
+  trendLabel: string
+}
+
+export function computeGuestbookVelocityWindow(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  nowMs = Date.now(),
+  windowHours = 24,
+): GuestbookVelocityWindow {
+  const safeHours = Math.max(1, Math.min(168, Math.floor(windowHours || 24)))
+  const windowMs = safeHours * 3_600_000
+  const curStart = nowMs - windowMs
+  const prevStart = nowMs - windowMs * 2
+
+  let currentCount = 0
+  let previousCount = 0
+
+  for (const msg of messages) {
+    const weight = 1 + countMessageReactions(reactions, msg.id)
+    if (msg.created_at >= curStart && msg.created_at <= nowMs) {
+      currentCount += weight
+    } else if (msg.created_at >= prevStart && msg.created_at < curStart) {
+      previousCount += weight
+    }
+  }
+
+  let deltaPct = 0
+  if (previousCount > 0) {
+    deltaPct = Math.round(((currentCount - previousCount) / previousCount) * 100)
+  } else if (currentCount > 0) {
+    deltaPct = 100
+  }
+
+  const trendLabel = deltaPct > 0 ? `📈 +${deltaPct}%` : deltaPct < 0 ? `📉 ${deltaPct}%` : '➖ 持平'
+  return {
+    windowHours: safeHours,
+    currentCount,
+    previousCount,
+    deltaPct,
+    trendLabel,
+  }
 }
 
 

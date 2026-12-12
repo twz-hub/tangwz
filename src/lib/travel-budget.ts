@@ -90,6 +90,26 @@ export interface BudgetOptimizationSuggestion {
   suggestion: string
 }
 
+export interface RemainingSafeSpendResult {
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  targetBudgetCny: number
+  activeTotalCny: number
+  remainingBudgetCny: number
+  safeDailySpendCny: number
+  status: 'healthy' | 'caution' | 'over'
+  statusLabel: string
+}
+
+export interface CurrencyExposureItem {
+  currency: BudgetCurrencyCode
+  symbol: string
+  originalTotal: number
+  cnyTotal: number
+  count: number
+}
+
 export interface BudgetState {
   targetBudget: number
   peopleCount: number
@@ -781,4 +801,76 @@ export function exportBudgetCsvReport(
   }
 
   return rows.join('\n')
+}
+
+export function computeRemainingSafeSpend(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): RemainingSafeSpendResult {
+  const safeTripDays = Math.max(1, Math.min(30, Math.floor(tripDays || 1)))
+  const safeElapsed = Math.max(0, Math.min(safeTripDays, Math.floor(elapsedDays || 0)))
+  const remainingDays = Math.max(0, safeTripDays - safeElapsed)
+  const target = roundMoney(Math.max(0, targetBudget || 0))
+
+  let activeTotalCny = 0
+  for (const it of items) {
+    activeTotalCny = roundMoney(activeTotalCny + getItemActiveCny(it))
+  }
+
+  const remainingBudgetCny = roundMoney(target - activeTotalCny)
+  const safeDailySpendCny =
+    remainingDays > 0 ? roundMoney(Math.max(0, remainingBudgetCny) / remainingDays) : 0
+
+  let status: 'healthy' | 'caution' | 'over' = 'healthy'
+  let statusLabel = '预算充裕'
+  if (remainingBudgetCny < 0) {
+    status = 'over'
+    statusLabel = '已超预算'
+  } else if (target > 0 && remainingBudgetCny <= target * 0.15) {
+    status = 'caution'
+    statusLabel = '接近上限'
+  }
+
+  return {
+    tripDays: safeTripDays,
+    elapsedDays: safeElapsed,
+    remainingDays,
+    targetBudgetCny: target,
+    activeTotalCny,
+    remainingBudgetCny,
+    safeDailySpendCny,
+    status,
+    statusLabel,
+  }
+}
+
+export function summarizeCurrencyExposure(items: readonly BudgetItem[]): CurrencyExposureItem[] {
+  const map = new Map<BudgetCurrencyCode, { originalTotal: number; cnyTotal: number; count: number }>()
+
+  for (const it of items) {
+    const code: BudgetCurrencyCode = it.currency && it.currency in CURRENCY_MAP ? it.currency : 'CNY'
+    const orig = it.actual > 0 ? it.actual : it.estimated
+    const cny = getItemActiveCny(it)
+    const prev = map.get(code) ?? { originalTotal: 0, cnyTotal: 0, count: 0 }
+    prev.originalTotal = roundMoney(prev.originalTotal + orig)
+    prev.cnyTotal = roundMoney(prev.cnyTotal + cny)
+    prev.count += 1
+    map.set(code, prev)
+  }
+
+  const result: CurrencyExposureItem[] = []
+  for (const meta of BUDGET_CURRENCIES) {
+    const stat = map.get(meta.code)
+    if (!stat || stat.count === 0) continue
+    result.push({
+      currency: meta.code,
+      symbol: meta.symbol,
+      originalTotal: stat.originalTotal,
+      cnyTotal: stat.cnyTotal,
+      count: stat.count,
+    })
+  }
+  return result
 }

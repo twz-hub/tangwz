@@ -4,8 +4,11 @@ import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
   computeAuthorHonorBadges,
+  computeAuthorStreaks,
   computeGuestbookPulse,
+  computeGuestbookVelocityWindow,
   computeGuestbookWeeklyTrend,
+  explainGuestbookHotness,
   exportGuestbookHotSnapshotJson,
   extractHotGuestbookTopics,
   formatGuestbookHotReport,
@@ -156,6 +159,28 @@ const weeklyTrend = computed(() =>
   computeGuestbookWeeklyTrend(props.messages, props.reactions, props.nowMs, 4),
 )
 
+const velocityWindow = computed(() =>
+  computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
+)
+
+const authorStreakMap = computed(() => {
+  const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
+  for (const s of computeAuthorStreaks(props.messages, props.nowMs, 20)) {
+    map.set(s.nickname, { currentStreakDays: s.currentStreakDays, streakLabel: s.streakLabel })
+  }
+  return map
+})
+
+function formatHotnessTitle(msg: GuestbookMessage): string {
+  const breakdown = explainGuestbookHotness(msg, {
+    reactions: props.reactions,
+    pinnedIds: props.pinnedIds,
+    repliesByParent: derivedRepliesByParent.value,
+    nowMs: props.nowMs,
+  })
+  return `点击定位 @${msg.nickname || '匿名'} · ${breakdown.summary}`
+}
+
 const hotTopics = computed(() =>
   extractHotGuestbookTopics(props.messages, 6),
 )
@@ -202,6 +227,7 @@ async function copyHotJsonSnapshot(): Promise<void> {
     pulse.value,
     hotDiscussionThreads.value,
     authorHonorBadges.value,
+    velocityWindow.value,
   )
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -325,6 +351,10 @@ onUnmounted(() => {
         <span class="gb-pulse-label">活跃高峰时段</span>
         <strong class="gb-pulse-value gb-pulse-period">{{ pulse.peakPeriodLabel }}</strong>
       </div>
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">24h 互动增速</span>
+        <strong class="gb-pulse-value">{{ velocityWindow.trendLabel }}</strong>
+      </div>
     </div>
 
     <!-- 全站表情风向标 (Emoji Leaderboard) -->
@@ -361,7 +391,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="gb-preview-btn"
-            :title="`点击定位 @${item.message.nickname || '匿名'} 的热榜留言`"
+            :title="formatHotnessTitle(item.message)"
             @click="selectPreviewItem(item.message)"
           >
             <span class="gb-preview-rank" :class="`rank-${item.rank}`">#{{ item.rank }}</span>
@@ -401,7 +431,7 @@ onUnmounted(() => {
             <span class="gb-author-rank">#{{ idx + 1 }}</span>
             <strong class="gb-author-name">{{ author.nickname }}</strong>
             <span class="gb-author-stat">
-              {{ author.badgeLabel }} · {{ author.messageCount }}条<template v-if="author.reactionReceived > 0">/{{ author.reactionReceived }}赞</template>
+              {{ author.badgeLabel }} · {{ author.messageCount }}条<template v-if="author.reactionReceived > 0">/{{ author.reactionReceived }}赞</template><template v-if="(authorStreakMap.get(author.nickname)?.currentStreakDays ?? 0) >= 2"> · {{ authorStreakMap.get(author.nickname)?.streakLabel }}</template>
             </span>
           </button>
         </div>

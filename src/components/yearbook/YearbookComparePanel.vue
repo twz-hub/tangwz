@@ -263,6 +263,29 @@ async function copyCompareJson(): Promise<void> {
       </article>
     </div>
 
+    <div class="yb-cmp-v5-strip" role="region" aria-label="节奏与里程碑摘要">
+      <div class="yb-cmp-v5-pill">
+        <span class="yb-cmp-v5-k">创作节奏</span>
+        <strong class="yb-cmp-v5-v">{{ report.pace.paceVerdict }}</strong>
+        <small>月均 {{ report.pace.avgEntriesPerActiveMonthA }} / {{ report.pace.avgEntriesPerActiveMonthB }} 条</small>
+      </div>
+      <div class="yb-cmp-v5-pill">
+        <span class="yb-cmp-v5-k">图文密度</span>
+        <strong class="yb-cmp-v5-v">{{ report.pace.avgPhotosPerEntryA }} 张/条</strong>
+        <small>对比 {{ report.pace.avgPhotosPerEntryB }} 张/条 · 峰值占比 {{ report.pace.peakMonthShareA }}%</small>
+      </div>
+      <div class="yb-cmp-v5-pill">
+        <span class="yb-cmp-v5-k">里程碑差值</span>
+        <strong class="yb-cmp-v5-v">连更 {{ formatCompareDeltaBadge(report.milestoneDiff.longestStreakDelta) }} 月</strong>
+        <small>
+          同日回响 {{ report.milestoneDiff.echoesCount }} 组 · 新主题 {{ report.milestoneDiff.newTopicsCount }} 个
+          <template v-if="report.milestoneDiff.topGrowthAxis">
+            · 领跑 {{ report.milestoneDiff.topGrowthAxis.label }}({{ formatCompareDeltaBadge(report.milestoneDiff.topGrowthAxis.delta) }})
+          </template>
+        </small>
+      </div>
+    </div>
+
     <div class="yb-cmp-subtabs" role="tablist" aria-label="年度对比三期子视图">
       <button
         type="button"
@@ -1082,6 +1105,44 @@ async function copyCompareJson(): Promise<void> {
   gap: 0.3rem;
   font-size: 0.78rem;
   opacity: 0.88;
+}
+
+.yb-cmp-v5-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.yb-cmp-v5-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.78rem;
+}
+
+.yb-cmp-v5-k {
+  color: var(--text-muted, rgba(255, 255, 255, 0.62));
+  font-size: 0.72rem;
+}
+
+.yb-cmp-v5-v {
+  font-size: 0.88rem;
+}
+
+.yb-cmp-v5-pill small {
+  color: var(--text-muted, rgba(255, 255, 255, 0.62));
+  font-size: 0.72rem;
+}
+
+@media (max-width: 720px) {
+  .yb-cmp-v5-strip {
+    grid-template-columns: 1fr;
+  }
 }
 
 .sr-only {

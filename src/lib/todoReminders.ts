@@ -833,3 +833,131 @@ export function formatReminderBriefingMarkdown(
   }
   return lines.join('\n')
 }
+
+export interface ReminderDailyDigest {
+  overdueCount: number
+  todayCount: number
+  dueSoonCount: number
+  highPriorityCount: number
+  topActionItems: Array<{
+    id: number
+    content: string
+    remainingLabel: string
+    priority: TodoPriority
+  }>
+  digestText: string
+}
+
+export function buildReminderDailyDigest(
+  model: ReminderCenterModel,
+): ReminderDailyDigest {
+  const { overdueCount, todayCount, dueSoonCount, highPriorityPending } = model.summary
+  const topActionItems = model.items
+    .filter((it) => !it.done && it.bucket !== 'unscheduled')
+    .slice(0, 3)
+    .map((it) => ({
+      id: it.id,
+      content: it.content,
+      remainingLabel: it.remainingLabel,
+      priority: it.priority,
+    }))
+
+  const parts: string[] = []
+  if (overdueCount > 0) parts.push(`逾期 ${overdueCount} 项`)
+  if (todayCount > 0) parts.push(`今日 ${todayCount} 项`)
+  if (dueSoonCount > 0) parts.push(`临近预警 ${dueSoonCount} 项`)
+  if (highPriorityPending > 0) parts.push(`紧急 ${highPriorityPending} 项`)
+
+  const digestText =
+    parts.length > 0 ? `今日简报：${parts.join(' · ')}` : '今日简报：暂无待处理排期提醒'
+
+  return {
+    overdueCount,
+    todayCount,
+    dueSoonCount,
+    highPriorityCount: highPriorityPending,
+    topActionItems,
+    digestText,
+  }
+}
+
+export function rescheduleOverdueWithSpacing(
+  reminders: TodoReminderMap,
+  overdueIds: readonly number[],
+  nowMs = Date.now(),
+  spacingMinutes = 30,
+  quietHours?: QuietHoursConfig,
+): TodoReminderMap {
+  const next: TodoReminderMap = { ...reminders }
+  const stepMs = Math.max(15, spacingMinutes) * 60_000
+
+  const baseDate = new Date(nowMs)
+  baseDate.setSeconds(0, 0)
+  const mins = baseDate.getMinutes()
+  const roundedMins = mins < 30 ? 30 : 60
+  baseDate.setMinutes(roundedMins)
+
+  let cursorMs = baseDate.getTime()
+  if (quietHours?.enabled && isWithinQuietHours(cursorMs, quietHours)) {
+    const endHour = quietHours.endHour ?? 8
+    const morning = new Date(cursorMs)
+    if (morning.getHours() >= endHour) {
+      morning.setDate(morning.getDate() + 1)
+    }
+    morning.setHours(endHour, 0, 0, 0)
+    cursorMs = morning.getTime()
+  }
+
+  for (const id of overdueIds) {
+    const key = String(id)
+    const existing = next[key]
+    if (!existing) continue
+    next[key] = {
+      ...existing,
+      dueAt: formatLocalDateTimeInput(new Date(cursorMs)),
+      snoozedUntil: undefined,
+      snoozeCount: (existing.snoozeCount ?? 0) + 1,
+      notified: false,
+    }
+    cursorMs += stepMs
+  }
+  return next
+}
+
+export interface NotificationDispatchDecision {
+  shouldNotify: boolean
+  reason: 'due' | 'lead' | 'quiet_suppressed' | 'already_notified' | 'not_due'
+}
+
+export function shouldTriggerReminderNotification(
+  item: Pick<EnrichedTodoReminderItem, 'done' | 'dueMs' | 'leadMinutes' | 'priority' | 'escalationTier'>,
+  notified: boolean,
+  nowMs: number,
+  quietHours?: QuietHoursConfig,
+  allowHighPriorityInQuietHours = true,
+): NotificationDispatchDecision {
+  if (item.done || item.dueMs === null) {
+    return { shouldNotify: false, reason: 'not_due' }
+  }
+  if (notified) {
+    return { shouldNotify: false, reason: 'already_notified' }
+  }
+  const leadMs = Math.max(0, item.leadMinutes) * 60_000
+  const triggerAtMs = item.dueMs - leadMs
+  if (nowMs < triggerAtMs) {
+    return { shouldNotify: false, reason: 'not_due' }
+  }
+
+  const inQuiet = quietHours?.enabled ? isWithinQuietHours(nowMs, quietHours) : false
+  const bypassQuiet =
+    allowHighPriorityInQuietHours &&
+    (item.priority === 'high' || item.escalationTier === 'critical')
+  if (inQuiet && !bypassQuiet) {
+    return { shouldNotify: false, reason: 'quiet_suppressed' }
+  }
+
+  return {
+    shouldNotify: true,
+    reason: nowMs >= item.dueMs ? 'due' : 'lead',
+  }
+}

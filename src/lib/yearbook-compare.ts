@@ -109,6 +109,25 @@ export interface YearbookGrowthRadarAxis {
   delta: number
 }
 
+export interface YearbookPaceComparison {
+  avgEntriesPerActiveMonthA: number
+  avgEntriesPerActiveMonthB: number
+  avgPhotosPerEntryA: number
+  avgPhotosPerEntryB: number
+  peakMonthShareA: number
+  peakMonthShareB: number
+  paceVerdict: string
+}
+
+export interface YearbookMilestoneDiff {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  echoesCount: number
+  topGrowthAxis: { label: string; delta: number } | null
+}
+
 export interface YearbookCompareReport {
   yearA: number
   yearB: number
@@ -138,6 +157,8 @@ export interface YearbookCompareReport {
   sameDayEchoes: SameCalendarDayEcho[]
   quarterlyMomentum: QuarterlyMomentumItem[]
   growthRadar: YearbookGrowthRadarAxis[]
+  pace: YearbookPaceComparison
+  milestoneDiff: YearbookMilestoneDiff
 }
 
 export const YEARBOOK_COMPARE_SOURCE_LABELS: Record<YearbookCompareSource, string> = {
@@ -604,6 +625,8 @@ export function buildYearbookCompareReport(
   const sameDayEchoes = findSameCalendarDayEchoes(itemsA, itemsB)
   const quarterlyMomentum = computeQuarterlyMomentum(itemsA, itemsB)
   const growthRadar = computeYearbookGrowthRadar(statsA, statsB, synergy)
+  const pace = computeYearbookPaceComparison(statsA, statsB)
+  const milestoneDiff = computeYearbookMilestoneDiff(synergy, topics, sameDayEchoes, growthRadar)
   const insightHighlights = buildInsightHighlights(
     yearA,
     yearB,
@@ -699,6 +722,8 @@ export function buildYearbookCompareReport(
     sameDayEchoes,
     quarterlyMomentum,
     growthRadar,
+    pace,
+    milestoneDiff,
   }
 }
 
@@ -899,10 +924,70 @@ export function computeYearbookGrowthRadar(
   ]
 }
 
+export function computeYearbookPaceComparison(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookPaceComparison {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const avgEntriesPerActiveMonthA =
+    statsA.activeMonths > 0 ? round1(statsA.entries / statsA.activeMonths) : 0
+  const avgEntriesPerActiveMonthB =
+    statsB.activeMonths > 0 ? round1(statsB.entries / statsB.activeMonths) : 0
+  const avgPhotosPerEntryA = statsA.entries > 0 ? round1(statsA.photos / statsA.entries) : 0
+  const avgPhotosPerEntryB = statsB.entries > 0 ? round1(statsB.photos / statsB.entries) : 0
+  const peakMonthShareA =
+    statsA.entries > 0 && statsA.busiestMonth
+      ? Math.round((statsA.busiestMonth.count / statsA.entries) * 100)
+      : 0
+  const peakMonthShareB =
+    statsB.entries > 0 && statsB.busiestMonth
+      ? Math.round((statsB.busiestMonth.count / statsB.entries) * 100)
+      : 0
+
+  let paceVerdict = '均衡沉淀'
+  if (avgEntriesPerActiveMonthA > avgEntriesPerActiveMonthB && statsA.activeMonths >= statsB.activeMonths) {
+    paceVerdict = '稳步提速'
+  } else if (peakMonthShareA >= 45 && statsA.entries > 0) {
+    paceVerdict = '集中爆发'
+  } else if (avgEntriesPerActiveMonthA < avgEntriesPerActiveMonthB) {
+    paceVerdict = '节奏放缓'
+  }
+
+  return {
+    avgEntriesPerActiveMonthA,
+    avgEntriesPerActiveMonthB,
+    avgPhotosPerEntryA,
+    avgPhotosPerEntryB,
+    peakMonthShareA,
+    peakMonthShareB,
+    paceVerdict,
+  }
+}
+
+export function computeYearbookMilestoneDiff(
+  synergy: AuthorSynergyComparison,
+  topics: TopicEvolutionResult,
+  sameDayEchoes: readonly SameCalendarDayEcho[],
+  growthRadar: readonly YearbookGrowthRadarAxis[],
+): YearbookMilestoneDiff {
+  const bestAxis = [...growthRadar]
+    .filter((axis) => axis.delta > 0)
+    .sort((a, b) => b.delta - a.delta)[0]
+
+  return {
+    longestStreakDelta: synergy.longestStreakA - synergy.longestStreakB,
+    coActiveMonthsDelta: synergy.coActiveMonthsA - synergy.coActiveMonthsB,
+    newTopicsCount: topics.emergingInA.length,
+    fadedTopicsCount: topics.fadingFromB.length,
+    echoesCount: sameDayEchoes.length,
+    topGrowthAxis: bestAxis ? { label: bestAxis.label, delta: bestAxis.delta } : null,
+  }
+}
+
 export function exportYearbookCompareJson(report: YearbookCompareReport): string {
   return JSON.stringify(
     {
-      version: 4,
+      version: 5,
       yearA: report.yearA,
       yearB: report.yearB,
       entries: report.entries,
@@ -911,6 +996,8 @@ export function exportYearbookCompareJson(report: YearbookCompareReport): string
       synergy: report.synergy,
       quarterlyMomentum: report.quarterlyMomentum,
       growthRadar: report.growthRadar,
+      pace: report.pace,
+      milestoneDiff: report.milestoneDiff,
       sameDayEchoesCount: report.sameDayEchoes.length,
     },
     null,

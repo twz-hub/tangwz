@@ -7,9 +7,11 @@ import { lixqConfig, tangwzConfig } from '@/config'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import {
   HUB_COMMAND_MACROS,
+  HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
   buildQuickActionEntries,
   buildRouteEntries,
+  describeHubSearchQuery,
   evaluateHubInstantCommand,
   extractPopularPostTags,
   highlightSearchMatch,
@@ -92,6 +94,16 @@ const usageCounts = ref<Record<string, number>>((() => {
   }
 })())
 const activeCategory = ref<ShortcutCategory>('all')
+
+const queryDescription = computed(() => describeHubSearchQuery(searchQuery.value))
+
+function removeFilterToken(token: string): void {
+  const next = searchQuery.value
+    .split(/\s+/)
+    .filter((part) => part && part.toLowerCase() !== token.toLowerCase())
+    .join(' ')
+  searchQuery.value = next
+}
 
 const allShortcuts = computed<HubShortcutItem[]>(() => [
   {
@@ -461,6 +473,20 @@ function onSearchKeydown(event: KeyboardEvent): void {
       </button>
     </div>
 
+    <div v-if="queryDescription.hasFilters" class="hub-assist-row" aria-label="已激活的过滤条件">
+      <span class="hub-shortcuts-title">过滤条件：</span>
+      <button
+        v-for="chip in queryDescription.chips"
+        :key="chip.token"
+        type="button"
+        class="hub-shortcut-tab is-active"
+        :title="`移除 ${chip.label}`"
+        @click="removeFilterToken(chip.token)"
+      >
+        {{ chip.label }} ×
+      </button>
+    </div>
+
     <!-- 四期：语法速查指南折叠面板 -->
     <div v-if="showSyntaxHelp" class="hub-syntax-sheet glass-chip" aria-label="搜索语法速查指南">
       <div class="hub-assist-row">
@@ -483,6 +509,11 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('cat:life -后台')">
           <code>cat:life -排除词</code> 复合过滤
         </button>
+      </div>
+      <div v-if="showSearchPanel" class="hub-assist-row" aria-label="键盘快捷键提示">
+        <span v-for="hint in HUB_KEYBOARD_HINTS" :key="hint.keys" class="hub-shortcuts-title">
+          <kbd class="hub-search-kbd">{{ hint.keys }}</kbd> {{ hint.label }}
+        </span>
       </div>
     </div>
 

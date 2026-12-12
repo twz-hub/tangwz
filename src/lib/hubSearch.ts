@@ -1144,3 +1144,113 @@ export function recordEntryUsage(
   safeStorage.set(HUB_USAGE_COUNTS_STORAGE_KEY, JSON.stringify(next))
   return next
 }
+
+// ============================================================================
+// 五期：结构化过滤胶囊解析、命中原因说明与快捷键提示
+// ============================================================================
+
+export interface HubSearchFilterChip {
+  key: 'scope' | 'tag' | 'author' | 'category' | 'exclude'
+  label: string
+  token: string
+}
+
+export interface HubSearchQueryDescription {
+  chips: HubSearchFilterChip[]
+  cleanQuery: string
+  hasFilters: boolean
+}
+
+const SCOPE_LABELS: Record<HubSearchScope, string> = {
+  all: '全部',
+  route: '页面',
+  post: '文章',
+  action: '指令',
+}
+
+const CATEGORY_LABELS: Record<HubSearchCategory, string> = {
+  core: '核心',
+  life: '生活',
+  content: '内容',
+  action: '动作',
+}
+
+export function describeHubSearchQuery(rawQuery: string): HubSearchQueryDescription {
+  const parsed = parseHubSearchQuery(rawQuery)
+  const chips: HubSearchFilterChip[] = []
+
+  if (parsed.scope && parsed.scope !== 'all') {
+    chips.push({
+      key: 'scope',
+      label: `范围:${SCOPE_LABELS[parsed.scope]}`,
+      token: `type:${parsed.scope}`,
+    })
+  }
+  if (parsed.tagFilter) {
+    chips.push({
+      key: 'tag',
+      label: `标签:#${parsed.tagFilter}`,
+      token: `#${parsed.tagFilter}`,
+    })
+  }
+  if (parsed.authorFilter) {
+    chips.push({
+      key: 'author',
+      label: `作者:@${parsed.authorFilter}`,
+      token: `@${parsed.authorFilter}`,
+    })
+  }
+  if (parsed.categoryFilter) {
+    chips.push({
+      key: 'category',
+      label: `分类:${CATEGORY_LABELS[parsed.categoryFilter]}`,
+      token: `cat:${parsed.categoryFilter}`,
+    })
+  }
+  if (parsed.excludedTerms && parsed.excludedTerms.length > 0) {
+    for (const term of parsed.excludedTerms) {
+      chips.push({
+        key: 'exclude',
+        label: `排除:-${term}`,
+        token: `-${term}`,
+      })
+    }
+  }
+
+  return {
+    chips,
+    cleanQuery: parsed.cleanQuery,
+    hasFilters: chips.length > 0,
+  }
+}
+
+const MATCH_FIELD_LABELS: Record<string, string> = {
+  title: '标题命中',
+  subtitle: '路径/摘要命中',
+  tag: '标签命中',
+  keyword: '关键词命中',
+  pinyin: '拼音首字母',
+  fuzzy: '模糊匹配',
+  pinned: '置顶优先',
+  recent: '最近访问',
+  usage: '高频常用',
+}
+
+export function formatHubSearchMatchReason(
+  entry: Pick<HubSearchEntry, 'matchedField' | 'score'>,
+): string | null {
+  if (entry.matchedField && MATCH_FIELD_LABELS[entry.matchedField]) {
+    return MATCH_FIELD_LABELS[entry.matchedField]!
+  }
+  if (typeof entry.score === 'number' && entry.score >= 100) {
+    return '精确匹配'
+  }
+  return null
+}
+
+export const HUB_KEYBOARD_HINTS: readonly { keys: string; label: string }[] = [
+  { keys: '↑↓', label: '选择' },
+  { keys: 'Enter', label: '打开' },
+  { keys: 'Tab', label: '切换范围' },
+  { keys: 'Esc', label: '清空/收起' },
+]

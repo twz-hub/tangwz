@@ -8,6 +8,7 @@ import {
   BUDGET_TEMPLATES,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
+  computeRemainingSafeSpend,
   convertToCny,
   exportBudgetCsvReport,
   formatBudgetMarkdownReport,
@@ -18,6 +19,7 @@ import {
   getItemEstimatedCny,
   normalizeBudgetItem,
   summarizeBudget,
+  summarizeCurrencyExposure,
   summarizePaymentMethods,
   type BudgetCategory,
   type BudgetCurrencyCode,
@@ -58,6 +60,7 @@ const activeSubTab = ref<'items' | 'daily' | 'settlement' | 'alerts'>('items')
 const targetBudget = ref<number>(3000)
 const peopleCount = ref<number>(2)
 const tripDays = ref<number>(3)
+const elapsedDays = ref<number>(0)
 const items = ref<BudgetItem[]>([])
 const categoryCaps = reactive<Partial<Record<BudgetCategory, number>>>({})
 
@@ -392,6 +395,13 @@ async function copyMarkdownBill(): Promise<void> {
 
 watch(() => props.tripId, loadState, { immediate: true })
 watch([targetBudget, peopleCount], saveState)
+
+const remainingSafeSpend = computed(() =>
+  computeRemainingSafeSpend(items.value, targetBudget.value, tripDays.value, elapsedDays.value),
+)
+const currencyExposure = computed(() =>
+  summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
+)
 </script>
 
 <template>
@@ -688,6 +698,30 @@ watch([targetBudget, peopleCount], saveState)
           <div v-if="dailyBurn.peakDay" class="travel-budget-stat glass-chip">
             <span>单日峰值 ({{ dailyBurn.peakDay.label }})</span>
             <strong>¥{{ formatMoney(dailyBurn.peakDay.activeCny) }}</strong>
+          </div>
+          <div class="travel-budget-stat glass-chip">
+            <span>
+              剩余 {{ remainingSafeSpend.remainingDays }} 天安全日均
+              <input
+                v-model.number="elapsedDays"
+                type="number"
+                min="0"
+                :max="tripDays"
+                aria-label="已过天数"
+                title="已过天数"
+                style="width: 3em; margin-left: 4px"
+              />
+            </span>
+            <strong>
+              ¥{{ formatMoney(remainingSafeSpend.safeDailySpendCny) }}
+              <small>· {{ remainingSafeSpend.statusLabel }}</small>
+            </strong>
+          </div>
+        </div>
+        <div v-if="currencyExposure.length" class="travel-budget-daily-summary">
+          <div v-for="ce in currencyExposure" :key="ce.currency" class="travel-budget-stat glass-chip">
+            <span>{{ ce.currency }} 敞口 ({{ ce.count }}笔)</span>
+            <strong>{{ ce.symbol }}{{ formatMoney(ce.originalTotal) }} ≈ ¥{{ formatMoney(ce.cnyTotal) }}</strong>
           </div>
         </div>
         <ul class="travel-budget-list">
