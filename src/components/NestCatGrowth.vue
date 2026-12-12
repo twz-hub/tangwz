@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import { catGrowthMilestones, catGrowthVisitSummary, type CatGrowthState } from '@/nest/cat-growth'
+import { catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, type CatGrowthState } from '@/nest/cat-growth'
 
 // Inline read-only view. The page owns the visit controller and its disposal;
 // opening/closing this panel must not create progress or restart the visit.
@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{ state: CatGrowthState; active?: boolean
 const headingId = useId()
 const summary = computed(() => catGrowthVisitSummary(props.state))
 const milestones = computed(() => catGrowthMilestones(props.state))
+const nextStage = computed(() => catGrowthNextStageGuide(props.state))
 const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
 </script>
 
@@ -33,6 +34,19 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
         </ul>
       </details>
     </section>
+    <details class="play-details" data-cat-growth-next>
+      <summary>{{ nextStage.stage ? `下一阶段：${nextStage.stage.title}` : '本次阶段已全部体验' }}</summary>
+      <template v-if="nextStage.stage">
+        <p>距离这一阶段还可体验以下条件，每种只需一次；这里只提供指引，不会记录完成。</p>
+        <ul class="summary-list">
+          <li v-for="condition in nextStage.missingConditions" :key="condition.id" :data-cat-growth-missing="condition.id">
+            {{ condition.label }} · {{ condition.guidance }}
+          </li>
+        </ul>
+        <p v-if="nextStage.missingConditions.some(condition => condition.id === 'play')">玩耍任选一种，不要求赢游戏。</p>
+      </template>
+      <p v-else>本次访问的三个阶段已全部体验，没有待补条件；可以自在相伴，无需重复互动或补玩游戏。</p>
+    </details>
     <ol>
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
         <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>

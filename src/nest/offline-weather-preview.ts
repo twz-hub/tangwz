@@ -35,6 +35,15 @@ export function offlineWeatherPreviewGuide(value: unknown): OfflineWeatherPrevie
   return OFFLINE_WEATHER_PREVIEW_GUIDE.find(option => option.mode === value) ?? null
 }
 
+/** Read-only catalog before selection; invalid parent modes cannot be compared. */
+export function offlineWeatherPreviewCatalog(current: unknown): {
+  readonly current: OfflineWeatherPreviewGuide
+  readonly options: readonly OfflineWeatherPreviewGuide[]
+} | null {
+  const guide = offlineWeatherPreviewGuide(current)
+  return guide ? Object.freeze({ current: guide, options: OFFLINE_WEATHER_PREVIEW_GUIDE }) : null
+}
+
 /** Pure text comparison; unknown runtime values are never proposed as modes. */
 export function offlineWeatherPreviewComparison(current: unknown, proposed: unknown): {
   readonly current: OfflineWeatherPreviewGuide

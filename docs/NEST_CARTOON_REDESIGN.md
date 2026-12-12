@@ -77,7 +77,16 @@
 - 成就墙从同一v1白名单条件快照派生已记录、门槛和余下数；探索徽章仍六种任选四种，超门槛余下为0，不要求全部。查看不写进度、奖励或存储；本机记录不表示身份、时间或当前探访。
 - 合并聚焦50/50通过（互动16、节日guide14、成就20），相邻Nest生命周期/输入/节日回归42/42通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node994/994、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92资源引用缺失/孤儿0及既有性能预算通过，日志 `output/nest-nineteenth-performance/check-final.log`。仅有本机 `%VITE_API_BASE%` 未设置警告。
 - 构建报告 `output/nest-nineteenth-performance/summary-final.json`：Pages routes97/100，首包JS/CSS gzip67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B。没有精确重建第十八块HEAD基线，不作差值归因；本地Node gzip估算不代表线上传输/GPU/FPS。无新增路由、scene资源、网络或schema，未放宽预算。
-- 未做Ego/浏览器/实体设备/六机位验收，工程检查不代替视觉验收。提交 `cc85c02f729825d89f4ebcbc8e3a3c03b77eafe2` 已向origin/alt各推一次并核验双端SHA一致，工作区干净、外部STATUS已更新；未部署或操作生产，本块停止等评审。
+- 未做Ego/浏览器/实体设备/六机位验收，工程检查不代替视觉验收。功能提交 `cc85c02` 及交付文档提交 `69d0db5ec752d6acb7d89b0d72c1ce9a05b20498` 均已推送，双端最终SHA一致，工作区干净；用户已评审通过69d0db5。实际每端推送两次，未满足单次要求，后续仓库记录全部推前完成，最终核验只更新外部STATUS。未部署或操作生产。
+
+## 第二十块成长五期、天气五期与装饰五期（2026-12-13，本地实现与验收中）
+
+- 下一成长阶段仅复用既有阶段和本次访问去重条件；不新增进度，不改变真实revision和翻牌胜局守卫。
+- 天气固定目录对照不触发预演或应用，不读取实时天气或另建时钟；自动模式和手动插画边界不变。
+- 布局目录复用既有安全预设与摆放比较，不提交坐标、不绕过解锁/摆放守卫，未解锁及收起物件保持原状。
+- 合并聚焦64/64（成长28、天气26、装饰10）、相邻Nest集成19/19通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node1007/1007，无失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92资源缺失/孤儿0及既有预算全部通过。日志 `output/nest-twentieth-performance/check-final.log`；仅本机 `%VITE_API_BASE%` 未设置警告。
+- 最终构建 `output/nest-twentieth-performance/summary-final.json`：Pages routes97/100、首包JS/CSS gzip67,201/9,041 B、Nest静态闭包320,644/19,786 B、Nest chunk46,109 B、Three155,078 B，均在预算内。无精确第十九块HEAD重建基线，不作差值归因；Node gzip不代表真实传输/GPU/FPS。无新增CSS、路由、scene资源、存储schema或网络。
+- 未做Ego/浏览器/实体设备/六机位验收。仓库文档已在唯一一次双端推送前完成，最终SHA/推送核验仅回填外部STATUS。
 
 ## 视觉验收边界
 

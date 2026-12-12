@@ -33,6 +33,11 @@ export interface CatGrowthMilestone {
   readonly unlocked: boolean
   readonly conditions: readonly CatGrowthCondition[]
 }
+export interface CatGrowthNextStageGuide {
+  /** Null only when every existing visit milestone is unlocked. */
+  readonly stage: CatGrowthMilestone | null
+  readonly missingConditions: readonly CatGrowthCondition[]
+}
 export interface CatGrowthVisit {
   getState(): CatGrowthState
   /** Bind once per scene construction, before its synchronous onState callback.
@@ -97,6 +102,17 @@ export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMi
     milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', pet.completed && play.completed, [pet, play]),
     milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', pet.completed && play.completed && feed.completed, [pet, play, feed]),
   ])
+}
+
+/** Read-only next step, using the existing stages and their unique summary conditions.
+ * Optional play alternatives stay one condition, never a checklist of games/toys.
+ */
+export function catGrowthNextStageGuide(state: CatGrowthState): CatGrowthNextStageGuide {
+  const stage = catGrowthMilestones(state).find(item => !item.unlocked) ?? null
+  return Object.freeze({
+    stage,
+    missingConditions: Object.freeze(stage ? stage.conditions.filter(condition => !condition.completed) : []),
+  })
 }
 
 /** Create at page/visit scope, not on panel open or scene rebuild. No seed/restore

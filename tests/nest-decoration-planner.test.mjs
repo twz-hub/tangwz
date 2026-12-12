@@ -105,6 +105,53 @@ test('current summary derives placement counts and real-interaction thresholds f
   assert.deepEqual(empty.items.map(item => item.interactionCount), [0, 0, 0])
 })
 
+test('readonly layout catalog covers every current layout, unlock level and selected subset without mutations', () => {
+  let combinations = 0
+  for (let count = 0; count <= growth.ROOM_GROWTH_INTERACTIONS.length; count++) {
+    for (let mask = 0; mask < 8; mask++) {
+      const state = Object.freeze({ version: 1,
+        interactions: Object.freeze(growth.ROOM_GROWTH_INTERACTIONS.slice(0, count)),
+        selected: Object.freeze(growth.ROOM_GROWTH_DECORATIONS.filter((_, index) => mask & (1 << index)).map(item => item.id)),
+      })
+      const snapshot = JSON.stringify(state)
+      for (const current of editor.FURNITURE_LAYOUTS) {
+        const catalog = planner.decorationLayoutCatalog(state, current.id)
+        const summary = planner.decorationCurrentSummary(state, current.id)
+        assert.deepEqual(catalog.map(item => item.id), editor.FURNITURE_LAYOUTS.map(item => item.id))
+        assert.deepEqual(catalog.map(item => item.label), editor.FURNITURE_LAYOUTS.map(item => item.label))
+        assert.deepEqual(catalog.filter(item => item.current).map(item => item.id), [current.id])
+        for (const option of catalog) {
+          const before = editor.sampleFurnitureLayout(current.id)
+          const after = editor.sampleFurnitureLayout(option.id)
+          const expected = summary.items.filter(item => item.selected).filter(item => {
+            const oldPose = before.find(pose => pose.id === item.id)
+            const newPose = after.find(pose => pose.id === item.id)
+            return oldPose.rotationY !== newPose.rotationY || oldPose.position.some((value, index) => value !== newPose.position[index])
+          }).length
+          assert.equal(option.changedCount, expected)
+          assert.equal(option.changedCount, planner.decorationLayoutComparison(state, current.id, option.id).changedCount)
+          assert.ok(option.changedCount <= summary.placed)
+          if (option.current || !summary.placed) assert.equal(option.changedCount, 0)
+        }
+        assert.equal(JSON.stringify(state), snapshot)
+        combinations++
+      }
+    }
+  }
+  assert.equal(combinations, 216, 'includes selected-but-locked inputs and fully stored catalogs')
+})
+
+test('layout catalog keeps existing unknown-current fallback and cannot become a mutable layout owner', () => {
+  for (const current of [undefined, null, '__proto__', 'airy\0', {}]) {
+    const catalog = planner.decorationLayoutCatalog(all(), current)
+    assert.deepEqual(catalog, planner.decorationLayoutCatalog(all(), 'original'))
+    catalog[0].label = 'changed local result'
+    catalog[0].changedCount = 99
+    assert.equal(planner.decorationLayoutCatalog(all(), current)[0].label, editor.FURNITURE_LAYOUTS[0].label)
+    assert.equal(planner.decorationLayoutCatalog(all(), current)[0].changedCount, 0)
+  }
+})
+
 test('adoption checklist covers every catalog item and derives eligibility from the existing allowlist', () => {
   const mixed = { version: 1, interactions: ['cat', 'tea', 'curtain', 'art'], selected: ['wall-sprig'] }
   const result = planner.decorationLayoutChecklist(mixed, 'original', 'airy')
@@ -187,7 +234,7 @@ test('component accepts trusted preview, emits existing ids, and keeps parent st
   assert.equal(lifecycle.result.previewLayout.value, null)
 })
 
-test('compiled Vue component renders the complete readonly adoption checklist', async () => {
+test('compiled Vue component keeps catalog viewing side-effect-free across live prop updates and trusted preview/apply', async () => {
   const tree = compileTemplate({
     source: descriptor.template.content, filename: filename.pathname, id: 'planner-render-test',
     compilerOptions: { bindingMetadata: script.bindings },
@@ -226,13 +273,63 @@ test('compiled Vue component renders the complete readonly adoption checklist', 
   })
   const state = vue.reactive({ version: 1, interactions: ['cat', 'tea', 'curtain', 'art'], selected: ['wall-sprig'] })
   const events = []
+  const props = vue.reactive({ selectedLayout: 'original', theme: 'none', disabled: false, visible: true })
   const Host = vue.defineComponent({ setup() { return () => vue.h(module.exports.default, {
-    state, selectedLayout: 'original', theme: 'none', onSelectLayout: value => events.push(value),
+    state, ...props, onSelectLayout: value => events.push(['select-layout', value]),
+    onToggleDecoration: value => events.push(['toggle-decoration', value]),
   }) } })
   const app = renderer.createApp(Host)
   app.mount(root)
   const allNodes = () => { const result = []; const visit = value => { result.push(value); value.children.forEach(visit) }; visit(root); return result }
   const textContent = () => allNodes().map(value => value.text).join(' ')
+  const catalogNode = () => allNodes().find(value => value.props['data-decoration-layout-catalog'] !== undefined)
+  const catalogRows = () => allNodes().filter(value => value.props['data-decoration-layout-option'] !== undefined)
+  const applyButton = () => allNodes().find(value => value.props['data-decoration-plan-apply'] !== undefined)
+  const verifyCatalog = () => {
+    assert.equal(catalogNode().type, 'details')
+    assert.equal(catalogNode().children[0].type, 'summary')
+    assert.equal(catalogNode().props.onToggle, undefined)
+    assert.equal(catalogNode().children[0].props.onClick, undefined)
+    assert.equal(catalogNode().children[0].props.onKeydown, undefined)
+    const expected = planner.decorationLayoutCatalog(state, props.selectedLayout)
+    assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
+    catalogRows().forEach((row, index) => {
+      assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
+      assert.equal(row.children[0].text, `${expected[index].label}${expected[index].current ? ' · 当前布局' : ''}`)
+      assert.equal(row.children[1].text, `相对当前：${expected[index].changedCount} 件已摆放墙饰将移动`)
+      assert.equal(row.props.onClick, undefined)
+      assert.equal(row.children.some(child => child.type === 'button'), false)
+    })
+    const summary = planner.decorationCurrentSummary(state, props.selectedLayout)
+    assert.match(textContent(), new RegExp(`已收起 ${summary.stored} 件、未解锁 ${summary.locked} 件均不受影响`))
+  }
+  const viewCatalog = async () => {
+    verifyCatalog()
+    const beforeState = JSON.stringify(state)
+    const beforeProps = JSON.stringify(props)
+    const beforeText = textContent()
+    const beforeEvents = [...events]
+    const beforeDisabled = applyButton().props.disabled
+    // The native details open bit belongs to the host, not a Vue preview ref or event handler.
+    catalogNode().props.open = !catalogNode().props.open
+    const section = allNodes().find(value => value.props['data-decoration-planner'] !== undefined)
+    for (const name of ['Enter', ' ', 'ArrowDown']) {
+      const event = key(name, { target: catalogNode().children[0] })
+      section.props.onKeydown(event)
+      assert.equal(event.prevented, false, 'native summary activation/navigation stays available')
+    }
+    await vue.nextTick()
+    assert.equal(textContent(), beforeText)
+    assert.equal(applyButton().props.disabled, beforeDisabled)
+    assert.equal(JSON.stringify(state), beforeState)
+    assert.equal(JSON.stringify(props), beforeProps)
+    assert.deepEqual(events, beforeEvents)
+  }
+  assert.equal(catalogNode().props.open, undefined, 'catalog is compact before any preview')
+  assert.ok(allNodes().indexOf(catalogNode()) < allNodes().findIndex(value => value.props['data-decoration-plan-preview']))
+  await viewCatalog()
+  assert.equal(applyButton().props.disabled, true)
+  assert.deepEqual(events, [])
   const summary = allNodes().find(value => value.props['data-current-decoration-summary'] !== undefined)
   assert.ok(summary, 'current inventory is available before any preview is selected')
   assert.equal(summary.props.open, undefined, 'the detailed catalog is compact by default')
@@ -241,6 +338,20 @@ test('compiled Vue component renders the complete readonly adoption checklist', 
   assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/6 种，未满足/)
+  for (const layout of editor.FURNITURE_LAYOUTS) {
+    props.selectedLayout = layout.id
+    for (const count of [0, 2, 4, 6, 8]) {
+      state.interactions = growth.ROOM_GROWTH_INTERACTIONS.slice(0, count)
+      for (const selected of [[], ['wall-sprig'], growth.ROOM_GROWTH_DECORATIONS.map(item => item.id)]) {
+        state.selected = selected
+        await vue.nextTick()
+        await viewCatalog()
+        assert.equal(applyButton().props.disabled, true)
+        assert.deepEqual(events, [])
+      }
+    }
+  }
+  props.selectedLayout = 'original'
   state.interactions = []
   state.selected = []
   await vue.nextTick()
@@ -259,6 +370,26 @@ test('compiled Vue component renders the complete readonly adoption checklist', 
   assert.match(textContent(), /柔软挂毯 未解锁.*未解锁，不占位置/)
   assert.match(textContent(), /点击下方按钮才会采用此布局/)
   assert.equal(allNodes().filter(value => value.props['data-impact']).length, 3)
+  await viewCatalog()
+  assert.deepEqual(events, [], 'viewing a catalog during preview does not apply it')
+  applyButton().props.onClick(new TestMouseEvent())
+  assert.deepEqual(events, [], 'synthetic apply remains rejected')
+  applyButton().props.onClick(click())
+  await vue.nextTick()
+  assert.deepEqual(events, [['select-layout', 'airy']])
+  assert.equal(props.selectedLayout, 'original', 'parent remains authoritative after emit')
+  assert.equal(applyButton().props.disabled, true)
+  props.selectedLayout = 'airy'
+  await vue.nextTick()
+  await viewCatalog()
+  assert.match(catalogRows()[1].children[0].text, /当前布局/)
+  for (const update of [{ theme: 'winter' }, { disabled: true }, { disabled: false, visible: false }, { visible: true }]) {
+    Object.assign(props, update)
+    await vue.nextTick()
+    await viewCatalog()
+    assert.equal(applyButton().props.disabled, true)
+    assert.deepEqual(events, [['select-layout', 'airy']])
+  }
   app.unmount()
 })
 

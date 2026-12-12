@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   OFFLINE_WEATHER_PREVIEW_MODES,
+  OFFLINE_WEATHER_PREVIEW_GUIDE,
+  offlineWeatherPreviewCatalog,
   offlineWeatherPreviewApplication,
   createOfflineWeatherPreviewController,
   sampleOfflineWeatherPreview,
@@ -81,6 +83,27 @@ test('application checklist is a frozen pure description of conditions and bound
   assert.ok(Object.isFrozen(autoToRain.conditions[0]))
   assert.ok(Object.isFrozen(autoToRain.effects))
   assert.ok(Object.isFrozen(autoToRain.effects[0]))
+})
+
+test('preselection catalog reuses all authored guides and the exact parent mode without side effects', t => {
+  forbidGlobals(t)
+  for (const [index, mode] of OFFLINE_WEATHER_PREVIEW_MODES.entries()) {
+    const catalog = offlineWeatherPreviewCatalog(mode)
+    assert.ok(Object.isFrozen(catalog))
+    assert.deepEqual(Object.keys(catalog), ['current', 'options'])
+    assert.equal(catalog.current, OFFLINE_WEATHER_PREVIEW_GUIDE[index])
+    assert.equal(catalog.options, OFFLINE_WEATHER_PREVIEW_GUIDE)
+    assert.deepEqual(catalog.options.map(option => option.mode), ['auto', 'rain', 'cloud', 'snow'])
+    assert.ok(catalog.options.every(option => Object.isFrozen(option)))
+  }
+})
+
+test('preselection catalog fails closed for invalid values without coercion or auto fallback', t => {
+  const uncoercible = { toString() { throw new Error('must not coerce input') } }
+  forbidGlobals(t)
+  for (const invalid of ['storm', '', 'AUTO', '__proto__', null, undefined, 0, false, [], {}, Symbol('auto'), uncoercible]) {
+    assert.equal(offlineWeatherPreviewCatalog(invalid), null)
+  }
 })
 
 test('controller stores only a visit-local mode and samples reusable output', () => {

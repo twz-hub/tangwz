@@ -84,7 +84,8 @@ function panel(t, initial = {}) {
     preview(mode, event = click()) { option(mode).props.onClick(event) },
     apply(event = click()) { find('data-weather-apply')?.props.onClick(event) },
     hide() { document.hidden = true; listeners.get('visibilitychange')() },
-    text() { return walk(root).map(target => target.text).join(' ') },
+    catalogOptions() { return walk(find('data-weather-catalog')).filter(target => Object.hasOwn(target.props, 'data-weather-catalog-mode')) },
+    text(target = root) { return walk(target).map(target => target.text).join(' ') },
   }
 }
 const flush = () => vue.nextTick()
@@ -133,6 +134,86 @@ test('existing controller contract and supplied-date sampling remain unchanged',
   }
   controller.reset()
   assert.deepEqual(controller.sample(date, out), before)
+})
+
+test('native preselection disclosure lists all authored modes against current parent selection without actions', async t => {
+  for (const guide of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+    const component = panel(t, { selected: guide.mode })
+    const catalog = component.find('data-weather-catalog')
+    const section = component.find('data-weather-preview')
+    const summary = catalog.children.find(child => child.type === 'summary')
+    assert.ok(summary)
+    assert.equal(catalog.props.open, undefined, 'native disclosure starts collapsed')
+    assert.equal(catalog.props.onToggle, undefined)
+    assert.equal(catalog.props.onClick, undefined)
+    assert.equal(summary.props.onClick, undefined)
+    assert.equal(summary.props.onKeydown, undefined)
+    assert.ok(section.children.indexOf(catalog) < section.children.findIndex(child => child.props.class === 'weather-options'))
+    assert.match(component.text(catalog), new RegExp(`当前：${guide.label}`))
+    const rows = component.catalogOptions()
+    assert.deepEqual(rows.map(row => row.props['data-weather-catalog-mode']), ['auto', 'rain', 'cloud', 'snow'])
+    for (const [index, row] of rows.entries()) {
+      assert.ok(component.text(row).includes(weather.OFFLINE_WEATHER_PREVIEW_GUIDE[index].description))
+      assert.equal(component.text(row).includes('（当前）'), row.props['data-weather-catalog-mode'] === guide.mode)
+      assert.equal(row.props.onClick, undefined)
+    }
+    // Host-renderer stand-in for native open/close; no browser behavior claimed.
+    for (const open of [true, false, true]) {
+      catalog.props.open = open
+      section.props.onClick({ stopPropagation() {} })
+      await flush()
+      assert.equal(component.find('data-weather-comparison'), undefined)
+      assert.equal(component.find('data-weather-apply'), undefined)
+      assert.deepEqual(component.events, [])
+    }
+  }
+})
+
+test('catalog tracks only parent modes, fails closed for invalid input, and never replaces a pending selection', async t => {
+  const component = panel(t, { selected: 'rain' })
+  const first = click()
+  component.preview('snow', first)
+  await flush()
+  assert.match(component.text(component.find('data-weather-catalog')), /当前：细雨/)
+  component.find('data-weather-catalog').props.open = true
+  component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+  component.apply(first)
+  assert.deepEqual(component.events, [], 'disclosure cannot replace selectionEvent or supply confirmation')
+  component.apply()
+  assert.deepEqual(component.events, ['snow'])
+  component.update({ selected: 'cloud' })
+  assert.match(component.text(component.find('data-weather-catalog')), /当前：云影/)
+  for (const selected of ['storm', null, undefined, {}]) {
+    component.update({ selected })
+    assert.deepEqual(component.catalogOptions(), [])
+    assert.match(component.text(component.find('data-weather-catalog')), /模式无效/)
+    component.preview('rain')
+    await flush()
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+  }
+  assert.deepEqual(component.events, ['snow'])
+})
+
+test('catalog summary preserves native keyboard and IME defaults without creating a preview', async t => {
+  const component = panel(t)
+  const section = component.find('data-weather-preview')
+  section.props.onCompositionstart({ stopPropagation() {} })
+  for (const type of ['keydown', 'keyup']) {
+    for (const value of ['Enter', ' ', 'ArrowDown', 'Escape', 'Tab']) {
+      for (const extra of [{}, { isComposing: true }, { keyCode: 229 }]) {
+        const event = key(value, { ...extra, type, target: { closest: selector => selector.includes('summary') } })
+        section.props[type === 'keydown' ? 'onKeydown' : 'onKeyup'](event)
+        assert.equal(event.stopped, true, 'summary keys cannot drive parent menu or scene')
+        assert.equal(event.prevented, false, 'native summary owns keyboard and IME defaults')
+      }
+    }
+  }
+  component.preview('rain')
+  await flush()
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.deepEqual(component.events, [])
+  section.props.onCompositionend({ stopPropagation() {} })
 })
 
 test('compiled Vue renders four modes and requires a distinct trusted second click to emit only a mode', async t => {

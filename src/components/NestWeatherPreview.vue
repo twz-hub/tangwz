@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   OFFLINE_WEATHER_PREVIEW_GUIDE,
   offlineWeatherPreviewApplication,
+  offlineWeatherPreviewCatalog,
   offlineWeatherPreviewComparison,
   offlineWeatherPreviewGuide,
   type OfflineWeatherPreviewMode,
@@ -24,6 +25,7 @@ let consumeEscapeKeyup = false
 let disposed = false
 
 const current = () => offlineWeatherPreviewGuide(props.selected)
+const catalog = () => offlineWeatherPreviewCatalog(props.selected)
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && (typeof document === 'undefined' || !document.hidden)
@@ -121,6 +123,17 @@ function guardKeyboard(event: KeyboardEvent): void {
     @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
     <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
+    <details data-weather-catalog>
+      <summary>选择前查看四种插画对照</summary>
+      <template v-if="catalog()">
+        <p>当前：{{ catalog()!.current.label }}。{{ catalog()!.current.description }}</p>
+        <p v-for="option in catalog()!.options" :key="option.mode" :data-weather-catalog-mode="option.mode">
+          {{ option.label }}{{ option.mode === catalog()!.current.mode ? '（当前）' : '' }}：{{ option.description }}
+        </p>
+      </template>
+      <p v-else>当前插画模式无效，无法对照或预演。</p>
+      <p>仅供文字对照，展开不会选择、预演或应用；切换仍需选择后再确认。</p>
+    </details>
     <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演">
       <button v-for="option in options" :key="option.mode" type="button" :disabled="props.disabled"
         :aria-pressed="props.selected === option.mode" :data-weather-mode="option.mode"

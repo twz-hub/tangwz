@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import {
   decorationCurrentSummary,
+  decorationLayoutCatalog,
   decorationLayoutChecklist,
   decorationLayoutComparison,
   decorationLayoutCommitId,
@@ -30,6 +31,7 @@ const composing = ref(false)
 
 const plan = computed(() => decorationLayoutPlan(props.state, props.selectedLayout))
 const currentSummary = computed(() => decorationCurrentSummary(props.state, props.selectedLayout))
+const layoutCatalog = computed(() => decorationLayoutCatalog(props.state, props.selectedLayout))
 const preview = computed(() => previewLayout.value
   ? decorationLayoutPlan(props.state, previewLayout.value)
   : null)
@@ -119,6 +121,17 @@ function guardKeyboard(event: KeyboardEvent): void {
         </li>
       </ul>
       <p>采用布局只改变已摆放墙饰的位置，不会解锁或摆放已收起的墙饰。</p>
+    </details>
+
+    <details class="current-summary" data-decoration-layout-catalog>
+      <summary>安全布局目录（只读）</summary>
+      <ul aria-label="现有安全布局">
+        <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
+          <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
+          <span>相对当前：{{ option.changedCount }} 件已摆放墙饰将移动</span>
+        </li>
+      </ul>
+      <p>已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不受影响；查看目录不会预演或采用布局。</p>
     </details>
 
     <div class="layouts" role="group" aria-label="预演墙饰布局">

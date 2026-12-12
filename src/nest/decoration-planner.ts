@@ -61,6 +61,15 @@ export function decorationLayoutComparison(state: RoomGrowthState, current: unkn
   return { before, after, items, changedCount: items.filter(item => item.changed).length }
 }
 
+/** Read-only preset overview; only already placed, unlocked keepsakes can move. */
+export function decorationLayoutCatalog(state: RoomGrowthState, current: unknown) {
+  return FURNITURE_LAYOUTS.map(option => {
+    const comparison = decorationLayoutComparison(state, current, option.id)
+    return { id: option.id, label: option.label, current: comparison.before.layout.id === option.id,
+      changedCount: comparison.changedCount }
+  })
+}
+
 /** Read-only adoption checks and complete impacts, including keepsakes not on the wall. */
 export function decorationLayoutChecklist(state: RoomGrowthState, current: FurnitureLayoutId, draft: unknown, disabled = false) {
   if (!isFurnitureLayoutId(draft)) return null

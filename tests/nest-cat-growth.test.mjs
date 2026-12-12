@@ -237,6 +237,65 @@ test('each stage derives its fixed real conditions and remaining visit-local gui
     .every(item => item.guidance === '本次访问已体验。'))
 })
 
+test('next-stage guide starts with only the first locked stage and its missing unique conditions', () => {
+  const state = Object.freeze({ version: 1, care: Object.freeze([]), memoryWon: false })
+  const guide = growth.catGrowthNextStageGuide(state)
+  assert.equal(guide.stage.id, 'hello')
+  assert.deepEqual(guide.missingConditions.map(item => item.id), ['pet'])
+  assert.equal(guide.missingConditions[0], guide.stage.conditions[0], 'reuse existing condition guidance')
+  assert.match(guide.missingConditions[0].guidance, /摸摸麦麦一次/)
+  assert.ok(Object.isFrozen(guide) && Object.isFrozen(guide.missingConditions))
+  assert.throws(() => guide.missingConditions.push('play'), TypeError)
+  assert.deepEqual(state, fresh(), 'guide never mutates a visit snapshot')
+})
+
+test('next-stage guide agrees with existing stages for every care subset and optional memory outcome', () => {
+  for (let mask = 0; mask < 16; mask++) {
+    for (const memoryWon of [false, true]) {
+      const state = Object.freeze({ version: 1,
+        care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon })
+      const before = JSON.stringify(state)
+      const guide = growth.catGrowthNextStageGuide(state)
+      const expected = growth.catGrowthMilestones(state).find(stage => !stage.unlocked) ?? null
+      assert.deepEqual(guide.stage, expected)
+      assert.deepEqual(guide.missingConditions, expected?.conditions.filter(item => !item.completed) ?? [])
+      assert.equal(new Set(guide.missingConditions.map(item => item.id)).size, guide.missingConditions.length)
+      assert.ok(guide.missingConditions.every(item => !item.completed && Object.isFrozen(item)))
+      assert.equal(JSON.stringify(state), before)
+    }
+  }
+})
+
+test('next-stage guide never requires all toys or a game and has an honest fully done state', () => {
+  const guide = care => growth.catGrowthNextStageGuide({ version: 1, care, memoryWon: false })
+  assert.equal(guide(['feed', 'yarn']).stage.id, 'hello', 'out-of-order experience does not skip the first locked stage')
+  const play = guide(['cat', 'feed'])
+  assert.equal(play.stage.id, 'playmate')
+  assert.deepEqual(play.missingConditions.map(item => item.id), ['play'])
+  assert.match(play.missingConditions[0].guidance, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
+  for (const toy of ['wand', 'yarn']) {
+    const feed = guide(['cat', toy])
+    assert.equal(feed.stage.id, 'companion')
+    assert.deepEqual(feed.missingConditions.map(item => item.id), ['feed'])
+    assert.deepEqual(guide(['cat', 'feed', toy]), { stage: null, missingConditions: [] })
+  }
+  assert.deepEqual(growth.catGrowthNextStageGuide({ version: 1, care: ['cat', 'feed'], memoryWon: true }),
+    { stage: null, missingConditions: [] }, 'a memory win is another sufficient play route')
+})
+
+test('next-stage guide fails closed for malformed snapshots without granting a done state', () => {
+  const expected = growth.catGrowthNextStageGuide(fresh())
+  for (const state of [null, undefined, false, [], {}, { ...fresh(), version: 2 },
+    { ...fresh(), care: null }, { ...fresh(), care: 'cat' },
+    { ...fresh(), care: ['cat', 'feed', 'visitor'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'cat'], memoryWon: true },
+    { ...fresh(), care: Array(5).fill('cat') },
+    { ...fresh(), care: ['cat', , 'feed'], memoryWon: true },
+    { ...fresh(), care: ['cat', 'feed', 'wand'], memoryWon: 1 }]) {
+    assert.deepEqual(growth.catGrowthNextStageGuide(state), expected)
+  }
+})
+
 test('no grinding, decay or history: stress snapshots stay finite and contain only whitelist facts', () => {
   const visit = fullVisit(), accept = visit.beginScene()
   for (let revision = 1; revision <= 10000; revision++) {
@@ -268,6 +327,7 @@ test('denied storage and networking do not affect progression and no persistence
     for (const name of names) Object.defineProperty(globalThis, name, { configurable: true, get() { throw Error('must never access') } })
     const visit = fullVisit()
     assert.equal(unlocked(visit.getState()).length, 3)
+    assert.deepEqual(growth.catGrowthNextStageGuide(visit.getState()), { stage: null, missingConditions: [] })
     assert.deepEqual(growth.createCatGrowthVisit().getState(), fresh(), 'refresh/new visit always starts fresh')
   } finally {
     names.forEach((name, index) => {
@@ -275,7 +335,7 @@ test('denied storage and networking do not affect progression and no persistence
       else delete globalThis[name]
     })
   }
-  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthMilestones', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
+  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthMilestones', 'catGrowthNextStageGuide', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
 })
 
 test('phase-one furnishing and cat notes retain their existing serialization and rules', () => {
@@ -331,19 +391,25 @@ test('compiled panel is read-only and reacts to parent snapshots without resetti
   const visit = growth.createCatGrowthVisit(), props = vue.reactive({ state: visit.getState(), active: true })
   const panel = component(props)
   assert.equal(panel.current.value, '慢慢认识')
+  assert.equal(panel.nextStage.value.stage.id, 'hello')
   const accept = visit.beginScene()
   accept(completed('cat', 1))
   props.state = visit.getState()
   assert.equal(panel.current.value, '初次靠近')
+  assert.equal(panel.nextStage.value.stage.id, 'playmate')
+  assert.deepEqual(panel.nextStage.value.missingConditions.map(item => item.id), ['play'])
   accept(completed('feed', 2))
   accept(completed('yarn', 3))
   props.state = visit.getState()
   props.active = false
   assert.equal(panel.current.value, '安心相伴')
+  assert.deepEqual(panel.nextStage.value, { stage: null, missingConditions: [] })
   assert.equal(component(props).current.value, '安心相伴', 'reopening panel preserves parent visit')
+  assert.deepEqual(component(props).nextStage.value, panel.nextStage.value)
   assert.equal(visit.getState(), props.state)
   props.state = null
   assert.equal(panel.current.value, '慢慢认识')
+  assert.equal(panel.nextStage.value.stage.id, 'hello')
 })
 
 test('compiled Vue template renders read-only condition guidance from visit snapshots', async () => {
@@ -377,6 +443,84 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
+})
+
+test('rendered next-stage details show only missing conditions or an honest done message', async () => {
+  for (const [state, stage, missing] of [
+    [fresh(), '初次靠近', ['pet']],
+    [{ ...fresh(), care: ['cat', 'feed'] }, '一起玩过', ['play']],
+    [{ ...fresh(), care: ['cat', 'yarn'] }, '安心相伴', ['feed']],
+    [{ ...fresh(), care: ['cat', 'feed', 'wand'] }, null, []],
+    [null, '初次靠近', ['pet']],
+  ]) {
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: false }))
+    const guide = html.match(/<details class="play-details" data-cat-growth-next>[\s\S]*?<\/details>/)?.[0]
+    assert.ok(guide)
+    assert.deepEqual([...guide.matchAll(/data-cat-growth-missing="([^"]+)"/g)].map(match => match[1]), missing)
+    if (stage) {
+      assert.match(guide, new RegExp(`<summary>下一阶段：${stage}</summary>`))
+      assert.match(guide, /这里只提供指引，不会记录完成/)
+    } else {
+      assert.match(guide, /<summary>本次阶段已全部体验<\/summary>/)
+      assert.match(guide, /没有待补条件.*无需重复互动或补玩游戏/)
+      assert.doesNotMatch(guide, /下一阶段|还可体验/)
+    }
+    if (missing.includes('play')) assert.match(guide, /玩耍任选一种，不要求赢游戏/)
+    assert.doesNotMatch(guide, /<button|<input|<progress|\son\w+=/)
+  }
+})
+
+test('mounted guide updates with parent snapshots and details toggling cannot record care', async () => {
+  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  const renderer = vue.createRenderer({
+    createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
+    setText: (target, text) => { target.text = text },
+    setElementText: (target, text) => { target.text = text; target.children = [] },
+    patchProp: (target, key, _old, value) => { target.props[key] = value },
+    parentNode: target => target.parent,
+    nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
+    insert(target, parent, anchor = null) {
+      if (target.parent) target.parent.children.splice(target.parent.children.indexOf(target), 1)
+      const index = anchor ? parent.children.indexOf(anchor) : parent.children.length
+      parent.children.splice(index, 0, target)
+      target.parent = parent
+    },
+    remove(target) { target.parent.children.splice(target.parent.children.indexOf(target), 1); target.parent = null },
+  })
+  const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+  const props = vue.reactive({ state: visit.getState(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
+  app.mount(root)
+  assert.match(text(guide()), /下一阶段：初次靠近/)
+  const snapshot = visit.getState()
+  guide().props.open = true
+  await vue.nextTick()
+  assert.equal(visit.getState(), snapshot)
+  assert.equal(all(guide()).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+
+  accept(completed('cat', 1))
+  props.state = visit.getState()
+  await vue.nextTick()
+  assert.match(text(guide()), /下一阶段：一起玩过/)
+  assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), ['play'])
+  accept(completed('wand', 2))
+  props.state = visit.getState()
+  props.active = false
+  await vue.nextTick()
+  assert.match(text(guide()), /下一阶段：安心相伴/)
+  assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), ['feed'])
+  accept(completed('feed', 3))
+  props.state = visit.getState()
+  await vue.nextTick()
+  assert.match(text(guide()), /本次阶段已全部体验.*没有待补条件/)
+  assert.equal(visit.getState().memoryWon, false)
+  assert.deepEqual(all(guide()).flatMap(target => target.props['data-cat-growth-missing'] ?? []), [])
+  const done = visit.getState()
+  app.unmount()
+  assert.equal(visit.getState(), done, 'view teardown does not dispose the parent controller')
 })
 
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {
