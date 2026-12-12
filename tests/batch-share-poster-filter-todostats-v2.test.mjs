@@ -20,8 +20,8 @@ import { buildTodosStatsOverview } from '../src/lib/todosStats.ts'
 
 test('performance budgets for AboutView and GuestbookView are restored to strict caps', () => {
   assert.equal(ROUTE_BUDGETS.AboutView.css, 13_000)
-  assert.equal(ROUTE_BUDGETS.GuestbookView.css, 14_500)
-  assert.equal(ROUTE_BUDGETS.TodosView.css, 14_500)
+  assert.equal(ROUTE_BUDGETS.GuestbookView.css, 14_000)
+  assert.equal(ROUTE_BUDGETS.TodosView.css, 14_000)
   assert.equal(ROUTE_BUDGETS.CoupleView.css, 15_000)
 })
 

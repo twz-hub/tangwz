@@ -15,7 +15,7 @@ watch(() => route.path, (_path, previous) => {
 })
 
 function focusContent(): void {
-  const main = document.querySelector<HTMLElement>('[data-route-path] main')
+  const main = document.querySelector<HTMLElement>('[data-route-path]:is(main), [data-route-path] main')
   if (!main) return
   main.id ||= 'main-content'
   main.tabIndex = -1
@@ -23,10 +23,18 @@ function focusContent(): void {
   main.scrollIntoView({ block: 'start', behavior: 'instant' })
 }
 
+function prepareMainContent(): HTMLElement | null {
+  const main = document.querySelector<HTMLElement>('[data-route-path]:is(main), [data-route-path] main')
+  if (main) {
+    main.id ||= 'main-content'
+    main.tabIndex = -1
+  }
+  return main
+}
+
 function finishNavigation(): void {
-  const main = document.querySelector<HTMLElement>('[data-route-path] main')
-  if (main) main.id ||= 'main-content'
-  if (!focusPending) return
+  const main = prepareMainContent()
+  if (!focusPending || !main || document.querySelector('[data-page-loading="true"], .page-enter-active, .profile-next-enter-active, .profile-previous-enter-active')) return
   focusPending = false
   const active = document.activeElement
   if (active && active !== document.body && active !== document.documentElement) return
@@ -76,7 +84,7 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 onMounted(() => {
-  void nextTick(finishNavigation)
+  void nextTick(prepareMainContent)
   pointerEffects = window.matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)')
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   window.addEventListener('keydown', onKeyDown)
@@ -101,11 +109,12 @@ onUnmounted(() => {
   <a class="skip-link" href="#main-content" @click.prevent="focusContent">跳到主要内容</a>
   <ErrorBoundary>
     <RouterView v-slot="{ Component, route }">
-      <Transition name="page" mode="out-in">
+      <Transition name="page" mode="out-in" @after-enter="finishNavigation">
         <component
           :is="Component"
           :key="route.meta.profile ? 'personal-home' : String(route.name ?? route.path)"
           :data-route-path="route.path"
+          @vue:mounted="prepareMainContent"
         />
       </Transition>
     </RouterView>

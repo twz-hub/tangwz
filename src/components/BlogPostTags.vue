@@ -25,23 +25,25 @@ const names = computed(() => [...new Set(props.tags.split(',').map(tag => tag.tr
   z-index: 1;
   display: inline-block;
   max-width: 100%;
-  min-height: 32px;
-  padding: 5px 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 11px var(--blog-space-2);
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-normal);
+  color: var(--blog-ink-muted);
   font: inherit;
   line-height: 22px;
   text-align: start;
   overflow-wrap: anywhere;
+  touch-action: manipulation;
   cursor: pointer;
 }
-.post-tag span { margin-inline-end: 0.2em; opacity: 0.75; }
-.post-tag[aria-pressed='true'] { text-decoration: underline; text-underline-offset: 4px; }
-.post-tag:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.post-tag span { margin-inline-end: 0.2em; font-family: var(--blog-font-mono); }
+.post-tag[aria-pressed='true'] { color: var(--blog-accent-soft); text-decoration: underline; text-underline-offset: 4px; }
+.post-tag:focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.post-tag:active { color: var(--blog-ink-strong); }
 @media (hover: hover) {
-  .post-tag:hover { background: rgba(255,255,255,0.1); color: var(--text-strong); }
+  .post-tag:hover { background: var(--glass-hover); color: var(--blog-ink-strong); }
 }
-@media (pointer: coarse) { .post-tag { min-height: 44px; padding-block: 11px; } }
 </style>

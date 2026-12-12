@@ -1,0 +1,253 @@
+import * as blogCollections from '../src/lib/blog-collections.ts'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import { renderToString } from '@vue/server-renderer'
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const source = read('src/views/BlogListView.vue')
+const descriptor = parse(source).descriptor
+const script = compileScript(descriptor, { id: 'stage6-search' })
+const highlightSource = read('src/components/BlogSearchHighlight.vue')
+const transpile = text => ts.transpileModule(text, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
+} }).outputText
+function evaluate(text, imports, globals = {}) {
+  const module = { exports: {} }
+  vm.runInNewContext(transpile(text), { module, exports: module.exports, ...globals, require(id) {
+    assert.ok(Object.hasOwn(imports, id), `Unexpected import ${id}`)
+    return imports[id]
+  } })
+  return module.exports
+}
+const helpers = evaluate(read('src/lib/blog-search-highlight.ts'), {})
+const key = 'tangwz:blog-search-history'
+const noop = () => {}
+const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
+function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {} } = {}) {
+  const mounted = [], unmounted = [], calls = [], focus = [], storage = new Map([[key, JSON.stringify(history)]])
+  const scope = vue.effectScope()
+  const route = vue.reactive({ name: 'blog', fullPath: Object.keys(query).length ? `/blog?${new URLSearchParams(query)}` : '/blog', query, hash: '#keep' })
+  const initial = [{ slug: 'one', title: 'Alpha <script>', summary: 'ALPHA [a-z]+', tags: 'Notes,Notebook' }]
+  const savedSlugs = vue.ref(new Set())
+  const imports = {
+    vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
+    'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async next => { route.query = next.query }, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
+    '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-collections': blogCollections,
+    '@/lib/api': { fetchPosts: async (_limit, offset) => { calls.push(offset); return { posts: [{ slug: `page-${offset}`, title: 'Alpha', summary: '', tags: '' }], hasMore: true } } },
+    '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
+    '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
+    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
+    '@/composables/usePausableInterval': { usePausableInterval: noop },
+    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs, sessionOnly: vue.ref(false), toggleBookmark: noop, removeBookmarks: noop }) },
+    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop,
+      takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
+  }
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight']) imports[`@/components/${name}.vue`] = {}
+  const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
+  const component = evaluate(script.content, imports, {
+    AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
+    document: { addEventListener: noop, removeEventListener: noop },
+    window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
+  }).default
+  const state = scope.run(() => component.setup({}, { expose: noop }))
+  state.searchInput.value = { focus() { focus.push('input') } }
+  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text) } })) }
+  for (const fn of mounted) fn()
+  return { state, focus, calls, storage, savedSlugs, route, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+}
+function keyEvent(key, extra = {}) {
+  return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
+}
+
+test('literal Unicode highlighting preserves all source text and never treats markup or regex characters as code', async () => {
+  const component = evaluate(compileScript(parse(highlightSource).descriptor, { id: 'safe-highlight', inlineTemplate: true }).content,
+    { vue, '@/lib/blog-search-highlight': helpers }).default
+  for (const [text, query, expected] of [
+    ['Alpha ALPHA alpha', 'aLpHa', ['Alpha', 'ALPHA', 'alpha']],
+    ['before <script>alert(1)</script> after', '<SCRIPT>', ['<script>']],
+    ['literal [a-z]+ (x).* $1 \\ and [A-Z]+', '[a-z]+', ['[a-z]+', '[A-Z]+']],
+    ['你好世界，你好', '你好', ['你好', '你好']],
+    ['İstanbul ISTANBUL 😀😀', 'istanbul', ['ISTANBUL']],
+    ['İstanbul', 'i', ['İ']],
+    ['ΟΣ ος', 'ος', ['ΟΣ', 'ος']],
+    ['x😀😀y', '😀', ['😀', '😀']],
+  ]) {
+    const parts = helpers.highlightSearchText(text, query)
+    assert.equal(parts.map(part => part.text).join(''), text)
+    assert.deepEqual(Array.from(parts.filter(part => part.matched), part => part.text), expected)
+    const html = await renderToString(vue.createSSRApp(component, { text, query }))
+    assert.equal((html.match(/<mark /g) ?? []).length, expected.length)
+    assert.doesNotMatch(html, /<script>|<img |onerror=/)
+    if (query === '<SCRIPT>') assert.match(html, /&lt;script&gt;/)
+  }
+  assert.doesNotMatch(highlightSource, /v-html|innerHTML|RegExp/)
+})
+
+test('highlight work bounds query, inspected prefix and number of marks without truncating visible text', () => {
+  for (const query of ['', '  ', 'x'.repeat(81), 'x'.repeat(1_000_000)]) {
+    const parts = helpers.highlightSearchText('xx', query)
+    assert.equal(parts.length, 1)
+    assert.equal(parts[0].matched, false)
+  }
+  const text = 'x'.repeat(10_000)
+  const parts = helpers.highlightSearchText(text, 'x')
+  assert.equal(parts.filter(part => part.matched).length, 32)
+  assert.equal(parts.map(part => part.text).join(''), text)
+  const late = helpers.highlightSearchText('a'.repeat(4096) + 'needle', 'needle')
+  assert.equal(late.some(part => part.matched), false)
+  const boundary = 'a'.repeat(4095) + '😀tail'
+  const boundaryParts = helpers.highlightSearchText(boundary, String.fromCharCode(0xd83d))
+  assert.equal(boundaryParts.some(part => part.matched), false)
+  assert.equal(boundaryParts.map(part => part.text).join(''), boundary)
+})
+
+test('compiled keyboard controls focus real history buttons, Enter selects locally, only the next explicit Enter discovers', async () => {
+  const h = harness()
+  try {
+    const { state: s } = h
+    s.search.value = 'draft'
+    s.onSearchKeydown(keyEvent('ArrowDown')); await settle()
+    assert.equal(h.focus.at(-1), 'Alpha')
+    assert.equal(s.focusedHistory.value, 'Alpha')
+    s.onHistoryKeydown(keyEvent('ArrowDown'), 0); await settle()
+    assert.equal(h.focus.at(-1), 'Beta')
+    s.onHistoryKeydown(keyEvent('End'), 1); await settle()
+    assert.equal(h.focus.at(-1), 'Gamma')
+    s.onHistoryKeydown(keyEvent('ArrowDown'), 2); await settle()
+    assert.equal(h.focus.at(-1), 'Alpha')
+    s.onHistoryKeydown(keyEvent('ArrowUp'), 0); await settle()
+    assert.equal(h.focus.at(-1), 'Gamma')
+    s.onHistoryKeydown(keyEvent('Home'), 2); await settle()
+    assert.equal(h.focus.at(-1), 'Alpha')
+    s.onHistoryKeydown(keyEvent('Enter'), 1); await settle()
+    assert.equal(s.search.value, 'Beta')
+    assert.equal(h.focus.at(-1), 'input')
+    assert.equal(s.focusedHistory.value, '')
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Beta', 'Alpha', 'Gamma'])
+    assert.equal(h.calls.length, 0)
+    s.submitSearch(keyEvent('Enter')); await settle()
+    assert.deepEqual(h.calls, [1, 2, 3])
+    await settle(); assert.equal(h.calls.length, 3)
+  } finally { h.stop() }
+})
+
+test('IME/229 and modified/repeated keys do not select, record, fetch or hijack navigation', async () => {
+  const h = harness()
+  try {
+    h.state.search.value = '输入中'
+    for (const extra of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]) {
+      const arrow = keyEvent('ArrowDown', extra)
+      h.state.onSearchKeydown(arrow)
+      assert.equal(arrow.prevented, false)
+      h.state.onHistoryKeydown(keyEvent('Enter', extra), 1)
+      h.state.submitSearch(keyEvent('Enter', extra))
+    }
+    h.state.onHistoryKeydown(keyEvent('Enter', { repeat: true }), 1)
+    h.state.submitSearch(keyEvent('Enter', { repeat: true }))
+    for (const key of ['PageDown', 'PageUp', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      const event = keyEvent(key)
+      h.state.onSearchKeydown(event)
+      assert.equal(event.prevented, false)
+    }
+    await settle()
+    assert.equal(h.state.search.value, '输入中')
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.focus.length, 0)
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+  } finally { h.stop() }
+})
+
+test('Escape preserves query, closes mobile history panel and returns focus; delete and changed/empty histories stay safe', async () => {
+  const h = harness({ mobile: true })
+  try {
+    const s = h.state
+    s.search.value = 'keep this'
+    const esc = keyEvent('Escape')
+    s.onSearchKeydown(esc)
+    assert.equal(esc.prevented, true)
+    assert.equal(s.filtersOpen.value, false)
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    s.onSearchKeydown(keyEvent('Escape'))
+    s.closeMobileFilters()
+    await settle()
+    assert.equal(s.focusedHistory.value, '')
+    assert.equal(h.focus.includes('Alpha'), false)
+    s.onSearchKeydown(keyEvent('ArrowUp')); await settle()
+    assert.equal(s.filtersOpen.value, true)
+    assert.equal(h.focus.at(-1), 'Gamma')
+    const fromHistory = keyEvent('Escape')
+    s.onHistoryKeydown(fromHistory, 2)
+    assert.equal(fromHistory.stopped, true)
+    assert.equal(s.filtersOpen.value, false)
+    assert.equal(s.focusedHistory.value, '')
+    assert.equal(s.search.value, 'keep this')
+    assert.equal(h.focus.at(-1), 'input')
+    await s.removeHistory('Beta')
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Gamma'])
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    await s.removeHistory() // a queued focus cannot address a removed option
+    await settle()
+    assert.equal(h.focus.at(-1), 'input')
+    assert.equal(s.focusedHistory.value, '')
+    const down = keyEvent('ArrowDown')
+    s.onSearchKeydown(down)
+    s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+    s.onHistoryKeydown(keyEvent('Enter'), 0)
+    await settle()
+    assert.equal(down.prevented, false)
+    assert.equal(s.search.value, 'keep this')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
+test('pending history focus is cancelled on unmount without stealing focus', async () => {
+  const h = harness()
+  h.state.onSearchKeydown(keyEvent('ArrowDown'))
+  h.stop()
+  await settle()
+  assert.deepEqual(h.focus, [])
+  assert.equal(h.calls.length, 0)
+})
+
+test('compiled filters keep exact tags and bookmarks with oversized URL queries bounded and history still six by eighty', async () => {
+  const h = harness({ history: Array.from({ length: 9 }, (_, index) => `history ${index}`), query: { q: 'x'.repeat(100_000) } })
+  try {
+    const s = h.state
+    assert.equal(s.searchHistory.value.length, 6)
+    assert.equal(s.searchTooLong.value, true)
+    assert.equal(s.filteredPosts.value.length, 0)
+    s.submitSearch(keyEvent('Enter')); await settle()
+    assert.equal(h.calls.length, 0)
+    s.search.value = 'ALPHA'
+    s.activeTag.value = 'Note'
+    assert.equal(s.filteredPosts.value.length, 0)
+    s.activeTag.value = 'Notes'
+    assert.equal(s.filteredPosts.value.length, 1)
+    h.savedSlugs.value = new Set(['one'])
+    s.savedOnly.value = true
+    assert.equal(s.filteredPosts.value.length, 1)
+    s.selectHistory('Alpha'); await settle()
+    assert.equal(s.activeTag.value, 'Notes')
+    assert.equal(s.savedOnly.value, true)
+    assert.equal(s.filteredPosts.value.length, 1)
+  } finally { h.stop() }
+})
+
+test('actual compiled template wires focus controls and literal highlights to title/summary without a second history UI', () => {
+  const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogListView.vue', id: 'stage6-search', compilerOptions: { bindingMetadata: script.bindings } })
+  assert.deepEqual(result.errors, [])
+  for (const handler of ['onSearchKeydown', 'onHistoryKeydown', 'selectHistory', 'submitSearch', 'removeHistory']) assert.match(result.code, new RegExp(handler))
+  assert.equal((descriptor.template.content.match(/class="history-list"/g) ?? []).length, 1)
+  assert.match(descriptor.template.content, /@blur="focusedHistory = ''"/)
+  assert.match(descriptor.template.content, /:maxlength="HISTORY_TEXT_LIMIT"/)
+  assert.match(descriptor.template.content, /BlogSearchHighlight :text="post.title" :query="search"/)
+  assert.match(descriptor.template.content, /BlogSearchHighlight :text="post.summary" :query="search"/)
+  assert.doesNotMatch(descriptor.template.content, /v-html|role="(?:listbox|combobox|option)"/)
+})

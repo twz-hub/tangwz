@@ -2,13 +2,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageNav from '@/components/PageNav.vue'
-const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
+import Lightbox from '@/components/Lightbox.vue'
 
-const YearbookSlideshow = defineAsyncComponent(() => import('@/components/YearbookSlideshow.vue'))
-const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookComparePanel.vue'))
-const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookMapPanel.vue'))
-const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/YearbookSearchBar.vue'))
-const YearbookPrintPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookPrintPanel.vue'))
+const YearbookSlideshow = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSlideshow))
+const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookComparePanel))
+const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookMapPanel))
+const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSearchBar))
+const YearbookPrintPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookPrintPanel))
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'

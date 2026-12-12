@@ -53,7 +53,7 @@ onUnmounted(() => quoteController.abort())
 <template>
   <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
   <section class="hero">
-    <div class="identity-header enter" style="--d: 0.04s">
+    <div class="identity-header">
       <div class="avatar-shell">
         <button
           v-if="avatarImg"
@@ -64,7 +64,7 @@ onUnmounted(() => quoteController.abort())
           aria-haspopup="dialog"
           @click="avatarOpen = true"
         >
-          <img class="avatar-img" :src="avatarImg" alt="" decoding="async" />
+          <img class="avatar-img" :src="avatarImg" alt="" width="88" height="88" loading="eager" fetchpriority="high" decoding="async" />
           <span class="avatar-hint" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
               <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5a6.5 6.5 0 10-6.5 6.5 6.47 6.47 0 004.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM9.5 14a4.5 4.5 0 110-9 4.5 4.5 0 010 9zm.5-7H9v2H7v1h2v2h1v-2h2V9h-2V7z" />
@@ -94,10 +94,10 @@ onUnmounted(() => quoteController.abort())
         </svg>
       </div>
     </div>
-    <blockquote v-if="quote" class="quote enter-blur" style="--d: 0.12s">
+    <blockquote v-if="quote" class="quote">
       <p>{{ quote }}</p>
     </blockquote>
-    <div v-if="siteConfig.socials.length" v-show="!minimal" class="socials-row enter" style="--d: 0.2s">
+    <div v-if="siteConfig.socials.length" v-show="!minimal" class="socials-row enter" style="--d: 0.06s">
       <SocialLinks class="hero-socials" />
     </div>
     <Lightbox v-if="avatarOpen && avatarImg" :images="[avatarImg]" :index="0" @close="avatarOpen = false" />
@@ -110,7 +110,7 @@ onUnmounted(() => quoteController.abort())
   position: relative;
   min-width: 0;
   padding: 12px 8px 8px;
-  color: var(--home-ink-strong, #f5f3ff);
+  color: var(--home-ink-strong);
   text-align: left;
 }
 
@@ -119,8 +119,6 @@ onUnmounted(() => quoteController.abort())
   align-items: center;
   gap: 26px;
   min-width: 0;
-  animation-duration: 0.6s;
-  animation-fill-mode: backwards;
 }
 
 .avatar-shell {
@@ -139,27 +137,24 @@ onUnmounted(() => quoteController.abort())
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.25);
   overflow: hidden;
-  font-family: var(--home-font-display, 'Pacifico', 'Segoe Script', cursive);
+  font-family: var(--home-font-display);
   font-size: 40px;
   font-weight: 400;
   letter-spacing: 0;
   color: #fff;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
-  background: linear-gradient(145deg, rgba(199, 210, 254, 0.16), rgba(251, 207, 232, 0.06));
-  box-shadow:
-    0 0 0 5px rgba(255, 255, 255, 0.035),
-    0 12px 30px rgba(2, 6, 23, 0.3);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .hero-avatar {
   cursor: zoom-in;
   touch-action: manipulation;
   transform: perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-  transition: transform 0.3s var(--ease-spring), box-shadow 0.3s;
+  transition: transform 0.3s var(--ease-spring);
 }
 
 .hero-avatar:focus-visible {
-  outline: 2px solid var(--home-ink-strong, #f5f3ff);
+  outline: 2px solid var(--home-ink-strong);
   outline-offset: 7px;
   border-radius: 50%;
 }
@@ -199,14 +194,6 @@ onUnmounted(() => quoteController.abort())
   transition: transform 0.45s var(--ease-soft);
 }
 
-.avatar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
-}
 
 .identity-copy {
   flex: 1;
@@ -215,12 +202,12 @@ onUnmounted(() => quoteController.abort())
 
 .identity-caption {
   margin: 0 0 3px;
-  color: var(--home-ink-muted, rgba(255, 255, 255, 0.72));
-  font-size: 11px;
+  color: var(--home-ink);
+  font-size: var(--home-size-meta);
   font-weight: 500;
-  line-height: 1.6;
+  line-height: var(--home-leading-body);
   letter-spacing: 0.12em;
-  text-shadow: 0 2px 8px var(--home-ink-shadow, rgba(2, 6, 23, 0.8));
+  text-shadow: 0 2px 8px var(--home-ink-shadow);
   overflow-wrap: anywhere;
 }
 
@@ -228,14 +215,14 @@ onUnmounted(() => quoteController.abort())
 .name {
   margin: 0;
   max-width: 100%;
-  font-family: var(--home-font-display, 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive);
+  font-family: var(--home-font-display);
   font-size: 54px;
   font-weight: 400;
   line-height: 1.4;
   letter-spacing: 0;
   rotate: -2deg;
-  color: var(--home-ink-strong, #f5f3ff);
-  text-shadow: 0 2px 8px var(--home-ink-shadow, rgba(2, 6, 23, 0.65));
+  color: var(--home-ink-strong);
+  text-shadow: 0 2px 8px var(--home-ink-shadow);
   overflow-wrap: anywhere;
 }
 
@@ -253,17 +240,15 @@ onUnmounted(() => quoteController.abort())
   max-width: 360px;
   margin: 30px 0 0;
   padding: 0 0 0 20px;
-  border-inline-start: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.25));
-  color: var(--home-ink-strong, #f5f3ff);
+  border-inline-start: 1px solid var(--home-ink-line);
+  color: var(--home-ink-strong);
   font-size: 16px;
   font-weight: 400;
   line-height: 1.95;
   letter-spacing: 0.025em;
   text-wrap: pretty;
-  text-shadow: 0 2px 8px #000, 0 0 24px var(--home-ink-shadow, rgba(0, 0, 0, 0.5));
+  text-shadow: 0 2px 8px #000, 0 0 24px var(--home-ink-shadow);
   overflow-wrap: anywhere;
-  animation-duration: 0.6s;
-  animation-fill-mode: backwards;
 }
 
 .quote p {
@@ -273,7 +258,7 @@ onUnmounted(() => quoteController.abort())
 .socials-row {
   margin-top: 26px;
   padding-top: 20px;
-  border-top: 1px solid var(--home-ink-line, rgba(255, 255, 255, 0.14));
+  border-top: 1px solid var(--home-ink-line);
   animation-duration: 0.6s;
   animation-fill-mode: backwards;
 }
@@ -284,12 +269,6 @@ onUnmounted(() => quoteController.abort())
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .hero-avatar:hover {
-    box-shadow:
-      0 0 0 6px rgba(255, 255, 255, 0.08),
-      0 14px 34px rgba(2, 6, 23, 0.4);
-  }
-
   .hero-avatar:hover .avatar-img {
     transform: scale(1.045);
   }
@@ -353,7 +332,6 @@ onUnmounted(() => quoteController.abort())
   }
 
   .identity-caption {
-    font-size: 10px;
     letter-spacing: 0.08em;
   }
 
@@ -378,8 +356,6 @@ onUnmounted(() => quoteController.abort())
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .identity-header,
-  .quote,
   .socials-row {
     animation: none;
   }

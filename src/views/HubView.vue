@@ -5,9 +5,9 @@ import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
-const HubCommandBar = defineAsyncComponent(() => import('@/components/HubCommandBar.vue'))
-const HubWidgetsBar = defineAsyncComponent(() => import('@/components/HubWidgetsBar.vue'))
-const HubDataCards = defineAsyncComponent(() => import('@/components/HubDataCards.vue'))
+const HubCommandBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubCommandBar))
+const HubWidgetsBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubWidgetsBar))
+const HubDataCards = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubDataCards))
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'

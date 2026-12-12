@@ -1,0 +1,53 @@
+/* Loaded with BlogReadingMode, not globally: never change another route's output. */
+.post-page .blog-print-source { display: none; }
+
+@media screen {
+  .post-page[data-blog-reading-mode='true'] { background: var(--surface-0); }
+  .post-page[data-blog-reading-mode='true'] > .container { width: min(800px, 100%); }
+  .post-page[data-blog-reading-mode='true'] .post { background: var(--surface-0); box-shadow: none; backdrop-filter: none; }
+  .post-page[data-blog-reading-mode='true'] .post::before,
+  .post-page[data-blog-reading-mode='true'] .post::after { display: none; }
+  /* Keep navigation, TOC, article controls and local notes. Never hide focused links. */
+  .post-page[data-blog-reading-mode='true'] .related-reading:not(:focus-within) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-page[data-blog-reading-mode='true'],
+  .post-page[data-blog-reading-mode='true'] * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+@media print {
+  /* Conditional ancestors are intentional: CSS can stay loaded after SPA navigation. */
+  body:has(.post-page) { background: #fff !important; color: #000 !important; }
+  body:has(.post-page) .backdrop,
+  body:has(.post-page) .skip-link,
+  body:has(.post-page) > .lightbox { display: none !important; }
+
+  .post-page,
+  .post-page * { color: #000 !important; background: transparent !important; box-shadow: none !important; text-shadow: none !important; filter: none !important; backdrop-filter: none !important; animation: none !important; transition: none !important; }
+  .post-page { position: static !important; min-height: 0 !important; width: 100% !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  .post-page > .container { display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important; }
+  .post-page > .container > :not(.post),
+  .post-page :is(button, input, textarea, select, .read-progress, .post-outline, .reading-memory, .reading-mode-controls, .reading-mode-hint, .paragraph-tools, .paragraph-notes, .code-copy, .code-line-numbers, .copy-status, .back-top, [role='dialog'], [role='alertdialog']),
+  .post-page .post::before,
+  .post-page .post::after { display: none !important; }
+  .post-page .post { display: block !important; width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; overflow: visible !important; }
+  .post-page .post-header { border-bottom: 1px solid #000 !important; padding-bottom: 12pt !important; break-after: avoid; }
+  .post-page .post-title { max-width: none !important; font-size: 22pt !important; line-height: 1.3 !important; }
+  .post-page .post-meta { font-size: 10pt !important; }
+  .post-page .blog-print-source { display: block !important; margin-block: 8pt !important; font-size: 9pt !important; overflow-wrap: anywhere; }
+  .post-page .markdown { margin-top: 16pt !important; font-size: 11pt !important; line-height: 1.65 !important; overflow: visible !important; }
+  .post-page .markdown :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
+  .post-page .markdown :is(p, li) { orphans: 3; widows: 3; }
+  .post-page .markdown a { text-decoration: underline !important; }
+  .post-page .markdown :is(pre, code, .code-lines) { width: auto !important; min-width: 0 !important; max-width: 100% !important; white-space: pre-wrap !important; overflow: visible !important; overflow-wrap: anywhere !important; word-break: break-word; }
+  .post-page .markdown .code-lines { display: block !important; }
+  .post-page .markdown pre { border: 1px solid #555 !important; border-radius: 0 !important; break-inside: auto; }
+  .post-page .markdown blockquote { border-inline-start: 2pt solid #555 !important; }
+  .post-page .markdown table { display: table !important; width: 100% !important; table-layout: fixed; overflow: visible !important; }
+  .post-page .markdown :is(th, td) { min-width: 0 !important; padding: 5pt !important; border: 1px solid #555 !important; white-space: normal !important; overflow-wrap: anywhere !important; }
+  .post-page .markdown thead { display: table-header-group; }
+  .post-page .markdown tr { break-inside: avoid; }
+  .post-page .markdown img { max-width: 100% !important; max-height: 220mm !important; width: auto !important; height: auto !important; object-fit: contain; break-inside: avoid; }
+  .post-page .markdown .image-caption { font-size: 9pt !important; }
+}

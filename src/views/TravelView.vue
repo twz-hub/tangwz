@@ -5,13 +5,13 @@ import PageNav from '@/components/PageNav.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import { downloadTravelOfflinePack } from '@/utils/travelOfflinePack'
 
-const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
+import Lightbox from '@/components/Lightbox.vue'
 // 路线图集异步加载：其样式不计入 TravelView 首访闭包预算，解锁后才渲染
-const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/TravelRouteAtlas.vue'))
+const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelRouteAtlas))
 const TravelMapAggregation = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelMapAggregation))
-const TravelEditorStyles = defineAsyncComponent(() => import('@/components/TravelEditorStyles.vue'))
+const TravelEditorStyles = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelEditorStyles))
 const TripPlannerPanel = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TripPlannerPanel))
-const TravelBudgetCalc = defineAsyncComponent(() => import('@/components/TravelBudgetCalc.vue'))
+const TravelBudgetCalc = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelBudgetCalc))
 const TravelStoryPlayer = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelStoryPlayer))
 const TravelRouteAnimator = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelRouteAnimator))
 const TravelPhotoWall = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelPhotoWall))

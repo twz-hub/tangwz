@@ -1,14 +1,15 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
-import HomeView from '@/views/HomeView.vue'
-import HubView from '@/views/HubView.vue'
 import { trackProfileHome } from '@/composables/useProfileHome'
 import { pageMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 
-// 首屏只带 Hub 与个人主页，其余页面按需加载，悬停链接时预取
+// 共同门户与个人主页均按需加载；公开入口支持链接意图预取
 const lazyViews = {
+  hub: () => import('@/views/HubView.vue'),
+  home: () => import('@/views/HomeView.vue'),
+  'lixq-home': () => import('@/views/HomeView.vue'),
   blog: () => import('@/views/BlogListView.vue'),
   'blog-post': () => import('@/views/BlogPostView.vue'),
   guestbook: () => import('@/views/GuestbookView.vue'),
@@ -27,10 +28,12 @@ export function preloadRoute(href: string): void {
   try { url = new URL(href, window.location.href) } catch { return }
   if (url.origin !== window.location.origin) return
   const name = String(router.resolve(url.pathname).name ?? '')
-  if (!(name in lazyViews) || preloaded.has(name)) return
+  if (!(name in lazyViews)) return
+  const cacheKey = name === 'lixq-home' ? 'home' : name
+  if (preloaded.has(cacheKey)) return
   const load = lazyViews[name as keyof typeof lazyViews]()
-  preloaded.set(name, load)
-  void load.catch(() => preloaded.delete(name))
+  preloaded.set(cacheKey, load)
+  void load.catch(() => preloaded.delete(cacheKey))
 }
 
 async function waitForPage(path: string, hash: string): Promise<void> {
@@ -80,11 +83,11 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     // 共同主页（门户）：两个个人主页并列的入口
-    { path: '/', name: 'hub', component: HubView, meta: { title: 'Tangwz & Lixq' } },
+    { path: '/', name: 'hub', component: lazyViews.hub, meta: { title: 'Tangwz & Lixq' } },
     // 两个个人主页并列
-    { path: '/tangwz', name: 'home', component: HomeView, meta: { profile: 'tangwz' } },
-    { path: '/lixq', name: 'lixq-home', component: HomeView, meta: { profile: 'lixq' } },
-    // /blog 与 /love 是最高频入口：懒加载 + 悬停预取（preloaded 表），导航零等待；
+    { path: '/tangwz', name: 'home', component: lazyViews.home, meta: { profile: 'tangwz' } },
+    { path: '/lixq', name: 'lixq-home', component: lazyViews['lixq-home'], meta: { profile: 'lixq' } },
+    // /blog 与 /love 等公开入口懒加载，链接意图预取可缩短导航等待；
     // 文章页（markdown-it ~100KB）和后台仍懒加载
     { path: '/blog', name: 'blog', component: lazyViews.blog, meta: { title: 'Blog' } },
     { path: '/blog/:slug', name: 'blog-post', component: lazyViews['blog-post'], meta: { title: 'Blog' } },

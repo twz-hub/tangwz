@@ -20,10 +20,10 @@ export const ROUTE_BUDGETS = {
   BlogPostView: { js: 135_000, css: 15_000 },
   CoupleAdminView: { js: 90_000, css: 15_000 },
   CoupleView: { js: 90_000, css: 15_000 },
-  GuestbookView: { js: 85_000, css: 14_500 },
+  GuestbookView: { js: 85_000, css: 14_000 },
   NestView: { js: 375_000, css: 20_000 },
   NotFoundView: { js: 32_000, css: 2_000 },
-  TodosView: { js: 85_000, css: 14_500 },
+  TodosView: { js: 85_000, css: 14_000 },
   TravelView: { js: 95_000, css: 15_000 },
   YearbookView: { js: 90_000, css: 14_000 },
 }

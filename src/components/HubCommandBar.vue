@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useMinimal } from '@/composables/useMinimal'
@@ -25,7 +25,7 @@ import {
 } from '@/lib/hubSearch'
 import { safeStorage } from '@/utils'
 
-const HubDataCards = defineAsyncComponent(() => import('@/components/HubDataCards.vue'))
+import HubDataCards from '@/components/HubDataCards.vue'
 
 const router = useRouter()
 const { toggle: toggleMinimal } = useMinimal()

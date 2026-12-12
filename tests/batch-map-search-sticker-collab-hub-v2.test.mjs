@@ -49,9 +49,9 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 
 test('performance budgets remain untouched at strict caps', () => {
   assert.equal(ROUTE_BUDGETS.AboutView.css, 13_000)
-  assert.equal(ROUTE_BUDGETS.GuestbookView.css, 14_500)
+  assert.equal(ROUTE_BUDGETS.GuestbookView.css, 14_000)
   assert.equal(ROUTE_BUDGETS.GuestbookView.js, 85_000)
-  assert.equal(ROUTE_BUDGETS.TodosView.css, 14_500)
+  assert.equal(ROUTE_BUDGETS.TodosView.css, 14_000)
   assert.equal(ROUTE_BUDGETS.TodosView.js, 85_000)
   assert.equal(ROUTE_BUDGETS.YearbookView.js, 90_000)
 })

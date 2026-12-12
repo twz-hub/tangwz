@@ -17,15 +17,11 @@ const links = [
   { label: '情侣空间', to: '/love', icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z' },
 ]
 
-const currentSection = computed(() => {
-  if (route.path.startsWith('/blog')) return '/blog'
-  if (route.path === '/love' || route.path === '/admin/love') return '/love'
-  return route.path
+const visibleLinks = computed(() => {
+  const section = route.path.startsWith('/blog') ? '/blog'
+    : route.path === '/admin/love' ? '/love' : route.path
+  return links.filter(link => link.to !== backTarget.value && link.to !== section)
 })
-
-const visibleLinks = computed(() => links.filter((link) =>
-  link.to !== backTarget.value && link.to !== currentSection.value,
-))
 </script>
 
 <template>
@@ -56,7 +52,6 @@ const visibleLinks = computed(() => links.filter((link) =>
 
 <style scoped>
 .page-nav {
-  --nav-surface: rgb(22 28 34 / .76);
   width: min(100%, 1180px);
   min-height: 44px;
   margin: 0 auto;
@@ -66,18 +61,22 @@ const visibleLinks = computed(() => links.filter((link) =>
   gap: 16px;
 }
 
-.back-link {
+.back-link,
+.shortcut {
   min-height: 44px;
-  min-width: 0;
   display: inline-flex;
   align-items: center;
+  font-size: 13px;
+}
+
+.back-link {
+  min-width: 0;
   gap: 7px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--glass-border);
-  background: var(--nav-surface);
+  background: rgb(22 28 34 / .76);
   color: var(--text-strong);
-  font-size: 13px;
   transition: color 0.2s, background 0.2s;
 }
 
@@ -97,20 +96,16 @@ const visibleLinks = computed(() => links.filter((link) =>
   padding: 0 2px;
   border: 1px solid var(--glass-border);
   border-radius: 8px;
-  background: var(--nav-surface);
+  background: rgb(22 28 34 / .76);
 }
 
 .shortcut {
-  min-height: 44px;
   min-width: 44px;
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 0 12px;
   border-radius: 6px;
   color: var(--text-strong);
-  font-size: 13px;
   white-space: nowrap;
   transition: background .2s;
 }

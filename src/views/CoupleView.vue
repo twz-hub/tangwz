@@ -24,15 +24,13 @@ import {
   type AlbumAuthorFilter,
   type AlbumPhoto,
 } from '@/lib/coupleAlbum'
-import type { LightboxCaption } from '@/components/Lightbox.vue'
+import Lightbox, { type LightboxCaption } from '@/components/Lightbox.vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { defineAsyncComponent } from 'vue'
-const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 import PageNav from '@/components/PageNav.vue'
 
 const HEART_PATH =

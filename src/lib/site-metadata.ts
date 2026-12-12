@@ -9,6 +9,12 @@ export interface PageMetadata {
   type: 'website' | 'article'
   noindex: boolean
   status: number
+  author?: string
+  datePublished?: string
+  dateModified?: string
+  keywords?: string[]
+  articleTitle?: string
+  publishedArticle?: true
 }
 const pages: Record<string, [string, string]> = {
   '/': ['Tangwz & Lixq', 'Tangwz \u548c Lixq \u7684\u5171\u540c\u4e3b\u9875\u4e0e\u535a\u5ba2\uff0c\u8bb0\u5f55\u751f\u6d3b\u4e0e\u521b\u4f5c\u3002'],
@@ -27,7 +33,10 @@ const pages: Record<string, [string, string]> = {
 }
 
 export function normalizedPath(path: string): string {
-  return path === '/' ? '/' : path.replace(/\/+$/, '')
+  if (typeof path !== 'string') return '/'
+  const queryOrHash = path.search(/[?#]/)
+  const pathname = queryOrHash < 0 ? path : path.slice(0, queryOrHash)
+  return pathname === '/' ? '/' : pathname.replace(/\/+$/, '')
 }
 
 export function pageMetadata(path: string): PageMetadata {
@@ -44,8 +53,67 @@ export function pageMetadata(path: string): PageMetadata {
   }
 }
 
-export function articleMetadata(path: string, post: { title: string; summary: string }): PageMetadata {
-  return { ...pageMetadata(path), title: `${post.title.slice(0, 200)} \u00b7 Blog`, description: post.summary.trim().slice(0, 300) || pages['/blog']![1] }
+export function canonicalUrl(path: string): string {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) {
+    return `${SITE_ORIGIN}/`
+  }
+  try {
+    const url = new URL(path, SITE_ORIGIN)
+    if (url.origin !== SITE_ORIGIN || url.username || url.password) return `${SITE_ORIGIN}/`
+    return `${SITE_ORIGIN}${url.pathname}`
+  } catch {
+    return `${SITE_ORIGIN}/`
+  }
+}
+
+function validDate(value: unknown): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+function cleanText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, maxLength)
+}
+
+function articleKeywords(value: unknown): string[] | undefined {
+  const values = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
+  const keywords = [...new Set(values
+    .map((item) => cleanText(item, 80))
+    .filter(Boolean))].slice(0, 20)
+  return keywords.length ? keywords : undefined
+}
+
+export function articleMetadata(path: string, post: {
+  title?: unknown
+  summary?: unknown
+  tags?: unknown
+  author?: unknown
+  created_at?: unknown
+  updated_at?: unknown
+  status?: unknown
+}): PageMetadata {
+  if (post?.status !== undefined && post.status !== 'published') return errorMetadata(path, 404)
+  const articleTitle = cleanText(post?.title, 200)
+  if (!articleTitle) return errorMetadata(path, 503)
+  const base = pageMetadata(path)
+  const summary = cleanText(post?.summary, 300)
+  const author = cleanText(post?.author, 120)
+  const keywords = articleKeywords(post?.tags)
+  const datePublished = validDate(post?.created_at)
+  const dateModified = validDate(post?.updated_at)
+  return {
+    ...base,
+    publishedArticle: true,
+    articleTitle,
+    title: `${articleTitle} \u00b7 Blog`,
+    description: summary || pages['/blog']![1],
+    ...(author ? { author } : {}),
+    ...(keywords ? { keywords } : {}),
+    ...(datePublished ? { datePublished } : {}),
+    ...(dateModified ? { dateModified } : {}),
+  }
 }
 
 export function errorMetadata(path: string, status: number): PageMetadata {
@@ -53,16 +121,27 @@ export function errorMetadata(path: string, status: number): PageMetadata {
 }
 
 export function metadataFields(meta: PageMetadata): Record<string, string> {
-  return {
+  const fields: Record<string, string> = {
     description: meta.description,
     robots: meta.noindex ? 'noindex, nofollow' : 'index, follow',
     'og:title': meta.title,
     'og:description': meta.description,
-    'og:url': SITE_ORIGIN + meta.path,
+    'og:url': canonicalUrl(meta.path),
     'og:type': meta.type,
+    'og:site_name': 'Tangwz',
     'og:image': `${SITE_ORIGIN}/avatar.jpg`,
+    'og:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
+    'twitter:card': 'summary',
     'twitter:title': meta.title,
     'twitter:description': meta.description,
     'twitter:image': `${SITE_ORIGIN}/avatar.jpg`,
+    'twitter:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
   }
+  if (meta.type === 'article') {
+    if (meta.author) fields.author = meta.author
+    if (meta.datePublished) fields['article:published_time'] = meta.datePublished
+    if (meta.dateModified) fields['article:modified_time'] = meta.dateModified
+    if (meta.keywords?.length) fields.keywords = meta.keywords.join(', ')
+  }
+  return fields
 }

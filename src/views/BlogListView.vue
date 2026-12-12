@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
+import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -22,6 +23,7 @@ import {
   trackBlogBrowseNavigation,
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
+import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
 
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
@@ -37,7 +39,7 @@ function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined)
 }
 
 const restoreFilters = restored && (route.fullPath === restored.listPath
-  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query)))
+  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query) && !('collection' in route.query)))
 const posts = shallowRef<PostSummary[]>(restored?.posts ?? [])
 const loading = ref(!restored)
 const loadingMore = ref(false)
@@ -47,33 +49,191 @@ const errorText = ref('')
 const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.query.q))
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
 const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
+const collectionQuery = restoreFilters && restored.listPath
+  ? router.resolve(restored.listPath).query.collection
+  : route.query.collection
+const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
 const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
 const savedToggle = ref<HTMLButtonElement>()
 const postList = ref<HTMLUListElement>()
 const filtersOpen = ref(restored?.filtersOpen ?? false)
 const searchInput = ref<HTMLInputElement>()
+const HISTORY_KEY = 'tangwz:blog-search-history'
+const HISTORY_LIMIT = 6
+const HISTORY_TEXT_LIMIT = 80
+const searchHistory = ref<string[]>([])
+const historySessionOnly = ref(false)
+const historyList = ref<HTMLUListElement>()
+const focusedHistory = ref('')
+let historyFocusRevision = 0
+function cancelHistoryFocus(): void {
+  historyFocusRevision++
+  focusedHistory.value = ''
+}
+const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
+
+function plainSearchKey(event: KeyboardEvent): boolean {
+  return !event.isComposing && event.keyCode !== 229 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+}
+
+async function focusHistory(index: number): Promise<void> {
+  if (!searchHistory.value.length) return
+  const revision = ++historyFocusRevision
+  const text = searchHistory.value[index]
+  if (mobileLayout.value) filtersOpen.value = true
+  await nextTick()
+  if (disposed || revision !== historyFocusRevision || searchHistory.value[index] !== text) return
+  const buttons = historyList.value?.querySelectorAll<HTMLButtonElement>('[data-history-term]')
+  const target = buttons?.[index]
+  if (target) {
+    focusedHistory.value = searchHistory.value[index] ?? ''
+    target.focus()
+  }
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (!plainSearchKey(event)) return
+  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && searchHistory.value.length) {
+    event.preventDefault()
+    void focusHistory(event.key === 'ArrowDown' ? 0 : searchHistory.value.length - 1)
+  } else if (event.key === 'Escape') {
+    // Keep the draft query (including the native search input's Escape behavior).
+    event.preventDefault()
+    cancelHistoryFocus()
+  }
+}
+
+function onHistoryKeydown(event: KeyboardEvent, index: number): void {
+  // Suppress the native button activation for an IME-confirmation Enter too.
+  if (event.isComposing || event.keyCode === 229) {
+    if (event.key === 'Enter') event.preventDefault()
+    return
+  }
+  if (!plainSearchKey(event)) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    cancelHistoryFocus()
+    if (mobileLayout.value) closeMobileFilters()
+    searchInput.value?.focus()
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    if (!event.repeat) selectHistory(searchHistory.value[index] ?? '')
+  } else if (searchHistory.value.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault()
+    const length = searchHistory.value.length
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : -1) + length) % length
+    void focusHistory(target)
+  }
+}
+
+function validHistory(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const text = item.trim()
+    if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
+    if (!result.some(entry => entry.toLowerCase() === text.toLowerCase())) result.push(text)
+    if (result.length === HISTORY_LIMIT) break
+  }
+  return result
+}
+
+function loadSearchHistory(): void {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_KEY)
+    searchHistory.value = raw && raw.length <= 10_000 ? validHistory(JSON.parse(raw)) : []
+  } catch {
+    // 损坏或禁用的存储不阻止当前会话搜索，也不自动覆盖旧内容。
+    historySessionOnly.value = true
+  }
+}
+
+function saveSearchHistory(): void {
+  try {
+    if (searchHistory.value.length) window.localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory.value))
+    else window.localStorage.removeItem(HISTORY_KEY)
+    historySessionOnly.value = false
+  } catch {
+    historySessionOnly.value = true
+  }
+}
+
+function rememberSearch(text: string): void {
+  const entry = validHistory([text])[0]
+  if (!entry) return
+  searchHistory.value = validHistory([entry, ...searchHistory.value])
+  saveSearchHistory()
+}
+
+function selectHistory(text: string): void {
+  if (!text) return
+  search.value = text
+  rememberSearch(text)
+  cancelHistoryFocus()
+  if (mobileLayout.value) closeMobileFilters()
+  searchInput.value?.focus()
+}
+
+async function removeHistory(text?: string): Promise<void> {
+  searchHistory.value = text ? searchHistory.value.filter(entry => entry !== text) : []
+  saveSearchHistory()
+  cancelHistoryFocus()
+  if (mobileLayout.value) closeMobileFilters()
+  await nextTick()
+  searchInput.value?.focus()
+}
+
+function submitSearch(event: KeyboardEvent): void {
+  if (!plainSearchKey(event) || event.repeat || searchTooLong.value || !search.value.trim()) return
+  event.preventDefault()
+  rememberSearch(search.value)
+  void syncQuery()
+  void loadMore()
+}
+
+function resetFilters(): void {
+  search.value = ''
+  activeTag.value = ''
+  selectedCollection.value = ''
+  savedOnly.value = false
+  searchInput.value?.focus()
+}
+
 const filterToggle = ref<HTMLButtonElement>()
 const filterHost = ref<HTMLElement>()
 const sidebar = ref<HTMLElement>()
 const resultsHeader = ref<HTMLElement>()
+const collectionSection = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
-const filtering = computed(() => Boolean(search.value.trim() || activeTag.value))
+const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value))
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
   const loaded = new Set(posts.value.map(post => post.slug))
   return [...savedSlugs.value].filter(slug => !loaded.has(slug))
 })
-const savedNotLoaded = computed(() => missingSavedSlugs.value.length > 0)
 const unavailableSavedSlugs = computed(() =>
   !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
     ? missingSavedSlugs.value : [])
-const moreResults = computed(() => hasMore.value && (!savedOnly.value || savedNotLoaded.value))
-const shouldSearchMore = computed(() => savedOnly.value ? savedNotLoaded.value : filtering.value)
-let nextOffset = restored?.nextOffset ?? 0
+const paginationLimitReached = computed(() => hasMore.value && nextOffset.value > 10_000)
+const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || missingSavedSlugs.value.length > 0))
+const shouldSearchMore = computed(() => savedOnly.value ? missingSavedSlugs.value.length > 0 : filtering.value)
+const DISCOVERY_PAGE_LIMIT = 3
+const COLLECTION_DISPLAY_LIMIT = 12
+const discoveryScope = computed(() => {
+  if (loading.value || errorText.value) return ''
+  const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
+  const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
+  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (missingSavedSlugs.value.length > 0 && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
+  return `${range}。${limitNote || (filtering.value ? '搜索、标签与专栏/系列均只匹配已加载摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索、标签与专栏/系列发现内容。')}`
+})
+const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
-let syncingQuery: { q: string; tag: string; saved: string } | undefined
+let syncingQuery: { q: string; tag: string; saved: string; collection: string } | undefined
 const requests = new AbortController()
 
 function cancelQueryTimer(): void {
@@ -84,12 +244,13 @@ function cancelQueryTimer(): void {
 async function syncQuery(): Promise<void> {
   cancelQueryTimer()
   if (disposed || route.name !== 'blog') return
-  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '' }
-  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)) return
+  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '', collection: selectedCollection.value }
+  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)
+      && next.collection === queryText(route.query.collection)) return
   syncingQuery = next
   try {
     await router.replace({
-      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined },
+      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined, collection: next.collection || undefined },
       hash: route.hash,
     })
   } catch {
@@ -104,24 +265,28 @@ function scheduleQuery(): void {
   queryTimer = setTimeout(() => void syncQuery(), 180)
 }
 
-watch(() => [route.query.q, route.query.tag, route.query.saved], () => {
+watch(() => [route.query.q, route.query.tag, route.query.saved, route.query.collection], () => {
   if (route.name !== 'blog') return
   const q = queryText(route.query.q)
   const tag = queryText(route.query.tag)
   const saved = queryText(route.query.saved)
-  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved) return
+  const collection = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
+  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved && syncingQuery.collection === collection) return
   cancelQueryTimer()
   search.value = q
   activeTag.value = tag
   savedOnly.value = saved === '1'
+  selectedCollection.value = collection
 })
 
 function clearSearch(): void {
+  cancelHistoryFocus()
   search.value = ''
   searchInput.value?.focus()
 }
 
 function closeMobileFilters(restoreFocus = false): void {
+  cancelHistoryFocus()
   filtersOpen.value = false
   if (restoreFocus) filterToggle.value?.focus({ preventScroll: true })
 }
@@ -133,15 +298,15 @@ function toggleMobileFilters(): void {
     const panel = sidebar.value
     if (!panel || !filtersOpen.value) return
     panel.scrollTop = 0
-    const target = panel.querySelector<HTMLElement>('.tag-chip.is-active')
-      ?? panel.querySelector<HTMLElement>('.tag-chip, .side-link')
+    const target = panel.querySelector<HTMLElement>('.tag-chip.is-active, [data-collection-option][aria-pressed="true"]')
+      ?? panel.querySelector<HTMLElement>('[data-collection-option], .tag-chip, .side-link')
     if (target) panel.scrollTop = Math.max(0, target.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 8)
     target?.focus({ preventScroll: true })
   })
 }
 
 function escapeMobileFilters(event: KeyboardEvent): void {
-  if (!filtersOpen.value || !mobileLayout.value) return
+  if (!plainSearchKey(event) || !filtersOpen.value || !mobileLayout.value) return
   event.preventDefault()
   closeMobileFilters(true)
 }
@@ -170,24 +335,24 @@ async function loadInitial(): Promise<void> {
     if (disposed) return
     posts.value = page.posts
     hasMore.value = page.hasMore
-    nextOffset = page.posts.length
+    nextOffset.value = page.posts.length
   } catch {
     if (disposed) return
     errorText.value = '文章服务暂时不可用，稍后再来看看。'
   } finally {
     if (!disposed) loading.value = false
   }
-  if (shouldSearchMore.value && !disposed) void loadMore()
+  // 首屏只读取一页；带 URL 筛选时也先展示这个已知范围，更多由用户继续加载。
 }
 
 onMounted(() => {
+  loadSearchHistory()
   mobileQuery = window.matchMedia('(max-width: 900px)')
   syncLayout()
   mobileQuery.addEventListener('change', syncLayout)
   document.addEventListener('pointerdown', closeOutside)
   document.addEventListener('focusin', closeOutside)
   if (!restored) void loadInitial()
-  else if (shouldSearchMore.value && !loadMoreError.value) void loadMore()
   if (restoreFilters) void syncQuery()
 })
 onBeforeRouteLeave((to, from) => {
@@ -196,7 +361,7 @@ onBeforeRouteLeave((to, from) => {
     saveBlogBrowseSnapshot({
       listPath: from.fullPath,
       posts: posts.value,
-      nextOffset,
+      nextOffset: nextOffset.value,
       hasMore: hasMore.value,
       search: search.value,
       activeTag: activeTag.value,
@@ -207,6 +372,7 @@ onBeforeRouteLeave((to, from) => {
 })
 onUnmounted(() => {
   disposed = true
+  cancelHistoryFocus()
   cancelQueryTimer()
   requests.abort()
   mobileQuery?.removeEventListener('change', syncLayout)
@@ -218,10 +384,12 @@ async function loadMore(): Promise<void> {
   if (disposed || loading.value || loadingMore.value || !moreResults.value) return
   loadingMore.value = true
   loadMoreError.value = ''
+  // 每次用户筛选／继续加载最多读取三页，不能由响应改变的派生状态续开下一批。
+  const pageLimit = shouldSearchMore.value ? DISCOVERY_PAGE_LIMIT : 1
   let pages = 0
   try {
     do {
-      const page = await fetchPosts(50, nextOffset, requests.signal)
+      const page = await fetchPosts(50, nextOffset.value, requests.signal)
       pages++
       if (disposed) return
       const existing = new Set(posts.value.map((post) => post.slug))
@@ -229,9 +397,9 @@ async function loadMore(): Promise<void> {
       if (nextPosts.length) posts.value = [...posts.value, ...nextPosts]
       // 重复页未确认读取成功；重试须从同一位置开始，避免跳过有效收藏。
       if (page.hasMore && nextPosts.length === 0) throw new Error('重复分页')
-      nextOffset += page.posts.length
+      nextOffset.value += page.posts.length
       hasMore.value = page.hasMore
-    } while (shouldSearchMore.value && hasMore.value && (!savedOnly.value || pages < 3))
+    } while (pages < pageLimit && shouldSearchMore.value && hasMore.value && !paginationLimitReached.value)
   } catch {
     if (disposed) return
     loadMoreError.value = '更多文章暂时加载失败，请稍后再试。'
@@ -240,16 +408,23 @@ async function loadMore(): Promise<void> {
   }
 }
 
-// 搜索和标签筛选覆盖全部文章；普通浏览仍按需分页。
-watch([search, activeTag], () => {
+// 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
+watch(search, scheduleQuery)
+watch(activeTag, () => {
   scheduleQuery()
-  if (shouldSearchMore.value) void loadMore()
+  if (activeTag.value) void loadMore()
+})
+watch(selectedCollection, () => {
+  scheduleQuery()
+  if (selectedCollection.value) void loadMore()
 })
 watch(savedOnly, () => {
   void syncQuery()
-  if (shouldSearchMore.value) void loadMore()
+  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
-watch(savedNotLoaded, (missing) => { if (missing) void loadMore() })
+watch(savedSlugs, () => {
+  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
+})
 
 function toggleCardBookmark(slug: string): void {
   const removing = savedOnly.value && savedSlugs.value.has(slug)
@@ -278,39 +453,69 @@ const allTags = computed(() => {
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
   }
-  return Array.from(counts.entries())
-    .map(([name, count]) => ({ name, count }))
+  return Array.from(counts, ([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
+})
+
+const collectionGroups = computed(() => extractBlogCollections(posts.value))
+const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
+const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
+const selectedCollectionInfo = computed(() => {
+  if (!selectedCollection.value) return null
+  return collectionGroups.value.find(group => group.tag === selectedCollection.value)
+    ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
 const filteredPosts = computed(() => {
+  // Do not trim/fold or compare unbounded URL/pasted queries on every card.
+  if (searchTooLong.value) return []
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
+  const collection = selectedCollection.value
   const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
-  if (!keyword && !tag) return source
+  if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
     let entry = searchIndex.get(post)
     if (!entry) {
       entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
       searchIndex.set(post, entry)
     }
-    return (!tag || entry.tags.includes(tag)) && (!keyword || entry.fields.some((field) => field.includes(keyword)))
+    return (!tag || entry.tags.includes(tag)) && (!collection || entry.tags.includes(collection))
+      && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
 
+function finishMobileFilterSelection(): void {
+  if (!mobileLayout.value) return
+  closeMobileFilters(true)
+  void nextTick(() => {
+    const header = resultsHeader.value
+    const toolbar = filterToggle.value?.closest('header')
+    if (header && toolbar && header.getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
+      header.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }
+  })
+}
+
 function toggleTag(name: string): void {
   activeTag.value = activeTag.value === name ? '' : name
-  if (mobileLayout.value) {
-    closeMobileFilters(true)
-    void nextTick(() => {
-      const header = resultsHeader.value
-      const toolbar = filterToggle.value?.closest('header')
-      if (header && toolbar && header.getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
-        header.scrollIntoView({ block: 'start', behavior: 'instant' })
-      }
-    })
-  }
+  finishMobileFilterSelection()
+}
+
+function selectCollection(tag: string): void {
+  selectedCollection.value = selectedCollection.value === tag ? '' : tag
+  finishMobileFilterSelection()
+}
+
+function returnToCollectionIndex(): void {
+  selectedCollection.value = ''
+  if (mobileLayout.value) filtersOpen.value = true
+  void nextTick(() => {
+    const target = collectionSection.value?.querySelector<HTMLButtonElement>('[data-collection-option]')
+    if (target) target.focus({ preventScroll: true })
+    else filterToggle.value?.focus({ preventScroll: true })
+  })
 }
 
 function formatDate(ts: number | null | undefined): string {
@@ -328,15 +533,11 @@ function authorName(key: string): string {
     : coupleProfile.value?.name1 || coupleConfig.names[0] || 'Tangwz'
 }
 
-function daysSince(dateStr: string): number {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  const since = Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1)
+const runDays = computed(() => {
+  const [y = 2026, m = 1, d = 1] = blogConfig.since.split('-').map(Number)
   const today = Date.UTC(now.value.getFullYear(), now.value.getMonth(), now.value.getDate())
-  const diff = today - since
-  return Math.max(1, Math.floor(diff / 86_400_000) + 1)
-}
-
-const runDays = computed(() => daysSince(blogConfig.since))
+  return Math.max(1, Math.floor((today - Date.UTC(y, m - 1, d)) / 86_400_000) + 1)
+})
 
 const latestUpdate = computed(() => {
   if (posts.value.length === 0) return '—'
@@ -356,7 +557,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
       <!-- 顶栏：品牌（隐藏管理入口）+ 搜索 + 回主页/情侣空间 -->
       <header class="topbar glass enter" style="--d: 0.05s">
         <RouterLink class="brand" to="/admin" aria-label="管理">
-          <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" />
+          <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" width="44" height="44" decoding="async" />
           <span class="brand-name">Blog</span>
         </RouterLink>
         <div class="search-field">
@@ -365,8 +566,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             v-model="search"
             class="search"
             type="search"
-            placeholder="搜索文章…"
+            :maxlength="HISTORY_TEXT_LIMIT"
+            placeholder="搜索标题、摘要或标签…"
             aria-label="搜索文章"
+            aria-describedby="blog-discovery-scope blog-search-keyboard-help"
+            @keydown="onSearchKeydown"
+            @keydown.enter="submitSearch"
           />
           <button
             v-if="search"
@@ -381,13 +586,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </svg>
           </button>
         </div>
+        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；输入只筛选已加载文章，Enter 分批查找更多。有最近搜索时按上下方向键进入记录，记录内用上下键切换，Enter 仅选用，Escape 返回搜索框并保留关键词。</span>
         <button
           ref="filterToggle"
           class="icon-btn filter-toggle"
           :class="{ 'is-active': filtering }"
           type="button"
           aria-label="筛选文章"
-          title="筛选文章"
+          aria-description="展开标签、导航与 RSS/Atom 订阅入口"
+          title="筛选文章、导航与订阅"
           :aria-expanded="filtersOpen"
           aria-controls="blog-filters"
           @click="toggleMobileFilters"
@@ -419,12 +626,30 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           class="sidebar glass enter"
           :class="{ 'is-open': filtersOpen }"
           style="--d: 0.12s"
-          aria-label="文章筛选与导航"
+          aria-label="文章筛选、导航与订阅"
           @keydown.esc="escapeMobileFilters"
         >
-          <div class="side-section">
-            <h3 class="side-title">按标签筛选</h3>
-            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">暂无标签</p>
+          <button v-if="mobileLayout" class="clear-btn filter-close" type="button" @click="closeMobileFilters(true)">收起筛选</button>
+          <div class="side-section" aria-labelledby="blog-history-title">
+            <h2 id="blog-history-title" class="side-title">最近搜索</h2>
+            <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
+            <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
+            <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
+            <ul v-else ref="historyList" class="history-list" aria-labelledby="blog-history-title">
+              <li v-for="(text, index) in searchHistory" :key="text" class="history-row">
+                <button class="tag-chip history-term" :class="{ 'is-history-focused': focusedHistory === text }"
+                  data-history-term type="button" :aria-label="`选用搜索记录：${text}，仅筛选已加载文章`"
+                  @focus="focusedHistory = text" @blur="focusedHistory = ''"
+                  @keydown="onHistoryKeydown($event, index)" @click="selectHistory(text)">{{ text }}</button>
+                <button class="clear-btn" type="button" :aria-label="`删除搜索记录：${text}`" @click="removeHistory(text)">删除</button>
+              </li>
+            </ul>
+            <button v-if="searchHistory.length" class="clear-btn" type="button" @click="removeHistory()">清空搜索记录</button>
+          </div>
+          <section class="side-section" aria-labelledby="blog-tags-title">
+            <h2 id="blog-tags-title" class="side-title">已加载标签云</h2>
+            <p class="side-empty">标签与数量来自已加载文章{{ hasMore ? '，加载后会继续补充' : '' }}。</p>
+            <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">已加载文章暂无标签</p>
             <div class="tag-chips">
               <button
                 v-for="tag in allTags"
@@ -432,14 +657,39 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 class="tag-chip"
                 :class="{ 'is-active': activeTag === tag.name }"
                 :aria-pressed="activeTag === tag.name"
+                :aria-label="`${tag.name}，已加载 ${tag.count} 篇`"
                 type="button"
                 @click="toggleTag(tag.name)"
               >
                 {{ tag.name }} <span class="tag-count">{{ tag.count }}</span>
               </button>
             </div>
-          </div>
-          <nav class="side-nav">
+          </section>
+          <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
+            <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
+            <p class="side-empty">
+              {{ hasMore ? `仅统计已加载的 ${posts.length} 篇；加载更多后分组和篇数可能变化。` : `统计已加载全部 ${posts.length} 篇公开文章。` }}
+              <template v-if="collectionGroupsTruncated">按文章摘要中的首见顺序展示前 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template>
+            </p>
+            <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
+            <ul v-else class="collection-list">
+              <li v-for="collection in visibleCollectionGroups" :key="collection.key">
+                <button
+                  class="tag-chip collection-chip"
+                  :class="{ 'is-active': selectedCollection === collection.tag }"
+                  :aria-pressed="selectedCollection === collection.tag"
+                  :aria-label="`${collection.kindLabel}：${collection.name}，已加载 ${collection.count} 篇`"
+                  data-collection-option
+                  type="button"
+                  @click="selectCollection(collection.tag)"
+                >
+                  <span>{{ collection.kindLabel }} · {{ collection.name }}</span>
+                  <span class="tag-count">{{ collection.count }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <nav class="side-nav" aria-label="博客导航">
             <RouterLink class="side-link" to="/tangwz">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
               Tangwz 主页
@@ -462,12 +712,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
-            <h3 class="side-title">公告</h3>
+            <h2 class="side-title">公告</h2>
             <p class="notice-text">{{ notice }}</p>
           </div>
 
           <div class="side-now">
-            <h3 class="side-title">此刻</h3>
+            <h2 class="side-title">此刻</h2>
             <p class="now-text">{{ nowText }}</p>
           </div>
         </aside>
@@ -477,7 +727,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
         <div class="main">
           <!-- 个人卡 -->
           <section class="profile glass enter" style="--d: 0.16s">
-            <img v-if="brandAvatar" class="profile-avatar" :src="brandAvatar" alt="" />
+            <img v-if="brandAvatar" class="profile-avatar" :src="brandAvatar" alt="" width="64" height="64" loading="lazy" decoding="async" />
             <div class="profile-text">
               <h1 class="profile-name">{{ siteConfig.name }} の Blog</h1>
               <p class="profile-motto">「{{ siteConfig.quote }}」</p>
@@ -488,7 +738,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
-              <h2 class="section-title">{{ savedOnly ? '我的收藏' : filtering ? '筛选结果' : '全部文章' }}</h2>
+              <div class="posts-heading">
+                <p class="section-kicker">文字存档 · 从新到旧</p>
+                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
+              </div>
+              <button v-if="selectedCollection" class="saved-filter collection-back" type="button" @click="returnToCollectionIndex">返回专栏与系列</button>
               <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
                 title="只看本机收藏的文章" @click="savedOnly = !savedOnly">
                 <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8"
@@ -498,19 +752,22 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 只看收藏
               </button>
               <span class="posts-count" aria-live="polite" aria-atomic="true">
-                {{ filteredPosts.length }}{{ moreResults ? '+' : '' }} 篇
+                当前显示 {{ filteredPosts.length }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
+                <template v-if="selectedCollection">· {{ selectedCollection }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <button
-                  v-if="activeTag || search"
+                  v-if="activeTag || search || selectedCollection"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''"
+                  @click="activeTag = ''; search = ''; selectedCollection = ''"
                 >
                   清除筛选
                 </button>
               </span>
             </header>
+            <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
+            <p v-if="searchTooLong" class="discovery-note" role="status">关键词最多 80 字，请缩短后再搜索；超长关键词不会匹配或高亮。</p>
             <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
 
             <div v-if="loading" class="post-list" aria-hidden="true">
@@ -524,21 +781,23 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <p>{{ errorText }}</p>
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
-            <p v-else-if="filteredPosts.length === 0 && (filtering || savedOnly) && moreResults" class="state" role="status">
-              {{ loadingMore ? '正在搜索更多文章…' : '还没有在已加载的文章中找到结果。' }}
-            </p>
-            <EmptyState
-              v-else-if="filteredPosts.length === 0"
-              :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '没有找到匹配的文章' : savedOnly ? '收藏的文章目前没有公开内容' : '这里还没有公开的文章'"
-            />
+            <div v-else-if="filteredPosts.length === 0" class="state">
+              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
+              <p v-if="filtering">试试更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
+              <p v-else-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
+              <p v-else-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
+              <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
+              <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
+              <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
+            </div>
             <ul v-else ref="postList" class="post-list">
               <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
                 class="post-card spotlight" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
                   <div class="post-title-row">
-                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`">{{ post.title }}</RouterLink></h3>
+                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`"><BlogSearchHighlight :text="post.title" :query="search" /></RouterLink></h3>
                     <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" @toggle="toggleCardBookmark(post.slug)" />
                   </div>
-                  <p v-if="post.summary" class="post-summary">{{ post.summary }}</p>
+                  <p v-if="post.summary" class="post-summary"><BlogSearchHighlight :text="post.summary" :query="search" /></p>
                   <p class="post-meta">
                     <span class="post-author">{{ authorName(post.author) }}</span>
                     <template v-if="formatDate(post.created_at)">
@@ -556,7 +815,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-if="loadMoreError && moreResults" class="state" role="alert">{{ loadMoreError }}</p>
             <div v-if="!loading && !errorText && moreResults" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? (filtering || savedOnly ? '搜索中…' : '加载中…') : loadMoreError ? '重试加载' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
+                {{ loadingMore ? (filtering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
               </button>
             </div>
           </section>
@@ -607,6 +866,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 <style scoped>
 .blog-page {
+  color: var(--text-normal);
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -651,18 +911,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   flex-shrink: 0;
 }
 
-.brand-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+.brand-avatar,
+.profile-avatar {
   object-fit: cover;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
 }
+.brand-avatar { width: 44px; height: 44px; border-radius: 12px; }
 
 .brand-name {
   font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 21px;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 
 .search-field {
@@ -684,7 +943,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   box-shadow:
     inset 0 2px 5px rgba(2, 6, 23, 0.35),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 
 .search::placeholder {
@@ -692,7 +951,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .search:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
   border-color: var(--accent);
   box-shadow:
     inset 0 2px 5px rgba(2, 6, 23, 0.35),
@@ -744,7 +1004,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .icon-btn.is-active,
 .icon-btn[aria-expanded='true'] {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 
 .filter-toggle {
@@ -757,7 +1017,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .icon-btn:hover,
   .search-clear:hover {
     background: var(--glass-hover);
-    color: var(--text-strong);
+    color: var(--blog-ink-strong);
   }
 }
 
@@ -810,7 +1070,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .side-link:hover {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 
 .side-notice {
@@ -820,12 +1080,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   border: 1px solid rgba(129, 140, 248, 0.22);
 }
 
-.notice-text {
-  margin-top: 6px;
+.notice-text,
+.now-text {
   font-size: 13px;
-  color: var(--text-normal);
   line-height: 1.7;
 }
+.notice-text { margin-top: 6px; }
+.now-text { margin-top: 8px; }
 
 .side-section {
   display: grid;
@@ -834,22 +1095,26 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.side-title {
+.side-title,
+.side-empty,
+.stat-label {
   font-size: 12.5px;
-  font-weight: 600;
   color: var(--text-dim);
-  letter-spacing: 0;
 }
+.side-title { font-weight: 600; letter-spacing: 0; }
 
-.side-empty {
-  font-size: 12.5px;
-  color: var(--text-dim);
-}
+.history-list { list-style: none; display: grid; gap: 4px; }
+.history-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.history-term { flex: 1; min-width: 0; text-align: start; min-height: 44px; overflow-wrap: anywhere; }
+.history-term.is-history-focused { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.history-row .clear-btn { min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.history-row .clear-btn { flex-shrink: 0; }
 
 .tag-count {
   margin-inline-start: 4px;
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--blog-ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -857,6 +1122,26 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.collection-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collection-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .tag-chip {
@@ -878,9 +1163,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .tag-chip.is-active {
-  background: rgba(129, 140, 248, 0.2);
-  border-color: rgba(129, 140, 248, 0.4);
-  color: var(--text-strong);
+  background: color-mix(in srgb, var(--blog-accent) 20%, transparent);
+  border-color: var(--blog-accent);
+  color: var(--blog-ink-strong);
 }
 
 .side-now {
@@ -888,13 +1173,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: auto;
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.now-text {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-normal);
-  line-height: 1.7;
 }
 
 /* ---------- 主区卡片 ---------- */
@@ -908,17 +1186,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 22px 26px;
   flex-wrap: wrap;
 }
 
-.profile-avatar {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  object-fit: cover;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
-}
+.profile-avatar { width: 64px; height: 64px; border-radius: 16px; }
 
 .profile-text {
   flex: 1;
@@ -928,7 +1199,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-name {
   font-size: 21px;
   font-weight: 700;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 
 .profile-motto {
@@ -942,11 +1213,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 /* ---------- 统计 ---------- */
-.stats {
-  padding: 20px 22px;
+.stats,
+.info {
   display: grid;
   gap: 14px;
 }
+.stats { padding: 20px 22px; }
 
 .stats-grid {
   display: grid;
@@ -954,26 +1226,22 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 12px;
 }
 
-.stat-cell {
+.stat-cell,
+.info-cell {
   display: grid;
-  justify-items: center;
   gap: 4px;
-  padding: 18px 14px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+.stat-cell { justify-items: center; padding: 18px 14px; }
+.info-cell { padding: 14px 18px; }
 
 .stat-num {
   font-size: 28px;
   font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
-}
-
-.stat-label {
-  font-size: 12.5px;
-  color: var(--text-dim);
 }
 
 /* ---------- 站点信息 / 历程 ---------- */
@@ -984,25 +1252,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   letter-spacing: 0;
 }
 
-.info {
-  padding: 22px 26px;
-  display: grid;
-  gap: 14px;
-}
+.profile,
+.info,
+.posts { padding: 22px 26px; }
 
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
-}
-
-.info-cell {
-  padding: 14px 18px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: grid;
-  gap: 4px;
 }
 
 .info-label {
@@ -1013,16 +1270,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .info-value {
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
   font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 文章列表 ---------- */
-.posts {
-  padding: 22px 26px;
-  display: grid;
-  gap: 16px;
-}
+.posts { display: grid; gap: 16px; }
 
 .posts-header {
   display: flex;
@@ -1030,6 +1283,27 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--blog-line);
+}
+
+.posts-heading { display: grid; gap: 4px; }
+.section-kicker {
+  color: var(--blog-ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.posts-header .section-title {
+  color: var(--blog-ink-strong);
+  font-size: clamp(19px, 2.2vw, 24px);
+  line-height: 1.25;
+}
+.discovery-note {
+  margin-top: -8px;
+  color: var(--blog-ink-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .posts-count {
@@ -1055,10 +1329,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 13px;
   cursor: pointer;
 }
+.collection-back { margin-right: 0; }
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
 }
 .saved-filter:focus-visible { outline: 2px solid currentColor; }
 @media (hover: hover) {
@@ -1081,6 +1356,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .clear-btn {
+  min-width: 44px;
   min-height: 44px;
   padding: 6px 4px;
   border: none;
@@ -1093,6 +1369,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .clear-btn:hover {
   text-decoration: underline;
 }
+
+.brand:focus-visible, .side-link:focus-visible, .tag-chip:focus-visible,
+.clear-btn:focus-visible, .btn.ghost:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+.filter-close { justify-self: start; }
 
 .state {
   display: grid;
@@ -1111,20 +1394,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-card {
+  position: relative;
+  isolation: isolate;
   display: block;
-  padding: 18px 22px;
+  padding: var(--blog-space-5);
   border-radius: var(--radius-chip);
-  /* A restrained dark veil keeps white metadata legible over the daytime video
-     without turning the whole blog shell into opaque cards. */
+  /* A restrained dark veil keeps metadata legible over the moving backdrop. */
   background: rgba(8, 14, 32, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  transition:
-    background 0.25s var(--ease-spring),
-    transform 0.25s var(--ease-spring),
-    box-shadow 0.25s;
+  border: 1px solid var(--blog-line);
+  transition: background 0.25s var(--ease-spring);
 }
 
-.post-card { position: relative; isolation: isolate; }
 /* 整卡阅读热区在标签下方；标题链接和标签各自接受键盘焦点。 */
 .read-post::after {
   content: '';
@@ -1161,9 +1441,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-title {
-  font-size: 17px;
+  font-size: clamp(17px, 1.65vw, 20px);
   font-weight: 700;
-  color: var(--text-strong);
+  line-height: 1.45;
+  color: var(--blog-ink-strong);
   text-shadow: 0 1px 12px rgba(4, 10, 26, 0.38);
 }
 
@@ -1178,14 +1459,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-summary {
-  margin-top: 6px;
-  font-size: 13.5px;
-  color: var(--text-normal);
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--blog-ink);
   text-shadow: 0 1px 10px rgba(4, 10, 26, 0.34);
 }
 
 .post-author {
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
   font-weight: 600;
 }
 
@@ -1220,12 +1502,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .btn.ghost:hover:not(:disabled) {
   background: var(--glass-hover);
-  color: var(--text-strong);
+  color: var(--blog-ink-strong);
   transform: translateY(-1px);
-}
-
-.meta-dot {
-  color: var(--text-dim);
 }
 
 /* ---------- 移动端 ---------- */
@@ -1316,10 +1594,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     line-height: 1.65;
   }
 
-  .stats-grid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
-  }
+  .stats-grid { gap: 10px; }
 }
 
 @media (max-width: 520px) {
@@ -1339,10 +1614,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     padding-right: 18px;
   }
 
-  .profile-socials {
-    width: 100%;
-    justify-content: flex-start;
-  }
+  .profile-socials { width: 100%; }
 
   .stats-grid {
     gap: 7px;
@@ -1360,10 +1632,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     grid-template-columns: 1fr;
   }
 
-  .post-meta {
-    flex-wrap: wrap;
-    row-gap: 3px;
-  }
+  .post-meta { row-gap: 3px; }
 
   .post-card {
     padding: 16px;

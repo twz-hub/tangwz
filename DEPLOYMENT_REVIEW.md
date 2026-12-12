@@ -1,3 +1,10 @@
+# 2026-12-12 Production Verification (No Release)
+
+- Live Cloudflare queries supersede the older version record below: canonical/latest production Pages is `70e61fc7-8357-45cf-b2ee-75f06a4a5756`, created 2026-12-08 21:25:28 Asia/Shanghai, source marker `73d7501292a34af9013f0f366a6d7e94423c56bd`, `commitDirty=true`. Worker deployment `374372fa-b54a-4703-a7fd-8d48f2c8eeb2` serves version `634ff59e-3c5a-446f-835b-c5215167fbb0` at 100%.
+- GitHub main is `c89c953`; the Pages project has no GitHub source integration (`source=null`, `ad_hoc` trigger). Formal-domain and fixed-deployment HTML module references match, and all 50 discovered JS/CSS hashes match. HTML bytes differ and no matching Dec8 sealed artifact was found, so this does not prove exact source-to-artifact equivalence.
+- HTTP checks: 193 passing assertions, six failures corresponding to Worker sitemap HEAD 404 and inconsistent `/api/status` cache policy, one unavailable real published-article case. Bare-domain 301 preserves path/query. Ego targeted production routes, three-size Nest/readers/station/atlas and cleanup passed within the documented scope; mobile memories emitted Report-Only CSP events. GitHub browser CI separately failed with 70 passed/26 failed.
+- No release, build, migration, production content write, Cloudflare configuration change, commit or push occurred in this verification. Details and limitations: [`docs/PRODUCTION_VERIFICATION_2026-12-12.md`](docs/PRODUCTION_VERIFICATION_2026-12-12.md); evidence `output/production-verification-20261212/`. Existing rollback and backup entries below remain historical records.
+
 # 2026-12-06 Pages Release: Pink Couple-Space Heart
 
 - Production Pages deployment `d53ee61f-e382-42ae-9f89-385e95903201`, project `tangwz`, branch `main`, source `97d033f`. Previous production rollback target: `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`.

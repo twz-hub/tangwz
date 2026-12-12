@@ -4,3 +4,7 @@ export { default as TravelStoryPlayer } from './TravelStoryPlayer.vue'
 export { default as TravelRouteAnimator } from './TravelRouteAnimator.vue'
 export { default as TravelPhotoWall } from './TravelPhotoWall.vue'
 export { default as TravelFootprintStats } from './TravelFootprintStats.vue'
+export { default as TravelRouteAtlas } from '../TravelRouteAtlas.vue'
+export { default as TravelEditorStyles } from '../TravelEditorStyles.vue'
+export { default as TravelBudgetCalc } from '../TravelBudgetCalc.vue'
+
