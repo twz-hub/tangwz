@@ -36,6 +36,10 @@ const paragraphPanel = shallowRef<Component>()
 const paragraphPanelOpen = ref(false)
 const paragraphPanelLoading = ref(false)
 const paragraphPanelError = ref('')
+const readAloudPanel = shallowRef<Component>()
+const readAloudOpen = ref(false)
+const readAloudLoading = ref(false)
+const readAloudError = ref('')
 async function openParagraphNotes(): Promise<void> {
   if (!post.value || paragraphPanelLoading.value || disposed) return
   const id = loadId
@@ -50,6 +54,22 @@ async function openParagraphNotes(): Promise<void> {
     if (!disposed && id === loadId) paragraphPanelError.value = '摘录工具加载失败，请重试。'
   } finally {
     if (!disposed && id === loadId) paragraphPanelLoading.value = false
+  }
+}
+async function openReadAloud(): Promise<void> {
+  if (!post.value || readAloudLoading.value || disposed) return
+  const id = loadId
+  readAloudError.value = ''
+  readAloudLoading.value = true
+  try {
+    const component = readAloudPanel.value ?? (await import('@/components/BlogReadAloud.vue')).default
+    if (disposed || id !== loadId) return
+    readAloudPanel.value = component
+    readAloudOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) readAloudError.value = '朗读工具加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) readAloudLoading.value = false
   }
 }
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
@@ -169,6 +189,9 @@ async function loadPost(slug: string): Promise<void> {
   paragraphPanelOpen.value = false
   paragraphPanelLoading.value = false
   paragraphPanelError.value = ''
+  readAloudOpen.value = false
+  readAloudLoading.value = false
+  readAloudError.value = ''
   flushReadingMemory()
   cancelReadingRestore()
   readingTracking = false
@@ -651,6 +674,13 @@ const readMinutes = computed(() => {
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
         <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
+        <div class="read-aloud-entry">
+          <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
+            {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
+          </button>
+          <p v-if="readAloudError" role="status">{{ readAloudError }}</p>
+        </div>
+        <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
         <aside class="reading-memory" aria-label="本机阅读进度">
           <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
           <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
@@ -783,7 +813,8 @@ const readMinutes = computed(() => {
 .markdown :deep(p.has-local-quote) { box-shadow: -3px 0 var(--accent-soft); }
 .markdown :deep(p[data-paragraph]:focus-visible) { outline: 2px solid var(--accent-soft); outline-offset: 4px; }
 .markdown :deep(::highlight(blog-paragraph-quotes)) { background: #f4d87a; color: #172033; }
-.paragraph-tools { margin-top: 12px; font-size: .85rem; color: var(--blog-ink-muted); }
+.paragraph-tools,.read-aloud-entry { margin-top: 12px; font-size: .85rem; color: var(--blog-ink-muted); }
+@media print { .read-aloud-entry { display: none; } }
 .markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
 .markdown :deep(li + li) { margin-top: .35em; }
 .markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }

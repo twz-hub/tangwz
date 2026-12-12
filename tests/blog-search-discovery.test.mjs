@@ -1,3 +1,4 @@
+import * as blogCollections from '../src/lib/blog-collections.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -58,6 +59,7 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
       takeBlogBrowseSnapshot: () => restored ? { listPath: '/blog', posts: initial, nextOffset: restoreOffset, hasMore: true } : undefined,
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-collections': blogCollections,
     '@/lib/api': { fetchPosts: (limit, offset, signal) => { calls.push({ limit, offset, signal }); return fetchPosts(limit, offset, signal) } },
   }
   const module = { exports: {} }

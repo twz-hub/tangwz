@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useId, watch, type Component } from 'vue'
 import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
@@ -18,6 +18,28 @@ const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
+const footprintsId = useId()
+const footprintsOpen = ref(false)
+const footprintsLoading = ref(false)
+const footprintsError = ref(false)
+const footprintsComponent = shallowRef<Component>()
+let homeDisposed = false
+// 足迹代码仅由显式打开加载；不进入 Home 的冷启动静态依赖闭包。
+async function toggleFootprints(): Promise<void> {
+  footprintsOpen.value = !footprintsOpen.value
+  if (!footprintsOpen.value || footprintsComponent.value || footprintsLoading.value) return
+  footprintsLoading.value = true
+  footprintsError.value = false
+  try {
+    const component = await import('@/components/HomeFootprints.vue')
+    if (!homeDisposed) footprintsComponent.value = component.default
+  } catch {
+    if (!homeDisposed) footprintsError.value = true
+  } finally {
+    if (!homeDisposed) footprintsLoading.value = false
+  }
+}
+watch(minimal, value => { if (value) footprintsOpen.value = false }, { flush: 'sync' })
 const profiles = [
   { key: 'tangwz', name: resolveProfile('tangwz').name },
   { key: 'lixq', name: resolveProfile('lixq').name },
@@ -138,6 +160,7 @@ async function toggleLayout(): Promise<void> {
 }
 
 onUnmounted(() => {
+  homeDisposed = true
   latestRequestRevision += 1
   latestController?.abort()
   layoutRevision += 1
@@ -262,6 +285,25 @@ onUnmounted(() => {
             :posts="latestPosts"
             :posts-status="latestStatus"
           />
+          <section v-if="!minimal" class="home-footprints-host enter" style="--d: 0.16s" aria-live="polite">
+            <button
+              type="button"
+              class="footprints-open"
+              :aria-expanded="footprintsOpen"
+              :aria-controls="footprintsId"
+              @click="toggleFootprints"
+            >{{ footprintsOpen ? '隐藏本机足迹' : '查看本机足迹（可选）' }}</button>
+            <div v-if="footprintsOpen" :id="footprintsId">
+            <p v-if="footprintsLoading" class="footprints-loader" role="status">正在打开本机足迹说明…</p>
+            <p v-else-if="footprintsError" class="footprints-loader" role="alert">本机足迹暂时无法打开；没有读取或写入任何数据。</p>
+            <component
+              :is="footprintsComponent"
+              v-else-if="footprintsOpen && footprintsComponent"
+              :active="!minimal && !changingProfile"
+              :profile-key="profileKey"
+            />
+            </div>
+          </section>
           <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
             <header class="journeys-header">
               <p class="latest-eyebrow">留给两个人的空间</p>
@@ -364,6 +406,7 @@ onUnmounted(() => {
 }
 
 .home-latest,
+.home-footprints-host,
 .home-journeys {
   grid-column: 1 / -1;
   contain: layout style;
@@ -438,6 +481,10 @@ onUnmounted(() => {
 .latest-scope { flex: 1 1 250px; margin: 0; }
 
 .latest-content,.journey-links { margin-top: var(--home-space-3); }
+.footprints-open { min-height: 44px; padding: 8px 14px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-muted); font: inherit; font-size: var(--home-size-meta); cursor: pointer; }
+.footprints-open:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.footprints-open:active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) { .footprints-open:hover { color: var(--home-accent-soft); } }
 .journey-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-5); }
 .journey-link { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: var(--home-space-3); min-width: 0; min-height: 76px; padding: var(--home-space-3) var(--home-space-4); border: 1px solid var(--home-ink-line); border-radius: 12px; color: var(--home-ink); transition: border-color 0.2s, transform 0.25s var(--ease-spring); }
 .journey-link > svg { flex: 0 0 auto; color: var(--home-ink-strong); }

@@ -23,6 +23,7 @@ import {
   trackBlogBrowseNavigation,
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
+import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
 
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
@@ -38,7 +39,7 @@ function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined)
 }
 
 const restoreFilters = restored && (route.fullPath === restored.listPath
-  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query)))
+  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query) && !('collection' in route.query)))
 const posts = shallowRef<PostSummary[]>(restored?.posts ?? [])
 const loading = ref(!restored)
 const loadingMore = ref(false)
@@ -48,6 +49,10 @@ const errorText = ref('')
 const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.query.q))
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
 const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
+const collectionQuery = restoreFilters && restored.listPath
+  ? router.resolve(restored.listPath).query.collection
+  : route.query.collection
+const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
 const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
 const savedToggle = ref<HTMLButtonElement>()
 const postList = ref<HTMLUListElement>()
@@ -192,6 +197,7 @@ function submitSearch(event: KeyboardEvent): void {
 function resetFilters(): void {
   search.value = ''
   activeTag.value = ''
+  selectedCollection.value = ''
   savedOnly.value = false
   searchInput.value?.focus()
 }
@@ -200,9 +206,10 @@ const filterToggle = ref<HTMLButtonElement>()
 const filterHost = ref<HTMLElement>()
 const sidebar = ref<HTMLElement>()
 const resultsHeader = ref<HTMLElement>()
+const collectionSection = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
-const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value))
+const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value))
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
   const loaded = new Set(posts.value.map(post => post.slug))
@@ -215,17 +222,18 @@ const paginationLimitReached = computed(() => hasMore.value && nextOffset.value 
 const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || missingSavedSlugs.value.length > 0))
 const shouldSearchMore = computed(() => savedOnly.value ? missingSavedSlugs.value.length > 0 : filtering.value)
 const DISCOVERY_PAGE_LIMIT = 3
+const COLLECTION_DISPLAY_LIMIT = 12
 const discoveryScope = computed(() => {
   if (loading.value || errorText.value) return ''
   const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
   const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
   if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (missingSavedSlugs.value.length > 0 && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
-  return `${range}。${limitNote || (filtering.value ? '搜索仅匹配已加载文章的标题、摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索和标签发现内容。')}`
+  return `${range}。${limitNote || (filtering.value ? '搜索、标签与专栏/系列均只匹配已加载摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索、标签与专栏/系列发现内容。')}`
 })
 const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
-let syncingQuery: { q: string; tag: string; saved: string } | undefined
+let syncingQuery: { q: string; tag: string; saved: string; collection: string } | undefined
 const requests = new AbortController()
 
 function cancelQueryTimer(): void {
@@ -236,12 +244,13 @@ function cancelQueryTimer(): void {
 async function syncQuery(): Promise<void> {
   cancelQueryTimer()
   if (disposed || route.name !== 'blog') return
-  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '' }
-  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)) return
+  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '', collection: selectedCollection.value }
+  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)
+      && next.collection === queryText(route.query.collection)) return
   syncingQuery = next
   try {
     await router.replace({
-      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined },
+      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined, collection: next.collection || undefined },
       hash: route.hash,
     })
   } catch {
@@ -256,16 +265,18 @@ function scheduleQuery(): void {
   queryTimer = setTimeout(() => void syncQuery(), 180)
 }
 
-watch(() => [route.query.q, route.query.tag, route.query.saved], () => {
+watch(() => [route.query.q, route.query.tag, route.query.saved, route.query.collection], () => {
   if (route.name !== 'blog') return
   const q = queryText(route.query.q)
   const tag = queryText(route.query.tag)
   const saved = queryText(route.query.saved)
-  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved) return
+  const collection = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
+  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved && syncingQuery.collection === collection) return
   cancelQueryTimer()
   search.value = q
   activeTag.value = tag
   savedOnly.value = saved === '1'
+  selectedCollection.value = collection
 })
 
 function clearSearch(): void {
@@ -287,8 +298,8 @@ function toggleMobileFilters(): void {
     const panel = sidebar.value
     if (!panel || !filtersOpen.value) return
     panel.scrollTop = 0
-    const target = panel.querySelector<HTMLElement>('.tag-chip.is-active')
-      ?? panel.querySelector<HTMLElement>('.tag-chip, .side-link')
+    const target = panel.querySelector<HTMLElement>('.tag-chip.is-active, [data-collection-option][aria-pressed="true"]')
+      ?? panel.querySelector<HTMLElement>('[data-collection-option], .tag-chip, .side-link')
     if (target) panel.scrollTop = Math.max(0, target.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 8)
     target?.focus({ preventScroll: true })
   })
@@ -403,6 +414,10 @@ watch(activeTag, () => {
   scheduleQuery()
   if (activeTag.value) void loadMore()
 })
+watch(selectedCollection, () => {
+  scheduleQuery()
+  if (selectedCollection.value) void loadMore()
+})
 watch(savedOnly, () => {
   void syncQuery()
   if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
@@ -442,36 +457,65 @@ const allTags = computed(() => {
     .sort((a, b) => b.count - a.count)
 })
 
+const collectionGroups = computed(() => extractBlogCollections(posts.value))
+const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
+const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
+const selectedCollectionInfo = computed(() => {
+  if (!selectedCollection.value) return null
+  return collectionGroups.value.find(group => group.tag === selectedCollection.value)
+    ?? parseBlogCollectionTag(selectedCollection.value)
+})
+
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
+  const collection = selectedCollection.value
   const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
-  if (!keyword && !tag) return source
+  if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
     let entry = searchIndex.get(post)
     if (!entry) {
       entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
       searchIndex.set(post, entry)
     }
-    return (!tag || entry.tags.includes(tag)) && (!keyword || entry.fields.some((field) => field.includes(keyword)))
+    return (!tag || entry.tags.includes(tag)) && (!collection || entry.tags.includes(collection))
+      && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
 
+function finishMobileFilterSelection(): void {
+  if (!mobileLayout.value) return
+  closeMobileFilters(true)
+  void nextTick(() => {
+    const header = resultsHeader.value
+    const toolbar = filterToggle.value?.closest('header')
+    if (header && toolbar && header.getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
+      header.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }
+  })
+}
+
 function toggleTag(name: string): void {
   activeTag.value = activeTag.value === name ? '' : name
-  if (mobileLayout.value) {
-    closeMobileFilters(true)
-    void nextTick(() => {
-      const header = resultsHeader.value
-      const toolbar = filterToggle.value?.closest('header')
-      if (header && toolbar && header.getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
-        header.scrollIntoView({ block: 'start', behavior: 'instant' })
-      }
-    })
-  }
+  finishMobileFilterSelection()
+}
+
+function selectCollection(tag: string): void {
+  selectedCollection.value = selectedCollection.value === tag ? '' : tag
+  finishMobileFilterSelection()
+}
+
+function returnToCollectionIndex(): void {
+  selectedCollection.value = ''
+  if (mobileLayout.value) filtersOpen.value = true
+  void nextTick(() => {
+    const target = collectionSection.value?.querySelector<HTMLButtonElement>('[data-collection-option]')
+    if (target) target.focus({ preventScroll: true })
+    else filterToggle.value?.focus({ preventScroll: true })
+  })
 }
 
 function formatDate(ts: number | null | undefined): string {
@@ -621,6 +665,30 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               </button>
             </div>
           </section>
+          <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
+            <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
+            <p class="side-empty">
+              {{ hasMore ? `仅统计已加载的 ${posts.length} 篇；加载更多后分组和篇数可能变化。` : `统计已加载全部 ${posts.length} 篇公开文章。` }}
+              <template v-if="collectionGroupsTruncated">按文章摘要中的首见顺序展示前 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template>
+            </p>
+            <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
+            <ul v-else class="collection-list">
+              <li v-for="collection in visibleCollectionGroups" :key="collection.key">
+                <button
+                  class="tag-chip collection-chip"
+                  :class="{ 'is-active': selectedCollection === collection.tag }"
+                  :aria-pressed="selectedCollection === collection.tag"
+                  :aria-label="`${collection.kindLabel}：${collection.name}，已加载 ${collection.count} 篇`"
+                  data-collection-option
+                  type="button"
+                  @click="selectCollection(collection.tag)"
+                >
+                  <span>{{ collection.kindLabel }} · {{ collection.name }}</span>
+                  <span class="tag-count">{{ collection.count }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
           <nav class="side-nav" aria-label="博客导航">
             <RouterLink class="side-link" to="/tangwz">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
@@ -672,8 +740,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <header ref="resultsHeader" class="posts-header">
               <div class="posts-heading">
                 <p class="section-kicker">文字存档 · 从新到旧</p>
-                <h2 class="section-title">{{ savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
+                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
               </div>
+              <button v-if="selectedCollection" class="saved-filter collection-back" type="button" @click="returnToCollectionIndex">返回专栏与系列</button>
               <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
                 title="只看本机收藏的文章" @click="savedOnly = !savedOnly">
                 <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8"
@@ -685,12 +754,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <span class="posts-count" aria-live="polite" aria-atomic="true">
                 当前显示 {{ filteredPosts.length }} 篇
                 <template v-if="activeTag">· {{ activeTag }}</template>
+                <template v-if="selectedCollection">· {{ selectedCollection }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <button
-                  v-if="activeTag || search"
+                  v-if="activeTag || search || selectedCollection"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''"
+                  @click="activeTag = ''; search = ''; selectedCollection = ''"
                 >
                   清除筛选
                 </button>
@@ -1054,6 +1124,26 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
+.collection-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collection-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
 .tag-chip {
   min-height: 44px;
   padding: 4px 12px;
@@ -1239,6 +1329,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: 13px;
   cursor: pointer;
 }
+.collection-back { margin-right: 0; }
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);

@@ -1,3 +1,4 @@
+import * as blogCollections from '../src/lib/blog-collections.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -37,6 +38,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async next => { route.query = next.query }, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-collections': blogCollections,
     '@/lib/api': { fetchPosts: async (_limit, offset) => { calls.push(offset); return { posts: [{ slug: `page-${offset}`, title: 'Alpha', summary: '', tags: '' }], hasMore: true } } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
