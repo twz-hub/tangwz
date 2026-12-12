@@ -82,6 +82,15 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第二十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长七期：复用既有下一阶段去重条件，显示已满足/余下数量；玩耍任选、体验次序不限，不新增进度。成长35/35通过。
+- [x] 天气七期：只读候选目录说明面板资格与确认边界；隐藏/IME清除预演，恢复资格不自动选择/应用，不改变真实时钟、猫作息、庭院或窗光。天气28/28通过。
+- [x] 装饰七期：安全布局目录复用原采用清单说明候选条件，查看不预演/采用，收起/未解锁墙饰不受影响；IME开始清除旧预演，结束后须重新可信选择。装饰13/13通过。
+- [x] 合并聚焦76/76、相邻回归19/19通过；独立只读审查无新增阻塞、独立聚焦76/76通过。首轮73/76的天气旧断言/生命周期事件失败日志保留为 `focused.log`，修正后最终日志 `focused-final.log`。三组件CSS及受保护TODO不变，自定义renderer不代表浏览器验收。
+- [x] 最终串行 `npm run check` 退出0：Node1044/1044、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。早先中断轮退出143不计通过，源哈希复核一致。证据 `output/nest-twentyfourth-performance/check-final.log`。
+- [x] 最终构建后重测 `output/nest-twentyfourth-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,190/9,041 B、Nest闭包322,449/19,788 B、Nest chunk47,929 B、Three155,078 B；未精确重建第二十三块HEAD基线，不作变化归因，gzip非线上/GPU/FPS验收。
+- [ ] Ego/浏览器/实体设备待验；不增加CSS/路由/scene资源/网络/存储schema/进度。生产与受保护TODO红线不变；仓库文档推前完成，最终SHA仅更新外部STATUS。
+
 ### 第二十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动九期：所选卡片显示面板不可请求原因；仅说明本面板资格，不推断场景可用或完成；定向25/25通过。
 - [x] 节日七期：只读主题目录对照各候选应用条件，查看不创建预演或提交应用；定向30/30通过。

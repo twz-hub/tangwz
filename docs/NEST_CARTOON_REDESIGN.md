@@ -114,6 +114,16 @@
 - 合并聚焦82/82（互动25、节日30、成就27）、相邻Nest生命周期/输入/成就回归59/59通过；独立只读审查未发现新增阻塞，冻结后独立聚焦75/75（互动25、节日guide23、成就27）通过。三组件CSS与受保护TODO不变。串行完整 `npm run check` 退出0：Node1038/1038、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源完整性与既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告，源哈希复核不变。日志 `output/nest-twentythird-performance/check-final.log`。不增CSS/路由/场景资源/网络/存储schema/进度，父级setter和生命周期守卫不变。
 - 构建测量 `output/nest-twentythird-performance/summary-final.json`：Pages97/100，首包JS/CSS gzip67,197/9,041 B，Nest闭包321,791/19,789 B、Nest chunk47,265 B、Three155,078 B。无精确第二十二块HEAD重建基线，不作差值归因；gzip非线上/GPU/FPS。未做Ego/浏览器/实体设备验收，未部署或操作生产；仓库记录推前完成，推后SHA仅更新外部STATUS。
 
+## 第二十四块成长七期、天气七期与装饰七期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 成长复用原下一阶段条件分组，显示已满足和余下的去重条件数量；玩耍任选一项、次序不限，全部完成后只读提示，不新增记账。35/35覆盖32种访问状态、三种玩耍路线次序及响应式/非法输入。
+- 天气候选只读目录说明面板资格与可信确认边界，候选与当前不同不等于已预演或可应用；隐藏/IME清除预演，恢复不重放。不改变真实场景时钟、猫作息、庭院或窗光采样。两文件28/28通过。
+- 装饰安全布局目录复用原清单说明候选采用条件，查看不建立预演/采用；未解锁/收起墙饰不被自动解锁或摆放。修复IME期间陈旧预演：compositionstart立即清除，结束后须重新可信选择。13/13通过，覆盖1,296种纯函数组合及432种响应式状态。
+- 合并聚焦76/76、相邻19/19通过；独立只读审查无新增阻塞、独立聚焦76/76通过。首轮73/76天气旧断言/生命周期事件失败日志 `focused.log` 保留，修正后 `focused-final.log` 全过。三组件CSS与受保护TODO未改；不新增进度/schema/存储/网络/场景资源/路由，不改变原父级setter和真实完成语义。
+- 最终串行完整 `npm run check` 退出0：Node1044/1044、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。早先中断轮退出143不计通过。源哈希冻结复核一致，日志 `output/nest-twentyfourth-performance/check-final.log`。
+- 最终构建完成后重测 `output/nest-twentyfourth-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,190/9,041 B、Nest静态闭包322,449/19,788 B、Nest chunk47,929 B、Three155,078 B。未精确重建第二十三块HEAD基线，不作变化归因；Node gzip非线上传输/GPU/FPS，自定义renderer非浏览器验收。
+- Ego/浏览器/实体设备仍待验；无部署或生产操作。仓库文档在单次双端推送前完成，推后仅外部STATUS记录最终SHA。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

@@ -155,10 +155,13 @@ test('native preselection disclosure lists all authored modes against current pa
     for (const [index, row] of rows.entries()) {
       const option = weather.OFFLINE_WEATHER_PREVIEW_GUIDE[index]
       const comparison = weather.offlineWeatherPreviewComparison(guide.mode, option.mode)
-      const application = weather.offlineWeatherPreviewApplication(guide.mode, option.mode, false)
+      const application = weather.offlineWeatherPreviewApplication(guide.mode, option.mode, false, {
+        available: true, unavailableReason: '',
+      })
       assert.ok(component.text(row).includes(option.description))
       assert.equal(component.text(row).includes('（当前）'), !comparison.changed)
       assert.equal(row.props['data-weather-catalog-changed'], comparison.changed)
+      assert.equal(row.props['data-weather-catalog-eligible'], true)
       assert.ok(component.text(row).includes(`当前 → 候选：${guide.label} → ${option.label}`))
       assert.match(component.text(row), comparison.changed ? /模式不同.*尚未选择或预演/ : /模式未改变，无需应用/)
       const effects = row.children.find(child => child.type === 'ul').children.filter(child => child.type === 'li')
@@ -167,6 +170,8 @@ test('native preselection disclosure lists all authored modes against current pa
       const conditions = row.children.filter(child => child.type === 'ul')[1].children.filter(child => child.type === 'li')
       assert.deepEqual(conditions.map(condition => [condition.props['data-weather-catalog-condition'], condition.props['data-satisfied'], component.text(condition)]),
         application.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))
+      assert.match(component.text(row), /不代表场景已接受/)
+      assert.match(component.text(row), comparison.changed ? /当前面板允许可信选择/ : /无需应用/)
       assert.equal(row.props.onClick, undefined)
       assert.ok(row.children.every(child => child.props.onClick === undefined))
     }
@@ -292,7 +297,7 @@ test('compiled Vue renders four modes and requires a distinct trusted second cli
   assert.match(component.text(), /天气周期采样.*不是实时天气/)
   assert.equal(component.find('data-weather-application').props.open, undefined, 'native details disclosure starts collapsed')
   assert.ok(component.find('data-weather-application').children.some(child => child.type === 'summary'))
-  assert.equal(component.find('data-weather-conditions').children.filter(child => child.type === 'li').length, 3)
+  assert.equal(component.find('data-weather-conditions').children.filter(child => child.type === 'li').length, 4)
   assert.equal(component.find('data-weather-effects').children.filter(child => child.type === 'li').length, 5)
   const disclosureKey = key('ArrowDown', { target: { closest: selector => selector.includes('summary') } })
   component.find('data-weather-preview').props.onKeydown(disclosureKey)
@@ -475,8 +480,13 @@ test('Escape cancels one pending preview, consumes paired keyup, then reaches th
 test('hiding during composition resets transient IME state and initially disabled/invisible panels reject clicks', async t => {
   const component = panel(t)
   component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+  component.preview('rain')
   component.hide()
   component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  assert.equal(component.catalogOptions().find(row => row.props['data-weather-catalog-mode'] === 'rain')
+    .props['data-weather-catalog-eligible'], true, 'resuming restores panel qualification without replaying a preview')
+  assert.equal(component.find('data-weather-comparison'), undefined)
   component.preview('rain')
   await flush()
   component.apply()

@@ -37,6 +37,7 @@ export function offlineWeatherPreviewGuide(value: unknown): OfflineWeatherPrevie
 
 export interface OfflineWeatherPreviewCatalogOption extends OfflineWeatherPreviewGuide {
   readonly changed: boolean
+  readonly panelEligible: boolean
   readonly conditions: readonly OfflineWeatherPreviewCondition[]
   readonly effects: readonly OfflineWeatherPreviewEffect[]
 }
@@ -45,7 +46,11 @@ export interface OfflineWeatherPreviewCatalogOption extends OfflineWeatherPrevie
  * Read-only current-to-candidate descriptions, not active previews. Application
  * availability is always false here: viewing the catalog cannot confirm a mode.
  */
-export function offlineWeatherPreviewCatalog(current: unknown): {
+export function offlineWeatherPreviewCatalog(
+  current: unknown,
+  panelAvailable = true,
+  unavailableReason = '隐藏、禁用、输入法组合或页面后台',
+): {
   readonly current: OfflineWeatherPreviewGuide
   readonly options: readonly OfflineWeatherPreviewCatalogOption[]
 } | null {
@@ -53,10 +58,13 @@ export function offlineWeatherPreviewCatalog(current: unknown): {
   if (!guide) return null
   const options = Object.freeze(OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => {
     const comparison = offlineWeatherPreviewComparison(guide.mode, option.mode)!
-    const application = offlineWeatherPreviewApplication(guide.mode, option.mode, false)!
+    const application = offlineWeatherPreviewApplication(guide.mode, option.mode, false, {
+      available: panelAvailable, unavailableReason,
+    })!
     return Object.freeze({
       ...option,
       changed: comparison.changed,
+      panelEligible: application.conditions.find(condition => condition.key === 'panel-eligible')!.satisfied,
       conditions: application.conditions,
       effects: application.effects,
     })
@@ -78,7 +86,7 @@ export function offlineWeatherPreviewComparison(current: unknown, proposed: unkn
 }
 
 export interface OfflineWeatherPreviewCondition {
-  readonly key: 'valid-modes' | 'different-choice' | 'available'
+  readonly key: 'valid-modes' | 'different-choice' | 'panel-eligible' | 'available'
   readonly satisfied: boolean
   readonly text: string
 }
@@ -104,6 +112,9 @@ export function offlineWeatherPreviewApplication(
   current: unknown,
   proposed: unknown,
   available: boolean,
+  panel: { readonly available: boolean; readonly unavailableReason: string } = {
+    available: available, unavailableReason: '面板不可用',
+  },
 ): OfflineWeatherPreviewApplication | null {
   const comparison = offlineWeatherPreviewComparison(current, proposed)
   if (!comparison) return null
@@ -120,9 +131,18 @@ export function offlineWeatherPreviewApplication(
       text: comparison.changed ? '拟议模式与当前不同。' : '拟议模式与当前相同，无需应用。',
     }),
     Object.freeze({
+      key: 'panel-eligible' as const,
+      satisfied: panel.available,
+      text: panel.available
+        ? '当前面板允许可信选择与单独确认；不代表场景已接受。'
+        : `当前面板因${panel.unavailableReason}暂不可选择或确认。`,
+    }),
+    Object.freeze({
       key: 'available' as const,
-      satisfied: available,
-      text: available ? '预演仍有效且可应用。' : '预演当前不可应用。',
+      satisfied: available && comparison.changed,
+      text: available && comparison.changed
+        ? '文字预演仍有效；确认仅向原父级请求切换。'
+        : '尚无有效文字预演或模式未改变，不可确认；须可信选择后再单独确认。',
     }),
   ])
   const illustration = comparison.proposed.mode === 'auto'
@@ -143,7 +163,7 @@ export function offlineWeatherPreviewApplication(
     proposed: comparison.proposed,
     conditions,
     effects,
-    canApply: comparison.changed && available,
+    canApply: conditions.every(condition => condition.satisfied),
   })
 }
 

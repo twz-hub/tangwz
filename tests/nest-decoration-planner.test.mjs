@@ -201,6 +201,89 @@ test('adoption checklist covers every catalog item and derives eligibility from 
   assert.equal(unchanged.items[0].effect, 'unchanged')
 })
 
+test('catalog adoption conditions match the existing checklist and commit guard for every state and layout pair', () => {
+  let combinations = 0
+  for (let count = 0; count <= growth.ROOM_GROWTH_INTERACTIONS.length; count++) {
+    for (let mask = 0; mask < 8; mask++) {
+      const state = Object.freeze({ version: 1,
+        interactions: Object.freeze(growth.ROOM_GROWTH_INTERACTIONS.slice(0, count)),
+        selected: Object.freeze(growth.ROOM_GROWTH_DECORATIONS.filter((_, index) => mask & (1 << index)).map(item => item.id)),
+      })
+      const snapshot = JSON.stringify(state)
+      for (const current of editor.FURNITURE_LAYOUTS) {
+        for (const disabled of [false, true]) {
+          const catalog = planner.decorationLayoutCatalog(state, current.id, disabled)
+          for (const option of catalog) {
+            const checklist = planner.decorationLayoutChecklist(state, current.id, option.id, disabled)
+            assert.deepEqual(option.conditions, checklist.conditions)
+            assert.equal(option.commitId, checklist.commitId)
+            assert.equal(option.commitId, planner.decorationLayoutCommitId(current.id, option.id, disabled))
+            assert.deepEqual(option.conditions.map(condition => [condition.id, condition.met]), [
+              ['layout', true], ['different', option.id !== current.id], ['available', !disabled],
+            ])
+            assert.equal(option.conditions.every(condition => condition.met), option.commitId !== null)
+            if (option.current) {
+              assert.equal(option.changedCount, 0)
+              assert.match(option.adoptionLabel, /这是当前布局，无需重复采用/)
+            } else {
+              assert.doesNotMatch(option.adoptionLabel, /这是当前布局|已采用/)
+              assert.match(option.adoptionLabel, disabled ? /当前不满足采用条件/ : /仍需选择预演并确认/)
+            }
+            assert.match(option.adoptionLabel, option.current ? /无需重复采用/ : /查看目录不会/)
+            combinations++
+          }
+          assert.equal(JSON.stringify(state), snapshot)
+        }
+      }
+    }
+  }
+  assert.equal(combinations, 1296, '216 state/current combinations × 2 disabled values × 3 candidates')
+})
+
+test('zero moved keepsakes do not imply the candidate layout is current or block existing adoption', () => {
+  for (const state of [growth.createRoomGrowthState(), { ...all(), selected: [] },
+    { ...growth.createRoomGrowthState(), selected: ['wall-sprig', 'wall-sprig', 'not-a-decoration'] }]) {
+    for (const current of editor.FURNITURE_LAYOUTS) {
+      for (const disabled of [false, true]) {
+        const catalog = planner.decorationLayoutCatalog(state, current.id, disabled)
+        assert.equal(catalog.filter(option => option.current).length, 1)
+        for (const option of catalog) {
+          assert.equal(option.changedCount, 0)
+          assert.equal(option.commitId, !disabled && !option.current ? option.id : null)
+          assert.ok(option.items.every(item => item.effect === 'stored' || item.effect === 'locked'))
+          if (!option.current) assert.doesNotMatch(option.adoptionLabel, /这是当前布局|已采用/)
+        }
+      }
+    }
+  }
+})
+
+test('catalog keeps invalid-current fallback, rejects illegal draft ids and returns detached adoption conditions', () => {
+  const invalid = [undefined, null, '__proto__', 'constructor', 'airy\0', '', {}, ['airy'], 0, false]
+  for (const disabled of [false, true]) {
+    for (const current of invalid) {
+      const catalog = planner.decorationLayoutCatalog(all(), current, disabled)
+      assert.deepEqual(catalog, planner.decorationLayoutCatalog(all(), 'original', disabled))
+      assert.equal(catalog[0].commitId, null)
+      assert.equal(catalog[0].current, true)
+      catalog[0].conditions[0].met = false
+      catalog[0].conditions[0].label = 'caller text'
+      catalog[0].conditions.pop()
+      catalog[1].commitId = '__proto__'
+      catalog[1].adoptionLabel = '已采用'
+      const fresh = planner.decorationLayoutCatalog(all(), current, disabled)
+      assert.deepEqual(fresh, planner.decorationLayoutCatalog(all(), 'original', disabled))
+      assert.equal(fresh[1].conditions[0].met, true)
+    }
+    for (const current of editor.FURNITURE_LAYOUTS) {
+      for (const draft of invalid) {
+        assert.equal(planner.decorationLayoutChecklist(all(), current.id, draft, disabled), null)
+        assert.equal(planner.decorationLayoutCommitId(current.id, draft, disabled), null)
+      }
+    }
+  }
+})
+
 test('planner toggle delegates live unlock guard and does not alter parent state', () => {
   const state = { ...all(), selected: [] }
   assert.equal(planner.decorationPlanToggleId(state, 'wall-sprig'), 'wall-sprig')
@@ -321,7 +404,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogNode().props.onToggle, undefined)
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
-    const expected = planner.decorationLayoutCatalog(state, props.selectedLayout)
+    const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
@@ -350,6 +433,30 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
         assert.equal(nodeText(impact), `${item.title} ${item.conditionLabel} ${item.effectLabel}${positionText}`)
         assert.equal(impact.props.onClick, undefined)
       })
+      const conditionsDetail = row.children[3]
+      assert.equal(conditionsDetail.type, 'details')
+      assert.equal(conditionsDetail.props['data-decoration-layout-conditions'], expected[index].id)
+      assert.equal(conditionsDetail.props.onToggle, undefined)
+      assert.equal(conditionsDetail.props.onClick, undefined)
+      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：采用条件（只读）`)
+      assert.equal(conditionsDetail.children[0].props.onClick, undefined)
+      assert.equal(conditionsDetail.children[0].props.onKeydown, undefined)
+      assert.equal(conditionsDetail.children[1].props['aria-label'], `${expected[index].label}的采用条件`)
+      const conditions = descendants(conditionsDetail).filter(child => child.props['data-layout-condition'] !== undefined)
+      assert.equal(conditions.length, 3)
+      conditions.forEach((condition, conditionIndex) => {
+        const item = expected[index].conditions[conditionIndex]
+        assert.equal(condition.props['data-layout-condition'], item.id)
+        assert.equal(nodeText(condition), `${item.met ? '满足' : '不满足'} ${item.label}`)
+        assert.equal(condition.children[0].props['aria-label'], item.met ? '满足' : '不满足')
+      })
+      assert.equal(conditionsDetail.children[2].text, expected[index].adoptionLabel)
+      if (!expected[index].current && !expected[index].changedCount) {
+        assert.match(nodeText(conditionsDetail), /移动数为零，不代表已采用此布局/)
+        assert.doesNotMatch(expected[index].adoptionLabel, /这是当前布局|已采用/)
+      } else {
+        assert.doesNotMatch(nodeText(conditionsDetail), /移动数为零/)
+      }
     })
     const summary = planner.decorationCurrentSummary(state, props.selectedLayout)
     assert.match(textContent(), new RegExp(`已收起 ${summary.stored} 件、未解锁 ${summary.locked} 件均不受影响`))
@@ -365,7 +472,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       .map(value => value.props['aria-pressed'])
     const beforeSelection = previewSelection()
     // Only the host's native open bit changes; there are no Vue selection/toggle handlers.
-    const disclosures = [catalogNode(), ...catalogRows().map(row => row.children[2])]
+    const disclosures = [catalogNode(), ...catalogRows().flatMap(row => [row.children[2], row.children[3]])]
     const section = allNodes().find(value => value.props['data-decoration-planner'] !== undefined)
     for (const detail of disclosures) {
       detail.props.open = !detail.props.open
@@ -387,7 +494,10 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.deepEqual(events, beforeEvents)
   }
   assert.equal(catalogNode().props.open, undefined, 'catalog is compact before any preview')
-  catalogRows().forEach(row => assert.equal(row.children[2].props.open, undefined, 'each optional impact disclosure starts closed'))
+  catalogRows().forEach(row => {
+    assert.equal(row.children[2].props.open, undefined, 'each optional impact disclosure starts closed')
+    assert.equal(row.children[3].props.open, undefined, 'each optional adoption disclosure starts closed')
+  })
   assert.ok(allNodes().indexOf(catalogNode()) < allNodes().findIndex(value => value.props['data-decoration-plan-preview']))
   await viewCatalog()
   assert.equal(applyButton().props.disabled, true)
@@ -400,19 +510,49 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/6 种，未满足/)
+  let renderedCombinations = 0
   for (const layout of editor.FURNITURE_LAYOUTS) {
     props.selectedLayout = layout.id
     for (let count = 0; count <= growth.ROOM_GROWTH_INTERACTIONS.length; count++) {
       state.interactions = growth.ROOM_GROWTH_INTERACTIONS.slice(0, count)
       for (let mask = 0; mask < 8; mask++) {
         state.selected = growth.ROOM_GROWTH_DECORATIONS.filter((_, index) => mask & (1 << index)).map(item => item.id)
-        await vue.nextTick()
-        await viewCatalog()
-        assert.equal(applyButton().props.disabled, true)
-        assert.deepEqual(events, [])
+        for (const disabled of [false, true]) {
+          props.disabled = disabled
+          await vue.nextTick()
+          await viewCatalog()
+          assert.equal(applyButton().props.disabled, true)
+          assert.deepEqual(events, [])
+          renderedCombinations++
+        }
       }
     }
   }
+  assert.equal(renderedCombinations, 432, 'all three candidates rendered in every state/current/disabled combination')
+  for (const current of ['__proto__', 'constructor', 'airy\0', '']) {
+    props.selectedLayout = current
+    await vue.nextTick()
+    await viewCatalog()
+    assert.equal(catalogRows()[0].children[0].text, `${editor.FURNITURE_LAYOUTS[0].label} · 当前布局`)
+    assert.equal(applyButton().props.disabled, true)
+    assert.deepEqual(events, [])
+  }
+  props.disabled = false
+  props.selectedLayout = 'compact'
+  state.interactions = []
+  state.selected = []
+  await vue.nextTick()
+  await viewCatalog()
+  state.interactions.push(...growth.ROOM_GROWTH_INTERACTIONS)
+  state.selected.push('wall-sprig')
+  await vue.nextTick()
+  await viewCatalog()
+  assert.equal(planner.decorationLayoutCatalog(state, 'compact')[0].changedCount, 1)
+  state.selected.splice(0)
+  await vue.nextTick()
+  await viewCatalog()
+  assert.equal(planner.decorationLayoutCatalog(state, 'compact')[0].changedCount, 0)
+  assert.deepEqual(events, [], 'nested reactive inventory changes only refresh read-only conditions and impacts')
   props.selectedLayout = 'original'
   state.interactions = []
   state.selected = []
@@ -452,6 +592,30 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(applyButton().props.disabled, true)
     assert.deepEqual(events, [['select-layout', 'airy']])
   }
+  const section = allNodes().find(value => value.props['data-decoration-planner'] !== undefined)
+  const compactPreviewButton = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'compact')
+  compactPreviewButton.props.onClick(click())
+  await vue.nextTick()
+  assert.equal(compactPreviewButton.props['aria-pressed'], true)
+  assert.equal(applyButton().props.disabled, false)
+  section.props.onCompositionstart({ stopPropagation() {} })
+  await vue.nextTick()
+  assert.equal(compactPreviewButton.props['aria-pressed'], false, 'composition start immediately clears an active preview')
+  assert.equal(applyButton().props.disabled, true)
+  assert.deepEqual(events, [['select-layout', 'airy']], 'composition start cannot apply the active preview')
+  section.props.onCompositionend({ stopPropagation() {} })
+  await vue.nextTick()
+  applyButton().props.onClick(click())
+  await vue.nextTick()
+  assert.equal(compactPreviewButton.props['aria-pressed'], false, 'composition end does not restore a cleared preview')
+  assert.equal(applyButton().props.disabled, true)
+  assert.deepEqual(events, [['select-layout', 'airy']], 'composition end cannot replay the cleared apply')
+  compactPreviewButton.props.onClick(click())
+  await vue.nextTick()
+  assert.equal(compactPreviewButton.props['aria-pressed'], true, 'a new trusted selection is required')
+  applyButton().props.onClick(click())
+  await vue.nextTick()
+  assert.deepEqual(events, [['select-layout', 'airy'], ['select-layout', 'compact']])
   app.unmount()
 })
 

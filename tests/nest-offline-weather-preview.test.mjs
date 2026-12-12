@@ -61,7 +61,7 @@ test('manual mode overrides only the illustration kind and auto follows local mo
 test('application checklist is a frozen pure description of conditions and bounded effects', () => {
   const autoToRain = offlineWeatherPreviewApplication('auto', 'rain', true)
   assert.deepEqual(autoToRain.conditions.map(({ key, satisfied }) => [key, satisfied]), [
-    ['valid-modes', true], ['different-choice', true], ['available', true],
+    ['valid-modes', true], ['different-choice', true], ['panel-eligible', true], ['available', true],
   ])
   assert.deepEqual(autoToRain.effects.map(({ key }) => key), [
     'illustration', 'local-time', 'cat-routine', 'garden-cycle', 'weather-link',
@@ -78,6 +78,13 @@ test('application checklist is a frozen pure description of conditions and bound
   assert.match(rainToAuto.effects[0].text, /不读取实时天气或天气预报/)
   assert.equal(offlineWeatherPreviewApplication('auto', 'auto', true).canApply, false)
   assert.equal(offlineWeatherPreviewApplication('auto', 'rain', false).canApply, false)
+  const ineligible = offlineWeatherPreviewApplication('auto', 'rain', false, {
+    available: false, unavailableReason: '输入法组合中',
+  })
+  assert.deepEqual(ineligible.conditions.map(({ key, satisfied }) => [key, satisfied]), [
+    ['valid-modes', true], ['different-choice', true], ['panel-eligible', false], ['available', false],
+  ])
+  assert.match(ineligible.conditions.find(condition => condition.key === 'panel-eligible').text, /输入法组合中/)
   assert.equal(offlineWeatherPreviewApplication('invalid', 'rain', true), null)
   assert.ok(Object.isFrozen(autoToRain))
   assert.ok(Object.isFrozen(autoToRain.conditions))
@@ -101,7 +108,9 @@ test('all 16 preselection pairs derive frozen status, effects and unavailable co
       pairs++
       const guide = OFFLINE_WEATHER_PREVIEW_GUIDE[candidateIndex]
       const comparison = offlineWeatherPreviewComparison(mode, option.mode)
-      const application = offlineWeatherPreviewApplication(mode, option.mode, false)
+      const application = offlineWeatherPreviewApplication(mode, option.mode, false, {
+        available: true, unavailableReason: '',
+      })
       assert.ok(Object.isFrozen(option))
       assert.equal(option.label, guide.label)
       assert.equal(option.description, guide.description)
@@ -109,6 +118,7 @@ test('all 16 preselection pairs derive frozen status, effects and unavailable co
       assert.equal(option.changed, mode !== option.mode)
       assert.deepEqual(option.effects, application.effects)
       assert.deepEqual(option.conditions, application.conditions)
+      assert.equal(option.conditions.find(condition => condition.key === 'panel-eligible').satisfied, true)
       assert.equal(option.conditions.find(condition => condition.key === 'available').satisfied, false)
       assert.ok(Object.isFrozen(option.effects) && option.effects.every(Object.isFrozen))
       assert.ok(Object.isFrozen(option.conditions) && option.conditions.every(Object.isFrozen))

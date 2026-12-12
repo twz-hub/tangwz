@@ -31,7 +31,7 @@ const composing = ref(false)
 
 const plan = computed(() => decorationLayoutPlan(props.state, props.selectedLayout))
 const currentSummary = computed(() => decorationCurrentSummary(props.state, props.selectedLayout))
-const layoutCatalog = computed(() => decorationLayoutCatalog(props.state, props.selectedLayout))
+const layoutCatalog = computed(() => decorationLayoutCatalog(props.state, props.selectedLayout, props.disabled))
 const preview = computed(() => previewLayout.value
   ? decorationLayoutPlan(props.state, previewLayout.value)
   : null)
@@ -45,6 +45,11 @@ const themeLabel = computed(() => decorationThemeLabel(props.theme))
 
 function clearPreview(): void {
   previewLayout.value = null
+}
+
+function startComposition(): void {
+  composing.value = true
+  clearPreview()
 }
 
 watch(() => [props.state, props.selectedLayout, props.theme, props.disabled, props.visible], clearPreview)
@@ -105,7 +110,7 @@ function guardKeyboard(event: KeyboardEvent): void {
 <template>
   <section class="decoration-planner" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-hint`"
     data-decoration-planner @keydown="guardKeyboard" @keyup="guardKeyboard" @click.stop
-    @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
+    @compositionstart.stop="startComposition" @compositionend.stop="composing = false">
     <h3 :id="`${id}-title`">墙饰摆放预演</h3>
     <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。</p>
     <p class="theme" role="status" aria-live="polite">当前装饰主题：{{ themeLabel }}</p>
@@ -139,6 +144,16 @@ function guardKeyboard(event: KeyboardEvent): void {
                 </template>
               </li>
             </ul>
+          </details>
+          <details class="current-summary" :data-decoration-layout-conditions="option.id">
+            <summary>{{ option.label }}：采用条件（只读）</summary>
+            <ul :aria-label="`${option.label}的采用条件`">
+              <li v-for="condition in option.conditions" :key="condition.id" :data-layout-condition="condition.id">
+                <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span><span>{{ condition.label }}</span>
+              </li>
+            </ul>
+            <p>{{ option.adoptionLabel }}</p>
+            <p v-if="!option.current && !option.changedCount">已摆放墙饰移动数为零，不代表已采用此布局；已收起或未解锁墙饰不会自动摆放。</p>
           </details>
         </li>
       </ul>

@@ -37,13 +37,13 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     <details class="play-details" data-cat-growth-next>
       <summary>{{ nextStage.stage ? `下一阶段：${nextStage.stage.title}` : '本次阶段已全部体验' }}</summary>
       <template v-if="nextStage.stage">
-        <p>距离这一阶段还可体验以下条件，每种只需一次；这里只提供指引，不会记录完成。</p>
+        <p>已满足 {{ nextStage.stage.satisfiedConditions.length }} 项：{{ nextStage.stage.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；还余 {{ nextStage.missingConditions.length }} 项。</p>
+        <p>按去重后的体验条件计算；玩耍任选一种，不要求赢游戏；三选一只计一项，不逐项必做，体验顺序不限。这里只提供指引，不会记录完成，也无需重复已满足的条件。</p>
         <ul class="summary-list">
           <li v-for="condition in nextStage.missingConditions" :key="condition.id" :data-cat-growth-missing="condition.id">
             {{ condition.label }} · {{ condition.guidance }}
           </li>
         </ul>
-        <p v-if="nextStage.missingConditions.some(condition => condition.id === 'play')">玩耍任选一种，不要求赢游戏。</p>
       </template>
       <p v-else>本次访问的三个阶段已全部体验，没有待补条件；可以自在相伴，无需重复互动或补玩游戏。</p>
     </details>

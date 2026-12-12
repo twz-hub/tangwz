@@ -20,19 +20,30 @@ const options = OFFLINE_WEATHER_PREVIEW_GUIDE
 const previewMode = ref<OfflineWeatherPreviewMode | null>(null)
 const previewBase = ref<OfflineWeatherPreviewMode | null>(null)
 const composing = ref(false)
+const documentHidden = ref(typeof document !== 'undefined' && document.hidden)
 let selectionEvent: MouseEvent | null = null
 let consumeEscapeKeyup = false
 let disposed = false
 
 const current = () => offlineWeatherPreviewGuide(props.selected)
-const catalog = computed(() => offlineWeatherPreviewCatalog(props.selected))
+const panelConditions = () => ({
+  available: available(),
+  unavailableReason: [
+    !props.visible && '面板隐藏', props.disabled && '面板禁用',
+    composing.value && '输入法组合中', documentHidden.value && '页面后台',
+  ].filter(Boolean).join('、') || '面板不可用',
+})
+const catalog = computed(() => offlineWeatherPreviewCatalog(
+  props.selected, panelConditions().available, panelConditions().unavailableReason,
+))
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
-  && (typeof document === 'undefined' || !document.hidden)
+  && !documentHidden.value && (typeof document === 'undefined' || !document.hidden)
 const application = () => offlineWeatherPreviewApplication(
   props.selected,
   previewMode.value,
   available() && previewBase.value === props.selected,
+  panelConditions(),
 )
 const canApplyPreview = () => application()?.canApply === true
 
@@ -51,7 +62,8 @@ function reset(): void {
 watch(() => [props.selected, props.disabled, props.visible] as const, reset, { flush: 'sync' })
 
 function onVisibilityChange(): void {
-  if (document.hidden) reset()
+  documentHidden.value = document.hidden
+  if (documentHidden.value) reset()
 }
 onMounted(() => {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
@@ -120,7 +132,7 @@ function guardKeyboard(event: KeyboardEvent): void {
   <section v-if="props.visible" class="weather-preview" data-weather-preview
     :aria-labelledby="`${id}-weather-heading`" :aria-describedby="`${id}-weather-copy`"
     @click.stop @keydown="guardKeyboard" @keyup="guardKeyboard"
-    @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
+    @compositionstart.stop="clearPreview(); composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
     <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
     <details data-weather-catalog>
@@ -128,10 +140,11 @@ function guardKeyboard(event: KeyboardEvent): void {
       <template v-if="catalog">
         <p>当前：{{ catalog.current.label }}。{{ catalog.current.description }}</p>
         <div v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"
-          :data-weather-catalog-changed="option.changed">
+          :data-weather-catalog-changed="option.changed" :data-weather-catalog-eligible="option.panelEligible">
           <p>{{ option.label }}{{ option.changed ? '' : '（当前）' }}：{{ option.description }}</p>
           <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。
-            {{ option.changed ? '模式不同；仅供对照，尚未选择或预演。' : '模式未改变，无需应用。' }}</p>
+            {{ option.changed ? '模式不同；仅供对照，尚未选择或预演。' : '模式未改变，无需应用。' }}
+            {{ option.panelEligible ? '当前面板具备可信选择资格；仍须实际选择后再确认。' : '当前面板不具备可应用资格；目录不是预演。' }}</p>
           <ul>
             <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
           </ul>

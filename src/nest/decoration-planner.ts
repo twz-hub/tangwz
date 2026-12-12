@@ -62,11 +62,16 @@ export function decorationLayoutComparison(state: RoomGrowthState, current: unkn
 }
 
 /** Read-only preset impacts from the existing checklist, without selecting a draft. */
-export function decorationLayoutCatalog(state: RoomGrowthState, current: unknown) {
+export function decorationLayoutCatalog(state: RoomGrowthState, current: unknown, disabled = false) {
   const currentId = decorationLayoutPlan(state, current).layout.id
   return FURNITURE_LAYOUTS.map(option => {
-    const checklist = decorationLayoutChecklist(state, currentId, option.id)!
+    const checklist = decorationLayoutChecklist(state, currentId, option.id, disabled)!
     return { id: option.id, label: option.label, current: currentId === option.id,
+      conditions: checklist.conditions,
+      commitId: checklist.commitId,
+      adoptionLabel: currentId === option.id ? '这是当前布局，无需重复采用。'
+        : checklist.commitId ? '采用条件满足；仍需选择预演并确认，查看目录不会采用。'
+          : '当前不满足采用条件；查看目录不会改变布局。',
       changedCount: checklist.changedCount,
       items: checklist.items.map(item => ({ ...item,
         effectLabel: item.effect === 'moved' ? '已摆放，采用此布局时才移动。' : item.effectLabel,
@@ -95,7 +100,7 @@ export function decorationLayoutChecklist(state: RoomGrowthState, current: Furni
   })
   const conditions = [
     { id: 'layout', met: isFurnitureLayoutId(draft), label: '使用已有安全布局白名单' },
-    { id: 'different', met: draft !== current, label: '预演布局与当前布局不同' },
+    { id: 'different', met: draft !== current, label: '候选布局与当前布局不同' },
     { id: 'available', met: !disabled, label: '当前允许操作装饰' },
   ]
   return { items, conditions, commitId, changedCount: comparison.changedCount }

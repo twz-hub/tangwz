@@ -106,7 +106,7 @@ export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMi
   }
   return Object.freeze([
     milestone('hello', '初次靠近', '在场景里摸摸麦麦。', [pet]),
-    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', [pet, play]),
+    milestone('playmate', '一起玩过', '摸摸麦麦，并任选毛线球、逗猫棒或完整翻牌胜局中的一种；体验顺序不限。', [pet, play]),
     milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', [pet, play, feed]),
   ])
 }
