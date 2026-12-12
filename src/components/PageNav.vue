@@ -17,15 +17,11 @@ const links = [
   { label: '情侣空间', to: '/love', icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z' },
 ]
 
-const currentSection = computed(() => {
-  if (route.path.startsWith('/blog')) return '/blog'
-  if (route.path === '/love' || route.path === '/admin/love') return '/love'
-  return route.path
+const visibleLinks = computed(() => {
+  const section = route.path.startsWith('/blog') ? '/blog'
+    : route.path === '/admin/love' ? '/love' : route.path
+  return links.filter(link => link.to !== backTarget.value && link.to !== section)
 })
-
-const visibleLinks = computed(() => links.filter((link) =>
-  link.to !== backTarget.value && link.to !== currentSection.value,
-))
 </script>
 
 <template>

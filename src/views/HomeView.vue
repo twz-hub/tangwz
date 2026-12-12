@@ -232,6 +232,28 @@ onUnmounted(() => {
               </ol>
             </div>
           </section>
+          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.36s" aria-labelledby="home-journeys-title">
+            <header class="journeys-header">
+              <p class="latest-eyebrow">留给两个人的空间</p>
+              <h2 id="home-journeys-title">继续我们的故事</h2>
+            </header>
+            <nav class="journey-links" aria-label="旅行与回忆">
+              <RouterLink class="journey-link spotlight" to="/trips">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" />
+                </svg>
+                <span><strong>一起出发</strong><small>旅行计划与沿途足迹</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+              <RouterLink class="journey-link spotlight" to="/memories">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-1 14H6l3.5-4.5 2.5 3.01L15.5 11zM8 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
+                </svg>
+                <span><strong>年度回忆册</strong><small>挑选片段，留住这一年</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+            </nav>
+          </section>
         </main>
         <PageFooter class="enter" style="--d: 0.3s" />
       </ProfileScope>
@@ -311,7 +333,8 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.home-latest {
+.home-latest,
+.home-journeys {
   grid-column: 1 / -1;
   min-width: 0;
   padding-top: var(--home-space-5);
@@ -335,12 +358,8 @@ onUnmounted(() => {
   color: var(--home-ink-muted);
 }
 
-.latest-header h2 {
-  font-size: var(--home-size-title);
-  font-weight: 500;
-  line-height: var(--home-leading-tight);
-  color: var(--home-ink-strong);
-}
+.latest-header h2,
+.journeys-header h2 { font-size: var(--home-size-title); font-weight: 500; line-height: var(--home-leading-tight); color: var(--home-ink-strong); }
 
 .latest-more {
   display: inline-flex;
@@ -352,9 +371,14 @@ onUnmounted(() => {
   border-radius: 4px;
 }
 
-.latest-content {
-  margin-top: var(--home-space-3);
-}
+.latest-content,.journey-links { margin-top: var(--home-space-3); }
+.journey-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-5); }
+.journey-link { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: var(--home-space-3); min-width: 0; min-height: 76px; padding: var(--home-space-3) var(--home-space-4); border: 1px solid var(--home-ink-line); border-radius: 12px; color: var(--home-ink); transition: border-color 0.2s, transform 0.25s var(--ease-spring); }
+.journey-link > svg { flex: 0 0 auto; color: var(--home-ink-strong); }
+.journey-link > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.journey-link strong { color: var(--home-ink-strong); font-size: var(--home-size-body); font-weight: 500; }
+.journey-link small,.journey-access { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.journey-access { margin-left: auto; text-align: right; white-space: nowrap; }
 
 .latest-list {
   display: grid;
@@ -441,15 +465,15 @@ onUnmounted(() => {
 }
 
 .latest-more:focus-visible,
-.latest-article:focus-visible {
+.latest-article:focus-visible,
+.journey-link:focus-visible {
   outline: 2px solid var(--home-accent-focus);
   outline-offset: 5px;
 }
 
 .latest-more:active,
-.latest-article:active h3 {
-  color: var(--home-accent-soft);
-}
+.latest-article:active h3,
+.journey-link:active strong { color: var(--home-accent-soft); }
 
 .is-minimal .container {
   grid-template-columns: minmax(0, 440px);
@@ -565,9 +589,12 @@ onUnmounted(() => {
 
 @media (hover: hover) and (pointer: fine) {
   .latest-more:hover,
-  .latest-article:hover h3 {
+  .latest-article:hover h3,
+  .journey-link:hover strong {
     color: var(--home-accent-soft);
   }
+
+  .journey-link:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-2px); }
 
   .latest-more:hover {
     text-decoration: underline;
@@ -632,6 +659,8 @@ onUnmounted(() => {
     gap: 0;
   }
 
+  .journey-links { grid-template-columns: 1fr; gap: var(--home-space-3); }
+
   .latest-list li + li {
     border-top: 1px solid var(--home-ink-line);
   }
@@ -640,17 +669,10 @@ onUnmounted(() => {
     order: 1;
   }
 
-  .home-latest {
-    order: 3;
-  }
-
-  .m-time {
-    order: 4;
-  }
-
-  .m-device {
-    order: 5;
-  }
+  .home-latest { order: 3; }
+  .home-journeys { order: 4; }
+  .m-time { order: 5; }
+  .m-device { order: 6; }
 
   .m-sites {
     order: 2;
@@ -691,6 +713,8 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .journey-link,.journey-link:hover { transform: none; transition: none; }
+  .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,
   .profile-previous-leave-to,
   .profile-next-leave-to,

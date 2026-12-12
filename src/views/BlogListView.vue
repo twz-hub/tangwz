@@ -138,19 +138,18 @@ const missingSavedSlugs = computed(() => {
   const loaded = new Set(posts.value.map(post => post.slug))
   return [...savedSlugs.value].filter(slug => !loaded.has(slug))
 })
-const savedNotLoaded = computed(() => missingSavedSlugs.value.length > 0)
 const unavailableSavedSlugs = computed(() =>
   !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
     ? missingSavedSlugs.value : [])
 const paginationLimitReached = computed(() => hasMore.value && nextOffset.value > 10_000)
-const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || savedNotLoaded.value))
-const shouldSearchMore = computed(() => savedOnly.value ? savedNotLoaded.value : filtering.value)
+const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || missingSavedSlugs.value.length > 0))
+const shouldSearchMore = computed(() => savedOnly.value ? missingSavedSlugs.value.length > 0 : filtering.value)
 const DISCOVERY_PAGE_LIMIT = 3
 const discoveryScope = computed(() => {
   if (loading.value || errorText.value) return ''
   const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
   const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
-  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (savedNotLoaded.value && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
+  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (missingSavedSlugs.value.length > 0 && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
   return `${range}。${limitNote || (filtering.value ? '搜索仅匹配已加载文章的标题、摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索和标签发现内容。')}`
 })
 const nextOffset = ref(restored?.nextOffset ?? 0)
@@ -333,10 +332,10 @@ watch(activeTag, () => {
 })
 watch(savedOnly, () => {
   void syncQuery()
-  if (savedOnly.value && savedNotLoaded.value) void loadMore()
+  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
 watch(savedSlugs, () => {
-  if (savedOnly.value && savedNotLoaded.value) void loadMore()
+  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
 
 function toggleCardBookmark(slug: string): void {
@@ -366,8 +365,7 @@ const allTags = computed(() => {
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
   }
-  return Array.from(counts.entries())
-    .map(([name, count]) => ({ name, count }))
+  return Array.from(counts, ([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
 })
 
@@ -416,15 +414,11 @@ function authorName(key: string): string {
     : coupleProfile.value?.name1 || coupleConfig.names[0] || 'Tangwz'
 }
 
-function daysSince(dateStr: string): number {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  const since = Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1)
+const runDays = computed(() => {
+  const [y = 2026, m = 1, d = 1] = blogConfig.since.split('-').map(Number)
   const today = Date.UTC(now.value.getFullYear(), now.value.getMonth(), now.value.getDate())
-  const diff = today - since
-  return Math.max(1, Math.floor(diff / 86_400_000) + 1)
-}
-
-const runDays = computed(() => daysSince(blogConfig.since))
+  return Math.max(1, Math.floor((today - Date.UTC(y, m - 1, d)) / 86_400_000) + 1)
+})
 
 const latestUpdate = computed(() => {
   if (posts.value.length === 0) return '—'
@@ -718,6 +712,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 <style scoped>
 .blog-page {
+  color: var(--text-normal);
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -762,18 +757,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   flex-shrink: 0;
 }
 
-.brand-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+.brand-avatar,
+.profile-avatar {
   object-fit: cover;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
 }
+.brand-avatar { width: 44px; height: 44px; border-radius: 12px; }
 
 .brand-name {
   font-family: 'Pacifico', 'Segoe Script', cursive;
   font-size: 21px;
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 
 .search-field {
@@ -795,7 +789,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   box-shadow:
     inset 0 2px 5px rgba(2, 6, 23, 0.35),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08);
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 
 .search::placeholder {
@@ -855,7 +849,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .icon-btn.is-active,
 .icon-btn[aria-expanded='true'] {
   background: var(--glass-hover);
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 
 .filter-toggle {
@@ -868,7 +862,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   .icon-btn:hover,
   .search-clear:hover {
     background: var(--glass-hover);
-    color: var(--blog-ink-strong, var(--text-strong));
+    color: var(--blog-ink-strong);
   }
 }
 
@@ -921,7 +915,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .side-link:hover {
   background: var(--glass-hover);
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 
 .side-notice {
@@ -931,12 +925,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   border: 1px solid rgba(129, 140, 248, 0.22);
 }
 
-.notice-text {
-  margin-top: 6px;
+.notice-text,
+.now-text {
   font-size: 13px;
-  color: var(--text-normal);
   line-height: 1.7;
 }
+.notice-text { margin-top: 6px; }
+.now-text { margin-top: 8px; }
 
 .side-section {
   display: grid;
@@ -945,17 +940,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.side-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0;
-}
-
-.side-empty {
+.side-title,
+.side-empty,
+.stat-label {
   font-size: 12.5px;
   color: var(--text-dim);
 }
+.side-title { font-weight: 600; letter-spacing: 0; }
 
 .history-list { list-style: none; display: grid; gap: 4px; }
 .history-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -965,7 +956,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .tag-count {
   margin-inline-start: 4px;
   font-size: 12px;
-  color: var(--blog-ink-muted, var(--text-dim));
+  color: var(--blog-ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -994,9 +985,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .tag-chip.is-active {
-  background: color-mix(in srgb, var(--blog-accent, #818cf8) 20%, transparent);
-  border-color: var(--blog-accent, rgba(129, 140, 248, 0.4));
-  color: var(--blog-ink-strong, var(--text-strong));
+  background: color-mix(in srgb, var(--blog-accent) 20%, transparent);
+  border-color: var(--blog-accent);
+  color: var(--blog-ink-strong);
 }
 
 .side-now {
@@ -1004,13 +995,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: auto;
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.now-text {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-normal);
-  line-height: 1.7;
 }
 
 /* ---------- 主区卡片 ---------- */
@@ -1024,17 +1008,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 22px 26px;
   flex-wrap: wrap;
 }
 
-.profile-avatar {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  object-fit: cover;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
-}
+.profile-avatar { width: 64px; height: 64px; border-radius: 16px; }
 
 .profile-text {
   flex: 1;
@@ -1044,7 +1021,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-name {
   font-size: 21px;
   font-weight: 700;
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 
 .profile-motto {
@@ -1058,11 +1035,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 /* ---------- 统计 ---------- */
-.stats {
-  padding: 20px 22px;
+.stats,
+.info {
   display: grid;
   gap: 14px;
 }
+.stats { padding: 20px 22px; }
 
 .stats-grid {
   display: grid;
@@ -1070,26 +1048,22 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 12px;
 }
 
-.stat-cell {
+.stat-cell,
+.info-cell {
   display: grid;
-  justify-items: center;
   gap: 4px;
-  padding: 18px 14px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+.stat-cell { justify-items: center; padding: 18px 14px; }
+.info-cell { padding: 14px 18px; }
 
 .stat-num {
   font-size: 28px;
   font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
-}
-
-.stat-label {
-  font-size: 12.5px;
-  color: var(--text-dim);
 }
 
 /* ---------- 站点信息 / 历程 ---------- */
@@ -1100,25 +1074,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   letter-spacing: 0;
 }
 
-.info {
-  padding: 22px 26px;
-  display: grid;
-  gap: 14px;
-}
+.profile,
+.info,
+.posts { padding: 22px 26px; }
 
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
-}
-
-.info-cell {
-  padding: 14px 18px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: grid;
-  gap: 4px;
 }
 
 .info-label {
@@ -1129,16 +1092,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .info-value {
   font-size: 15px;
   font-weight: 600;
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
   font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 文章列表 ---------- */
-.posts {
-  padding: 22px 26px;
-  display: grid;
-  gap: 16px;
-}
+.posts { display: grid; gap: 16px; }
 
 .posts-header {
   display: flex;
@@ -1147,24 +1106,24 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   flex-wrap: wrap;
   gap: 12px;
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--blog-line, rgba(255, 255, 255, 0.12));
+  border-bottom: 1px solid var(--blog-line);
 }
 
 .posts-heading { display: grid; gap: 4px; }
 .section-kicker {
-  color: var(--blog-ink-muted, var(--text-dim));
+  color: var(--blog-ink-muted);
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .posts-header .section-title {
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
   font-size: clamp(19px, 2.2vw, 24px);
   line-height: 1.25;
 }
 .discovery-note {
   margin-top: -8px;
-  color: var(--blog-ink-muted, var(--text-dim));
+  color: var(--blog-ink-muted);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -1195,7 +1154,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
 }
 .saved-filter:focus-visible { outline: 2px solid currentColor; }
 @media (hover: hover) {
@@ -1248,19 +1207,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .post-card {
+  position: relative;
+  isolation: isolate;
   display: block;
-  padding: var(--blog-space-5, 24px);
+  padding: var(--blog-space-5);
   border-radius: var(--radius-chip);
   /* A restrained dark veil keeps metadata legible over the moving backdrop. */
   background: rgba(8, 14, 32, 0.22);
-  border: 1px solid var(--blog-line, rgba(255, 255, 255, 0.1));
-  transition:
-    background 0.25s var(--ease-spring),
-    transform 0.25s var(--ease-spring),
-    box-shadow 0.25s;
+  border: 1px solid var(--blog-line);
+  transition: background 0.25s var(--ease-spring);
 }
 
-.post-card { position: relative; isolation: isolate; }
 /* 整卡阅读热区在标签下方；标题链接和标签各自接受键盘焦点。 */
 .read-post::after {
   content: '';
@@ -1300,7 +1257,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   font-size: clamp(17px, 1.65vw, 20px);
   font-weight: 700;
   line-height: 1.45;
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
   text-shadow: 0 1px 12px rgba(4, 10, 26, 0.38);
 }
 
@@ -1318,12 +1275,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   margin-top: 10px;
   font-size: 14px;
   line-height: 1.75;
-  color: var(--blog-ink, var(--text-normal));
+  color: var(--blog-ink);
   text-shadow: 0 1px 10px rgba(4, 10, 26, 0.34);
 }
 
 .post-author {
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
   font-weight: 600;
 }
 
@@ -1358,12 +1315,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
 .btn.ghost:hover:not(:disabled) {
   background: var(--glass-hover);
-  color: var(--blog-ink-strong, var(--text-strong));
+  color: var(--blog-ink-strong);
   transform: translateY(-1px);
-}
-
-.meta-dot {
-  color: var(--text-dim);
 }
 
 /* ---------- 移动端 ---------- */
@@ -1454,10 +1407,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     line-height: 1.65;
   }
 
-  .stats-grid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
-  }
+  .stats-grid { gap: 10px; }
 }
 
 @media (max-width: 520px) {
@@ -1477,10 +1427,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     padding-right: 18px;
   }
 
-  .profile-socials {
-    width: 100%;
-    justify-content: flex-start;
-  }
+  .profile-socials { width: 100%; }
 
   .stats-grid {
     gap: 7px;
@@ -1498,10 +1445,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     grid-template-columns: 1fr;
   }
 
-  .post-meta {
-    flex-wrap: wrap;
-    row-gap: 3px;
-  }
+  .post-meta { row-gap: 3px; }
 
   .post-card {
     padding: 16px;

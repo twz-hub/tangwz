@@ -9,6 +9,10 @@ export interface PageMetadata {
   type: 'website' | 'article'
   noindex: boolean
   status: number
+  author?: string
+  datePublished?: string
+  dateModified?: string
+  publishedArticle?: true
 }
 const pages: Record<string, [string, string]> = {
   '/': ['Tangwz & Lixq', 'Tangwz \u548c Lixq \u7684\u5171\u540c\u4e3b\u9875\u4e0e\u535a\u5ba2\uff0c\u8bb0\u5f55\u751f\u6d3b\u4e0e\u521b\u4f5c\u3002'],
@@ -44,8 +48,44 @@ export function pageMetadata(path: string): PageMetadata {
   }
 }
 
-export function articleMetadata(path: string, post: { title: string; summary: string }): PageMetadata {
-  return { ...pageMetadata(path), title: `${post.title.slice(0, 200)} \u00b7 Blog`, description: post.summary.trim().slice(0, 300) || pages['/blog']![1] }
+export function canonicalUrl(path: string): string {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) {
+    return `${SITE_ORIGIN}/`
+  }
+  try {
+    const url = new URL(path, SITE_ORIGIN)
+    if (url.origin !== SITE_ORIGIN) return `${SITE_ORIGIN}/`
+    return `${SITE_ORIGIN}${url.pathname}`
+  } catch {
+    return `${SITE_ORIGIN}/`
+  }
+}
+
+function validDate(value: unknown): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+export function articleMetadata(path: string, post: {
+  title: string
+  summary: string
+  author?: unknown
+  created_at?: unknown
+  updated_at?: unknown
+}): PageMetadata {
+  const author = typeof post.author === 'string' ? post.author.trim().slice(0, 120) : ''
+  const datePublished = validDate(post.created_at)
+  const dateModified = validDate(post.updated_at)
+  return {
+    ...pageMetadata(path),
+    publishedArticle: true,
+    title: `${post.title.slice(0, 200)} \u00b7 Blog`,
+    description: post.summary.trim().slice(0, 300) || pages['/blog']![1],
+    ...(author ? { author } : {}),
+    ...(datePublished ? { datePublished } : {}),
+    ...(dateModified ? { dateModified } : {}),
+  }
 }
 
 export function errorMetadata(path: string, status: number): PageMetadata {
@@ -53,16 +93,26 @@ export function errorMetadata(path: string, status: number): PageMetadata {
 }
 
 export function metadataFields(meta: PageMetadata): Record<string, string> {
-  return {
+  const fields: Record<string, string> = {
     description: meta.description,
     robots: meta.noindex ? 'noindex, nofollow' : 'index, follow',
     'og:title': meta.title,
     'og:description': meta.description,
-    'og:url': SITE_ORIGIN + meta.path,
+    'og:url': canonicalUrl(meta.path),
     'og:type': meta.type,
+    'og:site_name': 'Tangwz',
     'og:image': `${SITE_ORIGIN}/avatar.jpg`,
+    'og:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
+    'twitter:card': 'summary',
     'twitter:title': meta.title,
     'twitter:description': meta.description,
     'twitter:image': `${SITE_ORIGIN}/avatar.jpg`,
+    'twitter:image:alt': 'Tangwz \u548c Lixq \u7684\u5934\u50cf',
   }
+  if (meta.type === 'article') {
+    if (meta.author) fields.author = meta.author
+    if (meta.datePublished) fields['article:published_time'] = meta.datePublished
+    if (meta.dateModified) fields['article:modified_time'] = meta.dateModified
+  }
+  return fields
 }

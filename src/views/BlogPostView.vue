@@ -43,6 +43,9 @@ const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0
 const CHECK_PATH = 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+
+// Built-in reference links ([label][source] + [source]: URL) and blockquotes only.
+// No footnote syntax/plugin: unresolved [^notes] remain ordinary Markdown text.
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
 const defaultImageRender = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
@@ -61,12 +64,28 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
 }
 
+// Match visible inline text, not Markdown destinations, titles or embedded image bytes.
+function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
+  return children.map(child => {
+    if (child.type === 'image') return inlineText(child.children ?? [])
+    if (child.type === 'text' || child.type === 'code_inline') return child.content
+    return child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : ''
+  }).join('')
+}
+
 const renderedArticle = computed(() => {
-  if (!post.value) return { html: '', headings: [] as Array<{ id: string; title: string; level: number }> }
+  if (!post.value) return {
+    html: '',
+    headings: [] as Array<{ id: string; title: string; level: number }>,
+    stats: { hanCharacters: 0, latinWords: 0 },
+  }
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
+  const visibleText: string[] = []
   const usedIds = new Set(['app', 'main-content', 'related-reading-title'])
   for (const [index, token] of tokens.entries()) {
+    if (token.type === 'fence' || token.type === 'code_block') visibleText.push(token.content)
+    if (token.type === 'inline') visibleText.push(inlineText(token.children ?? []))
     if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
     const inline = tokens[index + 1]
     const title = (inline?.children?.filter((child) =>
@@ -82,7 +101,12 @@ const renderedArticle = computed(() => {
     const level = Number(token.tag.slice(1))
     if (level === 2 || level === 3) headings.push({ id, title, level })
   }
-  return { html: md.renderer.render(tokens, md.options, {}), headings }
+  const text = visibleText.join(' ')
+  const stats = {
+    hanCharacters: (text.match(/\p{Script=Han}/gu) ?? []).length,
+    latinWords: (text.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}]*(?:['’][\p{Script=Latin}\p{M}\p{N}]+)*/gu) ?? []).length,
+  }
+  return { html: md.renderer.render(tokens, md.options, {}), headings, stats }
 })
 
 const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
@@ -229,6 +253,20 @@ async function decorateCodeBlocks(id: number): Promise<void> {
   if (id !== loadId) return
   markdownRef.value?.querySelectorAll('pre').forEach((pre) => {
     if (pre.querySelector('.code-copy')) return
+    const code = pre.querySelector('code')
+    if (!code) return
+    // Keep the original code node/text intact; numbers are a separate, hidden gutter.
+    const text = code.textContent ?? ''
+    const lineCount = Math.max(1, text.split('\n').length - Number(text.endsWith('\n')))
+    const lines = document.createElement('span')
+    lines.className = 'code-lines'
+    const numbers = document.createElement('span')
+    numbers.className = 'code-line-numbers'
+    numbers.setAttribute('aria-hidden', 'true')
+    numbers.textContent = Array.from({ length: lineCount }, (_, index) => index + 1).join('\n')
+    pre.appendChild(lines)
+    lines.appendChild(numbers)
+    lines.appendChild(code)
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'code-copy'
@@ -242,8 +280,7 @@ async function decorateCodeBlocks(id: number): Promise<void> {
       copyTimers.delete(btn)
       btn.disabled = true
       copyStatus.value = ''
-      const code = pre.querySelector('code')?.textContent ?? ''
-      const ok = await copyText(code)
+      const ok = await copyText(text)
       if (id !== loadId) return
       btn.disabled = false
       const label = ok ? '代码已复制' : '复制失败，请重试'
@@ -415,13 +452,13 @@ function formatDate(ts: number): string {
 }
 
 
-/** 中文按字、英文按词的粗略阅读时长（分钟） */
+/** Visible Chinese characters / Latin words, including code and image captions.
+ * Estimate at 400 characters / 220 words per minute, rounded up.
+ */
 const readMinutes = computed(() => {
   if (!post.value) return 0
-  const text = post.value.content_md.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/[#*`>\-\[\]]/g, ' ')
-  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length
-  const words = (text.replace(/[\u4e00-\u9fff]/g, ' ').match(/[a-zA-Z0-9]+/g) ?? []).length
-  return Math.max(1, Math.round((cjk + words * 1.8) / 400))
+  const { hanCharacters, latinWords } = renderedArticle.value.stats
+  return Math.max(1, Math.ceil(hanCharacters / 400 + latinWords / 220))
 })
 </script>
 
@@ -444,6 +481,7 @@ const readMinutes = computed(() => {
           <p class="post-meta">
             <span>{{ formatDate(post.created_at) }}</span>
             <span class="meta-dot" aria-hidden="true">·</span>
+            <span>{{ renderedArticle.stats.hanCharacters }} 字 · {{ renderedArticle.stats.latinWords }} 词</span>
             <span>约 {{ readMinutes }} 分钟</span>
             <BlogPostTags :tags="post.tags" />
             <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" show-label @toggle="toggleBookmark(post.slug)" />
@@ -553,7 +591,12 @@ const readMinutes = computed(() => {
 .markdown :deep(blockquote) { margin: 1.5em 0; padding: .8em 1.2em; border-inline-start: 3px solid var(--accent); background: rgba(129,140,248,.09); color: var(--blog-ink-muted); }
 .markdown :deep(code) { padding: .15em .4em; border-radius: 5px; background: rgba(2,6,23,.52); font-family: var(--blog-font-mono); font-size: .88em; }
 .markdown :deep(pre) { margin: 1.5em 0; padding: 1.1em 1.2em; border: 1px solid var(--blog-line); border-radius: 10px; background: rgba(2,6,23,.62); overflow-x: auto; overflow-wrap: normal; line-height: 1.65; }
-.markdown :deep(pre code) { display: block; clear: both; padding: 0; background: none; }
+.markdown :deep(pre code) { display: block; padding: 0; background: none; }
+.markdown :deep(.code-lines) { display: flex; clear: both; gap: 1em; width: max-content; min-width: 100%; }
+.markdown :deep(.code-line-numbers) { flex: none; padding-inline-end: 1em; border-inline-end: 1px solid var(--blog-line); color: var(--blog-ink-muted); font: .88em var(--blog-font-mono); line-height: inherit; text-align: end; user-select: none; }
+.markdown :deep(.code-copy:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.markdown :deep(blockquote p) { margin-block: .5em; }
+.markdown :deep(blockquote a) { text-decoration-style: dotted; }
 .markdown :deep(.code-copy) { position: sticky; top: 0; right: 0; float: right; display: grid; place-items: center; width: 44px; height: 44px; margin: -4px -6px 4px 12px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0); color: var(--blog-ink); cursor: pointer; touch-action: manipulation; }
 .markdown :deep(.code-copy:is(:hover,:focus-visible,.is-done)) { color: var(--accent-soft); }
 .markdown :deep(.article-image) { display: block; margin: 1.7em auto; text-align: center; }
