@@ -17,6 +17,21 @@ import {
 
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
+const ORDER_KEY = 'tangwz:todos-order'
+
+function loadOrder(): number[] {
+  try {
+    const raw = safeStorage.get(ORDER_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+const customOrder = ref<number[]>(loadOrder())
+const draggingId = ref<number | null>(null)
+const dragOverId = ref<number | null>(null)
 
 const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
 const author = ref<CoupleAuthor | null>(
@@ -49,7 +64,41 @@ const done = computed(() => todos.value.filter((t) => t.done))
 const filteredTodos = computed(() => filterAuthor.value === 'all'
   ? todos.value
   : todos.value.filter((t) => t.author === filterAuthor.value))
-const visiblePending = computed(() => filteredTodos.value.filter((t) => !t.done))
+const visiblePending = computed(() => {
+  const list = filteredTodos.value.filter((t) => !t.done)
+  if (!customOrder.value.length) return list
+  const rank = new Map(customOrder.value.map((id, idx) => [id, idx]))
+  return [...list].sort((a, b) => {
+    const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER
+    const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER
+    return ra - rb
+  })
+})
+
+function onDragStart(id: number): void {
+  draggingId.value = id
+}
+function onDragOver(id: number): void {
+  if (draggingId.value !== null && draggingId.value !== id) dragOverId.value = id
+}
+function onDrop(targetId: number): void {
+  const fromId = draggingId.value
+  draggingId.value = null
+  dragOverId.value = null
+  if (fromId === null || fromId === targetId) return
+  const ids = visiblePending.value.map((t) => t.id)
+  const fromIdx = ids.indexOf(fromId)
+  const toIdx = ids.indexOf(targetId)
+  if (fromIdx === -1 || toIdx === -1) return
+  ids.splice(fromIdx, 1)
+  ids.splice(toIdx, 0, fromId)
+  customOrder.value = ids
+  safeStorage.set(ORDER_KEY, JSON.stringify(ids))
+}
+function onDragEnd(): void {
+  draggingId.value = null
+  dragOverId.value = null
+}
 const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
 const progressPct = computed(() => todos.value.length ? Math.round((done.value.length / todos.value.length) * 100) : 0)
 
@@ -295,7 +344,17 @@ function authorName(key: string): string {
           <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
           <EmptyState v-if="visiblePending.length === 0" :text="filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`" />
           <ul v-else class="todo-list">
-            <li v-for="todo in visiblePending" :key="todo.id" class="todo-item">
+            <li
+              v-for="todo in visiblePending"
+              :key="todo.id"
+              class="todo-item"
+              :class="{ 'is-dragging': draggingId === todo.id, 'is-drag-over': dragOverId === todo.id }"
+              draggable="true"
+              @dragstart="onDragStart(todo.id)"
+              @dragover.prevent="onDragOver(todo.id)"
+              @drop.prevent="onDrop(todo.id)"
+              @dragend="onDragEnd"
+            >
               <button
                 v-if="isMine(todo)"
                 class="check"
@@ -663,4 +722,5 @@ function authorName(key: string): string {
 @media (prefers-reduced-motion: reduce) {
   .progress-fill, .check-dot { transition: none; animation: none; }
 }
+.todo-item[draggable="true"]{cursor:grab}.todo-item.is-dragging{opacity:.45}.todo-item.is-drag-over{outline:1px dashed rgba(255,255,255,.45)}
 </style>

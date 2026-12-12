@@ -38,6 +38,7 @@ const paths = {
   book: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   print: 'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z',
+  share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13',
   close: 'M6 6l12 12M18 6 6 18',
   refresh: 'M20 7v5h-5M4 17v-5h5M5.3 7a8 8 0 0 1 13.2-2L20 7M4 17l1.5 2A8 8 0 0 0 18.7 17',
 }
@@ -393,6 +394,29 @@ async function print(): Promise<void> {
   if (alive && revision === previewRevision) printDocument.value = previewHtml.value
 }
 
+async function share(): Promise<void> {
+  if (!previewRecords.value.length) return
+  const heading = title.value.trim() || `${year.value} 年度回忆册`
+  const summary = `${heading} · 收录 ${previewRecords.value.length} 段回忆（${names.value[0]} & ${names.value[1]}）`
+  const shareUrl = window.location.href
+  try {
+    if (typeof navigator.share === 'function') {
+      await navigator.share({ title: heading, text: summary, url: shareUrl })
+      notice.value = '已调用系统分享'
+      return
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(`${summary}\n${shareUrl}`)
+      notice.value = '已复制回忆册分享文案'
+      return
+    }
+    error.value = '当前浏览器不支持直接分享，请使用下载或打印'
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') return
+    error.value = '分享失败，请使用下载或打印'
+  }
+}
+
 async function printReady(): Promise<void> {
   if (!printing.value || !printFrame.value) return
   const frame = printFrame.value
@@ -494,7 +518,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
             <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>

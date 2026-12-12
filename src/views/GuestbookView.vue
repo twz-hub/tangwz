@@ -34,14 +34,26 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const refreshing = ref(false)
 const filterQuery = ref('')
+const sortOrder = ref<'newest' | 'oldest'>('newest')
+const composerInput = ref<HTMLTextAreaElement | null>(null)
 
 const filteredMessages = computed(() => {
   const q = filterQuery.value.trim().toLowerCase()
-  if (!q) return messages.value
-  return messages.value.filter((m) =>
-    m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
-  )
+  const base = !q
+    ? messages.value
+    : messages.value.filter((m) =>
+        m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
+      )
+  return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
+
+function replyTo(nick: string): void {
+  const mention = `@${nick.trim() || '匿名'} `
+  if (!content.value.startsWith(mention)) {
+    content.value = `${mention}${content.value}`.slice(0, 500)
+  }
+  composerInput.value?.focus()
+}
 
 function savedNickname(): string {
   return safeStorage.get('tangwz:gb-nick') ?? ''
@@ -162,6 +174,7 @@ function timeAgo(ts: number): string {
           </span>
         </div>
         <textarea
+          ref="composerInput"
           id="guestbook-message"
           v-model="content"
           class="field"
@@ -194,6 +207,15 @@ function timeAgo(ts: number): string {
           <h2>最近留言</h2>
           <div class="wall-actions">
             <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span>
+            <button
+              v-if="messages.length > 1"
+              class="sort-btn"
+              type="button"
+              :aria-pressed="sortOrder === 'oldest'"
+              @click="sortOrder = sortOrder === 'newest' ? 'oldest' : 'newest'"
+            >
+              {{ sortOrder === 'newest' ? '最新在前' : '最早在前' }}
+            </button>
             <button
               class="icon-btn"
               type="button"
@@ -253,7 +275,17 @@ function timeAgo(ts: number): string {
                 </span>
                 <span class="message-name">{{ message.nickname }}</span>
               </div>
-              <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+              <div class="message-meta">
+                <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+                <button
+                  class="reply-btn"
+                  type="button"
+                  :aria-label="`回复 ${message.nickname}`"
+                  @click="replyTo(message.nickname)"
+                >
+                  回复
+                </button>
+              </div>
             </div>
             <p class="message-content">{{ message.content }}</p>
           </li>
@@ -551,4 +583,7 @@ textarea.field { resize: vertical; line-height: 1.7; }
 @media (prefers-reduced-motion: reduce) {
   .spinning { animation: none; }
 }
+.sort-btn,.reply-btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--text-muted);font-size:12px;padding:2px 8px;border-radius:999px;cursor:pointer}
+.sort-btn:hover,.reply-btn:hover{color:var(--text);border-color:rgba(255,255,255,.28)}
+.message-meta{display:flex;align-items:center;gap:8px}
 </style>

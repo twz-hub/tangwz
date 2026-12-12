@@ -6,10 +6,14 @@ const props = defineProps<{
   places: PlaceSummary[]
   allPlaces: PlaceSummary[]
   selectedId: number | null
+  activeCity?: string
   disabled?: boolean
 }>()
 
-const emit = defineEmits<{ (e: 'select', place: PlaceSummary): void }>()
+const emit = defineEmits<{
+  (e: 'select', place: PlaceSummary): void
+  (e: 'filterCity', city: string): void
+}>()
 const gid = useId()
 const hoveredId = ref<number | null>(null)
 
@@ -68,6 +72,32 @@ const areaPath = computed(() => {
 const activeNode = computed(() => {
   const target = hoveredId.value ?? props.selectedId
   return target == null ? null : nodes.value.find((item) => item.place.id === target) ?? null
+})
+
+const cityStories = computed(() => {
+  const map = new Map<string, { city: string; stops: number; photos: number; latest: string; sample: string }>()
+  for (const place of props.allPlaces) {
+    const city = place.city.trim()
+    if (!city) continue
+    const existing = map.get(city)
+    if (!existing) {
+      map.set(city, {
+        city,
+        stops: 1,
+        photos: place.photo_count || 0,
+        latest: place.visited_on,
+        sample: place.name,
+      })
+    } else {
+      existing.stops += 1
+      existing.photos += place.photo_count || 0
+      if (place.visited_on > existing.latest) {
+        existing.latest = place.visited_on
+        existing.sample = place.name
+      }
+    }
+  }
+  return [...map.values()].sort((a, b) => b.latest.localeCompare(a.latest) || a.city.localeCompare(b.city, 'zh-CN'))
 })
 
 const stars = [
@@ -149,6 +179,25 @@ const stars = [
       <p>{{ allPlaces.length ? '当前筛选下没有足迹坐标' : '点亮第一站后，这里会连成你们的航线' }}</p>
     </div>
 
+    <div v-if="cityStories.length > 1" class="atlas-cities" role="group" aria-label="城市故事卡筛选">
+      <button
+        v-for="story in cityStories"
+        :key="story.city"
+        type="button"
+        class="atlas-city-card"
+        :class="{ 'is-active': activeCity === story.city }"
+        :aria-pressed="activeCity === story.city"
+        :disabled="disabled"
+        @click="emit('filterCity', activeCity === story.city ? 'all' : story.city)"
+      >
+        <span class="atlas-city-head">
+          <strong>{{ story.city }}</strong>
+          <span>{{ story.stops }} 站 · {{ story.photos }} 图</span>
+        </span>
+        <span class="atlas-city-sample">{{ story.sample }} · {{ story.latest }}</span>
+      </button>
+    </div>
+
     <footer class="atlas-foot">
       <span v-if="activeNode">
         {{ activeNode.place.name }} · {{ activeNode.place.city }} · {{ activeNode.place.visited_on }}
@@ -196,6 +245,14 @@ const stars = [
 .atlas-stage.is-dense .atlas-node:not(.is-active):not(.is-edge) .atlas-tag { opacity: 0; }
 .atlas-stage.is-dense .atlas-node:hover .atlas-tag, .atlas-stage.is-dense .atlas-node:focus-visible .atlas-tag { opacity: 1; }
 .atlas-empty { padding: 30px 12px; text-align: center; color: #b9d0c4; font-size: 13px; }
+.atlas-cities { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 10px 0 8px; }
+.atlas-city-card { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(190, 226, 210, 0.14); background: rgba(139, 224, 196, 0.05); color: #eef5f0; text-align: left; cursor: pointer; transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+.atlas-city-card:hover:not(:disabled) { border-color: rgba(139, 224, 196, 0.4); background: rgba(139, 224, 196, 0.12); transform: translateY(-1px); }
+.atlas-city-card.is-active { border-color: #8be0c4; background: rgba(139, 224, 196, 0.18); box-shadow: 0 0 0 1px rgba(139, 224, 196, 0.25); }
+.atlas-city-card:focus-visible { outline: 2px solid #a0dfca; outline-offset: 2px; }
+.atlas-city-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: #b9d0c4; }
+.atlas-city-head strong { font-size: 13px; color: #fff; font-weight: 600; }
+.atlas-city-sample { font-size: 12px; color: #9ad8c1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .atlas-foot { font-size: 12px; color: #b9d0c4; padding-top: 6px; border-top: 1px solid rgba(190, 226, 210, 0.12); }
 .atlas-hint { color: #9ad8c1; }
 @media (max-width: 640px) {
