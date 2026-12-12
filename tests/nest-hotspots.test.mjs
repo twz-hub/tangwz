@@ -10,6 +10,7 @@ import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
 import * as visitor from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
+import * as accessibility from '../src/nest/accessibility-policy.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -44,6 +45,7 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/components/NestRoomGrowth.vue': {},
     '@/nest/visitor-reaction': visitor,
     '@/nest/room-growth': growth,
+    '@/nest/accessibility-policy': accessibility,
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,

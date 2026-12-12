@@ -288,3 +288,44 @@ test('cat contact shadow cache retains the exact tracked shadow and clears on di
   assert.equal(enhanced.catContactShadow, null)
   assert.equal(disposals, 1)
 })
+
+
+test('scene photo refreshes the actual renderer then copies pixels before encoding, without advancing simulation', async t => {
+  const { scene, replace } = fixture(t)
+  const calls = []
+  const copy = { width: 0, height: 0, getContext: () => ({ drawImage: source => { assert.equal(source, scene.renderer.domElement); calls.push('copy') } }),
+    toBlob: callback => { calls.push('encode'); callback(new Blob(['png'], { type: 'image/png' })) } }
+  replace(document, 'createElement', () => copy)
+  scene.renderer.domElement.width = 1600
+  scene.renderer.domElement.height = 900
+  scene.renderer.render = (graph, camera) => { assert.equal(graph, scene.scene); assert.equal(camera, scene.camera); calls.push('render') }
+  const elapsed = scene.elapsed, lastFrame = scene.lastFrame
+  scene.running = false
+  const pending = scene.capturePhoto()
+  assert.deepEqual(calls, ['render', 'copy', 'encode'])
+  assert.equal((await pending).type, 'image/png')
+  assert.equal(scene.elapsed, elapsed)
+  assert.equal(scene.lastFrame, lastFrame)
+  assert.equal(scene.running, false)
+  assert.equal(copy.width, 0)
+  assert.equal(copy.height, 0)
+  scene.bookOpen = true
+  await assert.rejects(scene.capturePhoto(), /屋内/)
+  assert.equal(calls.length, 3)
+})
+
+test('scene resize consumes the low-tier pixel policy and respects the renderer edge limit', t => {
+  const { scene } = fixture(t)
+  let ratio, size
+  scene.mode = 'walk'
+  scene.deviceCapabilities = { isLowEnd: true, isMobile: false, devicePixelRatio: 2 }
+  scene.renderer.setPixelRatio = value => { ratio = value }
+  scene.renderer.setSize = (width, height) => { size = [width, height] }
+  scene.resize(3840, 2160)
+  assert.ok(ratio < 1)
+  assert.ok(3840 * 2160 * ratio ** 2 <= 2_000_000 + 0.001)
+  assert.deepEqual(size, [3840, 2160])
+  scene.renderer.capabilities.maxTextureSize = 512
+  scene.resize(3840, 2160)
+  assert.ok(3840 * ratio <= 512)
+})

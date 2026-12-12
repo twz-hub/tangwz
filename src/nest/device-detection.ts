@@ -67,10 +67,15 @@ function probeWebGL(): { maxTextureSize: number; maxAnisotropy: number; instanci
     const maxAnisotropy = anisotropy
       ? (gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number)
       : 1
+    // WebGL 1 only exposes instancing through ANGLE_instanced_arrays. The
+    // previous unconditional `true` could select a scene path the context
+    // could not actually draw.
+    const supportsNativeInstancing = typeof (gl as WebGL2RenderingContext).drawArraysInstanced === 'function'
+    const supportsExtensionInstancing = Boolean(gl.getExtension('ANGLE_instanced_arrays'))
     webglProbeCache = {
-      maxTextureSize: Number.isFinite(maxTextureSize) ? maxTextureSize : 2048,
-      maxAnisotropy: Number.isFinite(maxAnisotropy) ? maxAnisotropy : 1,
-      instancing: true,
+      maxTextureSize: Number.isFinite(maxTextureSize) && maxTextureSize > 0 ? maxTextureSize : 2048,
+      maxAnisotropy: Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1 ? maxAnisotropy : 1,
+      instancing: supportsNativeInstancing || supportsExtensionInstancing,
     }
     return webglProbeCache
   } catch {
@@ -106,6 +111,48 @@ export function selectPreset(caps: DeviceCapabilities): PerformancePreset {
   return PERFORMANCE_PRESETS.high
 }
 
+/**
+ * CPU/GPU-independent render budgets. These are allocation ceilings, not FPS
+ * promises: the scene integration uses them to cap the drawing buffer before
+ * WebGL allocates a large supersampled surface.
+ */
+export interface RenderBudget {
+  readonly maxPixels: number
+  readonly minDevicePixelRatio: number
+  readonly maxDevicePixelRatio: number
+}
+
+const RENDER_BUDGETS: Record<PerformancePreset['name'], RenderBudget> = {
+  low: { maxPixels: 2_000_000, minDevicePixelRatio: 1, maxDevicePixelRatio: 1.5 },
+  medium: { maxPixels: 4_000_000, minDevicePixelRatio: 1.5, maxDevicePixelRatio: 2 },
+  // Preserve the established 2x supersampling floor on capable devices.
+  high: { maxPixels: 8_000_000, minDevicePixelRatio: 2, maxDevicePixelRatio: 2.5 },
+}
+
+export function getRenderBudget(caps: DeviceCapabilities): RenderBudget {
+  const budget = RENDER_BUDGETS[selectPreset(caps).name]
+  return { ...budget }
+}
+
+/** Calculate a bounded ratio for a CSS-size viewport without touching WebGL. */
+export function getRenderPixelRatio(
+  caps: DeviceCapabilities,
+  width: number,
+  height: number,
+  maxTextureSize = Number.POSITIVE_INFINITY,
+): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
+  const budget = getRenderBudget(caps)
+  const preferred = Math.min(budget.maxDevicePixelRatio, Math.max(budget.minDevicePixelRatio, caps.devicePixelRatio || 1))
+  const pixelCeiling = Math.sqrt(budget.maxPixels / (width * height))
+  const textureCeiling = Number.isFinite(maxTextureSize) && maxTextureSize > 0
+    ? maxTextureSize / Math.max(width, height)
+    : Number.POSITIVE_INFINITY
+  // A sub-1 ratio is intentional when even a 1x viewport exceeds the texture
+  // edge or pixel budget; forcing a floor of 1 would defeat those hard caps.
+  return Math.max(0, Math.min(preferred, pixelCeiling, textureCeiling))
+}
+
 /** 帧率统计器：滑动窗口内计算瞬时/平均/最低帧率。 */
 export interface PerformanceMonitor {
   readonly fps: number
@@ -116,9 +163,14 @@ export interface PerformanceMonitor {
   reset(): void
 }
 
+/** Keep raw-interval telemetry bounded: 120 samples is two seconds at 60 Hz. */
+export const MAX_MONITOR_SAMPLES = 120
+
 export function createPerformanceMonitor(options: { sampleSize?: number } = {}): PerformanceMonitor {
   const requestedSize = options.sampleSize ?? 60
-  const sampleSize = Number.isFinite(requestedSize) ? Math.max(1, Math.floor(requestedSize)) : 60
+  const sampleSize = Number.isFinite(requestedSize)
+    ? Math.min(MAX_MONITOR_SAMPLES, Math.max(1, Math.floor(requestedSize)))
+    : 60
   const samples: number[] = []
   let fps = 0
   let sum = 0

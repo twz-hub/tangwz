@@ -5,10 +5,12 @@ import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
-import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
+import { detectDeviceCapabilities, getRenderPixelRatio, selectPreset } from './device-detection.ts'
+import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
 import { applyCatMotion } from './cat-motion.ts'
 import { CatToyController, type CatToyKind } from './cat-toys.ts'
+import { captureScenePhoto } from './photo-mode.ts'
 import { applyRoomGrowthDecor } from './room-growth-decor.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
@@ -101,6 +103,7 @@ export class NestScene {
   private roomLightDate = new Date()
   private visitorReactionAt = -Infinity
   private quality: 'low' | 'medium' | 'high' = 'high'
+  private deviceCapabilities: DeviceCapabilities
   private decor: ReturnType<typeof buildRoomDecor>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
@@ -247,7 +250,8 @@ export class NestScene {
 
     this.gardenLightLevel = this.timeOfDay.lamps
 
-    this.quality = selectPreset(detectDeviceCapabilities()).name
+    this.deviceCapabilities = detectDeviceCapabilities()
+    this.quality = selectPreset(this.deviceCapabilities).name
     this.house = buildHouse()
     this.room = buildRoom(catFactory, this.quality)
     this.decor = buildRoomDecor(this.room.bedsideLandscape)
@@ -1182,10 +1186,10 @@ export class NestScene {
 
   resize(width: number, height: number): void {
     if (!width || !height || this.disposed) return
-    // Supersample small displays, but keep ultrawide/4K buffers within a fixed pixel budget.
-    const preferredRatio = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1))
-    const pixelRatio = Math.min(preferredRatio, Math.sqrt(8_000_000 / (width * height)),
-      this.renderer.capabilities.maxTextureSize / Math.max(width, height))
+    // Keep device selection consistent with construction; refresh only screen DPR.
+    const caps = this.deviceCapabilities ?? detectDeviceCapabilities()
+    const pixelRatio = getRenderPixelRatio({ ...caps, devicePixelRatio: window.devicePixelRatio || 1 },
+      width, height, this.renderer.capabilities.maxTextureSize)
     this.renderer.setPixelRatio(pixelRatio)
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
@@ -1211,6 +1215,14 @@ export class NestScene {
     this.frameId = 0
     window.clearTimeout(this.idleTimer)
     this.idleTimer = 0
+  }
+
+  /** Capture a fresh scene only, with no simulation step or DOM/private overlays. */
+  capturePhoto(): Promise<Blob> {
+    if (this.disposed || document.hidden || this.bookOpen || this.transition || this.view !== 'inside') {
+      return Promise.reject(new Error('请回到屋内，等场景停稳后再拍摄。'))
+    }
+    return captureScenePhoto(this.renderer.domElement, () => this.renderer.render(this.scene, this.camera))
   }
 
   /** 当前是否处于运行状态。 */

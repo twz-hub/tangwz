@@ -10,6 +10,7 @@ import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, par
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 import { createVisitorReactionGate } from '@/nest/visitor-reaction'
+import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
@@ -27,6 +28,18 @@ const NestAudioControls = defineAsyncComponent({
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
+const NestCatDiary = defineAsyncComponent(() => import('@/components/NestCatDiary.vue'))
+const NestPhotoMode = shallowRef<typeof import('@/components/NestPhotoMode.vue').default>()
+const NestVisitorWall = shallowRef<typeof import('@/components/NestVisitorWall.vue').default>()
+const diaryOpen = ref(false)
+const diaryDate = shallowRef(new Date())
+const photoOpen = ref(false)
+const wallOpen = ref(false)
+const featureLoading = ref(false)
+const featureError = ref('')
+let featureGeneration = 0
+let resumeAfterPhoto = false
+const inputOverlayBlocked = computed(() => visitorOpen.value || photoOpen.value || wallOpen.value || featureLoading.value)
 const atlasLoading = ref(false)
 const atlasLoadError = ref(false)
 const atlasOpen = ref(false)
@@ -79,11 +92,11 @@ const roomActionsEnabled = computed(() => inside.value && walking.value && state
 // A visit-local preference: touch visitors get discoverable targets without hover.
 const hotspotsEnabled = ref(false)
 const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
-  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorOpen.value)
+  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !inputOverlayBlocked.value)
 const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value)
 // Keep sound across room camera moves, but never across privacy overlays or exit.
 const audioPaused = computed(() => !ready.value || !inside.value || error.value || state.value.phase === 'leaving'
-  || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || visitorOpen.value)
+  || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || inputOverlayBlocked.value)
 const hotspotsVisible = computed(() => hotspotsAvailable.value && hotspotsEnabled.value && !dragging.value && !actionsOpen.value)
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
@@ -143,7 +156,7 @@ let readyFrame = 0
 const heldKeys = new Set<string>()
 
 function joystickDown(event: PointerEvent): void {
-  if (visitorOpen.value || joystickPointerId !== null || busy.value || !walking.value || event.button !== 0) return
+  if (inputOverlayBlocked.value || joystickPointerId !== null || busy.value || !walking.value || event.button !== 0) return
   event.preventDefault()
   const target = event.currentTarget as HTMLElement
   try {
@@ -206,7 +219,7 @@ function releaseKeys(): void {
 }
 
 function changeView(view: 'far' | 'overview' | 'walk'): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   actionsOpen.value = false
   latestObject.value = undefined
   stopMoving()
@@ -216,28 +229,28 @@ function changeView(view: 'far' | 'overview' | 'walk'): void {
 }
 
 function visit(event: Event): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   stopMoving()
   const spot = (event.target as HTMLSelectElement).value as NestSpot
   scene?.visit(spot)
 }
 
 function petCat(): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   stopMoving()
   if (walking.value && !state.value.lying) scene?.visit('cat')
   scene?.activate('cat')
 }
 
 function resetView(): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   actionsOpen.value = false
   stopMoving()
   scene?.resetView()
 }
 
 function openJournal(): void {
-  if (visitorOpen.value || atlasOpen.value || stationOpen.value) return
+  if (inputOverlayBlocked.value || atlasOpen.value || stationOpen.value) return
   stopMoving()
   actionsOpen.value = false
   latestObject.value = undefined
@@ -282,13 +295,21 @@ function visibilityChanged(): void {
   if (document.hidden) {
     pauseInput()
     actionsOpen.value = false
-    // Unmounting clears the component-only text; never retain it in the view.
+    featureGeneration++
+    featureLoading.value = false
+    const resume = photoOpen.value && resumeAfterPhoto
+    photoOpen.value = false
+    wallOpen.value = false
+    resumeAfterPhoto = false
+    // start() retains intent while hidden without scheduling frames.
+    if (resume && ready.value) scene?.start()
+    // Unmounting clears component-only text and photo URLs.
     visitorOpen.value = false
   }
 }
 
 async function toggleActions(): Promise<void> {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   stopMoving()
   actionsOpen.value = !actionsOpen.value
   toyUnavailable.value = false
@@ -312,7 +333,7 @@ function actionsKey(event: KeyboardEvent): void {
     actionsButton.value?.focus()
     return
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  if (!shouldHandleActionMenuNavigation(event.key, event.target as HTMLElement | null, event.isComposing, event.keyCode)) return
   const buttons = [...(actionsRef.value?.querySelectorAll<HTMLButtonElement>('.actions-panel button:not(:disabled)') ?? [])]
   if (!buttons.length) return
   event.preventDefault()
@@ -323,7 +344,7 @@ function actionsKey(event: KeyboardEvent): void {
 }
 
 function performAction(kind: NestObjectId | 'book'): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   if (kind === 'yarn') { playToy('yarn'); return }
   stopMoving()
   actionsOpen.value = false
@@ -357,12 +378,12 @@ function updateRoomGrowth(next: RoomGrowthState): void {
 }
 
 function toggleGrowth(id: unknown): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || visitorOpen.value) return
+  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
   updateRoomGrowth(toggleRoomGrowthDecoration(roomGrowth.value, id))
 }
 
 function playToy(kind: 'wand' | 'yarn'): void {
-  if (!visitorReactionAvailable.value || visitorOpen.value || document.hidden) return
+  if (!visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden) return
   stopMoving()
   if (scene?.playCatToy(kind)) {
     toyUnavailable.value = false
@@ -395,8 +416,73 @@ function recordInteraction(interaction: NestState['interaction']): void {
   }
 }
 
+function toggleDiary(): void {
+  diaryDate.value = new Date()
+  diaryOpen.value = !diaryOpen.value
+}
+
+function featureAvailable(): boolean {
+  return !disposed && ready.value && inside.value && !busy.value && !error.value && !document.hidden
+    && !state.value.bookOpen && !shelfSwitching.value && !stationOpen.value && !atlasOpen.value && !atlasLoading.value
+    && !inputOverlayBlocked.value
+}
+
+async function openFeature(kind: 'photo' | 'wall'): Promise<void> {
+  if (!featureAvailable()) return
+  const generation = ++featureGeneration
+  featureLoading.value = true
+  featureError.value = ''
+  stopMoving()
+  cancelPointer()
+  try {
+    if (kind === 'photo' && !NestPhotoMode.value) NestPhotoMode.value = (await import('@/components/NestPhotoMode.vue')).default
+    if (kind === 'wall' && !NestVisitorWall.value) NestVisitorWall.value = (await import('@/components/NestVisitorWall.vue')).default
+    if (generation !== featureGeneration) return
+    featureLoading.value = false
+    if (!featureAvailable()) return
+    actionsOpen.value = false
+    latestObject.value = undefined
+    if (kind === 'photo') {
+      resumeAfterPhoto = scene?.isRunning() ?? false
+      scene?.stop()
+      photoOpen.value = true
+    } else wallOpen.value = true
+  } catch {
+    if (generation === featureGeneration) featureError.value = '暂时无法打开，请重试。'
+  } finally {
+    if (generation === featureGeneration) featureLoading.value = false
+  }
+}
+
+async function closeFeature(): Promise<void> {
+  const resume = photoOpen.value && resumeAfterPhoto
+  const previousScene = scene
+  const generation = featureGeneration
+  photoOpen.value = false
+  wallOpen.value = false
+  resumeAfterPhoto = false
+  await nextTick()
+  if (disposed || generation !== featureGeneration || previousScene !== scene) return
+  // Retain the running intent even if the page hides before modal teardown.
+  if (resume && ready.value && !error.value) scene?.start()
+  if (!state.value.bookOpen && !atlasOpen.value && !stationOpen.value && !inputOverlayBlocked.value) actionsButton.value?.focus({ preventScroll: true })
+}
+
+function capturePhoto(): Promise<Blob> {
+  if (disposed || !photoOpen.value || !ready.value || error.value || !scene || document.hidden || state.value.bookOpen) {
+    return Promise.reject(new Error('照片暂时无法拍摄，请重新打开拍照模式。'))
+  }
+  return scene.capturePhoto()
+}
+
+function reactFromWall(mood: VisitorMood): VisitorReactionResult {
+  if (!wallOpen.value || disposed || !ready.value || error.value || busy.value || !inside.value || photoOpen.value
+    || state.value.bookOpen || shelfSwitching.value || stationOpen.value || atlasOpen.value || atlasLoading.value || document.hidden) return 'unavailable'
+  return acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
+}
+
 function openVisitorNote(): void {
-  if (disposed || !ready.value || !inside.value || busy.value || state.value.bookOpen || shelfSwitching.value || stationOpen.value || visitorOpen.value || atlasOpen.value || atlasLoading.value) return
+  if (disposed || !ready.value || !inside.value || busy.value || state.value.bookOpen || shelfSwitching.value || stationOpen.value || inputOverlayBlocked.value || atlasOpen.value || atlasLoading.value) return
   actionsOpen.value = false
   latestObject.value = undefined
   stopMoving()
@@ -409,7 +495,7 @@ async function closeVisitorNote(): Promise<void> {
   if (!visitorOpen.value) return
   visitorOpen.value = false
   await nextTick()
-  if (disposed || state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
+  if (disposed || state.value.bookOpen || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
   actionsButton.value?.focus({ preventScroll: true })
 }
 
@@ -420,14 +506,14 @@ function reactToVisitor(mood: VisitorMood): VisitorReactionResult {
 }
 
 function changeRoomTime(mode: RoomTimeMode): void {
-  if (disposed || !ready.value || busy.value || state.value.bookOpen || visitorOpen.value || atlasOpen.value || stationOpen.value) return
+  if (disposed || !ready.value || busy.value || state.value.bookOpen || inputOverlayBlocked.value || atlasOpen.value || stationOpen.value) return
   stopMoving()
   scene?.setRoomTimeMode?.(mode)
   roomTimeMode.value = mode
 }
 
 function openStation(): void {
-  if (visitorOpen.value || busy.value || state.value.bookOpen || atlasLoading.value || atlasOpen.value || stationOpen.value || (!ready.value && !error.value)) return
+  if (inputOverlayBlocked.value || busy.value || state.value.bookOpen || atlasLoading.value || atlasOpen.value || stationOpen.value || (!ready.value && !error.value)) return
   actionsOpen.value = false
   stopMoving()
   resumeAfterStation = scene?.isRunning() ?? false
@@ -442,11 +528,11 @@ async function closeStation(): Promise<void> {
   if (disposed) return
   if (resumeAfterStation && ready.value) scene?.start()
   resumeAfterStation = false
-  if (!visitorOpen.value && !atlasOpen.value && !state.value.bookOpen) stationTrigger.value?.focus({ preventScroll: true })
+  if (!inputOverlayBlocked.value && !atlasOpen.value && !state.value.bookOpen) stationTrigger.value?.focus({ preventScroll: true })
 }
 
 async function openAtlas(id?: NestObjectId): Promise<void> {
-  if (!ready.value || busy.value || state.value.bookOpen || stationOpen.value || visitorOpen.value || atlasOpen.value || atlasLoading.value) return
+  if (!ready.value || busy.value || state.value.bookOpen || stationOpen.value || inputOverlayBlocked.value || atlasOpen.value || atlasLoading.value) return
   stopMoving()
   atlasLoading.value = true
   atlasLoadError.value = false
@@ -456,7 +542,7 @@ async function openAtlas(id?: NestObjectId): Promise<void> {
     atlasLoadError.value = true
     return
   } finally { atlasLoading.value = false }
-  if (disposed || !ready.value || busy.value || state.value.bookOpen || stationOpen.value || visitorOpen.value) return
+  if (disposed || !ready.value || busy.value || state.value.bookOpen || stationOpen.value || inputOverlayBlocked.value) return
   actionsOpen.value = false
   atlasInitialId.value = id
   resumeAfterAtlas = scene?.isRunning() ?? false
@@ -487,7 +573,16 @@ function resize(): void {
   if (el) scene?.resize(el.clientWidth, el.clientHeight)
 }
 
+function invalidateFeatures(): void {
+  featureGeneration++
+  featureLoading.value = false
+  photoOpen.value = false
+  wallOpen.value = false
+  resumeAfterPhoto = false
+}
+
 async function initialize(): Promise<void> {
+  invalidateFeatures()
   visitorOpen.value = false
   stopMoving()
   lastInteractionRevision = 0
@@ -514,7 +609,14 @@ async function initialize(): Promise<void> {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       catModule.buildCat,
       (next) => {
-        if (next.bookOpen || next.phase !== 'inside') visitorOpen.value = false
+        if (next.bookOpen || next.phase !== 'inside') {
+          visitorOpen.value = false
+          if (wallOpen.value || photoOpen.value || featureLoading.value) {
+            const resume = photoOpen.value && resumeAfterPhoto
+            invalidateFeatures()
+            if (resume) scene?.start()
+          }
+        }
         if (next.bookOpen && !state.value.bookOpen) {
           stopMoving(); actionsOpen.value = false
           latestObject.value = undefined
@@ -547,6 +649,7 @@ async function initialize(): Promise<void> {
 }
 
 function contextLost(event: Event): void {
+  invalidateFeatures()
   visitorOpen.value = false
   event.preventDefault()
   stopMoving()
@@ -558,7 +661,7 @@ function contextLost(event: Event): void {
 }
 
 function onDown(event: PointerEvent): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   scene?.pointerDown(event)
   if (event.button === 0 && !busy.value) {
     canvasPointers.add(event.pointerId)
@@ -574,7 +677,7 @@ function endCanvasPointer(event: PointerEvent): void {
 }
 
 function onUp(event: PointerEvent): void {
-  if (visitorOpen.value) return
+  if (inputOverlayBlocked.value) return
   scene?.pointerUp(event)
   endCanvasPointer(event)
 }
@@ -586,7 +689,7 @@ function cancelPointer(event?: PointerEvent): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
   if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
     event.preventDefault()
     heldKeys.add(event.code)
@@ -616,7 +719,7 @@ function onKeyUp(event: KeyboardEvent): void {
 }
 
 function onPageKey(event: KeyboardEvent): void {
-  if (state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
+  if (state.value.bookOpen || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
   if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
   if (actionsOpen.value) return
   if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
@@ -640,6 +743,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  invalidateFeatures()
   stopMoving()
   window.removeEventListener('blur', pauseInput)
   document.removeEventListener('pointerup', endCanvasPointer, true)
@@ -875,6 +979,20 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m4 21 12-17c4 2 4 6 2 8"/><circle cx="17" cy="15" r="2"/></svg>
               <span>晃动逗猫棒</span>
             </button>
+            <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('photo')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h5l2-3h4l2 3h5v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>房间拍照</span>
+            </button>
+            <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('wall')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 3h18v15H8l-5 3V3zM7 7h10M7 11h7"/></svg>
+              <span>本机留言墙</span>
+            </button>
+            <button type="button" :aria-expanded="diaryOpen" aria-controls="nest-cat-diary" @click="toggleDiary">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
+              <span>{{ diaryOpen ? '收起麦麦小日记' : '展开麦麦小日记' }}</span>
+            </button>
+            <div v-if="diaryOpen" id="nest-cat-diary" class="room-diary"><NestCatDiary :date="diaryDate" /></div>
+            <p v-if="featureLoading || featureError" class="feature-status" role="status">{{ featureLoading ? '正在打开…' : featureError }}</p>
             <p class="toy-feedback" role="status" :class="{ 'sr-only': !toyUnavailable }">{{ toyUnavailable ? '等麦麦停下来再试试。' : '' }}</p>
             <div v-if="audioMounted" class="room-audio">
               <NestAudioControls ref="audioControls" :visible="ready" :paused="audioPaused" :environment="state.curtainsOpen ? 'wind' : 'room'" />
@@ -896,6 +1014,8 @@ onBeforeUnmount(() => {
     <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />
     <NestStation v-if="stationOpen" :curtains-open="state.curtainsOpen" :seed="stationSeed" :notes="catNotes" :stored="catStored" @close="closeStation" />
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
+    <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
+    <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>
 
@@ -1311,7 +1431,8 @@ onBeforeUnmount(() => {
 .room-time-options button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
 .actions-panel button:hover, .actions-panel button:focus-visible { background: rgba(237, 243, 240, 0.1); }
 .actions-panel button[aria-pressed='true'] svg { color: #e6ba9d; }
-.room-audio, .room-growth-panel, .toy-feedback { grid-column: 1 / -1; min-width: 0; }
+.room-audio, .room-growth-panel, .toy-feedback, .room-diary, .feature-status { grid-column: 1 / -1; min-width: 0; }
+.feature-status { margin: 4px; color: #edf3f0; font-size: 12px; }
 .room-audio { padding: 4px 0; }
 .toy-feedback { margin: 0; padding: 4px 8px; font-size: 12px; color: #e6ba9d; }
 .toy-feedback.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }

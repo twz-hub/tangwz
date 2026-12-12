@@ -10,6 +10,7 @@ import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
 import * as visitorReaction from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
+import * as accessibility from '../src/nest/accessibility-policy.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -36,9 +37,12 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/room-growth': growth,
+    '@/nest/accessibility-policy': accessibility,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
+    '@/components/NestPhotoMode.vue': { default: {} },
+    '@/components/NestVisitorWall.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
@@ -86,7 +90,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -362,4 +366,85 @@ test('room light preference forwards one mode and remains visit-local', () => {
   state.changeRoomTime('day')
   assert.deepEqual(modes, ['day', 'night', 'auto'])
   assert.deepEqual(writes, [])
+})
+
+
+test('photo mode is intent-loaded, stops rendering, blocks input and resumes only its own running scene', async () => {
+  const { state, loads, moves, down } = view()
+  const calls = []
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'), capturePhoto: async () => 'snapshot' }
+  assert.ok(!loads.includes('@/components/NestPhotoMode.vue'))
+  await state.openFeature('photo')
+  assert.equal(state.photoOpen.value, true)
+  assert.deepEqual(calls, ['stop'])
+  assert.equal(state.audioPaused.value, true)
+  assert.equal(await state.capturePhoto(), 'snapshot')
+  state.onKey({ key: 'w', code: 'KeyW' })
+  state.onPageKey({ key: 'w', code: 'KeyW' })
+  down(1, 52, 20)
+  assert.deepEqual(moves, [])
+  state.openStation()
+  state.openVisitorNote()
+  assert.equal(state.stationOpen.value, false)
+  assert.equal(state.visitorOpen.value, false)
+  await state.closeFeature()
+  assert.equal(state.photoOpen.value, false)
+  assert.deepEqual(calls, ['stop', 'start'])
+  await assert.rejects(state.capturePhoto(), /照片/)
+})
+
+test('hidden view invalidates lazy photo load and prevents an obsolete modal from pausing rendering', async () => {
+  const { state, document } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, stop: () => assert.fail('obsolete load must not stop scene') }
+  const pending = state.openFeature('photo')
+  document.hidden = true
+  state.visibilityChanged()
+  await pending
+  assert.equal(state.featureLoading.value, false)
+  assert.equal(state.photoOpen.value, false)
+})
+
+test('local wall shares the visitor mood gate, never writes or passes its text, and is cleared on hide', async () => {
+  const { state, writes, document, advance } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  const calls = []
+  state.scene = { stopMoving() {}, pointerCancel() {}, reactToVisitor: mood => { calls.push(mood); return true } }
+  await state.openFeature('wall')
+  assert.equal(state.wallOpen.value, true)
+  assert.equal(state.reactFromWall('calm'), 'accepted')
+  assert.equal(state.reactFromWall('curious'), 'cooldown')
+  await state.closeFeature()
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('affectionate'), 'cooldown')
+  advance(5000)
+  assert.equal(state.reactToVisitor('affectionate'), 'accepted')
+  assert.deepEqual(calls, ['calm', 'affectionate'])
+  assert.deepEqual(writes, [])
+  await state.closeVisitorNote()
+  await state.openFeature('wall')
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.wallOpen.value, false)
+  assert.equal(state.reactFromWall('calm'), 'unavailable')
+})
+
+test('closing photo mode preserves a previously stopped scene and diary refresh never persists', async () => {
+  const { state, writes, loads } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => false, stop() {}, start: () => assert.fail('must stay stopped') }
+  await state.openFeature('photo')
+  await state.closeFeature()
+  state.toggleDiary()
+  assert.equal(state.diaryOpen.value, true)
+  state.toggleDiary()
+  assert.equal(state.diaryOpen.value, false)
+  assert.deepEqual(writes, [])
+  assert.ok(!loads.includes('@/components/NestVisitorWall.vue'))
 })
