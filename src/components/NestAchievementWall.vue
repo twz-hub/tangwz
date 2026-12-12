@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
-import { visitorAchievementGoals } from '@/nest/visitor-achievement-guide'
+import { visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
@@ -9,9 +9,11 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const earnedBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => badge.unlocked))
 const goalBadges = computed(() => visitorAchievementBadges(props.state).filter(badge => !badge.unlocked))
+const earnedSnapshots = computed(() => visitorAchievementSnapshots(props.state).filter(snapshot => snapshot.unlocked))
 const goals = computed(() => visitorAchievementGoals(props.state))
+const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
 const categories = computed(() => [...new Set((selectedView.value === 'earned' ? earnedBadges.value : goalBadges.value).map(badge => badge.category))])
-const visibleBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
+const visibleEarnedSnapshots = computed(() => earnedSnapshots.value.filter(snapshot => selectedCategory.value === 'all' || snapshot.category === selectedCategory.value))
 const visibleGoals = computed(() => goals.value.filter(goal => selectedCategory.value === 'all' || goal.category === selectedCategory.value))
 watch(
   () => `${props.state.interactions.join(',')}|${props.state.memoryWon === true}|${props.state.photoCaptured === true}`,
@@ -50,7 +52,7 @@ onBeforeUnmount(() => {
     <p class="storage" role="status">
       {{ storageAvailable ? '进度保留在此浏览器本机；本图鉴只读，不会上传或更改进度。' : '浏览器存储不可用：进度仅在当前页面内存中保留；本图鉴不会上传或更改进度。' }}
     </p>
-    <p class="local-note">待完成建议只根据现有本机进度生成，不记录姓名、文字、私密书页、照片内容或时间，也不会增加奖励。</p>
+    <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
       {{ goals.length ? `下一步建议：${goals[0].title}。${goals[0].guidance}` : '当前没有待完成建议；本机徽章已全部获得。' }}
@@ -74,11 +76,22 @@ onBeforeUnmount(() => {
 
     <p v-if="selectedView === 'earned' && !earnedBadges.length" class="empty" role="status">还没有获得徽章，完成小窝里的真实互动后会在这里看到记录。</p>
     <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章">
-      <li v-for="badge in visibleBadges" :key="badge.id" class="badge">
+      <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
           <h3>{{ badge.title }}</h3>
           <p>{{ badge.description }}</p>
+          <details class="conditions">
+            <summary>{{ badge.title }}：查看本机记录条件</summary>
+            <p>{{ visibleEarnedSnapshots.find(snapshot => snapshot.id === badge.id)?.requirement }}</p>
+            <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
+            <dl>
+              <div v-for="condition in visibleEarnedSnapshots.find(snapshot => snapshot.id === badge.id)?.conditions" :key="condition.id" class="condition">
+                <dt>{{ condition.label }}</dt>
+                <dd>{{ condition.completed ? '已有本机记录' : '尚无本机记录' }}</dd>
+              </div>
+            </dl>
+          </details>
         </div>
       </li>
     </ul>
@@ -91,7 +104,7 @@ onBeforeUnmount(() => {
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件</summary>
             <p>{{ goal.requirement }}</p>
-            <p>以下仅展示本机已有记录；展开或查看不会完成互动。</p>
+            <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
             <dl>
               <div v-for="condition in goal.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>

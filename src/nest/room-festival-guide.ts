@@ -51,6 +51,43 @@ export function roomFestivalComparison(current: unknown, proposed: unknown): Roo
   return Object.freeze({ current: currentGuide, proposed: proposedGuide, changed: currentGuide.id !== proposedGuide.id })
 }
 
+export interface RoomFestivalApplicationChecklist {
+  readonly changed: boolean
+  readonly removed: readonly RoomFestivalGuide[]
+  readonly shown: readonly RoomFestivalGuide[]
+  readonly unchanged: readonly string[]
+  readonly conditions: readonly { readonly id: string; readonly label: string; readonly met: boolean }[]
+}
+
+const UNCHANGED_ROOM_CONTENT = Object.freeze([
+  '家具位置与墙饰布局不变',
+  '书架、藏书与阅读内容不变',
+  '猫的装扮、作息与互动状态不变',
+  '真实时钟、庭院时段与室内昼夜不变',
+])
+
+/** Read-only visibility effects, not a scene command or evidence of application. */
+export function roomFestivalApplicationChecklist(
+  current: unknown,
+  proposed: unknown,
+  disabled = false,
+): RoomFestivalApplicationChecklist | null {
+  const comparison = roomFestivalComparison(current, proposed)
+  if (!comparison) return null
+  const { changed } = comparison
+  return Object.freeze({
+    changed,
+    removed: Object.freeze(changed && comparison.current.id !== 'none' ? [comparison.current] : []),
+    shown: Object.freeze(changed && comparison.proposed.id !== 'none' ? [comparison.proposed] : []),
+    unchanged: UNCHANGED_ROOM_CONTENT,
+    conditions: Object.freeze([
+      Object.freeze({ id: 'different', label: '拟议主题与当前主题不同；相同主题不执行变更', met: changed }),
+      Object.freeze({ id: 'enabled', label: '面板可用且未停用', met: !disabled }),
+      Object.freeze({ id: 'confirm', label: '仍须再次明确点击“应用主题”；预览与清单不会自动应用', met: false }),
+    ]),
+  })
+}
+
 /** Only an explicit, enabled application may commit a different existing theme. */
 export function roomFestivalCommitId(
   selected: RoomFestival,

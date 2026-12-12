@@ -160,6 +160,49 @@ test('category filters stay within earned badges and expose one pressed native b
   }
 })
 
+test('earned badges disclose the shared read-only completion snapshots', async () => {
+  const state = [interact('cat'), interact('tea'), interact('curtain'), interact('fire'), { type: 'game-won', game: 'memory' }].reduce(apply, empty())
+  const before = structuredClone(state)
+  const wall = mountWall(state)
+  try {
+    assert.equal(wall.findAll('li').length, 3)
+    assert.equal(wall.findAll('details').length, 3)
+    assert.equal(wall.findAll('summary').length, 3)
+    assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
+    assert.match(wall.text(), /以下六种物件任选四种，不必全部完成/)
+    assert.match(wall.text(), /以下仅展示已有本机记录/)
+    assert.equal(wall.text().match(/已有本机记录/g)?.length, 9)
+    assert.equal(wall.text().match(/尚无本机记录/g)?.length, 2)
+    assert.deepEqual(state, before)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 1)
+    assert.equal(wall.findAll('details').length, 1)
+    assert.match(wall.text(), /记忆搭档：查看本机记录条件/)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('earned filter selection invalidates when existing state removes its category', async () => {
+  const wall = mountWall(all())
+  try {
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 3)
+    wall.state.value = [interact('cat')].reduce(apply, empty())
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 1)
+    assert.match(wall.text(), /初次摸摸/)
+    const filterGroup = wall.findAll('div').find(node => node.props.role === 'group' && node.props['aria-label'] === '筛选已获得的徽章')
+    assert.equal(filterGroup.children.filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(filterGroup.children[0].props['aria-pressed'], true)
+    assert.doesNotMatch(wall.text(), /记忆搭档/)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
 test('storage-unavailable state remains read-only and filters reset when a wall is unmounted', async () => {
   const wall = mountWall(all(), false)
   try {
@@ -179,16 +222,30 @@ test('storage-unavailable state remains read-only and filters reset when a wall 
   }
 })
 
-test('section stops scene key propagation without cancelling native keyboard controls', () => {
+test('section preserves native details, IME, Tab and Escape keyboard behavior', () => {
   const wall = mountWall()
   try {
     const section = wall.findAll('section')[0]
+    assert.ok(wall.findAll('details').every(node => node.type === 'details'))
+    assert.ok(wall.findAll('summary').every(node => node.type === 'summary'))
     for (const handler of ['onKeydown', 'onKeyup']) {
       let stopped = false
       let prevented = false
       section.props[handler]({ key: ' ', stopPropagation() { stopped = true }, preventDefault() { prevented = true } })
       assert.equal(stopped, true)
       assert.equal(prevented, false)
+
+      for (const event of [
+        { key: 'Tab' },
+        { key: 'Escape' },
+        { key: 'Process', isComposing: true, keyCode: 229 },
+      ]) {
+        stopped = false
+        prevented = false
+        section.props[handler]({ ...event, stopPropagation() { stopped = true }, preventDefault() { prevented = true } })
+        assert.equal(stopped, event.key === 'Tab' || event.key === 'Escape' ? false : true)
+        assert.equal(prevented, false)
+      }
     }
   } finally {
     wall.app.unmount()

@@ -53,6 +53,14 @@
 - 最终串行 `npm run check` 退出码0：Node 968/968、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0和既有性能预算全部通过；日志 `output/nest-sixteenth-performance/check-final.log`。仅本地 `%VITE_API_BASE%` 未设置构建警告。Pages routes 97/100；首包JS/CSS gzip 67,200/9,041 B，Nest静态闭包318,080/19,628 B，Nest chunk43,544 B，Three155,078 B，均未超现有预算。没有精确重建第十五块HEAD artifact基线，不归因块间变化；gzip为本地估算，不代表网络实传/GPU/FPS。
 - 未做Ego/浏览器/实体设备视觉验收；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误0005迁移/受保护TODO或合并main。只改既有 `/nest` lazy route内功能、回归及项目文档；全量检查通过后再按授权推送。
 
+## 第十七块猫互动六期、节日四期与访客徽章四期（2026-12-13，本地工程验收通过）
+
+- 猫互动六期只增加固定目录文案的请求解释、与既有场景回执的关系说明及可信取消选择；执行按钮仍只发原动作请求，真实状态仍由有效新场景 revision 确认。无新动作、进度、网络或存储。
+- 节日四期仅对 none/spring/winter 既有主题说明将隐藏/显示的原装饰，并列出家具、书架藏书、猫装扮与互动、实际时钟/庭院/室内昼夜均不变的内容；清单只读，可信显式确认前不应用。无新主题、日历判断、场景对象或资源。
+- 访客成就四期复用 v1 白名单与同一条件派生，已获徽章可展开查看只读本机条件快照；明确记录不能推断完成时间、身份或当前访问。待完成建议与任选四种规则不变，无进度事件、奖励或新增保存。
+- 三线及既有 Nest 集成定向回归64/64通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node 976/976、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有性能预算全部通过；日志 `output/nest-seventeenth-performance/check-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包318,593/19,666 B，Nest chunk44,061 B，Three155,078 B，均在既有预算内；报告 `output/nest-seventeenth-performance/summary-final.json`。没有精确重建第十六块HEAD artifact作性能基线，不作块间增减归因；gzip为本地估算，不代表线上传输、GPU、FPS或浏览器/设备验收。
+- 验收边界：未做Ego/浏览器/实体设备/六机位视觉验收；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`、两条受保护TODO或合并main。仅改既有 `/nest` 懒加载功能、回归及项目文档；本地全绿后按授权提交并向origin/alt各推一次，随后核实双端SHA、干净工作区并更新STATUS后停止等评审。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

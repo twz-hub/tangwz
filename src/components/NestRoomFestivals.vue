@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
 import type { RoomFestival } from '@/nest/room-festivals'
 
 const id = useId()
@@ -20,6 +20,11 @@ const options = ROOM_FESTIVAL_GUIDE
 const preview = () => roomFestivalGuide(previewId.value)
 const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
 const comparison = () => roomFestivalComparison(props.selected, previewId.value)
+const applicationChecklist = () => roomFestivalApplicationChecklist(
+  props.selected,
+  previewId.value ?? props.selected,
+  props.disabled,
+)
 const canApplyPreview = () => !disposed && props.visible && !props.disabled && !composing.value
   && (typeof document === 'undefined' || !document.hidden)
   && previewBaseId.value === props.selected
@@ -131,6 +136,19 @@ function guardKeyboard(event: KeyboardEvent): void {
         <span v-if="!comparison()!.changed">（主题未改变，无法应用）</span>
       </p>
     </div>
+    <div class="festival-checklist" data-room-festival-checklist aria-label="主题应用效果与条件清单">
+      <strong>应用效果与条件</strong>
+      <p v-if="applicationChecklist()?.changed">
+        收起：{{ applicationChecklist()!.removed.length ? applicationChecklist()!.removed.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}；
+        展示：{{ applicationChecklist()!.shown.length ? applicationChecklist()!.shown.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}。
+      </p>
+      <p v-else>当前与拟议主题相同；不执行主题变化。</p>
+      <p>保持不变：{{ applicationChecklist()!.unchanged.join('；') }}。</p>
+      <ul>
+        <li v-for="condition in applicationChecklist()!.conditions" :key="condition.id"
+          :data-room-festival-condition="condition.id">{{ condition.met ? '满足' : '待确认' }}：{{ condition.label }}</li>
+      </ul>
+    </div>
     <div v-if="preview()" class="festival-actions">
       <button type="button" class="festival-apply" data-room-festival-apply :disabled="!canApplyPreview()"
         @click="applyPreview($event)">{{ comparison()?.changed ? '应用主题' : '主题未改变' }}</button>
@@ -155,6 +173,10 @@ function guardKeyboard(event: KeyboardEvent): void {
 .festival-preview { flex: 1 1 100%; min-width: 0; padding: 8px 10px; border-left: 2px solid #ffffff55; color: #f3f4f6; font-size: 10px; line-height: 1.55; }
 .festival-preview strong { color: #fff; font-size: 11px; }
 .festival-preview p { margin: 3px 0 0; }
+.festival-checklist { flex: 1 1 100%; min-width: 0; padding: 8px 10px; border-left: 2px solid #ffffff30; color: #e4e7ec; font-size: 10px; line-height: 1.55; }
+.festival-checklist strong { color: #fff; font-size: 11px; }
+.festival-checklist p { margin: 3px 0 0; }
+.festival-checklist ul { display: grid; gap: 2px; margin: 4px 0 0; padding-left: 17px; }
 .festival-actions { display: flex; flex: 1 1 100%; justify-content: flex-end; gap: 6px; }
 .festival-actions button { min-width: 72px; border-color: #ffffff30; font-size: 11px; }
 .festival-actions .festival-apply { background: #ffffff12; }

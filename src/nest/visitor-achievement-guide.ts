@@ -7,11 +7,11 @@ import {
   type VisitorAchievementState,
 } from './visitor-achievements.ts'
 
-export interface VisitorAchievementGoal {
+export interface VisitorAchievementSnapshot {
   id: VisitorAchievementBadge['id']
   category: VisitorAchievementBadge['category']
   title: string
-  guidance: string
+  unlocked: boolean
   requirement: string
   conditions: readonly {
     id: VisitorAchievementObject | 'memory' | 'photo'
@@ -20,20 +20,56 @@ export interface VisitorAchievementGoal {
   }[]
 }
 
+export interface VisitorAchievementGoal extends Omit<VisitorAchievementSnapshot, 'unlocked'> {
+  guidance: string
+}
+
 const objectNames: Record<VisitorAchievementObject, string> = {
   cat: '麦麦', tea: '茶杯', curtain: '窗帘', fire: '壁炉', art: '挂画', yarn: '毛线球',
+}
+
+function guideProgress(state: VisitorAchievementState): VisitorAchievementState {
+  return state.version === 1 ? {
+    version: 1,
+    interactions: VISITOR_ACHIEVEMENT_OBJECTS.filter(object => state.interactions.includes(object)),
+    memoryWon: state.memoryWon === true,
+    photoCaptured: state.photoCaptured === true,
+  } : createVisitorAchievementState()
+}
+
+/** Shared, read-only v1 condition snapshots for earned badges and pending goals. */
+function conditionSnapshots(progress: VisitorAchievementState): VisitorAchievementSnapshot[] {
+  const objectConditions = VISITOR_ACHIEVEMENT_OBJECTS.map(object => ({
+    id: object,
+    label: `与${objectNames[object]}实际互动`,
+    completed: progress.interactions.includes(object),
+  }))
+  const catCondition = objectConditions[0]!
+  const memoryCondition = { id: 'memory' as const, label: '完整赢得一局记忆配对', completed: progress.memoryWon }
+  const photoCondition = { id: 'photo' as const, label: '成功生成一张非空场景照片', completed: progress.photoCaptured }
+  const conditions: Record<VisitorAchievementBadge['id'], VisitorAchievementSnapshot['conditions']> = {
+    'first-pet': [catCondition],
+    'room-explorer': objectConditions,
+    'memory-winner': [memoryCondition],
+    'first-photo': [photoCondition],
+    'object-collector': objectConditions,
+    'visit-trifecta': [catCondition, memoryCondition, photoCondition],
+  }
+  return visitorAchievementBadges(progress).map(badge => ({
+    id: badge.id,
+    category: badge.category,
+    title: badge.title,
+    unlocked: badge.unlocked,
+    requirement: badge.id === 'room-explorer' ? '以下六种物件任选四种，不必全部完成。' : '以下条件需全部完成。',
+    conditions: conditions[badge.id],
+  }))
 }
 
 /** Fixed authored suggestions, not completion events. Reads only the existing v1 allowlist.
  * Missing goals keep badge catalog order; no dates, identities, rewards or persistence.
  */
 export function visitorAchievementGoals(state: VisitorAchievementState): VisitorAchievementGoal[] {
-  const progress = state.version === 1 ? {
-    version: 1 as const,
-    interactions: VISITOR_ACHIEVEMENT_OBJECTS.filter(object => state.interactions.includes(object)),
-    memoryWon: state.memoryWon === true,
-    photoCaptured: state.photoCaptured === true,
-  } : createVisitorAchievementState()
+  const progress = guideProgress(state)
   const missingObjects = VISITOR_ACHIEVEMENT_OBJECTS.filter(object => !progress.interactions.includes(object))
   const missingActivities = [
     progress.interactions.includes('cat') ? '' : '在场景中实际摸麦麦',
@@ -48,28 +84,13 @@ export function visitorAchievementGoals(state: VisitorAchievementState): Visitor
     'object-collector': `还需分别实际互动：${missingObjects.map(object => objectNames[object]).join('、')}。查看物件图鉴不计入。`,
     'visit-trifecta': `还需：${missingActivities.join('；')}。不必在同一次探访完成。`,
   }
-  // Read-only condition snapshots, never new completion flags or completion requests.
-  const objectConditions = VISITOR_ACHIEVEMENT_OBJECTS.map(object => ({
-    id: object,
-    label: `与${objectNames[object]}实际互动`,
-    completed: progress.interactions.includes(object),
-  }))
-  const catCondition = objectConditions[0]!
-  const memoryCondition = { id: 'memory' as const, label: '完整赢得一局记忆配对', completed: progress.memoryWon }
-  const photoCondition = { id: 'photo' as const, label: '成功生成一张非空场景照片', completed: progress.photoCaptured }
-  const conditions: Record<VisitorAchievementBadge['id'], VisitorAchievementGoal['conditions']> = {
-    'first-pet': [catCondition],
-    'room-explorer': objectConditions,
-    'memory-winner': [memoryCondition],
-    'first-photo': [photoCondition],
-    'object-collector': objectConditions,
-    'visit-trifecta': [catCondition, memoryCondition, photoCondition],
-  }
-  return visitorAchievementBadges(progress)
-    .filter(badge => !badge.unlocked)
-    .map(badge => ({
-      id: badge.id, category: badge.category, title: badge.title, guidance: guidance[badge.id],
-      requirement: badge.id === 'room-explorer' ? '以下六种物件任选四种，不必全部完成。' : '以下条件需全部完成。',
-      conditions: conditions[badge.id],
-    }))
+  const snapshots = conditionSnapshots(progress)
+  return snapshots
+    .filter(snapshot => !snapshot.unlocked)
+    .map(({ unlocked: _unlocked, ...goal }) => ({ ...goal, guidance: guidance[goal.id] }))
+}
+
+/** Local-record snapshots are informational only, not evidence of time, identity, or visit. */
+export function visitorAchievementSnapshots(state: VisitorAchievementState): VisitorAchievementSnapshot[] {
+  return conditionSnapshots(guideProgress(state))
 }

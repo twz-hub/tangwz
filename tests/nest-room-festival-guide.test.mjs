@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
+import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '../src/nest/room-festival-guide.ts'
 
 const filename = new URL('../src/components/NestRoomFestivals.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
@@ -43,7 +43,7 @@ function panel(initial = {}) {
       onMounted: callback => mounted.push(callback),
       onBeforeUnmount: callback => cleanup.push(callback),
     },
-    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide },
+    '@/nest/room-festival-guide': { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide },
   }
   vm.runInNewContext(compiled, {
     module,
@@ -91,6 +91,42 @@ test('guide provides fixed authored copy for only the existing motifs', () => {
   assert.equal(roomFestivalCommitId('spring', 'spring'), null)
   assert.equal(roomFestivalCommitId('none', 'winter', true), null)
   assert.equal(roomFestivalCommitId('none', 'invalid'), null)
+})
+
+test('read-only application checklist covers visibility, unchanged room contents and explicit conditions', () => {
+  const unchanged = ['家具位置与墙饰布局不变', '书架、藏书与阅读内容不变', '猫的装扮、作息与互动状态不变', '真实时钟、庭院时段与室内昼夜不变']
+  for (const current of ['none', 'spring', 'winter']) for (const proposed of ['none', 'spring', 'winter']) {
+    const checklist = roomFestivalApplicationChecklist(current, proposed)
+    assert.ok(checklist)
+    assert.equal(checklist.changed, current !== proposed)
+    assert.deepEqual(checklist.unchanged, unchanged)
+    assert.equal(checklist.conditions.find(condition => condition.id === 'different')?.met, current !== proposed)
+    assert.equal(checklist.conditions.find(condition => condition.id === 'confirm')?.met, false,
+      'a read-only checklist cannot stand in for the second confirmation')
+    assert.equal(checklist.removed.map(option => option.id).join(','), current !== proposed && current !== 'none' ? current : '')
+    assert.equal(checklist.shown.map(option => option.id).join(','), current !== proposed && proposed !== 'none' ? proposed : '')
+  }
+  assert.equal(roomFestivalApplicationChecklist('spring', 'winter', true)?.conditions.find(condition => condition.id === 'enabled')?.met, false)
+  assert.equal(roomFestivalApplicationChecklist('spring', 'winter')?.conditions.find(condition => condition.id === 'enabled')?.met, true)
+  assert.equal(roomFestivalApplicationChecklist('spring', 'invalid'), null)
+  assert.equal(roomFestivalApplicationChecklist('spring', 'winter')?.changed, true)
+  assert.equal(roomFestivalApplicationChecklist('spring', 'spring')?.changed, false)
+  assert.equal(Object.isFrozen(roomFestivalApplicationChecklist('spring', 'winter')?.removed), true)
+  assert.equal(Object.isFrozen(roomFestivalApplicationChecklist('spring', 'winter')?.conditions[0]), true)
+})
+
+test('component renders current-to-proposed checklist without changing its parent-controlled selection', () => {
+  const component = panel({ selected: 'spring' })
+  const initial = component.result.applicationChecklist()
+  assert.equal(initial?.changed, false)
+  assert.deepEqual(initial?.shown.map(option => option.id), [])
+  preview(component, 'winter')
+  const proposed = component.result.applicationChecklist()
+  assert.equal(proposed?.changed, true)
+  assert.deepEqual(proposed?.removed.map(option => option.id), ['spring'])
+  assert.deepEqual(proposed?.shown.map(option => option.id), ['winter'])
+  assert.deepEqual(component.events, [], 'the effect checklist does not call the parent setter')
+  component.unmount()
 })
 
 test('same-theme previews cannot apply and prop changes invalidate pending commits synchronously', () => {
@@ -233,5 +269,7 @@ test('template compiles, retains selected/select API, and stays text-only and si
   assert.match(source, /data-room-festival-preview/)
   assert.match(source, /data-room-festival-apply/)
   assert.match(source, /data-room-festival-cancel/)
+  assert.match(source, /data-room-festival-checklist/)
+  assert.match(source, /data-room-festival-condition/)
   assert.doesNotMatch(source, /<img|<canvas|<video|<select|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
 })

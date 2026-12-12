@@ -115,6 +115,28 @@ test('three immutable authored cards expose only pet/wand/yarn and reject non-ID
   }
 })
 
+test('fixed helper explanations distinguish requests from matching and unrelated real-scene receipts', () => {
+  assert.equal(cards.getCatInteractionRequestExplanation(null), '')
+  assert.equal(cards.getCatInteractionReceiptRelation(null, 'pet'), '')
+  assert.match(cards.getCatInteractionReceiptRelation('pet', null), /没有可对应的场景回执/)
+  assert.match(cards.getCatInteractionReceiptRelation('pet', 'invalid'), /没有可对应的场景回执/)
+  for (const card of cards.CAT_INTERACTION_CARDS) {
+    const request = cards.getCatInteractionRequestExplanation(card.id)
+    assert.match(request, new RegExp(card.performLabel))
+    assert.match(request, /只会请求/)
+    assert.match(request, /不代表请求成功或互动完成/)
+    const related = cards.getCatInteractionReceiptRelation(card.id, card.id)
+    assert.match(related, new RegExp(card.label))
+    assert.match(related, /不代表本次选择或请求已成功/)
+    const other = cards.CAT_INTERACTION_CARDS.find(item => item.id !== card.id)
+    const unrelated = cards.getCatInteractionReceiptRelation(card.id, other.id)
+    assert.match(unrelated, new RegExp(other.label))
+    assert.match(unrelated, new RegExp(card.label))
+    assert.match(unrelated, /不是所选/)
+    assert.match(unrelated, /选择或请求不会改变回执/)
+  }
+})
+
 test('compiled component selects and explains without dispatch; explicit perform emits only one fixed ID', async t => {
   const c = panel()
   t.after(() => c.app.unmount())
@@ -147,9 +169,22 @@ test('receipt is a constrained live status and never follows selection or reques
   assert.equal(receipt().text, '')
   await c.select(0)
   assert.equal(receipt().text, '', 'selection alone is not a receipt')
+  const explanation = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation'))
+  const relation = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt-relation'))
+  assert.match(explanation().text, /只会请求“摸摸麦麦”/)
+  assert.match(explanation().text, /不代表请求成功或互动完成/)
+  assert.match(relation().text, /没有可对应的场景回执/)
+  c.props.receipt = 'pet'
+  await vue.nextTick()
+  assert.match(relation().text, /同类/)
+  assert.match(relation().text, /不代表本次选择或请求已成功/)
+  c.props.receipt = 'wand'
+  await vue.nextTick()
+  assert.match(relation().text, /不是所选“摸摸麦麦”/)
   c.perform().props.onClick(click())
   await vue.nextTick()
-  assert.equal(receipt().text, '', 'request dispatch is not a receipt')
+  assert.equal(receipt().text, '场景已确认：逗猫棒互动。', 'request dispatch cannot change the parent-provided receipt')
+  assert.equal(relation(), undefined, 'selection is consumed after the request')
   for (const [value, expected] of [['pet', '场景已确认：摸摸麦麦。'], ['wand', '场景已确认：逗猫棒互动。'], ['yarn', '场景已确认：毛线球互动。']]) {
     c.props.receipt = value
     await vue.nextTick()
@@ -170,6 +205,23 @@ test('receipt is a constrained live status and never follows selection or reques
   c.props.visible = false
   await vue.nextTick()
   assert.equal(receipt(), undefined, 'hidden panel unmounts its status region')
+})
+
+test('explicit cancel requires a trusted click and consumes selection without dispatch', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select(1)
+  const cancel = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
+  assert.equal(cancel().text, '取消选择')
+  const stalePerform = c.perform().props.onClick
+  cancel().props.onClick(new TestMouseEvent('click'))
+  assert.equal(c.perform() !== undefined, true, 'untrusted cancellation leaves the current selection intact')
+  cancel().props.onClick(click())
+  await vue.nextTick()
+  assertCleared(c)
+  assert.deepEqual(c.events, [], 'cancelling never dispatches an action')
+  stalePerform(click())
+  assert.deepEqual(c.events, [], 'a saved confirmation cannot outlive cancellation')
 })
 
 test('both selection and perform require trusted MouseEvent clicks', async t => {
@@ -321,7 +373,10 @@ test('keyboard guards isolate room controls and preserve Escape/Tab, including d
   assert.equal(ordinaryEscape.prevented, false)
   await c.select()
   const handler = c.perform().props.onClick
+  const cancel = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
   root.props.onCompositionstart(keyEvent(''))
+  cancel.props.onClick(click())
+  assert.equal(c.perform() !== undefined, true, 'IME composition blocks explicit cancellation clicks')
   handler(click(0))
   assert.deepEqual(c.events, [])
   root.props.onFocusout()

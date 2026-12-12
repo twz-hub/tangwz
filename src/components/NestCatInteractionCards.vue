@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -15,6 +15,8 @@ const emit = defineEmits<{
 const id = useId()
 const selection = ref<CatInteractionAction | null>(null)
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
+const requestExplanation = computed(() => getCatInteractionRequestExplanation(selection.value))
+const receiptRelation = computed(() => getCatInteractionReceiptRelation(selection.value, props.receipt))
 const composing = ref(false)
 const documentHidden = ref(false)
 const receiptLabel = computed(() => {
@@ -40,6 +42,10 @@ function acceptsClick(event: MouseEvent): boolean {
 
 function select(event: MouseEvent, action: unknown): void {
   if (acceptsClick(event) && isCatInteractionAction(action)) selection.value = action
+}
+
+function cancelSelection(event: MouseEvent): void {
+  if (acceptsClick(event)) clearSelection()
 }
 
 function perform(event: MouseEvent): void {
@@ -97,7 +103,14 @@ onBeforeUnmount(() => {
       </li>
     </ul>
     <p :id="`${id}-description`" class="description" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
-    <button v-if="selectedCard" type="button" data-cat-interaction-perform :disabled="disabled" :aria-describedby="`${id}-description`" @click="perform">{{ selectedCard.performLabel }}</button>
+    <template v-if="selectedCard">
+      <p class="explanation" data-cat-interaction-explanation>{{ requestExplanation }}</p>
+      <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>
+      <div class="actions">
+        <button type="button" data-cat-interaction-perform :disabled="disabled" :aria-describedby="`${id}-description`" @click="perform">{{ selectedCard.performLabel }}</button>
+        <button type="button" data-cat-interaction-cancel @click="cancelSelection">取消选择</button>
+      </div>
+    </template>
   </section>
 </template>
 
@@ -112,5 +125,8 @@ button:hover:not(:disabled) { background: #ffffff12; }
 button:active:not(:disabled) { background: #ffffff20; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:disabled { opacity: .6; cursor: default; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.actions button { flex: 1 1 160px; }
+.explanation, .receipt-relation { margin: 8px 0; color: #d3e0d8; }
 @media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
 </style>

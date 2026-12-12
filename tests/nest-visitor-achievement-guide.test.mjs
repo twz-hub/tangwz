@@ -5,7 +5,7 @@ import {
   applyVisitorAchievementEvent,
   createVisitorAchievementState,
 } from '../src/nest/visitor-achievements.ts'
-import { visitorAchievementGoals } from '../src/nest/visitor-achievement-guide.ts'
+import { visitorAchievementGoals, visitorAchievementSnapshots } from '../src/nest/visitor-achievement-guide.ts'
 
 const interaction = object => ({ type: 'interaction', object })
 const win = { type: 'game-won', game: 'memory' }
@@ -61,6 +61,39 @@ test('checklists expose all eight v1 signals with truthful any-four and all-requ
   assert.equal(byId['room-explorer'].requirement, '以下六种物件任选四种，不必全部完成。')
   assert.ok(goals.filter(goal => goal.id !== 'room-explorer').every(goal => goal.requirement === '以下条件需全部完成。'))
   assert.deepEqual(partial, before)
+})
+
+test('earned snapshots and pending goals share the same read-only v1 conditions', () => {
+  const partial = earn(interaction('cat'), interaction('tea'), interaction('curtain'), interaction('fire'), win)
+  const before = structuredClone(partial)
+  const snapshots = visitorAchievementSnapshots(partial)
+  const goals = visitorAchievementGoals(partial)
+  assert.deepEqual(snapshots.map(snapshot => snapshot.id), [
+    'first-pet', 'room-explorer', 'memory-winner', 'first-photo', 'object-collector', 'visit-trifecta',
+  ])
+  const byId = Object.fromEntries(snapshots.map(snapshot => [snapshot.id, snapshot]))
+  const goalsById = Object.fromEntries(goals.map(goal => [goal.id, goal]))
+  assert.deepEqual(snapshots.filter(snapshot => snapshot.unlocked).map(snapshot => snapshot.id), [
+    'first-pet', 'room-explorer', 'memory-winner',
+  ])
+  assert.equal(byId['room-explorer'].requirement, '以下六种物件任选四种，不必全部完成。')
+  assert.deepEqual(byId['room-explorer'].conditions.map(condition => condition.completed), [true, true, true, true, false, false])
+  for (const goal of goals) assert.deepEqual(goal.conditions, byId[goal.id].conditions)
+  assert.deepEqual(partial, before)
+
+  const complete = earn(...VISITOR_ACHIEVEMENT_OBJECTS.map(interaction), win, photo)
+  assert.ok(visitorAchievementSnapshots(complete).every(snapshot => snapshot.unlocked && snapshot.conditions.every(condition => condition.completed)))
+})
+
+test('snapshots canonicalize malformed progress to the fixed v1 allowlist', () => {
+  const malformed = { version: 1, interactions: ['cat', 'unknown'], memoryWon: 1, photoCaptured: true }
+  const before = structuredClone(malformed)
+  const snapshots = visitorAchievementSnapshots(malformed)
+  assert.deepEqual(snapshots.find(snapshot => snapshot.id === 'first-pet').conditions.map(condition => condition.completed), [true])
+  assert.deepEqual(snapshots.find(snapshot => snapshot.id === 'memory-winner').conditions.map(condition => condition.completed), [false])
+  assert.deepEqual(snapshots.find(snapshot => snapshot.id === 'first-photo').conditions.map(condition => condition.completed), [true])
+  assert.deepEqual(malformed, before)
+  assert.doesNotMatch(JSON.stringify(snapshots), /date|identity|revision|storage|reward/i)
 })
 
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {
