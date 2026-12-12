@@ -275,6 +275,45 @@ const dateDisplays = computed(() => buildDateDisplays(anniversary.value, dates.v
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
 const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
 
+// ---------- Couple 相册（聚合动态中的照片）----------
+interface AlbumPhoto {
+  src: string
+  momentId: number
+  author: string
+  content: string
+  createdAt: number
+}
+
+const albumAuthorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
+
+const allAlbumPhotos = computed<AlbumPhoto[]>(() => {
+  const list: AlbumPhoto[] = []
+  for (const moment of moments.value) {
+    if (!moment.images?.length) continue
+    for (const src of moment.images) {
+      list.push({
+        src,
+        momentId: moment.id,
+        author: moment.author,
+        content: moment.content,
+        createdAt: moment.created_at,
+      })
+    }
+  }
+  return list
+})
+
+const visibleAlbumPhotos = computed<AlbumPhoto[]>(() => {
+  if (albumAuthorFilter.value === 'all') return allAlbumPhotos.value
+  return allAlbumPhotos.value.filter((photo) => photo.author.toLowerCase() === albumAuthorFilter.value)
+})
+
+function openAlbumLightbox(index: number): void {
+  const images = visibleAlbumPhotos.value.map((p) => p.src)
+  if (!images.length) return
+  openLightbox(images, index)
+}
+
 // ---------- 图片查看器 ----------
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 
@@ -492,6 +531,59 @@ function timeAgo(ts: number): string {
       </section>
         </div>
       </div>
+
+      <section v-reveal class="album glass" aria-labelledby="couple-album-title">
+        <header class="feed-heading">
+          <div class="album-heading-main">
+            <h2 id="couple-album-title" class="moments-title">Couple 相册</h2>
+            <span v-if="allAlbumPhotos.length" class="album-count">
+              {{ visibleAlbumPhotos.length }} / {{ allAlbumPhotos.length }} 张
+            </span>
+          </div>
+          <div v-if="allAlbumPhotos.length" class="moment-filter" role="group" aria-label="相册筛选">
+            <button type="button" :aria-pressed="albumAuthorFilter === 'all'" @click="albumAuthorFilter = 'all'">
+              全部
+            </button>
+            <button
+              type="button"
+              :aria-pressed="albumAuthorFilter === 'tangwz'"
+              @click="albumAuthorFilter = albumAuthorFilter === 'tangwz' ? 'all' : 'tangwz'"
+            >
+              {{ names[0] }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="albumAuthorFilter === 'lixq'"
+              @click="albumAuthorFilter = albumAuthorFilter === 'lixq' ? 'all' : 'lixq'"
+            >
+              {{ names[1] }}
+            </button>
+          </div>
+        </header>
+
+        <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
+        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
+        <p v-else-if="visibleAlbumPhotos.length === 0" class="empty" role="status">
+          {{ hasMore ? '已加载的动态里还没有 TA 的照片。' : '还没有 TA 的照片。' }}
+        </p>
+        <div v-else class="album-grid">
+          <button
+            v-for="(photo, i) in visibleAlbumPhotos"
+            :key="`${photo.momentId}-${i}`"
+            type="button"
+            class="album-tile"
+            :aria-label="`查看${photo.author}的照片，第 ${i + 1} 张，共 ${visibleAlbumPhotos.length} 张`"
+            aria-haspopup="dialog"
+            @click="openAlbumLightbox(i)"
+          >
+            <img :src="photo.src" :alt="photo.content || `${photo.author}的照片`" loading="lazy" />
+            <span class="album-meta">
+              <span class="album-author">{{ photo.author }}</span>
+              <span class="album-time">{{ timeAgo(photo.createdAt) }}</span>
+            </span>
+          </button>
+        </div>
+      </section>
 
       <Lightbox
         v-if="lightbox"
@@ -1019,7 +1111,8 @@ function timeAgo(ts: number): string {
 }
 
 /* ---------- 心愿清单 ---------- */
-.wishes {
+.wishes,
+.album {
   padding: 24px 28px;
   display: grid;
   gap: 14px;
@@ -1109,5 +1202,87 @@ function timeAgo(ts: number): string {
   .date-count {
     width: 100%;
   }
+
+  .album {
+    padding: 20px 18px;
+  }
+
+  .album-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+.album-heading-main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.album-count {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+}
+
+.album-tile {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: zoom-in;
+  transition: transform 0.25s var(--ease-spring), border-color 0.25s;
+}
+
+.album-tile:hover,
+.album-tile:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.album-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.album-meta {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 20px 10px 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(to top, rgba(10, 12, 20, 0.72), transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.album-tile:hover .album-meta,
+.album-tile:focus-visible .album-meta {
+  opacity: 1;
+}
+
+.album-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.album-time {
+  color: rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
 }
 </style>

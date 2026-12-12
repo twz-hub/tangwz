@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -41,6 +41,66 @@ const profiles = computed(() => [
     url: '/lixq',
   },
 ])
+const router = useRouter()
+const searchQuery = ref('')
+const activeIndex = ref(0)
+
+interface HubSearchEntry {
+  title: string
+  subtitle: string
+  to: string
+  keywords: string[]
+}
+
+const searchEntries = computed<HubSearchEntry[]>(() => [
+  { title: tangwzConfig.name, subtitle: '个人主页 · /tangwz', to: '/tangwz', keywords: ['tangwz', '主页', '个人主页'] },
+  { title: lixqConfig.name, subtitle: '个人主页 · /lixq', to: '/lixq', keywords: ['lixq', '主页', '个人主页'] },
+  { title: 'Blog', subtitle: '博客文章 · /blog', to: '/blog', keywords: ['blog', '博客', '文章', '随笔'] },
+  { title: '情侣空间', subtitle: '日常与纪念日 · /love', to: '/love', keywords: ['love', '情侣', '空间', 'couple', '动态'] },
+  { title: '一起出发', subtitle: '旅行计划 · /trips', to: '/trips', keywords: ['travel', 'trips', '旅行', '出发', '行程'] },
+  { title: '年度回忆册', subtitle: '年度记录 · /memories', to: '/memories', keywords: ['yearbook', 'memories', '回忆', '年度', '回忆册'] },
+  { title: '想做的事', subtitle: '共同清单 · /todos', to: '/todos', keywords: ['todos', 'todo', '想做的事', '待办', '清单'] },
+  { title: '留言板', subtitle: '访客留言 · /guestbook', to: '/guestbook', keywords: ['guestbook', '留言', '留言板'] },
+  { title: '关于', subtitle: '站点介绍 · /about', to: '/about', keywords: ['about', '关于', '介绍'] },
+  { title: '我们的小窝', subtitle: '三维小窝 · /nest', to: '/nest', keywords: ['nest', '小窝', '猫', '3d'] },
+])
+
+const filteredEntries = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return []
+  return searchEntries.value.filter((entry) =>
+    entry.title.toLowerCase().includes(q)
+    || entry.subtitle.toLowerCase().includes(q)
+    || entry.to.toLowerCase().includes(q)
+    || entry.keywords.some((kw) => kw.toLowerCase().includes(q)),
+  )
+})
+
+watch(filteredEntries, (list) => {
+  if (activeIndex.value >= list.length) activeIndex.value = 0
+})
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    searchQuery.value = ''
+    activeIndex.value = 0
+    return
+  }
+  const list = filteredEntries.value
+  if (list.length === 0) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % list.length
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value - 1 + list.length) % list.length
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    const target = list[activeIndex.value] ?? list[0]
+    if (target) void router.push(target.to)
+  }
+}
+
 const toolOpen = ref(false)
 const pickerOptions = ['火锅', '烤肉', '日料', '轻食', '家常菜', '面条', '奶茶散步']
 const pickerResult = ref('')
@@ -118,6 +178,50 @@ function rollPicker(): void {
           <span>{{ item.label }}</span>
         </RouterLink>
       </nav>
+
+      <section class="hub-search glass enter" style="--d: 0.62s" aria-label="Hub 搜索">
+        <div class="hub-search-bar">
+          <svg class="hub-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="search"
+            class="hub-search-input"
+            placeholder="搜索入口：Tangwz / Lixq / Blog / 情侣空间 / 旅行 / 回忆册 / 小窝…"
+            aria-label="搜索 Hub 入口"
+            @keydown="onSearchKeydown"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="hub-search-clear"
+            aria-label="清空搜索"
+            @click="searchQuery = ''"
+          >
+            清空
+          </button>
+        </div>
+        <div v-if="searchQuery.trim()" class="hub-search-results" role="listbox" aria-label="搜索结果">
+          <RouterLink
+            v-for="(entry, idx) in filteredEntries"
+            :key="entry.to"
+            class="hub-search-item glass-chip"
+            :class="{ 'is-active': idx === activeIndex }"
+            :to="entry.to"
+            role="option"
+            :aria-selected="idx === activeIndex"
+          >
+            <div class="hub-search-copy">
+              <span class="hub-search-title">{{ entry.title }}</span>
+              <span class="hub-search-sub">{{ entry.subtitle }}</span>
+            </div>
+            <span class="hub-search-go" aria-hidden="true">→</span>
+          </RouterLink>
+          <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口</p>
+        </div>
+      </section>
       <section class="hub-tools glass" aria-label="小工具集">
         <div class="hub-tools-head">
           <span>小工具集</span>
@@ -749,6 +853,87 @@ function rollPicker(): void {
 
 .quick-link {
   min-height: 44px;
+}
+.hub-search {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 18px;
+}
+.hub-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hub-search-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.hub-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+.hub-search-input::placeholder {
+  color: var(--muted);
+}
+.hub-search-clear {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  border-radius: 8px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hub-search-results {
+  margin-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+.hub-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.18s var(--ease-spring), border-color 0.18s ease;
+}
+.hub-search-item:hover,
+.hub-search-item.is-active {
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+.hub-search-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hub-search-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+.hub-search-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.hub-search-go {
+  color: var(--muted);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.hub-search-empty {
+  margin: 4px 2px 2px;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 .hub-tools {
   margin-top: 16px;

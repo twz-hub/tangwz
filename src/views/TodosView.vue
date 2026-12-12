@@ -298,10 +298,115 @@ const filterOptions = [
   { key: 'lixq', label: 'Lixq' },
 ] as const
 
+const selectedTag = ref<string>('all')
+const TAGS_KEY = 'tangwz:todo-tags'
+
+function loadTodoTags(): Record<string, string[]> {
+  try {
+    const raw = safeStorage.get(TAGS_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, string[]> = {}
+    for (const [key, val] of Object.entries(parsed)) {
+      if (Array.isArray(val)) {
+        const cleaned = Array.from(
+          new Set(
+            val
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim().replace(/^#+/, '').slice(0, 16))
+              .filter(Boolean),
+          ),
+        )
+        if (cleaned.length) result[key] = cleaned
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+const todoTags = ref<Record<string, string[]>>(loadTodoTags())
+const editingTagId = ref<number | null>(null)
+const draftTag = ref('')
+
+function saveTodoTags(): void {
+  safeStorage.set(TAGS_KEY, JSON.stringify(todoTags.value))
+}
+
+function getTodoTags(todo: Pick<CoupleTodo, 'id' | 'content'>): string[] {
+  const inline = [...todo.content.matchAll(/#([^\s#]+)/g)]
+    .map((m) => m[1]?.trim().slice(0, 16) ?? '')
+    .filter(Boolean)
+  const stored = todoTags.value[String(todo.id)] ?? []
+  return [...new Set([...inline, ...stored])]
+}
+
+function getStoredTodoTags(todoId: number): string[] {
+  return todoTags.value[String(todoId)] ?? []
+}
+
+function openTagEditor(todoId: number): void {
+  if (editingTagId.value === todoId) {
+    editingTagId.value = null
+    draftTag.value = ''
+    return
+  }
+  editingTagId.value = todoId
+  draftTag.value = ''
+}
+
+function addTodoTag(todoId: number): void {
+  const cleaned = draftTag.value.trim().replace(/^#+/, '').slice(0, 16)
+  if (!cleaned) return
+  const key = String(todoId)
+  const current = todoTags.value[key] ?? []
+  if (!current.includes(cleaned)) {
+    todoTags.value = {
+      ...todoTags.value,
+      [key]: [...current, cleaned],
+    }
+    saveTodoTags()
+  }
+  draftTag.value = ''
+}
+
+function removeTodoTag(todoId: number, tag: string): void {
+  const key = String(todoId)
+  const current = todoTags.value[key] ?? []
+  const next = current.filter((t) => t !== tag)
+  const copy = { ...todoTags.value }
+  if (next.length) {
+    copy[key] = next
+  } else {
+    delete copy[key]
+  }
+  todoTags.value = copy
+  saveTodoTags()
+  if (selectedTag.value === tag && !allTodoTags.value.some((item) => item.tag === tag)) {
+    selectedTag.value = 'all'
+  }
+}
+
+const allTodoTags = computed(() => {
+  const counts = new Map<string, number>()
+  for (const todo of todos.value) {
+    for (const tag of getTodoTags(todo)) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    }
+  }
+  return [...counts.entries()].map(([tag, count]) => ({ tag, count }))
+})
+
 const done = computed(() => todos.value.filter((t) => t.done))
-const filteredTodos = computed(() => filterAuthor.value === 'all'
-  ? todos.value
-  : todos.value.filter((t) => t.author === filterAuthor.value))
+const filteredTodos = computed(() => {
+  const byAuthor = filterAuthor.value === 'all'
+    ? todos.value
+    : todos.value.filter((t) => t.author === filterAuthor.value)
+  if (selectedTag.value === 'all') return byAuthor
+  return byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+})
 const visiblePending = computed(() => {
   const list = filteredTodos.value.filter((t) => !t.done)
   if (!customOrder.value.length) return list
@@ -601,6 +706,8 @@ function lock(): void {
   tokenInput.value = ''
   content.value = ''
   composerError.value = ''
+  selectedTag.value = 'all'
+  editingTagId.value = null
   actionError.value = ''
   filterAuthor.value = 'all'
 }
@@ -683,6 +790,15 @@ async function remove(id: number): Promise<void> {
     if (currentSession !== sessionId) return
     ++listRevision
     todos.value = todos.value.filter((todo) => todo.id !== id)
+    if (todoTags.value[id]) {
+      const next = { ...todoTags.value }
+      delete next[id]
+      todoTags.value = next
+      saveTodoTags()
+    }
+    if (selectedTag.value !== 'all' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
+      selectedTag.value = 'all'
+    }
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
   } finally {
@@ -825,6 +941,26 @@ function authorName(key: string): string {
                 {{ opt.label }}
               </button>
             </div>
+            <div v-if="allTodoTags.length" class="filter-pills" role="group" aria-label="按标签筛选">
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="selectedTag === 'all'"
+                @click="selectedTag = 'all'"
+              >
+                全部标签
+              </button>
+              <button
+                v-for="item in allTodoTags"
+                :key="item.tag"
+                class="filter-pill"
+                type="button"
+                :aria-pressed="selectedTag === item.tag"
+                @click="selectedTag = selectedTag === item.tag ? 'all' : item.tag"
+              >
+                #{{ item.tag }} ({{ item.count }})
+              </button>
+            </div>
             <div class="filter-pills view-toggle" role="group" aria-label="视图切换">
               <button
                 class="filter-pill"
@@ -867,7 +1003,12 @@ function authorName(key: string): string {
           <!-- 待完成 -->
           <section class="group glass enter" style="--d: 0.22s">
           <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
-          <EmptyState v-if="visiblePending.length === 0" :text="filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`" />
+          <EmptyState
+            v-if="visiblePending.length === 0"
+            :text="selectedTag !== 'all'
+              ? `暂无 #${selectedTag} 标签的待完成项`
+              : (filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`)"
+          />
           <ul v-else class="todo-list">
             <li
               v-for="todo in visiblePending"
@@ -897,6 +1038,32 @@ function authorName(key: string): string {
                   <span class="check-dot is-readonly"></span>
                 </span>
                 <span class="todo-content">{{ todo.content }}</span>
+                <span v-if="getTodoTags(todo).length" class="todo-tags">
+                  <span
+                    v-for="tag in getTodoTags(todo)"
+                    :key="tag"
+                    class="todo-tag"
+                    :class="{ 'is-active': selectedTag === tag }"
+                  >
+                    <button
+                      type="button"
+                      class="todo-tag-btn"
+                      :aria-pressed="selectedTag === tag"
+                      @click="selectedTag = selectedTag === tag ? 'all' : tag"
+                    >
+                      #{{ tag }}
+                    </button>
+                    <button
+                      v-if="getStoredTodoTags(todo.id).includes(tag)"
+                      type="button"
+                      class="todo-tag-remove"
+                      :aria-label="`移除标签 #${tag}`"
+                      @click="removeTodoTag(todo.id, tag)"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </span>
                 <span
                   v-if="getReminder(todo.id)?.priority && getReminder(todo.id)?.priority !== 'normal'"
                   class="priority-badge"
@@ -915,6 +1082,15 @@ function authorName(key: string): string {
                 <button
                   class="mini"
                   type="button"
+                  :aria-expanded="editingTagId === todo.id"
+                  :aria-label="`管理标签：${todo.content}`"
+                  @click="openTagEditor(todo.id)"
+                >
+                  {{ editingTagId === todo.id ? '收起' : '标签' }}
+                </button>
+                <button
+                  class="mini"
+                  type="button"
                   :aria-expanded="editingReminderId === todo.id"
                   :aria-label="`设置提醒与优先级：${todo.content}`"
                   @click="openReminderEditor(todo.id)"
@@ -925,6 +1101,20 @@ function authorName(key: string): string {
                   删除
                 </button>
               </div>
+              <form
+                v-if="editingTagId === todo.id"
+                class="tag-editor form-row"
+                @submit.prevent="addTodoTag(todo.id)"
+              >
+                <input
+                  v-model="draftTag"
+                  class="field is-compact"
+                  maxlength="16"
+                  placeholder="输入标签，如：旅行"
+                  :aria-label="`添加标签：${todo.content}`"
+                />
+                <button class="btn primary" type="submit">添加标签</button>
+              </form>
               <form
                 v-if="editingReminderId === todo.id"
                 class="reminder-editor form-row"
@@ -1031,6 +1221,32 @@ function authorName(key: string): string {
                     <span class="check-dot is-readonly" :class="{ checked: todo.done }">{{ todo.done ? '✓' : '' }}</span>
                   </span>
                   <span class="todo-content">{{ todo.content }}</span>
+                <span v-if="getTodoTags(todo).length" class="todo-tags">
+                  <span
+                    v-for="tag in getTodoTags(todo)"
+                    :key="tag"
+                    class="todo-tag"
+                    :class="{ 'is-active': selectedTag === tag }"
+                  >
+                    <button
+                      type="button"
+                      class="todo-tag-btn"
+                      :aria-pressed="selectedTag === tag"
+                      @click="selectedTag = selectedTag === tag ? 'all' : tag"
+                    >
+                      #{{ tag }}
+                    </button>
+                    <button
+                      v-if="getStoredTodoTags(todo.id).includes(tag)"
+                      type="button"
+                      class="todo-tag-remove"
+                      :aria-label="`移除标签 #${tag}`"
+                      @click="removeTodoTag(todo.id, tag)"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </span>
                 </div>
                 <div class="quadrant-item-meta">
                   <span
@@ -1704,4 +1920,77 @@ function authorName(key: string): string {
 .quadrant-item-meta { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .quadrant-select { background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; color: inherit; font-size: 12px; padding: 3px 8px; }
 @media (max-width: 720px) { .quadrant-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.todo-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.todo-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.86);
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.todo-tag:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.todo-tag.is-active {
+  border-color: rgba(244, 114, 182, 0.55);
+  background: rgba(244, 114, 182, 0.18);
+  color: #fff;
+}
+
+.todo-tag-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.todo-tag-remove {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.todo-tag-remove:hover {
+  color: #fff;
+}
+
+.tag-editor {
+  padding: 6px 0 4px 28px;
+}
+
+@media (max-width: 640px) {
+  .todo-tags {
+    flex-basis: 100%;
+    padding-left: 28px;
+  }
+  .tag-editor {
+    padding-left: 0;
+  }
+}
 </style>

@@ -276,6 +276,104 @@ function selectCategory(cat: SkillCategory) {
 function selectSkill(id: string) {
   selectedSkillId.value = id
 }
+
+type TimelineCategory = '全部' | '里程碑' | '功能' | '工程'
+
+interface TimelineMilestone {
+  id: string
+  date: string
+  title: string
+  category: Exclude<TimelineCategory, '全部'>
+  summary: string
+  highlights: string[]
+}
+
+const timelineCategories: TimelineCategory[] = ['全部', '里程碑', '功能', '工程']
+
+const timelineCategoryColors: Record<Exclude<TimelineCategory, '全部'>, string> = {
+  里程碑: '#f472b6',
+  功能: '#818cf8',
+  工程: '#34d399',
+}
+
+const timelineMilestones: TimelineMilestone[] = [
+  {
+    id: 'origin',
+    date: '2026-10',
+    title: '小站启程',
+    category: '里程碑',
+    summary: '确立 Tangwz 与 Lixq 的双人共同主页与独立个人主页架构，上线深色液态玻璃视觉体系。',
+    highlights: ['双人门户 / 与 /tangwz、/lixq', '昼夜动态视频背景'],
+  },
+  {
+    id: 'edge-api',
+    date: '2026-10',
+    title: '边缘接口与 D1 落库',
+    category: '工程',
+    summary: '零依赖 Cloudflare Worker + D1 投入使用，承担设备在线心跳、博客文章与口令鉴权。',
+    highlights: ['PC / 手机在线状态', 'SHA-256 口令校验'],
+  },
+  {
+    id: 'couple-space',
+    date: '2026-11',
+    title: '情侣空间与私密清单',
+    category: '功能',
+    summary: '上线情侣空间、纪念日倒计时、心愿单与「想做的事」，双人口令各自归属、互不越权。',
+    highlights: ['本地压缩照片直存', '双人字段级权限隔离'],
+  },
+  {
+    id: 'nest-3d',
+    date: '2026-11',
+    title: '我们的小窝 3D 庭院',
+    category: '功能',
+    summary: '引入 Three.js 打造可交互小猫庭院，支持室内外穿梭、动作触发与桌面/移动端适配。',
+    highlights: ['室内外平滑切换', '减少动态效果适配'],
+  },
+  {
+    id: 'memories-trips',
+    date: '2026-12',
+    title: '一起出发与年度回忆册',
+    category: '功能',
+    summary: '补齐旅行计划、行前清单与年度回忆册，支持导出独立单文件 HTML 离线长期留存。',
+    highlights: ['独立 HTML 离线导出', '多尺寸排版自适应'],
+  },
+  {
+    id: 'hardening',
+    date: '2026-12',
+    title: '性能预算与自动化回归',
+    category: '工程',
+    summary: '建立 12 路由 gzip 闭包预算、D1 原子限频与端到端回归套件，持续打磨细节体验。',
+    highlights: ['400+ 工程检查项', '零第三方追踪'],
+  },
+]
+
+const activeTimelineCategory = ref<TimelineCategory>('全部')
+const selectedMilestoneId = ref<string>(timelineMilestones[0]!.id)
+
+const filteredMilestones = computed(() =>
+  activeTimelineCategory.value === '全部'
+    ? timelineMilestones
+    : timelineMilestones.filter((m) => m.category === activeTimelineCategory.value),
+)
+
+const activeMilestone = computed(
+  () =>
+    filteredMilestones.value.find((m) => m.id === selectedMilestoneId.value) ??
+    filteredMilestones.value[0] ??
+    timelineMilestones[0]!,
+)
+
+function selectTimelineCategory(cat: TimelineCategory) {
+  activeTimelineCategory.value = cat
+  if (!filteredMilestones.value.some((m) => m.id === selectedMilestoneId.value)) {
+    const first = filteredMilestones.value[0]
+    if (first) selectedMilestoneId.value = first.id
+  }
+}
+
+function selectMilestone(id: string) {
+  selectedMilestoneId.value = id
+}
 </script>
 
 <template>
@@ -495,6 +593,77 @@ function selectSkill(id: string) {
         </div>
       </section>
 
+      <!-- 站点时间线 -->
+      <section class="card glass enter" style="--d: 0.305s">
+        <div class="timeline-head">
+          <h2 class="card-title">站点时间线</h2>
+          <div class="timeline-filters" role="tablist" aria-label="时间线分类筛选">
+            <button
+              v-for="cat in timelineCategories"
+              :key="cat"
+              type="button"
+              role="tab"
+              :aria-selected="activeTimelineCategory === cat"
+              class="skill-filter-chip glass-chip"
+              :class="{ 'is-active': activeTimelineCategory === cat }"
+              @click="selectTimelineCategory(cat)"
+            >
+              <span
+                v-if="cat !== '全部'"
+                class="skill-cat-dot"
+                :style="{ background: timelineCategoryColors[cat] }"
+                aria-hidden="true"
+              ></span>
+              {{ cat }}
+            </button>
+          </div>
+        </div>
+
+        <ol class="timeline-list" aria-label="站点演进时间线">
+          <li v-for="item in filteredMilestones" :key="item.id" class="timeline-item">
+            <button
+              type="button"
+              class="timeline-btn glass-chip spotlight"
+              :class="{ 'is-active': activeMilestone.id === item.id }"
+              :aria-pressed="activeMilestone.id === item.id"
+              @click="selectMilestone(item.id)"
+            >
+              <span
+                class="timeline-node"
+                :style="{ background: timelineCategoryColors[item.category] }"
+                aria-hidden="true"
+              ></span>
+              <span class="timeline-meta">
+                <span class="timeline-date">{{ item.date }}</span>
+                <span class="timeline-badge">{{ item.category }}</span>
+              </span>
+              <span class="timeline-title">{{ item.title }}</span>
+            </button>
+          </li>
+        </ol>
+
+        <div class="timeline-detail glass-chip" aria-live="polite">
+          <div class="timeline-detail-head">
+            <div class="timeline-detail-title-row">
+              <span
+                class="skill-cat-dot"
+                :style="{ background: timelineCategoryColors[activeMilestone.category] }"
+                aria-hidden="true"
+              ></span>
+              <h3 class="timeline-detail-title">{{ activeMilestone.title }}</h3>
+              <span class="timeline-badge">{{ activeMilestone.category }}</span>
+            </div>
+            <span class="timeline-date">{{ activeMilestone.date }}</span>
+          </div>
+          <p class="timeline-detail-desc">{{ activeMilestone.summary }}</p>
+          <div class="timeline-highlights">
+            <span v-for="tag in activeMilestone.highlights" :key="tag" class="skill-mini-chip">
+              {{ tag }}
+            </span>
+          </div>
+        </div>
+      </section>
+
       <!-- 设计原则 -->
       <section class="card glass enter" style="--d: 0.31s">
         <h2 class="card-title">设计原则</h2>
@@ -512,545 +681,86 @@ function selectSkill(id: string) {
 </template>
 
 <style scoped>
-.about-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 4vh 16px 0;
-}
-
-.container {
-  width: min(720px, 100%);
-  margin: 0 auto;
-  flex: 1;
-  display: grid;
-  gap: 20px;
-  align-content: start;
-}
-
-.principles-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.principle-item {
-  padding: 14px;
-  border-radius: 14px;
-  display: grid;
-  gap: 6px;
-  align-content: start;
-}
-
-.principle-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
-}
-
-.principle-desc {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: rgba(255, 255, 255, 0.68);
-}
-
-@media (max-width: 640px) {
-  .principles-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.about-title {
-  font-size: 30px;
-  font-weight: 700;
-  background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.about-sub {
-  margin-top: 4px;
-  font-size: 13.5px;
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.status-strip {
-  margin-top: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  font-size: 12px;
-  color: var(--text-normal);
-  font-variant-numeric: tabular-nums;
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 8px rgba(110, 231, 183, 0.7);
-}
-
-.card {
-  padding: 24px 28px;
-  display: grid;
-  gap: 14px;
-}
-
-.card-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.72);
-  letter-spacing: 0.08em;
-}
-
-.card-text {
-  font-size: 14.5px;
-  color: var(--text-normal);
-  line-height: 1.85;
-}
-
-.us-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.us-card {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 20px 16px;
-  text-align: center;
-  transition:
-    border-color 0.25s,
-    transform 0.25s var(--ease-spring);
-}
-
-.us-card:hover,
-.us-card:focus-visible,
-.dir-item:hover,
-.dir-item:focus-visible {
-  border-color: rgba(255, 255, 255, 0.24);
-  transform: translateY(-2px);
-}
-
-.us-avatar {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  overflow: hidden;
-  font-size: 24px;
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
-}
-
-.us-avatar img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.us-avatar span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-
-.us-name {
-  font-size: 15.5px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.us-quote {
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--text-normal);
-  text-wrap: balance;
-}
-
-.us-go {
-  font-size: 12.5px;
-  color: var(--accent-soft);
-  transition: color 0.2s;
-}
-
-.dir-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.dir-item {
-  min-height: 62px;
-  min-width: 0;
-  padding: 12px 14px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  transition:
-    border-color 0.25s,
-    transform 0.25s var(--ease-spring);
-}
-
-.dir-item:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
-.dir-icon {
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(129, 140, 248, 0.14);
-  color: var(--accent-soft);
-}
-
-.dir-copy {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.dir-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.dir-desc {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.68);
-  overflow-wrap: anywhere;
-}
-
-.dir-arrow {
-  color: rgba(255, 255, 255, 0.6);
-  transition: transform 0.25s var(--ease-spring), color 0.2s;
-}
-
-.dir-item:hover .dir-arrow,
-.dir-item:focus-visible .dir-arrow {
-  transform: translateX(3px);
-  color: var(--text-strong);
-}
-
-.stack-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.stack-chip {
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-normal);
-  font-size: 12.5px;
-}
-
-@media (max-width: 560px) {
-  .card {
-    padding: 20px 18px;
-  }
-
-  .us-grid,
-  .dir-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .us-card,
-  .dir-item,
-  .dir-arrow {
-    transform: none;
-    transition: none;
-  }
-}
-.us-card:focus-visible,
-.dir-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.dir-item {
-  min-height: 44px;
-}
-
-.skill-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.skill-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.skill-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    color 0.2s,
-    transform 0.2s var(--ease-spring);
-}
-
-.skill-filter-chip:hover,
-.skill-filter-chip:focus-visible {
-  color: var(--text-strong);
-  border-color: rgba(255, 255, 255, 0.24);
-}
-
-.skill-filter-chip.is-active {
-  color: var(--text-strong);
-  border-color: rgba(165, 180, 252, 0.5);
-  box-shadow: 0 0 14px rgba(99, 102, 241, 0.22);
-}
-
-.skill-cat-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.skill-graph-wrap {
-  border-radius: 16px;
-  padding: 10px;
-  overflow: hidden;
-}
-
-.skill-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  user-select: none;
-}
-
-.skill-edge {
-  stroke: rgba(255, 255, 255, 0.16);
-  stroke-width: 1.4;
-  transition:
-    stroke 0.25s,
-    stroke-width 0.25s,
-    opacity 0.25s;
-}
-
-.skill-edge.is-highlighted {
-  stroke: rgba(165, 180, 252, 0.78);
-  stroke-width: 2.2;
-}
-
-.skill-edge.is-dimmed {
-  opacity: 0.25;
-}
-
-.skill-node {
-  cursor: pointer;
-  outline: none;
-  transition: opacity 0.25s;
-}
-
-.skill-node.is-dimmed {
-  opacity: 0.28;
-}
-
-.skill-node-core {
-  stroke: rgba(255, 255, 255, 0.45);
-  stroke-width: 1.5;
-  transition:
-    r 0.25s var(--ease-spring),
-    filter 0.25s;
-}
-
-.skill-node.is-selected .skill-node-core,
-.skill-node:hover .skill-node-core,
-.skill-node:focus-visible .skill-node-core {
-  stroke: #fff;
-  stroke-width: 2;
-  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
-}
-
-.skill-node-halo {
-  fill: none;
-  stroke-width: 1.5;
-  stroke-opacity: 0.5;
-}
-
-.skill-node-label {
-  fill: rgba(255, 255, 255, 0.78);
-  font-size: 11px;
-  font-weight: 500;
-  pointer-events: none;
-}
-
-.skill-node.is-selected .skill-node-label,
-.skill-node.is-connected .skill-node-label {
-  fill: #fff;
-  font-weight: 600;
-}
-
-.skill-detail {
-  padding: 16px 18px;
-  border-radius: 16px;
-  display: grid;
-  gap: 10px;
-}
-
-.skill-detail-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.skill-detail-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.skill-detail-name {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-strong);
-}
-
-.skill-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.78);
-}
-
-.skill-level-text {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
-  font-variant-numeric: tabular-nums;
-}
-
-.skill-meter {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: hidden;
-}
-
-.skill-meter-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.35s var(--ease-spring);
-}
-
-.skill-detail-desc {
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--text-normal);
-}
-
-.skill-detail-meta {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.skill-meta-group {
-  display: grid;
-  gap: 6px;
-  align-content: start;
-}
-
-.skill-meta-label {
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.56);
-}
-
-.skill-meta-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.skill-mini-chip {
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  font-size: 11.5px;
-  color: var(--text-normal);
-}
-
-.skill-mini-chip.is-link {
-  cursor: pointer;
-  color: var(--accent-soft);
-  transition:
-    border-color 0.2s,
-    color 0.2s;
-}
-
-.skill-mini-chip.is-link:hover,
-.skill-mini-chip.is-link:focus-visible {
-  border-color: rgba(165, 180, 252, 0.45);
-  color: #fff;
-}
-
-@media (max-width: 560px) {
-  .skill-detail-meta {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skill-filter-chip,
-  .skill-edge,
-  .skill-node,
-  .skill-node-core,
-  .skill-meter-fill {
-    transition: none;
-  }
-}
+.about-page { min-height: 100dvh; position: relative; z-index: 1; display: flex; flex-direction: column; padding: 4vh 16px 0; }
+.container { width: min(720px, 100%); margin: 0 auto; flex: 1; display: grid; gap: 20px; align-content: start; }
+.principles-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.principle-item, .timeline-detail, .skill-detail { border-radius: 14px; display: grid; align-content: start; padding: 14px; gap: 8px; }
+.principle-item { gap: 6px; }
+.timeline-detail { padding: 14px 16px; }
+.principle-title, .timeline-title, .timeline-detail-title, .us-name, .dir-name, .timeline-highlights, .skill-detail-name { font-weight: 600; color: var(--text-strong); }
+.principle-title, .timeline-title, .dir-name { font-size: 14px; }
+.timeline-detail-title { font-size: 15px; }
+.us-name { font-size: 15.5px; }
+.timeline-highlights, .skill-detail-name { font-size: 16px; font-weight: 700; }
+.principle-desc, .dir-desc { font-size: 12px; color: rgba(255, 255, 255, 0.68); }
+.principle-desc { font-size: 12.5px; line-height: 1.6; }
+.about-title { font-size: 30px; font-weight: 700; background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.about-sub { margin-top: 4px; font-size: 13.5px; color: rgba(255, 255, 255, 0.72); }
+.status-strip { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.status-pill, .timeline-badge, .skill-badge, .skill-mini-chip, .stack-chip { border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); font-size: 12px; color: var(--text-normal); }
+.status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; background: rgba(255, 255, 255, 0.05); }
+.status-pill, .timeline-date, .skill-level-text { font-variant-numeric: tabular-nums; }
+.status-dot, .skill-cat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.status-dot { background: var(--success); box-shadow: 0 0 8px rgba(110, 231, 183, 0.7); }
+.card { padding: 24px 28px; display: grid; gap: 14px; }
+.card-title { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.72); letter-spacing: 0.08em; }
+.card-text { font-size: 14.5px; color: var(--text-normal); line-height: 1.85; }
+.us-grid, .dir-grid, .skill-detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.us-grid { gap: 14px; }
+.us-card, .dir-item { transition: border-color 0.25s, transform 0.25s var(--ease-spring); }
+.us-card { display: grid; justify-items: center; gap: 8px; padding: 20px 16px; text-align: center; }
+.us-card:hover, .us-card:focus-visible, .dir-item:hover, .dir-item:focus-visible { border-color: rgba(255, 255, 255, 0.24); transform: translateY(-2px); }
+.us-card:focus-visible, .dir-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.us-avatar { position: relative; width: 64px; height: 64px; display: grid; place-items: center; border-radius: 50%; overflow: hidden; font-size: 24px; font-weight: 700; color: #fff; background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12); }
+.us-avatar img, .us-avatar span { position: absolute; inset: 0; }
+.us-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.us-avatar span { display: grid; place-items: center; }
+.us-quote { font-size: 12.5px; line-height: 1.65; color: var(--text-normal); text-wrap: balance; }
+.us-go { font-size: 12.5px; color: var(--accent-soft); transition: color 0.2s; }
+.dir-item { min-height: 44px; min-width: 0; padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
+.dir-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.dir-icon { width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; border-radius: 10px; background: rgba(129, 140, 248, 0.14); color: var(--accent-soft); }
+.dir-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dir-desc { overflow-wrap: anywhere; }
+.dir-arrow { color: rgba(255, 255, 255, 0.6); transition: transform 0.25s var(--ease-spring), color 0.2s; }
+.dir-item:hover .dir-arrow, .dir-item:focus-visible .dir-arrow { transform: translateX(3px); color: var(--text-strong); }
+.stack-chips, .skill-head, .timeline-head, .skill-filters, .timeline-filters, .timeline-detail-head, .skill-detail-top, .skill-detail-title-row, .timeline-detail-title-row, .skill-meta-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.skill-head, .timeline-head, .timeline-detail-head, .skill-detail-top { justify-content: space-between; }
+.skill-head, .timeline-head { gap: 10px; }
+.skill-filters, .timeline-filters { gap: 6px; }
+.skill-filter-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12px; color: rgba(255, 255, 255, 0.72); cursor: pointer; }
+.skill-filter-chip:hover, .skill-filter-chip:focus-visible, .skill-filter-chip.is-active { color: var(--text-strong); border-color: rgba(165, 180, 252, 0.5); }
+.skill-graph-wrap { border-radius: 16px; padding: 10px; overflow: hidden; }
+.skill-svg { width: 100%; height: auto; display: block; user-select: none; }
+.skill-edge { stroke: rgba(255, 255, 255, 0.16); stroke-width: 1.4; }
+.skill-edge.is-highlighted { stroke: rgba(165, 180, 252, 0.78); stroke-width: 2.2; }
+.skill-edge.is-dimmed, .skill-node.is-dimmed { opacity: 0.25; }
+.skill-node { cursor: pointer; outline: none; }
+.skill-node-core { stroke: rgba(255, 255, 255, 0.45); stroke-width: 1.5; }
+.skill-node.is-selected .skill-node-core, .skill-node:hover .skill-node-core, .skill-node:focus-visible .skill-node-core { stroke: #fff; stroke-width: 2; }
+.skill-node-halo { fill: none; stroke-width: 1.5; stroke-opacity: 0.5; }
+.skill-node-label { fill: rgba(255, 255, 255, 0.78); font-size: 11px; font-weight: 500; pointer-events: none; }
+.skill-node.is-selected .skill-node-label, .skill-node.is-connected .skill-node-label { fill: #fff; font-weight: 600; }
+.skill-meter { display: flex; align-items: center; gap: 8px; min-width: 120px; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.skill-meter-fill { height: 100%; border-radius: 999px; transition: width 0.35s var(--ease-spring); }
+.timeline-list { position: relative; list-style: none; margin: 0; padding: 0 0 0 18px; display: grid; gap: 10px; }
+.timeline-list::before { content: ""; position: absolute; left: 5px; top: 12px; bottom: 12px; width: 1px; background: linear-gradient(to bottom, rgba(165, 180, 252, 0.45), rgba(244, 114, 182, 0.35), rgba(255, 255, 255, 0.08)); }
+.timeline-item { position: relative; }
+.timeline-btn { width: 100%; text-align: left; padding: 11px 14px; border-radius: 14px; display: grid; gap: 4px; cursor: pointer; color: var(--text-normal); transition: border-color 0.2s, transform 0.2s var(--ease-spring), box-shadow 0.2s; }
+.timeline-btn:hover, .timeline-btn:focus-visible { border-color: rgba(255, 255, 255, 0.24); color: var(--text-strong); outline: none; }
+.timeline-btn.is-active { border-color: rgba(165, 180, 252, 0.52); box-shadow: 0 0 16px rgba(99, 102, 241, 0.2); color: var(--text-strong); }
+.timeline-node { position: absolute; left: -17px; top: 18px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.65); }
+.timeline-meta { display: flex; align-items: center; gap: 8px; }
+.timeline-date { font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+.timeline-badge, .skill-badge { padding: 2px 8px; background: rgba(255, 255, 255, 0.05); font-size: 11px; }
+.timeline-detail-desc, .skill-detail-desc { font-size: 13px; line-height: 1.65; color: var(--text-normal); }
+.skill-level-text { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.skill-meta-group { display: grid; gap: 6px; align-content: start; }
+.skill-meta-label { font-size: 11.5px; color: rgba(255, 255, 255, 0.56); }
+.skill-mini-chip, .stack-chip { padding: 4px 10px; }
+.skill-mini-chip.is-link { cursor: pointer; color: var(--accent-soft); }
+.skill-mini-chip.is-link:hover, .skill-mini-chip.is-link:focus-visible { border-color: rgba(165, 180, 252, 0.45); color: #fff; }
+@media (max-width: 640px) { .principles-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .card { padding: 20px 18px; } .us-grid, .dir-grid, .skill-detail-meta { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .us-card, .dir-item, .dir-arrow, .skill-filter-chip, .skill-edge, .skill-node, .skill-node-core, .skill-meter-fill { transform: none; transition: none; } }
 </style>

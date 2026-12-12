@@ -36,6 +36,7 @@ function fixture(api = {}, { confirm = () => true } = {}) {
       HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
       safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
     },
+    '@/utils/travelOfflinePack': { downloadTravelOfflinePack() {} },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports,

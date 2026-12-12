@@ -104,6 +104,13 @@ const filterQuery = ref('')
 const selectedAuthor = ref<string | null>(null)
 const wallTab = ref<'all' | 'hot'>('all')
 const sortOrder = ref<'newest' | 'oldest'>('newest')
+const filterMode = ref<'all' | 'pinned' | 'reacted' | 'recent'>('all')
+const filterModes = [
+  { id: 'all', label: '全部' },
+  { id: 'pinned', label: '已置顶' },
+  { id: 'reacted', label: '有回应' },
+  { id: 'recent', label: '近 7 天' },
+] as const
 const composerInput = ref<HTMLTextAreaElement | null>(null)
 const wallSection = ref<HTMLElement | null>(null)
 
@@ -153,6 +160,7 @@ function toggleAuthorFilter(author: string): void {
 function clearAllFilters(): void {
   filterQuery.value = ''
   selectedAuthor.value = null
+  filterMode.value = 'all'
 }
 
 const filteredMessages = computed(() => {
@@ -166,6 +174,14 @@ const filteredMessages = computed(() => {
     base = base.filter((m) =>
       m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q),
     )
+  }
+  if (filterMode.value === 'pinned') {
+    base = base.filter((m) => isPinned(m.id))
+  } else if (filterMode.value === 'reacted') {
+    base = base.filter((m) => REACTION_EMOJIS.some((emoji) => getReaction(m.id, emoji).count > 0))
+  } else if (filterMode.value === 'recent') {
+    const cutoff = now.value.getTime() - 7 * 86_400_000
+    base = base.filter((m) => m.created_at >= cutoff)
   }
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
@@ -426,8 +442,21 @@ function timeAgo(ts: number): string {
           </div>
           <div class="wall-actions">
             <span v-if="!loading && (!loadFailed || messages.length)" class="count">
-              {{ wallTab === 'hot' ? `Top ${hotMessages.length}` : `已显示 ${messages.length} 条` }}
+              {{ wallTab === 'hot' ? `Top ${hotMessages.length}` : `已显示 ${filteredMessages.length} 条` }}
             </span>
+            <template v-if="!loading && messages.length > 0">
+              <button
+                v-for="mode in filterModes"
+                :key="mode.id"
+                class="sort-btn"
+                type="button"
+                :class="{ active: filterMode === mode.id }"
+                :aria-pressed="filterMode === mode.id"
+                @click="filterMode = mode.id"
+              >
+                {{ mode.label }}
+              </button>
+            </template>
             <button
               v-if="wallTab === 'all' && messages.length > 1"
               class="sort-btn"
