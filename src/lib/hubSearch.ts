@@ -1254,3 +1254,122 @@ export const HUB_KEYBOARD_HINTS: readonly { keys: string; label: string }[] = [
   { keys: 'Tab', label: '切换范围' },
   { keys: 'Esc', label: '清空/收起' },
 ]
+
+function editDistanceBounded(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1
+  const m = a.length
+  const n = b.length
+  let prev = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i++) {
+    const curr = [i]
+    let rowMin = i
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      const val = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost)
+      curr.push(val)
+      if (val < rowMin) rowMin = val
+    }
+    if (rowMin > maxDist) return maxDist + 1
+    prev = curr
+  }
+  return prev[n]!
+}
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let ni = 0
+  for (let hi = 0; hi < haystack.length && ni < needle.length; hi++) {
+    if (haystack[hi] === needle[ni]) ni++
+  }
+  return ni === needle.length
+}
+
+export function scoreHubFuzzyMatch(query: string, target: string): number {
+  const q = query.trim().toLowerCase()
+  const t = target.trim().toLowerCase()
+  if (!q || !t) return 0
+  if (t === q) return 100
+  const idx = t.indexOf(q)
+  if (idx !== -1) return 80 - Math.min(20, idx)
+  if (q.length >= 2 && isSubsequence(q, t)) {
+    return 45 + Math.round((q.length / t.length) * 20)
+  }
+  const maxDist = q.length >= 6 ? 2 : q.length >= 3 ? 1 : 0
+  if (maxDist > 0) {
+    const words = t.split(/[\s\-_/.,:;]+/).filter(Boolean)
+    let bestDist = maxDist + 1
+    for (const w of words) {
+      const d = editDistanceBounded(q, w, maxDist)
+      if (d < bestDist) bestDist = d
+    }
+    if (bestDist <= maxDist) {
+      if (bestDist === 1) return 35
+      if (bestDist === 2) return 25
+    }
+  }
+  return 0
+}
+
+export interface HubSearchV6Options extends SearchHubEntriesV2Options {
+  fuzzyThreshold?: number
+}
+
+export interface HubSearchV6Result {
+  results: HubSearchEntry[]
+  usedFuzzy: boolean
+  querySummary: HubSearchQueryDescription
+}
+
+export function buildHubSearchV6(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV6Options = {},
+): HubSearchV6Result {
+  const querySummary = describeHubSearchQuery(rawQuery)
+  const direct = searchHubEntriesV2(entries, rawQuery, options)
+  if (direct.length > 0 || !querySummary.cleanQuery) {
+    return { results: direct, usedFuzzy: false, querySummary }
+  }
+
+  const parsed = parseHubSearchQuery(rawQuery)
+  const effectiveScope = parsed.scope ?? options.scope ?? 'all'
+  const threshold = options.fuzzyThreshold ?? 30
+  const excluded = parsed.excludedTerms ?? []
+  const fuzzyHits: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    if (effectiveScope !== 'all' && entry.kind !== effectiveScope) continue
+    if (parsed.categoryFilter && entry.category !== parsed.categoryFilter) continue
+    const haystack = [
+      entry.title,
+      entry.subtitle,
+      ...(entry.keywords ?? []),
+      ...(entry.tags ?? []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    if (excluded.some((term) => haystack.includes(term.toLowerCase()))) continue
+
+    const bestScore = Math.max(
+      scoreHubFuzzyMatch(querySummary.cleanQuery, entry.title),
+      scoreHubFuzzyMatch(querySummary.cleanQuery, entry.subtitle) * 0.9,
+      ...(entry.keywords ?? []).map((k) => scoreHubFuzzyMatch(querySummary.cleanQuery, k) * 0.95),
+      ...(entry.tags ?? []).map((t) => scoreHubFuzzyMatch(querySummary.cleanQuery, t) * 0.9),
+    )
+
+    if (bestScore >= threshold) {
+      fuzzyHits.push({
+        ...entry,
+        score: Math.round(bestScore),
+        matchedField: 'fuzzy',
+      })
+    }
+  }
+
+  fuzzyHits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  const limited = options.limit ? fuzzyHits.slice(0, options.limit) : fuzzyHits
+  return {
+    results: limited,
+    usedFuzzy: limited.length > 0,
+    querySummary,
+  }
+}

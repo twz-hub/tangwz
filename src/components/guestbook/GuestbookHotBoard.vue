@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
+  buildGuestbookHotV6,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -161,6 +162,20 @@ const weeklyTrend = computed(() =>
 
 const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
+)
+
+const hotV6 = computed(() =>
+  buildGuestbookHotV6(props.messages, {
+    reactions: props.reactions,
+    pinnedIds: props.pinnedIds,
+    repliesByParent: derivedRepliesByParent.value,
+    timeRange: props.timeRange,
+    dimension: activeDimension.value,
+    badgeFilter: activeBadgeFilter.value === 'all' ? '' : activeBadgeFilter.value,
+    nowMs: props.nowMs,
+    limit: props.limit ?? 5,
+    momentumLimit: 3,
+  }),
 )
 
 const authorStreakMap = computed(() => {
@@ -354,6 +369,32 @@ onUnmounted(() => {
       <div class="gb-pulse-item">
         <span class="gb-pulse-label">24h 互动增速</span>
         <strong class="gb-pulse-value">{{ velocityWindow.trendLabel }}</strong>
+      </div>
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">榜单多样性</span>
+        <strong class="gb-pulse-value">{{ hotV6.diversityRatioPct }}%</strong>
+      </div>
+    </div>
+
+    <!-- v6 飙升动能榜 (Momentum Strip) -->
+    <div
+      v-if="hotV6.momentumTop.length > 0"
+      class="gb-hot-toolbar gb-hot-subbar"
+      role="region"
+      aria-label="近期飙升动能"
+    >
+      <div class="gb-hot-group">
+        <span class="gb-hot-label">飙升动能</span>
+        <button
+          v-for="item in hotV6.momentumTop"
+          :key="item.message.id"
+          type="button"
+          class="gb-hot-chip"
+          :title="`动能 ${item.momentumScore} · ${item.velocityPerHour}/h`"
+          @click="selectPreviewItem(item.message)"
+        >
+          {{ item.momentumLabel }} · @{{ item.message.nickname || '匿名' }}
+        </button>
       </div>
     </div>
 

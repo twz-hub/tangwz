@@ -9,6 +9,7 @@ import {
   buildReminderCenterModel,
   buildReminderDailyDigest,
   buildRemindersIcsCalendar,
+  buildTodoReminderV5Digest,
   computePresetDueAt,
   computeSnoozedDueAt,
   detectReminderScheduleConflicts,
@@ -146,6 +147,10 @@ const overdueEscalations = computed(() =>
 
 const dailyDigest = computed(() =>
   buildReminderDailyDigest(allPendingScheduledModel.value),
+)
+
+const v5Digest = computed(() =>
+  buildTodoReminderV5Digest(allPendingScheduledModel.value, props.nowMs, quietHours.value),
 )
 
 function priorityLabel(p: TodoPriority): string {
@@ -418,7 +423,7 @@ function sendTestNotification(): void {
     </header>
 
     <div class="rc-digest" role="status" aria-live="polite">
-      <span>{{ dailyDigest.digestText }}</span>
+      <span>{{ v5Digest.digestText }}</span>
       <span v-if="dailyDigest.topActionItems.length > 0" class="rc-digest-top">
         优先：{{ dailyDigest.topActionItems.map((i) => i.content).join(' / ') }}
       </span>

@@ -6,6 +6,7 @@ import {
   BUDGET_CURRENCIES,
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
+  buildTravelBudgetV6Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -318,6 +319,15 @@ const totalActual = computed(() => summary.value.totalActual)
 const perPersonCost = computed(() => summary.value.perPersonCost)
 const budgetDiff = computed(() => summary.value.budgetDiff)
 const isOverBudget = computed(() => summary.value.isOverBudget)
+const v6Summary = computed(() =>
+  buildTravelBudgetV6Summary(
+    items.value,
+    targetBudget.value,
+    tripDays.value,
+    elapsedDays.value,
+    authorNames.value,
+  ),
+)
 const budgetUsagePct = computed(() => summary.value.budgetUsagePct)
 const categoryBreakdown = computed(() => summary.value.breakdown)
 
@@ -764,6 +774,11 @@ const currencyExposure = computed(() =>
             <span>{{ authorNames[1] }} 已垫付</span>
             <strong>¥{{ formatMoney(settlement.lixqPaid) }}</strong>
             <small>应分摊 ¥{{ formatMoney(settlement.lixqShare) }}</small>
+          </div>
+          <div class="travel-budget-stat glass-chip">
+            <span>日均预算 / 剩余可用</span>
+            <strong>¥{{ formatMoney(v6Summary.dailyForecast.dailyAllowanceCny) }} / ¥{{ formatMoney(v6Summary.dailyForecast.safeDailySpendCny) }}</strong>
+            <small>{{ v6Summary.dailyForecast.statusLabel }} · 实预差 {{ v6Summary.varianceCny >= 0 ? '+' : '' }}¥{{ formatMoney(v6Summary.varianceCny) }}</small>
           </div>
         </div>
         <div class="travel-budget-settlement-banner" :class="{ 'is-settled': settlement.amount === 0 }">

@@ -9,6 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
+  buildHubSearchV6,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -21,7 +22,6 @@ import {
   recordEntryUsage,
   recordSearchHistory,
   saveSearchHistory,
-  searchHubEntriesV2,
   sortHubSearchEntries,
   togglePinnedQuery,
   type HubSearchEntry,
@@ -294,17 +294,22 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const filteredEntries = computed(() => {
-  const base = searchHubEntriesV2(searchEntries.value, effectiveSearchInput.value, {
+const searchV6State = computed(() =>
+  buildHubSearchV6(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
     usageCounts: usageCounts.value,
     sortMode: sortMode.value,
     limit: 12,
-  })
-  return sortHubSearchEntries(base, sortMode.value, effectiveSearchInput.value)
-})
+  }),
+)
+
+const usedFuzzySearch = computed(() => searchV6State.value.usedFuzzy)
+
+const filteredEntries = computed(() =>
+  sortHubSearchEntries(searchV6State.value.results, sortMode.value, effectiveSearchInput.value),
+)
 
 const showSearchPanel = computed(
   () =>
@@ -473,8 +478,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
       </button>
     </div>
 
-    <div v-if="queryDescription.hasFilters" class="hub-assist-row" aria-label="已激活的过滤条件">
-      <span class="hub-shortcuts-title">过滤条件：</span>
+    <div v-if="queryDescription.hasFilters || usedFuzzySearch" class="hub-assist-row" aria-label="已激活的过滤条件">
+      <span v-if="usedFuzzySearch" class="hub-shortcut-tab is-active" title="已启用拼写/序列模糊容错匹配">模糊容错</span>
+      <span v-if="queryDescription.hasFilters" class="hub-shortcuts-title">过滤条件：</span>
       <button
         v-for="chip in queryDescription.chips"
         :key="chip.token"

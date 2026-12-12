@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   buildYearbookCompareReport,
+  buildYearbookCompareV6,
   exportYearbookCompareJson,
   formatCompareDeltaBadge,
   formatYearbookCompareMarkdown,
@@ -39,6 +40,8 @@ const yearOptions = computed(() => {
 const report = computed(() =>
   buildYearbookCompareReport(props.items, effectiveYearA.value, effectiveYearB.value),
 )
+
+const v6Summary = computed(() => buildYearbookCompareV6(report.value))
 
 const sourceKeys: readonly YearbookSource[] = ['diary', 'daily', 'album', 'moment']
 
@@ -408,6 +411,25 @@ async function copyCompareJson(): Promise<void> {
             </div>
             <span class="yb-cmp-col-label">{{ item.month }}月</span>
           </div>
+        </div>
+      </div>
+
+      <div class="yb-cmp-v6-strip" role="region" aria-label="年度对比六期结构洞察">
+        <div class="yb-cmp-v6-pill">
+          <span class="yb-cmp-v6-k">综合趋势</span>
+          <strong class="yb-cmp-v6-v">{{ v6Summary.highlightVerdict }}</strong>
+          <small class="yb-cmp-v6-s">增量分 {{ formatCompareDeltaBadge(v6Summary.highlightDeltaScore) }}</small>
+        </div>
+        <div class="yb-cmp-v6-pill">
+          <span class="yb-cmp-v6-k">连续性</span>
+          <strong class="yb-cmp-v6-v">{{ v6Summary.streakSummary }}</strong>
+        </div>
+        <div v-if="v6Summary.dominantShift" class="yb-cmp-v6-pill">
+          <span class="yb-cmp-v6-k">载体重心迁移</span>
+          <strong class="yb-cmp-v6-v">{{ v6Summary.dominantShift.label }}</strong>
+          <small class="yb-cmp-v6-s">
+            占比 {{ v6Summary.dominantShift.shareA }}% (较对比年 {{ formatCompareDeltaBadge(v6Summary.dominantShift.shareDelta) }}%)
+          </small>
         </div>
       </div>
     </div>
@@ -1167,5 +1189,38 @@ async function copyCompareJson(): Promise<void> {
   .yb-cmp-vbar-val {
     display: none;
   }
+}
+.yb-cmp-v6-strip {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.yb-cmp-v6-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.yb-cmp-v6-k {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.yb-cmp-v6-v {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.yb-cmp-v6-s {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.68);
 }
 </style>

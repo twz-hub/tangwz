@@ -807,4 +807,145 @@ export function computeGuestbookVelocityWindow(
   }
 }
 
+export interface HotMomentumItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  momentumScore: number
+  velocityPerHour: number
+  recentReplies: number
+  reactionCount: number
+  momentumLabel: string
+}
+
+export interface RankHotMomentumOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  windowHours?: number
+  limit?: number
+}
+
+export function rankHotMomentum<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: RankHotMomentumOptions = {},
+): HotMomentumItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const safeHours = Math.max(1, Math.min(168, Math.floor(options.windowHours ?? 48)))
+  const windowMs = safeHours * 3_600_000
+
+  const scored: Omit<HotMomentumItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const ageMs = Math.max(0, nowMs - msg.created_at)
+    if (ageMs > windowMs) continue
+
+    const ageHours = Math.max(1, ageMs / 3_600_000)
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const recentReplies = resolveReplyCount(options.repliesByParent, msg.id)
+    const rawEngagement = reactionCount * 10 + recentReplies * 12 + 4
+    const velocityPerHour = Math.round((rawEngagement / ageHours) * 10) / 10
+    const decay = Math.max(0.25, 1 - ageMs / (windowMs * 1.2))
+    const momentumScore = Math.round(rawEngagement * decay * 10) / 10
+    const momentumLabel =
+      momentumScore >= 40 ? '🚀 极速飙升' : momentumScore >= 15 ? '📈 稳步攀升' : '✨ 蓄势中'
+
+    scored.push({
+      message: msg,
+      momentumScore,
+      velocityPerHour,
+      recentReplies,
+      reactionCount,
+      momentumLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.momentumScore - a.momentumScore ||
+        b.velocityPerHour - a.velocityPerHour ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export function applyAuthorDiversityCap<T extends GuestbookMessageLike>(
+  items: readonly HotGuestbookItem<T>[],
+  maxPerAuthor = 2,
+  limit = items.length,
+): HotGuestbookItem<T>[] {
+  if (maxPerAuthor <= 0 || limit <= 0 || items.length === 0) return []
+  const counts = new Map<string, number>()
+  const result: HotGuestbookItem<T>[] = []
+
+  for (const item of items) {
+    const author = item.message.nickname.trim() || '匿名'
+    const cur = counts.get(author) ?? 0
+    if (cur >= maxPerAuthor) continue
+    counts.set(author, cur + 1)
+    result.push({ ...item, rank: result.length + 1 })
+    if (result.length >= limit) break
+  }
+
+  return result
+}
+
+export interface GuestbookHotV6Options extends RankHotGuestbookOptions {
+  maxPerAuthor?: number
+  momentumLimit?: number
+  windowHours?: number
+}
+
+export interface GuestbookHotV6Result<T extends GuestbookMessageLike = GuestbookMessage> {
+  hotTop: HotGuestbookItem<T>[]
+  momentumTop: HotMomentumItem<T>[]
+  velocityWindow: GuestbookVelocityWindow
+  pulse: GuestbookPulseSummary
+  uniqueAuthors: number
+  diversityRatioPct: number
+}
+
+export function buildGuestbookHotV6<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV6Options = {},
+): GuestbookHotV6Result<T> {
+  const limit = options.limit ?? 5
+  const maxPerAuthor = options.maxPerAuthor ?? 2
+  const momentumLimit = options.momentumLimit ?? 3
+  const windowHours = options.windowHours ?? 48
+  const nowMs = options.nowMs ?? Date.now()
+
+  const rawRanked = rankHotGuestbookMessages(messages, {
+    ...options,
+    nowMs,
+    limit: Math.max(limit * 3, 20),
+  })
+  const hotTop = applyAuthorDiversityCap(rawRanked, maxPerAuthor, limit)
+  const momentumTop = rankHotMomentum(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    nowMs,
+    windowHours,
+    limit: momentumLimit,
+  })
+  const velocityWindow = computeGuestbookVelocityWindow(messages, options.reactions, nowMs, 24)
+  const pulse = computeGuestbookPulse(messages, options.reactions, options.repliesByParent, nowMs)
+
+  const uniqueAuthorSet = new Set(hotTop.map((it) => it.message.nickname.trim() || '匿名'))
+  const uniqueAuthors = uniqueAuthorSet.size
+  const diversityRatioPct = hotTop.length > 0 ? Math.round((uniqueAuthors / hotTop.length) * 100) : 0
+
+  return {
+    hotTop,
+    momentumTop,
+    velocityWindow,
+    pulse,
+    uniqueAuthors,
+    diversityRatioPct,
+  }
+}
+
 

@@ -874,3 +874,103 @@ export function summarizeCurrencyExposure(items: readonly BudgetItem[]): Currenc
   }
   return result
 }
+
+export interface SplitSettlementSummary {
+  tangwzPaidCny: number
+  lixqPaidCny: number
+  tangwzShareCny: number
+  lixqShareCny: number
+  netBalanceCny: number
+  debtor: 'tangwz' | 'lixq' | 'settled'
+  transferCny: number
+  summaryText: string
+}
+
+export interface DailyBudgetForecast extends RemainingSafeSpendResult {
+  dailyAllowanceCny: number
+  dailyVarianceCny: number
+}
+
+export interface TravelBudgetV6Summary {
+  totalCny: number
+  estimatedCny: number
+  actualCny: number
+  varianceCny: number
+  dailyForecast: DailyBudgetForecast
+  settlement: SplitSettlementSummary
+  currencyExposure: CurrencyExposureItem[]
+}
+
+export function computeSplitSettlement(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): SplitSettlementSummary {
+  const base = computeBudgetSettlement(items, authorNames)
+  const netBalanceCny = roundMoney(base.tangwzPaid - base.tangwzShare)
+  const debtor: 'tangwz' | 'lixq' | 'settled' =
+    netBalanceCny > 0 ? 'lixq' : netBalanceCny < 0 ? 'tangwz' : 'settled'
+  const transferCny = roundMoney(Math.abs(netBalanceCny))
+  const summaryText =
+    debtor === 'settled'
+      ? '双方已结清，无需转账'
+      : debtor === 'lixq'
+        ? `${authorNames[1]} 需向 ${authorNames[0]} 结算 ¥${transferCny.toFixed(2)}`
+        : `${authorNames[0]} 需向 ${authorNames[1]} 结算 ¥${transferCny.toFixed(2)}`
+  return {
+    tangwzPaidCny: base.tangwzPaid,
+    lixqPaidCny: base.lixqPaid,
+    tangwzShareCny: base.tangwzShare,
+    lixqShareCny: base.lixqShare,
+    netBalanceCny,
+    debtor,
+    transferCny,
+    summaryText,
+  }
+}
+
+export function forecastRemainingDailyBudget(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): DailyBudgetForecast {
+  const safe = computeRemainingSafeSpend(items, targetBudget, tripDays, elapsedDays)
+  const dailyAllowanceCny = roundMoney(safe.targetBudgetCny / safe.tripDays)
+  const dailyVarianceCny = roundMoney(safe.safeDailySpendCny - dailyAllowanceCny)
+  return {
+    ...safe,
+    dailyAllowanceCny,
+    dailyVarianceCny,
+  }
+}
+
+export function buildTravelBudgetV6Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): TravelBudgetV6Summary {
+  let estimatedCny = 0
+  let actualCny = 0
+  let totalCny = 0
+  for (const it of items) {
+    estimatedCny = roundMoney(estimatedCny + getItemEstimatedCny(it))
+    actualCny = roundMoney(actualCny + getItemActualCny(it))
+    totalCny = roundMoney(totalCny + getItemActiveCny(it))
+  }
+  const varianceCny = roundMoney(actualCny - estimatedCny)
+  const dailyForecast = forecastRemainingDailyBudget(items, targetBudget, tripDays, elapsedDays)
+  const settlement = computeSplitSettlement(items, authorNames)
+  const currencyExposure = summarizeCurrencyExposure(items)
+
+  return {
+    totalCny,
+    estimatedCny,
+    actualCny,
+    varianceCny,
+    dailyForecast,
+    settlement,
+    currencyExposure,
+  }
+}

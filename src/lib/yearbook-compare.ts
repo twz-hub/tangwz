@@ -1004,3 +1004,101 @@ export function exportYearbookCompareJson(report: YearbookCompareReport): string
     2,
   )
 }
+
+export interface CategoryShiftItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  countDelta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+}
+
+export interface YearbookCompareV6Summary {
+  categoryShifts: CategoryShiftItem[]
+  dominantShift: CategoryShiftItem | null
+  highlightDeltaScore: number
+  highlightVerdict: '全面跃升' | '稳中有进' | '轻量沉淀' | '平缓过渡'
+  streakSummary: string
+}
+
+export function computeCategoryShift(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): CategoryShiftItem[] {
+  const totalA = Math.max(0, statsA.entries)
+  const totalB = Math.max(0, statsB.entries)
+  const round1 = (n: number) => Math.round(n * 10) / 10
+
+  const items: CategoryShiftItem[] = SOURCES.map((source) => {
+    const countA = Math.max(0, statsA.bySource[source] ?? 0)
+    const countB = Math.max(0, statsB.bySource[source] ?? 0)
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA,
+      countB,
+      countDelta: countA - countB,
+      shareA,
+      shareB,
+      shareDelta: round1(shareA - shareB),
+    }
+  })
+
+  return items.sort(
+    (a, b) =>
+      Math.abs(b.shareDelta) - Math.abs(a.shareDelta) ||
+      Math.abs(b.countDelta) - Math.abs(a.countDelta) ||
+      SOURCES.indexOf(a.source) - SOURCES.indexOf(b.source),
+  )
+}
+
+export function buildYearbookCompareV6(report: YearbookCompareReport): YearbookCompareV6Summary {
+  const categoryShifts = computeCategoryShift(report.statsA, report.statsB)
+  const topShift = categoryShifts[0] ?? null
+  const dominantShift =
+    topShift && (topShift.shareDelta !== 0 || topShift.countDelta !== 0) ? topShift : null
+
+  const highlightDeltaScore =
+    report.entries.delta * 3 +
+    report.photos.delta +
+    report.activeMonths.delta * 5 +
+    report.milestoneDiff.longestStreakDelta * 4 +
+    report.milestoneDiff.echoesCount * 2
+
+  let highlightVerdict: YearbookCompareV6Summary['highlightVerdict'] = '平缓过渡'
+  if (highlightDeltaScore >= 20 && report.entries.delta > 0) {
+    highlightVerdict = '全面跃升'
+  } else if (highlightDeltaScore > 0) {
+    highlightVerdict = '稳中有进'
+  } else if (highlightDeltaScore < 0) {
+    highlightVerdict = '轻量沉淀'
+  }
+
+  const streakDelta = report.milestoneDiff.longestStreakDelta
+  const coActiveDelta = report.milestoneDiff.coActiveMonthsDelta
+  const streakPart =
+    streakDelta > 0
+      ? `最长连月 +${streakDelta} 月`
+      : streakDelta < 0
+        ? `最长连月 ${streakDelta} 月`
+        : '最长连月持平'
+  const coActivePart =
+    coActiveDelta > 0
+      ? `双人共创月 +${coActiveDelta}`
+      : coActiveDelta < 0
+        ? `双人共创月 ${coActiveDelta}`
+        : '双人共创月持平'
+
+  return {
+    categoryShifts,
+    dominantShift,
+    highlightDeltaScore,
+    highlightVerdict,
+    streakSummary: `${streakPart} · ${coActivePart}`,
+  }
+}

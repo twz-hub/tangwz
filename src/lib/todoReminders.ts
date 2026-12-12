@@ -961,3 +961,137 @@ export function shouldTriggerReminderNotification(
     reason: nowMs >= item.dueMs ? 'due' : 'lead',
   }
 }
+
+export interface TodoReminderV5Digest {
+  overdueCount: number
+  todayCount: number
+  dueSoonCount: number
+  highPriorityCount: number
+  quietActive: boolean
+  deferredCount: number
+  escalationCounts: {
+    critical: number
+    warn: number
+    gentle: number
+    total: number
+  }
+  topEscalated: EscalatedOverdueItem | null
+  digestText: string
+}
+
+export function buildTodoReminderV5Digest(
+  model: ReminderCenterModel,
+  nowMs = Date.now(),
+  quietHours?: QuietHoursConfig,
+): TodoReminderV5Digest {
+  const base = buildReminderDailyDigest(model)
+  const escalations = evaluateOverdueEscalations(model.items, nowMs)
+  const quietActive = quietHours?.enabled ? isWithinQuietHours(nowMs, quietHours) : false
+
+  const escalationCounts = {
+    critical: escalations.filter((e) => e.tier === 'critical').length,
+    warn: escalations.filter((e) => e.tier === 'warn').length,
+    gentle: escalations.filter((e) => e.tier === 'gentle').length,
+    total: escalations.length,
+  }
+
+  let deferredCount = 0
+  if (quietActive) {
+    deferredCount = model.items.filter(
+      (it) =>
+        !it.done &&
+        it.dueMs !== null &&
+        it.dueMs <= nowMs &&
+        it.priority !== 'high' &&
+        it.escalationTier !== 'critical',
+    ).length
+  }
+
+  const extraParts: string[] = []
+  if (escalationCounts.critical > 0) extraParts.push(`L3升级 ${escalationCounts.critical}`)
+  else if (escalationCounts.total > 0) extraParts.push(`逾期升级 ${escalationCounts.total}`)
+  if (quietActive) {
+    extraParts.push(deferredCount > 0 ? `免打扰延后 ${deferredCount} 项` : '免打扰生效中')
+  }
+
+  const digestText =
+    extraParts.length > 0 ? `${base.digestText}（${extraParts.join(' · ')}）` : base.digestText
+
+  return {
+    overdueCount: base.overdueCount,
+    todayCount: base.todayCount,
+    dueSoonCount: base.dueSoonCount,
+    highPriorityCount: base.highPriorityCount,
+    quietActive,
+    deferredCount,
+    escalationCounts,
+    topEscalated: escalations[0] ?? null,
+    digestText,
+  }
+}
+
+export interface ReminderEscalationEvaluation {
+  tier: EscalationTier
+  overdueHours: number
+  shouldDeferInQuietHours: boolean
+  actionLabel: string
+}
+
+export function evaluateReminderEscalation(
+  item: Pick<EnrichedTodoReminderItem, 'done' | 'dueMs' | 'priority' | 'snoozeCount' | 'escalationTier'>,
+  nowMs = Date.now(),
+  quietHours?: QuietHoursConfig,
+): ReminderEscalationEvaluation {
+  if (item.done || item.dueMs === null || item.dueMs > nowMs) {
+    return {
+      tier: 'none',
+      overdueHours: 0,
+      shouldDeferInQuietHours: false,
+      actionLabel: '按计划',
+    }
+  }
+
+  const overdueHours = Math.max(0, Math.round(((nowMs - item.dueMs) / 3_600_000) * 10) / 10)
+  const tier = item.escalationTier
+  const inQuiet = quietHours?.enabled ? isWithinQuietHours(nowMs, quietHours) : false
+  const shouldDeferInQuietHours = inQuiet && item.priority !== 'high' && tier !== 'critical'
+
+  let actionLabel = '顺延/安排'
+  if (tier === 'critical') actionLabel = '立即处理'
+  else if (tier === 'warn') actionLabel = '今日优先'
+
+  return {
+    tier,
+    overdueHours,
+    shouldDeferInQuietHours,
+    actionLabel,
+  }
+}
+
+export function deferRemindersForFocusWindow(
+  reminders: TodoReminderMap,
+  ids: readonly number[],
+  focusEndMs: number,
+  spacingMinutes = 15,
+): TodoReminderMap {
+  const next: TodoReminderMap = { ...reminders }
+  const stepMs = Math.max(5, spacingMinutes) * 60_000
+  const baseDate = new Date(focusEndMs)
+  baseDate.setSeconds(0, 0)
+  let cursorMs = baseDate.getTime()
+
+  for (const id of ids) {
+    const key = String(id)
+    const existing = next[key]
+    if (!existing) continue
+    next[key] = {
+      ...existing,
+      dueAt: formatLocalDateTimeInput(new Date(cursorMs)),
+      snoozedUntil: undefined,
+      snoozeCount: (existing.snoozeCount ?? 0) + 1,
+      notified: false,
+    }
+    cursorMs += stepMs
+  }
+  return next
+}
