@@ -16,6 +16,7 @@ import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const AboutSkillGraph = defineAsyncComponent(() => import('@/components/about/AboutSkillGraph.vue'))
+const AboutGuestbookHighlights = defineAsyncComponent(() => import('@/components/about/AboutGuestbookHighlights.vue'))
 
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Three.js', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
 
@@ -358,6 +359,9 @@ onMounted(() => {
 
       <!-- 技能图谱 -->
       <AboutSkillGraph />
+
+      <!-- 留言精选墙 -->
+      <AboutGuestbookHighlights />
 
       <!-- 站点时间线 -->
       <section class="card glass enter" style="--d: 0.305s">

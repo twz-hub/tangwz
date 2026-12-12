@@ -14,9 +14,16 @@ import {
   type HotTimeRange,
 } from '@/lib/guestbook-hot'
 import { getRepliesFor, groupGuestbookReplies } from '@/lib/guestbook-replies'
+import {
+  MODERATION_HIDE_WALL_STORAGE_KEY,
+  MODERATION_STATE_STORAGE_KEY,
+  filterModeratedMessages,
+  type ModerationStateMap,
+} from '@/lib/guestbook-moderation'
 import { safeStorage } from '@/utils'
 
 const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/GuestbookHotBoard.vue'))
+const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/GuestbookModerationPanel.vue'))
 
 const AVATAR_TONES = [
   'linear-gradient(135deg, #818cf8, #6366f1)',
@@ -107,6 +114,34 @@ function loadPins(): number[] {
 const reactions = ref<ReactionMap>(loadReactions())
 const pinnedIds = ref<number[]>(loadPins())
 
+function loadModerationMap(): ModerationStateMap {
+  try {
+    const raw = safeStorage.get(MODERATION_STATE_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ModerationStateMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+const moderationMap = ref<ModerationStateMap>(loadModerationMap())
+const hideFlaggedOnWall = ref<boolean>(safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0')
+
+function updateModerationMap(next: ModerationStateMap): void {
+  moderationMap.value = next
+  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
+}
+
+function updateHideFlagged(val: boolean): void {
+  hideFlaggedOnWall.value = val
+  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, val ? '1' : '0')
+}
+
+function onModeratedDeleted(ids: number[]): void {
+  const idSet = new Set(ids)
+  messages.value = messages.value.filter((m) => !idSet.has(m.id))
+}
+
 function isPinned(id: number): boolean {
   return pinnedIds.value.includes(id)
 }
@@ -146,7 +181,7 @@ const loadFailed = ref(false)
 const refreshing = ref(false)
 const filterQuery = ref('')
 const selectedAuthor = ref<string | null>(null)
-const wallTab = ref<'all' | 'hot'>('all')
+const wallTab = ref<'all' | 'hot' | 'moderation'>('all')
 const hotTimeRange = ref<HotTimeRange>('all')
 const hotLimit = ref(5)
 const sortOrder = ref<'newest' | 'oldest'>('newest')
@@ -232,7 +267,9 @@ function toggleThread(id: number): void {
 const filteredMessages = computed(() => {
   const q = filterQuery.value.trim().toLowerCase()
   const author = selectedAuthor.value
-  let base = groupedMessages.value.topLevel
+  let base = filterModeratedMessages(groupedMessages.value.topLevel, moderationMap.value, {
+    includePending: !hideFlaggedOnWall.value,
+  })
   if (author) {
     base = base.filter((m) => (m.nickname.trim() || '匿名') === author)
   }
@@ -518,7 +555,7 @@ function timeAgo(ts: number): string {
       <section ref="wallSection" v-reveal class="wall glass" :aria-busy="refreshing">
         <div class="wall-title">
           <div class="wall-heading-group">
-            <h2>{{ wallTab === 'hot' ? '留言热榜' : '最近留言' }}</h2>
+            <h2>{{ wallTab === 'hot' ? '留言热榜' : wallTab === 'moderation' ? '留言审核' : '最近留言' }}</h2>
             <div v-if="messages.length > 0" class="wall-tabs" role="tablist" aria-label="留言视图切换">
               <button
                 type="button"
@@ -539,6 +576,16 @@ function timeAgo(ts: number): string {
                 @click="wallTab = 'hot'"
               >
                 留言热榜
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'moderation' }"
+                :aria-selected="wallTab === 'moderation'"
+                @click="wallTab = 'moderation'"
+              >
+                留言审核
               </button>
             </div>
           </div>
@@ -901,6 +948,16 @@ function timeAgo(ts: number): string {
           </li>
         </ul>
         </template>
+        <GuestbookModerationPanel
+          v-else-if="wallTab === 'moderation'"
+          :messages="messages"
+          :moderation-map="moderationMap"
+          :hide-flagged-on-wall="hideFlaggedOnWall"
+          @update:moderation-map="updateModerationMap"
+          @update:hide-flagged-on-wall="updateHideFlagged"
+          @deleted="onModeratedDeleted"
+          @refresh="loadMessages"
+        />
       </section>
 
       <PageFooter class="enter" style="--d: 0.3s" />

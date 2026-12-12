@@ -6,6 +6,7 @@ const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/YearbookSlideshow.vue'))
 const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookComparePanel.vue'))
+const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookMapPanel.vue'))
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
@@ -66,7 +67,7 @@ const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
 const searchQuery = ref('')
-const viewMode = ref<'timeline' | 'album' | 'report'>('timeline')
+const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
@@ -475,6 +476,20 @@ function select(entry: Candidate, event: Event): void {
   notice.value = ''
 }
 
+function toggleSelectKey(key: string): void {
+  if (previewLoading.value || loading.value) return
+  const next = new Set(selection.value)
+  if (next.has(key)) next.delete(key)
+  else if (next.size >= YEARBOOK_SELECTION_LIMIT) {
+    error.value = `一本回忆册最多选 ${YEARBOOK_SELECTION_LIMIT} 条，可以按月份分册保存。`
+    return
+  } else next.add(key)
+  selection.value = next
+  clearPreview()
+  error.value = ''
+  notice.value = ''
+}
+
 function selectVisible(): void {
   if (previewLoading.value || loading.value) return
   const next = new Set(selection.value)
@@ -740,11 +755,12 @@ onBeforeUnmount(() => {
         <section class="yearbook-picking" aria-labelledby="yearbook-picking-heading">
           <header class="yearbook-section-header">
             <h2 id="yearbook-picking-heading">留在这一册</h2>
-            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : viewMode === 'report' ? `${annualReport.totalEntries} 条回忆` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
+            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : viewMode === 'report' || viewMode === 'map' ? `${annualReport.totalEntries} 条回忆` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
             <div v-if="anyLoaded" class="yb-mode-toggle glass" role="group" aria-label="视图模式">
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'timeline' }" :aria-pressed="viewMode === 'timeline'" @click="viewMode = 'timeline'">时间轴</button>
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'album' }" :aria-pressed="viewMode === 'album'" @click="viewMode = 'album'">相册模式</button>
               <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'report' }" :aria-pressed="viewMode === 'report'" @click="viewMode = 'report'">年度报告</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'map' }" :aria-pressed="viewMode === 'map'" @click="viewMode = 'map'">年鉴地图</button>
               <button type="button" class="glass-chip yb-mode-btn yb-print-btn" @click="printYearbook">打印年鉴</button>
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
@@ -833,6 +849,15 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </section>
+          <YearbookMapPanel
+            v-else-if="viewMode === 'map'"
+            :items="filteredCandidates"
+            :year="year"
+            :selected-keys="selection"
+            :author-name="authorName"
+            @toggle-select="toggleSelectKey"
+            @filter-keyword="searchQuery = $event; viewMode = 'timeline'"
+          />
           <template v-else>
             <p v-if="!albumPhotos.length" class="yb-state glass" role="status">当前筛选下还没有包含照片的回忆。</p>
             <div v-else class="yb-album-grid" role="list" aria-label="回忆相册">

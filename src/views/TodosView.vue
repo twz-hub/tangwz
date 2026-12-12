@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
 
 const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/TodosGanttChart.vue'))
+const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todos/TodosReminderCenter.vue'))
 import {
   QUADRANT_META,
   classifyTodoQuadrant,
@@ -173,12 +174,10 @@ function removeHabit(id: string): void {
   saveHabits()
 }
 
-type TodoPriority = 'normal' | 'medium' | 'high'
-interface TodoReminder {
-  dueAt?: string
-  priority?: TodoPriority
-  notified?: boolean
-}
+import {
+  type TodoPriority,
+  type TodoReminderConfig as TodoReminder,
+} from '@/lib/todoReminders'
 
 function loadReminders(): Record<string, TodoReminder> {
   try {
@@ -263,10 +262,10 @@ function cycleAssignee(todo: CoupleTodo): void {
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
 }
 const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
-const viewMode = ref<'list' | 'quadrant' | 'gantt'>(
-  savedViewMode === 'quadrant' || savedViewMode === 'gantt' ? savedViewMode : 'list',
+const viewMode = ref<'list' | 'quadrant' | 'gantt' | 'reminders'>(
+  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' ? savedViewMode : 'list',
 )
-function setViewMode(mode: 'list' | 'quadrant' | 'gantt'): void {
+function setViewMode(mode: 'list' | 'quadrant' | 'gantt' | 'reminders'): void {
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
 }
@@ -603,6 +602,22 @@ function clearReminderFor(id: number): void {
   reminders.value = next
   saveReminders()
   editingReminderId.value = null
+}
+
+function updateReminderConfig(id: number, config: TodoReminder | null): void {
+  const key = String(id)
+  if (!config) {
+    const next = { ...reminders.value }
+    delete next[key]
+    reminders.value = next
+  } else {
+    reminders.value = {
+      ...reminders.value,
+      [key]: config,
+    }
+  }
+  saveReminders()
+  checkDueNotifications()
 }
 
 function getDueBadge(todo: CoupleTodo): { label: string; tone: 'overdue' | 'today' | 'soon' | 'scheduled' } | null {
@@ -1071,6 +1086,14 @@ function authorName(key: string): string {
               <button
                 class="filter-pill"
                 type="button"
+                :aria-pressed="viewMode === 'reminders'"
+                @click="setViewMode('reminders')"
+              >
+                提醒中心
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
                 :aria-pressed="showWeeklyReport"
                 @click="showWeeklyReport = !showWeeklyReport"
               >
@@ -1357,6 +1380,22 @@ function authorName(key: string): string {
           :now-ms="nowMs"
           :current-author="author"
           @toggle="toggle"
+        />
+
+        <!-- 提醒中心视图 -->
+        <TodosReminderCenter
+          v-else-if="viewMode === 'reminders'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :now-ms="nowMs"
+          :notification-supported="notificationSupported"
+          :notification-permission="notificationPermission"
+          :author-name="authorName"
+          @update-reminder="updateReminderConfig"
+          @request-permission="requestNotificationPermission"
+          @toggle-todo="toggle"
         />
 
         <!-- 四象限视图 -->

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { lixqConfig, tangwzConfig } from '@/config'
 import { fetchPosts } from '@/lib/api'
 import { buildRouteEntries, postsToSearchEntries, rankHubSearch, type HubSearchEntry } from '@/lib/hubSearch'
 import { safeStorage } from '@/utils'
+
+const HubDataCards = defineAsyncComponent(() => import('@/components/HubDataCards.vue'))
 
 const router = useRouter()
 const searchInputRef = ref<HTMLInputElement | null>(null)
@@ -386,6 +388,8 @@ function rollPicker(): void {
     </div>
     <p v-else class="hub-search-empty">暂无置顶入口，点击卡片右侧 ☆ 即可收藏常用入口</p>
   </section>
+
+  <HubDataCards />
 
   <section class="hub-tools glass" aria-label="小工具集">
     <div class="hub-tools-head">
