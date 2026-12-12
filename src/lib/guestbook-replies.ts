@@ -1,6 +1,6 @@
 import type { GuestbookMessage } from './api'
 
-export type ThreadSortMode = 'oldest' | 'newest' | 'author_first'
+export type ThreadSortMode = 'oldest' | 'newest' | 'author_first' | 'most_replies'
 
 export interface GuestbookReplyMeta {
   message: GuestbookMessage
@@ -25,6 +25,9 @@ export interface FlattenThreadOptions {
   collapseIds?: ReadonlySet<number>
   maxVisualDepth?: number
   rootAuthor?: string | null
+  onlyOpReplies?: boolean
+  onlyBookmarkedIds?: ReadonlySet<number> | null
+  searchQuery?: string
 }
 
 export interface ThreadSummary {
@@ -35,6 +38,27 @@ export interface ThreadSummary {
   participants: string[]
   latestReplyAt: number | null
   hasSubThreads: boolean
+}
+
+export interface ThreadDialoguePair {
+  pairKey: string
+  authorA: string
+  authorB: string
+  exchanges: number
+}
+
+export interface ThreadAnalyticsReport {
+  rootId: number
+  rootAuthor: string
+  totalReplies: number
+  opReplyCount: number
+  opResponseRatePct: number
+  avgReplyIntervalMinutes: number
+  heatScore: number
+  hotBranchRootId: number | null
+  hotBranchReplyCount: number
+  mentions: string[]
+  dialoguePairs: ThreadDialoguePair[]
 }
 
 export interface ReplyTargetContext {
@@ -214,6 +238,23 @@ function subtreeHasAuthor(node: GuestbookReplyMeta, author: string): boolean {
   return false
 }
 
+function nodeMatchesSearch(node: GuestbookReplyMeta, queryLower: string): boolean {
+  if (!queryLower) return true
+  const hay = `${node.message.nickname} ${node.message.content} ${node.replyToNickname ?? ''} #${node.floorNumber}f`.toLowerCase()
+  return hay.includes(queryLower)
+}
+
+function subtreeMatchesCriteria(
+  node: GuestbookReplyMeta,
+  predicate: (n: GuestbookReplyMeta) => boolean,
+): boolean {
+  if (predicate(node)) return true
+  for (const child of node.children) {
+    if (subtreeMatchesCriteria(child, predicate)) return true
+  }
+  return false
+}
+
 function sortMetaNodes(
   nodes: readonly GuestbookReplyMeta[],
   sortMode: ThreadSortMode,
@@ -222,6 +263,15 @@ function sortMetaNodes(
   const copy = [...nodes]
   if (sortMode === 'newest') {
     copy.sort((a, b) => b.message.created_at - a.message.created_at || b.message.id - a.message.id)
+    return copy
+  }
+  if (sortMode === 'most_replies') {
+    copy.sort((a, b) => {
+      const aDesc = countAllDescendants(a)
+      const bDesc = countAllDescendants(b)
+      if (bDesc !== aDesc) return bDesc - aDesc
+      return compareChronological(a.message, b.message)
+    })
     return copy
   }
   if (sortMode === 'author_first') {
@@ -253,16 +303,36 @@ export function flattenThreadReplies(
   const collapseIds = options.collapseIds ?? new Set<number>()
   const maxVisualDepth = Math.max(1, options.maxVisualDepth ?? DEFAULT_MAX_VISUAL_DEPTH)
   const rootAuthor = options.rootAuthor ? normalizeNickname(options.rootAuthor) : null
+  const onlyOpReplies = Boolean(options.onlyOpReplies)
+  const onlyBookmarkedIds = options.onlyBookmarkedIds ?? null
+  const searchQuery = (options.searchQuery ?? '').trim().toLowerCase()
+
+  const matchesNode = (n: GuestbookReplyMeta): boolean => {
+    const nick = normalizeNickname(n.message.nickname)
+    if (filterAuthor && nick !== filterAuthor) return false
+    if (onlyOpReplies && rootAuthor && nick !== rootAuthor) return false
+    if (onlyBookmarkedIds && !onlyBookmarkedIds.has(n.message.id)) return false
+    if (searchQuery && !nodeMatchesSearch(n, searchQuery)) return false
+    return true
+  }
+
+  const hasAnyFilter = Boolean(
+    filterAuthor || onlyOpReplies || onlyBookmarkedIds || searchQuery,
+  )
 
   const result: FlattenedGuestbookReply[] = []
 
   function walk(nodes: readonly GuestbookReplyMeta[]): void {
     const ordered = sortMetaNodes(nodes, sortMode, rootAuthor)
     for (const node of ordered) {
-      const selfMatches = !filterAuthor || normalizeNickname(node.message.nickname) === filterAuthor
-      const branchMatches = !filterAuthor || subtreeHasAuthor(node, filterAuthor)
-      if (!branchMatches) continue
+      if (hasAnyFilter) {
+        const branchMatches = filterAuthor && !onlyOpReplies && !onlyBookmarkedIds && !searchQuery
+          ? subtreeHasAuthor(node, filterAuthor)
+          : subtreeMatchesCriteria(node, matchesNode)
+        if (!branchMatches) continue
+      }
 
+      const selfMatches = !hasAnyFilter || matchesNode(node)
       const isCollapsedBranch = collapseIds.has(node.message.id) && node.children.length > 0
       const hiddenDescendantCount = isCollapsedBranch ? countAllDescendants(node) : 0
       const visualDepth = Math.min(Math.max(1, node.depth), maxVisualDepth)
@@ -330,6 +400,176 @@ export function summarizeGuestbookThread(
     latestReplyAt,
     hasSubThreads: maxDepth >= 2,
   }
+}
+
+export function extractThreadMentions(text: string): string[] {
+  const mentions: string[] = []
+  const seen = new Set<string>()
+  for (const m of (text || '').matchAll(/@([^\s@:：,，.。!！?？]+)/g)) {
+    const name = (m[1] || '').trim()
+    if (!name) continue
+    const lower = name.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      mentions.push(name)
+    }
+  }
+  return mentions
+}
+
+/**
+ * 三期新增：分析本楼对话活跃度、楼主回应率、往返对话对、热门子分支与平均回复间隔。
+ */
+export function analyzeThreadConversation(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadAnalyticsReport {
+  const rootMsg = messages.find((m) => m.id === rootId)
+  const rootAuthor = normalizeNickname(rootMsg?.nickname)
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const allNodes = flattenThreadReplies(tree, { sort: 'oldest' })
+
+  let opReplyCount = 0
+  let nonOpReplyCount = 0
+  const mentionSet = new Set<string>()
+  const pairCounts = new Map<string, { authorA: string; authorB: string; exchanges: number }>()
+  const timestamps: number[] = rootMsg ? [rootMsg.created_at] : []
+
+  for (const node of allNodes) {
+    const author = normalizeNickname(node.message.nickname)
+    if (author === rootAuthor) opReplyCount += 1
+    else nonOpReplyCount += 1
+
+    timestamps.push(node.message.created_at)
+    for (const m of extractThreadMentions(node.message.content)) {
+      mentionSet.add(m)
+    }
+
+    const parentAuthor = node.replyToNickname ?? rootAuthor
+    if (parentAuthor && parentAuthor !== author) {
+      const [a, b] = [author, parentAuthor].sort((x, y) => x.localeCompare(y, 'zh-CN'))
+      const key = `${a}<->${b}`
+      const existing = pairCounts.get(key)
+      if (existing) existing.exchanges += 1
+      else pairCounts.set(key, { authorA: a!, authorB: b!, exchanges: 1 })
+    }
+  }
+
+  timestamps.sort((a, b) => a - b)
+  let totalDeltaMs = 0
+  let deltaCount = 0
+  for (let i = 1; i < timestamps.length; i++) {
+    const diff = timestamps[i]! - timestamps[i - 1]!
+    if (diff >= 0) {
+      totalDeltaMs += diff
+      deltaCount += 1
+    }
+  }
+  const avgReplyIntervalMinutes =
+    deltaCount > 0 ? Math.max(1, Math.round(totalDeltaMs / deltaCount / 60_000)) : 0
+
+  const opResponseRatePct =
+    nonOpReplyCount > 0
+      ? Math.min(100, Math.round((opReplyCount / nonOpReplyCount) * 100))
+      : opReplyCount > 0
+        ? 100
+        : 0
+
+  let hotBranchRootId: number | null = null
+  let hotBranchReplyCount = 0
+  for (const topNode of tree) {
+    const branchSize = 1 + countAllDescendants(topNode)
+    if (branchSize > hotBranchReplyCount) {
+      hotBranchReplyCount = branchSize
+      hotBranchRootId = topNode.message.id
+    }
+  }
+
+  const dialoguePairs = [...pairCounts.entries()]
+    .map(([pairKey, info]) => ({ pairKey, ...info }))
+    .sort((a, b) => b.exchanges - a.exchanges)
+
+  const heatScore =
+    allNodes.length * 10 +
+    opReplyCount * 6 +
+    dialoguePairs.reduce((acc, p) => acc + p.exchanges * 4, 0)
+
+  return {
+    rootId,
+    rootAuthor,
+    totalReplies: allNodes.length,
+    opReplyCount,
+    opResponseRatePct,
+    avgReplyIntervalMinutes,
+    heatScore,
+    hotBranchRootId,
+    hotBranchReplyCount,
+    mentions: [...mentionSet],
+    dialoguePairs,
+  }
+}
+
+/**
+ * 三期新增：在本楼内搜索关键词、楼层号（如 #2 或 2F）或被提及人。
+ */
+export function searchThreadReplies(
+  tree: readonly GuestbookReplyMeta[],
+  query: string,
+): FlattenedGuestbookReply[] {
+  const q = (query ?? '').trim()
+  if (!q) return flattenThreadReplies(tree, { sort: 'oldest' })
+  const floorMatch = /^#?(\d+)f?$/i.exec(q)
+  const all = flattenThreadReplies(tree, { sort: 'oldest' })
+  if (floorMatch) {
+    const targetFloor = Number(floorMatch[1])
+    return all.filter((n) => n.floorNumber === targetFloor || n.message.id === targetFloor)
+  }
+  const lower = q.toLowerCase()
+  return all.filter((n) => nodeMatchesSearch(n, lower))
+}
+
+/**
+ * 三期新增：导出本楼完整对话纪要 Markdown。
+ */
+export function buildThreadMarkdownTranscript(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  formatTime?: (ts: number) => string,
+): string {
+  const rootMsg = messages.find((m) => m.id === rootId)
+  if (!rootMsg) return ''
+  const fmt =
+    formatTime ??
+    ((ts: number) => {
+      const d = new Date(ts)
+      return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16).replace('T', ' ')
+    })
+  const rootAuthor = normalizeNickname(rootMsg.nickname)
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest', rootAuthor })
+  const analytics = analyzeThreadConversation(messages, rootId)
+
+  const lines: string[] = [
+    `# 留言楼中楼对话纪要 (#${rootMsg.id})`,
+    '',
+    `> **楼主 ${rootAuthor}**（${fmt(rootMsg.created_at)}）：${rootMsg.content.trim()}`,
+    '',
+    `- **总回复**：${analytics.totalReplies} 条 · **楼主回应率**：${analytics.opResponseRatePct}% · **热度**：${analytics.heatScore}`,
+    '',
+    '## 楼层明细',
+  ]
+
+  for (const node of flat) {
+    const indent = '  '.repeat(Math.max(0, node.depth - 1))
+    const author = normalizeNickname(node.message.nickname)
+    const opTag = author === rootAuthor ? ' `[楼主]`' : ''
+    const replyTo = node.depth >= 2 && node.replyToNickname ? ` 回复 @${node.replyToNickname}` : ''
+    lines.push(
+      `${indent}- **#${node.floorNumber}F ${author}**${opTag}${replyTo} (${fmt(node.message.created_at)})：${node.message.content.trim()}`,
+    )
+  }
+
+  return lines.join('\n')
 }
 
 /**

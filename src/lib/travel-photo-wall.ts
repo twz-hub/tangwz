@@ -1,3 +1,5 @@
+export type TravelSeasonKey = 'spring' | 'summer' | 'autumn' | 'winter'
+
 export interface TravelWallPhotoSource {
   id: number
   name: string
@@ -27,10 +29,13 @@ export interface TravelWallPhotoItem {
   city: string
   visitedOn: string
   year: string
+  month: string
+  season: TravelSeasonKey
   author: string
   dataUrl: string
   caption: string
   noteExcerpt: string
+  tags: string[]
   photoIndex: number
 }
 
@@ -40,6 +45,8 @@ export interface TravelPhotoWallStats {
   totalCities: number
   years: string[]
   cities: string[]
+  tags: Array<{ tag: string; count: number }>
+  bySeason: Record<TravelSeasonKey, number>
   byAuthor: {
     tangwz: number
     lixq: number
@@ -50,8 +57,13 @@ export interface TravelPhotoWallFilter {
   year?: string
   city?: string
   author?: string
+  season?: 'all' | TravelSeasonKey
+  tag?: string
+  onlyFavorited?: boolean
+  favoritedIds?: ReadonlySet<string> | readonly string[]
+  hasCaption?: boolean
   query?: string
-  sort?: 'newest' | 'oldest' | 'city'
+  sort?: 'newest' | 'oldest' | 'city' | 'place' | 'caption'
 }
 
 export interface TravelWallCityGroup {
@@ -59,6 +71,64 @@ export interface TravelWallCityGroup {
   count: number
   latestDate: string
   photos: TravelWallPhotoItem[]
+}
+
+export interface TravelPhotoCollection {
+  id: string
+  kind: 'favorites' | 'season' | 'city' | 'year'
+  title: string
+  subtitle: string
+  coverDataUrl: string
+  count: number
+  cities: string[]
+  dateRange: { start: string; end: string }
+  photoIds: string[]
+}
+
+export interface TravelPhotoTimelineNode {
+  periodKey: string
+  periodLabel: string
+  year: string
+  season: TravelSeasonKey
+  cities: string[]
+  count: number
+  photos: TravelWallPhotoItem[]
+}
+
+export const TRAVEL_SEASON_LABELS: Record<TravelSeasonKey, string> = {
+  spring: '春日',
+  summer: '盛夏',
+  autumn: '金秋',
+  winter: '暖冬',
+}
+
+export function inferPhotoSeason(dateStr: string): TravelSeasonKey {
+  const m = /^\d{4}-(\d{2})/.exec((dateStr || '').trim())
+  const monthNum = m ? Number(m[1]) : 1
+  if (monthNum >= 3 && monthNum <= 5) return 'spring'
+  if (monthNum >= 6 && monthNum <= 8) return 'summer'
+  if (monthNum >= 9 && monthNum <= 11) return 'autumn'
+  return 'winter'
+}
+
+export function extractPhotoHashtags(text: string): string[] {
+  const tags: string[] = []
+  const seen = new Set<string>()
+  const raw = text || ''
+  for (const match of raw.matchAll(/#([^\s#.,!?，。！？、；;：:]+)/g)) {
+    const tag = (match[1] || '').trim()
+    if (!tag) continue
+    const lower = tag.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      tags.push(tag)
+    }
+  }
+  return tags
+}
+
+export function makePhotoUniqueKey(item: Pick<TravelWallPhotoItem, 'placeId' | 'id'>): string {
+  return `${item.placeId}:${item.id}`
 }
 
 export function extractTravelWallPhotos(places: TravelWallPhotoSource[]): TravelWallPhotoItem[] {
@@ -72,8 +142,12 @@ export function extractTravelWallPhotos(places: TravelWallPhotoSource[]): Travel
     const city = (place.city || '').trim() || '未知城市'
     const visitedOn = (place.visited_on || '').trim()
     const year = visitedOn.slice(0, 4) || '未知'
-    const noteExcerpt = (place.note || '').trim().slice(0, 80)
+    const month = /^\d{4}-\d{2}/.test(visitedOn) ? visitedOn.slice(0, 7) : year
+    const season = inferPhotoSeason(visitedOn)
+    const noteText = (place.note || '').trim()
+    const noteExcerpt = noteText.slice(0, 80)
     const author = place.author === 'lixq' ? 'lixq' : 'tangwz'
+    const placeName = (place.name || '').trim() || '未命名足迹'
 
     let validIndex = 0
     for (let i = 0; i < photos.length; i += 1) {
@@ -82,17 +156,22 @@ export function extractTravelWallPhotos(places: TravelWallPhotoSource[]): Travel
       if (!dataUrl) continue
 
       const photoId = (photo?.id || '').trim() || `${place.id}-photo-${validIndex + 1}`
+      const caption = (photo?.caption || '').trim()
+      const tags = extractPhotoHashtags(`${placeName} ${caption} ${noteText}`)
       items.push({
         id: photoId,
         placeId: place.id,
-        placeName: (place.name || '').trim() || '未命名足迹',
+        placeName,
         city,
         visitedOn,
         year,
+        month,
+        season,
         author,
         dataUrl,
-        caption: (photo?.caption || '').trim(),
+        caption,
         noteExcerpt,
+        tags,
         photoIndex: validIndex,
       })
       validIndex += 1
@@ -106,7 +185,18 @@ export function summarizeTravelPhotoWall(
   items: TravelWallPhotoItem[],
   summaries?: TravelWallPlaceSummarySource[],
 ): TravelPhotoWallStats {
-  const loadedPlaceCounts = new Map<number, { count: number; city: string; year: string; author: string }>()
+  const loadedPlaceCounts = new Map<
+    number,
+    { count: number; city: string; year: string; season: TravelSeasonKey; author: string }
+  >()
+  const tagCountMap = new Map<string, { tag: string; count: number }>()
+  const bySeason: Record<TravelSeasonKey, number> = {
+    spring: 0,
+    summer: 0,
+    autumn: 0,
+    winter: 0,
+  }
+
   for (const item of items) {
     const existing = loadedPlaceCounts.get(item.placeId)
     if (existing) {
@@ -116,8 +206,14 @@ export function summarizeTravelPhotoWall(
         count: 1,
         city: item.city,
         year: item.year,
+        season: item.season ?? inferPhotoSeason(item.visitedOn),
         author: item.author,
       })
+    }
+    for (const t of item.tags ?? []) {
+      const key = t.toLowerCase()
+      const prev = tagCountMap.get(key)
+      tagCountMap.set(key, { tag: prev?.tag ?? t, count: (prev?.count ?? 0) + 1 })
     }
   }
 
@@ -142,6 +238,8 @@ export function summarizeTravelPhotoWall(
       if (city) citiesSet.add(city)
       const year = (loaded?.year || (s.visited_on || '').slice(0, 4)).trim()
       if (/^\d{4}$/.test(year)) yearsSet.add(year)
+      const season = loaded?.season ?? inferPhotoSeason(s.visited_on || '')
+      bySeason[season] += count
 
       const who = (loaded?.author || s.author) === 'lixq' ? 'lixq' : 'tangwz'
       if (who === 'lixq') lixqCount += count
@@ -154,6 +252,7 @@ export function summarizeTravelPhotoWall(
       totalPhotos += info.count
       if (info.city) citiesSet.add(info.city)
       if (/^\d{4}$/.test(info.year)) yearsSet.add(info.year)
+      bySeason[info.season] += info.count
       if (info.author === 'lixq') lixqCount += info.count
       else tangwzCount += info.count
     }
@@ -163,10 +262,16 @@ export function summarizeTravelPhotoWall(
     for (const item of items) {
       if (item.city) citiesSet.add(item.city)
       if (/^\d{4}$/.test(item.year)) yearsSet.add(item.year)
+      const season = item.season ?? inferPhotoSeason(item.visitedOn)
+      bySeason[season] += 1
       if (item.author === 'lixq') lixqCount += 1
       else tangwzCount += 1
     }
   }
+
+  const tags = [...tagCountMap.values()].sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'),
+  )
 
   return {
     totalPhotos,
@@ -174,6 +279,8 @@ export function summarizeTravelPhotoWall(
     totalCities: citiesSet.size,
     years: [...yearsSet].sort().reverse(),
     cities: [...citiesSet].sort((a, b) => a.localeCompare(b, 'zh-CN')),
+    tags,
+    bySeason,
     byAuthor: {
       tangwz: tangwzCount,
       lixq: lixqCount,
@@ -188,15 +295,37 @@ export function filterTravelWallPhotos(
   const yearFilter = (filter.year || '').trim()
   const cityFilter = (filter.city || '').trim()
   const authorFilter = (filter.author || '').trim()
+  const seasonFilter = (filter.season || '').trim()
+  const tagFilter = (filter.tag || '').trim().replace(/^#+/, '').toLowerCase()
   const queryFilter = (filter.query || '').trim().toLowerCase()
   const sortMode = filter.sort ?? 'newest'
+
+  const favSet: ReadonlySet<string> | null = filter.onlyFavorited
+    ? filter.favoritedIds instanceof Set
+      ? filter.favoritedIds
+      : new Set(filter.favoritedIds ?? [])
+    : null
 
   const filtered = items.filter((item) => {
     if (yearFilter && yearFilter !== 'all' && item.year !== yearFilter) return false
     if (cityFilter && cityFilter !== 'all' && item.city !== cityFilter) return false
     if (authorFilter && authorFilter !== 'all' && item.author !== authorFilter) return false
+    if (seasonFilter && seasonFilter !== 'all') {
+      const itemSeason = item.season ?? inferPhotoSeason(item.visitedOn)
+      if (itemSeason !== seasonFilter) return false
+    }
+    if (tagFilter && tagFilter !== 'all') {
+      const itemTags = item.tags ?? extractPhotoHashtags(`${item.placeName} ${item.caption} ${item.noteExcerpt}`)
+      if (!itemTags.some((t) => t.toLowerCase() === tagFilter)) return false
+    }
+    if (filter.hasCaption && !(item.caption || '').trim()) return false
+    if (favSet) {
+      const uKey = makePhotoUniqueKey(item)
+      if (!favSet.has(uKey) && !favSet.has(item.id)) return false
+    }
     if (queryFilter) {
-      const haystack = `${item.placeName} ${item.city} ${item.caption} ${item.noteExcerpt} ${item.visitedOn}`.toLowerCase()
+      const tagsText = (item.tags ?? []).join(' ')
+      const haystack = `${item.placeName} ${item.city} ${item.caption} ${item.noteExcerpt} ${item.visitedOn} ${tagsText}`.toLowerCase()
       if (!haystack.includes(queryFilter)) return false
     }
     return true
@@ -213,6 +342,23 @@ export function filterTravelWallPhotos(
     if (sortMode === 'city') {
       return (
         a.city.localeCompare(b.city, 'zh-CN') ||
+        b.visitedOn.localeCompare(a.visitedOn) ||
+        a.photoIndex - b.photoIndex
+      )
+    }
+    if (sortMode === 'place') {
+      return (
+        a.placeName.localeCompare(b.placeName, 'zh-CN') ||
+        b.visitedOn.localeCompare(a.visitedOn) ||
+        a.photoIndex - b.photoIndex
+      )
+    }
+    if (sortMode === 'caption') {
+      const aHas = Boolean(a.caption.trim())
+      const bHas = Boolean(b.caption.trim())
+      if (aHas !== bHas) return aHas ? -1 : 1
+      return (
+        a.caption.localeCompare(b.caption, 'zh-CN') ||
         b.visitedOn.localeCompare(a.visitedOn) ||
         a.photoIndex - b.photoIndex
       )
@@ -253,4 +399,161 @@ export function groupWallPhotosByCity(items: TravelWallPhotoItem[]): TravelWallC
       b.latestDate.localeCompare(a.latestDate) ||
       a.city.localeCompare(b.city, 'zh-CN'),
   )
+}
+
+export function computeTravelPhotoTimeline(
+  items: readonly TravelWallPhotoItem[],
+  order: 'desc' | 'asc' = 'desc',
+): TravelPhotoTimelineNode[] {
+  const map = new Map<string, TravelWallPhotoItem[]>()
+  for (const item of items) {
+    const key = item.month || item.visitedOn.slice(0, 7) || item.year || '未知'
+    const list = map.get(key)
+    if (list) list.push(item)
+    else map.set(key, [item])
+  }
+
+  const nodes: TravelPhotoTimelineNode[] = []
+  for (const [periodKey, group] of map.entries()) {
+    const sorted = [...group].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const first = sorted[0]!
+    const year = first.year || periodKey.slice(0, 4)
+    const season = first.season ?? inferPhotoSeason(first.visitedOn)
+    const mMatch = /^(\d{4})-(\d{2})$/.exec(periodKey)
+    const periodLabel = mMatch ? `${mMatch[1]} 年 ${Number(mMatch[2])} 月` : `${periodKey} 时期`
+    const cities = [...new Set(sorted.map((p) => p.city).filter(Boolean))]
+    nodes.push({
+      periodKey,
+      periodLabel,
+      year,
+      season,
+      cities,
+      count: sorted.length,
+      photos: sorted,
+    })
+  }
+
+  nodes.sort((a, b) =>
+    order === 'asc'
+      ? a.periodKey.localeCompare(b.periodKey)
+      : b.periodKey.localeCompare(a.periodKey),
+  )
+  return nodes
+}
+
+export function buildTravelPhotoCollections(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelPhotoCollection[] {
+  if (!items.length) return []
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+  const collections: TravelPhotoCollection[] = []
+
+  const buildCollectionFromList = (
+    id: string,
+    kind: TravelPhotoCollection['kind'],
+    title: string,
+    list: TravelWallPhotoItem[],
+  ): TravelPhotoCollection | null => {
+    if (!list.length) return null
+    const sorted = [...list].sort((a, b) => b.visitedOn.localeCompare(a.visitedOn))
+    const cover = sorted.find((p) => Boolean(p.caption.trim())) ?? sorted[0]!
+    const cities = [...new Set(sorted.map((p) => p.city).filter(Boolean))]
+    const dates = sorted.map((p) => p.visitedOn).filter(Boolean).sort()
+    const start = dates[0] ?? ''
+    const end = dates[dates.length - 1] ?? start
+    return {
+      id,
+      kind,
+      title,
+      subtitle: `${cities.slice(0, 3).join(' · ')} · ${list.length} 张`,
+      coverDataUrl: cover.dataUrl,
+      count: list.length,
+      cities,
+      dateRange: { start, end },
+      photoIds: sorted.map((p) => makePhotoUniqueKey(p)),
+    }
+  }
+
+  const favItems = items.filter((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id))
+  const favCol = buildCollectionFromList('col:favorites', 'favorites', '精选星标影集', favItems)
+  if (favCol) collections.push(favCol)
+
+  const byCity = groupWallPhotosByCity([...items])
+  for (const cg of byCity.slice(0, 3)) {
+    const col = buildCollectionFromList(`col:city:${cg.city}`, 'city', `${cg.city}漫游记`, cg.photos)
+    if (col) collections.push(col)
+  }
+
+  for (const season of ['spring', 'summer', 'autumn', 'winter'] as const) {
+    const seasonItems = items.filter((p) => (p.season ?? inferPhotoSeason(p.visitedOn)) === season)
+    if (seasonItems.length >= 2) {
+      const col = buildCollectionFromList(
+        `col:season:${season}`,
+        'season',
+        `${TRAVEL_SEASON_LABELS[season]}拾光`,
+        seasonItems,
+      )
+      if (col) collections.push(col)
+    }
+  }
+
+  return collections
+}
+
+export function toggleFavoritePhotoId(
+  current: readonly string[],
+  photoKey: string,
+): string[] {
+  const clean = photoKey.trim()
+  if (!clean) return [...current]
+  const exists = current.includes(clean)
+  if (exists) return current.filter((k) => k !== clean)
+  return [clean, ...current]
+}
+
+export function formatTravelPhotoWallMarkdown(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    title?: string
+    authorName?: (author: string) => string
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): string {
+  const heading = (options.title || '旅行相册画廊索引').trim()
+  const resolveAuthor = options.authorName ?? ((who: string) => (who === 'lixq' ? 'Lixq' : 'Tangwz'))
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const stats = summarizeTravelPhotoWall([...items])
+  const lines: string[] = [
+    `# ${heading}`,
+    '',
+    `- **收录照片**：${stats.totalPhotos} 张（足迹 ${stats.placesWithPhotos} 处 · 城市 ${stats.totalCities} 座）`,
+    `- **年份跨度**：${stats.years.length ? stats.years.join('、') : '暂无'}`,
+  ]
+  if (favSet.size > 0) {
+    lines.push(`- **星标珍藏**：${favSet.size} 张`)
+  }
+  lines.push('')
+
+  const timeline = computeTravelPhotoTimeline(items, 'desc')
+  for (const node of timeline) {
+    lines.push(`## ${node.periodLabel}（${TRAVEL_SEASON_LABELS[node.season]} · ${node.count} 张）`)
+    for (const p of node.photos) {
+      const starred = favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id) ? ' ★' : ''
+      const cap = p.caption || p.noteExcerpt || '无注释'
+      const tagStr = p.tags?.length ? ` \`${p.tags.map((t) => `#${t}`).join(' ')}\`` : ''
+      lines.push(
+        `- **${p.visitedOn}** [${p.city} · ${p.placeName}] ${cap} — *${resolveAuthor(p.author)}*${starred}${tagStr}`,
+      )
+    }
+    lines.push('')
+  }
+
+  return lines.join('\n').trim()
 }

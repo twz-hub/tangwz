@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
+import { safeStorage } from '@/utils'
 import {
+  analyzeThreadConversation,
   buildGuestbookThreadTree,
+  buildThreadMarkdownTranscript,
   extractReplyTargetContext,
   flattenThreadReplies,
   summarizeGuestbookThread,
@@ -25,6 +28,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   reply: [message: GuestbookMessage, isNested: boolean]
 }>()
+
+const BOOKMARK_STORAGE_KEY = 'tangwz:gb-thread-bookmarks'
 
 const GUESTBOOK_STICKERS = [
   { key: '抱抱', token: '[抱抱]', icon: '🫂', kaomoji: '(つ´ω`)つ' },
@@ -58,10 +63,27 @@ function parseMessageParts(text: string): MessagePart[] {
   return parts
 }
 
+function loadBookmarkedIds(): number[] {
+  try {
+    const raw = safeStorage.get(BOOKMARK_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((v): v is number => typeof v === 'number') : []
+  } catch {
+    return []
+  }
+}
+
 const DEFAULT_COLLAPSED_THRESHOLD = 3
 
 const sortMode = ref<ThreadSortMode>('oldest')
 const selectedAuthor = ref<string | null>(null)
+const onlyOpReplies = ref(false)
+const onlyBookmarked = ref(false)
+const threadQuery = ref('')
+const bookmarkedIds = ref<number[]>(loadBookmarkedIds())
+const bookmarkedSet = computed(() => new Set(bookmarkedIds.value))
+const copyTranscriptHint = ref('')
+
 const isThreadExpanded = ref(false)
 const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
@@ -78,6 +100,10 @@ const threadSummary = computed(() =>
   summarizeGuestbookThread(combinedMessages.value, props.rootMessage.id),
 )
 
+const threadAnalytics = computed(() =>
+  analyzeThreadConversation(combinedMessages.value, props.rootMessage.id),
+)
+
 const threadTree = computed(() =>
   buildGuestbookThreadTree(combinedMessages.value, props.rootMessage.id),
 )
@@ -89,12 +115,24 @@ const flattenedReplies = computed(() =>
     collapseIds: collapsedBranchIds.value,
     maxVisualDepth: 3,
     rootAuthor: rootAuthor.value,
+    onlyOpReplies: onlyOpReplies.value,
+    onlyBookmarkedIds: onlyBookmarked.value ? bookmarkedSet.value : null,
+    searchQuery: threadQuery.value,
   }),
+)
+
+const hasThreadFilter = computed(() =>
+  Boolean(
+    selectedAuthor.value ||
+      onlyOpReplies.value ||
+      onlyBookmarked.value ||
+      threadQuery.value.trim(),
+  ),
 )
 
 const displayedReplies = computed(() => {
   const list = flattenedReplies.value
-  if (isThreadExpanded.value || selectedAuthor.value || list.length <= DEFAULT_COLLAPSED_THRESHOLD) {
+  if (isThreadExpanded.value || hasThreadFilter.value || list.length <= DEFAULT_COLLAPSED_THRESHOLD) {
     return list
   }
   return list.slice(0, DEFAULT_COLLAPSED_THRESHOLD)
@@ -109,10 +147,40 @@ watch(
   () => props.rootMessage.id,
   () => {
     selectedAuthor.value = null
+    onlyOpReplies.value = false
+    onlyBookmarked.value = false
+    threadQuery.value = ''
     contextTargetId.value = null
     highlightedFloorId.value = null
   },
 )
+
+function toggleFloorBookmark(msgId: number): void {
+  const exists = bookmarkedIds.value.includes(msgId)
+  const next = exists
+    ? bookmarkedIds.value.filter((id) => id !== msgId)
+    : [msgId, ...bookmarkedIds.value]
+  bookmarkedIds.value = next
+  safeStorage.set(BOOKMARK_STORAGE_KEY, JSON.stringify(next))
+}
+
+async function copyThreadTranscript(): Promise<void> {
+  const md = buildThreadMarkdownTranscript(
+    combinedMessages.value,
+    props.rootMessage.id,
+    props.timeAgo,
+  )
+  if (!md) return
+  try {
+    await navigator.clipboard?.writeText(md)
+    copyTranscriptHint.value = '已复制对话纪要'
+    setTimeout(() => {
+      copyTranscriptHint.value = ''
+    }, 2000)
+  } catch {
+    copyTranscriptHint.value = '复制失败'
+  }
+}
 
 function toggleBranchCollapse(id: number): void {
   const next = new Set(collapsedBranchIds.value)
@@ -144,10 +212,18 @@ function focusParentMessage(parentId: number, currentId: number): void {
   toggleContextChain(currentId)
 }
 
+function resetThreadFilters(): void {
+  selectedAuthor.value = null
+  onlyOpReplies.value = false
+  onlyBookmarked.value = false
+  threadQuery.value = ''
+}
+
 const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   { id: 'oldest', label: '最早楼层' },
   { id: 'newest', label: '最新优先' },
-  { id: 'author_first', label: '只看楼主优先' },
+  { id: 'author_first', label: '楼主优先' },
+  { id: 'most_replies', label: '热议子支' },
 ]
 </script>
 
@@ -162,10 +238,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge">
           含多级楼中楼 (L{{ threadSummary.maxDepth }})
         </span>
+        <span v-if="threadAnalytics.opReplyCount > 0" class="gb-stat-badge is-op">
+          楼主回应 {{ threadAnalytics.opResponseRatePct }}%
+        </span>
+        <span v-if="threadAnalytics.dialoguePairs.length > 0" class="gb-stat-pill">
+          往返对话 {{ threadAnalytics.dialoguePairs[0]!.authorA }} ⇄ {{ threadAnalytics.dialoguePairs[0]!.authorB }} ({{ threadAnalytics.dialoguePairs[0]!.exchanges }})
+        </span>
       </div>
 
-      <div v-if="threadSummary.totalReplies >= 2" class="gb-thread-controls">
-        <div class="gb-sort-Switch" role="group" aria-label="楼中楼排序方式">
+      <div class="gb-thread-controls">
+        <div v-if="threadSummary.totalReplies >= 2" class="gb-sort-Switch" role="group" aria-label="楼中楼排序方式">
           <button
             v-for="opt in SORT_OPTIONS"
             :key="opt.id"
@@ -178,29 +260,65 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             {{ opt.label }}
           </button>
         </div>
+        <button
+          type="button"
+          class="gb-ctrl-chip"
+          :class="{ 'is-active': onlyOpReplies }"
+          :aria-pressed="onlyOpReplies"
+          @click="onlyOpReplies = !onlyOpReplies"
+        >
+          只看楼主
+        </button>
+        <button
+          type="button"
+          class="gb-ctrl-chip"
+          :class="{ 'is-active': onlyBookmarked }"
+          :aria-pressed="onlyBookmarked"
+          @click="onlyBookmarked = !onlyBookmarked"
+        >
+          ★ 书签楼层
+        </button>
+        <button
+          type="button"
+          class="gb-ctrl-chip"
+          @click="copyThreadTranscript"
+        >
+          {{ copyTranscriptHint || '复制对话纪要' }}
+        </button>
       </div>
     </div>
 
-    <!-- 参与者胶囊筛选栏 -->
-    <div v-if="threadSummary.totalReplies >= 2 && threadSummary.participants.length > 1" class="gb-participants-bar" role="group" aria-label="按本楼层参与者筛选">
-      <span class="gb-bar-label">参与者：</span>
+    <!-- 参与者胶囊筛选与楼内检索栏 -->
+    <div v-if="threadSummary.totalReplies >= 2" class="gb-participants-bar" role="group" aria-label="按本楼层参与者与关键词筛选">
+      <template v-if="threadSummary.participants.length > 1">
+        <span class="gb-bar-label">参与者：</span>
+        <button
+          v-for="name in threadSummary.participants"
+          :key="name"
+          type="button"
+          class="gb-participant-chip"
+          :class="{ 'is-active': selectedAuthor === name }"
+          :aria-pressed="selectedAuthor === name"
+          @click="toggleAuthorFilter(name)"
+        >
+          <span>{{ name }}</span>
+          <span v-if="name === rootAuthor" class="gb-op-tag">楼主</span>
+        </button>
+      </template>
+
+      <input
+        v-model="threadQuery"
+        type="search"
+        class="gb-thread-search"
+        placeholder="搜楼内关键词或 #楼层…"
+        aria-label="搜索本楼回复"
+      />
+
       <button
-        v-for="name in threadSummary.participants"
-        :key="name"
-        type="button"
-        class="gb-participant-chip"
-        :class="{ 'is-active': selectedAuthor === name }"
-        :aria-pressed="selectedAuthor === name"
-        @click="toggleAuthorFilter(name)"
-      >
-        <span>{{ name }}</span>
-        <span v-if="name === rootAuthor" class="gb-op-tag">楼主</span>
-      </button>
-      <button
-        v-if="selectedAuthor"
+        v-if="hasThreadFilter"
         type="button"
         class="gb-clear-chip"
-        @click="selectedAuthor = null"
+        @click="resetThreadFilters"
       >
         显示全部
       </button>
@@ -231,7 +349,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
     </div>
 
     <!-- 回复列表 -->
-    <ul class="gb-reply-list">
+    <ul v-if="displayedReplies.length > 0" class="gb-reply-list">
       <li
         v-for="node in displayedReplies"
         :key="node.message.id"
@@ -250,6 +368,9 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             <span class="gb-floor-badge" :title="`第 ${node.floorNumber} 楼`">#{{ node.floorNumber }}F</span>
             <span class="gb-reply-author">{{ node.message.nickname.trim() || '匿名' }}</span>
             <span v-if="(node.message.nickname.trim() || '匿名') === rootAuthor" class="gb-op-tag">楼主</span>
+            <span v-if="threadAnalytics.hotBranchRootId === node.message.id && threadAnalytics.hotBranchReplyCount >= 2" class="gb-stat-badge">
+              🔥 热门分支
+            </span>
 
             <button
               v-if="node.depth >= 2 && node.replyToNickname"
@@ -264,6 +385,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 
           <div class="gb-reply-meta">
             <span class="gb-reply-time">{{ props.timeAgo(node.message.created_at) }}</span>
+            <button
+              type="button"
+              class="gb-ctrl-chip"
+              :class="{ 'is-active': bookmarkedSet.has(node.message.id) }"
+              :aria-label="bookmarkedSet.has(node.message.id) ? '取消书签' : '添加楼层书签'"
+              @click="toggleFloorBookmark(node.message.id)"
+            >
+              {{ bookmarkedSet.has(node.message.id) ? '★' : '☆' }}
+            </button>
             <button
               v-if="node.children.length > 0"
               type="button"
@@ -323,8 +453,13 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
       </li>
     </ul>
 
+    <div v-else class="gb-collapsed-notice">
+      <span>当前楼层筛选下暂无匹配回复</span>
+      <button type="button" class="gb-unfold-link" @click="resetThreadFilters">重置筛选</button>
+    </div>
+
     <!-- 底部展开/收起全部回复按钮 -->
-    <div v-if="flattenedReplies.length > DEFAULT_COLLAPSED_THRESHOLD && !selectedAuthor" class="gb-thread-footer">
+    <div v-if="flattenedReplies.length > DEFAULT_COLLAPSED_THRESHOLD && !hasThreadFilter" class="gb-thread-footer">
       <button
         type="button"
         class="gb-thread-toggle"
@@ -401,6 +536,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   border: 1px solid rgba(167, 139, 250, 0.32);
 }
 
+.gb-stat-badge.is-op,
 .gb-op-tag {
   color: #fbcfe8;
   background: rgba(236, 72, 153, 0.18);
@@ -431,6 +567,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
+}
+
+.gb-thread-search {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(2, 6, 23, 0.42);
+  color: #fff;
+  font-size: 11.5px;
+  min-width: 140px;
 }
 
 .gb-ctrl-chip.is-active,

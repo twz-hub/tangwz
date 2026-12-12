@@ -3,8 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchGuestbook } from '@/lib/api'
 import {
+  buildGuestbookFriendRoll,
+  formatFeaturedGuestbookMarkdown,
+  pickSpotlightGuestbookItem,
   selectFeaturedGuestbook,
   type FeaturedFilterTab,
+  type FeaturedSortMode,
+  type GuestbookHighlightTheme,
 } from '@/lib/aboutGuestbookHighlights'
 import { safeStorage } from '@/utils'
 
@@ -12,12 +17,25 @@ const router = useRouter()
 const messages = ref<Awaited<ReturnType<typeof fetchGuestbook>>>([])
 const loading = ref(true)
 const activeTab = ref<FeaturedFilterTab>('all')
+const activeTheme = ref<GuestbookHighlightTheme>('all')
+const searchQuery = ref('')
+const sortMode = ref<FeaturedSortMode>('score')
+const spotlightSeed = ref(0)
+const copiedDigest = ref(false)
 
 const tabs: Array<{ id: FeaturedFilterTab; label: string }> = [
   { id: 'all', label: '全部精选' },
   { id: 'pinned', label: '站长置顶' },
   { id: 'hot', label: '高赞互动' },
   { id: 'warm', label: '暖心寄语' },
+]
+
+const themes: Array<{ id: GuestbookHighlightTheme; label: string }> = [
+  { id: 'all', label: '全部主题' },
+  { id: 'blessing', label: '真挚祝福' },
+  { id: 'tech', label: '技术交流' },
+  { id: 'design', label: '设计夸夸' },
+  { id: 'daily', label: '日常打卡' },
 ]
 
 function loadLocalPinnedIds(): number[] {
@@ -50,14 +68,44 @@ onMounted(async () => {
   }
 })
 
+const reactionsMap = computed(() => loadLocalReactions())
+
 const summary = computed(() =>
   selectFeaturedGuestbook(messages.value, {
     pinnedIds: loadLocalPinnedIds(),
-    reactions: loadLocalReactions(),
+    reactions: reactionsMap.value,
     filter: activeTab.value,
+    theme: activeTheme.value,
+    query: searchQuery.value,
+    sort: sortMode.value,
     limit: 6,
   }),
 )
+
+const friendRoll = computed(() =>
+  buildGuestbookFriendRoll(messages.value, reactionsMap.value, 6),
+)
+
+const spotlightItem = computed(() =>
+  pickSpotlightGuestbookItem(summary.value.items, spotlightSeed.value),
+)
+
+function shuffleSpotlight() {
+  spotlightSeed.value += 1
+}
+
+async function copyFeaturedDigest() {
+  try {
+    const md = formatFeaturedGuestbookMarkdown(summary.value)
+    await navigator.clipboard.writeText(md)
+    copiedDigest.value = true
+    setTimeout(() => {
+      copiedDigest.value = false
+    }, 1800)
+  } catch {
+    // ignore clipboard errors
+  }
+}
 </script>
 
 <template>
@@ -86,6 +134,17 @@ const summary = computed(() =>
       </div>
     </div>
 
+    <div v-if="spotlightItem" class="gb-spotlight-bar">
+      <div class="spotlight-quote">
+        <span class="quote-badge">今日回响</span>
+        <span class="quote-text">“{{ spotlightItem.content }}”</span>
+        <span class="quote-author">—— {{ spotlightItem.nickname }} · {{ spotlightItem.themeLabel }}</span>
+      </div>
+      <button type="button" class="glass-chip shuffle-btn" @click="shuffleSpotlight">
+        换一条留声
+      </button>
+    </div>
+
     <div class="gb-toolbar">
       <div class="gb-tabs" role="tablist" aria-label="留言精选筛选">
         <button
@@ -101,13 +160,51 @@ const summary = computed(() =>
           {{ t.label }}
         </button>
       </div>
-      <button
-        type="button"
-        class="glass-chip go-btn spotlight"
-        @click="router.push('/guestbook')"
-      >
-        前往留言板 →
-      </button>
+      <div class="gb-actions">
+        <button
+          type="button"
+          class="glass-chip go-btn"
+          @click="copyFeaturedDigest"
+        >
+          {{ copiedDigest ? '已复制精选集' : '复制精选集' }}
+        </button>
+        <button
+          type="button"
+          class="glass-chip go-btn spotlight"
+          @click="router.push('/guestbook')"
+        >
+          前往留言板 →
+        </button>
+      </div>
+    </div>
+
+    <div class="gb-subtoolbar">
+      <div class="gb-themes" role="group" aria-label="留言主题筛选">
+        <button
+          v-for="th in themes"
+          :key="th.id"
+          type="button"
+          class="glass-chip theme-btn"
+          :class="{ on: activeTheme === th.id }"
+          @click="activeTheme = th.id"
+        >
+          {{ th.label }}
+        </button>
+      </div>
+      <div class="gb-filter-inputs">
+        <input
+          v-model.trim="searchQuery"
+          type="search"
+          class="field gb-search-input"
+          placeholder="搜索昵称或关键词…"
+          aria-label="搜索精选留言"
+        />
+        <select v-model="sortMode" class="field gb-sort-select" aria-label="排序方式">
+          <option value="score">按综合热度</option>
+          <option value="newest">按最新时间</option>
+          <option value="reactions">按互动回应</option>
+        </select>
+      </div>
     </div>
 
     <div v-if="loading" class="gb-empty">正在加载精选留言…</div>
@@ -129,7 +226,10 @@ const summary = computed(() =>
               <div class="author-date">{{ item.dateLabel }}</div>
             </div>
           </div>
-          <span class="badge-pill">{{ item.reasonLabel }}</span>
+          <div class="card-badges">
+            <span class="theme-pill">{{ item.themeLabel }}</span>
+            <span class="badge-pill">{{ item.reasonLabel }}</span>
+          </div>
         </div>
 
         <p class="card-excerpt">{{ item.content }}</p>
@@ -142,6 +242,21 @@ const summary = computed(() =>
         </div>
       </article>
     </div>
+
+    <div v-if="friendRoll.length" class="gb-friend-roll">
+      <span class="roll-label">常客留声榜</span>
+      <div class="roll-chips">
+        <span
+          v-for="fr in friendRoll"
+          :key="fr.nickname"
+          class="glass-chip roll-chip"
+        >
+          <span class="roll-avatar">{{ fr.initial }}</span>
+          <span class="roll-name">{{ fr.nickname }}</span>
+          <span class="roll-count">{{ fr.messageCount }}条</span>
+        </span>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -150,7 +265,7 @@ const summary = computed(() =>
   padding: 28px 32px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .gb-head {
@@ -197,7 +312,52 @@ const summary = computed(() =>
   margin-left: 4px;
 }
 
-.gb-toolbar {
+.gb-spotlight-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.spotlight-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.quote-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  background: rgba(244, 114, 182, 0.16);
+  color: #fbcfe8;
+}
+
+.quote-text {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.quote-author {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.shuffle-btn {
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.gb-toolbar,
+.gb-subtoolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -205,28 +365,50 @@ const summary = computed(() =>
   flex-wrap: wrap;
 }
 
-.gb-tabs {
+.gb-tabs,
+.gb-themes,
+.gb-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.tab-btn {
-  padding: 6px 13px;
-  font-size: 0.8rem;
+.tab-btn,
+.theme-btn {
+  padding: 5px 12px;
+  font-size: 0.78rem;
   color: var(--text-muted);
   cursor: pointer;
 }
 
-.tab-btn.on {
+.tab-btn.on,
+.theme-btn.on {
   color: #fff;
   border-color: rgba(99, 102, 241, 0.55);
   box-shadow: 0 0 16px -4px rgba(99, 102, 241, 0.45);
 }
 
+.gb-filter-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gb-search-input {
+  width: 170px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+.gb-sort-select {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
 .go-btn {
-  padding: 6px 14px;
-  font-size: 0.8rem;
+  padding: 6px 13px;
+  font-size: 0.78rem;
   color: #c7d2fe;
   cursor: pointer;
 }
@@ -294,6 +476,21 @@ const summary = computed(() =>
   color: var(--text-muted);
 }
 
+.card-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.theme-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  color: #c7d2fe;
+  border: 1px solid rgba(165, 180, 252, 0.28);
+}
+
 .badge-pill {
   padding: 2px 8px;
   border-radius: 999px;
@@ -325,5 +522,51 @@ const summary = computed(() =>
   font-size: 0.75rem;
   color: #f472b6;
   font-weight: 600;
+}
+
+.gb-friend-roll {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.roll-label {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.roll-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roll-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 0.73rem;
+}
+
+.roll-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  background: rgba(99, 102, 241, 0.35);
+  color: #fff;
+}
+
+.roll-count {
+  color: var(--text-muted);
+  font-size: 0.68rem;
 }
 </style>

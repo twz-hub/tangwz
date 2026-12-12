@@ -8,14 +8,53 @@ import {
   fetchPosts,
 } from '@/lib/api'
 import { blogConfig, coupleConfig } from '@/config'
-import { buildHubDataSummary, type HubDataSnapshotInput } from '@/lib/hubDataCards'
+import {
+  buildCardSparklinePoints,
+  buildHubDataSummary,
+  computeSiteVitalityIndex,
+  filterAndSortHubCards,
+  formatHubDataMarkdown,
+  togglePinnedHubCard,
+  type HubCardCategory,
+  type HubDataSnapshotInput,
+} from '@/lib/hubDataCards'
+import { safeStorage } from '@/utils'
+
+const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
 
 const router = useRouter()
 const loading = ref(true)
+const activeCategory = ref<HubCardCategory>('all')
+const pinnedIds = ref<string[]>([])
+const copiedMd = ref(false)
+
+const categories: Array<{ id: HubCardCategory; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'love', label: '恋爱与心愿' },
+  { id: 'content', label: '内容与互动' },
+  { id: 'system', label: '设备与日常' },
+]
+
 const rawData = ref<HubDataSnapshotInput>({
   anniversary: coupleConfig.anniversary,
   blogSince: blogConfig.since,
 })
+
+function loadPinnedCards(): string[] {
+  try {
+    const raw = safeStorage.get(PIN_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function handleTogglePin(cardId: string, ev: Event) {
+  ev.stopPropagation()
+  pinnedIds.value = togglePinnedHubCard(pinnedIds.value, cardId)
+  safeStorage.set(PIN_STORAGE_KEY, JSON.stringify(pinnedIds.value))
+}
 
 async function loadSnapshot() {
   loading.value = true
@@ -38,10 +77,31 @@ async function loadSnapshot() {
 }
 
 onMounted(() => {
+  pinnedIds.value = loadPinnedCards()
   void loadSnapshot()
 })
 
 const report = computed(() => buildHubDataSummary(rawData.value))
+const vitality = computed(() => computeSiteVitalityIndex(report.value))
+const visibleCards = computed(() =>
+  filterAndSortHubCards(report.value.cards, {
+    category: activeCategory.value,
+    pinnedIds: pinnedIds.value,
+  }),
+)
+
+async function copyPulseMarkdown() {
+  try {
+    const md = formatHubDataMarkdown(report.value)
+    await navigator.clipboard.writeText(md)
+    copiedMd.value = true
+    setTimeout(() => {
+      copiedMd.value = false
+    }, 1800)
+  } catch {
+    // ignore clipboard errors
+  }
+}
 </script>
 
 <template>
@@ -50,9 +110,32 @@ const report = computed(() => buildHubDataSummary(rawData.value))
       <div class="hub-data-title-wrap">
         <span class="hub-data-dot" :class="{ loading }" />
         <span class="hub-data-title">全站实时脉冲</span>
-        <span class="hub-data-pulse">相伴 {{ report.daysTogether }} 天 · 运行 {{ report.runningDays }} 天</span>
+        <span class="hub-vitality-badge" :data-level="vitality.level">
+          活力 {{ vitality.score }} · {{ vitality.label }}
+        </span>
       </div>
       <div class="hub-data-meta">
+        <div class="hub-cat-pills" role="tablist" aria-label="脉冲分类筛选">
+          <button
+            v-for="cat in categories"
+            :key="cat.id"
+            type="button"
+            role="tab"
+            class="glass-chip hub-cat-btn"
+            :class="{ on: activeCategory === cat.id }"
+            :aria-selected="activeCategory === cat.id"
+            @click="activeCategory = cat.id"
+          >
+            {{ cat.label }}
+          </button>
+        </div>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          @click="copyPulseMarkdown"
+        >
+          {{ copiedMd ? '已复制摘要' : '复制摘要' }}
+        </button>
         <button
           type="button"
           class="glass-chip hub-refresh-btn"
@@ -65,23 +148,59 @@ const report = computed(() => buildHubDataSummary(rawData.value))
     </div>
 
     <div class="hub-data-grid">
-      <button
-        v-for="card in report.cards"
+      <div
+        v-for="card in visibleCards"
         :key="card.id"
-        type="button"
+        role="button"
+        tabindex="0"
         class="glass hub-metric-card spotlight"
+        :class="{ 'is-pinned': pinnedIds.includes(card.id) }"
         :data-tone="card.tone"
         @click="router.push(card.to)"
+        @keydown.enter.prevent="router.push(card.to)"
+        @keydown.space.prevent="router.push(card.to)"
       >
         <div class="metric-top">
           <span class="metric-title">{{ card.label }}</span>
-          <span v-if="card.badge" class="metric-badge">{{ card.badge }}</span>
+          <div class="metric-top-right">
+            <span v-if="card.badge" class="metric-badge">{{ card.badge }}</span>
+            <button
+              type="button"
+              class="pin-btn"
+              :class="{ on: pinnedIds.includes(card.id) }"
+              :aria-label="pinnedIds.includes(card.id) ? '取消置顶卡片' : '置顶该指标卡'"
+              :title="pinnedIds.includes(card.id) ? '取消置顶' : '置顶卡片'"
+              @click="handleTogglePin(card.id, $event)"
+            >
+              ★
+            </button>
+          </div>
         </div>
         <div class="metric-value-row">
           <span class="metric-value">{{ card.value }}</span>
+          <svg
+            v-if="card.sparkline"
+            class="metric-spark"
+            viewBox="0 0 56 18"
+            width="56"
+            height="18"
+            fill="none"
+            aria-hidden="true"
+          >
+            <polyline
+              :points="buildCardSparklinePoints(card.sparkline, 56, 18)"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
         </div>
-        <div class="metric-sub">{{ card.subtext }}</div>
-      </button>
+        <div class="metric-foot">
+          <span class="metric-sub">{{ card.subtext }}</span>
+          <span v-if="card.trendDelta" class="metric-delta">{{ card.trendDelta }}</span>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -89,7 +208,7 @@ const report = computed(() => buildHubDataSummary(rawData.value))
 <style scoped>
 .hub-data-section {
   width: 100%;
-  margin-top: 16px;
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -99,7 +218,7 @@ const report = computed(() => buildHubDataSummary(rawData.value))
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   padding: 0 4px;
 }
@@ -108,6 +227,7 @@ const report = computed(() => buildHubDataSummary(rawData.value))
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .hub-data-dot {
@@ -130,20 +250,51 @@ const report = computed(() => buildHubDataSummary(rawData.value))
   color: rgba(255, 255, 255, 0.88);
 }
 
-.hub-data-pulse {
-  font-size: 0.75rem;
-  color: var(--text-muted);
+.hub-vitality-badge {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  color: #a7f3d0;
+  font-variant-numeric: tabular-nums;
+}
+
+.hub-vitality-badge[data-level='vibrant'] {
+  background: rgba(244, 114, 182, 0.15);
+  border-color: rgba(244, 114, 182, 0.36);
+  color: #fbcfe8;
 }
 
 .hub-data-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hub-cat-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.hub-cat-btn {
+  padding: 3px 9px;
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.hub-cat-btn.on {
+  color: #fff;
+  border-color: rgba(165, 180, 252, 0.55);
 }
 
 .hub-refresh-btn {
   padding: 4px 10px;
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -162,7 +313,11 @@ const report = computed(() => buildHubDataSummary(rawData.value))
   flex-direction: column;
   gap: 5px;
   color: var(--text);
-  transition: transform 0.28s var(--ease-spring);
+  transition: transform 0.28s var(--ease-spring), border-color 0.25s;
+}
+
+.hub-metric-card.is-pinned {
+  border-color: rgba(251, 191, 36, 0.35);
 }
 
 .hub-metric-card:hover {
@@ -176,6 +331,12 @@ const report = computed(() => buildHubDataSummary(rawData.value))
   gap: 6px;
 }
 
+.metric-top-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .metric-title {
   font-size: 0.75rem;
   color: var(--text-muted);
@@ -183,31 +344,79 @@ const report = computed(() => buildHubDataSummary(rawData.value))
 }
 
 .metric-badge {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   padding: 2px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.82);
 }
 
+.pin-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 0.76rem;
+  line-height: 1;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.pin-btn.on,
+.pin-btn:hover {
+  color: #fbbf24;
+}
+
 .metric-value-row {
   display: flex;
-  align-items: baseline;
-  gap: 4px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   margin-top: 2px;
 }
 
 .metric-value {
-  font-size: 1.32rem;
+  font-size: 1.28rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-spark {
+  color: rgba(199, 210, 254, 0.75);
+  flex-shrink: 0;
+}
+
+.hub-metric-card[data-tone='pink'] .metric-spark {
+  color: rgba(244, 114, 182, 0.8);
+}
+
+.hub-metric-card[data-tone='emerald'] .metric-spark {
+  color: rgba(52, 211, 153, 0.8);
+}
+
+.hub-metric-card[data-tone='amber'] .metric-spark {
+  color: rgba(251, 191, 36, 0.8);
+}
+
+.metric-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
 }
 
 .metric-sub {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.metric-delta {
+  font-size: 0.66rem;
+  color: rgba(165, 180, 252, 0.85);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 </style>

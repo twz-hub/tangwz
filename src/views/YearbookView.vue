@@ -8,6 +8,7 @@ const YearbookSlideshow = defineAsyncComponent(() => import('@/components/Yearbo
 const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookComparePanel.vue'))
 const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookMapPanel.vue'))
 const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/YearbookSearchBar.vue'))
+const YearbookPrintPanel = defineAsyncComponent(() => import('@/components/yearbook/YearbookPrintPanel.vue'))
 
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
@@ -88,6 +89,7 @@ const exportingPoster = ref(false)
 const posterTheme = ref<YearbookPosterTheme>('midnight')
 const posterThemeList = Object.values(POSTER_THEMES)
 const slideshowOpen = ref(false)
+const showPrintStudio = ref(false)
 let alive = true
 let session = 0
 let dataRevision = 0
@@ -902,7 +904,8 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <YearbookPrintPanel v-if="showPrintStudio" :year="year" :title="title" :names="names" :records="previewRecords" :printing="printing" @update-html="previewHtml = $event" @trigger-download="previewHtml = $event; download()" @trigger-print="previewHtml = $event; print()" />
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
             <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>

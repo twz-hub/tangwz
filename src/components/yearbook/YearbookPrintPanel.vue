@@ -1,0 +1,374 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { YearbookRecord } from '@/lib/yearbook'
+import {
+  auditYearbookPrintReadiness,
+  buildPrintableYearbookHtml,
+  DEFAULT_YEARBOOK_PRINT_CONFIG,
+  formatYearbookPrintChecklistMarkdown,
+  type YearbookColorMode,
+  type YearbookFontScale,
+  type YearbookMarginPreset,
+  type YearbookPaperSize,
+  type YearbookPhotoLayout,
+  type YearbookPrintConfig,
+  type YearbookPrintOrientation,
+} from '@/lib/yearbook-print'
+
+const props = defineProps<{
+  year: number
+  title: string
+  names: readonly string[]
+  records: YearbookRecord[]
+  printing?: boolean
+}>()
+
+const emit = defineEmits<{
+  'update-html': [html: string]
+  'trigger-print': [html: string]
+  'trigger-download': [html: string]
+}>()
+
+const config = ref<YearbookPrintConfig>({ ...DEFAULT_YEARBOOK_PRINT_CONFIG })
+const copyHint = ref('')
+
+const readiness = computed(() =>
+  auditYearbookPrintReadiness(props.records, config.value),
+)
+
+const customHtml = computed(() => {
+  if (!props.records.length) return ''
+  try {
+    return buildPrintableYearbookHtml(
+      {
+        year: props.year,
+        title: props.title,
+        names: props.names,
+        records: props.records,
+      },
+      config.value,
+    )
+  } catch {
+    return ''
+  }
+})
+
+watch(
+  customHtml,
+  (html) => {
+    if (html) emit('update-html', html)
+  },
+  { immediate: true },
+)
+
+function applyPreset(preset: 'classic' | 'booklet' | 'eco'): void {
+  if (preset === 'classic') {
+    config.value = { ...DEFAULT_YEARBOOK_PRINT_CONFIG }
+  } else if (preset === 'booklet') {
+    config.value = {
+      ...config.value,
+      paperSize: 'A5',
+      orientation: 'portrait',
+      marginPreset: 'compact',
+      fontScale: 'sm',
+      colorMode: 'warm',
+      photoLayout: 'single-large',
+      pageBreakPerMemory: true,
+    }
+  } else {
+    config.value = {
+      ...config.value,
+      paperSize: 'A4',
+      orientation: 'portrait',
+      marginPreset: 'compact',
+      fontScale: 'md',
+      colorMode: 'ink-saving',
+      photoLayout: 'grid-2',
+      pageBreakPerMemory: false,
+    }
+  }
+}
+
+async function copyPrintChecklist(): Promise<void> {
+  if (!props.records.length) return
+  const md = formatYearbookPrintChecklistMarkdown(
+    {
+      year: props.year,
+      title: props.title,
+      names: props.names,
+      records: props.records,
+    },
+    config.value,
+  )
+  try {
+    await navigator.clipboard?.writeText(md)
+    copyHint.value = '已复制印前清单'
+    setTimeout(() => {
+      copyHint.value = ''
+    }, 2000)
+  } catch {
+    copyHint.value = '复制失败'
+  }
+}
+
+const PAPER_SIZES: YearbookPaperSize[] = ['A4', 'A5', 'B5', 'Letter']
+const ORIENTATIONS: Array<{ key: YearbookPrintOrientation; label: string }> = [
+  { key: 'portrait', label: '纵向' },
+  { key: 'landscape', label: '横向' },
+]
+const MARGINS: Array<{ key: YearbookMarginPreset; label: string }> = [
+  { key: 'compact', label: '紧凑 12mm' },
+  { key: 'standard', label: '标准 18mm' },
+  { key: 'wide', label: '宽松 24mm' },
+]
+const FONTS: Array<{ key: YearbookFontScale; label: string }> = [
+  { key: 'sm', label: '精致 14px' },
+  { key: 'md', label: '标准 16px' },
+  { key: 'lg', label: '舒朗 18px' },
+]
+const COLOR_MODES: Array<{ key: YearbookColorMode; label: string }> = [
+  { key: 'warm', label: '暖米典藏' },
+  { key: 'ink-saving', label: '省墨纯净' },
+  { key: 'high-contrast', label: '高对比黑白' },
+]
+const PHOTO_LAYOUTS: Array<{ key: YearbookPhotoLayout; label: string }> = [
+  { key: 'grid-2', label: '双列画廊' },
+  { key: 'single-large', label: '单栏大图' },
+  { key: 'text-only', label: '纯文字版' },
+]
+</script>
+
+<template>
+  <section class="ybp-panel glass" aria-label="年鉴打印二期工作台">
+    <header class="ybp-head">
+      <div>
+        <span class="ybp-kicker">PRINT STUDIO V2 · 印前装帧与版式</span>
+        <h4>年鉴打印工作台</h4>
+      </div>
+      <div class="ybp-presets" role="group" aria-label="快速装帧预设">
+        <button type="button" class="ybp-chip" @click="applyPreset('classic')">A4 典藏册</button>
+        <button type="button" class="ybp-chip" @click="applyPreset('booklet')">A5 随身手账</button>
+        <button type="button" class="ybp-chip" @click="applyPreset('eco')">省墨环保稿</button>
+      </div>
+    </header>
+
+    <!-- 实时页数与纸张估算条 -->
+    <div class="ybp-metrics">
+      <div class="ybp-metric glass-chip">
+        <span>预计总页数</span>
+        <strong>{{ readiness.estimate.estimatedPages }} 页</strong>
+      </div>
+      <div class="ybp-metric glass-chip">
+        <span>纸张消耗</span>
+        <strong>双面 {{ readiness.estimate.duplexSheets }} 张 / 单面 {{ readiness.estimate.simplexSheets }} 张</strong>
+      </div>
+      <div class="ybp-metric glass-chip">
+        <span>内联图片</span>
+        <strong>{{ readiness.estimate.inlinePhotoCount }} 张</strong>
+      </div>
+      <div class="ybp-metric glass-chip">
+        <span>油墨负载</span>
+        <strong>{{ readiness.estimate.inkLevel === 'high' ? '偏高（建议彩印）' : readiness.estimate.inkLevel === 'moderate' ? '适中' : '极低（省墨）' }}</strong>
+      </div>
+    </div>
+
+    <!-- 版式参数网格 -->
+    <div class="ybp-controls">
+      <label class="ybp-field">
+        <span>纸张尺幅</span>
+        <select v-model="config.paperSize" aria-label="纸张尺幅">
+          <option v-for="s in PAPER_SIZES" :key="s" :value="s">{{ s }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>方向</span>
+        <select v-model="config.orientation" aria-label="打印方向">
+          <option v-for="o in ORIENTATIONS" :key="o.key" :value="o.key">{{ o.label }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>页边距</span>
+        <select v-model="config.marginPreset" aria-label="页边距">
+          <option v-for="m in MARGINS" :key="m.key" :value="m.key">{{ m.label }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>正文字号</span>
+        <select v-model="config.fontScale" aria-label="正文字号">
+          <option v-for="f in FONTS" :key="f.key" :value="f.key">{{ f.label }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>色彩模式</span>
+        <select v-model="config.colorMode" aria-label="色彩模式">
+          <option v-for="c in COLOR_MODES" :key="c.key" :value="c.key">{{ c.label }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>照片排版</span>
+        <select v-model="config.photoLayout" aria-label="照片排版">
+          <option v-for="p in PHOTO_LAYOUTS" :key="p.key" :value="p.key">{{ p.label }}</option>
+        </select>
+      </label>
+    </div>
+
+    <!-- 装帧开关与题记 -->
+    <div class="ybp-toggles">
+      <label class="ybp-check">
+        <input v-model="config.includeCover" type="checkbox" />
+        <span>独立封面页</span>
+      </label>
+      <label class="ybp-check">
+        <input v-model="config.includeToc" type="checkbox" />
+        <span>章节目录页</span>
+      </label>
+      <label class="ybp-check">
+        <input v-model="config.pageBreakPerMemory" type="checkbox" />
+        <span>每篇独立成页</span>
+      </label>
+      <label class="ybp-check">
+        <input v-model="config.includeSignatureLine" type="checkbox" />
+        <span>尾页双人签章栏</span>
+      </label>
+      <input
+        v-model="config.headerFooterNote"
+        type="text"
+        maxlength="60"
+        class="ybp-note-input"
+        placeholder="可选：封面扉页寄语或藏书题记…"
+        aria-label="封面扉页寄语"
+      />
+    </div>
+
+    <!-- 印前检查提示与快捷动作 -->
+    <footer class="ybp-foot">
+      <ul class="ybp-audits" aria-label="印前检查结果">
+        <li
+          v-for="item in readiness.audits"
+          :key="item.code"
+          :class="{ 'is-warn': item.severity === 'warn' }"
+        >
+          {{ item.severity === 'warn' ? '⚠️' : '✓' }} {{ item.message }}
+        </li>
+      </ul>
+      <div class="ybp-actions">
+        <button type="button" class="ybp-chip" @click="copyPrintChecklist">
+          {{ copyHint || '复制印前清单' }}
+        </button>
+        <button
+          type="button"
+          class="ybp-chip"
+          :disabled="!customHtml"
+          @click="emit('trigger-download', customHtml)"
+        >
+          下载定制打印版 HTML
+        </button>
+        <button
+          type="button"
+          class="ybp-chip is-primary"
+          :disabled="!customHtml || printing"
+          @click="emit('trigger-print', customHtml)"
+        >
+          {{ printing ? '正在唤醒打印…' : '按此规格立即打印' }}
+        </button>
+      </div>
+    </footer>
+  </section>
+</template>
+
+<style scoped>
+.ybp-panel {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  display: grid;
+  gap: 12px;
+}
+.ybp-head, .ybp-presets, .ybp-toggles, .ybp-foot, .ybp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ybp-kicker {
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  color: rgba(199, 210, 254, 0.78);
+}
+.ybp-head h4 {
+  margin: 2px 0 0;
+  font-size: 0.98rem;
+  color: var(--text-strong);
+}
+.ybp-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.ybp-metric {
+  padding: 8px 10px;
+  border-radius: 10px;
+  display: grid;
+  gap: 2px;
+  font-size: 0.75rem;
+}
+.ybp-metric span { color: var(--text-dim); }
+.ybp-metric strong { color: var(--text-strong); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.ybp-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+.ybp-field {
+  display: grid;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.ybp-field select, .ybp-note-input {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(2, 6, 23, 0.45);
+  color: var(--text-strong);
+  font-size: 0.78rem;
+}
+.ybp-note-input { flex: 1; min-width: 180px; }
+.ybp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+.ybp-audits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+.ybp-audits .is-warn { color: #fde68a; }
+.ybp-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-strong);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.ybp-chip.is-primary {
+  background: linear-gradient(120deg, rgba(99, 102, 241, 0.38), rgba(236, 72, 153, 0.38));
+  border-color: rgba(236, 72, 153, 0.52);
+}
+</style>

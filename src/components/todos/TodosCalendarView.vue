@@ -4,7 +4,11 @@ import type { CoupleTodo } from '@/lib/api'
 import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
 import {
   buildTodosCalendarMonth,
+  buildTodosCalendarWeek,
+  computeRescheduledDueAt,
+  exportMonthAgendaMarkdown,
   getDayAgenda,
+  stepDateKey,
   stepYearMonth,
   toLocalDateKey,
   type CalendarDayCell,
@@ -38,9 +42,12 @@ const initialDate = new Date(props.nowMs ?? Date.now())
 
 const currentYear = ref(initialDate.getFullYear())
 const currentMonth = ref(initialDate.getMonth() + 1)
+const calendarMode = ref<'month' | 'week'>('month')
+const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const filterStatus = ref<'all' | 'pending' | 'done'>('all')
 const includeUnscheduledByCreated = ref(true)
 const selectedDateKey = ref(toLocalDateKey(initialDate) ?? `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}-01`)
+const copyAgendaHint = ref('')
 
 const editingTodoId = ref<number | null>(null)
 const draftTime = ref('18:00')
@@ -57,8 +64,17 @@ const monthModel = computed(() =>
     habits: props.habits,
     nowMs: effectiveNowMs.value,
     includeUnscheduledByCreated: includeUnscheduledByCreated.value,
+    filterAuthor: filterAuthor.value,
     filterStatus: filterStatus.value,
   }),
+)
+
+const weekModel = computed(() =>
+  buildTodosCalendarWeek(monthModel.value, selectedDateKey.value),
+)
+
+const visibleGridCells = computed<CalendarDayCell[]>(() =>
+  calendarMode.value === 'week' ? weekModel.value.days : monthModel.value.cells,
 )
 
 function ensureValidSelection(): void {
@@ -100,7 +116,17 @@ const unscheduledTodos = computed(() => {
   })
 })
 
-function shiftMonth(delta: number): void {
+function shiftPeriod(delta: number): void {
+  if (calendarMode.value === 'week') {
+    const nextDateKey = stepDateKey(selectedDateKey.value, delta * 7)
+    const parts = nextDateKey.split('-').map(Number)
+    if (parts.length === 3 && Number.isInteger(parts[0]) && Number.isInteger(parts[1])) {
+      currentYear.value = parts[0]!
+      currentMonth.value = parts[1]!
+    }
+    selectedDateKey.value = nextDateKey
+    return
+  }
   const next = stepYearMonth(currentYear.value, currentMonth.value, delta)
   currentYear.value = next.year
   currentMonth.value = next.month
@@ -137,22 +163,22 @@ function onCellKeydown(event: KeyboardEvent, index: number): void {
   else return
 
   event.preventDefault()
+  const cells = visibleGridCells.value
   const nextIdx = index + offset
-  if (nextIdx >= 0 && nextIdx < monthModel.value.cells.length) {
-    const target = monthModel.value.cells[nextIdx]
+  if (nextIdx >= 0 && nextIdx < cells.length) {
+    const target = cells[nextIdx]
     if (target) selectCell(target)
     return
   }
 
-  const currentCell = monthModel.value.cells[index]
+  const currentCell = cells[index]
   if (!currentCell) return
-  const parts = currentCell.dateKey.split('-').map(Number)
-  if (parts.length !== 3) return
-  const nextDate = new Date(parts[0]!, parts[1]! - 1, parts[2]! + offset)
-  const nextKey = toLocalDateKey(nextDate)
-  if (!nextKey) return
-  currentYear.value = nextDate.getFullYear()
-  currentMonth.value = nextDate.getMonth() + 1
+  const nextKey = stepDateKey(currentCell.dateKey, offset)
+  const parts = nextKey.split('-').map(Number)
+  if (parts.length === 3) {
+    currentYear.value = parts[0]!
+    currentMonth.value = parts[1]!
+  }
   selectedDateKey.value = nextKey
 }
 
@@ -171,6 +197,33 @@ function saveDueEditor(item: CalendarTodoItem): void {
   const dueAt = `${item.dateKey}T${time}`
   emit('update-due', item.id, dueAt, draftPriority.value)
   editingTodoId.value = null
+}
+
+function quickRescheduleItem(item: CalendarTodoItem, deltaDays: number): void {
+  const dueAt = computeRescheduledDueAt(item.dateKey, item.timeLabel, deltaDays)
+  emit('update-due', item.id, dueAt, item.priority)
+}
+
+function batchPostponeDayPending(deltaDays: number): void {
+  const day = selectedDayCell.value
+  if (!day) return
+  for (const item of day.items) {
+    if (item.done) continue
+    quickRescheduleItem(item, deltaDays)
+  }
+}
+
+async function copyMonthAgenda(): Promise<void> {
+  const md = exportMonthAgendaMarkdown(monthModel.value, props.authorName)
+  try {
+    await navigator.clipboard?.writeText(md)
+    copyAgendaHint.value = '已复制日程 Markdown'
+    setTimeout(() => {
+      copyAgendaHint.value = ''
+    }, 2000)
+  } catch {
+    copyAgendaHint.value = '复制失败'
+  }
 }
 
 function scheduleTodoToSelectedDay(todoId?: number): void {
@@ -200,18 +253,70 @@ function priorityLabel(p: TodoPriority): string {
 
 <template>
   <section class="cal-card glass" aria-label="待办日历视图">
-    <!-- 月历顶栏 -->
+    <!-- 月历/周历顶栏 -->
     <header class="cal-toolbar">
       <div class="cal-nav-group">
-        <strong class="cal-month-title">{{ monthModel.monthLabel }}</strong>
-        <div class="cal-pill-group" role="group" aria-label="月份切换">
-          <button type="button" class="cal-pill" @click="shiftMonth(-1)">← 上个月</button>
+        <strong class="cal-month-title">
+          {{ calendarMode === 'week' ? `${monthModel.monthLabel} · 周视图 (${weekModel.weekLabel})` : monthModel.monthLabel }}
+        </strong>
+        <div class="cal-pill-group" role="group" aria-label="周期切换">
+          <button type="button" class="cal-pill" @click="shiftPeriod(-1)">
+            {{ calendarMode === 'week' ? '← 上一周' : '← 上个月' }}
+          </button>
           <button type="button" class="cal-pill" @click="jumpToToday">今天</button>
-          <button type="button" class="cal-pill" @click="shiftMonth(1)">下个月 →</button>
+          <button type="button" class="cal-pill" @click="shiftPeriod(1)">
+            {{ calendarMode === 'week' ? '下一周 →' : '下个月 →' }}
+          </button>
+        </div>
+
+        <div class="cal-pill-group" role="group" aria-label="日历粒度切换">
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="calendarMode === 'month'"
+            @click="calendarMode = 'month'"
+          >
+            月视图
+          </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="calendarMode === 'week'"
+            @click="calendarMode = 'week'"
+          >
+            周视图
+          </button>
         </div>
       </div>
 
       <div class="cal-filter-group">
+        <div class="cal-pill-group" role="group" aria-label="归属人筛选">
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterAuthor === 'all'"
+            @click="filterAuthor = 'all'"
+          >
+            双人
+          </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterAuthor === 'tangwz'"
+            @click="filterAuthor = 'tangwz'"
+          >
+            {{ authorName('tangwz') }}
+          </button>
+          <button
+            type="button"
+            class="cal-pill"
+            :aria-pressed="filterAuthor === 'lixq'"
+            @click="filterAuthor = 'lixq'"
+          >
+            {{ authorName('lixq') }}
+          </button>
+        </div>
+
         <div class="cal-pill-group" role="group" aria-label="状态筛选">
           <button
             type="button"
@@ -247,6 +352,10 @@ function priorityLabel(p: TodoPriority): string {
         >
           显示创建日
         </button>
+
+        <button type="button" class="cal-pill" @click="copyMonthAgenda">
+          {{ copyAgendaHint || '导出月历清单' }}
+        </button>
       </div>
     </header>
 
@@ -273,22 +382,31 @@ function priorityLabel(p: TodoPriority): string {
       <span class="cal-stat-chip glass-chip">
         习惯打卡 <b>{{ monthModel.summary.habitCheckinTotal }}</b> 次
       </span>
+      <span v-if="calendarMode === 'week'" class="cal-stat-chip glass-chip">
+        本周空闲日 <b>{{ weekModel.freeDays.length }}</b> 天
+      </span>
     </div>
 
-    <!-- 主体：左/上 7x6 月历网格 + 右/下 选中日期日程栏 -->
+    <!-- 主体：左/上 日历网格 + 右/下 选中日期日程栏 -->
     <div class="cal-body">
       <div class="cal-grid-wrap">
         <div class="cal-weekdays" aria-hidden="true">
           <span v-for="w in WEEKDAY_HEADERS" :key="w" class="cal-weekday">{{ w }}</span>
         </div>
 
-        <div class="cal-grid" role="grid" :aria-label="monthModel.monthLabel">
+        <div
+          class="cal-grid"
+          :class="{ 'is-week': calendarMode === 'week' }"
+          role="grid"
+          :aria-label="monthModel.monthLabel"
+        >
           <button
-            v-for="(cell, idx) in monthModel.cells"
+            v-for="(cell, idx) in visibleGridCells"
             :key="cell.dateKey"
             type="button"
             role="gridcell"
             class="cal-cell"
+            :data-workload="cell.workloadLevel"
             :class="{
               'is-outside': !cell.inCurrentMonth,
               'is-today': cell.isToday,
@@ -339,7 +457,7 @@ function priorityLabel(p: TodoPriority): string {
 
             <div v-if="cell.items.length > 0" class="cal-cell-previews">
               <span
-                v-for="preview in cell.items.slice(0, 2)"
+                v-for="preview in cell.items.slice(0, calendarMode === 'week' ? 4 : 2)"
                 :key="preview.id"
                 class="cal-preview-line"
                 :class="{
@@ -349,8 +467,8 @@ function priorityLabel(p: TodoPriority): string {
               >
                 {{ preview.content }}
               </span>
-              <span v-if="cell.items.length > 2" class="cal-preview-more">
-                +{{ cell.items.length - 2 }} 项
+              <span v-if="cell.items.length > (calendarMode === 'week' ? 4 : 2)" class="cal-preview-more">
+                +{{ cell.items.length - (calendarMode === 'week' ? 4 : 2) }} 项
               </span>
             </div>
           </button>
@@ -367,6 +485,17 @@ function priorityLabel(p: TodoPriority): string {
           <span class="cal-agenda-meta">
             待办 {{ selectedDayCell.pendingCount }} · 完成 {{ selectedDayCell.doneCount }}
           </span>
+        </div>
+
+        <!-- 当日批量顺延快捷栏 -->
+        <div v-if="selectedDayCell.pendingCount > 0" class="cal-pill-group">
+          <span class="cal-sub-label">当日待办快捷调期：</span>
+          <button type="button" class="cal-pill is-mini" @click="batchPostponeDayPending(1)">
+            全部顺延 +1天
+          </button>
+          <button type="button" class="cal-pill is-mini" @click="batchPostponeDayPending(7)">
+            顺延至下周
+          </button>
         </div>
 
         <!-- 当日习惯打卡 -->
@@ -413,6 +542,16 @@ function priorityLabel(p: TodoPriority): string {
                   <span v-if="item.isOverdue" class="cal-badge is-overdue">已逾期</span>
                 </div>
               </div>
+
+              <button
+                v-if="!item.done"
+                type="button"
+                class="cal-pill is-mini"
+                title="顺延到明天"
+                @click="quickRescheduleItem(item, 1)"
+              >
+                +1d
+              </button>
 
               <button
                 type="button"
@@ -525,6 +664,9 @@ function priorityLabel(p: TodoPriority): string {
   background: rgba(255, 255, 255, 0.02); color: var(--text-normal); text-align: left;
   display: flex; flex-direction: column; gap: 4px; cursor: pointer;
 }
+.cal-grid.is-week .cal-cell { min-height: 120px; }
+.cal-cell[data-workload='moderate'] { background: rgba(129, 140, 248, 0.06); }
+.cal-cell[data-workload='heavy'], .cal-cell[data-workload='overload'] { background: rgba(244, 114, 182, 0.09); }
 .cal-cell.is-outside { opacity: 0.42; }
 .cal-cell.is-today { border-color: rgba(244, 114, 182, 0.55); background: rgba(244, 114, 182, 0.08); }
 .cal-cell.is-selected { outline: 2px solid #f472b6; background: rgba(244, 114, 182, 0.14); }

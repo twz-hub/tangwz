@@ -1,0 +1,397 @@
+import {
+  isInlineYearbookPhoto,
+  sortYearbookRecords,
+  YEARBOOK_SELECTION_LIMIT,
+  yearbookSourceLabels,
+  type YearbookOptions,
+  type YearbookRecord,
+} from './yearbook'
+
+export type YearbookPaperSize = 'A4' | 'A5' | 'B5' | 'Letter'
+export type YearbookPrintOrientation = 'portrait' | 'landscape'
+export type YearbookMarginPreset = 'compact' | 'standard' | 'wide'
+export type YearbookFontScale = 'sm' | 'md' | 'lg'
+export type YearbookColorMode = 'warm' | 'ink-saving' | 'high-contrast'
+export type YearbookPhotoLayout = 'grid-2' | 'single-large' | 'text-only'
+
+export interface YearbookPrintConfig {
+  paperSize: YearbookPaperSize
+  orientation: YearbookPrintOrientation
+  marginPreset: YearbookMarginPreset
+  fontScale: YearbookFontScale
+  colorMode: YearbookColorMode
+  photoLayout: YearbookPhotoLayout
+  includeCover: boolean
+  includeToc: boolean
+  includePageNumbers: boolean
+  includeSignatureLine: boolean
+  pageBreakPerMemory: boolean
+  headerFooterNote?: string
+}
+
+export interface YearbookPrintEstimate {
+  totalMemories: number
+  inlinePhotoCount: number
+  omittedPhotoCount: number
+  totalChars: number
+  estimatedPages: number
+  simplexSheets: number
+  duplexSheets: number
+  inkLevel: 'low' | 'moderate' | 'high'
+  paperLabel: string
+}
+
+export interface YearbookPrintAuditItem {
+  code: 'omitted-photos' | 'long-content' | 'empty-content' | 'high-photo-load' | 'ready'
+  severity: 'info' | 'warn'
+  message: string
+}
+
+export interface YearbookPrintReadinessReport {
+  ready: boolean
+  estimate: YearbookPrintEstimate
+  audits: YearbookPrintAuditItem[]
+}
+
+export const DEFAULT_YEARBOOK_PRINT_CONFIG: YearbookPrintConfig = {
+  paperSize: 'A4',
+  orientation: 'portrait',
+  marginPreset: 'standard',
+  fontScale: 'md',
+  colorMode: 'warm',
+  photoLayout: 'grid-2',
+  includeCover: true,
+  includeToc: true,
+  includePageNumbers: true,
+  includeSignatureLine: true,
+  pageBreakPerMemory: false,
+  headerFooterNote: '',
+}
+
+const PAPER_CAPACITY_FACTOR: Record<YearbookPaperSize, number> = {
+  A4: 1.0,
+  Letter: 0.96,
+  B5: 0.78,
+  A5: 0.62,
+}
+
+const MARGIN_MM: Record<YearbookMarginPreset, string> = {
+  compact: '12mm',
+  standard: '18mm',
+  wide: '24mm',
+}
+
+const FONT_PX: Record<YearbookFontScale, number> = {
+  sm: 14,
+  md: 16,
+  lg: 18,
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]!)
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+export function normalizeYearbookPrintConfig(
+  partial?: Partial<YearbookPrintConfig> | null,
+): YearbookPrintConfig {
+  const base = { ...DEFAULT_YEARBOOK_PRINT_CONFIG, ...(partial ?? {}) }
+  const paperSize: YearbookPaperSize =
+    base.paperSize === 'A5' || base.paperSize === 'B5' || base.paperSize === 'Letter'
+      ? base.paperSize
+      : 'A4'
+  const orientation: YearbookPrintOrientation =
+    base.orientation === 'landscape' ? 'landscape' : 'portrait'
+  const marginPreset: YearbookMarginPreset =
+    base.marginPreset === 'compact' || base.marginPreset === 'wide'
+      ? base.marginPreset
+      : 'standard'
+  const fontScale: YearbookFontScale =
+    base.fontScale === 'sm' || base.fontScale === 'lg' ? base.fontScale : 'md'
+  const colorMode: YearbookColorMode =
+    base.colorMode === 'ink-saving' || base.colorMode === 'high-contrast'
+      ? base.colorMode
+      : 'warm'
+  const photoLayout: YearbookPhotoLayout =
+    base.photoLayout === 'single-large' || base.photoLayout === 'text-only'
+      ? base.photoLayout
+      : 'grid-2'
+
+  return {
+    paperSize,
+    orientation,
+    marginPreset,
+    fontScale,
+    colorMode,
+    photoLayout,
+    includeCover: Boolean(base.includeCover),
+    includeToc: Boolean(base.includeToc),
+    includePageNumbers: Boolean(base.includePageNumbers),
+    includeSignatureLine: Boolean(base.includeSignatureLine),
+    pageBreakPerMemory: Boolean(base.pageBreakPerMemory),
+    headerFooterNote: (base.headerFooterNote ?? '').trim().slice(0, 80),
+  }
+}
+
+export function estimateYearbookPrintPagination(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintEstimate {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const capFactor =
+    PAPER_CAPACITY_FACTOR[cfg.paperSize] *
+    (cfg.orientation === 'landscape' ? 0.88 : 1.0) *
+    (cfg.marginPreset === 'compact' ? 1.12 : cfg.marginPreset === 'wide' ? 0.86 : 1.0) *
+    (cfg.fontScale === 'sm' ? 1.15 : cfg.fontScale === 'lg' ? 0.85 : 1.0)
+
+  const charsPerPage = Math.max(320, Math.round(900 * capFactor))
+
+  let inlinePhotoCount = 0
+  let omittedPhotoCount = 0
+  let totalChars = 0
+  let contentPageUnits = 0
+
+  for (const rec of records) {
+    const validPhotos = rec.photos.filter((p) => isInlineYearbookPhoto(p.dataUrl))
+    inlinePhotoCount += validPhotos.length
+    omittedPhotoCount += rec.photos.length - validPhotos.length
+
+    const textLen = (rec.title?.length ?? 0) + (rec.content?.length ?? 0)
+    totalChars += textLen
+
+    const textUnits = Math.max(0.28, textLen / charsPerPage)
+    let photoUnits = 0
+    if (cfg.photoLayout !== 'text-only' && validPhotos.length > 0) {
+      photoUnits =
+        cfg.photoLayout === 'single-large'
+          ? validPhotos.length * 0.45
+          : Math.ceil(validPhotos.length / 2) * 0.35
+    }
+    const entryUnits = textUnits + photoUnits
+    contentPageUnits += cfg.pageBreakPerMemory ? Math.max(1, Math.ceil(entryUnits)) : entryUnits
+  }
+
+  let estimatedPages = Math.max(1, Math.ceil(contentPageUnits))
+  if (cfg.includeCover) estimatedPages += 1
+  if (cfg.includeToc && records.length > 0) {
+    estimatedPages += Math.max(1, Math.ceil(records.length / 18))
+  }
+
+  const simplexSheets = estimatedPages
+  const duplexSheets = Math.ceil(estimatedPages / 2)
+
+  let inkLevel: 'low' | 'moderate' | 'high' = 'low'
+  if (cfg.colorMode !== 'ink-saving') {
+    const renderedPhotos = cfg.photoLayout === 'text-only' ? 0 : inlinePhotoCount
+    if (renderedPhotos >= 8 || cfg.colorMode === 'warm') {
+      inkLevel = renderedPhotos >= 6 ? 'high' : 'moderate'
+    }
+  }
+
+  return {
+    totalMemories: records.length,
+    inlinePhotoCount,
+    omittedPhotoCount,
+    totalChars,
+    estimatedPages,
+    simplexSheets,
+    duplexSheets,
+    inkLevel,
+    paperLabel: `${cfg.paperSize} · ${cfg.orientation === 'landscape' ? '横向' : '纵向'}`,
+  }
+}
+
+export function auditYearbookPrintReadiness(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintReadinessReport {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const estimate = estimateYearbookPrintPagination(records, cfg)
+  const audits: YearbookPrintAuditItem[] = []
+
+  if (estimate.omittedPhotoCount > 0) {
+    audits.push({
+      code: 'omitted-photos',
+      severity: 'warn',
+      message: `共有 ${estimate.omittedPhotoCount} 张远程或超限图片已自动忽略，打印稿仅包含离线安全内联图。`,
+    })
+  }
+
+  const emptyCount = records.filter((r) => !r.content.trim() && r.photos.length === 0).length
+  if (emptyCount > 0) {
+    audits.push({
+      code: 'empty-content',
+      severity: 'warn',
+      message: `有 ${emptyCount} 条回忆既无正文也无照片，建议检查后再打印。`,
+    })
+  }
+
+  const veryLongCount = records.filter((r) => r.content.length > 1800).length
+  if (veryLongCount > 0) {
+    audits.push({
+      code: 'long-content',
+      severity: 'info',
+      message: `${veryLongCount} 条长文回忆将自动跨页排版，已开启孤行/寡行保护。`,
+    })
+  }
+
+  if (cfg.photoLayout !== 'text-only' && estimate.inlinePhotoCount >= 12 && cfg.colorMode === 'warm') {
+    audits.push({
+      code: 'high-photo-load',
+      severity: 'info',
+      message: `本册含 ${estimate.inlinePhotoCount} 张高清内联照片，若使用家用喷墨打印可切换“省墨纯净”模式。`,
+    })
+  }
+
+  if (audits.length === 0) {
+    audits.push({
+      code: 'ready',
+      severity: 'info',
+      message: '版面检查通过，所有图文均符合离线与打印规范。',
+    })
+  }
+
+  return {
+    ready: records.length > 0 && records.length <= YEARBOOK_SELECTION_LIMIT,
+    estimate,
+    audits,
+  }
+}
+
+export function buildPrintableYearbookHtml(
+  options: YearbookOptions,
+  rawConfig?: Partial<YearbookPrintConfig>,
+): string {
+  const { year, title, names, records } = options
+  if (!Number.isInteger(year) || year < 1900 || year > 2199) throw new Error('请选择有效年份')
+  if (!records.length || records.length > YEARBOOK_SELECTION_LIMIT) {
+    throw new Error(`请选择 1 至 ${YEARBOOK_SELECTION_LIMIT} 条回忆`)
+  }
+  if (records.some((record) => !isCalendarDate(record.date) || !record.date.startsWith(`${year}-`))) {
+    throw new Error('回忆日期不属于选定年份')
+  }
+
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const ordered = sortYearbookRecords(records)
+  const fontPx = FONT_PX[cfg.fontScale]
+  const pageMargin = MARGIN_MM[cfg.marginPreset]
+  const pageSizeRule = `${cfg.paperSize}${cfg.orientation === 'landscape' ? ' landscape' : ''}`
+
+  const palette =
+    cfg.colorMode === 'ink-saving'
+      ? {
+          htmlBg: '#ffffff',
+          bodyBg: '#ffffff',
+          ink: '#111827',
+          sub: '#374151',
+          border: '#9ca3af',
+          chipBg: '#f9fafb',
+        }
+      : cfg.colorMode === 'high-contrast'
+        ? {
+            htmlBg: '#f3f4f6',
+            bodyBg: '#ffffff',
+            ink: '#000000',
+            sub: '#111827',
+            border: '#1f2937',
+            chipBg: '#e5e7eb',
+          }
+        : {
+            htmlBg: '#ebe7dc',
+            bodyBg: '#fcfaf5',
+            ink: '#243830',
+            sub: '#435c51',
+            border: '#cfc9b8',
+            chipBg: '#ebe8de',
+          }
+
+  const tocItems = ordered
+    .map(
+      (record, index) =>
+        `<li><a href="#memory-${index + 1}"><span class="toc-idx">${String(index + 1).padStart(2, '0')}</span><span class="toc-name">${escapeHtml(record.title)}</span><time class="toc-date">${escapeHtml(record.date)}</time></a></li>`,
+    )
+    .join('\n')
+
+  const articles = ordered
+    .map((record, index) => {
+      const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
+      const omitted = record.photos.length - inlinePhotos.length
+      const renderPhotos = cfg.photoLayout === 'text-only' ? [] : inlinePhotos
+      const singleClass =
+        cfg.photoLayout === 'single-large' || renderPhotos.length === 1 ? ' single' : ''
+      const photos = renderPhotos
+        .map(
+          (photo) =>
+            `<figure><img src="${escapeHtml(photo.dataUrl)}" alt="${escapeHtml(photo.caption || '这一刻')}" />${photo.caption ? `<figcaption>${escapeHtml(photo.caption)}</figcaption>` : ''}</figure>`,
+        )
+        .join('\n')
+      return `<article id="memory-${index + 1}" class="memory${cfg.pageBreakPerMemory ? ' page-break' : ''}">
+<p class="memory-meta"><span class="memory-idx">${String(index + 1).padStart(2, '0')}</span><time>${escapeHtml(record.date)}</time><span class="memory-source">${escapeHtml(yearbookSourceLabels[record.source] ?? '')}</span><span>${escapeHtml(record.author)}</span></p>
+<h2>${escapeHtml(record.title)}</h2>
+${record.content ? `<p class="memory-content">${escapeHtml(record.content)}</p>` : ''}
+${photos ? `<div class="photos${singleClass}">${photos}</div>` : ''}
+${omitted ? `<p class="omitted">${omitted} 张远程或不可嵌入的照片未纳入离线册。</p>` : ''}
+</article>`
+    })
+    .join('\n')
+
+  const coverBlock = cfg.includeCover
+    ? `<header class="cover"><p class="year">${year}</p><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')}</p><p class="count">${ordered.length} 段一起走过的时光</p>${cfg.headerFooterNote ? `<p class="custom-note">${escapeHtml(cfg.headerFooterNote)}</p>` : ''}</header>`
+    : `<header class="cover compact-cover"><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')} · ${ordered.length} 段时光</p></header>`
+
+  const tocBlock = cfg.includeToc
+    ? `<nav class="toc" aria-label="本册目录"><p class="toc-title">本册目录</p><ol class="toc-list">${tocItems}</ol></nav>`
+    : ''
+
+  const signatureBlock = cfg.includeSignatureLine
+    ? `<section class="signature-box" aria-label="珍藏签章"><div class="sig-line"><span>典藏签字：</span><em>${names.map(escapeHtml).join('  /  ')}</em></div><div class="sig-line"><span>印制规格：</span><em>${escapeHtml(cfg.paperSize)} · ${ ordered.length } 篇回忆</em></div></section>`
+    : ''
+
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+<title>${escapeHtml(title || `${year} 年度回忆册`)}</title>
+<style>
+*{box-sizing:border-box}html{color:${palette.ink};background:${palette.htmlBg};font:${fontPx}px/1.9 Georgia,'Songti SC',SimSun,serif;letter-spacing:0}body{max-width:860px;margin:0 auto;padding:44px 52px;background:${palette.bodyBg};counter-reset:ybpage}h1,h2,p{margin-top:0}h1{margin-bottom:18px;font-size:34px;font-weight:400;line-height:1.45;color:${palette.ink};overflow-wrap:anywhere}h2{margin-bottom:14px;font-size:23px;font-weight:400;line-height:1.55;color:${palette.ink};overflow-wrap:anywhere}.cover{padding:48px 36px;margin-bottom:34px;text-align:center;border:1px solid ${palette.border};box-shadow:inset 0 0 0 5px ${palette.bodyBg},inset 0 0 0 6px ${palette.border}}.cover.compact-cover{padding:20px;margin-bottom:20px}.year{display:inline-block;margin-bottom:18px;padding:3px 14px;border:1px solid ${palette.border};border-radius:999px;font-size:13px;letter-spacing:.16em;color:${palette.sub}}.names{margin-bottom:10px;color:${palette.sub};font-size:17px;overflow-wrap:anywhere}.count,.custom-note{margin:4px 0 0;font-size:12px;letter-spacing:.06em;color:${palette.sub}}.toc{margin:0 0 22px;padding:16px 0 26px;border-bottom:1px solid ${palette.border}}.toc-title{margin:0 0 12px;font-size:12px;letter-spacing:.16em;color:${palette.sub}}.toc-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}.toc-list a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 4px;color:${palette.ink};text-decoration:none;border-bottom:1px dotted ${palette.border};font-size:14px}.toc-idx,.toc-date{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};font-variant-numeric:tabular-nums}.toc-name{overflow-wrap:anywhere}.memory{padding:34px 0;border-bottom:1px solid ${palette.border}}.memory.page-break{break-before:page}.memory-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;color:${palette.sub};font-size:12px}.memory-idx{font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};letter-spacing:.06em}.memory-source{padding:1px 9px;border-radius:999px;background:${palette.chipBg};border:1px solid ${palette.border};color:${palette.ink};font-size:11px}.memory-content{max-width:66ch;color:${palette.ink};line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 18px;margin-top:24px}.photos.single{grid-template-columns:minmax(0,1fr)}figure{margin:0;padding:10px;background:#fff;border:1px solid ${palette.border};break-inside:avoid}img{display:block;width:100%;height:auto;max-height:440px;object-fit:contain}figcaption{margin-top:9px;color:${palette.sub};white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}.omitted,.footer{font:12px/1.75 system-ui,sans-serif;color:${palette.sub}}.signature-box{margin-top:24px;padding:14px 18px;border:1px dashed ${palette.border};display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:${palette.sub};break-inside:avoid}.footer{margin-top:18px;padding-top:22px;border-top:3px double ${palette.border};text-align:center;color:${palette.sub}}.memory:last-of-type{border-bottom:0}@media(max-width:600px){body{padding:20px 16px}.cover{padding:30px 18px}h1{font-size:26px}.photos{grid-template-columns:minmax(0,1fr)}}@media print{@page{size:${pageSizeRule};margin:${pageMargin}}html,body{background:#fff}body{max-width:none;padding:0}.cover{break-after:${cfg.includeCover ? 'page' : 'auto'};min-height:${cfg.includeCover ? '140mm' : 'auto'};display:flex;flex-direction:column;justify-content:center}.toc{break-after:page}.memory{padding:16px 0 24px}h2,.memory-meta{break-after:avoid}.memory-content{orphans:3;widows:3}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.photos.single{grid-template-columns:minmax(0,1fr)}img{max-height:120mm}.footer{margin-top:15mm}}
+</style></head><body>
+${coverBlock}
+${tocBlock}
+${articles}
+${signatureBlock}
+<footer class="footer">私密回忆册 · 仅包含手动选中的记录与可离线保存的照片 · ${names.map(escapeHtml).join(' &amp; ')}${cfg.includePageNumbers ? ` · 共 ${ordered.length} 篇` : ''}</footer>
+</body></html>`
+}
+
+export function formatYearbookPrintChecklistMarkdown(
+  options: YearbookOptions,
+  rawConfig?: Partial<YearbookPrintConfig>,
+): string {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const report = auditYearbookPrintReadiness(options.records, cfg)
+  const est = report.estimate
+  const lines = [
+    `# ${options.title || `${options.year} 年度回忆册`} · 打印装帧清单`,
+    '',
+    `- **版面规格**：${est.paperLabel} · 页边距 ${MARGIN_MM[cfg.marginPreset]} · 字号 ${FONT_PX[cfg.fontScale]}px`,
+    `- **色彩与排图**：${cfg.colorMode} · ${cfg.photoLayout}`,
+    `- **页数估算**：约 ${est.estimatedPages} 页（单面 ${est.simplexSheets} 张 / 双面 ${est.duplexSheets} 张）`,
+    `- **图文统计**：${est.totalMemories} 篇回忆 · 内联图 ${est.inlinePhotoCount} 张 · 汉字约 ${est.totalChars} 字`,
+    '',
+    '## 印前检查项',
+    ...report.audits.map((a) => `- [${a.severity === 'warn' ? '!' : '✓'}] ${a.message}`),
+  ]
+  return lines.join('\n')
+}

@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getPlace, type Place, type PlaceSummary } from '@/lib/couple-travel'
+import { safeStorage } from '@/utils'
 import {
+  buildTravelPhotoCollections,
+  computeTravelPhotoTimeline,
   extractTravelWallPhotos,
   filterTravelWallPhotos,
+  formatTravelPhotoWallMarkdown,
   groupWallPhotosByCity,
+  makePhotoUniqueKey,
   summarizeTravelPhotoWall,
+  toggleFavoritePhotoId,
+  TRAVEL_SEASON_LABELS,
+  type TravelPhotoCollection,
+  type TravelSeasonKey,
   type TravelWallPhotoItem,
 } from '@/lib/travel-photo-wall'
 
@@ -28,18 +37,49 @@ const emit = defineEmits<{
   openLightbox: [payload: { images: string[]; index: number }]
 }>()
 
+const FAV_STORAGE_KEY = 'tangwz:travel-wall-favs'
 const BATCH_SIZE = 12
 const expanded = ref(true)
 const cacheMap = ref<Record<number, Place>>({})
 const loadingBatch = ref(false)
 const loadError = ref('')
+const copyNotice = ref('')
 
 const yearFilter = ref('all')
 const cityFilter = ref('all')
+const seasonFilter = ref<'all' | TravelSeasonKey>('all')
+const tagFilter = ref('all')
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
+const onlyFavorited = ref(false)
+const activeCollectionId = ref<string>('all')
 const searchQuery = ref('')
-const sortMode = ref<'newest' | 'oldest' | 'city'>('newest')
-const layoutMode = ref<'grid' | 'polaroid' | 'city'>('grid')
+const sortMode = ref<'newest' | 'oldest' | 'city' | 'place' | 'caption'>('newest')
+const layoutMode = ref<'grid' | 'polaroid' | 'city' | 'timeline'>('grid')
+
+function loadFavoritedIds(): string[] {
+  try {
+    const raw = safeStorage.get(FAV_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const favoritedIds = ref<string[]>(loadFavoritedIds())
+const favoritedSet = computed(() => new Set(favoritedIds.value))
+
+function isPhotoFavorited(photo: TravelWallPhotoItem): boolean {
+  const key = makePhotoUniqueKey(photo)
+  return favoritedSet.value.has(key) || favoritedSet.value.has(photo.id)
+}
+
+function handleToggleFavorite(photo: TravelWallPhotoItem): void {
+  const key = makePhotoUniqueKey(photo)
+  const next = toggleFavoritePhotoId(favoritedIds.value, key)
+  favoritedIds.value = next
+  safeStorage.set(FAV_STORAGE_KEY, JSON.stringify(next))
+}
 
 let batchController: AbortController | undefined
 let alive = true
@@ -94,34 +134,81 @@ const stats = computed(() =>
   summarizeTravelPhotoWall(allWallPhotos.value, props.places),
 )
 
-const filteredPhotos = computed<TravelWallPhotoItem[]>(() =>
-  filterTravelWallPhotos(allWallPhotos.value, {
+const storyCollections = computed<TravelPhotoCollection[]>(() =>
+  buildTravelPhotoCollections(allWallPhotos.value, favoritedSet.value),
+)
+
+const filteredPhotos = computed<TravelWallPhotoItem[]>(() => {
+  const base = filterTravelWallPhotos(allWallPhotos.value, {
     year: yearFilter.value,
     city: cityFilter.value,
+    season: seasonFilter.value,
+    tag: tagFilter.value,
     author: authorFilter.value,
+    onlyFavorited: onlyFavorited.value,
+    favoritedIds: favoritedSet.value,
     query: searchQuery.value,
     sort: sortMode.value,
-  }),
-)
+  })
+  if (activeCollectionId.value === 'all') return base
+  const col = storyCollections.value.find((c) => c.id === activeCollectionId.value)
+  if (!col) return base
+  const allowed = new Set(col.photoIds)
+  return base.filter((p) => allowed.has(makePhotoUniqueKey(p)))
+})
 
 const cityGroups = computed(() =>
   groupWallPhotosByCity(filteredPhotos.value),
+)
+
+const timelineNodes = computed(() =>
+  computeTravelPhotoTimeline(filteredPhotos.value, sortMode.value === 'oldest' ? 'asc' : 'desc'),
 )
 
 const hasActiveFilter = computed(
   () =>
     yearFilter.value !== 'all' ||
     cityFilter.value !== 'all' ||
+    seasonFilter.value !== 'all' ||
+    tagFilter.value !== 'all' ||
     authorFilter.value !== 'all' ||
+    onlyFavorited.value ||
+    activeCollectionId.value !== 'all' ||
     Boolean(searchQuery.value.trim()),
 )
 
 function resetFilters(): void {
   yearFilter.value = 'all'
   cityFilter.value = 'all'
+  seasonFilter.value = 'all'
+  tagFilter.value = 'all'
   authorFilter.value = 'all'
+  onlyFavorited.value = false
+  activeCollectionId.value = 'all'
   searchQuery.value = ''
   sortMode.value = 'newest'
+}
+
+function selectCollection(colId: string): void {
+  activeCollectionId.value = activeCollectionId.value === colId ? 'all' : colId
+}
+
+async function copyMarkdownIndex(): Promise<void> {
+  if (!filteredPhotos.value.length) return
+  const md = formatTravelPhotoWallMarkdown(filteredPhotos.value, {
+    title: '我们的旅行相册精选',
+    authorName: props.authorName,
+    favoritedIds: favoritedSet.value,
+  })
+  try {
+    await navigator.clipboard?.writeText(md)
+    copyNotice.value = `已复制 ${filteredPhotos.value.length} 张照片索引`
+    setTimeout(() => {
+      if (alive) copyNotice.value = ''
+    }, 2400)
+  } catch {
+    copyNotice.value = '复制未成功'
+  }
 }
 
 async function loadWallPhotos(): Promise<void> {
@@ -190,6 +277,7 @@ onBeforeUnmount(() => {
           </svg>
           <h3>旅行照片墙</h3>
           <span class="tpw-badge">{{ allWallPhotos.length }} / {{ stats.totalPhotos }} 张</span>
+          <span v-if="favoritedIds.length > 0" class="tpw-badge is-fav">★ {{ favoritedIds.length }}</span>
         </div>
         <p class="tpw-sub">
           共 {{ stats.placesWithPhotos }} 处带图足迹 · {{ stats.totalCities }} 座城市 ·
@@ -198,6 +286,14 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="tpw-header-actions">
+        <button
+          v-if="filteredPhotos.length > 0"
+          type="button"
+          class="tpw-action-btn glass-chip"
+          @click="copyMarkdownIndex"
+        >
+          {{ copyNotice || '导出相册索引' }}
+        </button>
         <button
           v-if="unloadedPlaces.length > 0"
           type="button"
@@ -230,6 +326,25 @@ onBeforeUnmount(() => {
         <button type="button" class="tpw-link" :disabled="loadingBatch" @click="loadWallPhotos">重试</button>
       </p>
 
+      <!-- 三期新增：智能主题故事影集栏 -->
+      <div v-if="storyCollections.length > 0" class="tpw-collections" role="group" aria-label="智能故事影集">
+        <button
+          v-for="col in storyCollections"
+          :key="col.id"
+          type="button"
+          class="tpw-collection-card glass-chip"
+          :class="{ 'is-active': activeCollectionId === col.id }"
+          :aria-pressed="activeCollectionId === col.id"
+          @click="selectCollection(col.id)"
+        >
+          <img :src="col.coverDataUrl" :alt="col.title" class="tpw-col-thumb" loading="lazy" />
+          <div class="tpw-col-info">
+            <strong>{{ col.title }}</strong>
+            <span>{{ col.subtitle }}</span>
+          </div>
+        </button>
+      </div>
+
       <div class="tpw-toolbar" role="group" aria-label="照片墙筛选与视图">
         <div class="tpw-filters">
           <label class="tpw-field">
@@ -237,6 +352,16 @@ onBeforeUnmount(() => {
             <select v-model="yearFilter" aria-label="按年份筛选照片">
               <option value="all">全部年份</option>
               <option v-for="y in stats.years" :key="y" :value="y">{{ y }} 年</option>
+            </select>
+          </label>
+
+          <label class="tpw-field">
+            <span>季节</span>
+            <select v-model="seasonFilter" aria-label="按季节筛选照片">
+              <option value="all">全部季节</option>
+              <option v-for="(label, sKey) in TRAVEL_SEASON_LABELS" :key="sKey" :value="sKey">
+                {{ label }} ({{ stats.bySeason[sKey] }})
+              </option>
             </select>
           </label>
 
@@ -254,6 +379,8 @@ onBeforeUnmount(() => {
               <option value="newest">最新优先</option>
               <option value="oldest">最早优先</option>
               <option value="city">按城市</option>
+              <option value="place">按足迹名</option>
+              <option value="caption">带图说优先</option>
             </select>
           </label>
 
@@ -262,19 +389,41 @@ onBeforeUnmount(() => {
             <input
               v-model="searchQuery"
               type="search"
-              placeholder="搜索地点、城市或注释…"
+              placeholder="搜索地点、城市、#标签或注释…"
               aria-label="搜索照片"
             />
           </label>
         </div>
 
+        <!-- 标签快捷筛选条 -->
+        <div v-if="stats.tags.length > 0" class="tpw-tags-row" role="group" aria-label="照片标签筛选">
+          <button
+            type="button"
+            class="tpw-pill"
+            :class="{ 'is-active': tagFilter === 'all' }"
+            @click="tagFilter = 'all'"
+          >
+            #全部标签
+          </button>
+          <button
+            v-for="t in stats.tags.slice(0, 8)"
+            :key="t.tag"
+            type="button"
+            class="tpw-pill"
+            :class="{ 'is-active': tagFilter === t.tag }"
+            @click="tagFilter = tagFilter === t.tag ? 'all' : t.tag"
+          >
+            #{{ t.tag }} ({{ t.count }})
+          </button>
+        </div>
+
         <div class="tpw-pills-row">
-          <div class="tpw-pill-group" role="group" aria-label="按记录人筛选">
+          <div class="tpw-pill-group" role="group" aria-label="按记录人与收藏筛选">
             <button
               type="button"
               class="tpw-pill"
-              :class="{ 'is-active': authorFilter === 'all' }"
-              @click="authorFilter = 'all'"
+              :class="{ 'is-active': authorFilter === 'all' && !onlyFavorited }"
+              @click="authorFilter = 'all'; onlyFavorited = false"
             >
               全部
             </button>
@@ -293,6 +442,15 @@ onBeforeUnmount(() => {
               @click="authorFilter = 'lixq'"
             >
               {{ props.authorName('lixq') }}
+            </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': onlyFavorited }"
+              :aria-pressed="onlyFavorited"
+              @click="onlyFavorited = !onlyFavorited"
+            >
+              ★ 只看星标 ({{ favoritedIds.length }})
             </button>
           </div>
 
@@ -321,6 +479,14 @@ onBeforeUnmount(() => {
             >
               城市分组
             </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': layoutMode === 'timeline' }"
+              @click="layoutMode = 'timeline'"
+            >
+              时光胶片轴
+            </button>
           </div>
 
           <button v-if="hasActiveFilter" type="button" class="tpw-link" @click="resetFilters">
@@ -331,6 +497,7 @@ onBeforeUnmount(() => {
 
       <!-- 已加载出照片时渲染画廊 -->
       <template v-if="filteredPhotos.length > 0">
+        <!-- 城市分组视图 -->
         <div v-if="layoutMode === 'city'" class="tpw-city-groups">
           <section
             v-for="group in cityGroups"
@@ -348,14 +515,25 @@ onBeforeUnmount(() => {
                 :key="`${photo.placeId}-${photo.id}`"
                 class="tpw-item glass-chip"
               >
-                <button
-                  type="button"
-                  class="tpw-img-btn"
-                  :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
-                  @click="handlePhotoClick(photo)"
-                >
-                  <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
-                </button>
+                <div class="tpw-img-wrap">
+                  <button
+                    type="button"
+                    class="tpw-img-btn"
+                    :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
+                    @click="handlePhotoClick(photo)"
+                  >
+                    <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                  </button>
+                  <button
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                    :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                    @click.stop="handleToggleFavorite(photo)"
+                  >
+                    {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+                  </button>
+                </div>
                 <figcaption class="tpw-caption">
                   <div class="tpw-meta-line">
                     <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
@@ -370,6 +548,61 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
+        <!-- 三期新增：时光胶片轴视图 -->
+        <div v-else-if="layoutMode === 'timeline'" class="tpw-city-groups" aria-label="旅行照片时光胶片轴">
+          <section
+            v-for="node in timelineNodes"
+            :key="node.periodKey"
+            class="tpw-city-section"
+            :aria-label="`${node.periodLabel} 照片集`"
+          >
+            <header class="tpw-city-header">
+              <strong>{{ node.periodLabel }} · {{ TRAVEL_SEASON_LABELS[node.season] }}</strong>
+              <span>{{ node.cities.join(' / ') }} · {{ node.count }} 张</span>
+            </header>
+            <div class="tpw-grid">
+              <figure
+                v-for="photo in node.photos"
+                :key="`${photo.placeId}-${photo.id}`"
+                class="tpw-item glass-chip"
+              >
+                <div class="tpw-img-wrap">
+                  <button
+                    type="button"
+                    class="tpw-img-btn"
+                    :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
+                    @click="handlePhotoClick(photo)"
+                  >
+                    <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                    <span class="tpw-city-chip">{{ photo.city }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="tpw-fav-btn"
+                    :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                    :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                    @click.stop="handleToggleFavorite(photo)"
+                  >
+                    {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+                  </button>
+                </div>
+                <figcaption class="tpw-caption">
+                  <div class="tpw-meta-line">
+                    <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
+                      {{ photo.placeName }}
+                    </button>
+                    <time>{{ photo.visitedOn }}</time>
+                  </div>
+                  <p v-if="photo.caption || photo.noteExcerpt" class="tpw-text">
+                    {{ photo.caption || photo.noteExcerpt }}
+                  </p>
+                </figcaption>
+              </figure>
+            </div>
+          </section>
+        </div>
+
+        <!-- 网格 / 拍立得视图 -->
         <div
           v-else
           class="tpw-grid"
@@ -380,15 +613,26 @@ onBeforeUnmount(() => {
             :key="`${photo.placeId}-${photo.id}`"
             class="tpw-item glass-chip"
           >
-            <button
-              type="button"
-              class="tpw-img-btn"
-              :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
-              @click="handlePhotoClick(photo)"
-            >
-              <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
-              <span class="tpw-city-chip">{{ photo.city }}</span>
-            </button>
+            <div class="tpw-img-wrap">
+              <button
+                type="button"
+                class="tpw-img-btn"
+                :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
+                @click="handlePhotoClick(photo)"
+              >
+                <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                <span class="tpw-city-chip">{{ photo.city }}</span>
+              </button>
+              <button
+                type="button"
+                class="tpw-fav-btn"
+                :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                @click.stop="handleToggleFavorite(photo)"
+              >
+                {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+              </button>
+            </div>
             <figcaption class="tpw-caption">
               <div class="tpw-meta-line">
                 <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
@@ -399,7 +643,10 @@ onBeforeUnmount(() => {
               <p v-if="photo.caption || photo.noteExcerpt" class="tpw-text">
                 {{ photo.caption || photo.noteExcerpt }}
               </p>
-              <small class="tpw-author">{{ props.authorName(photo.author) }}</small>
+              <div class="tpw-meta-line">
+                <small class="tpw-author">{{ props.authorName(photo.author) }} · {{ TRAVEL_SEASON_LABELS[photo.season] }}</small>
+                <small v-if="photo.tags.length" class="tpw-author">#{{ photo.tags[0] }}</small>
+              </div>
             </figcaption>
           </figure>
         </div>
@@ -444,369 +691,107 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tpw-card {
-  margin: 14px 0;
-  padding: 16px;
-  border-radius: 18px;
+.tpw-card { margin: 14px 0; padding: 16px; border-radius: 18px; }
+.tpw-header, .tpw-pills-row, .tpw-meta-line, .tpw-city-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
 }
-
-.tpw-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
+.tpw-heading-row, .tpw-header-actions, .tpw-filters, .tpw-pill-group, .tpw-tags-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
-
-.tpw-heading-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.tpw-icon {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--accent-pink, #f472b6);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.tpw-heading-row h3 {
-  margin: 0;
-  font-size: 1.02rem;
-  color: var(--text-strong);
-}
-
+.tpw-icon { width: 18px; height: 18px; fill: none; stroke: var(--accent-pink, #f472b6); stroke-width: 1.8; }
+.tpw-heading-row h3 { margin: 0; font-size: 1.02rem; color: var(--text-strong); }
 .tpw-badge {
-  font-size: 0.76rem;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(236, 72, 153, 0.16);
-  border: 1px solid rgba(236, 72, 153, 0.4);
-  color: var(--text-strong);
+  font-size: 0.75rem; padding: 2px 9px; border-radius: 999px;
+  background: rgba(236, 72, 153, 0.16); border: 1px solid rgba(236, 72, 153, 0.4); color: var(--text-strong);
 }
-
-.tpw-sub {
-  margin: 4px 0 0;
-  font-size: 0.8rem;
-  color: var(--text-dim);
-}
-
-.tpw-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
+.tpw-badge.is-fav { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+.tpw-sub { margin: 4px 0 0; font-size: 0.8rem; color: var(--text-dim); }
 .tpw-action-btn {
-  padding: 6px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-strong);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  padding: 6px 13px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05); color: var(--text-strong); font-size: 0.8rem; cursor: pointer;
 }
-
 .tpw-action-btn.is-primary {
   background: linear-gradient(120deg, rgba(99, 102, 241, 0.36), rgba(236, 72, 153, 0.36));
   border-color: rgba(236, 72, 153, 0.52);
 }
-
-.tpw-action-btn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.34);
+.tpw-body, .tpw-city-groups { margin-top: 14px; display: flex; flex-direction: column; gap: 14px; }
+.tpw-collections { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
+.tpw-collection-card {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 12px;
+  text-align: left; cursor: pointer; color: var(--text-normal);
 }
-
-.tpw-body {
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
+.tpw-collection-card.is-active { border-color: rgba(236, 72, 153, 0.65); background: rgba(236, 72, 153, 0.14); }
+.tpw-col-thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
+.tpw-col-info { min-width: 0; display: grid; gap: 2px; font-size: 0.76rem; }
+.tpw-col-info strong { color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpw-col-info span { color: var(--text-dim); font-size: 0.7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tpw-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(248, 113, 113, 0.14);
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  color: var(--danger);
-  font-size: 0.82rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; border-radius: 10px; background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35); color: var(--danger); font-size: 0.82rem;
 }
-
 .tpw-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 14px;
-  background: rgba(2, 6, 23, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  border-radius: 14px; background: rgba(2, 6, 23, 0.28); border: 1px solid rgba(255, 255, 255, 0.08);
 }
-
-.tpw-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
+.tpw-field { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-dim); }
+.tpw-field select, .tpw-field input {
+  padding: 5px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(13, 18, 42, 0.65); color: var(--text-strong); font-size: 0.8rem;
 }
-
-.tpw-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.8rem;
-  color: var(--text-dim);
-}
-
-.tpw-field select,
-.tpw-field input {
-  padding: 5px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(13, 18, 42, 0.65);
-  color: var(--text-strong);
-  font-size: 0.8rem;
-}
-
-.tpw-search {
-  flex: 1;
-  min-width: 170px;
-}
-
-.tpw-search input {
-  width: 100%;
-}
-
-.tpw-pills-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.tpw-pill-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
+.tpw-search { flex: 1; min-width: 170px; }
+.tpw-search input { width: 100%; }
 .tpw-pill {
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-normal);
-  font-size: 0.76rem;
-  cursor: pointer;
+  padding: 4px 11px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03); color: var(--text-normal); font-size: 0.76rem; cursor: pointer;
 }
-
-.tpw-pill.is-active {
-  border-color: rgba(236, 72, 153, 0.65);
-  background: rgba(236, 72, 153, 0.18);
-  color: var(--text-strong);
-}
-
-.tpw-link {
-  background: transparent;
-  border: none;
-  color: var(--accent-soft);
-  font-size: 0.8rem;
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.tpw-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 12px;
-}
-
+.tpw-pill.is-active { border-color: rgba(236, 72, 153, 0.65); background: rgba(236, 72, 153, 0.18); color: var(--text-strong); }
+.tpw-link { background: transparent; border: none; color: var(--accent-soft); font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+.tpw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .tpw-grid.is-polaroid .tpw-item {
-  padding: 10px 10px 14px;
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 14px;
+  padding: 10px 10px 14px; background: rgba(255, 255, 255, 0.06); border-radius: 14px;
   transition: transform 0.22s var(--ease-spring);
 }
-
-.tpw-grid.is-polaroid .tpw-item:nth-child(odd) {
-  transform: rotate(-1deg);
-}
-
-.tpw-grid.is-polaroid .tpw-item:nth-child(even) {
-  transform: rotate(1deg);
-}
-
-.tpw-grid.is-polaroid .tpw-item:hover {
-  transform: translateY(-3px) rotate(0deg);
-}
-
-.tpw-item {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
+.tpw-grid.is-polaroid .tpw-item:nth-child(odd) { transform: rotate(-1deg); }
+.tpw-grid.is-polaroid .tpw-item:nth-child(even) { transform: rotate(1deg); }
+.tpw-grid.is-polaroid .tpw-item:hover { transform: translateY(-3px) rotate(0deg); }
+.tpw-item { overflow: hidden; display: flex; flex-direction: column; }
+.tpw-img-wrap { position: relative; }
 .tpw-img-btn {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  border: none;
-  padding: 0;
-  background: rgba(2, 6, 23, 0.5);
-  cursor: zoom-in;
-  overflow: hidden;
-  border-radius: 10px;
+  position: relative; width: 100%; aspect-ratio: 4 / 3; border: none; padding: 0;
+  background: rgba(2, 6, 23, 0.5); cursor: zoom-in; overflow: hidden; border-radius: 10px;
 }
-
-.tpw-img-btn img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: transform 0.3s ease;
+.tpw-img-btn img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.3s ease; }
+.tpw-img-btn:hover img { transform: scale(1.04); }
+.tpw-fav-btn {
+  position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(8, 11, 24, 0.68);
+  color: rgba(255, 255, 255, 0.78); font-size: 0.82rem; cursor: pointer; display: grid; place-items: center;
 }
-
-.tpw-img-btn:hover img {
-  transform: scale(1.04);
-}
-
+.tpw-fav-btn.is-fav { color: #fbbf24; border-color: rgba(251, 191, 36, 0.55); }
 .tpw-city-chip {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(8, 11, 24, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  font-size: 0.72rem;
-  color: #fff;
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(8, 11, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.18); font-size: 0.72rem; color: #fff;
 }
-
-.tpw-caption {
-  padding: 9px 10px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.tpw-meta-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
+.tpw-caption { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
 .tpw-place-tag {
-  background: transparent;
-  border: none;
-  padding: 0;
-  color: var(--text-strong);
-  font-weight: 600;
-  font-size: 0.84rem;
-  text-align: left;
-  cursor: pointer;
+  background: transparent; border: none; padding: 0; color: var(--text-strong);
+  font-weight: 600; font-size: 0.84rem; text-align: left; cursor: pointer;
 }
-
-.tpw-place-tag:hover {
-  color: var(--accent-pink);
-}
-
-.tpw-meta-line time {
-  font-size: 0.72rem;
-  color: var(--text-dim);
-}
-
+.tpw-place-tag:hover { color: var(--accent-pink); }
+.tpw-meta-line time, .tpw-author, .tpw-city-header span { font-size: 0.72rem; color: var(--text-dim); }
 .tpw-text {
-  margin: 0;
-  font-size: 0.78rem;
-  color: var(--text-normal);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  margin: 0; font-size: 0.78rem; color: var(--text-normal);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-
-.tpw-author {
-  font-size: 0.7rem;
-  color: var(--text-dim);
-}
-
-.tpw-city-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.tpw-city-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.tpw-city-header span {
-  font-size: 0.76rem;
-  color: var(--text-dim);
-}
-
+.tpw-city-header { margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
 .tpw-empty {
-  padding: 18px;
-  border-radius: 14px;
-  border: 1px dashed rgba(255, 255, 255, 0.16);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.84rem;
-  color: var(--text-dim);
+  padding: 18px; border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.16);
+  text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  font-size: 0.84rem; color: var(--text-dim);
 }
-
-.tpw-placeholder-list {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
-.tpw-placeholder-chip {
-  padding: 6px 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.tpw-placeholder-chip span {
-  color: var(--text-dim);
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .tpw-grid {
-    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
-  }
-}
+.tpw-placeholder-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.tpw-placeholder-chip { padding: 6px 12px; display: inline-flex; align-items: center; gap: 8px; font-size: 0.78rem; cursor: pointer; }
+.tpw-placeholder-chip span { color: var(--text-dim); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>
