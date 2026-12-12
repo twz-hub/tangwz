@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV6,
+  buildHubSearchV7,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -294,8 +294,8 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const searchV6State = computed(() =>
-  buildHubSearchV6(searchEntries.value, effectiveSearchInput.value, {
+const searchV7State = computed(() =>
+  buildHubSearchV7(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
@@ -305,10 +305,11 @@ const searchV6State = computed(() =>
   }),
 )
 
-const usedFuzzySearch = computed(() => searchV6State.value.usedFuzzy)
+const usedFuzzySearch = computed(() => searchV7State.value.usedFuzzy)
+const querySuggestion = computed(() => searchV7State.value.suggestion)
 
 const filteredEntries = computed(() =>
-  sortHubSearchEntries(searchV6State.value.results, sortMode.value, effectiveSearchInput.value),
+  sortHubSearchEntries(searchV7State.value.results, sortMode.value, effectiveSearchInput.value),
 )
 
 const showSearchPanel = computed(
@@ -575,6 +576,14 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
           匹配 {{ filteredEntries.length }} 项
         </span>
+        <button
+          v-if="querySuggestion"
+          type="button"
+          class="hub-shortcut-tab"
+          @click="applyQuickQuery(querySuggestion.suggestion)"
+        >
+          你是不是想找：{{ querySuggestion.matchedToken }}
+        </button>
       </div>
     </div>
 

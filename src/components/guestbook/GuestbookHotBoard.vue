@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV6,
+  buildGuestbookHotV7,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV6 = computed(() =>
-  buildGuestbookHotV6(props.messages, {
+const hotV7 = computed(() =>
+  buildGuestbookHotV7(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -175,6 +175,8 @@ const hotV6 = computed(() =>
     nowMs: props.nowMs,
     limit: props.limit ?? 5,
     momentumLimit: 3,
+    resonanceLimit: 3,
+    quietGemLimit: 3,
   }),
 )
 
@@ -372,13 +374,13 @@ onUnmounted(() => {
       </div>
       <div class="gb-pulse-item">
         <span class="gb-pulse-label">榜单多样性</span>
-        <strong class="gb-pulse-value">{{ hotV6.diversityRatioPct }}%</strong>
+        <strong class="gb-pulse-value">{{ hotV7.diversityRatioPct }}%</strong>
       </div>
     </div>
 
     <!-- v6 飙升动能榜 (Momentum Strip) -->
     <div
-      v-if="hotV6.momentumTop.length > 0"
+      v-if="hotV7.momentumTop.length > 0"
       class="gb-hot-toolbar gb-hot-subbar"
       role="region"
       aria-label="近期飙升动能"
@@ -386,7 +388,7 @@ onUnmounted(() => {
       <div class="gb-hot-group">
         <span class="gb-hot-label">飙升动能</span>
         <button
-          v-for="item in hotV6.momentumTop"
+          v-for="item in hotV7.momentumTop"
           :key="item.message.id"
           type="button"
           class="gb-hot-chip"
@@ -508,6 +510,24 @@ onUnmounted(() => {
           >
             <span>{{ item.topic }}</span>
             <span class="gb-topic-count">×{{ item.count }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV7.quietGems.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">
+          七期遗珠发现 · {{ hotV7.communityHealthLabel }}（共鸣均分 {{ hotV7.avgResonanceScore }}）
+        </span>
+        <div class="gb-hot-chips" role="group" aria-label="遗珠发现">
+          <button
+            v-for="gem in hotV7.quietGems"
+            :key="`gem-${gem.message.id}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`点击定位 @${gem.message.nickname || '匿名'} · ${gem.gemReason}`"
+            @click="selectPreviewItem(gem.message)"
+          >
+            <span>@{{ gem.message.nickname || '匿名' }}</span>
+            <span class="gb-topic-count">{{ gem.gemReason }}</span>
           </button>
         </div>
       </div>

@@ -948,4 +948,206 @@ export function buildGuestbookHotV6<T extends GuestbookMessageLike>(
   }
 }
 
+export interface HotResonanceItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  resonanceScore: number
+  uniqueRepliers: number
+  emojiVariety: number
+  replyCount: number
+  reactionCount: number
+  resonanceLabel: string
+}
+
+export interface RankHotResonanceOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  limit?: number
+}
+
+function resolveRepliesList(
+  repliesByParent: RankHotGuestbookOptions['repliesByParent'],
+  messageId: number,
+): readonly GuestbookMessageLike[] {
+  if (!repliesByParent) return []
+  if (typeof (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get === 'function') {
+    return (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get(messageId) ?? []
+  }
+  return (repliesByParent as Readonly<Record<number, readonly GuestbookMessageLike[]>>)[messageId] ?? []
+}
+
+export function rankHotResonance<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: RankHotResonanceOptions = {},
+): HotResonanceItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const scored: Omit<HotResonanceItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const replies = resolveRepliesList(options.repliesByParent, msg.id)
+    const replyCount = replies.length
+    const uniqueRepliers = new Set(
+      replies.map((r) => r.nickname.trim() || '匿名'),
+    ).size
+    const reactionEntries = options.reactions?.[String(msg.id)]
+    const emojiVariety = reactionEntries
+      ? Object.values(reactionEntries).filter((v) => v && typeof v.count === 'number' && v.count > 0).length
+      : 0
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const resonanceScore =
+      Math.round((uniqueRepliers * 14 + replyCount * 6 + emojiVariety * 8 + reactionCount * 2) * 10) / 10
+
+    if (resonanceScore <= 0) continue
+
+    const resonanceLabel =
+      resonanceScore >= 40 ? '🌊 强共鸣' : resonanceScore >= 16 ? '💫 有回响' : '🌱 初萌芽'
+
+    scored.push({
+      message: msg,
+      resonanceScore,
+      uniqueRepliers,
+      emojiVariety,
+      replyCount,
+      reactionCount,
+      resonanceLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.resonanceScore - a.resonanceScore ||
+        b.uniqueRepliers - a.uniqueRepliers ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export interface QuietGemItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  gemScore: number
+  contentLength: number
+  gemReason: string
+}
+
+export interface DiscoverQuietGemsOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  excludeIds?: Iterable<number>
+  minLength?: number
+  limit?: number
+}
+
+export function discoverQuietGems<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: DiscoverQuietGemsOptions = {},
+): QuietGemItem<T>[] {
+  const limit = options.limit ?? 3
+  if (limit <= 0 || messages.length === 0) return []
+  const minLength = Math.max(1, options.minLength ?? 16)
+  const excluded = new Set(options.excludeIds ?? [])
+
+  const gems: QuietGemItem<T>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    if (excluded.has(msg.id)) continue
+    const cleanLen = msg.content.replace(/\s+/g, ' ').trim().length
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const replyCount = resolveReplyCount(options.repliesByParent, msg.id)
+    if (cleanLen < minLength && reactionCount === 0 && replyCount === 0) continue
+
+    const lengthBonus = Math.min(30, Math.floor(cleanLen / 4))
+    const gemScore = lengthBonus + reactionCount * 5 + replyCount * 7
+    const gemReason =
+      replyCount > 0
+        ? '💬 有深度对话'
+        : reactionCount > 0
+          ? '✨ 有人点赞共鸣'
+          : '📝 走心长留言'
+
+    gems.push({
+      message: msg,
+      gemScore,
+      contentLength: cleanLen,
+      gemReason,
+    })
+  }
+
+  return gems
+    .sort(
+      (a, b) =>
+        b.gemScore - a.gemScore ||
+        b.contentLength - a.contentLength ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+}
+
+export interface GuestbookHotV7Options extends GuestbookHotV6Options {
+  resonanceLimit?: number
+  quietGemLimit?: number
+  minGemLength?: number
+}
+
+export interface GuestbookHotV7Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV6Result<T> {
+  resonanceTop: HotResonanceItem<T>[]
+  quietGems: QuietGemItem<T>[]
+  avgResonanceScore: number
+  communityHealthLabel: string
+}
+
+export function buildGuestbookHotV7<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV7Options = {},
+): GuestbookHotV7Result<T> {
+  const v6 = buildGuestbookHotV6(messages, options)
+  const resonanceLimit = options.resonanceLimit ?? 3
+  const quietGemLimit = options.quietGemLimit ?? 3
+
+  const resonanceTop = rankHotResonance(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    limit: resonanceLimit,
+  })
+
+  const excludeIds = new Set(v6.hotTop.map((it) => it.message.id))
+  const quietGems = discoverQuietGems(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    excludeIds,
+    minLength: options.minGemLength ?? 16,
+    limit: quietGemLimit,
+  })
+
+  const avgResonanceScore =
+    resonanceTop.length > 0
+      ? Math.round(
+          (resonanceTop.reduce((sum, item) => sum + item.resonanceScore, 0) / resonanceTop.length) * 10,
+        ) / 10
+      : 0
+
+  const healthScore = v6.pulse.interactionRatePct * 0.6 + v6.diversityRatioPct * 0.4
+  const communityHealthLabel =
+    messages.length === 0
+      ? '🌙 静谧时刻'
+      : healthScore >= 65
+        ? '🔥 社区沸腾'
+        : healthScore >= 35
+          ? '✨ 互动活跃'
+          : '🌿 温和交流'
+
+  return {
+    ...v6,
+    resonanceTop,
+    quietGems,
+    avgResonanceScore,
+    communityHealthLabel,
+  }
+}
+
+
 

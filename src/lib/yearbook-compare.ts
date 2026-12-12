@@ -1102,3 +1102,112 @@ export function buildYearbookCompareV6(report: YearbookCompareReport): YearbookC
     streakSummary: `${streakPart} · ${coActivePart}`,
   }
 }
+
+export interface QuarterlyShiftSummary {
+  bestQuarterA: QuarterlyMomentumItem | null
+  bestQuarterB: QuarterlyMomentumItem | null
+  biggestGainQuarter: QuarterlyMomentumItem | null
+  biggestDropQuarter: QuarterlyMomentumItem | null
+}
+
+export interface AuthorBalanceShift {
+  tangwzShareA: number
+  tangwzShareB: number
+  tangwzShareDelta: number
+  lixqShareA: number
+  lixqShareB: number
+  lixqShareDelta: number
+  balanceDelta: number
+  balanceTrend: 'more-balanced' | 'less-balanced' | 'steady'
+}
+
+export interface YearbookCompareV7Summary {
+  quarterlyShift: QuarterlyShiftSummary
+  authorShift: AuthorBalanceShift
+  echoDensityRate: number
+  v7Headline: string
+}
+
+export function computeQuarterlyShift(
+  quarterlyMomentum: readonly QuarterlyMomentumItem[],
+): QuarterlyShiftSummary {
+  let bestQuarterA: QuarterlyMomentumItem | null = null
+  let bestQuarterB: QuarterlyMomentumItem | null = null
+  let biggestGainQuarter: QuarterlyMomentumItem | null = null
+  let biggestDropQuarter: QuarterlyMomentumItem | null = null
+
+  for (const q of quarterlyMomentum) {
+    if (q.momentumScoreA > 0 && (!bestQuarterA || q.momentumScoreA > bestQuarterA.momentumScoreA)) {
+      bestQuarterA = q
+    }
+    if (q.momentumScoreB > 0 && (!bestQuarterB || q.momentumScoreB > bestQuarterB.momentumScoreB)) {
+      bestQuarterB = q
+    }
+    if (q.deltaScore > 0 && (!biggestGainQuarter || q.deltaScore > biggestGainQuarter.deltaScore)) {
+      biggestGainQuarter = q
+    }
+    if (q.deltaScore < 0 && (!biggestDropQuarter || q.deltaScore < biggestDropQuarter.deltaScore)) {
+      biggestDropQuarter = q
+    }
+  }
+
+  return {
+    bestQuarterA,
+    bestQuarterB,
+    biggestGainQuarter,
+    biggestDropQuarter,
+  }
+}
+
+export function computeAuthorBalanceShift(report: YearbookCompareReport): AuthorBalanceShift {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const totalA = Math.max(0, report.byAuthor.tangwz.a) + Math.max(0, report.byAuthor.lixq.a)
+  const totalB = Math.max(0, report.byAuthor.tangwz.b) + Math.max(0, report.byAuthor.lixq.b)
+
+  const tangwzShareA = totalA > 0 ? round1((report.byAuthor.tangwz.a / totalA) * 100) : 0
+  const tangwzShareB = totalB > 0 ? round1((report.byAuthor.tangwz.b / totalB) * 100) : 0
+  const lixqShareA = totalA > 0 ? round1((report.byAuthor.lixq.a / totalA) * 100) : 0
+  const lixqShareB = totalB > 0 ? round1((report.byAuthor.lixq.b / totalB) * 100) : 0
+
+  const balanceDelta = report.synergy.balanceScoreA - report.synergy.balanceScoreB
+  const balanceTrend: AuthorBalanceShift['balanceTrend'] =
+    balanceDelta > 0 ? 'more-balanced' : balanceDelta < 0 ? 'less-balanced' : 'steady'
+
+  return {
+    tangwzShareA,
+    tangwzShareB,
+    tangwzShareDelta: round1(tangwzShareA - tangwzShareB),
+    lixqShareA,
+    lixqShareB,
+    lixqShareDelta: round1(lixqShareA - lixqShareB),
+    balanceDelta,
+    balanceTrend,
+  }
+}
+
+export function buildYearbookCompareV7(report: YearbookCompareReport): YearbookCompareV7Summary {
+  const quarterlyShift = computeQuarterlyShift(report.quarterlyMomentum)
+  const authorShift = computeAuthorBalanceShift(report)
+  const echoDensityRate =
+    report.statsA.entries > 0
+      ? Math.round((report.sameDayEchoes.length / report.statsA.entries) * 1000) / 10
+      : 0
+
+  const qPart = quarterlyShift.bestQuarterA
+    ? `高光季度 ${quarterlyShift.bestQuarterA.quarter}`
+    : '暂无季度峰值'
+  const balancePart =
+    authorShift.balanceTrend === 'more-balanced'
+      ? `共创均衡度 +${authorShift.balanceDelta}%`
+      : authorShift.balanceTrend === 'less-balanced'
+        ? `共创均衡度 ${authorShift.balanceDelta}%`
+        : '共创均衡度持平'
+  const echoPart = `同日回响率 ${echoDensityRate}%`
+
+  return {
+    quarterlyShift,
+    authorShift,
+    echoDensityRate,
+    v7Headline: `${qPart} · ${balancePart} · ${echoPart}`,
+  }
+}

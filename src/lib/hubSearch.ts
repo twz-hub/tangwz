@@ -1373,3 +1373,101 @@ export function buildHubSearchV6(
     querySummary,
   }
 }
+
+export interface HubSearchSuggestion {
+  suggestion: string
+  matchedToken: string
+  score: number
+}
+
+export interface HubSearchKindCounts {
+  all: number
+  route: number
+  post: number
+  action: number
+}
+
+export interface HubSearchV7Result extends HubSearchV6Result {
+  suggestion: HubSearchSuggestion | null
+  kindCounts: HubSearchKindCounts
+}
+
+export function suggestHubQueryCorrection(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  threshold = 35,
+): HubSearchSuggestion | null {
+  const parsed = parseHubSearchQuery(rawQuery)
+  const clean = parsed.cleanQuery.trim()
+  if (!clean || clean.length < 2) return null
+
+  let bestToken = ''
+  let bestScore = 0
+  const seen = new Set<string>()
+
+  for (const entry of entries) {
+    const candidates = [
+      entry.title,
+      ...(entry.keywords ?? []),
+      ...(entry.tags ?? []),
+    ]
+    for (const rawCandidate of candidates) {
+      const candidate = rawCandidate.trim()
+      if (!candidate) continue
+      const lower = candidate.toLowerCase()
+      if (seen.has(lower) || lower === clean.toLowerCase()) continue
+      seen.add(lower)
+
+      const score = scoreHubFuzzyMatch(clean, candidate)
+      if (score >= threshold && score > bestScore) {
+        bestScore = score
+        bestToken = candidate
+      }
+    }
+  }
+
+  if (!bestToken) return null
+
+  const prefixTokens = rawQuery
+    .trim()
+    .split(/\s+/)
+    .filter((t) => /^(type:|#|@|cat:|-)/i.test(t))
+  const suggestion = prefixTokens.length > 0
+    ? `${prefixTokens.join(' ')} ${bestToken}`
+    : bestToken
+
+  return {
+    suggestion,
+    matchedToken: bestToken,
+    score: Math.round(bestScore),
+  }
+}
+
+export function buildHubSearchV7(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV6Options = {},
+): HubSearchV7Result {
+  const v6 = buildHubSearchV6(entries, rawQuery, options)
+  const kindCounts: HubSearchKindCounts = {
+    all: v6.results.length,
+    route: 0,
+    post: 0,
+    action: 0,
+  }
+  for (const item of v6.results) {
+    kindCounts[item.kind]++
+  }
+
+  const shouldSuggest = v6.querySummary.cleanQuery.length >= 2
+    && (v6.usedFuzzy || v6.results.length === 0)
+  const suggestion = shouldSuggest
+    ? suggestHubQueryCorrection(entries, rawQuery)
+    : null
+
+  return {
+    ...v6,
+    suggestion,
+    kindCounts,
+  }
+}

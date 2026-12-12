@@ -974,3 +974,160 @@ export function buildTravelBudgetV6Summary(
     currencyExposure,
   }
 }
+
+export type CategoryRiskLevel = 'ok' | 'warning' | 'over'
+
+export interface CategoryVarianceItem {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  varianceCny: number
+  variancePct: number
+  capCny: number | null
+  capUsagePct: number | null
+  riskLevel: CategoryRiskLevel
+}
+
+export interface BudgetHealthResult {
+  score: number
+  grade: 'A' | 'B' | 'C' | 'D'
+  pacingStatus: 'under' | 'on_track' | 'over'
+  usagePct: number
+  progressPct: number
+  headline: string
+}
+
+export interface TravelBudgetV7Summary {
+  v6: TravelBudgetV6Summary
+  categoryVariance: CategoryVarianceItem[]
+  health: BudgetHealthResult
+  alertCount: number
+}
+
+export function analyzeCategoryVariance(
+  items: readonly BudgetItem[],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): CategoryVarianceItem[] {
+  const map = new Map<BudgetCategory, { est: number; act: number; active: number }>()
+  for (const cat of BUDGET_CATEGORIES) {
+    map.set(cat, { est: 0, act: 0, active: 0 })
+  }
+  for (const it of items) {
+    const bucket = map.get(it.category) ?? map.get('其他')!
+    bucket.est = roundMoney(bucket.est + getItemEstimatedCny(it))
+    bucket.act = roundMoney(bucket.act + getItemActualCny(it))
+    bucket.active = roundMoney(bucket.active + getItemActiveCny(it))
+  }
+
+  const rows: CategoryVarianceItem[] = []
+  for (const cat of BUDGET_CATEGORIES) {
+    const stat = map.get(cat)!
+    if (stat.est === 0 && stat.act === 0 && stat.active === 0) continue
+    const varianceCny = stat.act > 0 ? roundMoney(stat.act - stat.est) : 0
+    const variancePct =
+      stat.est > 0 && stat.act > 0 ? Math.round(((stat.act - stat.est) / stat.est) * 100) : 0
+    const rawCap = categoryCaps?.[cat]
+    const capCny = typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0 ? roundMoney(rawCap) : null
+    const capUsagePct = capCny !== null ? Math.round((stat.active / capCny) * 100) : null
+
+    let riskLevel: CategoryRiskLevel = 'ok'
+    if ((capCny !== null && stat.active > capCny) || (stat.est > 0 && stat.act > stat.est * 1.15)) {
+      riskLevel = 'over'
+    } else if ((capUsagePct !== null && capUsagePct >= 80) || varianceCny > 0) {
+      riskLevel = 'warning'
+    }
+
+    rows.push({
+      category: cat,
+      estimatedCny: stat.est,
+      actualCny: stat.act,
+      activeCny: stat.active,
+      varianceCny,
+      variancePct,
+      capCny,
+      capUsagePct,
+      riskLevel,
+    })
+  }
+  return rows
+}
+
+export function computeBudgetHealthScore(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): BudgetHealthResult {
+  const safeTarget = targetBudget > 0 ? roundMoney(targetBudget) : 0
+  const safeDays = Math.max(1, Math.floor(tripDays || 1))
+  const safeElapsed = Math.min(safeDays, Math.max(0, Math.floor(elapsedDays || 0)))
+  const totalActive = roundMoney(items.reduce((sum, it) => sum + getItemActiveCny(it), 0))
+
+  const usagePct = safeTarget > 0 ? Math.round((totalActive / safeTarget) * 100) : 0
+  const progressPct = Math.round((safeElapsed / safeDays) * 100)
+
+  let score = 100
+  if (safeTarget > 0 && totalActive > safeTarget) {
+    const overPct = ((totalActive - safeTarget) / safeTarget) * 100
+    score -= Math.min(50, Math.round(overPct * 1.2))
+  } else if (safeTarget > 0 && safeElapsed > 0 && usagePct > progressPct + 15) {
+    score -= Math.min(25, Math.round((usagePct - progressPct) * 0.6))
+  }
+
+  const varianceRows = analyzeCategoryVariance(items, categoryCaps)
+  const overCats = varianceRows.filter((r) => r.riskLevel === 'over').length
+  const warnCats = varianceRows.filter((r) => r.riskLevel === 'warning').length
+  score -= overCats * 12 + warnCats * 5
+  score = Math.max(0, Math.min(100, score))
+
+  const grade: 'A' | 'B' | 'C' | 'D' =
+    score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : 'D'
+
+  const pacingStatus: 'under' | 'on_track' | 'over' =
+    safeTarget > 0 && totalActive > safeTarget
+      ? 'over'
+      : safeElapsed > 0 && usagePct > progressPct + 15
+        ? 'over'
+        : safeElapsed > 0 && usagePct + 10 < progressPct
+          ? 'under'
+          : 'on_track'
+
+  const headline =
+    pacingStatus === 'over'
+      ? `预算节奏偏快（已用 ${usagePct}%），建议关注超支分类`
+      : pacingStatus === 'under'
+        ? `预算控制宽松（已用 ${usagePct}%），结余充足`
+        : `预算节奏健康（已用 ${usagePct}%）`
+
+  return {
+    score,
+    grade,
+    pacingStatus,
+    usagePct,
+    progressPct,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV7Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV7Summary {
+  const v6 = buildTravelBudgetV6Summary(items, targetBudget, tripDays, elapsedDays, authorNames)
+  const categoryVariance = analyzeCategoryVariance(items, categoryCaps)
+  const health = computeBudgetHealthScore(items, targetBudget, tripDays, elapsedDays, categoryCaps)
+  const alertCount = categoryVariance.filter((r) => r.riskLevel !== 'ok').length
+
+  return {
+    v6,
+    categoryVariance,
+    health,
+    alertCount,
+  }
+}

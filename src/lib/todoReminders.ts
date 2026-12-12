@@ -1095,3 +1095,153 @@ export function deferRemindersForFocusWindow(
   }
   return next
 }
+
+export type ReminderHealthGrade = 'excellent' | 'good' | 'attention' | 'critical'
+
+export interface TodoReminderV6Health {
+  score: number
+  grade: ReminderHealthGrade
+  gradeLabel: string
+  conflictCount: number
+  recurringStreakTotal: number
+  categoryBreakdown: Array<{ category: string; count: number }>
+  headline: string
+}
+
+export function buildTodoReminderV6Health(
+  model: ReminderCenterModel,
+  nowMs = Date.now(),
+  conflictGapMinutes = 30,
+): TodoReminderV6Health {
+  const conflicts = detectReminderScheduleConflicts(model.items, conflictGapMinutes)
+  const escalations = evaluateOverdueEscalations(model.items, nowMs)
+  const criticalCount = escalations.filter((e) => e.tier === 'critical').length
+  const warnCount = escalations.filter((e) => e.tier === 'warn').length
+  const recurringStreakTotal = model.items.reduce((sum, it) => sum + Math.max(0, it.streakCount), 0)
+
+  const catMap = new Map<string, number>()
+  for (const it of model.items) {
+    if (it.done) continue
+    const cat = it.category?.trim()
+    if (!cat) continue
+    catMap.set(cat, (catMap.get(cat) ?? 0) + 1)
+  }
+  const categoryBreakdown = Array.from(catMap.entries())
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
+
+  let score = 100
+  score -= model.summary.overdueCount * 8
+  score -= criticalCount * 12
+  score -= warnCount * 5
+  score -= conflicts.length * 6
+  score += Math.min(10, recurringStreakTotal * 2)
+  score = Math.max(0, Math.min(100, score))
+
+  let grade: ReminderHealthGrade = 'excellent'
+  let gradeLabel = '从容有序'
+  if (score < 50) {
+    grade = 'critical'
+    gradeLabel = '积压预警'
+  } else if (score < 75) {
+    grade = 'attention'
+    gradeLabel = '需要关注'
+  } else if (score < 90) {
+    grade = 'good'
+    gradeLabel = '状态良好'
+  }
+
+  const parts: string[] = [`健康度 ${score} (${gradeLabel})`]
+  if (conflicts.length > 0) parts.push(`时段冲突 ${conflicts.length} 处`)
+  if (recurringStreakTotal > 0) parts.push(`连击 ${recurringStreakTotal} 次`)
+
+  return {
+    score,
+    grade,
+    gradeLabel,
+    conflictCount: conflicts.length,
+    recurringStreakTotal,
+    categoryBreakdown,
+    headline: parts.join(' · '),
+  }
+}
+
+export interface FocusWindowPlan {
+  focusStartMs: number
+  focusEndMs: number
+  durationMinutes: number
+  selectedIds: number[]
+  deferredIds: number[]
+  summaryText: string
+}
+
+export function buildFocusWindowPlan(
+  model: ReminderCenterModel,
+  nowMs = Date.now(),
+  durationMinutes = 60,
+  maxFocusItems = 3,
+): FocusWindowPlan {
+  const clampedDuration = Math.max(15, Math.min(240, Math.round(durationMinutes)))
+  const focusStartMs = nowMs
+  const focusEndMs = nowMs + clampedDuration * 60_000
+  const maxItems = Math.max(1, Math.min(10, Math.round(maxFocusItems)))
+
+  const scheduledPending = model.items
+    .filter((it) => !it.done && it.dueMs !== null)
+    .sort((a, b) => b.urgencyScore - a.urgencyScore)
+
+  const selectedIds = scheduledPending.slice(0, maxItems).map((it) => it.id)
+  const deferredIds = scheduledPending.slice(maxItems).map((it) => it.id)
+
+  const endDate = new Date(focusEndMs)
+  const hh = String(endDate.getHours()).padStart(2, '0')
+  const mm = String(endDate.getMinutes()).padStart(2, '0')
+  const summaryText =
+    selectedIds.length === 0
+      ? '当前暂无可纳入专注窗口的排期提醒'
+      : `专注 ${clampedDuration} 分钟：锁定 ${selectedIds.length} 项，顺延 ${deferredIds.length} 项至 ${hh}:${mm} 后`
+
+  return {
+    focusStartMs,
+    focusEndMs,
+    durationMinutes: clampedDuration,
+    selectedIds,
+    deferredIds,
+    summaryText,
+  }
+}
+
+export function resolveScheduleConflictsWithSpacing(
+  reminders: TodoReminderMap,
+  items: EnrichedTodoReminderItem[],
+  nowMs = Date.now(),
+  minGapMinutes = 30,
+): TodoReminderMap {
+  const conflicts = detectReminderScheduleConflicts(items, minGapMinutes)
+  if (conflicts.length === 0) return { ...reminders }
+
+  const next: TodoReminderMap = { ...reminders }
+  const stepMs = Math.max(15, minGapMinutes) * 60_000
+  const itemById = new Map(items.map((it) => [it.id, it]))
+
+  for (const pair of conflicts) {
+    const itemA = itemById.get(pair.itemAId)
+    const itemB = itemById.get(pair.itemBId)
+    if (!itemA || !itemB || itemA.dueMs === null || itemB.dueMs === null) continue
+
+    const target = itemB.urgencyScore > itemA.urgencyScore ? itemA : itemB
+    const anchorMs = Math.max(nowMs, itemA.dueMs, itemB.dueMs)
+    const existing = next[String(target.id)]
+    if (!existing) continue
+
+    const shiftedMs = anchorMs + stepMs
+    next[String(target.id)] = {
+      ...existing,
+      dueAt: formatLocalDateTimeInput(new Date(shiftedMs)),
+      snoozedUntil: undefined,
+      notified: false,
+    }
+  }
+
+  return next
+}

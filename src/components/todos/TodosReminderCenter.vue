@@ -6,17 +6,21 @@ import {
   SMART_REMINDER_PRESETS,
   advanceRecurringReminderWithStreak,
   batchSnoozeOverdueReminders,
+  buildFocusWindowPlan,
   buildReminderCenterModel,
   buildReminderDailyDigest,
   buildRemindersIcsCalendar,
   buildTodoReminderV5Digest,
+  buildTodoReminderV6Health,
   computePresetDueAt,
   computeSnoozedDueAt,
+  deferRemindersForFocusWindow,
   detectReminderScheduleConflicts,
   evaluateOverdueEscalations,
   formatReminderBriefingMarkdown,
   isWithinQuietHours,
   rescheduleOverdueWithSpacing,
+  resolveScheduleConflictsWithSpacing,
   type EnrichedTodoReminderItem,
   type QuietHoursConfig,
   type ReminderBucket,
@@ -153,6 +157,10 @@ const v5Digest = computed(() =>
   buildTodoReminderV5Digest(allPendingScheduledModel.value, props.nowMs, quietHours.value),
 )
 
+const v6Health = computed(() =>
+  buildTodoReminderV6Health(allPendingScheduledModel.value, props.nowMs, 30),
+)
+
 function priorityLabel(p: TodoPriority): string {
   if (p === 'high') return '紧急'
   if (p === 'medium') return '重要'
@@ -284,6 +292,37 @@ function batchSpreadOverdue(): void {
   showFeedback(`已智能错峰顺延 ${overdueIds.length} 项逾期提醒`)
 }
 
+function applyFocusWindow(): void {
+  const plan = buildFocusWindowPlan(allPendingScheduledModel.value, props.nowMs, 60, 3)
+  if (plan.deferredIds.length === 0) {
+    showFeedback(plan.summaryText)
+    return
+  }
+  const updatedMap = deferRemindersForFocusWindow(props.reminders, plan.deferredIds, plan.focusEndMs, 15)
+  for (const id of plan.deferredIds) {
+    const cfg = updatedMap[String(id)]
+    if (cfg) emit('updateReminder', id, cfg)
+  }
+  showFeedback(plan.summaryText)
+}
+
+function resolveConflicts(): void {
+  if (scheduleConflicts.value.length === 0) return
+  const updatedMap = resolveScheduleConflictsWithSpacing(
+    props.reminders,
+    allPendingScheduledModel.value.items,
+    props.nowMs,
+    30,
+  )
+  for (const pair of scheduleConflicts.value) {
+    const cfgA = updatedMap[String(pair.itemAId)]
+    const cfgB = updatedMap[String(pair.itemBId)]
+    if (cfgA) emit('updateReminder', pair.itemAId, cfgA)
+    if (cfgB) emit('updateReminder', pair.itemBId, cfgB)
+  }
+  showFeedback(`已消解 ${scheduleConflicts.value.length} 处时段冲突`)
+}
+
 function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
   if (item.repeat === 'none') {
     emit('toggleTodo', item.id)
@@ -383,6 +422,9 @@ function sendTestNotification(): void {
         <span v-if="centerModel.summary.highPriorityPending > 0" class="rc-badge is-high">
           紧急待办 {{ centerModel.summary.highPriorityPending }}
         </span>
+        <span class="rc-badge glass-chip" :title="v6Health.headline">
+          健康度 {{ v6Health.score }} · {{ v6Health.gradeLabel }}
+        </span>
         <span class="rc-badge glass-chip">
           未设 {{ centerModel.summary.unscheduledCount }}
         </span>
@@ -445,16 +487,34 @@ function sendTestNotification(): void {
         </select>
       </div>
 
-      <div v-if="centerModel.summary.overdueCount > 0" class="rc-batch-bar">
-        <span class="rc-batch-label">一键顺延全部逾期：</span>
-        <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('1h')">
-          全部 +1h
+      <div v-if="centerModel.summary.overdueCount > 0 || scheduleConflicts.length > 0 || allPendingScheduledModel.summary.totalScheduled > 3" class="rc-batch-bar">
+        <template v-if="centerModel.summary.overdueCount > 0">
+          <span class="rc-batch-label">一键顺延全部逾期：</span>
+          <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('1h')">
+            全部 +1h
+          </button>
+          <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('tomorrow9am')">
+            全部顺延至明早 09:00
+          </button>
+          <button type="button" class="rc-snooze is-batch" @click="batchSpreadOverdue">
+            智能错峰顺延
+          </button>
+        </template>
+        <button
+          v-if="scheduleConflicts.length > 0"
+          type="button"
+          class="rc-snooze is-batch"
+          @click="resolveConflicts"
+        >
+          一键消解冲突
         </button>
-        <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('tomorrow9am')">
-          全部顺延至明早 09:00
-        </button>
-        <button type="button" class="rc-snooze is-batch" @click="batchSpreadOverdue">
-          智能错峰顺延
+        <button
+          v-if="allPendingScheduledModel.summary.totalScheduled > 3"
+          type="button"
+          class="rc-snooze is-batch"
+          @click="applyFocusWindow"
+        >
+          专注 1h (顺延其余)
         </button>
       </div>
     </div>

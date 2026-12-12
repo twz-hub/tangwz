@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   buildYearbookCompareReport,
   buildYearbookCompareV6,
+  buildYearbookCompareV7,
   exportYearbookCompareJson,
   formatCompareDeltaBadge,
   formatYearbookCompareMarkdown,
@@ -42,6 +43,7 @@ const report = computed(() =>
 )
 
 const v6Summary = computed(() => buildYearbookCompareV6(report.value))
+const v7Summary = computed(() => buildYearbookCompareV7(report.value))
 
 const sourceKeys: readonly YearbookSource[] = ['diary', 'daily', 'album', 'moment']
 
@@ -286,6 +288,11 @@ async function copyCompareJson(): Promise<void> {
             · 领跑 {{ report.milestoneDiff.topGrowthAxis.label }}({{ formatCompareDeltaBadge(report.milestoneDiff.topGrowthAxis.delta) }})
           </template>
         </small>
+      </div>
+      <div class="yb-cmp-v5-pill">
+        <span class="yb-cmp-v5-k">季度与均衡</span>
+        <strong class="yb-cmp-v5-v">{{ v7Summary.quarterlyShift.bestQuarterA?.quarter || '—' }}</strong>
+        <small>{{ v7Summary.v7Headline }}</small>
       </div>
     </div>
 

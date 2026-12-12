@@ -7,6 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
+  buildTravelBudgetV7Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -412,6 +413,16 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
+const v7Summary = computed(() =>
+  buildTravelBudgetV7Summary(
+    items.value,
+    targetBudget.value,
+    tripDays.value,
+    elapsedDays.value,
+    authorNames.value,
+    categoryCaps,
+  ),
+)
 </script>
 
 <template>
@@ -789,6 +800,12 @@ const currencyExposure = computed(() =>
 
       <!-- TAB 3: 分类预警与模板 -->
       <div v-else class="travel-budget-alerts-panel">
+        <div class="travel-budget-settlement-banner" style="margin-bottom: 12px">
+          <span class="travel-budget-settlement-label">
+            预算健康度 {{ v7Summary.health.grade }} ({{ v7Summary.health.score }}分)
+          </span>
+          <strong class="travel-budget-settlement-text">{{ v7Summary.health.headline }}</strong>
+        </div>
         <div v-if="optimizationSuggestions.length" class="travel-budget-templates">
           <h5>四期智能预算诊断与调优建议</h5>
           <div class="travel-budget-tpl-grid">
