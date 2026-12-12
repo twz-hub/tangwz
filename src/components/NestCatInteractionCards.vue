@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
     <template v-if="selectedCard && requestGuide">
       <p class="readiness" :id="`${id}-readiness`" data-cat-interaction-readiness>{{ requestGuide.readiness }}</p>
       <details :key="requestGuide.action" class="request-guide" data-cat-interaction-guide>
-        <summary>{{ requestGuide.label }} · 请求步骤与确认边界</summary>
+        <summary>{{ requestGuide.label }} · {{ requestGuide.canRequest ? '本面板可请求 · 不代表场景接受或完成' : '本面板暂不可请求 · 查看原因' }} · 请求步骤与确认边界</summary>
         <ol><li v-for="step in requestGuide.steps" :key="step">{{ step }}</li></ol>
         <p class="explanation" data-cat-interaction-explanation>{{ requestExplanation }}</p>
         <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>

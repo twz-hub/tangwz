@@ -119,6 +119,33 @@ function assertCleared(panel) {
   assert.ok(panel.choices().every(choice => choice.props['aria-pressed'] === false))
 }
 
+function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
+  const guide = cards.getCatInteractionRequestGuide(action, state)
+  const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-guide'))
+  assert.ok(details, 'selected guide is rendered from the real SFC')
+  const summary = details.children.find(node => node.type === 'summary')
+  const label = guide.canRequest
+    ? '本面板可请求 · 不代表场景接受或完成'
+    : '本面板暂不可请求 · 查看原因'
+  assert.equal(summary.text, `${guide.label} · ${label} · 请求步骤与确认边界`)
+  assert.equal(details.children[0], summary)
+  assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
+  assert.equal(summary.children.some(node => node.type === 'button'), false)
+  for (const element of [details, summary]) {
+    assert.ok(!Object.keys(element.props).some(key => key.startsWith('on')), 'native disclosure has no action handlers')
+  }
+  assert.equal(c.perform().props.disabled, !guide.canRequest, 'compact eligibility and button share the canonical guide')
+  assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')).text, guide.readiness)
+  const ordered = details.children.find(node => node.type === 'ol')
+  assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), guide.steps)
+  assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation')).text,
+    cards.getCatInteractionRequestExplanation(action))
+  assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt-relation')).text,
+    cards.getCatInteractionReceiptRelation(action, c.props.receipt))
+  assert.deepEqual(c.sideEffectCalls, [])
+  return { details, summary }
+}
+
 test('three immutable authored cards expose only pet/wand/yarn and reject non-ID values', () => {
   assert.deepEqual(cards.CAT_INTERACTION_CARDS.map(card => card.id), ['pet', 'wand', 'yarn'])
   assert.ok(Object.isFrozen(cards.CAT_INTERACTION_CARDS))
@@ -703,7 +730,7 @@ test('selected guide is a collapsed native disclosure with action-specific steps
     const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-guide'))
     assert.equal(details.type, 'details')
     assert.ok(!details.props.open, 'extra text is initially collapsed')
-    assert.equal(details.children.find(node => node.type === 'summary').text, `${card.label} · 请求步骤与确认边界`)
+    assertSelectedGuideSummary(c, card.id)
     const ordered = details.children.find(node => node.type === 'ol')
     assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), cards.getCatInteractionRequestGuide(card.id, eligiblePanel).steps)
     assert.ok(!Object.keys(details.props).some(key => key.startsWith('on')), 'disclosure needs no scripted action')
@@ -719,6 +746,128 @@ test('selected guide is a collapsed native disclosure with action-specific steps
   assert.match(c.text(), /同类/)
   assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
   assert.deepEqual(c.events, [])
+})
+
+test('selected summary tracks canonical eligibility through IME and recovery without altering steps or confirming receipts', async t => {
+  const c = panel({ receipt: null })
+  t.after(() => c.app.unmount())
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index)
+    const { details, summary } = assertSelectedGuideSummary(c, card.id)
+    assert.ok(!details.props.open, 'selected steps start collapsed')
+    // The renderer models an opened native details; no browser gesture is claimed.
+    details.props.open = true
+    for (const recover of ['onCompositionend', 'onFocusout']) {
+      c.section().props.onCompositionstart(keyEvent(''))
+      await vue.nextTick()
+      for (const receipt of [null, 'pet', 'wand', 'yarn']) {
+        c.props.receipt = receipt
+        await vue.nextTick()
+        const blocked = assertSelectedGuideSummary(c, card.id, { ...eligiblePanel, composing: true })
+        assert.equal(blocked.summary, summary, 'eligibility updates preserve native summary identity')
+        assert.equal(blocked.details, details)
+        assert.equal(details.props.open, true)
+        assert.match(c.text(), /输入法正在组合输入/)
+        c.perform().props.onClick(click())
+        assert.deepEqual(c.events, [], 'trusted click still cannot request during composition')
+      }
+      for (const guard of ['onKeydown', 'onKeyup']) {
+        for (const key of ['Enter', ' ', 'Escape']) {
+          const event = keyEvent(key, { target: summary })
+          c.section().props[guard](event)
+          assert.equal(event.prevented, true)
+          assert.equal(event.stopped, true)
+        }
+      }
+      c.section().props[recover](keyEvent(''))
+      await vue.nextTick()
+      assert.equal(assertSelectedGuideSummary(c, card.id).summary, summary)
+      assert.deepEqual(c.events, [], 'recovered eligibility is not acceptance, completion or a request')
+    }
+  }
+})
+
+test('selected summary is removed by disabled visibility session and generation cleanup and never replays confirmation', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden', 'sessionToken', 'sceneGeneration']) {
+    for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+      const c = panel({ receipt: 'pet' })
+      t.after(() => c.app.unmount())
+      await c.select(index)
+      const { details } = assertSelectedGuideSummary(c, card.id)
+      details.props.open = true
+      const stale = c.perform().props.onClick
+      c.section().props.onCompositionstart(keyEvent(''))
+      await vue.nextTick()
+      assertSelectedGuideSummary(c, card.id, { ...eligiblePanel, composing: true })
+      if (transition === 'documentHidden') await c.visibility(true)
+      else {
+        c.props[transition] = transition === 'disabled' ? true
+          : transition === 'visible' ? false : c.props[transition] + 1
+        await vue.nextTick()
+      }
+      assertCleared(c)
+      stale(click())
+      assert.deepEqual(c.events, [])
+      if (transition === 'documentHidden') await c.visibility(false)
+      else if (transition === 'disabled' || transition === 'visible') {
+        c.props[transition] = transition === 'visible'
+        await vue.nextTick()
+      }
+      assertCleared(c)
+      stale(click())
+      assert.deepEqual(c.events, [], 'restored panel or identities cannot revive a cleared guide')
+      await c.select(index)
+      const recovered = assertSelectedGuideSummary(c, card.id)
+      assert.notEqual(recovered.details, details)
+      assert.ok(!recovered.details.props.open, 'fresh selection remounts collapsed instructions')
+      assert.deepEqual(c.events, [], 'reselection still needs a trusted second click')
+      const event = click(0)
+      c.perform().props.onClick(event)
+      await vue.nextTick()
+      assert.deepEqual(c.events, [['perform', event, card.id, c.props.sessionToken, c.props.sceneGeneration]])
+      assertCleared(c)
+      c.app.unmount()
+      assert.equal(c.listeners.size, 0)
+      stale(click())
+      assert.equal(c.events.length, 1)
+      assert.deepEqual(c.sideEffectCalls, [])
+    }
+  }
+})
+
+test('viewing selected summary preserves native keys and needs a trusted second click rather than eligibility or an old receipt', async t => {
+  const c = panel({ receipt: 'yarn' })
+  t.after(() => c.app.unmount())
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index, new TestMouseEvent('click'))
+    assertCleared(c)
+    await c.select(index)
+    const { details, summary } = assertSelectedGuideSummary(c, card.id)
+    details.props.open = true
+    for (const guard of ['onKeydown', 'onKeyup']) {
+      for (const key of ['Enter', ' ', 'ArrowDown', 'Tab', 'Escape']) {
+        const event = keyEvent(key, { target: summary })
+        c.section().props[guard](event)
+        assert.equal(event.prevented, false, 'native summary activation and navigation remain available')
+      }
+    }
+    assert.equal(c.events.length, index, 'selection and disclosure never dispatch')
+    const handler = c.perform().props.onClick
+    for (const event of [new TestMouseEvent('click'), new TestMouseEvent('pointerdown', { trusted: true })]) {
+      handler(event)
+      assertSelectedGuideSummary(c, card.id)
+      assert.equal(c.events.length, index)
+    }
+    const event = click()
+    handler(event)
+    handler(click())
+    await vue.nextTick()
+    assert.deepEqual(c.events.at(-1), ['perform', event, card.id, 7, 12])
+    assert.equal(c.events.length, index + 1, 'one explicit second click consumes the selection')
+    assertCleared(c)
+    assert.equal(c.props.receipt, 'yarn', 'request is not a new scene receipt')
+  }
+  assert.deepEqual(c.sideEffectCalls, [])
 })
 
 test('readiness follows composition and focus recovery without claiming scene acceptance or changing receipts', async t => {

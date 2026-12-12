@@ -94,9 +94,8 @@ onBeforeUnmount(() => {
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
           <h3>{{ badge.title }}</h3>
-          <p class="condition-summary">{{ badge.conditionSummary }}</p>
           <details class="conditions">
-            <summary>{{ badge.title }}：查看本机记录条件</summary>
+            <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }}</span></summary>
             <p>{{ badge.description }}</p>
             <p>{{ badge.requirement }}</p>
             <p>{{ badge.remainingSummary }}</p>
@@ -122,9 +121,8 @@ onBeforeUnmount(() => {
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>
-          <p class="condition-summary">{{ goal.conditionSummary }}</p>
           <details class="conditions">
-            <summary>{{ goal.title }}：查看完成条件</summary>
+            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }}</span></summary>
             <p>{{ goal.guidance }}</p>
             <p>{{ goal.requirement }}</p>
             <p>{{ goal.remainingSummary }}</p>

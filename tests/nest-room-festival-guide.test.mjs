@@ -1033,6 +1033,161 @@ test('motif disclosures cannot restore previews invalidated by props, document h
   } finally { component.unmount() }
 })
 
+function assertRenderedApplicationChecklist(component, current, proposed = current, disabled = false) {
+  const model = roomFestivalApplicationChecklist(current, proposed, disabled)
+  const details = component.find('data-room-festival-checklist')
+  assert.equal(details.type, 'details')
+  assert.match(details.props.class, /\bfestival-catalog\b/)
+  assert.match(details.props.class, /\bfestival-checklist\b/)
+  const summary = details.children[0]
+  assert.equal(summary.type, 'summary')
+  assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
+    `应用效果与条件 · 条件满足 ${model.conditions.filter(condition => condition.met).length}/${model.conditions.length}（不代表已应用）`)
+  const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
+  assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
+  assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))
+  const paragraphs = details.children.filter(value => value.type === 'p').map(textOf)
+  const motifs = entries => entries.length ? entries.map(item => `${item.motif}装饰`).join('、') : '无'
+  assert.equal(paragraphs[0].replace(/\s+/g, ' ').trim(), model.changed
+    ? `收起：${motifs(model.removed)}； 展示：${motifs(model.shown)}。`
+    : '当前与拟议主题相同；不执行主题变化。')
+  assert.equal(paragraphs[1], `保持不变：${model.unchanged.join('；')}。`)
+  assert.ok(component.all(details).every(value => !Object.keys(value.props).some(name => /^on/.test(name))),
+    'the application disclosure has no event handlers or apply controls')
+  return details
+}
+
+test('application disclosure is collapsed and read-only across all nine actual preview transitions', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    const component = renderedPanel({ selected: current.id })
+    try {
+      const initial = assertRenderedApplicationChecklist(component, current.id)
+      assert.equal(initial.props.open, undefined, 'no preview starts with a native collapsed disclosure')
+      initial.props.open = true // Simulate host-owned state; this is not browser activation coverage.
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      assert.deepEqual(component.events, [])
+      const choose = component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      choose(new TestMouseEvent())
+      await vue.nextTick()
+      assertRenderedApplicationChecklist(component, current.id)
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      choose(trustedClick())
+      await vue.nextTick()
+      const details = assertRenderedApplicationChecklist(component, current.id, candidate.id)
+      for (const open of [false, true, false]) {
+        details.props.open = open
+        await vue.nextTick()
+        assertRenderedApplicationChecklist(component, current.id, candidate.id)
+        assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`预览：${candidate.label}`))
+        assert.deepEqual(component.events, [], 'reading effects and conditions never applies a preview')
+      }
+      const apply = component.find('data-room-festival-apply')
+      assert.equal(apply.props.disabled, current.id === candidate.id)
+      apply.props.onClick(new TestMouseEvent())
+      assert.deepEqual(component.events, [])
+      apply.props.onClick(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, current.id === candidate.id ? [] : [candidate.id])
+      assertRenderedApplicationChecklist(component, current.id, current.id)
+      assert.match(textOf(component.find('data-room-festival-catalog')), new RegExp(`当前：${current.label}`),
+        'a select event does not apply the parent-controlled selection')
+    } finally { component.unmount() }
+  }
+})
+
+test('application disclosure remains readable without a preview while disabled and preserves native summary keys', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    const component = renderedPanel({ selected: current.id, disabled: true })
+    try {
+      const details = assertRenderedApplicationChecklist(component, current.id, current.id, true)
+      assert.equal(details.props.open, undefined)
+      const summary = details.children[0]
+      assert.equal(summary.props.tabindex, undefined, 'native summary remains focusable')
+      assert.equal(summary.props.disabled, undefined, 'disabled application does not disable reading')
+      for (const candidate of ROOM_FESTIVAL_GUIDE) {
+        component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick(trustedClick())
+        await vue.nextTick()
+        assertRenderedApplicationChecklist(component, current.id, current.id, true)
+        assert.equal(component.find('data-room-festival-apply'), undefined)
+      }
+      for (const name of ['onKeydown', 'onKeyup']) for (const value of ['Enter', ' ', 'ArrowDown']) {
+        const event = key(value, {
+          type: name === 'onKeydown' ? 'keydown' : 'keyup',
+          target: { closest: selectors => selectors.includes('summary') },
+        })
+        component.find('data-room-festivals').props[name](event)
+        assert.equal(event.prevented, false, 'summary keeps its native key default')
+      }
+      details.props.open = true
+      await vue.nextTick()
+      assertRenderedApplicationChecklist(component, current.id, current.id, true)
+      assert.deepEqual(component.events, [])
+    } finally { component.unmount() }
+  }
+  assert.match(descriptor.styles[0].content, /\.festival-catalog summary\s*\{[^}]*min-height:\s*44px/)
+  assert.match(descriptor.styles[0].content, /\.festival-catalog summary:focus-visible\s*\{[^}]*outline:/)
+})
+
+test('application disclosure cannot replay previews invalidated by props, IME, document hiding or unmount', async () => {
+  for (const invalidation of ['selected', 'disabled', 'visible', 'hidden', 'IME']) {
+    const component = renderedPanel({ selected: 'spring' })
+    const choose = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+    const composition = type => component.find('data-room-festivals').props[type]({ stopPropagation() {} })
+    try {
+      choose()
+      await vue.nextTick()
+      const details = assertRenderedApplicationChecklist(component, 'spring', 'winter')
+      details.props.open = true
+      const staleApply = component.find('data-room-festival-apply').props.onClick
+      if (invalidation === 'selected') component.update({ selected: 'none' })
+      if (invalidation === 'disabled') component.update({ disabled: true })
+      if (invalidation === 'visible') component.update({ visible: false })
+      if (invalidation === 'hidden') {
+        component.document.hidden = true
+        component.listeners.get('visibilitychange')()
+      }
+      if (invalidation === 'IME') composition('onCompositionstart')
+      staleApply(trustedClick())
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      if (invalidation === 'visible') assert.equal(component.find('data-room-festival-checklist'), undefined)
+      else assertRenderedApplicationChecklist(component, invalidation === 'selected' ? 'none' : 'spring',
+        invalidation === 'selected' ? 'none' : 'spring', invalidation === 'disabled')
+      component.update({ selected: 'spring', disabled: false, visible: true })
+      component.document.hidden = false
+      component.listeners.get('visibilitychange')()
+      if (invalidation === 'IME') composition('onCompositionend')
+      await vue.nextTick()
+      const restored = assertRenderedApplicationChecklist(component, 'spring')
+      if (invalidation === 'visible') assert.equal(restored.props.open, undefined, 'remounted disclosure starts collapsed')
+      for (const open of [true, false, true]) {
+        restored.props.open = open
+        staleApply(trustedClick())
+        await vue.nextTick()
+        assertRenderedApplicationChecklist(component, 'spring')
+        assert.equal(component.find('data-room-festival-apply'), undefined, 'reading after recovery cannot restore a preview')
+        assert.match(textOf(component.find('data-room-festival-preview')), /当前主题：春日/)
+        assert.deepEqual(component.events, [])
+      }
+      choose()
+      await vue.nextTick()
+      assertRenderedApplicationChecklist(component, 'spring', 'winter')
+      component.find('data-room-festival-apply').props.onClick(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, ['winter'], 'recovery still requires a fresh trusted two-step request')
+      choose()
+      await vue.nextTick()
+      const unmountedApply = component.find('data-room-festival-apply').props.onClick
+      component.unmount()
+      unmountedApply(trustedClick())
+      assert.equal(component.find('data-room-festival-checklist'), undefined)
+      assert.equal(component.listeners.size, 0)
+      assert.deepEqual(component.events, ['winter'])
+    } finally { component.unmount() }
+  }
+})
+
 test('template compiles, retains selected/select API, and stays text-only and side-effect free', () => {
   const compiledTemplate = compileTemplate({
     source: descriptor.template.content,

@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第三十一块 Nest（2026-12-13，本地工程验收完成）
+
+互动十三期只在所选卡片原summary复用canRequest展示面板资格，不表示场景接受/完成；节日十一期原应用效果清单改默认关闭details，从原conditions显示满足/总数，不表示已应用；成就十一期将同源条件摘要迁入原summary，关闭时仍可读且无重复行。三组件script/CSS、规范模型及父级操作未改；无新进度/schema/存储/网络/scene资源/路由或预算放宽。分项113/113、相邻57/57、独立审查113/113无已验证阻塞；最终串行`npm run check`退出0：Node1100/1100、Worker/Functions/Vue类型、生产构建、92资源完整性与原预算通过。证据`output/nest-thirtyfirst-performance/`。Ego/浏览器/实体设备待验，生产与保护TODO红线不变；严格3代理且无嵌套委派/fork skill。首轮check被重启中断不计通过，随后串行重跑通过；文档推前完成，全绿后单一提交与origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。
+
 ## 共享待办
 
 开始新一轮全站工作前先查看 [`TODO.md`](TODO.md)，完成事项后同步勾选并补充验证证据。生产迁移、数据写入、部署与 Cloudflare DNS/规则操作仍须取得明确授权。

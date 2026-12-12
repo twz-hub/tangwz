@@ -1,5 +1,14 @@
 # 小窝卡通化改造（分支预览，未部署）
 
+## 第三十一块互动十三期、节日十一期、成就十一期（2026-12-13，本地工程验收完成）
+
+- 所选互动卡的原请求步骤入口复用canRequest提示面板资格，允许请求不表示场景接受或完成；三卡、旧回执、可信二步和session/generation守卫不变。
+- 节日实际应用清单以原生details收起，summary从原conditions派生满足数/总数并注明不代表已应用，长效果和条件仍完整可读。沿用原festival-catalog触达和焦点样式，不新增CSS。
+- 成就已获/待完成的同源conditionSummary迁入原summary，保留关闭时可读条件并减少独立重复行；长说明、余下条件、六选四和分类/下一建议不变。
+- 分项113/113（互动36、节日43、成就34）、相邻57/57通过；证据`output/nest-thirtyfirst-performance/`。三组件script/CSS、规范模型及父级操作未改；renderer与模拟可信事件不是原生浏览器、布局、键盘或实体设备验收。独立只读审查无已验证阻塞且独立113/113；最终串行`npm run check`退出0，Node 1100/1100、Worker/Functions/Vue类型、构建、92资源缺失/孤儿0及原预算通过，日志`check-retry.log`；首次check被重启中断不计通过，保留原日志。
+- 构建测量`summary-final.json`：Pages routes 97/100、首包JS/CSS gzip 67,200/9,041 B、Nest静态闭包323,592/19,788 B、Nest chunk49,061 B、Three155,078 B；无精确parent重建基线，不作差值归因，gzip非线上/GPU/FPS。
+- Ego/浏览器/实体设备待验，不改视觉基线/容差；未部署或操作生产，无新增进度/schema/网络/存储/scene资源/路由或预算放宽。分项113/113、相邻57/57；严格3代理，无嵌套委派/fork skill，协调者完成成就。
+
 ## 模型与工程取舍
 
 2026-12-12 起，麦麦采用原型 `cat-prototype/build-cat-toon.js` 的大头、梨形坐姿、大三角耳、粗尾巴、暖白与浅灰斑的设计语言。当前模型在 `src/nest/build-cat.ts`，使用程序化低成本几何与三阶 Toon 材质，不再生成毛发丝、SDF 融合表面或下载预烘焙壳体。

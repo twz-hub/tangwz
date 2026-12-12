@@ -82,6 +82,15 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第三十一块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十三期：所选卡片请求步骤summary复用原canRequest显示面板资格，明确可请求不代表场景接受或完成；不可请求时可展开查看原因。聚焦36/36通过，含三卡、IME、隐藏/停用、session/generation失效及可信二步请求。
+- [x] 节日十一期：原应用效果与条件清单收为默认关闭details，summary复用同一conditions满足数/总数且明确不代表已应用；script/CSS、模型与二步应用不变。guide36+festivals7合计43/43通过，含九种主题转换及生命周期。
+- [x] 成就十一期：已获/待完成条件摘要合并进原summary入口，移除重复独立行；同一v1条件、六选四、分类/空态不变。wall20+guide14合计34/34通过，含256种状态与无效输入的真实SFC renderer结构验证。
+- [x] 分项113/113、相邻输入/指针/访客成就/面板57/57通过，证据`output/nest-thirtyfirst-performance/`；自定义renderer与模拟可信事件不代表浏览器原生验收。
+- [x] 独立只读审查无已验证阻塞，独立聚焦113/113；完整串行 `npm run check` 退出0：Node 1100/1100，无失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92项资源缺失/孤儿0和全部现有性能预算通过。构建仅有本机`%VITE_API_BASE%`未设置提示；首轮完整check重启中断、日志保留，随后独立串行重跑通过。检查日志`output/nest-thirtyfirst-performance/check-retry.log`，审查`independent-review.json`。
+- [x] 构建报告`output/nest-thirtyfirst-performance/summary-final.json`：Pages routes 97/100，首包JS/CSS gzip 67,200/9,041 B、Nest静态闭包323,592/19,788 B、Nest chunk49,061 B、Three155,078 B，均在现有预算内。无精确parent重建基线，不归因差值；Node gzip非线上传输/GPU/FPS指标。
+- [ ] Ego/浏览器/实体设备待验；无新增script/CSS/规范模型/父级setter/完成规则/预算/路由/资源/网络/存储/进度，保护TODO与生产红线不变。仓库文档推前完成，本地全绿后创建单一提交，origin/alt各推一次；推后仅外部STATUS记录SHA并停止等评审。
+
 ### 第三十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 成长十期：下一阶段summary复用原missingConditions数量，保留标题与全部完成空态，停用提示恢复后继续；聚焦41/41通过，含32种状态/无效快照/访问重置与只读展开。
 - [x] 天气十期：实际文字预演的应用清单summary从原conditions派生满足数/总数，不混用目录预演，明确不代表场景接受或已应用；聚焦46/46（renderer37、模型9）通过。

@@ -83,7 +83,7 @@ function mountWall(initial = empty(), storageAvailable = true) {
   return { app, state, available, findAll, text, click }
 }
 
-test('tenth-phase cards keep canonical summaries outside closed read-only descriptions across all v1 signals', async () => {
+test('eleventh-phase cards merge canonical summaries into closed read-only disclosure triggers across all v1 signals', async () => {
   const catalog = badges(empty())
   const wall = mountWall(empty(), false)
   try {
@@ -109,8 +109,17 @@ test('tenth-phase cards keep canonical summaries outside closed read-only descri
           assert.ok(card)
           const body = earned ? card.children.find(node => node.props.class === 'badge-copy') : card
           const directParagraphs = body.children.filter(node => node.type === 'p')
-          assert.deepEqual(directParagraphs.map(node => wall.text(node)), [entry.conditionSummary])
+          assert.deepEqual(directParagraphs, [])
           const details = wall.findAll('details', body)[0]
+          const trigger = details.children[0]
+          const summaries = wall.findAll('span', trigger).filter(node => node.props.class === 'condition-summary')
+          assert.equal(summaries.length, 1)
+          assert.equal(wall.text(summaries[0]), entry.conditionSummary)
+          assert.equal(summaries[0].parent, trigger)
+          assert.equal(trigger.props.onClick, undefined)
+          assert.equal(wall.findAll('button', trigger).length, 0)
+          assert.equal(wall.findAll('a', trigger).length, 0)
+          assert.equal(wall.findAll('input', trigger).length, 0)
           assert.equal(details.props.open, undefined)
           assert.equal(details.props.onToggle, undefined)
           assert.equal(details.children[0].type, 'summary')
@@ -309,7 +318,7 @@ test('section preserves native details, IME, Tab and Escape keyboard behavior', 
   }
 })
 
-test('earned and pending cards show compact shared condition summaries outside native details', async () => {
+test('earned and pending cards retain visible shared counts in native summary triggers through filters and reset', async () => {
   const state = [interact('cat'), interact('tea'), interact('curtain'), interact('fire'), { type: 'game-won', game: 'memory' }].reduce(apply, empty())
   const before = structuredClone(state)
   const wall = mountWall(state, false)
@@ -321,11 +330,12 @@ test('earned and pending cards show compact shared condition summaries outside n
     for (const snapshot of snapshots) {
       const card = cards.find(node => wall.text(node).includes(snapshot.title))
       assert.ok(card)
-      const paragraphs = wall.findAll('p', card)
-      const summary = paragraphs.find(node => node.props.class === 'condition-summary')
+      const summary = wall.findAll('span', card).find(node => node.props.class === 'condition-summary')
       assert.equal(wall.text(summary), snapshot.conditionSummary)
-      // Summary stays visible when the original native disclosure is closed.
-      assert.ok(card === summary.parent || summary.parent.props.class === 'badge-copy')
+      // Phrasing content in the native trigger stays visible while details is closed.
+      assert.equal(summary.parent.type, 'summary')
+      assert.equal(summary.parent.parent.type, 'details')
+      assert.equal(wall.findAll('p', card).filter(node => node.props.class === 'condition-summary').length, 0)
       const details = wall.findAll('details', card)
       assert.equal(details.length, 1)
       assert.equal(details[0].props.open, undefined)
@@ -377,7 +387,7 @@ test('rendered badge status and summaries use the same safe snapshot for invalid
       assert.equal(wall.findAll('li').length, snapshots.filter(snapshot => snapshot.unlocked).length)
       wall.click('待完成建议')
       await vue.nextTick()
-      const summaries = wall.findAll('p').filter(node => node.props.class === 'condition-summary').map(node => wall.text(node))
+      const summaries = wall.findAll('span').filter(node => node.props.class === 'condition-summary').map(node => wall.text(node))
       assert.deepEqual(summaries, snapshots.filter(snapshot => !snapshot.unlocked).map(snapshot => snapshot.conditionSummary))
       for (const snapshot of snapshots.filter(snapshot => !snapshot.unlocked)) {
         const details = wall.findAll('details').find(node => wall.text(node).startsWith(`${snapshot.title}：`))
