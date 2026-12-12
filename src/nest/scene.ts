@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
+import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
 import { applyCatMotion } from './cat-motion.ts'
@@ -87,9 +88,7 @@ export class NestScene {
   private house: ReturnType<typeof buildHouse>
   private courtyardFitPoints: THREE.Vector3[] = []
   private room: ReturnType<typeof buildRoom>
-  private bedsideWindow!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
-  private bedsideDayTexture!: THREE.CanvasTexture
-  private bedsideNightTexture!: THREE.CanvasTexture
+  private roomAtmosphere: RoomAtmosphere | undefined
   private decor: ReturnType<typeof buildRoomDecor>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
@@ -134,6 +133,7 @@ export class NestScene {
   private pendingInteraction: NestInteraction | null = null
   private catAttention = 0
   private catInteractionMood: 'calm' | 'curious' | 'affectionate' | 'playful' | null = null
+  private catFurnitureInteractions: NestInteraction[] = []
   private fovTarget = 68
   private shadowElapsed = 0
   private shadowsDirty = false
@@ -233,17 +233,10 @@ export class NestScene {
     const catQuality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
     this.house = buildHouse()
     this.room = buildRoom(catFactory, catQuality)
-    this.decor = buildRoomDecor()
-    const bedsideWindow = this.decor.group.getObjectByName('nest-bedside-window-landscape') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null
-    if (!bedsideWindow) throw new Error('NestScene: bedside window mesh missing — build-room-decor 与 scene 的命名不同步')
-    bedsideWindow.material.map?.dispose()
-    this.bedsideWindow = bedsideWindow
-    this.bedsideDayTexture = this.room.group.userData.bedsideMountainTexture
-    this.bedsideNightTexture = this.room.group.userData.bedsideMountainNightTexture
-    bedsideWindow.material.map = this.timeOfDay.isDay ? this.bedsideDayTexture : this.bedsideNightTexture
-    bedsideWindow.material.needsUpdate = true
+    this.decor = buildRoomDecor(this.room.bedsideLandscape)
     delete this.room.group.userData.bedsideMountainTexture
     delete this.room.group.userData.bedsideMountainNightTexture
+    delete this.room.group.userData.bedsideMountainPhases
     this.decor.roomWarm.shadow.autoUpdate = false
     this.room.group.add(this.decor.group)
     this.scene.add(this.house.group, this.room.group)
@@ -371,16 +364,56 @@ export class NestScene {
     this.scene.background = view === 'inside' && mode === 'walk'
       ? new THREE.Color(0xb6c5bf)
       : null
-    if (view === 'inside') this.key.color.setHex(0xffcda0)
-    // 窗帘打开时月光透进来，室内变亮；拉上时只有灯光，相对暗一些
-    const curtainFactor = this.curtainsOpen ? 1.25 : 0.85
-    this.hemi.intensity = (view === 'inside' ? 1.34 : 1.12) * curtainFactor
-    this.key.intensity = (view === 'inside' ? 1.32 : 2.02) * curtainFactor
-    this.fill.intensity = (view === 'inside' ? 0.72 : 0.98) * curtainFactor
-    // 室内顶部柔光只在室内打开，户外完全关掉以保持原有的明暗对比。
-    this.indoorTop.intensity = (view === 'inside' ? 2.6 : 0) * curtainFactor
+    this.clockDate = new Date()
+    this.timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
+    this.updateAtmosphere(this.clockDate, 0, true)
     this.resetView()
     this.refreshShadows()
+  }
+
+  /** Entry and frame rendering share the same visitor-local light/window targets. */
+  private updateAtmosphere(date: Date, dt: number, snap = false): void {
+    const atmosphere = this.roomAtmosphere = sampleRoomAtmosphere(date, this.roomAtmosphere)
+    const direct = snap || this.reducedMotion
+    const alpha = direct ? 1 : 1 - Math.exp(-3 * dt)
+    const intensity = (light: THREE.Light & { intensity: number }, target: number): void => {
+      light.intensity = direct || Math.abs(light.intensity - target) < 0.0005
+        ? target : THREE.MathUtils.lerp(light.intensity, target, alpha)
+    }
+    const color = (current: THREE.Color, target: THREE.Color): void => {
+      current.lerp(target, alpha)
+    }
+    const transmission = 1 - this.curtainProgress
+    if (this.view === 'inside') {
+      intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
+      intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
+      intensity(this.fill, atmosphere.fillIntensity + atmosphere.fillWindowIntensity * transmission)
+      intensity(this.indoorTop, atmosphere.topIntensity)
+      intensity(this.decor.roomWarm, atmosphere.warmIntensity)
+      color(this.hemi.color, atmosphere.ambientColor)
+      color(this.key.color, atmosphere.keyColor)
+      color(this.fill.color, atmosphere.fillColor)
+    } else {
+      const day = this.timeOfDay.daylight
+      intensity(this.hemi, 0.6 + day * 0.65)
+      intensity(this.key, 0.8 + day * 1.8)
+      intensity(this.fill, 0.5 + day * 0.5)
+      intensity(this.indoorTop, 0)
+      // Restore courtyard colors after leaving a timed indoor atmosphere.
+      this.hemi.color.setHex(0xd9e6e5)
+      this.fill.color.setHex(0xbfdce5)
+      this.key.color.setHex(day > 0.8 ? 0xfff4e3 : day > 0 ? 0xffcda0 : 0xc5daff)
+    }
+    const patch = this.decor.moonPatch.material as THREE.MeshBasicMaterial
+    patch.color.copy(atmosphere.patchColor)
+    patch.opacity = atmosphere.patchOpacity * transmission
+    const { windowBase, windowOverlay, windowPhaseMaps } = this.decor
+    const setMap = (material: THREE.MeshBasicMaterial, map: THREE.Texture): void => {
+      if (material.map !== map) { material.map = map; material.needsUpdate = true }
+    }
+    setMap(windowBase.material, windowPhaseMaps[atmosphere.phaseFrom])
+    setMap(windowOverlay.material, windowPhaseMaps[atmosphere.phaseTo])
+    windowOverlay.material.opacity = atmosphere.phaseMix
   }
 
   private refreshShadows(): void {
@@ -399,7 +432,9 @@ export class NestScene {
     this.walk.stop()
     if (this.mode === 'walk') {
       this.spot ??= this.view === 'far' ? 'garden' : 'entry'
-      this.walk.enter(this.spot)
+      const catTarget = this.spot === 'cat' && this.room.catHead
+        ? this.room.catHead.getWorldPosition(new THREE.Vector3()) : undefined
+      this.walk.enter(this.spot, catTarget)
       this.fovTarget = this.camera.fov
       this.controls.enableDamping = damping
       this.emitState()
@@ -719,7 +754,14 @@ activate(kind: NestInteraction): void {
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
     if (kind === 'tea') this.feedback = '茶还是温热的'
     if (kind === 'book') this.feedback = this.bookOpen ? `翻开《${getShelfBook(this.shelfBookId)?.title ?? '我们的日记'}》` : '把书轻轻合上'
-    if (kind === 'curtain') this.feedback = this.curtainsOpen ? '月光透进来了' : '留一室温柔的灯光'
+    if (kind === 'curtain') this.feedback = this.curtainsOpen ? '窗外的光透进来了' : '留一室温柔的灯光'
+    if (['tv', 'lamp', 'sofa', 'fire', 'yarn', 'art', 'tea', 'curtain', 'bed', 'plant'].includes(kind)) {
+      // Bounded FIFO: furniture events may arrive while a camera transition pauses
+      // the cat, but never retain an unbounded interaction history.
+      this.catFurnitureInteractions ??= []
+      if (this.catFurnitureInteractions.length >= 8) this.catFurnitureInteractions.shift()
+      this.catFurnitureInteractions.push(kind)
+    }
     this.interaction = { kind, revision: (this.interaction?.revision ?? 0) + 1 }
     this.feedbackTime = 2.8
     this.emitState()
@@ -730,6 +772,21 @@ activate(kind: NestInteraction): void {
     const mood = this.catInteractionMood
     this.catInteractionMood = null
     return mood
+  }
+
+  consumeCatFurnitureInteraction(): NestInteraction | null {
+    return this.catFurnitureInteractions?.shift() ?? null
+  }
+
+  canAnimateCat(): boolean {
+    return !this.disposed && !document.hidden && !this.reducedMotion
+      && this.view === 'inside' && this.phase === 'inside'
+      && !this.transition && !this.bookOpen
+  }
+
+  invalidateCatShadow(): void {
+    this.shadowsDirty = true
+    this.requestRender()
   }
 
   rotate(horizontal: number, vertical = 0): void {
@@ -1168,26 +1225,7 @@ activate(kind: NestInteraction): void {
     // 每帧一次小分配可接受：视觉回归靠覆写 Date 构造器冻结光照时段，这里不能用 Date.now() 绕过
     this.clockDate = new Date()
     const timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
-    const windowMap = timeOfDay.isDay ? this.bedsideDayTexture : this.bedsideNightTexture
-    if (windowMap && this.bedsideWindow.material.map !== windowMap) {
-      this.bedsideWindow.material.map = windowMap
-      this.bedsideWindow.material.needsUpdate = true
-    }
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
-    if (this.view === 'far') {
-      const brightness = 0.6 + timeOfDay.daylight * 0.65
-      this.hemi.intensity = approach(this.hemi.intensity, brightness, 2)
-      this.key.intensity = approach(this.key.intensity, 0.8 + timeOfDay.daylight * 1.8, 2)
-      this.fill.intensity = approach(this.fill.intensity, 0.5 + timeOfDay.daylight * 0.5, 2)
-      this.key.color.setHex(timeOfDay.daylight > 0.8 ? 0xfff4e3 : timeOfDay.daylight > 0 ? 0xffcda0 : 0xc5daff)
-    } else if (this.view === 'inside') {
-      // 拉帘的明暗联动：applyView 只在切换视图时算一次，屋内翻转 curtainsOpen 也要跟上
-      const curtainFactor = this.curtainsOpen ? 1.25 : 0.85
-      this.hemi.intensity = approach(this.hemi.intensity, 1.34 * curtainFactor, 3)
-      this.key.intensity = approach(this.key.intensity, 1.32 * curtainFactor, 3)
-      this.fill.intensity = approach(this.fill.intensity, 0.72 * curtainFactor, 3)
-      this.indoorTop.intensity = approach(this.indoorTop.intensity, 2.6 * curtainFactor, 3)
-    }
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
     })
@@ -1202,7 +1240,7 @@ activate(kind: NestInteraction): void {
     if (coverAngle !== cover.rotation.z || curtains !== this.curtainProgress) this.shadowsDirty = true
     cover.rotation.z = coverAngle
     this.curtainProgress = curtains
-    ;(this.decor.moonPatch.material as THREE.MeshBasicMaterial).opacity = 0.2 * (1 - curtains)
+    this.updateAtmosphere(this.clockDate, dt)
     this.decor.curtains.forEach((panel) => {
       const { openX, closedX, openScaleX, closedScaleX } = panel.userData
       panel.position.x = THREE.MathUtils.lerp(openX, closedX, curtains)
@@ -1386,8 +1424,8 @@ activate(kind: NestInteraction): void {
     })
     this.decor.tvMaps.forEach((texture) => textures.add(texture))
     this.decor.artworks.forEach(({ map }) => textures.add(map))
-    textures.add(this.bedsideDayTexture)
-    textures.add(this.bedsideNightTexture)
+    Object.values(this.decor.windowPhaseMaps).forEach((texture) => textures.add(texture))
+    this.catFurnitureInteractions.length = 0
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((material) => material.dispose())
     textures.forEach((texture) => texture.dispose())

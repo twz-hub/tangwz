@@ -9,6 +9,8 @@ import {
 } from './device-detection.ts'
 import { haloTexture, shadowBlobTexture } from './helpers.ts'
 import type { CatFactory, RoomCore } from './build-room.ts'
+import { CatNavigationController, type CatNavigationSample } from './cat-navigation.ts'
+import { applyCatLocomotion } from './cat-motion.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
@@ -16,6 +18,17 @@ import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
 
 // 每帧标记更新的临时向量，避免为每个锚点 new 一个 Vector3
 const markerWorld = new THREE.Vector3()
+const catShadowWorld = new THREE.Vector3()
+const catNavigationWorld = new THREE.Vector3()
+const catNavigationLocal = new THREE.Vector3()
+
+function updateCatContactShadow(room: RoomCore, shadow: THREE.Mesh): void {
+  room.cat.getWorldPosition(catShadowWorld)
+  const local = room.group.worldToLocal(catShadowWorld)
+  shadow.position.set(local.x, local.y - 0.012, local.z)
+  const height = Math.max(0.2, room.cat.scale.y)
+  shadow.scale.set(0.66 * (1 + (height - 1) * 0.35), 0.48 * (1 + (height - 1) * 0.2), 1)
+}
 
 /** 增强系统的可选启动参数。 */
 export interface EnhancedOptions {
@@ -103,7 +116,11 @@ export class EnhancedNestScene {
   private catMood: CatMood = 'calm'
   private catTimer = 0
   private catBlend = 0
+  private catAttention = 0
   private elapsed = 0
+  private readonly catNavigation = new CatNavigationController(20261212)
+  private catNavigationSample: CatNavigationSample = this.catNavigation.getSample()
+  private catNavigationPrevious = { x: NaN, y: NaN, z: NaN, yaw: NaN, pose: '' }
   private disposed = false
 
   constructor(
@@ -183,7 +200,19 @@ export class EnhancedNestScene {
     }
     const motion = !this.nest.isReducedMotion()
     if (motion) this.elapsed += dt
+    const navigationActive = typeof this.nest.canAnimateCat === 'function' && this.nest.canAnimateCat()
+    if (this.catNavigation && navigationActive) {
+      this.catNavigationSample = this.catNavigation.update(dt, {
+        active: true,
+        reducedMotion: !motion,
+        lowPerformance: this.presetName === 'low',
+        reaction: this.catAttention > 0,
+      })
+      this.applyCatNavigation()
+    }
     this.updateCat(motion ? dt : 0)
+    const catShadow = this.contactShadows?.find(shadow => shadow.name === 'nest-cat-contact-shadow')
+    if (catShadow) updateCatContactShadow(this.nest.getRoom(), catShadow)
     this.updateDust(motion ? dt : 0)
     this.updateMarkers(motion ? dt : 0)
   }
@@ -223,6 +252,24 @@ export class EnhancedNestScene {
     this.nest.dispose()
   }
 
+  private applyCatNavigation(): void {
+    const room = this.nest.getRoom()
+    const sample = this.catNavigationSample
+    room.group.localToWorld(catNavigationWorld.set(sample.position.x, sample.position.y, sample.position.z))
+    room.cat.parent?.worldToLocal(catNavigationLocal.copy(catNavigationWorld))
+    room.cat.position.copy(catNavigationLocal)
+    room.cat.rotation.y = sample.yaw - (room.cat.parent?.rotation.y ?? 0)
+    applyCatLocomotion(room, sample)
+    const changed = sample.position.x !== this.catNavigationPrevious.x
+      || sample.position.y !== this.catNavigationPrevious.y
+      || sample.position.z !== this.catNavigationPrevious.z
+      || sample.yaw !== this.catNavigationPrevious.yaw || sample.pose !== this.catNavigationPrevious.pose
+    if (changed) {
+      this.catNavigationPrevious = { x: sample.position.x, y: sample.position.y, z: sample.position.z, yaw: sample.yaw, pose: sample.pose }
+      this.nest.invalidateCatShadow()
+    }
+  }
+
   // ---- 配置应用 -------------------------------------------------------
 
   private refreshEffects(): void {
@@ -239,35 +286,27 @@ export class EnhancedNestScene {
 
   // ---- 接触阴影 -------------------------------------------------------
 
-  /** 在主要家具下方铺设柔和径向渐变，增强落地感。 */
+  /** Furniture already has base contact blobs; only the moving cat needs an accent. */
   private buildContactShadows(): void {
     const room = this.nest.getRoom()
     const texture = shadowBlobTexture()
     this.resources.trackTexture(texture)
-    const geometry = new THREE.PlaneGeometry(1, 1)
     const material = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
+      map: texture, color: 0x534c47, transparent: true, opacity: 0.3,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
     })
     this.resources.trackMaterial(material)
-
-    const spots: Array<[THREE.Object3D, number, number]> = [
-      [room.sofa, 2.9, 1.5],
-    ]
-    for (const [anchor, width, depth] of spots) {
-      const shadow = new THREE.Mesh(geometry, material)
-      shadow.rotation.x = -Math.PI / 2
-      shadow.position.copy(anchor.position)
-      shadow.position.y = 0.035
-      shadow.scale.set(width, depth, 1)
-      shadow.renderOrder = 1
-      shadow.userData.dynamic = true
-      anchor.parent?.add(shadow)
-      this.contactShadows.push(shadow)
-      this.resources.track(shadow)
-    }
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
+    shadow.name = 'nest-cat-contact-shadow'
+    shadow.rotation.x = -Math.PI / 2
+    shadow.scale.set(0.66, 0.48, 1)
+    shadow.renderOrder = 1
+    shadow.userData.dynamic = true
+    shadow.raycast = () => {}
+    room.group.add(shadow)
+    updateCatContactShadow(room, shadow)
+    this.contactShadows.push(shadow)
+    this.resources.track(shadow)
   }
 
   // ---- 尘埃粒子 -------------------------------------------------------

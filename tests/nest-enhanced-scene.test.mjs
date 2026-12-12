@@ -59,6 +59,7 @@ test('reduced motion consumes reactions without random enhanced poses or animati
     catBehavior: 'play', catTimer: 10, catBlend: 1,
     nest: {
       isReducedMotion: () => true,
+      canAnimateCat: () => false,
       consumeCatInteractionMood: () => { consumed++; return 'affectionate' },
       getRoom: () => { throw new Error('static mode must not apply an enhanced pose') },
     },

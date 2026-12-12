@@ -1,4 +1,6 @@
 import type { RoomCore } from './build-room.ts'
+import type { CatLocomotionRig } from './build-cat.ts'
+import type { CatNavigationSample } from './cat-navigation.ts'
 
 /** Animation pivots supplied by buildRoom/buildCat; no scene or renderer is required. */
 export type CatMotionRig = Pick<RoomCore,
@@ -64,4 +66,51 @@ export function applyCatMotion(
     ear.rotation.x = 0
     ear.rotation.z = ear.userData.baseRotationZ + side * (a * 0.035 + twitch * 0.07) + flick
   })
+}
+
+/** Rig-local overlay. Call once after applyCatMotion, before pet/furniture poses.
+ * Never changes root placement, orientation or scale. A frozen navigation sample
+ * reproduces the same pose, including mid-stride/mid-jump, without advancing time.
+ */
+export function applyCatLocomotion(
+  room: CatMotionRig & { catRig?: CatLocomotionRig }, sample: CatNavigationSample,
+): void {
+  const rig = room.catRig
+  if (!rig) return
+  const pawX = room.catPaw.rotation.x
+  const pawZ = room.catPaw.rotation.z
+  for (const part of [rig.torso, ...rig.forelegs, ...rig.hindlegs]) {
+    part.position.fromArray(part.userData.basePosition)
+    part.rotation.set(0, 0, 0)
+    part.scale.set(1, 1, 1)
+  }
+  const blend = Number.isFinite(sample.poseBlend) ? Math.max(0, Math.min(1, sample.poseBlend)) : 0
+  const walking = sample.pose === 'walk' ? blend : 0
+  const lying = sample.pose === 'lie' ? blend : 0
+  const stretching = sample.pose === 'stretch' ? Math.sin(blend * Math.PI / 2) : 0
+  const jumping = sample.pose === 'jump' ? blend : 0
+  const standing = Math.max(walking, jumping * 0.5)
+  rig.torso.scale.set(1 - standing * 0.12, 1 - standing * 0.22 - lying * 0.38, 1 + standing * 0.3 + lying * 0.1)
+  rig.torso.position.y += standing * 0.065 + stretching * 0.045
+  rig.torso.rotation.x = stretching * 0.18
+  room.catHead.position.y -= standing * 0.055 + lying * 0.18 + stretching * 0.03
+  room.catHead.rotation.x += sample.pose === 'window-look' ? -0.22 * blend : lying * 0.12
+  const phase = Number.isFinite(sample.gait) ? sample.gait : 0
+  rig.forelegs.forEach((leg, index) => {
+    const stride = Math.sin(phase + index * Math.PI) * walking
+    leg.position.z += standing * 0.075 + stride * 0.035 + stretching * 0.055
+    // Lift only the swing foot; the opposing diagonal remains planted.
+    leg.position.y += Math.max(0, stride) * 0.045
+    leg.rotation.x = -Math.max(0, stride) * 0.2 - jumping * 0.25 - lying * 0.5
+    // Rotating the paw forward raises its toe; keep the heel above the receiver.
+    leg.position.y += (jumping * 0.25 + lying * 0.5) * 0.07
+  })
+  rig.hindlegs.forEach((leg, index) => {
+    const stride = Math.sin(phase + (1 - index) * Math.PI) * walking
+    leg.position.z -= standing * 0.095 + stride * 0.03
+    leg.position.y += Math.max(0, stride) * 0.035
+    leg.scale.y = 1 - lying * 0.18
+  })
+  room.catPaw.rotation.x += pawX
+  room.catPaw.rotation.z += pawZ
 }

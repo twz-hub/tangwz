@@ -4,7 +4,15 @@ export type CatQuality = 'low' | 'medium' | 'high'
 export type CatHead = THREE.Group & { userData: { baseY: number } }
 export type CatEar = THREE.Mesh & { userData: { baseRotationZ: number } }
 
+export type CatRigPivot = THREE.Group & { userData: { basePosition: [number, number, number] } }
+export interface CatLocomotionRig {
+  torso: CatRigPivot
+  forelegs: CatRigPivot[]
+  hindlegs: CatRigPivot[]
+}
+
 export interface CatModel {
+  rig: CatLocomotionRig
   group: THREE.Group
   head: CatHead
   tail: THREE.Group
@@ -107,6 +115,18 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
     return mesh
   }
 
+  const pivot = (name: string): CatRigPivot => {
+    const part: CatRigPivot = Object.assign(new THREE.Group(), {
+      userData: { basePosition: [0, 0, 0] as [number, number, number] },
+    })
+    part.name = name
+    group.add(part)
+    return part
+  }
+  const torso = pivot('nest-cat-torso')
+  const forelegs: CatRigPivot[] = []
+  const hindlegs: CatRigPivot[] = []
+
   // Broad haunches and a tapered chest read as a seated cat even at room-overview scale.
   const profile = [
     [0.001, 0], [0.26, 0], [0.345, 0.05], [0.365, 0.16], [0.345, 0.30],
@@ -116,27 +136,28 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
   bodyGeometry.scale(1, 1, 0.88)
   const body = new THREE.Mesh(bodyGeometry, coat)
   body.name = 'Maimai_Body'
-  group.add(body)
+  torso.add(body)
 
   for (const side of [-1, 1]) {
-    ellipsoid(coat, [0.16, 0.20, 0.24], [side * 0.27, 0.17, 0.02], group, `Maimai_Haunch_${side}`)
-    const foot = ellipsoid(cream, [0.105, 0.065, 0.16], [side * 0.27, 0.055, 0.24], group)
+    const leg = pivot(`nest-cat-hindleg-${side}`)
+    hindlegs.push(leg)
+    ellipsoid(coat, [0.16, 0.20, 0.24], [side * 0.27, 0.17, 0.02], leg, `Maimai_Haunch_${side}`)
+    const foot = ellipsoid(cream, [0.105, 0.065, 0.16], [side * 0.27, 0.055, 0.24], leg)
     foot.rotation.y = side * -0.25
     for (const offset of [-0.035, 0.035]) {
       tube([[side * 0.27 + offset, 0.10, 0.345], [side * 0.27 + offset, 0.055, 0.385]],
-        0.006, line, group, `Maimai_HindToe_${side}_${offset}`, 4)
+        0.006, line, leg, `Maimai_HindToe_${side}_${offset}`, 4)
     }
   }
-  ellipsoid(cream, [0.20, 0.30, 0.16], [0, 0.36, 0.17], group, 'Maimai_Bib')
-  const backPatch = ellipsoid(patchSoft, [0.20, 0.26, 0.14], [0.13, 0.42, -0.20], group)
+  ellipsoid(cream, [0.20, 0.30, 0.16], [0, 0.36, 0.17], torso, 'Maimai_Bib')
+  const backPatch = ellipsoid(patchSoft, [0.20, 0.26, 0.14], [0.13, 0.42, -0.20], torso)
   backPatch.rotation.z = -0.3
 
-  const paw = new THREE.Group()
+  const paw = pivot('nest-cat-paw')
   for (const side of [-1, 1]) {
-    const leg = side === 1 ? paw : new THREE.Group()
-    leg.name = side === 1 ? 'nest-cat-paw' : 'nest-cat-resting-paw'
+    const leg = side === 1 ? paw : pivot('nest-cat-resting-paw')
+    forelegs.push(leg)
     leg.position.set(side * 0.12, 0.34, 0.27)
-    group.add(leg)
     const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.20, 4, 12), coat)
     upper.position.y = -0.13
     leg.add(upper)
@@ -232,11 +253,14 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
   })
   for (const child of group.children) child.position.y -= bounds.min.y * scale
   head.userData.baseY = head.position.y
+  for (const part of [torso, ...forelegs, ...hindlegs]) {
+    part.userData.basePosition = part.position.toArray()
+  }
 
   group.traverse((object) => {
     Object.assign(object.userData, { interactive: true, kind: 'cat', dynamic: true })
     if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
   })
   group.updateMatrixWorld(true)
-  return { group, head, tail, eyes, paw, ears }
+  return { group, head, tail, eyes, paw, ears, rig: { torso, forelegs, hindlegs } }
 }
