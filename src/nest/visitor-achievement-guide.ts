@@ -3,6 +3,7 @@ import {
   createVisitorAchievementState,
   visitorAchievementBadges,
   type VisitorAchievementBadge,
+  type VisitorAchievementCategory,
   type VisitorAchievementObject,
   type VisitorAchievementState,
 } from './visitor-achievements.ts'
@@ -84,9 +85,13 @@ function conditionSnapshots(progress: VisitorAchievementState): VisitorAchieveme
 }
 
 /** Fixed authored suggestions, not completion events. Reads only the existing v1 allowlist.
- * Missing goals keep badge catalog order; no dates, identities, rewards or persistence.
+ * Category filtering keeps badge catalog order; the first result is the next still-locked
+ * goal in that category, not a claim about other categories. No persistence or rewards.
  */
-export function visitorAchievementGoals(state: VisitorAchievementState): VisitorAchievementGoal[] {
+export function visitorAchievementGoals(
+  state: VisitorAchievementState,
+  category: 'all' | VisitorAchievementCategory = 'all',
+): VisitorAchievementGoal[] {
   const progress = guideProgress(state)
   const missingObjects = VISITOR_ACHIEVEMENT_OBJECTS.filter(object => !progress.interactions.includes(object))
   const missingActivities = [
@@ -104,7 +109,7 @@ export function visitorAchievementGoals(state: VisitorAchievementState): Visitor
   }
   const snapshots = conditionSnapshots(progress)
   return snapshots
-    .filter(snapshot => !snapshot.unlocked)
+    .filter(snapshot => !snapshot.unlocked && (category === 'all' || snapshot.category === category))
     .map(({ unlocked: _unlocked, ...goal }) => ({ ...goal, guidance: guidance[goal.id] }))
 }
 

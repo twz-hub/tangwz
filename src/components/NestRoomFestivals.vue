@@ -17,7 +17,7 @@ let consumeEscapeKeyup = false
 let disposed = false
 
 const options = ROOM_FESTIVAL_GUIDE
-const catalogComparison = () => roomFestivalCatalogComparison(props.selected)
+const catalogComparison = () => roomFestivalCatalogComparison(props.selected, props.disabled)
 const preview = () => roomFestivalGuide(previewId.value)
 const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
 const comparison = () => roomFestivalComparison(props.selected, previewId.value)
@@ -129,6 +129,14 @@ function guardKeyboard(event: KeyboardEvent): void {
           </p>
           <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
           <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
+          <details class="festival-catalog" :data-room-festival-catalog-conditions="entry.guide.id">
+            <summary>{{ entry.guide.label }} · 应用条件</summary>
+            <ul>
+              <li v-for="condition in entry.effects.conditions" :key="condition.id"
+                :data-room-festival-catalog-condition="condition.id">{{ condition.met ? '满足' : condition.id === 'different' ? '不执行变更' : condition.id === 'enabled' ? '当前不可用' : '待明确操作' }}：{{ condition.label }}</li>
+            </ul>
+            <p>查看条件不会选择、预览或应用；主题不同且面板可用时，仍须先在下方明确点击候选主题，再单独点击“应用主题”，两步均须可信点击。</p>
+          </details>
         </li>
       </ul>
     </details>

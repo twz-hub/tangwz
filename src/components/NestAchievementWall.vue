@@ -15,8 +15,14 @@ const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.
 })))
 const goals = computed(() => visitorAchievementGoals(props.state))
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
-const categories = computed(() => [...new Set((selectedView.value === 'earned' ? earnedBadges.value : goals.value).map(badge => badge.category))])
-const visibleGoals = computed(() => goals.value.filter(goal => selectedCategory.value === 'all' || goal.category === selectedCategory.value))
+const categories = [...new Set(badgeCatalog.map(badge => badge.category))]
+const visibleGoals = computed(() => selectedCategory.value === 'all' ? goals.value : visitorAchievementGoals(props.state, selectedCategory.value))
+const noGoalsMessage = computed(() => !goals.value.length
+  ? '当前没有待完成建议；本机徽章已全部获得。'
+  : '当前分类没有待完成建议；该分类徽章已全部获得，其他分类仍有待完成建议。')
+const noEarnedMessage = computed(() => selectedCategory.value === 'all'
+  ? '还没有获得徽章，完成小窝里的真实互动后会在这里看到记录。'
+  : '当前分类还没有获得徽章；可切换分类查看其他记录或待完成建议。')
 watch(
   () => snapshots.value.flatMap(snapshot => snapshot.conditions.map(condition => Number(condition.completed))).join(''),
   (current, previous) => {
@@ -57,7 +63,7 @@ onBeforeUnmount(() => {
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
-      {{ goals.length ? `下一步建议：${goals[0].title}。${goals[0].guidance}` : '当前没有待完成建议；本机徽章已全部获得。' }}
+      {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
     </p>
 
     <div class="view-filter" role="group" aria-label="选择徽章列表">
@@ -65,7 +71,7 @@ onBeforeUnmount(() => {
       <button type="button" :aria-pressed="selectedView === 'goals'" @click="selectedView = 'goals'; selectedCategory = 'all'">待完成建议</button>
     </div>
 
-    <div v-if="selectedView === 'earned' ? earnedBadges.length : goals.length" class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
+    <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
       <button type="button" :aria-pressed="selectedCategory === 'all'" @click="selectedCategory = 'all'">{{ selectedView === 'earned' ? '全部已获得' : '全部建议' }}</button>
       <button
         v-for="category in categories"
@@ -76,7 +82,7 @@ onBeforeUnmount(() => {
       >{{ labelForCategory(category) }}</button>
     </div>
 
-    <p v-if="selectedView === 'earned' && !earnedBadges.length" class="empty" role="status">还没有获得徽章，完成小窝里的真实互动后会在这里看到记录。</p>
+    <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status">{{ noEarnedMessage }}</p>
     <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章">
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
@@ -106,7 +112,7 @@ onBeforeUnmount(() => {
       </li>
     </ul>
     <template v-else>
-      <p v-if="!visibleGoals.length" class="empty" role="status">当前没有待完成建议；这里只展示已有进度对应的只读信息。</p>
+      <p v-if="!visibleGoals.length" class="empty" role="status">{{ noGoalsMessage }}</p>
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>

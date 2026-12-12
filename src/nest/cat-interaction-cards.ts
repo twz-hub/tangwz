@@ -44,22 +44,38 @@ export interface CatInteractionRequestGuide {
   readonly action: CatInteractionAction
   readonly label: string
   readonly canRequest: boolean
+  readonly blockers: readonly string[]
   readonly readiness: string
   readonly steps: readonly string[]
 }
 
+interface CatInteractionPanelState {
+  readonly visible: unknown
+  readonly disabled: unknown
+  readonly documentHidden: unknown
+  readonly composing: unknown
+}
+
 /** Read-only panel eligibility, not a prediction of scene acceptance or completion. */
-export function getCatInteractionRequestGuide(action: unknown, panelAllowsRequest: unknown): CatInteractionRequestGuide | null {
+export function getCatInteractionRequestGuide(action: unknown, panelState: unknown): CatInteractionRequestGuide | null {
   const card = CAT_INTERACTION_CARDS.find(card => card.id === action)
   if (!card) return null
-  const canRequest = panelAllowsRequest === true
+  const state: Partial<CatInteractionPanelState> = panelState !== null && typeof panelState === 'object' && !Array.isArray(panelState)
+    ? panelState : {}
+  const blockers: string[] = []
+  if (state.visible !== true) blockers.push(state.visible === false ? '面板未显示。' : '面板显示状态未知。')
+  if (state.disabled !== false) blockers.push(state.disabled === true ? '面板已停用。' : '面板停用状态未知。')
+  if (state.documentHidden !== false) blockers.push(state.documentHidden === true ? '页面已隐藏。' : '页面可见状态未知。')
+  if (state.composing !== false) blockers.push(state.composing === true ? '输入法正在组合输入。' : '输入法组合状态未知。')
+  const canRequest = blockers.length === 0
   return Object.freeze({
     action: card.id,
     label: card.label,
     canRequest,
+    blockers: Object.freeze(blockers),
     readiness: canRequest
       ? '本面板当前允许请求；场景仍会复核是否可用，不保证开始或完成。'
-      : '本面板当前不允许请求；恢复可用后仍须由你明确点击开始。',
+      : `本面板当前不允许请求：${blockers.join('')}恢复可用后仍须由你明确点击开始；场景仍会复核是否可用，不保证开始或完成。`,
     steps: Object.freeze([
       `阅读所选“${card.label}”说明；选择或展开步骤不会开始互动。`,
       `由你可信点击“${card.performLabel}”才发送请求；发送请求不代表成功或完成。`,

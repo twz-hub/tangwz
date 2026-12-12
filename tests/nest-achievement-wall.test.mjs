@@ -22,7 +22,15 @@ const compiled = ts.transpileModule(script.content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const module = { exports: {} }
+const forbiddenCalls = []
+const forbidden = name => () => { forbiddenCalls.push(name); assert.fail(`Unexpected read-only wall side effect: ${name}`) }
 vm.runInNewContext(compiled, {
+  fetch: forbidden('fetch'),
+  localStorage: { getItem: forbidden('storage read'), setItem: forbidden('storage write'), removeItem: forbidden('storage delete') },
+  sessionStorage: { getItem: forbidden('session read'), setItem: forbidden('session write') },
+  navigator: { sendBeacon: forbidden('beacon') },
+  setTimeout: forbidden('timer'),
+  setInterval: forbidden('interval'),
   module,
   exports: module.exports,
   require(id) {
@@ -84,7 +92,7 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
     assert.match(wall.text(), /已获得 0 枚徽章/)
     assert.match(wall.text(), /进度保留在此浏览器本机/)
     assert.match(wall.text(), /还没有获得徽章/)
-    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 1)
+    assert.equal(wall.findAll('button').filter(button => button.props['aria-pressed'] === true).length, 2)
     wall.click('待完成建议')
     await vue.nextTick()
     assert.equal(wall.findAll('li').length, 6)
@@ -392,6 +400,153 @@ test('remaining conditions react within existing disclosures without requiring a
     assert.equal(wall.text().match(/没有尚需完成的必需条件/g)?.length, 6)
     assert.equal(wall.findAll('section')[0].props.onToggle, undefined)
     assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('next suggestion and empty messages follow both filters without treating category completion as global completion', async () => {
+  const cases = [
+    empty(),
+    { ...empty(), memoryWon: true },
+    { ...empty(), interactions: [...OBJECTS] },
+    { ...empty(), interactions: ['cat'], memoryWon: true, photoCaptured: true },
+    ...[3, 4, 5].map(count => ({ ...empty(), interactions: OBJECTS.slice(0, count) })),
+    all(),
+    { version: 1, interactions: ['cat', 'cat', 'tea', 'unknown'], memoryWon: 1, photoCaptured: 'true' },
+    null,
+    { ...all(), version: 2 },
+    { ...all(), interactions: null },
+  ]
+  const status = (wall, className) => wall.findAll('p').filter(node => node.props.class === className)
+  for (const state of cases) {
+    const before = JSON.stringify(state)
+    if (state) {
+      if (Array.isArray(state.interactions)) Object.freeze(state.interactions)
+      Object.freeze(state)
+    }
+    const wall = mountWall(state, false)
+    try {
+      const snapshots = achievementGuide.visitorAchievementSnapshots(state)
+      const allGoals = achievementGuide.visitorAchievementGoals(state)
+      for (const view of ['earned', 'goals']) {
+        wall.click(view === 'earned' ? '已获得' : '待完成建议')
+        await vue.nextTick()
+        for (const [category, label] of [['all', view === 'earned' ? '全部已获得' : '全部建议'], ['objects', '物件互动'], ['activities', '游戏与拍照']]) {
+          wall.click(label)
+          await vue.nextTick()
+          const matches = item => category === 'all' || item.category === category
+          const goals = achievementGuide.visitorAchievementGoals(state, category)
+          const cards = snapshots.filter(snapshot => snapshot.unlocked === (view === 'earned') && matches(snapshot))
+          assert.deepEqual(wall.findAll('h3').map(node => wall.text(node)), cards.map(card => card.title))
+          const next = status(wall, 'next-goal')
+          assert.equal(next.length, view === 'earned' ? 1 : 0)
+          if (view === 'earned' && goals.length) {
+            assert.equal(wall.text(next[0]), `下一步建议：${goals[0].title}。${goals[0].guidance}`)
+          }
+          const messages = [...next, ...status(wall, 'empty')].map(node => wall.text(node)).join('')
+          if (!goals.length) {
+            assert.match(messages, allGoals.length ? /当前分类没有待完成建议；该分类徽章已全部获得，其他分类仍有待完成建议/ : /本机徽章已全部获得/)
+            if (allGoals.length) assert.doesNotMatch(messages, /本机徽章已全部获得/)
+          }
+          if (view === 'earned' && !cards.length) {
+            assert.match(wall.text(status(wall, 'empty')[0]), category === 'all' ? /还没有获得徽章/ : /当前分类还没有获得徽章/)
+          }
+          assert.equal(status(wall, 'empty').length, cards.length ? 0 : 1)
+          const groups = wall.findAll('div').filter(node => node.props.role === 'group')
+          assert.ok(groups.every(group => wall.findAll('button', group).filter(button => button.props['aria-pressed'] === true).length === 1))
+          // Native disclosure is informational: no callback, action buttons, or inputs.
+          assert.ok(wall.findAll('details').every(node => node.props.onToggle === undefined))
+          assert.equal(wall.findAll('input').length, 0)
+        }
+      }
+      assert.equal(JSON.stringify(state), before)
+      assert.deepEqual(forbiddenCalls, [])
+      assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
+    } finally {
+      wall.app.unmount()
+    }
+  }
+})
+
+test('empty category transitions remain selectable and view switches retain the existing reset to all', async () => {
+  const wall = mountWall({ ...empty(), interactions: [...OBJECTS] })
+  const statusText = () => wall.findAll('p').filter(node => ['next-goal', 'empty'].includes(node.props.class)).map(node => wall.text(node)).join('')
+  try {
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.match(statusText(), /当前分类没有待完成建议/)
+    assert.doesNotMatch(statusText(), /下一步建议|本机徽章已全部获得/)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(wall.findAll('li').length, 0)
+    assert.match(statusText(), /下一步建议：记忆搭档/)
+    assert.match(statusText(), /当前分类还没有获得徽章/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assert.equal(wall.findAll('button').find(node => wall.text(node) === '全部建议').props['aria-pressed'], true)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.match(statusText(), /当前分类没有待完成建议/)
+    assert.equal(wall.findAll('li').length, 0)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.deepEqual(wall.findAll('h3').map(node => wall.text(node)), ['记忆搭档', '留住一帧', '一趟满载而归'])
+    wall.click('已获得')
+    await vue.nextTick()
+    assert.equal(wall.findAll('button').find(node => wall.text(node) === '全部已获得').props['aria-pressed'], true)
+    assert.equal(wall.findAll('li').length, 3)
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('next suggestions react to canonical in-place progress, preserve filters for equivalent signals and reset on real changes', async () => {
+  const state = vue.reactive({ ...empty(), interactions: ['cat', 'tea', 'curtain'] })
+  const wall = mountWall(state)
+  const nextText = () => wall.text(wall.findAll('p').find(node => node.props.class === 'next-goal'))
+  const pressed = label => wall.findAll('button').find(node => wall.text(node) === label).props['aria-pressed']
+  try {
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.match(nextText(), /^下一步建议：记忆搭档/)
+    state.interactions.push('cat', 'unknown')
+    await vue.nextTick()
+    assert.equal(pressed('游戏与拍照'), true)
+    assert.match(nextText(), /^下一步建议：记忆搭档/)
+    state.memoryWon = true
+    await vue.nextTick()
+    assert.equal(pressed('全部已获得'), true)
+    assert.match(nextText(), /^下一步建议：小窝探访者/)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.match(nextText(), /再与 1 种/)
+    state.interactions.push('fire')
+    await vue.nextTick()
+    assert.equal(pressed('全部已获得'), true)
+    assert.match(nextText(), /^下一步建议：留住一帧/)
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.match(nextText(), /^下一步建议：小窝六景/)
+    assert.doesNotMatch(nextText(), /小窝探访者/)
+    wall.available.value = false
+    await vue.nextTick()
+    assert.equal(pressed('物件互动'), true)
+    assert.match(nextText(), /^下一步建议：小窝六景/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    state.photoCaptured = true
+    await vue.nextTick()
+    assert.equal(pressed('待完成建议'), true)
+    assert.equal(pressed('全部建议'), true)
+    assert.deepEqual(wall.findAll('h3').map(node => wall.text(node)), ['小窝六景'])
+    wall.state.value = empty()
+    await vue.nextTick()
+    assert.equal(pressed('已获得'), true)
+    assert.equal(pressed('全部已获得'), true)
+    assert.equal(wall.findAll('li').length, 0)
+    assert.match(nextText(), /^下一步建议：初次摸摸/)
+    assert.deepEqual(forbiddenCalls, [])
   } finally {
     wall.app.unmount()
   }

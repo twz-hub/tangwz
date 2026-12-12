@@ -21,8 +21,12 @@ const composing = ref(false)
 const documentHidden = ref(false)
 const catalog = computed(() => getCatInteractionCatalog(
   props.disabled || !props.visible || documentHidden.value ? null : props.receipt))
-const requestGuide = computed(() => getCatInteractionRequestGuide(selection.value,
-  props.visible && !props.disabled && !documentHidden.value && !composing.value))
+const requestGuide = computed(() => getCatInteractionRequestGuide(selection.value, {
+  visible: props.visible,
+  disabled: props.disabled,
+  documentHidden: documentHidden.value,
+  composing: composing.value,
+}))
 const receiptLabel = computed(() => {
   if (props.disabled || !props.visible || documentHidden.value) return ''
   switch (props.receipt) {

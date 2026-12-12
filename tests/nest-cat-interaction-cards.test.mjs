@@ -27,6 +27,13 @@ class TestMouseEvent extends Event {
   }
 }
 const click = (detail = 1) => new TestMouseEvent('click', { trusted: true, detail })
+const eligiblePanel = Object.freeze({ visible: true, disabled: false, documentHidden: false, composing: false })
+const panelBlockers = Object.freeze({
+  visible: ['面板未显示。', '面板显示状态未知。'],
+  disabled: ['面板已停用。', '面板停用状态未知。'],
+  documentHidden: ['页面已隐藏。', '页面可见状态未知。'],
+  composing: ['输入法正在组合输入。', '输入法组合状态未知。'],
+})
 
 function panel(initialProps = {}, { hidden = false } = {}) {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
@@ -141,7 +148,7 @@ test('fixed helper explanations distinguish requests from matching and unrelated
 
 test('request guide derives immutable fixed steps and strict panel eligibility for every allowed card', () => {
   for (const card of cards.CAT_INTERACTION_CARDS) {
-    const guide = cards.getCatInteractionRequestGuide(card.id, true)
+    const guide = cards.getCatInteractionRequestGuide(card.id, eligiblePanel)
     assert.equal(guide.action, card.id)
     assert.equal(guide.label, card.label)
     assert.equal(guide.canRequest, true)
@@ -155,22 +162,79 @@ test('request guide derives immutable fixed steps and strict panel eligibility f
     assert.match(guide.steps[1], /发送请求不代表成功或完成/)
     assert.match(guide.steps[2], /当前有效场景新的真实互动 revision/)
     assert.match(guide.steps[2], /已有回执不能证明下一次请求已完成/)
-    assert.ok(Object.isFrozen(guide) && Object.isFrozen(guide.steps))
+    assert.deepEqual(guide.blockers, [])
+    assert.ok(Object.isFrozen(guide) && Object.isFrozen(guide.steps) && Object.isFrozen(guide.blockers))
     assert.throws(() => { guide.steps[0] = 'changed' }, TypeError)
-    for (const blocked of [false, undefined, null, 1, 'true', {}, []]) {
+    assert.throws(() => { guide.blockers.push('changed') }, TypeError)
+    for (const blocked of [true, false, undefined, null, 1, 'true', {}, [], Symbol('state')]) {
       const unavailable = cards.getCatInteractionRequestGuide(card.id, blocked)
       assert.equal(unavailable.canRequest, false)
+      assert.deepEqual(unavailable.blockers, Object.values(panelBlockers).map(([, unknown]) => unknown))
       assert.match(unavailable.readiness, /本面板当前不允许请求/)
       assert.match(unavailable.readiness, /仍须由你明确点击开始/)
+      assert.match(unavailable.readiness, /场景仍会复核是否可用，不保证开始或完成/)
       assert.deepEqual(unavailable.steps, guide.steps)
     }
-    assert.deepEqual(cards.getCatInteractionRequestGuide(card.id, true), guide, 'no hidden request/history state')
+    assert.deepEqual(cards.getCatInteractionRequestGuide(card.id, eligiblePanel), guide, 'no hidden request/history state')
+  }
+})
+
+test('all sixteen boolean panel combinations list every blocker for each card without inferring scene readiness', () => {
+  const fields = Object.keys(eligiblePanel)
+  for (let mask = 0; mask < 16; mask++) {
+    const state = Object.fromEntries(fields.map((field, index) => [field, Boolean(mask & (1 << index))]))
+    const original = { ...state }
+    const expected = fields.filter(field => state[field] !== eligiblePanel[field]).map(field => panelBlockers[field][0])
+    for (const card of cards.CAT_INTERACTION_CARDS) {
+      const guide = cards.getCatInteractionRequestGuide(card.id, state)
+      assert.equal(guide.canRequest, expected.length === 0)
+      assert.deepEqual(guide.blockers, expected)
+      for (const blocker of expected) assert.ok(guide.readiness.includes(blocker))
+      for (const field of fields) {
+        assert.equal(guide.readiness.includes(panelBlockers[field][0]), expected.includes(panelBlockers[field][0]))
+        assert.ok(!guide.readiness.includes(panelBlockers[field][1]))
+      }
+      assert.match(guide.readiness, /场景仍会复核是否可用，不保证开始或完成/)
+      assert.match(guide.steps[2], /已有回执不能证明下一次请求已完成/)
+      assert.ok(Object.isFrozen(guide.blockers))
+    }
+    assert.deepEqual(state, original, 'derivation must not mutate panel flags')
+  }
+})
+
+test('missing and invalid flags fail closed individually and in combinations without coercion or input leakage', () => {
+  const hostile = { toString() { throw new Error('must not coerce panel flags') } }
+  const invalidFlags = [undefined, null, 0, 1, NaN, '', 'true', 'false', '<script>visitor</script>', [], {}, hostile,
+    new Boolean(false), Symbol('flag')]
+  const fields = Object.keys(eligiblePanel)
+  for (const field of fields) {
+    const missing = { ...eligiblePanel }
+    delete missing[field]
+    assert.deepEqual(cards.getCatInteractionRequestGuide('pet', missing).blockers, [panelBlockers[field][1]])
+    for (const invalid of invalidFlags) {
+      for (const card of cards.CAT_INTERACTION_CARDS) {
+        const state = Object.freeze({ ...eligiblePanel, [field]: invalid })
+        const guide = cards.getCatInteractionRequestGuide(card.id, state)
+        assert.equal(guide.canRequest, false)
+        assert.deepEqual(guide.blockers, [panelBlockers[field][1]])
+        assert.ok(guide.readiness.includes(panelBlockers[field][1]))
+        assert.ok(!JSON.stringify(guide).includes('<script>visitor</script>'))
+        const allUnknown = Object.fromEntries(fields.map(name => [name, invalid]))
+        assert.deepEqual(cards.getCatInteractionRequestGuide(card.id, allUnknown).blockers,
+          fields.map(name => panelBlockers[name][1]))
+        const mixed = { visible: false, disabled: true, documentHidden: true, composing: true, [field]: invalid }
+        assert.deepEqual(cards.getCatInteractionRequestGuide(card.id, mixed).blockers,
+          fields.map(name => panelBlockers[name][name === field ? 1 : 0]))
+      }
+    }
   }
 })
 
 test('request guide fails closed for unknown and prototype-like actions without visitor text', () => {
   for (const action of [undefined, null, '', 'cat', 'feed', 'PET', 'pet ', '__proto__', 'constructor', 'toString', 1, ['pet'], { id: 'pet' }, '<script>visitor</script>']) {
-    for (const allowed of [true, false]) assert.equal(cards.getCatInteractionRequestGuide(action, allowed), null)
+    for (const state of [eligiblePanel, { ...eligiblePanel, composing: true }, null]) {
+      assert.equal(cards.getCatInteractionRequestGuide(action, state), null)
+    }
   }
 })
 
@@ -201,7 +265,7 @@ test('comparison catalog rejects unknown receipts and helpers reject unknown act
     assert.deepEqual(cards.getCatInteractionCatalog(invalid), emptyCatalog)
     assert.equal(cards.getCatInteractionRequestExplanation(invalid), '')
     assert.equal(cards.getCatInteractionReceiptRelation(invalid, 'pet'), '')
-    assert.equal(cards.getCatInteractionRequestGuide(invalid, true), null)
+    assert.equal(cards.getCatInteractionRequestGuide(invalid, eligiblePanel), null)
     assert.equal(cards.isCatInteractionAction(invalid), false)
   }
 })
@@ -306,7 +370,7 @@ test('selected guide is a collapsed native disclosure with action-specific steps
     assert.ok(!details.props.open, 'extra text is initially collapsed')
     assert.equal(details.children.find(node => node.type === 'summary').text, `${card.label} · 请求步骤与确认边界`)
     const ordered = details.children.find(node => node.type === 'ol')
-    assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), cards.getCatInteractionRequestGuide(card.id, true).steps)
+    assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), cards.getCatInteractionRequestGuide(card.id, eligiblePanel).steps)
     assert.ok(!Object.keys(details.props).some(key => key.startsWith('on')), 'disclosure needs no scripted action')
     assert.match(c.text(), /本面板当前允许请求/)
     assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
@@ -330,7 +394,8 @@ test('readiness follows composition and focus recovery without claiming scene ac
   const handler = c.perform().props.onClick
   c.section().props.onCompositionstart(keyEvent(''))
   await vue.nextTick()
-  assert.match(readiness(), /本面板当前不允许请求/)
+  assert.equal(readiness(), cards.getCatInteractionRequestGuide('wand', { ...eligiblePanel, composing: true }).readiness)
+  assert.match(readiness(), /输入法正在组合输入/)
   assert.equal(c.perform().props.disabled, true)
   handler(click())
   assert.deepEqual(c.events, [])
@@ -353,6 +418,77 @@ test('readiness follows composition and focus recovery without claiming scene ac
   await c.select(1)
   assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
   assert.equal(c.events.length, 1)
+})
+
+test('rendered readiness and request button share reactive panel eligibility across cards, composition and receipts', async t => {
+  const c = panel({ receipt: null })
+  t.after(() => c.app.unmount())
+  const readiness = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness'))
+  for (let index = 0; index < cards.CAT_INTERACTION_CARDS.length; index++) {
+    const card = cards.CAT_INTERACTION_CARDS[index]
+    await c.select(index)
+    const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-guide'))
+    for (const composing of [true, false, true, false]) {
+      c.section().props[composing ? 'onCompositionstart' : 'onCompositionend'](keyEvent(''))
+      await vue.nextTick()
+      for (const receipt of [null, card.id, 'yarn']) {
+        c.props.receipt = receipt
+        await vue.nextTick()
+        const expected = cards.getCatInteractionRequestGuide(card.id, { ...eligiblePanel, composing })
+        assert.equal(readiness().text, expected.readiness)
+        assert.equal(c.perform().props.disabled, !expected.canRequest)
+        assert.equal(c.choices()[index].props['aria-pressed'], true)
+        assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-guide')), details,
+          'eligibility or receipt updates do not replace the selected guide')
+        assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
+        assert.match(c.text(), /场景仍会复核是否可用，不保证开始或完成/)
+        if (receipt === card.id) assert.match(c.text(), /不代表本次选择或请求已成功/)
+        assert.deepEqual(c.events, [], 'eligibility and parent receipts cannot send requests or infer success')
+      }
+    }
+  }
+  assert.equal(c.all().filter(node => node.type === 'section').length, 1, 'no new panel')
+})
+
+test('disabled and hidden transitions remove selected readiness and require reselection after recovery, even during composition', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden']) {
+    const c = panel({ receipt: 'pet' })
+    t.after(() => c.app.unmount())
+    await c.select()
+    const stale = c.perform().props.onClick
+    c.section().props.onCompositionstart(keyEvent(''))
+    await vue.nextTick()
+    assert.match(c.text(), /输入法正在组合输入/)
+    assert.equal(c.perform().props.disabled, true)
+    if (transition === 'documentHidden') await c.visibility(true)
+    else {
+      c.props[transition] = transition === 'disabled'
+      await vue.nextTick()
+    }
+    assertCleared(c)
+    stale(click())
+    assert.deepEqual(c.events, [])
+    if (transition === 'disabled') {
+      assert.ok(c.choices().every(button => button.props.disabled === true))
+      assert.ok(!c.text().includes('场景已确认：'))
+    } else assert.equal(c.section(), undefined)
+    if (transition === 'documentHidden') await c.visibility(false)
+    else {
+      c.props[transition] = transition !== 'disabled'
+      await vue.nextTick()
+    }
+    assertCleared(c)
+    assert.ok(!c.text().includes('输入法正在组合输入'))
+    stale(click())
+    assert.deepEqual(c.events, [], 'recovery cannot replay a cleared request')
+    await c.select(2)
+    const expected = cards.getCatInteractionRequestGuide('yarn', eligiblePanel)
+    const readiness = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness'))
+    assert.equal(readiness.text, expected.readiness)
+    assert.equal(c.perform().props.disabled, !expected.canRequest)
+    assert.match(c.text(), /不是所选“毛线球”的完成确认/)
+    assert.deepEqual(c.events, [], 'reselection only restores the guide, not an action or completion')
+  }
 })
 
 test('compiled component selects and explains without dispatch; explicit perform emits only one fixed ID', async t => {

@@ -176,6 +176,58 @@ test('summaries safely canonicalize duplicates, foreign signals, invalid version
   }
 })
 
+test('category goals preserve canonical catalog order and the first still-locked suggestion for all 256 states', () => {
+  assert.deepEqual([...new Set(visitorAchievementBadges(createVisitorAchievementState()).map(badge => badge.category))], ['objects', 'activities'])
+  for (let mask = 0; mask < 256; mask++) {
+    const state = Object.freeze({
+      version: 1,
+      interactions: Object.freeze(VISITOR_ACHIEVEMENT_OBJECTS.filter((_object, index) => mask & (1 << index))),
+      memoryWon: Boolean(mask & 64),
+      photoCaptured: Boolean(mask & 128),
+    })
+    const snapshots = visitorAchievementSnapshots(state)
+    const goals = visitorAchievementGoals(state)
+    for (const category of ['all', 'objects', 'activities']) {
+      const filtered = visitorAchievementGoals(state, category)
+      const expected = snapshots.filter(snapshot => !snapshot.unlocked && (category === 'all' || snapshot.category === category))
+      assert.deepEqual(filtered, goals.filter(goal => category === 'all' || goal.category === category))
+      assert.deepEqual(filtered.map(goal => goal.id), expected.map(snapshot => snapshot.id))
+      assert.equal(filtered[0]?.id, expected[0]?.id)
+      for (const { guidance: _guidance, ...goal } of filtered) {
+        const { unlocked: _unlocked, ...snapshot } = expected.find(snapshot => snapshot.id === goal.id)
+        assert.deepEqual(goal, snapshot)
+      }
+    }
+  }
+})
+
+test('filtered completion does not discard remaining goals from the other category', () => {
+  const objectsComplete = earn(...VISITOR_ACHIEVEMENT_OBJECTS.map(interaction))
+  assert.deepEqual(visitorAchievementGoals(objectsComplete, 'objects'), [])
+  assert.equal(visitorAchievementGoals(objectsComplete, 'activities')[0].id, 'memory-winner')
+  const activitiesComplete = earn(interaction('cat'), win, photo)
+  assert.deepEqual(visitorAchievementGoals(activitiesComplete, 'activities'), [])
+  assert.equal(visitorAchievementGoals(activitiesComplete, 'objects')[0].id, 'room-explorer')
+  for (const count of [4, 5, 6]) {
+    const state = earn(...VISITOR_ACHIEVEMENT_OBJECTS.slice(0, count).map(interaction), win, photo)
+    assert.equal(visitorAchievementGoals(state, 'objects')[0]?.id, count < 6 ? 'object-collector' : undefined)
+    assert.ok(!visitorAchievementGoals(state, 'objects').some(goal => goal.id === 'room-explorer'))
+  }
+})
+
+test('category selection canonicalizes malformed and duplicated signals without mutating inputs', () => {
+  const duplicate = Object.freeze({ version: 1, interactions: Object.freeze(['cat', 'cat', 'tea', 'unknown', 'memory']), memoryWon: 1, photoCaptured: 'true' })
+  const canonical = earn(interaction('cat'), interaction('tea'))
+  const before = JSON.stringify(duplicate)
+  for (const category of ['all', 'objects', 'activities']) {
+    assert.deepEqual(visitorAchievementGoals(duplicate, category), visitorAchievementGoals(canonical, category))
+    for (const invalid of [null, undefined, {}, { ...duplicate, version: 2 }, { ...duplicate, interactions: null }, { ...duplicate, interactions: 'cat' }]) {
+      assert.deepEqual(visitorAchievementGoals(invalid, category), visitorAchievementGoals(createVisitorAchievementState(), category))
+    }
+  }
+  assert.equal(JSON.stringify(duplicate), before)
+})
+
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {
   const goals = visitorAchievementGoals(createVisitorAchievementState())
   assert.ok(goals.every(goal => Object.keys(goal).sort().join(',') === 'category,conditionSummary,conditions,guidance,id,remainingConditions,remainingSummary,requirement,title'))

@@ -551,6 +551,147 @@ test('summary activation and native editing defaults survive key isolation, Tab 
   component.unmount()
 })
 
+test('catalog application conditions reuse the checklist for all nine pairs in both disabled states', () => {
+  const original = JSON.stringify(ROOM_FESTIVAL_GUIDE)
+  for (const disabled of [false, true]) for (const current of ROOM_FESTIVAL_GUIDE) {
+    const catalog = roomFestivalCatalogComparison(current.id, disabled)
+    assert.ok(Object.isFrozen(catalog))
+    for (const entry of catalog) {
+      assert.deepEqual(entry.effects, roomFestivalApplicationChecklist(current.id, entry.guide.id, disabled))
+      assert.deepEqual(entry.effects.conditions.map(({ id, met }) => [id, met]), [
+        ['different', current.id !== entry.guide.id], ['enabled', !disabled], ['confirm', false],
+      ])
+      assert.equal(entry.current, current.id === entry.guide.id)
+      assert.ok(Object.isFrozen(entry.effects.conditions))
+      for (const condition of entry.effects.conditions) {
+        assert.ok(Object.isFrozen(condition))
+        assert.throws(() => { condition.met = true }, TypeError)
+      }
+    }
+    if (!disabled) assert.deepEqual(catalog, roomFestivalCatalogComparison(current.id), 'default stays enabled')
+  }
+  assert.equal(JSON.stringify(ROOM_FESTIVAL_GUIDE), original)
+})
+
+test('catalog availability never coerces malformed current themes or candidate checklist inputs', () => {
+  const malformed = [undefined, null, '', 'summer', 'SPRING', ' spring ', 0, false, NaN,
+    {}, ['winter'], new String('spring'), Symbol('winter'),
+    { toString() { assert.fail('catalog conditions must not coerce theme input') } }]
+  for (const disabled of [false, true]) for (const value of malformed) {
+    assert.equal(roomFestivalCatalogComparison(value, disabled), null)
+    for (const guide of ROOM_FESTIVAL_GUIDE) {
+      assert.equal(roomFestivalApplicationChecklist(value, guide.id, disabled), null)
+      assert.equal(roomFestivalApplicationChecklist(guide.id, value, disabled), null)
+    }
+  }
+})
+
+test('rendered candidate conditions react to all nine pairs and disabled states without selecting or emitting', async () => {
+  const component = renderedPanel()
+  try {
+    for (const disabled of [false, true, false]) for (const current of ROOM_FESTIVAL_GUIDE) {
+      component.update({ selected: current.id, disabled })
+      await vue.nextTick()
+      for (const entry of roomFestivalCatalogComparison(current.id, disabled)) {
+        const disclosure = component.all().find(value => value.props['data-room-festival-catalog-conditions'] === entry.guide.id)
+        assert.ok(disclosure)
+        const conditions = component.all(disclosure).filter(value => value.props['data-room-festival-catalog-condition'] !== undefined)
+        assert.deepEqual(conditions.map(value => value.props['data-room-festival-catalog-condition']), ['different', 'enabled', 'confirm'])
+        for (const [index, condition] of entry.effects.conditions.entries()) {
+          const status = condition.met ? '满足' : condition.id === 'different' ? '不执行变更'
+            : condition.id === 'enabled' ? '当前不可用' : '待明确操作'
+          assert.equal(textOf(conditions[index]).trim(), `${status}：${condition.label}`)
+        }
+        assert.match(textOf(disclosure), /先在下方明确点击候选主题，再单独点击“应用主题”，两步均须可信点击/)
+      }
+      assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`当前主题：${current.label}`))
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      assert.deepEqual(component.events, [])
+    }
+  } finally { component.unmount() }
+})
+
+test('per-candidate native disclosures are read-only even with an existing preview or disabled panel', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  try {
+    const readDisclosures = async () => {
+      const disclosures = component.all().filter(value => value.props['data-room-festival-catalog-conditions'] !== undefined)
+      assert.equal(disclosures.length, 3)
+      for (const disclosure of disclosures) {
+        assert.equal(disclosure.type, 'details')
+        assert.equal(disclosure.props.open, undefined, 'native candidate disclosure initially collapsed')
+        const summary = disclosure.children[0]
+        assert.equal(summary.type, 'summary')
+        assert.equal(summary.props.role, undefined)
+        assert.equal(summary.props.tabindex, undefined)
+        assert.match(textOf(summary), /应用条件/)
+        assert.ok(!component.all(disclosure).some(value => ['button', 'input', 'select'].includes(value.type)))
+        for (const value of component.all(disclosure)) {
+          assert.ok(!Object.keys(value.props).some(name => /^on/.test(name)), 'reading conditions has no action handlers')
+        }
+        const before = textOf(disclosure)
+        // Host-owned state only: this does not simulate browser default activation.
+        for (const open of [true, false]) {
+          disclosure.props.open = open
+          await vue.nextTick()
+          assert.equal(textOf(disclosure), before)
+          assert.deepEqual(component.events, [])
+        }
+        delete disclosure.props.open
+      }
+    }
+    await readDisclosures()
+    assert.equal(component.find('data-room-festival-apply'), undefined)
+    component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+    await vue.nextTick()
+    const apply = component.find('data-room-festival-apply').props.onClick
+    await readDisclosures()
+    assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
+    assert.equal(component.find('data-room-festival-apply').props.disabled, false)
+    component.update({ disabled: true })
+    await vue.nextTick()
+    await readDisclosures()
+    apply(trustedClick())
+    assert.equal(component.find('data-room-festival-apply'), undefined, 'disabled invalidates the earlier preview')
+    assert.deepEqual(component.events, [])
+    component.update({ disabled: false })
+    await vue.nextTick()
+    apply(trustedClick())
+    assert.deepEqual(component.events, [], 'availability returning does not restore the old choice')
+  } finally { component.unmount() }
+})
+
+test('candidate conditions cannot replace either trusted choice or separate confirmation in any theme pair', async () => {
+  for (const disabled of [false, true]) for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    const component = renderedPanel({ selected: current.id, disabled })
+    try {
+      const disclosure = component.all().find(value => value.props['data-room-festival-catalog-conditions'] === candidate.id)
+      disclosure.props.open = true
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      const choose = component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      choose(new TestMouseEvent())
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined, 'untrusted choice is never a preview')
+      choose(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, [], 'choice is not confirmation')
+      const apply = component.find('data-room-festival-apply')
+      if (disabled) {
+        assert.equal(apply, undefined, 'disabled panel rejects even trusted choices')
+      } else {
+        assert.equal(apply.props.disabled, current.id === candidate.id)
+        apply.props.onClick(new TestMouseEvent())
+        assert.deepEqual(component.events, [], 'untrusted confirmation cannot apply')
+        apply.props.onClick(trustedClick())
+        await vue.nextTick()
+        assert.deepEqual(component.events, current.id === candidate.id ? [] : [candidate.id])
+        assert.match(textOf(component.find('data-room-festival-catalog')), new RegExp(`当前：${current.label}`), 'parent remains authoritative')
+      }
+    } finally { component.unmount() }
+  }
+})
+
 test('template compiles, retains selected/select API, and stays text-only and side-effect free', () => {
   const compiledTemplate = compileTemplate({
     source: descriptor.template.content,

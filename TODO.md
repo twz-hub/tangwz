@@ -71,7 +71,7 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentyfirst-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,203/9,041 B、Nest静态闭包321,119/19,789 B、Nest chunk46,582 B、Three155,078 B。无精确第二十块HEAD重建基线，不作差值归因；Node gzip非线上传输/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备验收仍待办；不新增进度/schema/网络/存储/scene资源/路由/CSS，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅回填外部STATUS。
 
-### 第二十二块 Nest（2026-12-13，本地实现与验收中）
+### 第二十二块 Nest（2026-12-13，已双推且评审通过8b9f73d）
 - [x] 成长六期：各原有阶段的去重条件摘要与余下条件，玩耍仍任选，不强制游戏或重复体验。
 - [x] 天气六期：原只读目录对照当前到各候选的变化与应用边界，查看不预演/应用。
 - [x] 装饰六期：安全布局目录可只读展开各墙饰位置影响，收起/锁定物件不自动摆放或解锁。
@@ -81,6 +81,16 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 串行 `npm run check` 退出0：Node1023/1023、无失败/跳过/取消；Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0、既有性能预算均通过。仅本机 `%VITE_API_BASE%` 未设置提示，源哈希复核不变。日志 `output/nest-twentysecond-performance/check-final.log`。
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
+
+### 第二十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动九期：所选卡片显示面板不可请求原因；仅说明本面板资格，不推断场景可用或完成；定向25/25通过。
+- [x] 节日七期：只读主题目录对照各候选应用条件，查看不创建预演或提交应用；定向30/30通过。
+- [x] 成就七期：下一建议及空态遵循当前分类，明确分类内完成不等于全部徽章完成；定向27/27通过。
+- [x] 相邻Nest生命周期/输入/成就回归59/59通过，日志 `output/nest-twentythird-performance/adjacent.log`。
+- [x] 合并聚焦82/82（互动25、节日30、成就27）通过，日志 `output/nest-twentythird-performance/focused.log`；独立只读审查无新增阻塞、独立聚焦75/75（互动25、节日guide23、成就27）通过。三组件CSS与受保护TODO保持不变。
+- [x] 串行 `npm run check` 退出0：Node1038/1038、0失败/取消/跳过；Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0、既有性能预算均通过。仅本机 `%VITE_API_BASE%` 未设置提示，源哈希复核不变。日志 `output/nest-twentythird-performance/check-final.log`。
+- [x] 构建报告 `output/nest-twentythird-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,197/9,041 B、Nest静态闭包321,791/19,789 B、Nest chunk47,265 B、Three155,078 B，均在既有预算内。无精确第二十二块HEAD重建基线，不作增减归因；Node gzip不代表线上/GPU/FPS。
+- [ ] Ego/浏览器/实体设备待验，生产及受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.

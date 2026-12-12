@@ -57,11 +57,11 @@ export interface RoomFestivalCatalogEntry {
   readonly effects: RoomFestivalApplicationChecklist
 }
 
-/** Compare checklist-derived effects without choosing a preview or consulting a calendar. */
-export function roomFestivalCatalogComparison(current: unknown): readonly RoomFestivalCatalogEntry[] | null {
+/** Compare checklist-derived effects and conditions without choosing a preview or consulting a calendar. */
+export function roomFestivalCatalogComparison(current: unknown, disabled = false): readonly RoomFestivalCatalogEntry[] | null {
   if (!roomFestivalGuide(current)) return null
   return Object.freeze(ROOM_FESTIVAL_GUIDE.map(guide => {
-    const effects = roomFestivalApplicationChecklist(current, guide.id)!
+    const effects = roomFestivalApplicationChecklist(current, guide.id, disabled)!
     return Object.freeze({ guide, current: !effects.changed, effects })
   }))
 }

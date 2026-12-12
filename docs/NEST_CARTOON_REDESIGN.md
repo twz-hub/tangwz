@@ -97,7 +97,7 @@
 - 构建测量 `output/nest-twentyfirst-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,203/9,041 B、Nest静态闭包321,119/19,789 B、Nest chunk46,582 B、Three155,078 B。没有精确重建第二十块HEAD作基线，不作差值归因；Node gzip非线上传输/GPU/FPS，模拟组件事件不代表真实键盘/IME/布局验收。
 - 不新增CSS、路由、场景资源、存储schema、进度或网络；可信操作、父级setter与真实完成守卫不变。未做Ego/浏览器/实体设备验收，未部署或操作生产。仓库文档推前完成，最终SHA/推送核验仅更新外部STATUS。
 
-## 第二十二块成长六期、天气六期与装饰六期（2026-12-13，本地实现与验收中）
+## 第二十二块成长六期、天气六期与装饰六期（2026-12-13，已双推且评审通过8b9f73d）
 
 - 成长阶段摘要仅从既有去重条件派生；玩耍任选，已体验阶段没有必补条件，不新增事件或记账。
 - 天气目录直接复用既有比较/应用模型说明当前到候选的变化与确认边界，不选择、不预演或应用，不读取日历或实时天气。
@@ -105,6 +105,14 @@
 - 合并聚焦70/70（成长32、天气28、装饰10），相邻天气/生命周期19/19通过；覆盖成长32种组合、天气16种转换、装饰216种状态/当前布局×3候选。装饰初次定向测试遇到renderer注释节点被计入文字，修正测试文字helper排除注释后通过，未删或跳测试。独立只读审查未发现新增阻塞，另独立聚焦70/70通过；自定义renderer/模拟可信事件不代表原生浏览器/布局验收。串行完整 `npm run check` 退出0：Node1023/1023、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源完整性与既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。日志 `output/nest-twentysecond-performance/check-final.log`。
 - 构建测量 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100，首包JS/CSS gzip67,195/9,041 B，Nest闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B。无精确第二十一块HEAD重建基线，不作增减归因；gzip估算不代表线上/GPU/FPS。不新增CSS、路由、场景资源、网络、存储schema或进度；原父级setter与完成守卫不变。
 - Ego/浏览器/实体设备未验，未部署或操作生产。所有仓库文档推前完成，推后核验仅更新外部STATUS。
+
+## 第二十三块互动九期、节日七期与成就七期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 互动所选卡片只读列出面板资格与不可请求原因，不预测场景接受或完成；沿用真实revision和可信操作。
+- 节日目录复用原清单对照候选应用条件，展开不选预演/应用，不按日历选择。
+- 成就下一建议与空态遵循已有分类，分类内完成不误称全量完成，探索仍六选四。
+- 合并聚焦82/82（互动25、节日30、成就27）、相邻Nest生命周期/输入/成就回归59/59通过；独立只读审查未发现新增阻塞，冻结后独立聚焦75/75（互动25、节日guide23、成就27）通过。三组件CSS与受保护TODO不变。串行完整 `npm run check` 退出0：Node1038/1038、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源完整性与既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告，源哈希复核不变。日志 `output/nest-twentythird-performance/check-final.log`。不增CSS/路由/场景资源/网络/存储schema/进度，父级setter和生命周期守卫不变。
+- 构建测量 `output/nest-twentythird-performance/summary-final.json`：Pages97/100，首包JS/CSS gzip67,197/9,041 B，Nest闭包321,791/19,789 B、Nest chunk47,265 B、Three155,078 B。无精确第二十二块HEAD重建基线，不作差值归因；gzip非线上/GPU/FPS。未做Ego/浏览器/实体设备验收，未部署或操作生产；仓库记录推前完成，推后SHA仅更新外部STATUS。
 
 ## 视觉验收边界
 
