@@ -2,9 +2,12 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 
 import NestStation from '@/components/NestStation.vue'
+import NestVisitorNote from '@/components/NestVisitorNote.vue'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
+import { createVisitorReactionGate } from '@/nest/visitor-reaction'
+import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
 import { getNestObject, type NestObjectId } from '@/content/nest-objects'
@@ -49,6 +52,10 @@ const settledInside = ref(false)
 const actionsOpen = ref(false)
 const actionsRef = ref<HTMLElement | null>(null)
 const actionsButton = ref<HTMLButtonElement | null>(null)
+const visitorOpen = ref(false)
+const visitorTrigger = ref<HTMLButtonElement | null>(null)
+const roomTimeMode = ref<RoomTimeMode>('auto')
+const acceptVisitorReaction = createVisitorReactionGate()
 const state = ref<NestState>({
   phase: 'far', lightsOn: true, tvChannel: 2, hovered: null,
   mode: 'overview', spot: 'entry', feedback: null,
@@ -61,7 +68,8 @@ const roomActionsEnabled = computed(() => inside.value && walking.value && state
 // A visit-local preference: touch visitors get discoverable targets without hover.
 const hotspotsEnabled = ref(false)
 const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
-  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value)
+  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorOpen.value)
+const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value)
 const hotspotsVisible = computed(() => hotspotsAvailable.value && hotspotsEnabled.value && !dragging.value && !actionsOpen.value)
 const channelNames = ['电视已关闭', '暖色放映', '山间暮色']
 const labels: Record<NestInteraction, string> = {
@@ -121,7 +129,7 @@ let readyFrame = 0
 const heldKeys = new Set<string>()
 
 function joystickDown(event: PointerEvent): void {
-  if (joystickPointerId !== null || busy.value || !walking.value || event.button !== 0) return
+  if (visitorOpen.value || joystickPointerId !== null || busy.value || !walking.value || event.button !== 0) return
   event.preventDefault()
   const target = event.currentTarget as HTMLElement
   try {
@@ -184,6 +192,7 @@ function releaseKeys(): void {
 }
 
 function changeView(view: 'far' | 'overview' | 'walk'): void {
+  if (visitorOpen.value) return
   actionsOpen.value = false
   latestObject.value = undefined
   stopMoving()
@@ -193,24 +202,28 @@ function changeView(view: 'far' | 'overview' | 'walk'): void {
 }
 
 function visit(event: Event): void {
+  if (visitorOpen.value) return
   stopMoving()
   const spot = (event.target as HTMLSelectElement).value as NestSpot
   scene?.visit(spot)
 }
 
 function petCat(): void {
+  if (visitorOpen.value) return
   stopMoving()
   if (walking.value && !state.value.lying) scene?.visit('cat')
   scene?.activate('cat')
 }
 
 function resetView(): void {
+  if (visitorOpen.value) return
   actionsOpen.value = false
   stopMoving()
   scene?.resetView()
 }
 
 function openJournal(): void {
+  if (visitorOpen.value || atlasOpen.value || stationOpen.value) return
   stopMoving()
   actionsOpen.value = false
   latestObject.value = undefined
@@ -252,10 +265,16 @@ function pauseInput(): void {
 }
 
 function visibilityChanged(): void {
-  if (document.hidden) { pauseInput(); actionsOpen.value = false }
+  if (document.hidden) {
+    pauseInput()
+    actionsOpen.value = false
+    // Unmounting clears the component-only text; never retain it in the view.
+    visitorOpen.value = false
+  }
 }
 
 async function toggleActions(): Promise<void> {
+  if (visitorOpen.value) return
   stopMoving()
   actionsOpen.value = !actionsOpen.value
   if (actionsOpen.value) {
@@ -287,6 +306,7 @@ function actionsKey(event: KeyboardEvent): void {
 }
 
 function performAction(kind: NestObjectId | 'book'): void {
+  if (visitorOpen.value) return
   stopMoving()
   actionsOpen.value = false
   if (walking.value) {
@@ -324,8 +344,40 @@ function recordInteraction(interaction: NestState['interaction']): void {
   }
 }
 
+function openVisitorNote(): void {
+  if (disposed || !ready.value || !inside.value || busy.value || state.value.bookOpen || shelfSwitching.value || stationOpen.value || visitorOpen.value || atlasOpen.value || atlasLoading.value) return
+  actionsOpen.value = false
+  latestObject.value = undefined
+  stopMoving()
+  cancelPointer()
+  // Keep rendering alive so the chosen reaction can be seen behind the dialog.
+  visitorOpen.value = true
+}
+
+async function closeVisitorNote(): Promise<void> {
+  if (!visitorOpen.value) return
+  visitorOpen.value = false
+  await nextTick()
+  if (disposed || state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
+  if (visitorTrigger.value?.isConnected) visitorTrigger.value.focus({ preventScroll: true })
+  else actionsButton.value?.focus({ preventScroll: true })
+}
+
+function reactToVisitor(mood: VisitorMood): VisitorReactionResult {
+  // Only the fixed mood leaves this UI. Never pass preview text to the scene.
+  if (disposed || !visitorOpen.value || !ready.value || error.value || busy.value || !inside.value || state.value.bookOpen || shelfSwitching.value || stationOpen.value || atlasOpen.value || atlasLoading.value || document.hidden) return 'unavailable'
+  return acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
+}
+
+function changeRoomTime(mode: RoomTimeMode): void {
+  if (disposed || !ready.value || busy.value || state.value.bookOpen || visitorOpen.value || atlasOpen.value || stationOpen.value) return
+  stopMoving()
+  scene?.setRoomTimeMode?.(mode)
+  roomTimeMode.value = mode
+}
+
 function openStation(): void {
-  if (busy.value || state.value.bookOpen || atlasLoading.value || atlasOpen.value || stationOpen.value || (!ready.value && !error.value)) return
+  if (visitorOpen.value || busy.value || state.value.bookOpen || atlasLoading.value || atlasOpen.value || stationOpen.value || (!ready.value && !error.value)) return
   actionsOpen.value = false
   stopMoving()
   resumeAfterStation = scene?.isRunning() ?? false
@@ -340,11 +392,11 @@ async function closeStation(): Promise<void> {
   if (disposed) return
   if (resumeAfterStation && ready.value) scene?.start()
   resumeAfterStation = false
-  stationTrigger.value?.focus({ preventScroll: true })
+  if (!visitorOpen.value && !atlasOpen.value && !state.value.bookOpen) stationTrigger.value?.focus({ preventScroll: true })
 }
 
 async function openAtlas(id?: NestObjectId): Promise<void> {
-  if (!ready.value || busy.value || state.value.bookOpen || stationOpen.value || atlasOpen.value || atlasLoading.value) return
+  if (!ready.value || busy.value || state.value.bookOpen || stationOpen.value || visitorOpen.value || atlasOpen.value || atlasLoading.value) return
   stopMoving()
   atlasLoading.value = true
   atlasLoadError.value = false
@@ -354,7 +406,7 @@ async function openAtlas(id?: NestObjectId): Promise<void> {
     atlasLoadError.value = true
     return
   } finally { atlasLoading.value = false }
-  if (disposed || !ready.value || busy.value || state.value.bookOpen || stationOpen.value) return
+  if (disposed || !ready.value || busy.value || state.value.bookOpen || stationOpen.value || visitorOpen.value) return
   actionsOpen.value = false
   atlasInitialId.value = id
   resumeAfterAtlas = scene?.isRunning() ?? false
@@ -386,6 +438,7 @@ function resize(): void {
 }
 
 async function initialize(): Promise<void> {
+  visitorOpen.value = false
   stopMoving()
   lastInteractionRevision = 0
   latestObject.value = undefined
@@ -405,11 +458,13 @@ async function initialize(): Promise<void> {
       import('@/nest/enhanced-scene'),
     ])
     if (disposed || !canvasRef.value) return
+    const desiredRoomMode = roomTimeMode.value
     scene = new enhancedModule.EnhancedNestScene(
       canvasRef.value,
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       catModule.buildCat,
       (next) => {
+        if (next.bookOpen || next.phase !== 'inside') visitorOpen.value = false
         if (next.bookOpen && !state.value.bookOpen) {
           stopMoving(); actionsOpen.value = false
           latestObject.value = undefined
@@ -420,10 +475,12 @@ async function initialize(): Promise<void> {
         if ((next.phase === 'entering' || next.phase === 'leaving' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
+        if (next.roomTimeMode) roomTimeMode.value = next.roomTimeMode
         recordInteraction(next.interaction)
       },
       { autoConfig: true, adaptivePerformance: true },
     )
+    if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
     resize()
     scene.start()
     readyFrame = requestAnimationFrame(() => { ready.value = true })
@@ -439,6 +496,7 @@ async function initialize(): Promise<void> {
 }
 
 function contextLost(event: Event): void {
+  visitorOpen.value = false
   event.preventDefault()
   stopMoving()
   cancelAnimationFrame(readyFrame)
@@ -449,6 +507,7 @@ function contextLost(event: Event): void {
 }
 
 function onDown(event: PointerEvent): void {
+  if (visitorOpen.value) return
   scene?.pointerDown(event)
   if (event.button === 0 && !busy.value) {
     canvasPointers.add(event.pointerId)
@@ -464,6 +523,7 @@ function endCanvasPointer(event: PointerEvent): void {
 }
 
 function onUp(event: PointerEvent): void {
+  if (visitorOpen.value) return
   scene?.pointerUp(event)
   endCanvasPointer(event)
 }
@@ -475,7 +535,7 @@ function cancelPointer(event?: PointerEvent): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value) return
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
   if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
     event.preventDefault()
     heldKeys.add(event.code)
@@ -505,7 +565,7 @@ function onKeyUp(event: KeyboardEvent): void {
 }
 
 function onPageKey(event: KeyboardEvent): void {
-  if (state.value.bookOpen || atlasOpen.value || stationOpen.value) return
+  if (state.value.bookOpen || atlasOpen.value || stationOpen.value || visitorOpen.value) return
   if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
   if (actionsOpen.value) return
   if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
@@ -589,7 +649,7 @@ onBeforeUnmount(() => {
         :aria-hidden="!ready"
         aria-label="小窝三维场景"
         @pointerdown="onDown"
-        @pointermove="scene?.pointerMove($event)"
+        @pointermove="!visitorOpen && scene?.pointerMove($event)"
         @pointerup="onUp"
         @pointercancel="cancelPointer"
         @lostpointercapture="cancelPointer"
@@ -728,6 +788,14 @@ onBeforeUnmount(() => {
             <span v-if="!actionsOpen" class="nest-tooltip">更多互动</span>
           </button>
           <div v-if="actionsOpen" id="nest-object-actions" class="actions-panel" role="group" aria-label="室内物件">
+            <button ref="visitorTrigger" type="button" aria-haspopup="dialog" @click="openVisitorNote">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM4 4h16v12H5.2L4 17.2V4zm3 3h10v2H7V7zm0 4h7v2H7v-2z" /></svg>
+              <span>本机小纸条 · 麦麦</span>
+            </button>
+            <div class="room-time-options" role="group" aria-label="房间光线（仅本次访问，不改变庭院时段）">
+              <span>房间光线 · 仅本次</span>
+              <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'day', label: '日光' }, { value: 'night', label: '夜灯' }] as const)" :key="option.value" type="button" :aria-pressed="roomTimeMode === option.value" @click="changeRoomTime(option.value)">{{ option.label }}</button>
+            </div>
             <button type="button" :disabled="atlasLoading" @click="openAtlas()">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
               <span>{{ atlasLoading ? '正在翻开图鉴…' : `物件图鉴 · ${discoveredObjects.length}/6` }}</span>
@@ -767,6 +835,7 @@ onBeforeUnmount(() => {
     </template>
     <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />
     <NestStation v-if="stationOpen" :curtains-open="state.curtainsOpen" :seed="stationSeed" :notes="catNotes" :stored="catStored" @close="closeStation" />
+    <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
   </div>
 </template>
 
@@ -1175,7 +1244,11 @@ onBeforeUnmount(() => {
   text-align: left;
 }
 
-.actions-panel button svg { flex: 0 0 20px; color: #b8d6c8; }
+.actions-panel button svg { flex: 0 0 20px; color: #fff; }
+.room-time-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 4px; border-block: 1px solid #ffffff26; }
+.room-time-options > span { grid-column: 1 / -1; padding: 4px; color: #d1ded7; font-size: 12px; }
+.room-time-options button { justify-content: center; padding: 6px 2px; text-align: center; }
+.room-time-options button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
 .actions-panel button:hover, .actions-panel button:focus-visible { background: rgba(237, 243, 240, 0.1); }
 .actions-panel button[aria-pressed='true'] svg { color: #e6ba9d; }
 
@@ -1310,7 +1383,9 @@ onBeforeUnmount(() => {
   .is-walk .interaction-row { width: 238px; flex-wrap: wrap; }
   .tool-divider { display: none; }
   .is-walk .nest-controls { left: auto; right: max(18px, env(safe-area-inset-right)); width: 272px; transform: none; flex-direction: column; gap: 6px; }
-  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(504px, calc(100vw - 80px)); max-height: none; padding: 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .actions-panel { bottom: calc(100% + 6px); right: 0; width: min(504px, calc(100vw - 80px)); max-height: calc(100dvh - 160px); padding: 4px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .room-time-options { grid-column: span 2; }
+  .room-time-options > span { text-align: center; }
   .actions-panel button { flex-direction: column; justify-content: center; gap: 2px; min-height: 44px; padding: 2px; font-size: 12px; line-height: 16px; text-align: center; }
   .actions-panel button svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .nest-feedback { top: calc(max(12px, env(safe-area-inset-top)) + 86px); }

@@ -11,6 +11,7 @@ import { haloTexture, shadowBlobTexture } from './helpers.ts'
 import type { CatFactory, RoomCore } from './build-room.ts'
 import { CatNavigationController, type CatNavigationSample } from './cat-navigation.ts'
 import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
+import { applyCatExpression } from './cat-expression.ts'
 import { sampleCatRoutine, type CatRoutineSample } from './cat-routine.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
@@ -183,6 +184,8 @@ export class EnhancedNestScene {
   setMovement(forward: number, sideways: number): void { this.nest.setMovement(forward, sideways) }
   stopMoving(): void { this.nest.stopMoving() }
   activate(kind: NestInteraction): void { this.nest.activate(kind) }
+  reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
+  setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
   selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
   rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
   zoom(closer: boolean): void { this.nest.zoom(closer) }
@@ -235,6 +238,13 @@ export class EnhancedNestScene {
       ? furniture === 'yarn' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
       : null
     this.updateCat(motion ? dt : 0, interactionMood ?? furnitureMood)
+    if (typeof this.nest.canShowCatExpression === 'function') {
+      applyCatExpression(this.nest.getRoom(), this.catMood, this.catBehavior, this.elapsed,
+        motion && this.presetName !== 'low', {
+          active: this.config.enhancedCatAnimation && this.nest.canShowCatExpression(),
+          reaction: this.catReactionRemaining > 0,
+        })
+    }
     const catShadow = this.contactShadows?.find(shadow => shadow.name === 'nest-cat-contact-shadow')
     if (catShadow) updateCatContactShadow(this.nest.getRoom(), catShadow, this.catNavigationSample, this.config.aoIntensity)
     this.updateDust(motion ? dt : 0)

@@ -26,7 +26,7 @@ function fixture(t, hour = 16) {
   resources.track(group)
   t.after(() => resources.dispose())
   const nav = new CatNavigationController(42)
-  let reduced = false, mood = null, furniture = null, interval = 1 / 60
+  let reduced = false, available = true, mood = null, furniture = null, interval = 1 / 60
   let date = new Date(2026, 11, 12, hour)
   let invalidations = 0, consumed = 0
   const config = { enhancedCatAnimation: true, aoIntensity: 1 }
@@ -41,7 +41,7 @@ function fixture(t, hour = 16) {
     contactShadows: [],
     nest: {
       isReducedMotion: () => reduced, isReadingPaused: () => false,
-      canAnimateCat: () => !reduced, getFrameDate: () => date,
+      canAnimateCat: () => available && !reduced, canShowCatExpression: () => available, getFrameDate: () => date,
       getFrameInterval: () => interval, getRoom: () => room,
       invalidateCatShadow: () => invalidations++,
       consumeCatInteractionMood() { const result = mood; mood = null; return result },
@@ -50,7 +50,7 @@ function fixture(t, hour = 16) {
     updateDust() {}, updateMarkers() {},
   })
   return { enhanced, room, nav, get invalidations() { return invalidations }, get consumed() { return consumed },
-    setReduced(value) { reduced = value }, setMood(value) { mood = value },
+    setReduced(value) { reduced = value }, setAvailable(value) { available = value }, setMood(value) { mood = value },
     setFurniture(value) { furniture = value }, setInterval(value) { interval = value },
     setHour(value) { date = new Date(2026, 11, 12, value) },
     frame(dt = 0.05) {
@@ -59,6 +59,17 @@ function fixture(t, hour = 16) {
     },
   }
 }
+
+test('public visitor/time controls forward only the selected mood or room mode', t => {
+  const f = fixture(t)
+  const received = []
+  f.enhanced.nest.reactToVisitor = (...args) => { received.push(args); return args[0] === 'curious' }
+  f.enhanced.nest.setRoomTimeMode = (...args) => received.push(args)
+  assert.equal(f.enhanced.reactToVisitor('curious'), true)
+  assert.equal(f.enhanced.reactToVisitor('calm'), false)
+  f.enhanced.setRoomTimeMode('night')
+  assert.deepEqual(received, [['curious'], ['calm'], ['night']])
+})
 
 test('production enhanced frame consumes furniture/pet once and freezes navigation before applying reactions', t => {
   const f = fixture(t)
@@ -131,6 +142,36 @@ test('same-frame clock drives safe sleep/feed holds and direct interaction tempo
   for (let i = 0; i < 55; i++) f.frame()
   assert.equal(f.nav.getSample().routineActivity, 'feed')
   assert.ok(f.room.catHead.rotation.x >= 0.125)
+})
+
+test('final expression hook preserves pet closure and resets disabled or unavailable channels', t => {
+  const f = fixture(t)
+  const rig = f.room.catHead.userData.expression
+  assert.ok(rig)
+  f.setMood('affectionate')
+  f.frame()
+  assert.equal(rig.eyes[0].scale.y, 0.55)
+  assert.ok(f.room.catEyes[0].scale.y < 1)
+  const root = f.room.cat.position.toArray()
+  f.enhanced.config.enhancedCatAnimation = false
+  f.frame()
+  assert.equal(rig.eyes[0].scale.y, 1)
+  assert.equal(rig.mouth.visible, false)
+  assert.deepEqual(f.room.cat.position.toArray(), root)
+  f.enhanced.config.enhancedCatAnimation = true
+  f.setReduced(true)
+  f.setMood('curious')
+  f.frame()
+  const ears = f.room.catEars.map(ear => ear.rotation.toArray())
+  assert.equal(f.room.catEars[0].rotation.x, 0.1)
+  f.setMood('curious')
+  f.frame()
+  assert.deepEqual(f.room.catEars.map(ear => ear.rotation.toArray()), ears)
+  f.setAvailable(false)
+  f.frame()
+  assert.equal(rig.eyes[0].scale.y, 1)
+  assert.equal(rig.mouth.visible, false)
+  assert.ok(f.room.catEars.every(ear => ear.rotation.x === 0 && ear.rotation.z === ear.userData.baseRotationZ))
 })
 
 test('airborne contact shadow stays at receiver height and fades with altitude', t => {

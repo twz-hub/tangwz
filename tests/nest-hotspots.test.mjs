@@ -8,6 +8,7 @@ import * as vue from 'vue'
 import * as objects from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
+import * as visitor from '../src/nest/visitor-reaction.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -38,6 +39,8 @@ function fixture(t, code = hotspotCode, initial = {}) {
   const imports = {
     vue: { ...vue, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) },
     '@/components/NestStation.vue': {},
+    '@/components/NestVisitorNote.vue': {},
+    '@/nest/visitor-reaction': visitor,
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,

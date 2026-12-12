@@ -16,6 +16,8 @@ import { isGardenSpot, resolveVisitRequest, RoomWalkthrough, type NestSpot } fro
 export type NestPhase = 'far' | 'entering' | 'inside' | 'leaving'
 export type NestInteraction = 'tv' | 'lamp' | 'sofa' | 'cat' | 'fire' | 'yarn' | 'art' | 'tea' | 'book' | 'curtain' | 'door' | 'gardenLight' | 'chime' | 'bed' | 'swing' | 'feed' | 'bench' | 'tree' | 'birdbath' | 'plant'
 export type NestMode = 'overview' | 'walk'
+export type RoomTimeMode = 'auto' | 'day' | 'night'
+export type VisitorMood = 'calm' | 'curious' | 'affectionate' | 'playful'
 export interface NestHotspot {
   kind: 'cat' | 'tea' | 'lamp' | 'curtain'
   label: string
@@ -39,6 +41,8 @@ export interface NestState {
   gardenLightsOn: boolean
   lying: boolean
   interaction?: { kind: NestInteraction; revision: number }
+  /** Per scene lifetime; never changes visitor-local clocks or the courtyard. */
+  roomTimeMode?: RoomTimeMode
 }
 
 const TV_CHANNELS = [
@@ -91,6 +95,9 @@ export class NestScene {
   private room: ReturnType<typeof buildRoom>
   private roomAtmosphere: RoomAtmosphere | undefined
   private roomWeather: RoomWeatherSample | undefined
+  private roomTimeMode: RoomTimeMode = 'auto'
+  private roomLightDate = new Date()
+  private visitorReactionAt = -Infinity
   private quality: 'low' | 'medium' | 'high' = 'high'
   private decor: ReturnType<typeof buildRoomDecor>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
@@ -350,6 +357,7 @@ export class NestScene {
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
+      roomTimeMode: this.roomTimeMode,
     })
   }
 
@@ -377,7 +385,15 @@ export class NestScene {
 
   /** Entry and frame rendering share the same visitor-local light/window targets. */
   private updateAtmosphere(date: Date, dt: number, snap = false): void {
-    const atmosphere = this.roomAtmosphere = sampleRoomAtmosphere(date, this.roomAtmosphere)
+    // Only the light sampler sees this clone. Cat routines, clock hands, minute
+    // wakeups, seasons and courtyard lighting retain the real frame Date.
+    let lightDate = date
+    if (this.roomTimeMode === 'day' || this.roomTimeMode === 'night') {
+      this.roomLightDate.setTime(date.getTime())
+      this.roomLightDate.setHours(this.roomTimeMode === 'day' ? 12 : 23, 0, 0, 0)
+      lightDate = this.roomLightDate
+    }
+    const atmosphere = this.roomAtmosphere = sampleRoomAtmosphere(lightDate, this.roomAtmosphere)
     const direct = snap || this.reducedMotion
     const alpha = direct ? 1 : 1 - Math.exp(-3 * dt)
     const intensity = (light: THREE.Light & { intensity: number }, target: number): void => {
@@ -420,7 +436,8 @@ export class NestScene {
     windowOverlay.material.opacity = atmosphere.phaseMix
     const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
     updateRoomWeather(this.decor.windowWeather, weather, this.elapsed,
-      !this.reducedMotion && this.quality !== 'low' && this.view === 'inside')
+      !this.reducedMotion && this.quality !== 'low' && this.canShowCatExpression(),
+      atmosphere.windowStrength)
     updateRoomSeasonalProp(this.decor.seasonalProp, weather.season)
   }
 
@@ -739,7 +756,11 @@ activate(kind: NestInteraction): void {
     }
     if (kind === 'plant') {
       this.activity.plant = this.reducedMotion ? 0 : 2.2
-      this.feedback = '给绿萝浇了点水'
+      const pinwheel = this.decor.pinwheel
+      pinwheel.userData.turned = !pinwheel.userData.turned
+      pinwheel.rotation.z = pinwheel.userData.turned ? Math.PI / 4 : 0
+      this.shadowsDirty = true
+      this.feedback = pinwheel.userData.turned ? '给绿萝浇了点水，纸风车迎着光转了转' : '纸风车回到原位，绿萝喝饱了水'
       this.feedbackTime = 2.8
     }
     if (kind === 'art') {
@@ -787,10 +808,37 @@ activate(kind: NestInteraction): void {
     return this.catFurnitureInteractions?.shift() ?? null
   }
 
-  canAnimateCat(): boolean {
-    return !this.disposed && !document.hidden && !this.reducedMotion
+  setRoomTimeMode(mode: RoomTimeMode): void {
+    if (this.disposed || !['auto', 'day', 'night'].includes(mode) || mode === this.roomTimeMode) return
+    this.roomTimeMode = mode
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.shadowsDirty = true
+    this.emitState()
+    this.requestRender()
+  }
+
+  getRoomTimeMode(): RoomTimeMode { return this.roomTimeMode }
+
+  canShowCatExpression(): boolean {
+    return this.running && !this.disposed && !document.hidden
       && this.view === 'inside' && this.phase === 'inside'
       && !this.transition && !this.bookOpen
+  }
+
+  /** Bounded presentation only: no object discovery, private data or text input. */
+  reactToVisitor(mood: VisitorMood): boolean {
+    if (!['calm', 'curious', 'affectionate', 'playful'].includes(mood) || !this.canShowCatExpression()) return false
+    const now = performance.now()
+    if (!Number.isFinite(now) || now - this.visitorReactionAt < 1000) return false
+    this.visitorReactionAt = now
+    this.activity.cat = 2.4
+    this.catInteractionMood = mood
+    this.requestRender()
+    return true
+  }
+
+  canAnimateCat(): boolean {
+    return this.canShowCatExpression() && !this.reducedMotion
   }
 
   invalidateCatShadow(): void {
@@ -1299,6 +1347,12 @@ activate(kind: NestInteraction): void {
     const plantLift = motion && this.activity.plant > 0
       ? Math.sin(THREE.MathUtils.clamp(plantProgress, 0, 1) * Math.PI) * 0.1
       : 0
+    const pinwheel = this.decor.pinwheel
+    const pinwheelRest = pinwheel.userData.turned ? Math.PI / 4 : 0
+    const pinwheelTurn = pinwheelRest + (motion && this.quality !== 'low' && this.canShowCatExpression() && this.activity.plant > 0
+      ? Math.sin(plantProgress * Math.PI * 4) * (1 - plantProgress) * 0.7 : 0)
+    if (pinwheel.rotation.z !== pinwheelTurn) this.shadowsDirty = true
+    pinwheel.rotation.z = pinwheelTurn
     this.decor.leaves.forEach((leaf, index) => {
       leaf.userData.restZ ??= leaf.rotation.z
       leaf.rotation.z = Number(leaf.userData.restZ)

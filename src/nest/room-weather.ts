@@ -25,6 +25,8 @@ export interface RoomWeather {
   precipitation: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
   /** Last applied absolute pose; construction starts at a quiet winter illustration. */
   kind: RoomWeatherKind
+  season: RoomSeason
+  daylight: number
   time: number
 }
 
@@ -60,7 +62,7 @@ export function createRoomWeather(): RoomWeather {
   }
   precipitation.position.z = 0.001
   group.add(clouds, precipitation)
-  const result: RoomWeather = { group, clouds, precipitation, kind: 'cloud', time: NaN }
+  const result: RoomWeather = { group, clouds, precipitation, kind: 'cloud', season: 'winter', daylight: 1, time: NaN }
   updateRoomWeather(result, { season: 'winter', kind: 'snow', label: ROOM_WEATHER_LABEL }, 0, false)
   return result
 }
@@ -68,24 +70,41 @@ export function createRoomWeather(): RoomWeather {
 /** Scene owns time and motion gates. Disabled motion always resets to the same quiet pose. */
 export function updateRoomWeather(
   weather: RoomWeather, sample: RoomWeatherSample, elapsedSeconds: number, motionEnabled: boolean,
+  daylight = 1,
 ): boolean {
   const time = motionEnabled && Number.isFinite(elapsedSeconds) ? Math.max(0, elapsedSeconds) : 0
-  if (weather.kind === sample.kind && weather.time === time) return false
+  const light = Number.isFinite(daylight) ? THREE.MathUtils.clamp(daylight, 0, 1) : 1
+  if (weather.kind === sample.kind && weather.season === sample.season && weather.time === time && weather.daylight === light) return false
   weather.kind = sample.kind
+  weather.season = sample.season
+  weather.daylight = light
   weather.time = time
   const snow = sample.kind === 'snow'
+  const leaves = sample.season === 'autumn'
   weather.clouds.position.x = Math.sin(time * 0.06) * 0.035
-  weather.clouds.material.opacity = sample.kind === 'rain' ? 0.34 : 0.24
-  weather.precipitation.visible = sample.kind !== 'cloud'
+  weather.clouds.position.y = sample.season === 'summer' ? Math.sin(time * 0.045) * 0.018 : 0
+  weather.clouds.material.color.setHex(light > 0.5 ? 0xdde7ea : 0x9aafcb)
+  weather.clouds.material.opacity = (sample.kind === 'rain' ? 0.34 : 0.24) * (0.55 + light * 0.45)
+  weather.precipitation.visible = sample.kind !== 'cloud' || leaves
   if (!weather.precipitation.visible) return true
-  weather.precipitation.material.opacity = snow ? 0.6 : 0.36
+  weather.precipitation.material.color.setHex(leaves ? 0xd9ab72 : 0xe5edf2)
+  weather.precipitation.material.opacity = (snow ? 0.6 : leaves ? 0.7 : 0.36) * (0.65 + light * 0.35)
   const positions = weather.precipitation.geometry.getAttribute('position') as THREE.BufferAttribute
   for (let i = 0; i < PARTICLES; i++) {
     // The endpoints (not only centers) stay within the glazing at every absolute time.
-    const x = -0.41 + ((i * 0.61803398875) % 1) * 0.82 + (snow ? Math.sin(time * 0.35 + i) * 0.02 : 0)
-    const y = 0.53 - ((i * 0.38196601125 + time * (snow ? 0.035 : 0.23)) % 1) * 1.06
+    const x = -0.41 + ((i * 0.61803398875) % 1) * 0.82 + (snow || leaves ? Math.sin(time * 0.35 + i) * 0.02 : 0)
+    const y = 0.53 - ((i * 0.38196601125 + time * (snow ? 0.035 : leaves ? 0.065 : 0.23)) % 1) * 1.06
     const j = i * 4
-    if (snow) {
+    if (leaves) {
+      // Two warm leaf veins tumble in opposite phases. Absolute coordinates keep
+      // every endpoint within the glazing and allocate no seasonal resources.
+      const angle = time * 0.8 + i * 1.7
+      const dx = Math.cos(angle) * 0.021, dy = Math.sin(angle) * 0.021
+      positions.setXYZ(j, x - dx, y - dy, 0)
+      positions.setXYZ(j + 1, x + dx, y + dy, 0)
+      positions.setXYZ(j + 2, x - dy * 0.5, y + dx * 0.5, 0)
+      positions.setXYZ(j + 3, x + dy * 0.5, y - dx * 0.5, 0)
+    } else if (snow) {
       const r = 0.009 + (i % 3) * 0.002
       positions.setXYZ(j, x - r, y, 0)
       positions.setXYZ(j + 1, x + r, y, 0)

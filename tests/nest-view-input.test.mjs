@@ -8,6 +8,7 @@ import * as vue from 'vue'
 import * as objectContent from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
+import * as visitorReaction from '../src/nest/visitor-reaction.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -18,6 +19,8 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const writes = []
   const loads = []
   const frames = []
+  const document = { hidden: false }
+  let now = 10000
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
@@ -27,12 +30,15 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/content/nest-objects': objectContent,
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
+    '@/components/NestVisitorNote.vue': { default: {} },
+    '@/nest/visitor-reaction': visitorReaction,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
+    document, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
   })
@@ -46,7 +52,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames }
+  return { state, moves, captures, down, writes, loads, frames, document, advance: ms => { now += ms } }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -76,12 +82,34 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && id !== '@/nest/bookshelf-catalog'),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.deepEqual(calls, ['stop', 'dispose', 'construct', ['resize', 640, 480], 'start'])
   assert.equal(state.ready.value, false)
   frames[0]()
   assert.equal(state.ready.value, true)
+})
+
+test('scene replacement retains chosen room light mode across synchronous constructor state', async () => {
+  let onState
+  const calls = []
+  const { state } = view({ enhancedModule: { EnhancedNestScene: class {
+    constructor(canvas, reduced, builder, callback) {
+      onState = callback
+      callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+    }
+    setRoomTimeMode(mode) { calls.push(mode); onState({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: mode }) }
+    resize() {}
+    start() {}
+  } } })
+  state.canvasRef.value = {}
+  state.scene = null
+  state.roomTimeMode.value = 'night'
+  await state.initialize()
+  assert.deepEqual(calls, ['night'])
+  assert.equal(state.roomTimeMode.value, 'night')
+  onState({ phase: 'inside', mode: 'overview', bookOpen: false, roomTimeMode: 'day' })
+  assert.equal(state.roomTimeMode.value, 'day', 'scene mode callbacks update the controls')
 })
 
 test('unmounting while deferred scene modules load does not construct or start a scene', async () => {
@@ -237,4 +265,94 @@ test('opening a book while the atlas loads cannot create overlapping modal locks
   state.state.value.bookOpen = true
   await pending
   assert.equal(state.atlasOpen.value, false)
+})
+
+test('visitor dialog keeps rendering alive, sends only mood, throttles across reopen, and restores the surviving trigger', async () => {
+  const { state, writes, advance } = view()
+  const calls = []
+  state.ready.value = true
+  state.settledInside.value = true
+  state.hotspotsEnabled.value = true
+  state.scene = { stopMoving: () => calls.push('stopMoving'), pointerCancel: () => calls.push('cancel'),
+    stop: () => assert.fail('visitor dialog must keep scene running'), reactToVisitor: (...args) => { calls.push(args); return true } }
+  state.actionsButton.value = { focus: () => calls.push('focus') }
+  state.openVisitorNote()
+  assert.equal(state.visitorOpen.value, true)
+  assert.equal(state.hotspotsAvailable.value, false)
+  assert.equal(state.reactToVisitor('affectionate'), 'accepted')
+  assert.deepEqual(calls.at(-1), ['affectionate'])
+  assert.equal(state.reactToVisitor('playful'), 'cooldown')
+  await state.closeVisitorNote()
+  assert.equal(calls.at(-1), 'focus')
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('curious'), 'cooldown', 'closing cannot bypass visit-local limit')
+  advance(5000)
+  assert.equal(state.reactToVisitor('curious'), 'accepted')
+  assert.deepEqual(calls.at(-1), ['curious'])
+  assert.deepEqual(writes, [], 'visitor reactions do not create cat notes or discovery persistence')
+})
+
+test('visitor rejection, visibility and private reading conflicts never claim success or invoke scene reactions', async () => {
+  const { state, document } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  let calls = 0
+  state.scene = { stopMoving() {}, pointerCancel() {}, reactToVisitor() { calls++; return false } }
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('calm'), 'unavailable')
+  assert.equal(calls, 1)
+  for (const flag of ['bookOpen', 'shelfSwitching', 'stationOpen', 'atlasOpen', 'atlasLoading', 'disposed']) {
+    if (flag === 'bookOpen') state.state.value.bookOpen = true
+    else if (flag === 'disposed') state.disposed = true
+    else state[flag].value = true
+    assert.equal(state.reactToVisitor('calm'), 'unavailable', flag)
+    if (flag === 'bookOpen') state.state.value.bookOpen = false
+    else if (flag === 'disposed') state.disposed = false
+    else state[flag].value = false
+  }
+  assert.equal(calls, 1)
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.visitorOpen.value, false, 'unmount on hidden clears component-only text')
+  assert.equal(state.reactToVisitor('calm'), 'unavailable')
+  document.hidden = false
+  state.settledInside.value = false
+  state.openVisitorNote()
+  assert.equal(state.visitorOpen.value, false, 'outside view does not open the room-only dialog')
+})
+
+test('visitor modal excludes station, reading, atlas, camera, joystick and page shortcuts', async () => {
+  const { state, moves, down } = view()
+  state.ready.value = true
+  state.visitorOpen.value = true
+  state.scene = { visit: () => assert.fail('modal must not move scene'), activate: () => assert.fail('modal must not activate scene') }
+  state.openStation()
+  state.openJournal()
+  await state.openAtlas()
+  state.changeView('walk')
+  state.petCat()
+  state.performAction('book')
+  state.onDown({})
+  down(1, 52, 20)
+  state.onPageKey({ key: 'w', code: 'KeyW' })
+  state.onKey({ key: 'w', code: 'KeyW' })
+  assert.equal(state.stationOpen.value, false)
+  assert.equal(state.atlasOpen.value, false)
+  assert.equal(state.state.value.bookOpen, false)
+  assert.deepEqual(moves, [])
+})
+
+test('room light preference forwards one mode and remains visit-local', () => {
+  const { state, writes } = view()
+  const modes = []
+  state.ready.value = true
+  state.scene = { stopMoving() {}, setRoomTimeMode: mode => modes.push(mode) }
+  for (const mode of ['day', 'night', 'auto']) {
+    state.changeRoomTime(mode)
+    assert.equal(state.roomTimeMode.value, mode)
+  }
+  state.visitorOpen.value = true
+  state.changeRoomTime('day')
+  assert.deepEqual(modes, ['day', 'night', 'auto'])
+  assert.deepEqual(writes, [])
 })

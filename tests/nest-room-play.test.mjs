@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { registerHooks } from 'node:module'
+import * as THREE from 'three'
+import { buildCat } from '../src/nest/build-cat.ts'
+import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
+import { sampleRoomWeather, updateRoomWeather } from '../src/nest/room-weather.ts'
+import { getShelfBook } from '../src/nest/bookshelf-catalog.ts'
+import { installDomStub } from './helpers/dom-stub.mjs'
+
+const restore = installDomStub()
+process.on('exit', restore)
+
+// Execute the real constructor, batching, pointer routing, frame and teardown.
+// Only GPU output is replaced; tests never start a browser or private API.
+const threeUrl = import.meta.resolve('three')
+const facade = `data:text/javascript,${encodeURIComponent(`
+  export * from ${JSON.stringify(threeUrl)};
+  export class WebGLRenderer {
+    constructor({canvas}) { this.domElement=canvas; this.shadowMap={};
+      this.capabilities={maxTextureSize:4096,getMaxAnisotropy:()=>1}; }
+    setClearColor() {} render(scene) { scene.updateMatrixWorld(true); } dispose() {}
+  }
+`)}`
+const hooks = registerHooks({ resolve(specifier, context, next) {
+  if (specifier === 'three' && context.parentURL?.endsWith('scene.ts?room-play'))
+    return { url: facade, shortCircuit: true }
+  return next(specifier, context)
+} })
+let NestScene
+try { ({ NestScene } = await import('../src/nest/scene.ts?room-play')) }
+finally { hooks.deregister() }
+
+function fixture(t, reduced = true) {
+  const cleanups = []
+  const replace = (object, key, value) => {
+    const previous = Object.getOwnPropertyDescriptor(object, key)
+    Object.defineProperty(object, key, { value, writable: true, configurable: true })
+    cleanups.push(() => previous ? Object.defineProperty(object, key, previous) : delete object[key])
+  }
+  let scene
+  t.after(() => {
+    try { if (scene && !scene.disposed) scene.dispose() }
+    finally { cleanups.reverse().forEach(cleanup => cleanup()) }
+  })
+  const RealDate = Date
+  let date = new RealDate(2026, 8, 12, 22, 17)
+  replace(globalThis, 'Date', class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [date.getTime()])) }
+  })
+  const noop = () => {}
+  replace(window, 'matchMedia', () => ({ matches: reduced, addEventListener: noop, removeEventListener: noop }))
+  replace(window, 'clearTimeout', noop)
+  replace(document, 'addEventListener', noop)
+  replace(document, 'removeEventListener', noop)
+  replace(document, 'hidden', false)
+  replace(globalThis, 'cancelAnimationFrame', noop)
+  replace(globalThis, 'requestAnimationFrame', () => 0)
+  const canvas = { style: {}, ownerDocument: document, clientWidth: 800, clientHeight: 600,
+    addEventListener: noop, removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }) }
+  const states = []
+  scene = new NestScene(canvas, reduced, buildCat, state => states.push(state))
+  scene.requestRender = noop
+  scene.scheduleNextFrame = noop
+  scene.running = true
+  scene.applyView('inside')
+  scene.phase = 'inside'
+  return { scene, states, replace, setDate(value) { date = value }, date: () => date }
+}
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`)
+
+function assertLight(scene, target) {
+  near(scene.key.intensity, target.keyIntensity + target.keyWindowIntensity)
+  assert.equal(scene.decor.windowBase.material.map, scene.decor.windowPhaseMaps[target.phaseFrom])
+  assert.equal(scene.decor.windowOverlay.material.map, scene.decor.windowPhaseMaps[target.phaseTo])
+}
+
+test('manual room time changes actual lights/window, not frame date, season, garden or clock', t => {
+  const { scene, states, date, setDate } = fixture(t)
+  scene.frame(1000)
+  const actualTime = date().getTime()
+  const garden = structuredClone(scene.timeOfDay)
+  const hands = [scene.decor.hourHand.rotation.z, scene.decor.minuteHand.rotation.z]
+  const expectedDay = sampleRoomAtmosphere(new Date(2026, 8, 12, 12))
+  assert.equal(scene.getRoomTimeMode(), 'auto')
+  scene.setRoomTimeMode('day')
+  assertLight(scene, expectedDay)
+  assert.equal(states.at(-1).roomTimeMode, 'day')
+  assert.equal(scene.getFrameDate().getTime(), actualTime)
+  assert.equal(scene.roomWeather.season, 'autumn')
+  scene.frame(1050)
+  assertLight(scene, expectedDay)
+  assert.equal(scene.getFrameDate().getTime(), actualTime)
+  assert.deepEqual(scene.timeOfDay, garden)
+  assert.deepEqual([scene.decor.hourHand.rotation.z, scene.decor.minuteHand.rotation.z], hands)
+  scene.setRoomTimeMode('night')
+  assertLight(scene, sampleRoomAtmosphere(new Date(2026, 8, 12, 23)))
+  assert.equal(scene.decor.windowWeather.daylight, 0)
+  scene.applyView('far')
+  scene.frame(1100)
+  const nightGarden = scene.key.intensity
+  scene.setRoomTimeMode('day')
+  near(scene.key.intensity, nightGarden)
+  scene.applyView('inside')
+  assertLight(scene, expectedDay)
+  setDate(new Date(2026, 8, 13, 8, 30))
+  scene.frame(1150)
+  scene.setRoomTimeMode('auto')
+  assertLight(scene, sampleRoomAtmosphere(date()))
+  assert.equal(scene.getFrameDate().getTime(), date().getTime())
+})
+
+test('mode validation is idempotent, has no extra timers and emits no discovery or furniture event', t => {
+  const { scene, states, replace } = fixture(t)
+  let renders = 0
+  scene.requestRender = () => renders++
+  replace(window, 'setTimeout', () => { throw new Error('no mode-owned timers') })
+  replace(globalThis, 'fetch', () => { throw new Error('no room mode request') })
+  for (const invalid of [null, undefined, '', 'dusk', {}, 1]) scene.setRoomTimeMode(invalid)
+  scene.setRoomTimeMode('auto')
+  assert.equal(renders, 0)
+  const previous = states.length
+  scene.setRoomTimeMode('day')
+  scene.setRoomTimeMode('day')
+  assert.equal(renders, 1)
+  assert.equal(states.length, previous + 1)
+  assert.equal(scene.interaction, undefined)
+  assert.equal(scene.consumeCatFurnitureInteraction(), null)
+  scene.dispose()
+  scene.setRoomTimeMode('night')
+  assert.equal(scene.getRoomTimeMode(), 'day')
+  assert.equal(renders, 1)
+})
+
+test('visitor reaction validates mood and cooldown, is presentation-only and works statically', t => {
+  const { scene, replace } = fixture(t)
+  let now = 1000, renders = 0
+  replace(performance, 'now', () => now)
+  scene.requestRender = () => renders++
+  const feedback = scene.feedback
+  for (const invalid of ['', 'hello', '<script>', {}, null, Infinity]) assert.equal(scene.reactToVisitor(invalid), false)
+  assert.equal(scene.canShowCatExpression(), true)
+  assert.equal(scene.canAnimateCat(), false)
+  for (const mood of ['calm', 'curious', 'affectionate', 'playful']) {
+    assert.equal(scene.reactToVisitor(mood), true)
+    assert.equal(scene.activity.cat, 2.4)
+    assert.equal(scene.consumeCatInteractionMood(), mood)
+    assert.equal(scene.consumeCatInteractionMood(), null)
+    assert.equal(scene.reactToVisitor(mood), false)
+    now += 1000
+  }
+  assert.equal(renders, 4)
+  assert.equal(scene.interaction, undefined)
+  assert.equal(scene.consumeCatFurnitureInteraction(), null)
+  assert.equal(scene.feedback, feedback)
+  scene.frame(1000)
+  assert.ok(scene.catAttention > 0, 'real reduced frame applies static pet pose')
+  assert.equal(scene.decor.windowWeather.time, 0)
+  now = NaN
+  assert.equal(scene.reactToVisitor('calm'), false)
+})
+
+test('visitor and expression gates reject stopped/hidden/outside/transition/reading scenes without queued reactions', t => {
+  const { scene, replace } = fixture(t, false)
+  for (const [key, value] of [['running', false], ['disposed', true], ['view', 'far'], ['phase', 'entering'], ['transition', {}], ['bookOpen', true]]) {
+    const old = scene[key]
+    scene[key] = value
+    assert.equal(scene.canShowCatExpression(), false, key)
+    assert.equal(scene.canAnimateCat(), false, key)
+    assert.equal(scene.reactToVisitor('curious'), false, key)
+    assert.equal(scene.catInteractionMood, null)
+    scene[key] = old
+  }
+  replace(document, 'hidden', true)
+  assert.equal(scene.canShowCatExpression(), false)
+  assert.equal(scene.reactToVisitor('calm'), false)
+  replace(document, 'hidden', false)
+  assert.equal(scene.canAnimateCat(), true)
+})
+
+test('real batched paper pinwheel is pickable, routes plant feedback, retains pose and preserves private book identity', t => {
+  const { scene } = fixture(t)
+  const pinwheel = scene.decor.pinwheel
+  assert.equal(pinwheel.children.length, 5)
+  pinwheel.traverse(object => {
+    assert.equal(object.userData.dynamic, true)
+    if (object instanceof THREE.Mesh) {
+      assert.equal(object.userData.kind, 'plant')
+      assert.equal(object.userData.interactive, true)
+    }
+  })
+  pinwheel.updateWorldMatrix(true, true)
+  const target = pinwheel.getWorldPosition(new THREE.Vector3())
+  scene.camera.position.copy(target).add(new THREE.Vector3(0, 0, 0.6))
+  scene.camera.lookAt(target)
+  scene.camera.updateMatrixWorld(true)
+  scene.room.group.updateMatrixWorld(true)
+  const hit = scene.pick(400, 300)
+  assert.equal(hit?.kind, 'plant')
+  assert.ok(pinwheel.children.includes(hit.object), 'real ray hits the pinwheel, not an invisible proxy')
+  const event = { isPrimary: true, button: 0, pointerId: 1, clientX: 400, clientY: 300, type: 'pointerup' }
+  scene.pointerDown(event)
+  scene.pointerUp(event)
+  assert.equal(pinwheel.userData.turned, true)
+  near(pinwheel.rotation.z, Math.PI / 4)
+  assert.match(scene.feedback, /纸风车/)
+  assert.equal(scene.interaction.kind, 'plant')
+  assert.equal(scene.consumeCatFurnitureInteraction(), 'plant')
+  scene.frame(1000)
+  scene.frame(1050)
+  near(pinwheel.rotation.z, Math.PI / 4)
+  scene.activate('plant')
+  assert.equal(pinwheel.userData.turned, false)
+  near(pinwheel.rotation.z, 0)
+  assert.equal(scene.bookOpen, false)
+  for (const [section, book] of Object.entries(scene.decor.journalBooks)) {
+    assert.equal(book.userData.kind, 'book')
+    assert.equal(book.userData.journalSection, section)
+    assert.equal(getShelfBook(book.userData.shelfBookId).kind, 'journal')
+  }
+  const tracked = new Map()
+  pinwheel.traverse(object => {
+    for (const resource of [object.geometry, ...[object.material].flat()].filter(Boolean)) {
+      if (tracked.has(resource)) continue
+      tracked.set(resource, 0)
+      resource.addEventListener('dispose', () => tracked.set(resource, tracked.get(resource) + 1))
+    }
+  })
+  scene.dispose()
+  for (const count of tracked.values()) assert.equal(count, 1, 'shared paper geometry/material release once')
+})
+
+test('season animation changes summer/cloud to autumn/leaves with zero texture allocations and bounded absolute poses', t => {
+  const { scene, setDate, replace } = fixture(t, false)
+  const weather = scene.decor.windowWeather
+  const geometry = weather.precipitation.geometry
+  const array = geometry.getAttribute('position').array
+  const attribute = geometry.getAttribute('position')
+  setDate(new Date(2026, 5, 12, 12))
+  scene.frame(1000)
+  assert.equal(weather.season, 'summer')
+  assert.equal(weather.precipitation.visible, false)
+  setDate(new Date(2026, 8, 12, 12))
+  scene.frame(1050)
+  assert.equal(weather.season, 'autumn')
+  assert.equal(weather.precipitation.visible, true)
+  const sample = sampleRoomWeather(new Date(2026, 8, 12, 12))
+  updateRoomWeather(weather, sample, 7, true)
+  const pose = [...array]
+  updateRoomWeather(weather, sample, 200, true)
+  assert.notDeepEqual([...array], pose)
+  updateRoomWeather(weather, sample, 7, true)
+  assert.deepEqual([...array], pose)
+  for (const time of [0, 1, 67, 3600, 1e6]) {
+    updateRoomWeather(weather, sample, time, true)
+    for (let i = 0; i < attribute.count; i++) {
+      assert.ok(Math.abs(attribute.getX(i)) < 0.485)
+      assert.ok(Math.abs(attribute.getY(i)) < 0.62)
+    }
+  }
+  assert.equal(weather.precipitation.geometry, geometry)
+  assert.equal(geometry.getAttribute('position').array, array)
+  assert.equal(weather.precipitation.material.map, null)
+  scene.quality = 'low'
+  scene.frame(1100)
+  assert.equal(weather.time, 0)
+  const staticPose = [...array]
+  scene.frame(1150)
+  assert.deepEqual([...array], staticPose)
+  scene.quality = 'high'
+  scene.bookOpen = true
+  scene.frame(1200)
+  assert.equal(weather.time, 0)
+  const timers = []
+  let frames = 0
+  scene.room.bookCover.rotation.z = Number(scene.room.bookCover.userData.openRotationZ)
+  scene.requestRender = () => frames++
+  replace(window, 'setTimeout', (...args) => timers.push(args))
+  Object.getPrototypeOf(scene).scheduleNextFrame.call(scene)
+  assert.equal(frames, 0)
+  assert.equal(timers.length, 0)
+  replace(document, 'hidden', true)
+  Object.getPrototypeOf(scene).scheduleNextFrame.call(scene)
+  assert.equal(frames, 0)
+})

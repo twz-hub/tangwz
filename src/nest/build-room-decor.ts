@@ -41,6 +41,8 @@ export interface RoomDecor {
   lampGlow: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>
   /** 室内绿植（带浇水壶），交互标记挂在它身上。 */
   plant: THREE.Group
+  /** Clickable paper pinwheel shares plant interaction, never book permissions. */
+  pinwheel: THREE.Group
   bookshelf: THREE.Group
   journalBooks: Record<'diary' | 'daily' | 'album', THREE.Mesh>
   roomWarm: THREE.PointLight
@@ -901,6 +903,37 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
   can.rotation.y = -0.55
   plant.add(can)
 
+  // A real paper pinwheel tucked into the pot: every mesh keeps plant identity
+  // and dynamic ownership, including the stem, after static batching.
+  const pinwheelStick = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.45, 6), mat(0xc5ad85))
+  pinwheelStick.position.set(-0.1, 0.54, 0.04)
+  const pinwheel = new THREE.Group()
+  pinwheel.name = 'nest-paper-pinwheel'
+  pinwheel.position.set(-0.1, 0.76, 0.05)
+  pinwheel.userData.turned = false
+  const paperShape = new THREE.Shape()
+  paperShape.moveTo(0, 0)
+  paperShape.lineTo(0.035, 0.105)
+  paperShape.lineTo(0.105, 0.07)
+  paperShape.lineTo(0, 0)
+  const paperGeometry = new THREE.ShapeGeometry(paperShape)
+  const papers = [0xd0a38a, 0xa7bcb0].map((color) => new THREE.MeshStandardMaterial({
+    color, roughness: 0.95, side: THREE.DoubleSide,
+  }))
+  for (let index = 0; index < 4; index++) {
+    const blade = new THREE.Mesh(paperGeometry, papers[index % 2])
+    blade.rotation.z = index * Math.PI / 2
+    pinwheel.add(blade)
+  }
+  const pin = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), mat(0xe2cd91))
+  pin.position.z = 0.012
+  pinwheel.add(pin)
+  for (const root of [pinwheel, pinwheelStick]) root.traverse((object) => {
+    object.userData = { ...object.userData, dynamic: true }
+    if (object instanceof THREE.Mesh) object.userData = { ...object.userData, interactive: true, kind: 'plant' }
+  })
+  plant.add(pinwheelStick, pinwheel)
+
   // 壶身随植物一起动，但会被并进静态批：盆必须留在组里当标记锚点。
   plant.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return
@@ -1015,6 +1048,7 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
     lampShade,
     lampGlow,
     plant,
+    pinwheel,
     bookshelf: shelf,
     journalBooks,
     roomWarm,
