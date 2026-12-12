@@ -139,7 +139,7 @@ function component(settings = {}) {
   let available = settings.available ?? true
   function render(value = available) {
     available = value
-    renderer.render(vue.h(Component, { available, onClose: () => events.push(['close']), onCompleted: game => events.push(['completed', game]) }), root)
+    renderer.render(vue.h(Component, { available, onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
   }
   function all() {
     const result = []
@@ -206,7 +206,7 @@ test('actual Vue mismatch requires explicit continue; rapid duplicate flips do n
   await win(c)
   assert.match(c.text(), /全部配对成功/)
   assert.match(c.text(), /尝试 5 次/)
-  assert.deepEqual(c.events, [['completed', 'memory']])
+  assert.deepEqual(c.events, [['completed', 'memory', 5]])
   c.unmount()
 })
 
@@ -214,14 +214,14 @@ test('actual Vue emits memory once only per won round, never for start/restart o
   const c = component()
   await c.start()
   await win(c)
-  assert.deepEqual(c.events, [['completed', 'memory']])
+  assert.deepEqual(c.events, [['completed', 'memory', 4]])
   for (let index = 0; index < 8; index++) await c.flip(index)
-  assert.deepEqual(c.events, [['completed', 'memory']])
+  assert.deepEqual(c.events, [['completed', 'memory', 4]])
   await c.start()
   assert.equal(c.cards().filter(card => card.props['aria-pressed']).length, 0)
-  assert.deepEqual(c.events, [['completed', 'memory']])
+  assert.deepEqual(c.events, [['completed', 'memory', 4]])
   await win(c, 2)
-  assert.deepEqual(c.events, [['completed', 'memory'], ['completed', 'memory']])
+  assert.deepEqual(c.events, [['completed', 'memory', 4], ['completed', 'memory', 4]])
   c.unmount()
 })
 
@@ -353,7 +353,8 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /aria-live="polite"/)
   assert.match(source, /prefers-reduced-motion: reduce/)
   assert.match(source, /<Teleport to="body">/)
-  assert.match(source, /完整胜局仅会在本机徽章中记录是否完成，不保存分数或牌局/)
+  assert.match(source, /完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数/)
+  assert.match(source, /刷新或离页清空排行，不保存牌局/)
   assert.match(source, /关闭、切到后台或离开即清空本轮牌局/)
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)

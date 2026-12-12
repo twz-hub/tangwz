@@ -5,13 +5,16 @@ import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
-import { detectDeviceCapabilities, getRenderPixelRatio, selectPreset } from './device-detection.ts'
+import { detectDeviceCapabilities, getRenderPixelRatio, getRenderResourceBudget, selectPreset } from './device-detection.ts'
 import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
 import { applyCatMotion } from './cat-motion.ts'
 import { CatToyController, type CatToyKind } from './cat-toys.ts'
 import { captureScenePhoto } from './photo-mode.ts'
 import { applyRoomGrowthDecor } from './room-growth-decor.ts'
+import { applyFurnitureLayout, type FurnitureLayoutId } from './furniture-editor.ts'
+import { createCatOutfits, type CatOutfit } from './cat-outfits.ts'
+import { createRoomFestivals, type RoomFestival } from './room-festivals.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -105,6 +108,8 @@ export class NestScene {
   private quality: 'low' | 'medium' | 'high' = 'high'
   private deviceCapabilities: DeviceCapabilities
   private decor: ReturnType<typeof buildRoomDecor>
+  private catOutfits: ReturnType<typeof createCatOutfits>
+  private roomFestivals: ReturnType<typeof createRoomFestivals>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
   private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
@@ -231,12 +236,16 @@ export class NestScene {
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     // Orbit gestures can reuse shadows because the light positions stay fixed.
     this.renderer.shadowMap.autoUpdate = false
+    this.deviceCapabilities = detectDeviceCapabilities()
+    this.quality = selectPreset(this.deviceCapabilities).name
     this.key.position.set(-3, 8, 6)
     this.key.castShadow = true
     this.key.shadow.autoUpdate = false
-    const shadowSize = Math.min(this.renderer.capabilities.maxTextureSize,
-      window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096)
-    this.key.shadow.mapSize.set(shadowSize, shadowSize)
+    const resourceBudget = getRenderResourceBudget(this.deviceCapabilities, {
+      maxTextureSize: this.renderer.capabilities.maxTextureSize,
+      maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+    })
+    this.key.shadow.mapSize.set(resourceBudget.shadowMapSize, resourceBudget.shadowMapSize)
     this.key.shadow.radius = 2
     this.key.shadow.camera.left = this.key.shadow.camera.bottom = -6
     this.key.shadow.camera.right = this.key.shadow.camera.top = 6
@@ -250,10 +259,11 @@ export class NestScene {
 
     this.gardenLightLevel = this.timeOfDay.lamps
 
-    this.deviceCapabilities = detectDeviceCapabilities()
-    this.quality = selectPreset(this.deviceCapabilities).name
     this.house = buildHouse()
     this.room = buildRoom(catFactory, this.quality)
+    this.catOutfits = createCatOutfits(this.room.catModel)
+    this.roomFestivals = createRoomFestivals()
+    this.room.group.add(this.roomFestivals.group)
     this.decor = buildRoomDecor(this.room.bedsideLandscape)
     delete this.room.group.userData.bedsideMountainTexture
     delete this.room.group.userData.bedsideMountainNightTexture
@@ -261,9 +271,10 @@ export class NestScene {
     this.decor.roomWarm.shadow.autoUpdate = false
     this.room.group.add(this.decor.group)
     this.scene.add(this.house.group, this.room.group)
-    const anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy())
+    const anisotropy = resourceBudget.maxAnisotropy
     this.decor.tvMaps.forEach((texture) => { texture.anisotropy = anisotropy })
     this.decor.artworks.forEach(({ map }) => { map.anisotropy = anisotropy })
+    Object.values(this.room.bedsideLandscape.phases).forEach(texture => { texture.anisotropy = anisotropy })
     this.scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -858,6 +869,23 @@ export class NestScene {
       this.shadowsDirty = true
       this.requestRender()
     }
+  }
+
+  setFurnitureLayout(layout: FurnitureLayoutId): void {
+    if (this.disposed || !applyFurnitureLayout(this.decor.growth.items, layout)) return
+    this.shadowsDirty = true
+    this.requestRender()
+  }
+
+  setCatOutfit(outfit: CatOutfit): void {
+    if (this.disposed || !this.catOutfits.setSelected(outfit)) return
+    this.shadowsDirty = true
+    this.requestRender()
+  }
+
+  setRoomFestival(festival: RoomFestival): void {
+    if (this.disposed || !this.roomFestivals.setSelected(festival)) return
+    this.requestRender()
   }
 
   private updateCatToys(dt: number): void {

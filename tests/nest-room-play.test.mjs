@@ -284,3 +284,57 @@ test('season animation changes summer/cloud to autumn/leaves with zero texture a
   Object.getPrototypeOf(scene).scheduleNextFrame.call(scene)
   assert.equal(frames, 0)
 })
+
+
+test('outfits, festival and furniture layout update real scene without changing navigation, time or discovery', t => {
+  const { scene, states, date } = fixture(t)
+  const obstacles = scene.room.obstacles.map(box => box.clone())
+  const rootPosition = scene.room.cat.position.clone()
+  const beforeDate = date().getTime()
+  const beforeStates = states.length
+  const resources = new Set()
+  scene.room.group.traverse(object => {
+    if (object.isMesh) {
+      resources.add(object.geometry)
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) resources.add(material)
+    }
+  })
+  const featureResources = new Set()
+  for (const group of [scene.catOutfits.group, scene.roomFestivals.group]) group.traverse(object => {
+    if (!object.isMesh) return
+    featureResources.add(object.geometry)
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) featureResources.add(material)
+  })
+  const disposalCounts = new Map([...featureResources].map(resource => [resource, 0]))
+  for (const resource of featureResources) resource.addEventListener('dispose', () => disposalCounts.set(resource, disposalCounts.get(resource) + 1))
+  let renders = 0
+  scene.requestRender = () => renders++
+  scene.shadowsDirty = false
+  scene.setCatOutfit('scarf')
+  assert.equal(scene.catOutfits.selected, 'scarf')
+  assert.equal(scene.catOutfits.group.visible, true)
+  assert.equal(scene.shadowsDirty, true)
+  scene.setRoomFestival('winter')
+  assert.equal(scene.roomFestivals.group.getObjectByName('nest-room-festival-winter').visible, true)
+  const visibility = Object.values(scene.decor.growth.items).map(item => item.visible)
+  scene.setFurnitureLayout('airy')
+  assert.equal(scene.decor.growth.items['wall-sprig'].position.y, 2.54)
+  assert.deepEqual(Object.values(scene.decor.growth.items).map(item => item.visible), visibility)
+  scene.setFurnitureLayout('original')
+  assert.equal(scene.decor.growth.items['wall-sprig'].position.y, 2.48)
+  assert.ok(renders >= 4)
+  assert.deepEqual(scene.room.obstacles, obstacles)
+  assert.ok(scene.room.cat.position.equals(rootPosition))
+  assert.equal(date().getTime(), beforeDate)
+  assert.equal(states.length, beforeStates, 'presentation changes do not invent interaction revisions')
+  for (let i = 0; i < 12; i++) {
+    scene.setCatOutfit(i % 2 ? 'none' : 'bow')
+    scene.setRoomFestival(i % 2 ? 'none' : 'spring')
+    scene.setFurnitureLayout(i % 2 ? 'compact' : 'original')
+  }
+  scene.room.group.traverse(object => {
+    if (object.isMesh) assert.ok(resources.has(object.geometry), 'switches never rebuild geometry')
+  })
+  scene.dispose()
+  for (const count of disposalCounts.values()) assert.equal(count, 1)
+})

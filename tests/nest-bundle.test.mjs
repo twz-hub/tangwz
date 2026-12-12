@@ -41,8 +41,11 @@ test('Nest bundle static closure deduplicates cycles, shared CSS and font assets
   assert.equal(result.nest.rawBytes, expected.reduce((sum, file) => sum + f.assets[file].byteLength, 0))
   assert.equal(result.nest.gzipBytes, expected.reduce((sum, file) => sum + gzipSync(f.assets[file]).byteLength, 0))
   assert.equal(result.nest.other.rawBytes, f.assets['assets/font.woff2'].byteLength)
+  assert.equal(result.nest.js.estimatedTransferBytes, result.nest.js.gzipBytes)
+  assert.equal(result.nest.css.estimatedTransferBytes, result.nest.css.gzipBytes)
+  assert.equal(result.nest.other.estimatedTransferBytes, result.nest.other.rawBytes)
   assert.equal(result.nest.estimatedTransferBytes,
-    result.nest.js.gzipBytes + result.nest.css.gzipBytes + result.nest.other.rawBytes)
+    result.nest.js.estimatedTransferBytes + result.nest.css.estimatedTransferBytes + result.nest.other.estimatedTransferBytes)
   assert.equal(result.nest.files.includes('assets/photo.js'), false)
 })
 
@@ -67,8 +70,25 @@ test('totals measure each manifest file once and preserve content hashes determi
   assert.match(a.inventory['assets/nest.js'].sha256, /^[a-f\d]{64}$/)
   assert.equal(a.manifestTotals.gzipBytes, Object.values(f.assets).reduce((sum, bytes) => sum + gzipSync(bytes).byteLength, 0))
   assert.equal(a.manifestTotals.gzipBytes, a.manifestTotals.js.gzipBytes + a.manifestTotals.css.gzipBytes + a.manifestTotals.other.gzipBytes)
+  assert.equal(a.manifestTotals.js.estimatedTransferBytes, a.manifestTotals.js.gzipBytes)
+  assert.equal(a.manifestTotals.css.estimatedTransferBytes, a.manifestTotals.css.gzipBytes)
+  assert.equal(a.manifestTotals.other.estimatedTransferBytes, a.manifestTotals.other.rawBytes)
   assert.equal(a.manifestTotals.estimatedTransferBytes,
-    a.manifestTotals.js.gzipBytes + a.manifestTotals.css.gzipBytes + a.manifestTotals.other.rawBytes)
+    a.manifestTotals.js.estimatedTransferBytes + a.manifestTotals.css.estimatedTransferBytes + a.manifestTotals.other.estimatedTransferBytes)
+  const summaries = [a.initial, a.nest, a.optionalUnionAdditionalOverNest, a.manifestTotals,
+    ...Object.values(a.routes),
+    ...Object.values(a.optional).flatMap(item => [item.standalone, item.additionalOverNest])]
+  for (const summary of summaries) {
+    for (const kind of ['js', 'css', 'other']) {
+      for (const field of ['rawBytes', 'gzipBytes', 'estimatedTransferBytes']) {
+        assert.ok(Number.isFinite(summary[kind][field]) && summary[kind][field] >= 0, `${kind}.${field}`)
+      }
+      assert.equal(summary[kind].estimatedTransferBytes,
+        kind === 'other' ? summary[kind].rawBytes : summary[kind].gzipBytes)
+    }
+    assert.equal(summary.estimatedTransferBytes,
+      summary.js.estimatedTransferBytes + summary.css.estimatedTransferBytes + summary.other.estimatedTransferBytes)
+  }
 })
 
 test('all static and dynamic manifest edges are validated, including unrelated entries', async () => {

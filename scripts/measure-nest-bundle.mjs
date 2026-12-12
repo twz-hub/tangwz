@@ -60,7 +60,8 @@ function summary(files, inventory) {
   const sorted = [...new Set(files)].sort()
   const result = { files: sorted, count: sorted.length, rawBytes: 0, gzipBytes: 0,
     estimatedTransferBytes: 0,
-    js: { rawBytes: 0, gzipBytes: 0 }, css: { rawBytes: 0, gzipBytes: 0 },
+    js: { rawBytes: 0, gzipBytes: 0, estimatedTransferBytes: 0 },
+    css: { rawBytes: 0, gzipBytes: 0, estimatedTransferBytes: 0 },
     other: { rawBytes: 0, gzipBytes: 0, estimatedTransferBytes: 0 } }
   for (const file of sorted) {
     const item = inventory[file]

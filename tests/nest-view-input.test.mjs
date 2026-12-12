@@ -12,6 +12,8 @@ import * as visitorReaction from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as bubbles from '../src/nest/voice-bubbles.ts'
+import * as rankings from '../src/nest/visitor-leaderboard.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -40,11 +42,14 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
+    '@/nest/voice-bubbles': bubbles,
+    '@/nest/visitor-leaderboard': rankings,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
     '@/components/NestPhotoMode.vue': { default: {} },
     '@/components/NestVisitorWall.vue': { default: {} },
+    '@/components/NestVisitorPhotos.vue': { default: {} },
     '@/components/NestCatGames.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
@@ -93,7 +98,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -523,4 +528,96 @@ test('stale game close cannot restart a rebuilt scene and hidden pending game ne
   await closing
   const opening = state.openFeature('game'); document.hidden = true; state.visibilityChanged(); await opening
   assert.equal(state.gameOpen.value, false)
+})
+
+test('visitor photo wall pauses scene, captures synchronously through the scene bridge, and clears on hide', async () => {
+  const { state, loads, writes, document } = view()
+  state.ready.value = true; state.settledInside.value = true
+  const calls = []
+  let finish
+  state.scene = {
+    stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'),
+    capturePhoto: () => { calls.push('capture'); return new Promise(resolve => { finish = resolve }) },
+  }
+  assert.ok(!loads.includes('@/components/NestVisitorPhotos.vue'))
+  await state.openFeature('photos')
+  assert.equal(state.visitorPhotosOpen.value, true)
+  assert.equal(state.audioPaused.value, true)
+  assert.deepEqual(calls, ['stop'])
+  const capture = state.captureVisitorPhoto()
+  assert.deepEqual(calls, ['stop', 'capture'], 'scene capture starts before the first async continuation')
+  finish(new Blob(['png bytes'], { type: 'image/png' }))
+  await capture
+  assert.equal(state.achievements.value.photoCaptured, true)
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+  assert.equal(state.inputOverlayBlocked.value, true)
+  await state.closeFeature()
+  assert.equal(state.visitorPhotosOpen.value, false)
+  assert.deepEqual(calls, ['stop', 'capture', 'start'])
+
+  await state.openFeature('photos')
+  const stale = state.captureVisitorPhoto()
+  await state.closeFeature()
+  finish(new Blob(['late']))
+  await stale
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+
+  await state.openFeature('photos')
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.visitorPhotosOpen.value, false)
+  assert.deepEqual(calls.slice(-2), ['stop', 'start'])
+})
+
+test('outfit and festival choices are visit-local scene controls and survive scene recreation', async () => {
+  const rebuilt = []
+  const { state, writes } = view({ enhancedModule: { EnhancedNestScene: class {
+    setCatOutfit(value) { rebuilt.push(['outfit', value]) }
+    setRoomFestival(value) { rebuilt.push(['festival', value]) }
+    resize() {}
+    start() {}
+  } } })
+  const calls = []
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.scene = {
+    setCatOutfit: value => calls.push(['outfit', value]),
+    setRoomFestival: value => calls.push(['festival', value]),
+  }
+  state.selectCatOutfit('bow')
+  state.selectRoomFestival('winter')
+  assert.equal(state.catOutfit.value, 'bow')
+  assert.equal(state.roomFestival.value, 'winter')
+  assert.deepEqual(calls, [['outfit', 'bow'], ['festival', 'winter']])
+  assert.deepEqual(writes, [], 'selections are visit-local and never persisted')
+  state.scene = null
+  state.canvasRef.value = {}
+  await state.initialize()
+  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter']])
+})
+
+
+test('fresh completed interactions create only fixed bubble subtitles and winning rounds create session rankings', async () => {
+  const { state, writes } = view()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'feed', revision: 2 })
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['cat', 'feed', 'toy'])
+  state.dismissBubble('feed')
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['cat', 'toy'])
+  state.advanceBubble()
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['toy'])
+  state.completeGame('memory', 4)
+  assert.equal(state.leaderboard.value.entries.length, 0)
+  state.ready.value = true; state.gameOpen.value = true
+  state.completeGame('memory', 8)
+  state.completeGame('memory', 4)
+  state.completeGame('memory', NaN)
+  assert.deepEqual(rankings.visitorLeaderboardScores(state.leaderboard.value).map(entry => entry.moves), [4, 8])
+  assert.ok(!writes.some(([key]) => /leaderboard|bubble/.test(key)))
+  state.gameOpen.value = false
+  state.actionsOpen.value = true
+  state.clearLeaderboard()
+  assert.equal(state.leaderboard.value.entries.length, 0)
 })

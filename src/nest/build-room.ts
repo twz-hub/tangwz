@@ -23,6 +23,7 @@ export interface RoomCore {
   enclosure: THREE.Group
   obstacles: THREE.Box3[]
   cat: THREE.Group
+  catModel: CatModel
   catHead: CatModel['head']
   catTail: THREE.Group
   catEyes: THREE.Group[]
@@ -290,7 +291,8 @@ enclosure.traverse((object) => {
   sofa.rotation.y = Math.PI
   g.add(sofa)
 
-  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars, rig: catRig } = catFactory(catQuality)
+  const catModel = catFactory(catQuality)
+  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars, rig: catRig } = catModel
   cat.position.set(-0.3, 0.59, 0.06)
   sofa.add(cat)
 
@@ -633,7 +635,7 @@ enclosure.traverse((object) => {
   const obstacles = [sofaBounds, new THREE.Box3().setFromObject(tableTop),
     new THREE.Box3().setFromObject(bed), new THREE.Box3().setFromObject(nightstand)]
   return {
-    group: g, enclosure, obstacles, cat, catHead, catTail: tail,
+    group: g, enclosure, obstacles, cat, catModel, catHead, catTail: tail,
     catEyes, catPaw, catEars, catRig, bedsideLandscape: landscape, teaGroup, teaSteam, bookCover, yarn, sofa,
   }
 }

@@ -192,6 +192,9 @@ export class EnhancedNestScene {
     return this.nest.playCatToy(kind)
   }
   setRoomGrowth(ids: readonly string[]): void { this.nest.setRoomGrowth(ids) }
+  setFurnitureLayout(layout: 'original' | 'airy' | 'compact'): void { this.nest.setFurnitureLayout(layout) }
+  setCatOutfit(outfit: 'none' | 'bow' | 'scarf'): void { this.nest.setCatOutfit(outfit) }
+  setRoomFestival(festival: 'none' | 'spring' | 'winter'): void { this.nest.setRoomFestival(festival) }
 
   private syncCatToyAvailability(): void {
     const pose = this.catNavigationSample?.pose

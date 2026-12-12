@@ -12,6 +12,8 @@ import * as visitor from '../src/nest/visitor-reaction.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as voiceBubbles from '../src/nest/voice-bubbles.ts'
+import * as visitorLeaderboard from '../src/nest/visitor-leaderboard.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -27,6 +29,13 @@ function compile(path) {
 }
 const hotspotCode = compile('../src/components/NestHotspots.vue')
 const viewCode = compile('../src/views/NestView.vue')
+// Keep lazy dependencies explicit: an unregistered future import must still fail.
+const lazyViewComponents = [
+  'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestObjectAtlas',
+  'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
+  'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
+  'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard',
+]
 
 function fixture(t, code = hotspotCode, initial = {}) {
   const mounted = [], unmounted = [], emitted = [], listeners = new Map(), windowListeners = new Map(), timers = new Map()
@@ -40,6 +49,9 @@ function fixture(t, code = hotspotCode, initial = {}) {
   const document = { hidden: false, ...eventTarget(listeners) }
   let time = 0, timerId = 0
   const imports = {
+    ...Object.fromEntries(lazyViewComponents.map(name => [
+      `@/components/${name}.vue`, { __esModule: true, default: { name } },
+    ])),
     vue: { ...vue, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) },
     '@/components/NestStation.vue': {},
     '@/components/NestVisitorNote.vue': {},
@@ -48,6 +60,8 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
+    '@/nest/voice-bubbles': voiceBubbles,
+    '@/nest/visitor-leaderboard': visitorLeaderboard,
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
@@ -272,6 +286,57 @@ test('NestView gates hints around modals/transitions, uses the real scene sample
   f.state.actionsOpen.value = false
   f.state.hotspotsEnabled.value = false; assert.equal(f.state.hotspotsVisible.value, false)
   // Avoid invoking the unrelated page-unmount browser/scene lifecycle in this setup-only fixture.
+  f.state.scene = null
+})
+
+test('NestView async component loaders resolve only explicitly registered fixture dependencies', async t => {
+  const f = fixture(t, viewCode)
+  const loaders = Object.entries(f.state).filter(([, component]) => component?.__asyncLoader)
+  assert.ok(loaders.length > 0)
+  for (const [name, component] of loaders) {
+    assert.ok(lazyViewComponents.includes(name), `Unregistered lazy component ${name}`)
+    assert.equal((await component.__asyncLoader()).name, name)
+  }
+  for (const name of ['NestCatOutfits', 'NestRoomFestivals']) {
+    assert.ok(loaders.some(([binding]) => binding === name), `${name} must stay lazy`)
+  }
+})
+
+test('visitor photo overlay loading/open state blocks hotspots and competing overlays until close', async t => {
+  const f = fixture(t, viewCode), calls = []
+  f.state.scene = {
+    stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'),
+    activate: kind => calls.push(kind),
+  }
+  f.state.ready.value = true; f.state.settledInside.value = true
+  f.state.state.value.phase = 'inside'; f.state.hotspotsEnabled.value = true
+  assert.equal(f.state.hotspotsVisible.value, true)
+  const pending = f.state.openFeature('photos')
+  assert.equal(f.state.featureLoading.value, true)
+  assert.equal(f.state.hotspotsAvailable.value, false)
+  f.state.activateHotspot('cat'); assert.deepEqual(calls, [])
+  await pending
+  assert.equal(f.state.featureError.value, '')
+  assert.equal(f.state.NestVisitorPhotos.value.name, 'NestVisitorPhotos')
+  assert.equal(f.state.visitorPhotosOpen.value, true)
+  assert.equal(f.state.featureLoading.value, false)
+  assert.equal(f.state.hotspotsVisible.value, false)
+  assert.equal(f.state.audioPaused.value, true)
+  f.state.activateHotspot('cat')
+  f.state.openJournal(); f.state.openStation(); f.state.openVisitorNote()
+  await f.state.openAtlas(); await f.state.openFeature('game')
+  for (const field of ['photoOpen', 'wallOpen', 'gameOpen', 'stationOpen', 'visitorOpen', 'atlasOpen', 'atlasLoading']) {
+    assert.equal(f.state[field].value, false, field)
+  }
+  assert.equal(f.state.state.value.bookOpen, false)
+  assert.deepEqual(calls, ['stop'])
+  await f.state.closeFeature()
+  assert.equal(f.state.visitorPhotosOpen.value, false)
+  assert.equal(f.state.hotspotsVisible.value, true)
+  assert.equal(f.state.audioPaused.value, false)
+  f.state.activateHotspot('cat')
+  assert.deepEqual(calls, ['stop', 'start', 'cat'])
   f.state.scene = null
 })
 

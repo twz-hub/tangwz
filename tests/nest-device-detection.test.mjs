@@ -7,6 +7,7 @@ import {
   createPerformanceMonitor,
   getRenderBudget,
   getRenderPixelRatio,
+  getRenderResourceBudget,
   MAX_MONITOR_SAMPLES,
   selectPreset,
 } from '../src/nest/device-detection.ts'
@@ -57,6 +58,57 @@ test('render budgets deterministically cap per-tier drawing-buffer allocations',
   assert.equal(getRenderPixelRatio(caps({ devicePixelRatio: 1 }), 500, 500), 2,
     'preserve the existing 2x supersampling floor for high-capability devices')
   assert.equal(getRenderPixelRatio(caps(), 0, 900), 1)
+})
+
+test('render resource ceilings lower low-tier shadow and anisotropy costs without changing high tier', () => {
+  assert.deepEqual(getRenderResourceBudget(caps({ isLowEnd: true })), {
+    shadowMapSize: 1024,
+    maxAnisotropy: 1,
+  })
+  assert.deepEqual(getRenderResourceBudget(caps({ isMobile: true })), {
+    shadowMapSize: 2048,
+    maxAnisotropy: 4,
+  })
+  assert.deepEqual(getRenderResourceBudget(caps({ isMobile: true, maxAnisotropy: 2 })), {
+    shadowMapSize: 2048,
+    maxAnisotropy: 2,
+  })
+  assert.deepEqual(getRenderResourceBudget(caps()), {
+    shadowMapSize: 4096,
+    maxAnisotropy: 16,
+  })
+  assert.deepEqual(getRenderResourceBudget(caps(), { maxTextureSize: 512, maxAnisotropy: 2 }), {
+    shadowMapSize: 512,
+    maxAnisotropy: 2,
+  }, 'live renderer limits clamp both resources')
+  assert.deepEqual(getRenderResourceBudget(caps({ maxAnisotropy: Number.NaN })), {
+    shadowMapSize: 4096,
+    maxAnisotropy: 1,
+  }, 'invalid reported anisotropy falls back conservatively')
+})
+
+test('render ratio handles tiny, extreme, invalid-DPR and texture-limited viewports safely', () => {
+  const tiny = getRenderPixelRatio(caps({ isLowEnd: true }), 0.01, 0.01, 1)
+  assert.ok(tiny > 0 && tiny <= 1.5)
+  const extreme = getRenderPixelRatio(caps({ isLowEnd: true }), 1e308, 1e308, 8192)
+  assert.ok(extreme > 0, 'finite huge viewports must not overflow their area to a zero ratio')
+  assert.ok(1e308 * extreme <= 8192, 'texture edge remains within its ceiling')
+  const invalidDpr = getRenderPixelRatio(caps({ devicePixelRatio: Number.NaN }), 100, 100)
+  assert.equal(invalidDpr, 2, 'high tier keeps its established 2x clarity floor')
+  assert.equal(getRenderPixelRatio(caps(), 100, 100, 32), 0.32)
+  assert.equal(getRenderPixelRatio(caps(), Number.POSITIVE_INFINITY, 100), 1)
+  for (const overrides of [{ isLowEnd: true }, { isMobile: true }, {}]) {
+    for (const [width, height] of [[Number.MAX_VALUE, Number.MAX_VALUE], [1e308, 1],
+      [1, 1e308], [Number.MIN_VALUE, Number.MIN_VALUE], [Number.MAX_VALUE, Number.MIN_VALUE]]) {
+      const device = caps(overrides)
+      const ratio = getRenderPixelRatio(device, width, height, 8192)
+      assert.ok(Number.isFinite(ratio) && ratio > 0)
+      const bufferWidth = width * ratio
+      const bufferHeight = height * ratio
+      assert.ok(bufferWidth <= 8192 && bufferHeight <= 8192)
+      assert.ok(bufferWidth * bufferHeight <= getRenderBudget(device).maxPixels + 1e-5)
+    }
+  }
 })
 
 test('WebGL capability probe only reports instancing when WebGL2 or its extension supports it', async () => {

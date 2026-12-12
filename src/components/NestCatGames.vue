@@ -4,7 +4,7 @@ import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, concealMemoryMismatch, createMemoryRou
 
 // Caller owns modal mutual exclusion, room pause/resume and unmounting after close.
 const props = withDefaults(defineProps<{ available?: boolean }>(), { available: true })
-const emit = defineEmits<{ close: []; completed: [game: CatGameId] }>()
+const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number] }>()
 const id = useId()
 const panel = ref<HTMLDialogElement>()
 const round = ref<MemoryRound | null>(null)
@@ -39,7 +39,7 @@ function flip(index: number): void {
   round.value = after
   if (after !== before && after.phase === 'won' && !completed) {
     completed = true // Set before synchronous parent listeners can run.
-    emit('completed', 'memory')
+    emit('completed', 'memory', after.moves)
   }
 }
 function continueRound(): void {
@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <button v-if="round?.phase === 'mismatch'" type="button" data-game-continue :disabled="!ready || !available" @click="continueRound">盖回两张，继续</button>
-        <p class="privacy">只在当前弹窗内游玩，不上传。完整胜局仅会在本机徽章中记录是否完成，不保存分数或牌局。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。</p>
+        <p class="privacy">只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。</p>
       </div>
     </dialog>
   </Teleport>

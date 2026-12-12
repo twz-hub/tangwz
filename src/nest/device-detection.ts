@@ -134,6 +134,48 @@ export function getRenderBudget(caps: DeviceCapabilities): RenderBudget {
   return { ...budget }
 }
 
+/** Resource ceilings for scene construction; callers still clamp them to renderer limits. */
+export interface RenderResourceBudget {
+  /** Maximum square shadow-map edge in texels. */
+  readonly shadowMapSize: number
+  /** Maximum texture anisotropy. */
+  readonly maxAnisotropy: number
+}
+
+export interface RenderResourceLimits {
+  readonly maxTextureSize?: number
+  readonly maxAnisotropy?: number
+}
+
+const RENDER_RESOURCE_BUDGETS: Record<PerformancePreset['name'], RenderResourceBudget> = {
+  low: { shadowMapSize: 1024, maxAnisotropy: 1 },
+  medium: { shadowMapSize: 2048, maxAnisotropy: 4 },
+  high: { shadowMapSize: 4096, maxAnisotropy: 16 },
+}
+
+/**
+ * Return tier-aware resource ceilings, additionally bounded by renderer limits
+ * when supplied. Passing the live renderer values avoids relying on probe data.
+ */
+export function getRenderResourceBudget(
+  caps: DeviceCapabilities,
+  rendererLimits: RenderResourceLimits = {},
+): RenderResourceBudget {
+  const policy = RENDER_RESOURCE_BUDGETS[selectPreset(caps).name]
+  const maxTextureSize = rendererLimits.maxTextureSize ?? caps.maxTextureSize
+  const maxAnisotropy = rendererLimits.maxAnisotropy ?? caps.maxAnisotropy
+  const reportedTextureSize = Number.isFinite(maxTextureSize) && maxTextureSize > 0
+    ? maxTextureSize
+    : Number.isFinite(caps.maxTextureSize) && caps.maxTextureSize > 0 ? caps.maxTextureSize : 1
+  const supportedAnisotropy = Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1
+    ? maxAnisotropy
+    : 1
+  return {
+    shadowMapSize: Math.max(1, Math.min(policy.shadowMapSize, Math.floor(reportedTextureSize))),
+    maxAnisotropy: Math.max(1, Math.min(policy.maxAnisotropy, supportedAnisotropy)),
+  }
+}
+
 /** Calculate a bounded ratio for a CSS-size viewport without touching WebGL. */
 export function getRenderPixelRatio(
   caps: DeviceCapabilities,
@@ -143,8 +185,13 @@ export function getRenderPixelRatio(
 ): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
   const budget = getRenderBudget(caps)
-  const preferred = Math.min(budget.maxDevicePixelRatio, Math.max(budget.minDevicePixelRatio, caps.devicePixelRatio || 1))
-  const pixelCeiling = Math.sqrt(budget.maxPixels / (width * height))
+  const reportedDpr = Number.isFinite(caps.devicePixelRatio) && caps.devicePixelRatio > 0
+    ? caps.devicePixelRatio
+    : 1
+  const preferred = Math.min(budget.maxDevicePixelRatio, Math.max(budget.minDevicePixelRatio, reportedDpr))
+  // Divide in log space so extreme-but-finite CSS dimensions do not overflow
+  // width * height to Infinity and accidentally collapse the ratio to zero.
+  const pixelCeiling = Math.exp((Math.log(budget.maxPixels) - Math.log(width) - Math.log(height)) / 2)
   const textureCeiling = Number.isFinite(maxTextureSize) && maxTextureSize > 0
     ? maxTextureSize / Math.max(width, height)
     : Number.POSITIVE_INFINITY
