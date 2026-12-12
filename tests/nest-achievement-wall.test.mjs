@@ -552,6 +552,120 @@ test('next suggestions react to canonical in-place progress, preserve filters fo
   }
 })
 
+test('filtered progress summary remains visible in both views, including empty and category-complete states', async () => {
+  const cases = [empty(), all(), { ...empty(), interactions: [...OBJECTS] },
+    { ...empty(), interactions: ['cat'], memoryWon: true, photoCaptured: true },
+    ...[3, 4, 5].map(count => ({ ...empty(), interactions: OBJECTS.slice(0, count) })),
+    null, { ...all(), version: 2 },
+    { version: 1, interactions: ['cat', 'cat', 'unknown'], memoryWon: 1, photoCaptured: 'true' }]
+  for (const state of cases) {
+    const before = JSON.stringify(state)
+    if (state) {
+      if (Array.isArray(state.interactions)) Object.freeze(state.interactions)
+      Object.freeze(state)
+    }
+    const wall = mountWall(state, false)
+    try {
+      for (const view of ['已获得', '待完成建议']) {
+        wall.click(view)
+        await vue.nextTick()
+        for (const [category, label] of [['all', view === '已获得' ? '全部已获得' : '全部建议'], ['objects', '物件互动'], ['activities', '游戏与拍照']]) {
+          wall.click(label)
+          await vue.nextTick()
+          const summary = achievementGuide.visitorAchievementCategorySummary(achievementGuide.visitorAchievementSnapshots(state), category)
+          const paragraphs = wall.findAll('p').filter(node => node.props['aria-label'] === '当前分类徽章摘要')
+          assert.equal(paragraphs.length, 1)
+          assert.equal(paragraphs[0].props['aria-live'], 'polite')
+          assert.equal(wall.text(paragraphs[0]).trim(), `${category === 'all' ? '全部分类' : label}：共 ${summary.total} 枚，已获得 ${summary.earned} 枚，待完成 ${summary.pending} 枚。${summary.completionSummary}`)
+          assert.equal(paragraphs[0].parent.type, 'section')
+          const exploration = wall.findAll('p').filter(node => node.props['aria-label'] === '探索条件说明')
+          assert.equal(exploration.length, summary.explorationSummary ? 1 : 0)
+          if (exploration.length) assert.equal(wall.text(exploration[0]), summary.explorationSummary)
+          assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
+          assert.equal(wall.findAll('input').length, 0)
+          assert.ok(wall.findAll('details').every(node => node.props.onToggle === undefined))
+        }
+      }
+      assert.equal(JSON.stringify(state), before)
+      assert.deepEqual(forbiddenCalls, [])
+    } finally {
+      wall.app.unmount()
+    }
+  }
+})
+
+test('summary reacts to in-place and replaced progress while retaining existing filter reset semantics', async () => {
+  const state = vue.reactive({ ...empty(), interactions: ['cat', 'tea', 'curtain'] })
+  const wall = mountWall(state)
+  const summaryText = () => wall.text(wall.findAll('p').find(node => node.props['aria-label'] === '当前分类徽章摘要'))
+  const exploreText = () => wall.text(wall.findAll('p').find(node => node.props['aria-label'] === '探索条件说明'))
+  const pressed = label => wall.findAll('button').find(node => wall.text(node) === label).props['aria-pressed']
+  try {
+    wall.click('物件互动')
+    await vue.nextTick()
+    assert.match(summaryText(), /物件互动：共 3 枚，已获得 1 枚，待完成 2 枚/)
+    assert.match(exploreText(), /还需任选 1 种/)
+    state.interactions.push('cat', 'unknown')
+    await vue.nextTick()
+    assert.equal(pressed('物件互动'), true)
+    assert.match(summaryText(), /已获得 1 枚，待完成 2 枚/)
+    state.interactions.push('fire')
+    await vue.nextTick()
+    assert.equal(pressed('全部已获得'), true)
+    assert.match(summaryText(), /全部分类：共 6 枚，已获得 2 枚，待完成 4 枚/)
+    assert.match(exploreText(), /尚未记录的 2 种对“小窝探访者”均为可选，不必全部完成/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.match(summaryText(), /游戏与拍照：共 3 枚，已获得 0 枚，待完成 3 枚/)
+    state.memoryWon = true
+    state.photoCaptured = true
+    await vue.nextTick()
+    assert.equal(pressed('全部建议'), true)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.match(summaryText(), /已获得 3 枚，待完成 0 枚。当前分类徽章已全部获得。分类完成不等于全部徽章完成/)
+    assert.equal(wall.findAll('li').length, 0)
+    wall.available.value = false
+    await vue.nextTick()
+    assert.equal(pressed('游戏与拍照'), true)
+    wall.state.value = empty()
+    await vue.nextTick()
+    assert.equal(pressed('已获得'), true)
+    assert.equal(pressed('全部已获得'), true)
+    assert.match(summaryText(), /全部分类：共 6 枚，已获得 0 枚，待完成 6 枚/)
+    assert.match(exploreText(), /还需任选 4 种/)
+    assert.deepEqual(forbiddenCalls, [])
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('summary browsing has no action surface, emits or state mutation', async () => {
+  const state = all()
+  const before = structuredClone(state)
+  const wall = mountWall(state)
+  try {
+    for (const label of ['物件互动', '游戏与拍照', '待完成建议', '物件互动', '游戏与拍照', '全部建议']) {
+      wall.click(label)
+      await vue.nextTick()
+      const nodes = wall.findAll('p').filter(node => ['当前分类徽章摘要', '探索条件说明'].includes(node.props['aria-label']))
+      assert.ok(nodes.length)
+      for (const node of nodes) {
+        assert.ok(Object.keys(node.props).every(key => !key.startsWith('on')))
+        assert.equal(wall.findAll('button', node).length, 0)
+        assert.equal(wall.findAll('input', node).length, 0)
+      }
+    }
+    assert.deepEqual(state, before)
+    assert.deepEqual(forbiddenCalls, [])
+    assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
+  } finally {
+    wall.app.unmount()
+  }
+})
+
 test('component has no persistence, network, identity, date or scene-writing surface', async () => {
   assert.doesNotMatch(source, /localStorage|sessionStorage|fetch\(|sendBeacon|defineEmits|emit\(|Date\(|setTimeout|setInterval|revision|identity|text input|v-html/)
   assert.match(source, /snapshots\.value\.filter\(snapshot => snapshot\.unlocked\)/)

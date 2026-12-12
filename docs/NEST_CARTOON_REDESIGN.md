@@ -124,6 +124,15 @@
 - 最终构建完成后重测 `output/nest-twentyfourth-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,190/9,041 B、Nest静态闭包322,449/19,788 B、Nest chunk47,929 B、Three155,078 B。未精确重建第二十三块HEAD基线，不作变化归因；Node gzip非线上传输/GPU/FPS，自定义renderer非浏览器验收。
 - Ego/浏览器/实体设备仍待验；无部署或生产操作。仓库文档在单次双端推送前完成，推后仅外部STATUS记录最终SHA。
 
+## 第二十五块互动十期、节日八期与成就八期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 互动选择前只读比较各卡面板资格；仍需可信选择与单独请求，不预测场景接受或完成；聚焦30/30通过。
+- 节日候选汇总同一效果模型的收起/展示/不变类别，计数不是物件数量，查看不预演或应用，不按日历选择；guide与组件35/35通过。
+- 成就复用v1条件和分类派生总数/已获/待完成，分类完成不等于全部完成，探索保持六选四；guide与组件32/32通过。
+- 合并聚焦97/97（互动30、节日35、成就32）、相邻59/59通过，证据 `output/nest-twentyfifth-performance/focused.log`、`adjacent.log`；独立只读审查无新增阻塞且独立聚焦97/97。首轮因其他工作树同时跑全量测试出现Node worker promise pending失败，日志保留且不计通过；最终串行 `npm run check` 退出0：Node1059/1059、0失败/取消/跳过，Worker/Functions/Vue类型、构建、92项资源完整性缺失/孤儿0和原预算通过，仅本机 `%VITE_API_BASE%` 警告。日志 `check-final.log`。
+- 最终构建测量 `summary-final.json`：Pages97/100、首包JS/CSS gzip67,199/9,041 B、Nest闭包322,984/19,789 B、Nest chunk48,452 B、Three155,078 B，均在预算内。无精确第二十四块HEAD重建基线，不作变化归因；gzip非线上/GPU/FPS。三组件CSS与受保护TODO未变，不新增路由/进度/schema/存储/网络/场景资源，原父级setter和完成语义不变。
+- Ego/浏览器/实体设备仍待验，未部署或操作生产。仓库文档推送前完成，每端只推一次，推后仅外部STATUS记录SHA并停止等评审。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

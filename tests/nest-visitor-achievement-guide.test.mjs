@@ -6,7 +6,7 @@ import {
   createVisitorAchievementState,
   visitorAchievementBadges,
 } from '../src/nest/visitor-achievements.ts'
-import { visitorAchievementGoals, visitorAchievementSnapshots } from '../src/nest/visitor-achievement-guide.ts'
+import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots } from '../src/nest/visitor-achievement-guide.ts'
 
 const interaction = object => ({ type: 'interaction', object })
 const win = { type: 'game-won', game: 'memory' }
@@ -226,6 +226,82 @@ test('category selection canonicalizes malformed and duplicated signals without 
     }
   }
   assert.equal(JSON.stringify(duplicate), before)
+})
+
+test('category summaries exhaust all 256 v1 states and three filters using only shared snapshots', () => {
+  for (let mask = 0; mask < 256; mask++) {
+    const state = {
+      version: 1,
+      interactions: VISITOR_ACHIEVEMENT_OBJECTS.filter((_object, index) => mask & (1 << index)),
+      memoryWon: Boolean(mask & 64),
+      photoCaptured: Boolean(mask & 128),
+    }
+    const snapshots = visitorAchievementSnapshots(state)
+    const before = JSON.stringify(snapshots)
+    for (const snapshot of snapshots) {
+      snapshot.conditions.forEach(Object.freeze)
+      Object.freeze(snapshot.conditions)
+      Object.freeze(snapshot.remainingConditions)
+      Object.freeze(snapshot)
+    }
+    Object.freeze(snapshots)
+    for (const category of ['all', 'objects', 'activities']) {
+      const summary = visitorAchievementCategorySummary(snapshots, category)
+      const filtered = snapshots.filter(snapshot => category === 'all' || snapshot.category === category)
+      assert.equal(summary.total, filtered.length)
+      assert.equal(summary.earned, filtered.filter(snapshot => snapshot.unlocked).length)
+      assert.equal(summary.pending, visitorAchievementGoals(state, category).length)
+      assert.equal(summary.total, summary.earned + summary.pending)
+      if (category === 'all') {
+        assert.equal(summary.completionSummary, summary.pending ? '全部分类仍有待完成徽章。' : '本机徽章已全部获得。')
+      } else {
+        assert.match(summary.completionSummary, /分类完成不等于全部徽章完成/)
+        assert.doesNotMatch(summary.completionSummary, /本机徽章已全部获得/)
+      }
+      const explorer = filtered.find(snapshot => snapshot.id === 'room-explorer')
+      if (!explorer) {
+        assert.equal(summary.explorationSummary, null)
+      } else {
+        const recorded = explorer.conditions.filter(condition => condition.completed).length
+        assert.ok(summary.explorationSummary.startsWith(explorer.conditionSummary))
+        assert.match(summary.explorationSummary, /六种物件任选四种/)
+        assert.match(summary.explorationSummary, /“小窝六景”另按其全部条件判断/)
+        if (recorded >= 4) {
+          assert.ok(summary.explorationSummary.includes(`尚未记录的 ${6 - recorded} 种对“小窝探访者”均为可选，不必全部完成。`))
+          assert.doesNotMatch(summary.explorationSummary, /还需任选/)
+        } else {
+          assert.ok(summary.explorationSummary.includes(explorer.remainingSummary))
+        }
+      }
+    }
+    assert.equal(JSON.stringify(snapshots), before)
+  }
+})
+
+test('category summary handles canonical invalid inputs and category-only completion honestly', () => {
+  for (const invalid of [null, undefined, {}, { version: 2, interactions: [] }, { version: 1, interactions: null }]) {
+    for (const category of ['all', 'objects', 'activities']) {
+      assert.deepEqual(visitorAchievementCategorySummary(visitorAchievementSnapshots(invalid), category),
+        visitorAchievementCategorySummary(visitorAchievementSnapshots(createVisitorAchievementState()), category))
+    }
+  }
+  for (const [state, category] of [
+    [earn(...VISITOR_ACHIEVEMENT_OBJECTS.map(interaction)), 'objects'],
+    [earn(interaction('cat'), win, photo), 'activities'],
+  ]) {
+    const snapshots = visitorAchievementSnapshots(state)
+    const summary = visitorAchievementCategorySummary(snapshots, category)
+    assert.deepEqual([summary.total, summary.earned, summary.pending], [3, 3, 0])
+    assert.match(summary.completionSummary, /当前分类徽章已全部获得。分类完成不等于全部徽章完成/)
+    assert.ok(visitorAchievementCategorySummary(snapshots).pending > 0)
+  }
+  const duplicated = { version: 1, interactions: ['cat', 'cat', 'tea', 'unknown'], memoryWon: 1, photoCaptured: 'true' }
+  const before = structuredClone(duplicated)
+  for (const category of ['all', 'objects', 'activities']) {
+    assert.deepEqual(visitorAchievementCategorySummary(visitorAchievementSnapshots(duplicated), category),
+      visitorAchievementCategorySummary(visitorAchievementSnapshots(earn(interaction('cat'), interaction('tea'))), category))
+  }
+  assert.deepEqual(duplicated, before)
 })
 
 test('guidance has no personalized, temporal, reward, persistence or external data fields', () => {

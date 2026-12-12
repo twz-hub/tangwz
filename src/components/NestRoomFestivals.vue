@@ -119,9 +119,15 @@ function guardKeyboard(event: KeyboardEvent): void {
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
       <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }}</summary>
       <p>仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
+      <p>主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
       <ul aria-label="现有主题与当前选择对照">
         <li v-for="entry in catalogComparison()" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
           <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>：{{ entry.guide.motif }}。
+          <p data-room-festival-catalog-summary>
+            {{ roomFestivalGuide(props.selected)?.label }} → {{ entry.guide.label }}：
+            收起 {{ entry.summary.removedCount }} 类、展示 {{ entry.summary.shownCount }} 类现有主题装饰；
+            {{ entry.summary.unchangedCategoryCount }} 类房间内容保持不变。
+          </p>
           <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
             当前 → {{ entry.guide.label }}：
             收起：{{ entry.effects.removed.length ? entry.effects.removed.map(item => item.motif).join('、') : '无' }}；

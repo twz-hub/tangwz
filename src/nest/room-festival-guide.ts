@@ -55,6 +55,11 @@ export interface RoomFestivalCatalogEntry {
   readonly guide: RoomFestivalGuide
   readonly current: boolean
   readonly effects: RoomFestivalApplicationChecklist
+  readonly summary: {
+    readonly removedCount: number
+    readonly shownCount: number
+    readonly unchangedCategoryCount: number
+  }
 }
 
 /** Compare checklist-derived effects and conditions without choosing a preview or consulting a calendar. */
@@ -62,7 +67,12 @@ export function roomFestivalCatalogComparison(current: unknown, disabled = false
   if (!roomFestivalGuide(current)) return null
   return Object.freeze(ROOM_FESTIVAL_GUIDE.map(guide => {
     const effects = roomFestivalApplicationChecklist(current, guide.id, disabled)!
-    return Object.freeze({ guide, current: !effects.changed, effects })
+    const summary = Object.freeze({
+      removedCount: effects.removed.length,
+      shownCount: effects.shown.length,
+      unchangedCategoryCount: effects.unchanged.length,
+    })
+    return Object.freeze({ guide, current: !effects.changed, effects, summary })
   }))
 }
 

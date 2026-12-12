@@ -249,6 +249,7 @@ test('comparison catalog derives immutable fixed descriptions and request/receip
         ...cards.CAT_INTERACTION_CARDS[index],
         requestExplanation: cards.getCatInteractionRequestExplanation(entry.id),
         receiptRelation: cards.getCatInteractionReceiptRelation(entry.id, receipt),
+        readiness: cards.getCatInteractionRequestGuide(entry.id, undefined).readiness,
       })
       assert.throws(() => { entry.description = 'changed' }, TypeError)
     }
@@ -270,6 +271,56 @@ test('comparison catalog rejects unknown receipts and helpers reject unknown act
   }
 })
 
+test('catalog readiness reuses each card guide for all panel combinations independently of every receipt', () => {
+  const fields = Object.keys(eligiblePanel)
+  for (let mask = 0; mask < 16; mask++) {
+    const state = Object.freeze(Object.fromEntries(fields.map((field, index) => [field, Boolean(mask & (1 << index))])))
+    const original = { ...state }
+    for (const receipt of [null, 'pet', 'wand', 'yarn']) {
+      const catalog = cards.getCatInteractionCatalog(receipt, state)
+      assert.ok(Object.isFrozen(catalog))
+      assert.deepEqual(catalog.map(entry => entry.id), ['pet', 'wand', 'yarn'])
+      for (const entry of catalog) {
+        const guide = cards.getCatInteractionRequestGuide(entry.id, state)
+        assert.equal(entry.readiness, guide.readiness)
+        assert.match(entry.readiness, /场景仍会复核是否可用，不保证开始或完成/)
+        assert.equal(entry.receiptRelation, cards.getCatInteractionReceiptRelation(entry.id, receipt))
+        assert.ok(Object.isFrozen(entry))
+        assert.throws(() => { entry.readiness = 'ready' }, TypeError)
+      }
+      assert.deepEqual(catalog.map(entry => entry.readiness), cards.getCatInteractionCatalog(null, state).map(entry => entry.readiness),
+        'receipts cannot grant panel eligibility or predict acceptance')
+      assert.deepEqual(state, original)
+    }
+  }
+})
+
+test('catalog readiness fails closed for missing or malformed panel flags without coercion or retaining state', () => {
+  const hostile = { toString() { throw new Error('must not coerce catalog state') } }
+  const invalids = [undefined, null, 0, 1, '', 'false', [], {}, hostile, Symbol('state'), '<script>visitor</script>']
+  for (const invalid of invalids) {
+    const states = [invalid, ...Object.keys(eligiblePanel).map(field => ({ ...eligiblePanel, [field]: invalid }))]
+    for (const state of states) {
+      const catalog = cards.getCatInteractionCatalog('pet', state)
+      for (const entry of catalog) {
+        assert.equal(entry.readiness, cards.getCatInteractionRequestGuide(entry.id, state).readiness)
+        assert.match(entry.readiness, /本面板当前不允许请求/)
+        assert.match(entry.readiness, /仍须由你明确点击开始/)
+      }
+      assert.ok(!JSON.stringify(catalog).includes('<script>visitor</script>'))
+    }
+  }
+  for (const field of Object.keys(eligiblePanel)) {
+    const state = { ...eligiblePanel }
+    delete state[field]
+    assert.ok(cards.getCatInteractionCatalog(null, state).every(entry => entry.readiness.includes(panelBlockers[field][1])))
+  }
+  assert.deepEqual(cards.getCatInteractionCatalog(null), cards.getCatInteractionCatalog(null, undefined))
+  const ready = cards.getCatInteractionCatalog(null, eligiblePanel)
+  cards.getCatInteractionCatalog('wand', { ...eligiblePanel, disabled: true })
+  assert.deepEqual(cards.getCatInteractionCatalog(null, eligiblePanel), ready, 'no readiness or receipt history')
+})
+
 test('rendered comparison catalog precedes selection and lists all fixed cards in one collapsed native disclosure', t => {
   const c = panel({ receipt: 'wand' })
   t.after(() => c.app.unmount())
@@ -282,9 +333,9 @@ test('rendered comparison catalog precedes selection and lists all fixed cards i
   const entries = c.all(details).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
   for (const [index, entry] of entries.entries()) {
-    const expected = cards.getCatInteractionCatalog('wand')[index]
+    const expected = cards.getCatInteractionCatalog('wand', eligiblePanel)[index]
     const texts = c.all(entry).map(node => node.text)
-    for (const value of [expected.label, expected.description, expected.requestExplanation, expected.receiptRelation]) {
+    for (const value of [expected.label, expected.description, expected.requestExplanation, expected.receiptRelation, expected.readiness]) {
       assert.ok(texts.includes(value), `catalog renders fixed content: ${value}`)
     }
   }
@@ -356,6 +407,124 @@ test('native catalog disclosure has no handlers or selection/request side effect
   assert.equal(c.choices()[2].props['aria-pressed'], true, 'comparison cannot replace an explicit selection')
   assert.deepEqual(c.events, [])
   assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
+})
+
+function assertCatalogReadiness(c, state) {
+  const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
+  assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
+  for (const entry of entries) {
+    const action = entry.props['data-cat-interaction-catalog-entry']
+    const readiness = c.all(entry).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-readiness'))
+    assert.equal(readiness.length, 1)
+    assert.equal(readiness[0].props['data-cat-interaction-catalog-readiness'], action)
+    assert.equal(readiness[0].text, cards.getCatInteractionRequestGuide(action, state).readiness)
+  }
+}
+
+test('preselection readiness reacts to composition, focus recovery and receipts without selecting or dispatching', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
+  assertCatalogReadiness(c, eligiblePanel)
+  assert.match(c.text(), /三张卡共用面板资格，不表示场景里同样可用/)
+  assert.match(c.text(), /允许请求后仍须先选卡，再可信点击开始/)
+  for (const recover of ['onCompositionend', 'onFocusout']) {
+    c.section().props.onCompositionstart(keyEvent(''))
+    await vue.nextTick()
+    assertCatalogReadiness(c, { ...eligiblePanel, composing: true })
+    for (const receipt of ['pet', 'wand', 'yarn', null]) {
+      c.props.receipt = receipt
+      await vue.nextTick()
+      assertCatalogReadiness(c, { ...eligiblePanel, composing: true })
+      assertCleared(c)
+      assert.deepEqual(c.events, [])
+    }
+    await c.select(1)
+    assertCleared(c)
+    c.section().props[recover](keyEvent(''))
+    await vue.nextTick()
+    assertCatalogReadiness(c, eligiblePanel)
+    assertCleared(c)
+    assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog')), details,
+      'reactive comparison updates do not replace or script the native disclosure')
+    assert.deepEqual(c.events, [], 'recovery is not a request')
+  }
+  for (let index = 0; index < 3; index++) {
+    await c.select(index)
+    assertCatalogReadiness(c, eligiblePanel)
+    const selected = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness'))
+    const row = c.all().find(node => node.props['data-cat-interaction-catalog-readiness'] === cards.CAT_INTERACTION_CARDS[index].id)
+    assert.equal(selected.text, row.text, 'selected and preselection readiness share one eligibility model')
+    assert.equal(c.events.length, index, 'catalog readiness and selection do not dispatch')
+    const event = click()
+    c.perform().props.onClick(event)
+    await vue.nextTick()
+    assert.deepEqual(c.events.at(-1), ['perform', event, cards.CAT_INTERACTION_CARDS[index].id, 7, 12])
+    assertCatalogReadiness(c, eligiblePanel)
+    assertCleared(c)
+  }
+})
+
+test('catalog readiness follows disabled and hidden lifecycles without restoring cleared selections or replaying requests', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden']) {
+    const c = panel({ receipt: 'pet' })
+    t.after(() => c.app.unmount())
+    await c.select(1)
+    const stale = c.perform().props.onClick
+    if (transition === 'documentHidden') await c.visibility(true)
+    else {
+      c.props[transition] = transition === 'disabled'
+      await vue.nextTick()
+    }
+    assertCleared(c)
+    if (transition === 'disabled') assertCatalogReadiness(c, { ...eligiblePanel, disabled: true })
+    else assert.equal(c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-readiness')).length, 0)
+    stale(click())
+    assert.deepEqual(c.events, [])
+    if (transition === 'documentHidden') await c.visibility(false)
+    else {
+      c.props[transition] = transition !== 'disabled'
+      await vue.nextTick()
+    }
+    assertCatalogReadiness(c, eligiblePanel)
+    assertCleared(c)
+    stale(click())
+    assert.deepEqual(c.events, [], 'eligible catalog cannot revive an old confirmation')
+  }
+})
+
+test('catalog remains read-only across session and scene changes and unmount removes reactive rows and listeners', async () => {
+  const c = panel({ receipt: 'yarn' })
+  try {
+    for (const property of ['sessionToken', 'sceneGeneration']) {
+      await c.select(2)
+      const stale = c.perform().props.onClick
+      c.section().props.onCompositionstart(keyEvent(''))
+      await vue.nextTick()
+      assertCatalogReadiness(c, { ...eligiblePanel, composing: true })
+      c.props[property] += 1
+      await vue.nextTick()
+      assertCatalogReadiness(c, eligiblePanel)
+      assertCleared(c)
+      stale(click())
+      assert.deepEqual(c.events, [])
+    }
+    await c.select(0)
+    const select = c.choices()[1].props.onClick
+    const stale = c.perform().props.onClick
+    c.app.unmount()
+    assert.equal(c.listeners.size, 0)
+    assert.equal(c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-readiness')).length, 0)
+    c.props.disabled = true
+    c.props.receipt = 'pet'
+    c.props.sessionToken += 1
+    c.props.sceneGeneration += 1
+    await vue.nextTick()
+    select(click())
+    stale(click())
+    assert.deepEqual(c.events, [])
+    assert.equal(c.all().filter(node => node.type === 'section').length, 0)
+  } finally { c.app.unmount() }
 })
 
 test('selected guide is a collapsed native disclosure with action-specific steps and no automatic dispatch', async t => {

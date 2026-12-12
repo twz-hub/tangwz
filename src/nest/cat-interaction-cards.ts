@@ -99,13 +99,16 @@ export function getCatInteractionReceiptRelation(action: unknown, receipt: unkno
 export interface CatInteractionCatalogEntry extends CatInteractionCard {
   readonly requestExplanation: string
   readonly receiptRelation: string
+  readonly readiness: string
 }
 
-/** Comparing fixed cards never selects an action or interprets arbitrary receipt text. */
-export function getCatInteractionCatalog(receipt: unknown): readonly CatInteractionCatalogEntry[] {
+/** Comparing fixed cards never selects an action or predicts scene acceptance from panel eligibility. */
+export function getCatInteractionCatalog(receipt: unknown, panelState?: unknown): readonly CatInteractionCatalogEntry[] {
   return Object.freeze(CAT_INTERACTION_CARDS.map(card => Object.freeze({
     ...card,
     requestExplanation: getCatInteractionRequestExplanation(card.id),
     receiptRelation: getCatInteractionReceiptRelation(card.id, receipt),
+    // Catalog IDs are the same fixed allowlist used by the request guide.
+    readiness: getCatInteractionRequestGuide(card.id, panelState)!.readiness,
   })))
 }

@@ -113,6 +113,30 @@ export function visitorAchievementGoals(
     .map(({ unlocked: _unlocked, ...goal }) => ({ ...goal, guidance: guidance[goal.id] }))
 }
 
+/** Summarizes the same snapshots as the cards; browsing never creates progress. */
+export function visitorAchievementCategorySummary(
+  snapshots: readonly VisitorAchievementSnapshot[],
+  category: 'all' | VisitorAchievementCategory = 'all',
+) {
+  const filtered = snapshots.filter(snapshot => category === 'all' || snapshot.category === category)
+  const earned = filtered.filter(snapshot => snapshot.unlocked).length
+  const pending = filtered.length - earned
+  const explorer = filtered.find(snapshot => snapshot.id === 'room-explorer')
+  return {
+    total: filtered.length,
+    earned,
+    pending,
+    completionSummary: category === 'all'
+      ? pending ? '全部分类仍有待完成徽章。' : '本机徽章已全部获得。'
+      : `${pending ? '当前分类仍有待完成徽章。' : '当前分类徽章已全部获得。'}分类完成不等于全部徽章完成。`,
+    explorationSummary: explorer
+      ? `${explorer.conditionSummary}${explorer.unlocked
+        ? `尚未记录的 ${explorer.conditions.filter(condition => !condition.completed).length} 种对“小窝探访者”均为可选，不必全部完成。`
+        : explorer.remainingSummary}“小窝六景”另按其全部条件判断。`
+      : null,
+  }
+}
+
 /** Local-record snapshots are informational only, not evidence of time, identity, or visit. */
 export function visitorAchievementSnapshots(state: VisitorAchievementState): VisitorAchievementSnapshot[] {
   return conditionSnapshots(guideProgress(state))

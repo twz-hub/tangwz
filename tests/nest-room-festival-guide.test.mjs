@@ -692,6 +692,158 @@ test('candidate conditions cannot replace either trusted choice or separate conf
   }
 })
 
+test('candidate summary counts derive only from the same application effects for all pairs and availability states', () => {
+  const original = JSON.stringify(ROOM_FESTIVAL_GUIDE)
+  for (const disabled of [false, true]) for (const current of ROOM_FESTIVAL_GUIDE) {
+    for (const entry of roomFestivalCatalogComparison(current.id, disabled)) {
+      const checklist = roomFestivalApplicationChecklist(current.id, entry.guide.id, disabled)
+      assert.deepEqual(entry.effects, checklist)
+      assert.deepEqual(entry.summary, {
+        removedCount: checklist.removed.length,
+        shownCount: checklist.shown.length,
+        unchangedCategoryCount: checklist.unchanged.length,
+      })
+      assert.equal(entry.summary.removedCount, current.id !== entry.guide.id && current.id !== 'none' ? 1 : 0)
+      assert.equal(entry.summary.shownCount, current.id !== entry.guide.id && entry.guide.id !== 'none' ? 1 : 0)
+      assert.equal(entry.summary.unchangedCategoryCount, 4, 'counts categories, not physical objects or theme candidates')
+      assert.equal(checklist.conditions.find(item => item.id === 'confirm').met, false)
+    }
+    assert.deepEqual(roomFestivalCatalogComparison(current.id, disabled).map(entry => entry.summary),
+      roomFestivalCatalogComparison(current.id, !disabled).map(entry => entry.summary),
+      'availability changes conditions, never the existing effect counts')
+  }
+  assert.equal(JSON.stringify(ROOM_FESTIVAL_GUIDE), original)
+})
+
+test('candidate summaries are frozen snapshots and reject invalid current themes without coercion', () => {
+  const catalog = roomFestivalCatalogComparison('spring')
+  const before = JSON.stringify(catalog)
+  for (const entry of catalog) {
+    assert.ok(Object.isFrozen(entry.summary))
+    for (const field of ['removedCount', 'shownCount', 'unchangedCategoryCount']) {
+      assert.throws(() => { entry.summary[field] = 999 }, TypeError)
+    }
+    assert.throws(() => { entry.summary = {} }, TypeError)
+  }
+  roomFestivalCatalogComparison('winter', true)
+  assert.equal(JSON.stringify(catalog), before, 'later reads do not rewrite earlier summaries')
+  for (const disabled of [false, true]) for (const value of [undefined, null, '', 'summer', ' spring ',
+    0, false, NaN, {}, ['spring'], new String('spring'), Symbol('spring'),
+    { toString() { assert.fail('summary must not coerce themes') } }]) {
+    assert.equal(roomFestivalCatalogComparison(value, disabled), null)
+  }
+})
+
+test('real rendered summaries react to all current themes and disabled states without actions or previews', async () => {
+  const component = renderedPanel()
+  try {
+    for (const disabled of [false, true, false]) for (const current of ROOM_FESTIVAL_GUIDE) {
+      component.update({ selected: current.id, disabled })
+      await vue.nextTick()
+      const catalog = component.find('data-room-festival-catalog')
+      assert.match(textOf(catalog), /主题只改变现有装饰的显隐/)
+      assert.match(textOf(catalog), /按主题装饰类别和不变项目类别计数，不代表物件数量或已应用/)
+      assert.match(textOf(catalog), /不按日历自动推荐或切换/)
+      const summaries = component.all(catalog).filter(value => value.props['data-room-festival-catalog-summary'] !== undefined)
+      assert.equal(summaries.length, 3)
+      for (const [index, entry] of roomFestivalCatalogComparison(current.id, disabled).entries()) {
+        const summary = summaries[index]
+        assert.equal(summary.type, 'p')
+        assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
+          `${current.label} → ${entry.guide.label}： 收起 ${entry.summary.removedCount} 类、展示 ${entry.summary.shownCount} 类现有主题装饰； ${entry.summary.unchangedCategoryCount} 类房间内容保持不变。`)
+        assert.ok(!component.all(summary).some(value => ['button', 'input', 'select'].includes(value.type)))
+        assert.ok(component.all(summary).every(value => !Object.keys(value.props).some(name => /^on/.test(name))))
+      }
+      for (const open of [true, false]) {
+        catalog.props.open = open // host disclosure state, not browser default activation
+        await vue.nextTick()
+        assert.equal(component.find('data-room-festival-apply'), undefined)
+        assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`当前主题：${current.label}`))
+        assert.deepEqual(component.events, [])
+      }
+    }
+  } finally { component.unmount() }
+})
+
+test('summary browsing preserves previews and cannot replace either trusted click for any theme pair', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    const component = renderedPanel({ selected: current.id })
+    try {
+      const summaries = () => component.all().filter(value => value.props['data-room-festival-catalog-summary'] !== undefined).map(textOf)
+      const before = summaries()
+      const choose = component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      choose(new TestMouseEvent())
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      choose(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(summaries(), before, 'candidate previews do not change current-to-candidate summaries')
+      const catalog = component.find('data-room-festival-catalog')
+      for (const open of [true, false, true]) {
+        catalog.props.open = open
+        await vue.nextTick()
+        assert.deepEqual(summaries(), before)
+        assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`预览：${candidate.label}`))
+        assert.deepEqual(component.events, [])
+      }
+      const apply = component.find('data-room-festival-apply')
+      assert.equal(apply.props.disabled, current.id === candidate.id)
+      apply.props.onClick(new TestMouseEvent())
+      assert.deepEqual(component.events, [])
+      apply.props.onClick(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, current.id === candidate.id ? [] : [candidate.id])
+      assert.deepEqual(summaries(), before, 'only a parent prop update can change the summary')
+    } finally { component.unmount() }
+  }
+})
+
+test('summary reads never restore invalidated previews after lifecycle changes or IME guards', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const choose = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+  const assertReadOnly = () => {
+    const catalog = component.find('data-room-festival-catalog')
+    catalog.props.open = true
+    assert.equal(component.all(catalog).filter(value => value.props['data-room-festival-catalog-summary'] !== undefined).length, 3)
+    assert.equal(component.find('data-room-festival-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  try {
+    for (const [invalidate, restore] of [
+      [() => component.update({ selected: 'none' }), () => component.update({ selected: 'spring' })],
+      [() => component.update({ disabled: true }), () => component.update({ disabled: false })],
+      [() => component.update({ visible: false }), () => component.update({ visible: true })],
+      [() => { component.document.hidden = true; component.listeners.get('visibilitychange')() },
+        () => { component.document.hidden = false }],
+    ]) {
+      choose()
+      await vue.nextTick()
+      const staleApply = component.find('data-room-festival-apply').props.onClick
+      invalidate()
+      await vue.nextTick()
+      restore()
+      await vue.nextTick()
+      assertReadOnly()
+      staleApply(trustedClick())
+      assert.deepEqual(component.events, [])
+    }
+    const section = component.find('data-room-festivals')
+    section.props.onCompositionstart({ stopPropagation() {} })
+    choose()
+    await vue.nextTick()
+    assertReadOnly()
+    section.props.onCompositionend({ stopPropagation() {} })
+    choose()
+    await vue.nextTick()
+    const staleApply = component.find('data-room-festival-apply').props.onClick
+    component.unmount()
+    staleApply(trustedClick())
+    assert.equal(component.find('data-room-festival-catalog-summary'), undefined)
+    assert.equal(component.listeners.size, 0)
+    assert.deepEqual(component.events, [])
+  } finally { component.unmount() }
+})
+
 test('template compiles, retains selected/select API, and stays text-only and side-effect free', () => {
   const compiledTemplate = compileTemplate({
     source: descriptor.template.content,

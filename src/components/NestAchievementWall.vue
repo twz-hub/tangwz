@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { createVisitorAchievementState, visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
-import { visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
+import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
@@ -9,6 +9,7 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
+const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
   description: badgeCatalog.find(badge => badge.id === snapshot.id)!.description,
@@ -81,6 +82,11 @@ onBeforeUnmount(() => {
         @click="selectedCategory = category"
       >{{ labelForCategory(category) }}</button>
     </div>
+
+    <p class="local-note" aria-live="polite" aria-label="当前分类徽章摘要">
+      {{ selectedCategory === 'all' ? '全部分类' : labelForCategory(selectedCategory) }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
+    </p>
+    <p v-if="categorySummary.explorationSummary" class="local-note" aria-label="探索条件说明">{{ categorySummary.explorationSummary }}</p>
 
     <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status">{{ noEarnedMessage }}</p>
     <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章">
