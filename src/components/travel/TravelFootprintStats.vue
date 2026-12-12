@@ -14,6 +14,10 @@ import {
   buildTravelFootprintV6Insights,
   formatFootprintV6Digest,
 } from '@/lib/travel-footprint-v6'
+import {
+  buildTravelFootprintV7Insights,
+  formatFootprintV7Digest,
+} from '@/lib/travel-footprint-v7'
 
 const props = withDefaults(
   defineProps<{
@@ -137,11 +141,16 @@ const v6Insights = computed(() =>
   buildTravelFootprintV6Insights(props.trips, props.places, stats.value),
 )
 
+const v7Insights = computed(() =>
+  buildTravelFootprintV7Insights(props.trips, props.places, stats.value),
+)
+
 async function copyReport(): Promise<void> {
   const baseText = formatFootprintReportText(stats.value, coupleNames.value)
   const v5Text = formatFootprintV5Summary(v5Insights.value)
   const v6Text = formatFootprintV6Digest(v6Insights.value)
-  const text = `${baseText}\n✨ ${v5Text}\n🏅 ${v6Text}`
+  const v7Text = formatFootprintV7Digest(v7Insights.value)
+  const text = `${baseText}\n✨ ${v5Text}\n🏅 ${v6Text}\n🗺️ ${v7Text}`
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -594,6 +603,33 @@ onBeforeUnmount(() => {
             <div class="tfs-v5-item">
               <span class="tfs-v5-label">双人共鸣度</span>
               <strong class="tfs-v5-val">{{ v6Insights.synergy.synergyRate }}%</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="tfs-panel tfs-v5-panel" aria-label="月度热力与重访密度">
+          <div class="tfs-panel-head">
+            <h4 class="tfs-panel-title">月度热力与重访密度</h4>
+            <span class="tfs-panel-hint">
+              {{ v7Insights.peakMonth ? `高频 ${v7Insights.peakMonth.label}` : '暂无峰值' }}
+            </span>
+          </div>
+          <div class="tfs-v5-grid">
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">重访城市</span>
+              <strong class="tfs-v5-val">{{ v7Insights.revisitDensity.revisitedCitiesCount }} 座</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">城市重访率</span>
+              <strong class="tfs-v5-val">{{ v7Insights.revisitDensity.revisitRate }}%</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">城均足迹</span>
+              <strong class="tfs-v5-val">{{ v7Insights.revisitDensity.avgFootprintsPerCity }} 次</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">游记关联率</span>
+              <strong class="tfs-v5-val">{{ v7Insights.execution.journalLinkedRate }}%</strong>
             </div>
           </div>
         </section>

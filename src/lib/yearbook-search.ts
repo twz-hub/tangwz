@@ -50,3 +50,14 @@ export {
   type YearbookQueryValidationResult,
   type YearbookSearchAnalytics,
 } from './yearbook-search-v6.ts'
+
+export {
+  buildYearbookHighlightedSnippet,
+  computeYearbookFacetCounts,
+  suggestYearbookAutocomplete,
+  toggleYearbookFilterToken,
+  type YearbookAutocompleteKind,
+  type YearbookAutocompleteSuggestion,
+  type YearbookFacetCounts,
+  type YearbookHighlightedSnippet,
+} from './yearbook-search-v7.ts'
