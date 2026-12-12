@@ -61,3 +61,16 @@ export {
   type YearbookFacetCounts,
   type YearbookHighlightedSnippet,
 } from './yearbook-search-v7.ts'
+
+export {
+  DEFAULT_YEARBOOK_SYNONYMS,
+  applyYearbookPreset,
+  buildYearbookFacetDrilldown,
+  buildYearbookResultPreview,
+  buildYearbookSmartPresets,
+  expandYearbookQueryTerms,
+  isFuzzyYearbookMatch,
+  type YearbookFacetDrilldown,
+  type YearbookFacetOption,
+  type YearbookResultPreview,
+} from './yearbook-search-v8.ts'
