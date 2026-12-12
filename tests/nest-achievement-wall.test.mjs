@@ -83,6 +83,55 @@ function mountWall(initial = empty(), storageAvailable = true) {
   return { app, state, available, findAll, text, click }
 }
 
+test('tenth-phase cards keep canonical summaries outside closed read-only descriptions across all v1 signals', async () => {
+  const catalog = badges(empty())
+  const wall = mountWall(empty(), false)
+  try {
+    for (let mask = 0; mask < 256; mask++) {
+      const state = Object.freeze({
+        version: 1,
+        interactions: Object.freeze(OBJECTS.filter((_object, index) => mask & (1 << index))),
+        memoryWon: Boolean(mask & 64),
+        photoCaptured: Boolean(mask & 128),
+      })
+      wall.state.value = state
+      await vue.nextTick()
+      for (const earned of [true, false]) {
+        wall.click(earned ? '已获得' : '待完成建议')
+        await vue.nextTick()
+        const entries = earned
+          ? achievementGuide.visitorAchievementSnapshots(state).filter(item => item.unlocked)
+          : achievementGuide.visitorAchievementGoals(state)
+        const cards = wall.findAll('li')
+        assert.equal(cards.length, entries.length)
+        for (const entry of entries) {
+          const card = cards.find(node => wall.findAll('h3', node).some(title => wall.text(title) === entry.title))
+          assert.ok(card)
+          const body = earned ? card.children.find(node => node.props.class === 'badge-copy') : card
+          const directParagraphs = body.children.filter(node => node.type === 'p')
+          assert.deepEqual(directParagraphs.map(node => wall.text(node)), [entry.conditionSummary])
+          const details = wall.findAll('details', body)[0]
+          assert.equal(details.props.open, undefined)
+          assert.equal(details.props.onToggle, undefined)
+          assert.equal(details.children[0].type, 'summary')
+          const description = earned ? catalog.find(item => item.id === entry.id).description : entry.guidance
+          assert.ok(wall.findAll('p', details).some(node => wall.text(node) === description))
+          assert.ok(wall.findAll('p', details).some(node => wall.text(node) === entry.requirement))
+          assert.equal(wall.findAll('button', details).length, 0)
+          // The custom renderer only models disclosure state; this is not native-browser acceptance.
+          details.props.open = true
+          details.props.open = false
+          assert.equal(wall.state.value, state)
+        }
+      }
+    }
+    assert.deepEqual(forbiddenCalls, [])
+    assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
+  } finally {
+    wall.app.unmount()
+  }
+})
+
 test('wall renders earned-only empty state and lets a new visitor view all suggestions', async () => {
   const wall = mountWall()
   try {

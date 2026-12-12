@@ -82,6 +82,16 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第二十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十二期：将只读三卡目录的长说明收进既有默认关闭details，摘要保留卡名和原readinessLabel，沿用原面板资格、可信请求与真实回执规则；聚焦33/33通过。
+- [x] 节日十期：主题目录长图案说明收进原details；摘要仅从当前主题与原enabled条件提示当前/不可用/仍需预览确认，不预测场景接受。guide33与festivals7合计40/40通过。
+- [x] 成就十期：已获徽章长描述及待完成建议长指引收进原details；条件摘要、下一建议、分类与六选四规则不变。wall20与guide14合计34/34通过，新增256种v1状态折叠结构回归；自定义renderer非浏览器验收。
+- [x] 相邻输入/指针生命周期/访客v1成就/访客面板57/57通过，日志 `output/nest-twentyninth-performance/adjacent.log`。
+- [x] 第三个独立只读审查未发现已验证阻塞，独立聚焦107/107通过；三个组件script/CSS、三个规范模型与两条保护TODO对基线逐字不变。报告`output/nest-twentyninth-performance/independent-review.json`。严格3子代理，无嵌套委派或fork skill，协调者完成成就。
+- [x] 冻结源哈希已核验。最终串行 `npm run check` 退出0：Node1082/1082、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及原性能预算通过，仅本机 `%VITE_API_BASE%` 警告。证据 `output/nest-twentyninth-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,198/9,041 B、Nest闭包323,480/19,789 B、Nest chunk48,947 B、Three155,078 B；Node gzip估算非线上/GPU/FPS，无精确parent重建基线、不归因变化。
+- [ ] Ego/浏览器/实体设备待验；CSS、原模型/父级setter/真实完成规则、预算、路由/资源/网络/存储/进度及两条受保护TODO保持不变，不操作生产。仓库文档推前完成，本地全绿后单一提交、origin/alt各推一次，推后仅外部STATUS记录SHA并停止等评审。
+
 ### 第二十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 成长九期：折叠逐阶段详细说明，摘要复用原去重条件的已满足/总数；玩耍任选且顺序不限。聚焦39/39通过，覆盖恢复/重置/禁用存储与网络，日志 `output/nest-twentyeighth-performance/growth-focused.log`。
 - [x] 天气九期：紧凑只读候选目录，原资格/未满足条件与影响说明保留，查看不预演或应用。聚焦36/36通过，覆盖四候选、资格变化、隐藏/后台/IME与展开只读；日志 `output/nest-twentyeighth-performance/weather-focused.log`。

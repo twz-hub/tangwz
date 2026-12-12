@@ -161,6 +161,14 @@
 - 分项聚焦89/89、相邻25/25通过；第三个独立只读审查无新增阻塞并独立89/89通过，三组件CSS及两条受保护TODO逐字不变。严格3个子代理含重启恢复，无嵌套委派/fork skill；协调者直接完成装饰。前两次完整check中断、日志保留，其中yearbook worker pending在独立串行Node1077/1077重跑未复现；另一次启动器退出1且未留日志，不计结果。最终串行 `npm run check` 退出0，Node1077/1077、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及原预算均通过，仅本机`%VITE_API_BASE%`警告；日志 `output/nest-twentyeighth-performance/check-final.log`。最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,196/9,041 B、Nest闭包323,475/19,791 B、Nest chunk48,946 B、Three155,078 B。无精确parent重建基线，不归因变化；gzip非线上/GPU/FPS。无新增CSS/路由/资源/进度/存储/网络，不改原预算、父级setter或真实完成语义。
 - Ego/浏览器/实体设备待验，未部署或操作生产；仓库文档推前完成，单次双端推送后仅外部STATUS记录最终SHA并停止等评审。
 
+## 第二十九块互动十二期、节日十期与成就十期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 互动只读三卡目录把长description移入原默认关闭details，summary保留卡名与同一readinessLabel。原可信选择/请求、session/generation、回执与真实完成语义不变；聚焦33/33通过。
+- 节日只读候选把长motif移入原details，摘要由原current/enabled条件显示当前/不可用/仍需预览确认，不预测场景接受；原类别计数与双步确认保留。guide33与festivals7合计40/40通过。
+- 成就将已获徽章长描述、待完成建议长指引移入既有details，条件摘要仍可见，分类/下一建议/空态及六选四不变。wall20与guide14合计34/34通过，新增256种v1组合的renderer折叠结构/只读回归。
+- 相邻输入/指针生命周期/访客v1成就/面板57/57通过。第三个独立只读审查无已验证阻塞，独立聚焦107/107通过；script/CSS、规范模型和保护TODO不变。报告`output/nest-twentyninth-performance/independent-review.json`；全部代理退出后最终串行 `npm run check` 退出0：Node1082/1082、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0和原预算通过，仅本机`%VITE_API_BASE%`警告，日志`output/nest-twentyninth-performance/check-final.log`。构建测量`summary-final.json`：Pages97/100、首包JS/CSS gzip67,198/9,041 B、Nest闭包323,480/19,789 B、Nest chunk48,947 B、Three155,078 B；无parent重建基线不归因，gzip非线上/GPU/FPS。严格3子代理、禁止嵌套委派/fork skill，协调者直接完成成就。
+- CSS、规范模型、原父级setter及真实完成规则、预算/路由/场景资源/网络/存储/进度保持不变；Ego/浏览器/实体设备待验，renderer不等于浏览器原生折叠或布局验收。未部署或操作生产；仓库文档推前完成，本地全绿后单一提交且origin/alt各推一次，推后只更新外部STATUS并停止等评审。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

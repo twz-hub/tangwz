@@ -918,6 +918,121 @@ test('reading compact disclosures cannot retain an old preview across IME start 
   } finally { component.unmount() }
 })
 
+test('rendered motif disclosures stay compact and derive honest labels across all theme pairs and availability states', async () => {
+  const component = renderedPanel()
+  try {
+    for (const disabled of [false, true, false]) for (const current of ROOM_FESTIVAL_GUIDE) {
+      component.update({ selected: current.id, disabled })
+      await vue.nextTick()
+      for (const entry of roomFestivalCatalogComparison(current.id, disabled)) {
+        const row = component.all().find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
+        const details = row.children.find(value => value.props['data-room-festival-catalog-conditions'] === entry.guide.id)
+        const summary = details.children[0]
+        const motif = component.all(row).find(value => value.props['data-room-festival-catalog-motif'] !== undefined)
+        const status = entry.current ? '当前主题'
+          : entry.effects.conditions.find(condition => condition.id === 'enabled').met ? '仍需预览确认' : '面板不可用'
+        assert.equal(details.type, 'details')
+        assert.equal(details.props.open, undefined, 'each candidate starts collapsed')
+        assert.equal(summary.type, 'summary')
+        assert.equal(textOf(summary), `${entry.guide.label} · ${status} · 详细效果与应用条件`)
+        assert.doesNotMatch(textOf(summary), /已应用|场景接受|完成|可以应用/)
+        assert.equal(motif.parent, details, 'long motif belongs inside the existing candidate disclosure')
+        assert.equal(textOf(motif), `${entry.guide.motif}。`)
+        const compactText = row.children.filter(value => value !== details).map(textOf).join(' ')
+        assert.ok(!compactText.includes(entry.guide.motif), 'opening the outer catalog does not expose long motif copy')
+        assert.ok(!textOf(summary).includes(entry.guide.motif))
+        const counts = row.children.find(value => value.props['data-room-festival-catalog-summary'] !== undefined)
+        assert.equal(textOf(counts).replace(/\s+/g, ' ').trim(),
+          `${current.label} → ${entry.guide.label}： 收起 ${entry.summary.removedCount} 类、展示 ${entry.summary.shownCount} 类现有主题装饰； ${entry.summary.unchangedCategoryCount} 类房间内容保持不变。`)
+        assert.ok(component.all(details).every(value => !Object.keys(value.props).some(name => /^on/.test(name))))
+        for (const open of [true, false]) {
+          details.props.open = open // Host-owned disclosure state, not browser default activation.
+          await vue.nextTick()
+          assert.equal(textOf(summary), `${entry.guide.label} · ${status} · 详细效果与应用条件`)
+          assert.equal(component.find('data-room-festival-apply'), undefined)
+          assert.deepEqual(component.events, [])
+        }
+        delete details.props.open
+      }
+    }
+  } finally { component.unmount() }
+})
+
+test('motif browsing and compact eligibility labels neither accept a scene change nor replace two trusted clicks', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    const component = renderedPanel({ selected: current.id })
+    try {
+      const details = component.all().find(value => value.props['data-room-festival-catalog-conditions'] === candidate.id)
+      const label = textOf(details.children[0])
+      const choose = component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      choose(new TestMouseEvent())
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined)
+      choose(trustedClick())
+      await vue.nextTick()
+      for (const open of [true, false, true]) {
+        details.props.open = open
+        await vue.nextTick()
+        assert.equal(textOf(details.children[0]), label, 'previewing never upgrades a catalog label to scene acceptance')
+        assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`预览：${candidate.label}`))
+        assert.deepEqual(component.events, [])
+      }
+      const apply = component.find('data-room-festival-apply')
+      assert.equal(apply.props.disabled, current.id === candidate.id)
+      apply.props.onClick(new TestMouseEvent())
+      assert.deepEqual(component.events, [])
+      apply.props.onClick(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, current.id === candidate.id ? [] : [candidate.id])
+      assert.equal(textOf(details.children[0]), label, 'emission is not parent selection or scene acceptance')
+    } finally { component.unmount() }
+  }
+})
+
+test('motif disclosures cannot restore previews invalidated by props, document hiding, IME or unmount', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const choose = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+  const composition = type => component.find('data-room-festivals').props[type]({ stopPropagation() {} })
+  try {
+    for (const [invalidate, restore] of [
+      [() => component.update({ selected: 'none' }), () => component.update({ selected: 'spring' })],
+      [() => component.update({ disabled: true }), () => component.update({ disabled: false })],
+      [() => component.update({ visible: false }), () => component.update({ visible: true })],
+      [() => { component.document.hidden = true; component.listeners.get('visibilitychange')() },
+        () => { component.document.hidden = false }],
+      [() => composition('onCompositionstart'), () => composition('onCompositionend')],
+    ]) {
+      choose()
+      await vue.nextTick()
+      const staleApply = component.find('data-room-festival-apply').props.onClick
+      invalidate()
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined, 'invalidation clears pending preview immediately')
+      staleApply(trustedClick())
+      restore()
+      await vue.nextTick()
+      for (const details of component.all().filter(value => value.props['data-room-festival-catalog-conditions'] !== undefined)) {
+        details.props.open = true
+        assert.ok(component.all(details).some(value => value.props['data-room-festival-catalog-motif'] !== undefined))
+      }
+      await vue.nextTick()
+      staleApply(trustedClick())
+      await vue.nextTick()
+      assert.equal(component.find('data-room-festival-apply'), undefined, 'restoring availability and reading motifs cannot replay a preview')
+      assert.match(textOf(component.find('data-room-festival-preview')), /当前主题：春日/)
+      assert.deepEqual(component.events, [])
+    }
+    choose()
+    await vue.nextTick()
+    const staleApply = component.find('data-room-festival-apply').props.onClick
+    component.unmount()
+    staleApply(trustedClick())
+    assert.equal(component.find('data-room-festival-catalog-motif'), undefined)
+    assert.equal(component.listeners.size, 0)
+    assert.deepEqual(component.events, [])
+  } finally { component.unmount() }
+})
+
 test('template compiles, retains selected/select API, and stays text-only and side-effect free', () => {
   const compiledTemplate = compileTemplate({
     source: descriptor.template.content,

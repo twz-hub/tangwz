@@ -73,13 +73,23 @@ function panel(initialProps = {}, { hidden = false } = {}) {
   }
   const module = { exports: {} }
   const imports = { vue, '@/nest/cat-interaction-cards': cards }
-  vm.runInNewContext(compiled.outputText, {
+  const sideEffectCalls = []
+  const context = {
     module, exports: module.exports, document, MouseEvent: TestMouseEvent,
     require(name) {
       assert.ok(Object.hasOwn(imports, name), `Unexpected interaction card dependency: ${name}`)
       return imports[name]
     },
-  })
+  }
+  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator']) {
+    Object.defineProperty(context, name, { get() {
+      sideEffectCalls.push(name)
+      throw new Error(`Unexpected interaction card external API access: ${name}`)
+    } })
+  }
+  context.window = context
+  context.self = context
+  vm.runInNewContext(compiled.outputText, context)
   const props = vue.reactive({ sessionToken: 7, sceneGeneration: 12, ...initialProps })
   const events = []
   const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
@@ -90,7 +100,7 @@ function panel(initialProps = {}, { hidden = false } = {}) {
   const choices = () => all().filter(value => value.props['data-cat-interaction-card'])
   const perform = () => all().find(value => Object.hasOwn(value.props, 'data-cat-interaction-perform'))
   const section = () => all().find(value => value.type === 'section')
-  return { app, props, events, listeners, document, all, choices, perform, section,
+  return { app, props, events, listeners, document, all, choices, perform, section, sideEffectCalls,
     text: () => all().map(value => value.text).join(' '),
     async select(index = 0, ...events) { choices()[index].props.onClick(events.length ? events[0] : click()); await vue.nextTick() },
     async visibility(value) { document.hidden = value; listeners.get('visibilitychange')(); await vue.nextTick() },
@@ -338,7 +348,7 @@ test('rendered comparison catalog precedes selection and lists all fixed cards i
   for (const [index, entry] of entries.entries()) {
     const expected = cards.getCatInteractionCatalog('wand', eligiblePanel)[index]
     const texts = c.all(entry).map(node => node.text)
-    for (const value of [expected.label, expected.description, expected.requestExplanation, expected.receiptRelation, expected.readiness]) {
+    for (const value of [expected.description, expected.requestExplanation, expected.receiptRelation, expected.readiness]) {
       assert.ok(texts.includes(value), `catalog renders fixed content: ${value}`)
     }
   }
@@ -412,7 +422,7 @@ test('native catalog disclosure has no handlers or selection/request side effect
   assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
 })
 
-test('candidate details start closed with compact eligibility summaries and keep repeated prose inside native disclosures', t => {
+test('all three candidate details start closed with card name and original readiness summaries, enclosing all long prose', t => {
   const c = panel({ receipt: 'wand' })
   t.after(() => c.app.unmount())
   const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
@@ -423,10 +433,17 @@ test('candidate details start closed with compact eligibility summaries and keep
     assert.ok(!details.props.open, 'each candidate starts closed even when its outer catalog is opened')
     const summary = details.children.find(node => node.type === 'summary')
     assert.equal(summary.props['data-cat-interaction-catalog-summary'], expected.id)
-    assert.equal(summary.text, `${expected.readinessLabel} · 查看条件与回执说明`)
-    assert.ok(!entry.children.some(node => ['readiness', 'explanation', 'receipt-relation'].includes(node.props.class)),
-      'repeated detailed prose is not exposed outside the candidate disclosure')
-    for (const text of [expected.readiness, expected.requestExplanation, expected.receiptRelation]) {
+    assert.equal(summary.text, `${expected.label} · ${expected.readinessLabel} · 查看条件与回执说明`)
+    assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
+    assert.equal(details.children[0], summary, 'native summary is the first child')
+    assert.equal(entry.children.filter(node => node.type === 'details').length, 1, 'reuse one disclosure per card')
+    assert.ok(!entry.children.some(node => ['strong', 'p'].includes(node.type)),
+      'no card name or long description remains outside the candidate disclosure')
+    assert.ok(!c.all(entry).some(node => node !== details && node.type === 'details'), 'no extra nested disclosure')
+    const descriptions = c.all(entry).filter(node => node.props.class === 'description')
+    assert.equal(descriptions.length, 1, 'render the long description only once in each catalog entry')
+    assert.equal(descriptions[0].parent, details)
+    for (const text of [expected.description, expected.readiness, expected.requestExplanation, expected.receiptRelation]) {
       assert.ok(details.children.some(node => node.text === text), 'full canonical wording remains available on demand')
       assert.ok(!summary.text.includes(text))
     }
@@ -475,12 +492,14 @@ test('compact candidate summaries and disclosed details react to eligibility and
             'reactive updates preserve browser-owned disclosure identity')
           assert.equal(details.props.open, true, 'eligibility and receipt changes do not script disclosure state')
           assert.equal(details.children.find(node => node.type === 'summary').text,
-            `${entry.readinessLabel} · 查看条件与回执说明`)
+            `${entry.label} · ${entry.readinessLabel} · 查看条件与回执说明`)
+          assert.equal(details.children.find(node => node.props.class === 'description').text, entry.description)
           assert.equal(details.children.find(node => node.props.class === 'readiness').text, entry.readiness)
           assert.equal(details.children.find(node => node.props.class === 'receipt-relation').text, entry.receiptRelation)
         }
         assertCleared(c)
         assert.deepEqual(c.events, [], 'browsing, eligibility changes and receipts never dispatch')
+        assert.deepEqual(c.sideEffectCalls, [], 'rendering and browsing never access network or storage APIs')
       }
     }
   }
@@ -491,6 +510,49 @@ test('compact candidate summaries and disclosed details react to eligibility and
   assert.deepEqual(c.events, [])
 })
 
+test('browsing each named candidate summary retains IME guards without selecting, requesting or external API access', async t => {
+  const c = panel({ receipt: 'yarn' })
+  t.after(() => c.app.unmount())
+  const outer = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
+  outer.props.open = true // Simulate native disclosure state; this is not a browser activation test.
+  const originalProps = { ...c.props }
+  const details = c.all(outer).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-details'))
+  assert.equal(details.length, 3)
+  for (const [index, disclosure] of details.entries()) {
+    const summary = disclosure.children.find(node => node.type === 'summary')
+    assert.ok(summary.text.startsWith(`${cards.CAT_INTERACTION_CARDS[index].label} · `))
+    for (const open of [true, false]) {
+      disclosure.props.open = open
+      await vue.nextTick()
+      for (const handler of [c.section().props.onKeydown, c.section().props.onKeyup]) {
+        for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
+          for (const key of ['Enter', ' ', 'Escape', 'Tab']) {
+            const event = keyEvent(key, { target: summary, ...flags })
+            handler(event)
+            assert.equal(event.stopped, true, 'IME keys cannot escape into room/panel controls')
+            assert.equal(event.prevented, key !== 'Tab', 'IME cannot activate the disclosure or close the panel')
+          }
+        }
+      }
+      c.section().props.onCompositionstart(keyEvent(''))
+      await vue.nextTick()
+      assertCatalogReadiness(c, { ...eligiblePanel, composing: true })
+      assert.ok(summary.text.includes('本面板暂不允许请求'))
+      await c.select(index)
+      assertCleared(c)
+      c.section().props.onCompositionend(keyEvent(''))
+      await vue.nextTick()
+      assertCatalogReadiness(c, eligiblePanel)
+      assert.ok(summary.text.includes(cards.getCatInteractionCatalog('yarn', eligiblePanel)[index].readinessLabel))
+      assert.equal(disclosure.props.open, open, 'IME recovery does not control browser-owned open state')
+      assertCleared(c)
+      assert.deepEqual(c.events, [])
+      assert.deepEqual(c.sideEffectCalls, [])
+      assert.deepEqual({ ...c.props }, originalProps)
+    }
+  }
+})
+
 function assertCatalogReadiness(c, state) {
   const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
@@ -499,8 +561,17 @@ function assertCatalogReadiness(c, state) {
     const readiness = c.all(entry).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-readiness'))
     assert.equal(readiness.length, 1)
     assert.equal(readiness[0].props['data-cat-interaction-catalog-readiness'], action)
-    assert.equal(readiness[0].text, cards.getCatInteractionRequestGuide(action, state).readiness)
+    const guide = cards.getCatInteractionRequestGuide(action, state)
+    assert.equal(readiness[0].text, guide.readiness)
+    const card = cards.CAT_INTERACTION_CARDS.find(card => card.id === action)
+    const details = entry.children.find(node => node.props['data-cat-interaction-catalog-details'] === action)
+    const summary = details.children.find(node => node.type === 'summary')
+    const label = guide.canRequest ? '本面板允许请求 · 场景仍须复核' : '本面板暂不允许请求'
+    assert.equal(summary.text, `${card.label} · ${label} · 查看条件与回执说明`)
+    assert.equal(details.children.find(node => node.props.class === 'description').text, card.description)
+    assert.equal(entry.children.some(node => node.type === 'p'), false, 'long descriptions stay inside details after state changes')
   }
+  assert.deepEqual(c.sideEffectCalls, [])
 }
 
 test('preselection readiness reacts to composition, focus recovery and receipts without selecting or dispatching', async t => {
@@ -551,6 +622,8 @@ test('catalog readiness follows disabled and hidden lifecycles without restoring
   for (const transition of ['disabled', 'visible', 'documentHidden']) {
     const c = panel({ receipt: 'pet' })
     t.after(() => c.app.unmount())
+    const originalDetails = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-details'))
+    for (const details of originalDetails) details.props.open = true
     await c.select(1)
     const stale = c.perform().props.onClick
     if (transition === 'documentHidden') await c.visibility(true)
@@ -572,6 +645,17 @@ test('catalog readiness follows disabled and hidden lifecycles without restoring
     assertCleared(c)
     stale(click())
     assert.deepEqual(c.events, [], 'eligible catalog cannot revive an old confirmation')
+    const recoveredDetails = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-details'))
+    for (const [index, details] of recoveredDetails.entries()) {
+      if (transition === 'disabled') {
+        assert.equal(details, originalDetails[index], 'disable does not replace the native disclosure')
+        assert.equal(details.props.open, true)
+      } else {
+        assert.notEqual(details, originalDetails[index], 'hidden rows are removed rather than retained')
+        assert.ok(!details.props.open, 'remounted candidate details start closed')
+      }
+    }
+    assert.deepEqual(c.sideEffectCalls, [])
   }
 })
 

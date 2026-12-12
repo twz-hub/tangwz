@@ -111,10 +111,9 @@ onBeforeUnmount(() => {
       <p class="note">这里只对照说明，无需选择卡片；展开不会请求互动。三张卡共用面板资格，不表示场景里同样可用；允许请求后仍须先选卡，再可信点击开始。下列“所选”指对应卡片，当前回执不证明下一次请求完成。</p>
       <ol>
         <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">
-          <strong>{{ card.label }}</strong>
-          <p class="description">{{ card.description }}</p>
           <details class="request-guide" :data-cat-interaction-catalog-details="card.id">
-            <summary :data-cat-interaction-catalog-summary="card.id">{{ card.readinessLabel }} · 查看条件与回执说明</summary>
+            <summary :data-cat-interaction-catalog-summary="card.id">{{ card.label }} · {{ card.readinessLabel }} · 查看条件与回执说明</summary>
+            <p class="description">{{ card.description }}</p>
             <p class="readiness" :data-cat-interaction-catalog-readiness="card.id">{{ card.readiness }}</p>
             <p class="explanation">{{ card.requestExplanation }}</p>
             <p class="receipt-relation">{{ card.receiptRelation }}</p>
