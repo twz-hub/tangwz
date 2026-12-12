@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
             <dl>
               <div v-for="condition in badge.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
-                <dd>{{ condition.completed ? '已有本机记录' : '尚无本机记录' }}</dd>
+                <dd>{{ condition.completed ? '已有本机记录' : badge.id === 'room-explorer' ? '尚无本机记录 · 探访门槛已满足，此项可选' : '尚无本机记录' }}</dd>
               </div>
             </dl>
           </details>

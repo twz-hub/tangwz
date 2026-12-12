@@ -111,7 +111,7 @@ function guardKeyboard(event: KeyboardEvent): void {
 <template>
   <section v-if="props.visible" class="room-festivals" :aria-labelledby="`${id}-festival-heading`"
     :aria-describedby="`${id}-festival-copy`" data-room-festivals @keydown="guardKeyboard" @keyup="guardKeyboard"
-    @click.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
+    @click.stop @compositionstart.stop="composing = true; clearPreview()" @compositionend.stop="composing = false">
     <div class="festival-copy">
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
       <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
@@ -128,15 +128,15 @@ function guardKeyboard(event: KeyboardEvent): void {
             收起 {{ entry.summary.removedCount }} 类、展示 {{ entry.summary.shownCount }} 类现有主题装饰；
             {{ entry.summary.unchangedCategoryCount }} 类房间内容保持不变。
           </p>
-          <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
-            当前 → {{ entry.guide.label }}：
-            收起：{{ entry.effects.removed.length ? entry.effects.removed.map(item => item.motif).join('、') : '无' }}；
-            展示：{{ entry.effects.shown.length ? entry.effects.shown.map(item => item.motif).join('、') : '无' }}。
-          </p>
-          <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
-          <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
           <details class="festival-catalog" :data-room-festival-catalog-conditions="entry.guide.id">
-            <summary>{{ entry.guide.label }} · 应用条件</summary>
+            <summary>{{ entry.guide.label }} · 详细效果与应用条件</summary>
+            <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
+              当前 → {{ entry.guide.label }}：
+              收起：{{ entry.effects.removed.length ? entry.effects.removed.map(item => item.motif).join('、') : '无' }}；
+              展示：{{ entry.effects.shown.length ? entry.effects.shown.map(item => item.motif).join('、') : '无' }}。
+            </p>
+            <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
+            <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
             <ul>
               <li v-for="condition in entry.effects.conditions" :key="condition.id"
                 :data-room-festival-catalog-condition="condition.id">{{ condition.met ? '满足' : condition.id === 'different' ? '不执行变更' : condition.id === 'enabled' ? '当前不可用' : '待明确操作' }}：{{ condition.label }}</li>

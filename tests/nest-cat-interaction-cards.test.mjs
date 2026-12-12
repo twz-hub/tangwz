@@ -250,6 +250,7 @@ test('comparison catalog derives immutable fixed descriptions and request/receip
         requestExplanation: cards.getCatInteractionRequestExplanation(entry.id),
         receiptRelation: cards.getCatInteractionReceiptRelation(entry.id, receipt),
         readiness: cards.getCatInteractionRequestGuide(entry.id, undefined).readiness,
+        readinessLabel: '本面板暂不允许请求',
       })
       assert.throws(() => { entry.description = 'changed' }, TypeError)
     }
@@ -283,6 +284,7 @@ test('catalog readiness reuses each card guide for all panel combinations indepe
       for (const entry of catalog) {
         const guide = cards.getCatInteractionRequestGuide(entry.id, state)
         assert.equal(entry.readiness, guide.readiness)
+        assert.equal(entry.readinessLabel, guide.canRequest ? '本面板允许请求 · 场景仍须复核' : '本面板暂不允许请求')
         assert.match(entry.readiness, /场景仍会复核是否可用，不保证开始或完成/)
         assert.equal(entry.receiptRelation, cards.getCatInteractionReceiptRelation(entry.id, receipt))
         assert.ok(Object.isFrozen(entry))
@@ -304,6 +306,7 @@ test('catalog readiness fails closed for missing or malformed panel flags withou
       const catalog = cards.getCatInteractionCatalog('pet', state)
       for (const entry of catalog) {
         assert.equal(entry.readiness, cards.getCatInteractionRequestGuide(entry.id, state).readiness)
+        assert.equal(entry.readinessLabel, '本面板暂不允许请求')
         assert.match(entry.readiness, /本面板当前不允许请求/)
         assert.match(entry.readiness, /仍须由你明确点击开始/)
       }
@@ -407,6 +410,85 @@ test('native catalog disclosure has no handlers or selection/request side effect
   assert.equal(c.choices()[2].props['aria-pressed'], true, 'comparison cannot replace an explicit selection')
   assert.deepEqual(c.events, [])
   assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
+})
+
+test('candidate details start closed with compact eligibility summaries and keep repeated prose inside native disclosures', t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
+  for (const [index, entry] of entries.entries()) {
+    const expected = cards.getCatInteractionCatalog('wand', eligiblePanel)[index]
+    const details = entry.children.find(node => node.props['data-cat-interaction-catalog-details'] === expected.id)
+    assert.equal(details.type, 'details')
+    assert.ok(!details.props.open, 'each candidate starts closed even when its outer catalog is opened')
+    const summary = details.children.find(node => node.type === 'summary')
+    assert.equal(summary.props['data-cat-interaction-catalog-summary'], expected.id)
+    assert.equal(summary.text, `${expected.readinessLabel} · 查看条件与回执说明`)
+    assert.ok(!entry.children.some(node => ['readiness', 'explanation', 'receipt-relation'].includes(node.props.class)),
+      'repeated detailed prose is not exposed outside the candidate disclosure')
+    for (const text of [expected.readiness, expected.requestExplanation, expected.receiptRelation]) {
+      assert.ok(details.children.some(node => node.text === text), 'full canonical wording remains available on demand')
+      assert.ok(!summary.text.includes(text))
+    }
+  }
+  assertCleared(c)
+  assert.deepEqual(c.events, [])
+})
+
+test('compact candidate summaries and disclosed details react to eligibility and receipts without requests or selection', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const outer = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
+  outer.props.open = true // Browser-owned state simulated by the custom renderer, not browser acceptance.
+  const disclosures = c.all(outer).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-details'))
+  assert.equal(disclosures.length, 3)
+  for (const details of disclosures) {
+    assert.ok(c.all(details).every(node => !Object.keys(node.props).some(key => key.startsWith('on'))))
+    for (const open of [true, false, true]) {
+      details.props.open = open
+      await vue.nextTick()
+      assertCleared(c)
+      assert.deepEqual(c.events, [])
+    }
+    const summary = details.children.find(node => node.type === 'summary')
+    for (const guard of [c.section().props.onKeydown, c.section().props.onKeyup]) {
+      for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab', 'Escape']) {
+        const event = keyEvent(key, { target: summary })
+        guard(event)
+        assert.equal(event.prevented, false, 'browsing retains native summary keyboard behavior outside IME')
+      }
+    }
+  }
+  for (const disabled of [true, false]) {
+    c.props.disabled = disabled
+    await vue.nextTick()
+    for (const composing of [true, false]) {
+      c.section().props[composing ? 'onCompositionstart' : 'onCompositionend'](keyEvent(''))
+      await vue.nextTick()
+      for (const receipt of ['pet', 'wand', 'yarn', null, 'invalid']) {
+        c.props.receipt = receipt
+        await vue.nextTick()
+        const expected = cards.getCatInteractionCatalog(disabled ? null : receipt, { ...eligiblePanel, disabled, composing })
+        for (const [index, details] of disclosures.entries()) {
+          const entry = expected[index]
+          assert.equal(c.all().find(node => node.props['data-cat-interaction-catalog-details'] === entry.id), details,
+            'reactive updates preserve browser-owned disclosure identity')
+          assert.equal(details.props.open, true, 'eligibility and receipt changes do not script disclosure state')
+          assert.equal(details.children.find(node => node.type === 'summary').text,
+            `${entry.readinessLabel} · 查看条件与回执说明`)
+          assert.equal(details.children.find(node => node.props.class === 'readiness').text, entry.readiness)
+          assert.equal(details.children.find(node => node.props.class === 'receipt-relation').text, entry.receiptRelation)
+        }
+        assertCleared(c)
+        assert.deepEqual(c.events, [], 'browsing, eligibility changes and receipts never dispatch')
+      }
+    }
+  }
+  await c.select(1)
+  for (const details of disclosures) details.props.open = false
+  await vue.nextTick()
+  assert.equal(c.choices()[1].props['aria-pressed'], true, 'closing candidate details does not change an explicit selection')
+  assert.deepEqual(c.events, [])
 })
 
 function assertCatalogReadiness(c, state) {

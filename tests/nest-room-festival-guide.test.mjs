@@ -390,7 +390,7 @@ test('rendered catalog shows all nine visibility effects before preview and reac
     assert.match(textOf(catalog.children[0]), new RegExp(`当前：${current.label}`))
     for (const entry of roomFestivalCatalogComparison(current.id)) {
       const row = component.all(catalog).find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
-      const effects = row.children.find(value => value.props['data-room-festival-catalog-effects'] !== undefined)
+      const effects = component.all(row).find(value => value.props['data-room-festival-catalog-effects'] !== undefined)
       assert.ok(effects)
       if (entry.effects.changed) {
         assert.match(textOf(effects), new RegExp(`当前 → ${entry.guide.label}`))
@@ -841,6 +841,80 @@ test('summary reads never restore invalidated previews after lifecycle changes o
     assert.equal(component.find('data-room-festival-catalog-summary'), undefined)
     assert.equal(component.listeners.size, 0)
     assert.deepEqual(component.events, [])
+  } finally { component.unmount() }
+})
+
+test('compact candidate rows keep shared counts visible while detailed effects and conditions start closed', async () => {
+  const component = renderedPanel()
+  try {
+    for (const disabled of [false, true, false]) for (const current of ROOM_FESTIVAL_GUIDE) {
+      component.update({ selected: current.id, disabled })
+      await vue.nextTick()
+      const catalog = component.find('data-room-festival-catalog')
+      catalog.props.open = true // Host-owned state only; native browser activation is not simulated.
+      for (const entry of roomFestivalCatalogComparison(current.id, disabled)) {
+        const row = component.all(catalog).find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
+        const compact = row.children.find(value => value.props['data-room-festival-catalog-summary'] !== undefined)
+        const details = row.children.find(value => value.props['data-room-festival-catalog-conditions'] === entry.guide.id)
+        assert.ok(compact, 'compact count summary is outside the closed candidate disclosure')
+        assert.equal(compact.parent, row)
+        assert.equal(details.type, 'details')
+        assert.equal(details.props.open, undefined, 'detailed candidate effects initially closed')
+        assert.equal(details.children[0].type, 'summary')
+        assert.match(textOf(details.children[0]), /详细效果与应用条件/)
+        assert.equal(details.children[0].props.role, undefined)
+        assert.equal(details.children[0].props.tabindex, undefined)
+        const effects = component.all(row).find(value => value.props['data-room-festival-catalog-effects'] !== undefined)
+        assert.equal(effects.parent, details, 'full effect text is inside the same disclosure as conditions')
+        assert.ok(!row.children.some(value => value.text.startsWith('保持不变：')), 'expanded unchanged list is no longer in the compact row')
+        assert.equal(textOf(compact).replace(/\s+/g, ' ').trim(),
+          `${current.label} → ${entry.guide.label}： 收起 ${entry.effects.removed.length} 类、展示 ${entry.effects.shown.length} 类现有主题装饰； ${entry.effects.unchanged.length} 类房间内容保持不变。`)
+        const conditions = component.all(details).filter(value => value.props['data-room-festival-catalog-condition'] !== undefined)
+        assert.equal(conditions.length, entry.effects.conditions.length)
+        for (const [index, condition] of entry.effects.conditions.entries()) {
+          assert.ok(textOf(conditions[index]).includes(condition.label))
+          assert.ok(textOf(conditions[index]).startsWith(condition.met ? '满足' : condition.id === 'different' ? '不执行变更'
+            : condition.id === 'enabled' ? '当前不可用' : '待明确操作'))
+        }
+        assert.ok(component.all(details).every(value => !Object.keys(value.props).some(name => /^on/.test(name))))
+        for (const open of [true, false]) {
+          details.props.open = open
+          await vue.nextTick()
+          assert.equal(component.find('data-room-festival-apply'), undefined)
+          assert.match(textOf(component.find('data-room-festival-preview')), new RegExp(`当前主题：${current.label}`))
+          assert.deepEqual(component.events, [])
+        }
+        delete details.props.open
+      }
+    }
+  } finally { component.unmount() }
+})
+
+test('reading compact disclosures cannot retain an old preview across IME start and end', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  try {
+    const choose = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+    choose()
+    await vue.nextTick()
+    const oldApply = component.find('data-room-festival-apply').props.onClick
+    const section = component.find('data-room-festivals')
+    section.props.onCompositionstart({ stopPropagation() {} })
+    await vue.nextTick()
+    assert.equal(component.find('data-room-festival-apply'), undefined, 'IME immediately invalidates pending preview')
+    section.props.onCompositionend({ stopPropagation() {} })
+    for (const details of component.all().filter(value => value.props['data-room-festival-catalog-conditions'] !== undefined)) {
+      details.props.open = true
+    }
+    await vue.nextTick()
+    oldApply(trustedClick())
+    await vue.nextTick()
+    assert.equal(component.find('data-room-festival-apply'), undefined, 'IME end and browsing do not restore pending confirmation')
+    assert.match(textOf(component.find('data-room-festival-preview')), /当前主题：春日/)
+    assert.deepEqual(component.events, [])
+    choose()
+    await vue.nextTick()
+    component.find('data-room-festival-apply').props.onClick(trustedClick())
+    assert.deepEqual(component.events, ['winter'], 'a fresh trusted two-step still works')
   } finally { component.unmount() }
 })
 

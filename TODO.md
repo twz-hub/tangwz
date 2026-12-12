@@ -82,7 +82,17 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
-### 第二十六块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+### 第二十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十一期：候选资格/请求/回执说明改为默认收起的原生details，紧凑标签沿用同一资格模型且不预测场景接受；聚焦32/32通过。
+- [x] 节日九期：候选目录默认收起细节，保留原清单派生的紧凑效果摘要；查看不预演或应用，IME开始立即清旧预演。聚焦37/37（guide30、festivals7）通过。
+- [x] 成就九期：已获探访徽章逐项标注剩余未记录物件为可选，不影响“小窝六景”全六条件。聚焦33/33通过；首轮32/33旧文案断言失败日志`achievement.log`保留，修正后`achievement-final.log`通过，未删/跳测试。
+- [x] 分项聚焦合计102/102（互动32、节日37、成就33），相邻21/21；第三个独立只读审查无新增阻塞并串行复验102/102，0失败/取消/跳过。三组件CSS及受保护TODO未变，证据 `output/nest-twentyseventh-performance/independent-review.json`、`adjacent-final.log`。自定义renderer不等于浏览器验收。
+- [x] 严格使用3个子代理，前两个实现和第三个审查错开运行，无再委派或fork skill；成就由协调者直接完成。全部子代理退出后才启动完整检查。
+- [x] 串行完整 `npm run check` 退出0：Node1071/1071、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告，冻结源哈希未变。日志 `output/nest-twentyseventh-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,203/9,041 B，Nest闭包323,370/19,787 B，Nest chunk48,830 B，Three155,078 B；无精确第二十六块HEAD重建基线，不归因变化，gzip非线上传输/GPU/FPS。
+- [ ] Ego/浏览器/实体设备待验；本块未部署、未操作生产。仓库文档推前完成，origin/alt各推一次后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十六块 Nest（2026-12-13，已双推且评审通过 efa5edb）
 - [x] 成长八期：各阶段条件改为默认收起的只读逐项对照，沿用原条件/状态；玩耍任选、体验顺序不限。成长聚焦38/38通过。
 - [x] 天气八期：候选目录从原应用条件派生未满足条件说明，区分当前同选项/面板无资格/目录尚无可信预演，目录不等于预演或场景接受；聚焦31/31通过。
 - [x] 装饰八期：从同一checklist.items派生移动/原位不变/已收起/未解锁四类墙饰数量，零移动不代表已采用；聚焦14/14通过。

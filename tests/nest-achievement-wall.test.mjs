@@ -379,7 +379,7 @@ test('remaining conditions react within existing disclosures without requiring a
       assertRemaining(true)
       const explorer = wall.findAll('details').find(node => wall.text(node).startsWith('小窝探访者：'))
       assert.match(wall.text(explorer), /没有尚需完成的必需条件/)
-      assert.equal(wall.findAll('dd', explorer).filter(node => wall.text(node) === '尚无本机记录').length, 6 - count)
+      assert.equal(wall.findAll('dd', explorer).filter(node => wall.text(node) === '尚无本机记录 · 探访门槛已满足，此项可选').length, 6 - count)
       assert.equal(wall.findAll('dl', explorer).filter(node => node.props['aria-label'] === '尚需条件').length, 0)
       wall.click('待完成建议')
       await vue.nextTick()
@@ -659,6 +659,41 @@ test('summary browsing has no action surface, emits or state mutation', async ()
       }
     }
     assert.deepEqual(state, before)
+    assert.deepEqual(forbiddenCalls, [])
+    assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
+  } finally {
+    wall.app.unmount()
+  }
+})
+
+test('earned explorer labels each unrecorded object as optional without completing the separate six-object badge', async () => {
+  const wall = mountWall()
+  try {
+    for (const count of [4, 5, 6, 4]) {
+      const state = OBJECTS.slice(0, count).map(interact).reduce(apply, empty())
+      const before = structuredClone(state)
+      wall.state.value = state
+      await vue.nextTick()
+      const explorer = wall.findAll('details').find(node => wall.text(node).startsWith('小窝探访者：'))
+      assert.ok(explorer)
+      assert.equal(explorer.props.open, undefined)
+      assert.equal(explorer.props.onToggle, undefined)
+      const unrecorded = wall.findAll('dd', explorer).filter(node => wall.text(node).includes('尚无本机记录'))
+      assert.equal(unrecorded.length, 6 - count)
+      assert.ok(unrecorded.every(node => wall.text(node) === '尚无本机记录 · 探访门槛已满足，此项可选'))
+      assert.equal(wall.findAll('dd', explorer).filter(node => wall.text(node) === '已有本机记录').length, count)
+      wall.click('待完成建议')
+      await vue.nextTick()
+      const collector = wall.findAll('li').find(node => wall.findAll('h3', node).some(title => wall.text(title) === '小窝六景'))
+      assert.equal(Boolean(collector), count < 6)
+      if (collector) assert.equal(wall.findAll('dd', collector).filter(node => wall.text(node) === '必需条件').length, 6 - count)
+      assert.deepEqual(state, before)
+      wall.click('已获得')
+      await vue.nextTick()
+    }
+    wall.state.value = empty()
+    await vue.nextTick()
+    assert.doesNotMatch(wall.text(), /探访门槛已满足，此项可选/)
     assert.deepEqual(forbiddenCalls, [])
     assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
   } finally {

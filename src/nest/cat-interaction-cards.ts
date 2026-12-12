@@ -100,15 +100,20 @@ export interface CatInteractionCatalogEntry extends CatInteractionCard {
   readonly requestExplanation: string
   readonly receiptRelation: string
   readonly readiness: string
+  readonly readinessLabel: string
 }
 
 /** Comparing fixed cards never selects an action or predicts scene acceptance from panel eligibility. */
 export function getCatInteractionCatalog(receipt: unknown, panelState?: unknown): readonly CatInteractionCatalogEntry[] {
-  return Object.freeze(CAT_INTERACTION_CARDS.map(card => Object.freeze({
-    ...card,
-    requestExplanation: getCatInteractionRequestExplanation(card.id),
-    receiptRelation: getCatInteractionReceiptRelation(card.id, receipt),
-    // Catalog IDs are the same fixed allowlist used by the request guide.
-    readiness: getCatInteractionRequestGuide(card.id, panelState)!.readiness,
-  })))
+  return Object.freeze(CAT_INTERACTION_CARDS.map(card => {
+    // Compact and detailed eligibility share the same canonical guide, never the receipt.
+    const guide = getCatInteractionRequestGuide(card.id, panelState)!
+    return Object.freeze({
+      ...card,
+      requestExplanation: getCatInteractionRequestExplanation(card.id),
+      receiptRelation: getCatInteractionReceiptRelation(card.id, receipt),
+      readiness: guide.readiness,
+      readinessLabel: guide.canRequest ? '本面板允许请求 · 场景仍须复核' : '本面板暂不允许请求',
+    })
+  }))
 }
