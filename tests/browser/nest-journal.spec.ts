@@ -3,6 +3,10 @@ import AxeBuilder from '@axe-core/playwright'
 import sharp from 'sharp'
 import type { JournalEntry, JournalInput } from '../../src/lib/nest-journal'
 
+// Preserve DOM/action/network traces and explicit screenshots without encoding
+// a software-rendered WebGL screencast throughout every bookshelf interaction.
+test.use({ trace: { mode: 'retain-on-failure', screenshots: false } })
+
 const TOKEN = 'journal-ui-test-token'
 const timestamp = Date.UTC(2026, 10, 19, 4)
 const sampleEntry = (overrides: Partial<JournalEntry> = {}): JournalEntry => ({
@@ -83,7 +87,7 @@ async function openBookshelf(page: Page, fromProfile = false) {
     await page.locator('a[href="/nest"]').first().click()
     await page.waitForURL('**/nest')
   }
-  await page.waitForFunction(() => Boolean((window as any).__nest), undefined, { timeout: 40_000 })
+  await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeEnabled({ timeout: 40_000 })
   await page.getByRole('button', { name: '打开书架', exact: true }).click()
   return page.getByRole('dialog', { name: '我们的书架', exact: true })
 }
@@ -362,7 +366,7 @@ test.describe('Nest private bookshelf', () => {
     await page.evaluate(() => { (window as any).__journalSameDocument = 'journal-spa-navigation' })
     await page.locator('a[href="/nest"]').first().click()
     await page.waitForURL('**/nest')
-    await page.waitForFunction(() => Boolean((window as any).__nest), undefined, { timeout: 40_000 })
+    await expect(page.getByRole('button', { name: '打开书架', exact: true })).toBeEnabled({ timeout: 40_000 })
     await page.getByRole('button', { name: '打开书架', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '我们的书架', exact: true })
     await dialog.getByLabel('情侣口令', { exact: true }).fill(TOKEN)

@@ -1,6 +1,7 @@
 import type { RoomCore } from './build-room.ts'
 import type { CatLocomotionRig } from './build-cat.ts'
 import type { CatNavigationSample } from './cat-navigation.ts'
+import type { CatRoutineSample } from './cat-routine.ts'
 
 /** Animation pivots supplied by buildRoom/buildCat; no scene or renderer is required. */
 export type CatMotionRig = Pick<RoomCore,
@@ -113,4 +114,24 @@ export function applyCatLocomotion(
   })
   room.catPaw.rotation.x += pawX
   room.catPaw.rotation.z += pawZ
+}
+
+/** Apply after base motion/locomotion and before higher-priority interactions.
+ * Only a safely settled routine can sleep/feed; a schedule change in midair
+ * cannot close the eyes or bend the head into a feeding pose. No root transform
+ * or limb support is changed. The base sampler resets these channels each frame.
+ */
+export function applyCatRoutinePose(
+  room: CatMotionRig, routine: CatRoutineSample, navigation: CatNavigationSample,
+  t: number, motion: boolean,
+): void {
+  if (navigation.support === 'air' || navigation.routineActivity !== routine.activity) return
+  if (routine.activity === 'sleep') {
+    for (const eye of room.catEyes) eye.scale.y *= 0.06
+  } else if (routine.activity === 'feed') {
+    const time = Number.isFinite(t) ? t : 0
+    // Small nibble/sniff movement: no imaginary bowl or destination is added.
+    room.catHead.rotation.x += 0.15 + (motion ? wave(time, 4) * 0.025 : 0)
+    for (const eye of room.catEyes) eye.scale.y *= 0.8
+  }
 }

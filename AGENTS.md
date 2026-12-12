@@ -158,6 +158,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 阴影按实际物件变换失效并限频刷新，固定陈设复用缓存，reduced-motion 下静止物件不反复重绘阴影。卸载另须 dispose `InstancedMesh` 及去重后的全部 `decor.tvMaps`，包括未曾显示的频道贴图。
 - `enhanced-scene.ts` 是叠加表现层：主循环先用 `cat-motion.ts` 绝对重写 root scale XYZ、head Y/rotation XYZ、tail rotation XYZ、eye scale Y、paw X/Z、ear X/Z。增强层对伸展/睡眠/玩耍只叠加或乘法；head X/Y 与 ear X 在基础采样为零，增强层直接赋值且切行为须清零。不得脱离基础采样逐帧累积；睡眠不能撑开基础眨眼。关闭增强动画/减少动态效果时仍消费情绪、清状态，不回放旧动作。
 - 交互提示标记按 `userData.kind` 去重，每个种类只保留一个锚点，避免猫身上十几块部件各挂一个光点；锚点需沿父链判断可见性，远景时室内组整体隐藏会连带隐藏标记。火焰标记要挂在带 `kind: 'fire'` 的 `decor.fireHit` 上，`fireGroup` 本身没有交互标记。
+- **2026-12-12 分支作息/季节/CI约定**：猫作息用场景同帧 `getFrameDate()`，sleep/feed 只能在现有路线安全静止处持有，不在跳跃中切姿态；进食只是低头姿态。基础动作→冻结样本也重应用的肢体→作息→互动依次执行，家具队列一次消费、摸猫优先。天气窗景是本地月份离线插画，不能标为实时天气。性能监测读 `getFrameInterval()` 原始间隔，不能读已封顶50ms的动画dt；静态/恢复帧清监测。增强层阴影失效只标脏，主帧在回调后刷新，不另排帧。CI稳定性采样不能依赖固定数量软件WebGL帧，真实帧推进另测；保留96用例及总时限。远端1h26失败无Actions日志，不能称根因已完全证实。
 - `device-detection.ts` 按设备能力选 low/medium/high 档位，`AdaptivePerformanceGovernor` 连续多帧低于阈值才逐级降级且不自动升级。`resource-manager.ts` 的 `TrackedResources` 按引用去重并一次性释放全部几何、材质与纹理，见 `tests/nest-resource-manager.test.mjs`。
 - `src/nest/` 内部相对导入一律带 `.ts` 扩展名（`tsconfig` 已开 `allowImportingTsExtensions`），否则 Node 的 ESM 解析器无法直接加载模块做测试。Node 的类型剥离不支持构造函数参数属性，字段须显式声明并赋值。
 - 修改后除了构建，需检查庭院和屋内的桌面、窄屏、横屏截图及非空画布像素，并验证缩放方向、还原、电视、灯光、双指防误触、减少动态效果和离页清理。

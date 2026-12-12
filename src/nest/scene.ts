@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
+import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
 import { detectDeviceCapabilities, selectPreset } from './device-detection.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
 import { applyCatMotion } from './cat-motion.ts'
@@ -89,6 +90,8 @@ export class NestScene {
   private courtyardFitPoints: THREE.Vector3[] = []
   private room: ReturnType<typeof buildRoom>
   private roomAtmosphere: RoomAtmosphere | undefined
+  private roomWeather: RoomWeatherSample | undefined
+  private quality: 'low' | 'medium' | 'high' = 'high'
   private decor: ReturnType<typeof buildRoomDecor>
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
@@ -141,6 +144,8 @@ export class NestScene {
   private yarnY = 0
   private elapsed = 0
   private lastFrame = 0
+  /** Unclamped render interval; animation integration still caps long frames. */
+  private frameInterval = 0
   private frameId = 0
   private idleTimer = 0
   private running = false
@@ -229,10 +234,9 @@ export class NestScene {
 
     this.gardenLightLevel = this.timeOfDay.lamps
 
-    // 猫外壳烘焙按设备档位降级，低端机进 /nest 不卡数秒
-    const catQuality = selectPreset(detectDeviceCapabilities()).name as 'low' | 'medium' | 'high'
+    this.quality = selectPreset(detectDeviceCapabilities()).name
     this.house = buildHouse()
-    this.room = buildRoom(catFactory, catQuality)
+    this.room = buildRoom(catFactory, this.quality)
     this.decor = buildRoomDecor(this.room.bedsideLandscape)
     delete this.room.group.userData.bedsideMountainTexture
     delete this.room.group.userData.bedsideMountainNightTexture
@@ -414,6 +418,10 @@ export class NestScene {
     setMap(windowBase.material, windowPhaseMaps[atmosphere.phaseFrom])
     setMap(windowOverlay.material, windowPhaseMaps[atmosphere.phaseTo])
     windowOverlay.material.opacity = atmosphere.phaseMix
+    const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
+    updateRoomWeather(this.decor.windowWeather, weather, this.elapsed,
+      !this.reducedMotion && this.quality !== 'low' && this.view === 'inside')
+    updateRoomSeasonalProp(this.decor.seasonalProp, weather.season)
   }
 
   private refreshShadows(): void {
@@ -754,7 +762,8 @@ activate(kind: NestInteraction): void {
     if (kind === 'lamp') this.feedback = this.lightsOn ? '灯亮了' : '灯已关上'
     if (kind === 'tea') this.feedback = '茶还是温热的'
     if (kind === 'book') this.feedback = this.bookOpen ? `翻开《${getShelfBook(this.shelfBookId)?.title ?? '我们的日记'}》` : '把书轻轻合上'
-    if (kind === 'curtain') this.feedback = this.curtainsOpen ? '窗外的光透进来了' : '留一室温柔的灯光'
+    if (kind === 'curtain') this.feedback = this.curtainsOpen
+      ? `窗外的光透进来了 · ${ROOM_WEATHER_LABEL}` : '留一室温柔的灯光'
     if (['tv', 'lamp', 'sofa', 'fire', 'yarn', 'art', 'tea', 'curtain', 'bed', 'plant'].includes(kind)) {
       // Bounded FIFO: furniture events may arrive while a camera transition pauses
       // the cat, but never retain an unbounded interaction history.
@@ -785,8 +794,9 @@ activate(kind: NestInteraction): void {
   }
 
   invalidateCatShadow(): void {
+    // Called by the enhanced layer inside the current frame; never enqueue an
+    // extra frame here (a frozen reduced-motion sample can otherwise self-loop).
     this.shadowsDirty = true
-    this.requestRender()
   }
 
   rotate(horizontal: number, vertical = 0): void {
@@ -1078,13 +1088,16 @@ activate(kind: NestInteraction): void {
     this.frameId = requestAnimationFrame(this.frame)
   }
 
-  private frame = (now: number): void => {
+  private frame = (now: number): void => this.renderFrame(now)
+
+  private renderFrame(now: number): void {
     this.frameId = 0
     if (this.disposed || document.hidden || !this.running) return
-    const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, 0.05) : 0
+    this.frameInterval = this.lastFrame ? Math.max(0, (now - this.lastFrame) / 1000) : 0
+    const dt = Math.min(this.frameInterval, 0.05)
     this.lastFrame = now
     if (!this.reducedMotion) this.elapsed += dt
-    const t = this.elapsed
+    const t = this.reducedMotion ? 0 : this.elapsed
     if (this.feedbackTime > 0) {
       this.feedbackTime = Math.max(0, this.feedbackTime - dt)
       if (!this.feedbackTime) { this.feedback = null; this.emitState() }
@@ -1138,14 +1151,14 @@ activate(kind: NestInteraction): void {
     })
     // 秋千：振幅随剩余时间线性衰减，停下时正好回到竖直。相位独立累加，
     // 摆动中再点续期时座椅从当前角度继续摆，不会瞬跳回竖直。
-    if (this.activity.swing > 0) this.swingPhase += dt * 2.4
+    if (motion && this.activity.swing > 0) this.swingPhase += dt * 2.4
     const swingStrength = motion ? this.activity.swing / SWING_DURATION : 0
     const swingAngle = Math.sin(this.swingPhase) * swingStrength * 0.42
     if (this.house.garden.swingPivot.rotation.x !== swingAngle) this.shadowsDirty = true
     this.house.garden.swingPivot.rotation.x = swingAngle
     this.walk.followSwing(swingAngle)
     // 摇树：树冠带相位差的轻摆，随剩余时间衰减归零
-    if (this.activity.tree > 0) {
+    if (motion && this.activity.tree > 0) {
       const decay = this.activity.tree / 1.4
       this.house.treeCrowns.forEach((crown, index) => {
         const wobble = Math.sin((1.4 - this.activity.tree) * 9 + index * 1.3) * 0.05 * decay
@@ -1163,13 +1176,18 @@ activate(kind: NestInteraction): void {
         ? Math.sin(bathProgress * Math.PI * 9 + index * 1.7) * 0.55 * Math.sin(bathProgress * Math.PI)
         : 0
       bird.wings.forEach((wing) => {
-        wing.rotation.z = Number(wing.userData.restZ) + flap * Number(wing.userData.side)
+        const angle = Number(wing.userData.restZ) + flap * Number(wing.userData.side)
+        if (wing.rotation.z !== angle) this.shadowsDirty = true
+        wing.rotation.z = angle
       })
-      bird.head.rotation.x = bathActive
+      const headAngle = bathActive
         ? -0.55 * Math.max(0, Math.sin(bathProgress * Math.PI * 4 + index * 2.1)) * Math.sin(bathProgress * Math.PI)
         : 0
-      bird.group.position.y = Number(bird.group.userData.restY)
+      const birdY = Number(bird.group.userData.restY)
         + (bathActive ? Math.abs(Math.sin(bathProgress * Math.PI * 6 + index)) * 0.012 : 0)
+      if (bird.head.rotation.x !== headAngle || bird.group.position.y !== birdY) this.shadowsDirty = true
+      bird.head.rotation.x = headAngle
+      bird.group.position.y = birdY
     })
     const ripple = this.house.garden.birdbathRipple
     if (bathActive) {
@@ -1255,7 +1273,7 @@ activate(kind: NestInteraction): void {
     this.room.teaGroup.position.y += teaLift * 0.29
     this.room.teaGroup.position.z += teaLift * 0.12
     this.room.teaGroup.rotation.x = teaLift * 0.13
-    this.room.teaSteam.visible = this.activity.tea > 0
+    this.room.teaSteam.visible = motion && this.activity.tea > 0
     const steamMaterial = this.room.teaSteam.material as THREE.PointsMaterial
     steamMaterial.opacity = 0.28 * THREE.MathUtils.smoothstep(this.activity.tea, 0, 0.5)
     if (motion && this.activity.tea > 0) {
@@ -1286,8 +1304,13 @@ activate(kind: NestInteraction): void {
       leaf.rotation.z = Number(leaf.userData.restZ)
         + (motion ? Math.sin(t * 0.8 + index) * 0.025 : 0)
         + plantLift * (index === 1 ? 1 : 0.6)
+      const baseline = Number(leaf.userData.shadowRotationZ ?? leaf.userData.restZ)
+      if (Math.abs(leaf.rotation.z - baseline) > 0.02 || (!motion && leaf.rotation.z !== baseline)) {
+        leaf.userData.shadowRotationZ = leaf.rotation.z
+        this.shadowsDirty = true
+      }
     })
-    this.decor.dust.visible = motion
+    this.decor.dust.visible = motion && this.quality !== 'low'
     this.decor.dust.rotation.y = t * 0.012
     const flare = motion && this.activity.fire > 0 ? 1 + Math.sin(this.activity.fire * Math.PI / 1.1) * 0.22 : 1
     const fireIntensityMultiplier = this.fireIntensity // 火焰强度倍数
@@ -1308,7 +1331,8 @@ activate(kind: NestInteraction): void {
     this.decor.lampLight.intensity = approach(this.decor.lampLight.intensity, this.lightsOn ? 1.8 : 0, 14)
     const shade = (this.hoverMesh === this.decor.lampShade ? this.hoverMaterials : this.decor.lampShade.material) as THREE.MeshStandardMaterial
     shade.emissive.setHex(0xe2b676)
-    shade.emissiveIntensity = this.decor.lampLight.intensity / 1.8 * 0.22
+    shade.emissiveIntensity = this.decor.lampLight.intensity / 1.8 * 0.38
+    this.decor.lampGlow.material.opacity = this.decor.lampLight.intensity / 1.8 * 0.55
     // 时钟指针只需每分钟更新。
     if (this.clockDate.getMinutes() !== this.clockMinute) {
       this.clockMinute = this.clockDate.getMinutes()
@@ -1317,9 +1341,10 @@ activate(kind: NestInteraction): void {
     }
     this.refreshHover()
     this.shadowElapsed += dt
-    if (this.shadowsDirty && (this.reducedMotion || this.shadowElapsed >= 1 / 24)) this.refreshShadows()
     // 增强层回调放在动画计算之后，保证叠加的姿态不会被主循环覆盖。
     this.onFrame(dt)
+    // Navigation can invalidate a shadow in onFrame; flush after all transforms.
+    if (this.shadowsDirty && (this.reducedMotion || this.shadowElapsed >= 1 / 24)) this.refreshShadows()
     this.renderer.render(this.scene, this.camera)
     this.scheduleNextFrame()
   }
@@ -1339,6 +1364,9 @@ activate(kind: NestInteraction): void {
     if (!this.reducedMotion || this.transition || this.walk.moving || this.feedbackTime > 0
       || this.hasActiveActivity()) this.requestRender()
     else if (!this.frameId) {
+      // A minute refresh is a one-shot, not an extremely slow animation frame.
+      this.lastFrame = 0
+      this.frameInterval = 0
       const nextMinute = this.clockDate.getTime() + millisecondsUntilNextMinute(this.clockDate)
       this.idleTimer = window.setTimeout(this.requestRender, Math.max(0, nextMinute - new Date().getTime()))
     }
@@ -1352,9 +1380,23 @@ activate(kind: NestInteraction): void {
     return false
   }
 
-  private onMotionChange = (): void => {
+  private onMotionChange = (): void => this.syncMotionPreference()
+
+  private syncMotionPreference(): void {
     this.reducedMotion = this.motionPreference.matches
     this.shadowsDirty = true
+    if (this.reducedMotion) {
+      // Keep an active pet reaction as a static pose; clear the other in-flight
+      // effects so re-enabling motion cannot replay an old outdoor/enhanced action.
+      for (const key of ACTIVITY_KEYS) {
+        if (key !== 'cat') this.activity[key] = 0
+      }
+      this.swingPhase = 0
+      this.catAttention = 0
+      this.fireIntensity = 1
+      this.catInteractionMood = null
+      this.catFurnitureInteractions.length = 0
+    }
     this.walk.setReducedMotion(this.reducedMotion)
     this.controls.enableDamping = !this.reducedMotion
     if (this.reducedMotion && this.transition) {
@@ -1441,5 +1483,7 @@ activate(kind: NestInteraction): void {
   getDecor(): ReturnType<typeof buildRoomDecor> { return this.decor }
   getView(): View { return this.view }
   getMode(): NestMode { return this.mode }
+  getFrameDate(): Date { return this.clockDate }
+  getFrameInterval(): number { return this.frameInterval }
   isReducedMotion(): boolean { return this.reducedMotion }
 }

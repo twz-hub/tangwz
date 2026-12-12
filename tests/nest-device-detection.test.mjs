@@ -71,7 +71,8 @@ test('the monitor keeps only the most recent samples inside the window', () => {
   monitor.update(1 / 20)
   monitor.update(1 / 40)
   assert.equal(monitor.sampleCount, 2)
-  assert.ok(Math.abs(monitor.avgFps - (20 + 40) / 2) < 1e-6)
+  assert.ok(Math.abs(monitor.avgFps - 2 / (1 / 20 + 1 / 40)) < 1e-6)
+  assert.ok(Math.abs(monitor.minFps - 20) < 1e-6)
 })
 
 test('the governor downgrades only after the low frame rate streak is long enough', () => {

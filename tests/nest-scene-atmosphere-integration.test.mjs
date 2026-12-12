@@ -170,7 +170,7 @@ test('cat animation guard freezes navigation, reading, hidden and reduced-motion
   scene.shadowsDirty = false
   scene.invalidateCatShadow()
   assert.equal(scene.shadowsDirty, true)
-  assert.equal(renders, 1)
+  assert.equal(renders, 0, 'the enhanced layer already runs inside this frame and must not self-schedule')
 })
 
 test('furniture event queue excludes books/cat/outdoors and drains each accepted event once', async t => {

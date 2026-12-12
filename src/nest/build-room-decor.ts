@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { SHELF_BOOKS, shelfBookAt } from './bookshelf-catalog.ts'
 import { createBedsideLandscape } from './bedside-landscape.ts'
+import { createRoomWeather, createRoomSeasonalProp, type RoomWeather, type RoomSeasonalProp } from './room-weather.ts'
 import {
   box,
   fabricTexture,
@@ -30,11 +31,14 @@ export interface RoomDecor {
   windowBase: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
   windowOverlay: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
   windowPhaseMaps: ReturnType<typeof createBedsideLandscape>['phases']
+  windowWeather: RoomWeather
+  seasonalProp: RoomSeasonalProp
   artwork: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
   artworks: ReadonlyArray<{ title: string; map: THREE.CanvasTexture }>
   tvLight: THREE.PointLight
   lampLight: THREE.PointLight
   lampShade: THREE.Mesh
+  lampGlow: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>
   /** 室内绿植（带浇水壶），交互标记挂在它身上。 */
   plant: THREE.Group
   bookshelf: THREE.Group
@@ -378,7 +382,12 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
   mullH.position.set(2.55, 1.97, -2.836)
   const sill = new THREE.Mesh(new RoundedBoxGeometry(1.28, 0.075, 0.3, 2, 0.015), frameMat)
   sill.position.set(2.55, 1.24, -2.81)
-  g.add(winFrame, winGlass, windowOverlay, mullV, mullH, sill)
+  const windowWeather = createRoomWeather()
+  windowWeather.group.position.copy(winGlass.position)
+  windowWeather.group.position.z += 0.006
+  const seasonalProp = createRoomSeasonalProp()
+  seasonalProp.group.position.set(2.89, 1.279, -2.76)
+  g.add(winFrame, winGlass, windowOverlay, windowWeather.group, mullV, mullH, sill, seasonalProp.group)
   const windowLatch = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.11, 0.025), darkMetal)
   windowLatch.position.set(2.59, 1.89, -2.803)
   const latchBase = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.035, 0.03), darkMetal)
@@ -779,7 +788,17 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
   lampShade.position.y = 1.55
   const lampLight = new THREE.PointLight(0xffe4be, 1.7, 4.2)
   lampLight.position.y = 1.49
-  lamp.add(lampBase, pole, lampShade, lampLight)
+  // A lit diffuser makes the existing switch legible even against warm room lights.
+  // The scene drives its opacity from the same light intensity as the shade.
+  const lampGlow = new THREE.Mesh(new THREE.CircleGeometry(0.272, 24), new THREE.MeshBasicMaterial({
+    color: 0xffdfaa, side: THREE.DoubleSide, transparent: true, opacity: 0.55,
+    depthWrite: false, toneMapped: false,
+  }))
+  lampGlow.rotation.x = Math.PI / 2
+  lampGlow.position.y = 1.386
+  lampGlow.userData.dynamic = true
+  lampGlow.raycast = () => {}
+  lamp.add(lampBase, pole, lampShade, lampLight, lampGlow)
   lamp.position.set(-2.75, 0.02, 2.0)
   const lampHit = new THREE.Mesh(
     new THREE.SphereGeometry(0.34, 16, 12),
@@ -987,11 +1006,14 @@ export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor 
     windowBase: winGlass,
     windowOverlay,
     windowPhaseMaps,
+    windowWeather,
+    seasonalProp,
     artwork: art,
     artworks,
     tvLight,
     lampLight,
     lampShade,
+    lampGlow,
     plant,
     bookshelf: shelf,
     journalBooks,

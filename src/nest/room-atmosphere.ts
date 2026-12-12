@@ -1,6 +1,16 @@
 import * as THREE from 'three'
 
 export type RoomPhase = 'dawn' | 'day' | 'dusk' | 'night'
+export type RoomSeason = 'spring' | 'summer' | 'autumn' | 'winter'
+
+/** Northern-hemisphere calendar motif, not geolocation or observed weather. */
+export function getLocalRoomSeason(date: Date): RoomSeason {
+  const month = date.getMonth()
+  if (month >= 2 && month <= 4) return 'spring'
+  if (month >= 5 && month <= 7) return 'summer'
+  if (month >= 8 && month <= 10) return 'autumn'
+  return 'winter' // Also a deterministic fallback for invalid dates.
+}
 
 export interface RoomAtmosphere {
   phaseFrom: RoomPhase

@@ -1,3 +1,5 @@
+import type { CatRoutineActivity, CatRoutineSample } from './cat-routine.ts'
+
 export type CatNavigationPose = 'sit' | 'walk' | 'jump' | 'lie' | 'stretch' | 'window-look'
 export interface CatNavigationSample {
   position: { x: number; y: number; z: number }
@@ -9,12 +11,15 @@ export interface CatNavigationSample {
   shadow: boolean
   support: 'sofa' | 'floor' | 'air'
   supportY: number
+  /** Present only after a routine hold reaches a supported stationary stage. */
+  routineActivity?: CatRoutineActivity
 }
 export interface CatNavigationOptions {
   active: boolean
   reducedMotion?: boolean
   lowPerformance?: boolean
   reaction?: boolean
+  routine?: CatRoutineSample
 }
 export function canAnimateCat(options: CatNavigationOptions): boolean {
   return options.active && !options.reducedMotion && !options.lowPerformance && !options.reaction
@@ -86,6 +91,10 @@ export class CatNavigationController {
     let remaining = Math.min(dt, 0.25)
     while (remaining > 0) {
       const stage = this.stages[this.index]!
+      // A clock boundary is not a movement gate: finish the authored jump/walk
+      // chain and turns before resting. Never invent a shortcut to a bed/bowl.
+      if (options.routine?.hold && stage.pose !== 'jump' &&
+        stage.from === stage.to && stage.nextYaw === undefined) break
       const step = Math.min(remaining, stage.seconds - this.time)
       this.time += step
       remaining -= step
@@ -108,6 +117,13 @@ export class CatNavigationController {
     this.sample.supportY = position.z > 1.05 ? 0.61 : position.x < 1.2 ? 0.0425 : 0.012
     this.sample.support = stage.pose === 'jump' ? 'air' : position.z > 1.05 ? 'sofa' : 'floor'
     this.sample.shadow = true
+    delete this.sample.routineActivity
+    if (options.routine?.hold && this.sample.support !== 'air' &&
+      stage.from === stage.to && stage.nextYaw === undefined) {
+      this.sample.routineActivity = options.routine.activity
+      this.sample.pose = options.routine.activity === 'sleep' ? 'lie' : 'sit'
+      this.sample.poseBlend = 1
+    }
     return this.sample
   }
 }

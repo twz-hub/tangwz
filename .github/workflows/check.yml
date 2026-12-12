@@ -5,6 +5,8 @@ permissions:
 jobs:
   checks:
     runs-on: windows-latest
+    # Command budgets total 48 minutes; leave room for checkout/setup as well.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,18 +14,26 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+        timeout-minutes: 5
       - run: npx playwright install chromium
+        timeout-minutes: 5
       - run: npm run check
+        timeout-minutes: 10
         env:
           VITE_API_BASE: https://srv.tangwz.cn
       - run: npm run db:init
+        timeout-minutes: 2
       - run: npm run test:browser
+        # Playwright's 20-minute global timeout leaves time for teardown and
+        # evidence upload even if software WebGL or a child process stalls.
+        timeout-minutes: 23
         env:
           VITE_API_BASE: http://127.0.0.1:8787
       # test:visual 由 ego-browser 驱动（见 scripts/visual-ego-core.mjs），只能在有
       # ego lite 的本机跑，CI 环境不执行。
       - uses: actions/upload-artifact@v4
         if: always()
+        timeout-minutes: 3
         with:
           name: site-check-evidence
           path: |

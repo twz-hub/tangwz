@@ -47,7 +47,10 @@ const POLYGON = (ctx: CanvasRenderingContext2D, color: string, points: number[][
   ctx.fill()
 }
 
-/** Shared silhouettes keep the view recognizable as daylight fades. */
+/** Fictional offline landscape, not a live camera or observed weather.
+ * Shared silhouettes keep the view recognizable as daylight fades; the separate
+ * seasonal illustration adds no variants to this four-map texture budget.
+ */
 export const paintBedsideLandscape: Painter = (ctx, w, h, phase) => {
   const name = typeof phase === 'boolean' ? phase ? 'night' : 'day' : phase
   const night = name === 'night'
