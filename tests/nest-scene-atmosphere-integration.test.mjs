@@ -5,6 +5,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildCat } from '../src/nest/build-cat.ts'
 import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
+import { sampleRoomWeather, updateRoomWeather } from '../src/nest/room-weather.ts'
+import { sampleRoomWeatherLink } from '../src/nest/room-weather-link.ts'
 import { RoomWalkthrough } from '../src/nest/walkthrough.ts'
 import { installDomStub } from './helpers/dom-stub.mjs'
 
@@ -68,10 +70,10 @@ async function fixture(t, reduced = true, hour = 9) {
 }
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} vs ${expected}`)
-function assertTargets(scene, target, transmission = 1) {
-  near(scene.hemi.intensity, target.hemiIntensity + target.hemiWindowIntensity * transmission)
-  near(scene.key.intensity, target.keyIntensity + target.keyWindowIntensity * transmission)
-  near(scene.fill.intensity, target.fillIntensity + target.fillWindowIntensity * transmission)
+function assertTargets(scene, target, transmission = 1, weather = 1) {
+  near(scene.hemi.intensity, target.hemiIntensity + target.hemiWindowIntensity * transmission * weather)
+  near(scene.key.intensity, target.keyIntensity + target.keyWindowIntensity * transmission * weather)
+  near(scene.fill.intensity, target.fillIntensity + target.fillWindowIntensity * transmission * weather)
   near(scene.indoorTop.intensity, target.topIntensity)
   near(scene.decor.roomWarm.intensity, target.warmIntensity)
   assert.deepEqual(scene.key.color.toArray(), target.keyColor.toArray())
@@ -80,7 +82,7 @@ function assertTargets(scene, target, transmission = 1) {
   assert.equal(scene.decor.windowBase.material.map, scene.decor.windowPhaseMaps[target.phaseFrom])
   assert.equal(scene.decor.windowOverlay.material.map, scene.decor.windowPhaseMaps[target.phaseTo])
   near(scene.decor.windowOverlay.material.opacity, target.phaseMix)
-  near(scene.decor.moonPatch.material.opacity, target.patchOpacity * transmission)
+  near(scene.decor.moonPatch.material.opacity, Math.min(1, target.patchOpacity * transmission * weather))
 }
 
 test('entry and frame use identical phase targets with no first-frame flash at every phase boundary', async t => {
@@ -96,6 +98,29 @@ test('entry and frame use identical phase targets with no first-frame flash at e
     assertTargets(scene, expected())
     assert.deepEqual(scene.key.position.toArray(), keyPosition)
   }
+})
+
+test('optional offline weather linkage scales only the window contribution and manual lighting stays neutral', async t => {
+  const { scene, setHour, expected } = await fixture(t)
+  setHour(12)
+  scene.applyView('inside')
+  const weather = sampleRoomWeather(new Date(2026, 11, 12, 12))
+  scene.roomWeather = weather
+  const factor = sampleRoomWeatherLink(weather, true, 'auto')
+  scene.setRoomWeatherLink(true)
+  assertTargets(scene, expected(), 1, factor)
+  const domestic = [scene.indoorTop.intensity, scene.decor.roomWarm.intensity]
+  const indoorTop = scene.indoorTop.intensity
+  const roomWarm = scene.decor.roomWarm.intensity
+  scene.setRoomTimeMode('night')
+  assertTargets(scene, sampleRoomAtmosphere(new Date(2026, 11, 12, 23)), 1, 1)
+  assert.equal(scene.indoorTop.intensity, indoorTop)
+  assert.equal(scene.decor.roomWarm.intensity, roomWarm)
+  assert.deepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], domestic)
+  scene.setRoomTimeMode('auto')
+  assertTargets(scene, expected(), 1, factor)
+  scene.setRoomWeatherLink(false)
+  assertTargets(scene, expected())
 })
 
 test('closed curtains remove only window contributions and retain domestic light', async t => {

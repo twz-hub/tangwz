@@ -203,6 +203,7 @@ export class EnhancedNestScene {
   }
   reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
   setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
+  setRoomWeatherLink(enabled: boolean): void { this.nest.setRoomWeatherLink(enabled) }
   selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
   rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
   zoom(closer: boolean): void { this.nest.zoom(closer) }

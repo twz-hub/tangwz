@@ -5,6 +5,7 @@ import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherSample } from './room-weather.ts'
+import { sampleRoomWeatherLink } from './room-weather-link.ts'
 import { detectDeviceCapabilities, getRenderPixelRatio, getRenderResourceBudget, selectPreset } from './device-detection.ts'
 import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
@@ -50,6 +51,8 @@ export interface NestState {
   interaction?: { kind: NestInteraction; revision: number }
   /** Per scene lifetime; never changes visitor-local clocks or the courtyard. */
   roomTimeMode?: RoomTimeMode
+  /** Actual visitor-local daylight; independent of manual room light. */
+  musicPhase?: 'day' | 'night'
 }
 
 const TV_CHANNELS = [
@@ -103,6 +106,8 @@ export class NestScene {
   private roomAtmosphere: RoomAtmosphere | undefined
   private roomWeather: RoomWeatherSample | undefined
   private roomTimeMode: RoomTimeMode = 'auto'
+  private weatherLinked = false
+  private emittedMusicPhase?: 'day' | 'night'
   private roomLightDate = new Date()
   private visitorReactionAt = -Infinity
   private quality: 'low' | 'medium' | 'high' = 'high'
@@ -373,12 +378,14 @@ export class NestScene {
     const mode = this.transition?.target === 'inside' ? this.transition.mode : this.mode
     const spot = this.queuedSpot
       ?? (this.transition?.target === 'inside' && mode === 'walk' ? this.transition.spot : this.spot)
+    const isDay = this.timeOfDay?.isDay ?? false
+    this.emittedMusicPhase = isDay ? 'day' : 'night'
     this.onState({
       phase: this.phase, lightsOn: this.lightsOn, tvChannel: this.tvChannel, hovered: this.hovered,
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
-      roomTimeMode: this.roomTimeMode,
+      roomTimeMode: this.roomTimeMode, musicPhase: this.emittedMusicPhase,
     })
   }
 
@@ -399,6 +406,7 @@ export class NestScene {
       : null
     this.clockDate = new Date()
     this.timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
+    this.emittedMusicPhase = this.timeOfDay.isDay ? 'day' : 'night'
     this.updateAtmosphere(this.clockDate, 0, true)
     this.resetView()
     this.refreshShadows()
@@ -424,7 +432,8 @@ export class NestScene {
     const color = (current: THREE.Color, target: THREE.Color): void => {
       current.lerp(target, alpha)
     }
-    const transmission = 1 - this.curtainProgress
+    const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
+    const transmission = (1 - this.curtainProgress) * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode)
     if (this.view === 'inside') {
       intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
       intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
@@ -447,7 +456,7 @@ export class NestScene {
     }
     const patch = this.decor.moonPatch.material as THREE.MeshBasicMaterial
     patch.color.copy(atmosphere.patchColor)
-    patch.opacity = atmosphere.patchOpacity * transmission
+    patch.opacity = this.view === 'inside' ? Math.min(1, atmosphere.patchOpacity * transmission) : atmosphere.patchOpacity
     const { windowBase, windowOverlay, windowPhaseMaps } = this.decor
     const setMap = (material: THREE.MeshBasicMaterial, map: THREE.Texture): void => {
       if (material.map !== map) { material.map = map; material.needsUpdate = true }
@@ -455,7 +464,6 @@ export class NestScene {
     setMap(windowBase.material, windowPhaseMaps[atmosphere.phaseFrom])
     setMap(windowOverlay.material, windowPhaseMaps[atmosphere.phaseTo])
     windowOverlay.material.opacity = atmosphere.phaseMix
-    const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
     updateRoomWeather(this.decor.windowWeather, weather, this.elapsed,
       !this.reducedMotion && this.quality !== 'low' && this.canShowCatExpression(),
       atmosphere.windowStrength)
@@ -936,6 +944,14 @@ export class NestScene {
     this.updateAtmosphere(this.clockDate, 0, true)
     this.shadowsDirty = true
     this.emitState()
+    this.requestRender()
+  }
+
+  setRoomWeatherLink(enabled: boolean): void {
+    if (this.disposed || enabled === this.weatherLinked) return
+    this.weatherLinked = enabled
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.shadowsDirty = true
     this.requestRender()
   }
 
@@ -1423,7 +1439,8 @@ export class NestScene {
     }
     // 每帧一次小分配可接受：视觉回归靠覆写 Date 构造器冻结光照时段，这里不能用 Date.now() 绕过
     this.clockDate = new Date()
-    const timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
+    this.timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
+    const timeOfDay = this.timeOfDay
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
@@ -1529,6 +1546,7 @@ export class NestScene {
     // Navigation can invalidate a shadow in onFrame; flush after all transforms.
     if (this.shadowsDirty && (this.reducedMotion || this.shadowElapsed >= 1 / 24)) this.refreshShadows()
     this.renderer.render(this.scene, this.camera)
+    if (this.emittedMusicPhase !== (timeOfDay.isDay ? 'day' : 'night')) this.emitState()
     this.scheduleNextFrame()
   }
 

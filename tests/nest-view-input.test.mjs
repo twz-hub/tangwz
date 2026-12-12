@@ -14,20 +14,26 @@ import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
 import * as bubbles from '../src/nest/voice-bubbles.ts'
 import * as rankings from '../src/nest/visitor-leaderboard.ts'
+import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
+import * as catCollection from '../src/nest/cat-collection.ts'
+import { createVisitorBoard } from '../src/nest/visitor-board.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {} } = {}) {
+function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
   const module = { exports: {} }
   const writes = []
   const loads = []
   const frames = []
-  const document = { hidden: false }
+  const document = { hidden: documentHidden }
   let now = 10000
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    '@/nest/cat-growth': { createCatGrowthVisit },
+    '@/nest/cat-collection': catCollection,
+    '@/nest/visitor-board': { createVisitorBoard },
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/nest/build-cat': catModule, '@/nest/enhanced-scene': enhancedModule,
@@ -56,6 +62,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     window: { matchMedia: () => ({ matches: true }) },
     document, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
+    cancelAnimationFrame() {},
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
   })
   const state = module.exports.default.setup({}, { expose() {} })
@@ -98,7 +105,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -172,15 +179,16 @@ test('an unowned joystick still accepts a nonprimary touch while another finger 
 
 test('only completed object interactions record discoveries once across repeated state emissions', () => {
   const { state, writes } = view()
-  state.recordInteraction(undefined)
-  state.recordInteraction({ kind: 'lamp', revision: 1 })
+  const care = state.catGrowthVisit.beginScene()
+  state.recordInteraction(undefined, care)
+  state.recordInteraction({ kind: 'lamp', revision: 1 }, care)
   assert.deepEqual(writes.map(([key]) => key), [growth.ROOM_GROWTH_KEY])
-  state.recordInteraction({ kind: 'tea', revision: 2 })
-  state.recordInteraction({ kind: 'tea', revision: 2 })
-  state.recordInteraction({ kind: 'tea', revision: 3 })
+  state.recordInteraction({ kind: 'tea', revision: 2 }, care)
+  state.recordInteraction({ kind: 'tea', revision: 2 }, care)
+  state.recordInteraction({ kind: 'tea', revision: 3 }, care)
   assert.deepEqual([...state.discoveredObjects.value], ['tea'])
   assert.equal(writes.filter(([key]) => key === discoveries.OBJECT_DISCOVERIES_KEY).length, 1)
-  state.recordInteraction({ kind: 'cat', revision: 4 })
+  state.recordInteraction({ kind: 'cat', revision: 4 }, care)
   assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
   assert.equal(state.latestObject.value.id, 'cat')
   assert.deepEqual(writes.filter(([key]) => key !== growth.ROOM_GROWTH_KEY && key !== achievements.VISITOR_ACHIEVEMENTS_KEY).map(([key]) => key),
@@ -189,8 +197,9 @@ test('only completed object interactions record discoveries once across repeated
 
 test('cat booklet records only completed pet, feed and play, including feed without atlas entry', () => {
   const { state, writes } = view({ storageFails: true })
+  const care = state.catGrowthVisit.beginScene()
   for (const [revision, kind] of [[1, 'cat'], [2, 'feed'], [2, 'feed'], [3, 'yarn'], [4, 'cat'], [5, 'book']]) {
-    state.recordInteraction({ kind, revision })
+    state.recordInteraction({ kind, revision }, care)
   }
   assert.equal(writes.filter(([key]) => key === station.CAT_NOTES_KEY).length, 4)
   assert.deepEqual(Array.from(state.catNotes.value, x => x.kind), ['cat', 'yarn', 'feed'])
@@ -219,7 +228,7 @@ test('station pauses the previously running scene, blocks competing atlas and mo
 
 test('denied discovery storage keeps discoveries available during the current visit', () => {
   const { state } = view({ storageFails: true })
-  state.recordInteraction({ kind: 'fire', revision: 1 })
+  state.recordInteraction({ kind: 'fire', revision: 1 }, state.catGrowthVisit.beginScene())
   assert.equal(state.discoveriesStored.value, false)
   assert.deepEqual([...state.discoveredObjects.value], ['fire'])
 })

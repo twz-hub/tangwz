@@ -1,0 +1,38 @@
+<script setup lang="ts">
+import { computed, useId } from 'vue'
+import { catGrowthMilestones, type CatGrowthState } from '@/nest/cat-growth'
+
+// Inline read-only view. The page owns the visit controller and its disposal;
+// opening/closing this panel must not create progress or restart the visit.
+const props = withDefaults(defineProps<{ state: CatGrowthState; active?: boolean }>(), { active: true })
+const headingId = useId()
+const milestones = computed(() => catGrowthMilestones(props.state))
+const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
+</script>
+
+<template>
+  <section class="cat-growth" :aria-labelledby="headingId" data-cat-growth>
+    <h3 :id="headingId">和麦麦慢慢熟悉</h3>
+    <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}</p>
+    <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
+    <ol>
+      <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
+        <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>
+        <span class="milestone-description">{{ item.description }}</span>
+      </li>
+    </ol>
+    <p v-if="!active">场景暂不可互动，已有体验仍在；恢复后可以继续。</p>
+    <p class="growth-privacy">仅本次页面访问保留，不写入浏览器存储、不上传、不同步；刷新或离页后重置。房间装饰和既有猫咪记录仍按原来的方式保存。</p>
+  </section>
+</template>
+
+<style scoped>
+.cat-growth { min-width: 0; padding: 12px 0 4px; color: #fff; overflow-wrap: anywhere; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; }
+p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
+.growth-status { color: #fff; }
+ol { display: grid; gap: 10px; margin: 12px 0; padding-inline-start: 22px; }
+li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7; }
+.milestone-title, .milestone-description { display: block; }
+.milestone-description, .growth-privacy { color: #d5d9e0; }
+</style>

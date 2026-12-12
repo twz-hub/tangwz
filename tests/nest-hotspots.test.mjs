@@ -14,6 +14,9 @@ import * as accessibility from '../src/nest/accessibility-policy.ts'
 import * as achievements from '../src/nest/visitor-achievements.ts'
 import * as voiceBubbles from '../src/nest/voice-bubbles.ts'
 import * as visitorLeaderboard from '../src/nest/visitor-leaderboard.ts'
+import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
+import * as catCollection from '../src/nest/cat-collection.ts'
+import { createVisitorBoard } from '../src/nest/visitor-board.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -34,7 +37,7 @@ const lazyViewComponents = [
   'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestObjectAtlas',
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
-  'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard',
+  'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
 ]
 
 function fixture(t, code = hotspotCode, initial = {}) {
@@ -62,6 +65,9 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': voiceBubbles,
     '@/nest/visitor-leaderboard': visitorLeaderboard,
+    '@/nest/cat-growth': { createCatGrowthVisit },
+    '@/nest/cat-collection': catCollection,
+    '@/nest/visitor-board': { createVisitorBoard },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
