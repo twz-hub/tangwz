@@ -672,4 +672,14 @@ const profiles = computed(() => [
     animation: none;
   }
 }
+.profile-card:focus-visible,
+.heart:focus-visible,
+.quick-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.quick-link {
+  min-height: 44px;
+}
 </style>

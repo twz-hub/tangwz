@@ -102,3 +102,7 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
     if (action === 'toggle') assert.equal(state.todos.value[0].done, true)
   })
 }
+
+test('TodosView delete buttons provide contextual aria labels', () => {
+  assert.match(source, /aria-label="`删除待办：\$\{todo\.content\}`"/, 'Delete buttons must specify which todo they target')
+})

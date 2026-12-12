@@ -33,7 +33,7 @@ function goBack(): void {
       <p class="line enter-blur" style="--d: 0.22s">这一页飘去了别的星空</p>
       <p class="sub enter-blur" style="--d: 0.3s">地址可能敲错了，或者页面还在路上</p>
       <nav class="links enter" style="--d: 0.4s" aria-label="快捷导航">
-        <button class="link back-btn" type="button" @click="goBack">
+        <button class="link back-btn" type="button" aria-label="返回上一页" @click="goBack">
           <span aria-hidden="true">←</span> 返回上一页
         </button>
         <RouterLink v-for="item in entrances" :key="item.url" class="link" :to="item.url">
@@ -130,6 +130,21 @@ function goBack(): void {
     background 0.25s var(--ease-spring),
     border-color 0.25s,
     transform 0.25s var(--ease-spring);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .card {
+    padding: 32px 20px 28px;
+  }
+
+  .code {
+    font-size: 68px;
+  }
 }
 
 .back-btn {

@@ -1,4 +1,5 @@
 .travel-page { --tb: rgba(190, 226, 210, 0.16); --tbg: rgba(8, 20, 22, 0.72); --tc1: rgba(139, 224, 196, 0.42); --tc2: rgba(139, 224, 196, 0.14); --tb2: rgba(190, 226, 210, 0.14); }
+.travel-page { --tb: var(--tb); --tbg: var(--tbg); --tc1: var(--tc1); --tc2: var(--tc2); --tb2: var(--tb2); }
 .travel-page { position: relative; z-index: 1; min-height: 100dvh; padding: 24px 28px 64px; color: #eef5f0; letter-spacing: 0; font-size: 14px; }
 .travel-container { max-width: 1080px; margin: 0 auto; }
 .travel-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 0 20px; text-shadow: 0 2px 12px rgba(4, 12, 14, 0.68); }

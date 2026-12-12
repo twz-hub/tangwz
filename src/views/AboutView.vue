@@ -379,4 +379,13 @@ const profiles = computed(() => [
     transition: none;
   }
 }
+.us-card:focus-visible,
+.dir-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dir-item {
+  min-height: 44px;
+}
 </style>

@@ -311,7 +311,7 @@ function authorName(key: string): string {
               </span>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
             </li>
@@ -338,7 +338,7 @@ function authorName(key: string): string {
               </span>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
             </li>
