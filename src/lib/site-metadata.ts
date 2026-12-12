@@ -123,7 +123,7 @@ export function errorMetadata(path: string, status: number): PageMetadata {
 export function metadataFields(meta: PageMetadata): Record<string, string> {
   const fields: Record<string, string> = {
     description: meta.description,
-    robots: meta.noindex ? 'noindex, nofollow' : 'index, follow',
+    robots: meta.noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large',
     'og:title': meta.title,
     'og:description': meta.description,
     'og:url': canonicalUrl(meta.path),

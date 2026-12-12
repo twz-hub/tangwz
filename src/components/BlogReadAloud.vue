@@ -108,6 +108,21 @@ function pauseOrResume(): void {
   } catch { fail() }
 }
 
+function seek(event: Event): void {
+  if (!synth || !active.value || total.value < 2) return
+  const value = Number((event.target as HTMLInputElement).value)
+  if (!Number.isInteger(value) || value < 0 || value >= total.value || value === position.value) return
+  generation++
+  current = undefined
+  try {
+    synth.cancel()
+    owned = false
+    position.value = value
+    notice.value = `已跳至第 ${value + 1} 段。`
+    if (status.value === 'playing') speakNext(generation)
+  } catch { fail() }
+}
+
 function onKeydown(event: KeyboardEvent): void {
   // Native buttons/selects retain keyboard semantics; no article-wide hotkeys.
   if (event.isComposing || event.keyCode === 229) {
@@ -156,6 +171,10 @@ onBeforeUnmount(() => {
           </select>
         </label>
       </div>
+      <label v-if="active && total > 1" class="aloud-seek" :for="`${id}-position`">
+        朗读段落 {{ position + 1 }} / {{ total }}（可拖动或用方向键跳段）
+        <input :id="`${id}-position`" type="range" min="0" :max="total - 1" :value="position" @input="seek" />
+      </label>
     </template>
     <p role="status" aria-live="polite">{{ active ? `${status === 'paused' ? '已暂停' : '正在朗读'} · ${Math.min(position + 1, total)} / ${total} 段。` : '' }}{{ notice }}</p>
   </section>
@@ -164,10 +183,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .read-aloud { margin-block: 16px; min-width: 0; color: var(--blog-ink-muted); font-size: .85rem; line-height: 1.6; overflow-wrap: anywhere; }
 .aloud-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-block: 10px; }
-.aloud-controls label { display: grid; min-width: 0; max-width: 100%; gap: 4px; }
+.aloud-controls label, .aloud-seek { display: grid; min-width: 0; max-width: 100%; gap: 4px; }
 .aloud-controls :is(button,select) { min-height: 44px; max-width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 8px; color: var(--blog-ink-strong); background: var(--surface-0); font: inherit; }
 .aloud-controls button { cursor: pointer; }
-.aloud-controls :is(button,select):focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
+.aloud-controls :is(button,select):focus-visible, .aloud-seek input:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
+.aloud-seek { margin-block: 10px; color: var(--blog-ink-strong); }
+.aloud-seek input { box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; accent-color: var(--blog-accent); cursor: pointer; }
 .aloud-controls :disabled { opacity: .65; cursor: default; }
 @media print { .read-aloud { display: none; } }
 </style>

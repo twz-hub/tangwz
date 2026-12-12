@@ -15,20 +15,31 @@ export function suggestLoadedBlogFilters(
 ): BlogSearchSuggestion[] {
   const needle = query.trim().toLocaleLowerCase()
   if (!needle || hasResults || !Number.isSafeInteger(limit) || limit < 1) return []
-  const suggestions: BlogSearchSuggestion[] = []
+  const buckets = new Map<string, { suggestion: BlogSearchSuggestion; score: number; order: number }[]>()
   const seen = new Set<string>()
-  const push = (key: string, value: BlogSearchSuggestion) => {
+  let order = 0
+  const push = (key: string, text: string, value: BlogSearchSuggestion) => {
+    const position = order++
     if (!value.label || !value.value || !Number.isSafeInteger(value.count) || value.count < 0 || seen.has(key)) return
+    const normalized = text.toLocaleLowerCase()
+    const score = normalized === needle ? 0 : normalized.startsWith(needle) ? 1 : normalized.includes(needle) ? 2 : -1
+    if (score < 0) return
     seen.add(key)
-    suggestions.push(value)
+    const bucketKey = `${value.kind}:${score}`
+    const bucket = buckets.get(bucketKey) ?? []
+    bucket.push({ suggestion: value, score, order: position })
+    bucket.sort((a, b) => b.suggestion.count - a.suggestion.count || a.order - b.order)
+    if (bucket.length > limit) bucket.pop()
+    buckets.set(bucketKey, bucket)
   }
   for (const tag of tags) {
-    if (suggestions.length >= limit) break
-    if (tag.name.toLocaleLowerCase().includes(needle)) push(`tag:${tag.name.toLocaleLowerCase()}`, { kind: 'tag', label: tag.name, value: tag.name, count: tag.count })
+    push(`tag:${tag.name.toLocaleLowerCase()}`, tag.name, { kind: 'tag', label: tag.name, value: tag.name, count: tag.count })
   }
   for (const collection of collections) {
-    if (suggestions.length >= limit) break
-    if (collection.name.toLocaleLowerCase().includes(needle)) push(`collection:${collection.key}`, { kind: 'collection', label: `${collection.kindLabel} · ${collection.name}`, value: collection.tag, count: collection.count })
+    push(`collection:${collection.key}`, collection.name, { kind: 'collection', label: `${collection.kindLabel} · ${collection.name}`, value: collection.tag, count: collection.count })
   }
-  return suggestions
+  const ranked = [...buckets.values()].flat()
+  ranked.sort((a, b) => (a.suggestion.kind === b.suggestion.kind ? 0 : a.suggestion.kind === 'tag' ? -1 : 1)
+    || a.score - b.score || b.suggestion.count - a.suggestion.count || a.order - b.order)
+  return ranked.slice(0, limit).map(({ suggestion }) => suggestion)
 }

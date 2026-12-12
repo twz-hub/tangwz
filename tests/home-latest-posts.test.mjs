@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
@@ -176,4 +176,15 @@ test('leaving home aborts discovery and discards a response even if the transpor
   await flush()
   assert.equal(page.state.latestPosts.value.length, 0)
   assert.notEqual(page.state.latestStatus.value, 'ready')
+})
+
+test('latest article cards have clear boundaries with reduced-motion and keyboard-focus support', () => {
+  const { descriptor } = parse(source)
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-latest-cards', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.latest-article[^}]*min-height:\s*100%/)
+  assert.match(style.code, /\.latest-article[^}]*border:\s*1px solid var\(--home-ink-line\)/)
+  assert.match(style.code, /\.latest-article\[data-v-home-latest-cards\]:focus-visible[^}]*border-color:\s*var\(--home-accent-focus\)/)
+  assert.match(style.code, /\.latest-article\[data-v-home-latest-cards\]:hover[^}]*border-color:\s*color-mix/)
+  assert.match(style.code, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.latest-article\[data-v-home-latest-cards\]\s*\{[^}]*transition:\s*none/)
 })

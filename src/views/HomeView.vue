@@ -647,9 +647,12 @@ onUnmounted(() => {
   grid-template-columns: 24px minmax(0, 1fr) 18px;
   align-items: start;
   gap: var(--home-space-3);
-  padding: var(--home-space-4) 0;
-  border-radius: 4px;
+  min-height: 100%;
+  padding: var(--home-space-4);
+  border: 1px solid var(--home-ink-line);
+  border-radius: 8px;
   color: inherit;
+  transition: border-color 0.2s;
 }
 
 .article-number {
@@ -730,6 +733,7 @@ onUnmounted(() => {
 .latest-more:active,
 .latest-article:active h3,
 .journey-link:active strong { color: var(--home-accent-soft); }
+.latest-article:focus-visible { border-color: var(--home-accent-focus); }
 
 .is-minimal .container {
   grid-template-columns: minmax(0, 440px);
@@ -849,6 +853,7 @@ onUnmounted(() => {
     color: var(--home-accent-soft);
   }
 
+  .latest-article:hover { border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
   .journey-link:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-2px); }
 
   .latest-more:hover {
@@ -975,7 +980,7 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .profile-next-enter-active,.profile-next-leave-active,.profile-previous-enter-active,.profile-previous-leave-active,.toolbar-button,.profile-option,.switch-indicator,.control-tooltip { transition: none; }
+  .profile-next-enter-active,.profile-next-leave-active,.profile-previous-enter-active,.profile-previous-leave-active,.toolbar-button,.profile-option,.switch-indicator,.control-tooltip,.latest-article { transition: none; }
   .journey-link,.journey-link:hover { transform: none; transition: none; }
   .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,

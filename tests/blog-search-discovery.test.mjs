@@ -88,6 +88,24 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
 }
 const values = value => Array.from(value)
 
+test('loaded filter suggestions prioritize exact and prefix matches within each facet', () => {
+  const suggestions = suggestLoadedBlogFilters(' garden ', false, [
+    { name: 'Kitchen garden', count: 8 },
+    { name: 'Garden', count: 1 },
+    { name: 'Gardening notes', count: 2 },
+    { name: 'Garden design', count: 5 },
+  ], [
+    { key: 'series:Garden notes', name: 'Garden notes', tag: '系列:Garden notes', kindLabel: '系列', count: 20 },
+  ], 5)
+  assert.deepEqual(suggestions, [
+    { kind: 'tag', label: 'Garden', value: 'Garden', count: 1 },
+    { kind: 'tag', label: 'Garden design', value: 'Garden design', count: 5 },
+    { kind: 'tag', label: 'Gardening notes', value: 'Gardening notes', count: 2 },
+    { kind: 'tag', label: 'Kitchen garden', value: 'Kitchen garden', count: 8 },
+    { kind: 'collection', label: '系列 · Garden notes', value: '系列:Garden notes', count: 20 },
+  ])
+})
+
 test('history load and keystrokes stay local; Enter records only an explicit bounded search', async () => {
   const storage = memoryStorage(JSON.stringify(['old search']))
   const h = harness({ storage })
