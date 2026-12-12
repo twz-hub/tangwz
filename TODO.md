@@ -46,13 +46,13 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 最终构建 `output/nest-eighteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,201/9,041 B，Nest静态闭包319,651/19,724 B，Nest chunk45,115 B，Three155,078 B，均在预算内。为归因重建的精确第十七块parent artifact量得JS/CSS 67,199/9,041 B、Nest闭包318,589/19,666 B、Nest chunk44,056 B、Three155,078 B；本块增量分别+2/+0、+1,062/+58、+1,059/0 bytes。均为本地Node gzip估算，不代表实际网络传输、GPU或FPS。
 - 验收边界：未做Ego/浏览器/实体设备/视觉基线验收。仅改既有 `/nest` 懒加载功能、测试与文档；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secret或改写历史。提交 `7bb285e2f2ec0244c830f35281a8dc59c248f4bb` 已向origin/alt各推一次，双端SHA核实一致、工作区干净、STATUS已更新。用户已评审通过。
 
-### 第十九块 Nest（2026-12-13，本地实现与验收中）
+### 第十九块 Nest（2026-12-13，已双推并停止等评审）
 - [x] 互动七期：既有三张互动卡的只读请求条件/步骤说明，明确请求不是完成、旧回执不证明下一请求成功；不改变场景动作、token/generation守卫或真实revision记账。
 - [x] 节日五期：不选主题也可展开查看none/spring/winter现有主题的只读目录对照；打开目录不预演或应用、不按日历自动选择，可信显式确认规则不变。
 - [x] 成就五期：复用本机v1白名单条件快照派生已记录/所需/余下数量，保留探索徽章任选四种而非全六种规则；不新增进度、schema、事件、奖励、存储或网络。
 - [x] 聚焦50/50（互动16、节日guide14、成就20），相邻Nest生命周期/输入/节日集成42/42；独立只读审查无阻塞。串行 `npm run check` 退出0：Node 994/994、0失败/跳过/取消，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及全部既有性能预算通过。仅本机 `%VITE_API_BASE%` 警告。证据 `output/nest-nineteenth-performance/check-final.log`。
 - [x] 构建测量 `output/nest-nineteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B，均在既有预算内。没有精确重建第十八块HEAD作基线，不作增减归因；Node gzip非实测线上传输/GPU/FPS。
-- [ ] Ego/浏览器/实体设备验收仍待办。生产、B lane/subhub-worker、错误0005迁移、secrets与受保护TODO红线不变。
+- [x] 验收边界：未做Ego/浏览器/实体设备/六机位验收；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secrets或改写历史。提交 `cc85c02f729825d89f4ebcbc8e3a3c03b77eafe2` 已向origin/alt各推一次，双端SHA核实一致，工作区干净、STATUS已更新。本块停止等评审。
 
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.

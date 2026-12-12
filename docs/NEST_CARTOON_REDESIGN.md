@@ -70,14 +70,14 @@
 - 墙饰当前摘要从现有白名单目录派生已摆放/已收起/未解锁数量和真实物件互动条件；安全布局只移动已有已摆放墙饰，不自动摆放或解锁其它物件。
 - 猫成长、天气及装饰定向测试并合并相邻Nest天气集成回归51/51通过；独立只读复审未发现阻塞。最终串行 `npm run check` 退出码0：Node 980/980、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有预算通过。构建仅有本机 `%VITE_API_BASE%` 未设置提示。报告 `output/nest-eighteenth-performance/summary-final.json`：Pages routes 97/100，首包JS/CSS gzip 67,201/9,041 B、Nest静态闭包319,651/19,724 B、Nest chunk45,115 B、Three155,078 B，均在预算内。为比较重建第十七块parent `7e3ab95`：首包67,199/9,041 B、Nest闭包318,589/19,666 B、Nest chunk44,056 B、Three155,078 B；增量分别+2/+0、+1,062/+58、+1,059/0 B。gzip为Node估算，不代表线上传输/GPU/FPS；未做Ego/浏览器/实体设备验收。无新增存储schema、网络、scene资源或路由。
 
-## 第十九块互动七期、节日五期与成就五期（2026-12-13，本地验收中）
+## 第十九块互动七期、节日五期与成就五期（2026-12-13，已双推并停止等评审）
 
 - 互动卡增加只读请求可用说明与原生折叠步骤；选择或展开不发动作，请求不等于成功，已有回执不能证明下一次请求完成。沿用原trusted click、session token、scene generation和真实revision语义。
 - 节日目录在未选预演时即可对照none/spring/winter三个固定图案及当前主题；纯阅读不调用预演/应用，不按日历自动选择，不增加资源。
 - 成就墙从同一v1白名单条件快照派生已记录、门槛和余下数；探索徽章仍六种任选四种，超门槛余下为0，不要求全部。查看不写进度、奖励或存储；本机记录不表示身份、时间或当前探访。
 - 合并聚焦50/50通过（互动16、节日guide14、成就20），相邻Nest生命周期/输入/节日回归42/42通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node994/994、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92资源引用缺失/孤儿0及既有性能预算通过，日志 `output/nest-nineteenth-performance/check-final.log`。仅有本机 `%VITE_API_BASE%` 未设置警告。
 - 构建报告 `output/nest-nineteenth-performance/summary-final.json`：Pages routes97/100，首包JS/CSS gzip67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B。没有精确重建第十八块HEAD基线，不作差值归因；本地Node gzip估算不代表线上传输/GPU/FPS。无新增路由、scene资源、网络或schema，未放宽预算。
-- 未做Ego/浏览器/实体设备/六机位验收，工程检查不代替视觉验收。
+- 未做Ego/浏览器/实体设备/六机位验收，工程检查不代替视觉验收。提交 `cc85c02f729825d89f4ebcbc8e3a3c03b77eafe2` 已向origin/alt各推一次并核验双端SHA一致，工作区干净、外部STATUS已更新；未部署或操作生产，本块停止等评审。
 
 ## 视觉验收边界
 
