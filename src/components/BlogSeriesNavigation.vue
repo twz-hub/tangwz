@@ -25,6 +25,11 @@ const current = computed<BlogSeriesCurrentPost>(() => ({
 }))
 const groups = computed(() => deriveBlogSeries(current.value, props.posts))
 const selectedGroup = computed(() => groups.value.find(group => group.tag === selectedTag.value) ?? groups.value[0])
+const selectedPosition = computed(() => {
+  const posts = selectedGroup.value?.posts ?? []
+  const index = posts.findIndex(item => item.isCurrent)
+  return index < 0 ? null : { current: index + 1, total: posts.length }
+})
 
 watch(() => [props.slug, props.tags] as const, () => {
   selectedTag.value = ''
@@ -58,6 +63,7 @@ function selectSeries(event: Event): void {
           </label>
           <template v-if="selectedGroup">
             <p class="series-scope">{{ selectedGroup.scopeLabel }}。{{ selectedGroup.orderLabel }}；日期顺序不代表编辑章节顺序。不会推断未加载文章或完整篇数。</p>
+            <p v-if="selectedPosition" class="series-position" role="status">当前文章位于本系列已加载目录第 {{ selectedPosition.current }} / {{ selectedPosition.total }} 项；按发布日期排序，不代表章节顺序或完整系列进度。</p>
             <ol class="series-list">
               <li v-for="item in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
                 <span v-if="item.isCurrent" class="series-current" aria-current="page">正在阅读</span>

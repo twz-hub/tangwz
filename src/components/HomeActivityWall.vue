@@ -13,10 +13,12 @@ const props = defineProps<{
 const id = useId()
 const kind = ref<'all' | 'posts' | 'moments'>('all')
 const author = ref<'all' | 'tangwz' | 'lixq'>('all')
+const order = ref<'newest' | 'oldest'>('newest')
 const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
-const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value }))
+const visibleEntries = computed(() => filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value })
+  .sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
 
 // Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
 watch(entries, (items) => {
@@ -27,6 +29,11 @@ watch(entries, (items) => {
 function resetFilters(): void {
   kind.value = 'all'
   author.value = 'all'
+  order.value = 'newest'
+}
+function changeOrder(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'newest' || value === 'oldest') order.value = value
 }
 function changeKind(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
@@ -44,7 +51,7 @@ function dateLabel(timestamp: number): string {
 
 <template>
   <section class="activity-wall" aria-label="公开活动墙" :aria-describedby="`${id}-scope`" :aria-busy="postsStatus === 'loading'">
-    <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。</p>
+    <p :id="`${id}-scope`" class="activity-scope">仅筛选本次已读取的最多 3 篇文章与 2 条公开动态，不代表完整历史；不会自动刷新或补页。首页不展示照片。排序依据内容发布时间，不是接收时间。</p>
     <p v-if="postsReadAt" class="activity-state">文章摘要接收于 <time :datetime="new Date(postsReadAt).toISOString()">{{ new Date(postsReadAt).toLocaleString() }}</time>（本机时间）。时间线按内容发布时间排序，不按接收时间排序。</p>
     <div class="activity-filters" role="group" aria-label="筛选本次公开片段">
       <label :for="`${id}-kind`">内容类型
@@ -60,13 +67,19 @@ function dateLabel(timestamp: number): string {
           <option v-for="value in authors" :key="value" :value="value">{{ resolveProfile(value).name }}</option>
         </select>
       </label>
-      <button type="button" :disabled="kind === 'all' && author === 'all'" @click="resetFilters">清除筛选</button>
+      <label :for="`${id}-order`">排列顺序
+        <select :id="`${id}-order`" :value="order" :aria-describedby="`${id}-scope`" @change="changeOrder">
+          <option value="newest">最新发布优先</option>
+          <option value="oldest">最早发布优先</option>
+        </select>
+      </label>
+      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest'" @click="resetFilters">清除筛选与排序</button>
     </div>
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
-    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条。</p>
-    <ol v-if="visibleEntries.length" class="activity-list" aria-label="本次公开片段，按发布时间从新到旧排列">
+    <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
+    <ol v-if="visibleEntries.length" class="activity-list" :aria-label="`本次公开片段，按发布时间${order === 'newest' ? '从新到旧' : '从旧到新'}排列`">
       <li v-for="entry in visibleEntries" :key="entry.key">
         <article class="activity-card">
           <div class="activity-meta">

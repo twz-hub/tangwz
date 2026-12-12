@@ -83,6 +83,9 @@ test('mounted directory is immediately visible; each series shows bounded loaded
   assert.equal(h.text(current), '正在阅读')
   assert.equal(h.all('li').length, 3)
   assert.match(h.text(h.all('p')[0]), /已加载文章.*日期顺序不代表编辑章节顺序/)
+  const position = h.all('p').find(item => item.props.role === 'status')
+  assert.match(h.text(position), /已加载目录第 2 \/ 3 项/)
+  assert.match(h.text(position), /不代表章节顺序或完整系列进度/)
   assert.equal(h.all('a').some(link => h.text(link) === 'Unrelated'), false)
 })
 
@@ -101,6 +104,7 @@ test('selection switches among current series, and slug/tag changes reset to fir
   select.props.onChange({ target: select })
   await vue.nextTick()
   assert.equal(h.all('li').length, 2)
+  assert.match(h.text(h.all('p').find(item => item.props.role === 'status')), /已加载目录第 1 \/ 2 项/)
   assert.equal(h.text(h.all('a').find(link => link.props.to?.query)), '查看此系列标签下的文章')
   h.props.slug = 'next'
   h.props.title = 'Next article'

@@ -105,6 +105,7 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
     assert.match(text(h.root), /最多 3 篇文章与 2 条公开动态/)
     assert.match(text(h.root), /不代表完整历史/)
     assert.match(text(h.root), /不会自动刷新或补页/)
+    assert.match(text(h.root), /排序依据内容发布时间，不是接收时间/)
     assert.ok(h.nodes().every(item => !['img', 'picture', 'audio', 'video', 'iframe', 'script', 'canvas', 'svg'].includes(item.tag)))
     assert.deepEqual(posts.map(item => item.slug), ['first', 'second', 'third', 'outside-post'])
   } finally { h.unmount() }
@@ -117,14 +118,36 @@ test('native select interactions combine type and author and clear an intentiona
     assert.deepEqual(h.links().map(item => item.props.href), ['/blog/first', '/blog/second'])
     await h.select(1, 'tangwz')
     assert.deepEqual(h.links().map(item => item.props.href), ['/blog/first'])
+    await h.select(2, 'oldest')
+    assert.equal(h.selects()[2].props.value, 'oldest')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/first'])
     await h.select(0, 'moments')
     assert.equal(h.cards().length, 0)
     assert.match(h.messages(), /没有符合当前筛选/)
     assert.equal(h.selects()[1].props.value, 'tangwz', 'valid empty combinations do not silently broaden filters')
     await h.clear()
     assert.equal(h.cards().length, 3)
-    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
     assert.equal(h.nodes().find(item => item.tag === 'button').props.disabled, true)
+  } finally { h.unmount() }
+})
+
+test('publication order is user-selectable without broadening the bounded source set', async () => {
+  const h = mount({
+    posts: [post('older', 'tangwz', 1000), post('newer', 'lixq', 3000)],
+    moments: [moment(1, 'tangwz', 2000)],
+  })
+  try {
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/newer', '/love', '/blog/older'])
+    await h.select(2, 'oldest')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/older', '/love', '/blog/newer'])
+    assert.equal(h.nodes().find(item => item.tag === 'ol').props['aria-label'], '本次公开片段，按发布时间从旧到新排列')
+    await h.select(0, 'posts')
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/older', '/blog/newer'])
+    assert.equal(h.selects()[2].props.value, 'oldest')
+    await h.clear()
+    assert.deepEqual(h.links().map(item => item.props.href), ['/blog/newer', '/love', '/blog/older'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
   } finally { h.unmount() }
 })
 
@@ -134,21 +157,21 @@ test('reactive loaded props preserve valid filters, remove obsolete authors and 
     await h.select(0, 'posts')
     await h.select(1, 'tangwz')
     await h.update({ posts: [post('replacement')], moments: [moment(2)] })
-    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'tangwz'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'tangwz', 'newest'])
     assert.deepEqual(h.links().map(item => item.props.href), ['/blog/replacement'])
     await h.update({ posts: [post('new-author', 'lixq')], moments: [moment(3)] })
-    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'all'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'all', 'newest'])
     assert.deepEqual(h.links().map(item => item.props.href), ['/blog/new-author'])
     assert.deepEqual(h.selects()[1].children.filter(item => item.tag === 'option').map(item => item.props.value), ['all', 'lixq'])
     await h.update({ posts: [], moments: [], postsStatus: 'empty' })
-    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
     assert.match(h.messages(), /本次尚无可展示/)
     await h.update({ moments: [moment(4, 'tangwz')] })
     assert.equal(h.cards().length, 1)
-    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all'])
+    assert.deepEqual(h.selects().map(item => item.props.value), ['all', 'all', 'newest'])
   } finally { h.unmount() }
   const fresh = mount()
-  try { assert.deepEqual(fresh.selects().map(item => item.props.value), ['all', 'all']) }
+  try { assert.deepEqual(fresh.selects().map(item => item.props.value), ['all', 'all', 'newest']) }
   finally { fresh.unmount() }
 })
 
@@ -178,7 +201,7 @@ test('multiple mounted panels have unique native labels and isolated keyboard-co
   try {
     const controls = h.selects()
     const ids = controls.map(item => item.props.id)
-    assert.equal(new Set(ids).size, 4)
+    assert.equal(new Set(ids).size, 6)
     for (const control of controls) {
       assert.ok(h.nodes().some(item => item.tag === 'label' && item.props.for === control.props.id))
       assert.ok(h.nodes().some(item => item.props.id === control.props['aria-describedby']))
@@ -187,7 +210,7 @@ test('multiple mounted panels have unique native labels and isolated keyboard-co
     }
     await h.select(0, 'posts')
     assert.equal(h.selects()[0].props.value, 'posts')
-    assert.equal(h.selects()[2].props.value, 'all')
+    assert.equal(h.selects()[3].props.value, 'all')
     assert.equal(h.cards().length, 3)
   } finally { h.unmount() }
 })

@@ -164,9 +164,11 @@ test('closed mounting is inert; explicit opening reads choice and exposes honest
 test('choice is loaded only on opens, saved only on explicit click, and helper failures stay usable', async t => {
   const h = mount(t, { open: true, preference: { ok: true, format: 'atom', stored: true }, saveResult: { ok: false, reason: 'unavailable' } })
   assert.equal(h.all('input')[0].value, 'https://preview.example/atom.xml')
+  assert.match(h.status(), /已读取本机保存的 Atom 选择.*只影响本次打开/)
   await h.choose('rss')
   assert.deepEqual(h.calls.save, [])
   assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
+  assert.match(h.status(), /当前选择为 RSS，只用于本次打开.*才会保存/)
   await h.fire(h.button('在本浏览器记住选择'))
   assert.deepEqual(h.calls.save, ['rss'])
   assert.match(h.status(), /无法保存本机选择.*仍可/)
@@ -183,6 +185,17 @@ test('choice is loaded only on opens, saved only on explicit click, and helper f
   const malformed = mount(t, { open: true, preference: { ok: false, reason: 'invalid' } })
   assert.match(malformed.status(), /本机选择无法读取/)
   assert.equal(malformed.all('select')[0].value, 'rss')
+})
+
+test('format preference distinguishes the current session from the saved browser choice', async t => {
+  const h = mount(t, { open: true })
+  assert.match(h.status(), /当前使用默认 RSS.*只影响本次打开.*不会自动保存/)
+  await h.choose('atom')
+  assert.match(h.status(), /当前选择为 Atom，只用于本次打开.*才会保存/)
+  await h.fire(h.button('在本浏览器记住选择'))
+  assert.match(h.status(), /已在本浏览器保存 Atom 格式选择/)
+  await h.choose('rss')
+  assert.match(h.status(), /当前选择为 RSS，只用于本次打开.*才会保存/)
 })
 
 test('copy is serialized, manual fallback does not steal focus, and success describes only clipboard', async t => {

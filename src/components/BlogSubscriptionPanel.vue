@@ -17,6 +17,7 @@ const visible = ref(false)
 const format = ref<BlogSubscriptionFormat>('rss')
 const notice = ref('')
 const preferenceNotice = ref('')
+const savedFormat = ref<BlogSubscriptionFormat | null>(null)
 const copying = ref(false)
 const exporting = ref(false)
 const copyFailed = ref(false)
@@ -45,6 +46,7 @@ function reset(): void {
   pageUrl.value = ''
   notice.value = ''
   preferenceNotice.value = ''
+  savedFormat.value = null
   copying.value = false
   exporting.value = false
   copyFailed.value = false
@@ -64,8 +66,13 @@ watch(() => props.open, open => {
   try { pageUrl.value = window.location.href } catch { /* Manual address stays unavailable. */ }
   try {
     const result = loadBlogSubscriptionPreference(window.localStorage)
-    if (result.ok) format.value = result.format
-    else preferenceNotice.value = '本机选择无法读取；仍可使用地址和导出，关闭后不保证保留选择。'
+    if (result.ok) {
+      format.value = result.format
+      savedFormat.value = result.stored ? result.format : null
+      preferenceNotice.value = result.stored
+        ? `已读取本机保存的 ${result.format === 'rss' ? 'RSS' : 'Atom'} 选择；更改格式只影响本次打开，点击“在本浏览器记住选择”才会更新。`
+        : '当前使用默认 RSS；更改格式只影响本次打开，不会自动保存。'
+    } else preferenceNotice.value = '本机选择无法读取；仍可使用地址和导出，关闭后不保证保留选择。'
   } catch {
     preferenceNotice.value = '本机存储不可用；仍可使用地址和导出，关闭后不保证保留选择。'
   }
@@ -83,6 +90,9 @@ function chooseFormat(event: Event): void {
   if (value !== 'rss' && value !== 'atom') return
   format.value = value
   notice.value = ''
+  preferenceNotice.value = value === savedFormat.value
+    ? `当前选择与本机保存的 ${value === 'rss' ? 'RSS' : 'Atom'} 格式一致。`
+    : `当前选择为 ${value === 'rss' ? 'RSS' : 'Atom'}，只用于本次打开；点击“在本浏览器记住选择”才会保存。`
   copyFailed.value = false
   exportFailed.value = false
   releaseDownload()
@@ -92,9 +102,10 @@ function saveChoice(): void {
   if (!current(generation)) return
   try {
     const result = saveBlogSubscriptionPreference(format.value, window.localStorage)
-    preferenceNotice.value = result.ok
-      ? '已在本浏览器保存格式选择；这不会替你添加阅读器订阅。'
-      : '无法保存本机选择；当前选择仍可用于复制和导出。'
+    if (result.ok) {
+      savedFormat.value = result.format
+      preferenceNotice.value = `已在本浏览器保存 ${result.format === 'rss' ? 'RSS' : 'Atom'} 格式选择；这不会替你添加阅读器订阅。`
+    } else preferenceNotice.value = '无法保存本机选择；当前选择仍可用于复制和导出。'
   } catch {
     preferenceNotice.value = '无法保存本机选择；当前选择仍可用于复制和导出。'
   }

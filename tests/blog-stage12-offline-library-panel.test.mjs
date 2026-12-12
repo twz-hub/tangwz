@@ -43,6 +43,10 @@ test('library is loaded only after explicit user activation and storage is not t
 })
 
 test('all library controls retain 44px targets, visible keyboard focus, labels and restoration hooks', () => {
+  assert.match(source, /currentEntry = computed\(\(\) => entries\.value\.find\(entry => entry\.slug === props\.slug\)\)/)
+  assert.match(source, /currentEntry \? '更新本机文章副本' : '保存当前文章到本机'/)
+  assert.match(source, /更新会用当前页面内容替换旧快照，并从现在重新计算有效期/)
+  assert.match(source, /已用当前文章内容更新本机快照，有效期已重新计算/)
   assert.match(source, /min-height:\s*44px/)
   assert.match(source, /min-width:\s*44px/)
   assert.match(source, /button:focus-visible[^}]*outline/)
