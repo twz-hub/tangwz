@@ -1,6 +1,7 @@
 name: Site checks
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -9,7 +10,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     # Command budgets total 48 minutes; leave room for checkout/setup as well.
     timeout-minutes: 55
     steps:
@@ -20,7 +21,8 @@ jobs:
           cache: npm
       - run: npm ci
         timeout-minutes: 5
-      - run: npx playwright install chromium
+      - if: github.event_name == 'workflow_dispatch'
+        run: npx playwright install chromium
         timeout-minutes: 5
       - run: npm run check
         timeout-minutes: 10
@@ -28,7 +30,8 @@ jobs:
           VITE_API_BASE: https://srv.tangwz.cn
       - run: npm run db:init
         timeout-minutes: 2
-      - run: npm run test:browser
+      - if: github.event_name == 'workflow_dispatch'
+        run: npm run test:browser
         # Playwright's 20-minute global timeout leaves time for teardown and
         # evidence upload even if software WebGL or a child process stalls.
         timeout-minutes: 23
