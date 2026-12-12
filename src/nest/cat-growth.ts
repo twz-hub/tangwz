@@ -15,6 +15,17 @@ export interface CatGrowthCondition {
   readonly completed: boolean
   readonly guidance: string
 }
+export interface CatGrowthPlayAlternative {
+  readonly id: 'wand' | 'yarn' | 'memory'
+  readonly label: string
+  readonly occurred: boolean
+}
+export interface CatGrowthVisitSummary {
+  /** One entry per distinct visit condition, independent of repeated stage requirements. */
+  readonly conditions: readonly CatGrowthCondition[]
+  /** Observed play alternatives; any one satisfies the shared play condition. */
+  readonly playAlternatives: readonly CatGrowthPlayAlternative[]
+}
 export interface CatGrowthMilestone {
   readonly id: 'hello' | 'playmate' | 'companion'
   readonly title: string
@@ -56,22 +67,35 @@ function validState(value: unknown): value is CatGrowthState {
  * completing the memory game is sufficient; nobody has to win a game to progress.
  * Invalid view snapshots fail closed. They can never seed a live visit controller.
  */
-export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMilestone[] {
+export function catGrowthVisitSummary(state: CatGrowthState): CatGrowthVisitSummary {
   const progress = validState(state) ? state : emptyState()
-  const pet = progress.care.includes('cat')
-  const feed = progress.care.includes('feed')
-  const play = progress.memoryWon || progress.care.includes('wand') || progress.care.includes('yarn')
+  const alternative = (id: CatGrowthPlayAlternative['id'], label: string, occurred: boolean): CatGrowthPlayAlternative =>
+    Object.freeze({ id, label, occurred })
+  const playAlternatives = Object.freeze([
+    alternative('wand', '逗猫棒', progress.care.includes('wand')),
+    alternative('yarn', '毛线球', progress.care.includes('yarn')),
+    alternative('memory', '完整翻牌胜局', progress.memoryWon),
+  ])
   const condition = (id: CatGrowthCondition['id'], label: string, completed: boolean, guidance: string): CatGrowthCondition =>
     Object.freeze({ id, label, completed, guidance: completed ? '本次访问已体验。' : guidance })
-  const petCondition = () => condition('pet', '摸摸麦麦', pet, '在场景里摸摸麦麦一次。')
-  const playCondition = () => condition('play', '一起玩', play, '任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌。')
-  const feedCondition = () => condition('feed', '喂食', feed, '在场景里喂食麦麦一次。')
+  return Object.freeze({
+    conditions: Object.freeze([
+      condition('pet', '摸摸麦麦', progress.care.includes('cat'), '在场景里摸摸麦麦一次。'),
+      condition('play', '一起玩', playAlternatives.some(item => item.occurred), '任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌。'),
+      condition('feed', '喂食', progress.care.includes('feed'), '在场景里喂食麦麦一次。'),
+    ]),
+    playAlternatives,
+  })
+}
+
+export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMilestone[] {
+  const [pet, play, feed] = catGrowthVisitSummary(state).conditions
   const milestone = (id: CatGrowthMilestone['id'], title: string, description: string, unlocked: boolean, conditions: CatGrowthCondition[]) =>
     Object.freeze({ id, title, description, unlocked, conditions: Object.freeze(conditions) })
   return Object.freeze([
-    milestone('hello', '初次靠近', '在场景里摸摸麦麦。', pet, [petCondition()]),
-    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', pet && play, [petCondition(), playCondition()]),
-    milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', pet && play && feed, [petCondition(), playCondition(), feedCondition()]),
+    milestone('hello', '初次靠近', '在场景里摸摸麦麦。', pet.completed, [pet]),
+    milestone('playmate', '一起玩过', '摸摸麦麦后，体验毛线球、逗猫棒或完整赢一局翻牌；顺序不限。', pet.completed && play.completed, [pet, play]),
+    milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', pet.completed && play.completed && feed.completed, [pet, play, feed]),
   ])
 }
 

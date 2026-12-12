@@ -48,6 +48,76 @@ export function offlineWeatherPreviewComparison(current: unknown, proposed: unkn
     : null
 }
 
+export interface OfflineWeatherPreviewCondition {
+  readonly key: 'valid-modes' | 'different-choice' | 'available'
+  readonly satisfied: boolean
+  readonly text: string
+}
+
+export interface OfflineWeatherPreviewEffect {
+  readonly key: 'illustration' | 'local-time' | 'cat-routine' | 'garden-cycle' | 'weather-link'
+  readonly text: string
+}
+
+export interface OfflineWeatherPreviewApplication {
+  readonly current: OfflineWeatherPreviewGuide
+  readonly proposed: OfflineWeatherPreviewGuide
+  readonly conditions: readonly OfflineWeatherPreviewCondition[]
+  readonly effects: readonly OfflineWeatherPreviewEffect[]
+  readonly canApply: boolean
+}
+
+/**
+ * Pure, fixed checklist for the existing illustration setter. This describes
+ * only a proposed presentation change; it never applies a mode or reads time.
+ */
+export function offlineWeatherPreviewApplication(
+  current: unknown,
+  proposed: unknown,
+  available: boolean,
+): OfflineWeatherPreviewApplication | null {
+  const comparison = offlineWeatherPreviewComparison(current, proposed)
+  if (!comparison) return null
+
+  const conditions = Object.freeze([
+    Object.freeze({
+      key: 'valid-modes' as const,
+      satisfied: true,
+      text: '当前与拟议模式均为现有的自动、细雨、云影或小雪插画。',
+    }),
+    Object.freeze({
+      key: 'different-choice' as const,
+      satisfied: comparison.changed,
+      text: comparison.changed ? '拟议模式与当前不同。' : '拟议模式与当前相同，无需应用。',
+    }),
+    Object.freeze({
+      key: 'available' as const,
+      satisfied: available,
+      text: available ? '预演仍有效且可应用。' : '预演当前不可应用。',
+    }),
+  ])
+  const illustration = comparison.proposed.mode === 'auto'
+    ? '恢复按访客本地月份选择的离线季节插画；不读取实时天气或天气预报。'
+    : `仅将窗外插画切换为“${comparison.proposed.label}”图案；不代表真实天气观测或预报。`
+  const effects = Object.freeze([
+    Object.freeze({ key: 'illustration' as const, text: comparison.changed ? illustration : '窗外插画图案不变。' }),
+    Object.freeze({ key: 'local-time' as const, text: '不改变访客的实际本地日期或时钟。' }),
+    Object.freeze({ key: 'cat-routine' as const, text: '不改变猫作息。' }),
+    Object.freeze({ key: 'garden-cycle' as const, text: '不改变庭院昼夜时段。' }),
+    Object.freeze({
+      key: 'weather-link' as const,
+      text: '不改变已启用窗光联动沿用的本地日期/时间天气周期采样；该采样不是实时天气观测或预报。',
+    }),
+  ])
+  return Object.freeze({
+    current: comparison.current,
+    proposed: comparison.proposed,
+    conditions,
+    effects,
+    canApply: comparison.changed && available,
+  })
+}
+
 /** The weather sample shape accepted by the existing room illustration. */
 export interface OfflineWeatherPreviewSample extends RoomWeatherSample {
   /** The selected visual mode, for UI/state reporting only. */

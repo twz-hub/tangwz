@@ -30,13 +30,21 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 最终串行 `npm run check` 退出码0：Node 968/968、Worker/Functions与Vue类型、生产构建、92个资源引用缺失/孤儿0及所有既有性能预算通过；日志 `output/nest-sixteenth-performance/check-final.log`，保留初次失败 `check-initial-failed.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。Pages routes 97/100；首包JS/CSS gzip 67,200/9,041 B，Nest静态闭包318,080/19,628 B、Nest chunk 43,544 B、Three 155,078 B，均在既有预算内；报告 `output/nest-sixteenth-performance/summary-final.json`。没有精确重建第十五块HEAD artifact作基线，故不作变化归因；gzip不是线上传输/GPU/FPS指标。
 - [x] 验收边界：未做Ego/浏览器/实体设备/六机位视觉验收；仅改现有 `/nest` 懒加载功能及测试/文档，无新Pages路由、scene资源、存储schema或网络；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`及两条受保护TODO，未合并main、读取secret或改写历史。提交 `e3b394e76b12ef1353f5b05378100a9c503e8958` 已推 origin/alt 各一次、两端 SHA 核实一致，工作区干净，STATUS 已更新。本块停止等评审。
 
-### 第十七块 Nest（2026-12-13，本地工程验收通过，双推待执行）
+### 第十七块 Nest（2026-12-13，已双推且评审通过）
 - [x] 猫互动六期：固定请求解释和与真实场景回执的关系说明，可信取消选择；不改变原动作请求、回执、进度与存储语义。
 - [x] 节日四期：只读说明 none/spring/winter 装饰显隐和不变项目；应用仍需可信显式确认，不新增主题、日期判断、场景资源。
 - [x] 访客成就四期：复用 v1 白名单条件派生已获徽章快照，明确本机记录不证明时间、身份或当前访问；不新增事件、奖励或保存。
 - [x] 三线及相邻 Nest 集成定向回归64/64通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node 976/976、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有性能预算全通过；日志 `output/nest-seventeenth-performance/check-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。
 - [x] 最终构建报告 `output/nest-seventeenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包318,593/19,666 B，Nest chunk44,061 B，Three155,078 B，均在既有预算内。无第十六块精确HEAD artifact基线，不作变化归因；gzip不代表线上传输/GPU/FPS。未做Ego/浏览器/实体设备/六机位视觉验收。
-- 验收边界：仅改既有 `/nest` 懒加载功能、回归与文档；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO，未合并main、读取secret或改写历史。提交推送及最终SHA将在STATUS核验后记录；随后停止等评审，不开始第十八块。
+- [x] 验收边界：仅改既有 `/nest` 懒加载功能、回归与文档；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO，未合并main、读取secret或改写历史。提交 `7e3ab95ac497c49fa4483bcc66f90721c9125be4` 已向origin/alt各推一次，双端SHA核实一致、工作区干净、STATUS已更新。用户已评审通过。
+
+### 第十八块 Nest（2026-12-13，本地工程验收通过，提交推送待完成）
+- [x] 猫成长四期：本次访问的去重摸摸/玩耍/喂食摘要；毛线球、逗猫棒或完整翻牌胜局任选其一即满足玩耍，不要求赢游戏。复用只读白名单状态、不新增进度或持久化。
+- [x] 天气四期：既有自动/细雨/云影/小雪插画的纯函数应用条件和影响清单，只有现存模式有效、与当前选择不同且预演仍可应用时才满足条件。真实时钟、猫作息、庭院周期及窗光联动本地时间采样均不变；仍需可信二次确认才调用既有父级setter。
+- [x] 装饰四期：未预演前也可查看已有墙饰总数、已摆放/收起/未解锁数和每件物件真实互动解锁条件。现有安全布局预演只移动已摆放墙饰，不解锁或自动摆放其它物件。
+- [x] 三条定向回归和相邻天气/集成测试51/51通过；独立只读复审未发现阻塞。最终串行 `npm run check` 退出码0：Node 980/980、Worker/Functions和Vue类型检查、生产构建、92项资源引用缺失/孤儿0、原有性能预算通过；日志 `output/nest-eighteenth-performance/check-restart-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。
+- [x] 最终构建 `output/nest-eighteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,201/9,041 B，Nest静态闭包319,651/19,724 B，Nest chunk45,115 B，Three155,078 B，均在预算内。为归因重建的精确第十七块parent artifact量得JS/CSS 67,199/9,041 B、Nest闭包318,589/19,666 B、Nest chunk44,056 B、Three155,078 B；本块增量分别+2/+0、+1,062/+58、+1,059/0 bytes。均为本地Node gzip估算，不代表实际网络传输、GPU或FPS。
+- 验收边界：未做Ego/浏览器/实体设备/视觉基线验收。仅改既有 `/nest` 懒加载功能、测试与文档；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secret或改写历史。推送后补记提交和双端SHA；全部确认后停止等评审，不开始第十九块。
 
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.

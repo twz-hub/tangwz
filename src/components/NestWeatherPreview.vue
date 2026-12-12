@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   OFFLINE_WEATHER_PREVIEW_GUIDE,
+  offlineWeatherPreviewApplication,
   offlineWeatherPreviewComparison,
   offlineWeatherPreviewGuide,
   type OfflineWeatherPreviewMode,
@@ -26,7 +27,12 @@ const current = () => offlineWeatherPreviewGuide(props.selected)
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && (typeof document === 'undefined' || !document.hidden)
-const canApplyPreview = () => available() && previewBase.value === props.selected && comparison()?.changed === true
+const application = () => offlineWeatherPreviewApplication(
+  props.selected,
+  previewMode.value,
+  available() && previewBase.value === props.selected,
+)
+const canApplyPreview = () => application()?.canApply === true
 
 function clearPreview(): void {
   previewMode.value = null
@@ -125,6 +131,18 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>当前 → 拟议：{{ comparison()!.current.label }} → {{ comparison()!.proposed.label }}</p>
       <p>{{ comparison()!.proposed.description }}</p>
       <p>{{ comparison()!.changed ? '仅文字预演，尚未应用。确认后才请求切换现有插画。' : '模式未改变，无需应用。' }}</p>
+      <details v-if="application()" data-weather-application>
+        <summary>查看应用条件与影响范围</summary>
+        <h4>应用条件</h4>
+        <ul data-weather-conditions>
+          <li v-for="condition in application()!.conditions" :key="condition.key"
+            :data-condition="condition.key" :data-satisfied="condition.satisfied">{{ condition.text }}</li>
+        </ul>
+        <h4>影响范围</h4>
+        <ul data-weather-effects>
+          <li v-for="effect in application()!.effects" :key="effect.key" :data-effect="effect.key">{{ effect.text }}</li>
+        </ul>
+      </details>
     </div>
     <div v-if="previewMode !== null" class="form-row end">
       <button type="button" data-weather-apply :disabled="!canApplyPreview()" @click="applyPreview($event)">确认应用插画</button>

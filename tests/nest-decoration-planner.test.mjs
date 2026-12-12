@@ -84,6 +84,27 @@ test('planner derives only existing catalog/layout/theme state and never owns a 
   assert.equal(planner.decorationThemeLabel('winter'), '冬日')
 })
 
+test('current summary derives placement counts and real-interaction thresholds from the existing catalog', () => {
+  const state = { version: 1, interactions: ['cat', 'tea', 'curtain', 'art', 'art', 'not-an-interaction'], selected: ['wall-sprig'] }
+  const summary = planner.decorationCurrentSummary(state, 'airy')
+  assert.deepEqual([summary.total, summary.placed, summary.stored, summary.locked], [3, 1, 1, 1])
+  assert.deepEqual(summary.items.map(item => item.id), growth.ROOM_GROWTH_DECORATIONS.map(item => item.id))
+  assert.deepEqual(summary.items.map(item => item.required), [2, 4, 6])
+  assert.deepEqual(summary.items.map(item => item.interactionCount), [4, 4, 4])
+  assert.deepEqual(summary.items.map(item => item.conditionLabel), [
+    '真实物件互动 4/2 种，已满足',
+    '真实物件互动 4/4 种，已满足',
+    '真实物件互动 4/6 种，未满足',
+  ])
+  assert.deepEqual(summary.items.map(item => item.selected), [true, false, false])
+  assert.deepEqual(summary.items.map(item => item.placementLabel), [
+    '左墙 · Y 2.54 / Z -1.78', '已收起，不占位置', '尚未解锁，不占位置',
+  ])
+  const empty = planner.decorationCurrentSummary(growth.createRoomGrowthState(), 'original')
+  assert.deepEqual([empty.placed, empty.stored, empty.locked], [0, 0, 3])
+  assert.deepEqual(empty.items.map(item => item.interactionCount), [0, 0, 0])
+})
+
 test('adoption checklist covers every catalog item and derives eligibility from the existing allowlist', () => {
   const mixed = { version: 1, interactions: ['cat', 'tea', 'curtain', 'art'], selected: ['wall-sprig'] }
   const result = planner.decorationLayoutChecklist(mixed, 'original', 'airy')
@@ -212,6 +233,22 @@ test('compiled Vue component renders the complete readonly adoption checklist', 
   app.mount(root)
   const allNodes = () => { const result = []; const visit = value => { result.push(value); value.children.forEach(visit) }; visit(root); return result }
   const textContent = () => allNodes().map(value => value.text).join(' ')
+  const summary = allNodes().find(value => value.props['data-current-decoration-summary'] !== undefined)
+  assert.ok(summary, 'current inventory is available before any preview is selected')
+  assert.equal(summary.props.open, undefined, 'the detailed catalog is compact by default')
+  assert.match(summary.children[0].text, /共 3 件 · 已摆放 1 · 已收起 1 · 未解锁 1/)
+  assert.equal(allNodes().filter(value => value.props['data-current-decoration']).length, 3)
+  assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
+  assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)
+  assert.match(textContent(), /真实物件互动 4\/6 种，未满足/)
+  state.interactions = []
+  state.selected = []
+  await vue.nextTick()
+  assert.match(allNodes().find(value => value.props['data-current-decoration-summary'] !== undefined).children[0].text, /已摆放 0 · 已收起 0 · 未解锁 3/)
+  assert.match(textContent(), /真实物件互动 0\/2 种，未满足/)
+  state.interactions = ['cat', 'tea', 'curtain', 'art']
+  state.selected = ['wall-sprig']
+  await vue.nextTick()
   const previewButton = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'airy')
   previewButton.props.onClick(click())
   await vue.nextTick()

@@ -61,6 +61,13 @@
 - 三线及既有 Nest 集成定向回归64/64通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node 976/976、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有性能预算全部通过；日志 `output/nest-seventeenth-performance/check-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包318,593/19,666 B，Nest chunk44,061 B，Three155,078 B，均在既有预算内；报告 `output/nest-seventeenth-performance/summary-final.json`。没有精确重建第十六块HEAD artifact作性能基线，不作块间增减归因；gzip为本地估算，不代表线上传输、GPU、FPS或浏览器/设备验收。
 - 验收边界：未做Ego/浏览器/实体设备/六机位视觉验收；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`、两条受保护TODO或合并main。仅改既有 `/nest` 懒加载功能、回归及项目文档；本地全绿后按授权提交并向origin/alt各推一次，随后核实双端SHA、干净工作区并更新STATUS后停止等评审。
 
+## 第十八块 Nest 猫成长四期、天气四期与装饰四期（2026-12-13，本地工程验收通过，独立审阅无阻塞）
+
+- 猫成长摘要从既有本次访问白名单状态派生去重后的摸摸/玩耍/喂食三项；毛线球、逗猫棒或完整翻牌胜局任一即可满足玩耍，不要求胜局。只读展示，不计数、不持久化或新增事件。
+- 天气清单只解释既有自动/细雨/云影/小雪插画的有效条件和影响范围；可信二次确认前不调用父级setter。自动仍按访客本地月份取离线季节插画；不改变实际日期时钟、猫作息、庭院昼夜或天气联动采样。
+- 墙饰当前摘要从现有白名单目录派生已摆放/已收起/未解锁数量和真实物件互动条件；安全布局只移动已有已摆放墙饰，不自动摆放或解锁其它物件。
+- 猫成长、天气及装饰定向测试并合并相邻Nest天气集成回归51/51通过；独立只读复审未发现阻塞。最终串行 `npm run check` 退出码0：Node 980/980、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有预算通过。构建仅有本机 `%VITE_API_BASE%` 未设置提示。报告 `output/nest-eighteenth-performance/summary-final.json`：Pages routes 97/100，首包JS/CSS gzip 67,201/9,041 B、Nest静态闭包319,651/19,724 B、Nest chunk45,115 B、Three155,078 B，均在预算内。为比较重建第十七块parent `7e3ab95`：首包67,199/9,041 B、Nest闭包318,589/19,666 B、Nest chunk44,056 B、Three155,078 B；增量分别+2/+0、+1,062/+58、+1,059/0 B。gzip为Node估算，不代表线上传输/GPU/FPS；未做Ego/浏览器/实体设备验收。无新增存储schema、网络、scene资源或路由。
+
 ## 视觉验收边界
 
 当前 Linux 环境没有可用的 `ego-browser`，不能使用历史 Windows 截图冒充新版验收，也不按项目禁令自动改用其他浏览器或启动重型完整 headless 套件。

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   OFFLINE_WEATHER_PREVIEW_MODES,
+  offlineWeatherPreviewApplication,
   createOfflineWeatherPreviewController,
   sampleOfflineWeatherPreview,
 } from '../src/nest/offline-weather-preview.ts'
@@ -52,6 +53,34 @@ test('manual mode overrides only the illustration kind and auto follows local mo
 
   sampleOfflineWeatherPreview(date, 'auto', manual)
   assert.deepEqual([manual.season, manual.kind, manual.previewMode], ['winter', 'snow', 'auto'])
+})
+
+test('application checklist is a frozen pure description of conditions and bounded effects', () => {
+  const autoToRain = offlineWeatherPreviewApplication('auto', 'rain', true)
+  assert.deepEqual(autoToRain.conditions.map(({ key, satisfied }) => [key, satisfied]), [
+    ['valid-modes', true], ['different-choice', true], ['available', true],
+  ])
+  assert.deepEqual(autoToRain.effects.map(({ key }) => key), [
+    'illustration', 'local-time', 'cat-routine', 'garden-cycle', 'weather-link',
+  ])
+  assert.match(autoToRain.effects[0].text, /细雨/)
+  assert.match(autoToRain.effects[1].text, /不改变.*日期或时钟/)
+  assert.match(autoToRain.effects[2].text, /不改变猫作息/)
+  assert.match(autoToRain.effects[3].text, /不改变庭院昼夜时段/)
+  assert.match(autoToRain.effects[4].text, /天气周期采样.*不是实时天气/)
+  assert.equal(autoToRain.canApply, true)
+
+  const rainToAuto = offlineWeatherPreviewApplication('rain', 'auto', true)
+  assert.match(rainToAuto.effects[0].text, /访客本地月份/)
+  assert.match(rainToAuto.effects[0].text, /不读取实时天气或天气预报/)
+  assert.equal(offlineWeatherPreviewApplication('auto', 'auto', true).canApply, false)
+  assert.equal(offlineWeatherPreviewApplication('auto', 'rain', false).canApply, false)
+  assert.equal(offlineWeatherPreviewApplication('invalid', 'rain', true), null)
+  assert.ok(Object.isFrozen(autoToRain))
+  assert.ok(Object.isFrozen(autoToRain.conditions))
+  assert.ok(Object.isFrozen(autoToRain.conditions[0]))
+  assert.ok(Object.isFrozen(autoToRain.effects))
+  assert.ok(Object.isFrozen(autoToRain.effects[0]))
 })
 
 test('controller stores only a visit-local mode and samples reusable output', () => {

@@ -161,6 +161,41 @@ test('actual game win can supply play; completion repeats and invalid games gran
   assert.equal(visit.getState(), before)
 })
 
+test('visit summary counts each unique condition once and exposes every optional play route', () => {
+  const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+  accept(completed('cat', 1))
+  accept(completed('wand', 2))
+  const state = visit.getState(), summary = growth.catGrowthVisitSummary(state)
+  assert.deepEqual(summary.conditions.map(({ id, completed: done }) => [id, done]), [
+    ['pet', true], ['play', true], ['feed', false],
+  ])
+  assert.deepEqual(summary.playAlternatives.map(({ id, occurred }) => [id, occurred]), [
+    ['wand', true], ['yarn', false], ['memory', false],
+  ])
+  assert.equal(growth.catGrowthMilestones(state).flatMap(stage => stage.conditions).filter(item => item.id === 'play').length, 2)
+  assert.equal(summary.conditions.filter(item => item.id === 'play').length, 1, 'summary avoids per-stage duplicate counting')
+  assert.ok(Object.isFrozen(summary) && Object.isFrozen(summary.conditions) && Object.isFrozen(summary.playAlternatives))
+  assert.ok(summary.conditions.every(Object.isFrozen) && summary.playAlternatives.every(Object.isFrozen))
+  assert.equal(visit.getState(), state, 'deriving the summary is read-only')
+
+  const memoryOnly = growth.catGrowthVisitSummary({ version: 1, care: [], memoryWon: true })
+  assert.equal(memoryOnly.conditions.find(item => item.id === 'play').completed, true)
+  assert.deepEqual(memoryOnly.playAlternatives.map(item => item.occurred), [false, false, true])
+  const yarnOnly = growth.catGrowthVisitSummary({ version: 1, care: ['yarn'], memoryWon: false })
+  assert.equal(yarnOnly.conditions.find(item => item.id === 'play').completed, true, 'either toy alone satisfies play')
+  assert.deepEqual(yarnOnly.playAlternatives.map(item => item.occurred), [false, true, false])
+})
+
+test('visit summary fails closed on invalid snapshots and returns frozen empty experience', () => {
+  for (const state of [null, undefined, [], {}, { ...fresh(), version: 2 },
+    { ...fresh(), care: ['cat', 'visitor'], memoryWon: true }, { ...fresh(), care: ['cat', 'cat'], memoryWon: true },
+    { ...fresh(), care: ['cat'], memoryWon: 1 }]) {
+    const summary = growth.catGrowthVisitSummary(state)
+    assert.deepEqual(summary.conditions.map(item => item.completed), [false, false, false])
+    assert.deepEqual(summary.playAlternatives.map(item => item.occurred), [false, false, false])
+  }
+})
+
 test('milestones fail closed on corrupt versions, care values, flags and overfull snapshots', () => {
   for (const state of [null, undefined, false, [], {}, { ...fresh(), version: 2 }, { ...fresh(), care: null },
     { ...fresh(), care: 'cat' }, { ...fresh(), care: ['cat', 'feed', 'visitor'], memoryWon: true },
@@ -240,7 +275,7 @@ test('denied storage and networking do not affect progression and no persistence
       else delete globalThis[name]
     })
   }
-  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthMilestones', 'createCatGrowthVisit'])
+  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthMilestones', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
 })
 
 test('phase-one furnishing and cat notes retain their existing serialization and rules', () => {
@@ -315,6 +350,13 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   const visit = fullVisit()
   const completedSnapshot = visit.getState()
   const completeHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: completedSnapshot, active: true }))
+  assert.match(completeHtml, /本次体验/)
+  assert.equal((completeHtml.match(/data-cat-growth-summary=/g) ?? []).length, 3, 'the visit summary lists pet, play and feed once each')
+  assert.match(completeHtml, /data-cat-growth-play="wand"[^>]*>逗猫棒 · 本次已发生/)
+  assert.match(completeHtml, /data-cat-growth-play="yarn"[^>]*>毛线球 · 本次已发生/)
+  assert.match(completeHtml, /data-cat-growth-play="memory"[^>]*>完整翻牌胜局 · 本次已发生/)
+  assert.match(completeHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
+  assert.match(completeHtml, /毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。/)
   assert.match(completeHtml, /安心相伴体验条件/)
   assert.match(completeHtml, /摸摸麦麦 · 已完成/)
   assert.match(completeHtml, /一起玩 · 已完成/)
@@ -326,7 +368,11 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   const emptyState = emptyVisit.getState()
   const previewHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: emptyState, active: false }))
   assert.match(previewHtml, /摸摸麦麦 · 还可体验/)
+  assert.equal((previewHtml.match(/data-cat-growth-summary=/g) ?? []).length, 3)
+  for (const kind of ['wand', 'yarn', 'memory']) assert.match(previewHtml, new RegExp(`data-cat-growth-play="${kind}"[^>]*>.*本次未发生`))
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
+  assert.match(previewHtml, /不要求赢游戏/)
+  assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
   assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')

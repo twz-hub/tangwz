@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import {
+  decorationCurrentSummary,
   decorationLayoutChecklist,
   decorationLayoutComparison,
   decorationLayoutCommitId,
@@ -28,6 +29,7 @@ const previewLayout = ref<FurnitureLayoutId | null>(null)
 const composing = ref(false)
 
 const plan = computed(() => decorationLayoutPlan(props.state, props.selectedLayout))
+const currentSummary = computed(() => decorationCurrentSummary(props.state, props.selectedLayout))
 const preview = computed(() => previewLayout.value
   ? decorationLayoutPlan(props.state, previewLayout.value)
   : null)
@@ -106,6 +108,19 @@ function guardKeyboard(event: KeyboardEvent): void {
     <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。</p>
     <p class="theme" role="status" aria-live="polite">当前装饰主题：{{ themeLabel }}</p>
 
+    <details class="current-summary" data-current-decoration-summary>
+      <summary>当前墙饰：共 {{ currentSummary.total }} 件 · 已摆放 {{ currentSummary.placed }} · 已收起 {{ currentSummary.stored }} · 未解锁 {{ currentSummary.locked }}</summary>
+      <ul aria-label="当前墙饰状态">
+        <li v-for="item in currentSummary.items" :key="item.id" :data-current-decoration="item.id">
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.selected ? '当前已摆放' : item.unlocked ? '当前已收起' : '当前未解锁' }}</span>
+          <span>{{ item.conditionLabel }}</span>
+          <span v-if="item.selected">{{ item.placementLabel }}</span>
+        </li>
+      </ul>
+      <p>采用布局只改变已摆放墙饰的位置，不会解锁或摆放已收起的墙饰。</p>
+    </details>
+
     <div class="layouts" role="group" aria-label="预演墙饰布局">
       <button v-for="option in FURNITURE_LAYOUTS" :key="option.id" type="button"
         :data-decoration-plan-preview="option.id" :disabled="disabled"
@@ -166,6 +181,12 @@ function guardKeyboard(event: KeyboardEvent): void {
 .decoration-planner { min-width: 0; color: #fff; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .hint, .theme, .preview, .privacy { margin: 7px 0 0; color: #e4e7ec; }
+.current-summary { margin-top: 8px; color: #e4e7ec; }
+.current-summary summary { min-height: 32px; padding: 4px 0; color: #fff; cursor: pointer; }
+.current-summary ul { display: grid; gap: 5px; margin: 5px 0 0; padding: 0; list-style: none; }
+.current-summary li { display: grid; gap: 1px; padding-left: 8px; border-left: 2px solid #ffffff40; }
+.current-summary li span, .current-summary p { color: #e4e7ec; }
+.current-summary p { margin: 6px 0 0; }
 .theme, .preview { color: #fff; }
 .layouts { display: grid; gap: 5px; margin-top: 10px; }
 .layouts button, .apply, .decorations button { display: flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }

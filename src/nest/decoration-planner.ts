@@ -25,6 +25,29 @@ export function decorationLayoutPlan(state: RoomGrowthState, layout: unknown) {
   return { layout: option, items, placed, guidance }
 }
 
+/** Compact current-state inventory derived from the same catalog and safe layout plan. */
+export function decorationCurrentSummary(state: RoomGrowthState, layout: unknown) {
+  const catalog = decorationShopCatalog(state)
+  const plan = decorationLayoutPlan(state, layout)
+  const items = plan.items.map(item => ({
+    id: item.id,
+    title: item.title,
+    unlocked: item.unlocked,
+    selected: item.selected,
+    placementLabel: item.placementLabel,
+    required: item.required,
+    interactionCount: catalog.count,
+    conditionLabel: `真实物件互动 ${catalog.count}/${item.required} 种${item.unlocked ? '，已满足' : '，未满足'}`,
+  }))
+  return {
+    total: items.length,
+    placed: items.filter(item => item.selected).length,
+    stored: items.filter(item => item.unlocked && !item.selected).length,
+    locked: items.filter(item => !item.unlocked).length,
+    items,
+  }
+}
+
 /** Compare only visible, unlocked keepsakes using the scene's exact preset samples. */
 export function decorationLayoutComparison(state: RoomGrowthState, current: unknown, draft: unknown) {
   const before = decorationLayoutPlan(state, current)

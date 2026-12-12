@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import { catGrowthMilestones, type CatGrowthState } from '@/nest/cat-growth'
+import { catGrowthMilestones, catGrowthVisitSummary, type CatGrowthState } from '@/nest/cat-growth'
 
 // Inline read-only view. The page owns the visit controller and its disposal;
 // opening/closing this panel must not create progress or restart the visit.
 const props = withDefaults(defineProps<{ state: CatGrowthState; active?: boolean }>(), { active: true })
 const headingId = useId()
+const summary = computed(() => catGrowthVisitSummary(props.state))
 const milestones = computed(() => catGrowthMilestones(props.state))
 const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
 </script>
@@ -15,6 +16,23 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     <h3 :id="headingId">和麦麦慢慢熟悉</h3>
     <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
+    <section class="visit-summary" aria-label="本次访问体验摘要">
+      <h4>本次体验</h4>
+      <ul class="summary-list">
+        <li v-for="condition in summary.conditions" :key="condition.id" :data-cat-growth-summary="condition.id">
+          {{ condition.label }} · {{ condition.completed ? '已体验' : '还可体验' }}
+        </li>
+      </ul>
+      <details class="play-details">
+        <summary>玩耍方式与记录</summary>
+        <p>毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。</p>
+        <ul class="summary-list">
+          <li v-for="alternative in summary.playAlternatives" :key="alternative.id" :data-cat-growth-play="alternative.id">
+            {{ alternative.label }} · {{ alternative.occurred ? '本次已发生' : '本次未发生' }}
+          </li>
+        </ul>
+      </details>
+    </section>
     <ol>
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
         <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>
@@ -37,6 +55,14 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
 .growth-status { color: #fff; }
+.visit-summary { margin-top: 10px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px; }
+h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.summary-list { display: grid; gap: 2px; margin: 5px 0 0; padding-inline-start: 17px; }
+.summary-list li { padding-inline-start: 0; }
+.play-details { margin-top: 5px; font-size: 12px; line-height: 1.7; }
+.play-details summary { width: fit-content; color: #e4e7ec; cursor: pointer; }
+.play-details p { margin-top: 4px; }
+.play-details .summary-list { margin-top: 4px; }
 ol { display: grid; gap: 10px; margin: 12px 0; padding-inline-start: 22px; }
 li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7; }
 .milestone-title, .milestone-description { display: block; }
