@@ -10,6 +10,10 @@ import {
   buildTravelFootprintV5Insights,
   formatFootprintV5Summary,
 } from '@/lib/travel-footprint-v5'
+import {
+  buildTravelFootprintV6Insights,
+  formatFootprintV6Digest,
+} from '@/lib/travel-footprint-v6'
 
 const props = withDefaults(
   defineProps<{
@@ -129,10 +133,15 @@ const v5Insights = computed(() =>
   buildTravelFootprintV5Insights(props.trips, props.places, stats.value),
 )
 
+const v6Insights = computed(() =>
+  buildTravelFootprintV6Insights(props.trips, props.places, stats.value),
+)
+
 async function copyReport(): Promise<void> {
   const baseText = formatFootprintReportText(stats.value, coupleNames.value)
   const v5Text = formatFootprintV5Summary(v5Insights.value)
-  const text = `${baseText}\n✨ ${v5Text}`
+  const v6Text = formatFootprintV6Digest(v6Insights.value)
+  const text = `${baseText}\n✨ ${v5Text}\n🏅 ${v6Text}`
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -560,6 +569,31 @@ onBeforeUnmount(() => {
             <div class="tfs-v5-item">
               <span class="tfs-v5-label">图文丰富率</span>
               <strong class="tfs-v5-val">{{ v5Insights.memoryDensity.memoryRichnessRate }}%</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="tfs-panel tfs-v5-panel" aria-label="足迹徽章与双人共鸣">
+          <div class="tfs-panel-head">
+            <h4 class="tfs-panel-title">足迹徽章与双人共鸣</h4>
+            <span class="tfs-panel-hint">已解锁 {{ v6Insights.unlockedBadgeCount }}/{{ v6Insights.badges.length }}</span>
+          </div>
+          <div class="tfs-v5-grid">
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">偏爱季节</span>
+              <strong class="tfs-v5-val">{{ v6Insights.cadence.favoriteSeason ? v6Insights.cadence.favoriteSeason.label : '—' }}</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">活跃月份</span>
+              <strong class="tfs-v5-val">{{ v6Insights.cadence.activeMonthsCount }} 个月</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">共同城市</span>
+              <strong class="tfs-v5-val">{{ v6Insights.synergy.sharedCitiesCount }} 座</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">双人共鸣度</span>
+              <strong class="tfs-v5-val">{{ v6Insights.synergy.synergyRate }}%</strong>
             </div>
           </div>
         </section>

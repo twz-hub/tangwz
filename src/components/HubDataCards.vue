@@ -34,6 +34,11 @@ import {
   type HubLayoutPreset,
   type HubViewMode,
 } from '@/lib/hubDataCards'
+import {
+  computeHubQuickActionBadges,
+  evaluateHubFreshness,
+  formatAccessibleCardSummary,
+} from '@/lib/hub-components-v6'
 import { safeStorage } from '@/utils'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
@@ -164,6 +169,8 @@ const cardComparisonDeltas = computed(() =>
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
 const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
+const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
+const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
   computeHubMilestones(report.value, { anniversary: rawData.value.anniversary }),
 )
@@ -250,6 +257,9 @@ async function copyPulseJson() {
         <span class="hub-trend-pill">{{ crossTrend.summaryLabel }}</span>
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
+        </span>
+        <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
+          {{ freshnessOverview.label }}
         </span>
         <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
@@ -352,6 +362,7 @@ async function copyPulseJson() {
         class="glass hub-metric-card spotlight"
         :class="{ 'is-pinned': pinnedIds.includes(card.id) }"
         :data-tone="card.tone"
+        :aria-label="formatAccessibleCardSummary(card, { isPinned: pinnedIds.includes(card.id), actionCount: quickBadges.byCardId[card.id] })"
         @click="router.push(card.to)"
         @keydown.enter.prevent="router.push(card.to)"
         @keydown.space.prevent="router.push(card.to)"

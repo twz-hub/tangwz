@@ -976,3 +976,189 @@ export function importStickerWorkshopPackV5(
     return { ...base, usageLedger: currentLedger }
   }
 }
+
+// ============================================================================
+// Guestbook Stickers v6
+// ============================================================================
+
+export const PINNED_STICKERS_STORAGE_KEY = 'tangwz:gb-pinned-stickers-v6'
+
+export function togglePinnedSticker(
+  pinnedTokens: readonly string[],
+  token: string,
+  maxPinned = 4,
+): string[] {
+  const limit = Math.max(1, Math.floor(maxPinned))
+  const validExisting: string[] = []
+  const seen = new Set<string>()
+  for (const t of pinnedTokens) {
+    if (STICKER_MAP_V2.has(t) && !seen.has(t)) {
+      seen.add(t)
+      validExisting.push(t)
+    }
+  }
+
+  if (!STICKER_MAP_V2.has(token)) {
+    return validExisting.slice(0, limit)
+  }
+
+  if (seen.has(token)) {
+    return validExisting.filter((t) => t !== token).slice(0, limit)
+  }
+
+  return [token, ...validExisting].slice(0, limit)
+}
+
+export function mergeStickerTrayOrder(
+  pinnedTokens: readonly string[],
+  favoriteTokens: readonly string[],
+  recentTokens: readonly string[],
+): GuestbookStickerItem[] {
+  const ordered: GuestbookStickerItem[] = []
+  const seen = new Set<string>()
+
+  const pushToken = (token: string) => {
+    if (seen.has(token)) return
+    const item = STICKER_MAP_V2.get(token)
+    if (!item) return
+    seen.add(token)
+    ordered.push(item)
+  }
+
+  for (const t of pinnedTokens) pushToken(t)
+  for (const t of favoriteTokens) pushToken(t)
+  for (const t of recentTokens) pushToken(t)
+  for (const item of GUESTBOOK_STICKERS_V2) pushToken(item.token)
+
+  return ordered
+}
+
+export function buildStickerComboReaction(
+  tokens: readonly string[],
+  maxLength = 4,
+): { tokens: string[]; text: string; icons: string } {
+  const limit = Math.max(1, Math.floor(maxLength))
+  const picked: GuestbookStickerItem[] = []
+  for (const t of tokens) {
+    const item = STICKER_MAP_V2.get(t)
+    if (!item) continue
+    picked.push(item)
+    if (picked.length >= limit) break
+  }
+
+  return {
+    tokens: picked.map((s) => s.token),
+    text: picked.map((s) => s.token).join(' '),
+    icons: picked.map((s) => s.icon).join(''),
+  }
+}
+
+export interface ReactionCooldownResult {
+  allowed: boolean
+  remainingMs: number
+  nextAllowedAt: number
+}
+
+export function checkReactionCooldown(
+  lastReactionAtMs: number | null | undefined,
+  nowMs = Date.now(),
+  cooldownMs = 1500,
+): ReactionCooldownResult {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const safeCooldown = Math.max(0, Number.isFinite(cooldownMs) ? cooldownMs : 0)
+  if (
+    lastReactionAtMs == null ||
+    !Number.isFinite(lastReactionAtMs) ||
+    lastReactionAtMs < 0 ||
+    safeCooldown === 0
+  ) {
+    return {
+      allowed: true,
+      remainingMs: 0,
+      nextAllowedAt: safeNow,
+    }
+  }
+
+  const elapsed = safeNow - lastReactionAtMs
+  if (elapsed >= safeCooldown) {
+    return {
+      allowed: true,
+      remainingMs: 0,
+      nextAllowedAt: safeNow,
+    }
+  }
+
+  const remainingMs = Math.max(0, Math.ceil(safeCooldown - elapsed))
+  return {
+    allowed: false,
+    remainingMs,
+    nextAllowedAt: lastReactionAtMs + safeCooldown,
+  }
+}
+
+export interface TrendingStickerItem {
+  token: string
+  sticker: GuestbookStickerItem
+  count: number
+  share: number
+}
+
+export function computeTrendingStickers(
+  messages: ReadonlyArray<{ content?: string | null }>,
+  topN = 5,
+): TrendingStickerItem[] {
+  const limit = Math.max(1, Math.floor(topN))
+  const counts = new Map<string, number>()
+  let total = 0
+
+  for (const msg of messages) {
+    const content = typeof msg?.content === 'string' ? msg.content : ''
+    if (!content) continue
+    for (const part of parseGuestbookStickers(content)) {
+      if (part.type === 'sticker') {
+        counts.set(part.sticker.token, (counts.get(part.sticker.token) ?? 0) + 1)
+        total += 1
+      }
+    }
+  }
+
+  if (total === 0) return []
+
+  const items: TrendingStickerItem[] = []
+  for (const [token, count] of counts.entries()) {
+    const sticker = STICKER_MAP_V2.get(token)
+    if (!sticker) continue
+    items.push({
+      token,
+      sticker,
+      count,
+      share: Number((count / total).toFixed(4)),
+    })
+  }
+
+  items.sort((a, b) => b.count - a.count)
+  return items.slice(0, limit)
+}
+
+export type StickerAriaContext = 'picker' | 'message' | 'reaction'
+
+export function formatStickerAriaLabel(
+  stickerOrToken: GuestbookStickerItem | string,
+  context: StickerAriaContext = 'message',
+): string {
+  const item =
+    typeof stickerOrToken === 'string' ? STICKER_MAP_V2.get(stickerOrToken) : stickerOrToken
+
+  if (!item) {
+    const raw = typeof stickerOrToken === 'string' ? stickerOrToken.trim() : ''
+    return raw ? `表情 ${raw}` : '表情'
+  }
+
+  if (context === 'picker') {
+    return `插入表情 ${item.label} ${item.token}`
+  }
+  if (context === 'reaction') {
+    return `回应表情 ${item.label} ${item.token}`
+  }
+  return `${item.label} ${item.token}`
+}

@@ -39,3 +39,14 @@ export {
   type YearbookSearchRecoverySuggestion,
   type YearbookSearchResultGroup,
 } from './yearbook-search-v5.ts'
+
+export {
+  buildYearbookContextualSnippet,
+  rankYearbookSavedSearches,
+  summarizeYearbookSearchAnalytics,
+  validateYearbookSearchQuery,
+  type YearbookQueryIssueCode,
+  type YearbookQueryValidationIssue,
+  type YearbookQueryValidationResult,
+  type YearbookSearchAnalytics,
+} from './yearbook-search-v6.ts'

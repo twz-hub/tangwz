@@ -5,6 +5,7 @@ import {
   DEFAULT_YEARBOOK_SEARCH_PRESETS,
   extractYearbookActiveFilters,
   parseYearbookSearchQuery,
+  rankYearbookSavedSearches,
   recordYearbookSearchHistory,
   removeYearbookFilterToken,
   removeYearbookSavedSearch,
@@ -128,7 +129,7 @@ const allPresets = computed<YearbookSavedSearch[]>(() => {
   const custom = savedSearches.value
   const customIds = new Set(custom.map((c) => c.id))
   const defaults = DEFAULT_YEARBOOK_SEARCH_PRESETS.filter((d) => !customIds.has(d.id))
-  return [...custom, ...defaults]
+  return rankYearbookSavedSearches([...custom, ...defaults], searchHistory.value)
 })
 
 const pinnedPresets = computed<YearbookSavedSearch[]>(() =>
