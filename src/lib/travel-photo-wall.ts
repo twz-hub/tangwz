@@ -557,3 +557,207 @@ export function formatTravelPhotoWallMarkdown(
 
   return lines.join('\n').trim()
 }
+
+export interface TravelPhotoStorySlide {
+  index: number
+  total: number
+  photo: TravelWallPhotoItem
+  title: string
+  subtitle: string
+  caption: string
+  isFavorited: boolean
+}
+
+export function buildTravelPhotoStorySequence(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    order?: 'chronological' | 'reverse' | 'highlights'
+    limit?: number
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): TravelPhotoStorySlide[] {
+  if (!items.length) return []
+  const order = options.order ?? 'chronological'
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const isFav = (p: TravelWallPhotoItem) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id)
+
+  const sorted = [...items].sort((a, b) => {
+    if (order === 'highlights') {
+      const aFav = isFav(a) ? 1 : 0
+      const bFav = isFav(b) ? 1 : 0
+      if (aFav !== bFav) return bFav - aFav
+      const aCap = a.caption.trim() ? 1 : 0
+      const bCap = b.caption.trim() ? 1 : 0
+      if (aCap !== bCap) return bCap - aCap
+      return b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex
+    }
+    if (order === 'reverse') {
+      return b.visitedOn.localeCompare(a.visitedOn) || b.placeId - a.placeId || a.photoIndex - b.photoIndex
+    }
+    return a.visitedOn.localeCompare(b.visitedOn) || a.placeId - b.placeId || a.photoIndex - b.photoIndex
+  })
+
+  const maxCount = options.limit && options.limit > 0 ? Math.min(options.limit, sorted.length) : sorted.length
+  const sliced = sorted.slice(0, maxCount)
+  const total = sliced.length
+
+  return sliced.map((photo, index) => ({
+    index,
+    total,
+    photo,
+    title: `${photo.city} · ${photo.placeName}`,
+    subtitle: `${photo.visitedOn} · ${TRAVEL_SEASON_LABELS[photo.season ?? inferPhotoSeason(photo.visitedOn)]}`,
+    caption: photo.caption || photo.noteExcerpt || '旅途瞬间',
+    isFavorited: isFav(photo),
+  }))
+}
+
+export interface TravelPhotoJourneyLeg {
+  fromCity: string
+  toCity: string
+  startDate: string
+  endDate: string
+  photoCount: number
+  placeCount: number
+}
+
+export interface TravelPhotoJourneySummary {
+  visitedCities: string[]
+  legs: TravelPhotoJourneyLeg[]
+  totalTransitions: number
+  dateSpan: { start: string; end: string }
+  longestStayCity: string | null
+}
+
+export function summarizeTravelPhotoJourneys(
+  items: readonly TravelWallPhotoItem[],
+): TravelPhotoJourneySummary {
+  if (!items.length) {
+    return {
+      visitedCities: [],
+      legs: [],
+      totalTransitions: 0,
+      dateSpan: { start: '', end: '' },
+      longestStayCity: null,
+    }
+  }
+
+  const chronological = [...items].sort(
+    (a, b) => a.visitedOn.localeCompare(b.visitedOn) || a.placeId - b.placeId || a.photoIndex - b.photoIndex,
+  )
+
+  const visitedCities: string[] = []
+  const cityCounts = new Map<string, number>()
+  const legs: TravelPhotoJourneyLeg[] = []
+
+  let prevCity = ''
+  let prevDate = ''
+  let prevPlaceIds = new Set<number>()
+  let prevPhotoCount = 0
+
+  for (const item of chronological) {
+    const city = item.city || '未知城市'
+    cityCounts.set(city, (cityCounts.get(city) ?? 0) + 1)
+
+    if (!visitedCities.includes(city)) {
+      visitedCities.push(city)
+    }
+
+    if (!prevCity) {
+      prevCity = city
+      prevDate = item.visitedOn
+      prevPlaceIds = new Set([item.placeId])
+      prevPhotoCount = 1
+      continue
+    }
+
+    if (city === prevCity) {
+      prevPlaceIds.add(item.placeId)
+      prevPhotoCount += 1
+      prevDate = item.visitedOn || prevDate
+    } else {
+      legs.push({
+        fromCity: prevCity,
+        toCity: city,
+        startDate: prevDate,
+        endDate: item.visitedOn,
+        photoCount: prevPhotoCount,
+        placeCount: prevPlaceIds.size,
+      })
+      prevCity = city
+      prevDate = item.visitedOn
+      prevPlaceIds = new Set([item.placeId])
+      prevPhotoCount = 1
+    }
+  }
+
+  let longestStayCity: string | null = null
+  let maxPhotos = -1
+  for (const [city, count] of cityCounts.entries()) {
+    if (count > maxPhotos) {
+      maxPhotos = count
+      longestStayCity = city
+    }
+  }
+
+  const start = chronological[0]?.visitedOn ?? ''
+  const end = chronological[chronological.length - 1]?.visitedOn ?? start
+
+  return {
+    visitedCities,
+    legs,
+    totalTransitions: legs.length,
+    dateSpan: { start, end },
+    longestStayCity,
+  }
+}
+
+export function applyBatchCaptionAndTags(
+  items: readonly TravelWallPhotoItem[],
+  targetKeys: ReadonlySet<string> | readonly string[],
+  options: {
+    captionPrefix?: string
+    captionSuffix?: string
+    addTags?: readonly string[]
+  } = {},
+): TravelWallPhotoItem[] {
+  const keySet = targetKeys instanceof Set ? targetKeys : new Set(targetKeys)
+  const prefix = (options.captionPrefix || '').trim()
+  const suffix = (options.captionSuffix || '').trim()
+  const cleanNewTags = (options.addTags ?? [])
+    .map((t) => t.trim().replace(/^#+/, ''))
+    .filter(Boolean)
+
+  return items.map((item) => {
+    const uKey = makePhotoUniqueKey(item)
+    if (!keySet.has(uKey) && !keySet.has(item.id)) return item
+
+    let nextCaption = item.caption
+    if (prefix) {
+      nextCaption = nextCaption ? `${prefix} ${nextCaption}` : prefix
+    }
+    if (suffix) {
+      nextCaption = nextCaption ? `${nextCaption} ${suffix}` : suffix
+    }
+
+    const mergedTags = [...(item.tags ?? [])]
+    const seen = new Set(mergedTags.map((t) => t.toLowerCase()))
+    for (const tag of cleanNewTags) {
+      const lower = tag.toLowerCase()
+      if (!seen.has(lower)) {
+        seen.add(lower)
+        mergedTags.push(tag)
+      }
+    }
+
+    return {
+      ...item,
+      caption: nextCaption,
+      tags: mergedTags,
+    }
+  })
+}

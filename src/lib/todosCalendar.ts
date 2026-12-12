@@ -543,3 +543,109 @@ export function exportMonthAgendaMarkdown(
 
   return lines.join('\n').trim()
 }
+
+// --- Todos 日历三期 (Todos Calendar v3) ---
+
+export interface CalendarStreakSummary {
+  longestActiveStreak: number
+  currentActiveStreak: number
+  heatmapIntensityDistribution: Record<CalendarWorkloadLevel, number>
+  totalCompletedActions: number
+}
+
+export interface FocusDaySummary {
+  dateKey: string
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  highPriorityCount: number
+  completionRatePct: number
+  workloadLevel: CalendarWorkloadLevel
+  recommendedAction: string
+}
+
+/**
+ * 三期新增：统计当月连续打卡/完成天数（Streak）与热力强度分布。
+ */
+export function computeCalendarStreakSummary(
+  monthModel: CalendarMonthModel,
+): CalendarStreakSummary {
+  const dist: Record<CalendarWorkloadLevel, number> = {
+    idle: 0,
+    light: 0,
+    moderate: 0,
+    heavy: 0,
+    overload: 0,
+  }
+
+  let longest = 0
+  let running = 0
+  let current = 0
+
+  const monthCells = monthModel.cells.filter((c) => c.inCurrentMonth)
+  for (const cell of monthCells) {
+    const level = cell.workloadLevel ?? computeDayWorkload(cell).level
+    dist[level] += 1
+
+    const isActive = cell.doneCount > 0 || cell.habitCheckins.length > 0
+    if (isActive) {
+      running += 1
+      if (running > longest) longest = running
+      current = running
+    } else {
+      running = 0
+    }
+  }
+
+  return {
+    longestActiveStreak: longest,
+    currentActiveStreak: current,
+    heatmapIntensityDistribution: dist,
+    totalCompletedActions: monthModel.summary.doneInMonth + monthModel.summary.habitCheckinTotal,
+  }
+}
+
+/**
+ * 三期新增：构建聚焦日（选中日期）的完成率、负荷等级与行动建议摘要。
+ */
+export function buildFocusDaySummary(cell: CalendarDayCell | null): FocusDaySummary {
+  if (!cell) {
+    return {
+      dateKey: '',
+      pendingCount: 0,
+      doneCount: 0,
+      overdueCount: 0,
+      highPriorityCount: 0,
+      completionRatePct: 0,
+      workloadLevel: 'idle',
+      recommendedAction: '请选择日期查看日程',
+    }
+  }
+
+  const total = cell.pendingCount + cell.doneCount
+  const completionRatePct = total > 0 ? Math.round((cell.doneCount / total) * 100) : 0
+  const workloadLevel = cell.workloadLevel ?? computeDayWorkload(cell).level
+
+  let recommendedAction = '节奏适中，按序推进即可'
+  if (total === 0 && cell.habitCheckins.length === 0) {
+    recommendedAction = '今日暂无排期，可轻松安排或打卡'
+  } else if (cell.pendingCount === 0 && total > 0) {
+    recommendedAction = '当日待办已全部完成'
+  } else if (cell.overdueCount > 0) {
+    recommendedAction = '存在逾期事项，建议优先处理或顺延'
+  } else if (cell.highPriorityCount > 0 || workloadLevel === 'heavy' || workloadLevel === 'overload') {
+    recommendedAction = '待办较集中，建议优先完成紧急事项'
+  }
+
+  return {
+    dateKey: cell.dateKey,
+    pendingCount: cell.pendingCount,
+    doneCount: cell.doneCount,
+    overdueCount: cell.overdueCount,
+    highPriorityCount: cell.highPriorityCount,
+    completionRatePct,
+    workloadLevel,
+    recommendedAction,
+  }
+}
+

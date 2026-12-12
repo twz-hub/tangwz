@@ -3,8 +3,10 @@ import { computed, ref, watch } from 'vue'
 import type { CoupleTodo } from '@/lib/api'
 import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
 import {
+  buildFocusDaySummary,
   buildTodosCalendarMonth,
   buildTodosCalendarWeek,
+  computeCalendarStreakSummary,
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
   getDayAgenda,
@@ -73,6 +75,10 @@ const weekModel = computed(() =>
   buildTodosCalendarWeek(monthModel.value, selectedDateKey.value),
 )
 
+const streakSummary = computed(() =>
+  computeCalendarStreakSummary(monthModel.value),
+)
+
 const visibleGridCells = computed<CalendarDayCell[]>(() =>
   calendarMode.value === 'week' ? weekModel.value.days : monthModel.value.cells,
 )
@@ -107,6 +113,10 @@ const selectedDayCell = computed<CalendarDayCell | null>(() => {
     null
   )
 })
+
+const focusDaySummary = computed(() =>
+  buildFocusDaySummary(selectedDayCell.value),
+)
 
 const unscheduledTodos = computed(() => {
   return props.todos.filter((todo) => {
@@ -381,6 +391,12 @@ function priorityLabel(p: TodoPriority): string {
       </span>
       <span class="cal-stat-chip glass-chip">
         习惯打卡 <b>{{ monthModel.summary.habitCheckinTotal }}</b> 次
+      </span>
+      <span v-if="streakSummary.longestActiveStreak > 0" class="cal-stat-chip glass-chip">
+        最长连胜 <b>{{ streakSummary.longestActiveStreak }}</b> 天
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        {{ focusDaySummary.recommendedAction }}
       </span>
       <span v-if="calendarMode === 'week'" class="cal-stat-chip glass-chip">
         本周空闲日 <b>{{ weekModel.freeDays.length }}</b> 天

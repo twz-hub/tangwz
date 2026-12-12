@@ -6,9 +6,14 @@ import {
   analyzeThreadConversation,
   buildGuestbookThreadTree,
   buildThreadMarkdownTranscript,
+  collapseAllDeepBranches,
+  expandAllBranches,
   extractReplyTargetContext,
   flattenThreadReplies,
+  formatQuoteReplySnippet,
   summarizeGuestbookThread,
+  summarizeThreadParticipants,
+  toggleBranchId,
   type ThreadSortMode,
 } from '@/lib/guestbook-replies'
 
@@ -104,6 +109,12 @@ const threadAnalytics = computed(() =>
   analyzeThreadConversation(combinedMessages.value, props.rootMessage.id),
 )
 
+const participantStats = computed(() =>
+  summarizeThreadParticipants(combinedMessages.value, props.rootMessage.id),
+)
+
+const hasCollapsedBranches = computed(() => collapsedBranchIds.value.size > 0)
+
 const threadTree = computed(() =>
   buildGuestbookThreadTree(combinedMessages.value, props.rootMessage.id),
 )
@@ -183,13 +194,28 @@ async function copyThreadTranscript(): Promise<void> {
 }
 
 function toggleBranchCollapse(id: number): void {
-  const next = new Set(collapsedBranchIds.value)
-  if (next.has(id)) {
-    next.delete(id)
-  } else {
-    next.add(id)
+  collapsedBranchIds.value = toggleBranchId(collapsedBranchIds.value, id)
+}
+
+function collapseDeepBranches(): void {
+  collapsedBranchIds.value = collapseAllDeepBranches(threadTree.value, 1)
+}
+
+function expandAllThreadBranches(): void {
+  collapsedBranchIds.value = expandAllBranches()
+}
+
+async function copyQuoteSnippet(msg: GuestbookMessage): Promise<void> {
+  const snippet = formatQuoteReplySnippet(msg)
+  try {
+    await navigator.clipboard?.writeText(snippet)
+    copyTranscriptHint.value = '已复制引用'
+    setTimeout(() => {
+      copyTranscriptHint.value = ''
+    }, 1800)
+  } catch {
+    copyTranscriptHint.value = '复制失败'
   }
-  collapsedBranchIds.value = next
 }
 
 function toggleAuthorFilter(name: string): void {
@@ -279,6 +305,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           ★ 书签楼层
         </button>
         <button
+          v-if="threadSummary.hasSubThreads"
+          type="button"
+          class="gb-ctrl-chip"
+          :class="{ 'is-active': hasCollapsedBranches }"
+          @click="hasCollapsedBranches ? expandAllThreadBranches() : collapseDeepBranches()"
+        >
+          {{ hasCollapsedBranches ? '全部展开' : '折叠深层' }}
+        </button>
+        <button
           type="button"
           class="gb-ctrl-chip"
           @click="copyThreadTranscript"
@@ -290,19 +325,19 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 
     <!-- 参与者胶囊筛选与楼内检索栏 -->
     <div v-if="threadSummary.totalReplies >= 2" class="gb-participants-bar" role="group" aria-label="按本楼层参与者与关键词筛选">
-      <template v-if="threadSummary.participants.length > 1">
+      <template v-if="participantStats.length > 1">
         <span class="gb-bar-label">参与者：</span>
         <button
-          v-for="name in threadSummary.participants"
-          :key="name"
+          v-for="p in participantStats"
+          :key="p.nickname"
           type="button"
           class="gb-participant-chip"
-          :class="{ 'is-active': selectedAuthor === name }"
-          :aria-pressed="selectedAuthor === name"
-          @click="toggleAuthorFilter(name)"
+          :class="{ 'is-active': selectedAuthor === p.nickname }"
+          :aria-pressed="selectedAuthor === p.nickname"
+          @click="toggleAuthorFilter(p.nickname)"
         >
-          <span>{{ name }}</span>
-          <span v-if="name === rootAuthor" class="gb-op-tag">楼主</span>
+          <span>{{ p.nickname }} ({{ p.replyCount }})</span>
+          <span v-if="p.isOp" class="gb-op-tag">楼主</span>
         </button>
       </template>
 
@@ -441,6 +476,9 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             </span>
             <template v-else>{{ part.value }}</template>
           </template>
+          <button type="button" class="gb-unfold-link" @click="copyQuoteSnippet(node.message)">
+            引用
+          </button>
         </p>
 
         <!-- 子分支已折叠提示条 -->

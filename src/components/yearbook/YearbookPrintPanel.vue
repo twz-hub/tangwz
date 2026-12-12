@@ -7,6 +7,8 @@ import {
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
   type YearbookColorMode,
+  type YearbookColumnLayout,
+  type YearbookCoverStyle,
   type YearbookFontScale,
   type YearbookMarginPreset,
   type YearbookPaperSize,
@@ -61,7 +63,7 @@ watch(
   { immediate: true },
 )
 
-function applyPreset(preset: 'classic' | 'booklet' | 'eco'): void {
+function applyPreset(preset: 'classic' | 'booklet' | 'eco' | 'magazine'): void {
   if (preset === 'classic') {
     config.value = { ...DEFAULT_YEARBOOK_PRINT_CONFIG }
   } else if (preset === 'booklet') {
@@ -73,7 +75,22 @@ function applyPreset(preset: 'classic' | 'booklet' | 'eco'): void {
       fontScale: 'sm',
       colorMode: 'warm',
       photoLayout: 'single-large',
+      coverStyle: 'minimal',
+      columnLayout: 'single',
       pageBreakPerMemory: true,
+    }
+  } else if (preset === 'magazine') {
+    config.value = {
+      ...config.value,
+      paperSize: 'A4',
+      orientation: 'portrait',
+      marginPreset: 'compact',
+      fontScale: 'sm',
+      colorMode: 'warm',
+      photoLayout: 'grid-2',
+      coverStyle: 'editorial',
+      columnLayout: 'two-column',
+      pageBreakPerMemory: false,
     }
   } else {
     config.value = {
@@ -84,6 +101,8 @@ function applyPreset(preset: 'classic' | 'booklet' | 'eco'): void {
       fontScale: 'md',
       colorMode: 'ink-saving',
       photoLayout: 'grid-2',
+      coverStyle: 'minimal',
+      columnLayout: 'single',
       pageBreakPerMemory: false,
     }
   }
@@ -136,17 +155,27 @@ const PHOTO_LAYOUTS: Array<{ key: YearbookPhotoLayout; label: string }> = [
   { key: 'single-large', label: '单栏大图' },
   { key: 'text-only', label: '纯文字版' },
 ]
+const COVER_STYLES: Array<{ key: YearbookCoverStyle; label: string }> = [
+  { key: 'classic-frame', label: '经典框线' },
+  { key: 'minimal', label: '极简留白' },
+  { key: 'editorial', label: '杂志刊头' },
+]
+const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
+  { key: 'single', label: '单栏典藏' },
+  { key: 'two-column', label: '双栏杂志' },
+]
 </script>
 
 <template>
-  <section class="ybp-panel glass" aria-label="年鉴打印二期工作台">
+  <section class="ybp-panel glass" aria-label="年鉴打印三期工作台">
     <header class="ybp-head">
       <div>
-        <span class="ybp-kicker">PRINT STUDIO V2 · 印前装帧与版式</span>
+        <span class="ybp-kicker">PRINT STUDIO V3 · 印前装帧与版式</span>
         <h4>年鉴打印工作台</h4>
       </div>
       <div class="ybp-presets" role="group" aria-label="快速装帧预设">
         <button type="button" class="ybp-chip" @click="applyPreset('classic')">A4 典藏册</button>
+        <button type="button" class="ybp-chip" @click="applyPreset('magazine')">双栏杂志刊</button>
         <button type="button" class="ybp-chip" @click="applyPreset('booklet')">A5 随身手账</button>
         <button type="button" class="ybp-chip" @click="applyPreset('eco')">省墨环保稿</button>
       </div>
@@ -215,6 +244,20 @@ const PHOTO_LAYOUTS: Array<{ key: YearbookPhotoLayout; label: string }> = [
           <option v-for="p in PHOTO_LAYOUTS" :key="p.key" :value="p.key">{{ p.label }}</option>
         </select>
       </label>
+
+      <label class="ybp-field">
+        <span>封面风格</span>
+        <select v-model="config.coverStyle" aria-label="封面风格">
+          <option v-for="cs in COVER_STYLES" :key="cs.key" :value="cs.key">{{ cs.label }}</option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>正文栏式</span>
+        <select v-model="config.columnLayout" aria-label="正文栏式">
+          <option v-for="cl in COLUMN_LAYOUTS" :key="cl.key" :value="cl.key">{{ cl.label }}</option>
+        </select>
+      </label>
     </div>
 
     <!-- 装帧开关与题记 -->
@@ -234,6 +277,10 @@ const PHOTO_LAYOUTS: Array<{ key: YearbookPhotoLayout; label: string }> = [
       <label class="ybp-check">
         <input v-model="config.includeSignatureLine" type="checkbox" />
         <span>尾页双人签章栏</span>
+      </label>
+      <label class="ybp-check">
+        <input v-model="config.includeBleedMarks" type="checkbox" />
+        <span>裁切出血参考线</span>
       </label>
       <input
         v-model="config.headerFooterNote"

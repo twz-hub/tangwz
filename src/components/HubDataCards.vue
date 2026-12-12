@@ -11,22 +11,28 @@ import { blogConfig, coupleConfig } from '@/config'
 import {
   buildCardSparklinePoints,
   buildHubDataSummary,
+  computeHubMilestones,
   computeSiteVitalityIndex,
+  exportHubDataJson,
   filterAndSortHubCards,
   formatHubDataMarkdown,
   togglePinnedHubCard,
   type HubCardCategory,
   type HubDataSnapshotInput,
+  type HubViewMode,
 } from '@/lib/hubDataCards'
 import { safeStorage } from '@/utils'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
+const VIEW_MODE_STORAGE_KEY = 'tangwz:hub-view-mode'
 
 const router = useRouter()
 const loading = ref(true)
 const activeCategory = ref<HubCardCategory>('all')
 const pinnedIds = ref<string[]>([])
+const viewMode = ref<HubViewMode>('detailed')
 const copiedMd = ref(false)
+const copiedJson = ref(false)
 
 const categories: Array<{ id: HubCardCategory; label: string }> = [
   { id: 'all', label: '全部' },
@@ -78,17 +84,29 @@ async function loadSnapshot() {
 
 onMounted(() => {
   pinnedIds.value = loadPinnedCards()
+  const savedMode = safeStorage.get(VIEW_MODE_STORAGE_KEY)
+  if (savedMode === 'compact' || savedMode === 'detailed') {
+    viewMode.value = savedMode
+  }
   void loadSnapshot()
 })
 
 const report = computed(() => buildHubDataSummary(rawData.value))
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
+const milestones = computed(() =>
+  computeHubMilestones(report.value, { anniversary: rawData.value.anniversary }),
+)
 const visibleCards = computed(() =>
   filterAndSortHubCards(report.value.cards, {
     category: activeCategory.value,
     pinnedIds: pinnedIds.value,
   }),
 )
+
+function toggleViewMode() {
+  viewMode.value = viewMode.value === 'detailed' ? 'compact' : 'detailed'
+  safeStorage.set(VIEW_MODE_STORAGE_KEY, viewMode.value)
+}
 
 async function copyPulseMarkdown() {
   try {
@@ -97,6 +115,19 @@ async function copyPulseMarkdown() {
     copiedMd.value = true
     setTimeout(() => {
       copiedMd.value = false
+    }, 1800)
+  } catch {
+    // ignore clipboard errors
+  }
+}
+
+async function copyPulseJson() {
+  try {
+    const json = exportHubDataJson(report.value, { milestones: milestones.value })
+    await navigator.clipboard.writeText(json)
+    copiedJson.value = true
+    setTimeout(() => {
+      copiedJson.value = false
     }, 1800)
   } catch {
     // ignore clipboard errors
@@ -132,9 +163,23 @@ async function copyPulseMarkdown() {
         <button
           type="button"
           class="glass-chip hub-refresh-btn"
+          @click="toggleViewMode"
+        >
+          {{ viewMode === 'compact' ? '详尽' : '紧凑' }}
+        </button>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
           @click="copyPulseMarkdown"
         >
           {{ copiedMd ? '已复制摘要' : '复制摘要' }}
+        </button>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          @click="copyPulseJson"
+        >
+          {{ copiedJson ? '已导出 JSON' : '导出 JSON' }}
         </button>
         <button
           type="button"
@@ -147,7 +192,17 @@ async function copyPulseMarkdown() {
       </div>
     </div>
 
-    <div class="hub-data-grid">
+    <div v-if="milestones.length > 0" class="hub-milestones" aria-label="近期里程碑倒计时">
+      <div v-for="m in milestones" :key="m.id" class="hub-milestone-chip">
+        <span class="ms-label">{{ m.label }}</span>
+        <span class="ms-rem">还剩 {{ m.remainingDays }} 天</span>
+        <span class="ms-bar" aria-hidden="true">
+          <span class="ms-fill" :style="{ width: `${m.progressPct}%` }" />
+        </span>
+      </div>
+    </div>
+
+    <div class="hub-data-grid" :class="{ 'is-compact': viewMode === 'compact' }">
       <div
         v-for="card in visibleCards"
         :key="card.id"
@@ -179,7 +234,7 @@ async function copyPulseMarkdown() {
         <div class="metric-value-row">
           <span class="metric-value">{{ card.value }}</span>
           <svg
-            v-if="card.sparkline"
+            v-if="card.sparkline && viewMode === 'detailed'"
             class="metric-spark"
             viewBox="0 0 56 18"
             width="56"
@@ -196,7 +251,7 @@ async function copyPulseMarkdown() {
             />
           </svg>
         </div>
-        <div class="metric-foot">
+        <div v-if="viewMode === 'detailed'" class="metric-foot">
           <span class="metric-sub">{{ card.subtext }}</span>
           <span v-if="card.trendDelta" class="metric-delta">{{ card.trendDelta }}</span>
         </div>
@@ -248,6 +303,52 @@ async function copyPulseMarkdown() {
   font-weight: 700;
   letter-spacing: 0.08em;
   color: rgba(255, 255, 255, 0.88);
+}
+
+.hub-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.hub-milestone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ms-rem {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.ms-bar {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.ms-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1, #ec4899);
+}
+
+.hub-data-grid.is-compact {
+  gap: 8px;
+}
+
+.hub-data-grid.is-compact .hub-metric-card {
+  padding: 10px 12px;
 }
 
 .hub-vitality-badge {

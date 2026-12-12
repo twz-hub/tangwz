@@ -720,3 +720,112 @@ export function applyGuestbookFilters(
   }
   return sortOrder === 'newest' ? base : [...base].reverse()
 }
+
+// --- 留言楼中楼四期 (Guestbook Nested v4) ---
+
+export interface ThreadParticipantStat {
+  nickname: string
+  replyCount: number
+  isOp: boolean
+  firstReplyAt: number
+  lastReplyAt: number
+}
+
+/**
+ * 收集深度 >= minDepth 且拥有子回复的分支节点 ID，用于一键折叠深层分支。
+ */
+export function collapseAllDeepBranches(
+  tree: readonly GuestbookReplyMeta[],
+  minDepth = 1,
+): Set<number> {
+  const collapsed = new Set<number>()
+  function walk(nodes: readonly GuestbookReplyMeta[]): void {
+    for (const node of nodes) {
+      if (node.children.length > 0 && node.depth >= minDepth) {
+        collapsed.add(node.message.id)
+      }
+      if (node.children.length > 0) {
+        walk(node.children)
+      }
+    }
+  }
+  walk(tree)
+  return collapsed
+}
+
+/**
+ * 返回空集合以展开全部分支。
+ */
+export function expandAllBranches(): Set<number> {
+  return new Set<number>()
+}
+
+/**
+ * 切换单个分支节点的折叠状态，返回新的 Set。
+ */
+export function toggleBranchId(current: ReadonlySet<number>, targetId: number): Set<number> {
+  const next = new Set(current)
+  if (next.has(targetId)) {
+    next.delete(targetId)
+  } else {
+    next.add(targetId)
+  }
+  return next
+}
+
+/**
+ * 格式化 @提及 前缀。
+ */
+export function formatMentionPrefix(nickname: string | undefined | null): string {
+  return `@${normalizeNickname(nickname)} `
+}
+
+/**
+ * 格式化引用回复片段，如 `@Tangwz 「谢谢夸奖…」`。
+ */
+export function formatQuoteReplySnippet(
+  message: Pick<GuestbookMessage, 'nickname' | 'content'>,
+  maxLen = 28,
+): string {
+  const name = normalizeNickname(message.nickname)
+  const excerpt = buildContentExcerpt(message.content, maxLen)
+  return excerpt ? `@${name} 「${excerpt}」` : `@${name}`
+}
+
+/**
+ * 统计指定楼中楼主题下的参与者分布（按回复数降序、首次回复时间升序）。
+ */
+export function summarizeThreadParticipants(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadParticipantStat[] {
+  const { byId, resolveRootId } = resolveThreadStructure(messages)
+  const rootMsg = byId.get(rootId)
+  const rootAuthor = rootMsg ? normalizeNickname(rootMsg.nickname) : null
+  const statsMap = new Map<string, ThreadParticipantStat>()
+
+  for (const msg of messages) {
+    if (msg.id === rootId) continue
+    if (resolveRootId(msg) !== rootId) continue
+    const nickname = normalizeNickname(msg.nickname)
+    const existing = statsMap.get(nickname)
+    if (existing) {
+      existing.replyCount += 1
+      if (msg.created_at < existing.firstReplyAt) existing.firstReplyAt = msg.created_at
+      if (msg.created_at > existing.lastReplyAt) existing.lastReplyAt = msg.created_at
+    } else {
+      statsMap.set(nickname, {
+        nickname,
+        replyCount: 1,
+        isOp: rootAuthor !== null && nickname === rootAuthor,
+        firstReplyAt: msg.created_at,
+        lastReplyAt: msg.created_at,
+      })
+    }
+  }
+
+  return Array.from(statsMap.values()).sort(
+    (a, b) => b.replyCount - a.replyCount || a.firstReplyAt - b.firstReplyAt,
+  )
+}
+

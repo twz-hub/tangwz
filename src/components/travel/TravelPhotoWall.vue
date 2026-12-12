@@ -4,12 +4,14 @@ import { getPlace, type Place, type PlaceSummary } from '@/lib/couple-travel'
 import { safeStorage } from '@/utils'
 import {
   buildTravelPhotoCollections,
+  buildTravelPhotoStorySequence,
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
   filterTravelWallPhotos,
   formatTravelPhotoWallMarkdown,
   groupWallPhotosByCity,
   makePhotoUniqueKey,
+  summarizeTravelPhotoJourneys,
   summarizeTravelPhotoWall,
   toggleFavoritePhotoId,
   TRAVEL_SEASON_LABELS,
@@ -165,6 +167,96 @@ const timelineNodes = computed(() =>
   computeTravelPhotoTimeline(filteredPhotos.value, sortMode.value === 'oldest' ? 'asc' : 'desc'),
 )
 
+const journeySummary = computed(() =>
+  summarizeTravelPhotoJourneys(filteredPhotos.value),
+)
+
+const storyOpen = ref(false)
+const storyIndex = ref(0)
+const storyAutoPlay = ref(false)
+let storyTimer: ReturnType<typeof setInterval> | undefined
+
+const storySlides = computed(() =>
+  buildTravelPhotoStorySequence(filteredPhotos.value, {
+    order: sortMode.value === 'oldest' ? 'chronological' : 'reverse',
+    favoritedIds: favoritedSet.value,
+  }),
+)
+
+const currentStorySlide = computed(() => {
+  const list = storySlides.value
+  if (!list.length) return null
+  const idx = Math.max(0, Math.min(storyIndex.value, list.length - 1))
+  return list[idx] ?? null
+})
+
+function stopStoryTimer(): void {
+  if (storyTimer) {
+    clearInterval(storyTimer)
+    storyTimer = undefined
+  }
+}
+
+function toggleStoryPlayer(): void {
+  if (storyOpen.value) {
+    storyOpen.value = false
+    storyAutoPlay.value = false
+    stopStoryTimer()
+  } else if (storySlides.value.length > 0) {
+    storyIndex.value = 0
+    storyOpen.value = true
+  }
+}
+
+function stepStory(delta: number): void {
+  const total = storySlides.value.length
+  if (!total) return
+  storyIndex.value = (storyIndex.value + delta + total) % total
+}
+
+function toggleStoryAutoPlay(): void {
+  storyAutoPlay.value = !storyAutoPlay.value
+  stopStoryTimer()
+  if (storyAutoPlay.value && storySlides.value.length > 1) {
+    storyTimer = setInterval(() => {
+      if (alive && storyOpen.value) stepStory(1)
+    }, 3600)
+  }
+}
+
+function handleStoryKeydown(event: KeyboardEvent): void {
+  if (!storyOpen.value) return
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    stepStory(-1)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    stepStory(1)
+  } else if (event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    toggleStoryAutoPlay()
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    storyIndex.value = 0
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    storyIndex.value = Math.max(0, storySlides.value.length - 1)
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    toggleStoryPlayer()
+  }
+}
+
+watch(storySlides, (list) => {
+  if (!list.length) {
+    storyOpen.value = false
+    storyAutoPlay.value = false
+    stopStoryTimer()
+  } else if (storyIndex.value >= list.length) {
+    storyIndex.value = 0
+  }
+})
+
 const hasActiveFilter = computed(
   () =>
     yearFilter.value !== 'all' ||
@@ -258,6 +350,7 @@ function handlePlaceClick(placeId: number): void {
 
 onBeforeUnmount(() => {
   alive = false
+  stopStoryTimer()
   batchController?.abort()
 })
 </script>
@@ -286,6 +379,15 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="tpw-header-actions">
+        <button
+          v-if="filteredPhotos.length > 0"
+          type="button"
+          class="tpw-action-btn glass-chip"
+          :aria-pressed="storyOpen"
+          @click="toggleStoryPlayer"
+        >
+          {{ storyOpen ? '关闭故事' : '播放故事' }}
+        </button>
         <button
           v-if="filteredPhotos.length > 0"
           type="button"
@@ -324,6 +426,52 @@ onBeforeUnmount(() => {
       <p v-if="loadError" class="tpw-error" role="alert">
         <span>{{ loadError }}</span>
         <button type="button" class="tpw-link" :disabled="loadingBatch" @click="loadWallPhotos">重试</button>
+      </p>
+
+      <!-- 四期新增：故事幻灯片播放器（支持键盘左右/空格/Esc） -->
+      <section
+        v-if="storyOpen && currentStorySlide"
+        class="tpw-story-player glass-chip"
+        tabindex="0"
+        role="region"
+        aria-label="旅行故事幻灯片"
+        @keydown="handleStoryKeydown"
+      >
+        <img
+          :src="currentStorySlide.photo.dataUrl"
+          :alt="currentStorySlide.caption"
+          class="tpw-story-img"
+          @click="handlePhotoClick(currentStorySlide.photo)"
+        />
+        <div class="tpw-story-meta">
+          <div class="tpw-meta-line">
+            <strong>{{ currentStorySlide.title }}</strong>
+            <span class="tpw-badge">{{ currentStorySlide.index + 1 }} / {{ currentStorySlide.total }}</span>
+          </div>
+          <p class="tpw-sub">{{ currentStorySlide.subtitle }}</p>
+          <p class="tpw-text">{{ currentStorySlide.caption }}</p>
+          <div class="tpw-header-actions">
+            <button type="button" class="tpw-pill" aria-label="上一张故事照片" @click="stepStory(-1)">上一张</button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': storyAutoPlay }"
+              :aria-pressed="storyAutoPlay"
+              @click="toggleStoryAutoPlay"
+            >
+              {{ storyAutoPlay ? '暂停连播' : '自动连播' }}
+            </button>
+            <button type="button" class="tpw-pill" aria-label="下一张故事照片" @click="stepStory(1)">下一张</button>
+            <button type="button" class="tpw-link" aria-label="关闭故事播放" @click="toggleStoryPlayer">退出</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 四期新增：城市足迹路线摘要 -->
+      <p v-if="journeySummary.visitedCities.length > 1" class="tpw-journey-strip" aria-label="城市足迹路线">
+        <span>足迹路线：{{ journeySummary.visitedCities.join(' → ') }}</span>
+        <span>· 共 {{ journeySummary.totalTransitions }} 次跨城</span>
+        <span v-if="journeySummary.longestStayCity">· 常驻 {{ journeySummary.longestStayCity }}</span>
       </p>
 
       <!-- 三期新增：智能主题故事影集栏 -->
@@ -793,5 +941,18 @@ onBeforeUnmount(() => {
 .tpw-placeholder-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tpw-placeholder-chip { padding: 6px 12px; display: inline-flex; align-items: center; gap: 8px; font-size: 0.78rem; cursor: pointer; }
 .tpw-placeholder-chip span { color: var(--text-dim); }
+.tpw-story-player {
+  display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 12px;
+  padding: 12px; border-radius: 14px; align-items: center;
+}
+.tpw-story-img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
+.tpw-story-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tpw-journey-strip {
+  margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 0.76rem; color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03); display: flex; flex-wrap: wrap; gap: 6px;
+}
+.tpw-card :is(button, select, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-pink, #f472b6); outline-offset: 2px;
+}
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

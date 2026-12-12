@@ -47,6 +47,18 @@ export interface SiteVitalityIndex {
   label: string
 }
 
+export type HubViewMode = 'detailed' | 'compact'
+
+export interface HubMilestoneItem {
+  id: string
+  label: string
+  targetValue: number
+  currentValue: number
+  remainingDays: number
+  progressPct: number
+  kind: 'together' | 'running' | 'anniversary'
+}
+
 function calcDaysSince(isoDate: string | undefined, nowMs: number, fallbackIso = '2026-10-24'): number {
   const raw = (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim()) ? isoDate.trim() : fallbackIso)
   const [y, m, d] = raw.split('-').map(Number)
@@ -276,4 +288,111 @@ export function formatHubDataMarkdown(report: HubDataSummaryReport): string {
     ),
   ]
   return lines.join('\n')
+}
+
+function nextHundredStep(current: number): number {
+  const safe = Math.max(1, Math.floor(current))
+  return Math.ceil((safe + 1) / 100) * 100
+}
+
+function calcNextAnniversaryDays(isoDate: string | undefined, nowMs: number): number | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim())) return null
+  const [, m, d] = isoDate.trim().split('-').map(Number)
+  if (!m || !d) return null
+  const now = new Date(nowMs)
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  let nextUtc = Date.UTC(now.getFullYear(), m - 1, d)
+  if (nextUtc <= todayUtc) {
+    nextUtc = Date.UTC(now.getFullYear() + 1, m - 1, d)
+  }
+  return Math.max(0, Math.round((nextUtc - todayUtc) / 86_400_000))
+}
+
+export function computeHubMilestones(
+  report: HubDataSummaryReport,
+  options: { anniversary?: string; nowMs?: number } = {},
+): HubMilestoneItem[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const togetherTarget = nextHundredStep(report.daysTogether)
+  const togetherPrev = Math.max(0, togetherTarget - 100)
+  const togetherPct = Math.min(
+    100,
+    Math.max(0, Math.round(((report.daysTogether - togetherPrev) / 100) * 100)),
+  )
+
+  const runningTarget = nextHundredStep(report.runningDays)
+  const runningPrev = Math.max(0, runningTarget - 100)
+  const runningPct = Math.min(
+    100,
+    Math.max(0, Math.round(((report.runningDays - runningPrev) / 100) * 100)),
+  )
+
+  const items: HubMilestoneItem[] = [
+    {
+      id: 'together-milestone',
+      label: `相伴 ${togetherTarget} 天`,
+      targetValue: togetherTarget,
+      currentValue: report.daysTogether,
+      remainingDays: Math.max(0, togetherTarget - report.daysTogether),
+      progressPct: togetherPct,
+      kind: 'together',
+    },
+    {
+      id: 'running-milestone',
+      label: `建站 ${runningTarget} 天`,
+      targetValue: runningTarget,
+      currentValue: report.runningDays,
+      remainingDays: Math.max(0, runningTarget - report.runningDays),
+      progressPct: runningPct,
+      kind: 'running',
+    },
+  ]
+
+  const annivDays = calcNextAnniversaryDays(options.anniversary, nowMs)
+  if (annivDays !== null) {
+    const elapsed = Math.max(0, 365 - annivDays)
+    items.push({
+      id: 'next-anniversary',
+      label: '下个周年日',
+      targetValue: 365,
+      currentValue: elapsed,
+      remainingDays: annivDays,
+      progressPct: Math.min(100, Math.max(0, Math.round((elapsed / 365) * 100))),
+      kind: 'anniversary',
+    })
+  }
+
+  return items
+}
+
+export function exportHubDataJson(
+  report: HubDataSummaryReport,
+  options: { generatedAtMs?: number; milestones?: HubMilestoneItem[] } = {},
+): string {
+  const generatedAtMs = options.generatedAtMs ?? Date.now()
+  const vitality = computeSiteVitalityIndex(report)
+  const milestones = options.milestones ?? computeHubMilestones(report, { nowMs: generatedAtMs })
+  return JSON.stringify(
+    {
+      version: 3,
+      generatedAt: new Date(generatedAtMs).toISOString(),
+      vitality,
+      summary: {
+        daysTogether: report.daysTogether,
+        runningDays: report.runningDays,
+        postCount: report.postCount,
+        guestbookCount: report.guestbookCount,
+        recentGuestbook7d: report.recentGuestbook7d,
+        wishTotal: report.wishTotal,
+        wishDone: report.wishDone,
+        wishCompletionPct: report.wishCompletionPct,
+        onlineDeviceCount: report.onlineDeviceCount,
+        totalDeviceCount: report.totalDeviceCount,
+      },
+      milestones,
+      cards: report.cards,
+    },
+    null,
+    2,
+  )
 }

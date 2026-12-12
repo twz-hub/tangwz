@@ -13,6 +13,18 @@ export type YearbookMarginPreset = 'compact' | 'standard' | 'wide'
 export type YearbookFontScale = 'sm' | 'md' | 'lg'
 export type YearbookColorMode = 'warm' | 'ink-saving' | 'high-contrast'
 export type YearbookPhotoLayout = 'grid-2' | 'single-large' | 'text-only'
+export type YearbookCoverStyle = 'classic-frame' | 'minimal' | 'editorial'
+export type YearbookColumnLayout = 'single' | 'two-column'
+
+export interface YearbookPrintTocEntry {
+  index: number
+  id: string
+  title: string
+  date: string
+  sourceLabel: string
+  author: string
+  estimatedPage: number
+}
 
 export interface YearbookPrintConfig {
   paperSize: YearbookPaperSize
@@ -26,6 +38,9 @@ export interface YearbookPrintConfig {
   includePageNumbers: boolean
   includeSignatureLine: boolean
   pageBreakPerMemory: boolean
+  coverStyle: YearbookCoverStyle
+  columnLayout: YearbookColumnLayout
+  includeBleedMarks: boolean
   headerFooterNote?: string
 }
 
@@ -65,6 +80,9 @@ export const DEFAULT_YEARBOOK_PRINT_CONFIG: YearbookPrintConfig = {
   includePageNumbers: true,
   includeSignatureLine: true,
   pageBreakPerMemory: false,
+  coverStyle: 'classic-frame',
+  columnLayout: 'single',
+  includeBleedMarks: false,
   headerFooterNote: '',
 }
 
@@ -127,6 +145,12 @@ export function normalizeYearbookPrintConfig(
     base.photoLayout === 'single-large' || base.photoLayout === 'text-only'
       ? base.photoLayout
       : 'grid-2'
+  const coverStyle: YearbookCoverStyle =
+    base.coverStyle === 'minimal' || base.coverStyle === 'editorial'
+      ? base.coverStyle
+      : 'classic-frame'
+  const columnLayout: YearbookColumnLayout =
+    base.columnLayout === 'two-column' ? 'two-column' : 'single'
 
   return {
     paperSize,
@@ -140,6 +164,9 @@ export function normalizeYearbookPrintConfig(
     includePageNumbers: Boolean(base.includePageNumbers),
     includeSignatureLine: Boolean(base.includeSignatureLine),
     pageBreakPerMemory: Boolean(base.pageBreakPerMemory),
+    coverStyle,
+    columnLayout,
+    includeBleedMarks: Boolean(base.includeBleedMarks),
     headerFooterNote: (base.headerFooterNote ?? '').trim().slice(0, 80),
   }
 }
@@ -153,7 +180,8 @@ export function estimateYearbookPrintPagination(
     PAPER_CAPACITY_FACTOR[cfg.paperSize] *
     (cfg.orientation === 'landscape' ? 0.88 : 1.0) *
     (cfg.marginPreset === 'compact' ? 1.12 : cfg.marginPreset === 'wide' ? 0.86 : 1.0) *
-    (cfg.fontScale === 'sm' ? 1.15 : cfg.fontScale === 'lg' ? 0.85 : 1.0)
+    (cfg.fontScale === 'sm' ? 1.15 : cfg.fontScale === 'lg' ? 0.85 : 1.0) *
+    (cfg.columnLayout === 'two-column' ? 1.12 : 1.0)
 
   const charsPerPage = Math.max(320, Math.round(900 * capFactor))
 
@@ -269,6 +297,54 @@ export function auditYearbookPrintReadiness(
   }
 }
 
+export function buildYearbookPrintToc(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintTocEntry[] {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const ordered = sortYearbookRecords([...records])
+  const capFactor =
+    PAPER_CAPACITY_FACTOR[cfg.paperSize] *
+    (cfg.orientation === 'landscape' ? 0.88 : 1.0) *
+    (cfg.marginPreset === 'compact' ? 1.12 : cfg.marginPreset === 'wide' ? 0.86 : 1.0) *
+    (cfg.fontScale === 'sm' ? 1.15 : cfg.fontScale === 'lg' ? 0.85 : 1.0) *
+    (cfg.columnLayout === 'two-column' ? 1.12 : 1.0)
+  const charsPerPage = Math.max(320, Math.round(900 * capFactor))
+
+  let pageOffset = 1
+  if (cfg.includeCover) pageOffset += 1
+  if (cfg.includeToc && ordered.length > 0) {
+    pageOffset += Math.max(1, Math.ceil(ordered.length / 18))
+  }
+
+  let accUnits = 0
+  return ordered.map((record, i) => {
+    const estimatedPage = pageOffset + Math.floor(accUnits)
+    const validPhotos = record.photos.filter((p) => isInlineYearbookPhoto(p.dataUrl))
+    const textLen = (record.title?.length ?? 0) + (record.content?.length ?? 0)
+    const textUnits = Math.max(0.28, textLen / charsPerPage)
+    let photoUnits = 0
+    if (cfg.photoLayout !== 'text-only' && validPhotos.length > 0) {
+      photoUnits =
+        cfg.photoLayout === 'single-large'
+          ? validPhotos.length * 0.45
+          : Math.ceil(validPhotos.length / 2) * 0.35
+    }
+    const entryUnits = textUnits + photoUnits
+    accUnits += cfg.pageBreakPerMemory ? Math.max(1, Math.ceil(entryUnits)) : entryUnits
+
+    return {
+      index: i + 1,
+      id: `memory-${i + 1}`,
+      title: record.title,
+      date: record.date,
+      sourceLabel: yearbookSourceLabels[record.source] ?? '',
+      author: record.author,
+      estimatedPage,
+    }
+  })
+}
+
 export function buildPrintableYearbookHtml(
   options: YearbookOptions,
   rawConfig?: Partial<YearbookPrintConfig>,
@@ -283,7 +359,7 @@ export function buildPrintableYearbookHtml(
   }
 
   const cfg = normalizeYearbookPrintConfig(rawConfig)
-  const ordered = sortYearbookRecords(records)
+  const ordered = sortYearbookRecords([...records])
   const fontPx = FONT_PX[cfg.fontScale]
   const pageMargin = MARGIN_MM[cfg.marginPreset]
   const pageSizeRule = `${cfg.paperSize}${cfg.orientation === 'landscape' ? ' landscape' : ''}`
@@ -316,10 +392,11 @@ export function buildPrintableYearbookHtml(
             chipBg: '#ebe8de',
           }
 
-  const tocItems = ordered
+  const tocEntries = buildYearbookPrintToc(ordered, cfg)
+  const tocItems = tocEntries
     .map(
-      (record, index) =>
-        `<li><a href="#memory-${index + 1}"><span class="toc-idx">${String(index + 1).padStart(2, '0')}</span><span class="toc-name">${escapeHtml(record.title)}</span><time class="toc-date">${escapeHtml(record.date)}</time></a></li>`,
+      (entry) =>
+        `<li><a href="#${entry.id}"><span class="toc-idx">${String(entry.index).padStart(2, '0')}</span><span class="toc-name">${escapeHtml(entry.title)}</span><time class="toc-date">${escapeHtml(entry.date)}${cfg.includePageNumbers ? ` · p.${entry.estimatedPage}` : ''}</time></a></li>`,
     )
     .join('\n')
 
@@ -346,9 +423,10 @@ ${omitted ? `<p class="omitted">${omitted} 张远程或不可嵌入的照片未�
     })
     .join('\n')
 
+  const coverClass = `cover cover-${cfg.coverStyle}${cfg.includeCover ? '' : ' compact-cover'}`
   const coverBlock = cfg.includeCover
-    ? `<header class="cover"><p class="year">${year}</p><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')}</p><p class="count">${ordered.length} 段一起走过的时光</p>${cfg.headerFooterNote ? `<p class="custom-note">${escapeHtml(cfg.headerFooterNote)}</p>` : ''}</header>`
-    : `<header class="cover compact-cover"><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')} · ${ordered.length} 段时光</p></header>`
+    ? `<header class="${coverClass}"><p class="year">${year}</p><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')}</p><p class="count">${ordered.length} 段一起走过的时光</p>${cfg.headerFooterNote ? `<p class="custom-note">${escapeHtml(cfg.headerFooterNote)}</p>` : ''}</header>`
+    : `<header class="${coverClass}"><h1>${escapeHtml(title || `${year} 年度回忆册`)}</h1><p class="names">${names.map(escapeHtml).join(' &amp; ')} · ${ordered.length} 段时光</p></header>`
 
   const tocBlock = cfg.includeToc
     ? `<nav class="toc" aria-label="本册目录"><p class="toc-title">本册目录</p><ol class="toc-list">${tocItems}</ol></nav>`
@@ -365,11 +443,13 @@ ${omitted ? `<p class="omitted">${omitted} 张远程或不可嵌入的照片未�
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
 <title>${escapeHtml(title || `${year} 年度回忆册`)}</title>
 <style>
-*{box-sizing:border-box}html{color:${palette.ink};background:${palette.htmlBg};font:${fontPx}px/1.9 Georgia,'Songti SC',SimSun,serif;letter-spacing:0}body{max-width:860px;margin:0 auto;padding:44px 52px;background:${palette.bodyBg};counter-reset:ybpage}h1,h2,p{margin-top:0}h1{margin-bottom:18px;font-size:34px;font-weight:400;line-height:1.45;color:${palette.ink};overflow-wrap:anywhere}h2{margin-bottom:14px;font-size:23px;font-weight:400;line-height:1.55;color:${palette.ink};overflow-wrap:anywhere}.cover{padding:48px 36px;margin-bottom:34px;text-align:center;border:1px solid ${palette.border};box-shadow:inset 0 0 0 5px ${palette.bodyBg},inset 0 0 0 6px ${palette.border}}.cover.compact-cover{padding:20px;margin-bottom:20px}.year{display:inline-block;margin-bottom:18px;padding:3px 14px;border:1px solid ${palette.border};border-radius:999px;font-size:13px;letter-spacing:.16em;color:${palette.sub}}.names{margin-bottom:10px;color:${palette.sub};font-size:17px;overflow-wrap:anywhere}.count,.custom-note{margin:4px 0 0;font-size:12px;letter-spacing:.06em;color:${palette.sub}}.toc{margin:0 0 22px;padding:16px 0 26px;border-bottom:1px solid ${palette.border}}.toc-title{margin:0 0 12px;font-size:12px;letter-spacing:.16em;color:${palette.sub}}.toc-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}.toc-list a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 4px;color:${palette.ink};text-decoration:none;border-bottom:1px dotted ${palette.border};font-size:14px}.toc-idx,.toc-date{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};font-variant-numeric:tabular-nums}.toc-name{overflow-wrap:anywhere}.memory{padding:34px 0;border-bottom:1px solid ${palette.border}}.memory.page-break{break-before:page}.memory-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;color:${palette.sub};font-size:12px}.memory-idx{font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};letter-spacing:.06em}.memory-source{padding:1px 9px;border-radius:999px;background:${palette.chipBg};border:1px solid ${palette.border};color:${palette.ink};font-size:11px}.memory-content{max-width:66ch;color:${palette.ink};line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 18px;margin-top:24px}.photos.single{grid-template-columns:minmax(0,1fr)}figure{margin:0;padding:10px;background:#fff;border:1px solid ${palette.border};break-inside:avoid}img{display:block;width:100%;height:auto;max-height:440px;object-fit:contain}figcaption{margin-top:9px;color:${palette.sub};white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}.omitted,.footer{font:12px/1.75 system-ui,sans-serif;color:${palette.sub}}.signature-box{margin-top:24px;padding:14px 18px;border:1px dashed ${palette.border};display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:${palette.sub};break-inside:avoid}.footer{margin-top:18px;padding-top:22px;border-top:3px double ${palette.border};text-align:center;color:${palette.sub}}.memory:last-of-type{border-bottom:0}@media(max-width:600px){body{padding:20px 16px}.cover{padding:30px 18px}h1{font-size:26px}.photos{grid-template-columns:minmax(0,1fr)}}@media print{@page{size:${pageSizeRule};margin:${pageMargin}}html,body{background:#fff}body{max-width:none;padding:0}.cover{break-after:${cfg.includeCover ? 'page' : 'auto'};min-height:${cfg.includeCover ? '140mm' : 'auto'};display:flex;flex-direction:column;justify-content:center}.toc{break-after:page}.memory{padding:16px 0 24px}h2,.memory-meta{break-after:avoid}.memory-content{orphans:3;widows:3}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.photos.single{grid-template-columns:minmax(0,1fr)}img{max-height:120mm}.footer{margin-top:15mm}}
-</style></head><body>
+*{box-sizing:border-box}html{color:${palette.ink};background:${palette.htmlBg};font:${fontPx}px/1.9 Georgia,'Songti SC',SimSun,serif;letter-spacing:0}body{max-width:860px;margin:0 auto;padding:44px 52px;background:${palette.bodyBg};counter-reset:ybpage}h1,h2,p{margin-top:0}h1{margin-bottom:18px;font-size:34px;font-weight:400;line-height:1.45;color:${palette.ink};overflow-wrap:anywhere}h2{margin-bottom:14px;font-size:23px;font-weight:400;line-height:1.55;color:${palette.ink};overflow-wrap:anywhere}.cover{padding:48px 36px;margin-bottom:34px;text-align:center;border:1px solid ${palette.border};box-shadow:inset 0 0 0 5px ${palette.bodyBg},inset 0 0 0 6px ${palette.border}}.cover.cover-minimal{border:0;box-shadow:none;border-top:1px solid ${palette.border};border-bottom:1px solid ${palette.border}}.cover.cover-editorial{text-align:left;border:0;box-shadow:none;border-left:4px solid ${palette.ink};padding-left:28px}.cover.compact-cover{padding:20px;margin-bottom:20px}.year{display:inline-block;margin-bottom:18px;padding:3px 14px;border:1px solid ${palette.border};border-radius:999px;font-size:13px;letter-spacing:.16em;color:${palette.sub}}.names{margin-bottom:10px;color:${palette.sub};font-size:17px;overflow-wrap:anywhere}.count,.custom-note{margin:4px 0 0;font-size:12px;letter-spacing:.06em;color:${palette.sub}}.toc{margin:0 0 22px;padding:16px 0 26px;border-bottom:1px solid ${palette.border}}.toc-title{margin:0 0 12px;font-size:12px;letter-spacing:.16em;color:${palette.sub}}.toc-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}.toc-list a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 4px;color:${palette.ink};text-decoration:none;border-bottom:1px dotted ${palette.border};font-size:14px}.toc-idx,.toc-date{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};font-variant-numeric:tabular-nums}.toc-name{overflow-wrap:anywhere}.memory{padding:34px 0;border-bottom:1px solid ${palette.border}}.memory.page-break{break-before:page}.memory-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;color:${palette.sub};font-size:12px}.memory-idx{font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};letter-spacing:.06em}.memory-source{padding:1px 9px;border-radius:999px;background:${palette.chipBg};border:1px solid ${palette.border};color:${palette.ink};font-size:11px}.memory-content{max-width:66ch;color:${palette.ink};line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 18px;margin-top:24px}.photos.single{grid-template-columns:minmax(0,1fr)}figure{margin:0;padding:10px;background:#fff;border:1px solid ${palette.border};break-inside:avoid}img{display:block;width:100%;height:auto;max-height:440px;object-fit:contain}figcaption{margin-top:9px;color:${palette.sub};white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}.omitted,.footer{font:12px/1.75 system-ui,sans-serif;color:${palette.sub}}.signature-box{margin-top:24px;padding:14px 18px;border:1px dashed ${palette.border};display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:${palette.sub};break-inside:avoid}.footer{margin-top:18px;padding-top:22px;border-top:3px double ${palette.border};text-align:center;color:${palette.sub}}.memories-wrap.two-column{column-count:2;column-gap:28px}.memories-wrap.two-column .memory{break-inside:avoid;padding:18px 0}.with-bleed{outline:1px dashed ${palette.border};outline-offset:-8px}.memory:last-of-type{border-bottom:0}@media(max-width:600px){body{padding:20px 16px}.cover{padding:30px 18px}h1{font-size:26px}.photos{grid-template-columns:minmax(0,1fr)}.memories-wrap.two-column{column-count:1}}@media print{@page{size:${pageSizeRule};margin:${pageMargin}}html,body{background:#fff}body{max-width:none;padding:0}.cover{break-after:${cfg.includeCover ? 'page' : 'auto'};min-height:${cfg.includeCover ? '140mm' : 'auto'};display:flex;flex-direction:column;justify-content:center}.toc{break-after:page}.memory{padding:16px 0 24px}h2,.memory-meta{break-after:avoid}.memory-content{orphans:3;widows:3}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.photos.single{grid-template-columns:minmax(0,1fr)}img{max-height:120mm}.footer{margin-top:15mm}}
+</style></head><body${cfg.includeBleedMarks ? ' class="with-bleed"' : ''}>
 ${coverBlock}
 ${tocBlock}
+<main class="memories-wrap${cfg.columnLayout === 'two-column' ? ' two-column' : ''}">
 ${articles}
+</main>
 ${signatureBlock}
 <footer class="footer">私密回忆册 · 仅包含手动选中的记录与可离线保存的照片 · ${names.map(escapeHtml).join(' &amp; ')}${cfg.includePageNumbers ? ` · 共 ${ordered.length} 篇` : ''}</footer>
 </body></html>`
@@ -386,7 +466,7 @@ export function formatYearbookPrintChecklistMarkdown(
     `# ${options.title || `${options.year} 年度回忆册`} · 打印装帧清单`,
     '',
     `- **版面规格**：${est.paperLabel} · 页边距 ${MARGIN_MM[cfg.marginPreset]} · 字号 ${FONT_PX[cfg.fontScale]}px`,
-    `- **色彩与排图**：${cfg.colorMode} · ${cfg.photoLayout}`,
+    `- **色彩与排图**：${cfg.colorMode} · ${cfg.photoLayout} · 封面 ${cfg.coverStyle} · 栏式 ${cfg.columnLayout}${cfg.includeBleedMarks ? ' · 含裁切线' : ''}`,
     `- **页数估算**：约 ${est.estimatedPages} 页（单面 ${est.simplexSheets} 张 / 双面 ${est.duplexSheets} 张）`,
     `- **图文统计**：${est.totalMemories} 篇回忆 · 内联图 ${est.inlinePhotoCount} 张 · 汉字约 ${est.totalChars} 字`,
     '',
