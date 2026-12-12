@@ -136,7 +136,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
-    <header class="home-toolbar enter" style="--d: 0s">
+    <header class="home-toolbar">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
           <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
@@ -184,18 +184,18 @@ onUnmounted(() => {
               <HeroCard />
             </div>
             <div v-show="!minimal" ref="devices" class="m-device">
-              <DevicePanel class="enter" style="--d: 0.18s" />
+              <DevicePanel class="enter" style="--d: 0.08s" />
             </div>
           </div>
           <div class="col-main">
             <div ref="clock" class="m-time">
-              <TimePanel class="enter" style="--d: 0.16s" />
+              <TimePanel class="enter" style="--d: 0.06s" />
             </div>
             <div v-show="!minimal" ref="sites" class="m-sites">
               <SiteList />
             </div>
           </div>
-          <section v-show="!minimal" class="home-latest enter" style="--d: 0.3s" aria-labelledby="home-latest-title">
+          <section v-show="!minimal" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
@@ -232,7 +232,7 @@ onUnmounted(() => {
               </ol>
             </div>
           </section>
-          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.36s" aria-labelledby="home-journeys-title">
+          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
             <header class="journeys-header">
               <p class="latest-eyebrow">留给两个人的空间</p>
               <h2 id="home-journeys-title">继续我们的故事</h2>
@@ -255,7 +255,7 @@ onUnmounted(() => {
             </nav>
           </section>
         </main>
-        <PageFooter class="enter" style="--d: 0.3s" />
+        <PageFooter class="enter" style="--d: 0.2s" />
       </ProfileScope>
     </Transition>
   </div>
@@ -336,6 +336,7 @@ onUnmounted(() => {
 .home-latest,
 .home-journeys {
   grid-column: 1 / -1;
+  contain: layout style;
   min-width: 0;
   padding-top: var(--home-space-5);
   border-top: 1px solid var(--home-ink-line);
@@ -492,7 +493,6 @@ onUnmounted(() => {
   margin: max(20px, env(safe-area-inset-top, 0px)) auto 0;
   position: relative;
   z-index: 10;
-  animation-duration: 0.45s;
 }
 
 .toolbar-button {

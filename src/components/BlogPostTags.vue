@@ -25,8 +25,9 @@ const names = computed(() => [...new Set(props.tags.split(',').map(tag => tag.tr
   z-index: 1;
   display: inline-block;
   max-width: 100%;
-  min-height: 32px;
-  padding: 5px var(--blog-space-2);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 11px var(--blog-space-2);
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -44,8 +45,5 @@ const names = computed(() => [...new Set(props.tags.split(',').map(tag => tag.tr
 .post-tag:active { color: var(--blog-ink-strong); }
 @media (hover: hover) {
   .post-tag:hover { background: var(--glass-hover); color: var(--blog-ink-strong); }
-}
-@media (max-width: 720px), (pointer: coarse) {
-  .post-tag { min-width: 44px; min-height: 44px; padding-block: 11px; }
 }
 </style>

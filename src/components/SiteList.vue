@@ -33,7 +33,7 @@ const iconMap: Record<string, string> = {
       v-for="(site, index) in siteConfig.sites"
       :key="site.name"
       class="cell enter"
-      :style="{ '--d': `${Math.min(0.48, 0.24 + index * 0.035)}s` }"
+      :style="{ '--d': `${Math.min(0.24, 0.08 + index * 0.025)}s` }"
     >
       <!-- 站内路由（以 / 开头）用 RouterLink 同页跳转 -->
       <RouterLink

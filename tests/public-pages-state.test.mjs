@@ -45,6 +45,7 @@ async function article(fetchPost) {
   const metadata = []
   const state = setup('BlogPostView', {
     'vue-router': { useRoute: () => route, useRouter: () => router },
+    'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },

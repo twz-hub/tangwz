@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
-import MarkdownIt from 'markdown-it'
+import MarkdownIt from 'markdown-it/browser'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
@@ -64,6 +64,7 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
         Object.assign(route, value)
       } }),
     },
+    'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost, fetchPosts },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },

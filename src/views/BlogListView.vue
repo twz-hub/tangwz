@@ -438,7 +438,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
       <!-- 顶栏：品牌（隐藏管理入口）+ 搜索 + 回主页/情侣空间 -->
       <header class="topbar glass enter" style="--d: 0.05s">
         <RouterLink class="brand" to="/admin" aria-label="管理">
-          <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" />
+          <img v-if="brandAvatar" class="brand-avatar" :src="brandAvatar" alt="" width="44" height="44" decoding="async" />
           <span class="brand-name">Blog</span>
         </RouterLink>
         <div class="search-field">
@@ -506,8 +506,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           aria-label="文章筛选与导航"
           @keydown.esc="escapeMobileFilters"
         >
+          <button v-if="mobileLayout" class="clear-btn filter-close" type="button" @click="closeMobileFilters(true)">收起筛选</button>
           <div class="side-section" aria-labelledby="blog-history-title">
-            <h3 id="blog-history-title" class="side-title">最近搜索</h3>
+            <h2 id="blog-history-title" class="side-title">最近搜索</h2>
             <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
             <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
             <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
@@ -519,8 +520,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </ul>
             <button v-if="searchHistory.length" class="clear-btn" type="button" @click="removeHistory()">清空搜索记录</button>
           </div>
-          <div class="side-section">
-            <h3 class="side-title">已加载标签云</h3>
+          <section class="side-section" aria-labelledby="blog-tags-title">
+            <h2 id="blog-tags-title" class="side-title">已加载标签云</h2>
             <p class="side-empty">标签与数量来自已加载文章{{ hasMore ? '，加载后会继续补充' : '' }}。</p>
             <p v-if="!loading && !errorText && allTags.length === 0" class="side-empty">已加载文章暂无标签</p>
             <div class="tag-chips">
@@ -537,8 +538,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 {{ tag.name }} <span class="tag-count">{{ tag.count }}</span>
               </button>
             </div>
-          </div>
-          <nav class="side-nav">
+          </section>
+          <nav class="side-nav" aria-label="博客导航">
             <RouterLink class="side-link" to="/tangwz">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
               Tangwz 主页
@@ -561,12 +562,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
-            <h3 class="side-title">公告</h3>
+            <h2 class="side-title">公告</h2>
             <p class="notice-text">{{ notice }}</p>
           </div>
 
           <div class="side-now">
-            <h3 class="side-title">此刻</h3>
+            <h2 class="side-title">此刻</h2>
             <p class="now-text">{{ nowText }}</p>
           </div>
         </aside>
@@ -576,7 +577,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
         <div class="main">
           <!-- 个人卡 -->
           <section class="profile glass enter" style="--d: 0.16s">
-            <img v-if="brandAvatar" class="profile-avatar" :src="brandAvatar" alt="" />
+            <img v-if="brandAvatar" class="profile-avatar" :src="brandAvatar" alt="" width="64" height="64" loading="lazy" decoding="async" />
             <div class="profile-text">
               <h1 class="profile-name">{{ siteConfig.name }} の Blog</h1>
               <p class="profile-motto">「{{ siteConfig.quote }}」</p>
@@ -797,7 +798,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .search:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
   border-color: var(--accent);
   box-shadow:
     inset 0 2px 5px rgba(2, 6, 23, 0.35),
@@ -1177,6 +1179,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .clear-btn {
+  min-width: 44px;
   min-height: 44px;
   padding: 6px 4px;
   border: none;
@@ -1189,6 +1192,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .clear-btn:hover {
   text-decoration: underline;
 }
+
+.brand:focus-visible, .side-link:focus-visible, .tag-chip:focus-visible,
+.clear-btn:focus-visible, .btn.ghost:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+.filter-close { justify-self: start; }
 
 .state {
   display: grid;

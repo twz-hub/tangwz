@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import MarkdownIt from 'markdown-it'
+import MarkdownIt from 'markdown-it/browser'
 
 import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
@@ -12,8 +12,10 @@ import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import BackTop from '@/components/BackTop.vue'
-import Lightbox from '@/components/Lightbox.vue'
+import BlogPostInteractions from '@/components/BlogPostInteractions.vue'
 import PageNav from '@/components/PageNav.vue'
+
+import Lightbox from '@/components/Lightbox.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -510,7 +512,7 @@ const readMinutes = computed(() => {
           @load.capture="queueProgressUpdate"
           @error.capture="queueProgressUpdate"
         ></div>
-        <p class="copy-status" role="status">{{ copyStatus }}</p>
+        <p class="copy-status" role="status" aria-live="polite">{{ copyStatus }}</p>
       </article>
 
       <Lightbox
@@ -532,6 +534,8 @@ const readMinutes = computed(() => {
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
       </nav>
+
+      <BlogPostInteractions v-if="post && !loading" :key="post.slug" :slug="post.slug" :title="post.title" />
 
       <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
         <h2 id="related-reading-title">同主题，接着读</h2>
@@ -606,6 +610,7 @@ const readMinutes = computed(() => {
 .markdown :deep(:is(th,td)) { min-width: 96px; padding: .65em .85em; border: 1px solid var(--blog-line); text-align: start; vertical-align: top; }
 .markdown :deep(th) { background: var(--glass-hover); color: var(--blog-ink-strong); }
 .markdown :deep(hr) { margin: 2.4em 0; border: 0; border-top: 1px solid var(--blog-line); }
+.retry-btn:focus-visible,.post-outline summary:focus-visible,.post-outline a:focus-visible,.pn-link:focus-visible,.related-link:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 .pn-nav { display: flex; gap: 12px; }
 .pn-link { flex: 1; min-width: 0; display: grid; gap: 4px; padding: 14px 18px; border: 1px solid var(--blog-line); border-radius: 8px; }
 .pn-link.is-next { text-align: right; }

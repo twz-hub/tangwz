@@ -53,7 +53,7 @@ onUnmounted(() => quoteController.abort())
 <template>
   <!-- 无卡片外壳：内容直接浮在背景上方，像浮在水面上 -->
   <section class="hero">
-    <div class="identity-header enter" style="--d: 0.04s">
+    <div class="identity-header">
       <div class="avatar-shell">
         <button
           v-if="avatarImg"
@@ -64,7 +64,7 @@ onUnmounted(() => quoteController.abort())
           aria-haspopup="dialog"
           @click="avatarOpen = true"
         >
-          <img class="avatar-img" :src="avatarImg" alt="" decoding="async" />
+          <img class="avatar-img" :src="avatarImg" alt="" width="88" height="88" loading="eager" fetchpriority="high" decoding="async" />
           <span class="avatar-hint" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
               <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5a6.5 6.5 0 10-6.5 6.5 6.47 6.47 0 004.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM9.5 14a4.5 4.5 0 110-9 4.5 4.5 0 010 9zm.5-7H9v2H7v1h2v2h1v-2h2V9h-2V7z" />
@@ -94,10 +94,10 @@ onUnmounted(() => quoteController.abort())
         </svg>
       </div>
     </div>
-    <blockquote v-if="quote" class="quote enter-blur" style="--d: 0.12s">
+    <blockquote v-if="quote" class="quote">
       <p>{{ quote }}</p>
     </blockquote>
-    <div v-if="siteConfig.socials.length" v-show="!minimal" class="socials-row enter" style="--d: 0.2s">
+    <div v-if="siteConfig.socials.length" v-show="!minimal" class="socials-row enter" style="--d: 0.06s">
       <SocialLinks class="hero-socials" />
     </div>
     <Lightbox v-if="avatarOpen && avatarImg" :images="[avatarImg]" :index="0" @close="avatarOpen = false" />
@@ -119,8 +119,6 @@ onUnmounted(() => quoteController.abort())
   align-items: center;
   gap: 26px;
   min-width: 0;
-  animation-duration: 0.6s;
-  animation-fill-mode: backwards;
 }
 
 .avatar-shell {
@@ -251,8 +249,6 @@ onUnmounted(() => quoteController.abort())
   text-wrap: pretty;
   text-shadow: 0 2px 8px #000, 0 0 24px var(--home-ink-shadow);
   overflow-wrap: anywhere;
-  animation-duration: 0.6s;
-  animation-fill-mode: backwards;
 }
 
 .quote p {
@@ -360,8 +356,6 @@ onUnmounted(() => quoteController.abort())
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .identity-header,
-  .quote,
   .socials-row {
     animation: none;
   }

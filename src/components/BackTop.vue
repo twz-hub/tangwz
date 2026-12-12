@@ -80,6 +80,11 @@ function backToTop(): void {
   touch-action: manipulation;
 }
 
+.back-top:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .back-top:hover {
     background: rgba(129, 140, 248, 0.25);

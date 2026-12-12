@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { tangwzConfig, lixqConfig } from '@/config'
+import { lixqName, tangwzName } from '@/config/site-names'
 
 const entrances = [
   { name: '主页', url: '/' },
-  { name: `${tangwzConfig.name} 的主页`, url: '/tangwz' },
-  { name: `${lixqConfig.name} 的主页`, url: '/lixq' },
+  { name: `${tangwzName} 的主页`, url: '/tangwz' },
+  { name: `${lixqName} 的主页`, url: '/lixq' },
   { name: 'Blog', url: '/blog' },
 ]
 </script>

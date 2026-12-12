@@ -13,7 +13,7 @@ const range = computed(() => {
 </script>
 
 <template>
-  <footer class="footer">
+  <footer class="footer" aria-label="版权信息">
     <p>
       Copyright © {{ range }}
       <strong>{{ siteConfig.name }}</strong>

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
-import MarkdownIt from 'markdown-it'
+import MarkdownIt from 'markdown-it/browser'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
@@ -44,12 +44,14 @@ function articleHarness(fetchPost) {
   class ResizeObserver { observe() {} disconnect() {} }
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async () => {} }) },
+    'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError: class ApiError extends Error {}, fetchPost, fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
     '@/lib/site-metadata': { articleMetadata: () => ({}), errorMetadata: () => ({}) },
     '@/lib/seo': { applyMetadata: value => metadata.push(value) },
     '@/components/BlogPostTags.vue': {}, '@/components/BlogBookmarkButton.vue': {},
+    '@/components/BlogPostInteractions.vue': {},
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.shallowRef(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
     '@/components/BackTop.vue': {}, '@/components/Lightbox.vue': {}, '@/components/PageNav.vue': {},
   }

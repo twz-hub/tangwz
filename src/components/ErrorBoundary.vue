@@ -22,7 +22,7 @@ function reload(): void {
 </script>
 
 <template>
-  <div v-if="error" class="crash glass">
+  <div v-if="error" class="crash glass" role="alert">
     <p class="crash-title">这一页出了点小问题</p>
     <p class="crash-sub">页面暂时无法正常显示，请刷新后重试。</p>
     <div class="crash-actions">
@@ -62,6 +62,10 @@ function reload(): void {
 }
 
 .crash-btn {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
   padding: 9px 20px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -72,6 +76,11 @@ function reload(): void {
   transition:
     background 0.2s,
     transform 0.25s var(--ease-spring);
+}
+
+.crash-btn:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
 }
 
 .crash-btn:hover {

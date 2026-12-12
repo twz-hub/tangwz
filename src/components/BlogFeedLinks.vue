@@ -46,7 +46,7 @@ onBeforeUnmount(() => { alive = false; clearTimeout(resetTimer) })
 
 <template>
   <section class="feed-links" aria-label="博客订阅">
-    <h3>订阅文章</h3>
+    <h2>订阅文章</h2>
     <ul>
       <li v-for="feed in feeds" :key="feed.path">
         <a :href="feed.path" :type="feed.type" :aria-label="`${feed.name} 文章订阅`">
@@ -64,7 +64,7 @@ onBeforeUnmount(() => { alive = false; clearTimeout(resetTimer) })
 
 <style scoped>
 .feed-links { min-width: 0; padding-top: var(--blog-space-4); border-top: 1px solid var(--blog-line); color: var(--blog-ink); letter-spacing: 0; }
-.feed-links h3 { margin: 0 0 var(--blog-space-2); font-size: 12px; line-height: 1.6; font-weight: 500; color: var(--blog-ink-muted); }
+.feed-links h2 { margin: 0 0 var(--blog-space-2); font-size: 12px; line-height: 1.6; font-weight: 500; color: var(--blog-ink-muted); }
 .feed-links ul { list-style: none; padding: 0; margin: 0; }
 .feed-links li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; min-width: 0; }
 .feed-links a { display: inline-flex; min-width: 0; min-height: 44px; gap: var(--blog-space-2); align-items: center; color: inherit; text-decoration: none; font: 12px/1.6 var(--blog-font-mono); border-radius: 4px; }
