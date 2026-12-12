@@ -1205,3 +1205,80 @@ export function applyBatchTagsToPhotos(
     }
   })
 }
+
+export interface TravelPhotoComparisonResult {
+  photos: TravelWallPhotoItem[]
+  cities: string[]
+  sharedTags: string[]
+  dayGap: number | null
+  sameCity: boolean
+  samePlace: boolean
+  favoritedCount: number
+}
+
+export function buildTravelPhotoComparison(
+  items: readonly TravelWallPhotoItem[],
+  targetKeys: ReadonlySet<string> | readonly string[],
+  options: {
+    maxItems?: number
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): TravelPhotoComparisonResult {
+  const maxItems = Math.max(2, options.maxItems ?? 4)
+  const keySet = targetKeys instanceof Set ? targetKeys : new Set(targetKeys)
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const matched = items
+    .filter((p) => keySet.has(makePhotoUniqueKey(p)) || keySet.has(p.id))
+    .slice(0, maxItems)
+
+  if (!matched.length) {
+    return {
+      photos: [],
+      cities: [],
+      sharedTags: [],
+      dayGap: null,
+      sameCity: false,
+      samePlace: false,
+      favoritedCount: 0,
+    }
+  }
+
+  const cities = [...new Set(matched.map((p) => p.city).filter(Boolean))]
+  const placeIds = new Set(matched.map((p) => p.placeId))
+  const favoritedCount = matched.filter(
+    (p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id),
+  ).length
+
+  let sharedTags: string[] = []
+  if (matched.length >= 2) {
+    const firstTags = matched[0]!.tags ?? []
+    sharedTags = firstTags.filter((tag) => {
+      const lower = tag.toLowerCase()
+      return matched.slice(1).every((other) =>
+        (other.tags ?? []).some((t) => t.toLowerCase() === lower),
+      )
+    })
+  }
+
+  const dayMsList = matched
+    .map((p) => parseIsoDayMs(p.visitedOn))
+    .filter((ms): ms is number => ms !== null)
+  const dayGap =
+    dayMsList.length >= 2
+      ? Math.round((Math.max(...dayMsList) - Math.min(...dayMsList)) / 86_400_000)
+      : null
+
+  return {
+    photos: matched,
+    cities,
+    sharedTags,
+    dayGap,
+    sameCity: cities.length === 1,
+    samePlace: placeIds.size === 1,
+    favoritedCount,
+  }
+}

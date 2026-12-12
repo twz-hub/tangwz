@@ -7,6 +7,7 @@ import {
   buildMonthAgendaList,
   buildTodosCalendarMonth,
   buildTodosCalendarWeek,
+  buildUpcomingWindowDigest,
   computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
@@ -14,6 +15,7 @@ import {
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
   exportMonthTodosIcs,
+  filterCalendarDayItems,
   findNextFreeDay,
   getDayAgenda,
   getOverdueTodosInMonth,
@@ -56,6 +58,7 @@ const calendarMode = ref<'month' | 'week' | 'agenda'>('month')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq'>('all')
 const filterStatus = ref<'all' | 'pending' | 'done'>('all')
 const onlyOverdue = ref(false)
+const onlyHighPriority = ref(false)
 const includeUnscheduledByCreated = ref(true)
 const selectedDateKey = ref(toLocalDateKey(initialDate) ?? `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}-01`)
 const copyAgendaHint = ref('')
@@ -94,6 +97,10 @@ const monthAgendaList = computed(() =>
 
 const smartGroups = computed(() =>
   groupCalendarTodosSmart(monthModel.value, effectiveNowMs.value),
+)
+
+const upcomingDigest = computed(() =>
+  buildUpcomingWindowDigest(monthModel.value, effectiveNowMs.value, 7),
 )
 
 const authorBalance = computed(() =>
@@ -157,8 +164,10 @@ const focusDaySummary = computed(() =>
 
 const selectedDayItems = computed(() => {
   const items = selectedDayCell.value?.items ?? []
-  if (!onlyOverdue.value) return items
-  return items.filter((item) => item.isOverdue && !item.done)
+  return filterCalendarDayItems(items, {
+    onlyOverdue: onlyOverdue.value,
+    onlyHighPriority: onlyHighPriority.value,
+  })
 })
 
 const unscheduledTodos = computed(() => {
@@ -483,6 +492,14 @@ function priorityLabel(p: TodoPriority): string {
         {{ onlyOverdue ? '显示全部日程' : `仅看逾期 (${overdueTodosInMonth.length})` }}
       </button>
       <button
+        type="button"
+        class="cal-pill is-mini"
+        :aria-pressed="onlyHighPriority"
+        @click="onlyHighPriority = !onlyHighPriority"
+      >
+        {{ onlyHighPriority ? '取消仅看紧急' : '仅看紧急' }}
+      </button>
+      <button
         v-if="overdueTodosInMonth.length > 0 && todayKey"
         type="button"
         class="cal-pill is-mini"
@@ -693,7 +710,7 @@ function priorityLabel(p: TodoPriority): string {
 
         <!-- 当日事项列表 -->
         <div v-if="selectedDayItems.length === 0" class="cal-empty">
-          {{ onlyOverdue ? '当日暂无逾期事项' : '当日暂无排期事项，可在下方快速新建或排期' }}
+          {{ onlyOverdue || onlyHighPriority ? '当前筛选下暂无匹配事项' : '当日暂无排期事项，可在下方快速新建或排期' }}
         </div>
 
         <ul v-else class="cal-agenda-list">
@@ -772,6 +789,26 @@ function priorityLabel(p: TodoPriority): string {
             </form>
           </li>
         </ul>
+
+        <!-- 近7日速览（点击跳转） -->
+        <div v-if="upcomingDigest.byDay.length > 0" class="cal-upcoming-box">
+          <span class="cal-sub-label">
+            近 7 日速览（共 {{ upcomingDigest.totalUpcoming }} 项<template v-if="upcomingDigest.highPriorityCount > 0"> · 紧急 {{ upcomingDigest.highPriorityCount }}</template>）
+          </span>
+          <div class="cal-pill-group">
+            <button
+              v-for="uDay in upcomingDigest.byDay"
+              :key="uDay.dateKey"
+              type="button"
+              class="cal-pill is-mini"
+              :aria-pressed="selectedDayCell?.dateKey === uDay.dateKey"
+              :title="uDay.topItemContent"
+              @click="selectedDateKey = uDay.dateKey"
+            >
+              {{ uDay.dateKey.slice(5) }} ({{ uDay.pendingCount }})
+            </button>
+          </div>
+        </div>
 
         <!-- 按日快速安排：新建事项 + 一键排入未排期事项 -->
         <div class="cal-quick-panel">
@@ -882,7 +919,7 @@ function priorityLabel(p: TodoPriority): string {
 .cal-preview-more { color: rgba(255, 255, 255, 0.55); }
 .cal-agenda { display: grid; gap: 12px; }
 .cal-agenda-meta, .cal-sub-label { font-size: 12px; color: rgba(255, 255, 255, 0.68); }
-.cal-habit-box, .cal-quick-panel, .cal-unscheduled-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.cal-habit-box, .cal-quick-panel, .cal-unscheduled-box, .cal-upcoming-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 .cal-agenda-list { list-style: none; display: grid; gap: 8px; }
 .cal-agenda-item { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); display: grid; gap: 6px; }
 .cal-agenda-item.is-overdue { border-color: rgba(244, 63, 94, 0.35); background: rgba(244, 63, 94, 0.05); }

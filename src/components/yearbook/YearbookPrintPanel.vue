@@ -10,6 +10,7 @@ import {
   buildYearbookColophonInfo,
   buildYearbookPaginationPlan,
   buildYearbookPrintIndexSummary,
+  buildYearbookSpinePreview,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
   getYearbookPrintThemePreset,
@@ -26,6 +27,7 @@ import {
   type YearbookPrintConfig,
   type YearbookPrintOrientation,
   type YearbookPrintThemePresetId,
+  type YearbookRunningHeaderPreset,
   type YearbookTypographyTheme,
 } from '@/lib/yearbook-print'
 
@@ -85,6 +87,18 @@ const indexSummary = computed(() =>
 
 const paginationPlan = computed(() =>
   buildYearbookPaginationPlan(props.records, config.value),
+)
+
+const spinePreview = computed(() =>
+  buildYearbookSpinePreview(
+    {
+      year: props.year,
+      title: props.title,
+      names: props.names,
+      records: props.records,
+    },
+    config.value,
+  ),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -207,6 +221,11 @@ const BINDING_STYLES: Array<{ key: YearbookBindingStyle; label: string }> = [
   { key: 'perfect-bound', label: '无线胶装' },
   { key: 'loose-leaf', label: '活页打孔' },
 ]
+const RUNNING_HEADERS: Array<{ key: YearbookRunningHeaderPreset; label: string }> = [
+  { key: 'none', label: '无页眉页脚' },
+  { key: 'minimal-title', label: '极简书名页眉' },
+  { key: 'editorial-folio', label: '刊物双行页眉' },
+]
 const MARGINS: Array<{ key: YearbookMarginPreset; label: string }> = [
   { key: 'compact', label: '紧凑 12mm' },
   { key: 'standard', label: '标准 18mm' },
@@ -239,10 +258,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 </script>
 
 <template>
-  <section class="ybp-panel glass" aria-label="年鉴打印五期工作台">
+  <section class="ybp-panel glass" aria-label="年鉴打印七期工作台">
     <header class="ybp-head">
       <div>
-        <span class="ybp-kicker">PRINT STUDIO V5 · 印前装帧与版式</span>
+        <span class="ybp-kicker">PRINT STUDIO V7 · 印前装帧与版式</span>
         <h4>年鉴打印工作台</h4>
       </div>
       <div class="ybp-presets" role="group" aria-label="快速装帧预设">
@@ -361,6 +380,15 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
           </option>
         </select>
       </label>
+
+      <label class="ybp-field">
+        <span>页眉页脚</span>
+        <select v-model="config.runningHeaderPreset" aria-label="页眉页脚预设">
+          <option v-for="rh in RUNNING_HEADERS" :key="rh.key" :value="rh.key">
+            {{ rh.label }}
+          </option>
+        </select>
+      </label>
     </div>
 
     <!-- 装帧开关与题记 -->
@@ -430,6 +458,14 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <ul v-if="layoutValidation.warnings.length" class="ybp-v5-warnings" aria-label="版式校验提示">
         <li v-for="(warn, idx) in layoutValidation.warnings" :key="idx">⚠️ {{ warn }}</li>
       </ul>
+    </div>
+
+    <div v-if="showBookletSummary" class="ybp-v7-spine glass-chip" aria-label="书脊与页眉预览">
+      <span>书脊预览：{{ spinePreview.spineTitle }}（{{ spinePreview.yearLabel }}）</span>
+      <span>·</span>
+      <span>{{ spinePreview.bindingLabel }}<template v-if="spinePreview.spineWidthMm > 0"> · 脊厚 {{ spinePreview.spineWidthMm }}mm</template></span>
+      <span>·</span>
+      <span>{{ spinePreview.runningHeaderLabel }}</span>
     </div>
 
     <!-- 印前检查提示与快捷动作 -->
@@ -572,6 +608,16 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   display: grid;
   gap: 2px;
   color: #fde68a;
+}
+.ybp-v7-spine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  color: var(--text-normal);
 }
 .ybp-audits {
   list-style: none;

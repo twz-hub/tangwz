@@ -1070,5 +1070,74 @@ export function countVisibleThreadReplies(
   }
 }
 
+// --- 留言楼中楼八期 (Guestbook Nested v8) ---
+
+const DEFAULT_RECENT_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000
+
+/**
+ * 生成指定顶层留言的分支折叠记忆存储键。
+ */
+export function buildCollapsedBranchStorageKey(rootId: number): string {
+  return `tangwz:gb-thread-collapsed:${rootId}`
+}
+
+/**
+ * 序列化折叠分支 ID 集合为 JSON 字符串。
+ */
+export function serializeCollapsedBranchIds(ids: ReadonlySet<number>): string {
+  return JSON.stringify(Array.from(ids).filter((id) => Number.isInteger(id) && id > 0))
+}
+
+/**
+ * 解析持久化的折叠分支 ID 集合，容错处理无效 JSON 或非正整数。
+ */
+export function parseCollapsedBranchIds(raw: string | null | undefined): Set<number> {
+  if (!raw) return new Set<number>()
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set<number>()
+    const result = new Set<number>()
+    for (const item of parsed) {
+      if (typeof item === 'number' && Number.isInteger(item) && item > 0) {
+        result.add(item)
+      }
+    }
+    return result
+  } catch {
+    return new Set<number>()
+  }
+}
+
+/**
+ * 判断回复是否为近期新回复（默认 24 小时内）。
+ */
+export function isRecentReply(
+  createdAt: number,
+  nowMs = Date.now(),
+  windowMs = DEFAULT_RECENT_REPLY_WINDOW_MS,
+): boolean {
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return false
+  const diff = nowMs - createdAt
+  return diff >= 0 && diff <= windowMs
+}
+
+/**
+ * 在已展开的楼层列表中查找同父节点下的上一个或下一个同级回复 ID。
+ */
+export function resolveSiblingReplyId(
+  flattened: readonly FlattenedGuestbookReply[],
+  currentId: number,
+  direction: 'prev' | 'next',
+): number | null {
+  const current = flattened.find((item) => item.message.id === currentId)
+  if (!current) return null
+  const siblings = flattened.filter((item) => item.parentId === current.parentId)
+  const idx = siblings.findIndex((item) => item.message.id === currentId)
+  if (idx === -1) return null
+  const targetIdx = direction === 'next' ? idx + 1 : idx - 1
+  const target = siblings[targetIdx]
+  return target ? target.message.id : null
+}
+
 
 

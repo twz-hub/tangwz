@@ -17,6 +17,7 @@ export type YearbookCoverStyle = 'classic-frame' | 'minimal' | 'editorial'
 export type YearbookColumnLayout = 'single' | 'two-column'
 export type YearbookTypographyTheme = 'serif' | 'sans' | 'editorial-mono'
 export type YearbookBindingStyle = 'saddle-stitch' | 'perfect-bound' | 'loose-leaf'
+export type YearbookRunningHeaderPreset = 'none' | 'minimal-title' | 'editorial-folio'
 export type YearbookPrintThemePresetId =
   | 'classic-warm'
   | 'pure-ink-saving'
@@ -87,6 +88,7 @@ export interface YearbookPrintConfig {
   columnLayout: YearbookColumnLayout
   typographyTheme?: YearbookTypographyTheme
   bindingStyle?: YearbookBindingStyle
+  runningHeaderPreset?: YearbookRunningHeaderPreset
   includeBleedMarks: boolean
   headerFooterNote?: string
 }
@@ -131,6 +133,7 @@ export const DEFAULT_YEARBOOK_PRINT_CONFIG: YearbookPrintConfig = {
   columnLayout: 'single',
   typographyTheme: 'serif',
   bindingStyle: 'saddle-stitch',
+  runningHeaderPreset: 'minimal-title',
   includeBleedMarks: false,
   headerFooterNote: '',
 }
@@ -208,6 +211,10 @@ export function normalizeYearbookPrintConfig(
     base.bindingStyle === 'perfect-bound' || base.bindingStyle === 'loose-leaf'
       ? base.bindingStyle
       : 'saddle-stitch'
+  const runningHeaderPreset: YearbookRunningHeaderPreset =
+    base.runningHeaderPreset === 'none' || base.runningHeaderPreset === 'editorial-folio'
+      ? base.runningHeaderPreset
+      : 'minimal-title'
 
   return {
     paperSize,
@@ -225,6 +232,7 @@ export function normalizeYearbookPrintConfig(
     columnLayout,
     typographyTheme,
     bindingStyle,
+    runningHeaderPreset,
     includeBleedMarks: Boolean(base.includeBleedMarks),
     headerFooterNote: (base.headerFooterNote ?? '').trim().slice(0, 80),
   }
@@ -422,6 +430,18 @@ export function buildPrintableYearbookHtml(
   const fontPx = FONT_PX[cfg.fontScale]
   const pageMargin = MARGIN_MM[cfg.marginPreset]
   const pageSizeRule = `${cfg.paperSize}${cfg.orientation === 'landscape' ? ' landscape' : ''}`
+  const fontFamilyRule =
+    cfg.typographyTheme === 'sans'
+      ? "'PingFang SC','Hiragino Sans GB','Microsoft YaHei',system-ui,sans-serif"
+      : cfg.typographyTheme === 'editorial-mono'
+        ? "ui-monospace,SFMono-Regular,Menlo,Consolas,'PingFang SC',monospace"
+        : "Georgia,'Songti SC',SimSun,serif"
+  const runningHeaderText =
+    cfg.runningHeaderPreset === 'editorial-folio'
+      ? `${title || `${year} 年度回忆册`} · ${names.join(' & ')}`
+      : cfg.runningHeaderPreset === 'minimal-title'
+        ? title || `${year} 年度回忆册`
+        : ''
 
   const palette =
     cfg.colorMode === 'ink-saving'
@@ -502,8 +522,9 @@ ${omitted ? `<p class="omitted">${omitted} 张远程或不可嵌入的照片未�
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
 <title>${escapeHtml(title || `${year} 年度回忆册`)}</title>
 <style>
-*{box-sizing:border-box}html{color:${palette.ink};background:${palette.htmlBg};font:${fontPx}px/1.9 Georgia,'Songti SC',SimSun,serif;letter-spacing:0}body{max-width:860px;margin:0 auto;padding:44px 52px;background:${palette.bodyBg};counter-reset:ybpage}h1,h2,p{margin-top:0}h1{margin-bottom:18px;font-size:34px;font-weight:400;line-height:1.45;color:${palette.ink};overflow-wrap:anywhere}h2{margin-bottom:14px;font-size:23px;font-weight:400;line-height:1.55;color:${palette.ink};overflow-wrap:anywhere}.cover{padding:48px 36px;margin-bottom:34px;text-align:center;border:1px solid ${palette.border};box-shadow:inset 0 0 0 5px ${palette.bodyBg},inset 0 0 0 6px ${palette.border}}.cover.cover-minimal{border:0;box-shadow:none;border-top:1px solid ${palette.border};border-bottom:1px solid ${palette.border}}.cover.cover-editorial{text-align:left;border:0;box-shadow:none;border-left:4px solid ${palette.ink};padding-left:28px}.cover.compact-cover{padding:20px;margin-bottom:20px}.year{display:inline-block;margin-bottom:18px;padding:3px 14px;border:1px solid ${palette.border};border-radius:999px;font-size:13px;letter-spacing:.16em;color:${palette.sub}}.names{margin-bottom:10px;color:${palette.sub};font-size:17px;overflow-wrap:anywhere}.count,.custom-note{margin:4px 0 0;font-size:12px;letter-spacing:.06em;color:${palette.sub}}.toc{margin:0 0 22px;padding:16px 0 26px;border-bottom:1px solid ${palette.border}}.toc-title{margin:0 0 12px;font-size:12px;letter-spacing:.16em;color:${palette.sub}}.toc-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}.toc-list a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 4px;color:${palette.ink};text-decoration:none;border-bottom:1px dotted ${palette.border};font-size:14px}.toc-idx,.toc-date{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};font-variant-numeric:tabular-nums}.toc-name{overflow-wrap:anywhere}.memory{padding:34px 0;border-bottom:1px solid ${palette.border}}.memory.page-break{break-before:page}.memory-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;color:${palette.sub};font-size:12px}.memory-idx{font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};letter-spacing:.06em}.memory-source{padding:1px 9px;border-radius:999px;background:${palette.chipBg};border:1px solid ${palette.border};color:${palette.ink};font-size:11px}.memory-content{max-width:66ch;color:${palette.ink};line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 18px;margin-top:24px}.photos.single{grid-template-columns:minmax(0,1fr)}figure{margin:0;padding:10px;background:#fff;border:1px solid ${palette.border};break-inside:avoid}img{display:block;width:100%;height:auto;max-height:440px;object-fit:contain}figcaption{margin-top:9px;color:${palette.sub};white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}.omitted,.footer{font:12px/1.75 system-ui,sans-serif;color:${palette.sub}}.signature-box{margin-top:24px;padding:14px 18px;border:1px dashed ${palette.border};display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:${palette.sub};break-inside:avoid}.footer{margin-top:18px;padding-top:22px;border-top:3px double ${palette.border};text-align:center;color:${palette.sub}}.memories-wrap.two-column{column-count:2;column-gap:28px}.memories-wrap.two-column .memory{break-inside:avoid;padding:18px 0}.with-bleed{outline:1px dashed ${palette.border};outline-offset:-8px}.memory:last-of-type{border-bottom:0}@media(max-width:600px){body{padding:20px 16px}.cover{padding:30px 18px}h1{font-size:26px}.photos{grid-template-columns:minmax(0,1fr)}.memories-wrap.two-column{column-count:1}}@media print{@page{size:${pageSizeRule};margin:${pageMargin}}html,body{background:#fff}body{max-width:none;padding:0}.cover{break-after:${cfg.includeCover ? 'page' : 'auto'};min-height:${cfg.includeCover ? '140mm' : 'auto'};display:flex;flex-direction:column;justify-content:center}.toc{break-after:page}.memory{padding:16px 0 24px}h2,.memory-meta{break-after:avoid}.memory-content{orphans:3;widows:3}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.photos.single{grid-template-columns:minmax(0,1fr)}img{max-height:120mm}.footer{margin-top:15mm}}
+*{box-sizing:border-box}html{color:${palette.ink};background:${palette.htmlBg};font:${fontPx}px/1.9 ${fontFamilyRule};letter-spacing:0}body{max-width:860px;margin:0 auto;padding:44px 52px;background:${palette.bodyBg};counter-reset:ybpage}h1,h2,p{margin-top:0}h1{margin-bottom:18px;font-size:34px;font-weight:400;line-height:1.45;color:${palette.ink};overflow-wrap:anywhere}h2{margin-bottom:14px;font-size:23px;font-weight:400;line-height:1.55;color:${palette.ink};overflow-wrap:anywhere}.cover{padding:48px 36px;margin-bottom:34px;text-align:center;border:1px solid ${palette.border};box-shadow:inset 0 0 0 5px ${palette.bodyBg},inset 0 0 0 6px ${palette.border}}.cover.cover-minimal{border:0;box-shadow:none;border-top:1px solid ${palette.border};border-bottom:1px solid ${palette.border}}.cover.cover-editorial{text-align:left;border:0;box-shadow:none;border-left:4px solid ${palette.ink};padding-left:28px}.cover.compact-cover{padding:20px;margin-bottom:20px}.year{display:inline-block;margin-bottom:18px;padding:3px 14px;border:1px solid ${palette.border};border-radius:999px;font-size:13px;letter-spacing:.16em;color:${palette.sub}}.names{margin-bottom:10px;color:${palette.sub};font-size:17px;overflow-wrap:anywhere}.count,.custom-note{margin:4px 0 0;font-size:12px;letter-spacing:.06em;color:${palette.sub}}.toc{margin:0 0 22px;padding:16px 0 26px;border-bottom:1px solid ${palette.border}}.toc-title{margin:0 0 12px;font-size:12px;letter-spacing:.16em;color:${palette.sub}}.toc-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}.toc-list a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 4px;color:${palette.ink};text-decoration:none;border-bottom:1px dotted ${palette.border};font-size:14px}.toc-idx,.toc-date{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};font-variant-numeric:tabular-nums}.toc-name{overflow-wrap:anywhere}.memory{padding:34px 0;border-bottom:1px solid ${palette.border}}.memory.page-break{break-before:page}.memory-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;color:${palette.sub};font-size:12px}.memory-idx{font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:${palette.sub};letter-spacing:.06em}.memory-source{padding:1px 9px;border-radius:999px;background:${palette.chipBg};border:1px solid ${palette.border};color:${palette.ink};font-size:11px}.memory-content{max-width:66ch;color:${palette.ink};line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 18px;margin-top:24px}.photos.single{grid-template-columns:minmax(0,1fr)}figure{margin:0;padding:10px;background:#fff;border:1px solid ${palette.border};break-inside:avoid}img{display:block;width:100%;height:auto;max-height:440px;object-fit:contain}figcaption{margin-top:9px;color:${palette.sub};white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}.omitted,.footer{font:12px/1.75 system-ui,sans-serif;color:${palette.sub}}.signature-box{margin-top:24px;padding:14px 18px;border:1px dashed ${palette.border};display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:${palette.sub};break-inside:avoid}.footer{margin-top:18px;padding-top:22px;border-top:3px double ${palette.border};text-align:center;color:${palette.sub}}.memories-wrap.two-column{column-count:2;column-gap:28px}.memories-wrap.two-column .memory{break-inside:avoid;padding:18px 0}.with-bleed{outline:1px dashed ${palette.border};outline-offset:-8px}.memory:last-of-type{border-bottom:0}@media(max-width:600px){body{padding:20px 16px}.cover{padding:30px 18px}h1{font-size:26px}.photos{grid-template-columns:minmax(0,1fr)}.memories-wrap.two-column{column-count:1}}@media print{@page{size:${pageSizeRule};margin:${pageMargin}}html,body{background:#fff}body{max-width:none;padding:0}.cover{break-after:${cfg.includeCover ? 'page' : 'auto'};min-height:${cfg.includeCover ? '140mm' : 'auto'};display:flex;flex-direction:column;justify-content:center}.toc{break-after:page}.memory{padding:16px 0 24px}h2,.memory-meta{break-after:avoid}.memory-content{orphans:3;widows:3}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.photos.single{grid-template-columns:minmax(0,1fr)}img{max-height:120mm}.footer{margin-top:15mm}}
 </style></head><body${cfg.includeBleedMarks ? ' class="with-bleed"' : ''}>
+${runningHeaderText ? `<div class="running-head" style="margin-bottom:14px;padding-bottom:6px;border-bottom:1px solid ${palette.border};font-size:11px;letter-spacing:.08em;color:${palette.sub};display:flex;justify-content:space-between"><span>${escapeHtml(runningHeaderText)}</span><span>${year}</span></div>` : ''}
 ${coverBlock}
 ${tocBlock}
 <main class="memories-wrap${cfg.columnLayout === 'two-column' ? ' two-column' : ''}">
@@ -711,7 +732,7 @@ export function buildYearbookColophonInfo(
     authorsLine,
     dedication,
     specSummary,
-    editionLabel: `PRINT STUDIO V6 · ${options.year} 典藏印本`,
+    editionLabel: `PRINT STUDIO V7 · ${options.year} 典藏印本`,
   }
 }
 
@@ -837,5 +858,39 @@ export function buildYearbookPaginationPlan(
     typographyTheme,
     typographyLabel: TYPOGRAPHY_LABELS[typographyTheme],
     pageBreakSummary,
+  }
+}
+
+export interface YearbookSpinePreview {
+  spineTitle: string
+  yearLabel: string
+  authorsLine: string
+  bindingLabel: string
+  spineWidthMm: number
+  runningHeaderLabel: string
+}
+
+const RUNNING_HEADER_LABELS: Record<YearbookRunningHeaderPreset, string> = {
+  none: '无页眉页脚',
+  'minimal-title': '极简书名页眉',
+  'editorial-folio': '刊物双行页眉',
+}
+
+export function buildYearbookSpinePreview(
+  options: Pick<YearbookOptions, 'year' | 'title' | 'names' | 'records'>,
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookSpinePreview {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const plan = buildYearbookPaginationPlan(options.records, cfg)
+  const cleanNames = options.names.map((n) => n.trim()).filter(Boolean)
+  const runningHeaderPreset = cfg.runningHeaderPreset ?? 'minimal-title'
+
+  return {
+    spineTitle: options.title?.trim() || `${options.year} 年度回忆册`,
+    yearLabel: String(options.year),
+    authorsLine: cleanNames.length ? cleanNames.join(' & ') : 'Tangwz & Lixq',
+    bindingLabel: plan.bindingLabel,
+    spineWidthMm: plan.recommendedSpineMm,
+    runningHeaderLabel: RUNNING_HEADER_LABELS[runningHeaderPreset],
   }
 }

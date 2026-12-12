@@ -6,6 +6,7 @@ import {
   applyBatchTagsToPhotos,
   applyTravelPhotoCaptionTemplate,
   buildTravelPhotoCollections,
+  buildTravelPhotoComparison,
   buildTravelPhotoExportManifest,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
@@ -72,6 +73,7 @@ const batchMode = ref(false)
 const selectedKeys = ref<string[]>([])
 const batchTagInput = ref('')
 const customTagsMap = ref<Record<string, string[]>>({})
+const compareOpen = ref(false)
 
 function loadFavoritedIds(): string[] {
   try {
@@ -224,6 +226,20 @@ const photoClusters = computed(() =>
 )
 
 const selectedKeySet = computed(() => new Set(selectedKeys.value))
+
+const comparisonResult = computed(() =>
+  buildTravelPhotoComparison(filteredPhotos.value, selectedKeys.value, {
+    maxItems: 4,
+    favoritedIds: favoritedSet.value,
+  }),
+)
+
+watch(
+  () => selectedKeys.value.length,
+  (len) => {
+    if (len < 2) compareOpen.value = false
+  },
+)
 
 function toggleBatchSelect(photo: TravelWallPhotoItem): void {
   const key = makePhotoUniqueKey(photo)
@@ -903,6 +919,16 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="tpw-pill"
+                :class="{ 'is-active': compareOpen }"
+                :disabled="selectedKeys.length < 2"
+                :aria-pressed="compareOpen"
+                @click="compareOpen = !compareOpen"
+              >
+                {{ compareOpen ? '收起对比' : `对比所选 (${Math.min(selectedKeys.length, 4)})` }}
+              </button>
+              <button
+                type="button"
+                class="tpw-pill"
                 :disabled="!selectedKeys.length || !batchTagInput.trim()"
                 @click="applyBatchTagToSelected"
               >
@@ -919,6 +945,71 @@ onBeforeUnmount(() => {
           <span class="sr-only" aria-live="polite">{{ copyNotice }}</span>
         </div>
       </div>
+
+      <!-- 八期新增：多图并排对比面板 -->
+      <section
+        v-if="compareOpen && comparisonResult.photos.length >= 2"
+        class="tpw-compare-panel glass-chip"
+        role="region"
+        aria-label="照片并排对比"
+      >
+        <header class="tpw-city-header">
+          <div class="tpw-heading-row">
+            <strong>照片并排对比 ({{ comparisonResult.photos.length }} 张)</strong>
+            <span v-if="comparisonResult.dayGap !== null" class="tpw-badge">
+              {{ comparisonResult.dayGap === 0 ? '同一天' : `相隔 ${comparisonResult.dayGap} 天` }}
+            </span>
+            <span class="tpw-badge">
+              {{ comparisonResult.samePlace ? '同一足迹' : comparisonResult.sameCity ? '同城瞬间' : `${comparisonResult.cities.length} 座城市` }}
+            </span>
+            <span v-if="comparisonResult.sharedTags.length" class="tpw-badge">
+              共同标签：{{ comparisonResult.sharedTags.slice(0, 3).map((t) => `#${t}`).join(' ') }}
+            </span>
+          </div>
+          <button type="button" class="tpw-link" @click="compareOpen = false">关闭对比</button>
+        </header>
+        <div class="tpw-compare-grid">
+          <article
+            v-for="photo in comparisonResult.photos"
+            :key="`cmp-${photo.placeId}-${photo.id}`"
+            class="tpw-compare-card glass-chip"
+          >
+            <div class="tpw-img-wrap">
+              <button
+                type="button"
+                class="tpw-img-btn"
+                :aria-label="`放大查看 ${photo.placeName}`"
+                @click="handlePhotoClick(photo)"
+              >
+                <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
+                <span class="tpw-city-chip">{{ photo.city }}</span>
+              </button>
+              <button
+                type="button"
+                class="tpw-fav-btn"
+                :class="{ 'is-fav': isPhotoFavorited(photo) }"
+                :aria-label="isPhotoFavorited(photo) ? '取消星标照片' : '星标珍藏照片'"
+                @click.stop="handleToggleFavorite(photo)"
+              >
+                {{ isPhotoFavorited(photo) ? '★' : '☆' }}
+              </button>
+            </div>
+            <div class="tpw-caption">
+              <div class="tpw-meta-line">
+                <button type="button" class="tpw-place-tag" @click="handlePlaceClick(photo.placeId)">
+                  {{ photo.placeName }}
+                </button>
+                <time>{{ photo.visitedOn }}</time>
+              </div>
+              <p class="tpw-text">{{ photo.caption || photo.noteExcerpt || '无注释' }}</p>
+              <div class="tpw-meta-line">
+                <small class="tpw-author">{{ props.authorName(photo.author) }} · {{ TRAVEL_SEASON_LABELS[photo.season] }}</small>
+                <small v-if="photo.tags.length" class="tpw-author">{{ photo.tags.slice(0, 2).map((t) => `#${t}`).join(' ') }}</small>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <!-- 已加载出照片时渲染画廊 -->
       <template v-if="filteredPhotos.length > 0">
@@ -1230,12 +1321,23 @@ onBeforeUnmount(() => {
                 type="button"
                 class="tpw-img-btn"
                 :aria-label="`查看 ${photo.placeName} 的照片：${photo.caption || '无注释'}`"
-                @click="handlePhotoClick(photo)"
+                @click="batchMode ? toggleBatchSelect(photo) : handlePhotoClick(photo)"
               >
                 <img :src="photo.dataUrl" :alt="photo.caption || photo.placeName" loading="lazy" />
                 <span class="tpw-city-chip">{{ photo.city }}</span>
               </button>
               <button
+                v-if="batchMode"
+                type="button"
+                class="tpw-fav-btn"
+                :class="{ 'is-fav': selectedKeySet.has(makePhotoUniqueKey(photo)) }"
+                :aria-label="selectedKeySet.has(makePhotoUniqueKey(photo)) ? '取消选中' : '选中照片'"
+                @click.stop="toggleBatchSelect(photo)"
+              >
+                {{ selectedKeySet.has(makePhotoUniqueKey(photo)) ? '✓' : '' }}
+              </button>
+              <button
+                v-else
                 type="button"
                 class="tpw-fav-btn"
                 :class="{ 'is-fav': isPhotoFavorited(photo) }"
@@ -1446,5 +1548,8 @@ onBeforeUnmount(() => {
   padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(13, 18, 42, 0.65); color: var(--text-strong); font-size: 0.76rem; width: 135px;
 }
+.tpw-compare-panel { padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
+.tpw-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.tpw-compare-card { overflow: hidden; display: flex; flex-direction: column; border-radius: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

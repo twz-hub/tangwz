@@ -814,4 +814,45 @@ export function buildHubSnapshotExportBundle(
   }
 }
 
+export type HubQuickFilterMode = 'all' | 'pinned' | 'attention'
+
+export function filterHubCardsByQuickMode(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    mode?: HubQuickFilterMode
+    pinnedIds?: readonly string[]
+    healthOverview?: HubHealthOverview
+    comparisonDeltas?: HubCardComparisonDeltaMap
+  } = {},
+): HubDataMetricCard[] {
+  const mode = options.mode ?? 'all'
+  if (mode === 'all') return [...cards]
+
+  if (mode === 'pinned') {
+    const pinnedSet = new Set(options.pinnedIds ?? [])
+    return cards.filter((c) => pinnedSet.has(c.id))
+  }
+
+  const healthMap = new Map(
+    (options.healthOverview?.items ?? []).map((item) => [item.cardId, item.status]),
+  )
+  const deltas = options.comparisonDeltas ?? {}
+  return cards.filter((c) => {
+    const status = healthMap.get(c.id)
+    return status === 'attention' || status === 'idle' || Boolean(deltas[c.id])
+  })
+}
+
+export function nextHubQuickFilterMode(current: HubQuickFilterMode): HubQuickFilterMode {
+  if (current === 'all') return 'pinned'
+  if (current === 'pinned') return 'attention'
+  return 'all'
+}
+
+export function getHubQuickFilterLabel(mode: HubQuickFilterMode): string {
+  if (mode === 'pinned') return '仅置顶'
+  if (mode === 'attention') return '待关注'
+  return '全部'
+}
+
 

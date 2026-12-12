@@ -4,6 +4,7 @@ import type { GuestbookMessage } from '@/lib/api'
 import { safeStorage } from '@/utils'
 import {
   analyzeThreadConversation,
+  buildCollapsedBranchStorageKey,
   buildCollapsedThreadPreview,
   buildGuestbookThreadTree,
   buildReplyMentionPreview,
@@ -19,8 +20,12 @@ import {
   formatQuoteReplySnippet,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
+  isRecentReply,
+  parseCollapsedBranchIds,
   parseReplyPermalinkHash,
+  resolveSiblingReplyId,
   resolveThreadAuthorBadge,
+  serializeCollapsedBranchIds,
   sortWithPinnedReply,
   summarizeGuestbookThread,
   summarizeThreadParticipants,
@@ -187,7 +192,7 @@ function applyPermalinkHighlightFromHash(): void {
 
 watch(
   () => props.rootMessage.id,
-  () => {
+  (rootId) => {
     selectedAuthor.value = null
     onlyOpReplies.value = false
     onlyBookmarked.value = false
@@ -195,6 +200,9 @@ watch(
     contextTargetId.value = null
     highlightedFloorId.value = null
     pinnedReplyId.value = null
+    collapsedBranchIds.value = parseCollapsedBranchIds(
+      safeStorage.get(buildCollapsedBranchStorageKey(rootId)),
+    )
     applyPermalinkHighlightFromHash()
   },
   { immediate: true },
@@ -227,17 +235,27 @@ async function copyThreadTranscript(): Promise<void> {
   }
 }
 
+function persistCollapsedBranches(ids: ReadonlySet<number>): void {
+  safeStorage.set(
+    buildCollapsedBranchStorageKey(props.rootMessage.id),
+    serializeCollapsedBranchIds(ids),
+  )
+}
+
 function toggleBranchCollapse(id: number): void {
   collapsedBranchIds.value = toggleBranchId(collapsedBranchIds.value, id)
+  persistCollapsedBranches(collapsedBranchIds.value)
 }
 
 function collapseDeepBranches(): void {
   const auto = computeAutoCollapsedBranches(threadTree.value, 2)
   collapsedBranchIds.value = auto.size > 0 ? auto : collapseAllDeepBranches(threadTree.value, 1)
+  persistCollapsedBranches(collapsedBranchIds.value)
 }
 
 function expandAllThreadBranches(): void {
   collapsedBranchIds.value = expandAllBranches()
+  persistCollapsedBranches(collapsedBranchIds.value)
 }
 
 async function copyQuoteSnippet(msg: GuestbookMessage): Promise<void> {
@@ -298,6 +316,15 @@ function toggleContextChain(id: number): void {
   } else {
     contextTargetId.value = id
     isThreadExpanded.value = true
+  }
+}
+
+function jumpToFloor(targetId: number): void {
+  isThreadExpanded.value = true
+  highlightedFloorId.value = targetId
+  if (typeof document !== 'undefined') {
+    const elId = formatReplyPermalinkHash(props.rootMessage.id, targetId).slice(1)
+    document.getElementById(elId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
 }
 
@@ -473,6 +500,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             'is-active-target': props.activeReplyId === node.message.id,
             'is-highlighted': highlightedFloorId === node.message.id,
             'is-pinned-reply': pinnedReplyId === node.message.id,
+            'is-recent-reply': isRecentReply(node.message.created_at),
           },
         ]"
         :style="{ '--visual-depth': node.visualDepth }"
@@ -489,6 +517,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
               📌 置顶
             </span>
             <span v-if="(node.message.nickname.trim() || '匿名') === rootAuthor" class="gb-op-tag">楼主</span>
+            <span v-if="isRecentReply(node.message.created_at)" class="gb-stat-badge is-recent">新</span>
             <span v-if="threadAnalytics.hotBranchRootId === node.message.id && threadAnalytics.hotBranchReplyCount >= 2" class="gb-stat-badge">
               🔥 热门分支
             </span>
@@ -506,6 +535,26 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 
           <div class="gb-reply-meta">
             <span class="gb-reply-time">{{ props.timeAgo(node.message.created_at) }}</span>
+            <button
+              v-if="node.depth >= 2"
+              type="button"
+              class="gb-ctrl-chip"
+              title="跳转到上一级回复"
+              aria-label="跳转到上一级回复"
+              @click="jumpToFloor(node.parentId)"
+            >
+              ↑
+            </button>
+            <button
+              v-if="resolveSiblingReplyId(flattenedReplies, node.message.id, 'next') !== null"
+              type="button"
+              class="gb-ctrl-chip"
+              title="跳转到下一条同级回复"
+              aria-label="跳转到下一条同级回复"
+              @click="jumpToFloor(resolveSiblingReplyId(flattenedReplies, node.message.id, 'next')!)"
+            >
+              ↓
+            </button>
             <button
               type="button"
               class="gb-ctrl-chip"
@@ -695,6 +744,12 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   border: 1px solid rgba(244, 114, 182, 0.36);
 }
 
+.gb-stat-badge.is-recent {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
 .gb-floor-badge {
   color: rgba(255, 255, 255, 0.62);
   background: rgba(255, 255, 255, 0.06);
@@ -782,6 +837,10 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 .gb-reply-item.is-highlighted {
   border-color: rgba(244, 114, 182, 0.55);
   background: rgba(236, 72, 153, 0.11);
+}
+
+.gb-reply-item.is-recent-reply {
+  border-color: rgba(52, 211, 153, 0.28);
 }
 
 .gb-reply-author {

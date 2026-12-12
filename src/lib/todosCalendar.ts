@@ -925,5 +925,81 @@ export function getOverdueTodosInMonth(monthModel: CalendarMonthModel): Calendar
   return result
 }
 
+// --- Todos 日历七期 (Todos Calendar v7) ---
+
+export interface CalendarUpcomingDayDigest {
+  dateKey: string
+  pendingCount: number
+  highPriorityCount: number
+  topItemContent: string
+}
+
+export interface CalendarUpcomingDigest {
+  windowDays: number
+  totalUpcoming: number
+  highPriorityCount: number
+  byDay: CalendarUpcomingDayDigest[]
+}
+
+/**
+ * 七期新增：汇总从今天起未来 N 天（默认 7 天）内的待办速览，便于快速跳转。
+ */
+export function buildUpcomingWindowDigest(
+  monthModel: CalendarMonthModel,
+  nowMs = Date.now(),
+  windowDays = 7,
+): CalendarUpcomingDigest {
+  const safeDays = Math.max(1, Math.min(31, Math.trunc(windowDays)))
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+  const endKey = todayKey ? stepDateKey(todayKey, safeDays) : ''
+
+  let totalUpcoming = 0
+  let highPriorityCount = 0
+  const byDay: CalendarUpcomingDayDigest[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    if (todayKey && cell.dateKey < todayKey) continue
+    if (endKey && cell.dateKey > endKey) continue
+
+    const pendingItems = cell.items.filter((item) => !item.done)
+    if (pendingItems.length === 0) continue
+
+    const highCount = pendingItems.filter((item) => item.priority === 'high').length
+    totalUpcoming += pendingItems.length
+    highPriorityCount += highCount
+    byDay.push({
+      dateKey: cell.dateKey,
+      pendingCount: pendingItems.length,
+      highPriorityCount: highCount,
+      topItemContent: pendingItems[0]?.content ?? '',
+    })
+  }
+
+  return {
+    windowDays: safeDays,
+    totalUpcoming,
+    highPriorityCount,
+    byDay,
+  }
+}
+
+/**
+ * 七期新增：按逾期/紧急状态过滤单日日程列表。
+ */
+export function filterCalendarDayItems(
+  items: readonly CalendarTodoItem[],
+  options: { onlyOverdue?: boolean; onlyHighPriority?: boolean } = {},
+): CalendarTodoItem[] {
+  const { onlyOverdue = false, onlyHighPriority = false } = options
+  if (!onlyOverdue && !onlyHighPriority) return [...items]
+  return items.filter((item) => {
+    if (onlyOverdue && !(item.isOverdue && !item.done)) return false
+    if (onlyHighPriority && !(item.priority === 'high' && !item.done)) return false
+    return true
+  })
+}
+
+
 
 

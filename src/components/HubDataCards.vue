@@ -22,9 +22,12 @@ import {
   evaluateHubCardHealth,
   exportHubDataJson,
   filterAndSortHubCards,
+  filterHubCardsByQuickMode,
+  getHubQuickFilterLabel,
   HUB_DEFAULT_CARD_ORDER,
   HUB_LAYOUT_PRESETS,
   moveHubCardInOrder,
+  nextHubQuickFilterMode,
   normalizeProgressRing,
   reorderHubCards,
   resetHubCardOrder,
@@ -36,6 +39,7 @@ import {
   type HubDataSummaryReport,
   type HubDensityMode,
   type HubLayoutPreset,
+  type HubQuickFilterMode,
   type HubViewMode,
 } from '@/lib/hubDataCards'
 import {
@@ -51,6 +55,7 @@ const PRESET_STORAGE_KEY = 'tangwz:hub-layout-preset'
 const ORDER_STORAGE_KEY = 'tangwz:hub-card-order'
 const PREV_SNAPSHOT_STORAGE_KEY = 'tangwz:hub-prev-snapshot'
 const DENSITY_STORAGE_KEY = 'tangwz:hub-density'
+const QUICK_FILTER_STORAGE_KEY = 'tangwz:hub-quick-filter'
 
 const DEFAULT_CARD_ORDER: HubDataMetricCard['id'][] = [...HUB_DEFAULT_CARD_ORDER]
 
@@ -63,6 +68,7 @@ const customOrder = ref<HubDataMetricCard['id'][]>([...DEFAULT_CARD_ORDER])
 const previousReport = ref<HubDataSummaryReport | null>(null)
 const viewMode = ref<HubViewMode>('detailed')
 const densityMode = ref<HubDensityMode>('cozy')
+const quickFilterMode = ref<HubQuickFilterMode>('all')
 const copiedMd = ref(false)
 const copiedJson = ref(false)
 
@@ -161,6 +167,10 @@ onMounted(() => {
   if (HUB_LAYOUT_PRESETS.some((p) => p.id === savedPreset)) {
     activePreset.value = savedPreset as HubLayoutPreset
   }
+  const savedQuickFilter = safeStorage.get(QUICK_FILTER_STORAGE_KEY)
+  if (savedQuickFilter === 'all' || savedQuickFilter === 'pinned' || savedQuickFilter === 'attention') {
+    quickFilterMode.value = savedQuickFilter
+  }
   void loadSnapshot()
 })
 
@@ -181,18 +191,36 @@ const topActionPrompt = computed(
   () => buildHubActionPrompts(report.value, milestones.value, 1)[0] ?? null,
 )
 const visibleCards = computed(() => {
+  let base: HubDataMetricCard[]
   if (activeCategory.value !== 'all') {
     const filtered = filterAndSortHubCards(report.value.cards, {
       category: activeCategory.value,
       pinnedIds: pinnedIds.value,
     })
-    return reorderHubCards(filtered, customOrder.value, pinnedIds.value)
+    base = reorderHubCards(filtered, customOrder.value, pinnedIds.value)
+  } else {
+    const presetCards = applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
+    base = activePreset.value === 'balanced'
+      ? reorderHubCards(presetCards, customOrder.value, pinnedIds.value)
+      : presetCards
   }
-  const presetCards = applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
-  return activePreset.value === 'balanced'
-    ? reorderHubCards(presetCards, customOrder.value, pinnedIds.value)
-    : presetCards
+  return filterHubCardsByQuickMode(base, {
+    mode: quickFilterMode.value,
+    pinnedIds: pinnedIds.value,
+    healthOverview: healthOverview.value,
+    comparisonDeltas: cardComparisonDeltas.value,
+  })
 })
+
+function cycleQuickFilter() {
+  quickFilterMode.value = nextHubQuickFilterMode(quickFilterMode.value)
+  safeStorage.set(QUICK_FILTER_STORAGE_KEY, quickFilterMode.value)
+}
+
+function resetQuickFilter() {
+  quickFilterMode.value = 'all'
+  safeStorage.set(QUICK_FILTER_STORAGE_KEY, 'all')
+}
 
 function cycleLayoutPreset() {
   const idx = HUB_LAYOUT_PRESETS.findIndex((p) => p.id === activePreset.value)
@@ -340,6 +368,15 @@ async function copyPulseJson() {
           {{ densityMode === 'dense' ? '密度：高' : '密度：舒' }}
         </button>
         <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          :class="{ on: quickFilterMode !== 'all' }"
+          title="快速筛选卡片"
+          @click="cycleQuickFilter"
+        >
+          筛选：{{ getHubQuickFilterLabel(quickFilterMode) }}
+        </button>
+        <button
           v-if="hasCustomArrangement"
           type="button"
           class="glass-chip hub-refresh-btn"
@@ -408,7 +445,10 @@ async function copyPulseJson() {
         role="button"
         tabindex="0"
         class="glass hub-metric-card spotlight"
-        :class="{ 'is-pinned': pinnedIds.includes(card.id) }"
+        :class="{
+          'is-pinned': pinnedIds.includes(card.id),
+          'has-activity': Boolean(cardComparisonDeltas[card.id]),
+        }"
         :data-tone="card.tone"
         :aria-label="formatAccessibleCardSummary(card, { isPinned: pinnedIds.includes(card.id), actionCount: quickBadges.byCardId[card.id] })"
         @click="router.push(card.to)"
@@ -485,6 +525,12 @@ async function copyPulseJson() {
           </span>
         </div>
       </div>
+    </div>
+    <div v-if="visibleCards.length === 0" class="hub-empty-state">
+      <span>当前筛选（{{ getHubQuickFilterLabel(quickFilterMode) }}）暂无匹配卡片</span>
+      <button type="button" class="glass-chip hub-refresh-btn" @click="resetQuickFilter">
+        显示全部
+      </button>
     </div>
   </section>
 </template>
@@ -684,6 +730,23 @@ async function copyPulseJson() {
   cursor: pointer;
 }
 
+.hub-refresh-btn.on {
+  color: #fff;
+  border-color: rgba(165, 180, 252, 0.55);
+}
+
+.hub-empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 12px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
 .hub-data-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -703,6 +766,10 @@ async function copyPulseJson() {
 
 .hub-metric-card.is-pinned {
   border-color: rgba(251, 191, 36, 0.35);
+}
+
+.hub-metric-card.has-activity {
+  border-color: rgba(244, 114, 182, 0.34);
 }
 
 .hub-metric-card:hover {
