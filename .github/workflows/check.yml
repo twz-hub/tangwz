@@ -1,5 +1,7 @@
 name: Site checks
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -8,7 +10,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,12 +18,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npx playwright install chromium
+      - if: github.event_name == 'workflow_dispatch'
+        run: npx playwright install chromium
       - run: npm run check
         env:
           VITE_API_BASE: https://srv.tangwz.cn
       - run: npm run db:init
-      - run: npm run test:browser
+      - if: github.event_name == 'workflow_dispatch'
+        run: npm run test:browser
         env:
           VITE_API_BASE: http://127.0.0.1:8787
       # test:visual 由 ego-browser 驱动（见 scripts/visual-ego-core.mjs），只能在有
