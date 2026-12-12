@@ -1,3 +1,4 @@
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -53,8 +54,10 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
     vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: noop }) },
     'markdown-it/browser': MarkdownIt,
+    '@/components/BlogReadingMode.vue': {},
     '@/lib/api': { fetchPost, fetchPosts, ApiError: class extends Error {} },
-    '@/lib/markdown-image-size': { applyMarkdownImageDimensions }, '@/lib/blog-reading-memory': helpers,
+    '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId }, '@/lib/blog-reading-memory': helpers,
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
     ...Object.fromEntries(['BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),

@@ -1,3 +1,4 @@
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -45,9 +46,11 @@ function articleHarness(fetchPost) {
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async () => {} }) },
     'markdown-it/browser': MarkdownIt,
+    '@/components/BlogReadingMode.vue': {},
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError: class ApiError extends Error {}, fetchPost, fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: () => ({}), errorMetadata: () => ({}) },
     '@/lib/seo': { applyMetadata: value => metadata.push(value) },

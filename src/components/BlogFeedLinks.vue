@@ -1,63 +1,86 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, useId } from 'vue'
 
+// Use the actual page origin, not a canonical host, <base>, query or caller-supplied URL.
+let origin = ''
+try {
+  const page = new URL(window.location.href)
+  if (page.protocol === 'https:' || page.protocol === 'http:') origin = page.origin
+} catch { /* No usable web origin: leave manual addresses unavailable. */ }
 const feeds = [
   { name: 'RSS', path: '/feed.xml', type: 'application/rss+xml' },
   { name: 'Atom', path: '/atom.xml', type: 'application/atom+xml' },
-]
+].map(feed => ({ ...feed, address: origin ? new URL(feed.path, origin).href : '' }))
+const id = useId()
 const notice = ref('')
-let resetTimer: ReturnType<typeof setTimeout> | undefined
+const copying = ref(false)
+const helpOpen = ref(false)
 let alive = true
 
-async function copyFeed(name: string, path: string): Promise<void> {
-  const address = `https://www.tangwz.cn${path}`
-  let copied = false
+async function copyFeed(feed: typeof feeds[number]): Promise<void> {
+  // Serialize writes: a slow earlier clipboard write cannot overtake a newer one.
+  if (!alive || copying.value || !feed.address) return
+  copying.value = true
+  notice.value = `正在复制 ${feed.name} 地址…`
   try {
-    await navigator.clipboard.writeText(address)
-    copied = true
+    await navigator.clipboard.writeText(feed.address)
+    if (alive) notice.value = `${feed.name} 地址已复制，请粘贴到阅读器中添加订阅。`
   } catch {
     if (!alive) return
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const field = document.createElement('textarea')
-    field.value = address
-    field.readOnly = true
-    field.style.position = 'fixed'
-    field.style.opacity = '0'
-    document.body.append(field)
-    try {
-      field.select()
-      copied = document.execCommand('copy')
-    } catch {
-      copied = false
-    } finally {
-      const restoreFocus = document.activeElement === field
-      field.remove()
-      if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-    }
+    helpOpen.value = true
+    notice.value = '自动复制未成功，请在下方选择地址后手动复制。'
+    // Never steal focus/selection after an asynchronous permission prompt or rejection.
+  } finally {
+    if (alive) copying.value = false
   }
-  if (!alive) return
-  notice.value = copied ? `${name} 地址已复制` : '复制未成功'
-  clearTimeout(resetTimer)
-  resetTimer = setTimeout(() => { notice.value = '' }, 3000)
 }
 
-onBeforeUnmount(() => { alive = false; clearTimeout(resetTimer) })
+function selectAddress(event: Event): void {
+  if (!alive) return
+  const field = event.currentTarget
+  if (field instanceof HTMLInputElement) {
+    field.focus({ preventScroll: true })
+    field.select()
+  }
+}
+
+function syncHelp(event: Event): void {
+  if (alive && event.currentTarget instanceof HTMLDetailsElement) helpOpen.value = event.currentTarget.open
+}
+
+onBeforeUnmount(() => { alive = false })
 </script>
 
 <template>
   <section class="feed-links" aria-label="博客订阅">
     <h2>订阅文章</h2>
+    <p class="feed-description">最近 40 篇公开文章摘要，不含全文或全部历史。</p>
     <ul>
       <li v-for="feed in feeds" :key="feed.path">
-        <a :href="feed.path" :type="feed.type" :aria-label="`${feed.name} 文章订阅`">
+        <a :href="feed.address || feed.path" :type="feed.type" :aria-label="`${feed.name} 文章订阅`">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3a16 16 0 0 1 16 16h-3A13 13 0 0 0 5 6V3zm0 6a10 10 0 0 1 10 10h-3a7 7 0 0 0-7-7V9zm2 7a2 2 0 1 1 0 4 2 2 0 0 1 0-4z" /></svg>
           <span>{{ feed.name }}</span>
         </a>
-        <button type="button" :aria-label="`复制 ${feed.name} 订阅地址`" :title="`复制 ${feed.name} 订阅地址`" @click="copyFeed(feed.name, feed.path)">
+        <button type="button" :disabled="copying || !feed.address" :aria-label="`复制 ${feed.name} 订阅地址`" :title="`复制 ${feed.name} 订阅地址`" @click="copyFeed(feed)">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm4 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h12v14z" /></svg>
         </button>
       </li>
     </ul>
+    <details :open="helpOpen" @toggle="syncHelp">
+      <summary>如何订阅 / 手动复制</summary>
+      <ol class="feed-help">
+        <li>阅读器支持 RSS 就选 RSS；也可选 Atom，两者是同一批文章，选一种即可。</li>
+        <li>复制地址，在你使用的阅读器中选择“添加订阅”，粘贴地址后按阅读器提示完成。</li>
+        <li>直接打开链接可能显示 XML，这是正常的订阅文件，不是文章页面。</li>
+      </ol>
+      <p class="feed-description">复制失败时，点击下方地址全选，再用 Ctrl/Cmd+C 或手机的复制菜单。</p>
+      <label v-for="feed in feeds" :key="feed.path" class="feed-manual" :for="`${id}-${feed.name}`">
+        {{ feed.name }} 订阅地址
+        <input :id="`${id}-${feed.name}`" type="text" :value="feed.address" readonly spellcheck="false" autocomplete="off" @click="selectAddress" />
+      </label>
+      <p v-if="!origin" class="feed-description">当前页面没有可用的 HTTP(S) 地址，请在网站页面中打开订阅入口。</p>
+      <p class="feed-description">仅提供已发布文章的摘要，不含草稿或私密内容。本站不代办订阅，也无法确认阅读器是否添加成功，请在阅读器中查看。</p>
+    </details>
     <p class="feed-status" role="status" aria-live="polite">{{ notice }}</p>
   </section>
 </template>
@@ -66,16 +89,25 @@ onBeforeUnmount(() => { alive = false; clearTimeout(resetTimer) })
 .feed-links { min-width: 0; padding-top: var(--blog-space-4); border-top: 1px solid var(--blog-line); color: var(--blog-ink); letter-spacing: 0; }
 .feed-links h2 { margin: 0 0 var(--blog-space-2); font-size: 12px; line-height: 1.6; font-weight: 500; color: var(--blog-ink-muted); }
 .feed-links ul { list-style: none; padding: 0; margin: 0; }
-.feed-links li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; min-width: 0; }
+.feed-links ul > li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; min-width: 0; }
 .feed-links a { display: inline-flex; min-width: 0; min-height: 44px; gap: var(--blog-space-2); align-items: center; color: inherit; text-decoration: none; font: 12px/1.6 var(--blog-font-mono); border-radius: 4px; }
 .feed-links a span { overflow-wrap: anywhere; }
 .feed-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .feed-links button { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; padding: 0; color: inherit; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.feed-links a, .feed-links button { touch-action: manipulation; }
+.feed-links button:disabled { opacity: 0.5; cursor: default; }
+.feed-links a, .feed-links button, .feed-links summary { touch-action: manipulation; }
 .feed-links :is(a, button):active { color: var(--blog-ink-strong); }
 @media (hover: hover) {
-  .feed-links :is(a, button):hover { color: var(--blog-ink-strong); background: var(--glass-hover); }
+  .feed-links :is(a, button:not(:disabled), summary):hover { color: var(--blog-ink-strong); background: var(--glass-hover); }
 }
 .feed-links :is(a, button):focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.feed-links :is(summary, input):focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
+.feed-links summary { min-height: 44px; padding-block: 10px; box-sizing: border-box; cursor: pointer; font-size: 12px; line-height: 24px; }
+.feed-description, .feed-help, .feed-manual { margin: 0 0 var(--blog-space-2); font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+.feed-description { color: var(--blog-ink-muted); }
+.feed-help { padding-left: 1.4em; }
+.feed-help li + li { margin-top: var(--blog-space-2); }
+.feed-manual { display: block; }
+.feed-manual input { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px; color: var(--blog-ink); background: transparent; border: 1px solid var(--blog-line); border-radius: 4px; font: 12px/1.6 var(--blog-font-mono); }
 .feed-status { min-height: 20px; margin: var(--blog-space-1) 0 0; color: var(--blog-ink-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 </style>

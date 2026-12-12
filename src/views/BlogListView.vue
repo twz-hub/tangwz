@@ -549,7 +549,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           :class="{ 'is-active': filtering }"
           type="button"
           aria-label="筛选文章"
-          title="筛选文章"
+          aria-description="展开标签、导航与 RSS/Atom 订阅入口"
+          title="筛选文章、导航与订阅"
           :aria-expanded="filtersOpen"
           aria-controls="blog-filters"
           @click="toggleMobileFilters"
@@ -581,7 +582,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           class="sidebar glass enter"
           :class="{ 'is-open': filtersOpen }"
           style="--d: 0.12s"
-          aria-label="文章筛选与导航"
+          aria-label="文章筛选、导航与订阅"
           @keydown.esc="escapeMobileFilters"
         >
           <button v-if="mobileLayout" class="clear-btn filter-close" type="button" @click="closeMobileFilters(true)">收起筛选</button>

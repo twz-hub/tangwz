@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import MarkdownIt from 'markdown-it/browser'
 
 import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
+import { paragraphAnchorId } from '@/lib/blog-paragraph-anchor'
 import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, type ReadingRecord } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
@@ -14,6 +15,7 @@ import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import BackTop from '@/components/BackTop.vue'
 import BlogPostInteractions from '@/components/BlogPostInteractions.vue'
+import BlogReadingMode from '@/components/BlogReadingMode.vue'
 import PageNav from '@/components/PageNav.vue'
 
 import Lightbox from '@/components/Lightbox.vue'
@@ -27,8 +29,29 @@ const preparingAnchor = ref(false)
 const errorText = ref('')
 const canRetry = ref(false)
 const titleRef = ref<HTMLElement>()
+const pageRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
 const outlineRef = ref<HTMLDetailsElement>()
+const paragraphPanel = shallowRef<Component>()
+const paragraphPanelOpen = ref(false)
+const paragraphPanelLoading = ref(false)
+const paragraphPanelError = ref('')
+async function openParagraphNotes(): Promise<void> {
+  if (!post.value || paragraphPanelLoading.value || disposed) return
+  const id = loadId
+  paragraphPanelError.value = ''
+  paragraphPanelLoading.value = true
+  try {
+    const component = paragraphPanel.value ?? (await import('@/components/BlogParagraphNotes.vue')).default
+    if (disposed || id !== loadId) return
+    paragraphPanel.value = component
+    paragraphPanelOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) paragraphPanelError.value = '摘录工具加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) paragraphPanelLoading.value = false
+  }
+}
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
 const activeHeadingId = ref('')
@@ -116,6 +139,16 @@ const renderedArticle = computed(() => {
     const level = Number(token.tag.slice(1))
     if (level === 2 || level === 3) headings.push({ id, title, level })
   }
+  // A second pass reserves every existing heading ID before paragraph allocation.
+  for (const [index, token] of tokens.entries()) {
+    if (token.type !== 'paragraph_open' || token.hidden) continue
+    const inline = tokens[index + 1]
+    const text = inlineText(inline?.children ?? []).trim()
+    if (!text) continue
+    token.attrSet('id', paragraphAnchorId(text, usedIds))
+    token.attrSet('data-paragraph', '')
+    token.attrSet('tabindex', '-1')
+  }
   const text = visibleText.join(' ')
   const stats = {
     hanCharacters: (text.match(/\p{Script=Han}/gu) ?? []).length,
@@ -133,6 +166,9 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  paragraphPanelOpen.value = false
+  paragraphPanelLoading.value = false
+  paragraphPanelError.value = ''
   flushReadingMemory()
   cancelReadingRestore()
   readingTracking = false
@@ -589,7 +625,7 @@ const readMinutes = computed(() => {
 </script>
 
 <template>
-  <div class="post-page" :data-page-loading="loading || preparingAnchor">
+  <div ref="pageRef" class="post-page" :data-page-loading="loading || preparingAnchor">
     <!-- 阅读进度条 -->
     <div class="read-progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
     <main class="container">
@@ -614,6 +650,7 @@ const readMinutes = computed(() => {
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
+        <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
         <aside class="reading-memory" aria-label="本机阅读进度">
           <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
           <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
@@ -634,6 +671,11 @@ const readMinutes = computed(() => {
             >{{ heading.title }}</a>
           </nav>
         </details>
+        <div class="paragraph-tools">
+          <button type="button" class="continue-reading" :disabled="paragraphPanelLoading" :aria-expanded="paragraphPanelOpen" @click="paragraphPanelOpen ? paragraphPanelOpen = false : openParagraphNotes()">{{ paragraphPanelLoading ? '正在加载摘录工具…' : paragraphPanelOpen ? '收起摘录工具' : '段落分享与摘录笔记' }}</button>
+          <p v-if="paragraphPanelError" role="status">{{ paragraphPanelError }}</p>
+        </div>
+        <component :is="paragraphPanel" v-if="paragraphPanelOpen && paragraphPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :path="route.fullPath" />
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
         <div
           ref="markdownRef"
@@ -737,6 +779,11 @@ const readMinutes = computed(() => {
 .markdown :deep(h3) { font-size: 1.16em; }
 .markdown :deep(.is-linked-heading) { color: var(--accent-soft); box-shadow: -3px 0 var(--accent); padding-inline-start: 12px; }
 .markdown :deep(:is(p,ul,ol)) { margin: 1.2em 0; }
+.markdown :deep(p[data-paragraph]) { scroll-margin-top: 24px; }
+.markdown :deep(p.has-local-quote) { box-shadow: -3px 0 var(--accent-soft); }
+.markdown :deep(p[data-paragraph]:focus-visible) { outline: 2px solid var(--accent-soft); outline-offset: 4px; }
+.markdown :deep(::highlight(blog-paragraph-quotes)) { background: #f4d87a; color: #172033; }
+.paragraph-tools { margin-top: 12px; font-size: .85rem; color: var(--blog-ink-muted); }
 .markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
 .markdown :deep(li + li) { margin-top: .35em; }
 .markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }

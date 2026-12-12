@@ -1,3 +1,4 @@
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -49,6 +50,7 @@ async function article(fetchPost) {
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },

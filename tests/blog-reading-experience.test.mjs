@@ -1,3 +1,4 @@
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -65,9 +66,11 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
       } }),
     },
     'markdown-it/browser': MarkdownIt,
+    '@/components/BlogReadingMode.vue': {},
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost, fetchPosts },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     // Persistence has its own stage6 suite; keep legacy reading assertions storage-independent.
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.shallowRef(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },

@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
 import HomeGreeting from '@/components/HomeGreeting.vue'
+import HomeTimeline from '@/components/HomeTimeline.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
@@ -253,6 +254,14 @@ onUnmounted(() => {
               </ol>
             </div>
           </section>
+          <HomeTimeline
+            v-if="!minimal"
+            class="m-timeline"
+            :profile-key="profileKey"
+            :active="!minimal && !changingProfile"
+            :posts="latestPosts"
+            :posts-status="latestStatus"
+          />
           <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
             <header class="journeys-header">
               <p class="latest-eyebrow">留给两个人的空间</p>
@@ -727,9 +736,10 @@ onUnmounted(() => {
   }
 
   .home-latest { order: 3; }
-  .home-journeys { order: 4; }
-  .m-time { order: 5; }
-  .m-device { order: 6; }
+  .m-timeline { order: 4; }
+  .home-journeys { order: 5; }
+  .m-time { order: 6; }
+  .m-device { order: 7; }
 
   .m-sites {
     order: 2;
