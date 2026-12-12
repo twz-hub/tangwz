@@ -1,57 +1,101 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import {
+  BUDGET_CATEGORIES,
+  BUDGET_CURRENCIES,
+  BUDGET_TEMPLATES,
+  computeBudgetSettlement,
+  convertToCny,
+  formatBudgetMarkdownReport,
+  getBudgetStorageKey,
+  getCurrencyMeta,
+  getItemActualCny,
+  getItemEstimatedCny,
+  normalizeBudgetItem,
+  summarizeBudget,
+  type BudgetCategory,
+  type BudgetCurrencyCode,
+  type BudgetItem,
+  type BudgetPayer,
+  type BudgetSplitMode,
+  type BudgetState,
+  type BudgetTemplate,
+} from '@/lib/travel-budget'
 import { safeStorage } from '@/utils'
 
-export type BudgetCategory = '交通' | '住宿' | '餐饮' | '门票' | '购物' | '其他'
+export type { BudgetCategory, BudgetItem, BudgetState }
 
-export interface BudgetItem {
-  id: string
-  name: string
-  category: BudgetCategory
-  estimated: number
-  actual: number
-  shared: boolean
-}
+const CATEGORIES = BUDGET_CATEGORIES
 
-export interface BudgetState {
-  targetBudget: number
-  peopleCount: number
-  items: BudgetItem[]
-}
-
-const CATEGORIES: BudgetCategory[] = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
-
-const props = withDefaults(defineProps<{
-  tripId?: number | null
-  tripTitle?: string
-}>(), {
-  tripId: null,
-  tripTitle: '',
-})
-
-const storageKey = computed(() =>
-  props.tripId != null ? `tangwz:travel-budget:${props.tripId}` : 'tangwz:travel-budget:draft',
+const props = withDefaults(
+  defineProps<{
+    tripId?: number | null
+    tripTitle?: string
+  }>(),
+  {
+    tripId: null,
+    tripTitle: '',
+  },
 )
 
+const profile = useCoupleProfile()
+const authorNames = computed<[string, string]>(() => [
+  profile.value?.name1 || 'Tangwz',
+  profile.value?.name2 || 'Lixq',
+])
+
+const storageKey = computed(() => getBudgetStorageKey(props.tripId))
+
 const expanded = ref(true)
+const activeSubTab = ref<'items' | 'settlement' | 'alerts'>('items')
 const targetBudget = ref<number>(3000)
 const peopleCount = ref<number>(2)
 const items = ref<BudgetItem[]>([])
+const categoryCaps = reactive<Partial<Record<BudgetCategory, number>>>({})
+
+const filterCategory = ref<'all' | BudgetCategory>('all')
+const filterPayer = ref<'all' | BudgetPayer>('all')
+const filterStatus = ref<'all' | 'unpaid' | 'over'>('all')
+const copyFeedback = ref('')
 
 const editingId = ref<string | null>(null)
 const draft = reactive<{
   name: string
   category: BudgetCategory
+  currency: BudgetCurrencyCode
   estimated: string
   actual: string
-  shared: boolean
+  payer: BudgetPayer
+  splitMode: BudgetSplitMode
+  tangwzRatio: number
+  dayIndex: number
+  paid: boolean
+  note: string
 }>({
   name: '',
   category: '交通',
+  currency: 'CNY',
   estimated: '',
   actual: '',
-  shared: true,
+  payer: 'tangwz',
+  splitMode: 'aa',
+  tangwzRatio: 50,
+  dayIndex: 0,
+  paid: false,
+  note: '',
 })
+
+const DAY_OPTIONS = [
+  { value: 0, label: '全程' },
+  { value: 1, label: 'Day 1' },
+  { value: 2, label: 'Day 2' },
+  { value: 3, label: 'Day 3' },
+  { value: 4, label: 'Day 4' },
+  { value: 5, label: 'Day 5' },
+  { value: 6, label: 'Day 6' },
+  { value: 7, label: 'Day 7' },
+]
 
 function newId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -69,8 +113,15 @@ function formatMoney(val: number): string {
   return val.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 }
 
+function clearCategoryCaps(): void {
+  for (const cat of CATEGORIES) {
+    delete categoryCaps[cat]
+  }
+}
+
 function loadState(): void {
   const raw = safeStorage.get(storageKey.value)
+  clearCategoryCaps()
   if (!raw) {
     targetBudget.value = 3000
     peopleCount.value = 2
@@ -80,20 +131,25 @@ function loadState(): void {
   }
   try {
     const parsed = JSON.parse(raw) as Partial<BudgetState>
-    targetBudget.value = typeof parsed.targetBudget === 'number' && parsed.targetBudget >= 0 ? parsed.targetBudget : 3000
-    peopleCount.value = typeof parsed.peopleCount === 'number' && parsed.peopleCount >= 1 ? Math.floor(parsed.peopleCount) : 2
+    targetBudget.value =
+      typeof parsed.targetBudget === 'number' && parsed.targetBudget >= 0 ? parsed.targetBudget : 3000
+    peopleCount.value =
+      typeof parsed.peopleCount === 'number' && parsed.peopleCount >= 1
+        ? Math.floor(parsed.peopleCount)
+        : 2
     items.value = Array.isArray(parsed.items)
       ? parsed.items
           .filter((it): it is BudgetItem => Boolean(it && typeof it.id === 'string' && typeof it.name === 'string'))
-          .map((it) => ({
-            id: it.id,
-            name: it.name,
-            category: CATEGORIES.includes(it.category) ? it.category : '其他',
-            estimated: toAmount(it.estimated),
-            actual: toAmount(it.actual),
-            shared: it.shared !== false,
-          }))
+          .map((it) => normalizeBudgetItem(it))
       : []
+    if (parsed.categoryCaps && typeof parsed.categoryCaps === 'object') {
+      for (const cat of CATEGORIES) {
+        const capVal = parsed.categoryCaps[cat]
+        if (typeof capVal === 'number' && Number.isFinite(capVal) && capVal > 0) {
+          categoryCaps[cat] = Math.round(capVal * 100) / 100
+        }
+      }
+    }
   } catch {
     targetBudget.value = 3000
     peopleCount.value = 2
@@ -103,10 +159,18 @@ function loadState(): void {
 }
 
 function saveState(): void {
+  const capsToSave: Partial<Record<BudgetCategory, number>> = {}
+  for (const cat of CATEGORIES) {
+    const c = categoryCaps[cat]
+    if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+      capsToSave[cat] = toAmount(c)
+    }
+  }
   const payload: BudgetState = {
     targetBudget: toAmount(targetBudget.value),
     peopleCount: Math.max(1, Math.floor(peopleCount.value || 2)),
     items: items.value,
+    categoryCaps: capsToSave,
   }
   safeStorage.set(storageKey.value, JSON.stringify(payload))
 }
@@ -115,38 +179,57 @@ function resetDraft(): void {
   editingId.value = null
   draft.name = ''
   draft.category = '交通'
+  draft.currency = 'CNY'
   draft.estimated = ''
   draft.actual = ''
-  draft.shared = true
+  draft.payer = 'tangwz'
+  draft.splitMode = 'aa'
+  draft.tangwzRatio = 50
+  draft.dayIndex = 0
+  draft.paid = false
+  draft.note = ''
 }
+
+const draftCurrencyMeta = computed(() => getCurrencyMeta(draft.currency))
+const draftPreviewCny = computed(() => {
+  if (draft.currency === 'CNY') return null
+  const est = toAmount(draft.estimated)
+  const act = toAmount(draft.actual)
+  const base = act > 0 ? act : est
+  if (base <= 0) return null
+  return convertToCny(base, draft.currency)
+})
 
 function submitItem(): void {
   const name = draft.name.trim()
   if (!name) return
   const estimated = toAmount(draft.estimated)
   const actual = toAmount(draft.actual)
+  const shared = draft.splitMode !== 'payer_only'
+
+  const normalized = normalizeBudgetItem({
+    id: editingId.value ?? newId(),
+    name,
+    category: draft.category,
+    currency: draft.currency,
+    estimated,
+    actual,
+    shared,
+    payer: draft.payer,
+    splitMode: draft.splitMode,
+    tangwzRatio: draft.tangwzRatio,
+    dayIndex: draft.dayIndex,
+    paid: draft.paid,
+    note: draft.note,
+  })
 
   if (editingId.value) {
     const idx = items.value.findIndex((it) => it.id === editingId.value)
     if (idx >= 0) {
-      items.value.splice(idx, 1, {
-        id: editingId.value,
-        name,
-        category: draft.category,
-        estimated,
-        actual,
-        shared: draft.shared,
-      })
+      items.value.splice(idx, 1, normalized)
     }
   } else {
-    items.value.push({
-      id: newId(),
-      name,
-      category: draft.category,
-      estimated,
-      actual,
-      shared: draft.shared,
-    })
+    items.value.push(normalized)
   }
   saveState()
   resetDraft()
@@ -156,9 +239,21 @@ function startEdit(item: BudgetItem): void {
   editingId.value = item.id
   draft.name = item.name
   draft.category = item.category
+  draft.currency = item.currency ?? 'CNY'
   draft.estimated = item.estimated ? String(item.estimated) : ''
   draft.actual = item.actual ? String(item.actual) : ''
-  draft.shared = item.shared
+  draft.payer = item.payer ?? 'tangwz'
+  draft.splitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+  draft.tangwzRatio = item.tangwzRatio ?? 50
+  draft.dayIndex = item.dayIndex ?? 0
+  draft.paid = Boolean(item.paid)
+  draft.note = item.note ?? ''
+  activeSubTab.value = 'items'
+}
+
+function toggleItemPaid(item: BudgetItem): void {
+  item.paid = !item.paid
+  saveState()
 }
 
 function removeItem(id: string): void {
@@ -167,44 +262,98 @@ function removeItem(id: string): void {
   saveState()
 }
 
-const totalEstimated = computed(() =>
-  Math.round(items.value.reduce((sum, it) => sum + it.estimated, 0) * 100) / 100,
+function applyTemplate(tpl: BudgetTemplate, replace = false): void {
+  const created = tpl.items.map((raw) =>
+    normalizeBudgetItem({
+      id: newId(),
+      name: raw.name,
+      category: raw.category,
+      estimated: raw.estimated,
+      actual: raw.actual ?? 0,
+      currency: raw.currency ?? 'CNY',
+      payer: raw.payer ?? 'tangwz',
+      splitMode: raw.splitMode ?? 'aa',
+      shared: (raw.splitMode ?? 'aa') !== 'payer_only',
+      dayIndex: raw.dayIndex ?? 0,
+      paid: false,
+      note: raw.note ?? '',
+    }),
+  )
+  if (replace || items.value.length === 0) {
+    items.value = created
+    targetBudget.value = tpl.recommendedBudget
+  } else {
+    items.value.push(...created)
+  }
+  saveState()
+  activeSubTab.value = 'items'
+}
+
+const summary = computed(() =>
+  summarizeBudget(items.value, targetBudget.value, peopleCount.value, categoryCaps),
 )
 
-const totalActual = computed(() =>
-  Math.round(items.value.reduce((sum, it) => sum + it.actual, 0) * 100) / 100,
-)
+const totalEstimated = computed(() => summary.value.totalEstimated)
+const totalActual = computed(() => summary.value.totalActual)
+const perPersonCost = computed(() => summary.value.perPersonCost)
+const budgetDiff = computed(() => summary.value.budgetDiff)
+const isOverBudget = computed(() => summary.value.isOverBudget)
+const budgetUsagePct = computed(() => summary.value.budgetUsagePct)
+const categoryBreakdown = computed(() => summary.value.breakdown)
 
-// 用于对比目标预算的基准：有实际支出时以实际为准，否则以预估为准
-const activeTotal = computed(() => (totalActual.value > 0 ? totalActual.value : totalEstimated.value))
+const settlement = computed(() => computeBudgetSettlement(items.value, authorNames.value))
 
-const perPersonCost = computed(() => {
-  const count = Math.max(1, peopleCount.value || 1)
-  const total = items.value.reduce((sum, it) => {
-    const base = it.actual > 0 ? it.actual : it.estimated
-    return sum + (it.shared ? base / count : base)
-  }, 0)
-  return Math.round(total * 100) / 100
-})
-
-const budgetDiff = computed(() => Math.round((targetBudget.value - activeTotal.value) * 100) / 100)
-const isOverBudget = computed(() => targetBudget.value > 0 && budgetDiff.value < 0)
-const budgetUsagePct = computed(() => {
-  if (targetBudget.value <= 0) return 0
-  return Math.min(100, Math.round((activeTotal.value / targetBudget.value) * 100))
-})
-
-const categoryBreakdown = computed(() => {
-  const total = activeTotal.value
-  return CATEGORIES.map((cat) => {
-    const catItems = items.value.filter((it) => it.category === cat)
-    const estimated = Math.round(catItems.reduce((s, it) => s + it.estimated, 0) * 100) / 100
-    const actual = Math.round(catItems.reduce((s, it) => s + it.actual, 0) * 100) / 100
-    const value = actual > 0 ? actual : estimated
-    const pct = total > 0 ? Math.round((value / total) * 100) : 0
-    return { category: cat, estimated, actual, value, pct, count: catItems.length }
+const filteredItems = computed(() => {
+  return items.value.filter((it) => {
+    if (filterCategory.value !== 'all' && it.category !== filterCategory.value) return false
+    const payer = it.payer ?? 'tangwz'
+    if (filterPayer.value !== 'all' && payer !== filterPayer.value) return false
+    if (filterStatus.value === 'unpaid' && it.paid) return false
+    if (filterStatus.value === 'over') {
+      const est = getItemEstimatedCny(it)
+      const act = getItemActualCny(it)
+      if (!(act > 0 && est > 0 && act > est)) return false
+    }
+    return true
   })
 })
+
+function formatItemSplitLabel(item: BudgetItem): string {
+  const mode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+  if (mode === 'aa') return 'AA均摊'
+  if (mode === 'payer_only') return '自理'
+  return `${authorNames.value[0]} ${item.tangwzRatio ?? 50}%`
+}
+
+function updateCategoryCap(cat: BudgetCategory, event: Event): void {
+  const raw = (event.target as HTMLInputElement).value
+  const val = toAmount(raw)
+  if (val > 0) {
+    categoryCaps[cat] = val
+  } else {
+    delete categoryCaps[cat]
+  }
+  saveState()
+}
+
+async function copyMarkdownBill(): Promise<void> {
+  const md = formatBudgetMarkdownReport(
+    props.tripTitle || '我们的旅程',
+    items.value,
+    targetBudget.value,
+    peopleCount.value,
+    authorNames.value,
+  )
+  try {
+    await navigator.clipboard.writeText(md)
+    copyFeedback.value = '已复制账单'
+    setTimeout(() => {
+      copyFeedback.value = ''
+    }, 2200)
+  } catch {
+    copyFeedback.value = '复制失败'
+  }
+}
 
 watch(() => props.tripId, loadState, { immediate: true })
 watch([targetBudget, peopleCount], saveState)
@@ -213,10 +362,20 @@ watch([targetBudget, peopleCount], saveState)
 <template>
   <section class="travel-budget" aria-label="旅行预算计算器">
     <div class="travel-editor-heading">
-      <h4>旅行预算计算器</h4>
-      <button class="travel-link" type="button" @click="expanded = !expanded">
-        {{ expanded ? '收起预算' : '展开预算' }}
-      </button>
+      <div class="travel-budget-head-title">
+        <h4>旅行预算计算器</h4>
+        <span v-if="summary.alertCategories.length" class="travel-budget-alert-pill" role="status">
+          ⚠️ {{ summary.alertCategories.join(' / ') }} 占比偏高
+        </span>
+      </div>
+      <div class="travel-budget-head-actions">
+        <button class="travel-link" type="button" @click="copyMarkdownBill">
+          {{ copyFeedback || '复制 Markdown 账单' }}
+        </button>
+        <button class="travel-link" type="button" @click="expanded = !expanded">
+          {{ expanded ? '收起预算' : '展开预算' }}
+        </button>
+      </div>
     </div>
 
     <div v-if="expanded" class="travel-budget-body">
@@ -233,11 +392,11 @@ watch([targetBudget, peopleCount], saveState)
 
       <div class="travel-budget-stats">
         <div class="travel-budget-stat glass-chip">
-          <span>预估总计</span>
+          <span>预估总计 (折算¥)</span>
           <strong>¥{{ formatMoney(totalEstimated) }}</strong>
         </div>
         <div class="travel-budget-stat glass-chip">
-          <span>实际支出</span>
+          <span>实际支出 (折算¥)</span>
           <strong>¥{{ formatMoney(totalActual) }}</strong>
         </div>
         <div class="travel-budget-stat glass-chip">
@@ -252,7 +411,9 @@ watch([targetBudget, peopleCount], saveState)
 
       <div v-if="targetBudget > 0" class="travel-budget-meter" aria-label="预算使用进度">
         <div class="travel-budget-meter-head">
-          <span>预算使用率 ({{ totalActual > 0 ? '按实际' : '按预估' }})</span>
+          <span>
+            预算使用率 ({{ totalActual > 0 ? '按实际' : '按预估' }}) · 已付 ¥{{ formatMoney(summary.paidTotal) }} / 待付 ¥{{ formatMoney(summary.unpaidTotal) }}
+          </span>
           <span>{{ budgetUsagePct }}%</span>
         </div>
         <div class="travel-progress">
@@ -260,50 +421,491 @@ watch([targetBudget, peopleCount], saveState)
         </div>
       </div>
 
+      <div class="travel-budget-subtabs" role="tablist" aria-label="预算三期视图切换">
+        <button
+          type="button"
+          role="tab"
+          class="travel-budget-subtab"
+          :class="{ active: activeSubTab === 'items' }"
+          :aria-selected="activeSubTab === 'items'"
+          @click="activeSubTab = 'items'"
+        >
+          明细与记账 ({{ items.length }})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="travel-budget-subtab"
+          :class="{ active: activeSubTab === 'settlement' }"
+          :aria-selected="activeSubTab === 'settlement'"
+          @click="activeSubTab = 'settlement'"
+        >
+          双人AA结算单
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="travel-budget-subtab"
+          :class="{ active: activeSubTab === 'alerts' }"
+          :aria-selected="activeSubTab === 'alerts'"
+          @click="activeSubTab = 'alerts'"
+        >
+          分类预警与模板
+        </button>
+      </div>
+
+      <!-- 分类占比条（在所有或概览下展示） -->
       <div v-if="items.length" class="travel-budget-bars">
-        <div v-for="row in categoryBreakdown" :key="row.category" class="travel-budget-bar-row">
-          <span class="travel-budget-cat">{{ row.category }}</span>
+        <div
+          v-for="row in categoryBreakdown"
+          :key="row.category"
+          class="travel-budget-bar-row"
+          :class="{ 'is-cap-over': row.isOverCap }"
+        >
+          <span class="travel-budget-cat">
+            {{ row.category }}
+            <em v-if="row.isOverCap" class="travel-budget-warn-dot" title="超出分类预算警戒线">!</em>
+          </span>
           <div class="travel-budget-bar-track" aria-hidden="true">
-            <span :style="{ width: `${row.pct}%` }" />
+            <span :class="{ 'is-over-cap': row.isOverCap }" :style="{ width: `${row.pct}%` }" />
           </div>
-          <span class="travel-budget-bar-val">¥{{ formatMoney(row.value) }} ({{ row.pct }}%)</span>
+          <span class="travel-budget-bar-val">
+            ¥{{ formatMoney(row.value) }} ({{ row.pct }}%)
+            <small v-if="row.cap">/ 限¥{{ formatMoney(row.cap) }}</small>
+          </span>
         </div>
       </div>
 
-      <form class="travel-budget-form" @submit.prevent="submitItem">
-        <div class="form-row">
-          <select v-model="draft.category" class="field is-compact" aria-label="预算分类">
+      <!-- TAB 1: 明细与记账 -->
+      <div v-if="activeSubTab === 'items'" class="travel-budget-section">
+        <form class="travel-budget-form" @submit.prevent="submitItem">
+          <div class="form-row">
+            <select v-model="draft.category" class="field is-compact" aria-label="预算分类">
+              <option v-for="cat in CATEGORIES" :key="cat" :value="cat">{{ cat }}</option>
+            </select>
+            <select v-model.number="draft.dayIndex" class="field is-compact" aria-label="所属日程">
+              <option v-for="d in DAY_OPTIONS" :key="d.value" :value="d.value">{{ d.label }}</option>
+            </select>
+            <input
+              v-model="draft.name"
+              class="field"
+              maxlength="80"
+              placeholder="项目名称，如往返机票、海景民宿"
+              required
+              aria-label="预算项目名称"
+            />
+          </div>
+
+          <div class="form-row">
+            <select v-model="draft.currency" class="field is-compact" aria-label="记账币种">
+              <option v-for="cur in BUDGET_CURRENCIES" :key="cur.code" :value="cur.code">
+                {{ cur.code }} ({{ cur.symbol }})
+              </option>
+            </select>
+            <input
+              v-model="draft.estimated"
+              class="field"
+              type="number"
+              min="0"
+              step="0.01"
+              :placeholder="`预估金额 (${draftCurrencyMeta.symbol})`"
+              aria-label="预估金额"
+            />
+            <input
+              v-model="draft.actual"
+              class="field"
+              type="number"
+              min="0"
+              step="0.01"
+              :placeholder="`实际金额 (${draftCurrencyMeta.symbol})`"
+              aria-label="实际金额"
+            />
+            <span v-if="draftPreviewCny !== null" class="travel-budget-fx-hint">
+              ≈ ¥{{ formatMoney(draftPreviewCny) }}
+            </span>
+          </div>
+
+          <div class="form-row">
+            <select v-model="draft.payer" class="field is-compact" aria-label="垫付付款人">
+              <option value="tangwz">{{ authorNames[0] }} 付款</option>
+              <option value="lixq">{{ authorNames[1] }} 付款</option>
+            </select>
+            <select v-model="draft.splitMode" class="field is-compact" aria-label="分摊方式">
+              <option value="aa">AA 均摊 (50/50)</option>
+              <option value="payer_only">付款人自理</option>
+              <option value="custom">自定义比例</option>
+            </select>
+            <label v-if="draft.splitMode === 'custom'" class="field is-compact travel-budget-ratio-field">
+              <span>{{ authorNames[0] }}%</span>
+              <input v-model.number="draft.tangwzRatio" type="number" min="0" max="100" step="5" aria-label="自定义分摊比例" />
+            </label>
+            <button
+              type="button"
+              class="check-chip"
+              :class="{ on: draft.paid }"
+              @click="draft.paid = !draft.paid"
+            >
+              {{ draft.paid ? '已结清' : '待支付' }}
+            </button>
+            <button v-if="editingId" class="travel-link" type="button" @click="resetDraft">取消</button>
+            <button class="travel-primary" type="submit">{{ editingId ? '保存修改' : '添加一笔' }}</button>
+          </div>
+        </form>
+
+        <div v-if="items.length" class="travel-budget-filter-bar">
+          <select v-model="filterCategory" class="field is-compact" aria-label="按分类筛选明细">
+            <option value="all">全部分类</option>
             <option v-for="cat in CATEGORIES" :key="cat" :value="cat">{{ cat }}</option>
           </select>
-          <input v-model="draft.name" class="field" maxlength="80" placeholder="项目名称，如高铁票、海景民宿" required aria-label="预算项目名称" />
+          <select v-model="filterPayer" class="field is-compact" aria-label="按付款人筛选明细">
+            <option value="all">全部付款人</option>
+            <option value="tangwz">{{ authorNames[0] }}</option>
+            <option value="lixq">{{ authorNames[1] }}</option>
+          </select>
+          <select v-model="filterStatus" class="field is-compact" aria-label="按账单状态筛选">
+            <option value="all">全部状态</option>
+            <option value="unpaid">仅看未付</option>
+            <option value="over">仅看超支项</option>
+          </select>
+          <span class="travel-budget-filter-count">显示 {{ filteredItems.length }} / {{ items.length }} 笔</span>
         </div>
-        <div class="form-row">
-          <input v-model="draft.estimated" class="field" type="number" min="0" step="0.01" placeholder="预估金额 (¥)" aria-label="预估金额" />
-          <input v-model="draft.actual" class="field" type="number" min="0" step="0.01" placeholder="实际金额 (¥)" aria-label="实际金额" />
-          <button type="button" class="check-chip" :class="{ on: draft.shared }" @click="draft.shared = !draft.shared">
-            {{ draft.shared ? 'AA均摊' : '个人独享' }}
-          </button>
-          <button v-if="editingId" class="travel-link" type="button" @click="resetDraft">取消</button>
-          <button class="travel-primary" type="submit">{{ editingId ? '保存修改' : '添加一笔' }}</button>
-        </div>
-      </form>
 
-      <p v-if="!items.length" class="travel-state">还没有预算明细，添加一笔来规划这次旅行吧。</p>
-      <ul v-else class="travel-budget-list">
-        <li v-for="item in items" :key="item.id">
-          <div class="travel-budget-item-info">
-            <span class="travel-chip">{{ item.category }}</span>
-            <strong>{{ item.name }}</strong>
-            <small>{{ item.shared ? 'AA' : '独享' }}</small>
+        <p v-if="!items.length" class="travel-state">
+          还没有预算明细，添加一笔或切换到「分类预警与模板」一键套用行程模板吧。
+        </p>
+        <p v-else-if="!filteredItems.length" class="travel-state">当前筛选条件下没有匹配的预算明细。</p>
+        <ul v-else class="travel-budget-list">
+          <li v-for="item in filteredItems" :key="item.id">
+            <div class="travel-budget-item-info">
+              <button
+                type="button"
+                class="travel-budget-paid-dot"
+                :class="{ 'is-paid': item.paid }"
+                :title="item.paid ? '标记为未付' : '标记为已付'"
+                :aria-label="item.paid ? '标记为未付' : '标记为已付'"
+                @click="toggleItemPaid(item)"
+              >
+                {{ item.paid ? '✓' : '○' }}
+              </button>
+              <span class="travel-chip">{{ item.category }}</span>
+              <span v-if="item.dayIndex && item.dayIndex > 0" class="travel-budget-day-tag">Day {{ item.dayIndex }}</span>
+              <strong>{{ item.name }}</strong>
+              <small>
+                {{ item.payer === 'lixq' ? authorNames[1] : authorNames[0] }}垫付 · {{ formatItemSplitLabel(item) }}
+              </small>
+            </div>
+            <div class="travel-budget-item-amounts">
+              <span v-if="item.currency && item.currency !== 'CNY'" class="travel-budget-orig-cur">
+                {{ getCurrencyMeta(item.currency).symbol }}{{ formatMoney(item.actual > 0 ? item.actual : item.estimated) }}
+              </span>
+              <span>预估 ¥{{ formatMoney(getItemEstimatedCny(item)) }}</span>
+              <span>实际 ¥{{ formatMoney(getItemActualCny(item)) }}</span>
+              <button class="travel-link" type="button" @click="startEdit(item)">编辑</button>
+              <button class="travel-link" type="button" @click="removeItem(item.id)">删除</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <!-- TAB 2: 双人AA结算单 -->
+      <div v-else-if="activeSubTab === 'settlement'" class="travel-budget-settlement-card">
+        <div class="travel-budget-settlement-grid">
+          <div class="travel-budget-stat glass-chip">
+            <span>{{ authorNames[0] }} 已垫付</span>
+            <strong>¥{{ formatMoney(settlement.tangwzPaid) }}</strong>
+            <small>应分摊 ¥{{ formatMoney(settlement.tangwzShare) }}</small>
           </div>
-          <div class="travel-budget-item-amounts">
-            <span>预估 ¥{{ formatMoney(item.estimated) }}</span>
-            <span>实际 ¥{{ formatMoney(item.actual) }}</span>
-            <button class="travel-link" type="button" @click="startEdit(item)">编辑</button>
-            <button class="travel-link" type="button" @click="removeItem(item.id)">删除</button>
+          <div class="travel-budget-stat glass-chip">
+            <span>{{ authorNames[1] }} 已垫付</span>
+            <strong>¥{{ formatMoney(settlement.lixqPaid) }}</strong>
+            <small>应分摊 ¥{{ formatMoney(settlement.lixqShare) }}</small>
           </div>
-        </li>
-      </ul>
+        </div>
+        <div class="travel-budget-settlement-banner" :class="{ 'is-settled': settlement.amount === 0 }">
+          <span class="travel-budget-settlement-label">双人结算结论</span>
+          <strong class="travel-budget-settlement-text">{{ settlement.settlementText }}</strong>
+        </div>
+      </div>
+
+      <!-- TAB 3: 分类预警与模板 -->
+      <div v-else class="travel-budget-alerts-panel">
+        <div class="travel-budget-templates">
+          <h5>一键套用旅行预算模板</h5>
+          <div class="travel-budget-tpl-grid">
+            <div v-for="tpl in BUDGET_TEMPLATES" :key="tpl.key" class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>{{ tpl.name }}</strong>
+                <span>建议 ¥{{ formatMoney(tpl.recommendedBudget) }}</span>
+              </div>
+              <p>{{ tpl.description }}</p>
+              <div class="travel-budget-tpl-actions">
+                <button type="button" class="travel-link" @click="applyTemplate(tpl, false)">追加明细</button>
+                <button type="button" class="travel-primary" @click="applyTemplate(tpl, true)">覆盖套用</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="travel-budget-caps">
+          <h5>分类预算上限设置（留空默认超总预算 40% 预警）</h5>
+          <div class="travel-budget-caps-grid">
+            <label v-for="row in categoryBreakdown" :key="row.category" class="travel-budget-cap-field">
+              <span>{{ row.category }} (当前 ¥{{ formatMoney(row.value) }})</span>
+              <input
+                :value="categoryCaps[row.category] ?? ''"
+                type="number"
+                min="0"
+                step="50"
+                placeholder="默认 40% 预警"
+                :aria-label="`${row.category}预算上限`"
+                @change="updateCategoryCap(row.category, $event)"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.travel-budget-head-title,
+.travel-budget-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.travel-budget-alert-pill {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+}
+
+.travel-budget-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.travel-budget-subtab {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid rgba(190, 226, 210, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d5ebe0;
+  cursor: pointer;
+}
+
+.travel-budget-subtab.active {
+  background: rgba(139, 224, 196, 0.18);
+  border-color: rgba(139, 224, 196, 0.48);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.travel-budget-warn-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 3px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #fff;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.travel-budget-bar-track span.is-over-cap {
+  background: linear-gradient(90deg, #e11d48, #fda4af);
+}
+
+.travel-budget-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.travel-budget-fx-hint {
+  font-size: 12px;
+  color: #8be0c4;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.travel-budget-ratio-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.travel-budget-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.travel-budget-filter-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: #b9d0c4;
+}
+
+.travel-budget-paid-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 226, 210, 0.28);
+  background: rgba(255, 255, 255, 0.04);
+  color: #b9d0c4;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.travel-budget-paid-dot.is-paid {
+  background: rgba(139, 224, 196, 0.22);
+  border-color: #8be0c4;
+  color: #8be0c4;
+}
+
+.travel-budget-day-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+
+.travel-budget-orig-cur {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fde68a;
+}
+
+.travel-budget-settlement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.travel-budget-settlement-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.travel-budget-settlement-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(139, 224, 196, 0.35);
+  background: rgba(139, 224, 196, 0.09);
+}
+
+.travel-budget-settlement-label {
+  font-size: 12px;
+  color: #b9d0c4;
+}
+
+.travel-budget-settlement-text {
+  font-size: 15px;
+  color: #8be0c4;
+}
+
+.travel-budget-alerts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.travel-budget-templates h5,
+.travel-budget-caps h5 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #d5ebe0;
+}
+
+.travel-budget-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.travel-budget-tpl-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(190, 226, 210, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.travel-budget-tpl-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.travel-budget-tpl-top span {
+  font-size: 12px;
+  color: #8be0c4;
+}
+
+.travel-budget-tpl-card p {
+  margin: 0;
+  font-size: 12px;
+  color: #b9d0c4;
+  line-height: 1.4;
+}
+
+.travel-budget-tpl-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.travel-budget-caps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.travel-budget-cap-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #b9d0c4;
+}
+
+.travel-budget-cap-field input {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(190, 226, 210, 0.18);
+  background: rgba(15, 23, 42, 0.45);
+  color: #fff;
+  font-size: 12px;
+}
+</style>

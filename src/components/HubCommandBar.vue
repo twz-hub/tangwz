@@ -8,13 +8,20 @@ import { fetchPosts, type PostSummary } from '@/lib/api'
 import {
   buildQuickActionEntries,
   buildRouteEntries,
+  evaluateHubInstantCommand,
   extractPopularPostTags,
   highlightSearchMatch,
+  loadPinnedQueries,
+  loadSearchHistory,
   postsToSearchEntries,
   recordSearchHistory,
+  saveSearchHistory,
   searchHubEntriesV2,
+  sortHubSearchEntries,
+  togglePinnedQuery,
   type HubSearchEntry,
   type HubSearchScope,
+  type HubSearchSortMode,
 } from '@/lib/hubSearch'
 import { safeStorage } from '@/utils'
 
@@ -26,6 +33,11 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const searchFocused = ref(false)
 const activeScope = ref<HubSearchScope>('all')
+const sortMode = ref<HubSearchSortMode>('relevance')
+const showSyntaxHelp = ref(false)
+const instantCopied = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
 const activeIndex = ref(0)
 const rawPosts = ref<PostSummary[]>([])
 const postEntries = ref<HubSearchEntry[]>([])
@@ -66,7 +78,8 @@ function readStringArray(key: string, fallback: string[]): string[] {
 
 const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINNED_IDS))
 const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
-const searchHistory = ref<string[]>(readStringArray(SEARCH_HISTORY_KEY, []))
+const searchHistory = ref<string[]>(loadSearchHistory(6))
+const pinnedQueries = ref<string[]>(loadPinnedQueries(8))
 const activeCategory = ref<ShortcutCategory>('all')
 
 const allShortcuts = computed<HubShortcutItem[]>(() => [
@@ -161,12 +174,22 @@ function recordRecentRoute(to: string): void {
 function saveQueryHistory(q: string): void {
   const next = recordSearchHistory(searchHistory.value, q, 6)
   searchHistory.value = next
-  safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(next))
+  saveSearchHistory(next)
 }
 
 function clearSearchHistory(): void {
   searchHistory.value = []
   safeStorage.remove(SEARCH_HISTORY_KEY)
+}
+
+const isCurrentQueryPinned = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return false
+  return pinnedQueries.value.some((item) => item.trim().toLowerCase() === q)
+})
+
+function handleTogglePinQuery(q = searchQuery.value): void {
+  pinnedQueries.value = togglePinnedQuery(pinnedQueries.value, q, 8)
 }
 
 function applyQuickQuery(q: string): void {
@@ -222,6 +245,25 @@ const searchEntries = computed<HubSearchEntry[]>(() => [
 
 const popularTags = computed(() => extractPopularPostTags(rawPosts.value, 6))
 
+const instantAnswer = computed(() => evaluateHubInstantCommand(searchQuery.value))
+
+async function copyInstantResult(): Promise<void> {
+  const ans = instantAnswer.value
+  if (!ans) return
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(ans.copyText)
+    }
+    instantCopied.value = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      instantCopied.value = false
+    }, 1800)
+  } catch {
+    // 忽略无剪贴板权限环境
+  }
+}
+
 const effectiveSearchInput = computed(() => {
   const q = searchQuery.value.trim()
   if (q) return q
@@ -229,17 +271,23 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const filteredEntries = computed(() =>
-  searchHubEntriesV2(searchEntries.value, effectiveSearchInput.value, {
+const filteredEntries = computed(() => {
+  const base = searchHubEntriesV2(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
+    sortMode: sortMode.value,
     limit: 12,
-  }),
-)
+  })
+  return sortHubSearchEntries(base, sortMode.value, effectiveSearchInput.value)
+})
 
 const showSearchPanel = computed(
-  () => searchFocused.value || Boolean(searchQuery.value.trim()) || activeScope.value !== 'all',
+  () =>
+    searchFocused.value
+    || Boolean(searchQuery.value.trim())
+    || activeScope.value !== 'all'
+    || showSyntaxHelp.value,
 )
 
 watch(searchQuery, (val) => {
@@ -325,6 +373,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
   postsAbort?.abort()
+  if (copyTimer) clearTimeout(copyTimer)
 })
 
 function onSearchKeydown(event: KeyboardEvent): void {
@@ -332,12 +381,19 @@ function onSearchKeydown(event: KeyboardEvent): void {
     searchQuery.value = ''
     activeScope.value = 'all'
     activeIndex.value = 0
+    showSyntaxHelp.value = false
     searchFocused.value = false
     searchInputRef.value?.blur()
     return
   }
   const list = filteredEntries.value
-  if (list.length === 0) return
+  if (list.length === 0) {
+    if (event.key === 'Enter' && instantAnswer.value) {
+      event.preventDefault()
+      void copyInstantResult()
+    }
+    return
+  }
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     activeIndex.value = (activeIndex.value + 1) % list.length
@@ -364,21 +420,54 @@ function onSearchKeydown(event: KeyboardEvent): void {
         v-model="searchQuery"
         type="search"
         class="hub-search-input"
-        placeholder="搜索入口、文章或输入 > 唤起快捷指令（支持 #标签 多词组合）…"
+        placeholder="搜索入口、拼音缩写 (qlkj/lyb)、=算式、纪念日 或 > 快捷指令…"
         aria-label="搜索 Hub 入口与文章"
         @focus="searchFocused = true; ensurePostsLoaded()"
         @keydown="onSearchKeydown"
       />
+      <button
+        type="button"
+        class="hub-shortcut-tab"
+        :class="{ 'is-active': showSyntaxHelp }"
+        :aria-pressed="showSyntaxHelp"
+        aria-label="展开或收起搜索语法指南"
+        title="搜索语法与速查指南"
+        @click="showSyntaxHelp = !showSyntaxHelp; searchFocused = true"
+      >
+        ?
+      </button>
       <kbd v-if="!searchQuery && !searchFocused" class="hub-search-kbd" aria-hidden="true">/ · ⌘K</kbd>
       <button
         v-else
         type="button"
         class="hub-search-clear"
         aria-label="清空并收起搜索"
-        @click="searchQuery = ''; activeScope = 'all'; searchFocused = false"
+        @click="searchQuery = ''; activeScope = 'all'; showSyntaxHelp = false; searchFocused = false"
       >
         {{ searchQuery ? '清空' : '收起' }}
       </button>
+    </div>
+
+    <!-- 三期：语法速查指南折叠面板 -->
+    <div v-if="showSyntaxHelp" class="hub-syntax-sheet glass-chip" aria-label="搜索语法速查指南">
+      <div class="hub-assist-row">
+        <span class="hub-shortcuts-title">三期命令语法速查：</span>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('= 520 * 13.14')">
+          <code>= 算式</code> 四则计算
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('纪念日')">
+          <code>纪念日</code> 相伴天数与百日倒数
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('date:2026-12-31')">
+          <code>date:YYYY-MM-DD</code> 日期倒计时
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('qlkj')">
+          <code>qlkj / lyb / hyc</code> 拼音首字母与子序列
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('> ')">
+          <code>&gt; 指令</code> / <code>#标签</code>
+        </button>
+      </div>
     </div>
 
     <div v-if="showSearchPanel" class="hub-search-meta">
@@ -401,12 +490,73 @@ function onSearchKeydown(event: KeyboardEvent): void {
           {{ tab.label }}
         </button>
       </div>
-      <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
-        匹配 {{ filteredEntries.length }} 项
-      </span>
+
+      <div class="hub-shortcuts-tabs" aria-label="排序与收藏操作">
+        <template v-if="effectiveSearchInput">
+          <button
+            v-for="sTab in ([
+              { key: 'relevance', label: '相关度' },
+              { key: 'newest', label: '最新发布' },
+              { key: 'kind', label: '类型分组' },
+            ] as const)"
+            :key="sTab.key"
+            type="button"
+            class="hub-shortcut-tab"
+            :class="{ 'is-active': sortMode === sTab.key }"
+            :aria-pressed="sortMode === sTab.key"
+            @click="sortMode = sTab.key"
+          >
+            {{ sTab.label }}
+          </button>
+          <button
+            v-if="searchQuery.trim()"
+            type="button"
+            class="hub-shortcut-tab"
+            :class="{ 'is-active': isCurrentQueryPinned }"
+            :aria-pressed="isCurrentQueryPinned"
+            @click="handleTogglePinQuery()"
+          >
+            {{ isCurrentQueryPinned ? '★ 已收藏搜索' : '☆ 收藏搜索' }}
+          </button>
+        </template>
+        <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
+          匹配 {{ filteredEntries.length }} 项
+        </span>
+      </div>
+    </div>
+
+    <!-- 三期：内联即时计算与纪念日速查结果卡 -->
+    <div v-if="instantAnswer" class="hub-instant-card glass-chip" role="status" aria-live="polite">
+      <div class="hub-search-copy">
+        <span class="hub-search-title">
+          <span class="hub-search-kind" data-kind="action">即时结果</span>
+          <span>{{ instantAnswer.title }}</span>
+        </span>
+        <strong class="hub-instant-val">{{ instantAnswer.primaryValue }}</strong>
+        <span class="hub-search-sub">{{ instantAnswer.subtitle }}</span>
+      </div>
+      <button
+        type="button"
+        class="hub-shortcut-tab"
+        @click="copyInstantResult"
+      >
+        {{ instantCopied ? '已复制 ✓' : '点击复制结果' }}
+      </button>
     </div>
 
     <div v-if="showSearchPanel && !effectiveSearchInput" class="hub-search-assist">
+      <div v-if="pinnedQueries.length > 0" class="hub-assist-row">
+        <span class="hub-shortcuts-hint">收藏搜索：</span>
+        <button
+          v-for="pinQ in pinnedQueries"
+          :key="pinQ"
+          type="button"
+          class="hub-shortcut-tab is-active"
+          @click="applyQuickQuery(pinQ)"
+        >
+          ★ {{ pinQ }}
+        </button>
+      </div>
       <div v-if="searchHistory.length > 0" class="hub-assist-row">
         <span class="hub-shortcuts-hint">最近搜索：</span>
         <button
@@ -426,6 +576,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <span class="hub-shortcuts-hint">快捷探索：</span>
         <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('> ')">
           &gt; 快捷指令
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('纪念日')">
+          ♥ 恋爱纪念日
+        </button>
+        <button type="button" class="hub-shortcut-tab" @click="applyQuickQuery('= 520 * 13.14')">
+          = 算式速算
         </button>
         <button
           v-for="item in popularTags"
@@ -469,7 +625,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
         </div>
         <span class="hub-search-go" aria-hidden="true">{{ entry.shortcutHint || '→' }}</span>
       </button>
-      <p v-if="filteredEntries.length === 0" class="hub-search-empty">没有找到匹配的入口或文章</p>
+      <p v-if="filteredEntries.length === 0 && !instantAnswer" class="hub-search-empty">没有找到匹配的入口或文章</p>
     </div>
   </section>
 
@@ -598,8 +754,28 @@ function onSearchKeydown(event: KeyboardEvent): void {
   color: var(--muted);
 }
 .hub-search-meta,
-.hub-search-assist {
+.hub-search-assist,
+.hub-syntax-sheet,
+.hub-instant-card {
   margin-top: 10px;
+}
+.hub-syntax-sheet,
+.hub-instant-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.hub-instant-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-color: rgba(196, 181, 253, 0.35);
+}
+.hub-instant-val {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
 }
 .hub-search-assist {
   display: grid;
@@ -811,4 +987,3 @@ function onSearchKeydown(event: KeyboardEvent): void {
   padding: 6px 10px;
 }
 </style>
-

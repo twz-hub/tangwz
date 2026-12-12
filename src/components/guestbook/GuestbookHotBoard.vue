@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
+  computeGuestbookPulse,
   extractHotGuestbookTopics,
+  formatGuestbookHotReport,
   rankActiveGuestbookAuthors,
+  rankHotGuestbookMessages,
+  summarizeReactionLeaderboard,
   type GuestbookReactionMap,
+  type HotSortDimension,
   type HotTimeRange,
 } from '@/lib/guestbook-hot'
 
@@ -12,25 +17,39 @@ const props = withDefaults(
   defineProps<{
     messages: readonly GuestbookMessage[]
     reactions?: GuestbookReactionMap
+    pinnedIds?: Iterable<number>
+    repliesByParent?: ReadonlyMap<number, readonly GuestbookMessage[]> | Readonly<Record<number, readonly GuestbookMessage[]>>
     timeRange?: HotTimeRange
     limit?: number
+    dimension?: HotSortDimension
+    badgeFilter?: string
     selectedAuthor?: string | null
     filterQuery?: string
+    nowMs?: number
   }>(),
   {
     reactions: () => ({}),
+    pinnedIds: () => [],
+    repliesByParent: undefined,
     timeRange: 'all',
     limit: 5,
+    dimension: undefined,
+    badgeFilter: undefined,
     selectedAuthor: null,
     filterQuery: '',
+    nowMs: undefined,
   },
 )
 
 const emit = defineEmits<{
   'update:timeRange': [value: HotTimeRange]
   'update:limit': [value: number]
+  'update:dimension': [value: HotSortDimension]
+  'update:badgeFilter': [value: string]
   selectAuthor: [author: string]
   selectQuery: [query: string]
+  selectTopic: [topic: string]
+  selectMessage: [messageId: number]
 }>()
 
 const TIME_RANGES: ReadonlyArray<{ id: HotTimeRange; label: string }> = [
@@ -41,6 +60,82 @@ const TIME_RANGES: ReadonlyArray<{ id: HotTimeRange; label: string }> = [
 
 const LIMIT_OPTIONS = [5, 10] as const
 
+const DIMENSIONS: ReadonlyArray<{ id: HotSortDimension; label: string; desc: string }> = [
+  { id: 'comprehensive', label: '综合热度', desc: '综合回应、回复、置顶与时效' },
+  { id: 'rising', label: '新晋飙升', desc: '近 14 天互动增速最快的新帖' },
+  { id: 'reactions', label: '获赞最多', desc: '按表情回应总数优先排序' },
+  { id: 'replies', label: '热议回复', desc: '按盖楼回复讨论热度排序' },
+]
+
+const BADGE_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: '🔥 沸腾', label: '🔥 沸腾' },
+  { id: '✨ 热议', label: '✨ 热议' },
+  { id: '📌 置顶精选', label: '📌 置顶精选' },
+]
+
+const localDimension = ref<HotSortDimension>('comprehensive')
+const localBadgeFilter = ref<string>('all')
+
+const activeDimension = computed<HotSortDimension>(() => props.dimension ?? localDimension.value)
+const activeBadgeFilter = computed<string>(() => props.badgeFilter ?? localBadgeFilter.value)
+
+function setDimension(dim: HotSortDimension): void {
+  localDimension.value = dim
+  emit('update:dimension', dim)
+}
+
+function setBadgeFilter(badge: string): void {
+  const next = activeBadgeFilter.value === badge && badge !== 'all' ? 'all' : badge
+  localBadgeFilter.value = next
+  emit('update:badgeFilter', next)
+}
+
+const topLevelMessages = computed(() =>
+  props.messages.filter((m) => !m.parent_id || m.parent_id <= 0),
+)
+
+const derivedRepliesByParent = computed(() => {
+  if (props.repliesByParent) return props.repliesByParent
+  const map: Record<number, GuestbookMessage[]> = {}
+  for (const msg of props.messages) {
+    if (msg.parent_id && msg.parent_id > 0) {
+      if (!map[msg.parent_id]) map[msg.parent_id] = []
+      map[msg.parent_id]!.push(msg)
+    }
+  }
+  return map
+})
+
+const pulse = computed(() =>
+  computeGuestbookPulse(
+    props.messages,
+    props.reactions,
+    derivedRepliesByParent.value,
+    props.nowMs,
+  ),
+)
+
+const emojiLeaderboard = computed(() =>
+  summarizeReactionLeaderboard(props.messages, props.reactions, 6),
+)
+
+const topRankedPreview = computed(() =>
+  rankHotGuestbookMessages(
+    topLevelMessages.value.length > 0 ? topLevelMessages.value : props.messages,
+    {
+      reactions: props.reactions,
+      pinnedIds: props.pinnedIds,
+      repliesByParent: derivedRepliesByParent.value,
+      timeRange: props.timeRange,
+      dimension: activeDimension.value,
+      badgeFilter: activeBadgeFilter.value === 'all' ? '' : activeBadgeFilter.value,
+      nowMs: props.nowMs,
+      limit: props.limit ?? 5,
+    },
+  ),
+)
+
 const activeAuthors = computed(() =>
   rankActiveGuestbookAuthors(props.messages, props.reactions, 5),
 )
@@ -48,11 +143,66 @@ const activeAuthors = computed(() =>
 const hotTopics = computed(() =>
   extractHotGuestbookTopics(props.messages, 6),
 )
+
+function selectTopicItem(topic: string): void {
+  emit('selectTopic', topic)
+  emit('selectQuery', topic)
+}
+
+function selectPreviewItem(msg: GuestbookMessage): void {
+  emit('selectMessage', msg.id)
+  const snippet = msg.content.replace(/\s+/g, ' ').trim().slice(0, 14)
+  if (snippet) emit('selectQuery', snippet)
+}
+
+function formatSnippet(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim()
+  return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean
+}
+
+const copiedReport = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyHotReport(): Promise<void> {
+  const text = formatGuestbookHotReport(topRankedPreview.value, pulse.value, hotTopics.value)
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    }
+  } catch {
+    // ignore clipboard restrictions in headless/sandbox environments
+  }
+  copiedReport.value = true
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
+    copiedReport.value = false
+  }, 2200)
+}
+
+onUnmounted(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
 </script>
 
 <template>
   <aside class="gb-hot-board" aria-label="留言热榜控制与风向标">
+    <!-- 顶部时间跨度、规模与维度切换栏 -->
     <div class="gb-hot-toolbar">
+      <div class="gb-hot-group" role="group" aria-label="热榜排序维度">
+        <span class="gb-hot-label">热榜维度</span>
+        <button
+          v-for="dim in DIMENSIONS"
+          :key="dim.id"
+          type="button"
+          class="gb-hot-chip"
+          :class="{ 'is-active': activeDimension === dim.id }"
+          :aria-pressed="activeDimension === dim.id"
+          :title="dim.desc"
+          @click="setDimension(dim.id)"
+        >
+          {{ dim.label }}
+        </button>
+      </div>
       <div class="gb-hot-group" role="group" aria-label="热榜时间范围">
         <span class="gb-hot-label">时间跨度</span>
         <button
@@ -81,6 +231,109 @@ const hotTopics = computed(() =>
           Top {{ size }}
         </button>
       </div>
+    </div>
+
+    <!-- 徽章筛选胶囊栏 -->
+    <div class="gb-hot-toolbar gb-hot-subbar">
+      <div class="gb-hot-group" role="group" aria-label="热榜徽章筛选">
+        <span class="gb-hot-label">热度标签</span>
+        <button
+          v-for="b in BADGE_FILTERS"
+          :key="b.id"
+          type="button"
+          class="gb-hot-chip"
+          :class="{ 'is-active': activeBadgeFilter === b.id }"
+          :aria-pressed="activeBadgeFilter === b.id"
+          @click="setBadgeFilter(b.id)"
+        >
+          {{ b.label }}
+        </button>
+      </div>
+      <button
+        type="button"
+        class="gb-hot-chip gb-copy-btn"
+        :class="{ 'is-copied': copiedReport }"
+        @click="copyHotReport"
+      >
+        {{ copiedReport ? '✓ 已复制速报' : '📋 复制热榜速报' }}
+      </button>
+    </div>
+
+    <!-- 社区互动脉搏卡 (Pulse Bar) -->
+    <div class="gb-pulse-grid" role="region" aria-label="社区互动脉搏">
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">互动率</span>
+        <strong class="gb-pulse-value">{{ pulse.interactionRatePct }}%</strong>
+      </div>
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">累计表情互动</span>
+        <strong class="gb-pulse-value">{{ pulse.totalReactions }}</strong>
+      </div>
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">累计盖楼回复</span>
+        <strong class="gb-pulse-value">{{ pulse.totalReplies }}</strong>
+      </div>
+      <div class="gb-pulse-item">
+        <span class="gb-pulse-label">活跃高峰时段</span>
+        <strong class="gb-pulse-value gb-pulse-period">{{ pulse.peakPeriodLabel }}</strong>
+      </div>
+    </div>
+
+    <!-- 全站表情风向标 (Emoji Leaderboard) -->
+    <div v-if="emojiLeaderboard.length > 0" class="gb-hot-block gb-emoji-board" aria-label="全站表情风向标">
+      <span class="gb-hot-label">全站表情风向标</span>
+      <div class="gb-emoji-list">
+        <div
+          v-for="item in emojiLeaderboard"
+          :key="item.emoji"
+          class="gb-emoji-pill"
+          :title="`${item.emoji} 共 ${item.count} 次回应 · 覆盖 ${item.messageCount} 条留言 (${item.sharePct}%)`"
+        >
+          <span class="gb-emoji-icon" aria-hidden="true">{{ item.emoji }}</span>
+          <span class="gb-emoji-count">{{ item.count }}</span>
+          <span class="gb-emoji-pct">{{ item.sharePct }}%</span>
+          <span class="gb-emoji-bar">
+            <span class="gb-emoji-fill" :style="{ width: `${Math.max(8, item.sharePct)}%` }"></span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 热榜 TOP 速览榜 -->
+    <div v-if="topRankedPreview.length > 0" class="gb-hot-block gb-top-preview" aria-label="热榜 TOP 速览榜">
+      <span class="gb-hot-label">
+        热榜 TOP 速览（{{ DIMENSIONS.find((d) => d.id === activeDimension)?.label ?? '综合热度' }}）
+      </span>
+      <ol class="gb-preview-list">
+        <li
+          v-for="item in topRankedPreview"
+          :key="`preview-${item.message.id}`"
+          class="gb-preview-row"
+        >
+          <button
+            type="button"
+            class="gb-preview-btn"
+            :title="`点击定位 @${item.message.nickname || '匿名'} 的热榜留言`"
+            @click="selectPreviewItem(item.message)"
+          >
+            <span class="gb-preview-rank" :class="`rank-${item.rank}`">#{{ item.rank }}</span>
+            <span class="gb-preview-badge">{{ item.badge }}</span>
+            <strong class="gb-preview-author">@{{ item.message.nickname || '匿名' }}</strong>
+            <span class="gb-preview-snippet">{{ formatSnippet(item.message.content) }}</span>
+            <span v-if="item.topEmojis.length > 0" class="gb-preview-emojis">
+              <span v-for="e in item.topEmojis" :key="e.emoji" class="gb-preview-emoji">
+                {{ e.emoji }}{{ e.count }}
+              </span>
+            </span>
+            <span class="gb-preview-metrics">
+              <template v-if="activeDimension === 'rising'">飙升 {{ item.risingScore }}</template>
+              <template v-else>热度 {{ item.score }}</template>
+              <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }}赞</template>
+              <template v-if="item.replyCount > 0"> · {{ item.replyCount }}评</template>
+            </span>
+          </button>
+        </li>
+      </ol>
     </div>
 
     <div v-if="activeAuthors.length > 0 || hotTopics.length > 0" class="gb-hot-insights">
@@ -116,7 +369,7 @@ const hotTopics = computed(() =>
             class="gb-hot-topic"
             :class="{ 'is-active': props.filterQuery === item.topic }"
             :aria-pressed="props.filterQuery === item.topic"
-            @click="emit('selectQuery', item.topic)"
+            @click="selectTopicItem(item.topic)"
           >
             <span>{{ item.topic }}</span>
             <span class="gb-topic-count">×{{ item.count }}</span>
@@ -146,14 +399,19 @@ const hotTopics = computed(() =>
   gap: 8px 14px;
 }
 
+.gb-hot-subbar,
 .gb-hot-insights {
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gb-hot-insights {
   align-items: flex-start;
 }
 
 .gb-hot-group,
-.gb-hot-chips {
+.gb-hot-chips,
+.gb-emoji-list {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -165,7 +423,8 @@ const hotTopics = computed(() =>
   gap: 6px;
 }
 
-.gb-hot-label {
+.gb-hot-label,
+.gb-pulse-label {
   font-size: 11.5px;
   color: rgba(255, 255, 255, 0.62);
 }
@@ -194,16 +453,150 @@ const hotTopics = computed(() =>
   color: #fff;
 }
 
+.gb-copy-btn.is-copied {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.2);
+  color: #d1fae5;
+}
+
+.gb-pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.gb-pulse-item {
+  display: grid;
+  gap: 2px;
+}
+
+.gb-pulse-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-strong, #fff);
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-pulse-period {
+  font-size: 12.5px;
+  color: #f9a8d4;
+}
+
+.gb-emoji-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+}
+
+.gb-emoji-count,
+.gb-emoji-pct,
 .gb-author-rank,
 .gb-author-stat,
-.gb-topic-count {
+.gb-topic-count,
+.gb-preview-metrics {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.65);
   font-variant-numeric: tabular-nums;
 }
 
+.gb-emoji-bar {
+  width: 32px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.gb-emoji-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #818cf8, #f472b6);
+}
+
+.gb-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.gb-preview-btn {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-normal, rgba(255, 255, 255, 0.85));
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gb-preview-btn:hover {
+  border-color: rgba(244, 114, 182, 0.4);
+  background: rgba(244, 114, 182, 0.08);
+}
+
+.gb-preview-rank {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #a5b4fc;
+}
+
+.gb-preview-rank.rank-1 {
+  color: #fef08a;
+}
+
+.gb-preview-rank.rank-2 {
+  color: #e2e8f0;
+}
+
+.gb-preview-rank.rank-3 {
+  color: #fed7aa;
+}
+
+.gb-preview-badge,
+.gb-preview-emoji {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(236, 72, 153, 0.16);
+  color: #fbcfe8;
+}
+
+.gb-preview-author,
 .gb-author-name {
   font-weight: 600;
   color: var(--text-strong, #fff);
 }
+
+.gb-preview-snippet {
+  flex: 1;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-preview-emojis {
+  display: inline-flex;
+  gap: 4px;
+}
 </style>
+

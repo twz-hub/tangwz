@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { safeStorage } from '@/utils'
 import {
+  QUIET_HOURS_STORAGE_KEY,
+  SMART_REMINDER_PRESETS,
+  batchSnoozeOverdueReminders,
   buildReminderCenterModel,
+  buildRemindersIcsCalendar,
   computeNextRepeatDueAt,
+  computePresetDueAt,
   computeSnoozedDueAt,
+  isWithinQuietHours,
   type EnrichedTodoReminderItem,
+  type QuietHoursConfig,
   type ReminderBucket,
+  type ReminderSortMode,
   type TodoPriority,
   type TodoReminderConfig,
   type TodoReminderMap,
@@ -29,12 +38,49 @@ const emit = defineEmits<{
 
 const selectedBucket = ref<'all' | ReminderBucket>('all')
 const selectedPriority = ref<'all' | TodoPriority>('all')
+const searchKeyword = ref('')
+const sortMode = ref<ReminderSortMode>('urgency')
+
 const editingId = ref<number | null>(null)
 const draftDueAt = ref('')
 const draftPriority = ref<TodoPriority>('normal')
 const draftRepeat = ref<TodoRepeatRule>('none')
+const draftLeadMinutes = ref<number>(0)
+const draftNote = ref('')
+const draftCategory = ref('')
+
 const testNoticeMessage = ref('')
 let testNoticeTimer: ReturnType<typeof setTimeout> | null = null
+
+function loadQuietHours(): QuietHoursConfig {
+  try {
+    const raw = safeStorage.get(QUIET_HOURS_STORAGE_KEY)
+    if (!raw) return { enabled: false, startHour: 23, endHour: 8 }
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') {
+      return { enabled: false, startHour: 23, endHour: 8 }
+    }
+    return {
+      enabled: Boolean(parsed.enabled),
+      startHour: typeof parsed.startHour === 'number' ? parsed.startHour : 23,
+      endHour: typeof parsed.endHour === 'number' ? parsed.endHour : 8,
+    }
+  } catch {
+    return { enabled: false, startHour: 23, endHour: 8 }
+  }
+}
+
+const quietHours = ref<QuietHoursConfig>(loadQuietHours())
+
+function toggleQuietHours(): void {
+  quietHours.value = {
+    ...quietHours.value,
+    enabled: !quietHours.value.enabled,
+  }
+  safeStorage.set(QUIET_HOURS_STORAGE_KEY, JSON.stringify(quietHours.value))
+}
+
+const quietActiveNow = computed(() => isWithinQuietHours(props.nowMs, quietHours.value))
 
 const bucketFilters: Array<{ key: 'all' | ReminderBucket; label: string }> = [
   { key: 'all', label: '全部已设提醒' },
@@ -57,10 +103,29 @@ const repeatOptions: Array<{ key: TodoRepeatRule; label: string }> = [
   { key: 'monthly', label: '每月' },
 ]
 
+const leadOptions: Array<{ value: number; label: string }> = [
+  { value: 0, label: '准点提醒' },
+  { value: 15, label: '提前 15 分钟' },
+  { value: 30, label: '提前 30 分钟' },
+  { value: 60, label: '提前 1 小时' },
+  { value: 1440, label: '提前 1 天' },
+]
+
+const categoryOptions: string[] = ['日常', '出行', '纪念日', '工作', '购物']
+
 const centerModel = computed(() =>
   buildReminderCenterModel(props.todos, props.reminders, props.nowMs, {
     bucket: selectedBucket.value,
     priority: selectedPriority.value,
+    keyword: searchKeyword.value,
+    sortMode: sortMode.value,
+  }),
+)
+
+const allPendingScheduledModel = computed(() =>
+  buildReminderCenterModel(props.todos, props.reminders, props.nowMs, {
+    bucket: 'all',
+    priority: 'all',
   }),
 )
 
@@ -77,6 +142,22 @@ function repeatLabel(r: TodoRepeatRule): string {
   return ''
 }
 
+function leadLabel(leadMinutes: number): string {
+  if (leadMinutes === 15) return '提前 15m'
+  if (leadMinutes === 30) return '提前 30m'
+  if (leadMinutes === 60) return '提前 1h'
+  if (leadMinutes === 1440) return '提前 1天'
+  return ''
+}
+
+function showFeedback(msg: string): void {
+  testNoticeMessage.value = msg
+  if (testNoticeTimer) clearTimeout(testNoticeTimer)
+  testNoticeTimer = setTimeout(() => {
+    testNoticeMessage.value = ''
+  }, 2600)
+}
+
 function openEditor(item: EnrichedTodoReminderItem): void {
   if (editingId.value === item.id) {
     editingId.value = null
@@ -86,20 +167,40 @@ function openEditor(item: EnrichedTodoReminderItem): void {
   draftDueAt.value = existing?.dueAt ?? computeSnoozedDueAt(props.nowMs, 'tomorrow9')
   draftPriority.value = existing?.priority ?? 'normal'
   draftRepeat.value = existing?.repeat ?? 'none'
+  draftLeadMinutes.value = existing?.leadMinutes ?? 0
+  draftNote.value = existing?.note ?? ''
+  draftCategory.value = existing?.category ?? ''
   editingId.value = item.id
 }
 
+function applySmartPreset(presetId: string): void {
+  const preset = SMART_REMINDER_PRESETS.find((p) => p.id === presetId)
+  draftDueAt.value = computePresetDueAt(presetId, props.nowMs)
+  if (preset && draftPriority.value === 'normal' && preset.priority !== 'normal') {
+    draftPriority.value = preset.priority
+  }
+}
+
 function saveEditor(id: number): void {
+  const existing = props.reminders[String(id)]
   const dueAt = draftDueAt.value.trim()
   const priority = draftPriority.value
   const repeat = draftRepeat.value
-  if (!dueAt && priority === 'normal' && repeat === 'none') {
+  const leadMinutes = draftLeadMinutes.value
+  const note = draftNote.value.trim().slice(0, 120)
+  const category = draftCategory.value.trim()
+
+  if (!dueAt && priority === 'normal' && repeat === 'none' && !leadMinutes && !note && !category) {
     emit('updateReminder', id, null)
   } else {
     emit('updateReminder', id, {
       ...(dueAt ? { dueAt } : {}),
       ...(priority !== 'normal' ? { priority } : {}),
       ...(repeat !== 'none' ? { repeat } : {}),
+      ...(leadMinutes > 0 ? { leadMinutes } : {}),
+      ...(note ? { note } : {}),
+      ...(category ? { category } : {}),
+      ...(existing?.snoozeCount ? { snoozeCount: existing.snoozeCount } : {}),
       notified: false,
     })
   }
@@ -117,12 +218,26 @@ function snoozeItem(
 ): void {
   const existing = props.reminders[String(item.id)]
   const nextDue = computeSnoozedDueAt(props.nowMs, preset)
+  const nextCount = (existing?.snoozeCount ?? 0) + 1
   emit('updateReminder', item.id, {
     ...existing,
     dueAt: nextDue,
     snoozedUntil: undefined,
+    snoozeCount: nextCount,
     notified: false,
   })
+}
+
+function batchSnoozeOverdue(preset: '1h' | '3h' | 'tomorrow9am'): void {
+  const overdueItems = allPendingScheduledModel.value.items.filter((i) => i.bucket === 'overdue')
+  if (overdueItems.length === 0) return
+  const overdueIds = overdueItems.map((i) => i.id)
+  const updatedMap = batchSnoozeOverdueReminders(props.reminders, overdueIds, preset, props.nowMs)
+  for (const id of overdueIds) {
+    const cfg = updatedMap[String(id)]
+    if (cfg) emit('updateReminder', id, cfg)
+  }
+  showFeedback(`已顺延 ${overdueIds.length} 项逾期提醒`)
 }
 
 function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
@@ -142,7 +257,48 @@ function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
   })
 }
 
+function exportIcsFile(): void {
+  const icsContent = buildRemindersIcsCalendar(allPendingScheduledModel.value.items)
+  try {
+    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'tangwz-todos-reminders.ics'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    showFeedback('已导出 .ics 日历文件')
+  } catch {
+    showFeedback('日历文件导出失败')
+  }
+}
+
+async function copyScheduleSummary(): Promise<void> {
+  const items = allPendingScheduledModel.value.items.filter((i) => i.dueAt)
+  if (items.length === 0) {
+    showFeedback('暂无已设时间的提醒可复制')
+    return
+  }
+  const lines = items.map(
+    (item) =>
+      `- [${priorityLabel(item.priority)}] ${item.content}（${item.dueAt?.replace('T', ' ')}${item.note ? ` · ${item.note}` : ''}）`,
+  )
+  const text = `📅 想做的事 · 智能提醒日程（共 ${items.length} 项）\n${lines.join('\n')}`
+  try {
+    await navigator.clipboard.writeText(text)
+    showFeedback('已复制提醒日程摘要')
+  } catch {
+    showFeedback('复制失败，请检查剪贴板权限')
+  }
+}
+
 function sendTestNotification(): void {
+  if (quietActiveNow.value) {
+    showFeedback('夜间免打扰生效中，已静默拦截桌面通知')
+    return
+  }
   if (props.notificationSupported && props.notificationPermission === 'granted') {
     try {
       new Notification('想做的事 · 智能提醒中心', {
@@ -152,11 +308,7 @@ function sendTestNotification(): void {
       // 受限环境静默降级
     }
   }
-  testNoticeMessage.value = '已发送提醒检测'
-  if (testNoticeTimer) clearTimeout(testNoticeTimer)
-  testNoticeTimer = setTimeout(() => {
-    testNoticeMessage.value = ''
-  }, 2400)
+  showFeedback('已发送提醒检测')
 }
 </script>
 
@@ -181,8 +333,17 @@ function sendTestNotification(): void {
         <span class="rc-badge is-upcoming">
           即将到期 {{ centerModel.summary.upcomingCount }}
         </span>
+        <span v-if="centerModel.summary.dueSoonCount > 0" class="rc-badge is-duesoon">
+          即将到期预警 {{ centerModel.summary.dueSoonCount }}
+        </span>
+        <span v-if="centerModel.summary.recurringCount > 0" class="rc-badge is-recurring">
+          周期循环 {{ centerModel.summary.recurringCount }}
+        </span>
         <span v-if="centerModel.summary.highPriorityPending > 0" class="rc-badge is-high">
           紧急待办 {{ centerModel.summary.highPriorityPending }}
+        </span>
+        <span class="rc-badge glass-chip">
+          未设 {{ centerModel.summary.unscheduledCount }}
         </span>
       </div>
 
@@ -190,6 +351,17 @@ function sendTestNotification(): void {
         <span v-if="testNoticeMessage" class="rc-notice-feedback" role="status">
           {{ testNoticeMessage }}
         </span>
+        <button
+          type="button"
+          class="rc-btn"
+          :class="{ primary: quietHours.enabled }"
+          :aria-pressed="quietHours.enabled"
+          @click="toggleQuietHours"
+        >
+          {{ quietHours.enabled ? (quietActiveNow ? '🌙 免打扰生效中' : '🌙 免打扰已开启') : '夜间免打扰 (23:00-08:00)' }}
+        </button>
+        <button type="button" class="rc-btn" @click="exportIcsFile">导出日历 (.ics)</button>
+        <button type="button" class="rc-btn" @click="copyScheduleSummary">复制日程</button>
         <button
           v-if="notificationSupported && notificationPermission !== 'granted'"
           type="button"
@@ -208,6 +380,33 @@ function sendTestNotification(): void {
         </button>
       </div>
     </header>
+
+    <div class="rc-toolbar">
+      <div class="rc-search-sort">
+        <input
+          v-model="searchKeyword"
+          type="search"
+          class="rc-search-input"
+          placeholder="搜索待办或备注..."
+          aria-label="搜索待办或备注"
+        />
+        <select v-model="sortMode" class="rc-sort-select" aria-label="提醒排序方式">
+          <option value="urgency">按紧急度</option>
+          <option value="dueAsc">按到期时间</option>
+          <option value="priorityDesc">按优先级</option>
+        </select>
+      </div>
+
+      <div v-if="centerModel.summary.overdueCount > 0" class="rc-batch-bar">
+        <span class="rc-batch-label">一键顺延全部逾期：</span>
+        <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('1h')">
+          全部 +1h
+        </button>
+        <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('tomorrow9am')">
+          全部顺延至明早 09:00
+        </button>
+      </div>
+    </div>
 
     <div class="rc-filters">
       <div class="rc-pill-group" role="group" aria-label="提醒分桶筛选">
@@ -241,7 +440,12 @@ function sendTestNotification(): void {
     </div>
 
     <ul v-else class="rc-list">
-      <li v-for="item in centerModel.items" :key="item.id" class="rc-item" :class="`is-${item.bucket}`">
+      <li
+        v-for="item in centerModel.items"
+        :key="item.id"
+        class="rc-item"
+        :class="[`is-${item.bucket}`, { 'is-due-soon': item.isDueSoon }]"
+      >
         <div class="rc-item-main">
           <button
             type="button"
@@ -257,13 +461,23 @@ function sendTestNotification(): void {
               <span class="rc-item-title">{{ item.content }}</span>
               <span class="rc-tag" :data-author="item.author">{{ authorName(item.author) }}</span>
               <span class="rc-tag" :data-priority="item.priority">{{ priorityLabel(item.priority) }}</span>
+              <span v-if="item.category" class="rc-tag is-category">{{ item.category }}</span>
               <span v-if="item.repeat !== 'none'" class="rc-tag is-repeat">
                 {{ repeatLabel(item.repeat) }}
+              </span>
+              <span v-if="item.leadMinutes > 0" class="rc-tag is-lead">
+                {{ leadLabel(item.leadMinutes) }}
+              </span>
+              <span v-if="item.isDueSoon" class="rc-tag is-duesoon-tag">即将到期预警</span>
+              <span v-if="item.snoozeCount > 0" class="rc-tag is-snoozed-count">
+                已顺延 {{ item.snoozeCount }} 次
               </span>
               <span class="rc-remaining" :class="`is-${item.bucket}`">
                 {{ item.remainingLabel }}
               </span>
             </div>
+
+            <p v-if="item.note" class="rc-item-note">📌 {{ item.note }}</p>
 
             <div class="rc-item-actions">
               <button type="button" class="rc-snooze" @click="snoozeItem(item, '1h')">延后 1h</button>
@@ -287,7 +501,7 @@ function sendTestNotification(): void {
                 {{ editingId === item.id ? '收起设置' : '调整提醒' }}
               </button>
               <button
-                v-if="item.dueAt || item.priority !== 'normal' || item.repeat !== 'none'"
+                v-if="item.dueAt || item.priority !== 'normal' || item.repeat !== 'none' || item.note || item.category"
                 type="button"
                 class="rc-snooze is-clear"
                 @click="clearReminder(item.id)"
@@ -298,24 +512,58 @@ function sendTestNotification(): void {
           </div>
         </div>
 
-        <form v-if="editingId === item.id" class="rc-editor form-row" @submit.prevent="saveEditor(item.id)">
-          <input
-            v-model="draftDueAt"
-            type="datetime-local"
-            class="field is-compact"
-            :aria-label="`到期时间：${item.content}`"
-          />
-          <select v-model="draftPriority" class="field is-compact" :aria-label="`优先级：${item.content}`">
-            <option value="normal">普通</option>
-            <option value="medium">重要</option>
-            <option value="high">紧急</option>
-          </select>
-          <select v-model="draftRepeat" class="field is-compact" :aria-label="`重复周期：${item.content}`">
-            <option v-for="rep in repeatOptions" :key="rep.key" :value="rep.key">
-              {{ rep.label }}
-            </option>
-          </select>
-          <button type="submit" class="rc-btn primary">保存提醒</button>
+        <form v-if="editingId === item.id" class="rc-editor" @submit.prevent="saveEditor(item.id)">
+          <div class="rc-presets-row">
+            <span class="rc-preset-label">快捷预设：</span>
+            <button
+              v-for="preset in SMART_REMINDER_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="rc-snooze"
+              @click="applySmartPreset(preset.id)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+
+          <div class="form-row rc-editor-fields">
+            <input
+              v-model="draftDueAt"
+              type="datetime-local"
+              class="field is-compact"
+              :aria-label="`到期时间：${item.content}`"
+            />
+            <select v-model="draftPriority" class="field is-compact" :aria-label="`优先级：${item.content}`">
+              <option value="normal">普通</option>
+              <option value="medium">重要</option>
+              <option value="high">紧急</option>
+            </select>
+            <select v-model="draftRepeat" class="field is-compact" :aria-label="`重复周期：${item.content}`">
+              <option v-for="rep in repeatOptions" :key="rep.key" :value="rep.key">
+                {{ rep.label }}
+              </option>
+            </select>
+            <select v-model.number="draftLeadMinutes" class="field is-compact" :aria-label="`提前提醒：${item.content}`">
+              <option v-for="lead in leadOptions" :key="lead.value" :value="lead.value">
+                {{ lead.label }}
+              </option>
+            </select>
+            <select v-model="draftCategory" class="field is-compact" :aria-label="`提醒分类：${item.content}`">
+              <option value="">无分类</option>
+              <option v-for="cat in categoryOptions" :key="cat" :value="cat">
+                {{ cat }}
+              </option>
+            </select>
+            <input
+              v-model="draftNote"
+              type="text"
+              maxlength="120"
+              class="field rc-note-input"
+              placeholder="备注说明（选填，如：提前准备好证件）"
+              :aria-label="`备注说明：${item.content}`"
+            />
+            <button type="submit" class="rc-btn primary">保存提醒</button>
+          </div>
         </form>
       </li>
     </ul>
@@ -324,10 +572,10 @@ function sendTestNotification(): void {
 
 <style scoped>
 .rc-card { padding: 18px 20px; display: grid; gap: 14px; }
-.rc-head, .rc-title-wrap, .rc-perm-actions, .rc-filters, .rc-pill-group, .rc-item-main, .rc-item-top, .rc-item-actions {
+.rc-head, .rc-title-wrap, .rc-perm-actions, .rc-toolbar, .rc-search-sort, .rc-batch-bar, .rc-filters, .rc-pill-group, .rc-item-main, .rc-item-top, .rc-item-actions, .rc-presets-row, .rc-editor-fields {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }
-.rc-head, .rc-filters { justify-content: space-between; }
+.rc-head, .rc-toolbar, .rc-filters { justify-content: space-between; }
 .rc-icon { width: 18px; height: 18px; color: #f472b6; flex-shrink: 0; }
 .rc-title { font-size: 15px; color: var(--text-strong); }
 .rc-badge, .rc-pill, .rc-tag, .rc-remaining, .rc-snooze, .rc-btn {
@@ -343,15 +591,27 @@ function sendTestNotification(): void {
 .rc-badge.is-upcoming, .rc-remaining.is-upcoming {
   background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.35); color: #bae6fd;
 }
+.rc-badge.is-duesoon, .rc-tag.is-duesoon-tag {
+  background: rgba(251, 146, 60, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;
+}
+.rc-badge.is-recurring {
+  background: rgba(99, 102, 241, 0.18); border-color: rgba(99, 102, 241, 0.4); color: #e0e7ff;
+}
 .rc-badge.is-high {
   background: rgba(236, 72, 153, 0.18); border-color: rgba(236, 72, 153, 0.4); color: #fbcfe8;
 }
 .rc-notice-feedback { font-size: 12px; color: var(--success); }
+.rc-search-input, .rc-sort-select {
+  min-height: 30px; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(2, 6, 23, 0.36); color: var(--text-strong);
+}
+.rc-search-input { min-width: 190px; }
+.rc-batch-label, .rc-preset-label { font-size: 12px; color: var(--text-muted); }
 .rc-pill, .rc-btn, .rc-snooze {
   min-height: 28px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04); color: var(--text-normal); cursor: pointer;
 }
-.rc-pill[aria-pressed='true'], .rc-btn.primary, .rc-snooze.is-repeat-advance {
+.rc-pill[aria-pressed='true'], .rc-btn.primary, .rc-snooze.is-repeat-advance, .rc-snooze.is-batch {
   background: rgba(244, 114, 182, 0.18); border-color: rgba(244, 114, 182, 0.5); color: #fff; font-weight: 600;
 }
 .rc-snooze:hover, .rc-pill:hover, .rc-btn:hover { background: rgba(255, 255, 255, 0.1); }
@@ -363,6 +623,7 @@ function sendTestNotification(): void {
   background: rgba(2, 6, 23, 0.22); display: grid; gap: 8px;
 }
 .rc-item.is-overdue { border-color: rgba(244, 63, 94, 0.32); }
+.rc-item.is-due-soon { border-color: rgba(251, 146, 60, 0.35); }
 .rc-item-main { align-items: flex-start; flex-wrap: nowrap; }
 .rc-check {
   width: 24px; height: 24px; margin-top: 1px; border: 0; background: none;
@@ -374,16 +635,21 @@ function sendTestNotification(): void {
 .rc-check:hover .rc-check-dot { border-color: #f472b6; }
 .rc-item-body { flex: 1; min-width: 0; display: grid; gap: 6px; }
 .rc-item-title { font-size: 13.5px; color: var(--text-strong); font-weight: 500; word-break: break-word; }
+.rc-item-note { font-size: 12px; color: rgba(255, 255, 255, 0.72); margin: 0; word-break: break-word; }
 .rc-tag, .rc-remaining { padding: 1px 8px; font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.12); }
 .rc-tag[data-author='tangwz'] { background: rgba(129, 140, 248, 0.15); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.3); }
 .rc-tag[data-author='lixq'] { background: rgba(244, 114, 182, 0.15); color: #fbcfe8; border-color: rgba(244, 114, 182, 0.3); }
 .rc-tag[data-priority='high'] { background: rgba(244, 63, 94, 0.2); color: #fecdd3; border-color: rgba(244, 63, 94, 0.4); }
 .rc-tag[data-priority='medium'] { background: rgba(245, 158, 11, 0.18); color: #fde68a; border-color: rgba(245, 158, 11, 0.38); }
 .rc-tag.is-repeat { background: rgba(99, 102, 241, 0.18); color: #e0e7ff; border-color: rgba(99, 102, 241, 0.38); }
+.rc-tag.is-category { background: rgba(16, 185, 129, 0.16); color: #a7f3d0; border-color: rgba(16, 185, 129, 0.35); }
+.rc-tag.is-lead { background: rgba(56, 189, 248, 0.15); color: #bae6fd; border-color: rgba(56, 189, 248, 0.35); }
+.rc-tag.is-snoozed-count { background: rgba(168, 85, 247, 0.16); color: #e9d5ff; border-color: rgba(168, 85, 247, 0.35); }
 .rc-remaining { margin-left: auto; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.72); }
-.rc-editor { padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.06); flex-wrap: wrap; gap: 8px; }
-.rc-editor .field.is-compact {
+.rc-editor { padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); display: grid; gap: 8px; }
+.rc-editor .field.is-compact, .rc-editor .rc-note-input {
   min-height: 30px; padding: 3px 8px; border-radius: 8px; font-size: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(2, 6, 23, 0.4); color: var(--text-strong);
 }
+.rc-note-input { flex: 1; min-width: 180px; }
 </style>

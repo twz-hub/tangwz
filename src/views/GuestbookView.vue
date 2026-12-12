@@ -7,11 +7,10 @@ import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
-import {
-  rankHotGuestbookMessages,
-  type GuestbookReactionEntry as ReactionEntry,
-  type GuestbookReactionMap as ReactionMap,
-  type HotTimeRange,
+import type {
+  GuestbookReactionEntry as ReactionEntry,
+  GuestbookReactionMap as ReactionMap,
+  HotTimeRange,
 } from '@/lib/guestbook-hot'
 import {
   applyGuestbookFilters,
@@ -282,16 +281,6 @@ const filteredMessages = computed(() => {
 
 const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
-const hotMessages = computed(() =>
-  rankHotGuestbookMessages(filteredMessages.value, {
-    reactions: reactions.value,
-    pinnedIds: pinnedIds.value,
-    repliesByParent: groupedMessages.value.repliesByParent,
-    timeRange: hotTimeRange.value,
-    nowMs: now.value.getTime(),
-    limit: hotLimit.value,
-  }),
-)
 
 const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
 
@@ -594,7 +583,7 @@ function timeAgo(ts: number): string {
           </div>
           <div class="wall-actions">
             <span v-if="!loading && (!loadFailed || messages.length)" class="count">
-              {{ wallTab === 'hot' ? `Top ${hotMessages.length}` : `已显示 ${filteredMessages.length} 条` }}
+              {{ wallTab === 'hot' ? `Top ${hotLimit}` : `已显示 ${filteredMessages.length} 条` }}
             </span>
             <template v-if="!loading && messages.length > 0">
               <button
@@ -665,95 +654,15 @@ function timeAgo(ts: number): string {
           v-if="!loading && wallTab === 'hot' && messages.length > 0"
           v-model:time-range="hotTimeRange"
           v-model:limit="hotLimit"
-          :messages="messages"
+          :messages="filteredMessages"
           :reactions="reactions"
+          :pinned-ids="pinnedIds"
+          :replies-by-parent="groupedMessages.repliesByParent"
           :selected-author="selectedAuthor"
           :filter-query="filterQuery"
           @select-author="toggleAuthorFilter"
           @select-query="filterQuery = filterQuery === $event ? '' : $event"
         />
-        <div v-if="wallTab === 'hot' && hotMessages.length > 0" class="hot-section" aria-label="留言热榜">
-          <ul class="message-list">
-            <li
-              v-for="(item, i) in hotMessages"
-              :key="`hot-${item.message.id}`"
-              v-reveal
-              class="message spotlight is-hot"
-              :class="{ 'is-pinned': item.isPinned, 'is-fresh': item.message.id === freshId }"
-              :style="{ '--rd': `${(i % 6) * 0.05}s` }"
-            >
-              <div class="message-head">
-                <div class="message-author">
-                  <span
-                    class="hot-rank"
-                    :class="`is-top-${item.rank}`"
-                    :aria-label="`第 ${item.rank} 名`"
-                  >
-                    #{{ item.rank }}
-                  </span>
-                  <span class="message-avatar" :style="{ background: avatarTone(item.message.nickname) }" aria-hidden="true">
-                    {{ avatarInitial(item.message.nickname) }}
-                  </span>
-                  <span class="message-name">{{ item.message.nickname }}</span>
-                  <span v-if="item.isPinned" class="pin-badge">置顶</span>
-                  <span v-if="item.badge" class="pin-badge">{{ item.badge }}</span>
-                  <span class="hot-score-badge" :title="`综合热度 ${item.score}`">
-                    热度 {{ item.score }}
-                    <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }} 回应</template>
-                    <template v-if="item.replyCount > 0"> · {{ item.replyCount }} 回复</template>
-                  </span>
-                </div>
-                <div class="message-meta">
-                  <span class="message-time">{{ timeAgo(item.message.created_at) }}</span>
-                  <button
-                    class="pin-btn"
-                    :class="{ 'is-pinned': item.isPinned }"
-                    type="button"
-                    :aria-pressed="item.isPinned"
-                    :aria-label="item.isPinned ? `取消置顶 ${item.message.nickname} 的留言` : `置顶 ${item.message.nickname} 的留言`"
-                    @click="togglePin(item.message.id)"
-                  >
-                    {{ item.isPinned ? '取消置顶' : '置顶' }}
-                  </button>
-                  <button
-                    class="reply-btn"
-                    type="button"
-                    :aria-label="`回复 ${item.message.nickname}`"
-                    @click="replyTo(item.message)"
-                  >
-                    回复
-                  </button>
-                </div>
-              </div>
-              <p class="message-content">
-                <template v-for="(part, idx) in parseMessageParts(item.message.content)" :key="idx">
-                  <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
-                    <span aria-hidden="true">{{ part.sticker.icon }}</span>
-                    <span>{{ part.sticker.key }}</span>
-                  </span>
-                  <template v-else>{{ part.value }}</template>
-                </template>
-              </p>
-              <div class="message-reactions" role="group" :aria-label="`${item.message.nickname} 留言的表情回应`">
-                <button
-                  v-for="emoji in REACTION_EMOJIS"
-                  :key="emoji"
-                  type="button"
-                  class="reaction-btn"
-                  :class="{ 'is-reacted': getReaction(item.message.id, emoji).reacted }"
-                  :aria-pressed="getReaction(item.message.id, emoji).reacted"
-                  :aria-label="`${emoji} 回应 (${getReaction(item.message.id, emoji).count})`"
-                  @click="toggleReaction(item.message.id, emoji)"
-                >
-                  <span aria-hidden="true">{{ emoji }}</span>
-                  <span v-if="getReaction(item.message.id, emoji).count > 0" class="reaction-count">
-                    {{ getReaction(item.message.id, emoji).count }}
-                  </span>
-                </button>
-              </div>
-            </li>
-          </ul>
-        </div>
         <template v-else-if="wallTab === 'all'">
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">

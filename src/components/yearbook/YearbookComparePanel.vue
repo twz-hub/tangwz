@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   buildYearbookCompareReport,
   formatCompareDeltaBadge,
+  formatYearbookCompareMarkdown,
   type YearbookCompareInputItem,
 } from '@/lib/yearbook-compare'
 import type { YearbookSource } from '@/lib/yearbook'
@@ -20,6 +21,8 @@ const emit = defineEmits<{
 }>()
 
 const swapped = ref(false)
+const activeSubTab = ref<'overview' | 'seasonal' | 'synergy'>('overview')
+const copyFeedback = ref('')
 
 const effectiveYearA = computed(() => (swapped.value ? props.compareYear : props.primaryYear))
 const effectiveYearB = computed(() => (swapped.value ? props.primaryYear : props.compareYear))
@@ -74,6 +77,22 @@ function barPercent(count: number, max: number): string {
   if (count <= 0 || max <= 0) return '0%'
   return `${Math.max(6, Math.round((count / max) * 100))}%`
 }
+
+async function copyCompareReport(): Promise<void> {
+  const md = formatYearbookCompareMarkdown(report.value, {
+    tangwz: resolveAuthorLabel('tangwz'),
+    lixq: resolveAuthorLabel('lixq'),
+  })
+  try {
+    await navigator.clipboard.writeText(md)
+    copyFeedback.value = '已复制对比报告'
+    setTimeout(() => {
+      copyFeedback.value = ''
+    }, 2200)
+  } catch {
+    copyFeedback.value = '复制失败'
+  }
+}
 </script>
 
 <template>
@@ -113,6 +132,13 @@ function barPercent(count: number, max: number): string {
           @click="resetPreviousYear"
         >
           重置为上一年 ({{ primaryYear - 1 }})
+        </button>
+        <button
+          type="button"
+          class="yb-cmp-btn is-accent"
+          @click="copyCompareReport"
+        >
+          {{ copyFeedback || '复制年度对比报告' }}
         </button>
       </div>
     </header>
@@ -216,7 +242,41 @@ function barPercent(count: number, max: number): string {
       </article>
     </div>
 
-    <div class="yb-cmp-body">
+    <div class="yb-cmp-subtabs" role="tablist" aria-label="年度对比三期子视图">
+      <button
+        type="button"
+        role="tab"
+        class="yb-cmp-subtab"
+        :class="{ active: activeSubTab === 'overview' }"
+        :aria-selected="activeSubTab === 'overview'"
+        @click="activeSubTab = 'overview'"
+      >
+        概览与月度
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="yb-cmp-subtab"
+        :class="{ active: activeSubTab === 'seasonal' }"
+        :aria-selected="activeSubTab === 'seasonal'"
+        @click="activeSubTab = 'seasonal'"
+      >
+        四季节律
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="yb-cmp-subtab"
+        :class="{ active: activeSubTab === 'synergy' }"
+        :aria-selected="activeSubTab === 'synergy'"
+        @click="activeSubTab = 'synergy'"
+      >
+        共创默契与主题演变
+      </button>
+    </div>
+
+    <!-- SUB-TAB 1: 概览与月度 -->
+    <div v-if="activeSubTab === 'overview'" class="yb-cmp-body">
       <div class="yb-cmp-sources" role="region" aria-label="来源分布对比">
         <div class="yb-cmp-sec-head">
           <h4>来源分布对照</h4>
@@ -295,6 +355,170 @@ function barPercent(count: number, max: number): string {
             <span class="yb-cmp-col-label">{{ item.month }}月</span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- SUB-TAB 2: 四季节律 -->
+    <div v-else-if="activeSubTab === 'seasonal'" class="yb-cmp-seasons" role="region" aria-label="四季节律对比">
+      <article v-for="s in report.seasonal" :key="s.season" class="yb-cmp-card yb-cmp-season-card">
+        <div class="yb-cmp-card-top">
+          <span class="yb-cmp-season-title">{{ s.label }}</span>
+          <span
+            class="yb-cmp-delta"
+            :class="s.delta > 0 ? 'up' : s.delta < 0 ? 'down' : 'same'"
+          >
+            {{ formatCompareDeltaBadge(s.delta) }}
+          </span>
+        </div>
+        <div class="yb-cmp-dual-val">
+          <div class="yb-cmp-primary-val">
+            <strong>{{ s.countA }}</strong>
+            <small>{{ effectiveYearA }}年 ({{ s.photosA }}图)</small>
+          </div>
+          <span class="yb-cmp-divider">/</span>
+          <div class="yb-cmp-secondary-val">
+            <span>{{ s.countB }}</span>
+            <small>{{ effectiveYearB }}年 ({{ s.photosB }}图)</small>
+          </div>
+        </div>
+        <p class="yb-cmp-card-sub">
+          {{ s.dominantSourceA ? `${effectiveYearA}年主导：${s.dominantSourceA}` : '该季暂无记录' }}
+        </p>
+      </article>
+    </div>
+
+    <!-- SUB-TAB 3: 共创默契与主题演变 -->
+    <div v-else class="yb-cmp-synergy-wrap" role="region" aria-label="共创默契与主题演变">
+      <div class="yb-cmp-metrics">
+        <article class="yb-cmp-card">
+          <div class="yb-cmp-card-top">
+            <span class="yb-cmp-card-label">双人均衡度</span>
+            <span
+              class="yb-cmp-delta"
+              :class="report.synergy.balanceScoreA >= report.synergy.balanceScoreB ? 'up' : 'down'"
+            >
+              {{ formatCompareDeltaBadge(report.synergy.balanceScoreA - report.synergy.balanceScoreB) }}
+            </span>
+          </div>
+          <div class="yb-cmp-dual-val">
+            <div class="yb-cmp-primary-val">
+              <strong>{{ report.synergy.balanceScoreA }}</strong>
+              <small>分 ({{ effectiveYearA }})</small>
+            </div>
+            <span class="yb-cmp-divider">/</span>
+            <div class="yb-cmp-secondary-val">
+              <span>{{ report.synergy.balanceScoreB }}</span>
+              <small>分 ({{ effectiveYearB }})</small>
+            </div>
+          </div>
+          <p class="yb-cmp-card-sub">满分 100 代表两人 50/50 对等共创</p>
+        </article>
+
+        <article class="yb-cmp-card">
+          <div class="yb-cmp-card-top">
+            <span class="yb-cmp-card-label">共同活跃月份</span>
+            <span
+              class="yb-cmp-delta"
+              :class="report.synergy.coActiveMonthsA >= report.synergy.coActiveMonthsB ? 'up' : 'down'"
+            >
+              {{ formatCompareDeltaBadge(report.synergy.coActiveMonthsA - report.synergy.coActiveMonthsB) }}
+            </span>
+          </div>
+          <div class="yb-cmp-dual-val">
+            <div class="yb-cmp-primary-val">
+              <strong>{{ report.synergy.coActiveMonthsA }}</strong>
+              <small>个月 ({{ effectiveYearA }})</small>
+            </div>
+            <span class="yb-cmp-divider">/</span>
+            <div class="yb-cmp-secondary-val">
+              <span>{{ report.synergy.coActiveMonthsB }}</span>
+              <small>个月 ({{ effectiveYearB }})</small>
+            </div>
+          </div>
+          <p class="yb-cmp-card-sub">双方同月都有留下回忆的月份数</p>
+        </article>
+
+        <article class="yb-cmp-card">
+          <div class="yb-cmp-card-top">
+            <span class="yb-cmp-card-label">最长连续记录月数</span>
+            <span
+              class="yb-cmp-delta"
+              :class="report.synergy.longestStreakA >= report.synergy.longestStreakB ? 'up' : 'down'"
+            >
+              {{ formatCompareDeltaBadge(report.synergy.longestStreakA - report.synergy.longestStreakB) }}
+            </span>
+          </div>
+          <div class="yb-cmp-dual-val">
+            <div class="yb-cmp-primary-val">
+              <strong>{{ report.synergy.longestStreakA }}</strong>
+              <small>个月 ({{ effectiveYearA }})</small>
+            </div>
+            <span class="yb-cmp-divider">/</span>
+            <div class="yb-cmp-secondary-val">
+              <span>{{ report.synergy.longestStreakB }}</span>
+              <small>个月 ({{ effectiveYearB }})</small>
+            </div>
+          </div>
+          <p class="yb-cmp-card-sub">年内不间断更新的最长月度连击</p>
+        </article>
+
+        <article class="yb-cmp-card">
+          <div class="yb-cmp-card-top">
+            <span class="yb-cmp-card-label">篇均配图密度</span>
+            <span class="yb-cmp-delta same">影像力</span>
+          </div>
+          <div class="yb-cmp-dual-val">
+            <div class="yb-cmp-primary-val">
+              <strong>{{ report.synergy.photoDensityA }}</strong>
+              <small>张/篇 ({{ effectiveYearA }})</small>
+            </div>
+            <span class="yb-cmp-divider">/</span>
+            <div class="yb-cmp-secondary-val">
+              <span>{{ report.synergy.photoDensityB }}</span>
+              <small>张/篇 ({{ effectiveYearB }})</small>
+            </div>
+          </div>
+          <p class="yb-cmp-card-sub">每条记录平均珍藏的照片数量</p>
+        </article>
+      </div>
+
+      <div class="yb-cmp-topics-grid">
+        <div class="yb-cmp-topic-box">
+          <h5>共同高频记忆</h5>
+          <div v-if="report.topics.sharedTopics.length" class="yb-cmp-pills">
+            <span v-for="t in report.topics.sharedTopics" :key="t.token" class="yb-cmp-pill is-shared">
+              {{ t.token }} <small>{{ t.countA }}/{{ t.countB }}</small>
+            </span>
+          </div>
+          <p v-else class="yb-cmp-empty-hint">暂无跨年重复的高频词</p>
+        </div>
+
+        <div class="yb-cmp-topic-box">
+          <h5>{{ effectiveYearA }} 新兴主题</h5>
+          <div v-if="report.topics.emergingInA.length" class="yb-cmp-pills">
+            <span v-for="t in report.topics.emergingInA" :key="t.token" class="yb-cmp-pill is-emerging">
+              {{ t.token }} <small>×{{ t.count }}</small>
+            </span>
+          </div>
+          <p v-else class="yb-cmp-empty-hint">暂无新兴独有主题词</p>
+        </div>
+
+        <div class="yb-cmp-topic-box">
+          <h5>{{ effectiveYearB }} 专属印记</h5>
+          <div v-if="report.topics.fadingFromB.length" class="yb-cmp-pills">
+            <span v-for="t in report.topics.fadingFromB" :key="t.token" class="yb-cmp-pill is-fading">
+              {{ t.token }} <small>×{{ t.count }}</small>
+            </span>
+          </div>
+          <p v-else class="yb-cmp-empty-hint">暂无对比年专属主题词</p>
+        </div>
+      </div>
+
+      <div v-if="report.insightHighlights.length" class="yb-cmp-insights">
+        <h5>年度洞察摘要</h5>
+        <ul>
+          <li v-for="(line, idx) in report.insightHighlights" :key="idx">{{ line }}</li>
+        </ul>
       </div>
     </div>
   </section>
@@ -376,6 +600,11 @@ function barPercent(count: number, max: number): string {
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
+.yb-cmp-btn.is-accent {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(129, 140, 248, 0.4);
+}
+
 .yb-cmp-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.14);
 }
@@ -385,7 +614,30 @@ function barPercent(count: number, max: number): string {
   cursor: not-allowed;
 }
 
-.yb-cmp-metrics {
+.yb-cmp-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.yb-cmp-subtab {
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.yb-cmp-subtab.active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.28), rgba(236, 72, 153, 0.25));
+  border-color: rgba(236, 72, 153, 0.45);
+  font-weight: 600;
+}
+
+.yb-cmp-metrics,
+.yb-cmp-seasons {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 0.65rem;
@@ -398,6 +650,11 @@ function barPercent(count: number, max: number): string {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   background: rgba(255, 255, 255, 0.03);
+}
+
+.yb-cmp-season-title {
+  font-size: 0.84rem;
+  font-weight: 600;
 }
 
 .yb-cmp-card-top {
@@ -672,6 +929,83 @@ function barPercent(count: number, max: number): string {
   font-size: 0.68rem;
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
+}
+
+.yb-cmp-synergy-wrap {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.yb-cmp-topics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.65rem;
+}
+
+.yb-cmp-topic-box,
+.yb-cmp-insights {
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.yb-cmp-topic-box h5,
+.yb-cmp-insights h5 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+.yb-cmp-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.yb-cmp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.yb-cmp-pill.is-shared {
+  background: rgba(99, 102, 241, 0.22);
+  color: #e0e7ff;
+}
+
+.yb-cmp-pill.is-emerging {
+  background: rgba(236, 72, 153, 0.2);
+  color: #fce7f3;
+}
+
+.yb-cmp-pill.is-fading {
+  background: rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+}
+
+.yb-cmp-pill small {
+  opacity: 0.75;
+  font-size: 0.68rem;
+}
+
+.yb-cmp-empty-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  opacity: 0.6;
+}
+
+.yb-cmp-insights ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  opacity: 0.88;
 }
 
 .sr-only {
