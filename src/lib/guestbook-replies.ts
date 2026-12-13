@@ -1409,6 +1409,102 @@ export function formatThreadMentionSummary(
   return `常被提及：${top.map((item) => `@${item.nickname}(${item.mentionCount})`).join(' · ')}`
 }
 
+// --- 留言楼中楼十三期 (Guestbook Nested v13) ---
+
+export interface PaginatedFlattenedReplies {
+  items: FlattenedGuestbookReply[]
+  page: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
+  hasMore: boolean
+}
+
+export interface ThreadActivitySummary {
+  totalReplies: number
+  recentReplies: number
+  activeAuthors: number
+  latestReplyAt: number | null
+  isActive: boolean
+}
+
+/**
+ * 对展开后的楼中楼回复列表进行分页切片，页码与每页条数自动钳制到有效范围。
+ */
+export function paginateFlattenedReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  page = 1,
+  pageSize = 20,
+): PaginatedFlattenedReplies {
+  const safePageSize = Math.max(1, Math.floor(pageSize))
+  const totalItems = flattened.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize))
+  const safePage = Math.min(Math.max(1, Math.floor(page)), totalPages)
+  const start = (safePage - 1) * safePageSize
+  const items = flattened.slice(start, start + safePageSize)
+  return {
+    items,
+    page: safePage,
+    pageSize: safePageSize,
+    totalItems,
+    totalPages,
+    hasMore: safePage < totalPages,
+  }
+}
+
+/**
+ * 统计指定时间窗口内（默认 24 小时）的楼中楼活跃回复数与参与作者数。
+ */
+export function summarizeThreadActivityWindow(
+  flattened: readonly FlattenedGuestbookReply[],
+  windowMs = 86_400_000,
+  nowMs = Date.now(),
+): ThreadActivitySummary {
+  const totalReplies = flattened.length
+  if (totalReplies === 0) {
+    return {
+      totalReplies: 0,
+      recentReplies: 0,
+      activeAuthors: 0,
+      latestReplyAt: null,
+      isActive: false,
+    }
+  }
+
+  const cutoff = nowMs - Math.max(0, windowMs)
+  let recentReplies = 0
+  let latestReplyAt: number | null = null
+  const authors = new Set<string>()
+
+  for (const item of flattened) {
+    const ts = item.message.created_at
+    if (latestReplyAt === null || ts > latestReplyAt) {
+      latestReplyAt = ts
+    }
+    if (ts >= cutoff) {
+      recentReplies += 1
+      authors.add(normalizeNickname(item.message.nickname))
+    }
+  }
+
+  return {
+    totalReplies,
+    recentReplies,
+    activeAuthors: authors.size,
+    latestReplyAt,
+    isActive: recentReplies > 0,
+  }
+}
+
+/**
+ * 格式化楼中楼近期活跃度徽标（无近期回复时返回空字符串）。
+ */
+export function formatThreadActivityBadge(summary: ThreadActivitySummary): string {
+  if (!summary.isActive || summary.recentReplies <= 0) return ''
+  return `近期 ${summary.recentReplies} 条回复 · ${summary.activeAuthors} 人参与`
+}
+
+
 
 
 

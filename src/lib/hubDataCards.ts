@@ -1122,6 +1122,61 @@ export function buildHubCategoryBreakdown(
   }
 }
 
+export interface HubTrendMomentumSummary {
+  totalCount: number
+  upCount: number
+  flatCount: number
+  downCount: number
+  overallDirection: HubCardTrendDirection
+  topRisingCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export function buildHubTrendMomentum(
+  cards: HubDataMetricCard[],
+): HubTrendMomentumSummary {
+  let upCount = 0
+  let flatCount = 0
+  let downCount = 0
+  let topRisingCardId: HubDataMetricCard['id'] | null = null
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') {
+      upCount += 1
+      if (!topRisingCardId) {
+        topRisingCardId = card.id
+      }
+    } else if (dir === 'down') {
+      downCount += 1
+    } else {
+      flatCount += 1
+    }
+  }
+
+  const overallDirection: HubCardTrendDirection =
+    upCount > downCount ? 'up' : downCount > upCount ? 'down' : 'flat'
+
+  let summaryLabel = '暂无趋势数据'
+  if (cards.length > 0) {
+    const parts: string[] = []
+    if (upCount > 0) parts.push(`上升 ${upCount}`)
+    if (flatCount > 0) parts.push(`持平 ${flatCount}`)
+    if (downCount > 0) parts.push(`下降 ${downCount}`)
+    summaryLabel = `趋势 · ${parts.join(' · ')}`
+  }
+
+  return {
+    totalCount: cards.length,
+    upCount,
+    flatCount,
+    downCount,
+    overallDirection,
+    topRisingCardId,
+    summaryLabel,
+  }
+}
+
 
 
 

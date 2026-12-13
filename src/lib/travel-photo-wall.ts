@@ -1799,3 +1799,138 @@ export function filterTravelPhotosByQuickPreset(
   const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
   return items.filter((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id))
 }
+
+export interface TravelPhotoTimelineCluster {
+  monthKey: string
+  monthLabel: string
+  cities: string[]
+  photoCount: number
+  captionedCount: number
+  coverDataUrl: string
+  photos: TravelWallPhotoItem[]
+}
+
+export function groupTravelPhotosByMonth(
+  items: readonly TravelWallPhotoItem[],
+): TravelPhotoTimelineCluster[] {
+  if (!items.length) return []
+  const byMonth = new Map<string, TravelWallPhotoItem[]>()
+  for (const item of items) {
+    const key = /^\d{4}-\d{2}/.test((item.visitedOn || '').trim())
+      ? item.visitedOn.trim().slice(0, 7)
+      : (item.month || item.year || '未知')
+    const list = byMonth.get(key)
+    if (list) list.push(item)
+    else byMonth.set(key, [item])
+  }
+
+  const clusters: TravelPhotoTimelineCluster[] = []
+  for (const [monthKey, list] of byMonth.entries()) {
+    const sorted = [...list].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const m = /^(\d{4})-(\d{2})$/.exec(monthKey)
+    const monthLabel = m ? `${m[1]} 年 ${m[2]} 月` : monthKey
+    const cities = [...new Set(sorted.map((p) => p.city).filter(Boolean))]
+    const captionedCount = sorted.filter((p) => Boolean((p.caption || '').trim())).length
+    const cover = sorted.find((p) => Boolean((p.caption || '').trim())) ?? sorted[0]!
+    clusters.push({
+      monthKey,
+      monthLabel,
+      cities,
+      photoCount: sorted.length,
+      captionedCount,
+      coverDataUrl: cover.dataUrl,
+      photos: sorted,
+    })
+  }
+
+  return clusters.sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+}
+
+export function selectSmartAlbumCover(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelWallPhotoItem | null {
+  if (!items.length) return null
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+
+  let best: TravelWallPhotoItem | null = null
+  let bestScore = -1
+
+  for (const item of items) {
+    const isFav = favSet.has(makePhotoUniqueKey(item)) || favSet.has(item.id)
+    const hasCaption = Boolean((item.caption || '').trim())
+    const hasTags = (item.tags?.length ?? 0) > 0
+    const score = (isFav ? 4 : 0) + (hasCaption ? 2 : 0) + (hasTags ? 1 : 0)
+
+    if (
+      !best ||
+      score > bestScore ||
+      (score === bestScore &&
+        (item.visitedOn.localeCompare(best.visitedOn) > 0 ||
+          (item.visitedOn === best.visitedOn && item.photoIndex < best.photoIndex)))
+    ) {
+      best = item
+      bestScore = score
+    }
+  }
+
+  return best
+}
+
+export interface TravelPhotoTagSummary {
+  tag: string
+  count: number
+  cities: string[]
+  latestDate: string
+}
+
+export function summarizeTravelPhotoTagCloud(
+  items: readonly TravelWallPhotoItem[],
+  limit = 12,
+): TravelPhotoTagSummary[] {
+  if (!items.length || limit <= 0) return []
+  const map = new Map<
+    string,
+    { tag: string; count: number; cities: Set<string>; latestDate: string }
+  >()
+
+  for (const item of items) {
+    for (const rawTag of item.tags ?? []) {
+      const tag = rawTag.trim()
+      if (!tag) continue
+      const lower = tag.toLowerCase()
+      const prev = map.get(lower)
+      if (!prev) {
+        map.set(lower, {
+          tag,
+          count: 1,
+          cities: new Set(item.city ? [item.city] : []),
+          latestDate: item.visitedOn || '',
+        })
+      } else {
+        prev.count += 1
+        if (item.city) prev.cities.add(item.city)
+        if ((item.visitedOn || '').localeCompare(prev.latestDate) > 0) {
+          prev.latestDate = item.visitedOn || ''
+        }
+      }
+    }
+  }
+
+  return [...map.values()]
+    .map((entry) => ({
+      tag: entry.tag,
+      count: entry.count,
+      cities: [...entry.cities],
+      latestDate: entry.latestDate,
+    }))
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        b.latestDate.localeCompare(a.latestDate) ||
+        a.tag.localeCompare(b.tag, 'zh-CN'),
+    )
+    .slice(0, limit)
+}

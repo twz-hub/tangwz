@@ -1222,3 +1222,51 @@ export function buildYearbookBindingAndTrimPlan(
     summaryLine,
   }
 }
+
+export interface YearbookPrintReadySummary {
+  editionTag: string
+  chapterCount: number
+  tocIncluded: boolean
+  bleedEnabled: boolean
+  marginPreset: YearbookMarginPreset
+  totalSheets: number
+  duplexFlipEdge: 'short-edge' | 'long-edge'
+  readyStatus: 'ready' | 'needs-review'
+  summaryLine: string
+}
+
+export function buildYearbookPrintReadySummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintReadySummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const chapters = buildYearbookChapterSummaries(records, cfg)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingPlan = buildYearbookBindingAndTrimPlan(records, cfg)
+
+  const chapterCount = chapters.length
+  const tocIncluded = cfg.includeToc
+  const bleedEnabled = cfg.includeBleedMarks
+  const totalSheets = duplexPlan.duplexSheetCount
+  const duplexFlipEdge = bindingPlan.duplexFlipEdge
+  const readyStatus: 'ready' | 'needs-review' =
+    records.length > 0 && !bindingPlan.needsSplitVolumes ? 'ready' : 'needs-review'
+
+  const tocHint = tocIncluded ? '含目录' : '无目录'
+  const bleedHint = bleedEnabled ? '含出血裁切线' : '无出血线'
+  const flipHint = duplexFlipEdge === 'short-edge' ? '短边翻转' : '长边翻转'
+  const statusHint = readyStatus === 'ready' ? '印前就绪' : '需复核分册或内容'
+  const summaryLine = `${chapterCount} 章 · ${tocHint} · ${totalSheets} 张双面 · ${bleedHint} · ${flipHint} · ${statusHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V13 · 印前总览与章节目录校验',
+    chapterCount,
+    tocIncluded,
+    bleedEnabled,
+    marginPreset: cfg.marginPreset,
+    totalSheets,
+    duplexFlipEdge,
+    readyStatus,
+    summaryLine,
+  }
+}

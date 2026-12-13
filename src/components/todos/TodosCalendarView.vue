@@ -16,7 +16,9 @@ import {
   computeMonthlyWorkloadBalance,
   computeOverdueClusterSummary,
   computeOverdueDaysCount,
+  computeQuickDateJumpTargets,
   computeRescheduledDueAt,
+  computeWeekCompletionMomentum,
   computeWeekPaceSummary,
   exportMonthAgendaMarkdown,
   exportMonthTodosIcs,
@@ -143,6 +145,14 @@ const monthlyWorkloadBalance = computed(() =>
 
 const monthCarryOverForecast = computed(() =>
   computeMonthCarryOverForecast(monthModel.value, todayKey.value),
+)
+
+const weekCompletionMomentum = computed(() =>
+  computeWeekCompletionMomentum(weekModel.value),
+)
+
+const quickDateJumpTargets = computed(() =>
+  computeQuickDateJumpTargets(monthModel.value, todayKey.value),
 )
 
 const nextFreeDateKey = computed(() => {
@@ -613,6 +623,26 @@ function priorityLabel(p: TodoPriority): string {
         v-if="calendarMode === 'week' && (weekPaceSummary.weekPending > 0 || weekPaceSummary.weekDone > 0)"
         class="cal-stat-chip glass-chip"
       >
+        本周完成率 <b>{{ weekCompletionMomentum.completionPct }}%</b>
+        · 活跃 <b>{{ weekCompletionMomentum.activeDaysCount }}</b> 天
+      </span>
+      <button
+        v-if="quickDateJumpTargets.firstOverdueDateKey"
+        type="button"
+        class="cal-stat-chip glass-chip"
+        @click="selectedDateKey = quickDateJumpTargets.firstOverdueDateKey"
+      >
+        跳至首个逾期 ({{ quickDateJumpTargets.firstOverdueDateKey.slice(5) }})
+      </button>
+      <button
+        v-else-if="quickDateJumpTargets.nextPendingDateKey"
+        type="button"
+        class="cal-stat-chip glass-chip"
+        @click="selectedDateKey = quickDateJumpTargets.nextPendingDateKey"
+      >
+        跳至最近待办 ({{ quickDateJumpTargets.nextPendingDateKey.slice(5) }})
+      </button>
+      <span class="cal-stat-chip glass-chip">
         本周进度 <b>{{ weekPaceSummary.weekCompletionPct }}%</b>
         <template v-if="weekPaceSummary.busiestDateKey">
           · 最忙 {{ weekPaceSummary.busiestDateKey.slice(5) }} ({{ weekPaceSummary.busiestCount }})

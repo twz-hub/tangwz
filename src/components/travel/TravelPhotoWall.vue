@@ -24,10 +24,13 @@ import {
   filterTravelWallPhotos,
   formatTravelAlbumMarkdown,
   formatTravelPhotoWallMarkdown,
+  groupTravelPhotosByMonth,
   groupWallPhotosByCity,
   makePhotoUniqueKey,
+  selectSmartAlbumCover,
   summarizeTravelPhotoJourneys,
   summarizeTravelPhotoMetadata,
+  summarizeTravelPhotoTagCloud,
   summarizeTravelPhotoWall,
   toggleFavoritePhotoId,
   TRAVEL_PHOTO_CAPTION_TEMPLATES,
@@ -460,6 +463,15 @@ const cityPassports = computed(() =>
 const memoryFlashbacks = computed(() =>
   buildTravelMemoryFlashbacks(allWallPhotos.value),
 )
+const monthClusters = computed(() =>
+  groupTravelPhotosByMonth(filteredPhotos.value),
+)
+const smartCoverPhoto = computed(() =>
+  selectSmartAlbumCover(filteredPhotos.value, favoritedSet.value),
+)
+const tagCloudSummary = computed(() =>
+  summarizeTravelPhotoTagCloud(filteredPhotos.value, 6),
+)
 const v10Copied = ref(false)
 let v10CopyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -739,6 +751,15 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="memoryFlashbacks.length > 0">
           · 回忆 {{ memoryFlashbacks[0]!.label }} ({{ memoryFlashbacks[0]!.photos.length }})
+        </template>
+        <template v-if="monthClusters.length > 0">
+          · 月度 {{ monthClusters.length }} 辑
+        </template>
+        <template v-if="smartCoverPhoto">
+          · 封面 {{ smartCoverPhoto.city }}
+        </template>
+        <template v-if="tagCloudSummary.length > 0">
+          · 热门 #{{ tagCloudSummary[0]!.tag }}
         </template>
       </span>
       <button type="button" class="tpw-pill" @click="copyAlbumMarkdown">

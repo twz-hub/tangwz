@@ -1412,6 +1412,91 @@ export function computeMonthCarryOverForecast(
   }
 }
 
+export interface CalendarWeekCompletionMomentum {
+  totalScheduled: number
+  completionPct: number
+  activeDaysCount: number
+  topDayDateKey: string | null
+  momentum: 'ahead' | 'steady' | 'behind'
+}
+
+export interface CalendarQuickDateJumpTargets {
+  todayDateKey: string | null
+  nextPendingDateKey: string | null
+  firstOverdueDateKey: string | null
+  nextFreeDateKey: string | null
+}
+
+/**
+ * 十三期新增：汇总当前周的完成率、活跃天数、峰值日与推进节奏。
+ */
+export function computeWeekCompletionMomentum(
+  weekModel: CalendarWeekModel,
+): CalendarWeekCompletionMomentum {
+  const totalScheduled = weekModel.totalPending + weekModel.totalDone
+  const completionPct =
+    totalScheduled > 0 ? Math.round((weekModel.totalDone / totalScheduled) * 100) : 0
+
+  let activeDaysCount = 0
+  let topDayDateKey: string | null = null
+  let topDayCount = 0
+
+  for (const day of weekModel.days) {
+    const dayTotal = day.pendingCount + day.doneCount
+    if (dayTotal > 0) {
+      activeDaysCount += 1
+      if (dayTotal > topDayCount) {
+        topDayCount = dayTotal
+        topDayDateKey = day.dateKey
+      }
+    }
+  }
+
+  const momentum: 'ahead' | 'steady' | 'behind' =
+    weekModel.totalOverdue > 0
+      ? 'behind'
+      : completionPct >= 60 && weekModel.totalDone > 0
+        ? 'ahead'
+        : 'steady'
+
+  return {
+    totalScheduled,
+    completionPct,
+    activeDaysCount,
+    topDayDateKey,
+    momentum,
+  }
+}
+
+/**
+ * 十三期新增：计算当月快速跳转目标（今日、最近待办日、首个逾期日、下一空闲日）。
+ */
+export function computeQuickDateJumpTargets(
+  monthModel: CalendarMonthModel,
+  todayKey = '',
+): CalendarQuickDateJumpTargets {
+  const inMonthCells = monthModel.cells.filter((c) => c.inCurrentMonth)
+  const todayCell = todayKey
+    ? inMonthCells.find((c) => c.dateKey === todayKey) ?? null
+    : null
+
+  const firstOverdueCell = inMonthCells.find((c) => c.overdueCount > 0) ?? null
+  const nextPendingCell =
+    inMonthCells.find(
+      (c) => c.pendingCount > 0 && (!todayKey || c.dateKey >= todayKey),
+    ) ?? null
+
+  const anchorKey = todayKey || inMonthCells[0]?.dateKey || ''
+  const nextFreeDateKey = anchorKey ? findNextFreeDay(monthModel, anchorKey) : null
+
+  return {
+    todayDateKey: todayCell?.dateKey ?? null,
+    nextPendingDateKey: nextPendingCell?.dateKey ?? null,
+    firstOverdueDateKey: firstOverdueCell?.dateKey ?? null,
+    nextFreeDateKey,
+  }
+}
+
 
 
 

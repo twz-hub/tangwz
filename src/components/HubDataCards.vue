@@ -18,6 +18,7 @@ import {
   buildHubDataSummary,
   buildHubPinnedSummary,
   buildHubSnapshotExportBundle,
+  buildHubTrendMomentum,
   computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
@@ -195,6 +196,7 @@ const pinnedSummary = computed(() => buildHubPinnedSummary(report.value.cards, p
 const categoryBreakdown = computed(() =>
   buildHubCategoryBreakdown(visibleCards.value, report.value.cards.length),
 )
+const trendMomentum = computed(() => buildHubTrendMomentum(visibleCards.value))
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -352,6 +354,13 @@ async function copyPulseJson() {
           data-category-breakdown="true"
         >
           {{ categoryBreakdown.summaryLabel }}
+        </span>
+        <span
+          class="hub-health-pill"
+          data-trend-momentum="true"
+          :data-trend-direction="trendMomentum.overallDirection"
+        >
+          {{ trendMomentum.summaryLabel }}
         </span>
         <span
           class="hub-freshness-pill"
