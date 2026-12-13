@@ -846,6 +846,61 @@ test('Escape used to cancel IME composition does not dismiss the subscription pa
   }
 })
 
+test('manual fallback fields describe their own copy failure and clear that relationship after recovery', async t => {
+  panelClipboardBusy = false
+  const options = { open: true }
+  const h = mount(t, options)
+  const descriptions = field => (field.props['aria-describedby'] ?? '').split(/\s+/).filter(Boolean).map(id => {
+    const paragraph = h.all('p').find(node => node.props.id === id)
+    assert.ok(paragraph, `description ${id} must resolve to a rendered paragraph`)
+    return h.text(paragraph)
+  }).join('\n')
+  const [address] = h.all('input')
+  assert.equal(descriptions(address), '', 'no recovery instruction before a failure')
+  assert.equal(h.calls.opml.length, 0, 'address fallback keeps OPML lazy')
+  options.clipboard = { promise: Promise.reject(new Error('address denied')) }
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(address, 'onFocus')
+  assert.match(descriptions(address), /自动复制未成功.*只读地址.*手动复制/)
+  assert.equal(h.focused, address)
+
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [opml] = h.all('textarea')
+  assert.match(descriptions(opml), /UTF-8.*\.opml/)
+  assert.doesNotMatch(descriptions(opml), /未成功/, 'an address failure is not an OPML failure')
+  options.clipboard = { promise: Promise.reject(new Error('OPML denied')) }
+  await h.fire(h.button('复制 OPML 文本'))
+  await h.fire(opml, 'onFocus')
+  assert.match(descriptions(opml), /UTF-8.*\.opml/)
+  assert.match(descriptions(opml), /自动复制 OPML 未成功.*只读文本.*手动复制/)
+  assert.doesNotMatch(descriptions(opml), /只读地址/)
+  assert.match(descriptions(address), /自动复制未成功.*只读地址/)
+  assert.equal(h.calls.copies.length, 2, 'focus does not start a clipboard retry')
+
+  delete options.clipboard
+  await h.fire(h.button('重试复制地址'))
+  assert.equal(descriptions(address), '', 'address recovery removes its obsolete description')
+  assert.match(descriptions(opml), /自动复制 OPML 未成功/, 'unrelated success preserves OPML guidance')
+  await h.fire(h.button('收起 OPML 文本'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [reopened] = h.all('textarea')
+  assert.match(descriptions(reopened), /自动复制 OPML 未成功.*只读文本/)
+  assert.doesNotMatch(descriptions(reopened), /请展开/)
+  await h.fire(h.button('重试复制 OPML 文本'))
+  assert.match(descriptions(reopened), /UTF-8.*\.opml/)
+  assert.doesNotMatch(descriptions(reopened), /未成功/, 'successful OPML retry keeps only the save instructions')
+
+  options.clipboard = { promise: Promise.reject(new Error('address denied again')) }
+  await h.fire(h.button('复制订阅地址'))
+  assert.match(descriptions(address), /自动复制未成功/)
+  await h.choose('atom')
+  assert.equal(descriptions(address), '', 'changing format clears feedback about the previous address')
+  assert.doesNotMatch(descriptions(reopened), /未成功/)
+  assert.match(reopened.value, /atom\.xml/)
+  assert.equal(h.calls.copies.length, 5)
+  assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
   assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)

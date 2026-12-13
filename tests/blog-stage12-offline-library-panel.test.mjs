@@ -549,6 +549,38 @@ test('Escape within clear confirmation cancels without storage access and restor
   } finally { h.stop() }
 })
 
+test('IME Escape leaves offline confirmation and reader intact without consuming the event', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const group = h.nodes('div').find(node => node.props.role === 'group')
+    const reader = h.nodes('section').find(node => node.props.class === 'library-reader')
+    h.storageCalls.length = 0
+    let consumed = 0
+    for (const target of [group, reader]) {
+      for (const state of [{ isComposing: true }, { keyCode: 229 }]) {
+        target.props.onKeydown({ key: 'Escape', ...state, preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+        await vue.nextTick()
+        assert.ok(h.button('确认清空全部副本'))
+        assert.equal(h.nodes('iframe').length, 1)
+        assert.equal(consumed, 0)
+      }
+    }
+    reader.props.onKeydown({ key: 'Enter', preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(consumed, 0)
+    await reader.props.onKeydown({ key: 'Escape', preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.ok(h.button('确认清空全部副本'))
+    assert.equal(consumed, 2)
+    assert.deepEqual(h.storageCalls, [])
+  } finally { h.stop() }
+})
+
 test('cancelling clear does not focus a detached control when the panel unmounts before the next tick', async () => {
   const h = mountLibrary()
   try {

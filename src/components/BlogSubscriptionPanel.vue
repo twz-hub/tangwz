@@ -286,7 +286,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <template v-if="feed">
       <label class="blog-subscription-panel__address" :for="`${id}-address`">
         {{ format === 'rss' ? 'RSS' : 'Atom' }} 地址（只读，聚焦或点击全选后可手动复制）
-        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
+        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" :aria-describedby="addressRecoveryNotice ? `${id}-address-recovery` : undefined" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
@@ -296,15 +296,15 @@ onBeforeUnmount(() => { disposed = true; reset() })
         <template v-if="opmlPreview">
           <button type="button" :disabled="copying || copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
           <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，聚焦或点击全选）</label>
-          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="`${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
+          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="opmlRecoveryNotice ? `${id}-opml-help ${id}-opml-recovery` : `${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
         </template>
         <p v-else role="status">OPML 文本暂时无法生成，请收起后重试，或手动复制上方订阅地址。</p>
       </div>
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
-    <p v-if="addressRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ addressRecoveryNotice }}</p>
-    <p v-if="opmlRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
+    <p v-if="addressRecoveryNotice" :id="`${id}-address-recovery`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ addressRecoveryNotice }}</p>
+    <p v-if="opmlRecoveryNotice" :id="`${id}-opml-recovery`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
     <p v-if="exportRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">

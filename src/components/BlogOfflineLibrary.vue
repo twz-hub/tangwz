@@ -157,6 +157,12 @@ async function cleanupExpired(): Promise<void> {
     if (!disposed && !reader.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
+function dismissWithEscape(event: KeyboardEvent, action: () => Promise<void>): void | Promise<void> {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  return action()
+}
 async function cancelClear(): Promise<void> {
   const currentReader = reader.value
   confirmation.value = false
@@ -219,7 +225,7 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
       <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="`${id}-clear`" @click="confirmation = !confirmation">清空本机阅读库</button>
     </div>
-    <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown.esc.stop.prevent="cancelClear">
+    <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
       <p>仅删除此阅读库的全部副本，无法撤销；不会删除其他站点设置或已下载文件。</p>
       <button type="button" @click="clear">确认清空全部副本</button>
       <button type="button" @click="cancelClear">取消清空</button>
@@ -239,7 +245,7 @@ onBeforeUnmount(() => {
         </div>
       </li>
     </ul>
-    <section v-if="reader" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown.esc.stop.prevent="closeReader">
+    <section v-if="reader" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown="dismissWithEscape($event, closeReader)">
       <button ref="closeReaderButton" type="button" @click="closeReader">关闭副本阅读</button>
       <p>隔离只读 HTML；如键盘焦点在文章框内，请使用 Shift+Tab 返回关闭按钮。</p>
       <iframe :title="`本机文章副本：${readerTitle}`" sandbox="" referrerpolicy="no-referrer" :srcdoc="reader.html" />

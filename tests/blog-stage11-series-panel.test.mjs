@@ -117,6 +117,24 @@ test('selection switches among current series, and slug/tag changes reset to fir
   assert.equal(h.all('span').some(node => node.props['aria-current'] === 'page' && /Next article.*正在阅读/.test(h.text(node))), true)
 })
 
+test('invalid series selection preserves the chosen loaded group and restores the native field', async t => {
+  const h = harness(t, { posts: [{ slug: 'beta', title: 'Beta', tags: '系列:beta', created_at: 2000 }] })
+  const select = h.all('select')[0]
+  select.value = '系列:beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  assert.equal(select.value, '系列:beta')
+  assert.equal(h.all('li').length, 2)
+  for (const value of ['', '系列:missing', '<script>']) {
+    select.value = value
+    select.props.onChange({ target: select })
+    await vue.nextTick()
+    assert.equal(select.value, '系列:beta')
+    assert.equal(h.all('li').length, 2)
+    assert.equal(h.all('a').find(link => link.props.to?.query).props.to.query.collection, '系列:beta')
+  }
+})
+
 test('empty, loading and failed-summary states are honest and do not invent complete counts', async t => {
   const h = harness(t, { tags: '随笔', loading: true, error: true })
   assert.match(h.text(h.all('section')[0]), /正在整理已加载的近期文章摘要/)
