@@ -7,7 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
-  buildTravelBudgetV9Summary,
+  buildTravelBudgetV10Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -413,8 +413,8 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
-const v9Summary = computed(() =>
-  buildTravelBudgetV9Summary(
+const v10Summary = computed(() =>
+  buildTravelBudgetV10Summary(
     items.value,
     targetBudget.value,
     tripDays.value,
@@ -423,6 +423,7 @@ const v9Summary = computed(() =>
     categoryCaps,
   ),
 )
+const v9Summary = computed(() => v10Summary.value.v9)
 const v8Summary = computed(() => v9Summary.value.v8)
 const v7Summary = computed(() => v8Summary.value.v7)
 </script>
@@ -854,6 +855,37 @@ const v7Summary = computed(() => v8Summary.value.v7)
                 实际/有效 ¥{{ formatMoney(cv.activeCny) }} · 预估 ¥{{ formatMoney(cv.estimatedCny) }}
                 <template v-if="cv.capCny !== null"> · 上限 {{ cv.capUsagePct }}%</template>
               </p>
+            </div>
+          </div>
+        </div>
+        <div
+          v-if="v10Summary.fxBuffer.totalDeltaCny > 0 || v10Summary.reallocations.length"
+          class="travel-budget-templates"
+          style="margin-bottom: 12px"
+        >
+          <h5>十期汇率缓冲与预算调拨</h5>
+          <div class="travel-budget-tpl-grid">
+            <div v-if="v10Summary.fxBuffer.totalDeltaCny > 0" class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>外币 +{{ v10Summary.fxBuffer.bufferPct }}% 汇率缓冲</strong>
+                <span>+¥{{ formatMoney(v10Summary.fxBuffer.totalDeltaCny) }}</span>
+              </div>
+              <p>
+                缓冲后总预算 ¥{{ formatMoney(v10Summary.fxBuffer.bufferedCny) }}（基准 ¥{{
+                  formatMoney(v10Summary.fxBuffer.baseCny)
+                }}）
+              </p>
+            </div>
+            <div
+              v-for="(re, rIdx) in v10Summary.reallocations.slice(0, 3)"
+              :key="rIdx"
+              class="travel-budget-tpl-card"
+            >
+              <div class="travel-budget-tpl-top">
+                <strong>{{ re.fromCategory }} → {{ re.toCategory }}</strong>
+                <span>¥{{ formatMoney(re.amountCny) }}</span>
+              </div>
+              <p>{{ re.reason }}</p>
             </div>
           </div>
         </div>

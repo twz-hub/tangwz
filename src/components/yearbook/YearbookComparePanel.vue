@@ -6,6 +6,7 @@ import {
   buildYearbookCompareV7,
   buildYearbookCompareV8,
   buildYearbookCompareV9,
+  buildYearbookCompareV10,
   exportYearbookCompareJson,
   formatCompareDeltaBadge,
   formatYearbookCompareMarkdown,
@@ -48,6 +49,7 @@ const v6Summary = computed(() => buildYearbookCompareV6(report.value))
 const v7Summary = computed(() => buildYearbookCompareV7(report.value))
 const v8Summary = computed(() => buildYearbookCompareV8(report.value))
 const v9Summary = computed(() => buildYearbookCompareV9(report.value))
+const v10Summary = computed(() => buildYearbookCompareV10(report.value))
 
 const sourceKeys: readonly YearbookSource[] = ['diary', 'daily', 'album', 'moment']
 
@@ -307,6 +309,11 @@ async function copyCompareJson(): Promise<void> {
         <span class="yb-cmp-v5-k">体裁与连更</span>
         <strong class="yb-cmp-v5-v">{{ v9Summary.sourceMixShift.dominantSourceA?.label || '—' }}</strong>
         <small>{{ v9Summary.v9Headline }}</small>
+      </div>
+      <div class="yb-cmp-v5-pill">
+        <span class="yb-cmp-v5-k">峰值与回响</span>
+        <strong class="yb-cmp-v5-v">{{ v10Summary.peakComparison.peakMonthA?.label || '—' }}</strong>
+        <small>{{ v10Summary.v10Headline }}</small>
       </div>
     </div>
 

@@ -14,6 +14,7 @@ import {
   buildTodoReminderV6Health,
   buildTodoReminderV7DigestGroups,
   buildTodoReminderV8OwnerDigest,
+  buildTodoReminderV9BatchPlan,
   computeNextActiveWindowStatus,
   computePresetDueAt,
   computeSnoozedDueAt,
@@ -22,9 +23,11 @@ import {
   detectReminderScheduleConflicts,
   evaluateOverdueEscalations,
   evaluateSnoozeLimitAlerts,
+  evaluateV9NotificationGate,
   formatReminderBriefingMarkdown,
   formatV7DigestPlainText,
   formatV8OwnerDigestPlainText,
+  formatV9BatchPlanPlainText,
   isWithinQuietHours,
   rescheduleOverdueWithSpacing,
   resolveScheduleConflictsWithSpacing,
@@ -184,6 +187,14 @@ const v5Digest = computed(() =>
 
 const v6Health = computed(() =>
   buildTodoReminderV6Health(allPendingScheduledModel.value, props.nowMs, 30),
+)
+
+const v9BatchPlan = computed(() =>
+  buildTodoReminderV9BatchPlan(allPendingScheduledModel.value, props.nowMs),
+)
+
+const v9Gate = computed(() =>
+  evaluateV9NotificationGate(props.nowMs, 'normal', { quietHours: quietHours.value }),
 )
 
 function priorityLabel(p: TodoPriority): string {
@@ -442,6 +453,16 @@ async function copyV8OwnerDigest(): Promise<void> {
     showFeedback(v8OwnerDigest.value.headline)
   }
 }
+
+async function copyV9BatchPlan(): Promise<void> {
+  const text = formatV9BatchPlanPlainText(v9BatchPlan.value)
+  try {
+    await navigator.clipboard.writeText(text)
+    showFeedback('已复制分批提醒计划')
+  } catch {
+    showFeedback(v9BatchPlan.value.headline)
+  }
+}
 </script>
 
 <template>
@@ -546,6 +567,20 @@ async function copyV8OwnerDigest(): Promise<void> {
 
     <div class="rc-digest" role="status" aria-live="polite">
       <span>{{ v5Digest.digestText }}</span>
+      <span v-if="v9BatchPlan.totalBatched > 0" class="rc-digest-top">
+        {{ v9BatchPlan.nextActionSummary }}
+        <template v-if="!v9Gate.shouldNotifyNow && v9Gate.holdUntilAt">
+          （静默至 {{ v9Gate.holdUntilAt.slice(11, 16) }}）
+        </template>
+      </span>
+      <button
+        v-if="v9BatchPlan.totalBatched > 0"
+        type="button"
+        class="rc-snooze"
+        @click="copyV9BatchPlan"
+      >
+        复制分批计划
+      </button>
       <span v-if="dailyDigest.topActionItems.length > 0" class="rc-digest-top">
         优先：{{ dailyDigest.topActionItems.map((i) => i.content).join(' / ') }}
       </span>

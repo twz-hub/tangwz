@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV9,
+  buildGuestbookHotV10,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV9 = computed(() =>
-  buildGuestbookHotV9(props.messages, {
+const hotV10 = computed(() =>
+  buildGuestbookHotV10(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -182,11 +182,15 @@ const hotV9 = computed(() =>
     halfLifeHours: 36,
     risingStarLimit: 4,
     risingStarWindowDays: 7,
+    topicMomentumLimit: 5,
+    topicMomentumWindowDays: 7,
+    reciprocityLimit: 4,
   }),
 )
 
-const hotV8 = hotV9
-const hotV7 = hotV9
+const hotV9 = hotV10
+const hotV8 = hotV10
+const hotV7 = hotV10
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -590,6 +594,39 @@ onUnmounted(() => {
           >
             <span>{{ star.starLabel }} · @{{ star.nickname }}</span>
             <span class="gb-topic-count">{{ star.recentMessages }}条</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV10.topicMomentum.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十期话题动量</span>
+        <div class="gb-hot-chips" role="group" aria-label="十期话题动量">
+          <button
+            v-for="item in hotV10.topicMomentum"
+            :key="`tm-${item.topic}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`${item.topic} · ${item.trendLabel} · 近7天 ${item.recentCount} / 累计 ${item.totalCount}（动量 ${item.momentumScore}）`"
+            @click="selectTopicItem(item.topic)"
+          >
+            <span>{{ item.trendLabel }} · {{ item.topic }}</span>
+            <span class="gb-topic-count">{{ item.recentCount }}/{{ item.totalCount }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV10.authorReciprocity.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十期互动互惠</span>
+        <div class="gb-hot-chips" role="group" aria-label="十期互动互惠">
+          <button
+            v-for="item in hotV10.authorReciprocity"
+            :key="`rec-${item.nickname}`"
+            type="button"
+            class="gb-hot-topic"
+            :class="{ 'is-active': props.selectedAuthor === item.nickname }"
+            :title="`${item.nickname} · ${item.reciprocityLabel} · 回复 ${item.repliesGiven} / 被回 ${item.repliesReceived} · 互惠对象 ${item.mutualPartners} 位`"
+            @click="emit('selectAuthor', item.nickname)"
+          >
+            <span>{{ item.reciprocityLabel }} · @{{ item.nickname }}</span>
+            <span class="gb-topic-count">{{ item.repliesGiven }}/{{ item.repliesReceived }}</span>
           </button>
         </div>
       </div>

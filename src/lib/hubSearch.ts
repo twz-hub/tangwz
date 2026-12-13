@@ -1658,3 +1658,134 @@ export function buildHubSearchV9(
     isEmpty,
   }
 }
+
+export interface HubNaturalActionMatch {
+  entry: HubSearchEntry
+  reason: string
+  matchedPhrase: string
+}
+
+export interface HubSearchNavItem {
+  flatIndex: number
+  groupKind: HubSearchKind
+  groupLabel: string
+  entry: HubSearchEntry
+}
+
+export interface HubSearchNavSection {
+  kind: HubSearchKind
+  label: string
+  startIndex: number
+  items: HubSearchNavItem[]
+}
+
+export interface HubSearchGroupedNav {
+  sections: HubSearchNavSection[]
+  flatItems: HubSearchNavItem[]
+  totalCount: number
+}
+
+export interface HubSearchV10Result extends HubSearchV9Result {
+  naturalAction: HubNaturalActionMatch | null
+  groupedNav: HubSearchGroupedNav
+}
+
+const NATURAL_ACTION_RULES: readonly {
+  phrases: readonly string[]
+  targetId: string
+  reason: string
+}[] = [
+  { phrases: ['去小窝', '打开小窝', '看猫', '3d小窝', '三维小窝'], targetId: 'route:nest', reason: '自然语言直达 · 我们的小窝' },
+  { phrases: ['写留言', '去留言', '留个言', '访客留言'], targetId: 'action:write-guestbook', reason: '自然语言直达 · 写新留言' },
+  { phrases: ['今天吃什么', '吃啥', '随机美食', '抽签吃饭'], targetId: 'action:roll-food', reason: '自然语言直达 · 随机今天吃什么' },
+  { phrases: ['开启极简', '切换极简', '极简模式', '专注模式'], targetId: 'action:toggle-minimal', reason: '自然语言直达 · 切换极简模式' },
+  { phrases: ['看回忆册', '打开回忆册', '年度回忆'], targetId: 'action:open-memories', reason: '自然语言直达 · 年度回忆册' },
+  { phrases: ['规划旅行', '去旅行', '看行程', '旅行足迹'], targetId: 'action:open-trips', reason: '自然语言直达 · 旅行足迹' },
+  { phrases: ['去管理台', '打开后台', '写文章', '发布文章'], targetId: 'action:open-admin', reason: '自然语言直达 · 撰写与管理台' },
+]
+
+export function resolveNaturalLanguageAction(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+): HubNaturalActionMatch | null {
+  const normalized = rawQuery.trim().toLowerCase()
+  if (normalized.length < 2) return null
+
+  for (const rule of NATURAL_ACTION_RULES) {
+    const matchedPhrase = rule.phrases.find((p) => normalized.includes(p.toLowerCase()))
+    if (!matchedPhrase) continue
+    const target = entries.find((e) => e.id === rule.targetId)
+    if (target) {
+      return {
+        entry: target,
+        reason: rule.reason,
+        matchedPhrase,
+      }
+    }
+  }
+  return null
+}
+
+export function buildGroupedNavResults(
+  groups: readonly HubSearchGroup[],
+): HubSearchGroupedNav {
+  const sections: HubSearchNavSection[] = []
+  const flatItems: HubSearchNavItem[] = []
+  let cursor = 0
+
+  for (const group of groups) {
+    if (group.items.length === 0) continue
+    const startIndex = cursor
+    const sectionItems: HubSearchNavItem[] = []
+    for (const entry of group.items) {
+      const navItem: HubSearchNavItem = {
+        flatIndex: cursor,
+        groupKind: group.kind,
+        groupLabel: group.label,
+        entry,
+      }
+      sectionItems.push(navItem)
+      flatItems.push(navItem)
+      cursor += 1
+    }
+    sections.push({
+      kind: group.kind,
+      label: group.label,
+      startIndex,
+      items: sectionItems,
+    })
+  }
+
+  return {
+    sections,
+    flatItems,
+    totalCount: flatItems.length,
+  }
+}
+
+export function buildHubSearchV10(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV10Result {
+  const v9 = buildHubSearchV9(entries, rawQuery, options)
+  const naturalAction = resolveNaturalLanguageAction(entries, rawQuery)
+
+  let mergedResults = v9.results
+  if (naturalAction && !mergedResults.some((item) => item.id === naturalAction.entry.id)) {
+    const limit = Math.max(1, options.limit ?? 12)
+    mergedResults = [naturalAction.entry, ...mergedResults].slice(0, limit)
+  }
+
+  const groups = groupHubSearchResults(mergedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+
+  return {
+    ...v9,
+    results: mergedResults,
+    groups,
+    isEmpty: mergedResults.length === 0,
+    naturalAction,
+    groupedNav,
+  }
+}

@@ -1541,5 +1541,213 @@ export function buildGuestbookHotV9<T extends GuestbookMessageLike>(
   }
 }
 
+export interface TopicMomentumItem {
+  topic: string
+  recentCount: number
+  olderCount: number
+  totalCount: number
+  momentumScore: number
+  trendLabel: string
+}
+
+export interface ComputeTopicMomentumOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  windowDays?: number
+  limit?: number
+}
+
+export function computeTopicMomentum(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeTopicMomentumOptions = {},
+): TopicMomentumItem[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, options.windowDays ?? 7)
+  const cutoff = nowMs - windowDays * DAY_MS
+
+  const byTopic = new Map<
+    string,
+    { recentCount: number; olderCount: number; reactionWeight: number }
+  >()
+
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches || matches.length === 0) continue
+    const uniqueTags = new Set(matches)
+    const isRecent = msg.created_at >= cutoff && msg.created_at <= nowMs
+    const rx = countMessageReactions(options.reactions, msg.id)
+
+    for (const topic of uniqueTags) {
+      const cur = byTopic.get(topic) ?? { recentCount: 0, olderCount: 0, reactionWeight: 0 }
+      if (isRecent) {
+        cur.recentCount += 1
+      } else {
+        cur.olderCount += 1
+      }
+      cur.reactionWeight += rx
+      byTopic.set(topic, cur)
+    }
+  }
+
+  const results: TopicMomentumItem[] = []
+  for (const [topic, stat] of byTopic.entries()) {
+    const totalCount = stat.recentCount + stat.olderCount
+    const delta = stat.recentCount - stat.olderCount
+    const momentumScore = stat.recentCount * 10 + Math.max(0, delta) * 6 + stat.reactionWeight * 2 + totalCount
+    const trendLabel =
+      stat.recentCount >= 2 && stat.recentCount > stat.olderCount
+        ? '🚀 飙升'
+        : stat.recentCount > 0 && stat.recentCount >= stat.olderCount
+          ? '📈 升温'
+          : '🔁 延续'
+
+    results.push({
+      topic,
+      recentCount: stat.recentCount,
+      olderCount: stat.olderCount,
+      totalCount,
+      momentumScore,
+      trendLabel,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.momentumScore - a.momentumScore || b.recentCount - a.recentCount || b.totalCount - a.totalCount)
+    .slice(0, limit)
+}
+
+export interface AuthorReciprocityItem {
+  nickname: string
+  repliesGiven: number
+  repliesReceived: number
+  mutualPartners: number
+  reciprocityScore: number
+  reciprocityLabel: string
+}
+
+export interface ComputeAuthorReciprocityOptions {
+  limit?: number
+}
+
+export function computeAuthorReciprocity(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeAuthorReciprocityOptions = {},
+): AuthorReciprocityItem[] {
+  const limit = options.limit ?? 4
+  if (limit <= 0 || messages.length === 0) return []
+
+  const authorById = new Map<number, string>()
+  for (const msg of messages) {
+    authorById.set(msg.id, msg.nickname.trim() || '匿名')
+  }
+
+  const stats = new Map<
+    string,
+    {
+      repliesGiven: number
+      repliesReceived: number
+      givenTo: Set<string>
+      receivedFrom: Set<string>
+    }
+  >()
+
+  const ensure = (nick: string) => {
+    let cur = stats.get(nick)
+    if (!cur) {
+      cur = { repliesGiven: 0, repliesReceived: 0, givenTo: new Set(), receivedFrom: new Set() }
+      stats.set(nick, cur)
+    }
+    return cur
+  }
+
+  for (const msg of messages) {
+    if (!msg.parent_id || msg.parent_id <= 0) continue
+    const parentAuthor = authorById.get(msg.parent_id)
+    if (!parentAuthor) continue
+    const replyAuthor = msg.nickname.trim() || '匿名'
+    if (replyAuthor === parentAuthor) continue
+
+    const giver = ensure(replyAuthor)
+    giver.repliesGiven += 1
+    giver.givenTo.add(parentAuthor)
+
+    const receiver = ensure(parentAuthor)
+    receiver.repliesReceived += 1
+    receiver.receivedFrom.add(replyAuthor)
+  }
+
+  const results: AuthorReciprocityItem[] = []
+  for (const [nickname, s] of stats.entries()) {
+    const total = s.repliesGiven + s.repliesReceived
+    if (total === 0) continue
+    let mutualPartners = 0
+    for (const partner of s.givenTo) {
+      if (s.receivedFrom.has(partner)) mutualPartners += 1
+    }
+    const reciprocityScore =
+      mutualPartners * 15 + Math.min(s.repliesGiven, s.repliesReceived) * 8 + total * 2
+    const reciprocityLabel =
+      mutualPartners >= 1 && reciprocityScore >= 20
+        ? '🤝 双向奔赴'
+        : total >= 2
+          ? '💬 积极互动'
+          : '🌱 初次搭话'
+
+    results.push({
+      nickname,
+      repliesGiven: s.repliesGiven,
+      repliesReceived: s.repliesReceived,
+      mutualPartners,
+      reciprocityScore,
+      reciprocityLabel,
+    })
+  }
+
+  return results
+    .sort(
+      (a, b) =>
+        b.reciprocityScore - a.reciprocityScore ||
+        b.mutualPartners - a.mutualPartners ||
+        b.repliesGiven + b.repliesReceived - (a.repliesGiven + a.repliesReceived),
+    )
+    .slice(0, limit)
+}
+
+export interface GuestbookHotV10Options extends GuestbookHotV9Options {
+  topicMomentumLimit?: number
+  topicMomentumWindowDays?: number
+  reciprocityLimit?: number
+}
+
+export interface GuestbookHotV10Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV9Result<T> {
+  topicMomentum: TopicMomentumItem[]
+  authorReciprocity: AuthorReciprocityItem[]
+}
+
+export function buildGuestbookHotV10<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV10Options = {},
+): GuestbookHotV10Result<T> {
+  const v9 = buildGuestbookHotV9(messages, options)
+  const topicMomentum = computeTopicMomentum(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    windowDays: options.topicMomentumWindowDays ?? 7,
+    limit: options.topicMomentumLimit ?? 5,
+  })
+  const authorReciprocity = computeAuthorReciprocity(messages, {
+    limit: options.reciprocityLimit ?? 4,
+  })
+
+  return {
+    ...v9,
+    topicMomentum,
+    authorReciprocity,
+  }
+}
+
 
 

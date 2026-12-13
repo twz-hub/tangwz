@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV9,
+  buildHubSearchV10,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -22,7 +22,6 @@ import {
   recordEntryUsage,
   recordSearchHistory,
   saveSearchHistory,
-  sortHubSearchEntries,
   togglePinnedQuery,
   type HubSearchEntry,
   type HubSearchScope,
@@ -294,8 +293,8 @@ const effectiveSearchInput = computed(() => {
   return ''
 })
 
-const searchV9State = computed(() =>
-  buildHubSearchV9(searchEntries.value, effectiveSearchInput.value, {
+const searchV10State = computed(() =>
+  buildHubSearchV10(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
@@ -305,12 +304,14 @@ const searchV9State = computed(() =>
   }),
 )
 
-const usedFuzzySearch = computed(() => searchV9State.value.usedFuzzy)
-const querySuggestion = computed(() => searchV9State.value.suggestion)
-const searchIntent = computed(() => searchV9State.value.intent)
+const usedFuzzySearch = computed(() => searchV10State.value.usedFuzzy)
+const querySuggestion = computed(() => searchV10State.value.suggestion)
+const searchIntent = computed(() => searchV10State.value.intent)
+const naturalAction = computed(() => searchV10State.value.naturalAction)
+const groupedSections = computed(() => searchV10State.value.groupedNav.sections)
 
 const filteredEntries = computed(() =>
-  sortHubSearchEntries(searchV9State.value.results, sortMode.value, effectiveSearchInput.value),
+  searchV10State.value.groupedNav.flatItems.map((item) => item.entry),
 )
 
 const showSearchPanel = computed(
@@ -678,41 +679,54 @@ function onSearchKeydown(event: KeyboardEvent): void {
     </div>
 
     <div v-if="effectiveSearchInput" class="hub-search-results" role="listbox" aria-label="搜索结果">
-      <button
-        v-for="(entry, idx) in filteredEntries"
-        :key="entry.id"
-        type="button"
-        class="hub-search-item glass-chip"
-        :class="{ 'is-active': idx === activeIndex }"
-        role="option"
-        :aria-selected="idx === activeIndex"
-        @click="executeEntry(entry)"
-      >
-        <div class="hub-search-copy">
-          <span class="hub-search-title">
-            <span class="hub-search-kind" :data-kind="entry.kind">{{ kindBadgeLabel(entry.kind) }}</span>
-            <span>
-              <template v-for="(seg, sIdx) in highlightSearchMatch(entry.title, searchQuery)" :key="sIdx">
+      <div v-if="naturalAction" class="hub-assist-row">
+        <span class="hub-shortcuts-hint">{{ naturalAction.reason }}</span>
+        <button
+          type="button"
+          class="hub-shortcut-tab is-active"
+          @click="executeEntry(naturalAction.entry)"
+        >
+          ⚡ {{ naturalAction.entry.title }}
+        </button>
+      </div>
+      <template v-for="section in groupedSections" :key="section.kind">
+        <div class="hub-shortcuts-hint" style="padding: 4px 4px 2px;">{{ section.label }} ({{ section.items.length }})</div>
+        <button
+          v-for="navItem in section.items"
+          :key="navItem.entry.id"
+          type="button"
+          class="hub-search-item glass-chip"
+          :class="{ 'is-active': navItem.flatIndex === activeIndex }"
+          role="option"
+          :aria-selected="navItem.flatIndex === activeIndex"
+          @click="executeEntry(navItem.entry)"
+        >
+          <div class="hub-search-copy">
+            <span class="hub-search-title">
+              <span class="hub-search-kind" :data-kind="navItem.entry.kind">{{ kindBadgeLabel(navItem.entry.kind) }}</span>
+              <span>
+                <template v-for="(seg, sIdx) in highlightSearchMatch(navItem.entry.title, searchQuery)" :key="sIdx">
+                  <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
+                  <span v-else>{{ seg.text }}</span>
+                </template>
+              </span>
+            </span>
+            <span class="hub-search-sub">
+              <template v-for="(seg, sIdx) in highlightSearchMatch(navItem.entry.subtitle, searchQuery)" :key="sIdx">
                 <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
                 <span v-else>{{ seg.text }}</span>
               </template>
             </span>
-          </span>
-          <span class="hub-search-sub">
-            <template v-for="(seg, sIdx) in highlightSearchMatch(entry.subtitle, searchQuery)" :key="sIdx">
-              <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
-              <span v-else>{{ seg.text }}</span>
-            </template>
-          </span>
-        </div>
-        <span class="hub-search-go" aria-hidden="true">{{ entry.shortcutHint || '→' }}</span>
-      </button>
+          </div>
+          <span class="hub-search-go" aria-hidden="true">{{ navItem.entry.shortcutHint || '→' }}</span>
+        </button>
+      </template>
       <div v-if="filteredEntries.length === 0 && !instantAnswer" class="hub-search-empty-wrap">
         <p class="hub-search-empty">没有找到匹配的入口或文章</p>
-        <div v-if="searchV9State.refineHints.length > 0" class="hub-assist-row">
+        <div v-if="searchV10State.refineHints.length > 0" class="hub-assist-row">
           <span class="hub-shortcuts-hint">试试调整：</span>
           <button
-            v-for="hint in searchV9State.refineHints"
+            v-for="hint in searchV10State.refineHints"
             :key="hint.query"
             type="button"
             class="hub-shortcut-tab"
@@ -721,10 +735,10 @@ function onSearchKeydown(event: KeyboardEvent): void {
             {{ hint.label }}
           </button>
         </div>
-        <div v-if="searchV9State.fallbacks.length > 0" class="hub-assist-row">
+        <div v-if="searchV10State.fallbacks.length > 0" class="hub-assist-row">
           <span class="hub-shortcuts-hint">猜你想找：</span>
           <button
-            v-for="fb in searchV9State.fallbacks"
+            v-for="fb in searchV10State.fallbacks"
             :key="fb.id"
             type="button"
             class="hub-shortcut-tab"

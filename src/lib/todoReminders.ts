@@ -1560,3 +1560,164 @@ export function formatV8OwnerDigestPlainText(digest: TodoReminderV8OwnerDigest):
   }
   return lines.join('\n')
 }
+
+export type V9BatchWindowKey = 'immediate' | 'todayRest' | 'next48h' | 'later'
+
+export interface TodoReminderV9BatchGroup {
+  key: V9BatchWindowKey
+  label: string
+  recommendedWindowText: string
+  count: number
+  highPriorityCount: number
+  items: EnrichedTodoReminderItem[]
+}
+
+export interface TodoReminderV9BatchPlan {
+  batches: TodoReminderV9BatchGroup[]
+  totalBatched: number
+  headline: string
+  nextActionSummary: string
+}
+
+export function buildTodoReminderV9BatchPlan(
+  model: ReminderCenterModel,
+  nowMs: number,
+): TodoReminderV9BatchPlan {
+  const scheduled = model.items.filter((it) => !it.done && it.bucket !== 'unscheduled' && it.dueMs !== null)
+  if (scheduled.length === 0) {
+    return {
+      batches: [],
+      totalBatched: 0,
+      headline: '当前暂无可分批处理的排期提醒',
+      nextActionSummary: '暂无待办批次',
+    }
+  }
+
+  const twoHoursMs = nowMs + 2 * 60 * 60_000
+  const endOfToday = new Date(nowMs)
+  endOfToday.setHours(23, 59, 59, 999)
+  const endOfTodayMs = endOfToday.getTime()
+  const next48hMs = nowMs + 48 * 60 * 60_000
+
+  const buckets: Record<V9BatchWindowKey, EnrichedTodoReminderItem[]> = {
+    immediate: [],
+    todayRest: [],
+    next48h: [],
+    later: [],
+  }
+
+  for (const item of scheduled) {
+    const dueMs = item.dueMs ?? 0
+    if (item.bucket === 'overdue' || dueMs <= twoHoursMs) {
+      buckets.immediate.push(item)
+    } else if (dueMs <= endOfTodayMs) {
+      buckets.todayRest.push(item)
+    } else if (dueMs <= next48hMs) {
+      buckets.next48h.push(item)
+    } else {
+      buckets.later.push(item)
+    }
+  }
+
+  const meta: Record<V9BatchWindowKey, { label: string; recommendedWindowText: string }> = {
+    immediate: { label: '立即处理（逾期/2小时内）', recommendedWindowText: '立即处理' },
+    todayRest: { label: '今日余下时段', recommendedWindowText: '今日集中处理' },
+    next48h: { label: '未来 48 小时', recommendedWindowText: '明日规划' },
+    later: { label: '更远排期', recommendedWindowText: '本周排期' },
+  }
+
+  const order: V9BatchWindowKey[] = ['immediate', 'todayRest', 'next48h', 'later']
+  const batches: TodoReminderV9BatchGroup[] = []
+
+  for (const key of order) {
+    const list = buckets[key]
+    if (list.length === 0) continue
+    list.sort((a, b) => b.urgencyScore - a.urgencyScore || (a.dueMs ?? 0) - (b.dueMs ?? 0))
+    batches.push({
+      key,
+      label: meta[key].label,
+      recommendedWindowText: meta[key].recommendedWindowText,
+      count: list.length,
+      highPriorityCount: list.filter((it) => it.priority === 'high').length,
+      items: list,
+    })
+  }
+
+  const headline = batches.map((b) => `${b.recommendedWindowText} ${b.count} 项`).join(' · ')
+  const first = batches[0]
+  const nextActionSummary = first
+    ? `优先「${first.recommendedWindowText}」${first.count} 项${first.highPriorityCount > 0 ? `（含 ${first.highPriorityCount} 项紧急）` : ''}`
+    : '暂无待办批次'
+
+  return {
+    batches,
+    totalBatched: scheduled.length,
+    headline,
+    nextActionSummary,
+  }
+}
+
+export function formatV9BatchPlanPlainText(plan: TodoReminderV9BatchPlan): string {
+  if (plan.totalBatched === 0) return '【分批提醒计划】当前暂无可分批处理的排期提醒'
+  const lines = [`【分批提醒计划】${plan.headline}`]
+  for (const batch of plan.batches) {
+    lines.push(`- ${batch.label}：${batch.count} 项${batch.highPriorityCount > 0 ? `（紧急 ${batch.highPriorityCount}）` : ''}`)
+  }
+  return lines.join('\n')
+}
+
+export interface V9FocusWindowGateInput {
+  active: boolean
+  untilMs?: number
+  allowHighPriority?: boolean
+}
+
+export interface V9NotificationGateOptions {
+  quietHours: QuietHoursConfig
+  allowHighPriorityInQuiet?: boolean
+  focusWindow?: V9FocusWindowGateInput
+}
+
+export interface V9NotificationGateResult {
+  shouldNotifyNow: boolean
+  reason: 'active' | 'high-priority-bypass' | 'quiet-hours' | 'focus-window' | 'quiet-and-focus'
+  holdUntilMs: number | null
+  holdUntilAt: string | null
+}
+
+export function evaluateV9NotificationGate(
+  nowMs: number,
+  priority: TodoPriority,
+  options: V9NotificationGateOptions,
+): V9NotificationGateResult {
+  const inQuiet = Boolean(options.quietHours.enabled && isWithinQuietHours(nowMs, options.quietHours))
+  const inFocus = Boolean(
+    options.focusWindow?.active &&
+      typeof options.focusWindow.untilMs === 'number' &&
+      options.focusWindow.untilMs > nowMs,
+  )
+
+  const quietBlocked = inQuiet && !(priority === 'high' && options.allowHighPriorityInQuiet)
+  const focusBlocked = inFocus && !(priority === 'high' && options.focusWindow?.allowHighPriority)
+
+  if (!quietBlocked && !focusBlocked) {
+    const bypassed = (inQuiet || inFocus) && priority === 'high'
+    return {
+      shouldNotifyNow: true,
+      reason: bypassed ? 'high-priority-bypass' : 'active',
+      holdUntilMs: null,
+      holdUntilAt: null,
+    }
+  }
+
+  const quietWakeMs = quietBlocked ? computeQuietWakeUpMs(nowMs, options.quietHours) : 0
+  const focusWakeMs = focusBlocked && options.focusWindow?.untilMs ? options.focusWindow.untilMs : 0
+  const holdUntilMs = Math.max(quietWakeMs, focusWakeMs)
+
+  return {
+    shouldNotifyNow: false,
+    reason: quietBlocked && focusBlocked ? 'quiet-and-focus' : quietBlocked ? 'quiet-hours' : 'focus-window',
+    holdUntilMs,
+    holdUntilAt: formatLocalDateTimeInput(new Date(holdUntilMs)),
+  }
+}

@@ -1469,3 +1469,140 @@ export function buildYearbookCompareV9(report: YearbookCompareReport): YearbookC
     v9Headline: `${sourcePart} · ${streakPart} · ${trendPart}`,
   }
 }
+
+export interface PeakMonthSummaryItem {
+  month: number
+  label: string
+  count: number
+  share: number
+}
+
+export interface PeakMonthComparisonSummary {
+  peakMonthA: PeakMonthSummaryItem | null
+  peakMonthB: PeakMonthSummaryItem | null
+  peakCountDelta: number
+  quietMonthsA: number
+  quietMonthsB: number
+}
+
+export interface MilestoneEchoTopItem {
+  monthDay: string
+  label: string
+  totalPhotos: number
+}
+
+export interface MilestoneMemoryItem {
+  title: string
+  date: string
+  photoCount: number
+}
+
+export interface MilestoneEchoSummary {
+  echoCount: number
+  topEcho: MilestoneEchoTopItem | null
+  topMemoryA: MilestoneMemoryItem | null
+  topMemoryB: MilestoneMemoryItem | null
+}
+
+export interface YearbookCompareV10Summary {
+  peakComparison: PeakMonthComparisonSummary
+  milestoneEcho: MilestoneEchoSummary
+  v10Headline: string
+}
+
+export function computePeakMonthComparison(
+  report: YearbookCompareReport,
+): PeakMonthComparisonSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const busiestA = report.statsA.busiestMonth
+  const busiestB = report.statsB.busiestMonth
+
+  const peakMonthA: PeakMonthSummaryItem | null =
+    busiestA && busiestA.count > 0
+      ? {
+          month: busiestA.month,
+          label: busiestA.label,
+          count: busiestA.count,
+          share:
+            report.statsA.entries > 0 ? round1((busiestA.count / report.statsA.entries) * 100) : 0,
+        }
+      : null
+
+  const peakMonthB: PeakMonthSummaryItem | null =
+    busiestB && busiestB.count > 0
+      ? {
+          month: busiestB.month,
+          label: busiestB.label,
+          count: busiestB.count,
+          share:
+            report.statsB.entries > 0 ? round1((busiestB.count / report.statsB.entries) * 100) : 0,
+        }
+      : null
+
+  const peakCountDelta = (peakMonthA?.count ?? 0) - (peakMonthB?.count ?? 0)
+  const quietMonthsA = report.statsA.monthlyCounts.filter((c) => c === 0).length
+  const quietMonthsB = report.statsB.monthlyCounts.filter((c) => c === 0).length
+
+  return {
+    peakMonthA,
+    peakMonthB,
+    peakCountDelta,
+    quietMonthsA,
+    quietMonthsB,
+  }
+}
+
+export function computeMilestoneEchoSummary(report: YearbookCompareReport): MilestoneEchoSummary {
+  const echoCount = report.sameDayEchoes.length
+  const firstEcho = report.sameDayEchoes[0] ?? null
+  const topEcho: MilestoneEchoTopItem | null = firstEcho
+    ? {
+        monthDay: firstEcho.monthDay,
+        label: firstEcho.label,
+        totalPhotos: firstEcho.totalPhotos,
+      }
+    : null
+
+  const memA = report.statsA.topMemory
+  const memB = report.statsB.topMemory
+
+  const topMemoryA: MilestoneMemoryItem | null = memA
+    ? {
+        title: memA.title || memA.excerpt || memA.date,
+        date: memA.date,
+        photoCount: memA.photoCount,
+      }
+    : null
+
+  const topMemoryB: MilestoneMemoryItem | null = memB
+    ? {
+        title: memB.title || memB.excerpt || memB.date,
+        date: memB.date,
+        photoCount: memB.photoCount,
+      }
+    : null
+
+  return {
+    echoCount,
+    topEcho,
+    topMemoryA,
+    topMemoryB,
+  }
+}
+
+export function buildYearbookCompareV10(report: YearbookCompareReport): YearbookCompareV10Summary {
+  const peakComparison = computePeakMonthComparison(report)
+  const milestoneEcho = computeMilestoneEchoSummary(report)
+
+  const peakPart = peakComparison.peakMonthA
+    ? `峰值 ${peakComparison.peakMonthA.label} (${peakComparison.peakMonthA.count} 篇)`
+    : '暂无峰值月'
+  const echoPart = `同日回响 ${milestoneEcho.echoCount} 处`
+  const quietPart = `留白 ${peakComparison.quietMonthsA} 月`
+
+  return {
+    peakComparison,
+    milestoneEcho,
+    v10Headline: `${peakPart} · ${echoPart} · ${quietPart}`,
+  }
+}

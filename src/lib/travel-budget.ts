@@ -1450,3 +1450,154 @@ export function buildTravelBudgetV9Summary(
     health,
   }
 }
+
+export interface CurrencyBufferV10Item {
+  currency: BudgetCurrencyCode
+  itemCount: number
+  baseCny: number
+  bufferedCny: number
+  bufferDeltaCny: number
+}
+
+export interface CurrencyBufferV10Summary {
+  bufferPct: number
+  baseCny: number
+  bufferedCny: number
+  totalDeltaCny: number
+  currencies: CurrencyBufferV10Item[]
+}
+
+export interface CategoryReallocationV10Item {
+  fromCategory: BudgetCategory
+  toCategory: BudgetCategory
+  amountCny: number
+  reason: string
+}
+
+export interface TravelBudgetV10Summary {
+  v9: TravelBudgetV9Summary
+  fxBuffer: CurrencyBufferV10Summary
+  reallocations: CategoryReallocationV10Item[]
+}
+
+export function simulateCurrencyBufferV10(
+  items: readonly BudgetItem[],
+  bufferPct = 5,
+): CurrencyBufferV10Summary {
+  const safePct = Number.isFinite(bufferPct) && bufferPct >= 0 ? roundMoney(bufferPct) : 5
+  const factor = 1 + safePct / 100
+  const byCurrency = new Map<BudgetCurrencyCode, { itemCount: number; baseCny: number }>()
+
+  let baseCny = 0
+  let bufferedCny = 0
+
+  for (const it of items) {
+    const cur = it.currency ?? 'CNY'
+    const active = getItemActiveCny(it)
+    baseCny = roundMoney(baseCny + active)
+
+    if (cur === 'CNY') {
+      bufferedCny = roundMoney(bufferedCny + active)
+      continue
+    }
+
+    const bucket = byCurrency.get(cur) ?? { itemCount: 0, baseCny: 0 }
+    bucket.itemCount += 1
+    bucket.baseCny = roundMoney(bucket.baseCny + active)
+    byCurrency.set(cur, bucket)
+    bufferedCny = roundMoney(bufferedCny + active * factor)
+  }
+
+  const currencies: CurrencyBufferV10Item[] = []
+  for (const [currency, bucket] of byCurrency.entries()) {
+    const curBuffered = roundMoney(bucket.baseCny * factor)
+    currencies.push({
+      currency,
+      itemCount: bucket.itemCount,
+      baseCny: bucket.baseCny,
+      bufferedCny: curBuffered,
+      bufferDeltaCny: roundMoney(curBuffered - bucket.baseCny),
+    })
+  }
+
+  currencies.sort((a, b) => b.bufferDeltaCny - a.bufferDeltaCny)
+
+  return {
+    bufferPct: safePct,
+    baseCny,
+    bufferedCny,
+    totalDeltaCny: roundMoney(bufferedCny - baseCny),
+    currencies,
+  }
+}
+
+export function suggestCategoryReallocationsV10(
+  categoryVariances: readonly CategoryVarianceV9Item[],
+): CategoryReallocationV10Item[] {
+  const donors = categoryVariances
+    .filter((c) => c.status === 'under' && c.varianceCny < 0)
+    .map((c) => ({ category: c.category, surplus: roundMoney(-c.varianceCny) }))
+    .filter((d) => d.surplus > 0)
+
+  const receivers = categoryVariances
+    .filter((c) => c.status === 'over')
+    .map((c) => {
+      const capGap = c.capCny !== null ? c.activeCny - c.capCny : 0
+      const need = roundMoney(Math.max(capGap, c.varianceCny, 0))
+      return { category: c.category, need }
+    })
+    .filter((r) => r.need > 0)
+
+  const result: CategoryReallocationV10Item[] = []
+  let dIdx = 0
+  let rIdx = 0
+
+  while (dIdx < donors.length && rIdx < receivers.length) {
+    const donor = donors[dIdx]
+    const receiver = receivers[rIdx]
+    const amountCny = roundMoney(Math.min(donor.surplus, receiver.need))
+
+    if (amountCny > 0) {
+      result.push({
+        fromCategory: donor.category,
+        toCategory: receiver.category,
+        amountCny,
+        reason: `${donor.category}结余 ¥${amountCny} 可调拨至${receiver.category}以缓解超支`,
+      })
+      donor.surplus = roundMoney(donor.surplus - amountCny)
+      receiver.need = roundMoney(receiver.need - amountCny)
+    }
+
+    if (donor.surplus <= 0) dIdx += 1
+    if (receiver.need <= 0) rIdx += 1
+  }
+
+  return result
+}
+
+export function buildTravelBudgetV10Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+): TravelBudgetV10Summary {
+  const v9 = buildTravelBudgetV9Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const fxBuffer = simulateCurrencyBufferV10(items, fxBufferPct)
+  const reallocations = suggestCategoryReallocationsV10(v9.categoryVariances)
+
+  return {
+    v9,
+    fxBuffer,
+    reallocations,
+  }
+}
