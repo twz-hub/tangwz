@@ -2483,3 +2483,184 @@ export function buildHubSearchV16(
     rankedRecent,
   }
 }
+
+export interface HubSearchPresetInput {
+  id: string
+  label: string
+  query: string
+  description?: string
+}
+
+export interface HubSearchSavedPreset extends HubSearchPresetInput {
+  active: boolean
+  estimatedCount: number
+}
+
+export interface HubSearchBreadcrumb {
+  key: 'root' | 'scope' | 'tag' | 'author' | 'category' | 'query'
+  label: string
+  value: string
+  clearQuery: string
+}
+
+export interface HubSearchQuickStats {
+  totalEntries: number
+  matchedEntries: number
+  matchRatio: number
+  hasActiveFilter: boolean
+  topKind: HubSearchKind | null
+}
+
+export interface HubSearchV17Options extends HubSearchV16Options {
+  presets?: readonly HubSearchPresetInput[]
+}
+
+export interface HubSearchV17Result extends HubSearchV16Result {
+  presets: HubSearchSavedPreset[]
+  breadcrumbs: HubSearchBreadcrumb[]
+  quickStats: HubSearchQuickStats
+}
+
+const DEFAULT_HUB_SEARCH_PRESETS: readonly HubSearchPresetInput[] = [
+  { id: 'preset:posts', label: '全部文章', query: 'post:', description: '浏览博客文章' },
+  { id: 'preset:routes', label: '站内页面', query: 'route:', description: '快速直达功能页' },
+  { id: 'preset:actions', label: '快捷指令', query: '>', description: '查看可执行动作' },
+  { id: 'preset:travel', label: '旅行标签', query: '#旅行', description: '筛选旅行相关记录' },
+]
+
+export function buildHubSavedPresets(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  customPresets?: readonly HubSearchPresetInput[],
+): HubSearchSavedPreset[] {
+  const presets = customPresets && customPresets.length > 0
+    ? customPresets
+    : DEFAULT_HUB_SEARCH_PRESETS
+  const normalizedQuery = rawQuery.trim().toLowerCase()
+
+  return presets.map((preset) => {
+    const presetQuery = preset.query.trim()
+    const matched = searchHubEntriesV2(entries, presetQuery, { limit: entries.length || 1 })
+    return {
+      ...preset,
+      active: normalizedQuery.length > 0 && normalizedQuery === presetQuery.toLowerCase(),
+      estimatedCount: matched.length,
+    }
+  })
+}
+
+export function buildHubSearchBreadcrumbs(
+  rawQuery: string,
+): HubSearchBreadcrumb[] {
+  const trimmed = rawQuery.trim()
+  const breadcrumbs: HubSearchBreadcrumb[] = [
+    {
+      key: 'root',
+      label: '全站',
+      value: '',
+      clearQuery: '',
+    },
+  ]
+
+  if (!trimmed) return breadcrumbs
+
+  const parsed = parseHubSearchQuery(trimmed)
+  const tokens = trimmed.split(/\s+/).filter(Boolean)
+
+  const removeToken = (predicate: (token: string) => boolean): string =>
+    tokens.filter((t) => !predicate(t)).join(' ')
+
+  if (parsed.scope && parsed.scope !== 'all') {
+    breadcrumbs.push({
+      key: 'scope',
+      label: `范围:${parsed.scope === 'route' ? '页面' : parsed.scope === 'post' ? '文章' : '指令'}`,
+      value: parsed.scope,
+      clearQuery: removeToken((t) => /^(?:in:|type:|post:|route:|action:)/i.test(t)),
+    })
+  }
+
+  if (parsed.tagFilter) {
+    breadcrumbs.push({
+      key: 'tag',
+      label: `标签:#${parsed.tagFilter}`,
+      value: parsed.tagFilter,
+      clearQuery: removeToken((t) => /^#|^tag:/i.test(t)),
+    })
+  }
+
+  if (parsed.authorFilter) {
+    breadcrumbs.push({
+      key: 'author',
+      label: `作者:@${parsed.authorFilter}`,
+      value: parsed.authorFilter,
+      clearQuery: removeToken((t) => /^@|^author:/i.test(t)),
+    })
+  }
+
+  if (parsed.categoryFilter) {
+    breadcrumbs.push({
+      key: 'category',
+      label: `分类:${CATEGORY_LABELS[parsed.categoryFilter]}`,
+      value: parsed.categoryFilter,
+      clearQuery: removeToken((t) => /^cat:/i.test(t)),
+    })
+  }
+
+  if (parsed.cleanQuery) {
+    breadcrumbs.push({
+      key: 'query',
+      label: `关键词:${parsed.cleanQuery}`,
+      value: parsed.cleanQuery,
+      clearQuery: removeToken(
+        (t) => !/^(?:in:|type:|post:|route:|action:|#|tag:|@|author:|cat:|-)/i.test(t),
+      ),
+    })
+  }
+
+  return breadcrumbs
+}
+
+export function buildHubSearchQuickStats(
+  entries: readonly HubSearchEntry[],
+  result: Pick<HubSearchV16Result, 'results' | 'facets' | 'querySummary'>,
+): HubSearchQuickStats {
+  const totalEntries = entries.length
+  const matchedEntries = result.results.length
+  const matchRatio = totalEntries > 0
+    ? Number((matchedEntries / totalEntries).toFixed(2))
+    : 0
+
+  const kindEntries: Array<[HubSearchKind, number]> = [
+    ['route', result.facets.byKind.route],
+    ['post', result.facets.byKind.post],
+    ['action', result.facets.byKind.action],
+  ]
+  kindEntries.sort((a, b) => b[1] - a[1])
+  const topKind = kindEntries[0] && kindEntries[0][1] > 0 ? kindEntries[0][0] : null
+
+  return {
+    totalEntries,
+    matchedEntries,
+    matchRatio,
+    hasActiveFilter: result.querySummary.hasFilters || result.querySummary.cleanQuery.length > 0,
+    topKind,
+  }
+}
+
+export function buildHubSearchV17(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV17Options = {},
+): HubSearchV17Result {
+  const v16 = buildHubSearchV16(entries, rawQuery, options)
+  const presets = buildHubSavedPresets(entries, rawQuery, options.presets)
+  const breadcrumbs = buildHubSearchBreadcrumbs(rawQuery)
+  const quickStats = buildHubSearchQuickStats(entries, v16)
+
+  return {
+    ...v16,
+    presets,
+    breadcrumbs,
+    quickStats,
+  }
+}

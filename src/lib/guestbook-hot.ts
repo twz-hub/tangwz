@@ -3163,6 +3163,249 @@ export function buildGuestbookHotV16<T extends GuestbookMessageLike>(
   }
 }
 
+export type GuestbookPulseTrend = 'accelerating' | 'steady' | 'cooling' | 'idle'
+
+export interface GuestbookEngagementPulseBucket {
+  bucketIndex: number
+  startMs: number
+  endMs: number
+  messageCount: number
+  replyCount: number
+  reactionCount: number
+  pulseScore: number
+}
+
+export interface ComputeEngagementPulseOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  windowHours?: number
+  bucketHours?: number
+}
+
+export interface GuestbookEngagementPulse {
+  buckets: GuestbookEngagementPulseBucket[]
+  peakBucket: GuestbookEngagementPulseBucket | null
+  totalMessages: number
+  totalReplies: number
+  totalReactions: number
+  averagePulseScore: number
+  trend: GuestbookPulseTrend
+}
+
+export function computeEngagementPulse<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeEngagementPulseOptions = {},
+): GuestbookEngagementPulse {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowHours = Math.max(1, options.windowHours ?? 24)
+  const bucketHours = Math.max(1, Math.min(windowHours, options.bucketHours ?? 6))
+  const bucketCount = Math.max(1, Math.ceil(windowHours / bucketHours))
+  const windowStart = nowMs - windowHours * 3_600_000
+  const bucketMs = bucketHours * 3_600_000
+  const reactions = options.reactions ?? {}
+
+  const buckets: GuestbookEngagementPulseBucket[] = Array.from(
+    { length: bucketCount },
+    (_, idx) => {
+      const startMs = windowStart + idx * bucketMs
+      const endMs = Math.min(nowMs, startMs + bucketMs)
+      return {
+        bucketIndex: idx,
+        startMs,
+        endMs,
+        messageCount: 0,
+        replyCount: 0,
+        reactionCount: 0,
+        pulseScore: 0,
+      }
+    },
+  )
+
+  let totalMessages = 0
+  let totalReplies = 0
+  let totalReactions = 0
+
+  for (const msg of messages) {
+    if (msg.created_at < windowStart || msg.created_at > nowMs) continue
+    const rawIdx = Math.floor((msg.created_at - windowStart) / bucketMs)
+    const idx = Math.max(0, Math.min(bucketCount - 1, rawIdx))
+    const bucket = buckets[idx]
+    const reactionCount = countMessageReactions(reactions, msg.id)
+    const isReply = Boolean(msg.parent_id && msg.parent_id > 0)
+
+    bucket.messageCount += 1
+    if (isReply) bucket.replyCount += 1
+    bucket.reactionCount += reactionCount
+
+    totalMessages += 1
+    if (isReply) totalReplies += 1
+    totalReactions += reactionCount
+  }
+
+  let peakBucket: GuestbookEngagementPulseBucket | null = null
+  let totalPulse = 0
+
+  for (const bucket of buckets) {
+    bucket.pulseScore =
+      Math.round((bucket.messageCount * 2 + bucket.replyCount * 1.5 + bucket.reactionCount * 1) * 100) /
+      100
+    totalPulse += bucket.pulseScore
+    if (
+      bucket.pulseScore > 0 &&
+      (!peakBucket || bucket.pulseScore > peakBucket.pulseScore)
+    ) {
+      peakBucket = bucket
+    }
+  }
+
+  const averagePulseScore = Math.round((totalPulse / bucketCount) * 100) / 100
+
+  let trend: GuestbookPulseTrend = 'idle'
+  if (totalPulse > 0) {
+    const mid = Math.floor(bucketCount / 2)
+    if (mid === 0) {
+      trend = 'steady'
+    } else {
+      const earlyAvg =
+        buckets.slice(0, mid).reduce((sum, b) => sum + b.pulseScore, 0) / mid
+      const lateAvg =
+        buckets.slice(mid).reduce((sum, b) => sum + b.pulseScore, 0) / (bucketCount - mid)
+      if (lateAvg > earlyAvg * 1.2 + 0.5) {
+        trend = 'accelerating'
+      } else if (earlyAvg > lateAvg * 1.2 + 0.5) {
+        trend = 'cooling'
+      } else {
+        trend = 'steady'
+      }
+    }
+  }
+
+  return {
+    buckets,
+    peakBucket,
+    totalMessages,
+    totalReplies,
+    totalReactions,
+    averagePulseScore,
+    trend,
+  }
+}
+
+export interface GuestbookConversationBridgeItem {
+  fromAuthor: string
+  toAuthor: string
+  replyCount: number
+  latestAt: number
+}
+
+export interface ComputeConversationBridgesOptions {
+  limit?: number
+  includeSelfReplies?: boolean
+}
+
+export function computeConversationBridges<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeConversationBridgesOptions = {},
+): GuestbookConversationBridgeItem[] {
+  if (messages.length === 0) return []
+  const limit = Math.max(0, options.limit ?? 10)
+  if (limit === 0) return []
+
+  const includeSelfReplies = options.includeSelfReplies ?? false
+  const byId = new Map<number, T>()
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+  }
+
+  const pairs = new Map<string, GuestbookConversationBridgeItem>()
+  for (const msg of messages) {
+    if (!msg.parent_id || msg.parent_id <= 0) continue
+    const parent = byId.get(msg.parent_id)
+    if (!parent) continue
+
+    const fromAuthor = (msg.nickname || '').trim() || '匿名'
+    const toAuthor = (parent.nickname || '').trim() || '匿名'
+    if (!includeSelfReplies && fromAuthor === toAuthor) continue
+
+    const key = `${fromAuthor}\u0000${toAuthor}`
+    const existing = pairs.get(key)
+    if (existing) {
+      existing.replyCount += 1
+      if (msg.created_at > existing.latestAt) {
+        existing.latestAt = msg.created_at
+      }
+    } else {
+      pairs.set(key, {
+        fromAuthor,
+        toAuthor,
+        replyCount: 1,
+        latestAt: msg.created_at,
+      })
+    }
+  }
+
+  const items = Array.from(pairs.values())
+  items.sort((a, b) => {
+    if (b.replyCount !== a.replyCount) return b.replyCount - a.replyCount
+    if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt
+    const fromCmp = a.fromAuthor.localeCompare(b.fromAuthor)
+    if (fromCmp !== 0) return fromCmp
+    return a.toAuthor.localeCompare(b.toAuthor)
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface GuestbookHotV17Options<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV16Options<T> {
+  pulseWindowHours?: number
+  pulseBucketHours?: number
+  bridgeLimit?: number
+  includeSelfReplies?: boolean
+}
+
+export interface GuestbookHotV17Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV16Result<T> {
+  engagementPulse: GuestbookEngagementPulse
+  conversationBridges: GuestbookConversationBridgeItem[]
+  v17Summary: {
+    pulseTrend: GuestbookPulseTrend
+    peakPulseScore: number
+    bridgeCount: number
+    topBridgePair: string | null
+  }
+}
+
+export function buildGuestbookHotV17<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV17Options<T> = {},
+): GuestbookHotV17Result<T> {
+  const v16 = buildGuestbookHotV16(messages, options)
+  const engagementPulse = computeEngagementPulse(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    windowHours: options.pulseWindowHours,
+    bucketHours: options.pulseBucketHours,
+  })
+  const conversationBridges = computeConversationBridges(messages, {
+    limit: options.bridgeLimit ?? 10,
+    includeSelfReplies: options.includeSelfReplies,
+  })
+
+  const topBridge = conversationBridges[0]
+  return {
+    ...v16,
+    engagementPulse,
+    conversationBridges,
+    v17Summary: {
+      pulseTrend: engagementPulse.trend,
+      peakPulseScore: engagementPulse.peakBucket?.pulseScore ?? 0,
+      bridgeCount: conversationBridges.length,
+      topBridgePair: topBridge ? `${topBridge.fromAuthor} -> ${topBridge.toAuthor}` : null,
+    },
+  }
+}
+
 
 
 

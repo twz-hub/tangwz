@@ -2445,3 +2445,148 @@ export function buildTravelBudgetV16Summary(
     payerBreakdown,
   }
 }
+
+export type BurnAlertLevelV17 = 'safe' | 'caution' | 'warning' | 'over'
+
+export interface DailyBurnForecastV17 {
+  targetBudgetCny: number
+  totalActiveCny: number
+  paidCny: number
+  unpaidCny: number
+  remainingBudgetCny: number
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  plannedDailyCny: number
+  actualDailyBurnCny: number
+  safeRemainingDailyCny: number
+  projectedTotalCny: number
+  projectedVarianceCny: number
+  utilizationPct: number
+  alertLevel: BurnAlertLevelV17
+  headline: string
+}
+
+export interface TravelBudgetV17Summary {
+  v16: TravelBudgetV16Summary
+  burnForecast: DailyBurnForecastV17
+}
+
+export function analyzeDailyBurnForecastV17(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): DailyBurnForecastV17 {
+  const safeTarget =
+    typeof targetBudget === 'number' && Number.isFinite(targetBudget) && targetBudget > 0
+      ? roundMoney(targetBudget)
+      : 0
+  const safeTripDays =
+    typeof tripDays === 'number' && Number.isFinite(tripDays) && tripDays >= 1
+      ? Math.floor(tripDays)
+      : 1
+  const safeElapsedDays =
+    typeof elapsedDays === 'number' && Number.isFinite(elapsedDays) && elapsedDays > 0
+      ? Math.min(safeTripDays, Math.floor(elapsedDays))
+      : 0
+  const remainingDays = Math.max(0, safeTripDays - safeElapsedDays)
+
+  let paidCny = 0
+  let unpaidCny = 0
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (amountCny <= 0) continue
+    if (it.paid) paidCny = roundMoney(paidCny + amountCny)
+    else unpaidCny = roundMoney(unpaidCny + amountCny)
+  }
+
+  const totalActiveCny = roundMoney(paidCny + unpaidCny)
+  const remainingBudgetCny = roundMoney(safeTarget - totalActiveCny)
+  const plannedDailyCny = roundMoney(safeTarget / safeTripDays)
+  const actualDailyBurnCny =
+    safeElapsedDays > 0 ? roundMoney(paidCny / safeElapsedDays) : 0
+  const safeRemainingDailyCny =
+    remainingDays > 0 ? roundMoney(Math.max(0, remainingBudgetCny) / remainingDays) : 0
+  const projectedTotalCny =
+    safeElapsedDays > 0
+      ? roundMoney(Math.max(totalActiveCny, actualDailyBurnCny * safeTripDays))
+      : totalActiveCny
+  const projectedVarianceCny = roundMoney(safeTarget - projectedTotalCny)
+  const utilizationPct =
+    safeTarget > 0 ? roundMoney((totalActiveCny / safeTarget) * 100) : 0
+
+  let alertLevel: BurnAlertLevelV17 = 'safe'
+  if (safeTarget > 0) {
+    if (totalActiveCny > safeTarget) {
+      alertLevel = 'over'
+    } else if (utilizationPct >= 90 || projectedTotalCny > safeTarget) {
+      alertLevel = 'warning'
+    } else if (utilizationPct >= 75) {
+      alertLevel = 'caution'
+    }
+  }
+
+  const headline =
+    totalActiveCny === 0
+      ? '暂无有效支出，日均消耗待统计'
+      : alertLevel === 'over'
+        ? `已超支 ¥${Math.abs(remainingBudgetCny)}，总预算使用率 ${utilizationPct}%`
+        : alertLevel === 'warning'
+          ? `预算预警（使用率 ${utilizationPct}%），预计总支出 ¥${projectedTotalCny}`
+          : alertLevel === 'caution'
+            ? `预算使用率 ${utilizationPct}%，剩余每日可用 ¥${safeRemainingDailyCny}`
+            : `预算健康（使用率 ${utilizationPct}%），日均已花 ¥${actualDailyBurnCny}`
+
+  return {
+    targetBudgetCny: safeTarget,
+    totalActiveCny,
+    paidCny,
+    unpaidCny,
+    remainingBudgetCny,
+    tripDays: safeTripDays,
+    elapsedDays: safeElapsedDays,
+    remainingDays,
+    plannedDailyCny,
+    actualDailyBurnCny,
+    safeRemainingDailyCny,
+    projectedTotalCny,
+    projectedVarianceCny,
+    utilizationPct,
+    alertLevel,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV17Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV17Summary {
+  const v16 = buildTravelBudgetV16Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const burnForecast = analyzeDailyBurnForecastV17(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+  )
+
+  return {
+    v16,
+    burnForecast,
+  }
+}

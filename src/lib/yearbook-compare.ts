@@ -2679,3 +2679,150 @@ export function buildYearbookCompareV16(report: YearbookCompareReport): Yearbook
     v16Headline,
   }
 }
+
+export type PhotoDensityTier = 'rich' | 'balanced' | 'light' | 'empty'
+
+export interface ComparePhotoDensitySummary {
+  photosA: number
+  photosB: number
+  photosDelta: number
+  photosPerEntryA: number
+  photosPerEntryB: number
+  photosPerEntryDelta: number
+  densityTierA: PhotoDensityTier
+  densityTierB: PhotoDensityTier
+  densityVerdict: string
+}
+
+export type SynergyDirection = 'improving' | 'declining' | 'steady' | 'empty'
+
+export interface CompareBalanceMomentumSummary {
+  balanceScoreA: number
+  balanceScoreB: number
+  balanceDelta: number
+  coActiveMonthsA: number
+  coActiveMonthsB: number
+  coActiveMonthsDelta: number
+  synergyDirection: SynergyDirection
+  momentumVerdict: string
+}
+
+export interface YearbookCompareV17Summary {
+  photoDensity: ComparePhotoDensitySummary
+  balanceMomentum: CompareBalanceMomentumSummary
+  v17Headline: string
+}
+
+function classifyPhotoDensityTier(entries: number, photosPerEntry: number): PhotoDensityTier {
+  if (entries <= 0) return 'empty'
+  if (photosPerEntry >= 3) return 'rich'
+  if (photosPerEntry >= 1.5) return 'balanced'
+  return 'light'
+}
+
+export function computePhotoDensityComparison(
+  report: YearbookCompareReport,
+): ComparePhotoDensitySummary {
+  const photosA = report.statsA.photos
+  const photosB = report.statsB.photos
+  const photosDelta = photosA - photosB
+
+  const entriesA = report.statsA.entries
+  const entriesB = report.statsB.entries
+
+  const photosPerEntryA = entriesA > 0 ? Number((photosA / entriesA).toFixed(2)) : 0
+  const photosPerEntryB = entriesB > 0 ? Number((photosB / entriesB).toFixed(2)) : 0
+  const photosPerEntryDelta = Number((photosPerEntryA - photosPerEntryB).toFixed(2))
+
+  const densityTierA = classifyPhotoDensityTier(entriesA, photosPerEntryA)
+  const densityTierB = classifyPhotoDensityTier(entriesB, photosPerEntryB)
+
+  const hasData = entriesA > 0 || entriesB > 0
+  let densityVerdict = '暂无影像密度对比数据'
+
+  if (hasData) {
+    if (photosPerEntryDelta > 0) {
+      densityVerdict = `篇均影像升至 ${photosPerEntryA} 张 (+${photosPerEntryDelta})`
+    } else if (photosPerEntryDelta < 0) {
+      densityVerdict = `篇均影像降至 ${photosPerEntryA} 张 (${photosPerEntryDelta})`
+    } else {
+      densityVerdict = `篇均影像保持 ${photosPerEntryA} 张`
+    }
+  }
+
+  return {
+    photosA,
+    photosB,
+    photosDelta,
+    photosPerEntryA,
+    photosPerEntryB,
+    photosPerEntryDelta,
+    densityTierA,
+    densityTierB,
+    densityVerdict,
+  }
+}
+
+export function computeBalanceMomentumComparison(
+  report: YearbookCompareReport,
+): CompareBalanceMomentumSummary {
+  const balanceScoreA = report.synergy.balanceScoreA
+  const balanceScoreB = report.synergy.balanceScoreB
+  const balanceDelta = Number((balanceScoreA - balanceScoreB).toFixed(2))
+
+  const coActiveMonthsA = report.synergy.coActiveMonthsA
+  const coActiveMonthsB = report.synergy.coActiveMonthsB
+  const coActiveMonthsDelta = coActiveMonthsA - coActiveMonthsB
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let synergyDirection: SynergyDirection = 'empty'
+  let momentumVerdict = '暂无双人协同动量数据'
+
+  if (hasData) {
+    if (balanceDelta > 0 || (balanceDelta === 0 && coActiveMonthsDelta > 0)) {
+      synergyDirection = 'improving'
+      momentumVerdict =
+        balanceDelta > 0
+          ? `双人均衡度提升至 ${balanceScoreA} (+${balanceDelta})`
+          : `共同活跃月份增至 ${coActiveMonthsA} 个月 (+${coActiveMonthsDelta})`
+    } else if (balanceDelta < 0 || coActiveMonthsDelta < 0) {
+      synergyDirection = 'declining'
+      momentumVerdict =
+        balanceDelta < 0
+          ? `双人均衡度回落至 ${balanceScoreA} (${balanceDelta})`
+          : `共同活跃月份降至 ${coActiveMonthsA} 个月 (${coActiveMonthsDelta})`
+    } else {
+      synergyDirection = 'steady'
+      momentumVerdict = `双人协同保持均衡 (${balanceScoreA})`
+    }
+  }
+
+  return {
+    balanceScoreA,
+    balanceScoreB,
+    balanceDelta,
+    coActiveMonthsA,
+    coActiveMonthsB,
+    coActiveMonthsDelta,
+    synergyDirection,
+    momentumVerdict,
+  }
+}
+
+export function buildYearbookCompareV17(report: YearbookCompareReport): YearbookCompareV17Summary {
+  const photoDensity = computePhotoDensityComparison(report)
+  const balanceMomentum = computeBalanceMomentumComparison(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v17Headline = '暂无影像密度与协同动量对比'
+
+  if (hasData) {
+    v17Headline = `${photoDensity.densityVerdict} · ${balanceMomentum.momentumVerdict}`
+  }
+
+  return {
+    photoDensity,
+    balanceMomentum,
+    v17Headline,
+  }
+}

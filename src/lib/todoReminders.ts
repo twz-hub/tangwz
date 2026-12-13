@@ -2951,3 +2951,184 @@ export function scoreTodoReminderV16EscalationPriority(
     rankedItems: scored.slice(0, maxItems),
   }
 }
+
+export interface TodoReminderV17AuthorDigestEntry {
+  author: string
+  totalPending: number
+  overdueCount: number
+  dueSoonCount: number
+  highPriorityCount: number
+  criticalCount: number
+  topUrgencyScore: number
+  topItemId: number | null
+}
+
+export interface TodoReminderV17AuthorDigestReport {
+  totalPending: number
+  busiestAuthor: string | null
+  authors: TodoReminderV17AuthorDigestEntry[]
+}
+
+export function buildTodoReminderV17AuthorDigest(
+  model: ReminderCenterModel,
+): TodoReminderV17AuthorDigestReport {
+  const byAuthor = new Map<string, ReminderCenterItem[]>()
+  for (const item of model.items) {
+    if (item.done) continue
+    const key = item.author || 'unknown'
+    const list = byAuthor.get(key)
+    if (list) {
+      list.push(item)
+    } else {
+      byAuthor.set(key, [item])
+    }
+  }
+
+  const authors: TodoReminderV17AuthorDigestEntry[] = []
+  for (const [author, list] of byAuthor.entries()) {
+    const sorted = [...list].sort((a, b) => b.urgencyScore - a.urgencyScore || a.id - b.id)
+    const top = sorted[0]
+    authors.push({
+      author,
+      totalPending: list.length,
+      overdueCount: list.filter((it) => it.bucket === 'overdue').length,
+      dueSoonCount: list.filter((it) => it.isDueSoon).length,
+      highPriorityCount: list.filter((it) => it.priority === 'high').length,
+      criticalCount: list.filter((it) => it.escalationTier === 'critical').length,
+      topUrgencyScore: top ? top.urgencyScore : 0,
+      topItemId: top ? top.id : null,
+    })
+  }
+
+  authors.sort(
+    (a, b) =>
+      b.totalPending - a.totalPending ||
+      b.topUrgencyScore - a.topUrgencyScore ||
+      a.author.localeCompare(b.author),
+  )
+
+  return {
+    totalPending: authors.reduce((sum, entry) => sum + entry.totalPending, 0),
+    busiestAuthor: authors.length > 0 ? authors[0].author : null,
+    authors,
+  }
+}
+
+export interface TodoReminderV17CategoryCluster {
+  category: string
+  count: number
+  overdueCount: number
+  highPriorityCount: number
+  avgUrgencyScore: number
+  itemIds: number[]
+}
+
+export function detectTodoReminderV17CategoryClusters(
+  model: ReminderCenterModel,
+  options: { minCount?: number } = {},
+): TodoReminderV17CategoryCluster[] {
+  const minCount = Math.max(1, options.minCount ?? 1)
+  const groups = new Map<string, ReminderCenterItem[]>()
+
+  for (const item of model.items) {
+    if (item.done) continue
+    const cat = (item.category ?? '').trim() || '未分类'
+    const list = groups.get(cat)
+    if (list) {
+      list.push(item)
+    } else {
+      groups.set(cat, [item])
+    }
+  }
+
+  const clusters: TodoReminderV17CategoryCluster[] = []
+  for (const [category, list] of groups.entries()) {
+    if (list.length < minCount) continue
+    const totalUrgency = list.reduce((sum, it) => sum + it.urgencyScore, 0)
+    clusters.push({
+      category,
+      count: list.length,
+      overdueCount: list.filter((it) => it.bucket === 'overdue').length,
+      highPriorityCount: list.filter((it) => it.priority === 'high').length,
+      avgUrgencyScore: Math.round(totalUrgency / list.length),
+      itemIds: list.map((it) => it.id),
+    })
+  }
+
+  return clusters.sort(
+    (a, b) =>
+      b.count - a.count ||
+      b.avgUrgencyScore - a.avgUrgencyScore ||
+      a.category.localeCompare(b.category),
+  )
+}
+
+export interface TodoReminderV17FocusBatchOptions {
+  maxItems?: number
+  includeUnscheduled?: boolean
+  author?: string
+}
+
+export interface TodoReminderV17FocusBatchItem {
+  id: number
+  content: string
+  author: string
+  priority: TodoPriority
+  bucket: ReminderBucket
+  urgencyScore: number
+  estimatedMinutes: number
+}
+
+export interface TodoReminderV17FocusBatchPlan {
+  totalEligible: number
+  estimatedMinutes: number
+  summaryLabel: string
+  items: TodoReminderV17FocusBatchItem[]
+}
+
+const V17_ESTIMATED_MINUTES_BY_PRIORITY: Record<TodoPriority, number> = {
+  high: 25,
+  medium: 15,
+  normal: 10,
+}
+
+export function planTodoReminderV17FocusBatch(
+  model: ReminderCenterModel,
+  options: TodoReminderV17FocusBatchOptions = {},
+): TodoReminderV17FocusBatchPlan {
+  const maxItems = Math.max(1, options.maxItems ?? 5)
+  const includeUnscheduled = options.includeUnscheduled ?? false
+  const authorFilter = options.author?.trim()
+
+  const eligible = model.items
+    .filter((it) => {
+      if (it.done) return false
+      if (!includeUnscheduled && it.bucket === 'unscheduled') return false
+      if (authorFilter && it.author !== authorFilter) return false
+      return true
+    })
+    .sort((a, b) => b.urgencyScore - a.urgencyScore || a.id - b.id)
+
+  const selected = eligible.slice(0, maxItems).map((it) => ({
+    id: it.id,
+    content: it.content,
+    author: it.author,
+    priority: it.priority,
+    bucket: it.bucket,
+    urgencyScore: it.urgencyScore,
+    estimatedMinutes: V17_ESTIMATED_MINUTES_BY_PRIORITY[it.priority],
+  }))
+
+  const estimatedMinutes = selected.reduce((sum, it) => sum + it.estimatedMinutes, 0)
+  const summaryLabel =
+    selected.length === 0
+      ? '暂无待专注事项'
+      : `精选 ${selected.length} 项 · 预计 ${estimatedMinutes} 分钟`
+
+  return {
+    totalEligible: eligible.length,
+    estimatedMinutes,
+    summaryLabel,
+    items: selected,
+  }
+}
