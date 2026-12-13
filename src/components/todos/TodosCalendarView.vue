@@ -436,6 +436,9 @@ function priorityLabel(p: TodoPriority): string {
         <strong class="cal-month-title">
           {{ calendarMode === 'week' ? `${monthModel.monthLabel} · 周视图 (${weekModel.weekLabel})` : monthModel.monthLabel }}
         </strong>
+        <span class="cal-pill">
+          {{ calendarMode === 'week' ? '周视图' : '月视图' }}
+        </span>
         <div class="cal-pill-group" role="group" aria-label="周期切换">
           <button type="button" class="cal-pill" @click="shiftPeriod(-1)">
             {{ calendarMode === 'week' ? '← 上一周' : '← 上个月' }}

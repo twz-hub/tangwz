@@ -333,6 +333,9 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
         </span>
+        <span v-if="healthOverview.attentionCount > 0" class="hub-health-pill" data-attention="true">
+          需关注 {{ healthOverview.attentionCount }}
+        </span>
         <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
           {{ freshnessOverview.label }}
         </span>

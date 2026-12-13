@@ -732,6 +732,7 @@ onBeforeUnmount(() => {
           </svg>
           <h3>旅行照片墙</h3>
           <span class="tpw-badge">{{ allWallPhotos.length }} / {{ stats.totalPhotos }} 张</span>
+          <span class="tpw-badge">{{ stats.totalCities }} 城</span>
           <span v-if="hasActiveFilters" class="tpw-badge">命中 {{ filteredPhotos.length }} 张</span>
           <span v-if="favoritedIds.length > 0" class="tpw-badge is-fav">★ {{ favoritedIds.length }}</span>
         </div>

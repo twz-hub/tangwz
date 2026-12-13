@@ -455,6 +455,9 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span v-if="unreadCount > 0 && unreadDepthBreakdown.nested > 0" class="gb-stat-pill">
           含 {{ unreadDepthBreakdown.nested }} 条嵌套未读
         </span>
+        <span v-if="unreadCount > 0 && unreadDepthBreakdown.direct > 0" class="gb-stat-pill">
+          含 {{ unreadDepthBreakdown.direct }} 条直属未读
+        </span>
         <span v-if="recentRepliesBadge" class="gb-stat-badge is-recent">
           {{ recentRepliesBadge }}
         </span>
