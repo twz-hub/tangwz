@@ -1,6 +1,7 @@
-import { articleMetadata, errorMetadata, pageMetadata } from './site-metadata.ts'
+import { articleMetadata, errorMetadata, normalizedPath, pageMetadata } from './site-metadata.ts'
 
 export async function resolveMetadata(path: string, apiOrigin: string, request: typeof fetch = fetch) {
+  path = normalizedPath(path)
   const article = /^\/blog\/([^/]+)$/.exec(path)
   if (!article) return pageMetadata(path)
   let slug: string

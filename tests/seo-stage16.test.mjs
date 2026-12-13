@@ -93,6 +93,21 @@ test('canonical URLs preserve trailing article-path spaces instead of naming a d
   assert.equal(canonicalUrl('/blog/chapter ?ref=share#part'), `${SITE_ORIGIN}/blog/chapter%20`)
 })
 
+test('metadata resolution ignores query and fragment before fetching the canonical article slug', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const path of ['/blog/%E9%9B%AA?ref=feed#part', '/blog/%E9%9B%AA/#part', '/blog/%E9%9B%AA/']) {
+    const calls = []
+    const meta = await resolveMetadata(path, 'https://api.test', async (url) => {
+      calls.push(url)
+      return Response.json({ post: { status: 'published', title: '雪', summary: 'Summary' } })
+    })
+    assert.deepEqual(calls, ['https://api.test/api/posts/%E9%9B%AA'])
+    assert.equal(meta.publishedArticle, true)
+    assert.equal(meta.path, '/blog/%E9%9B%AA')
+    assert.equal(metadataFields(meta)['og:url'], `${SITE_ORIGIN}/blog/%E9%9B%AA`)
+  }
+})
+
 test('initial article sharing retains validated author dates and keywords from the public response', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   const post = { status: 'published', title: 'Public article', summary: 'Summary', author: 'lixq',

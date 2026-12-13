@@ -404,10 +404,13 @@ function escapeMobileFilters(event: KeyboardEvent): void {
 function syncLayout(): void {
   const wasMobile = mobileLayout.value
   mobileLayout.value = mobileQuery?.matches ?? false
-  if (!wasMobile && mobileLayout.value && !filtersOpen.value && sidebar.value?.contains(document.activeElement)) {
-    // The closed mobile sidebar is display:none; keep keyboard focus out of it.
+  if (!wasMobile && mobileLayout.value && !filtersOpen.value) {
+    // Search-input Arrow navigation queues its focus transfer across nextTick.
+    // Invalidate that transfer on desktop -> closed-mobile transitions too.
+    // The closed mobile sidebar is display:none; cancel every queued transfer.
+    const focusWasInSidebar = sidebar.value?.contains(document.activeElement)
     cancelHistoryFocus()
-    searchInput.value?.focus()
+    if (focusWasInSidebar) searchInput.value?.focus()
   }
   if (!mobileLayout.value) closeMobileFilters()
 }

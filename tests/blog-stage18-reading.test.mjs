@@ -83,6 +83,22 @@ test('only second and third level headings become navigation targets', async t =
   assert.deepEqual(h.emitted, [])
 })
 
+test('formatting-only heading text cannot hide navigation labels or reorder visible titles', async t => {
+  const h = harness(t, { headings: [
+    { id: 'fallback', title: '­\u009b', level: 2 },
+    { id: 'readable', title: 'Read­able ‮🐈\ud800', level: 3 },
+  ] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：fallback')
+  assert.equal(h.text(h.all('option')[2]), '2 · 子标题：Readable 🐈')
+  await h.select('readable')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：Readable 🐈')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['readable'])
+  h.props.activeHeadingId = 'fallback'
+  await vue.nextTick()
+  assert.match(h.text(h.all('p')[0]), /标题 1 \/ 2 · fallback/)
+})
+
 test('untitled headings have a consistent fallback in options, position and navigation buttons', async t => {
   const h = harness(t, { headings: [
     { id: 'section', title: '', level: 2 },

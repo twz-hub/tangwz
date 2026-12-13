@@ -42,6 +42,21 @@ async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   return renderToString(app)
 }
 
+test('slug fallback labels are sanitized without changing the exact article destination', async () => {
+  const html = await renderCards([
+    { slug: 'report‮fdp', title: '', summary: '', author: 'lixq', created_at: 1 },
+    { slug: '⁠', title: '', summary: '', author: 'tangwz', created_at: 1 },
+  ])
+  const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(links[0], /href="\/blog\/report‮fdp"/)
+  assert.match(links[0], /aria-label="reportfdp"/)
+  assert.match(links[0], /<h3>reportfdp<\/h3>/)
+  assert.match(links[1], /href="\/blog\/⁠"/)
+  assert.match(links[1], /aria-label="未命名文章"/)
+  assert.match(links[1], /<h3>未命名文章<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-/)
+})
+
 test('word-joiner-only card fields cannot create blank link names or descriptions', async () => {
   const html = await renderCards([{ slug: 'joiner', title: '⁠', summary: '⁠', author: 'lixq', created_at: 1 }])
   assert.match(html, /aria-label="joiner"/)

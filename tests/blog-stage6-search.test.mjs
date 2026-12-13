@@ -391,6 +391,46 @@ test('desktop-to-mobile layout change rescues focus from search history hidden b
   } finally { h.stop() }
 })
 
+test('desktop-to-mobile layout change cancels history focus queued from the search input', async () => {
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    const h = harness()
+    try {
+      const s = h.state
+      s.search.value = 'keep this'
+      h.document.activeElement = s.searchInput.value
+      s.sidebar.value = { contains: node => node !== s.searchInput.value }
+      s.onSearchKeydown(keyEvent(key))
+      // Cross the breakpoint before focusHistory resumes after the Vue render.
+      h.media.matches = true
+      s.syncLayout()
+      await settle()
+      assert.deepEqual(h.focus, [], 'history in a closed mobile sidebar must not receive queued focus')
+      assert.equal(h.document.activeElement, s.searchInput.value)
+      assert.equal(s.filtersOpen.value, false)
+      assert.equal(s.focusedHistory.value, '')
+      assert.equal(s.search.value, 'keep this')
+      assert.equal(h.calls.length, 0)
+      assert.equal(h.storage.has(key), false, 'breakpoint changes must not persist or rewrite search history')
+    } finally { h.stop() }
+  }
+})
+
+test('desktop-to-mobile layout change retains queued history focus when the mobile panel is open', async () => {
+  const h = harness()
+  try {
+    const s = h.state
+    s.filtersOpen.value = true
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    h.media.matches = true
+    s.syncLayout()
+    await settle()
+    assert.deepEqual(h.focus, ['Alpha'])
+    assert.equal(s.filtersOpen.value, true)
+    assert.equal(s.focusedHistory.value, 'Alpha')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
 test('mobile layout changes leave focus outside the sidebar or inside its visible panel alone', async () => {
   for (const [inside, open] of [[false, false], [true, true]]) {
     const h = harness()
