@@ -30,7 +30,7 @@ const helpers = evaluate(read('src/lib/blog-search-highlight.ts'), {})
 const key = 'tangwz:blog-search-history'
 const noop = () => {}
 const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
-function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {} } = {}) {
+function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {}, loadHighlight } = {}) {
   const mounted = [], unmounted = [], calls = [], focus = [], storage = new Map([[key, JSON.stringify(history)]])
   const scope = vue.effectScope()
   const route = vue.reactive({ name: 'blog', fullPath: Object.keys(query).length ? `/blog?${new URLSearchParams(query)}` : '/blog', query, hash: '#keep' })
@@ -54,6 +54,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
       takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
   }
   for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
+  if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
   const component = evaluate(script.content, imports, {
     AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
@@ -93,6 +94,48 @@ test('literal Unicode highlighting preserves all source text and never treats ma
     if (query === '<SCRIPT>') assert.match(html, /&lt;script&gt;/)
   }
   assert.doesNotMatch(highlightSource, /v-html|innerHTML|RegExp/)
+})
+
+test('blank filters skip the highlighter and failed imports preserve escaped title, summary and author', async () => {
+  let calls = 0
+  const list = harness({ loadHighlight() { calls++; throw Error('offline') } })
+  try {
+    for (const query of ['', '   ', 'text']) {
+      list.state.search.value = query
+      const component = list.state.BlogSearchHighlight.value
+      const html = await renderToString(vue.h('div', ['<title & text>', 'summary text', 'author text'].map(
+        text => vue.h(component, { text, query }),
+      )))
+      assert.equal(calls, query.trim() ? 1 : 0)
+      assert.match(html, /&lt;title &amp; text&gt;/)
+      assert.match(html, /summary text/)
+      assert.match(html, /author text/)
+      assert.doesNotMatch(html, /<title|<img/)
+    }
+  } finally { list.stop() }
+})
+
+test('pending highlighter renders the current text immediately, then highlights it when loaded', async () => {
+  const highlight = evaluate(compileScript(parse(highlightSource).descriptor, { id: 'lazy-highlight', inlineTemplate: true }).content,
+    { vue, '@/lib/blog-search-highlight': helpers }).default
+  const list = harness({ loadHighlight: () => ({ __esModule: true, default: highlight }) })
+  const node = (tag, text = '') => ({ tag, text, children: [] })
+  const render = vue.createRenderer({
+    createElement: node, createText: text => node('text', text), createComment: node, patchProp: noop,
+    setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text },
+    insert(el, parent) { el.parent = parent; parent.children.push(el) },
+    remove(el) { el.parent.children.splice(el.parent.children.indexOf(el), 1) },
+    parentNode: el => el.parent, nextSibling: () => null,
+  }).render
+  const root = node('div')
+  try {
+    list.state.search.value = 'Alpha'
+    const component = list.state.BlogSearchHighlight.value
+    render(vue.h(component, { text: 'Alpha', query: 'Alpha' }), root)
+    assert.equal(root.children[0].text, 'Alpha')
+    await settle()
+    assert.ok(root.children[0].children.some(el => el.tag === 'mark' && el.text === 'Alpha'))
+  } finally { render(null, root); list.stop() }
 })
 
 test('browsers without grapheme segmentation keep the complete original text', () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -121,7 +121,13 @@ function cancelHistoryFocus(): void {
   focusedHistory.value = ''
 }
 const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
-const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/BlogSearchHighlight.vue'))
+const BlogSearchTextFallback = (props: { text: string }) => h('span', props.text)
+const LazyHighlight = defineAsyncComponent<Component>({
+  loader: () => import('@/components/BlogSearchHighlight.vue').catch(() => BlogSearchTextFallback),
+  loadingComponent: BlogSearchTextFallback,
+  delay: 0,
+})
+const BlogSearchHighlight = computed(() => search.value.trim() ? LazyHighlight : BlogSearchTextFallback)
 const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
   search.value,
   filteredPosts.value.length > 0,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import MarkdownIt from 'markdown-it/browser'
@@ -13,11 +13,15 @@ import { applyMetadata } from '@/lib/seo'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
-import BackTop from '@/components/BackTop.vue'
 import BlogReadingMode from '@/components/BlogReadingMode.vue'
 import PageNav from '@/components/PageNav.vue'
 
-import Lightbox from '@/components/Lightbox.vue'
+const BackTop = defineAsyncComponent<Component>(() => import('@/components/BackTop.vue').catch(() =>
+  () => h('a', { href: '#main-content', class: 'back-top' }, '回到顶部'),
+))
+const backTopRequested = ref(false)
+const ArticleLightbox = shallowRef<Component>()
+const imageNotice = ref('')
 
 const route = useRoute()
 const router = useRouter()
@@ -169,8 +173,6 @@ let readingTracking = false
 let disposed = false
 let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
-const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2zm0 16H8V7h11v14z'
-const CHECK_PATH = 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
@@ -229,7 +231,7 @@ const renderedArticle = computed(() => {
     token.attrSet('id', id)
     token.attrSet('tabindex', '-1')
     const level = Number(token.tag.slice(1))
-    if (level === 2 || level === 3) headings.push({ id, title, level })
+    if (level === 2 || level === 3) headings.push({ id, title: title || id, level })
   }
   // A second pass reserves every existing heading ID before paragraph allocation.
   for (const [index, token] of tokens.entries()) {
@@ -281,6 +283,7 @@ async function loadPost(slug: string): Promise<void> {
   loadController?.abort()
   loadController = new AbortController()
   clearCopyTimers()
+  imageNotice.value = ''
   loading.value = true
   preparingAnchor.value = Boolean(route.hash)
   post.value = null
@@ -316,7 +319,7 @@ async function loadPost(slug: string): Promise<void> {
     if (id === loadId) loading.value = false
   }
   if (id === loadId) {
-    await decorateCodeBlocks(id)
+    await prepareCodeBlocks(id)
     if (id === loadId) {
       if (route.hash) await prepareAnchorImages(id)
       if (id !== loadId) return
@@ -391,84 +394,21 @@ watch(
 )
 
 // ---------- 代码块复制按钮（v-html 渲染后手动装饰） ----------
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    // 非安全上下文兜底
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.readOnly = true
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    try {
-      ta.select()
-      return document.execCommand('copy')
-    } catch {
-      return false
-    } finally {
-      const restoreFocus = document.activeElement === ta
-      ta.remove()
-      if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-    }
-  }
-}
-
-async function decorateCodeBlocks(id: number): Promise<void> {
+async function prepareCodeBlocks(id: number): Promise<void> {
   await nextTick()
-  if (id !== loadId) return
-  markdownRef.value?.querySelectorAll('pre').forEach((pre) => {
-    if (pre.querySelector('.code-copy')) return
-    const code = pre.querySelector('code')
-    if (!code) return
-    // Keep the original code node/text intact; numbers are a separate, hidden gutter.
-    const text = code.textContent ?? ''
-    const lineCount = Math.max(1, text.split('\n').length - Number(text.endsWith('\n')))
-    const lines = document.createElement('span')
-    lines.className = 'code-lines'
-    const numbers = document.createElement('span')
-    numbers.className = 'code-line-numbers'
-    numbers.setAttribute('aria-hidden', 'true')
-    numbers.textContent = Array.from({ length: lineCount }, (_, index) => index + 1).join('\n')
-    pre.appendChild(lines)
-    lines.appendChild(numbers)
-    lines.appendChild(code)
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'code-copy'
-    btn.setAttribute('aria-label', '复制代码')
-    btn.title = '复制代码'
-    btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="${COPY_PATH}" /></svg>`
-    btn.addEventListener('click', async () => {
-      if (btn.disabled) return
-      const previousTimer = copyTimers.get(btn)
-      if (previousTimer !== undefined) window.clearTimeout(previousTimer)
-      copyTimers.delete(btn)
-      btn.disabled = true
-      copyStatus.value = ''
-      const ok = await copyText(text)
-      if (id !== loadId) return
-      btn.disabled = false
-      const label = ok ? '代码已复制' : '复制失败，请重试'
-      copyStatus.value = label
-      btn.setAttribute('aria-label', label)
-      btn.title = label
-      btn.querySelector('path')?.setAttribute('d', ok ? CHECK_PATH : COPY_PATH)
-      btn.classList.toggle('is-done', ok)
-      const timer = window.setTimeout(() => {
-        btn.querySelector('path')?.setAttribute('d', COPY_PATH)
-        btn.setAttribute('aria-label', '复制代码')
-        btn.title = '复制代码'
-        btn.classList.remove('is-done')
-        copyTimers.delete(btn)
-      }, 1600)
-      copyTimers.set(btn, timer)
-    })
-    pre.prepend(btn)
-  })
+  if (id !== loadId || !loadController) return
+  const body = markdownRef.value
+  const blocks = body?.querySelectorAll('pre')
+  if (!blocks?.length) return
+  const signal = loadController.signal
+  try {
+    const { decorateCodeBlocks } = await import('@/lib/blog-code-blocks')
+    if (!signal.aborted && body === markdownRef.value) {
+      decorateCodeBlocks(blocks, copyTimers, message => { copyStatus.value = message }, signal)
+    }
+  } catch {
+    if (!signal.aborted) copyStatus.value = '代码工具加载失败，可手动选择代码复制。'
+  }
 }
 
 function headingForHash(hash: string): HTMLElement | null {
@@ -536,17 +476,30 @@ async function onHeadingLink(event: MouseEvent): Promise<void> {
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
-function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
+async function onMarkdownImage(event: MouseEvent | KeyboardEvent): Promise<void> {
   const target = event.target
   if (!(target instanceof HTMLImageElement)) {
     if (event instanceof MouseEvent) void onHeadingLink(event)
     return
   }
-  if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return
+  if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229 || (event.key !== 'Enter' && event.key !== ' '))) return
   const src = target.getAttribute('src')
   if (!src) return
   event.preventDefault()
   target.focus({ preventScroll: true })
+  imageNotice.value = ''
+  if (!ArticleLightbox.value) {
+    const id = loadId
+    const revision = articleToolRevision
+    try {
+      const viewer = await import('@/components/Lightbox.vue')
+      if (id !== loadId || revision !== articleToolRevision || document.activeElement !== target) return
+      ArticleLightbox.value = viewer.default
+    } catch {
+      if (id === loadId && revision === articleToolRevision) imageNotice.value = '图片查看器加载失败，请再次点击图片重试。'
+      return
+    }
+  }
   const imageElements = Array.from(markdownRef.value?.querySelectorAll('img[src]') ?? [])
   const images = imageElements.map((img) => img.getAttribute('src')!)
   lightbox.value = { images, index: Math.max(0, imageElements.indexOf(target)) }
@@ -626,7 +579,7 @@ async function continueReading(): Promise<void> {
     const top = bodyReadingTop(body, record.ratio, window.innerHeight, window.scrollY)
     window.scrollTo({ top, behavior: 'instant' })
     readingTracking = true
-    readingNotice.value = '已按当前正文版面定位；文章更新或图片延迟加载时位置可能略有变化。'
+    readingNotice.value = `已按当前正文版面定位到约 ${Math.round(record.ratio * 100)}%，图片延迟加载时位置可能略有变化。`
     queueProgressUpdate()
   } catch {
     if (readingRestore === controller) readingNotice.value = '暂时无法定位，请手动继续阅读。'
@@ -649,6 +602,7 @@ function queueProgressUpdate(): void {
   if (progressFrame !== undefined) return
   progressFrame = window.requestAnimationFrame(() => {
     progressFrame = undefined
+    if (window.scrollY > 160) backTopRequested.value = true
     const body = markdownRef.value
     if (!post.value || !body) {
       progress.value = 0
@@ -801,11 +755,12 @@ const readMinutes = computed(() => {
           @load.capture="queueProgressUpdate"
           @error.capture="queueProgressUpdate"
         ></div>
+        <p v-if="imageNotice" role="status">{{ imageNotice }}</p>
         <p class="copy-status" role="status" aria-live="polite">{{ copyStatus }}</p>
       </article>
 
-      <Lightbox
-        v-if="lightbox"
+      <ArticleLightbox
+        v-if="lightbox && ArticleLightbox"
         :images="lightbox.images"
         :index="lightbox.index"
         @close="lightbox = null"
@@ -842,7 +797,7 @@ const readMinutes = computed(() => {
           <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
       </section>
 
-      <BackTop />
+      <BackTop v-if="backTopRequested" />
     </main>
   </div>
 </template>

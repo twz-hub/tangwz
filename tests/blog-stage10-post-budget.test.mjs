@@ -119,11 +119,13 @@ test('feedback chunk failure offers retry, and navigation or unmount cannot atta
   }
 })
 
-test('article keeps direct Markdown, static shared Lightbox, accessible feedback scope and existing body measurement', () => {
+test('article keeps direct Markdown, lazy image Lightbox, accessible feedback scope and existing body measurement', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogPostView.vue', id: 'post-budget10', compilerOptions: { bindingMetadata: compileScript(descriptor, { id: 'post-budget10' }).bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(source, /^import MarkdownIt from 'markdown-it\/browser'/m)
-  assert.match(source, /^import Lightbox from '@\/components\/Lightbox.vue'/m)
+  assert.doesNotMatch(source, /^import Lightbox from '@\/components\/Lightbox.vue'/m)
+  assert.match(source, /await import\('@\/components\/Lightbox\.vue'\)/)
+  assert.match(descriptor.template.content, /<ArticleLightbox\s+v-if="lightbox && ArticleLightbox"/)
   assert.doesNotMatch(source, /^import .*BlogPostInteractions/m)
   assert.match(source, /v-html="renderedArticle.html"/)
   assert.match(source, /:disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions"/)
@@ -145,6 +147,11 @@ test('fresh build article cold JS stays within 114750 bytes and feedback remains
   const feedbackKey = 'src/components/BlogPostInteractions.vue'
   assert.equal(manifest[feedbackKey]?.isDynamicEntry, true)
   const cold = new Set([...collectClosure(manifest, 'index.html'), ...collectClosure(manifest, articleKey)])
+  for (const name of ['Lightbox', 'BackTop', 'blog-code-blocks']) {
+    const chunk = Object.values(manifest).find(entry => entry.name === name)
+    assert.ok(chunk, `${name} has a separate chunk`)
+    for (const file of [chunk.file, ...(chunk.css ?? [])]) assert.ok(!cold.has(file), `${file} stays deferred`)
+  }
   const totals = { js: 0, css: 0 }
   for (const file of cold) {
     const type = file.endsWith('.js') ? 'js' : file.endsWith('.css') ? 'css' : null

@@ -264,14 +264,23 @@ test('solid accent controls and restricted-storage note meet AA text contrast us
   assert.match(componentSource, /\.reaction-button:is\(:hover,\[aria-pressed='true'\]\) \.reaction-count \{ color: var\(--surface-0\)/)
 })
 
-test('compiled article shares the static viewer and keys explicitly opened local interaction UI to loaded post', async () => {
+test('compiled article lazy-loads the shared image viewer and keys opened local interaction UI to loaded post', async () => {
   const descriptor = parse(articleSource).descriptor
   const compiled = transpile(compileScript(descriptor, { id: 'stage5-article' }).content)
   const viewer = { name: 'SharedLightbox' }
+  let requests = 0
+  const document = { activeElement: null }
+  class HTMLImageElement {
+    getAttribute() { return 'photo.jpg' }
+    focus() { document.activeElement = this }
+  }
+  const target = new HTMLImageElement()
+  class KeyboardEvent { target = target; key = 'Enter'; preventDefault() {} }
+
   const scope = vue.effectScope()
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, AbortController,
+    module, exports: module.exports, AbortController, document, HTMLImageElement, KeyboardEvent, window: { requestAnimationFrame: () => 1 },
     require(id) {
       if (id === 'vue') return {
         ...vue, onMounted() {}, onUnmounted() {},
@@ -279,7 +288,10 @@ test('compiled article shares the static viewer and keys explicitly opened local
       if (id === 'vue-router') return { useRoute: () => ({ params: {}, hash: '', query: {} }), useRouter: () => ({}) }
       if (id === 'markdown-it/browser' || id === 'markdown-it') return class { constructor() { this.renderer = { rules: {} } } }
       if (id === '@/composables/useBlogBookmarks') return { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark() {} }) }
-      if (id === '@/components/Lightbox.vue') return viewer
+      if (id === '@/components/Lightbox.vue') {
+        if (++requests === 1) throw Error('offline')
+        return { __esModule: true, default: viewer }
+      }
       if (id.endsWith('.vue')) return {}
       if (id.startsWith('@/lib/')) return {}
       assert.fail(`Unexpected import ${id}`)
@@ -288,11 +300,24 @@ test('compiled article shares the static viewer and keys explicitly opened local
   try {
     const state = scope.run(() => module.exports.default.setup({}, { expose() {} }))
     assert.equal(state.lightbox.value, null)
-    assert.equal(state.Lightbox, viewer)
-    assert.doesNotMatch(articleSource, /import\('@\/components\/Lightbox\.vue'\)/)
-    state.lightbox.value = { images: ['photo.jpg'], index: 0 }
+    state.markdownRef.value = { querySelectorAll: selector => selector === 'img[src]' ? [target] : [] }
+    const key = new KeyboardEvent()
+    key.isComposing = true
+    await state.onMarkdownImage(key)
+    assert.equal(requests, 0)
+    key.isComposing = false
+    await state.onMarkdownImage(key)
+    assert.equal(state.lightbox.value, null)
+    assert.match(state.imageNotice.value, /重试/)
+    const pending = state.onMarkdownImage(key)
+    document.activeElement = null
+    await pending
+    assert.equal(state.lightbox.value, null, 'late imports must not steal focus')
+    await state.onMarkdownImage(key)
+    assert.equal(state.ArticleLightbox.value, viewer)
     assert.equal(state.lightbox.value.images[0], 'photo.jpg')
-    assert.match(descriptor.template.content, /<Lightbox\s+v-if="lightbox"/)
+    assert.equal(state.imageNotice.value, '')
+    assert.match(descriptor.template.content, /<ArticleLightbox\s+v-if="lightbox && ArticleLightbox"/)
     assert.match(descriptor.template.content, /<component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title"/)
     assert.match(descriptor.template.content, /:aria-expanded="interactionsOpen" @click="toggleInteractions"/)
     assert.match(descriptor.template.content, /class="copy-status" role="status" aria-live="polite"/)
