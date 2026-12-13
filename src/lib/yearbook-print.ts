@@ -1656,3 +1656,137 @@ export function buildYearbookPdfExportChecklist(
     summaryLine,
   }
 }
+
+export interface YearbookMemoryPageSpan {
+  index: number
+  id: string
+  title: string
+  startPage: number
+  endPage: number
+  pageSpan: number
+  startsOnRecto: boolean
+}
+
+export interface YearbookPageBreakPlan {
+  totalPages: number
+  contentStartPage: number
+  spans: YearbookMemoryPageSpan[]
+}
+
+export function buildYearbookPrintPageBreaks(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPageBreakPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const toc = buildYearbookPrintToc(records, cfg)
+  const estimate = estimateYearbookPrintPagination(records, cfg)
+  const contentStartPage = toc.length > 0 ? toc[0].estimatedPage : 1
+
+  const spans: YearbookMemoryPageSpan[] = toc.map((entry, idx) => {
+    const nextEntry = toc[idx + 1]
+    const endPage = nextEntry
+      ? Math.max(entry.estimatedPage, nextEntry.estimatedPage - (cfg.pageBreakPerMemory ? 1 : 0))
+      : Math.max(entry.estimatedPage, estimate.estimatedPages)
+    return {
+      index: entry.index,
+      id: entry.id,
+      title: entry.title,
+      startPage: entry.estimatedPage,
+      endPage,
+      pageSpan: endPage - entry.estimatedPage + 1,
+      startsOnRecto: entry.estimatedPage % 2 === 1,
+    }
+  })
+
+  return {
+    totalPages: records.length > 0 ? estimate.estimatedPages : 0,
+    contentStartPage,
+    spans,
+  }
+}
+
+export interface YearbookSignatureGroup {
+  signatureIndex: number
+  startPage: number
+  endPage: number
+  blankPages: number
+  sheets: YearbookBookletSheet[]
+}
+
+export function buildYearbookSignatureImposition(
+  totalPages: number,
+  signatureSize: 8 | 12 | 16 = 16,
+): YearbookSignatureGroup[] {
+  const safeTotal = Math.max(0, Math.floor(totalPages))
+  if (safeTotal === 0) return []
+  const sigSize = signatureSize === 8 || signatureSize === 12 ? signatureSize : 16
+  const sigCount = Math.ceil(safeTotal / sigSize)
+  const groups: YearbookSignatureGroup[] = []
+
+  for (let s = 0; s < sigCount; s += 1) {
+    const startPage = s * sigSize + 1
+    const endPage = Math.min(safeTotal, (s + 1) * sigSize)
+    const activePages = endPage - startPage + 1
+    const padded = Math.ceil(activePages / 4) * 4
+    const localSheets = buildYearbookBookletImposition(activePages)
+    const offset = startPage - 1
+    const sheets: YearbookBookletSheet[] = localSheets.map((sheet) => ({
+      sheetNumber: sheet.sheetNumber,
+      frontLeft: sheet.frontLeft !== null ? sheet.frontLeft + offset : null,
+      frontRight: sheet.frontRight !== null ? sheet.frontRight + offset : null,
+      backLeft: sheet.backLeft !== null ? sheet.backLeft + offset : null,
+      backRight: sheet.backRight !== null ? sheet.backRight + offset : null,
+    }))
+
+    groups.push({
+      signatureIndex: s + 1,
+      startPage,
+      endPage,
+      blankPages: padded - activePages,
+      sheets,
+    })
+  }
+
+  return groups
+}
+
+export interface YearbookPrintMarginProfile {
+  paperSize: YearbookPaperSize
+  bindingStyle: YearbookBindingStyle
+  topMm: number
+  bottomMm: number
+  innerMm: number
+  outerMm: number
+  printableWidthMm: number
+  printableHeightMm: number
+  twoColumnComfortable: boolean
+}
+
+export function buildYearbookPrintMarginProfile(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintMarginProfile {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const spec = buildYearbookBleedAndMarginSpec(cfg)
+  const baseMargin = cfg.marginPreset === 'compact' ? 12 : cfg.marginPreset === 'wide' ? 24 : 18
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingExtraMm =
+    bindingStyle === 'perfect-bound' ? 6 : bindingStyle === 'saddle-stitch' ? 3 : 0
+  const innerMm = baseMargin + bindingExtraMm
+  const outerMm = baseMargin
+  const topMm = baseMargin
+  const bottomMm = baseMargin
+  const printableWidthMm = Number(Math.max(0, spec.trimWidthMm - innerMm - outerMm).toFixed(1))
+  const printableHeightMm = Number(Math.max(0, spec.trimHeightMm - topMm - bottomMm).toFixed(1))
+
+  return {
+    paperSize: cfg.paperSize,
+    bindingStyle,
+    topMm,
+    bottomMm,
+    innerMm,
+    outerMm,
+    printableWidthMm,
+    printableHeightMm,
+    twoColumnComfortable: printableWidthMm >= 130,
+  }
+}

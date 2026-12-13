@@ -1959,7 +1959,76 @@ export function projectRecurringTodoDates(
   return projections
 }
 
+export interface CalendarPeriodCompletionStats {
+  dayCount: number
+  totalTodos: number
+  doneTodos: number
+  pendingTodos: number
+  overdueTodos: number
+  completionRatePct: number
+  habitCheckins: number
+  averageWorkloadScore: number
+}
 
+/**
+ * 统计任意日期切片（如单周或当月）的待办完成率、习惯打卡与平均负荷分。
+ */
+export function computePeriodCompletionStats(
+  days: readonly CalendarDayCell[],
+): CalendarPeriodCompletionStats {
+  let totalTodos = 0
+  let doneTodos = 0
+  let pendingTodos = 0
+  let overdueTodos = 0
+  let habitCheckins = 0
+  let workloadSum = 0
 
+  for (const day of days) {
+    doneTodos += day.doneCount
+    pendingTodos += day.pendingCount
+    overdueTodos += day.overdueCount
+    totalTodos += day.doneCount + day.pendingCount
+    habitCheckins += day.habitCheckins.length
+    workloadSum += day.workloadScore ?? computeDayWorkload(day).score
+  }
 
+  const dayCount = days.length
+  const completionRatePct = totalTodos > 0 ? Math.round((doneTodos / totalTodos) * 100) : 0
+  const averageWorkloadScore = dayCount > 0 ? Math.round((workloadSum / dayCount) * 10) / 10 : 0
+
+  return {
+    dayCount,
+    totalTodos,
+    doneTodos,
+    pendingTodos,
+    overdueTodos,
+    completionRatePct,
+    habitCheckins,
+    averageWorkloadScore,
+  }
+}
+
+/**
+ * 从候选日期中挑选负荷最低的一天（用于智能顺延或均衡排期）。
+ */
+export function findLightestAvailableDay(
+  days: readonly CalendarDayCell[],
+  options: { afterDateKey?: string; excludeWeekends?: boolean } = {},
+): CalendarDayCell | null {
+  const { afterDateKey, excludeWeekends = false } = options
+  let best: CalendarDayCell | null = null
+  let bestScore = Infinity
+
+  for (const day of days) {
+    if (afterDateKey && day.dateKey <= afterDateKey) continue
+    if (excludeWeekends && day.isWeekend) continue
+    const score = day.workloadScore ?? computeDayWorkload(day).score
+    if (score < bestScore) {
+      bestScore = score
+      best = day
+    }
+  }
+
+  return best
+}
 

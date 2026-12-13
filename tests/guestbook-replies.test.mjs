@@ -20,6 +20,8 @@ const {
   inspectThreadModeration,
   buildCollapsedBranchPreview,
   findThreadReplyAnchor,
+  buildThreadNotificationTargets,
+  summarizeThreadActivityBuckets,
 } = module.exports
 
 test('groupGuestbookReplies separates top-level messages and sorts replies chronologically', () => {
@@ -109,4 +111,36 @@ test('buildCollapsedBranchPreview and findThreadReplyAnchor work on nested threa
   assert.equal(findThreadReplyAnchor(flat, '#2F')?.message.id, 3)
   assert.equal(findThreadReplyAnchor(flat, 4)?.floorNumber, 3)
   assert.equal(findThreadReplyAnchor(flat, 'unknown'), null)
+})
+
+test('buildThreadNotificationTargets deduplicates recipients and excludes self', () => {
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: '一楼', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: '回复 @Alice 和 @Carol @Bob', created_at: 300, parent_id: 2 },
+  ]
+  const targets = buildThreadNotificationTargets(messages, 3)
+  assert.ok(targets)
+  assert.equal(targets.parentAuthor, 'Alice')
+  assert.equal(targets.rootAuthor, 'OP')
+  assert.deepEqual(Array.from(targets.mentionedAuthors), ['Alice', 'Carol'])
+  assert.deepEqual(Array.from(targets.notifyRecipients), ['Alice', 'OP', 'Carol'])
+  assert.equal(buildThreadNotificationTargets(messages, 999), null)
+})
+
+test('summarizeThreadActivityBuckets groups replies into chronological time buckets', () => {
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 0 },
+    { id: 2, nickname: 'Alice', content: 'r1', created_at: 1000, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: 'r2', created_at: 2000, parent_id: 1 },
+    { id: 4, nickname: 'Alice', content: 'r3', created_at: 7000, parent_id: 1 },
+  ]
+  const buckets = summarizeThreadActivityBuckets(messages, 1, 5000)
+  assert.equal(buckets.length, 2)
+  assert.equal(buckets[0].bucketStart, 0)
+  assert.equal(buckets[0].count, 2)
+  assert.deepEqual(Array.from(buckets[0].authors), ['Alice', 'Bob'])
+  assert.equal(buckets[1].bucketStart, 5000)
+  assert.equal(buckets[1].count, 1)
+  assert.deepEqual(Array.from(buckets[1].authors), ['Alice'])
 })

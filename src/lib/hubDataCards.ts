@@ -1753,6 +1753,150 @@ export function exportHubDataCardsMarkdown(
   return lines.join('\n')
 }
 
+export function normalizeCardSparklineSeries(
+  values: readonly number[] | undefined,
+  targetMin = 0,
+  targetMax = 100,
+): number[] {
+  if (!values || values.length === 0) return []
+  const finite = values.filter((v) => Number.isFinite(v))
+  if (finite.length === 0) return []
+
+  const min = Math.min(...finite)
+  const max = Math.max(...finite)
+  const span = max - min
+  const outSpan = targetMax - targetMin
+
+  if (span === 0) {
+    const mid = Number((targetMin + outSpan / 2).toFixed(2))
+    return finite.map(() => mid)
+  }
+
+  return finite.map((v) => Number((targetMin + ((v - min) / span) * outSpan).toFixed(2)))
+}
+
+export interface HubCardDeltaBadge {
+  id: HubDataMetricCard['id']
+  label: string
+  badgeText: string
+  direction: 'up' | 'down' | 'flat' | 'new'
+  numericDelta: number | null
+}
+
+export function buildHubCardDeltaBadges(
+  previousCards: readonly HubDataMetricCard[],
+  currentCards: readonly HubDataMetricCard[],
+): HubCardDeltaBadge[] {
+  const prevMap = new Map<string, HubDataMetricCard>()
+  for (const c of previousCards) {
+    prevMap.set(c.id, c)
+  }
+
+  return currentCards.map((curr) => {
+    const prev = prevMap.get(curr.id)
+    if (!prev) {
+      return {
+        id: curr.id,
+        label: curr.label,
+        badgeText: 'NEW',
+        direction: 'new',
+        numericDelta: null,
+      }
+    }
+
+    const prevLatest = buildHubCardSparklineStats(prev.sparkline).latest
+    const currLatest = buildHubCardSparklineStats(curr.sparkline).latest
+    if (prevLatest !== null && currLatest !== null) {
+      const diff = Number((currLatest - prevLatest).toFixed(2))
+      if (diff > 0) {
+        return {
+          id: curr.id,
+          label: curr.label,
+          badgeText: `+${diff}`,
+          direction: 'up',
+          numericDelta: diff,
+        }
+      }
+      if (diff < 0) {
+        return {
+          id: curr.id,
+          label: curr.label,
+          badgeText: `${diff}`,
+          direction: 'down',
+          numericDelta: diff,
+        }
+      }
+      return {
+        id: curr.id,
+        label: curr.label,
+        badgeText: '0',
+        direction: 'flat',
+        numericDelta: 0,
+      }
+    }
+
+    return {
+      id: curr.id,
+      label: curr.label,
+      badgeText: prev.value !== curr.value ? '已更新' : '持平',
+      direction: 'flat',
+      numericDelta: null,
+    }
+  })
+}
+
+export interface HubCompactCardsDigest {
+  totalCards: number
+  upCount: number
+  downCount: number
+  flatCount: number
+  topCards: Array<{
+    id: HubDataMetricCard['id']
+    label: string
+    value: string
+    trend: HubCardTrendDirection
+  }>
+  oneLiner: string
+}
+
+export function buildCompactHubCardsDigest(
+  cards: readonly HubDataMetricCard[],
+  maxCards = 3,
+): HubCompactCardsDigest {
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') upCount += 1
+    else if (dir === 'down') downCount += 1
+    else flatCount += 1
+  }
+
+  const safeLimit = Math.max(0, Math.floor(maxCards))
+  const topCards = cards.slice(0, safeLimit).map((c) => ({
+    id: c.id,
+    label: c.label,
+    value: c.value,
+    trend: resolveCardTrendDirection(c),
+  }))
+
+  const oneLiner =
+    cards.length === 0
+      ? '暂无数据卡'
+      : `共 ${cards.length} 项：${upCount} 上行 / ${downCount} 下行 / ${flatCount} 持平`
+
+  return {
+    totalCards: cards.length,
+    upCount,
+    downCount,
+    flatCount,
+    topCards,
+    oneLiner,
+  }
+}
+
 
 
 

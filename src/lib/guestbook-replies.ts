@@ -2036,6 +2036,107 @@ export function findThreadReplyAnchor(
   )
 }
 
+export interface ThreadNotificationTargets {
+  replyId: number
+  replyAuthor: string
+  parentAuthor: string | null
+  rootAuthor: string | null
+  mentionedAuthors: string[]
+  notifyRecipients: string[]
+}
+
+/**
+ * 计算某条回复应触发的提醒对象（父楼层作者、楼主与正文 @提及，自动排除回复者自身并去重）。
+ */
+export function buildThreadNotificationTargets(
+  messages: readonly GuestbookMessage[],
+  targetReplyId: number,
+): ThreadNotificationTargets | null {
+  const ctx = extractReplyTargetContext(messages, targetReplyId)
+  if (!ctx) return null
+
+  const replyAuthor = normalizeNickname(ctx.target.nickname)
+  const parentMsg = ctx.chain.length >= 2 ? ctx.chain[ctx.chain.length - 2]! : null
+  const rawParentAuthor = parentMsg ? normalizeNickname(parentMsg.nickname) : null
+  const parentAuthor = rawParentAuthor && rawParentAuthor !== replyAuthor ? rawParentAuthor : null
+
+  const rawRootAuthor = normalizeNickname(ctx.root.nickname)
+  const rootAuthor =
+    ctx.root.id !== ctx.target.id && rawRootAuthor !== replyAuthor ? rawRootAuthor : null
+
+  const mentionedAuthors = extractThreadMentions(ctx.target.content).filter(
+    (m) => m.toLowerCase() !== replyAuthor.toLowerCase(),
+  )
+
+  const notifyRecipients: string[] = []
+  const seen = new Set<string>()
+  const pushUnique = (name: string | null) => {
+    if (!name) return
+    const key = name.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      notifyRecipients.push(name)
+    }
+  }
+
+  pushUnique(parentAuthor)
+  pushUnique(rootAuthor)
+  for (const m of mentionedAuthors) pushUnique(m)
+
+  return {
+    replyId: ctx.target.id,
+    replyAuthor,
+    parentAuthor,
+    rootAuthor,
+    mentionedAuthors,
+    notifyRecipients,
+  }
+}
+
+export interface ThreadActivityBucket {
+  bucketStart: number
+  count: number
+  authors: string[]
+}
+
+/**
+ * 按时间窗口（默认 1 小时）聚合指定楼中楼的回复活跃度分布。
+ */
+export function summarizeThreadActivityBuckets(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  bucketMs = 3_600_000,
+): ThreadActivityBucket[] {
+  const safeBucketMs = Math.max(1, Math.floor(bucketMs))
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  if (flat.length === 0) return []
+
+  const buckets = new Map<number, { count: number; authors: string[]; seen: Set<string> }>()
+  for (const node of flat) {
+    const bucketStart = Math.floor(node.message.created_at / safeBucketMs) * safeBucketMs
+    const author = normalizeNickname(node.message.nickname)
+    let entry = buckets.get(bucketStart)
+    if (!entry) {
+      entry = { count: 0, authors: [], seen: new Set<string>() }
+      buckets.set(bucketStart, entry)
+    }
+    entry.count += 1
+    if (!entry.seen.has(author)) {
+      entry.seen.add(author)
+      entry.authors.push(author)
+    }
+  }
+
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([bucketStart, entry]) => ({
+      bucketStart,
+      count: entry.count,
+      authors: entry.authors,
+    }))
+}
+
 
 
 

@@ -91,3 +91,64 @@ test('buildYearbookPdfExportChecklist validates empty and populated records', ()
   assert.equal(readyChecklist.totalCount, 4)
   assert.match(readyChecklist.summaryLine, /PDF 导出就绪/)
 })
+
+test('buildYearbookPrintPageBreaks computes per-memory page spans and recto flags', () => {
+  const emptyPlan = lib.buildYearbookPrintPageBreaks([])
+  assert.equal(emptyPlan.totalPages, 0)
+  assert.equal(emptyPlan.spans.length, 0)
+
+  const plan = lib.buildYearbookPrintPageBreaks(sampleRecords, {
+    includeCover: true,
+    includeToc: true,
+    pageBreakPerMemory: true,
+  })
+  assert.equal(plan.contentStartPage, 3)
+  assert.equal(plan.spans.length, 2)
+  assert.equal(plan.spans[0].startPage, 3)
+  assert.equal(plan.spans[0].startsOnRecto, true)
+  assert.equal(plan.spans[1].startPage, 4)
+  assert.equal(plan.spans[1].startsOnRecto, false)
+})
+
+test('buildYearbookSignatureImposition splits pages into 8/16-page signatures with offset', () => {
+  assert.deepEqual(lib.buildYearbookSignatureImposition(0), [])
+
+  const groups = lib.buildYearbookSignatureImposition(10, 8)
+  assert.equal(groups.length, 2)
+  assert.equal(groups[0].signatureIndex, 1)
+  assert.equal(groups[0].startPage, 1)
+  assert.equal(groups[0].endPage, 8)
+  assert.equal(groups[0].blankPages, 0)
+  assert.equal(groups[0].sheets.length, 2)
+  assert.equal(groups[0].sheets[0].frontLeft, 8)
+  assert.equal(groups[0].sheets[0].frontRight, 1)
+
+  assert.equal(groups[1].signatureIndex, 2)
+  assert.equal(groups[1].startPage, 9)
+  assert.equal(groups[1].endPage, 10)
+  assert.equal(groups[1].blankPages, 2)
+  assert.equal(groups[1].sheets[0].frontLeft, null)
+  assert.equal(groups[1].sheets[0].frontRight, 9)
+})
+
+test('buildYearbookPrintMarginProfile accounts for binding gutter and printable area', () => {
+  const perfectBound = lib.buildYearbookPrintMarginProfile({
+    paperSize: 'A4',
+    marginPreset: 'standard',
+    bindingStyle: 'perfect-bound',
+  })
+  assert.equal(perfectBound.innerMm, 24)
+  assert.equal(perfectBound.outerMm, 18)
+  assert.equal(perfectBound.printableWidthMm, 168)
+  assert.equal(perfectBound.printableHeightMm, 261)
+  assert.equal(perfectBound.twoColumnComfortable, true)
+
+  const a5Wide = lib.buildYearbookPrintMarginProfile({
+    paperSize: 'A5',
+    marginPreset: 'wide',
+    bindingStyle: 'loose-leaf',
+  })
+  assert.equal(a5Wide.innerMm, 24)
+  assert.equal(a5Wide.printableWidthMm, 100)
+  assert.equal(a5Wide.twoColumnComfortable, false)
+})

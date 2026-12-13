@@ -2749,3 +2749,230 @@ export function buildTravelAlbumCurationStats(
     readinessLabel,
   }
 }
+
+export interface TravelMasonryColumn {
+  columnIndex: number
+  estimatedWeight: number
+  items: TravelWallPhotoItem[]
+}
+
+export interface TravelMasonryLayout {
+  columnCount: number
+  totalItems: number
+  columns: TravelMasonryColumn[]
+}
+
+export function buildTravelMasonryColumns(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    columnCount?: number
+  } = {},
+): TravelMasonryLayout {
+  const rawCount = Math.floor(options.columnCount ?? 3)
+  const columnCount = Math.max(1, Math.min(6, Number.isFinite(rawCount) ? rawCount : 3))
+
+  const columns: TravelMasonryColumn[] = Array.from({ length: columnCount }, (_, idx) => ({
+    columnIndex: idx,
+    estimatedWeight: 0,
+    items: [],
+  }))
+
+  for (const item of items) {
+    let target = columns[0]!
+    for (let i = 1; i < columns.length; i += 1) {
+      if (columns[i]!.estimatedWeight < target.estimatedWeight) {
+        target = columns[i]!
+      }
+    }
+    const captionLen = (item.caption || '').trim().length
+    const tagCount = item.tags?.length ?? 0
+    const weight = 10 + (captionLen > 0 ? Math.min(6, Math.ceil(captionLen / 16)) : 0) + Math.min(3, tagCount)
+    target.items.push(item)
+    target.estimatedWeight += weight
+  }
+
+  return {
+    columnCount,
+    totalItems: items.length,
+    columns,
+  }
+}
+
+export interface TravelHighlightSelection {
+  photo: TravelWallPhotoItem
+  score: number
+  reasons: string[]
+}
+
+export function selectTravelWallHighlights(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    limit?: number
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+    preferCityDiversity?: boolean
+  } = {},
+): TravelHighlightSelection[] {
+  if (!items.length) return []
+  const limit = Math.max(1, Math.floor(options.limit ?? 6))
+  const preferCityDiversity = options.preferCityDiversity ?? true
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const scored = items.map((photo) => {
+    let score = 0
+    const reasons: string[] = []
+    const uKey = makePhotoUniqueKey(photo)
+
+    if (favSet.has(uKey) || favSet.has(photo.id)) {
+      score += 50
+      reasons.push('星标珍藏')
+    }
+    if ((photo.caption || '').trim()) {
+      score += 20
+      reasons.push('含照片配文')
+    }
+    if ((photo.tags?.length ?? 0) > 0) {
+      score += Math.min(15, photo.tags.length * 5)
+      reasons.push('含主题标签')
+    }
+    if ((photo.noteExcerpt || '').trim()) {
+      score += 5
+      reasons.push('含足迹随记')
+    }
+
+    return { photo, score, reasons }
+  })
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.photo.visitedOn || '').localeCompare(a.photo.visitedOn || '') ||
+      a.photo.placeId - b.photo.placeId ||
+      a.photo.photoIndex - b.photo.photoIndex,
+  )
+
+  if (!preferCityDiversity) {
+    return scored.slice(0, limit)
+  }
+
+  const picked: TravelHighlightSelection[] = []
+  const usedKeys = new Set<string>()
+  const seenCities = new Set<string>()
+
+  for (const entry of scored) {
+    if (picked.length >= limit) break
+    const city = entry.photo.city || '未知城市'
+    if (!seenCities.has(city)) {
+      seenCities.add(city)
+      usedKeys.add(makePhotoUniqueKey(entry.photo))
+      picked.push(entry)
+    }
+  }
+
+  for (const entry of scored) {
+    if (picked.length >= limit) break
+    const key = makePhotoUniqueKey(entry.photo)
+    if (!usedKeys.has(key)) {
+      usedKeys.add(key)
+      picked.push(entry)
+    }
+  }
+
+  return picked
+}
+
+export interface TravelAlbumExportEntry {
+  order: number
+  filename: string
+  photoKey: string
+  placeName: string
+  city: string
+  visitedOn: string
+  author: string
+  caption: string
+  tags: string[]
+  dataUrl: string
+}
+
+export interface TravelAlbumExportManifest {
+  title: string
+  totalPhotos: number
+  cities: string[]
+  dateRange: { start: string; end: string }
+  entries: TravelAlbumExportEntry[]
+}
+
+function sanitizeExportSegment(raw: string, fallback: string): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  return cleaned || fallback
+}
+
+export function buildTravelAlbumExportManifest(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    title?: string
+    order?: 'chronological' | 'reverse'
+  } = {},
+): TravelAlbumExportManifest {
+  const title = (options.title || '旅行相册导出清单').trim()
+  if (!items.length) {
+    return {
+      title,
+      totalPhotos: 0,
+      cities: [],
+      dateRange: { start: '', end: '' },
+      entries: [],
+    }
+  }
+
+  const orderMode = options.order ?? 'chronological'
+  const sorted = [...items].sort((a, b) =>
+    orderMode === 'reverse'
+      ? (b.visitedOn || '').localeCompare(a.visitedOn || '') ||
+        b.placeId - a.placeId ||
+        a.photoIndex - b.photoIndex
+      : (a.visitedOn || '').localeCompare(b.visitedOn || '') ||
+        a.placeId - b.placeId ||
+        a.photoIndex - b.photoIndex,
+  )
+
+  const dates = sorted.map((p) => p.visitedOn).filter(Boolean).sort()
+  const start = dates[0] ?? ''
+  const end = dates[dates.length - 1] ?? start
+  const cities = [...new Set(sorted.map((p) => p.city).filter(Boolean))]
+
+  const entries: TravelAlbumExportEntry[] = sorted.map((item, idx) => {
+    const num = String(idx + 1).padStart(3, '0')
+    const dateSeg = sanitizeExportSegment(item.visitedOn, 'undated')
+    const citySeg = sanitizeExportSegment(item.city, 'city')
+    const placeSeg = sanitizeExportSegment(item.placeName, 'place')
+    const extMatch = /^data:image\/([a-zA-Z0-9+.-]+);/i.exec(item.dataUrl || '')
+    const ext = extMatch?.[1]?.toLowerCase() === 'jpeg' ? 'jpg' : extMatch?.[1]?.toLowerCase() || 'png'
+    return {
+      order: idx + 1,
+      filename: `${num}-${dateSeg}-${citySeg}-${placeSeg}.${ext}`,
+      photoKey: makePhotoUniqueKey(item),
+      placeName: item.placeName,
+      city: item.city,
+      visitedOn: item.visitedOn,
+      author: item.author,
+      caption: item.caption,
+      tags: [...(item.tags ?? [])],
+      dataUrl: item.dataUrl,
+    }
+  })
+
+  return {
+    title,
+    totalPhotos: entries.length,
+    cities,
+    dateRange: { start, end },
+    entries,
+  }
+}

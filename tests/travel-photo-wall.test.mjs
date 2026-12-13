@@ -129,3 +129,49 @@ test('buildTravelAlbumCurationStats computes coverage, author counts, and readin
   assert.equal(stats.topCity, '杭州')
   assert.equal(stats.readinessLabel, '已具雏形 · 可补充配文')
 })
+
+test('buildTravelMasonryColumns distributes items across balanced columns', () => {
+  const empty = lib.buildTravelMasonryColumns([], { columnCount: 3 })
+  assert.equal(empty.columnCount, 3)
+  assert.equal(empty.totalItems, 0)
+  assert.equal(empty.columns.length, 3)
+
+  const layout = lib.buildTravelMasonryColumns(sampleItems, { columnCount: 2 })
+  assert.equal(layout.columnCount, 2)
+  assert.equal(layout.totalItems, 4)
+  assert.equal(layout.columns[0].items.length + layout.columns[1].items.length, 4)
+  assert.ok(layout.columns[0].estimatedWeight > 0)
+  assert.ok(layout.columns[1].estimatedWeight > 0)
+})
+
+test('selectTravelWallHighlights scores favorites, captions, and diversifies cities', () => {
+  assert.deepEqual(lib.selectTravelWallHighlights([]), [])
+
+  const highlights = lib.selectTravelWallHighlights(sampleItems, {
+    limit: 3,
+    favoritedIds: ['101:p2'],
+    preferCityDiversity: true,
+  })
+  assert.equal(highlights.length, 3)
+  assert.equal(highlights[0].photo.id, 'p2')
+  assert.ok(highlights[0].reasons.includes('星标珍藏'))
+  const cities = new Set(highlights.map((h) => h.photo.city))
+  assert.equal(cities.size, 3)
+})
+
+test('buildTravelAlbumExportManifest builds ordered entries with sanitized filenames', () => {
+  const empty = lib.buildTravelAlbumExportManifest([])
+  assert.equal(empty.totalPhotos, 0)
+  assert.deepEqual(empty.entries, [])
+
+  const manifest = lib.buildTravelAlbumExportManifest(sampleItems, {
+    title: '2026 年度旅行',
+    order: 'chronological',
+  })
+  assert.equal(manifest.title, '2026 年度旅行')
+  assert.equal(manifest.totalPhotos, 4)
+  assert.deepEqual(manifest.dateRange, { start: '2026-04-02', end: '2026-10-20' })
+  assert.equal(manifest.entries[0].order, 1)
+  assert.equal(manifest.entries[0].filename, '001-2026-04-02-杭州-西湖断桥.png')
+  assert.equal(manifest.entries[3].filename, '004-2026-10-20-北京-香山红叶.png')
+})

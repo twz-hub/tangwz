@@ -17,6 +17,8 @@ const {
   detectCalendarTimeConflicts,
   buildCalendarIcsEvents,
   projectRecurringTodoDates,
+  computePeriodCompletionStats,
+  findLightestAvailableDay,
 } = module.exports
 
 const sampleTodos = [
@@ -89,4 +91,28 @@ test('buildCalendarIcsEvents and projectRecurringTodoDates prepare iCal and recu
     Array.from(projections.map((p) => p.dateKey)),
     ['2026-12-25'],
   )
+})
+
+test('computePeriodCompletionStats and findLightestAvailableDay summarize period workload', () => {
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: sampleTodos,
+    reminders: sampleReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const weekModel = buildTodosCalendarWeek(monthModel, '2026-12-10')
+  const stats = computePeriodCompletionStats(weekModel.days)
+  assert.equal(stats.dayCount, 7)
+  assert.equal(stats.totalTodos, 3)
+  assert.equal(stats.doneTodos, 1)
+  assert.equal(stats.pendingTodos, 2)
+  assert.equal(stats.completionRatePct, 33)
+
+  const lightestWeekday = findLightestAvailableDay(weekModel.days, {
+    afterDateKey: '2026-12-10',
+    excludeWeekends: true,
+  })
+  assert.equal(lightestWeekday?.dateKey, '2026-12-11')
 })

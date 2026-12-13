@@ -6,6 +6,9 @@ import {
   buildHubCardComparison,
   checkHubCardThresholdAlerts,
   exportHubDataCardsMarkdown,
+  normalizeCardSparklineSeries,
+  buildHubCardDeltaBadges,
+  buildCompactHubCardsDigest,
 } from '../src/lib/hubDataCards.ts'
 
 const sampleCards = [
@@ -81,4 +84,52 @@ test('exportHubDataCardsMarkdown renders markdown table', () => {
   const md = exportHubDataCardsMarkdown(sampleCards, '测试概览')
   assert.match(md, /^## 测试概览/m)
   assert.match(md, /\| 博客文章 \| 42 篇 \| up \(\+7\) \| \+7 \|/)
+})
+
+test('normalizeCardSparklineSeries normalizes values and handles flat/empty series', () => {
+  assert.deepEqual(normalizeCardSparklineSeries([]), [])
+  assert.deepEqual(normalizeCardSparklineSeries([5, 5, 5], 0, 100), [50, 50, 50])
+  assert.deepEqual(normalizeCardSparklineSeries([10, 20, 30], 0, 100), [0, 50, 100])
+})
+
+test('buildHubCardDeltaBadges computes up, down, flat, and new badges', () => {
+  const prev = [sampleCards[0], sampleCards[1]]
+  const curr = [
+    { ...sampleCards[0], sparkline: [35, 38, 45] },
+    { ...sampleCards[1], sparkline: [20, 15, 10] },
+    sampleCards[2],
+  ]
+  const badges = buildHubCardDeltaBadges(prev, curr)
+  assert.equal(badges.length, 3)
+  assert.deepEqual(badges[0], {
+    id: 'blog',
+    label: '博客文章',
+    badgeText: '+3',
+    direction: 'up',
+    numericDelta: 3,
+  })
+  assert.deepEqual(badges[1], {
+    id: 'todos',
+    label: '待办清单',
+    badgeText: '-2',
+    direction: 'down',
+    numericDelta: -2,
+  })
+  assert.deepEqual(badges[2], {
+    id: 'guestbook',
+    label: '留言板',
+    badgeText: 'NEW',
+    direction: 'new',
+    numericDelta: null,
+  })
+})
+
+test('buildCompactHubCardsDigest summarizes trends and top cards', () => {
+  const digest = buildCompactHubCardsDigest(sampleCards, 2)
+  assert.equal(digest.totalCards, 3)
+  assert.equal(digest.upCount, 2)
+  assert.equal(digest.downCount, 1)
+  assert.equal(digest.flatCount, 0)
+  assert.equal(digest.topCards.length, 2)
+  assert.equal(digest.oneLiner, '共 3 项：2 上行 / 1 下行 / 0 持平')
 })
