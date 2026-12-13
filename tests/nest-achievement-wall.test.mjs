@@ -794,6 +794,40 @@ test('component has no persistence, network, identity, date or scene-writing sur
   assert.doesNotMatch(html, /data:image|private|secret|revision/)
 })
 
+test('view buttons show all-category destination counts even when the active category has no suggestions', async t => {
+  const state = vue.reactive(empty())
+  const wall = mountWall(state, false)
+  t.after(() => wall.app.unmount())
+  const verify = (earned, pending) => {
+    for (const [label, count, unit] of [['已获得', earned, '枚'], ['待完成建议', pending, '条']]) {
+      const button = categoryButton(wall, label)
+      assert.equal(wall.text(button), `${label}，共 ${count} ${unit}`)
+      assert.equal(button.props['aria-label'], `${wall.text(button)}（全部分类）`)
+    }
+  }
+  verify(0, 6)
+  state.interactions.push('cat', 'tea', 'fire', 'curtain')
+  await vue.nextTick()
+  verify(2, 4)
+  state.interactions.push('art', 'yarn')
+  await vue.nextTick()
+  wall.click('待完成建议')
+  await vue.nextTick()
+  wall.click('物件互动')
+  await vue.nextTick()
+  assert.equal(wall.findAll('li').length, 0)
+  verify(3, 3)
+  wall.click('已获得')
+  await vue.nextTick()
+  assert.equal(wall.findAll('li').length, 3)
+  state.memoryWon = state.photoCaptured = true
+  await vue.nextTick()
+  verify(6, 0)
+  wall.state.value = empty()
+  await vue.nextTick()
+  verify(0, 6)
+})
+
 test('category filter buttons preview canonical earned or pending counts and update accessibly with progress', async () => {
   const state = vue.reactive({ ...empty(), interactions: ['cat', 'tea'], memoryWon: true })
   const wall = mountWall(state)

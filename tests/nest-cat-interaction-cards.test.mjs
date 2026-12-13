@@ -1089,6 +1089,40 @@ test('compiled component selects and explains without dispatch; explicit perform
   assert.deepEqual(c.events.map(([name, , action]) => [name, action]), [['perform', 'pet'], ['perform', 'wand'], ['perform', 'yarn']])
 })
 
+test('only the chosen card is marked, independently of receipts and cleared on invalidation or dispatch', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const verify = selected => {
+    assert.equal(c.choices().length, cards.CAT_INTERACTION_CARDS.length)
+    c.choices().forEach((button, index) => {
+      const { id, label } = cards.CAT_INTERACTION_CARDS[index]
+      assert.equal(button.text, label + (selected === id ? '（已选）' : ''))
+      assert.equal(button.props['aria-pressed'], selected === id)
+    })
+  }
+  verify(null)
+  await c.select(1)
+  verify('wand')
+  await c.select(2)
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  verify('yarn')
+  await c.visibility(true)
+  await c.visibility(false)
+  verify(null)
+  await c.select(0)
+  verify('pet')
+  c.props.sceneGeneration++
+  await vue.nextTick()
+  verify(null)
+  assert.deepEqual(c.events, [])
+  await c.select(2)
+  c.perform().props.onClick(click())
+  await vue.nextTick()
+  verify(null)
+  assert.deepEqual(c.events.map(event => event[2]), ['yarn'])
+})
+
 test('receipt is a constrained live status and never follows selection or request dispatch', async t => {
   const c = panel({ receipt: null })
   t.after(() => c.app.unmount())

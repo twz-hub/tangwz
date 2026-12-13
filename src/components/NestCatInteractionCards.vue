@@ -134,7 +134,9 @@ onBeforeUnmount(() => {
     </details>
     <ul class="cards" role="list" aria-label="选择猫咪互动">
       <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
-        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">{{ card.label }}</button>
+        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">
+          {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}
+        </button>
       </li>
     </ul>
     <p :id="`${id}-description`" class="description" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>

@@ -137,6 +137,46 @@ function preview(component, id) {
   component.result.selectPreview(trustedClick(), id)
 }
 
+test('theme buttons keep the parent selection distinct from a temporary preview through cleanup and apply', async t => {
+  const c = renderedPanel()
+  t.after(() => c.unmount())
+  const button = id => c.all().find(node => node.props['data-room-festival'] === id)
+  const choose = async id => {
+    button(id).props.onClick(trustedClick())
+    await vue.nextTick()
+  }
+  const verify = (current, preview) => {
+    for (const { id, label } of ROOM_FESTIVAL_GUIDE) {
+      const name = label + (id === current ? '（当前）' : id === preview ? '（预览中）' : '')
+      assert.equal(textOf(button(id)).trim(), name)
+      assert.equal(button(id).props['aria-label'], `${name}装饰主题`)
+      assert.equal(button(id).props['aria-pressed'], id === current)
+    }
+  }
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    c.update({ selected: current.id })
+    verify(current.id)
+    for (const candidate of ROOM_FESTIVAL_GUIDE) {
+      await choose(candidate.id)
+      verify(current.id, candidate.id)
+    }
+  }
+  await choose('spring')
+  const section = c.find('data-room-festivals')
+  section.props.onCompositionstart({ stopPropagation() {} })
+  section.props.onCompositionend({ stopPropagation() {} })
+  await vue.nextTick()
+  verify('winter')
+  assert.deepEqual(c.events, [])
+  await choose('none')
+  c.find('data-room-festival-apply').props.onClick(trustedClick())
+  await vue.nextTick()
+  assert.deepEqual(c.events, ['none'])
+  verify('winter')
+  c.update({ selected: 'none' })
+  verify('none')
+})
+
 test('guide provides fixed authored copy for only the existing motifs', () => {
   assert.deepEqual(ROOM_FESTIVAL_GUIDE.map(option => option.id), ['none', 'spring', 'winter'])
   assert.equal(new Set(ROOM_FESTIVAL_GUIDE.map(option => option.inspiration)).size, 3)

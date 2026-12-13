@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第四十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+
+互动卡的已选文字与 `aria-pressed` 只反映当前面板选择，父级场景回执不替代请求或完成；节日按钮从父级 `selected` 区分“当前”和临时“预览中”，成就视图按钮从 `visitorAchievementCategorySummary` 显示全部分类数量。可信点击、隐藏/IME 清理、session/generation/revision、六选四探索、真实完成规则、CSS、规范模型、父级 setter、进度、存储、网络、场景资源和路由均不变。聚焦与相邻回归 164/164；完整 `npm run check` 退出 0，Node 1121/1121、资源 92/49/缺失与孤儿 0、12 路由及预算通过，证据 `output/nest-fortyfourth-performance/`。本块未使用子代理；Ego 不可用，浏览器/设备待验，未部署或操作生产。其他工作树的检查按 cwd 区分，未停止或干预。
+
 ## 第四十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 
 陪伴状态的已体验名称与计数复用 `catGrowthVisitSummary` 去重条件，不按互动途径累计，也不以阶段解锁数代替。天气按钮“当前”只由父级 `selected` 决定，“预演中”不冒充已应用；布局按钮影响从 `decorationLayoutCatalog` 派生，零移动不等于采用。CSS、规范模型、父级 setter、可信确认与真实完成规则不变；聚焦与相邻回归 212/212。完整检查首轮退出 143 不计通过，重跑退出 0，Node 1118/1118、资源 92/49/缺失与孤儿 0、12 路由及性能预算通过，证据 `output/nest-fortythird-performance/`。本块未用子代理；Ego 不可用，浏览器/设备待验，未部署或操作生产。并发排查曾误停止 `tangwz-c` 测试 PID 169601；后续只凭进程名不能判断归属，须核对 cwd、命令、父进程及日志 fd，其他工作树进程不应擅自停止。

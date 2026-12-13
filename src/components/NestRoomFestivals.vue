@@ -17,7 +17,10 @@ const documentHidden = ref(false)
 let consumeEscapeKeyup = false
 let disposed = false
 
-const options = ROOM_FESTIVAL_GUIDE
+const options = computed(() => ROOM_FESTIVAL_GUIDE.map(({ id, label }) => {
+  const marker = props.selected === id ? '（当前）' : previewId.value === id ? '（预览中）' : ''
+  return { id, label: label + marker }
+}))
 const catalog = computed(() => roomFestivalCatalogComparison(props.selected, props.disabled) ?? [])
 const otherThemes = computed(() => catalog.value.filter(entry => !entry.current).map(entry => entry.guide.label).join('、'))
 const preview = () => roomFestivalGuide(previewId.value)

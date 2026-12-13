@@ -6,7 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
-### 第四十三块 Nest（2026-12-13，本地验证中，尚未交付）
+### 第四十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十期：三张固定互动卡的按钮以“已选”文字同步当前面板选择，回执不会替代选择状态；`aria-pressed`、可信请求、隐藏/停用清理以及 session/generation/revision 完成边界不变。
+- [x] 节日十八期：三种既有主题按钮以“当前/预览中”文字区分父级已应用主题与临时预览，当前标记优先；`aria-pressed` 仍只读父级选择，预览、输入法、隐藏清理和可信二次应用不变。
+- [x] 成就十八期：已获得/待完成视图按钮显示全部分类的 canonical 数量并同步 `aria-label`；分类筛选、只读本机记录、六选四探索和不自动记账边界不变。
+- [x] 三线及相邻聚焦回归 164/164，失败、取消、跳过和 todo 均为 0；日志 `output/nest-fortyfourth-performance/focused-final.log`，六个源/测试文件哈希记录在同目录 `sources.sha256`。
+- [x] 独占完整 `npm run check` 退出码 0：Node 1121/1121，Worker/Functions/Vue 类型检查、生产构建通过；资源引用 92 项/扫描 49 个文件，缺失/孤儿 0；12 条懒加载路由及既有首包、Nest/Three 预算均通过。预算 `measuredAt=2026-12-13T09:26:46.659Z`：首包 gzip JS/CSS 67,197/9,041 B，Nest 闭包 325,394/19,824 B（限额 375,000/20,000 B），Nest 单包 50,866 B，Three 155,078 B。日志和报告在 `output/nest-fortyfourth-performance/`；本地 Node gzip 估算不代表线上传输/GPU/显存/FPS。
+- 本块未使用子代理，未改 CSS、规范模型、父级 setter、真实完成规则、进度、schema、存储、网络、场景资源或路由。保留 3 条相邻日记 Vue `Date` 类型警告及 2 条本机 `%VITE_API_BASE%` 未设置提示。Ego 不可用，浏览器、视觉和实体设备待验；未部署或操作 Worker、D1、生产数据或 Cloudflare。
+
+### 第四十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 成长十九期：原 polite/atomic 陪伴状态复用 canonical 去重条件列出本次已体验项目；先喂食或玩耍也即时显示，多个玩耍途径仍合算一项，阶段数与体验项目数保持独立。
 - [x] 天气十七期：原插画预演按钮以可见文字区分父级当前项和临时预演项；当前标记优先，`aria-pressed` 仍只表示父级已应用值，可信二步确认和隐藏清理不变。
 - [x] 装饰十七期：原布局预演按钮及无障碍名称从 canonical 目录显示当前/预演中、采用后移动的墙饰数或位置不变；零移动不表示已采用，原预演、确认和解锁守卫不变。
