@@ -15,6 +15,7 @@ import {
   collapseAllDeepBranches,
   computeAutoCollapsedBranches,
   computeThreadActivityBadge,
+  countRecentReplies,
   countUnreadReplies,
   countVisibleThreadReplies,
   expandAllBranches,
@@ -25,10 +26,12 @@ import {
   flattenThreadReplies,
   formatCollapsedBranchSummary,
   formatQuoteReplySnippet,
+  formatRecentRepliesBadge,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
   formatThreadDepthSummary,
   formatThreadMatchBadge,
+  formatThreadParticipantOverview,
   isRecentReply,
   isUnreadReply,
   parseCollapsedBranchIds,
@@ -194,6 +197,10 @@ const flattenedReplies = computed(() =>
 const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
 const collapsedBranchSummary = computed(() => formatCollapsedBranchSummary(flattenedReplies.value))
 const participantChainDigest = computed(() => buildParticipantReplyChainDigest(flattenedReplies.value))
+const participantOverview = computed(() => formatThreadParticipantOverview(participantStats.value))
+const recentRepliesBadge = computed(() =>
+  formatRecentRepliesBadge(countRecentReplies(flattenedReplies.value)),
+)
 
 const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
 
@@ -424,8 +431,11 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-badge" :class="`is-heat-${activityBadge.level}`" :title="smartDigest">
           {{ activityBadge.label }}
         </span>
-        <span class="gb-stat-pill" :title="participantChainDigest || undefined">
+        <span class="gb-stat-pill" :title="participantOverview || participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
+        </span>
+        <span v-if="recentRepliesBadge" class="gb-stat-badge is-recent">
+          {{ recentRepliesBadge }}
         </span>
         <span v-if="collapsedBranchSummary" class="gb-stat-pill">
           {{ collapsedBranchSummary }}

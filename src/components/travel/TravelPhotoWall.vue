@@ -12,6 +12,7 @@ import {
   buildTravelCityPassports,
   buildTravelMemoryFlashbacks,
   buildTravelPhotoExportManifest,
+  buildTravelPhotoMilestones,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
@@ -23,6 +24,7 @@ import {
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
   filterTravelWallPhotos,
+  findOnThisDayTravelPhotos,
   formatTravelAlbumMarkdown,
   formatTravelPhotoWallMarkdown,
   groupTravelPhotosByMonth,
@@ -490,6 +492,11 @@ const activityCalendar = computed(() =>
 const photoInsights = computed(() =>
   summarizeTravelPhotoInsights(filteredPhotos.value, favoritedSet.value),
 )
+const photoMilestones = computed(() => buildTravelPhotoMilestones(allWallPhotos.value))
+const achievedMilestoneCount = computed(() =>
+  photoMilestones.value.filter((m) => m.achieved).length,
+)
+const onThisDayPhotos = computed(() => findOnThisDayTravelPhotos(allWallPhotos.value))
 
 function toggleUncaptionedFilter(): void {
   onlyUncaptioned.value = !onlyUncaptioned.value
@@ -806,6 +813,12 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="monthClusters.length > 0">
           · 月度 {{ monthClusters.length }} 辑
+        </template>
+        <template v-if="photoMilestones.length > 0">
+          · 里程碑 {{ achievedMilestoneCount }}/{{ photoMilestones.length }}
+        </template>
+        <template v-if="onThisDayPhotos.length > 0">
+          · 那年今日 {{ onThisDayPhotos.length }} 张
         </template>
         <template v-if="smartCoverPhoto">
           · 封面 {{ smartCoverPhoto.city }}

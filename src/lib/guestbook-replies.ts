@@ -1616,6 +1616,52 @@ export function buildBranchShareSnippet(
   return `${joined.slice(0, safeMax - 1).trimEnd()}…`
 }
 
+// --- 留言楼中楼十五期 (Guestbook Nested v15) ---
+
+/**
+ * 格式化参与者概览摘要（如 "Alice(3)、Bob(2) 等 4 人"），用于工具栏悬停提示。
+ */
+export function formatThreadParticipantOverview(
+  participants: readonly ThreadParticipantStat[],
+  maxVisible = 3,
+): string {
+  if (participants.length === 0) return ''
+  const limit = Math.max(1, Math.floor(maxVisible))
+  const head = participants
+    .slice(0, limit)
+    .map((p) => `${p.nickname}(${p.replyCount})`)
+    .join('、')
+  if (participants.length <= limit) return head
+  return `${head} 等 ${participants.length} 人`
+}
+
+/**
+ * 统计指定时间窗口内的近期回复数量（默认 24 小时）。
+ */
+export function countRecentReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  nowMs = Date.now(),
+  windowMs = 24 * 60 * 60 * 1000,
+): number {
+  if (flattened.length === 0 || windowMs <= 0) return 0
+  const cutoff = nowMs - windowMs
+  let count = 0
+  for (const item of flattened) {
+    if (item.message.created_at >= cutoff && item.message.created_at <= nowMs) {
+      count += 1
+    }
+  }
+  return count
+}
+
+/**
+ * 格式化近期活跃回复徽标（无近期回复时返回空字符串）。
+ */
+export function formatRecentRepliesBadge(recentCount: number): string {
+  if (recentCount <= 0) return ''
+  return `近24h +${recentCount}`
+}
+
 
 
 

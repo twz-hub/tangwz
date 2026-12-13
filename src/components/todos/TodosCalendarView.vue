@@ -12,6 +12,7 @@ import {
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
   computeMonthCarryOverForecast,
+  computeMonthDensitySummary,
   computeMonthPriorityBreakdown,
   computeMonthPriorityAndWeekendSplit,
   computeMonthlyWorkloadBalance,
@@ -173,6 +174,17 @@ const nextFreeDateKey = computed(() => {
 const monthCompletionPct = computed(() => {
   const total = monthModel.value.summary.pendingInMonth + monthModel.value.summary.doneInMonth
   return total > 0 ? Math.round((monthModel.value.summary.doneInMonth / total) * 100) : 0
+})
+
+const monthDensitySummary = computed(() =>
+  computeMonthDensitySummary(monthModel.value),
+)
+
+const monthDensityLabel = computed(() => {
+  const tier = monthDensitySummary.value.densityTier
+  if (tier === 'packed') return '紧凑'
+  if (tier === 'balanced') return '均衡'
+  return '轻松'
 })
 
 const visibleGridCells = computed<CalendarDayCell[]>(() =>
@@ -545,6 +557,9 @@ function priorityLabel(p: TodoPriority): string {
         :class="{ 'is-overdue': monthModel.summary.overdueInMonth > 0 }"
       >
         已逾期 <b>{{ monthModel.summary.overdueInMonth }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        月度密度 <b>{{ monthDensityLabel }}</b> ({{ monthDensitySummary.activeDays }}/{{ monthDensitySummary.totalDaysInMonth }}天)
       </span>
       <button
         v-if="overdueTodosInMonth.length > 0"

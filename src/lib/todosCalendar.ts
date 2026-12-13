@@ -1605,6 +1605,66 @@ export function computeMonthPriorityAndWeekendSplit(
   }
 }
 
+export interface CalendarMonthDensitySummary {
+  totalDaysInMonth: number
+  activeDays: number
+  idleDays: number
+  heavyOrOverloadDays: number
+  avgItemsPerActiveDay: number
+  densityTier: 'calm' | 'balanced' | 'packed'
+}
+
+/**
+ * 十五期新增：统计当月日程密度（活跃天数、空闲天数、高负荷天数与日均事项数）。
+ */
+export function computeMonthDensitySummary(
+  monthModel: CalendarMonthModel,
+): CalendarMonthDensitySummary {
+  let totalDaysInMonth = 0
+  let activeDays = 0
+  let idleDays = 0
+  let heavyOrOverloadDays = 0
+  let totalItems = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    totalDaysInMonth += 1
+    const dayTotal = cell.pendingCount + cell.doneCount
+    if (dayTotal > 0) {
+      activeDays += 1
+      totalItems += dayTotal
+    } else {
+      idleDays += 1
+    }
+    if (
+      cell.workloadLevel === 'heavy' ||
+      cell.workloadLevel === 'overload' ||
+      cell.pendingCount >= 4
+    ) {
+      heavyOrOverloadDays += 1
+    }
+  }
+
+  const avgItemsPerActiveDay =
+    activeDays > 0 ? Math.round((totalItems / activeDays) * 10) / 10 : 0
+
+  let densityTier: CalendarMonthDensitySummary['densityTier'] = 'balanced'
+  if (activeDays === 0 || (avgItemsPerActiveDay < 2 && heavyOrOverloadDays === 0)) {
+    densityTier = 'calm'
+  } else if (heavyOrOverloadDays >= 3 || avgItemsPerActiveDay >= 3.5) {
+    densityTier = 'packed'
+  }
+
+  return {
+    totalDaysInMonth,
+    activeDays,
+    idleDays,
+    heavyOrOverloadDays,
+    avgItemsPerActiveDay,
+    densityTier,
+  }
+}
+
 
 
 

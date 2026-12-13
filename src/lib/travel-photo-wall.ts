@@ -2113,3 +2113,68 @@ export function pickRandomTravelPhoto(
   const pickIdx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)))
   return pool[pickIdx]
 }
+
+export interface TravelPhotoMilestone {
+  id: string
+  title: string
+  achieved: boolean
+  current: number
+  target: number
+}
+
+export function buildTravelPhotoMilestones(
+  items: readonly TravelWallPhotoItem[],
+): TravelPhotoMilestone[] {
+  const totalPhotos = items.length
+  const cities = new Set<string>()
+  const seasons = new Set<TravelSeasonKey>()
+  let captionedCount = 0
+
+  for (const item of items) {
+    if (item.city) cities.add(item.city)
+    seasons.add(item.season)
+    if ((item.caption || '').trim()) captionedCount += 1
+  }
+
+  const defs: Array<{ id: string; title: string; current: number; target: number }> = [
+    { id: 'first-shot', title: '初次定格', current: totalPhotos, target: 1 },
+    { id: 'ten-shots', title: '十张记忆', current: totalPhotos, target: 10 },
+    { id: 'five-cities', title: '五城足迹', current: cities.size, target: 5 },
+    { id: 'four-seasons', title: '四季集齐', current: seasons.size, target: 4 },
+    { id: 'story-teller', title: '故事记录', current: captionedCount, target: 10 },
+  ]
+
+  return defs.map((d) => ({
+    id: d.id,
+    title: d.title,
+    achieved: d.current >= d.target,
+    current: Math.min(d.current, d.target),
+    target: d.target,
+  }))
+}
+
+export function findOnThisDayTravelPhotos(
+  items: readonly TravelWallPhotoItem[],
+  referenceDate?: string,
+): TravelWallPhotoItem[] {
+  let targetMonthDay = ''
+  if (referenceDate) {
+    const m = /^\d{4}-(\d{2}-\d{2})/.exec(referenceDate.trim())
+    if (m) targetMonthDay = m[1]
+  } else {
+    const now = new Date()
+    const mm = String(now.getMonth() + 1).padStart(2, '0')
+    const dd = String(now.getDate()).padStart(2, '0')
+    targetMonthDay = `${mm}-${dd}`
+  }
+
+  if (!targetMonthDay) return []
+
+  return items
+    .filter((item) => {
+      const m = /^\d{4}-(\d{2}-\d{2})/.exec((item.visitedOn || '').trim())
+      return Boolean(m && m[1] === targetMonthDay)
+    })
+    .slice()
+    .sort((a, b) => b.visitedOn.localeCompare(a.visitedOn))
+}

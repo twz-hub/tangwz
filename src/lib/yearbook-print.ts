@@ -1318,3 +1318,54 @@ export function buildYearbookPrintDispatchSheet(
     summaryLine,
   }
 }
+
+export interface YearbookPrintBleedAndChapterSummary {
+  editionTag: string
+  bleedEnabled: boolean
+  bleedStatusLabel: string
+  chapterBreakMode: 'per-memory' | 'continuous'
+  chapterBreakLabel: string
+  chapterCount: number
+  totalMemories: number
+  estimatedPages: number
+  summaryLine: string
+}
+
+export function buildYearbookPrintBleedAndChapterSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintBleedAndChapterSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const chapters = buildYearbookChapterSummaries(records, cfg)
+  const readiness = auditYearbookPrintReadiness(records, cfg)
+
+  const bleedEnabled = bleedCrop.enabled
+  const bleedStatusLabel = bleedEnabled
+    ? `含 ${bleedCrop.bleedMm}mm 出血与裁切线（安全边距 ${bleedCrop.safeMarginMm}mm）`
+    : `无出血裁切线（安全边距 ${bleedCrop.safeMarginMm}mm）`
+  const chapterBreakMode: 'per-memory' | 'continuous' = cfg.pageBreakPerMemory
+    ? 'per-memory'
+    : 'continuous'
+  const chapterBreakLabel = cfg.pageBreakPerMemory ? '逐条分页' : '连续排版'
+  const chapterCount = chapters.length
+  const totalMemories = records.length
+  const estimatedPages = totalMemories > 0 ? readiness.estimate.estimatedPages : 0
+
+  const summaryLine =
+    totalMemories > 0
+      ? `${chapterCount} 章（${totalMemories} 条） · ${chapterBreakLabel} · 预计 ${estimatedPages} 页 · ${bleedStatusLabel}`
+      : `暂无记忆条目 · ${chapterBreakLabel} · ${bleedStatusLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V15 · 出血裁切与章节分页汇总',
+    bleedEnabled,
+    bleedStatusLabel,
+    chapterBreakMode,
+    chapterBreakLabel,
+    chapterCount,
+    totalMemories,
+    estimatedPages,
+    summaryLine,
+  }
+}

@@ -1227,6 +1227,72 @@ export function buildHubGoalCompletionSummary(
   }
 }
 
+export interface HubCompactKpiDelta {
+  delta: number
+  direction: HubCardTrendDirection
+  formatted: string
+}
+
+export function formatCompactKpiDelta(
+  current: number,
+  previous: number,
+  unit = '',
+): HubCompactKpiDelta {
+  const safeCurrent = Number.isFinite(current) ? current : 0
+  const safePrevious = Number.isFinite(previous) ? previous : 0
+  const delta = Math.round((safeCurrent - safePrevious) * 10) / 10
+  const direction: HubCardTrendDirection =
+    delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+  const sign = delta > 0 ? '+' : ''
+  const formatted = `${sign}${delta}${unit}`
+
+  return {
+    delta,
+    direction,
+    formatted,
+  }
+}
+
+export interface HubFreshnessSummary {
+  totalCount: number
+  activeSignalCount: number
+  coveragePercent: number
+  summaryLabel: string
+}
+
+export function buildHubFreshnessSummary(
+  cards: readonly HubDataMetricCard[],
+): HubFreshnessSummary {
+  const totalCount = cards.length
+  if (totalCount === 0) {
+    return {
+      totalCount: 0,
+      activeSignalCount: 0,
+      coveragePercent: 0,
+      summaryLabel: '暂无数据卡',
+    }
+  }
+
+  let activeSignalCount = 0
+  for (const card of cards) {
+    const hasSignal =
+      Boolean(card.badge) ||
+      Boolean(card.trendDelta) ||
+      (Array.isArray(card.sparkline) && card.sparkline.length > 0) ||
+      card.progressRing != null
+    if (hasSignal) activeSignalCount += 1
+  }
+
+  const coveragePercent = Math.round((activeSignalCount / totalCount) * 100)
+  return {
+    totalCount,
+    activeSignalCount,
+    coveragePercent,
+    summaryLabel: `信号 · 覆盖 ${activeSignalCount}/${totalCount} (${coveragePercent}%)`,
+  }
+}
+
+
 
 
 
