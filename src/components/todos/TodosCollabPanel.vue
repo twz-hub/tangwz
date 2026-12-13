@@ -604,6 +604,10 @@ async function copyBoardJson(): Promise<void> {
         </ul>
       </div>
     </div>
+
+    <div class="cp-sub-who" role="status" aria-label="协作看板底栏摘要">
+      已追踪协作项 {{ Object.keys(collabMap).length }} 项 · 待办总数 {{ todos.length }} 项
+    </div>
   </section>
 </template>
 

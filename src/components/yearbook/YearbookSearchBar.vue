@@ -46,6 +46,23 @@ const emit = defineEmits<{
   'update:sortMode': [val: YearbookSortMode]
 }>()
 
+const searchSummary = computed(() => {
+  const hasQuery = props.modelValue.trim().length > 0
+  const hitRate =
+    props.totalCount > 0 ? Math.round((props.matchedCount / props.totalCount) * 100) : 0
+  const sortLabel =
+    props.sortMode === 'date-asc'
+      ? '最早优先'
+      : props.sortMode === 'photos-desc'
+        ? '照片最多'
+        : '最新优先'
+  return {
+    hasQuery,
+    hitRate,
+    sortLabel,
+  }
+})
+
 const showSyntaxHelp = ref(false)
 const showPresetsPanel = ref(false)
 const customPresetLabel = ref('')
@@ -730,6 +747,21 @@ const activeFilterPills = computed(() => {
       <span class="yb-sb-syntax-item"><code>"精确短语"</code> 完整短语匹配</span>
       <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('has:photo')">
         <code>month:08</code> 按月份 · <code>has:photo</code> 含图
+      </button>
+    </div>
+
+    <div class="yb-sb-summary-bar" role="status" aria-label="检索状态摘要">
+      <span class="yb-sb-summary-item">
+        {{ searchSummary.hasQuery ? `命中 ${matchedCount} / ${totalCount} 条（${searchSummary.hitRate}%）` : `全库共 ${totalCount} 条年鉴记录` }}
+      </span>
+      <span class="yb-sb-summary-item">排序：{{ searchSummary.sortLabel }}</span>
+      <button
+        v-if="searchSummary.hasQuery"
+        type="button"
+        class="yb-sb-clear"
+        @click="emit('update:modelValue', '')"
+      >
+        重置筛选
       </button>
     </div>
   </section>

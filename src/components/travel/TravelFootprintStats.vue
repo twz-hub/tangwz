@@ -118,6 +118,23 @@ function handleCityClick(city: string): void {
   emit('filter-city', next)
 }
 
+const rhythmSummary = computed(() => {
+  const totalTrips = stats.value.totalTrips
+  const completed = stats.value.completedTrips
+  const planned = Math.max(0, totalTrips - completed)
+  const citiesCount = stats.value.topCities.length
+  const tTrips = stats.value.authorBreakdown.tangwz.trips
+  const lTrips = stats.value.authorBreakdown.lixq.trips
+  const balancedRatio =
+    totalTrips > 0 ? Math.round((Math.min(tTrips, lTrips) / Math.max(1, totalTrips)) * 200) : 0
+  return {
+    planned,
+    citiesCount,
+    completionRate: completionRate.value,
+    balancedRatio: Math.min(100, balancedRatio),
+  }
+})
+
 function resetFilters(): void {
   selectedYear.value = 'all'
   selectedAuthor.value = 'all'
@@ -640,6 +657,33 @@ onBeforeUnmount(() => {
             <div class="tfs-v5-item">
               <span class="tfs-v5-label">游记关联率</span>
               <strong class="tfs-v5-val">{{ v7Insights.execution.journalLinkedRate }}%</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="tfs-panel tfs-v5-panel" aria-label="出行节奏与同行分布">
+          <div class="tfs-panel-head">
+            <h4 class="tfs-panel-title">出行节奏与同行分布</h4>
+            <span class="tfs-panel-hint">
+              {{ rhythmSummary.citiesCount > 0 ? `覆盖 ${rhythmSummary.citiesCount} 座热门城市` : '暂无城市分布' }}
+            </span>
+          </div>
+          <div class="tfs-v5-grid">
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">行程完成率</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.completionRate }}%</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">待出发计划</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.planned }} 次</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">双人均衡度</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.balancedRatio }}%</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">活跃城市数</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.citiesCount }} 座</strong>
             </div>
           </div>
         </section>

@@ -651,6 +651,12 @@ function importWorkshopPack(): void {
         <span>{{ stat.key }} ×{{ stat.count }}</span>
       </button>
     </div>
+
+    <div class="gb-sp-recent" role="status" aria-label="表情面板状态">
+      <span class="gb-sp-sub">
+        内置 {{ GUESTBOOK_STICKERS_V2.length }} 款 · 最近 {{ recentTokens.length }} 个 · 含表情率 {{ moodMatrix.stickerDensityPct }}%
+      </span>
+    </div>
   </div>
 </template>
 

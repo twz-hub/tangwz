@@ -644,6 +644,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <div class="hub-chip-row" role="status" aria-label="小组件状态摘要">
+      <span class="hub-mood-pill">
+        微状态胶囊 {{ coupleCapsules.length }} 条
+      </span>
+    </div>
   </section>
 </template>
 
