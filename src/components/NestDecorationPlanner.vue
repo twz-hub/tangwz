@@ -41,6 +41,9 @@ const comparison = computed(() => previewLayout.value
 const checklist = computed(() => previewLayout.value
   ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
   : null)
+const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
+const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
+const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
 const themeLabel = computed(() => decorationThemeLabel(props.theme))
 
 function clearPreview(): void {
@@ -126,10 +129,12 @@ function guardKeyboard(event: KeyboardEvent): void {
         </li>
       </ul>
       <p>采用布局只改变已摆放墙饰的位置，不会解锁或摆放已收起的墙饰。</p>
+      <p data-decoration-current-layout-summary>当前安全布局：{{ plan.layout.label }}；本次采用只会比较 {{ currentSummary.placed }} 件已摆放墙饰的位置，已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不自动摆放。</p>
     </details>
 
     <details class="current-summary" data-decoration-layout-catalog>
-      <summary>安全布局目录（只读）</summary>
+      <summary data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }} · 展开仅查看</summary>
+      <p>满足采用条件只表示候选符合清单；查看或计数不创建预演，也不会采用布局。</p>
       <ul aria-label="现有安全布局">
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
           <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
@@ -145,7 +150,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             </ul>
           </details>
           <details class="current-summary" :data-decoration-layout-conditions="option.id">
-            <summary>{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 已满足 {{ option.conditions.filter(condition => condition.met).length }}/{{ option.conditions.length }} 项条件 · 查看采用条件（只读）</summary>
+            <summary>{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 已满足 {{ option.conditions.filter(condition => condition.met).length }}/{{ option.conditions.length }} 项条件 · {{ option.current ? '当前布局无需采用' : option.conditions.every(condition => condition.met) ? '采用条件已满足' : `仍需满足 ${option.conditions.filter(condition => !condition.met).length} 项` }} · 查看采用条件（只读）</summary>
             <ul :aria-label="`${option.label}的采用条件`">
               <li v-for="condition in option.conditions" :key="condition.id" :data-layout-condition="condition.id">
                 <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span><span>{{ condition.label }}</span>
@@ -191,7 +196,11 @@ function guardKeyboard(event: KeyboardEvent): void {
     </section>
     <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
     <p v-if="checklist" class="adoption" role="status">
-      {{ checklist.commitId ? '条件满足；点击下方按钮才会采用此布局。' : '当前不满足采用条件；预演不会改变布局。' }}
+      <template v-if="previewLayout === selectedLayout">这是当前布局，无需重复采用。</template>
+      <template v-else-if="checklist.commitId">
+        {{ checklist.changedCount ? '条件满足' : '墙饰位置不变，但布局尚未切换' }}；点击下方按钮才会采用此布局。
+      </template>
+      <template v-else>当前不满足采用条件；预演不会改变布局。</template>
     </p>
     <div class="preview-actions">
       <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"

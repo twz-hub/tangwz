@@ -6,6 +6,54 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十一块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [x] 成长十八期在下一阶段标题显示尚未体验的条件名称。覆盖 32 种访问快照、损坏输入、场景暂停和全部完成状态。
+- [x] 天气十六期在插画目录标题显示预演受限的具体原因。新增禁用与后台同时生效、逐项解除且不恢复旧预演的回归。
+- [x] 装饰十六期将安全布局概览移到原生目录标题，验证展开后计数只出现一次，查看不触发预演或采用。
+- [x] 组件回归 100/100，含相邻集成回归 162/162，失败、取消和跳过均为 0。日志在 `output/nest-fortyfirst-performance/` 下的 `focused-initial.log` 与 `focused-final.log`。
+- [x] 完整 `npm run check` 退出码 0。Node 1113/1113，失败、取消和跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。首包和 12 条路由均符合既有预算。Nest 静态依赖闭包 gzip JS/CSS 为 324,976/19,785 B，上限为 375,000/20,000 B。详见同目录 `check-final.log` 和 `summary-final.json`。
+- 相邻日记测试出现 3 条 Vue `date` 属性类型警告，构建出现 2 条本机 `%VITE_API_BASE%` 未设置提示。本块未使用子代理。Ego 不可用，浏览器、六机位视觉和真机待验。未部署或操作生产环境。
+
+### 第四十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动十八期：原生收起目录标题直接显示 `getCatInteractionRequestGuide(...).canRequest` 派生的可请求种类数；固定场景回执单独列示，仍明确不代表本次请求完成。IME/停用状态由相同资格模型动态反映，可信请求与 session/generation/revision 守卫不变。
+- [x] 节日十六期：折叠目录标题同时显示父级当前主题及当前之外的两项现有候选；来源为既有 `roomFestivalCatalogComparison`，不选择、预览或应用主题，不按日历推荐。
+- [x] 成就十六期：现有 polite 可见列表计数明确带上当前分类，并以 atomic 状态播报；已获得/建议数仍直接对应实际筛选列表，空列表和分类切换不变。
+- [x] 三线及相邻定向回归 132/132，失败/取消/跳过 0；日志 `output/nest-fortieth-performance/focused-initial.log`。最终文档树完整 `npm run check` 退出 0：Node 1112/1112，Worker/Functions/Vue 类型、生产构建、92 项资源引用（49 个文件、缺失/孤儿 0）和 12 条路由及首包性能预算全部通过；本机未设置 `%VITE_API_BASE%` 的既有提示保留。最终日志 `check-final.log`，预算 `measuredAt=2026-12-13T06:33:06.747Z`。推文档前首轮全量通过，独立保存在 `check-before-docs.log`。
+- 性能估算：最终树首包 gzip JS/CSS 67,202/9,041 B，Nest 闭包 JS/CSS 324,956/19,786 B（限额 375,000/20,000 B），Nest 单包 50,423 B，Three 155,078 B。Node gzip 非线上传输/GPU/FPS；无父提交产物基线，不作变化归因。
+- 由协调者直接实现，未启动子代理或额外审查。canonical 模型、三组件 scoped CSS、父级 setter、可信确认和真实完成规则不变；无新进度/schema/存储/网络/scene 资源/路由或预算放宽。Ego 不可用，浏览器/设备验收待办；未部署或操作 Worker/D1/生产/Cloudflare，受保护待办和其他红线未动。
+
+### 第三十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长十七期按 `milestones` 中已体验的阶段数显示本次概览，与去重的体验条件数分开。体验顺序不限，玩耍仍任选一种。
+- [x] 天气十五期在目录收起时也能看到当前插画、不同候选数和其中可预演的数量。无效模式显示未知和零候选，选择后仍需另一次可信点击确认。
+- [x] 装饰十五期在只读目录内显示当前安全布局和满足采用条件的候选比例。当前布局不计入候选，零移动不影响资格，查看不预演或采用。
+- [x] 成长文案调整后一处挂载断言未同步，聚焦 160/161。修正后成长 46/46，随后中断的合并轮不计通过。恢复后完整聚焦 161/161，失败、取消、跳过均为 0。证据见 `output/nest-thirtyninth-performance/focused-final.log`。
+- [x] `npm run check` 通过，Node 1112/1112，失败、取消、跳过均为 0。Worker、Functions 和 Vue 类型检查、生产构建、资源检查（49 个文件、92 项引用、缺失或孤儿 0）及原性能预算全部通过。构建提示本机未设置 `%VITE_API_BASE%`。Nest 闭包 gzip JS/CSS 为 324,971/19,789 B，限额 375,000/20,000 B。日志见 `output/nest-thirtyninth-performance/check-final.log`。
+- 本块含中断前共 2 个实现子代理，未追加审查或嵌套委派。Ego 不可用，浏览器、六机位和实体设备待验。未部署或操作生产，受保护待办保持原样。
+
+### 第三十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十七期：既有目录内复用canonical canRequest与固定回执显示当前可请求种类数，回执不代表本次请求完成；原可信点击/session/generation/真实revision守卫不变，canonical模型未改。代理聚焦含相邻41/41通过；协调者改用canonical布尔资格计数替代显示文案比较，已纳入下列最终132/132聚焦及1110/1110全量验收。
+- [x] 节日十五期：原应用清单summary复用canonical效果清单显示收起/展示/保持类别数，仍需独立可信确认；不把类别数当Mesh数或物件数。
+- [x] 成就十五期：显示当前过滤列表实际条数，复用既有visibleEarnedBadges/visibleGoals，不增加进度或事件；双视图/分类/空态/损坏输入与实际卡片数一致，聚焦21/21通过。
+- [x] 最终三线与相邻合并132/132、0失败/取消/跳过，包含互动canonical布尔资格与成就动态计数补充断言；日志 `output/nest-thirtyeighth-performance/focused-final.log`。此前节日/成就合并67/67、父级相邻28/28亦通过，证据分别为 `achievement-festival-final.log`、`adjacent-final.log`。
+- [x] 最终主工作树唯一一轮 `npm run check` 退出0：Node1110/1110、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有预算通过，仅本机 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyeighth-performance/check-final.log`。Nest闭包gzip JS/CSS324,581/19,788 B，预算375,000/20,000 B；首包67,194/9,041 B，Nest chunk50,054 B，Three155,078 B。未重建精确parent产物不作差值归因，本地gzip非线上/GPU/FPS。
+- 验收边界：严格2个实现代理（互动、节日），成就协调者直接完成，无嵌套或额外审查。CSS、规范模型、父级setter/真实完成规则和预算不改，无新进度/schema/存储/网络/scene资源/路由。Ego不可用，浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿及两条受保护TODO不动。仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS停止等评审。
+
+### 第三十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十六期：本次体验标题复用canonical去重条件显示已体验/总数；逗猫棒、毛线球与真实翻牌胜局仍任选一种，仅算一项玩耍。
+- [x] 天气十四期：原折叠目录标题显示父级当前插画与面板可否预演，展开仅阅读；无效模式安全降级，请求不冒充父级接受，原可信二次确认不变。
+- [x] 装饰十四期：真实预演采用提示区分当前布局无需重复采用与零墙饰移动但候选尚未切换；沿用原白名单/父级setter，预演和查看不发出操作。
+- [x] 合并三线及相邻回归159/159，0失败/取消/跳过；装饰加强断言后再跑14/14。成长44/44、天气73/73、装饰14/14、父级集成28/28；日志 `output/nest-thirtyseventh-performance/focused-final.log`、`decoration-final.log`。天气代理首次构建超时不计通过，随后该工作树构建退出0；最终主工作树全量验收另行记录。
+- [x] 最终主工作树 `npm run check` 退出0：Node1109/1109、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。本机仅 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyseventh-performance/check-final.log`。Nest闭包gzip JS/CSS 324,409/19,789 B，预算375,000/20,000 B；首包67,201/9,041 B，Nest chunk49,871 B，Three155,078 B。未重建精确parent产物，不作性能差值归因；gzip非线上传输/GPU/FPS指标。
+- 验收边界：严格2实现子代理（成长、天气），装饰协调者直接实现，无嵌套或额外审查；三组件CSS、规范模型、父级setter/真实完成规则及既有预算不改，无新进度/schema/存储/网络/scene资源/路由。本机无 `ego-browser`，Ego/浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿与两条受保护TODO不动。所有仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十六块 Nest（2026-12-13，本地验收进行中）
+- [x] 猫互动十六期：所选互动卡既有原生details标题补明展开只读、不请求互动；请求、场景接受与真实revision完成边界不变。
+- [x] 节日十四期：原应用清单summary区分有效预演可确认/当前无可确认预演；仍需可信独立二次点击及原setter。
+- [x] 成就十四期：视图说明已获列表不代表本次探访，待完成建议只根据本机记录生成且非强制、不自动记账；canonical模型与六选四语义不变。
+- [x] 三线聚焦与父级集成131/131，0失败/取消/跳过；证据以当前会话完成报告和 `output/nest-thirtysixth-performance/` 为准。最多2代理为两项实现代理，成就协调者直接实现；未执行浏览器验收。
+- [x] 最终 `npm run check` 退出0：Node1106/1106、0失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest闭包gzip JS/CSS 324,275/19,788 B，预算375,000/20,000 B；gzip不代表线上传输/GPU/FPS。日志 `output/nest-thirtysixth-performance/check-final.log`。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。最多2子代理（互动、节日），成就由协调者直接实现；未委托审查。文档推前完成，本地全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第十四块 Nest（2026-12-12，本地验收）
 - [x] 猫互动四期：新增三张固定预写互动卡（摸猫/逗猫棒/毛线球），选择只展示说明，二次可信点击才请求现有场景动作；父级绑定本地面板 token、场景 generation 与 scene 引用，真实进度仍只由当前场景的真实互动 revision 记录。关闭、隐藏、停用、卸载和 IME 状态均清理/隔离，不增加完成、存储或网络行为。
 - [x] 节日二期：沿用无装饰/春日/冬日现有主题，新增固定灵感与纯文字预览；只有可信“应用主题”才调用既有父级 setter。取消、隐藏、禁用、状态变化和卸载清除预览；不新增节日日期判断、场景资源或效果。
@@ -81,6 +129,23 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 串行 `npm run check` 退出0：Node1023/1023、无失败/跳过/取消；Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0、既有性能预算均通过。仅本机 `%VITE_API_BASE%` 未设置提示，源哈希复核不变。日志 `output/nest-twentysecond-performance/check-final.log`。
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
+
+### 第三十五块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十五期：玩耍details标题复用canonical play条件，已体验时显示无需补玩，未体验时显示任选一种且不要求赢游戏；不新增阶段/进度或记录。
+- [x] 天气十三期：真实文字预演的既有application区域显示确认前条件计数、可信二次点击要求及失效预演边界；不表示场景接受或已应用，既有IME/hidden失效与父级setter不变。
+- [x] 装饰十三期：当前墙饰摘要补明当前安全布局及只比较已摆放墙饰；已收起和未解锁墙饰不自动摆放，仍由原模型与setter控制。
+- [x] 聚焦成长43/43、天气46/46、装饰14/14、父级集成28/28及合并131/131通过，0失败/取消/跳过；`git diff --check`通过。自定义renderer/模拟事件不代表浏览器或设备验收。
+- [x] 最终 `npm run check` 退出0：Node1103/1103、0失败/取消/跳过；Worker/Functions类型、Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest静态闭包gzip JS/CSS 324,128/19,789 B（预算375,000/20,000 B）；gzip非线上传输/GPU/FPS指标。日志 `output/nest-thirtyfifth-performance/check-final.log`；重启前中断轮次不计通过。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。流程偏差：限最多2子代理，实际启动2次实现代理及1次只读审查，超限；只读审查中断、不计通过，未再追加。文档推前完成，本地全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十五期：所选卡片摘要补明请求条件、选卡后可信点击请求路径及当前有效场景的新真实interaction revision确认边界；面板资格/请求/场景接受/完成不混淆。原session/generation与可信二步守卫不变。
+- [x] 节日十三期：原只读application checklist摘要将非确认前置条件计数与另需可信点击确认分开，明确不代表已应用；仍复用原checklist与父级应用路径。
+- [x] 成就十三期：以canonical visitorAchievementCategorySummary派生两类已获徽章计数，明确分类完成不等于全部徽章完成；六选四探访者与六物件徽章规则分别保持。
+- [x] 聚焦互动/节日guide与组件/成就四套测试100/100；`git diff --check`通过。只读摘要无副作用，测试验证分类过滤切换、原地进度更新、无状态写入，以及节日可信确认仍独立。
+- [x] 最终完整`npm run check`退出0：Node1102/1102、0失败/取消/跳过；Worker/Functions/Vue类型、生产构建、57项资源完整性与现有性能预算通过。仅本机`%VITE_API_BASE%`未设置提示；报告`output/nest-thirtyfourth-performance/check-final.log`。Nest静态闭包gzip JS/CSS 323,977/19,788 B，低于375,000/20,000 B预算；本地gzip不代表线上传输/GPU/FPS。
+- [x] 流程偏差：最多3代理未遵守，实际启动5次代理执行；互动实现、节日首次未交付后替代实现、成就实现及独立审查。不再新增代理。首轮全量检查与其他工作树检查重叠并停下，不计通过；最终串行独占轮通过。无效并发日志保留在外部任务输出，最终证据为上述日志。
+- [ ] Ego/浏览器/实体设备待验；未改三组件CSS、规范模型、父级setter/真实完成规则，无新增进度/schema/存储/网络/scene资源/路由。未部署、未操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线保持不动。文档推前完成；全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
 
 ### 第三十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十四期：所选卡片原readiness旁增加只读“请求条件/回执关系”摘要，直接复用既有request guide的canRequest/blockers与receipt relation；面板资格不解释为场景接受或完成，可信二步、session/generation与真实interaction revision记账不变。

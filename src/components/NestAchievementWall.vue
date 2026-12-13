@@ -9,6 +9,9 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
+const objectSummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'objects'))
+const activitySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'activities'))
+const categoryLabel = computed(() => selectedCategory.value === 'all' ? '全部分类' : labelForCategory(selectedCategory.value))
 const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
@@ -18,6 +21,9 @@ const goals = computed(() => visitorAchievementGoals(props.state))
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
 const categories = [...new Set(badgeCatalog.map(badge => badge.category))]
 const visibleGoals = computed(() => selectedCategory.value === 'all' ? goals.value : visitorAchievementGoals(props.state, selectedCategory.value))
+const visibleCountLabel = computed(() => selectedView.value === 'earned'
+  ? `当前显示 ${visibleEarnedBadges.value.length} 枚已获得徽章`
+  : `当前显示 ${visibleGoals.value.length} 条待完成建议`)
 const noGoalsMessage = computed(() => !goals.value.length
   ? '当前没有待完成建议；本机徽章已全部获得。'
   : '当前分类没有待完成建议；该分类徽章已全部获得，其他分类仍有待完成建议。')
@@ -63,6 +69,9 @@ onBeforeUnmount(() => {
     </p>
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
+    <p class="local-note" aria-label="徽章分类进度总览">
+      分类进度：物件互动已获得 {{ objectSummary.earned }}/{{ objectSummary.total }} 枚，游戏与拍照已获得 {{ activitySummary.earned }}/{{ activitySummary.total }} 枚；分类完成不等于全部徽章完成。
+    </p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
       {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
     </p>
@@ -82,9 +91,13 @@ onBeforeUnmount(() => {
         @click="selectedCategory = category"
       >{{ labelForCategory(category) }}</button>
     </div>
+    <p class="local-note" data-achievement-view-boundary>
+      {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
+    </p>
+    <p class="local-note" aria-live="polite" aria-atomic="true" data-achievement-visible-count>{{ categoryLabel }} · {{ visibleCountLabel }}</p>
 
     <p class="local-note" aria-live="polite" aria-label="当前分类徽章摘要">
-      {{ selectedCategory === 'all' ? '全部分类' : labelForCategory(selectedCategory) }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
+      {{ categoryLabel }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
     </p>
     <p v-if="categorySummary.explorationSummary" class="local-note" aria-label="探索条件说明">{{ categorySummary.explorationSummary }}</p>
 

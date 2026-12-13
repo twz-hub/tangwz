@@ -33,9 +33,21 @@ const panelConditions = () => ({
     composing.value && '输入法组合中', documentHidden.value && '页面后台',
   ].filter(Boolean).join('、') || '面板不可用',
 })
+const catalogPanel = computed(panelConditions)
 const catalog = computed(() => offlineWeatherPreviewCatalog(
-  props.selected, panelConditions().available, panelConditions().unavailableReason,
+  props.selected, catalogPanel.value.available, catalogPanel.value.unavailableReason,
 ))
+const catalogOverview = computed(() => {
+  const value = catalog.value
+  const candidates = value?.options.filter(option => option.changed) ?? []
+  const eligible = candidates.filter(option => option.panelEligible).length
+  return {
+    current: value?.current.label ?? '未知插画模式',
+    changed: candidates.length,
+    eligible,
+    guidance: eligible ? '可选择其他插画预演' : `${catalogPanel.value.unavailableReason}，暂不可预演`,
+  }
+})
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && !documentHidden.value && (typeof document === 'undefined' || !document.hidden)
@@ -135,8 +147,14 @@ function guardKeyboard(event: KeyboardEvent): void {
     @compositionstart.stop="clearPreview(); composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
     <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
+    <p data-weather-catalog-count-summary>
+      当前：<span data-weather-catalog-current>{{ catalogOverview.current }}</span> ·
+      与当前不同的候选数：<span data-weather-catalog-changed-count>{{ catalogOverview.changed }}</span> ·
+      其中面板当前具备资格的候选数：<span data-weather-catalog-eligible-count>{{ catalogOverview.eligible }}</span>。
+      仅为目录资格计数，不创建预演、不确认或应用；真实申请仍须可信选择，再由另一次可信点击确认。
+    </p>
     <details data-weather-catalog>
-      <summary>选择前查看四种插画对照</summary>
+      <summary>选择前查看四种插画对照 · {{ catalog ? `当前：${catalogOverview.current} · ${catalogOverview.guidance}` : '当前模式无效' }}（展开仅阅读）</summary>
       <template v-if="catalog">
         <p>当前：{{ catalog.current.label }}。{{ catalog.current.description }}</p>
         <details v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"
@@ -167,6 +185,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>当前 → 拟议：{{ comparison()!.current.label }} → {{ comparison()!.proposed.label }}</p>
       <p>{{ comparison()!.proposed.description }}</p>
       <p>{{ comparison()!.changed ? '仅文字预演，尚未应用。确认后才请求切换现有插画。' : '模式未改变，无需应用。' }}</p>
+      <p v-if="application()" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? '仍需另一次可信点击“确认应用插画”才会向原父级请求切换。' : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
       <details v-if="application()" data-weather-application>
         <summary>查看应用条件与影响范围 · 已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项 · 影响 {{ application()!.effects.length }} 项（插画 {{ application()!.effects.filter(effect => effect.key === 'illustration').length }} · 其余 {{ application()!.effects.filter(effect => effect.key !== 'illustration').length }} 项保持不变）（摘要不代表场景已接受或已应用）</summary>
         <h4>应用条件</h4>

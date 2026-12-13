@@ -156,6 +156,7 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
     assert.equal(wall.findAll('li').length, 6)
     assert.equal(wall.findAll('h3').length, 6)
     assert.match(wall.text(), /只根据现有本机进度生成/)
+    assert.match(wall.text(), /当前显示 6 条待完成建议/)
     assert.doesNotMatch(wall.text(), /未获得/)
   } finally {
     wall.app.unmount()
@@ -194,6 +195,7 @@ test('wall derives earned monochrome cards only from existing achievement badges
     assert.equal(wall.findAll('li').length, badges(all()).filter(badge => badge.unlocked).length)
     assert.equal(wall.findAll('li').length, 6)
     assert.equal(wall.findAll('svg').length, 6)
+    assert.match(wall.text(), /当前显示 6 枚已获得徽章/)
     assert.ok(wall.findAll('svg').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.focusable === 'false' && svg.props.fill === 'currentColor'))
     assert.doesNotMatch(wall.text(), /未获得/)
     assert.match(wall.text(), /初次摸摸/)
@@ -639,6 +641,15 @@ test('filtered progress summary remains visible in both views, including empty a
           assert.equal(paragraphs[0].props['aria-live'], 'polite')
           assert.equal(wall.text(paragraphs[0]).trim(), `${category === 'all' ? '全部分类' : label}：共 ${summary.total} 枚，已获得 ${summary.earned} 枚，待完成 ${summary.pending} 枚。${summary.completionSummary}`)
           assert.equal(paragraphs[0].parent.type, 'section')
+          const count = wall.findAll('p').filter(node => Object.hasOwn(node.props, 'data-achievement-visible-count'))
+          assert.equal(count.length, 1)
+          assert.equal(count[0].props['aria-live'], 'polite')
+          assert.equal(count[0].props['aria-atomic'], 'true')
+          const categoryName = category === 'all' ? '全部分类' : label
+          const visible = view === '已获得' ? `${summary.earned} 枚已获得徽章` : `${summary.pending} 条待完成建议`
+          assert.equal(wall.text(count[0]), `${categoryName} · 当前显示 ${visible}`)
+          assert.equal(wall.findAll('li').length, view === '已获得' ? summary.earned : summary.pending)
+          assert.equal(count[0].props.onClick, undefined)
           const exploration = wall.findAll('p').filter(node => node.props['aria-label'] === '探索条件说明')
           assert.equal(exploration.length, summary.explorationSummary ? 1 : 0)
           if (exploration.length) assert.equal(wall.text(exploration[0]), summary.explorationSummary)
@@ -680,6 +691,8 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     wall.click('游戏与拍照')
     await vue.nextTick()
     assert.match(summaryText(), /游戏与拍照：共 3 枚，已获得 0 枚，待完成 3 枚/)
+    const visibleCount = () => wall.text(wall.findAll('p').find(node => Object.hasOwn(node.props, 'data-achievement-visible-count')))
+    assert.equal(visibleCount(), '游戏与拍照 · 当前显示 3 条待完成建议')
     state.memoryWon = true
     state.photoCaptured = true
     await vue.nextTick()
@@ -688,6 +701,7 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     await vue.nextTick()
     assert.match(summaryText(), /已获得 3 枚，待完成 0 枚。当前分类徽章已全部获得。分类完成不等于全部徽章完成/)
     assert.equal(wall.findAll('li').length, 0)
+    assert.equal(visibleCount(), '游戏与拍照 · 当前显示 0 条待完成建议')
     wall.available.value = false
     await vue.nextTick()
     assert.equal(pressed('游戏与拍照'), true)
@@ -771,5 +785,40 @@ test('component has no persistence, network, identity, date or scene-writing sur
   assert.equal((html.match(/class="condition-summary"/g) ?? []).length, 6)
   assert.match(html, /六种物件任选四种：已记录 6 种，门槛 4 种；还需 0 种。/)
   assert.match(html, /条件共 3 项，已记录 3 项；还需 0 项。/)
+  assert.match(html, /分类进度：物件互动已获得 3\/3 枚，游戏与拍照已获得 3\/3 枚/)
   assert.doesNotMatch(html, /data:image|private|secret|revision/)
+})
+
+test('category overview stays derived from canonical badges and preserves six-of-four exploration semantics', async () => {
+  const state = vue.reactive({ ...empty(), interactions: [...OBJECTS.slice(0, 4)], memoryWon: true })
+  const wall = mountWall(state, false)
+  const overviewText = () => wall.text(wall.findAll('p').find(node => node.props['aria-label'] === '徽章分类进度总览')).trim()
+  const initialText = '分类进度：物件互动已获得 2/3 枚，游戏与拍照已获得 1/3 枚；分类完成不等于全部徽章完成。'
+  try {
+    assert.equal(overviewText(), initialText)
+    assert.match(wall.text(wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)), /已获得列表仅供查看，不代表本次探访完成/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assert.match(wall.text(wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)), /待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账/)
+    assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
+    await vue.nextTick()
+    assert.match(wall.text(), /六种物件任选四种：已记录 4 种，门槛 4 种；还需 0 种/)
+    assert.match(wall.text(), /“小窝六景”另按其全部条件判断/)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(overviewText(), initialText)
+    assert.deepEqual(state, { ...empty(), interactions: OBJECTS.slice(0, 4), memoryWon: true })
+    state.interactions.push(OBJECTS[4])
+    await vue.nextTick()
+    assert.equal(overviewText(), initialText)
+    state.interactions.push(OBJECTS[5])
+    await vue.nextTick()
+    assert.equal(overviewText(), '分类进度：物件互动已获得 3/3 枚，游戏与拍照已获得 1/3 枚；分类完成不等于全部徽章完成。')
+    state.photoCaptured = true
+    await vue.nextTick()
+    assert.equal(overviewText(), '分类进度：物件互动已获得 3/3 枚，游戏与拍照已获得 3/3 枚；分类完成不等于全部徽章完成。')
+    assert.deepEqual(forbiddenCalls, [])
+  } finally {
+    wall.app.unmount()
+  }
 })

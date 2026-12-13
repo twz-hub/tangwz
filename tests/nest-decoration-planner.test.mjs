@@ -449,6 +449,14 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
     const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
+    const catalogSummary = catalogNode().children[0]
+    assert.deepEqual(allNodes().filter(value => 'data-decoration-layout-catalog-summary' in value.props), [catalogSummary])
+    assert.equal(nodeText(catalogNode()).match(/采用条件满足 \d+\/\d+ 个候选/g)?.length, 1, 'no duplicate count after expansion')
+    const alternatives = expected.filter(option => !option.current)
+    const eligible = alternatives.filter(option => option.commitId !== null).length
+    assert.equal(catalogSummary.text,
+      `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认） · 展开仅查看`)
+    assert.equal(catalogSummary.props.onClick, undefined, 'the count is read-only')
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
@@ -496,8 +504,15 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
         : expected[index].commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足'
       readinessSeen.add(readiness)
       const satisfiedConditions = expected[index].conditions.filter(condition => condition.met).length
-      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 已满足 ${satisfiedConditions}/${expected[index].conditions.length} 项条件 · 查看采用条件（只读）`)
+      const remainingConditions = expected[index].conditions.length - satisfiedConditions
+      const remainingSummary = expected[index].current ? '当前布局无需采用'
+        : expected[index].conditions.every(condition => condition.met) ? '采用条件已满足'
+          : `仍需满足 ${remainingConditions} 项`
+      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 已满足 ${satisfiedConditions}/${expected[index].conditions.length} 项条件 · ${remainingSummary} · 查看采用条件（只读）`)
       assert.doesNotMatch(conditionsDetail.children[0].text, /已经采用|场景已接受|已完成/)
+      if (expected[index].current) assert.match(conditionsDetail.children[0].text, /当前布局无需采用/)
+      else if (expected[index].conditions.every(condition => condition.met)) assert.match(conditionsDetail.children[0].text, /采用条件已满足/)
+      else assert.match(conditionsDetail.children[0].text, new RegExp(`仍需满足 ${remainingConditions} 项`))
       assert.equal(conditionsDetail.props.onKeydown, undefined)
       assert.equal(conditionsDetail.props.onKeyup, undefined)
       assert.equal(conditionsDetail.children[0].props.onClick, undefined)
@@ -567,6 +582,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   assert.ok(summary, 'current inventory is available before any preview is selected')
   assert.equal(summary.props.open, undefined, 'the detailed catalog is compact by default')
   assert.match(summary.children[0].text, /共 3 件 · 已摆放 1 · 已收起 1 · 未解锁 1/)
+  assert.match(textContent(), /当前安全布局：原来位置；本次采用只会比较 1 件已摆放墙饰的位置，已收起 1 件、未解锁 1 件均不自动摆放。/)
   assert.equal(allNodes().filter(value => value.props['data-current-decoration']).length, 3)
   assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)
@@ -607,6 +623,19 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   state.selected = []
   await vue.nextTick()
   await viewCatalog()
+  const zeroMovePreview = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'airy')
+  zeroMovePreview.props.onClick(click())
+  await vue.nextTick()
+  const adoptionText = () => nodeText(allNodes().find(value => value.props.class === 'adoption'))
+  assert.match(adoptionText(), /墙饰位置不变，但布局尚未切换；点击下方按钮才会采用此布局/)
+  assert.equal(applyButton().props.disabled, false, 'zero movement does not block adopting another safe layout')
+  assert.deepEqual(events, [], 'the zero-movement message does not adopt the layout')
+  const currentLayoutPreview = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'compact')
+  currentLayoutPreview.props.onClick(click())
+  await vue.nextTick()
+  assert.equal(adoptionText(), '这是当前布局，无需重复采用。')
+  assert.equal(applyButton().props.disabled, true, 'the current layout still cannot be adopted again')
+  assert.deepEqual(events, [], 'reading current-layout guidance does not emit an action')
   state.interactions.push(...growth.ROOM_GROWTH_INTERACTIONS)
   state.selected.push('wall-sprig')
   await vue.nextTick()

@@ -492,7 +492,7 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(completeHtml, /data-cat-growth-play="wand"[^>]*>逗猫棒 · 本次已发生/)
   assert.match(completeHtml, /data-cat-growth-play="yarn"[^>]*>毛线球 · 本次已发生/)
   assert.match(completeHtml, /data-cat-growth-play="memory"[^>]*>完整翻牌胜局 · 本次已发生/)
-  assert.match(completeHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
+  assert.match(completeHtml, /<details class="play-details"><summary>玩耍方式与记录 · 本次已体验，无需补玩<\/summary>/)
   assert.match(completeHtml, /毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。/)
   assert.match(completeHtml, /安心相伴体验条件/)
   assert.match(completeHtml, /摸摸麦麦 · 已完成/)
@@ -509,11 +509,45 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   for (const kind of ['wand', 'yarn', 'memory']) assert.match(previewHtml, new RegExp(`data-cat-growth-play="${kind}"[^>]*>.*本次未发生`))
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
   assert.match(previewHtml, /不要求赢游戏/)
-  assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
+  assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
   assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
+})
+
+test('visit summary heading shows the canonical unique-condition count without inventing play requirements', async () => {
+  for (const [state, expected] of [
+    [fresh(), '本次体验 · 已体验 0/3 项'],
+    [{ ...fresh(), care: ['cat'] }, '本次体验 · 已体验 1/3 项'],
+    [{ ...fresh(), care: ['cat', 'wand', 'yarn'], memoryWon: true }, '本次体验 · 已体验 2/3 项'],
+    [{ ...fresh(), care: ['cat', 'feed'], memoryWon: true }, '本次体验 · 已体验 3/3 项'],
+    [null, '本次体验 · 已体验 0/3 项'],
+  ]) {
+    const before = JSON.stringify(state)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    assert.match(html, new RegExp(`<h4>${expected}</h4>`))
+    const canonical = growth.catGrowthVisitSummary(state)
+    assert.equal(canonical.conditions.filter(condition => condition.completed).length,
+      Number(expected.match(/已体验 (\d)\/3/)?.[1]))
+    assert.equal(JSON.stringify(state), before, 'count is a read-only projection of the canonical summary')
+  }
+})
+
+test('play disclosure summary reflects the canonical optional play condition', async () => {
+  for (const [state, expected] of [
+    [fresh(), '任选一种，不要求赢游戏'],
+    [{ ...fresh(), care: ['wand'] }, '本次已体验，无需补玩'],
+    [{ ...fresh(), care: ['yarn'] }, '本次已体验，无需补玩'],
+    [{ ...fresh(), memoryWon: true }, '本次已体验，无需补玩'],
+  ]) {
+    const before = JSON.stringify(state)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    assert.match(html, new RegExp(`<summary>玩耍方式与记录 · ${expected}</summary>`))
+    assert.match(html, /毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。/)
+    assert.match(html, /仅本次页面访问保留/)
+    assert.equal(JSON.stringify(state), before, 'read-only summary does not mutate canonical visit state')
+  }
 })
 
 test('rendered next-stage details show only missing conditions or an honest done message', async () => {
@@ -530,7 +564,7 @@ test('rendered next-stage details show only missing conditions or an honest done
     assert.deepEqual([...guide.matchAll(/data-cat-growth-missing="([^"]+)"/g)].map(match => match[1]), missing)
     if (stage) {
       const canonical = growth.catGrowthNextStageGuide(state).stage
-      assert.match(guide, new RegExp(`<summary>下一阶段：${stage} · 已满足 ${canonical.satisfiedConditions.length}/${canonical.conditions.length} 项条件（恢复场景后可继续）</summary>`))
+      assert.match(guide, new RegExp(`<summary>下一阶段：${stage} · 已满足 ${canonical.satisfiedConditions.length}/${canonical.conditions.length} 项条件 · 还可体验：${canonical.missingConditions.map(item => item.label).join('、')}（恢复场景后可继续）</summary>`))
       assert.match(guide, /这里只提供指引，不会记录完成/)
     } else {
       assert.match(guide, /<summary>本次阶段已全部体验<\/summary>/)
@@ -1013,7 +1047,7 @@ test('mounted next-stage summary keeps the title and canonical remaining count a
         const guide = guides[0], summary = guide.children.find(target => target.type === 'summary')
         assert.equal(guide.type, 'details')
         assert.equal(text(summary), expected.stage
-          ? `下一阶段：${expected.stage.title} · 已满足 ${expected.stage.satisfiedConditions.length}/${expected.stage.conditions.length} 项条件${active ? '' : '（恢复场景后可继续）'}`
+          ? `下一阶段：${expected.stage.title} · 已满足 ${expected.stage.satisfiedConditions.length}/${expected.stage.conditions.length} 项条件 · 还可体验：${expected.missingConditions.map(item => item.label).join('、')}${active ? '' : '（恢复场景后可继续）'}`
           : '本次阶段已全部体验')
         if (!expected.stage) {
           assert.match(text(guide), /没有待补条件.*无需重复互动或补玩游戏/)
@@ -1057,26 +1091,26 @@ test('mounted next-stage summary restores inactive guidance and resets only with
   app.mount(root)
   try {
     assert.equal(guide().props.open, undefined, 'summary starts compact, with no new disclosure state')
-    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件 · 还可体验：一起玩')
     const paused = visit.getState()
     props.active = false
     await vue.nextTick()
-    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件（恢复场景后可继续）')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件 · 还可体验：一起玩（恢复场景后可继续）')
     for (const open of [true, false]) {
       guide().props.open = open
       await vue.nextTick()
       assert.equal(visit.getState(), paused)
-      assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件（恢复场景后可继续）')
+      assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件 · 还可体验：一起玩（恢复场景后可继续）')
     }
     props.active = true
     await vue.nextTick()
-    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件 · 还可体验：一起玩')
     assert.equal(visit.getState(), paused, 'resuming is guidance only, not care')
     assert.equal(stale(completed('feed', 9)), false, 'browsing cannot restore an obsolete scene')
     accept(completed('yarn', 1))
     props.state = visit.getState()
     await vue.nextTick()
-    assertSummary('下一阶段：安心相伴 · 已满足 2/3 项条件')
+    assertSummary('下一阶段：安心相伴 · 已满足 2/3 项条件 · 还可体验：喂食')
     assert.equal(visit.getState().memoryWon, false, 'a toy remains sufficient play without a game')
     accept(completed('feed', 2))
     props.state = visit.getState()
@@ -1091,14 +1125,14 @@ test('mounted next-stage summary restores inactive guidance and resets only with
     visit.dispose()
     props.state = visit.getState()
     await vue.nextTick()
-    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件（恢复场景后可继续）')
+    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件 · 还可体验：摸摸麦麦（恢复场景后可继续）')
     assert.deepEqual(visit.getState(), fresh())
     assert.equal(accept(completed('cat', 3)), false, 'reset cannot revive the disposed visit')
     const nextVisit = growth.createCatGrowthVisit(), nextSnapshot = nextVisit.getState()
     props.state = nextSnapshot
     props.active = true
     await vue.nextTick()
-    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件')
+    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件 · 还可体验：摸摸麦麦')
     assert.equal(nextVisit.getState(), nextSnapshot, 'a new parent visit is not advanced by the view')
   } finally {
     app.unmount()
@@ -1115,11 +1149,11 @@ test('mounted next-stage satisfied counts cover canonical stages, invalid state,
   const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
   const summary = () => text(guide().children.find(target => target.type === 'summary'))
   const cases = [
-    [fresh(), '下一阶段：初次靠近 · 已满足 0/1 项条件'],
-    [{ ...fresh(), care: ['cat'] }, '下一阶段：一起玩过 · 已满足 1/2 项条件'],
-    [{ ...fresh(), care: ['cat', 'yarn'] }, '下一阶段：安心相伴 · 已满足 2/3 项条件'],
+    [fresh(), '下一阶段：初次靠近 · 已满足 0/1 项条件 · 还可体验：摸摸麦麦'],
+    [{ ...fresh(), care: ['cat'] }, '下一阶段：一起玩过 · 已满足 1/2 项条件 · 还可体验：一起玩'],
+    [{ ...fresh(), care: ['cat', 'yarn'] }, '下一阶段：安心相伴 · 已满足 2/3 项条件 · 还可体验：喂食'],
     [{ ...fresh(), care: ['cat', 'feed', 'wand'] }, '本次阶段已全部体验'],
-    [null, '下一阶段：初次靠近 · 已满足 0/1 项条件'],
+    [null, '下一阶段：初次靠近 · 已满足 0/1 项条件 · 还可体验：摸摸麦麦'],
   ]
   app.mount(root)
   try {
@@ -1143,7 +1177,7 @@ test('mounted next-stage satisfied counts cover canonical stages, invalid state,
     const optionalPlay = Object.freeze({ version: 1, care: Object.freeze(['cat', 'wand', 'yarn']), memoryWon: true })
     props.state = optionalPlay
     await vue.nextTick()
-    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件', 'all play alternatives still satisfy one canonical play condition')
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件 · 还可体验：喂食', 'all play alternatives still satisfy one canonical play condition')
     const optionalGuide = growth.catGrowthNextStageGuide(optionalPlay)
     assert.deepEqual(optionalGuide.stage.satisfiedConditions.map(item => item.id), ['pet', 'play'])
     assert.equal(optionalGuide.stage.conditions.length, 3)
@@ -1151,14 +1185,101 @@ test('mounted next-stage satisfied counts cover canonical stages, invalid state,
     const paused = JSON.stringify(optionalPlay)
     props.active = false
     await vue.nextTick()
-    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件（恢复场景后可继续）')
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件 · 还可体验：喂食（恢复场景后可继续）')
     guide().props.open = true
     await vue.nextTick()
     assert.equal(JSON.stringify(optionalPlay), paused)
     props.active = true
     await vue.nextTick()
-    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件')
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件 · 还可体验：喂食')
     assert.equal(JSON.stringify(optionalPlay), paused, 'inactive/recovery guidance never changes progress')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('stage overview counts only canonical unlocked milestones and fails closed on invalid snapshots', async () => {
+  const cases = [
+    [fresh(), 0],
+    [{ ...fresh(), care: ['cat'] }, 1],
+    [{ ...fresh(), care: ['cat', 'feed', 'yarn'] }, 3],
+    [null, 0],
+    [{ ...fresh(), version: 2, care: ['cat'] }, 0],
+    [{ ...fresh(), care: ['cat', 'cat'] }, 0],
+    [{ ...fresh(), care: ['cat', 'visitor'] }, 0],
+    [{ ...fresh(), care: ['cat'], memoryWon: 1 }, 0],
+    [{ ...fresh(), care: ['cat', , 'feed'] }, 0],
+  ]
+  for (const [state, expected] of cases) {
+    const before = JSON.stringify(state)
+    const milestones = growth.catGrowthMilestones(state)
+    assert.equal(milestones.filter(item => item.unlocked).length, expected)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    const overview = html.match(/<p data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
+    assert.equal(overview, `本次阶段概览：已体验 ${expected}/${milestones.length} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+    assert.equal(milestones.length, 3)
+    assert.equal(JSON.stringify(state), before, 'overview is a read-only projection of the canonical milestones')
+  }
+})
+
+test('mounted stage overview follows parent snapshots and active guidance without emitting or recording progress', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const overview = () => all(root).find(target => 'data-cat-growth-stage-overview' in target.props)
+  const remaining = id => all(root).find(target => target.props['data-cat-growth-remaining'] === id)
+  const assertReadOnly = () => {
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+    assert.ok(!app._instance.subTree.component.emitted)
+  }
+  const assertOverview = count => assert.equal(text(overview()),
+    `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+  app.mount(root)
+  try {
+    assertOverview(0)
+    assert.equal(all(root).filter(target => 'data-cat-growth-milestone' in target.props).length, 3)
+    assertReadOnly()
+
+    const partial = { ...fresh(), care: ['cat'] }
+    props.state = partial
+    await vue.nextTick()
+    assertOverview(1)
+    assert.match(text(all(root).find(target => target.type === 'h4')), /本次体验 · 已体验 1\/3 项/, 'existing unique-condition count stays unchanged')
+    assert.match(text(remaining('playmate')), /还可体验 1 项：一起玩/)
+    const partialSnapshot = JSON.stringify(partial)
+    props.active = false
+    await vue.nextTick()
+    assertOverview(1)
+    assert.match(text(remaining('playmate')), /恢复场景后还可体验 1 项：一起玩/)
+    assert.equal(JSON.stringify(partial), partialSnapshot, 'inactive recovery guidance does not change the snapshot')
+    assertReadOnly()
+    const comparison = all(root).find(target => target.props['data-cat-growth-comparison'] === 'playmate')
+    comparison.props.open = true
+    await vue.nextTick()
+    comparison.props.open = false
+    await vue.nextTick()
+    assertOverview(1)
+    assert.equal(JSON.stringify(partial), partialSnapshot, 'browsing the existing disclosure is read-only')
+    assertReadOnly()
+
+    props.state = null
+    props.active = true
+    await vue.nextTick()
+    assertOverview(0)
+    const complete = { ...fresh(), care: ['cat', 'feed', 'yarn'] }
+    props.state = complete
+    await vue.nextTick()
+    assertOverview(3)
+    assert.match(text(all(root).find(target => target.props['data-cat-growth-next'] !== undefined)), /本次阶段已全部体验/)
+    const completeSnapshot = JSON.stringify(complete)
+    props.active = false
+    await vue.nextTick()
+    assertOverview(3)
+    assert.equal(JSON.stringify(complete), completeSnapshot)
+    assertReadOnly()
   } finally {
     app.unmount()
   }

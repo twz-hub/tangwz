@@ -127,7 +127,7 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   const label = guide.canRequest
     ? '本面板可请求 · 不代表场景接受或完成'
     : '本面板暂不可请求 · 查看原因'
-  assert.equal(summary.text, `${guide.label} · ${label} · 请求步骤与确认边界`)
+  assert.equal(summary.text, `${guide.label} · ${label} · 请求步骤与确认边界 · 展开仅阅读，不会请求互动`)
   assert.equal(details.children[0], summary)
   assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
   assert.equal(summary.children.some(node => node.type === 'button'), false)
@@ -138,9 +138,13 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')).text, guide.readiness)
   const compact = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-receipt-summary'))
   const condition = guide.canRequest ? '本面板无阻塞项' : `本面板有 ${guide.blockers.length} 项阻塞`
-  assert.equal(compact.text, `请求条件：${condition}；回执关系：${cards.getCatInteractionReceiptRelation(action, c.props.receipt)}`)
+  const relation = cards.getCatInteractionReceiptRelation(action, c.props.receipt)
+  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
   assert.match(compact.text, /回执关系：/)
+  assert.match(compact.text, /请求路径：选卡后可信点击/)
+  assert.match(compact.text, /当前有效场景新的真实互动 revision/)
   assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
+  assert.ok(!Object.keys(compact.props).some(key => key.startsWith('on')), 'request path is read-only explanatory content')
   const ordered = details.children.find(node => node.type === 'ol')
   assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), guide.steps)
   assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation')).text,
@@ -373,7 +377,12 @@ test('rendered comparison catalog precedes selection and lists all fixed cards i
   assert.equal(details.type, 'details')
   assert.ok(!details.props.open)
   assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
-  assert.equal(details.children.find(node => node.type === 'summary').text, '三种互动 · 选择前对照')
+  const summary = details.children.find(node => node.type === 'summary')
+  assert.ok(Object.hasOwn(summary.props, 'data-cat-interaction-count-summary'))
+  assert.equal(summary.text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  const receipt = details.children.find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
+  assert.equal(receipt.text, '场景已确认：逗猫棒互动。（不代表本次请求完成）')
+  assert.equal(c.all(details).filter(node => node.text?.includes('本面板允许请求 3 / 3 种')).length, 1)
   assert.ok(c.all().indexOf(details) < c.all().indexOf(c.choices()[0]))
   const entries = c.all(details).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
@@ -393,10 +402,17 @@ test('comparison receipt relations react to parent receipts before any selection
   const c = panel()
   t.after(() => c.app.unmount())
   const entries = () => c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
+  const summary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
+  const receiptSummary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
   const invalid = '<script>untrusted-receipt</script>'
-  for (const receipt of ['pet', 'wand', 'yarn', null, invalid, { id: 'pet' }]) {
+  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）')
+  for (const [receipt, expected] of [['pet', '场景已确认：摸摸麦麦。'], ['wand', '场景已确认：逗猫棒互动。'],
+    ['yarn', '场景已确认：毛线球互动。'], [null, '暂无场景回执'], [invalid, '暂无场景回执'], [{ id: 'pet' }, '暂无场景回执']]) {
     c.props.receipt = receipt
     await vue.nextTick()
+    assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+    assert.equal(receiptSummary().text, `${expected}（不代表本次请求完成）`)
     for (const entry of entries()) {
       const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
       assert.equal(relation.text, cards.getCatInteractionReceiptRelation(entry.props['data-cat-interaction-catalog-entry'], receipt))
@@ -408,6 +424,9 @@ test('comparison receipt relations react to parent receipts before any selection
   c.props.receipt = 'pet'
   c.props.disabled = true
   await vue.nextTick()
+  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 0 / 3 种')
+  assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）',
+    'an ineligible panel cannot expose prior receipt in its compact comparison summary')
   for (const entry of entries()) {
     const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
     assert.equal(relation.text, cards.getCatInteractionReceiptRelation(entry.props['data-cat-interaction-catalog-entry'], null),
@@ -518,6 +537,10 @@ test('compact candidate summaries and disclosed details react to eligibility and
         c.props.receipt = receipt
         await vue.nextTick()
         const expected = cards.getCatInteractionCatalog(disabled ? null : receipt, { ...eligiblePanel, disabled, composing })
+        const requestableCount = expected.filter(entry => cards.getCatInteractionRequestGuide(entry.id, { ...eligiblePanel, disabled, composing })?.canRequest).length
+        assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary')).text,
+          `三种互动 · 选择前对照 · 本面板允许请求 ${requestableCount} / ${expected.length} 种`,
+          'collapsed summary reflects canonical eligibility, including IME and disabled states')
         for (const [index, details] of disclosures.entries()) {
           const entry = expected[index]
           assert.equal(c.all().find(node => node.props['data-cat-interaction-catalog-details'] === entry.id), details,
@@ -751,6 +774,37 @@ test('selected guide is a collapsed native disclosure with action-specific steps
   assert.match(c.text(), /同类/)
   assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
   assert.deepEqual(c.events, [])
+})
+
+test('selected disclosure clarification stays read-only for every card, receipt and IME eligibility state', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index)
+    const { details, summary } = assertSelectedGuideSummary(c, card.id)
+    for (const composing of [false, true, false]) {
+      c.section().props[composing ? 'onCompositionstart' : 'onCompositionend'](keyEvent(''))
+      await vue.nextTick()
+      for (const receipt of [null, 'pet', 'wand', 'yarn']) {
+        c.props.receipt = receipt
+        await vue.nextTick()
+        const current = assertSelectedGuideSummary(c, card.id, { ...eligiblePanel, composing })
+        assert.equal(current.summary, summary)
+        assert.equal(current.details, details)
+        assert.match(summary.text, /展开仅阅读，不会请求互动$/)
+        assert.equal(c.all(summary).length, 1, 'clarification adds no nested controls or disclosure')
+        for (const open of [true, false]) {
+          // Simulate browser-owned open state, not browser gesture acceptance.
+          details.props.open = open
+          await vue.nextTick()
+          assert.equal(c.choices()[index].props['aria-pressed'], true)
+          assert.equal(c.props.receipt, receipt, 'reading does not change the parent receipt')
+          assert.deepEqual(c.events, [], 'expansion, eligibility and receipt updates never request or confirm')
+          assert.deepEqual(c.sideEffectCalls, [])
+        }
+      }
+    }
+  }
 })
 
 test('selected summary tracks canonical eligibility through IME and recovery without altering steps or confirming receipts', async t => {

@@ -208,6 +208,27 @@ function assertCandidateLabel(component, row, model) {
   assert.equal(candidateLabel(component, row),
     `${model.label}${model.changed ? '' : '（当前）'} · ${model.changed ? '候选不同' : '无需切换'} · ${model.panelEligible ? '面板具备资格' : '面板暂无资格'} · 目录待满足 ${model.unmetConditions.length} 项`)
 }
+function assertCatalogOverview(component, selected, eligible, reason = '') {
+  const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+  const overview = component.find('data-weather-catalog-count-summary')
+  assert.ok(overview, 'count summary remains visible beside the collapsed directory')
+  assert.equal(component.find('data-weather-preview').children.indexOf(overview)
+    < component.find('data-weather-preview').children.indexOf(component.find('data-weather-catalog')), true)
+  assert.equal(component.text(component.find('data-weather-catalog-current')),
+    model?.current.label ?? '未知插画模式')
+  const candidates = model?.options.filter(option => option.changed) ?? []
+  assert.equal(component.text(component.find('data-weather-catalog-changed-count')), String(candidates.length))
+  assert.equal(component.text(component.find('data-weather-catalog-eligible-count')),
+    String(candidates.filter(option => option.panelEligible).length))
+  assert.match(component.text(overview), /仅为目录资格计数，不创建预演、不确认或应用/)
+  assert.match(component.text(overview), /真实申请仍须可信选择，再由另一次可信点击确认/)
+  assert.equal(overview.props.onClick, undefined)
+  assert.equal(overview.props.onKeydown, undefined)
+  assert.equal(component.find('data-weather-catalog').props.open, undefined)
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.deepEqual(component.events, [])
+}
 
 for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
   test(`${selected}: nested native candidate disclosures stay closed, reactive and read-only across panel states`, async t => {
@@ -287,6 +308,114 @@ for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
     assertRows(true)
   })
 }
+
+test('closed catalog summary derives current mode and preview eligibility without creating a preview', async t => {
+  const component = panel(t)
+  const assertSummary = (selected, eligible, reason = '') => {
+    const catalog = component.find('data-weather-catalog')
+    const summary = catalog.children.find(child => child.type === 'summary')
+    const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+    assertCatalogOverview(component, selected, eligible, reason)
+    assert.equal(component.text(summary), `选择前查看四种插画对照 · 当前：${model.current.label} · ${model.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : `${reason}，暂不可预演`}（展开仅阅读）`)
+    assert.ok(disclosedText(catalog).includes(component.text(summary)), 'context is readable while the catalog is closed')
+    assert.equal(catalog.props.open, undefined)
+    assert.equal(catalog.props.onToggle, undefined)
+    assert.equal(summary.props.onClick, undefined)
+    assert.equal(summary.props.onKeydown, undefined)
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.equal(component.find('data-weather-confirmation-summary'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+    component.update({ selected })
+    await flush()
+    assertSummary(selected, true)
+    component.update({ disabled: true })
+    await flush()
+    assertSummary(selected, false, '面板禁用')
+    component.update({ disabled: false })
+    await flush()
+    assertSummary(selected, true)
+  }
+  component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+  await flush()
+  assertSummary('snow', false, '输入法组合中')
+  component.find('data-weather-preview').props.onCompositionend({ stopPropagation() {} })
+  await flush()
+  assertSummary('snow', true)
+  component.hide()
+  await flush()
+  assertSummary('snow', false, '页面后台')
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  assertSummary('snow', true)
+  component.update({ visible: false })
+  await flush()
+  assert.equal(component.find('data-weather-catalog'), undefined)
+  component.update({ visible: true })
+  await flush()
+  assertSummary('snow', true)
+})
+
+test('closed catalog lists concurrent blockers and clears each reason without reviving the old preview', async t => {
+  const component = panel(t, { selected: 'rain' })
+  const summary = () => disclosedText(component.find('data-weather-catalog'))
+  component.preview('snow')
+  await flush()
+  assert.ok(component.find('data-weather-comparison'))
+  component.update({ disabled: true })
+  await flush()
+  component.hide()
+  await flush()
+  assert.match(summary(), /面板禁用、页面后台，暂不可预演/)
+  component.update({ disabled: false })
+  await flush()
+  assert.match(summary(), /页面后台，暂不可预演/)
+  assert.doesNotMatch(summary(), /面板禁用/)
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  assert.match(summary(), /可选择其他插画预演/)
+  assert.doesNotMatch(summary(), /页面后台|面板禁用/)
+  assertCatalogOverview(component, 'rain', true)
+})
+
+test('catalog summary fails closed for invalid parents and ignores a pending proposal until the parent changes', async t => {
+  const component = panel(t)
+  const summary = () => component.find('data-weather-catalog').children.find(child => child.type === 'summary')
+  for (const selected of ['storm', null, { toString() { throw new Error('must not coerce mode') } }]) {
+    component.update({ selected })
+    await flush()
+    assert.equal(component.text(summary()), '选择前查看四种插画对照 · 当前模式无效（展开仅阅读）')
+    assertCatalogOverview(component, selected, true)
+    assert.deepEqual(component.catalogOptions(), [])
+    assert.deepEqual(component.events, [])
+  }
+  component.update({ selected: 'rain' })
+  const first = click()
+  component.preview('auto', first)
+  await flush()
+  assert.equal(component.text(summary()), '选择前查看四种插画对照 · 当前：细雨 · 可选择其他插画预演（展开仅阅读）')
+  assert.match(component.text(component.find('data-weather-comparison')), /当前 → 拟议：细雨 → 自动/)
+  for (const open of [true, false]) {
+    component.find('data-weather-catalog').props.open = open // native-disclosure stand-in
+    component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+    component.apply(first)
+    await flush()
+    assert.deepEqual(component.events, [], 'reading does not supply the distinct confirmation')
+  }
+  component.apply()
+  await flush()
+  assert.deepEqual(component.events, ['auto'])
+  assert.match(component.text(summary()), /当前：细雨/, 'a request does not claim parent acceptance')
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  component.update({ selected: 'auto' })
+  await flush()
+  assert.match(component.text(summary()), /当前：自动/)
+  assert.deepEqual(component.events, ['auto'])
+})
 
 test('opening individual candidate details never changes a pending preview or supplies a second confirmation', async t => {
   const component = panel(t, { selected: 'cloud' })
@@ -467,10 +596,17 @@ function assertApplicationSummary(component, selected, proposed) {
   const model = weather.offlineWeatherPreviewApplication(selected, proposed, true, {
     available: true, unavailableReason: '',
   })
+  const confirmation = component.find('data-weather-confirmation-summary')
+  assert.ok(confirmation, 'only an actual text preview exposes the confirmation boundary summary')
+  const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  assert.equal(component.text(confirmation), model.canApply
+    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“确认应用插画”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
+    : `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；当前不可确认，需先重新建立有效且与当前不同的文字预演。此摘要不代表场景已接受、已确认或已应用。`)
+  assert.equal(confirmation.props.onClick, undefined)
+  assert.equal(confirmation.props.onKeydown, undefined)
   const application = component.find('data-weather-application')
   assert.ok(application, 'only an actual text preview exposes the application checklist')
   const summary = application.children.find(child => child.type === 'summary')
-  const satisfied = model.conditions.filter(condition => condition.satisfied).length
   const illustrationEffects = model.effects.filter(effect => effect.key === 'illustration').length
   const unchangedEffects = model.effects.length - illustrationEffects
   assert.equal(component.text(summary),
