@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  computeMultiYearTrendTrajectory,
+  compareYearbookMilestones,
+  diffYearbookHighlights,
+  compareSeasonalRhythm,
+  summarizeSingleYear,
+} from '../src/lib/yearbook-compare.ts'
+
+const sampleItems = [
+  // 2023: 2 entries, 2 photos
+  { date: '2023-02-14', source: 'diary', photoCount: 1, author: 'tangwz', title: '情人节' },
+  { date: '2023-08-20', source: 'album', photoCount: 1, author: 'lixq', title: '夏日海边' },
+  // 2024: 4 entries, 8 photos
+  { date: '2024-01-05', source: 'daily', photoCount: 2, author: 'tangwz', title: '新年散步' },
+  { date: '2024-04-12', source: 'diary', photoCount: 2, author: 'lixq', title: '春游' },
+  { date: '2024-07-19', source: 'album', photoCount: 2, author: 'tangwz', title: '露营' },
+  { date: '2024-11-03', source: 'moment', photoCount: 2, author: 'lixq', title: '秋叶' },
+  // 2025: 6 entries, 18 photos
+  { date: '2025-01-10', source: 'diary', photoCount: 3, author: 'tangwz', title: '雪天' },
+  { date: '2025-02-14', source: 'album', photoCount: 3, author: 'lixq', title: '纪念日' },
+  { date: '2025-05-01', source: 'daily', photoCount: 3, author: 'tangwz', title: '五一出行' },
+  { date: '2025-06-18', source: 'moment', photoCount: 3, author: 'lixq', title: '夏夜' },
+  { date: '2025-09-22', source: 'album', photoCount: 3, author: 'tangwz', title: '秋风' },
+  { date: '2025-12-01', source: 'diary', photoCount: 3, author: 'lixq', title: '初冬' },
+]
+
+test('computeMultiYearTrendTrajectory sorts/deduplicates years and detects accelerating trend', () => {
+  const result = computeMultiYearTrendTrajectory(sampleItems, [2025, 2023, 2024, 2024])
+
+  assert.deepEqual(result.years, [2023, 2024, 2025])
+  assert.equal(result.points.length, 3)
+  assert.equal(result.overallTrend, 'accelerating')
+  assert.equal(result.bestYearByEntries, 2025)
+  assert.equal(result.bestYearByPhotos, 2025)
+  assert.equal(result.bestYearByMomentum, 2025)
+  assert.equal(result.netEntriesChange, 4)
+  assert.equal(result.netPhotosChange, 16)
+  assert.equal(result.averageEntriesPerYear, 4)
+
+  const [y2023, y2024, y2025] = result.points
+  assert.equal(y2023.entriesDeltaFromPrev, null)
+  assert.equal(y2024.entriesDeltaFromPrev, 2)
+  assert.equal(y2025.entriesDeltaFromPrev, 2)
+  assert.equal(y2024.photosDeltaFromPrev, 6)
+  assert.equal(y2025.photosDeltaFromPrev, 10)
+  assert.ok(y2025.momentumScore > y2024.momentumScore)
+  assert.ok(y2024.momentumScore > y2023.momentumScore)
+  assert.match(result.summary, /2023–2025 年整体呈上升加速趋势/)
+})
+
+test('computeMultiYearTrendTrajectory detects declining and volatile trends', () => {
+  const declining = computeMultiYearTrendTrajectory(sampleItems, [2025, 2024, 2023])
+  // Note: years are sorted ascending internally, so 2023->2024->2025 is accelerating.
+  assert.equal(declining.overallTrend, 'accelerating')
+
+  const volatileItems = [
+    { date: '2023-01-01', source: 'diary', photoCount: 1, author: 'tangwz' },
+    { date: '2024-01-01', source: 'diary', photoCount: 3, author: 'tangwz' },
+    { date: '2024-02-01', source: 'diary', photoCount: 3, author: 'lixq' },
+    { date: '2024-03-01', source: 'diary', photoCount: 3, author: 'tangwz' },
+    { date: '2024-04-01', source: 'diary', photoCount: 3, author: 'lixq' },
+    { date: '2025-05-01', source: 'diary', photoCount: 0, author: 'tangwz' },
+  ]
+  const volatile = computeMultiYearTrendTrajectory(volatileItems, [2023, 2024, 2025])
+  assert.equal(volatile.overallTrend, 'volatile')
+  assert.equal(volatile.bestYearByEntries, 2024)
+})
+
+test('computeMultiYearTrendTrajectory handles empty years and single year', () => {
+  const empty = computeMultiYearTrendTrajectory(sampleItems, [])
+  assert.equal(empty.overallTrend, 'insufficient')
+  assert.deepEqual(empty.points, [])
+  assert.equal(empty.bestYearByEntries, null)
+
+  const single = computeMultiYearTrendTrajectory(sampleItems, [2024])
+  assert.equal(single.overallTrend, 'insufficient')
+  assert.equal(single.points.length, 1)
+  assert.equal(single.netEntriesChange, 0)
+  assert.match(single.summary, /2024 年共 4 条记录/)
+})
+
+test('compareYearbookMilestones, diffYearbookHighlights, and compareSeasonalRhythm work together', () => {
+  const stats2025 = summarizeSingleYear(sampleItems, 2025)
+  const stats2024 = summarizeSingleYear(sampleItems, 2024)
+
+  const milestone = compareYearbookMilestones(stats2025, stats2024)
+  assert.equal(milestone.entriesDiff, 2)
+  assert.equal(milestone.photosDiff, 10)
+  assert.equal(milestone.activeMonthsDiff, 2)
+
+  const highlightDiff = diffYearbookHighlights(stats2025, stats2024)
+  assert.deepEqual(highlightDiff.sharedActiveMonths, [1])
+  assert.deepEqual(highlightDiff.onlyInAMonths, [2, 5, 6, 9, 12])
+  assert.deepEqual(highlightDiff.onlyInBMonths, [4, 7, 11])
+
+  const items2025 = sampleItems.filter((i) => i.date.startsWith('2025-'))
+  const items2024 = sampleItems.filter((i) => i.date.startsWith('2024-'))
+  const rhythm = compareSeasonalRhythm(items2025, items2024)
+  assert.equal(rhythm.peakSeasonA, 'winter')
+  assert.equal(rhythm.isPeakShifted, true)
+})

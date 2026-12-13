@@ -11,9 +11,20 @@ import {
   computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
+  computeMonthCarryOverForecast,
+  computeMonthCompletionStreakSummary,
+  computeMonthDensitySummary,
+  computeMonthPeakDaySummary,
+  computeMonthPendingPrioritySummary,
   computeMonthPriorityBreakdown,
+  computeMonthPriorityAndWeekendSplit,
+  computeMonthlyWorkloadBalance,
+  computeOverdueClusterSummary,
   computeOverdueDaysCount,
+  computeQuickDateJumpTargets,
   computeRescheduledDueAt,
+  computeSelectedDayFocusBrief,
+  computeWeekCompletionMomentum,
   computeWeekPaceSummary,
   exportMonthAgendaMarkdown,
   exportMonthTodosIcs,
@@ -130,6 +141,34 @@ const overdueTodosInMonth = computed(() =>
   getOverdueTodosInMonth(monthModel.value),
 )
 
+const overdueClusterSummary = computed(() =>
+  computeOverdueClusterSummary(monthModel.value, todayKey.value),
+)
+
+const monthlyWorkloadBalance = computed(() =>
+  computeMonthlyWorkloadBalance(monthModel.value),
+)
+
+const monthCarryOverForecast = computed(() =>
+  computeMonthCarryOverForecast(monthModel.value, todayKey.value),
+)
+
+const weekCompletionMomentum = computed(() =>
+  computeWeekCompletionMomentum(weekModel.value),
+)
+
+const quickDateJumpTargets = computed(() =>
+  computeQuickDateJumpTargets(monthModel.value, todayKey.value),
+)
+
+const selectedDayFocusBrief = computed(() =>
+  computeSelectedDayFocusBrief(selectedDayCell.value),
+)
+
+const monthPriorityAndWeekendSplit = computed(() =>
+  computeMonthPriorityAndWeekendSplit(monthModel.value),
+)
+
 const nextFreeDateKey = computed(() => {
   if (!selectedDayCell.value) return null
   return findNextFreeDay(monthModel.value, selectedDayCell.value.dateKey)
@@ -138,6 +177,29 @@ const nextFreeDateKey = computed(() => {
 const monthCompletionPct = computed(() => {
   const total = monthModel.value.summary.pendingInMonth + monthModel.value.summary.doneInMonth
   return total > 0 ? Math.round((monthModel.value.summary.doneInMonth / total) * 100) : 0
+})
+
+const monthDensitySummary = computed(() =>
+  computeMonthDensitySummary(monthModel.value),
+)
+
+const monthPeakDaySummary = computed(() =>
+  computeMonthPeakDaySummary(monthModel.value),
+)
+
+const monthCompletionStreakSummary = computed(() =>
+  computeMonthCompletionStreakSummary(monthModel.value),
+)
+
+const monthPendingPrioritySummary = computed(() =>
+  computeMonthPendingPrioritySummary(monthModel.value),
+)
+
+const monthDensityLabel = computed(() => {
+  const tier = monthDensitySummary.value.densityTier
+  if (tier === 'packed') return '紧凑'
+  if (tier === 'balanced') return '均衡'
+  return '轻松'
 })
 
 const visibleGridCells = computed<CalendarDayCell[]>(() =>
@@ -511,6 +573,27 @@ function priorityLabel(p: TodoPriority): string {
       >
         已逾期 <b>{{ monthModel.summary.overdueInMonth }}</b>
       </span>
+      <span class="cal-stat-chip glass-chip">
+        月度密度 <b>{{ monthDensityLabel }}</b> ({{ monthDensitySummary.activeDays }}/{{ monthDensitySummary.totalDaysInMonth }}天)
+      </span>
+      <span
+        v-if="monthPeakDaySummary.peakDateKey"
+        class="cal-stat-chip glass-chip"
+      >
+        峰值日 <b>{{ monthPeakDaySummary.peakDateKey.slice(5) }}</b> ({{ monthPeakDaySummary.peakTotalCount }}项)
+      </span>
+      <span
+        v-if="monthCompletionStreakSummary.longestDoneStreak > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        最长连击 <b>{{ monthCompletionStreakSummary.longestDoneStreak }}天</b>
+      </span>
+      <span
+        v-if="monthPendingPrioritySummary.highPendingCount > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        高优待办 <b>{{ monthPendingPrioritySummary.highPendingCount }}项</b> ({{ monthPendingPrioritySummary.highPrioritySharePct }}%)
+      </span>
       <button
         v-if="overdueTodosInMonth.length > 0"
         type="button"
@@ -571,12 +654,72 @@ function priorityLabel(p: TodoPriority): string {
         选中日负荷 <b>{{ selectedDayDensityLabel }}</b>
       </span>
       <span
+        v-if="overdueClusterSummary.totalOverdue > 0"
+        class="cal-stat-chip glass-chip is-overdue"
+      >
+        逾期集中 <b>{{ overdueClusterSummary.overdueDaysCount }}</b> 天
+        <template v-if="overdueClusterSummary.maxOverdueAgeDays > 0">
+          · 最久 <b>{{ overdueClusterSummary.maxOverdueAgeDays }}</b> 天
+        </template>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        月度节奏 <b>{{ monthlyWorkloadBalance.balanceHint }}</b>
+        <template v-if="monthlyWorkloadBalance.heavyOrOverloadDays > 0">
+          · 高负荷 <b>{{ monthlyWorkloadBalance.heavyOrOverloadDays }}</b> 天
+        </template>
+      </span>
+      <span
+        v-if="monthCarryOverForecast.overdueCarryOverCount > 0 || monthCarryOverForecast.activeCompletionStreakDays > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        连续完成 <b>{{ monthCarryOverForecast.activeCompletionStreakDays }}</b> 天
+        <template v-if="monthCarryOverForecast.overdueCarryOverCount > 0">
+          · 待结转 <b>{{ monthCarryOverForecast.overdueCarryOverCount }}</b> 项
+        </template>
+      </span>
+      <span
         v-if="calendarMode === 'week' && (weekPaceSummary.weekPending > 0 || weekPaceSummary.weekDone > 0)"
         class="cal-stat-chip glass-chip"
       >
+        本周完成率 <b>{{ weekCompletionMomentum.completionPct }}%</b>
+        · 活跃 <b>{{ weekCompletionMomentum.activeDaysCount }}</b> 天
+      </span>
+      <button
+        v-if="quickDateJumpTargets.firstOverdueDateKey"
+        type="button"
+        class="cal-stat-chip glass-chip"
+        @click="selectedDateKey = quickDateJumpTargets.firstOverdueDateKey"
+      >
+        跳至首个逾期 ({{ quickDateJumpTargets.firstOverdueDateKey.slice(5) }})
+      </button>
+      <button
+        v-else-if="quickDateJumpTargets.nextPendingDateKey"
+        type="button"
+        class="cal-stat-chip glass-chip"
+        @click="selectedDateKey = quickDateJumpTargets.nextPendingDateKey"
+      >
+        跳至最近待办 ({{ quickDateJumpTargets.nextPendingDateKey.slice(5) }})
+      </button>
+      <span class="cal-stat-chip glass-chip">
         本周进度 <b>{{ weekPaceSummary.weekCompletionPct }}%</b>
         <template v-if="weekPaceSummary.busiestDateKey">
           · 最忙 {{ weekPaceSummary.busiestDateKey.slice(5) }} ({{ weekPaceSummary.busiestCount }})
+        </template>
+      </span>
+      <span
+        v-if="monthPriorityAndWeekendSplit.highPriorityPendingInMonth > 0 || monthPriorityAndWeekendSplit.weekendPendingCount > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        高优待办 <b>{{ monthPriorityAndWeekendSplit.highPriorityPendingInMonth }}</b>
+        · 周末占比 <b>{{ monthPriorityAndWeekendSplit.weekendSharePct }}%</b>
+      </span>
+      <span
+        v-if="selectedDayFocusBrief.totalCount > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        选中日完成 <b>{{ selectedDayFocusBrief.completionPct }}%</b>
+        <template v-if="selectedDayFocusBrief.highPriorityPendingCount > 0">
+          · 高优 <b>{{ selectedDayFocusBrief.highPriorityPendingCount }}</b>
         </template>
       </span>
     </div>

@@ -1,7 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildRouteEntries, postsToSearchEntries, rankHubSearch } from '../src/lib/hubSearch.ts'
+import {
+  analyzeHubSearchIntent,
+  buildHubSearchDeepResults,
+  buildHubSearchFacetCounts,
+  buildHubSearchShortcuts,
+  buildRouteEntries,
+  computeFuzzyMatchScore,
+  expandHubSearchQuerySynonyms,
+  filterHubEntriesByFacet,
+  highlightHubSearchSnippet,
+  postsToSearchEntries,
+  rankHubSearch,
+  rankHubSearchWithRecency,
+  scoreHubEntryWithRecency,
+  suggestHubSearchQueries,
+} from '../src/lib/hubSearch.ts'
 
 test('buildRouteEntries includes profiles and all hub routes', () => {
   const entries = buildRouteEntries('Tangwz', 'Lixq')
@@ -73,4 +88,212 @@ test('rankHubSearch respects limit and case-insensitive tag matching', () => {
 
   const results = rankHubSearch(posts, 'typescript', 5)
   assert.equal(results.length, 5)
+})
+
+test('analyzeHubSearchIntent classifies empty, filter, action, read, navigate, and explore queries', () => {
+  assert.equal(analyzeHubSearchIntent('   ').intent, 'empty')
+  assert.equal(analyzeHubSearchIntent('tag:vue').intent, 'filter')
+  assert.equal(analyzeHubSearchIntent('action:toggle-theme').intent, 'action')
+  assert.equal(analyzeHubSearchIntent('post:hello').intent, 'read')
+  assert.equal(analyzeHubSearchIntent('/nest').intent, 'navigate')
+  assert.equal(analyzeHubSearchIntent('random-keyword').intent, 'explore')
+})
+
+test('buildHubSearchShortcuts returns macros, matching actions, and recent routes within limit', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    {
+      id: 'action:theme',
+      title: '切换主题',
+      subtitle: '深色/浅色外观',
+      to: '',
+      kind: 'action',
+      action: 'toggle-theme',
+      keywords: ['theme', '深色'],
+      shortcutHint: 'T',
+    },
+  ]
+
+  const shortcuts = buildHubSearchShortcuts(entries, '切换', {
+    limit: 3,
+    recentRoutes: ['/nest'],
+  })
+  assert.equal(shortcuts.length <= 3, true)
+  assert.equal(shortcuts.some((item) => item.kind === 'action' && item.action === 'toggle-theme'), true)
+})
+
+test('buildHubSearchDeepResults enriches base search results with intent and shortcuts', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'nest-notes',
+        title: '小窝装修记录',
+        summary: '记录三维小窝的灯光调整',
+        tags: 'nest, 3d',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]),
+  ]
+
+  const deep = buildHubSearchDeepResults(entries, '小窝', {
+    recentRoutes: ['/blog'],
+    shortcutLimit: 2,
+  })
+  assert.equal(deep.intentAnalysis.intent, 'navigate')
+  assert.equal(deep.shortcuts.length <= 2, true)
+  assert.equal(deep.results.length > 0, true)
+})
+
+test('highlightHubSearchSnippet splits text into matched and unmatched segments', () => {
+  const segments = highlightHubSearchSnippet('Hello Vue and Cloudflare', ['vue', 'cloud'])
+  assert.deepEqual(segments, [
+    { text: 'Hello ', matched: false },
+    { text: 'Vue', matched: true },
+    { text: ' and ', matched: false },
+    { text: 'Cloud', matched: true },
+    { text: 'flare', matched: false },
+  ])
+  assert.deepEqual(highlightHubSearchSnippet('Plain text', []), [{ text: 'Plain text', matched: false }])
+})
+
+test('suggestHubSearchQueries prioritizes recent queries and deduplicates matches', () => {
+  const entries = buildRouteEntries('Tangwz', 'Lixq')
+  const suggestions = suggestHubSearchQueries(entries, 'blog', ['blog', 'blog notes'], 4)
+  assert.equal(suggestions[0], 'blog')
+  assert.equal(suggestions[1], 'blog notes')
+  assert.equal(suggestions.length <= 4, true)
+  assert.equal(new Set(suggestions.map((s) => s.toLowerCase())).size, suggestions.length)
+})
+
+test('computeFuzzyMatchScore scores exact, substring, subsequence, and non-matching strings', () => {
+  assert.equal(computeFuzzyMatchScore('nest', 'nest'), 1)
+  assert.equal(computeFuzzyMatchScore('nest', 'nest-notes') > 0.75, true)
+  const subseq = computeFuzzyMatchScore('nst', 'nest')
+  assert.equal(subseq > 0 && subseq <= 0.7, true)
+  assert.equal(computeFuzzyMatchScore('xyz', 'nest'), 0)
+})
+
+test('expandHubSearchQuerySynonyms expands aliases and command macros with deduplication', () => {
+  const expanded = expandHubSearchQuerySynonyms('ql', 4)
+  assert.equal(expanded.originalQuery, 'ql')
+  assert.equal(expanded.macroMatched, null)
+  assert.equal(expanded.expandedTerms.includes('ql'), true)
+  assert.equal(expanded.expandedTerms.includes('情侣'), true)
+  assert.equal(expanded.expandedTerms.length <= 4, true)
+
+  const macroExpanded = expandHubSearchQuerySynonyms('macro:trip', 6)
+  assert.equal(macroExpanded.macroMatched?.id, 'macro:trip-prep')
+  assert.equal(macroExpanded.expandedTerms.includes('旅行'), true)
+  assert.equal(macroExpanded.expandedTerms.includes('清单'), true)
+})
+
+test('buildHubSearchFacetCounts aggregates kind, category, and top tags', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-tips',
+        title: 'Vue Tips',
+        summary: 'notes',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'cf-workers',
+        title: 'Cloudflare Workers',
+        summary: 'notes',
+        tags: 'cloudflare, vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const facets = buildHubSearchFacetCounts(entries, 3)
+  assert.equal(facets.total, entries.length)
+  assert.equal(facets.byKind.route, 10)
+  assert.equal(facets.byKind.post, 2)
+  assert.equal(facets.byKind.action, 0)
+  assert.equal(facets.byCategory.core, 4)
+  assert.equal(facets.byCategory.life, 4)
+  assert.equal(facets.byCategory.content, 4)
+  assert.equal(facets.topTags[0].tag, 'vue')
+  assert.equal(facets.topTags[0].count, 2)
+  assert.equal(facets.topTags.length <= 3, true)
+})
+
+test('scoreHubEntryWithRecency and rankHubSearchWithRecency boost fresher posts', () => {
+  const nowMs = Date.UTC(2026, 11, 13)
+  const oldPost = postsToSearchEntries([
+    {
+      slug: 'old-vue',
+      title: 'Vue Notes',
+      summary: 'older',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: Math.floor((nowMs - 180 * 86400 * 1000) / 1000),
+      updated_at: Math.floor((nowMs - 180 * 86400 * 1000) / 1000),
+    },
+  ])[0]
+  const freshPost = postsToSearchEntries([
+    {
+      slug: 'fresh-vue',
+      title: 'Vue Notes',
+      summary: 'newer',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: Math.floor((nowMs - 1 * 86400 * 1000) / 1000),
+      updated_at: Math.floor((nowMs - 1 * 86400 * 1000) / 1000),
+    },
+  ])[0]
+
+  const oldScore = scoreHubEntryWithRecency(oldPost, 'vue notes', { nowMs })
+  const freshScore = scoreHubEntryWithRecency(freshPost, 'vue notes', { nowMs })
+  assert.equal(oldScore.baseScore, freshScore.baseScore)
+  assert.equal(freshScore.recencyBoost > oldScore.recencyBoost, true)
+  assert.equal(freshScore.score > oldScore.score, true)
+
+  const ranked = rankHubSearchWithRecency([oldPost, freshPost], 'vue notes', { nowMs, limit: 2 })
+  assert.equal(ranked[0].id, 'post:fresh-vue')
+  assert.equal(ranked[1].id, 'post:old-vue')
+  assert.deepEqual(rankHubSearchWithRecency([oldPost, freshPost], '   ', { nowMs }), [])
+})
+
+test('filterHubEntriesByFacet filters by kind, category, and tag and updates facet counts', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-tips',
+        title: 'Vue Tips',
+        summary: 'notes',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'cf-workers',
+        title: 'Cloudflare Workers',
+        summary: 'notes',
+        tags: 'cloudflare, vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const postsOnly = filterHubEntriesByFacet(entries, { kind: 'post', tag: 'TypeScript' })
+  assert.equal(postsOnly.entries.length, 1)
+  assert.equal(postsOnly.entries[0].id, 'post:vue-tips')
+  assert.equal(postsOnly.facets.total, 1)
+  assert.equal(postsOnly.facets.byKind.post, 1)
+  assert.equal(postsOnly.facets.byCategory.content, 1)
 })

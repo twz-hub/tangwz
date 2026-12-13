@@ -1247,6 +1247,1128 @@ export function formatThreadDepthSummary(
   return depths.map((d) => `L${d}: ${dist[d]}`).join(' · ')
 }
 
+// --- 留言楼中楼十一期 (Guestbook Nested v11) ---
+
+export interface CollapsedBranchSummary {
+  collapsedBranchCount: number
+  hiddenReplyCount: number
+  hiddenAuthors: string[]
+}
+
+/**
+ * 统计当前展开列表中已折叠分支的数量、隐藏回复总数及分支发起者列表。
+ */
+export function summarizeCollapsedBranches(
+  flattened: readonly FlattenedGuestbookReply[],
+): CollapsedBranchSummary {
+  let collapsedBranchCount = 0
+  let hiddenReplyCount = 0
+  const seenAuthors = new Set<string>()
+  const hiddenAuthors: string[] = []
+
+  for (const item of flattened) {
+    if (!item.isCollapsedBranch) continue
+    collapsedBranchCount += 1
+    hiddenReplyCount += Math.max(0, item.hiddenDescendantCount)
+    const author = normalizeNickname(item.message.nickname)
+    if (!seenAuthors.has(author)) {
+      seenAuthors.add(author)
+      hiddenAuthors.push(author)
+    }
+  }
+
+  return {
+    collapsedBranchCount,
+    hiddenReplyCount,
+    hiddenAuthors,
+  }
+}
+
+/**
+ * 格式化已折叠分支的紧凑摘要（如 `已折叠 2 个分支 · 隐藏 5 条回复`）。
+ */
+export function formatCollapsedBranchSummary(
+  flattened: readonly FlattenedGuestbookReply[],
+): string {
+  const { collapsedBranchCount, hiddenReplyCount } = summarizeCollapsedBranches(flattened)
+  if (collapsedBranchCount === 0 || hiddenReplyCount === 0) return ''
+  return `已折叠 ${collapsedBranchCount} 个分支 · 隐藏 ${hiddenReplyCount} 条回复`
+}
+
+/**
+ * 生成当前展开列表的参与者回复链摘要（按回复数降序取前 N 位，如 `活跃回复：张三(3) · 李四(2)`）。
+ */
+export function buildParticipantReplyChainDigest(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxParticipants = 3,
+): string {
+  if (flattened.length === 0 || maxParticipants <= 0) return ''
+  const counts = new Map<string, number>()
+  for (const item of flattened) {
+    const author = normalizeNickname(item.message.nickname)
+    counts.set(author, (counts.get(author) ?? 0) + 1)
+  }
+  const ranked = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxParticipants)
+  if (ranked.length === 0) return ''
+  return `活跃回复：${ranked.map(([name, count]) => `${name}(${count})`).join(' · ')}`
+}
+
+// --- 留言楼中楼十二期 (Guestbook Nested v12) ---
+
+export interface ThreadMentionSummary {
+  nickname: string
+  mentionCount: number
+}
+
+/**
+ * 构建从主楼到目标回复的昵称面包屑（如 `楼主 → Alice → Bob`），超长时保留首尾并折叠中间节点。
+ */
+export function buildReplyChainBreadcrumb(
+  messages: readonly GuestbookMessage[],
+  targetId: number,
+  maxSteps = 4,
+): string {
+  if (maxSteps <= 0 || messages.length === 0) return ''
+  const byId = new Map<number, GuestbookMessage>()
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+  }
+  const target = byId.get(targetId)
+  if (!target) return ''
+
+  const chain: string[] = []
+  const visited = new Set<number>()
+  let current: GuestbookMessage | undefined = target
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    chain.push(normalizeNickname(current.nickname))
+    if (typeof current.parent_id !== 'number' || current.parent_id <= 0 || current.parent_id === current.id) {
+      break
+    }
+    current = byId.get(current.parent_id)
+  }
+  chain.reverse()
+
+  if (chain.length <= maxSteps) {
+    return chain.join(' → ')
+  }
+  if (maxSteps === 1) {
+    return chain[chain.length - 1]
+  }
+  const tailCount = maxSteps - 1
+  return [chain[0], '…', ...chain.slice(-tailCount)].join(' → ')
+}
+
+const MENTION_TOKEN_RE = /@([^\s@:：,，.。!！?？()（）[\]【】]{1,24})/g
+
+/**
+ * 统计当前展开列表中被 `@提及` 或直接回复的目标昵称频次，按次数降序返回前 N 位。
+ */
+export function summarizeThreadMentions(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxMentions = 5,
+): ThreadMentionSummary[] {
+  if (flattened.length === 0 || maxMentions <= 0) return []
+  const counts = new Map<string, number>()
+
+  for (const item of flattened) {
+    const seenInItem = new Set<string>()
+    if (item.replyToNickname) {
+      const target = normalizeNickname(item.replyToNickname)
+      seenInItem.add(target)
+    }
+    const content = item.message.content ?? ''
+    for (const match of content.matchAll(MENTION_TOKEN_RE)) {
+      const name = match[1]?.trim()
+      if (name) {
+        seenInItem.add(name)
+      }
+    }
+    for (const name of seenInItem) {
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, maxMentions)
+    .map(([nickname, mentionCount]) => ({ nickname, mentionCount }))
+}
+
+/**
+ * 格式化当前展开列表的被提及/回复热点摘要（如 `常被提及：@Alice(3) · @Bob(2)`）。
+ */
+export function formatThreadMentionSummary(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxMentions = 3,
+): string {
+  const top = summarizeThreadMentions(flattened, maxMentions)
+  if (top.length === 0) return ''
+  return `常被提及：${top.map((item) => `@${item.nickname}(${item.mentionCount})`).join(' · ')}`
+}
+
+// --- 留言楼中楼十三期 (Guestbook Nested v13) ---
+
+export interface PaginatedFlattenedReplies {
+  items: FlattenedGuestbookReply[]
+  page: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
+  hasMore: boolean
+}
+
+export interface ThreadActivitySummary {
+  totalReplies: number
+  recentReplies: number
+  activeAuthors: number
+  latestReplyAt: number | null
+  isActive: boolean
+}
+
+/**
+ * 对展开后的楼中楼回复列表进行分页切片，页码与每页条数自动钳制到有效范围。
+ */
+export function paginateFlattenedReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  page = 1,
+  pageSize = 20,
+): PaginatedFlattenedReplies {
+  const safePageSize = Math.max(1, Math.floor(pageSize))
+  const totalItems = flattened.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize))
+  const safePage = Math.min(Math.max(1, Math.floor(page)), totalPages)
+  const start = (safePage - 1) * safePageSize
+  const items = flattened.slice(start, start + safePageSize)
+  return {
+    items,
+    page: safePage,
+    pageSize: safePageSize,
+    totalItems,
+    totalPages,
+    hasMore: safePage < totalPages,
+  }
+}
+
+/**
+ * 统计指定时间窗口内（默认 24 小时）的楼中楼活跃回复数与参与作者数。
+ */
+export function summarizeThreadActivityWindow(
+  flattened: readonly FlattenedGuestbookReply[],
+  windowMs = 86_400_000,
+  nowMs = Date.now(),
+): ThreadActivitySummary {
+  const totalReplies = flattened.length
+  if (totalReplies === 0) {
+    return {
+      totalReplies: 0,
+      recentReplies: 0,
+      activeAuthors: 0,
+      latestReplyAt: null,
+      isActive: false,
+    }
+  }
+
+  const cutoff = nowMs - Math.max(0, windowMs)
+  let recentReplies = 0
+  let latestReplyAt: number | null = null
+  const authors = new Set<string>()
+
+  for (const item of flattened) {
+    const ts = item.message.created_at
+    if (latestReplyAt === null || ts > latestReplyAt) {
+      latestReplyAt = ts
+    }
+    if (ts >= cutoff) {
+      recentReplies += 1
+      authors.add(normalizeNickname(item.message.nickname))
+    }
+  }
+
+  return {
+    totalReplies,
+    recentReplies,
+    activeAuthors: authors.size,
+    latestReplyAt,
+    isActive: recentReplies > 0,
+  }
+}
+
+/**
+ * 格式化楼中楼近期活跃度徽标（无近期回复时返回空字符串）。
+ */
+export function formatThreadActivityBadge(summary: ThreadActivitySummary): string {
+  if (!summary.isActive || summary.recentReplies <= 0) return ''
+  return `近期 ${summary.recentReplies} 条回复 · ${summary.activeAuthors} 人参与`
+}
+
+// --- 留言楼中楼十四期 (Guestbook Nested v14) ---
+
+export interface ThreadMatchNavigation {
+  targetId: number | null
+  index: number
+  total: number
+}
+
+/**
+ * 在展开的楼中楼回复列表中按关键词（匹配昵称或正文）检索，返回命中的 message.id 有序数组。
+ */
+export function findMatchingReplyIds(
+  flattened: readonly FlattenedGuestbookReply[],
+  query: string,
+): number[] {
+  const normalized = query.trim().toLowerCase()
+  if (!normalized || flattened.length === 0) return []
+
+  const matched: number[] = []
+  for (const item of flattened) {
+    const nickname = normalizeNickname(item.message.nickname).toLowerCase()
+    const content = (item.message.content ?? '').toLowerCase()
+    if (nickname.includes(normalized) || content.includes(normalized)) {
+      matched.push(item.message.id)
+    }
+  }
+  return matched
+}
+
+/**
+ * 在命中回复 ID 列表中按方向循环定位上一条或下一条。
+ */
+export function resolveMatchNavigationIndex(
+  matchIds: readonly number[],
+  currentId: number | null,
+  direction: 'prev' | 'next' = 'next',
+): ThreadMatchNavigation {
+  const total = matchIds.length
+  if (total === 0) {
+    return { targetId: null, index: -1, total: 0 }
+  }
+
+  const currentIdx = currentId !== null ? matchIds.indexOf(currentId) : -1
+  let nextIdx: number
+  if (currentIdx === -1) {
+    nextIdx = direction === 'prev' ? total - 1 : 0
+  } else if (direction === 'prev') {
+    nextIdx = (currentIdx - 1 + total) % total
+  } else {
+    nextIdx = (currentIdx + 1) % total
+  }
+
+  return {
+    targetId: matchIds[nextIdx] ?? null,
+    index: nextIdx,
+    total,
+  }
+}
+
+/**
+ * 格式化楼内关键词命中计数徽标（无命中时返回空字符串）。
+ */
+export function formatThreadMatchBadge(matchCount: number, currentIndex = -1): string {
+  if (matchCount <= 0) return ''
+  if (currentIndex >= 0 && currentIndex < matchCount) {
+    return `命中 ${matchCount} 条 · ${currentIndex + 1}/${matchCount}`
+  }
+  return `命中 ${matchCount} 条`
+}
+
+/**
+ * 生成指定楼中楼回复的紧凑对话链分享摘要，超长自动截断。
+ */
+export function buildBranchShareSnippet(
+  rootMessage: GuestbookMessage,
+  flattened: readonly FlattenedGuestbookReply[],
+  targetReplyId: number,
+  maxLength = 240,
+): string {
+  const byId = new Map<number, GuestbookMessage>()
+  byId.set(rootMessage.id, rootMessage)
+  for (const item of flattened) {
+    byId.set(item.message.id, item.message)
+  }
+
+  const target = byId.get(targetReplyId)
+  if (!target) return ''
+
+  const chain: GuestbookMessage[] = []
+  const visited = new Set<number>()
+  let cursor: GuestbookMessage | undefined = target
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    chain.push(cursor)
+    if (cursor.parent_id == null) break
+    cursor = byId.get(cursor.parent_id)
+  }
+  chain.reverse()
+
+  const lines = chain.map((node, idx) => {
+    const author = normalizeNickname(node.nickname)
+    const clean = (node.content ?? '').replace(/\s+/g, ' ').trim()
+    const prefix = idx === 0 ? '[主楼]' : '↳'
+    return `${prefix} ${author}: ${clean}`
+  })
+
+  const joined = lines.join('\n')
+  const safeMax = Math.max(20, Math.floor(maxLength))
+  if (joined.length <= safeMax) return joined
+  return `${joined.slice(0, safeMax - 1).trimEnd()}…`
+}
+
+// --- 留言楼中楼十五期 (Guestbook Nested v15) ---
+
+/**
+ * 格式化参与者概览摘要（如 "Alice(3)、Bob(2) 等 4 人"），用于工具栏悬停提示。
+ */
+export function formatThreadParticipantOverview(
+  participants: readonly ThreadParticipantStat[],
+  maxVisible = 3,
+): string {
+  if (participants.length === 0) return ''
+  const limit = Math.max(1, Math.floor(maxVisible))
+  const head = participants
+    .slice(0, limit)
+    .map((p) => `${p.nickname}(${p.replyCount})`)
+    .join('、')
+  if (participants.length <= limit) return head
+  return `${head} 等 ${participants.length} 人`
+}
+
+/**
+ * 统计指定时间窗口内的近期回复数量（默认 24 小时）。
+ */
+export function countRecentReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  nowMs = Date.now(),
+  windowMs = 24 * 60 * 60 * 1000,
+): number {
+  if (flattened.length === 0 || windowMs <= 0) return 0
+  const cutoff = nowMs - windowMs
+  let count = 0
+  for (const item of flattened) {
+    if (item.message.created_at >= cutoff && item.message.created_at <= nowMs) {
+      count += 1
+    }
+  }
+  return count
+}
+
+/**
+ * 格式化近期活跃回复徽标（无近期回复时返回空字符串）。
+ */
+export function formatRecentRepliesBadge(recentCount: number): string {
+  if (recentCount <= 0) return ''
+  return `近24h +${recentCount}`
+}
+
+// --- 留言楼中楼十六期 (Guestbook Nested v16) ---
+
+export interface UnreadDepthBreakdown {
+  direct: number
+  nested: number
+}
+
+export interface ThreadDepthSpan {
+  maxDepth: number
+  deepBranchCount: number
+}
+
+/**
+ * 按层级统计未读回复数量：直属回复（depth === 1）与楼中楼回复（depth > 1）。
+ */
+export function countUnreadRepliesByDepth(
+  flattened: readonly FlattenedGuestbookReply[],
+  lastReadAtMs?: number | null,
+): UnreadDepthBreakdown {
+  if (flattened.length === 0 || !lastReadAtMs || lastReadAtMs <= 0) {
+    return { direct: 0, nested: 0 }
+  }
+  let direct = 0
+  let nested = 0
+  for (const item of flattened) {
+    if (!isUnreadReply(item.message.created_at, lastReadAtMs)) continue
+    if (item.depth <= 1) {
+      direct += 1
+    } else {
+      nested += 1
+    }
+  }
+  return { direct, nested }
+}
+
+/**
+ * 格式化未读回复徽标（无未读时返回空字符串）。
+ */
+export function formatUnreadRepliesBadge(
+  unreadCount: number,
+  breakdown?: UnreadDepthBreakdown,
+): string {
+  if (unreadCount <= 0) return ''
+  if (breakdown && breakdown.nested > 0) {
+    return `未读 ${unreadCount}（含 ${breakdown.nested} 楼中楼）`
+  }
+  return `未读 ${unreadCount}`
+}
+
+/**
+ * 计算楼中楼最大深度与深层（depth >= 2）回复数量。
+ */
+export function computeThreadDepthSpan(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadDepthSpan {
+  if (flattened.length === 0) {
+    return { maxDepth: 0, deepBranchCount: 0 }
+  }
+  let maxDepth = 0
+  let deepBranchCount = 0
+  for (const item of flattened) {
+    if (item.depth > maxDepth) maxDepth = item.depth
+    if (item.depth >= 2) deepBranchCount += 1
+  }
+  return { maxDepth, deepBranchCount }
+}
+
+export interface ThreadCollapseOverview {
+  collapsedBranchCount: number
+  totalHiddenReplies: number
+}
+
+/**
+ * 汇总当前扁平回复列表中被折叠的分支数量与隐藏回复总数。
+ */
+export function summarizeCollapsedBranchOverview(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadCollapseOverview {
+  let collapsedBranchCount = 0
+  let totalHiddenReplies = 0
+  for (const item of flattened) {
+    if (!item.isCollapsedBranch) continue
+    collapsedBranchCount += 1
+    totalHiddenReplies += Math.max(0, item.hiddenDescendantCount)
+  }
+  return { collapsedBranchCount, totalHiddenReplies }
+}
+
+/**
+ * 格式化折叠分支概览文案（无折叠分支时返回空字符串）。
+ */
+export function formatCollapsedOverviewLabel(overview: ThreadCollapseOverview): string {
+  if (overview.collapsedBranchCount <= 0 || overview.totalHiddenReplies <= 0) {
+    return ''
+  }
+  return `已折叠 ${overview.collapsedBranchCount} 处分支（共 ${overview.totalHiddenReplies} 条回复）`
+}
+
+/**
+ * 收集楼中楼回复中出现过的被提及昵称（去重并保持首次出现顺序）。
+ */
+export function collectReplyMentions(
+  flattened: readonly FlattenedGuestbookReply[],
+): string[] {
+  const seen = new Set<string>()
+  const mentions: string[] = []
+  for (const item of flattened) {
+    const target = item.replyToNickname?.trim()
+    if (!target || seen.has(target)) continue
+    seen.add(target)
+    mentions.push(target)
+  }
+  return mentions
+}
+
+/**
+ * 按层级深度升序、时间升序、ID 升序返回新的扁平回复数组。
+ */
+export function sortRepliesByDepthAndTime(
+  flattened: readonly FlattenedGuestbookReply[],
+): FlattenedGuestbookReply[] {
+  return [...flattened].sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      a.message.created_at - b.message.created_at ||
+      a.message.id - b.message.id,
+  )
+}
+
+export interface ThreadMentionStat {
+  target: string
+  count: number
+}
+
+/**
+ * 统计楼中楼中被回复对象的提及次数（按次数降序、首次出现顺序）。
+ */
+export function summarizeReplyMentionStats(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadMentionStat[] {
+  const counts = new Map<string, number>()
+  const order: string[] = []
+  for (const item of flattened) {
+    const target = item.replyToNickname?.trim()
+    if (!target) continue
+    if (!counts.has(target)) {
+      order.push(target)
+      counts.set(target, 1)
+    } else {
+      counts.set(target, (counts.get(target) ?? 0) + 1)
+    }
+  }
+  return order
+    .map((target) => ({ target, count: counts.get(target) ?? 0 }))
+    .sort((a, b) => b.count - a.count)
+}
+
+/**
+ * 格式化高频被回复对象摘要文案（无数据时返回空字符串）。
+ */
+export function formatReplyMentionStatsLabel(
+  stats: readonly ThreadMentionStat[],
+  maxItems = 3,
+): string {
+  if (stats.length === 0 || maxItems <= 0) return ''
+  const top = stats.slice(0, maxItems)
+  return `常被回复：${top.map((item) => `${item.target} (${item.count})`).join('、')}`
+}
+
+export interface ThreadReplyDensity {
+  totalReplies: number
+  uniqueAuthors: number
+  earliestAt: number | null
+  latestAt: number | null
+  spanSeconds: number
+}
+
+/**
+ * 计算楼中楼回复密度与时间跨度指标。
+ */
+export function computeThreadReplyDensity(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadReplyDensity {
+  if (flattened.length === 0) {
+    return {
+      totalReplies: 0,
+      uniqueAuthors: 0,
+      earliestAt: null,
+      latestAt: null,
+      spanSeconds: 0,
+    }
+  }
+  const authors = new Set<string>()
+  let earliestAt = Number.POSITIVE_INFINITY
+  let latestAt = Number.NEGATIVE_INFINITY
+  for (const item of flattened) {
+    const nick = item.message.nickname.trim()
+    if (nick) authors.add(nick)
+    if (item.message.created_at < earliestAt) earliestAt = item.message.created_at
+    if (item.message.created_at > latestAt) latestAt = item.message.created_at
+  }
+  return {
+    totalReplies: flattened.length,
+    uniqueAuthors: authors.size,
+    earliestAt,
+    latestAt,
+    spanSeconds: Math.max(0, latestAt - earliestAt),
+  }
+}
+
+/**
+ * 按参与者昵称（作者或被回复对象，忽略大小写）筛选扁平回复列表。
+ */
+export function filterFlattenedRepliesByParticipant(
+  flattened: readonly FlattenedGuestbookReply[],
+  nickname: string,
+): FlattenedGuestbookReply[] {
+  const query = nickname.trim().toLowerCase()
+  if (!query) return [...flattened]
+  return flattened.filter((item) => {
+    const author = item.message.nickname.trim().toLowerCase()
+    const target = item.replyToNickname?.trim().toLowerCase() ?? ''
+    return author === query || target === query
+  })
+}
+
+export type GuestbookModerationFlag = 'clean' | 'spam_suspect' | 'duplicate' | 'excessive_mentions'
+
+export interface ThreadModerationItem {
+  id: number
+  nickname: string
+  flags: GuestbookModerationFlag[]
+  mentionCount: number
+}
+
+export interface ThreadModerationSummary {
+  totalChecked: number
+  flaggedCount: number
+  flaggedItems: ThreadModerationItem[]
+}
+
+/**
+ * 审核辅助：检测楼中楼回复中的高频 @提及、同作者重复刷屏或敏感词嫌疑。
+ */
+export function inspectThreadModeration(
+  flattened: readonly FlattenedGuestbookReply[],
+  options: { maxMentions?: number; spamKeywords?: readonly string[] } = {},
+): ThreadModerationSummary {
+  const maxMentions = Math.max(1, options.maxMentions ?? 4)
+  const keywords = (options.spamKeywords ?? [])
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean)
+
+  const seenByAuthor = new Map<string, Set<string>>()
+  const flaggedItems: ThreadModerationItem[] = []
+
+  for (const item of flattened) {
+    const flags: GuestbookModerationFlag[] = []
+    const nick = normalizeNickname(item.message.nickname)
+    const contentNorm = item.message.content.replace(/\s+/g, ' ').trim().toLowerCase()
+    const mentions = extractThreadMentions(item.message.content)
+
+    if (mentions.length > maxMentions) {
+      flags.push('excessive_mentions')
+    }
+
+    if (keywords.length > 0 && keywords.some((kw) => contentNorm.includes(kw))) {
+      flags.push('spam_suspect')
+    }
+
+    if (contentNorm) {
+      let authorSeen = seenByAuthor.get(nick)
+      if (!authorSeen) {
+        authorSeen = new Set<string>()
+        seenByAuthor.set(nick, authorSeen)
+      }
+      if (authorSeen.has(contentNorm)) {
+        flags.push('duplicate')
+      } else {
+        authorSeen.add(contentNorm)
+      }
+    }
+
+    if (flags.length > 0) {
+      flaggedItems.push({
+        id: item.message.id,
+        nickname: nick,
+        flags,
+        mentionCount: mentions.length,
+      })
+    }
+  }
+
+  return {
+    totalChecked: flattened.length,
+    flaggedCount: flaggedItems.length,
+    flaggedItems,
+  }
+}
+
+export interface ThreadCollapsedPreview {
+  hiddenCount: number
+  hiddenAuthors: string[]
+  previewLabel: string
+}
+
+/**
+ * 为已折叠的楼中楼分支生成摘要预览（隐藏条数与参与作者列表）。
+ */
+export function buildCollapsedBranchPreview(
+  node: GuestbookReplyMeta,
+  maxAuthors = 3,
+): ThreadCollapsedPreview {
+  const authors: string[] = []
+  const seen = new Set<string>()
+  let hiddenCount = 0
+
+  function walk(children: readonly GuestbookReplyMeta[]): void {
+    for (const child of children) {
+      hiddenCount += 1
+      const nick = normalizeNickname(child.message.nickname)
+      if (!seen.has(nick)) {
+        seen.add(nick)
+        authors.push(nick)
+      }
+      if (child.children.length > 0) {
+        walk(child.children)
+      }
+    }
+  }
+
+  walk(node.children)
+
+  if (hiddenCount === 0) {
+    return { hiddenCount: 0, hiddenAuthors: [], previewLabel: '' }
+  }
+
+  const shown = authors.slice(0, Math.max(1, maxAuthors))
+  const suffix = authors.length > shown.length ? ' 等' : ''
+  return {
+    hiddenCount,
+    hiddenAuthors: authors,
+    previewLabel: `已折叠 ${hiddenCount} 条回复（${shown.join('、')}${suffix}）`,
+  }
+}
+
+/**
+ * 按楼层号（如 #2、2F）或留言 ID 定位扁平化回复列表中的目标节点。
+ */
+export function findThreadReplyAnchor(
+  flattened: readonly FlattenedGuestbookReply[],
+  targetIdOrFloor: number | string,
+): FlattenedGuestbookReply | null {
+  if (typeof targetIdOrFloor === 'number') {
+    if (!Number.isFinite(targetIdOrFloor)) return null
+    return (
+      flattened.find(
+        (item) => item.message.id === targetIdOrFloor || item.floorNumber === targetIdOrFloor,
+      ) ?? null
+    )
+  }
+
+  const raw = targetIdOrFloor.trim()
+  if (!raw) return null
+  const floorMatch = /^#?(\d+)f?$/i.exec(raw)
+  if (!floorMatch) return null
+  const num = Number(floorMatch[1])
+  return (
+    flattened.find((item) => item.floorNumber === num) ??
+    flattened.find((item) => item.message.id === num) ??
+    null
+  )
+}
+
+export interface ThreadNotificationTargets {
+  replyId: number
+  replyAuthor: string
+  parentAuthor: string | null
+  rootAuthor: string | null
+  mentionedAuthors: string[]
+  notifyRecipients: string[]
+}
+
+/**
+ * 计算某条回复应触发的提醒对象（父楼层作者、楼主与正文 @提及，自动排除回复者自身并去重）。
+ */
+export function buildThreadNotificationTargets(
+  messages: readonly GuestbookMessage[],
+  targetReplyId: number,
+): ThreadNotificationTargets | null {
+  const ctx = extractReplyTargetContext(messages, targetReplyId)
+  if (!ctx) return null
+
+  const replyAuthor = normalizeNickname(ctx.target.nickname)
+  const parentMsg = ctx.chain.length >= 2 ? ctx.chain[ctx.chain.length - 2]! : null
+  const rawParentAuthor = parentMsg ? normalizeNickname(parentMsg.nickname) : null
+  const parentAuthor = rawParentAuthor && rawParentAuthor !== replyAuthor ? rawParentAuthor : null
+
+  const rawRootAuthor = normalizeNickname(ctx.root.nickname)
+  const rootAuthor =
+    ctx.root.id !== ctx.target.id && rawRootAuthor !== replyAuthor ? rawRootAuthor : null
+
+  const mentionedAuthors = extractThreadMentions(ctx.target.content).filter(
+    (m) => m.toLowerCase() !== replyAuthor.toLowerCase(),
+  )
+
+  const notifyRecipients: string[] = []
+  const seen = new Set<string>()
+  const pushUnique = (name: string | null) => {
+    if (!name) return
+    const key = name.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      notifyRecipients.push(name)
+    }
+  }
+
+  pushUnique(parentAuthor)
+  pushUnique(rootAuthor)
+  for (const m of mentionedAuthors) pushUnique(m)
+
+  return {
+    replyId: ctx.target.id,
+    replyAuthor,
+    parentAuthor,
+    rootAuthor,
+    mentionedAuthors,
+    notifyRecipients,
+  }
+}
+
+export interface ThreadActivityBucket {
+  bucketStart: number
+  count: number
+  authors: string[]
+}
+
+/**
+ * 按时间窗口（默认 1 小时）聚合指定楼中楼的回复活跃度分布。
+ */
+export function summarizeThreadActivityBuckets(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  bucketMs = 3_600_000,
+): ThreadActivityBucket[] {
+  const safeBucketMs = Math.max(1, Math.floor(bucketMs))
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  if (flat.length === 0) return []
+
+  const buckets = new Map<number, { count: number; authors: string[]; seen: Set<string> }>()
+  for (const node of flat) {
+    const bucketStart = Math.floor(node.message.created_at / safeBucketMs) * safeBucketMs
+    const author = normalizeNickname(node.message.nickname)
+    let entry = buckets.get(bucketStart)
+    if (!entry) {
+      entry = { count: 0, authors: [], seen: new Set<string>() }
+      buckets.set(bucketStart, entry)
+    }
+    entry.count += 1
+    if (!entry.seen.has(author)) {
+      entry.seen.add(author)
+      entry.authors.push(author)
+    }
+  }
+
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([bucketStart, entry]) => ({
+      bucketStart,
+      count: entry.count,
+      authors: entry.authors,
+    }))
+}
+
+// --- 楼中楼阅读进度与未读回复追踪 (Reading Progress & Unread Tracking) ---
+
+export interface ThreadReadCursorInput {
+  lastReadAt?: number | null
+  lastReadId?: number | null
+}
+
+export interface ThreadReadCursor {
+  rootId: number
+  lastReadId: number | null
+  lastReadAt: number | null
+}
+
+export interface ThreadReadingProgress {
+  rootId: number
+  totalReplies: number
+  readCount: number
+  unreadCount: number
+  progressPct: number
+  firstUnreadId: number | null
+  latestReplyId: number | null
+  latestReplyAt: number | null
+  hasUnread: boolean
+}
+
+export interface PartitionedThreadReplies {
+  read: FlattenedGuestbookReply[]
+  unread: FlattenedGuestbookReply[]
+}
+
+/**
+ * 将扁平化的楼中楼回复列表按已读游标（优先 lastReadAt，其次 lastReadId）拆分为已读与未读两部分。
+ */
+export function partitionReadAndUnreadReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  cursor: ThreadReadCursorInput = {},
+): PartitionedThreadReplies {
+  if (flattened.length === 0) {
+    return { read: [], unread: [] }
+  }
+
+  const { lastReadAt, lastReadId } = cursor
+  if (typeof lastReadAt === 'number' && Number.isFinite(lastReadAt)) {
+    const read: FlattenedGuestbookReply[] = []
+    const unread: FlattenedGuestbookReply[] = []
+    for (const item of flattened) {
+      if (item.message.created_at <= lastReadAt) {
+        read.push(item)
+      } else {
+        unread.push(item)
+      }
+    }
+    return { read, unread }
+  }
+
+  if (typeof lastReadId === 'number' && Number.isFinite(lastReadId)) {
+    const idx = flattened.findIndex((item) => item.message.id === lastReadId)
+    if (idx === -1) {
+      return { read: [], unread: [...flattened] }
+    }
+    return {
+      read: flattened.slice(0, idx + 1),
+      unread: flattened.slice(idx + 1),
+    }
+  }
+
+  return { read: [], unread: [...flattened] }
+}
+
+/**
+ * 在扁平化回复列表中查找第一条未读回复节点。
+ */
+export function findFirstUnreadReply(
+  flattened: readonly FlattenedGuestbookReply[],
+  cursor: ThreadReadCursorInput = {},
+): FlattenedGuestbookReply | null {
+  const { unread } = partitionReadAndUnreadReplies(flattened, cursor)
+  return unread[0] ?? null
+}
+
+/**
+ * 计算指定楼中楼主题的阅读进度与未读统计。
+ */
+export function computeThreadReadingProgress(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  cursor: ThreadReadCursorInput = {},
+): ThreadReadingProgress {
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  const totalReplies = flat.length
+
+  if (totalReplies === 0) {
+    return {
+      rootId,
+      totalReplies: 0,
+      readCount: 0,
+      unreadCount: 0,
+      progressPct: 100,
+      firstUnreadId: null,
+      latestReplyId: null,
+      latestReplyAt: null,
+      hasUnread: false,
+    }
+  }
+
+  const { read, unread } = partitionReadAndUnreadReplies(flat, cursor)
+  const latest = flat[flat.length - 1]!
+  const readCount = read.length
+  const unreadCount = unread.length
+  const progressPct = Math.round((readCount / totalReplies) * 100)
+
+  return {
+    rootId,
+    totalReplies,
+    readCount,
+    unreadCount,
+    progressPct,
+    firstUnreadId: unread[0]?.message.id ?? null,
+    latestReplyId: latest.message.id,
+    latestReplyAt: latest.message.created_at,
+    hasUnread: unreadCount > 0,
+  }
+}
+
+/**
+ * 生成用于持久化当前楼中楼最新已读位置的游标。
+ */
+export function markThreadReadCursor(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadReadCursor {
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  if (flat.length === 0) {
+    return { rootId, lastReadId: null, lastReadAt: null }
+  }
+  const latest = flat[flat.length - 1]!
+  return {
+    rootId,
+    lastReadId: latest.message.id,
+    lastReadAt: latest.message.created_at,
+  }
+}
+
+export interface PaginatedThreadResult {
+  items: FlattenedGuestbookReply[]
+  page: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
+  hasPrev: boolean
+  hasNext: boolean
+  startFloor: number | null
+  endFloor: number | null
+}
+
+/**
+ * 对展开后的楼中楼列表进行分页，并支持按 maxVisualDepth 限制视觉缩进深度。
+ */
+export function paginateFlattenedThread(
+  flatReplies: readonly FlattenedGuestbookReply[],
+  options: {
+    page?: number
+    pageSize?: number
+    maxVisualDepth?: number
+  } = {},
+): PaginatedThreadResult {
+  const pageSize = Math.max(1, Math.floor(options.pageSize ?? 20))
+  const totalItems = flatReplies.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+  const page = Math.min(totalPages, Math.max(1, Math.floor(options.page ?? 1)))
+  const start = (page - 1) * pageSize
+  const slice = flatReplies.slice(start, start + pageSize)
+  const items =
+    typeof options.maxVisualDepth === 'number' && options.maxVisualDepth >= 1
+      ? slice.map((item) => ({
+          ...item,
+          visualDepth: Math.min(item.visualDepth, Math.floor(options.maxVisualDepth!)),
+        }))
+      : slice
+
+  return {
+    items,
+    page,
+    pageSize,
+    totalItems,
+    totalPages,
+    hasPrev: page > 1,
+    hasNext: page < totalPages,
+    startFloor: items[0]?.floorNumber ?? null,
+    endFloor: items[items.length - 1]?.floorNumber ?? null,
+  }
+}
+
+/**
+ * 在楼中楼树顶层分支中按置顶与审核降权规则排序（置顶优先，降权沉底或隐藏）。
+ */
+export function sortThreadWithModerationAndPins(
+  tree: readonly GuestbookReplyMeta[],
+  options: {
+    pinnedIds?: ReadonlySet<number> | readonly number[]
+    demotedIds?: ReadonlySet<number> | readonly number[]
+    hideDemoted?: boolean
+  } = {},
+): GuestbookReplyMeta[] {
+  const pinnedSet =
+    options.pinnedIds instanceof Set ? options.pinnedIds : new Set(options.pinnedIds ?? [])
+  const demotedSet =
+    options.demotedIds instanceof Set ? options.demotedIds : new Set(options.demotedIds ?? [])
+
+  const filtered = options.hideDemoted
+    ? tree.filter((node) => !demotedSet.has(node.message.id))
+    : [...tree]
+
+  return filtered.sort((a, b) => {
+    const aPin = pinnedSet.has(a.message.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.message.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+
+    const aDemoted = demotedSet.has(a.message.id) ? 1 : 0
+    const bDemoted = demotedSet.has(b.message.id) ? 1 : 0
+    if (aDemoted !== bDemoted) return aDemoted - bDemoted
+
+    return compareChronological(a.message, b.message)
+  })
+}
+
+
+
+
+
 
 
 

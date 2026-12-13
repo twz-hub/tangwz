@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV10,
+  buildHubSearchV14,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -294,7 +294,7 @@ const effectiveSearchInput = computed(() => {
 })
 
 const searchV10State = computed(() =>
-  buildHubSearchV10(searchEntries.value, effectiveSearchInput.value, {
+  buildHubSearchV14(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,
@@ -303,6 +303,14 @@ const searchV10State = computed(() =>
     limit: 12,
   }),
 )
+
+const scopeCountMap = computed<Record<HubSearchScope, number>>(() => {
+  const map: Record<HubSearchScope, number> = { all: 0, route: 0, post: 0, action: 0 }
+  for (const chip of searchV10State.value.scopeChips) {
+    map[chip.scope] = chip.count
+  }
+  return map
+})
 
 const usedFuzzySearch = computed(() => searchV10State.value.usedFuzzy)
 const querySuggestion = computed(() => searchV10State.value.suggestion)
@@ -543,7 +551,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
           :aria-selected="activeScope === tab.key"
           @click="activeScope = tab.key"
         >
-          {{ tab.label }}
+          {{ tab.label }}<template v-if="effectiveSearchInput && tab.key === 'all'"> ({{ scopeCountMap.all }})</template>
         </button>
       </div>
 
@@ -773,7 +781,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
           :aria-selected="activeCategory === tab.key"
           @click="activeCategory = tab.key"
         >
-          {{ tab.label }}
+          {{ tab.label }}<template v-if="effectiveSearchInput && tab.key === 'all'"> ({{ scopeCountMap.all }})</template>
         </button>
       </div>
     </div>

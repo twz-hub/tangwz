@@ -555,3 +555,658 @@ export function formatHubDashboardMarkdown(params: {
   return lines.join('\n')
 }
 
+export interface HubWidgetHealthSummary {
+  score: number
+  level: 'idle' | 'warming' | 'active' | 'thriving'
+  breakdown: {
+    focus: number
+    moodAndMemo: number
+    coupleSync: number
+  }
+  nextSuggestion: string
+}
+
+export function computeHubWidgetHealthScore(params: {
+  focusMinutes: number
+  dailyGoalMinutes?: number
+  hasMemo: boolean
+  mood: HubMoodKey
+  capsuleCount: number
+}): HubWidgetHealthSummary {
+  const goal = Math.max(15, Math.floor(params.dailyGoalMinutes ?? 50))
+  const safeFocus = Math.max(0, Math.floor(params.focusMinutes))
+  const focusScore = Math.min(50, Math.round((safeFocus / goal) * 50))
+
+  const moodBonus = params.mood === 'sunny' || params.mood === 'sparkle' ? 15 : 10
+  const memoBonus = params.hasMemo ? 15 : 0
+  const moodAndMemo = Math.min(30, moodBonus + memoBonus)
+
+  const coupleSync = params.capsuleCount >= 2 ? 20 : params.capsuleCount === 1 ? 12 : 0
+  const score = Math.min(100, focusScore + moodAndMemo + coupleSync)
+
+  let level: HubWidgetHealthSummary['level'] = 'idle'
+  if (score >= 80) level = 'thriving'
+  else if (score >= 50) level = 'active'
+  else if (score > 0) level = 'warming'
+
+  let nextSuggestion = '记录一句今日便签，开启今天的好状态'
+  if (focusScore < 25) nextSuggestion = '完成一轮 25 分钟专注，提升今日专注分'
+  else if (!params.hasMemo) nextSuggestion = '写下一句今日便签，留住此刻心情'
+  else if (coupleSync < 20) nextSuggestion = '更新双人微状态胶囊，和对方同步近况'
+  else nextSuggestion = '今日状态拉满，继续保持这份节奏'
+
+  return {
+    score,
+    level,
+    breakdown: { focus: focusScore, moodAndMemo, coupleSync },
+    nextSuggestion,
+  }
+}
+
+export interface HubWidgetLayoutCard {
+  id: string
+  title: string
+  pinned?: boolean
+  hidden?: boolean
+  weight?: number
+}
+
+export interface HubWidgetLayoutPlan {
+  columns: HubWidgetLayoutCard[][]
+  visibleCount: number
+  hiddenCount: number
+  pinnedCount: number
+}
+
+export function planHubWidgetLayout(
+  cards: readonly HubWidgetLayoutCard[],
+  columnCount: 1 | 2 | 3 = 2,
+): HubWidgetLayoutPlan {
+  const cols = columnCount === 1 || columnCount === 3 ? columnCount : 2
+  const buckets: HubWidgetLayoutCard[][] = Array.from({ length: cols }, () => [])
+  const colHeights = new Array<number>(cols).fill(0)
+
+  const visible = cards.filter((c) => !c.hidden)
+  const hiddenCount = cards.length - visible.length
+  const ordered = [...visible].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+
+  for (const card of ordered) {
+    let minIdx = 0
+    for (let i = 1; i < cols; i++) {
+      if (colHeights[i]! < colHeights[minIdx]!) minIdx = i
+    }
+    buckets[minIdx]!.push(card)
+    colHeights[minIdx] = colHeights[minIdx]! + Math.max(1, Math.round(card.weight ?? 1))
+  }
+
+  return {
+    columns: buckets,
+    visibleCount: visible.length,
+    hiddenCount,
+    pinnedCount: visible.filter((c) => c.pinned).length,
+  }
+}
+
+export interface HubCoupleSyncSummary {
+  status: 'empty' | 'one-sided' | 'stale' | 'both-fresh'
+  latestByAuthor: {
+    tangwz: HubCoupleCapsule | null
+    lixq: HubCoupleCapsule | null
+  }
+  gapMinutes: number | null
+  prompt: string
+}
+
+export function summarizeHubCoupleSync(
+  capsules: readonly HubCoupleCapsule[],
+  now = Date.now(),
+  freshWindowMs = 12 * 60 * 60 * 1000,
+): HubCoupleSyncSummary {
+  const clean = sanitizeHubCoupleCapsules(capsules)
+  const tangwz = clean.find((c) => c.author === 'tangwz') ?? null
+  const lixq = clean.find((c) => c.author === 'lixq') ?? null
+
+  if (!tangwz && !lixq) {
+    return {
+      status: 'empty',
+      latestByAuthor: { tangwz: null, lixq: null },
+      gapMinutes: null,
+      prompt: '还没有双人微状态，发一条打个招呼吧',
+    }
+  }
+
+  if (!tangwz || !lixq) {
+    const missing = tangwz ? 'Lixq' : 'Tangwz'
+    return {
+      status: 'one-sided',
+      latestByAuthor: { tangwz, lixq },
+      gapMinutes: null,
+      prompt: `等待 ${missing} 更新一条微状态`,
+    }
+  }
+
+  const gapMinutes = Math.round(Math.abs(tangwz.updatedAt - lixq.updatedAt) / 60_000)
+  const bothFresh = now - tangwz.updatedAt <= freshWindowMs && now - lixq.updatedAt <= freshWindowMs
+
+  return {
+    status: bothFresh ? 'both-fresh' : 'stale',
+    latestByAuthor: { tangwz, lixq },
+    gapMinutes,
+    prompt: bothFresh ? '双人状态已同步，今天也要元气满满' : '距上次双人同步已过一段时间，更新一下近况吧',
+  }
+}
+
+export type HubDayPeriod = 'morning' | 'afternoon' | 'evening' | 'late-night'
+
+export interface HubTimePresetRecommendation {
+  period: HubDayPeriod
+  greeting: string
+  pomoPreset: HubPomoPresetKey
+  ambientScene: HubAmbientSceneKey
+  suggestedMood: HubMoodKey
+  rationale: string
+}
+
+export function recommendHubWidgetPresetByTime(
+  now: Date = new Date(),
+): HubTimePresetRecommendation {
+  const hour = Number.isFinite(now.getHours()) ? now.getHours() : 12
+  if (hour >= 5 && hour < 12) {
+    return {
+      period: 'morning',
+      greeting: '早安，开启清醒高效的一天',
+      pomoPreset: 'focus-25',
+      ambientScene: 'cafe-breeze',
+      suggestedMood: 'sunny',
+      rationale: '上午适合用 25 分钟轻快节奏进入状态',
+    }
+  }
+  if (hour >= 12 && hour < 18) {
+    return {
+      period: 'afternoon',
+      greeting: '午后时光，保持专注与松弛感',
+      pomoPreset: 'deep-45',
+      ambientScene: 'rain-window',
+      suggestedMood: 'calm',
+      rationale: '下午适合 45 分钟深度专注搭配窗边雨声',
+    }
+  }
+  if (hour >= 18 && hour < 23) {
+    return {
+      period: 'evening',
+      greeting: '傍晚好，把节奏慢慢放柔和',
+      pomoPreset: 'focus-25',
+      ambientScene: 'night-hearth',
+      suggestedMood: 'cozy',
+      rationale: '晚间适合温和专注或记录今日心情',
+    }
+  }
+  return {
+    period: 'late-night',
+    greeting: '夜深了，注意休息与留白',
+    pomoPreset: 'short-break-5',
+    ambientScene: 'starlight-waves',
+    suggestedMood: 'miss',
+    rationale: '深夜建议短休放松，伴随星海潮声准备入眠',
+  }
+}
+
+export type HubBadgePriority = 'high' | 'medium' | 'low'
+
+export interface HubWidgetBadgeItem {
+  id: string
+  widget: 'countdown' | 'focus' | 'couple' | 'daily'
+  priority: HubBadgePriority
+  label: string
+}
+
+export interface HubWidgetBadgeSummary {
+  badges: HubWidgetBadgeItem[]
+  totalCount: number
+  highPriorityCount: number
+  headline: string
+}
+
+const BADGE_PRIORITY_RANK: Record<HubBadgePriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+}
+
+export function aggregateHubWidgetBadges(params: {
+  countdown: HubCountdownSummary
+  streak: ReturnType<typeof computeHubFocusStreak>
+  sync: HubCoupleSyncSummary
+  daily: HubDailyState
+}): HubWidgetBadgeSummary {
+  const { countdown, streak, sync, daily } = params
+  const badges: HubWidgetBadgeItem[] = []
+
+  if (countdown.daysUntilAnniversary <= 7) {
+    badges.push({
+      id: 'anniversary-soon',
+      widget: 'countdown',
+      priority: 'high',
+      label:
+        countdown.daysUntilAnniversary === 0
+          ? `今天是 ${countdown.nextAnniversaryYears} 周年纪念日`
+          : `距 ${countdown.nextAnniversaryYears} 周年还有 ${countdown.daysUntilAnniversary} 天`,
+    })
+  } else if (countdown.daysUntilMilestone <= 7) {
+    badges.push({
+      id: 'milestone-soon',
+      widget: 'countdown',
+      priority: 'medium',
+      label: `距 ${countdown.nextMilestoneDays} 天里程碑还有 ${countdown.daysUntilMilestone} 天`,
+    })
+  }
+
+  if (!streak.goalMetToday) {
+    badges.push({
+      id: 'focus-goal-pending',
+      widget: 'focus',
+      priority: streak.streakDays > 0 ? 'high' : 'medium',
+      label:
+        streak.streakDays > 0
+          ? `今日专注进度 ${streak.goalProgressPct}%（待续 ${streak.streakDays} 天连胜）`
+          : `今日专注进度 ${streak.goalProgressPct}%`,
+    })
+  }
+
+  if (sync.status === 'empty' || sync.status === 'one-sided' || sync.status === 'stale') {
+    badges.push({
+      id: 'couple-sync-needed',
+      widget: 'couple',
+      priority: sync.status === 'empty' ? 'medium' : 'low',
+      label: sync.prompt,
+    })
+  }
+
+  if (!daily.memo.trim()) {
+    badges.push({
+      id: 'daily-memo-empty',
+      widget: 'daily',
+      priority: 'low',
+      label: '今天还没有写下便签',
+    })
+  }
+
+  badges.sort((a, b) => BADGE_PRIORITY_RANK[a.priority] - BADGE_PRIORITY_RANK[b.priority])
+  const highPriorityCount = badges.filter((b) => b.priority === 'high').length
+  const headline = badges[0]?.label ?? '今日各项状态均已就绪'
+
+  return {
+    badges,
+    totalCount: badges.length,
+    highPriorityCount,
+    headline,
+  }
+}
+
+export interface HubFocusGoalProgress {
+  completedMinutes: number
+  goalMinutes: number
+  remainingMinutes: number
+  estimatedPomosRemaining: number
+  progressPct: number
+  status: 'not-started' | 'in-progress' | 'goal-met' | 'exceeded'
+  summaryText: string
+}
+
+export function summarizeHubFocusGoalProgress(
+  daily: HubDailyState,
+  dailyGoalMinutes = 60,
+  streakDays = 0,
+): HubFocusGoalProgress {
+  const goalMinutes = Number.isFinite(dailyGoalMinutes)
+    ? Math.min(360, Math.max(10, Math.floor(dailyGoalMinutes)))
+    : 60
+  const completedMinutes = Math.max(0, Math.floor(daily.focusMinutes || 0))
+  const remainingMinutes = Math.max(0, goalMinutes - completedMinutes)
+  const estimatedPomosRemaining = remainingMinutes > 0 ? Math.ceil(remainingMinutes / 25) : 0
+  const progressPct = Math.min(100, Math.max(0, Math.round((completedMinutes / goalMinutes) * 100)))
+
+  let status: HubFocusGoalProgress['status'] = 'not-started'
+  if (completedMinutes > goalMinutes) status = 'exceeded'
+  else if (completedMinutes === goalMinutes) status = 'goal-met'
+  else if (completedMinutes > 0) status = 'in-progress'
+
+  let summaryText = `距离今日 ${goalMinutes} 分钟目标还差 ${remainingMinutes} 分钟（约 ${estimatedPomosRemaining} 个番茄）`
+  if (status === 'not-started') {
+    summaryText = `今日尚未开始专注，目标 ${goalMinutes} 分钟`
+  } else if (status === 'goal-met') {
+    summaryText = streakDays > 1 ? `已达成今日 ${goalMinutes} 分钟目标，连续 ${streakDays} 天` : `已达成今日 ${goalMinutes} 分钟目标`
+  } else if (status === 'exceeded') {
+    summaryText = `已超额完成今日目标 ${completedMinutes - goalMinutes} 分钟`
+  }
+
+  return {
+    completedMinutes,
+    goalMinutes,
+    remainingMinutes,
+    estimatedPomosRemaining,
+    progressPct,
+    status,
+    summaryText,
+  }
+}
+
+export interface HubWeeklyFocusTrend {
+  totalDays: number
+  totalSessions: number
+  totalMinutes: number
+  averageMinutesPerDay: number
+  goalMetDays: number
+  bestDay: { date: string; minutes: number } | null
+  trend: 'up' | 'steady' | 'down'
+}
+
+export function summarizeHubWeeklyFocusTrend(
+  records: readonly HubFocusRecord[],
+  dailyGoalMinutes = 60,
+): HubWeeklyFocusTrend {
+  const goal = Number.isFinite(dailyGoalMinutes) ? Math.max(10, Math.floor(dailyGoalMinutes)) : 60
+  const valid = records
+    .filter((r) => r && typeof r.date === 'string' && r.date.trim().length > 0)
+    .map((r) => ({
+      date: r.date.trim(),
+      sessions: Math.max(0, Math.floor(Number.isFinite(r.sessions) ? r.sessions : 0)),
+      focusMinutes: Math.max(0, Math.floor(Number.isFinite(r.focusMinutes) ? r.focusMinutes : 0)),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-7)
+
+  if (valid.length === 0) {
+    return {
+      totalDays: 0,
+      totalSessions: 0,
+      totalMinutes: 0,
+      averageMinutesPerDay: 0,
+      goalMetDays: 0,
+      bestDay: null,
+      trend: 'steady',
+    }
+  }
+
+  let totalSessions = 0
+  let totalMinutes = 0
+  let goalMetDays = 0
+  let bestDay: { date: string; minutes: number } | null = null
+
+  for (const r of valid) {
+    totalSessions += r.sessions
+    totalMinutes += r.focusMinutes
+    if (r.focusMinutes >= goal) goalMetDays += 1
+    if (!bestDay || r.focusMinutes > bestDay.minutes) {
+      bestDay = { date: r.date, minutes: r.focusMinutes }
+    }
+  }
+
+  let trend: HubWeeklyFocusTrend['trend'] = 'steady'
+  if (valid.length >= 4) {
+    const mid = Math.floor(valid.length / 2)
+    const firstHalf = valid.slice(0, mid)
+    const secondHalf = valid.slice(mid)
+    const firstAvg = firstHalf.reduce((s, r) => s + r.focusMinutes, 0) / firstHalf.length
+    const secondAvg = secondHalf.reduce((s, r) => s + r.focusMinutes, 0) / secondHalf.length
+    if (secondAvg - firstAvg >= 10) trend = 'up'
+    else if (firstAvg - secondAvg >= 10) trend = 'down'
+  }
+
+  return {
+    totalDays: valid.length,
+    totalSessions,
+    totalMinutes,
+    averageMinutesPerDay: Math.round(totalMinutes / valid.length),
+    goalMetDays,
+    bestDay,
+    trend,
+  }
+}
+
+export interface HubDailyBriefing {
+  greeting: string
+  highlights: string[]
+  actionHint: string
+}
+
+export function buildHubDailyBriefing(params: {
+  countdown: HubCountdownSummary
+  daily: HubDailyState
+  sync: { status: string; prompt: string }
+  now?: Date
+}): HubDailyBriefing {
+  const now = params.now ?? new Date()
+  const hour = now.getHours()
+  let greeting = '晚安，今天也辛苦了'
+  if (hour >= 5 && hour < 12) greeting = '早安，愿今天轻盈明朗'
+  else if (hour >= 12 && hour < 18) greeting = '午安，保持节奏慢慢来'
+  else if (hour >= 18 && hour < 23) greeting = '晚上好，留一点时间给自己'
+
+  const highlights: string[] = []
+  if (params.countdown.daysUntilAnniversary <= 7) {
+    highlights.push(`距 ${params.countdown.nextAnniversaryYears} 周年纪念日还有 ${params.countdown.daysUntilAnniversary} 天`)
+  }
+  if (params.countdown.daysUntilMilestone <= 7) {
+    highlights.push(`距 ${params.countdown.nextMilestoneDays} 天里程碑还有 ${params.countdown.daysUntilMilestone} 天`)
+  }
+  if (params.daily.focusMinutes > 0) {
+    highlights.push(`今日已专注 ${params.daily.focusMinutes} 分钟（${params.daily.focusSessions} 轮）`)
+  }
+  if (highlights.length === 0) {
+    highlights.push(`相伴第 ${params.countdown.daysTogether} 天`)
+  }
+
+  let actionHint = '一切就绪，按自己的节奏前进'
+  if (params.daily.focusMinutes === 0) {
+    actionHint = '开启今天第一轮 25 分钟专注'
+  } else if (!params.daily.memo.trim()) {
+    actionHint = '写下一句今日便签记录心情'
+  } else if (params.sync.status === 'empty' || params.sync.status === 'one-sided' || params.sync.status === 'stale') {
+    actionHint = params.sync.prompt
+  }
+
+  return { greeting, highlights, actionHint }
+}
+
+export interface WidgetInteractionEvent {
+  widgetId: string
+  timestamp: number
+  action?: string
+}
+
+export interface WidgetInteractionHeatmap {
+  totalInteractions: number
+  byWidget: Record<string, { count: number; lastActiveAt: number }>
+  byPeriod: Record<HubDayPeriod, number>
+  topWidgetId: string | null
+  peakPeriod: HubDayPeriod | null
+}
+
+function resolvePeriodFromTimestamp(timestamp: number): HubDayPeriod {
+  const hour = new Date(timestamp).getHours()
+  if (hour >= 5 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 18) return 'afternoon'
+  if (hour >= 18 && hour < 23) return 'evening'
+  return 'late-night'
+}
+
+export function computeWidgetInteractionHeatmap(
+  events: readonly WidgetInteractionEvent[],
+): WidgetInteractionHeatmap {
+  const byWidget: Record<string, { count: number; lastActiveAt: number }> = {}
+  const byPeriod: Record<HubDayPeriod, number> = {
+    morning: 0,
+    afternoon: 0,
+    evening: 0,
+    'late-night': 0,
+  }
+
+  let totalInteractions = 0
+  for (const ev of events) {
+    if (!ev || typeof ev.widgetId !== 'string') continue
+    const widgetId = ev.widgetId.trim()
+    if (!widgetId) continue
+    if (typeof ev.timestamp !== 'number' || !Number.isFinite(ev.timestamp) || ev.timestamp <= 0) continue
+
+    totalInteractions++
+    const prev = byWidget[widgetId]
+    if (prev) {
+      prev.count += 1
+      prev.lastActiveAt = Math.max(prev.lastActiveAt, Math.trunc(ev.timestamp))
+    } else {
+      byWidget[widgetId] = { count: 1, lastActiveAt: Math.trunc(ev.timestamp) }
+    }
+
+    const period = resolvePeriodFromTimestamp(ev.timestamp)
+    byPeriod[period] += 1
+  }
+
+  let topWidgetId: string | null = null
+  let topWidgetCount = 0
+  for (const [id, stats] of Object.entries(byWidget)) {
+    if (stats.count > topWidgetCount || (stats.count === topWidgetCount && topWidgetId && id < topWidgetId)) {
+      topWidgetId = id
+      topWidgetCount = stats.count
+    }
+  }
+
+  let peakPeriod: HubDayPeriod | null = null
+  let peakCount = 0
+  for (const period of ['morning', 'afternoon', 'evening', 'late-night'] as const) {
+    if (byPeriod[period] > peakCount) {
+      peakCount = byPeriod[period]
+      peakPeriod = period
+    }
+  }
+
+  return {
+    totalInteractions,
+    byWidget,
+    byPeriod,
+    topWidgetId,
+    peakPeriod,
+  }
+}
+
+export interface WidgetRefreshDescriptor {
+  id: string
+  visible?: boolean
+  priority?: HubBadgePriority
+  staleAfterMs?: number
+  lastUpdatedAt?: number
+}
+
+export interface WidgetRefreshSchedulePlan {
+  dueNowIds: string[]
+  upcomingIds: string[]
+  skippedHiddenIds: string[]
+  nextRefreshInMs: number | null
+}
+
+export function planWidgetRefreshSchedule(
+  widgets: readonly WidgetRefreshDescriptor[],
+  nowMs = Date.now(),
+  minIntervalMs = 5_000,
+): WidgetRefreshSchedulePlan {
+  const safeNow = Number.isFinite(nowMs) ? Math.max(0, Math.floor(nowMs)) : Date.now()
+  const safeMinInterval = Number.isFinite(minIntervalMs) ? Math.max(1_000, Math.floor(minIntervalMs)) : 5_000
+
+  const dueCandidates: Array<{ id: string; priority: HubBadgePriority; overdueMs: number }> = []
+  const upcomingCandidates: Array<{ id: string; remainingMs: number }> = []
+  const skippedHiddenIds: string[] = []
+
+  for (const w of widgets) {
+    const id = typeof w.id === 'string' ? w.id.trim() : ''
+    if (!id) continue
+    if (w.visible === false) {
+      skippedHiddenIds.push(id)
+      continue
+    }
+
+    const priority: HubBadgePriority = w.priority === 'high' || w.priority === 'low' ? w.priority : 'medium'
+    const staleAfterMs =
+      typeof w.staleAfterMs === 'number' && Number.isFinite(w.staleAfterMs) && w.staleAfterMs > 0
+        ? Math.max(safeMinInterval, Math.floor(w.staleAfterMs))
+        : 60_000
+    const lastUpdatedAt =
+      typeof w.lastUpdatedAt === 'number' && Number.isFinite(w.lastUpdatedAt) && w.lastUpdatedAt > 0
+        ? Math.floor(w.lastUpdatedAt)
+        : 0
+
+    const elapsed = safeNow - lastUpdatedAt
+    if (lastUpdatedAt === 0 || elapsed >= staleAfterMs) {
+      dueCandidates.push({ id, priority, overdueMs: lastUpdatedAt === 0 ? Number.MAX_SAFE_INTEGER : elapsed - staleAfterMs })
+    } else {
+      upcomingCandidates.push({ id, remainingMs: Math.max(safeMinInterval, staleAfterMs - elapsed) })
+    }
+  }
+
+  dueCandidates.sort(
+    (a, b) => BADGE_PRIORITY_RANK[a.priority] - BADGE_PRIORITY_RANK[b.priority] || b.overdueMs - a.overdueMs || a.id.localeCompare(b.id),
+  )
+  upcomingCandidates.sort((a, b) => a.remainingMs - b.remainingMs || a.id.localeCompare(b.id))
+
+  return {
+    dueNowIds: dueCandidates.map((d) => d.id),
+    upcomingIds: upcomingCandidates.map((u) => u.id),
+    skippedHiddenIds,
+    nextRefreshInMs: upcomingCandidates[0]?.remainingMs ?? null,
+  }
+}
+
+export interface HubFocusStreakSummary {
+  currentStreakDays: number
+  longestStreakDays: number
+  totalActiveDays: number
+  consistencyPct: number
+  bestDay: { date: string; minutes: number } | null
+}
+
+export function buildHubFocusStreakSummary(
+  history: readonly HubFocusHistoryEntry[],
+  todayKey: string,
+  windowDays = 14,
+): HubFocusStreakSummary {
+  const safeWindow = Math.max(1, Math.min(90, Math.floor(windowDays)))
+  const streak = computeHubFocusStreak(history, todayKey)
+  const normalized = sanitizeHubFocusHistory(history, 90)
+  const activeDates = normalized
+    .filter((entry) => entry.focusMinutes > 0 || entry.focusSessions > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+
+  let longestStreakDays = 0
+  let run = 0
+  let prevDate: string | null = null
+  let bestDay: { date: string; minutes: number } | null = null
+
+  for (const entry of activeDates) {
+    if (!bestDay || entry.focusMinutes > bestDay.minutes) {
+      bestDay = { date: entry.date, minutes: entry.focusMinutes }
+    }
+    if (prevDate && shiftIsoDateDays(prevDate, 1) === entry.date) {
+      run += 1
+    } else {
+      run = 1
+    }
+    if (run > longestStreakDays) longestStreakDays = run
+    prevDate = entry.date
+  }
+
+  const safeToday = ISO_DATE_RE.test(todayKey.trim()) ? todayKey.trim() : '2026-12-12'
+  const windowStart = shiftIsoDateDays(safeToday, -(safeWindow - 1))
+  const activeInWindow = activeDates.filter((e) => e.date >= windowStart && e.date <= safeToday).length
+  const consistencyPct = Math.min(100, Math.round((activeInWindow / safeWindow) * 100))
+
+  return {
+    currentStreakDays: streak.streakDays,
+    longestStreakDays: Math.max(longestStreakDays, streak.streakDays),
+    totalActiveDays: activeDates.length,
+    consistencyPct,
+    bestDay,
+  }
+}
+
+
+
+

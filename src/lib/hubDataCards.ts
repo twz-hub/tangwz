@@ -11,6 +11,7 @@ export interface HubDataMetricCard {
   category?: Exclude<HubCardCategory, 'all'>
   trendDelta?: string
   sparkline?: number[]
+  progressRing?: number
 }
 
 export interface HubDataSnapshotInput {
@@ -1000,6 +1001,1189 @@ export function evaluateHubDataFreshness(
   }
 }
 
+export interface HubPinnedSummaryItem {
+  id: HubDataMetricCard['id']
+  label: string
+  value: string
+  to: string
+  tone: HubDataMetricCard['tone']
+}
 
+export interface HubPinnedSummary {
+  count: number
+  items: HubPinnedSummaryItem[]
+  summaryLabel: string
+  hasPinned: boolean
+}
+
+export function buildHubPinnedSummary(
+  cards: HubDataMetricCard[],
+  pinnedIds: string[],
+): HubPinnedSummary {
+  const seen = new Set<string>()
+  const items: HubPinnedSummaryItem[] = []
+  const byId = new Map(cards.map((c) => [c.id, c]))
+
+  for (const id of pinnedIds) {
+    if (seen.has(id)) continue
+    const card = byId.get(id as HubDataMetricCard['id'])
+    if (card) {
+      seen.add(id)
+      items.push({
+        id: card.id,
+        label: card.label,
+        value: card.value,
+        to: card.to,
+        tone: card.tone,
+      })
+    }
+  }
+
+  const count = items.length
+  const summaryLabel =
+    count === 0
+      ? '未置顶指标'
+      : `已置顶 ${count} 项 · ${items.map((item) => `${item.label} ${item.value}`).join(' / ')}`
+
+  return {
+    count,
+    items,
+    summaryLabel,
+    hasPinned: count > 0,
+  }
+}
+
+export interface HubCategoryBreakdownItem {
+  category: Exclude<HubCardCategory, 'all'>
+  label: string
+  count: number
+}
+
+export interface HubCategoryBreakdown {
+  visibleCount: number
+  totalCount: number
+  items: HubCategoryBreakdownItem[]
+  dominantCategory: Exclude<HubCardCategory, 'all'> | null
+  summaryLabel: string
+}
+
+const HUB_CATEGORY_LABELS: Record<Exclude<HubCardCategory, 'all'>, string> = {
+  love: '恋爱',
+  content: '内容',
+  system: '系统',
+}
+
+export function buildHubCategoryBreakdown(
+  visibleCards: HubDataMetricCard[],
+  totalCount = visibleCards.length,
+): HubCategoryBreakdown {
+  const counts: Record<Exclude<HubCardCategory, 'all'>, number> = {
+    love: 0,
+    content: 0,
+    system: 0,
+  }
+
+  for (const card of visibleCards) {
+    if (card.category && card.category in counts) {
+      counts[card.category] += 1
+    }
+  }
+
+  const order: Array<Exclude<HubCardCategory, 'all'>> = ['love', 'content', 'system']
+  const items: HubCategoryBreakdownItem[] = order.map((category) => ({
+    category,
+    label: HUB_CATEGORY_LABELS[category],
+    count: counts[category],
+  }))
+
+  let dominantCategory: Exclude<HubCardCategory, 'all'> | null = null
+  let maxCount = 0
+  for (const item of items) {
+    if (item.count > maxCount) {
+      maxCount = item.count
+      dominantCategory = item.category
+    }
+  }
+
+  const visibleCount = visibleCards.length
+  const nonZeroParts = items
+    .filter((item) => item.count > 0)
+    .map((item) => `${item.label} ${item.count}`)
+  const summaryLabel =
+    visibleCount === 0
+      ? `显示 0/${totalCount} 项`
+      : `显示 ${visibleCount}/${totalCount} 项 · ${nonZeroParts.join(' · ')}`
+
+  return {
+    visibleCount,
+    totalCount,
+    items,
+    dominantCategory,
+    summaryLabel,
+  }
+}
+
+export interface HubTrendMomentumSummary {
+  totalCount: number
+  upCount: number
+  flatCount: number
+  downCount: number
+  overallDirection: HubCardTrendDirection
+  topRisingCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export function buildHubTrendMomentum(
+  cards: HubDataMetricCard[],
+): HubTrendMomentumSummary {
+  let upCount = 0
+  let flatCount = 0
+  let downCount = 0
+  let topRisingCardId: HubDataMetricCard['id'] | null = null
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') {
+      upCount += 1
+      if (!topRisingCardId) {
+        topRisingCardId = card.id
+      }
+    } else if (dir === 'down') {
+      downCount += 1
+    } else {
+      flatCount += 1
+    }
+  }
+
+  const overallDirection: HubCardTrendDirection =
+    upCount > downCount ? 'up' : downCount > upCount ? 'down' : 'flat'
+
+  let summaryLabel = '暂无趋势数据'
+  if (cards.length > 0) {
+    const parts: string[] = []
+    if (upCount > 0) parts.push(`上升 ${upCount}`)
+    if (flatCount > 0) parts.push(`持平 ${flatCount}`)
+    if (downCount > 0) parts.push(`下降 ${downCount}`)
+    summaryLabel = `趋势 · ${parts.join(' · ')}`
+  }
+
+  return {
+    totalCount: cards.length,
+    upCount,
+    flatCount,
+    downCount,
+    overallDirection,
+    topRisingCardId,
+    summaryLabel,
+  }
+}
+
+export interface HubGoalCompletionSummary {
+  trackedCount: number
+  completedCount: number
+  averagePercent: number
+  topProgressCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export function buildHubGoalCompletionSummary(
+  cards: readonly HubDataMetricCard[],
+): HubGoalCompletionSummary {
+  let trackedCount = 0
+  let completedCount = 0
+  let totalPercent = 0
+  let topProgressCardId: HubDataMetricCard['id'] | null = null
+  let topPercent = -1
+
+  for (const card of cards) {
+    if (card.progressRing == null) continue
+    const percent = normalizeProgressRing(card.progressRing).pct
+    trackedCount += 1
+    totalPercent += percent
+    if (percent >= 100) completedCount += 1
+    if (percent > topPercent) {
+      topPercent = percent
+      topProgressCardId = card.id
+    }
+  }
+
+  if (trackedCount === 0) {
+    return {
+      trackedCount: 0,
+      completedCount: 0,
+      averagePercent: 0,
+      topProgressCardId: null,
+      summaryLabel: '暂无进度追踪',
+    }
+  }
+
+  const averagePercent = Math.round(totalPercent / trackedCount)
+  return {
+    trackedCount,
+    completedCount,
+    averagePercent,
+    topProgressCardId,
+    summaryLabel: `进度 · 均值 ${averagePercent}% · 满额 ${completedCount}/${trackedCount}`,
+  }
+}
+
+export interface HubCompactKpiDelta {
+  delta: number
+  direction: HubCardTrendDirection
+  formatted: string
+}
+
+export function formatCompactKpiDelta(
+  current: number,
+  previous: number,
+  unit = '',
+): HubCompactKpiDelta {
+  const safeCurrent = Number.isFinite(current) ? current : 0
+  const safePrevious = Number.isFinite(previous) ? previous : 0
+  const delta = Math.round((safeCurrent - safePrevious) * 10) / 10
+  const direction: HubCardTrendDirection =
+    delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+  const sign = delta > 0 ? '+' : ''
+  const formatted = `${sign}${delta}${unit}`
+
+  return {
+    delta,
+    direction,
+    formatted,
+  }
+}
+
+export interface HubFreshnessSummary {
+  totalCount: number
+  activeSignalCount: number
+  coveragePercent: number
+  summaryLabel: string
+}
+
+export function buildHubFreshnessSummary(
+  cards: readonly HubDataMetricCard[],
+): HubFreshnessSummary {
+  const totalCount = cards.length
+  if (totalCount === 0) {
+    return {
+      totalCount: 0,
+      activeSignalCount: 0,
+      coveragePercent: 0,
+      summaryLabel: '暂无数据卡',
+    }
+  }
+
+  let activeSignalCount = 0
+  for (const card of cards) {
+    const hasSignal =
+      Boolean(card.badge) ||
+      Boolean(card.trendDelta) ||
+      (Array.isArray(card.sparkline) && card.sparkline.length > 0) ||
+      card.progressRing != null
+    if (hasSignal) activeSignalCount += 1
+  }
+
+  const coveragePercent = Math.round((activeSignalCount / totalCount) * 100)
+  return {
+    totalCount,
+    activeSignalCount,
+    coveragePercent,
+    summaryLabel: `信号 · 覆盖 ${activeSignalCount}/${totalCount} (${coveragePercent}%)`,
+  }
+}
+
+export function filterHubCardsByTone(
+  cards: readonly HubDataMetricCard[],
+  tone: HubDataMetricCard['tone'] | 'all' = 'all',
+): HubDataMetricCard[] {
+  if (tone === 'all') {
+    return [...cards]
+  }
+  return cards.filter((card) => card.tone === tone)
+}
+
+export interface HubSparklineTrendSummary {
+  pointCount: number
+  min: number
+  max: number
+  latest: number
+  direction: HubCardTrendDirection
+  summaryLabel: string
+}
+
+export function buildHubSparklineTrendSummary(
+  sparkline: readonly number[],
+  unit = '',
+): HubSparklineTrendSummary {
+  const points = sparkline.filter((n) => Number.isFinite(n))
+  if (points.length === 0) {
+    return {
+      pointCount: 0,
+      min: 0,
+      max: 0,
+      latest: 0,
+      direction: 'flat',
+      summaryLabel: '暂无趋势',
+    }
+  }
+
+  let min = points[0]
+  let max = points[0]
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i] < min) min = points[i]
+    if (points[i] > max) max = points[i]
+  }
+
+  const first = points[0]
+  const latest = points[points.length - 1]
+  const direction: HubCardTrendDirection =
+    points.length < 2
+      ? 'flat'
+      : latest > first
+        ? 'up'
+        : latest < first
+          ? 'down'
+          : 'flat'
+
+  return {
+    pointCount: points.length,
+    min,
+    max,
+    latest,
+    direction,
+    summaryLabel: `最新 ${latest}${unit} · 区间 ${min}-${max}${unit}`,
+  }
+}
+
+export interface HubCardDeltaSummary {
+  delta: number
+  percent: number | null
+  direction: HubCardTrendDirection
+  formatted: string
+}
+
+export function formatHubCardDelta(
+  current: number,
+  previous: number,
+  unit = '',
+): HubCardDeltaSummary {
+  if (!Number.isFinite(current) || !Number.isFinite(previous)) {
+    return {
+      delta: 0,
+      percent: null,
+      direction: 'flat',
+      formatted: '持平',
+    }
+  }
+
+  const delta = current - previous
+  if (delta === 0) {
+    return {
+      delta: 0,
+      percent: 0,
+      direction: 'flat',
+      formatted: '持平',
+    }
+  }
+
+  const direction: HubCardTrendDirection = delta > 0 ? 'up' : 'down'
+  const sign = delta > 0 ? '+' : ''
+  const percent = previous !== 0 ? Math.round((delta / Math.abs(previous)) * 100) : null
+  const pctText = percent !== null ? ` (${percent > 0 ? '+' : ''}${percent}%)` : ''
+
+  return {
+    delta,
+    percent,
+    direction,
+    formatted: `${sign}${delta}${unit}${pctText}`,
+  }
+}
+
+export type HubFreshnessStatus = 'fresh' | 'aging' | 'stale' | 'unknown'
+
+export interface HubCardFreshnessSummary {
+  status: HubFreshnessStatus
+  ageMinutes: number | null
+  label: string
+}
+
+export function buildHubCardFreshnessSummary(
+  updatedAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): HubCardFreshnessSummary {
+  if (
+    updatedAtMs === null ||
+    updatedAtMs === undefined ||
+    !Number.isFinite(updatedAtMs) ||
+    !Number.isFinite(nowMs)
+  ) {
+    return {
+      status: 'unknown',
+      ageMinutes: null,
+      label: '暂无更新',
+    }
+  }
+
+  const ageMinutes = Math.max(0, Math.floor((nowMs - updatedAtMs) / 60_000))
+
+  if (ageMinutes === 0) {
+    return {
+      status: 'fresh',
+      ageMinutes: 0,
+      label: '刚刚更新',
+    }
+  }
+
+  if (ageMinutes <= 15) {
+    return {
+      status: 'fresh',
+      ageMinutes,
+      label: `${ageMinutes}分钟前`,
+    }
+  }
+
+  if (ageMinutes <= 180) {
+    const label = ageMinutes >= 60 ? `${Math.floor(ageMinutes / 60)}小时前` : `${ageMinutes}分钟前`
+    return {
+      status: 'aging',
+      ageMinutes,
+      label,
+    }
+  }
+
+  const label =
+    ageMinutes >= 1440
+      ? `${Math.floor(ageMinutes / 1440)}天前`
+      : `${Math.floor(ageMinutes / 60)}小时前`
+
+  return {
+    status: 'stale',
+    ageMinutes,
+    label,
+  }
+}
+
+export interface HubSpotlightCard {
+  id: HubDataMetricCard['id']
+  label: string
+  value: string
+  badge: string
+  tone: HubDataMetricCard['tone']
+  to: string
+  highlightText: string
+}
+
+export function buildHubSpotlightCard(
+  cards: readonly HubDataMetricCard[],
+  preferredId?: HubDataMetricCard['id'],
+): HubSpotlightCard | null {
+  if (cards.length === 0) {
+    return null
+  }
+
+  let selected = preferredId ? cards.find((c) => c.id === preferredId) : undefined
+
+  if (!selected) {
+    let bestScore = -Infinity
+    for (const card of cards) {
+      const points = (card.sparkline ?? []).filter((n) => Number.isFinite(n))
+      const latest = points.length > 0 ? points[points.length - 1] : 0
+      if (latest > bestScore) {
+        bestScore = latest
+        selected = card
+      }
+    }
+    selected = selected ?? cards[0]
+  }
+
+  return {
+    id: selected.id,
+    label: selected.label,
+    value: selected.value,
+    badge: selected.badge ?? '精选',
+    tone: selected.tone,
+    to: selected.to,
+    highlightText: selected.trendDelta || selected.subtext,
+  }
+}
+
+export type HubDeltaDirection = 'up' | 'down' | 'flat'
+
+export interface HubCardSparklineStats {
+  count: number
+  min: number | null
+  max: number | null
+  average: number | null
+  latest: number | null
+  deltaFromStart: number
+  trend: HubDeltaDirection
+}
+
+export function buildHubCardSparklineStats(
+  sparkline: readonly number[] | null | undefined,
+): HubCardSparklineStats {
+  const points = (sparkline ?? []).filter((n) => Number.isFinite(n))
+  if (points.length === 0) {
+    return {
+      count: 0,
+      min: null,
+      max: null,
+      average: null,
+      latest: null,
+      deltaFromStart: 0,
+      trend: 'flat',
+    }
+  }
+
+  let min = points[0]
+  let max = points[0]
+  let sum = 0
+  for (const p of points) {
+    if (p < min) min = p
+    if (p > max) max = p
+    sum += p
+  }
+
+  const first = points[0]
+  const latest = points[points.length - 1]
+  const deltaFromStart = latest - first
+  const trend: HubDeltaDirection =
+    deltaFromStart > 0 ? 'up' : deltaFromStart < 0 ? 'down' : 'flat'
+
+  return {
+    count: points.length,
+    min,
+    max,
+    average: Number((sum / points.length).toFixed(2)),
+    latest,
+    deltaFromStart,
+    trend,
+  }
+}
+
+export function filterHubDataCardsByTone(
+  cards: readonly HubDataMetricCard[],
+  tones: readonly HubDataMetricCard['tone'][],
+): HubDataMetricCard[] {
+  if (tones.length === 0) {
+    return [...cards]
+  }
+  const allowed = new Set(tones)
+  return cards.filter((card) => allowed.has(card.tone))
+}
+
+export interface HubDataCardDigest {
+  totalCards: number
+  tones: HubDataMetricCard['tone'][]
+  freshness: HubCardFreshnessSummary
+  spotlight: HubSpotlightCard | null
+}
+
+export function buildHubDataCardDigest(
+  cards: readonly HubDataMetricCard[],
+  updatedAtMs?: number | null,
+  nowMs = Date.now(),
+): HubDataCardDigest {
+  const tones: HubDataMetricCard['tone'][] = []
+  const seen = new Set<HubDataMetricCard['tone']>()
+  for (const card of cards) {
+    if (!seen.has(card.tone)) {
+      seen.add(card.tone)
+      tones.push(card.tone)
+    }
+  }
+
+  return {
+    totalCards: cards.length,
+    tones,
+    freshness: buildHubCardFreshnessSummary(updatedAtMs, nowMs),
+    spotlight: buildHubSpotlightCard(cards),
+  }
+}
+
+export type HubCardSortStrategy = 'sparkline-desc' | 'delta-desc' | 'label-asc'
+
+export function sortHubDataCards(
+  cards: readonly HubDataMetricCard[],
+  strategy: HubCardSortStrategy = 'sparkline-desc',
+): HubDataMetricCard[] {
+  const copy = [...cards]
+  if (strategy === 'label-asc') {
+    return copy.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  }
+  if (strategy === 'delta-desc') {
+    return copy.sort((a, b) => {
+      const da = buildHubCardSparklineStats(a.sparkline).deltaFromStart
+      const db = buildHubCardSparklineStats(b.sparkline).deltaFromStart
+      return db - da
+    })
+  }
+  return copy.sort((a, b) => {
+    const la = buildHubCardSparklineStats(a.sparkline).latest ?? -Infinity
+    const lb = buildHubCardSparklineStats(b.sparkline).latest ?? -Infinity
+    return lb - la
+  })
+}
+
+export interface HubCardSnapshotDiff {
+  id: HubDataMetricCard['id']
+  label: string
+  status: 'added' | 'removed' | 'changed' | 'unchanged'
+  previousValue: string | null
+  currentValue: string | null
+}
+
+export function buildHubCardComparison(
+  previousCards: readonly HubDataMetricCard[],
+  currentCards: readonly HubDataMetricCard[],
+): HubCardSnapshotDiff[] {
+  const prevMap = new Map<string, HubDataMetricCard>()
+  for (const c of previousCards) {
+    prevMap.set(c.id, c)
+  }
+  const currMap = new Map<string, HubDataMetricCard>()
+  for (const c of currentCards) {
+    currMap.set(c.id, c)
+  }
+
+  const diffs: HubCardSnapshotDiff[] = []
+  for (const curr of currentCards) {
+    const prev = prevMap.get(curr.id)
+    if (!prev) {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'added',
+        previousValue: null,
+        currentValue: curr.value,
+      })
+    } else if (prev.value !== curr.value) {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'changed',
+        previousValue: prev.value,
+        currentValue: curr.value,
+      })
+    } else {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'unchanged',
+        previousValue: prev.value,
+        currentValue: curr.value,
+      })
+    }
+  }
+
+  for (const prev of previousCards) {
+    if (!currMap.has(prev.id)) {
+      diffs.push({
+        id: prev.id,
+        label: prev.label,
+        status: 'removed',
+        previousValue: prev.value,
+        currentValue: null,
+      })
+    }
+  }
+
+  return diffs
+}
+
+export interface HubCardThresholdAlertRule {
+  cardId: HubDataMetricCard['id']
+  minLatest?: number
+  maxLatest?: number
+  message: string
+  severity: 'info' | 'warning' | 'critical'
+}
+
+export interface HubCardThresholdAlertItem {
+  cardId: HubDataMetricCard['id']
+  label: string
+  latestValue: number
+  severity: 'info' | 'warning' | 'critical'
+  message: string
+}
+
+export function checkHubCardThresholdAlerts(
+  cards: readonly HubDataMetricCard[],
+  rules: readonly HubCardThresholdAlertRule[],
+): HubCardThresholdAlertItem[] {
+  const cardMap = new Map<string, HubDataMetricCard>()
+  for (const c of cards) {
+    cardMap.set(c.id, c)
+  }
+
+  const alerts: HubCardThresholdAlertItem[] = []
+  for (const rule of rules) {
+    const card = cardMap.get(rule.cardId)
+    if (!card) continue
+    const latest = buildHubCardSparklineStats(card.sparkline).latest
+    if (latest === null) continue
+
+    const belowMin = rule.minLatest !== undefined && latest < rule.minLatest
+    const aboveMax = rule.maxLatest !== undefined && latest > rule.maxLatest
+    if (belowMin || aboveMax) {
+      alerts.push({
+        cardId: card.id,
+        label: card.label,
+        latestValue: latest,
+        severity: rule.severity,
+        message: rule.message,
+      })
+    }
+  }
+  return alerts
+}
+
+export function exportHubDataCardsMarkdown(
+  cards: readonly HubDataMetricCard[],
+  title = 'Hub 数据卡概览',
+): string {
+  const lines = [`## ${title}`, '', '| 指标 | 当前值 | 趋势 | 备注 |', '| --- | --- | --- | --- |']
+  for (const card of cards) {
+    const stats = buildHubCardSparklineStats(card.sparkline)
+    const trendLabel =
+      stats.count > 0 ? `${stats.trend} (${stats.deltaFromStart >= 0 ? '+' : ''}${stats.deltaFromStart})` : '-'
+    const note = (card.trendDelta || card.subtext || '-').replace(/\|/g, '\\|')
+    lines.push(`| ${card.label} | ${card.value} | ${trendLabel} | ${note} |`)
+  }
+  return lines.join('\n')
+}
+
+export function normalizeCardSparklineSeries(
+  values: readonly number[] | undefined,
+  targetMin = 0,
+  targetMax = 100,
+): number[] {
+  if (!values || values.length === 0) return []
+  const finite = values.filter((v) => Number.isFinite(v))
+  if (finite.length === 0) return []
+
+  const min = Math.min(...finite)
+  const max = Math.max(...finite)
+  const span = max - min
+  const outSpan = targetMax - targetMin
+
+  if (span === 0) {
+    const mid = Number((targetMin + outSpan / 2).toFixed(2))
+    return finite.map(() => mid)
+  }
+
+  return finite.map((v) => Number((targetMin + ((v - min) / span) * outSpan).toFixed(2)))
+}
+
+export interface HubCardDeltaBadge {
+  id: HubDataMetricCard['id']
+  label: string
+  badgeText: string
+  direction: 'up' | 'down' | 'flat' | 'new'
+  numericDelta: number | null
+}
+
+export function buildHubCardDeltaBadges(
+  previousCards: readonly HubDataMetricCard[],
+  currentCards: readonly HubDataMetricCard[],
+): HubCardDeltaBadge[] {
+  const prevMap = new Map<string, HubDataMetricCard>()
+  for (const c of previousCards) {
+    prevMap.set(c.id, c)
+  }
+
+  return currentCards.map((curr) => {
+    const prev = prevMap.get(curr.id)
+    if (!prev) {
+      return {
+        id: curr.id,
+        label: curr.label,
+        badgeText: 'NEW',
+        direction: 'new',
+        numericDelta: null,
+      }
+    }
+
+    const prevLatest = buildHubCardSparklineStats(prev.sparkline).latest
+    const currLatest = buildHubCardSparklineStats(curr.sparkline).latest
+    if (prevLatest !== null && currLatest !== null) {
+      const diff = Number((currLatest - prevLatest).toFixed(2))
+      if (diff > 0) {
+        return {
+          id: curr.id,
+          label: curr.label,
+          badgeText: `+${diff}`,
+          direction: 'up',
+          numericDelta: diff,
+        }
+      }
+      if (diff < 0) {
+        return {
+          id: curr.id,
+          label: curr.label,
+          badgeText: `${diff}`,
+          direction: 'down',
+          numericDelta: diff,
+        }
+      }
+      return {
+        id: curr.id,
+        label: curr.label,
+        badgeText: '0',
+        direction: 'flat',
+        numericDelta: 0,
+      }
+    }
+
+    return {
+      id: curr.id,
+      label: curr.label,
+      badgeText: prev.value !== curr.value ? '已更新' : '持平',
+      direction: 'flat',
+      numericDelta: null,
+    }
+  })
+}
+
+export interface HubCompactCardsDigest {
+  totalCards: number
+  upCount: number
+  downCount: number
+  flatCount: number
+  topCards: Array<{
+    id: HubDataMetricCard['id']
+    label: string
+    value: string
+    trend: HubCardTrendDirection
+  }>
+  oneLiner: string
+}
+
+export function buildCompactHubCardsDigest(
+  cards: readonly HubDataMetricCard[],
+  maxCards = 3,
+): HubCompactCardsDigest {
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') upCount += 1
+    else if (dir === 'down') downCount += 1
+    else flatCount += 1
+  }
+
+  const safeLimit = Math.max(0, Math.floor(maxCards))
+  const topCards = cards.slice(0, safeLimit).map((c) => ({
+    id: c.id,
+    label: c.label,
+    value: c.value,
+    trend: resolveCardTrendDirection(c),
+  }))
+
+  const oneLiner =
+    cards.length === 0
+      ? '暂无数据卡'
+      : `共 ${cards.length} 项：${upCount} 上行 / ${downCount} 下行 / ${flatCount} 持平`
+
+  return {
+    totalCards: cards.length,
+    upCount,
+    downCount,
+    flatCount,
+    topCards,
+    oneLiner,
+  }
+}
+
+export type HubCardAnomalyKind =
+  | 'missing-sparkline'
+  | 'flat-series'
+  | 'sharp-drop'
+  | 'empty-value'
+
+export interface HubCardAnomalyItem {
+  cardId: HubDataMetricCard['id']
+  label: string
+  kind: HubCardAnomalyKind
+  severity: 'warning' | 'info'
+  detail: string
+}
+
+export interface HubCardAnomalyReport {
+  totalCards: number
+  anomalies: HubCardAnomalyItem[]
+  affectedCardIds: HubDataMetricCard['id'][]
+  healthyCount: number
+  summaryText: string
+}
+
+export function detectHubCardAnomalies(
+  cards: readonly HubDataMetricCard[],
+  options: { dropThresholdPct?: number } = {},
+): HubCardAnomalyReport {
+  const dropThresholdPct = Math.max(1, Math.min(100, options.dropThresholdPct ?? 30))
+  const anomalies: HubCardAnomalyItem[] = []
+  const affectedSet = new Set<HubDataMetricCard['id']>()
+
+  for (const card of cards) {
+    const cleanValue = card.value.trim()
+    if (!cleanValue || cleanValue === '-' || cleanValue === '--' || cleanValue === '暂无') {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'empty-value',
+        severity: 'warning',
+        detail: `${card.label} 数值为空或待同步`,
+      })
+      affectedSet.add(card.id)
+    }
+
+    const pts = (card.sparkline ?? []).filter((v) => Number.isFinite(v))
+    if (pts.length < 2) {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'missing-sparkline',
+        severity: 'info',
+        detail: `${card.label} 缺少有效趋势序列`,
+      })
+      affectedSet.add(card.id)
+      continue
+    }
+
+    const min = Math.min(...pts)
+    const max = Math.max(...pts)
+    if (min === max) {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'flat-series',
+        severity: 'info',
+        detail: `${card.label} 趋势序列无波动`,
+      })
+      affectedSet.add(card.id)
+      continue
+    }
+
+    const prev = pts[pts.length - 2] ?? 0
+    const latest = pts[pts.length - 1] ?? 0
+    if (prev > 0 && latest < prev) {
+      const dropPct = Math.round(((prev - latest) / prev) * 100)
+      if (dropPct >= dropThresholdPct) {
+        anomalies.push({
+          cardId: card.id,
+          label: card.label,
+          kind: 'sharp-drop',
+          severity: 'warning',
+          detail: `${card.label} 最新值较前值下降 ${dropPct}%`,
+        })
+        affectedSet.add(card.id)
+      }
+    }
+  }
+
+  const affectedCardIds = Array.from(affectedSet)
+  const healthyCount = Math.max(0, cards.length - affectedCardIds.length)
+  const summaryText =
+    anomalies.length === 0
+      ? `全部 ${cards.length} 张卡片数据正常`
+      : `发现 ${anomalies.length} 处异常，涉及 ${affectedCardIds.length} 张卡片`
+
+  return {
+    totalCards: cards.length,
+    anomalies,
+    affectedCardIds,
+    healthyCount,
+    summaryText,
+  }
+}
+
+export interface HubCardGridPlanItem {
+  card: HubDataMetricCard
+  pinned: boolean
+  colSpan: number
+  rowIndex: number
+  colStart: number
+}
+
+export interface HubCardGridPlan {
+  columns: number
+  totalRows: number
+  items: HubCardGridPlanItem[]
+}
+
+export function planHubCardGridLayout(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    columns?: number
+    pinnedIds?: readonly string[]
+    compact?: boolean
+    wideCardIds?: readonly string[]
+  } = {},
+): HubCardGridPlan {
+  const columns = Math.max(1, Math.floor(options.columns ?? 3))
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+  const wideSet = new Set(options.wideCardIds ?? [])
+  const compact = Boolean(options.compact)
+
+  const ordered = [...cards].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    return bPin - aPin
+  })
+
+  const items: HubCardGridPlanItem[] = []
+  let rowIndex = 0
+  let colCursor = 0
+
+  for (const card of ordered) {
+    const pinned = pinnedSet.has(card.id)
+    const wantsWide = !compact && columns >= 2 && (pinned || wideSet.has(card.id))
+    const colSpan = wantsWide ? Math.min(2, columns) : 1
+
+    if (colCursor + colSpan > columns) {
+      rowIndex += 1
+      colCursor = 0
+    }
+
+    items.push({
+      card,
+      pinned,
+      colSpan,
+      rowIndex,
+      colStart: colCursor + 1,
+    })
+
+    colCursor += colSpan
+    if (colCursor >= columns) {
+      rowIndex += 1
+      colCursor = 0
+    }
+  }
+
+  const totalRows = items.length === 0 ? 0 : (colCursor > 0 ? rowIndex + 1 : rowIndex)
+
+  return {
+    columns,
+    totalRows,
+    items,
+  }
+}
+
+export interface HubCardPriorityScore {
+  cardId: HubDataMetricCard['id']
+  label: string
+  score: number
+  tier: 'critical' | 'elevated' | 'normal'
+  reasons: string[]
+}
+
+export function scoreHubCardPriority(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    pinnedIds?: readonly string[]
+    weights?: {
+      pinned?: number
+      downTrend?: number
+      upTrend?: number
+      hasBadge?: number
+      sharpDrop?: number
+    }
+  } = {},
+): HubCardPriorityScore[] {
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+  const wPinned = options.weights?.pinned ?? 50
+  const wDown = options.weights?.downTrend ?? 30
+  const wUp = options.weights?.upTrend ?? 10
+  const wBadge = options.weights?.hasBadge ?? 10
+  const wDrop = options.weights?.sharpDrop ?? 15
+
+  const scored = cards.map((card) => {
+    let score = 0
+    const reasons: string[] = []
+
+    if (pinnedSet.has(card.id)) {
+      score += wPinned
+      reasons.push('已置顶')
+    }
+
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'down') {
+      score += wDown
+      reasons.push('趋势下行')
+    } else if (dir === 'up') {
+      score += wUp
+      reasons.push('趋势上行')
+    }
+
+    if (card.badge && card.badge.trim().length > 0) {
+      score += wBadge
+      reasons.push(`徽章:${card.badge}`)
+    }
+
+    const pts = card.sparkline ?? []
+    if (pts.length >= 2) {
+      const first = pts[0] ?? 0
+      const last = pts[pts.length - 1] ?? 0
+      if (first > 0 && last < first * 0.7) {
+        score += wDrop
+        reasons.push('明显回落')
+      }
+    }
+
+    const tier: HubCardPriorityScore['tier'] =
+      score >= 60 ? 'critical' : score >= 30 ? 'elevated' : 'normal'
+
+    return {
+      cardId: card.id,
+      label: card.label,
+      score,
+      tier,
+      reasons,
+    }
+  })
+
+  return scored.sort((a, b) => b.score - a.score || a.cardId.localeCompare(b.cardId))
+}
+
+export interface HubCrossCardDigest {
+  headline: string
+  lines: string[]
+  text: string
+}
+
+export function buildHubCrossCardDigestLines(
+  cards: readonly HubDataMetricCard[],
+  options: { maxItems?: number; includeFlat?: boolean } = {},
+): HubCrossCardDigest {
+  const maxItems = Math.max(1, Math.floor(options.maxItems ?? cards.length))
+  const includeFlat = options.includeFlat ?? true
+
+  let up = 0
+  let down = 0
+  let flat = 0
+  const lines: string[] = []
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') up += 1
+    else if (dir === 'down') down += 1
+    else flat += 1
+
+    if (!includeFlat && dir === 'flat') continue
+    if (lines.length >= maxItems) continue
+
+    const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : '→'
+    const deltaPart = card.trendDelta ? `（${card.trendDelta}）` : ''
+    lines.push(`[${arrow}] ${card.label}：${card.value}${deltaPart}`)
+  }
+
+  const headline = `${cards.length} 项指标概况：${up} 项上行，${down} 项下行，${flat} 项持平`
+  const text = lines.length > 0 ? `${headline}\n${lines.join('\n')}` : headline
+
+  return { headline, lines, text }
+}
 
 

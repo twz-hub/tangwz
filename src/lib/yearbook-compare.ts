@@ -1606,3 +1606,1847 @@ export function buildYearbookCompareV10(report: YearbookCompareReport): Yearbook
     v10Headline: `${peakPart} · ${echoPart} · ${quietPart}`,
   }
 }
+
+export type CompareTrendDirection = 'up' | 'down' | 'flat'
+export type CompareOverallMomentum = 'growing' | 'cooling' | 'balanced' | 'empty'
+
+export interface CompareMetricTrendItem {
+  key: 'entries' | 'photos' | 'avgPhotos' | 'activeMonths'
+  label: string
+  valueA: number
+  valueB: number
+  delta: number
+  pctDelta: number | null
+  trend: CompareTrendDirection
+}
+
+export interface CompareTrendHighlightsSummary {
+  metrics: CompareMetricTrendItem[]
+  strongestGain: CompareMetricTrendItem | null
+  biggestDrop: CompareMetricTrendItem | null
+  overallMomentum: CompareOverallMomentum
+}
+
+export interface CompareSnapshotSummary {
+  yearPairLabel: string
+  entriesDeltaText: string
+  photosDeltaText: string
+  snapshotLine: string
+}
+
+export interface YearbookCompareV11Summary {
+  trendHighlights: CompareTrendHighlightsSummary
+  snapshot: CompareSnapshotSummary
+  v11Headline: string
+}
+
+function formatSignedMetricDelta(delta: number, unit: string): string {
+  if (delta > 0) return `+${delta} ${unit}`
+  if (delta < 0) return `${delta} ${unit}`
+  return `持平`
+}
+
+export function computeMetricTrendHighlights(
+  report: YearbookCompareReport,
+): CompareTrendHighlightsSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const defs: Array<{
+    key: CompareMetricTrendItem['key']
+    label: string
+    valueA: number
+    valueB: number
+  }> = [
+    { key: 'entries', label: '篇数', valueA: report.statsA.entries, valueB: report.statsB.entries },
+    { key: 'photos', label: '照片', valueA: report.statsA.photos, valueB: report.statsB.photos },
+    {
+      key: 'avgPhotos',
+      label: '篇均照片',
+      valueA:
+        report.statsA.entries > 0 ? round1(report.statsA.photos / report.statsA.entries) : 0,
+      valueB:
+        report.statsB.entries > 0 ? round1(report.statsB.photos / report.statsB.entries) : 0,
+    },
+    {
+      key: 'activeMonths',
+      label: '活跃月数',
+      valueA: report.statsA.activeMonths,
+      valueB: report.statsB.activeMonths,
+    },
+  ]
+
+  const metrics: CompareMetricTrendItem[] = defs.map((d) => {
+    const delta = d.valueA - d.valueB
+    const pctDelta = d.valueB > 0 ? round1((delta / d.valueB) * 100) : null
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      key: d.key,
+      label: d.label,
+      valueA: d.valueA,
+      valueB: d.valueB,
+      delta,
+      pctDelta,
+      trend,
+    }
+  })
+
+  const gains = metrics.filter((m) => m.delta > 0)
+  const drops = metrics.filter((m) => m.delta < 0)
+
+  const strongestGain =
+    gains.length > 0
+      ? gains.reduce((best, cur) => {
+          const bestScore = best.pctDelta ?? best.delta * 100
+          const curScore = cur.pctDelta ?? cur.delta * 100
+          return curScore > bestScore ? cur : best
+        })
+      : null
+
+  const biggestDrop =
+    drops.length > 0
+      ? drops.reduce((worst, cur) => {
+          const worstScore = worst.pctDelta ?? worst.delta * 100
+          const curScore = cur.pctDelta ?? cur.delta * 100
+          return curScore < worstScore ? cur : worst
+        })
+      : null
+
+  let overallMomentum: CompareOverallMomentum = 'balanced'
+  if (
+    report.statsA.entries === 0 &&
+    report.statsB.entries === 0 &&
+    report.statsA.photos === 0 &&
+    report.statsB.photos === 0
+  ) {
+    overallMomentum = 'empty'
+  } else if (gains.length > drops.length) {
+    overallMomentum = 'growing'
+  } else if (drops.length > gains.length) {
+    overallMomentum = 'cooling'
+  }
+
+  return {
+    metrics,
+    strongestGain,
+    biggestDrop,
+    overallMomentum,
+  }
+}
+
+export function computeCompareSnapshotSummary(
+  report: YearbookCompareReport,
+): CompareSnapshotSummary {
+  const yearPairLabel = `${report.yearA} vs ${report.yearB}`
+  const entriesDelta = report.statsA.entries - report.statsB.entries
+  const photosDelta = report.statsA.photos - report.statsB.photos
+  const entriesDeltaText = formatSignedMetricDelta(entriesDelta, '篇')
+  const photosDeltaText = formatSignedMetricDelta(photosDelta, '张')
+  const snapshotLine = `${yearPairLabel} · 篇数 ${entriesDeltaText} · 照片 ${photosDeltaText}`
+
+  return {
+    yearPairLabel,
+    entriesDeltaText,
+    photosDeltaText,
+    snapshotLine,
+  }
+}
+
+export function buildYearbookCompareV11(report: YearbookCompareReport): YearbookCompareV11Summary {
+  const trendHighlights = computeMetricTrendHighlights(report)
+  const snapshot = computeCompareSnapshotSummary(report)
+
+  const momentumText =
+    trendHighlights.overallMomentum === 'growing'
+      ? '整体升温'
+      : trendHighlights.overallMomentum === 'cooling'
+        ? '整体放缓'
+        : trendHighlights.overallMomentum === 'balanced'
+          ? '整体持平'
+          : '暂无对比趋势'
+
+  const v11Headline =
+    trendHighlights.overallMomentum === 'empty'
+      ? '暂无对比趋势'
+      : `篇数 ${snapshot.entriesDeltaText} · 照片 ${snapshot.photosDeltaText} · ${momentumText}`
+
+  return {
+    trendHighlights,
+    snapshot,
+    v11Headline,
+  }
+}
+
+export interface CompareSourceBreakdownItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareCategoryShiftSummary {
+  sources: CompareSourceBreakdownItem[]
+  topGrowingSource: CompareSourceBreakdownItem | null
+  topDecliningSource: CompareSourceBreakdownItem | null
+  dominantSourceA: CompareSourceBreakdownItem | null
+  dominantSourceB: CompareSourceBreakdownItem | null
+}
+
+export interface CompareMilestoneDeltaSummary {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  echoesCount: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  milestoneBadge: string
+}
+
+export interface YearbookCompareV12Summary {
+  categoryShift: CompareCategoryShiftSummary
+  milestoneSummary: CompareMilestoneDeltaSummary
+  v12Headline: string
+}
+
+export function computeCategoryShiftSummary(
+  report: YearbookCompareReport,
+): CompareCategoryShiftSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+
+  const sources: CompareSourceBreakdownItem[] = SOURCES.map((source) => {
+    const entry = report.bySource[source]
+    const countA = entry.a
+    const countB = entry.b
+    const delta = countA - countB
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      source,
+      label: entry.label,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const growing = sources.filter((s) => s.delta > 0)
+  const declining = sources.filter((s) => s.delta < 0)
+
+  const topGrowingSource =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSource =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  const activeA = sources.filter((s) => s.countA > 0)
+  const activeB = sources.filter((s) => s.countB > 0)
+
+  const dominantSourceA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const dominantSourceB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  return {
+    sources,
+    topGrowingSource,
+    topDecliningSource,
+    dominantSourceA,
+    dominantSourceB,
+  }
+}
+
+export function computeMilestoneDeltaSummary(
+  report: YearbookCompareReport,
+): CompareMilestoneDeltaSummary {
+  const {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    echoesCount,
+    newTopicsCount,
+    fadedTopicsCount,
+  } = report.milestoneDiff
+
+  const parts: string[] = []
+  if (longestStreakDelta !== 0) {
+    parts.push(`连更 ${formatCompareDeltaBadge(longestStreakDelta)} 月`)
+  }
+  if (coActiveMonthsDelta !== 0) {
+    parts.push(`共写 ${formatCompareDeltaBadge(coActiveMonthsDelta)} 月`)
+  }
+  if (echoesCount > 0) {
+    parts.push(`同日回响 ${echoesCount} 处`)
+  }
+
+  const milestoneBadge = parts.length > 0 ? parts.join(' · ') : '暂无里程碑变化'
+
+  return {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    echoesCount,
+    newTopicsCount,
+    fadedTopicsCount,
+    milestoneBadge,
+  }
+}
+
+export function buildYearbookCompareV12(report: YearbookCompareReport): YearbookCompareV12Summary {
+  const categoryShift = computeCategoryShiftSummary(report)
+  const milestoneSummary = computeMilestoneDeltaSummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v12Headline = '暂无分类与里程碑对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (categoryShift.dominantSourceA) {
+      parts.push(`主力 ${categoryShift.dominantSourceA.label} (${categoryShift.dominantSourceA.shareA}%)`)
+    }
+    if (categoryShift.topGrowingSource) {
+      parts.push(
+        `增幅最大 ${categoryShift.topGrowingSource.label} (+${categoryShift.topGrowingSource.delta})`,
+      )
+    }
+    if (milestoneSummary.milestoneBadge !== '暂无里程碑变化') {
+      parts.push(milestoneSummary.milestoneBadge)
+    }
+    v12Headline = parts.length > 0 ? parts.join(' · ') : '各分类分布持平'
+  }
+
+  return {
+    categoryShift,
+    milestoneSummary,
+    v12Headline,
+  }
+}
+
+export interface CompareAuthorContributionItem {
+  author: 'tangwz' | 'lixq'
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareAuthorSynergySummary {
+  authors: CompareAuthorContributionItem[]
+  balanceScoreA: number
+  balanceScoreB: number
+  balanceDelta: number
+  leadingAuthorA: 'tangwz' | 'lixq' | 'tie' | null
+  leadingAuthorB: 'tangwz' | 'lixq' | 'tie' | null
+  synergyVerdict: string
+}
+
+export interface CompareSeasonalRhythmSummary {
+  peakSeasonA: SeasonCompareItem | null
+  peakSeasonB: SeasonCompareItem | null
+  topGrowingSeason: SeasonCompareItem | null
+  topDecliningSeason: SeasonCompareItem | null
+  rhythmBadge: string
+}
+
+export interface YearbookCompareV13Summary {
+  authorSynergy: CompareAuthorSynergySummary
+  seasonalRhythm: CompareSeasonalRhythmSummary
+  v13Headline: string
+}
+
+export function computeAuthorSynergySummary(
+  report: YearbookCompareReport,
+): CompareAuthorSynergySummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const authorKeys: ('tangwz' | 'lixq')[] = ['tangwz', 'lixq']
+  const totalA = report.statsA.byAuthor.tangwz + report.statsA.byAuthor.lixq
+  const totalB = report.statsB.byAuthor.tangwz + report.statsB.byAuthor.lixq
+
+  const authors: CompareAuthorContributionItem[] = authorKeys.map((author) => {
+    const countA = report.statsA.byAuthor[author]
+    const countB = report.statsB.byAuthor[author]
+    const delta = countA - countB
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      author,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const { balanceScoreA, balanceScoreB } = report.synergy
+  const balanceDelta = round1(balanceScoreA - balanceScoreB)
+
+  const resolveLeader = (t: number, l: number): 'tangwz' | 'lixq' | 'tie' | null => {
+    if (t === 0 && l === 0) return null
+    if (t === l) return 'tie'
+    return t > l ? 'tangwz' : 'lixq'
+  }
+
+  const leadingAuthorA = resolveLeader(report.statsA.byAuthor.tangwz, report.statsA.byAuthor.lixq)
+  const leadingAuthorB = resolveLeader(report.statsB.byAuthor.tangwz, report.statsB.byAuthor.lixq)
+
+  let synergyVerdict = '暂无作者数据'
+  if (leadingAuthorA === 'tie') {
+    synergyVerdict = '双人均衡协同'
+  } else if (leadingAuthorA === 'tangwz') {
+    synergyVerdict = balanceScoreA >= 70 ? '双人协同 · Tangwz 略多' : 'Tangwz 主导'
+  } else if (leadingAuthorA === 'lixq') {
+    synergyVerdict = balanceScoreA >= 70 ? '双人协同 · Lixq 略多' : 'Lixq 主导'
+  }
+
+  return {
+    authors,
+    balanceScoreA,
+    balanceScoreB,
+    balanceDelta,
+    leadingAuthorA,
+    leadingAuthorB,
+    synergyVerdict,
+  }
+}
+
+export function computeSeasonalRhythmSummary(
+  report: YearbookCompareReport,
+): CompareSeasonalRhythmSummary {
+  const seasons = report.seasonal
+  const activeA = seasons.filter((s) => s.countA > 0)
+  const activeB = seasons.filter((s) => s.countB > 0)
+
+  const peakSeasonA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const peakSeasonB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  const growing = seasons.filter((s) => s.delta > 0)
+  const declining = seasons.filter((s) => s.delta < 0)
+
+  const topGrowingSeason =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSeason =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  const parts: string[] = []
+  if (peakSeasonA) {
+    parts.push(`旺季 ${peakSeasonA.label} (${peakSeasonA.countA} 篇)`)
+  }
+  if (topGrowingSeason) {
+    parts.push(`增幅最大 ${topGrowingSeason.label} (+${topGrowingSeason.delta})`)
+  }
+
+  const rhythmBadge = parts.length > 0 ? parts.join(' · ') : '暂无季节节奏变化'
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    topGrowingSeason,
+    topDecliningSeason,
+    rhythmBadge,
+  }
+}
+
+export function buildYearbookCompareV13(report: YearbookCompareReport): YearbookCompareV13Summary {
+  const authorSynergy = computeAuthorSynergySummary(report)
+  const seasonalRhythm = computeSeasonalRhythmSummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v13Headline = '暂无作者协同与季节节奏对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (authorSynergy.synergyVerdict !== '暂无作者数据') {
+      parts.push(`${authorSynergy.synergyVerdict} (均衡度 ${authorSynergy.balanceScoreA}%)`)
+    }
+    if (seasonalRhythm.rhythmBadge !== '暂无季节节奏变化') {
+      parts.push(seasonalRhythm.rhythmBadge)
+    }
+    v13Headline = parts.length > 0 ? parts.join(' · ') : '作者与季节分布持平'
+  }
+
+  return {
+    authorSynergy,
+    seasonalRhythm,
+    v13Headline,
+  }
+}
+
+export interface CompareSourceMixItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareSourceMixSummary {
+  sources: CompareSourceMixItem[]
+  dominantSourceA: CompareSourceMixItem | null
+  dominantSourceB: CompareSourceMixItem | null
+  topGrowingSource: CompareSourceMixItem | null
+  topDecliningSource: CompareSourceMixItem | null
+  mixVerdict: string
+}
+
+export interface CompareMonthlyExtreme {
+  month: number
+  label: string
+  countA: number
+  countB: number
+  delta: number
+}
+
+export interface CompareMonthlyVolatilitySummary {
+  activeMonthsA: number
+  activeMonthsB: number
+  activeMonthsDelta: number
+  peakMonthA: YearbookBusiestMonth | null
+  peakMonthB: YearbookBusiestMonth | null
+  mostImprovedMonth: CompareMonthlyExtreme | null
+  mostDeclinedMonth: CompareMonthlyExtreme | null
+  consistencyVerdict: string
+}
+
+export interface YearbookCompareV14Summary {
+  sourceMix: CompareSourceMixSummary
+  monthlyVolatility: CompareMonthlyVolatilitySummary
+  v14Headline: string
+}
+
+export function computeSourceMixSummary(
+  report: YearbookCompareReport,
+): CompareSourceMixSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const sourceKeys: YearbookCompareSource[] = ['diary', 'daily', 'album', 'moment']
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+
+  const sources: CompareSourceMixItem[] = sourceKeys.map((source) => {
+    const entry = report.bySource[source]
+    const countA = entry.a
+    const countB = entry.b
+    const delta = entry.delta
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      source,
+      label: entry.label,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const activeA = sources.filter((s) => s.countA > 0)
+  const activeB = sources.filter((s) => s.countB > 0)
+
+  const dominantSourceA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const dominantSourceB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  const growing = sources.filter((s) => s.delta > 0)
+  const declining = sources.filter((s) => s.delta < 0)
+
+  const topGrowingSource =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSource =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  let mixVerdict = '暂无来源数据'
+  if (totalA > 0 || totalB > 0) {
+    if (topGrowingSource && topGrowingSource.shareDelta > 0) {
+      mixVerdict = `重心倾向${topGrowingSource.label} (+${topGrowingSource.shareDelta}%)`
+    } else if (dominantSourceA) {
+      mixVerdict = `${dominantSourceA.label}为主 (${dominantSourceA.shareA}%)`
+    } else {
+      mixVerdict = '来源结构持平'
+    }
+  }
+
+  return {
+    sources,
+    dominantSourceA,
+    dominantSourceB,
+    topGrowingSource,
+    topDecliningSource,
+    mixVerdict,
+  }
+}
+
+export function computeMonthlyVolatilitySummary(
+  report: YearbookCompareReport,
+): CompareMonthlyVolatilitySummary {
+  const activeMonthsA = report.statsA.activeMonths
+  const activeMonthsB = report.statsB.activeMonths
+  const activeMonthsDelta = activeMonthsA - activeMonthsB
+  const peakMonthA = report.busiestMonthA
+  const peakMonthB = report.busiestMonthB
+
+  const extremes: CompareMonthlyExtreme[] = report.monthlySeries.map((m) => ({
+    month: m.month,
+    label: m.label,
+    countA: m.countA,
+    countB: m.countB,
+    delta: m.countA - m.countB,
+  }))
+
+  const improved = extremes.filter((m) => m.delta > 0)
+  const declined = extremes.filter((m) => m.delta < 0)
+
+  const mostImprovedMonth =
+    improved.length > 0
+      ? improved.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const mostDeclinedMonth =
+    declined.length > 0
+      ? declined.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  let consistencyVerdict = '暂无月度数据'
+  if (report.statsA.entries > 0 || report.statsB.entries > 0) {
+    if (activeMonthsA >= 8) {
+      consistencyVerdict = `全年高频活跃 (${activeMonthsA} 个月)`
+    } else if (activeMonthsA >= 4) {
+      consistencyVerdict = `阶段性活跃 (${activeMonthsA} 个月)`
+    } else if (activeMonthsA > 0) {
+      consistencyVerdict = `波峰集中 (${activeMonthsA} 个月)`
+    } else {
+      consistencyVerdict = '基准年暂无月度记录'
+    }
+  }
+
+  return {
+    activeMonthsA,
+    activeMonthsB,
+    activeMonthsDelta,
+    peakMonthA,
+    peakMonthB,
+    mostImprovedMonth,
+    mostDeclinedMonth,
+    consistencyVerdict,
+  }
+}
+
+export function buildYearbookCompareV14(report: YearbookCompareReport): YearbookCompareV14Summary {
+  const sourceMix = computeSourceMixSummary(report)
+  const monthlyVolatility = computeMonthlyVolatilitySummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v14Headline = '暂无来源结构与月度波动对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (sourceMix.mixVerdict !== '暂无来源数据') {
+      parts.push(sourceMix.mixVerdict)
+    }
+    if (monthlyVolatility.consistencyVerdict !== '暂无月度数据') {
+      parts.push(monthlyVolatility.consistencyVerdict)
+    }
+    if (monthlyVolatility.mostImprovedMonth) {
+      parts.push(
+        `单月增幅最大 ${monthlyVolatility.mostImprovedMonth.label} (+${monthlyVolatility.mostImprovedMonth.delta})`,
+      )
+    }
+    v14Headline = parts.length > 0 ? parts.join(' · ') : '来源结构与月度分布持平'
+  }
+
+  return {
+    sourceMix,
+    monthlyVolatility,
+    v14Headline,
+  }
+}
+
+export interface CompareTopicOverlapSummary {
+  sharedCount: number
+  emergingCount: number
+  fadingCount: number
+  totalUniqueTopics: number
+  overlapRate: number
+  topSharedTopic: { token: string; countA: number; countB: number; combinedCount: number } | null
+  topEmergingTopic: { token: string; count: number } | null
+  topFadingTopic: { token: string; count: number } | null
+  topicVerdict: string
+}
+
+export interface CompareQuarterlyMomentumShift {
+  strongestQuarterA: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; momentumScore: number } | null
+  strongestQuarterB: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; momentumScore: number } | null
+  mostImprovedQuarter: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; deltaScore: number } | null
+  mostDeclinedQuarter: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; deltaScore: number } | null
+  momentumVerdict: string
+}
+
+export interface YearbookCompareV15Summary {
+  topicOverlap: CompareTopicOverlapSummary
+  quarterlyShift: CompareQuarterlyMomentumShift
+  v15Headline: string
+}
+
+export function computeTopicOverlapSummary(
+  report: YearbookCompareReport,
+): CompareTopicOverlapSummary {
+  const { sharedTopics, emergingInA, fadingFromB } = report.topics
+  const sharedCount = sharedTopics.length
+  const emergingCount = emergingInA.length
+  const fadingCount = fadingFromB.length
+  const totalUniqueTopics = sharedCount + emergingCount + fadingCount
+  const overlapRate =
+    totalUniqueTopics > 0 ? Math.round((sharedCount / totalUniqueTopics) * 100) : 0
+
+  const topSharedTopic =
+    sharedTopics.length > 0
+      ? sharedTopics
+          .map((t) => ({
+            token: t.token,
+            countA: t.countA,
+            countB: t.countB,
+            combinedCount: t.countA + t.countB,
+          }))
+          .reduce((best, cur) => (cur.combinedCount > best.combinedCount ? cur : best))
+      : null
+
+  const topEmergingTopic =
+    emergingInA.length > 0
+      ? emergingInA.reduce((best, cur) => (cur.count > best.count ? cur : best))
+      : null
+
+  const topFadingTopic =
+    fadingFromB.length > 0
+      ? fadingFromB.reduce((best, cur) => (cur.count > best.count ? cur : best))
+      : null
+
+  let topicVerdict = '暂无主题重叠数据'
+  if (totalUniqueTopics > 0) {
+    if (overlapRate >= 50) {
+      topicVerdict = `主题高度延续 (${overlapRate}%)`
+    } else if (overlapRate >= 20) {
+      topicVerdict = `主题稳步演进 (${overlapRate}%)`
+    } else {
+      topicVerdict = `主题大幅焕新 (${overlapRate}%)`
+    }
+  }
+
+  return {
+    sharedCount,
+    emergingCount,
+    fadingCount,
+    totalUniqueTopics,
+    overlapRate,
+    topSharedTopic,
+    topEmergingTopic,
+    topFadingTopic,
+    topicVerdict,
+  }
+}
+
+export function computeQuarterlyMomentumShift(
+  report: YearbookCompareReport,
+): CompareQuarterlyMomentumShift {
+  const activeA = report.quarterlyMomentum.filter((q) => q.momentumScoreA > 0)
+  const activeB = report.quarterlyMomentum.filter((q) => q.momentumScoreB > 0)
+
+  const strongestAItem =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.momentumScoreA > best.momentumScoreA ? cur : best))
+      : null
+  const strongestBItem =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.momentumScoreB > best.momentumScoreB ? cur : best))
+      : null
+
+  const strongestQuarterA = strongestAItem
+    ? {
+        quarter: strongestAItem.quarter,
+        label: strongestAItem.label,
+        momentumScore: strongestAItem.momentumScoreA,
+      }
+    : null
+
+  const strongestQuarterB = strongestBItem
+    ? {
+        quarter: strongestBItem.quarter,
+        label: strongestBItem.label,
+        momentumScore: strongestBItem.momentumScoreB,
+      }
+    : null
+
+  const improved = report.quarterlyMomentum.filter((q) => q.deltaScore > 0)
+  const declined = report.quarterlyMomentum.filter((q) => q.deltaScore < 0)
+
+  const mostImprovedItem =
+    improved.length > 0
+      ? improved.reduce((best, cur) => (cur.deltaScore > best.deltaScore ? cur : best))
+      : null
+  const mostDeclinedItem =
+    declined.length > 0
+      ? declined.reduce((worst, cur) => (cur.deltaScore < worst.deltaScore ? cur : worst))
+      : null
+
+  const mostImprovedQuarter = mostImprovedItem
+    ? {
+        quarter: mostImprovedItem.quarter,
+        label: mostImprovedItem.label,
+        deltaScore: mostImprovedItem.deltaScore,
+      }
+    : null
+
+  const mostDeclinedQuarter = mostDeclinedItem
+    ? {
+        quarter: mostDeclinedItem.quarter,
+        label: mostDeclinedItem.label,
+        deltaScore: mostDeclinedItem.deltaScore,
+      }
+    : null
+
+  let momentumVerdict = '暂无季度动能数据'
+  if (report.statsA.entries > 0 || report.statsB.entries > 0) {
+    if (mostImprovedQuarter) {
+      momentumVerdict = `季度动能跃升 ${mostImprovedQuarter.quarter} (+${mostImprovedQuarter.deltaScore})`
+    } else if (strongestQuarterA) {
+      momentumVerdict = `${strongestQuarterA.quarter} 动能领先 (${strongestQuarterA.momentumScore})`
+    } else {
+      momentumVerdict = '季度动能持平'
+    }
+  }
+
+  return {
+    strongestQuarterA,
+    strongestQuarterB,
+    mostImprovedQuarter,
+    mostDeclinedQuarter,
+    momentumVerdict,
+  }
+}
+
+export function buildYearbookCompareV15(report: YearbookCompareReport): YearbookCompareV15Summary {
+  const topicOverlap = computeTopicOverlapSummary(report)
+  const quarterlyShift = computeQuarterlyMomentumShift(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v15Headline = '暂无主题重叠与季度动能对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (topicOverlap.topicVerdict !== '暂无主题重叠数据') {
+      parts.push(topicOverlap.topicVerdict)
+    }
+    if (quarterlyShift.momentumVerdict !== '暂无季度动能数据') {
+      parts.push(quarterlyShift.momentumVerdict)
+    }
+    if (topicOverlap.topEmergingTopic) {
+      parts.push(`新增焦点「${topicOverlap.topEmergingTopic.token}」`)
+    }
+    v15Headline = parts.length > 0 ? parts.join(' · ') : '主题与季度动能持平'
+  }
+
+  return {
+    topicOverlap,
+    quarterlyShift,
+    v15Headline,
+  }
+}
+
+export type ConsistencyTier = 'steady' | 'moderate' | 'sporadic' | 'empty'
+
+export interface CompareStreakConsistencySummary {
+  longestStreakA: number
+  longestStreakB: number
+  longestStreakDelta: number
+  coActiveMonthsA: number
+  coActiveMonthsB: number
+  coActiveMonthsDelta: number
+  activeMonthsA: number
+  activeMonthsB: number
+  activeMonthsDelta: number
+  balanceScoreA: number
+  balanceScoreB: number
+  consistencyTierA: ConsistencyTier
+  consistencyTierB: ConsistencyTier
+  consistencyVerdict: string
+}
+
+export interface CompareV16MilestoneDeltaSummary {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  echoesCount: number
+  topGrowthAxis: { label: string; delta: number } | null
+  topDeclineAxis: { label: string; delta: number } | null
+  milestoneVerdict: string
+}
+
+export interface YearbookCompareV16Summary {
+  streakConsistency: CompareStreakConsistencySummary
+  milestoneDelta: CompareV16MilestoneDeltaSummary
+  v16Headline: string
+}
+
+function classifyConsistencyTier(activeMonths: number): ConsistencyTier {
+  if (activeMonths <= 0) return 'empty'
+  if (activeMonths >= 9) return 'steady'
+  if (activeMonths >= 4) return 'moderate'
+  return 'sporadic'
+}
+
+export function computeStreakConsistencyComparison(
+  report: YearbookCompareReport,
+): CompareStreakConsistencySummary {
+  const longestStreakA = report.synergy.longestStreakA
+  const longestStreakB = report.synergy.longestStreakB
+  const longestStreakDelta = longestStreakA - longestStreakB
+
+  const coActiveMonthsA = report.synergy.coActiveMonthsA
+  const coActiveMonthsB = report.synergy.coActiveMonthsB
+  const coActiveMonthsDelta = coActiveMonthsA - coActiveMonthsB
+
+  const activeMonthsA = report.activeMonths.a
+  const activeMonthsB = report.activeMonths.b
+  const activeMonthsDelta = report.activeMonths.delta
+
+  const balanceScoreA = report.synergy.balanceScoreA
+  const balanceScoreB = report.synergy.balanceScoreB
+
+  const consistencyTierA = classifyConsistencyTier(activeMonthsA)
+  const consistencyTierB = classifyConsistencyTier(activeMonthsB)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let consistencyVerdict = '暂无连击与活跃度数据'
+
+  if (hasData) {
+    if (longestStreakDelta > 0 && activeMonthsDelta >= 0) {
+      consistencyVerdict = `连续记录拉长至 ${longestStreakA} 个月 (+${longestStreakDelta})`
+    } else if (longestStreakDelta < 0) {
+      consistencyVerdict = `连续记录回落至 ${longestStreakA} 个月 (${longestStreakDelta})`
+    } else if (coActiveMonthsDelta > 0) {
+      consistencyVerdict = `共同活跃月份增至 ${coActiveMonthsA} 个月 (+${coActiveMonthsDelta})`
+    } else if (activeMonthsDelta > 0) {
+      consistencyVerdict = `活跃月份增至 ${activeMonthsA} 个月 (+${activeMonthsDelta})`
+    } else {
+      consistencyVerdict = `连续记录保持 ${longestStreakA} 个月`
+    }
+  }
+
+  return {
+    longestStreakA,
+    longestStreakB,
+    longestStreakDelta,
+    coActiveMonthsA,
+    coActiveMonthsB,
+    coActiveMonthsDelta,
+    activeMonthsA,
+    activeMonthsB,
+    activeMonthsDelta,
+    balanceScoreA,
+    balanceScoreB,
+    consistencyTierA,
+    consistencyTierB,
+    consistencyVerdict,
+  }
+}
+
+export function computeCompareV16MilestoneDelta(
+  report: YearbookCompareReport,
+): CompareV16MilestoneDeltaSummary {
+  const {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    newTopicsCount,
+    fadedTopicsCount,
+    echoesCount,
+    topGrowthAxis,
+  } = report.milestoneDiff
+
+  const declinedAxes = report.growthRadar.filter((axis) => axis.delta < 0)
+  const topDeclineItem =
+    declinedAxes.length > 0
+      ? declinedAxes.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+  const topDeclineAxis = topDeclineItem
+    ? { label: topDeclineItem.label, delta: topDeclineItem.delta }
+    : null
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let milestoneVerdict = '暂无里程碑对比数据'
+
+  if (hasData) {
+    if (topGrowthAxis && topGrowthAxis.delta > 0) {
+      milestoneVerdict = `${topGrowthAxis.label}维度领先 (+${topGrowthAxis.delta})`
+    } else if (echoesCount > 0) {
+      milestoneVerdict = `同日回响 ${echoesCount} 次`
+    } else if (newTopicsCount > 0) {
+      milestoneVerdict = `新增主题 ${newTopicsCount} 个`
+    } else {
+      milestoneVerdict = '里程碑维度整体持平'
+    }
+  }
+
+  return {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    newTopicsCount,
+    fadedTopicsCount,
+    echoesCount,
+    topGrowthAxis,
+    topDeclineAxis,
+    milestoneVerdict,
+  }
+}
+
+export function buildYearbookCompareV16(report: YearbookCompareReport): YearbookCompareV16Summary {
+  const streakConsistency = computeStreakConsistencyComparison(report)
+  const milestoneDelta = computeCompareV16MilestoneDelta(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v16Headline = '暂无连击与里程碑对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (streakConsistency.consistencyVerdict !== '暂无连击与活跃度数据') {
+      parts.push(streakConsistency.consistencyVerdict)
+    }
+    if (milestoneDelta.milestoneVerdict !== '暂无里程碑对比数据') {
+      parts.push(milestoneDelta.milestoneVerdict)
+    }
+    if (milestoneDelta.echoesCount > 0) {
+      parts.push(`同日回响 ${milestoneDelta.echoesCount} 处`)
+    }
+    v16Headline = parts.length > 0 ? parts.join(' · ') : '连击与里程碑持平'
+  }
+
+  return {
+    streakConsistency,
+    milestoneDelta,
+    v16Headline,
+  }
+}
+
+export type PhotoDensityTier = 'rich' | 'balanced' | 'light' | 'empty'
+
+export interface ComparePhotoDensitySummary {
+  photosA: number
+  photosB: number
+  photosDelta: number
+  photosPerEntryA: number
+  photosPerEntryB: number
+  photosPerEntryDelta: number
+  densityTierA: PhotoDensityTier
+  densityTierB: PhotoDensityTier
+  densityVerdict: string
+}
+
+export type SynergyDirection = 'improving' | 'declining' | 'steady' | 'empty'
+
+export interface CompareBalanceMomentumSummary {
+  balanceScoreA: number
+  balanceScoreB: number
+  balanceDelta: number
+  coActiveMonthsA: number
+  coActiveMonthsB: number
+  coActiveMonthsDelta: number
+  synergyDirection: SynergyDirection
+  momentumVerdict: string
+}
+
+export interface YearbookCompareV17Summary {
+  photoDensity: ComparePhotoDensitySummary
+  balanceMomentum: CompareBalanceMomentumSummary
+  v17Headline: string
+}
+
+function classifyPhotoDensityTier(entries: number, photosPerEntry: number): PhotoDensityTier {
+  if (entries <= 0) return 'empty'
+  if (photosPerEntry >= 3) return 'rich'
+  if (photosPerEntry >= 1.5) return 'balanced'
+  return 'light'
+}
+
+export function computePhotoDensityComparison(
+  report: YearbookCompareReport,
+): ComparePhotoDensitySummary {
+  const photosA = report.statsA.photos
+  const photosB = report.statsB.photos
+  const photosDelta = photosA - photosB
+
+  const entriesA = report.statsA.entries
+  const entriesB = report.statsB.entries
+
+  const photosPerEntryA = entriesA > 0 ? Number((photosA / entriesA).toFixed(2)) : 0
+  const photosPerEntryB = entriesB > 0 ? Number((photosB / entriesB).toFixed(2)) : 0
+  const photosPerEntryDelta = Number((photosPerEntryA - photosPerEntryB).toFixed(2))
+
+  const densityTierA = classifyPhotoDensityTier(entriesA, photosPerEntryA)
+  const densityTierB = classifyPhotoDensityTier(entriesB, photosPerEntryB)
+
+  const hasData = entriesA > 0 || entriesB > 0
+  let densityVerdict = '暂无影像密度对比数据'
+
+  if (hasData) {
+    if (photosPerEntryDelta > 0) {
+      densityVerdict = `篇均影像升至 ${photosPerEntryA} 张 (+${photosPerEntryDelta})`
+    } else if (photosPerEntryDelta < 0) {
+      densityVerdict = `篇均影像降至 ${photosPerEntryA} 张 (${photosPerEntryDelta})`
+    } else {
+      densityVerdict = `篇均影像保持 ${photosPerEntryA} 张`
+    }
+  }
+
+  return {
+    photosA,
+    photosB,
+    photosDelta,
+    photosPerEntryA,
+    photosPerEntryB,
+    photosPerEntryDelta,
+    densityTierA,
+    densityTierB,
+    densityVerdict,
+  }
+}
+
+export function computeBalanceMomentumComparison(
+  report: YearbookCompareReport,
+): CompareBalanceMomentumSummary {
+  const balanceScoreA = report.synergy.balanceScoreA
+  const balanceScoreB = report.synergy.balanceScoreB
+  const balanceDelta = Number((balanceScoreA - balanceScoreB).toFixed(2))
+
+  const coActiveMonthsA = report.synergy.coActiveMonthsA
+  const coActiveMonthsB = report.synergy.coActiveMonthsB
+  const coActiveMonthsDelta = coActiveMonthsA - coActiveMonthsB
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let synergyDirection: SynergyDirection = 'empty'
+  let momentumVerdict = '暂无双人协同动量数据'
+
+  if (hasData) {
+    if (balanceDelta > 0 || (balanceDelta === 0 && coActiveMonthsDelta > 0)) {
+      synergyDirection = 'improving'
+      momentumVerdict =
+        balanceDelta > 0
+          ? `双人均衡度提升至 ${balanceScoreA} (+${balanceDelta})`
+          : `共同活跃月份增至 ${coActiveMonthsA} 个月 (+${coActiveMonthsDelta})`
+    } else if (balanceDelta < 0 || coActiveMonthsDelta < 0) {
+      synergyDirection = 'declining'
+      momentumVerdict =
+        balanceDelta < 0
+          ? `双人均衡度回落至 ${balanceScoreA} (${balanceDelta})`
+          : `共同活跃月份降至 ${coActiveMonthsA} 个月 (${coActiveMonthsDelta})`
+    } else {
+      synergyDirection = 'steady'
+      momentumVerdict = `双人协同保持均衡 (${balanceScoreA})`
+    }
+  }
+
+  return {
+    balanceScoreA,
+    balanceScoreB,
+    balanceDelta,
+    coActiveMonthsA,
+    coActiveMonthsB,
+    coActiveMonthsDelta,
+    synergyDirection,
+    momentumVerdict,
+  }
+}
+
+export function buildYearbookCompareV17(report: YearbookCompareReport): YearbookCompareV17Summary {
+  const photoDensity = computePhotoDensityComparison(report)
+  const balanceMomentum = computeBalanceMomentumComparison(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v17Headline = '暂无影像密度与协同动量对比'
+
+  if (hasData) {
+    v17Headline = `${photoDensity.densityVerdict} · ${balanceMomentum.momentumVerdict}`
+  }
+
+  return {
+    photoDensity,
+    balanceMomentum,
+    v17Headline,
+  }
+}
+
+export type SourceShareTrend = 'expanding' | 'shrinking' | 'stable' | 'empty'
+
+export interface CompareSourceMixRow {
+  source: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: SourceShareTrend
+}
+
+export interface CompareSourceMixV18Summary {
+  rows: CompareSourceMixRow[]
+  dominantSourceA: string | null
+  dominantSourceB: string | null
+  shiftedDominant: boolean
+  mixVerdict: string
+}
+
+export interface YearbookCompareV18Summary {
+  sourceMix: CompareSourceMixV18Summary
+  markdownReport: string
+  v18Headline: string
+}
+
+export function computeSourceMixComparison(
+  report: YearbookCompareReport,
+): CompareSourceMixV18Summary {
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+  const hasData = totalA > 0 || totalB > 0
+
+  if (!hasData) {
+    return {
+      rows: [],
+      dominantSourceA: null,
+      dominantSourceB: null,
+      shiftedDominant: false,
+      mixVerdict: '暂无内容来源分布对比数据',
+    }
+  }
+
+  const sourceKeys = Array.from(
+    new Set([
+      ...Object.keys(report.statsA.bySource ?? {}),
+      ...Object.keys(report.statsB.bySource ?? {}),
+    ]),
+  ).sort()
+
+  const rows: CompareSourceMixRow[] = sourceKeys.map((source) => {
+    const countA = (report.statsA.bySource as Record<string, number>)?.[source] ?? 0
+    const countB = (report.statsB.bySource as Record<string, number>)?.[source] ?? 0
+    const delta = countA - countB
+    const shareA = totalA > 0 ? Number(((countA / totalA) * 100).toFixed(1)) : 0
+    const shareB = totalB > 0 ? Number(((countB / totalB) * 100).toFixed(1)) : 0
+    const shareDelta = Number((shareA - shareB).toFixed(1))
+
+    let trend: SourceShareTrend = 'stable'
+    if (countA === 0 && countB === 0) {
+      trend = 'empty'
+    } else if (shareDelta >= 5) {
+      trend = 'expanding'
+    } else if (shareDelta <= -5) {
+      trend = 'shrinking'
+    }
+
+    return {
+      source,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const dominantRowA = rows.reduce<CompareSourceMixRow | null>(
+    (best, row) => (row.countA > 0 && (!best || row.countA > best.countA) ? row : best),
+    null,
+  )
+  const dominantRowB = rows.reduce<CompareSourceMixRow | null>(
+    (best, row) => (row.countB > 0 && (!best || row.countB > best.countB) ? row : best),
+    null,
+  )
+
+  const dominantSourceA = dominantRowA?.source ?? null
+  const dominantSourceB = dominantRowB?.source ?? null
+  const shiftedDominant = Boolean(dominantSourceA && dominantSourceB && dominantSourceA !== dominantSourceB)
+
+  let mixVerdict = '内容来源结构保持稳定'
+  if (shiftedDominant && dominantSourceA && dominantSourceB) {
+    mixVerdict = `主力来源由 ${dominantSourceB} 转向 ${dominantSourceA}`
+  } else if (dominantSourceA && dominantRowA) {
+    mixVerdict = `主力来源为 ${dominantSourceA} (${dominantRowA.shareA}%)`
+  }
+
+  return {
+    rows,
+    dominantSourceA,
+    dominantSourceB,
+    shiftedDominant,
+    mixVerdict,
+  }
+}
+
+export function formatYearbookCompareV18Markdown(report: YearbookCompareReport): string {
+  const v17 = buildYearbookCompareV17(report)
+  const sourceMix = computeSourceMixComparison(report)
+
+  const entriesDelta = report.statsA.entries - report.statsB.entries
+  const photosDelta = report.statsA.photos - report.statsB.photos
+
+  const lines = [
+    `# ${report.yearA} vs ${report.yearB} 年鉴对比报告`,
+    '',
+    `- 记录条数：${report.statsA.entries} vs ${report.statsB.entries} (${entriesDelta >= 0 ? '+' : ''}${entriesDelta})`,
+    `- 影像数量：${report.statsA.photos} vs ${report.statsB.photos} (${photosDelta >= 0 ? '+' : ''}${photosDelta})`,
+    `- 影像密度：${v17.photoDensity.densityVerdict}`,
+    `- 双人协同：${v17.balanceMomentum.momentumVerdict}`,
+    `- 来源结构：${sourceMix.mixVerdict}`,
+  ]
+
+  if (sourceMix.rows.length > 0) {
+    lines.push('', '## 来源分布')
+    for (const row of sourceMix.rows) {
+      lines.push(
+        `- ${row.source}: ${row.countA} (${row.shareA}%) vs ${row.countB} (${row.shareB}%) [${row.delta >= 0 ? '+' : ''}${row.delta}]`,
+      )
+    }
+  }
+
+  return lines.join('\n')
+}
+
+export function buildYearbookCompareV18(report: YearbookCompareReport): YearbookCompareV18Summary {
+  const sourceMix = computeSourceMixComparison(report)
+  const markdownReport = formatYearbookCompareV18Markdown(report)
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+
+  const v18Headline = hasData
+    ? `${sourceMix.mixVerdict} · ${report.yearA} vs ${report.yearB}`
+    : '暂无来源结构与对比报告数据'
+
+  return {
+    sourceMix,
+    markdownReport,
+    v18Headline,
+  }
+}
+
+export interface YearbookCategoryBalanceInsight {
+  dominantSourceA: YearbookCompareSource | null
+  dominantSourceB: YearbookCompareSource | null
+  diversityCountA: number
+  diversityCountB: number
+  balanceScoreA: number
+  balanceScoreB: number
+  shifted: boolean
+  summary: string
+}
+
+export interface YearbookPhotoDensityInsight {
+  photosPerEntryA: number
+  photosPerEntryB: number
+  delta: number
+  trend: 'up' | 'down' | 'same'
+  summary: string
+}
+
+export interface YearbookCompareInsights {
+  yearA: number
+  yearB: number
+  hasData: boolean
+  categoryBalance: YearbookCategoryBalanceInsight
+  photoDensity: YearbookPhotoDensityInsight
+  highlights: string[]
+}
+
+const COMPARE_SOURCES: YearbookCompareSource[] = ['diary', 'daily', 'album', 'moment']
+
+function computeCategoryBalanceScore(counts: Record<YearbookCompareSource, number>, total: number): number {
+  if (total <= 0) return 0
+  const active = COMPARE_SOURCES.filter((s) => counts[s] > 0)
+  if (active.length <= 1) return active.length === 1 ? 25 : 0
+  const maxShare = Math.max(...active.map((s) => counts[s] / total))
+  const evenness = 1 - (maxShare - 1 / active.length)
+  return Math.max(0, Math.min(100, Math.round((active.length / COMPARE_SOURCES.length) * 50 + evenness * 50)))
+}
+
+export function buildYearbookCompareInsights(report: YearbookCompareReport): YearbookCompareInsights {
+  const { yearA, yearB, statsA, statsB } = report
+  const hasData = statsA.entries > 0 || statsB.entries > 0
+
+  const dominantSourceA =
+    COMPARE_SOURCES.reduce<YearbookCompareSource | null>((best, src) => {
+      if (statsA.bySource[src] <= 0) return best
+      if (!best || statsA.bySource[src] > statsA.bySource[best]) return src
+      return best
+    }, null)
+
+  const dominantSourceB =
+    COMPARE_SOURCES.reduce<YearbookCompareSource | null>((best, src) => {
+      if (statsB.bySource[src] <= 0) return best
+      if (!best || statsB.bySource[src] > statsB.bySource[best]) return src
+      return best
+    }, null)
+
+  const diversityCountA = COMPARE_SOURCES.filter((s) => statsA.bySource[s] > 0).length
+  const diversityCountB = COMPARE_SOURCES.filter((s) => statsB.bySource[s] > 0).length
+  const balanceScoreA = computeCategoryBalanceScore(statsA.bySource, statsA.entries)
+  const balanceScoreB = computeCategoryBalanceScore(statsB.bySource, statsB.entries)
+  const shifted = Boolean(dominantSourceA && dominantSourceB && dominantSourceA !== dominantSourceB)
+
+  let balanceSummary = '暂无足够记录评估分类均衡度'
+  if (hasData) {
+    if (shifted && dominantSourceA && dominantSourceB) {
+      balanceSummary = `${yearA} 年主力记录从 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceB]} 转向 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}，均衡度 ${balanceScoreA} 分`
+    } else if (dominantSourceA) {
+      balanceSummary = `${yearA} 年以 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]} 为主，覆盖 ${diversityCountA} 类记录，均衡度 ${balanceScoreA} 分`
+    } else {
+      balanceSummary = `${yearA} 年暂无新增分类记录（${yearB} 年覆盖 ${diversityCountB} 类）`
+    }
+  }
+
+  const photosPerEntryA = statsA.entries > 0 ? Number((statsA.photos / statsA.entries).toFixed(2)) : 0
+  const photosPerEntryB = statsB.entries > 0 ? Number((statsB.photos / statsB.entries).toFixed(2)) : 0
+  const densityDelta = Number((photosPerEntryA - photosPerEntryB).toFixed(2))
+  const densityTrend: 'up' | 'down' | 'same' =
+    densityDelta > 0.05 ? 'up' : densityDelta < -0.05 ? 'down' : 'same'
+
+  let densitySummary = '暂无影像密度对比数据'
+  if (hasData) {
+    if (densityTrend === 'up') {
+      densitySummary = `${yearA} 年平均每条记录配图 ${photosPerEntryA} 张，较 ${yearB} 年提升 ${densityDelta} 张`
+    } else if (densityTrend === 'down') {
+      densitySummary = `${yearA} 年平均每条记录配图 ${photosPerEntryA} 张，较 ${yearB} 年减少 ${Math.abs(densityDelta)} 张`
+    } else {
+      densitySummary = `${yearA} 年与 ${yearB} 年影像密度持平（约 ${photosPerEntryA} 张/条）`
+    }
+  }
+
+  const highlights: string[] = []
+  if (hasData) {
+    highlights.push(balanceSummary)
+    highlights.push(densitySummary)
+    if (report.busiestMonthA) {
+      highlights.push(`${yearA} 年最活跃月份为 ${report.busiestMonthA.label}（${report.busiestMonthA.count} 条）`)
+    }
+  }
+
+  return {
+    yearA,
+    yearB,
+    hasData,
+    categoryBalance: {
+      dominantSourceA,
+      dominantSourceB,
+      diversityCountA,
+      diversityCountB,
+      balanceScoreA,
+      balanceScoreB,
+      shifted,
+      summary: balanceSummary,
+    },
+    photoDensity: {
+      photosPerEntryA,
+      photosPerEntryB,
+      delta: densityDelta,
+      trend: densityTrend,
+      summary: densitySummary,
+    },
+    highlights,
+  }
+}
+
+export interface MultiYearTrendPoint {
+  year: number
+  entries: number
+  photos: number
+  entriesDelta: number | null
+  photosDelta: number | null
+}
+
+export function buildMultiYearTrend(
+  items: readonly YearbookCompareInputItem[],
+  years: readonly number[],
+): MultiYearTrendPoint[] {
+  const sortedYears = [...new Set(years.filter((y) => Number.isInteger(y)))].sort((a, b) => a - b)
+  const points: MultiYearTrendPoint[] = []
+
+  for (let i = 0; i < sortedYears.length; i += 1) {
+    const year = sortedYears[i]!
+    const prefix = `${year}-`
+    let entries = 0
+    let photos = 0
+    for (const item of items) {
+      if (item.date.startsWith(prefix)) {
+        entries += 1
+        photos += Math.max(0, Number(item.photoCount) || 0)
+      }
+    }
+    const prev = i > 0 ? points[i - 1]! : null
+    points.push({
+      year,
+      entries,
+      photos,
+      entriesDelta: prev ? entries - prev.entries : null,
+      photosDelta: prev ? photos - prev.photos : null,
+    })
+  }
+
+  return points
+}
+
+export interface YearbookMilestoneComparison {
+  entriesDiff: number
+  photosDiff: number
+  activeMonthsDiff: number
+  busiestMonthChanged: boolean
+  summary: string
+}
+
+export function compareYearbookMilestones(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookMilestoneComparison {
+  const entriesDiff = statsA.entries - statsB.entries
+  const photosDiff = statsA.photos - statsB.photos
+  const activeMonthsDiff = statsA.activeMonths - statsB.activeMonths
+  const busiestMonthChanged =
+    (statsA.busiestMonth?.month ?? null) !== (statsB.busiestMonth?.month ?? null)
+
+  const entriesText =
+    entriesDiff > 0
+      ? `记录增加 ${entriesDiff} 条`
+      : entriesDiff < 0
+        ? `记录减少 ${Math.abs(entriesDiff)} 条`
+        : '记录数持平'
+  const photosText =
+    photosDiff > 0
+      ? `照片增加 ${photosDiff} 张`
+      : photosDiff < 0
+        ? `照片减少 ${Math.abs(photosDiff)} 张`
+        : '照片数持平'
+
+  return {
+    entriesDiff,
+    photosDiff,
+    activeMonthsDiff,
+    busiestMonthChanged,
+    summary: `${statsA.year} 年较 ${statsB.year} 年${entriesText}，${photosText}`,
+  }
+}
+
+export interface YearbookHighlightDiff {
+  topMemoryA: YearbookCompareInputItem | null
+  topMemoryB: YearbookCompareInputItem | null
+  topPhotoDelta: number
+  sharedActiveMonths: number[]
+  onlyInAMonths: number[]
+  onlyInBMonths: number[]
+  summary: string
+}
+
+export function diffYearbookHighlights(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookHighlightDiff {
+  const sharedActiveMonths: number[] = []
+  const onlyInAMonths: number[] = []
+  const onlyInBMonths: number[] = []
+
+  for (let i = 0; i < 12; i += 1) {
+    const aActive = (statsA.monthlyCounts[i] ?? 0) > 0
+    const bActive = (statsB.monthlyCounts[i] ?? 0) > 0
+    const month = i + 1
+    if (aActive && bActive) sharedActiveMonths.push(month)
+    else if (aActive) onlyInAMonths.push(month)
+    else if (bActive) onlyInBMonths.push(month)
+  }
+
+  const photosA = statsA.topMemory?.photoCount ?? 0
+  const photosB = statsB.topMemory?.photoCount ?? 0
+  const topPhotoDelta = photosA - photosB
+
+  const summary = `共同活跃 ${sharedActiveMonths.length} 个月，${statsA.year} 年新增活跃 ${onlyInAMonths.length} 个月`
+
+  return {
+    topMemoryA: statsA.topMemory,
+    topMemoryB: statsB.topMemory,
+    topPhotoDelta,
+    sharedActiveMonths,
+    onlyInAMonths,
+    onlyInBMonths,
+    summary,
+  }
+}
+
+export interface SeasonalRhythmComparison {
+  peakSeasonA: SeasonKey | null
+  peakSeasonB: SeasonKey | null
+  biggestShiftSeason: SeasonKey | null
+  biggestShiftDelta: number
+  isPeakShifted: boolean
+  summary: string
+}
+
+export function compareSeasonalRhythm(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): SeasonalRhythmComparison {
+  const seasonal = buildSeasonalComparison(itemsA, itemsB)
+  let peakSeasonA: SeasonKey | null = null
+  let peakCountA = 0
+  let peakSeasonB: SeasonKey | null = null
+  let peakCountB = 0
+  let biggestShiftSeason: SeasonKey | null = null
+  let biggestShiftDelta = 0
+
+  for (const row of seasonal) {
+    if (row.countA > peakCountA) {
+      peakCountA = row.countA
+      peakSeasonA = row.season
+    }
+    if (row.countB > peakCountB) {
+      peakCountB = row.countB
+      peakSeasonB = row.season
+    }
+    if (Math.abs(row.delta) > Math.abs(biggestShiftDelta)) {
+      biggestShiftDelta = row.delta
+      biggestShiftSeason = row.season
+    }
+  }
+
+  const isPeakShifted = peakSeasonA !== null && peakSeasonB !== null && peakSeasonA !== peakSeasonB
+  const summary = isPeakShifted
+    ? `高峰季节由 ${peakSeasonB} 转向 ${peakSeasonA}`
+    : peakSeasonA
+      ? `高峰季节保持在 ${peakSeasonA}`
+      : '暂无足够季节数据'
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    biggestShiftSeason,
+    biggestShiftDelta,
+    isPeakShifted,
+    summary,
+  }
+}
+
+export interface MultiYearTrajectoryPoint {
+  year: number
+  entries: number
+  photos: number
+  activeMonths: number
+  photoDensity: number
+  balanceScore: number
+  longestStreak: number
+  momentumScore: number
+  entriesDeltaFromPrev: number | null
+  photosDeltaFromPrev: number | null
+  momentumDeltaFromPrev: number | null
+}
+
+export type MultiYearTrajectoryTrend =
+  | 'accelerating'
+  | 'declining'
+  | 'steady'
+  | 'volatile'
+  | 'insufficient'
+
+export interface MultiYearTrendTrajectory {
+  years: number[]
+  points: MultiYearTrajectoryPoint[]
+  overallTrend: MultiYearTrajectoryTrend
+  bestYearByEntries: number | null
+  bestYearByPhotos: number | null
+  bestYearByMomentum: number | null
+  netEntriesChange: number
+  netPhotosChange: number
+  averageEntriesPerYear: number
+  summary: string
+}
+
+export function computeMultiYearTrendTrajectory(
+  items: readonly YearbookCompareInputItem[],
+  years: readonly number[],
+): MultiYearTrendTrajectory {
+  const sortedYears = Array.from(
+    new Set(years.filter((y) => Number.isInteger(y) && y > 0)),
+  ).sort((a, b) => a - b)
+
+  if (sortedYears.length === 0) {
+    return {
+      years: [],
+      points: [],
+      overallTrend: 'insufficient',
+      bestYearByEntries: null,
+      bestYearByPhotos: null,
+      bestYearByMomentum: null,
+      netEntriesChange: 0,
+      netPhotosChange: 0,
+      averageEntriesPerYear: 0,
+      summary: '暂无有效年份可用于多年度趋势分析',
+    }
+  }
+
+  const points: MultiYearTrajectoryPoint[] = []
+  let bestYearByEntries: number | null = null
+  let bestEntries = -1
+  let bestYearByPhotos: number | null = null
+  let bestPhotos = -1
+  let bestYearByMomentum: number | null = null
+  let bestMomentum = -1
+  let totalEntries = 0
+
+  for (let i = 0; i < sortedYears.length; i += 1) {
+    const year = sortedYears[i]!
+    const stats = summarizeSingleYear(items, year)
+    const yearItems = items.filter((it) => parseEntryMonth(it.date, year) !== null)
+    const syn = calcSingleYearSynergy(yearItems)
+
+    // Composite momentum score (0..100):
+    // - activeMonths coverage (up to 35 pts)
+    // - entry volume (up to 30 pts, saturates around 30 entries)
+    // - author balance (up to 20 pts)
+    // - photo density (up to 15 pts, saturates around 3 photos/entry)
+    const activeScore = Math.min(35, (stats.activeMonths / 12) * 35)
+    const volumeScore = Math.min(30, (stats.entries / 30) * 30)
+    const balancePart = (syn.balanceScore / 100) * 20
+    const densityPart = Math.min(15, (syn.photoDensity / 3) * 15)
+    const momentumScore = Math.round(activeScore + volumeScore + balancePart + densityPart)
+
+    const prev = i > 0 ? points[i - 1]! : null
+    const entriesDeltaFromPrev = prev ? stats.entries - prev.entries : null
+    const photosDeltaFromPrev = prev ? stats.photos - prev.photos : null
+    const momentumDeltaFromPrev = prev ? momentumScore - prev.momentumScore : null
+
+    if (stats.entries > bestEntries) {
+      bestEntries = stats.entries
+      bestYearByEntries = year
+    }
+    if (stats.photos > bestPhotos) {
+      bestPhotos = stats.photos
+      bestYearByPhotos = year
+    }
+    if (momentumScore > bestMomentum) {
+      bestMomentum = momentumScore
+      bestYearByMomentum = year
+    }
+    totalEntries += stats.entries
+
+    points.push({
+      year,
+      entries: stats.entries,
+      photos: stats.photos,
+      activeMonths: stats.activeMonths,
+      photoDensity: syn.photoDensity,
+      balanceScore: syn.balanceScore,
+      longestStreak: syn.longestStreak,
+      momentumScore,
+      entriesDeltaFromPrev,
+      photosDeltaFromPrev,
+      momentumDeltaFromPrev,
+    })
+  }
+
+  const first = points[0]!
+  const last = points[points.length - 1]!
+  const netEntriesChange = last.entries - first.entries
+  const netPhotosChange = last.photos - first.photos
+  const averageEntriesPerYear = Math.round((totalEntries / points.length) * 10) / 10
+
+  let overallTrend: MultiYearTrajectoryTrend = 'insufficient'
+  if (points.length >= 2) {
+    const deltas = points
+      .slice(1)
+      .map((p) => p.momentumDeltaFromPrev ?? 0)
+    const hasUp = deltas.some((d) => d > 3)
+    const hasDown = deltas.some((d) => d < -3)
+
+    if (hasUp && hasDown) {
+      overallTrend = 'volatile'
+    } else if (hasUp && !hasDown) {
+      overallTrend = 'accelerating'
+    } else if (hasDown && !hasUp) {
+      overallTrend = 'declining'
+    } else {
+      overallTrend = 'steady'
+    }
+  }
+
+  const trendTextMap: Record<MultiYearTrajectoryTrend, string> = {
+    accelerating: '整体呈上升加速趋势',
+    declining: '整体呈回落趋势',
+    steady: '整体节奏保持平稳',
+    volatile: '各年度存在起伏波动',
+    insufficient: '单年度样本暂不足以判断跨年趋势',
+  }
+
+  const summary =
+    points.length >= 2
+      ? `${first.year}–${last.year} 年${trendTextMap[overallTrend]}，净变化 ${formatCompareDeltaBadge(netEntriesChange)} 条记录、${formatCompareDeltaBadge(netPhotosChange)} 张照片`
+      : `${first.year} 年共 ${first.entries} 条记录（动量分 ${first.momentumScore}），${trendTextMap[overallTrend]}`
+
+  return {
+    years: sortedYears,
+    points,
+    overallTrend,
+    bestYearByEntries,
+    bestYearByPhotos,
+    bestYearByMomentum,
+    netEntriesChange,
+    netPhotosChange,
+    averageEntriesPerYear,
+    summary,
+  }
+}

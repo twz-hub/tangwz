@@ -1078,3 +1078,1019 @@ export function buildYearbookPrintJobManifest(
     readyBadge: preflight.readyToPrint ? '可交付印制' : '建议先处理提醒',
   }
 }
+
+export interface YearbookDuplexProductionPlan {
+  editionTag: string
+  innerMarginMm: number
+  outerMarginMm: number
+  topMarginMm: number
+  bottomMarginMm: number
+  duplexMirrorEnabled: boolean
+  estimatedPages: number
+  paddedPages: number
+  blankPaddingPages: number
+  duplexSheetCount: number
+  signatureCount: number
+  estimatedPrintMinutes: number
+  summaryLine: string
+}
+
+const BINDING_INNER_ALLOWANCE_MM: Record<YearbookBindingStyle, number> = {
+  'saddle-stitch': 2,
+  'perfect-bound': 6,
+  'loose-leaf': 8,
+}
+
+export function buildYearbookDuplexProductionPlan(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookDuplexProductionPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const estimate = estimateYearbookPrintPagination(records, cfg)
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const baseMarginMm = MARGIN_NUMBER_MM[cfg.marginPreset]
+  const innerMarginMm = baseMarginMm + BINDING_INNER_ALLOWANCE_MM[bindingStyle]
+  const outerMarginMm = baseMarginMm
+  const topMarginMm = baseMarginMm
+  const bottomMarginMm = baseMarginMm
+
+  const padMultiple = bindingStyle === 'saddle-stitch' ? 4 : 2
+  const paddedPages = Math.max(
+    padMultiple,
+    Math.ceil(estimate.estimatedPages / padMultiple) * padMultiple,
+  )
+  const blankPaddingPages = Math.max(0, paddedPages - estimate.estimatedPages)
+  const duplexSheetCount = Math.ceil(paddedPages / 2)
+  const signatureCount = Math.max(1, Math.ceil(paddedPages / 16))
+  const duplexMirrorEnabled = estimate.estimatedPages > 1
+  const perSheetMinutes =
+    cfg.photoLayout !== 'text-only' && estimate.inlinePhotoCount > 0 ? 0.6 : 0.25
+  const estimatedPrintMinutes = Math.max(1, Math.ceil(duplexSheetCount * perSheetMinutes))
+
+  const summaryLine = `含补白共 ${paddedPages} 页（补白 ${blankPaddingPages} 页）· 内距 ${innerMarginMm}mm / 外距 ${outerMarginMm}mm · 约 ${estimatedPrintMinutes} 分钟`
+
+  return {
+    editionTag: 'PRINT STUDIO V11 · 双面装帧与印前估算',
+    innerMarginMm,
+    outerMarginMm,
+    topMarginMm,
+    bottomMarginMm,
+    duplexMirrorEnabled,
+    estimatedPages: estimate.estimatedPages,
+    paddedPages,
+    blankPaddingPages,
+    duplexSheetCount,
+    signatureCount,
+    estimatedPrintMinutes,
+    summaryLine,
+  }
+}
+
+export interface YearbookBindingAndTrimPlan {
+  editionTag: string
+  bindingStyle: YearbookBindingStyle
+  bindingLabel: string
+  recommendedMaxPages: number
+  volumeCount: number
+  needsSplitVolumes: boolean
+  trimBoxMm: { width: number; height: number }
+  bleedBoxMm: { width: number; height: number }
+  duplexFlipEdge: 'short-edge' | 'long-edge'
+  summaryLine: string
+}
+
+const PAPER_TRIM_MM: Record<YearbookPaperSize, { width: number; height: number }> = {
+  A4: { width: 210, height: 297 },
+  A5: { width: 148, height: 210 },
+  B5: { width: 176, height: 250 },
+  Letter: { width: 216, height: 279 },
+}
+
+const BINDING_MAX_PAGES: Record<YearbookBindingStyle, number> = {
+  'saddle-stitch': 64,
+  'perfect-bound': 240,
+  'loose-leaf': 160,
+}
+
+const V12_BINDING_LABELS: Record<YearbookBindingStyle, string> = {
+  'saddle-stitch': '骑马钉小册',
+  'perfect-bound': '胶装平脊书',
+  'loose-leaf': '活页打孔装',
+}
+
+export function buildYearbookBindingAndTrimPlan(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookBindingAndTrimPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingLabel = V12_BINDING_LABELS[bindingStyle]
+  const recommendedMaxPages = BINDING_MAX_PAGES[bindingStyle]
+  const volumeCount = Math.max(1, Math.ceil(duplexPlan.paddedPages / recommendedMaxPages))
+  const needsSplitVolumes = duplexPlan.paddedPages > recommendedMaxPages
+
+  const baseTrim = PAPER_TRIM_MM[cfg.paperSize]
+  const trimBoxMm =
+    cfg.orientation === 'landscape'
+      ? { width: baseTrim.height, height: baseTrim.width }
+      : { width: baseTrim.width, height: baseTrim.height }
+
+  const bleedMm = cfg.includeBleedMarks ? 3 : 0
+  const bleedBoxMm = {
+    width: trimBoxMm.width + bleedMm * 2,
+    height: trimBoxMm.height + bleedMm * 2,
+  }
+
+  const duplexFlipEdge: 'short-edge' | 'long-edge' =
+    bindingStyle === 'saddle-stitch' ? 'short-edge' : 'long-edge'
+
+  const volumeHint = needsSplitVolumes ? `建议分 ${volumeCount} 册装订` : '单册即可装订'
+  const flipHint = duplexFlipEdge === 'short-edge' ? '短边翻转' : '长边翻转'
+  const summaryLine = `${bindingLabel} · 成品 ${trimBoxMm.width}×${trimBoxMm.height}mm · ${volumeHint} · ${flipHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V12 · 装帧裁切与分册装订建议',
+    bindingStyle,
+    bindingLabel,
+    recommendedMaxPages,
+    volumeCount,
+    needsSplitVolumes,
+    trimBoxMm,
+    bleedBoxMm,
+    duplexFlipEdge,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintReadySummary {
+  editionTag: string
+  chapterCount: number
+  tocIncluded: boolean
+  bleedEnabled: boolean
+  marginPreset: YearbookMarginPreset
+  totalSheets: number
+  duplexFlipEdge: 'short-edge' | 'long-edge'
+  readyStatus: 'ready' | 'needs-review'
+  summaryLine: string
+}
+
+export function buildYearbookPrintReadySummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintReadySummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const chapters = buildYearbookChapterSummaries(records, cfg)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingPlan = buildYearbookBindingAndTrimPlan(records, cfg)
+
+  const chapterCount = chapters.length
+  const tocIncluded = cfg.includeToc
+  const bleedEnabled = cfg.includeBleedMarks
+  const totalSheets = duplexPlan.duplexSheetCount
+  const duplexFlipEdge = bindingPlan.duplexFlipEdge
+  const readyStatus: 'ready' | 'needs-review' =
+    records.length > 0 && !bindingPlan.needsSplitVolumes ? 'ready' : 'needs-review'
+
+  const tocHint = tocIncluded ? '含目录' : '无目录'
+  const bleedHint = bleedEnabled ? '含出血裁切线' : '无出血线'
+  const flipHint = duplexFlipEdge === 'short-edge' ? '短边翻转' : '长边翻转'
+  const statusHint = readyStatus === 'ready' ? '印前就绪' : '需复核分册或内容'
+  const summaryLine = `${chapterCount} 章 · ${tocHint} · ${totalSheets} 张双面 · ${bleedHint} · ${flipHint} · ${statusHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V13 · 印前总览与章节目录校验',
+    chapterCount,
+    tocIncluded,
+    bleedEnabled,
+    marginPreset: cfg.marginPreset,
+    totalSheets,
+    duplexFlipEdge,
+    readyStatus,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintDispatchSheet {
+  editionTag: string
+  volumeLabel: string
+  pageRangeLabel: string
+  paperSpecLabel: string
+  marginSpecLabel: string
+  dispatchStatus: 'ready-to-print' | 'check-required'
+  summaryLine: string
+}
+
+export function buildYearbookPrintDispatchSheet(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintDispatchSheet {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingPlan = buildYearbookBindingAndTrimPlan(records, cfg)
+  const preflight = buildYearbookPreflightReport(records, cfg)
+  const layoutValidation = validateYearbookPrintLayout(cfg)
+
+  const volumeLabel = bindingPlan.needsSplitVolumes
+    ? `建议分 ${bindingPlan.volumeCount} 册`
+    : '单册装订'
+  const pageRangeLabel = records.length > 0
+    ? `第 1–${duplexPlan.paddedPages} 页`
+    : '无内容'
+  const orientationLabel = cfg.orientation === 'landscape' ? '横向' : '纵向'
+  const paperSpecLabel = `${cfg.paperSize} · ${orientationLabel} · ${preflight.paperStockLabel}`
+  const marginSpecLabel = `${cfg.marginPreset}（内距 ${preflight.innerGutterMm}mm / 外距 ${preflight.outerMarginMm}mm）`
+  const dispatchStatus: 'ready-to-print' | 'check-required' =
+    records.length > 0 && layoutValidation.safeAreaMm >= 10 && !bindingPlan.needsSplitVolumes
+      ? 'ready-to-print'
+      : 'check-required'
+
+  const statusHint = dispatchStatus === 'ready-to-print' ? '可立即送印' : '建议先调整分册或边距'
+  const summaryLine = `${paperSpecLabel} · ${pageRangeLabel} · ${volumeLabel} · ${statusHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V14 · 分册页码编排与印前校对单',
+    volumeLabel,
+    pageRangeLabel,
+    paperSpecLabel,
+    marginSpecLabel,
+    dispatchStatus,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintBleedAndChapterSummary {
+  editionTag: string
+  bleedEnabled: boolean
+  bleedStatusLabel: string
+  chapterBreakMode: 'per-memory' | 'continuous'
+  chapterBreakLabel: string
+  chapterCount: number
+  totalMemories: number
+  estimatedPages: number
+  summaryLine: string
+}
+
+export function buildYearbookPrintBleedAndChapterSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintBleedAndChapterSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const chapters = buildYearbookChapterSummaries(records, cfg)
+  const readiness = auditYearbookPrintReadiness(records, cfg)
+
+  const bleedEnabled = bleedCrop.enabled
+  const bleedStatusLabel = bleedEnabled
+    ? `含 ${bleedCrop.bleedMm}mm 出血与裁切线（安全边距 ${bleedCrop.safeMarginMm}mm）`
+    : `无出血裁切线（安全边距 ${bleedCrop.safeMarginMm}mm）`
+  const chapterBreakMode: 'per-memory' | 'continuous' = cfg.pageBreakPerMemory
+    ? 'per-memory'
+    : 'continuous'
+  const chapterBreakLabel = cfg.pageBreakPerMemory ? '逐条分页' : '连续排版'
+  const chapterCount = chapters.length
+  const totalMemories = records.length
+  const estimatedPages = totalMemories > 0 ? readiness.estimate.estimatedPages : 0
+
+  const summaryLine =
+    totalMemories > 0
+      ? `${chapterCount} 章（${totalMemories} 条） · ${chapterBreakLabel} · 预计 ${estimatedPages} 页 · ${bleedStatusLabel}`
+      : `暂无记忆条目 · ${chapterBreakLabel} · ${bleedStatusLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V15 · 出血裁切与章节分页汇总',
+    bleedEnabled,
+    bleedStatusLabel,
+    chapterBreakMode,
+    chapterBreakLabel,
+    chapterCount,
+    totalMemories,
+    estimatedPages,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintBindingAndExportSummary {
+  editionTag: string
+  bindingStyle: YearbookBindingStyle
+  bindingLabel: string
+  totalSheets: number
+  blankBackPages: number
+  preflightReady: boolean
+  preflightStatusLabel: string
+  summaryLine: string
+}
+
+const BINDING_STYLE_LABELS: Record<YearbookBindingStyle, string> = {
+  'saddle-stitch': '骑马钉装订',
+  'perfect-bound': '胶装书脊',
+  'loose-leaf': '活页装订',
+}
+
+export function buildYearbookPrintBindingAndExportSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintBindingAndExportSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const preflight = buildYearbookPreflightReport(records, cfg)
+
+  const bindingStyle: YearbookBindingStyle = cfg.bindingStyle ?? 'perfect-bound'
+  const bindingLabel = BINDING_STYLE_LABELS[bindingStyle]
+  const totalSheets = records.length > 0 ? (duplexPlan.duplexSheetCount ?? 0) : 0
+  const blankBackPages = records.length > 0 ? (duplexPlan.blankPaddingPages ?? 0) : 0
+  const preflightReady = Boolean(preflight.readyToPrint)
+  const preflightStatusLabel = preflightReady ? '导出校验通过' : '导出校验待处理'
+
+  const summaryLine =
+    records.length > 0
+      ? `${bindingLabel} · 需 ${totalSheets} 张双面纸（补白 ${blankBackPages} 页） · ${preflightStatusLabel}`
+      : `暂无记忆条目 · ${bindingLabel} · ${preflightStatusLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V16 · 装订双面与导出校验',
+    bindingStyle,
+    bindingLabel,
+    totalSheets,
+    blankBackPages,
+    preflightReady,
+    preflightStatusLabel,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintLayoutAndTocSummary {
+  editionTag: string
+  layoutPresetLabel: string
+  paperSize: YearbookPaperSize
+  orientation: YearbookPrintOrientation
+  columnLayout: YearbookColumnLayout
+  includeToc: boolean
+  tocEntryCount: number
+  tocPageRangeLabel: string
+  includeBleedMarks: boolean
+  pageBreakPerMemory: boolean
+  summaryLine: string
+}
+
+const ORIENTATION_LABELS: Record<YearbookPrintOrientation, string> = {
+  portrait: '纵向',
+  landscape: '横向',
+}
+
+const COLUMN_LAYOUT_LABELS: Record<YearbookColumnLayout, string> = {
+  single: '单栏正文',
+  'two-column': '双栏排版',
+}
+
+export function buildYearbookPrintLayoutAndTocSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintLayoutAndTocSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const indexSummary = buildYearbookPrintIndexSummary(records, cfg)
+
+  const layoutPresetLabel = `${cfg.paperSize} · ${ORIENTATION_LABELS[cfg.orientation]} · ${COLUMN_LAYOUT_LABELS[cfg.columnLayout]}`
+  const tocEntryCount = cfg.includeToc ? indexSummary.totalEntries : 0
+  const tocPageRangeLabel = !cfg.includeToc
+    ? '未启用目录'
+    : tocEntryCount > 0
+      ? `目录 ${tocEntryCount} 篇（p.${indexSummary.startPage}–${indexSummary.endPage}）`
+      : '暂无目录条目'
+
+  const breakLabel = cfg.pageBreakPerMemory ? '逐条分页' : '连续排版'
+  const bleedLabel = cfg.includeBleedMarks ? '含出血裁切线' : '标准边距'
+
+  const summaryLine =
+    records.length > 0
+      ? `${layoutPresetLabel} · ${tocPageRangeLabel} · ${breakLabel} · ${bleedLabel}`
+      : `暂无记忆条目 · ${layoutPresetLabel} · ${tocPageRangeLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V17 · 版式预设与目录清样',
+    layoutPresetLabel,
+    paperSize: cfg.paperSize,
+    orientation: cfg.orientation,
+    columnLayout: cfg.columnLayout,
+    includeToc: cfg.includeToc,
+    tocEntryCount,
+    tocPageRangeLabel,
+    includeBleedMarks: cfg.includeBleedMarks,
+    pageBreakPerMemory: cfg.pageBreakPerMemory,
+    summaryLine,
+  }
+}
+
+export interface YearbookPrintCoverAndSpineSummary {
+  editionTag: string
+  coverStyle: YearbookCoverStyle
+  coverStyleLabel: string
+  colorMode: YearbookColorMode
+  colorModeLabel: string
+  hasDedication: boolean
+  dedicationPreview: string
+  recommendedSpineMm: number
+  spineLabel: string
+  summaryLine: string
+}
+
+const COVER_STYLE_LABELS: Record<YearbookCoverStyle, string> = {
+  minimal: '极简留白',
+  editorial: '画报编排',
+  'classic-frame': '典藏边框',
+}
+
+const COLOR_MODE_LABELS: Record<YearbookColorMode, string> = {
+  warm: '暖色手账',
+  'ink-saving': '省墨打印',
+  'high-contrast': '高对比黑白',
+}
+
+export function buildYearbookPrintCoverAndSpineSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintCoverAndSpineSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const paginationPlan = buildYearbookPaginationPlan(records, cfg)
+
+  const coverStyleLabel = COVER_STYLE_LABELS[cfg.coverStyle]
+  const colorModeLabel = COLOR_MODE_LABELS[cfg.colorMode]
+  const trimmedDedication = (cfg.headerFooterNote ?? '').trim()
+  const hasDedication = trimmedDedication.length > 0
+  const dedicationPreview = hasDedication ? trimmedDedication : '未填写扉页题记'
+  const recommendedSpineMm = records.length > 0 ? paginationPlan.recommendedSpineMm : 0
+  const spineLabel =
+    recommendedSpineMm > 0 ? `书脊约 ${recommendedSpineMm}mm` : '无需书脊补偿'
+
+  const summaryLine =
+    records.length > 0
+      ? `${coverStyleLabel} · ${colorModeLabel} · ${spineLabel} · ${hasDedication ? '含扉页题记' : '无扉页题记'}`
+      : `暂无记忆条目 · ${coverStyleLabel} · ${colorModeLabel} · ${spineLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V18 · 封面题记与书脊校样',
+    coverStyle: cfg.coverStyle,
+    coverStyleLabel,
+    colorMode: cfg.colorMode,
+    colorModeLabel,
+    hasDedication,
+    dedicationPreview,
+    recommendedSpineMm,
+    spineLabel,
+    summaryLine,
+  }
+}
+
+export interface YearbookBleedAndMarginSpec {
+  paperSize: YearbookPaperSize
+  orientation: YearbookPrintOrientation
+  trimWidthMm: number
+  trimHeightMm: number
+  bleedMm: number
+  outerWidthMm: number
+  outerHeightMm: number
+  safeMarginMm: number
+  cssPageSize: string
+}
+
+const PAPER_DIMENSIONS_MM: Record<string, { w: number; h: number }> = {
+  A4: { w: 210, h: 297 },
+  A5: { w: 148, h: 210 },
+  B5: { w: 176, h: 250 },
+  Letter: { w: 215.9, h: 279.4 },
+}
+
+export function buildYearbookBleedAndMarginSpec(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookBleedAndMarginSpec {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const base = PAPER_DIMENSIONS_MM[cfg.paperSize] ?? PAPER_DIMENSIONS_MM.A4
+  const isLandscape = cfg.orientation === 'landscape'
+  const trimWidthMm = isLandscape ? base.h : base.w
+  const trimHeightMm = isLandscape ? base.w : base.h
+  const bleedMm = cfg.includeBleedMarks ? 3 : 0
+  const outerWidthMm = Number((trimWidthMm + bleedMm * 2).toFixed(1))
+  const outerHeightMm = Number((trimHeightMm + bleedMm * 2).toFixed(1))
+  const safeMarginMm = cfg.paperSize === 'A5' ? 12 : 16
+  const cssPageSize = `${cfg.paperSize} ${cfg.orientation}`
+
+  return {
+    paperSize: cfg.paperSize,
+    orientation: cfg.orientation,
+    trimWidthMm,
+    trimHeightMm,
+    bleedMm,
+    outerWidthMm,
+    outerHeightMm,
+    safeMarginMm,
+    cssPageSize,
+  }
+}
+
+export interface YearbookPdfExportCheckItem {
+  id: string
+  label: string
+  passed: boolean
+  detail: string
+}
+
+export interface YearbookPdfExportChecklist {
+  readyToExport: boolean
+  passedCount: number
+  totalCount: number
+  items: YearbookPdfExportCheckItem[]
+  summaryLine: string
+}
+
+export function buildYearbookPdfExportChecklist(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPdfExportChecklist {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const coverAndSpine = buildYearbookPrintCoverAndSpineSummary(records, cfg)
+  const layoutAndToc = buildYearbookPrintLayoutAndTocSummary(records, cfg)
+  const duplexPlan = buildYearbookPaginationPlan(records, cfg)
+
+  const items: YearbookPdfExportCheckItem[] = [
+    {
+      id: 'records-present',
+      label: '记忆条目非空',
+      passed: records.length > 0,
+      detail: records.length > 0 ? `已收录 ${records.length} 条记忆` : '暂无可打印记忆条目',
+    },
+    {
+      id: 'toc-consistency',
+      label: '目录与页码一致',
+      passed: !cfg.includeToc || layoutAndToc.tocEntryCount === records.length,
+      detail: layoutAndToc.tocPageRangeLabel,
+    },
+    {
+      id: 'duplex-padding',
+      label: '双面装订页数对齐',
+      passed: records.length === 0 || duplexPlan.totalPages > 0,
+      detail:
+        records.length > 0
+          ? `共 ${duplexPlan.totalPages} 页（约 ${Math.ceil(duplexPlan.totalPages / 2)} 张双面纸）`
+          : '等待条目导入',
+    },
+    {
+      id: 'cover-spine',
+      label: '封面与书脊参数',
+      passed: true,
+      detail: `${coverAndSpine.coverStyleLabel} · ${coverAndSpine.spineLabel}`,
+    },
+  ]
+
+  const passedCount = items.filter((item) => item.passed).length
+  const totalCount = items.length
+  const readyToExport = items.every((item) => item.passed)
+  const summaryLine = readyToExport
+    ? `PDF 导出就绪（${passedCount}/${totalCount} 项通过）`
+    : `PDF 导出待完善（${passedCount}/${totalCount} 项通过）`
+
+  return {
+    readyToExport,
+    passedCount,
+    totalCount,
+    items,
+    summaryLine,
+  }
+}
+
+export interface YearbookMemoryPageSpan {
+  index: number
+  id: string
+  title: string
+  startPage: number
+  endPage: number
+  pageSpan: number
+  startsOnRecto: boolean
+}
+
+export interface YearbookPageBreakPlan {
+  totalPages: number
+  contentStartPage: number
+  spans: YearbookMemoryPageSpan[]
+}
+
+export function buildYearbookPrintPageBreaks(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPageBreakPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const toc = buildYearbookPrintToc(records, cfg)
+  const estimate = estimateYearbookPrintPagination(records, cfg)
+  const contentStartPage = toc.length > 0 ? toc[0].estimatedPage : 1
+
+  const spans: YearbookMemoryPageSpan[] = toc.map((entry, idx) => {
+    const nextEntry = toc[idx + 1]
+    const endPage = nextEntry
+      ? Math.max(entry.estimatedPage, nextEntry.estimatedPage - (cfg.pageBreakPerMemory ? 1 : 0))
+      : Math.max(entry.estimatedPage, estimate.estimatedPages)
+    return {
+      index: entry.index,
+      id: entry.id,
+      title: entry.title,
+      startPage: entry.estimatedPage,
+      endPage,
+      pageSpan: endPage - entry.estimatedPage + 1,
+      startsOnRecto: entry.estimatedPage % 2 === 1,
+    }
+  })
+
+  return {
+    totalPages: records.length > 0 ? estimate.estimatedPages : 0,
+    contentStartPage,
+    spans,
+  }
+}
+
+export interface YearbookSignatureGroup {
+  signatureIndex: number
+  startPage: number
+  endPage: number
+  blankPages: number
+  sheets: YearbookBookletSheet[]
+}
+
+export function buildYearbookSignatureImposition(
+  totalPages: number,
+  signatureSize: 8 | 12 | 16 = 16,
+): YearbookSignatureGroup[] {
+  const safeTotal = Math.max(0, Math.floor(totalPages))
+  if (safeTotal === 0) return []
+  const sigSize = signatureSize === 8 || signatureSize === 12 ? signatureSize : 16
+  const sigCount = Math.ceil(safeTotal / sigSize)
+  const groups: YearbookSignatureGroup[] = []
+
+  for (let s = 0; s < sigCount; s += 1) {
+    const startPage = s * sigSize + 1
+    const endPage = Math.min(safeTotal, (s + 1) * sigSize)
+    const activePages = endPage - startPage + 1
+    const padded = Math.ceil(activePages / 4) * 4
+    const localSheets = buildYearbookBookletImposition(activePages)
+    const offset = startPage - 1
+    const sheets: YearbookBookletSheet[] = localSheets.map((sheet) => ({
+      sheetNumber: sheet.sheetNumber,
+      frontLeft: sheet.frontLeft !== null ? sheet.frontLeft + offset : null,
+      frontRight: sheet.frontRight !== null ? sheet.frontRight + offset : null,
+      backLeft: sheet.backLeft !== null ? sheet.backLeft + offset : null,
+      backRight: sheet.backRight !== null ? sheet.backRight + offset : null,
+    }))
+
+    groups.push({
+      signatureIndex: s + 1,
+      startPage,
+      endPage,
+      blankPages: padded - activePages,
+      sheets,
+    })
+  }
+
+  return groups
+}
+
+export interface YearbookPrintMarginProfile {
+  paperSize: YearbookPaperSize
+  bindingStyle: YearbookBindingStyle
+  topMm: number
+  bottomMm: number
+  innerMm: number
+  outerMm: number
+  printableWidthMm: number
+  printableHeightMm: number
+  twoColumnComfortable: boolean
+}
+
+export function buildYearbookPrintMarginProfile(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintMarginProfile {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const spec = buildYearbookBleedAndMarginSpec(cfg)
+  const baseMargin = cfg.marginPreset === 'compact' ? 12 : cfg.marginPreset === 'wide' ? 24 : 18
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingExtraMm =
+    bindingStyle === 'perfect-bound' ? 6 : bindingStyle === 'saddle-stitch' ? 3 : 0
+  const innerMm = baseMargin + bindingExtraMm
+  const outerMm = baseMargin
+  const topMm = baseMargin
+  const bottomMm = baseMargin
+  const printableWidthMm = Number(Math.max(0, spec.trimWidthMm - innerMm - outerMm).toFixed(1))
+  const printableHeightMm = Number(Math.max(0, spec.trimHeightMm - topMm - bottomMm).toFixed(1))
+
+  return {
+    paperSize: cfg.paperSize,
+    bindingStyle,
+    topMm,
+    bottomMm,
+    innerMm,
+    outerMm,
+    printableWidthMm,
+    printableHeightMm,
+    twoColumnComfortable: printableWidthMm >= 130,
+  }
+}
+
+export interface YearbookCoverWrapSpec {
+  paperSize: YearbookPaperSize
+  bindingStyle: YearbookBindingStyle
+  totalPages: number
+  duplexSheets: number
+  paperWeightGsm: number
+  caliperMmPerSheet: number
+  spineWidthMm: number
+  bleedMm: number
+  fullCoverWidthMm: number
+  fullCoverHeightMm: number
+  spineTextSafe: boolean
+  recommendedBinding: YearbookBindingStyle
+}
+
+export function buildYearbookCoverWrapSpec(
+  totalPages: number,
+  rawConfig?: Partial<YearbookPrintConfig>,
+  paperWeightGsm = 100,
+): YearbookCoverWrapSpec {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const spec = buildYearbookBleedAndMarginSpec(cfg)
+  const safePages = Math.max(0, Math.floor(totalPages))
+  const duplexSheets = Math.ceil(safePages / 2)
+  const safeGsm = Math.min(200, Math.max(60, Math.round(paperWeightGsm)))
+  const caliperMmPerSheet = Number((0.04 + safeGsm * 0.0008).toFixed(3))
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const spineWidthMm =
+    bindingStyle === 'perfect-bound' && duplexSheets > 0
+      ? Number((duplexSheets * caliperMmPerSheet + 0.4).toFixed(2))
+      : 0
+  const fullCoverWidthMm = Number(
+    (spec.trimWidthMm * 2 + spineWidthMm + spec.bleedMm * 2).toFixed(2),
+  )
+  const fullCoverHeightMm = Number((spec.trimHeightMm + spec.bleedMm * 2).toFixed(2))
+  const recommendedBinding: YearbookBindingStyle =
+    safePages > 64 && bindingStyle === 'saddle-stitch' ? 'perfect-bound' : bindingStyle
+
+  return {
+    paperSize: cfg.paperSize,
+    bindingStyle,
+    totalPages: safePages,
+    duplexSheets,
+    paperWeightGsm: safeGsm,
+    caliperMmPerSheet,
+    spineWidthMm,
+    bleedMm: spec.bleedMm,
+    fullCoverWidthMm,
+    fullCoverHeightMm,
+    spineTextSafe: spineWidthMm >= 4.5,
+    recommendedBinding,
+  }
+}
+
+export type YearbookPageDensityLevel = 'light' | 'balanced' | 'dense'
+
+export interface YearbookPrintCostOptions {
+  copies?: number
+  paperCostPerSheetCny?: number
+  bwPageInkCostCny?: number
+  colorPageInkCostCny?: number
+}
+
+export interface YearbookPrintCostEstimate {
+  copies: number
+  totalPages: number
+  duplexSheets: number
+  colorPages: number
+  bwPages: number
+  photoCount: number
+  averagePhotosPerPage: number
+  densityLevel: YearbookPageDensityLevel
+  paperCostCny: number
+  inkCostCny: number
+  bindingCostCny: number
+  totalCostCny: number
+  costPerCopyCny: number
+}
+
+export function estimateYearbookPrintCost(
+  records: YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+  options: YearbookPrintCostOptions = {},
+): YearbookPrintCostEstimate {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const copies = Math.max(1, Math.floor(options.copies ?? 1))
+  const paperPerSheet = Math.max(0, options.paperCostPerSheetCny ?? 0.12)
+  const bwInk = Math.max(0, options.bwPageInkCostCny ?? 0.08)
+  const colorInk = Math.max(0, options.colorPageInkCostCny ?? 0.45)
+
+  const plan = buildYearbookPrintPageBreaks(records, cfg)
+  const totalPages = plan.totalPages
+  const duplexSheets = Math.ceil(totalPages / 2)
+  const photoCount = records.reduce((sum, r) => sum + (Array.isArray(r.photos) ? r.photos.length : 0), 0)
+  const colorContentPages = plan.spans.reduce((sum, span, idx) => {
+    const rec = records[idx]
+    const hasPhotos = Array.isArray(rec?.photos) && rec.photos.length > 0
+    const spanPages = Math.max(1, span.endPage - span.startPage + 1)
+    return sum + (hasPhotos ? spanPages : 0)
+  }, 0)
+  const coverColorPages = cfg.includeCover && totalPages > 0 ? 1 : 0
+  const colorPages = Math.min(totalPages, colorContentPages + coverColorPages)
+  const bwPages = Math.max(0, totalPages - colorPages)
+
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingUnitCny =
+    totalPages === 0
+      ? 0
+      : bindingStyle === 'perfect-bound'
+        ? 8
+        : bindingStyle === 'saddle-stitch'
+          ? 3
+          : 5
+
+  const paperCostPerCopy = duplexSheets * paperPerSheet
+  const inkCostPerCopy = bwPages * bwInk + colorPages * colorInk
+  const costPerCopyCny = Number((paperCostPerCopy + inkCostPerCopy + bindingUnitCny).toFixed(2))
+  const paperCostCny = Number((paperCostPerCopy * copies).toFixed(2))
+  const inkCostCny = Number((inkCostPerCopy * copies).toFixed(2))
+  const bindingCostCny = Number((bindingUnitCny * copies).toFixed(2))
+  const totalCostCny = Number((costPerCopyCny * copies).toFixed(2))
+
+  const averagePhotosPerPage =
+    totalPages > 0 ? Number((photoCount / totalPages).toFixed(2)) : 0
+  const densityLevel: YearbookPageDensityLevel =
+    averagePhotosPerPage >= 1.5 ? 'dense' : averagePhotosPerPage >= 0.5 ? 'balanced' : 'light'
+
+  return {
+    copies,
+    totalPages,
+    duplexSheets,
+    colorPages,
+    bwPages,
+    photoCount,
+    averagePhotosPerPage,
+    densityLevel,
+    paperCostCny,
+    inkCostCny,
+    bindingCostCny,
+    totalCostCny,
+    costPerCopyCny,
+  }
+}
+
+export interface YearbookColophonMetadata {
+  editionTitle: string
+  yearRange: string
+  memoryCount: number
+  photoCount: number
+  authorNames: string[]
+  locationCount: number
+  paperSpecLabel: string
+  printedAtIso: string
+  colophonLine: string
+}
+
+export function buildYearbookColophonMetadata(
+  records: Array<YearbookRecord & { location?: string }>,
+  rawConfig?: Partial<YearbookPrintConfig>,
+  options: { editionTitle?: string; printedAtIso?: string } = {},
+): YearbookColophonMetadata {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const editionTitle = (options.editionTitle ?? '年度回忆录').trim() || '年度回忆录'
+  const printedAtIso = options.printedAtIso ?? new Date().toISOString()
+
+  const years = records
+    .map((r) => String(r.date ?? '').slice(0, 4))
+    .filter((y) => /^\d{4}$/.test(y))
+    .sort()
+  const yearRange =
+    years.length === 0
+      ? '—'
+      : years[0] === years[years.length - 1]
+        ? years[0]
+        : `${years[0]}–${years[years.length - 1]}`
+
+  const photoCount = records.reduce((sum, r) => sum + (Array.isArray(r.photos) ? r.photos.length : 0), 0)
+  const authorNames = Array.from(
+    new Set(records.map((r) => (r.author ?? '').trim()).filter(Boolean)),
+  ).sort()
+  const locationCount = new Set(
+    records.map((r) => (r.location ?? '').trim()).filter(Boolean),
+  ).size
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const paperSpecLabel = `${cfg.paperSize} · ${cfg.orientation} · ${bindingStyle}`
+  const colophonLine = `${editionTitle}（${yearRange}）· 共 ${records.length} 篇回忆 / ${photoCount} 张照片 · ${paperSpecLabel}`
+
+  return {
+    editionTitle,
+    yearRange,
+    memoryCount: records.length,
+    photoCount,
+    authorNames,
+    locationCount,
+    paperSpecLabel,
+    printedAtIso,
+    colophonLine,
+  }
+}
+
+export interface YearbookPaperWeightAndInkEstimate {
+  paperStock: YearbookPaperStock
+  gsm: number
+  sheetAreaSqm: number
+  duplexSheets: number
+  paperWeightGrams: number
+  coverWeightGrams: number
+  totalWeightGrams: number
+  estimatedInkCoveragePct: number
+  inkTier: 'light' | 'medium' | 'heavy'
+}
+
+const PAPER_SIZE_AREA_SQM: Record<YearbookPaperSize, number> = {
+  A4: 0.21 * 0.297,
+  A5: 0.148 * 0.21,
+  B5: 0.176 * 0.25,
+  Letter: 0.2159 * 0.2794,
+}
+
+const PAPER_STOCK_GSM: Record<YearbookPaperStock, number> = {
+  'uncoated-100g': 100,
+  'matte-120g': 120,
+  'archival-cotton': 160,
+}
+
+export function estimateYearbookPaperWeightAndInk(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPaperWeightAndInkEstimate {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const rawStock = rawConfig?.paperStock ?? cfg.paperStock
+  const stock: YearbookPaperStock =
+    rawStock === 'matte-120g' || rawStock === 'archival-cotton'
+      ? rawStock
+      : 'uncoated-100g'
+  const gsm = PAPER_STOCK_GSM[stock]
+  const sheetAreaSqm = Number(PAPER_SIZE_AREA_SQM[cfg.paperSize].toFixed(4))
+
+  if (!records.length) {
+    return {
+      paperStock: stock,
+      gsm,
+      sheetAreaSqm,
+      duplexSheets: 0,
+      paperWeightGrams: 0,
+      coverWeightGrams: 0,
+      totalWeightGrams: 0,
+      estimatedInkCoveragePct: 0,
+      inkTier: 'light',
+    }
+  }
+
+  const est = estimateYearbookPrintPagination(records, cfg)
+  const paperWeightGrams = Number((est.duplexSheets * sheetAreaSqm * gsm).toFixed(1))
+  const coverWeightGrams = cfg.includeCover ? Number((sheetAreaSqm * 250).toFixed(1)) : 0
+  const totalWeightGrams = Number((paperWeightGrams + coverWeightGrams).toFixed(1))
+
+  const photoFactor = cfg.photoLayout === 'text-only' ? 0 : est.inlinePhotoCount * 3.5
+  const textFactor = Math.min(25, (est.totalChars / Math.max(1, est.estimatedPages)) / 40)
+  const modeMultiplier = cfg.colorMode === 'ink-saving' ? 0.65 : cfg.colorMode === 'high-contrast' ? 1.1 : 1.0
+  const estimatedInkCoveragePct = Math.min(
+    100,
+    Math.round((textFactor + photoFactor / Math.max(1, est.estimatedPages)) * modeMultiplier),
+  )
+  const inkTier: 'light' | 'medium' | 'heavy' =
+    estimatedInkCoveragePct >= 45 ? 'heavy' : estimatedInkCoveragePct >= 20 ? 'medium' : 'light'
+
+  return {
+    paperStock: stock,
+    gsm,
+    sheetAreaSqm,
+    duplexSheets: est.duplexSheets,
+    paperWeightGrams,
+    coverWeightGrams,
+    totalWeightGrams,
+    estimatedInkCoveragePct,
+    inkTier,
+  }
+}
+
+export interface YearbookPrintCssVariables {
+  variables: Record<string, string>
+  cssText: string
+}
+
+export function buildYearbookPrintCssVariables(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintCssVariables {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const variables: Record<string, string> = {
+    '--yb-page-size': `${cfg.paperSize} ${cfg.orientation}`,
+    '--yb-margin': MARGIN_MM[cfg.marginPreset],
+    '--yb-font-size': `${FONT_PX[cfg.fontScale]}px`,
+    '--yb-bleed': `${bleedCrop.bleedMm}mm`,
+    '--yb-gutter': `${bleedCrop.gutterMm}mm`,
+    '--yb-safe-margin': `${bleedCrop.safeMarginMm}mm`,
+    '--yb-color-mode': cfg.colorMode,
+  }
+  const cssLines = Object.entries(variables).map(([k, v]) => `  ${k}: ${v};`)
+  const cssText = `:root {\n${cssLines.join('\n')}\n}`
+  return { variables, cssText }
+}

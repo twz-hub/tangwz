@@ -1789,3 +1789,1653 @@ export function buildHubSearchV10(
     groupedNav,
   }
 }
+
+export type HubSearchIntentKind = 'command' | 'filter' | 'question' | 'navigation' | 'browse'
+
+export interface HubSearchQueryIntent {
+  kind: HubSearchIntentKind
+  label: string
+  hint: string
+}
+
+export interface HubSearchEmptyRecovery {
+  reason: string
+  suggestedEntries: HubSearchEntry[]
+  suggestedQueries: string[]
+}
+
+export interface HubSearchV11Result extends HubSearchV10Result {
+  queryIntent: HubSearchQueryIntent
+  emptyRecovery: HubSearchEmptyRecovery | null
+}
+
+export function classifyHubSearchIntent(rawQuery: string): HubSearchQueryIntent {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) {
+    return { kind: 'browse', label: '浏览模式', hint: '输入关键词、#标签 或 /指令' }
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('macro:') || trimmed.startsWith('>')) {
+    return { kind: 'command', label: '快捷指令', hint: '按 Enter 立即执行或跳转' }
+  }
+  if (/(?:^|\s)(?:in:|tag:|author:|cat:|-)[^\s]+/i.test(trimmed)) {
+    return { kind: 'filter', label: '组合筛选', hint: '支持多条件与 -排除词精确过滤' }
+  }
+  if (/[？?]$/.test(trimmed) || /^(?:怎么|如何|什么|在哪|为什么|多少)/.test(trimmed)) {
+    return { kind: 'question', label: '意图问答', hint: '已尝试匹配自然语言动作与相关页面' }
+  }
+  return { kind: 'navigation', label: '直达检索', hint: '支持路由、文章标题与拼音首字母' }
+}
+
+export function buildHubSearchEmptyRecovery(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  recentRoutes: readonly string[] = [],
+): HubSearchEmptyRecovery {
+  const trimmed = rawQuery.trim()
+  const recentSet = new Set(recentRoutes)
+  const prioritized = [...entries]
+    .sort((a, b) => {
+      const aRecent = recentSet.has(a.to) ? 1 : 0
+      const bRecent = recentSet.has(b.to) ? 1 : 0
+      if (aRecent !== bRecent) return bRecent - aRecent
+      if (a.kind !== b.kind) {
+        const order: Record<HubSearchKind, number> = { route: 0, action: 1, post: 2 }
+        return order[a.kind] - order[b.kind]
+      }
+      return a.title.localeCompare(b.title, 'zh-CN')
+    })
+    .slice(0, 4)
+
+  const suggestedQueries = ['in:post', 'in:route', 'macro:trip', 'macro:love']
+  return {
+    reason: trimmed ? `未找到与“${trimmed}”完全匹配的内容` : '当前暂无可展示结果',
+    suggestedEntries: prioritized,
+    suggestedQueries,
+  }
+}
+
+export function buildHubSearchV11(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV11Result {
+  const v10 = buildHubSearchV10(entries, rawQuery, options)
+  const queryIntent = classifyHubSearchIntent(rawQuery)
+  const emptyRecovery = v10.isEmpty
+    ? buildHubSearchEmptyRecovery(entries, rawQuery, options.recentRoutes)
+    : null
+
+  return {
+    ...v10,
+    queryIntent,
+    emptyRecovery,
+  }
+}
+
+export interface HubScopeChip {
+  scope: HubSearchScope
+  label: string
+  count: number
+}
+
+export interface HubSearchV12Result extends HubSearchV11Result {
+  scopeChips: HubScopeChip[]
+  pinnedBoostCount: number
+}
+
+export function buildHubScopeChips(entries: readonly HubSearchEntry[]): HubScopeChip[] {
+  let routeCount = 0
+  let postCount = 0
+  let actionCount = 0
+
+  for (const entry of entries) {
+    if (entry.kind === 'route') routeCount += 1
+    else if (entry.kind === 'post') postCount += 1
+    else if (entry.kind === 'action') actionCount += 1
+  }
+
+  return [
+    { scope: 'all', label: '全部', count: entries.length },
+    { scope: 'route', label: '页面', count: routeCount },
+    { scope: 'post', label: '文章', count: postCount },
+    { scope: 'action', label: '指令', count: actionCount },
+  ]
+}
+
+export function boostPinnedHubEntries(
+  entries: readonly HubSearchEntry[],
+  pinnedIds: readonly string[] = [],
+): { results: HubSearchEntry[]; pinnedBoostCount: number } {
+  if (pinnedIds.length === 0 || entries.length <= 1) {
+    return { results: [...entries], pinnedBoostCount: 0 }
+  }
+
+  const pinSet = new Set(pinnedIds)
+  const pinned: HubSearchEntry[] = []
+  const regular: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else {
+      regular.push(entry)
+    }
+  }
+
+  return {
+    results: [...pinned, ...regular],
+    pinnedBoostCount: pinned.length,
+  }
+}
+
+export function buildHubSearchV12(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV12Result {
+  const v11 = buildHubSearchV11(entries, rawQuery, options)
+  const { results: boostedResults, pinnedBoostCount } = boostPinnedHubEntries(
+    v11.results,
+    options.pinnedIds ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+
+  return {
+    ...v11,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    pinnedBoostCount,
+  }
+}
+
+export interface HubSearchPreviewSummary {
+  totalResults: number
+  pinnedCount: number
+  recentHitCount: number
+  topEntryId: string | null
+  topEntryTitle: string | null
+  headline: string
+}
+
+export interface HubSearchV13Result extends HubSearchV12Result {
+  recentBoostCount: number
+  previewSummary: HubSearchPreviewSummary
+}
+
+export function boostRecentHubEntries(
+  entries: readonly HubSearchEntry[],
+  recentRoutes: readonly string[] = [],
+  pinnedIds: readonly string[] = [],
+): { results: HubSearchEntry[]; recentBoostCount: number } {
+  if (recentRoutes.length === 0 || entries.length <= 1) {
+    return { results: [...entries], recentBoostCount: 0 }
+  }
+
+  const recentSet = new Set(recentRoutes)
+  const pinSet = new Set(pinnedIds)
+  const pinned: HubSearchEntry[] = []
+  const recent: HubSearchEntry[] = []
+  const regular: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else if (recentSet.has(entry.to)) {
+      recent.push(entry)
+    } else {
+      regular.push(entry)
+    }
+  }
+
+  return {
+    results: [...pinned, ...recent, ...regular],
+    recentBoostCount: recent.length,
+  }
+}
+
+export function buildHubSearchPreviewSummary(
+  results: readonly HubSearchEntry[],
+  options: {
+    pinnedBoostCount?: number
+    recentBoostCount?: number
+    recentRoutes?: readonly string[]
+  } = {},
+): HubSearchPreviewSummary {
+  const totalResults = results.length
+  const pinnedCount = options.pinnedBoostCount ?? 0
+  const recentSet = new Set(options.recentRoutes ?? [])
+  const recentHitCount =
+    options.recentBoostCount ??
+    results.filter((entry) => recentSet.has(entry.to)).length
+  const topEntry = results[0] ?? null
+
+  if (totalResults === 0) {
+    return {
+      totalResults: 0,
+      pinnedCount: 0,
+      recentHitCount: 0,
+      topEntryId: null,
+      topEntryTitle: null,
+      headline: '暂无匹配结果',
+    }
+  }
+
+  const parts = [`共 ${totalResults} 项`]
+  if (pinnedCount > 0) parts.push(`置顶 ${pinnedCount} 项`)
+  if (recentHitCount > 0) parts.push(`最近访问 ${recentHitCount} 项`)
+  if (topEntry) parts.push(`首选：${topEntry.title}`)
+
+  return {
+    totalResults,
+    pinnedCount,
+    recentHitCount,
+    topEntryId: topEntry?.id ?? null,
+    topEntryTitle: topEntry?.title ?? null,
+    headline: parts.join(' · '),
+  }
+}
+
+export function buildHubSearchV13(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV13Result {
+  const v12 = buildHubSearchV12(entries, rawQuery, options)
+  const { results: boostedResults, recentBoostCount } = boostRecentHubEntries(
+    v12.results,
+    options.recentRoutes ?? [],
+    options.pinnedIds ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+  const previewSummary = buildHubSearchPreviewSummary(boostedResults, {
+    pinnedBoostCount: v12.pinnedBoostCount,
+    recentBoostCount,
+    recentRoutes: options.recentRoutes,
+  })
+
+  return {
+    ...v12,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    recentBoostCount,
+    previewSummary,
+  }
+}
+
+export interface HubSearchBreakdown {
+  total: number
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  dominantKind: HubSearchKind | null
+}
+
+export interface HubSearchV14Result extends HubSearchV13Result {
+  frequentBoostCount: number
+  breakdown: HubSearchBreakdown
+}
+
+export function boostFrequentHubEntries(
+  entries: readonly HubSearchEntry[],
+  usageCounts: Readonly<Record<string, number>> = {},
+  pinnedIds: readonly string[] = [],
+  recentRoutes: readonly string[] = [],
+): { results: HubSearchEntry[]; frequentBoostCount: number } {
+  if (entries.length <= 1 || Object.keys(usageCounts).length === 0) {
+    return { results: [...entries], frequentBoostCount: 0 }
+  }
+
+  const pinSet = new Set(pinnedIds)
+  const recentSet = new Set(recentRoutes)
+  const pinned: HubSearchEntry[] = []
+  const recent: HubSearchEntry[] = []
+  const frequent: { entry: HubSearchEntry; count: number; index: number }[] = []
+  const regular: HubSearchEntry[] = []
+
+  entries.forEach((entry, index) => {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else if (recentSet.has(entry.to)) {
+      recent.push(entry)
+    } else {
+      const count = usageCounts[entry.id] ?? 0
+      if (count > 0) {
+        frequent.push({ entry, count, index })
+      } else {
+        regular.push(entry)
+      }
+    }
+  })
+
+  frequent.sort((a, b) => (b.count !== a.count ? b.count - a.count : a.index - b.index))
+
+  return {
+    results: [...pinned, ...recent, ...frequent.map((item) => item.entry), ...regular],
+    frequentBoostCount: frequent.length,
+  }
+}
+
+export function buildHubSearchBreakdown(
+  results: readonly HubSearchEntry[],
+): HubSearchBreakdown {
+  const byKind: Record<HubSearchKind, number> = {
+    route: 0,
+    post: 0,
+    action: 0,
+  }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+
+  for (const entry of results) {
+    byKind[entry.kind] += 1
+    if (entry.category) {
+      byCategory[entry.category] += 1
+    }
+  }
+
+  let dominantKind: HubSearchKind | null = null
+  let maxCount = 0
+  for (const kind of ['route', 'post', 'action'] as const) {
+    if (byKind[kind] > maxCount) {
+      maxCount = byKind[kind]
+      dominantKind = kind
+    }
+  }
+
+  return {
+    total: results.length,
+    byKind,
+    byCategory,
+    dominantKind,
+  }
+}
+
+export function buildHubSearchV14(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV14Result {
+  const v13 = buildHubSearchV13(entries, rawQuery, options)
+  const { results: boostedResults, frequentBoostCount } = boostFrequentHubEntries(
+    v13.results,
+    options.usageCounts ?? {},
+    options.pinnedIds ?? [],
+    options.recentRoutes ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+  const previewSummary = buildHubSearchPreviewSummary(boostedResults, {
+    pinnedBoostCount: v13.pinnedBoostCount,
+    recentBoostCount: v13.recentBoostCount,
+    recentRoutes: options.recentRoutes,
+  })
+  const breakdown = buildHubSearchBreakdown(boostedResults)
+
+  return {
+    ...v13,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    previewSummary,
+    frequentBoostCount,
+    breakdown,
+  }
+}
+
+export type HubQueryIntentKind =
+  | 'empty'
+  | 'instant'
+  | 'macro'
+  | 'scoped'
+  | 'navigation'
+  | 'content'
+
+export interface HubQueryIntentSummary {
+  kind: HubQueryIntentKind
+  activeFacets: string[]
+  hasExclusions: boolean
+}
+
+export interface HubSearchV15Result extends Omit<HubSearchV14Result, 'intent'> {
+  intent: HubQueryIntentSummary
+  snippets: Record<string, string>
+}
+
+export function detectHubQueryIntent(
+  rawQuery: string,
+  v14: Pick<HubSearchV14Result, 'isEmpty' | 'breakdown'> & {
+    instantAnswer?: unknown
+    parsed?: {
+      scope?: string
+      tagFilter?: string
+      authorFilter?: string
+      categoryFilter?: string
+      excludedTerms?: string[]
+    }
+  },
+): HubQueryIntentSummary {
+  const trimmed = rawQuery.trim()
+  const activeFacets: string[] = []
+  const parsed = v14.parsed
+  if (parsed?.scope) activeFacets.push(`scope:${parsed.scope}`)
+  if (parsed?.tagFilter) activeFacets.push(`tag:${parsed.tagFilter}`)
+  if (parsed?.authorFilter) activeFacets.push(`author:${parsed.authorFilter}`)
+  if (parsed?.categoryFilter) activeFacets.push(`category:${parsed.categoryFilter}`)
+  const excluded = parsed?.excludedTerms ?? []
+  for (const term of excluded) {
+    activeFacets.push(`-${term}`)
+  }
+
+  let kind: HubQueryIntentKind = 'content'
+  if (v14.instantAnswer) {
+    kind = 'instant'
+  } else if (v14.isEmpty && activeFacets.length === 0) {
+    kind = 'empty'
+  } else if (/^macro:/i.test(trimmed)) {
+    kind = 'macro'
+  } else if (activeFacets.length > 0) {
+    kind = 'scoped'
+  } else if (
+    v14.breakdown.dominantKind === 'route' ||
+    v14.breakdown.dominantKind === 'action'
+  ) {
+    kind = 'navigation'
+  }
+
+  return {
+    kind,
+    activeFacets,
+    hasExclusions: excluded.length > 0,
+  }
+}
+
+export function buildHubSearchSnippets(
+  results: readonly HubSearchEntry[],
+  maxLength = 72,
+): Record<string, string> {
+  const snippets: Record<string, string> = {}
+  const limit = Math.max(16, maxLength)
+
+  for (const entry of results) {
+    let raw = entry.subtitle?.trim() || ''
+    if (!raw && entry.tags?.length) {
+      raw = entry.tags.map((t) => `#${t}`).join(' ')
+    }
+    if (!raw && entry.keywords?.length) {
+      raw = entry.keywords.join(' · ')
+    }
+    if (!raw) {
+      raw = entry.to
+    }
+    snippets[entry.id] =
+      raw.length > limit ? `${raw.slice(0, limit - 1).trimEnd()}…` : raw
+  }
+
+  return snippets
+}
+
+export function buildHubSearchV15(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV15Result {
+  const v14 = buildHubSearchV14(entries, rawQuery, options)
+  const intent = detectHubQueryIntent(rawQuery, v14)
+  const snippets = buildHubSearchSnippets(v14.results)
+
+  return {
+    ...v14,
+    intent,
+    snippets,
+  }
+}
+
+export interface HubQueryCompletion {
+  query: string
+  label: string
+  source: 'title' | 'tag' | 'macro'
+}
+
+export interface HubRankedRecentQuery {
+  query: string
+  count: number
+  lastIndex: number
+}
+
+export interface HubFacetCounts {
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  byTag: Record<string, number>
+  topTags: Array<{ tag: string; count: number }>
+}
+
+export interface HubSearchV16Options extends HubSearchV9Options {
+  recentQueries?: readonly string[]
+  completionLimit?: number
+}
+
+export interface HubSearchV16Result extends HubSearchV15Result {
+  completions: HubQueryCompletion[]
+  facets: HubFacetCounts
+  rankedRecent: HubRankedRecentQuery[]
+}
+
+export function buildHubQueryCompletions(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  limit = 5,
+): HubQueryCompletion[] {
+  const maxItems = Math.max(1, limit)
+  const needle = rawQuery.trim().toLowerCase()
+  const seen = new Set<string>()
+  const prefixMatches: HubQueryCompletion[] = []
+  const substringMatches: HubQueryCompletion[] = []
+
+  const pushCandidate = (item: HubQueryCompletion) => {
+    const key = item.query.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    if (!needle || key.startsWith(needle)) {
+      prefixMatches.push(item)
+    } else if (key.includes(needle) || item.label.toLowerCase().includes(needle)) {
+      substringMatches.push(item)
+    }
+  }
+
+  for (const macro of HUB_COMMAND_MACROS) {
+    pushCandidate({
+      query: macro.trigger,
+      label: macro.label,
+      source: 'macro',
+    })
+  }
+
+  for (const entry of entries) {
+    if (entry.title?.trim()) {
+      pushCandidate({
+        query: entry.title.trim(),
+        label: entry.subtitle?.trim() || entry.to,
+        source: 'title',
+      })
+    }
+    for (const tag of entry.tags ?? []) {
+      const cleanTag = tag.trim()
+      if (!cleanTag) continue
+      pushCandidate({
+        query: `#${cleanTag}`,
+        label: `标签 · ${cleanTag}`,
+        source: 'tag',
+      })
+    }
+  }
+
+  return [...prefixMatches, ...substringMatches].slice(0, maxItems)
+}
+
+export function rankRecentHubQueries(
+  queries: readonly string[],
+  limit = 8,
+): HubRankedRecentQuery[] {
+  const maxItems = Math.max(1, limit)
+  const stats = new Map<string, HubRankedRecentQuery>()
+
+  queries.forEach((raw, index) => {
+    const trimmed = raw.trim()
+    if (!trimmed) return
+    const key = trimmed.toLowerCase()
+    const existing = stats.get(key)
+    if (existing) {
+      existing.query = trimmed
+      existing.count += 1
+      existing.lastIndex = index
+    } else {
+      stats.set(key, {
+        query: trimmed,
+        count: 1,
+        lastIndex: index,
+      })
+    }
+  })
+
+  return [...stats.values()]
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count
+      return b.lastIndex - a.lastIndex
+    })
+    .slice(0, maxItems)
+}
+
+export function buildHubFacetCounts(
+  entries: readonly HubSearchEntry[],
+): HubFacetCounts {
+  const byKind: Record<HubSearchKind, number> = {
+    route: 0,
+    post: 0,
+    action: 0,
+  }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+  const byTag: Record<string, number> = {}
+
+  for (const entry of entries) {
+    byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1
+    if (entry.category) {
+      byCategory[entry.category] = (byCategory[entry.category] ?? 0) + 1
+    }
+    for (const tag of entry.tags ?? []) {
+      const cleanTag = tag.trim()
+      if (!cleanTag) continue
+      byTag[cleanTag] = (byTag[cleanTag] ?? 0) + 1
+    }
+  }
+
+  const topTags = Object.entries(byTag)
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.tag.localeCompare(b.tag)))
+    .slice(0, 8)
+
+  return {
+    byKind,
+    byCategory,
+    byTag,
+    topTags,
+  }
+}
+
+export function buildHubSearchV16(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV16Options = {},
+): HubSearchV16Result {
+  const v15 = buildHubSearchV15(entries, rawQuery, options)
+  const completions = buildHubQueryCompletions(
+    entries,
+    rawQuery,
+    options.completionLimit ?? 5,
+  )
+  const facets = buildHubFacetCounts(v15.results)
+  const rankedRecent = rankRecentHubQueries(options.recentQueries ?? [])
+
+  return {
+    ...v15,
+    completions,
+    facets,
+    rankedRecent,
+  }
+}
+
+export interface HubSearchPresetInput {
+  id: string
+  label: string
+  query: string
+  description?: string
+}
+
+export interface HubSearchSavedPreset extends HubSearchPresetInput {
+  active: boolean
+  estimatedCount: number
+}
+
+export interface HubSearchBreadcrumb {
+  key: 'root' | 'scope' | 'tag' | 'author' | 'category' | 'query'
+  label: string
+  value: string
+  clearQuery: string
+}
+
+export interface HubSearchQuickStats {
+  totalEntries: number
+  matchedEntries: number
+  matchRatio: number
+  hasActiveFilter: boolean
+  topKind: HubSearchKind | null
+}
+
+export interface HubSearchV17Options extends HubSearchV16Options {
+  presets?: readonly HubSearchPresetInput[]
+}
+
+export interface HubSearchV17Result extends HubSearchV16Result {
+  presets: HubSearchSavedPreset[]
+  breadcrumbs: HubSearchBreadcrumb[]
+  quickStats: HubSearchQuickStats
+}
+
+const DEFAULT_HUB_SEARCH_PRESETS: readonly HubSearchPresetInput[] = [
+  { id: 'preset:posts', label: '全部文章', query: 'post:', description: '浏览博客文章' },
+  { id: 'preset:routes', label: '站内页面', query: 'route:', description: '快速直达功能页' },
+  { id: 'preset:actions', label: '快捷指令', query: '>', description: '查看可执行动作' },
+  { id: 'preset:travel', label: '旅行标签', query: '#旅行', description: '筛选旅行相关记录' },
+]
+
+export function buildHubSavedPresets(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  customPresets?: readonly HubSearchPresetInput[],
+): HubSearchSavedPreset[] {
+  const presets = customPresets && customPresets.length > 0
+    ? customPresets
+    : DEFAULT_HUB_SEARCH_PRESETS
+  const normalizedQuery = rawQuery.trim().toLowerCase()
+
+  return presets.map((preset) => {
+    const presetQuery = preset.query.trim()
+    const matched = searchHubEntriesV2(entries, presetQuery, { limit: entries.length || 1 })
+    return {
+      ...preset,
+      active: normalizedQuery.length > 0 && normalizedQuery === presetQuery.toLowerCase(),
+      estimatedCount: matched.length,
+    }
+  })
+}
+
+export function buildHubSearchBreadcrumbs(
+  rawQuery: string,
+): HubSearchBreadcrumb[] {
+  const trimmed = rawQuery.trim()
+  const breadcrumbs: HubSearchBreadcrumb[] = [
+    {
+      key: 'root',
+      label: '全站',
+      value: '',
+      clearQuery: '',
+    },
+  ]
+
+  if (!trimmed) return breadcrumbs
+
+  const parsed = parseHubSearchQuery(trimmed)
+  const tokens = trimmed.split(/\s+/).filter(Boolean)
+
+  const removeToken = (predicate: (token: string) => boolean): string =>
+    tokens.filter((t) => !predicate(t)).join(' ')
+
+  if (parsed.scope && parsed.scope !== 'all') {
+    breadcrumbs.push({
+      key: 'scope',
+      label: `范围:${parsed.scope === 'route' ? '页面' : parsed.scope === 'post' ? '文章' : '指令'}`,
+      value: parsed.scope,
+      clearQuery: removeToken((t) => /^(?:in:|type:|post:|route:|action:)/i.test(t)),
+    })
+  }
+
+  if (parsed.tagFilter) {
+    breadcrumbs.push({
+      key: 'tag',
+      label: `标签:#${parsed.tagFilter}`,
+      value: parsed.tagFilter,
+      clearQuery: removeToken((t) => /^#|^tag:/i.test(t)),
+    })
+  }
+
+  if (parsed.authorFilter) {
+    breadcrumbs.push({
+      key: 'author',
+      label: `作者:@${parsed.authorFilter}`,
+      value: parsed.authorFilter,
+      clearQuery: removeToken((t) => /^@|^author:/i.test(t)),
+    })
+  }
+
+  if (parsed.categoryFilter) {
+    breadcrumbs.push({
+      key: 'category',
+      label: `分类:${CATEGORY_LABELS[parsed.categoryFilter]}`,
+      value: parsed.categoryFilter,
+      clearQuery: removeToken((t) => /^cat:/i.test(t)),
+    })
+  }
+
+  if (parsed.cleanQuery) {
+    breadcrumbs.push({
+      key: 'query',
+      label: `关键词:${parsed.cleanQuery}`,
+      value: parsed.cleanQuery,
+      clearQuery: removeToken(
+        (t) => !/^(?:in:|type:|post:|route:|action:|#|tag:|@|author:|cat:|-)/i.test(t),
+      ),
+    })
+  }
+
+  return breadcrumbs
+}
+
+export function buildHubSearchQuickStats(
+  entries: readonly HubSearchEntry[],
+  result: Pick<HubSearchV16Result, 'results' | 'facets' | 'querySummary'>,
+): HubSearchQuickStats {
+  const totalEntries = entries.length
+  const matchedEntries = result.results.length
+  const matchRatio = totalEntries > 0
+    ? Number((matchedEntries / totalEntries).toFixed(2))
+    : 0
+
+  const kindEntries: Array<[HubSearchKind, number]> = [
+    ['route', result.facets.byKind.route],
+    ['post', result.facets.byKind.post],
+    ['action', result.facets.byKind.action],
+  ]
+  kindEntries.sort((a, b) => b[1] - a[1])
+  const topKind = kindEntries[0] && kindEntries[0][1] > 0 ? kindEntries[0][0] : null
+
+  return {
+    totalEntries,
+    matchedEntries,
+    matchRatio,
+    hasActiveFilter: result.querySummary.hasFilters || result.querySummary.cleanQuery.length > 0,
+    topKind,
+  }
+}
+
+export function buildHubSearchV17(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV17Options = {},
+): HubSearchV17Result {
+  const v16 = buildHubSearchV16(entries, rawQuery, options)
+  const presets = buildHubSavedPresets(entries, rawQuery, options.presets)
+  const breadcrumbs = buildHubSearchBreadcrumbs(rawQuery)
+  const quickStats = buildHubSearchQuickStats(entries, v16)
+
+  return {
+    ...v16,
+    presets,
+    breadcrumbs,
+    quickStats,
+  }
+}
+
+export interface HubSearchResultHighlight {
+  id: string
+  title: string
+  matchedTerms: string[]
+  titleHasMatch: boolean
+  subtitleHasMatch: boolean
+  tagMatches: string[]
+}
+
+export interface HubSearchRelatedQuery {
+  query: string
+  label: string
+  reason: 'tag' | 'scope' | 'category'
+}
+
+export interface HubSearchKeyboardHint {
+  key: string
+  label: string
+}
+
+export interface HubSearchV18Options extends HubSearchV17Options {
+  relatedLimit?: number
+}
+
+export interface HubSearchV18Result extends HubSearchV17Result {
+  highlights: HubSearchResultHighlight[]
+  relatedQueries: HubSearchRelatedQuery[]
+  keyboardHints: HubSearchKeyboardHint[]
+}
+
+export function buildHubSearchResultHighlights(
+  results: readonly HubSearchEntry[],
+  rawQuery: string,
+): HubSearchResultHighlight[] {
+  const parsed = parseHubSearchQuery(rawQuery)
+  const terms = parsed.cleanQuery
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  const tagFilterLower = parsed.tagFilter?.toLowerCase() ?? ''
+
+  return results.map((entry) => {
+    const titleLower = entry.title.toLowerCase()
+    const subtitleLower = (entry.subtitle ?? '').toLowerCase()
+    const matchedTerms = terms.filter(
+      (term) =>
+        titleLower.includes(term) ||
+        subtitleLower.includes(term) ||
+        (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(term)),
+    )
+
+    const titleHasMatch = terms.some((term) => titleLower.includes(term))
+    const subtitleHasMatch = terms.some((term) => subtitleLower.includes(term))
+    const tagMatches = (entry.tags ?? []).filter((tag) => {
+      const tagLower = tag.toLowerCase()
+      return (
+        (tagFilterLower.length > 0 && tagLower === tagFilterLower) ||
+        terms.some((term) => tagLower.includes(term))
+      )
+    })
+
+    return {
+      id: entry.id,
+      title: entry.title,
+      matchedTerms,
+      titleHasMatch,
+      subtitleHasMatch,
+      tagMatches,
+    }
+  })
+}
+
+export function buildHubSearchRelatedQueries(
+  _entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  result: Pick<HubSearchV17Result, 'facets' | 'querySummary'>,
+  limit = 4,
+): HubSearchRelatedQuery[] {
+  const cap = Math.max(0, limit)
+  if (cap === 0) return []
+
+  const trimmed = rawQuery.trim()
+  const parsed = parseHubSearchQuery(trimmed)
+  const suggestions: HubSearchRelatedQuery[] = []
+  const seen = new Set<string>()
+
+  const pushUnique = (item: HubSearchRelatedQuery) => {
+    const key = item.query.trim().toLowerCase()
+    if (!key || seen.has(key) || key === trimmed.toLowerCase()) return
+    seen.add(key)
+    suggestions.push(item)
+  }
+
+  for (const tagItem of result.facets.topTags) {
+    if (suggestions.length >= cap) break
+    if (parsed.tagFilter?.toLowerCase() === tagItem.tag.toLowerCase()) continue
+    const nextQuery = trimmed ? `${trimmed} #${tagItem.tag}` : `#${tagItem.tag}`
+    pushUnique({
+      query: nextQuery,
+      label: `加上 #${tagItem.tag}`,
+      reason: 'tag',
+    })
+  }
+
+  if (suggestions.length < cap && !parsed.scope) {
+    if (result.facets.byKind.post > 0) {
+      pushUnique({
+        query: trimmed ? `post: ${trimmed}` : 'post:',
+        label: '仅看文章',
+        reason: 'scope',
+      })
+    }
+    if (suggestions.length < cap && result.facets.byKind.route > 0) {
+      pushUnique({
+        query: trimmed ? `route: ${trimmed}` : 'route:',
+        label: '仅看页面',
+        reason: 'scope',
+      })
+    }
+  }
+
+  if (suggestions.length < cap && !parsed.categoryFilter) {
+    const categories: Array<[HubSearchCategory, number]> = [
+      ['core', result.facets.byCategory.core],
+      ['life', result.facets.byCategory.life],
+      ['content', result.facets.byCategory.content],
+      ['action', result.facets.byCategory.action],
+    ]
+    categories.sort((a, b) => b[1] - a[1])
+    for (const [cat, count] of categories) {
+      if (suggestions.length >= cap) break
+      if (count <= 0) continue
+      pushUnique({
+        query: trimmed ? `${trimmed} cat:${cat}` : `cat:${cat}`,
+        label: `分类:${CATEGORY_LABELS[cat]}`,
+        reason: 'category',
+      })
+    }
+  }
+
+  return suggestions.slice(0, cap)
+}
+
+export function buildHubSearchKeyboardHints(
+  result: Pick<HubSearchV17Result, 'results' | 'breadcrumbs'>,
+): HubSearchKeyboardHint[] {
+  const hints: HubSearchKeyboardHint[] = []
+  if (result.results.length > 0) {
+    hints.push({ key: '↑↓', label: '选择' })
+    hints.push({ key: 'Enter', label: '打开' })
+  }
+  if (result.breadcrumbs.length > 1) {
+    hints.push({ key: 'Backspace', label: '移除筛选' })
+  }
+  hints.push({ key: 'Esc', label: result.breadcrumbs.length > 1 ? '清空' : '关闭' })
+  return hints
+}
+
+export function buildHubSearchV18(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV18Options = {},
+): HubSearchV18Result {
+  const v17 = buildHubSearchV17(entries, rawQuery, options)
+  const highlights = buildHubSearchResultHighlights(v17.results, rawQuery)
+  const relatedQueries = buildHubSearchRelatedQueries(
+    entries,
+    rawQuery,
+    v17,
+    options.relatedLimit ?? 4,
+  )
+  const keyboardHints = buildHubSearchKeyboardHints(v17)
+
+  return {
+    ...v17,
+    highlights,
+    relatedQueries,
+    keyboardHints,
+  }
+}
+
+export type HubSearchDeepIntentKind =
+  | 'empty'
+  | 'action'
+  | 'filter'
+  | 'read'
+  | 'navigate'
+  | 'explore'
+
+export interface HubSearchIntentAnalysis {
+  intent: HubSearchDeepIntentKind
+  confidence: 'high' | 'medium' | 'low'
+  matchedSignals: string[]
+  suggestedScope: HubSearchScope | null
+}
+
+export interface HubSearchShortcut {
+  id: string
+  label: string
+  description: string
+  query: string
+  to?: string
+  action?: string
+  kind: 'macro' | 'action' | 'route'
+  shortcutHint?: string
+}
+
+export interface HubSearchShortcutsOptions {
+  limit?: number
+  recentRoutes?: readonly string[]
+}
+
+export interface HubSearchDeepResultsOptions extends HubSearchV18Options {
+  shortcutLimit?: number
+}
+
+export interface HubSearchDeepResult extends HubSearchV18Result {
+  intentAnalysis: HubSearchIntentAnalysis
+  shortcuts: HubSearchShortcut[]
+}
+
+const ACTION_INTENT_KEYWORDS = [
+  'action:',
+  'macro:',
+  '切换',
+  '打开',
+  '跳转',
+  '设置',
+  '极简',
+  '夜间',
+  '深色',
+  '浅色',
+  '复制',
+  '清空',
+] as const
+
+const READ_INTENT_KEYWORDS = [
+  'post:',
+  '博客',
+  '文章',
+  '随笔',
+  '记录',
+  '笔记',
+  'blog',
+  'post',
+  'article',
+  'notes',
+] as const
+
+const NAVIGATE_INTENT_KEYWORDS = [
+  'route:',
+  '主页',
+  '小窝',
+  '情侣',
+  '旅行',
+  '回忆',
+  '清单',
+  '留言',
+  '关于',
+  'nest',
+  'love',
+  'trips',
+  'memories',
+  'todos',
+  'guestbook',
+  'about',
+] as const
+
+export function analyzeHubSearchIntent(rawQuery: string): HubSearchIntentAnalysis {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) {
+    return {
+      intent: 'empty',
+      confidence: 'high',
+      matchedSignals: [],
+      suggestedScope: null,
+    }
+  }
+
+  const lower = trimmed.toLowerCase()
+  const signals: string[] = []
+
+  if (
+    lower.includes('tag:') ||
+    lower.includes('cat:') ||
+    lower.includes('author:') ||
+    /(?:^|\s)-\S+/.test(trimmed)
+  ) {
+    signals.push('structured-filter')
+    return {
+      intent: 'filter',
+      confidence: 'high',
+      matchedSignals: signals,
+      suggestedScope: null,
+    }
+  }
+
+  for (const kw of ACTION_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0) {
+    return {
+      intent: 'action',
+      confidence: signals.some((s) => s.endsWith(':')) ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'action',
+    }
+  }
+
+  for (const kw of READ_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0) {
+    return {
+      intent: 'read',
+      confidence: lower.includes('post:') ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'post',
+    }
+  }
+
+  for (const kw of NAVIGATE_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0 || trimmed.startsWith('/')) {
+    if (trimmed.startsWith('/')) signals.push('path-prefix')
+    return {
+      intent: 'navigate',
+      confidence: lower.includes('route:') || trimmed.startsWith('/') ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'route',
+    }
+  }
+
+  return {
+    intent: 'explore',
+    confidence: 'low',
+    matchedSignals: [],
+    suggestedScope: 'all',
+  }
+}
+
+export function buildHubSearchShortcuts(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchShortcutsOptions = {},
+): HubSearchShortcut[] {
+  const cap = Math.max(0, options.limit ?? 4)
+  if (cap === 0) return []
+
+  const trimmed = rawQuery.trim()
+  const lower = trimmed.toLowerCase()
+  const intent = analyzeHubSearchIntent(rawQuery)
+  const shortcuts: HubSearchShortcut[] = []
+  const seenIds = new Set<string>()
+
+  const pushShortcut = (item: HubSearchShortcut) => {
+    if (shortcuts.length >= cap || seenIds.has(item.id)) return
+    seenIds.add(item.id)
+    shortcuts.push(item)
+  }
+
+  const actionEntries = entries.filter((entry) => entry.kind === 'action')
+  for (const entry of actionEntries) {
+    const haystack = `${entry.title} ${entry.subtitle} ${(entry.keywords ?? []).join(' ')}`.toLowerCase()
+    if (!lower || haystack.includes(lower) || intent.intent === 'action') {
+      pushShortcut({
+        id: `shortcut:${entry.id}`,
+        label: entry.title,
+        description: entry.subtitle,
+        query: entry.title,
+        to: entry.to,
+        action: entry.action,
+        kind: 'action',
+        shortcutHint: entry.shortcutHint,
+      })
+    }
+  }
+
+  for (const macro of HUB_COMMAND_MACROS) {
+    const matchesQuery =
+      !lower ||
+      macro.trigger.toLowerCase().includes(lower) ||
+      macro.label.toLowerCase().includes(lower) ||
+      macro.expandedQuery.toLowerCase().includes(lower)
+    if (matchesQuery || intent.intent === 'empty' || intent.intent === 'action') {
+      pushShortcut({
+        id: macro.id,
+        label: macro.label,
+        description: macro.description,
+        query: macro.trigger,
+        to: macro.targetRoute,
+        kind: 'macro',
+        shortcutHint: macro.trigger,
+      })
+    }
+  }
+
+  if (options.recentRoutes && options.recentRoutes.length > 0) {
+    for (const recentRoute of options.recentRoutes) {
+      const routeEntry = entries.find((entry) => entry.kind === 'route' && entry.to === recentRoute)
+      if (!routeEntry) continue
+      pushShortcut({
+        id: `recent:${routeEntry.id}`,
+        label: routeEntry.title,
+        description: `最近访问 · ${routeEntry.subtitle}`,
+        query: routeEntry.title,
+        to: routeEntry.to,
+        kind: 'route',
+        shortcutHint: routeEntry.shortcutHint ?? routeEntry.to,
+      })
+    }
+  }
+
+  return shortcuts.slice(0, cap)
+}
+
+export function buildHubSearchDeepResults(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchDeepResultsOptions = {},
+): HubSearchDeepResult {
+  const base = buildHubSearchV18(entries, rawQuery, options)
+  const intentAnalysis = analyzeHubSearchIntent(rawQuery)
+  const shortcuts = buildHubSearchShortcuts(entries, rawQuery, {
+    limit: options.shortcutLimit ?? 4,
+    recentRoutes: options.recentRoutes,
+  })
+
+  return {
+    ...base,
+    intentAnalysis,
+    shortcuts,
+  }
+}
+
+export function highlightHubSearchSnippet(
+  text: string,
+  tokens: readonly string[],
+): HubSearchHighlightSegment[] {
+  if (!text) return []
+  const cleanTokens = tokens
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 0)
+  if (cleanTokens.length === 0) {
+    return [{ text, matched: false }]
+  }
+
+  const lower = text.toLowerCase()
+  const ranges: Array<[number, number]> = []
+  for (const token of cleanTokens) {
+    let idx = lower.indexOf(token)
+    while (idx !== -1) {
+      ranges.push([idx, idx + token.length])
+      idx = lower.indexOf(token, idx + token.length)
+    }
+  }
+
+  if (ranges.length === 0) {
+    return [{ text, matched: false }]
+  }
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const merged: Array<[number, number]> = [ranges[0]]
+  for (let i = 1; i < ranges.length; i += 1) {
+    const prev = merged[merged.length - 1]
+    const curr = ranges[i]
+    if (curr[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], curr[1])
+    } else {
+      merged.push(curr)
+    }
+  }
+
+  const segments: HubSearchHighlightSegment[] = []
+  let cursor = 0
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      segments.push({ text: text.slice(cursor, start), matched: false })
+    }
+    segments.push({ text: text.slice(start, end), matched: true })
+    cursor = end
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), matched: false })
+  }
+  return segments
+}
+
+export function suggestHubSearchQueries(
+  entries: readonly HubSearchEntry[],
+  partialQuery: string,
+  recentQueries: readonly string[] = [],
+  limit = 6,
+): string[] {
+  const cap = Math.max(1, Math.floor(limit))
+  const needle = partialQuery.trim().toLowerCase()
+  const seen = new Set<string>()
+  const suggestions: string[] = []
+
+  const pushSuggestion = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) return
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    suggestions.push(trimmed)
+  }
+
+  for (const recent of recentQueries) {
+    if (!needle || recent.toLowerCase().includes(needle)) {
+      pushSuggestion(recent)
+      if (suggestions.length >= cap) return suggestions
+    }
+  }
+
+  for (const entry of entries) {
+    const candidates = [entry.title, ...(entry.tags ?? []), ...(entry.keywords ?? [])]
+    for (const candidate of candidates) {
+      if (!needle || candidate.toLowerCase().includes(needle)) {
+        pushSuggestion(candidate)
+        if (suggestions.length >= cap) return suggestions
+      }
+    }
+  }
+
+  return suggestions
+}
+
+export function computeFuzzyMatchScore(query: string, target: string): number {
+  const q = query.trim().toLowerCase()
+  const t = target.trim().toLowerCase()
+  if (!q || !t) return 0
+  if (q === t) return 1
+  if (t.includes(q)) return Math.min(0.95, 0.75 + (q.length / t.length) * 0.2)
+
+  let qi = 0
+  let gaps = 0
+  let lastMatchIdx = -1
+  for (let ti = 0; ti < t.length && qi < q.length; ti += 1) {
+    if (t[ti] === q[qi]) {
+      if (lastMatchIdx !== -1 && ti - lastMatchIdx > 1) {
+        gaps += ti - lastMatchIdx - 1
+      }
+      lastMatchIdx = ti
+      qi += 1
+    }
+  }
+  if (qi < q.length) return 0
+  const density = q.length / (q.length + gaps)
+  return Number(Math.max(0.1, Math.min(0.7, density * 0.7)).toFixed(4))
+}
+
+export interface ExpandedHubSearchQuery {
+  originalQuery: string
+  expandedTerms: string[]
+  macroMatched: HubCommandMacro | null
+}
+
+export function expandHubSearchQuerySynonyms(
+  rawQuery: string,
+  maxExpansions = 6,
+): ExpandedHubSearchQuery {
+  const trimmed = rawQuery.trim()
+  const cap = Math.max(1, Math.floor(maxExpansions))
+  const macroMatched =
+    HUB_COMMAND_MACROS.find((m) => m.trigger.toLowerCase() === trimmed.toLowerCase()) ?? null
+  const parsed = parseHubSearchQuery(trimmed)
+
+  const seen = new Set<string>()
+  const expandedTerms: string[] = []
+  const pushTerm = (term: string) => {
+    const clean = term.trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    expandedTerms.push(clean)
+  }
+
+  for (const token of parsed.tokens) {
+    pushTerm(token)
+    const aliases = TERM_ALIAS_EXPANSIONS[token.toLowerCase()] ?? []
+    for (const alias of aliases) {
+      if (expandedTerms.length >= cap) break
+      pushTerm(alias)
+    }
+    if (expandedTerms.length >= cap) break
+  }
+
+  return {
+    originalQuery: trimmed,
+    expandedTerms: expandedTerms.slice(0, cap),
+    macroMatched,
+  }
+}
+
+export interface HubSearchFacetCounts {
+  total: number
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  topTags: Array<{ tag: string; count: number }>
+}
+
+export function buildHubSearchFacetCounts(
+  entries: readonly HubSearchEntry[],
+  tagLimit = 8,
+): HubSearchFacetCounts {
+  const byKind: Record<HubSearchKind, number> = { route: 0, post: 0, action: 0 }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+  const tagMap = new Map<string, { display: string; count: number }>()
+
+  for (const entry of entries) {
+    byKind[entry.kind] += 1
+    if (entry.category) {
+      byCategory[entry.category] += 1
+    }
+    const seenTags = new Set<string>()
+    for (const rawTag of entry.tags ?? []) {
+      const tag = rawTag.trim()
+      if (!tag) continue
+      const key = tag.toLowerCase()
+      if (seenTags.has(key)) continue
+      seenTags.add(key)
+      const prev = tagMap.get(key)
+      if (prev) {
+        prev.count += 1
+      } else {
+        tagMap.set(key, { display: tag, count: 1 })
+      }
+    }
+  }
+
+  const topTags = Array.from(tagMap.values())
+    .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+    .slice(0, Math.max(1, Math.floor(tagLimit)))
+    .map((item) => ({ tag: item.display, count: item.count }))
+
+  return {
+    total: entries.length,
+    byKind,
+    byCategory,
+    topTags,
+  }
+}
+
+export interface HubSearchRecencyOptions {
+  nowMs?: number
+  halfLifeDays?: number
+  recencyMaxBoost?: number
+  limit?: number
+}
+
+export interface HubSearchRecencyScore {
+  score: number
+  baseScore: number
+  recencyBoost: number
+  matchedField: string
+}
+
+export function scoreHubEntryWithRecency(
+  entry: HubSearchEntry,
+  rawQuery: string,
+  options: HubSearchRecencyOptions = {},
+): HubSearchRecencyScore {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) {
+    return { score: 0, baseScore: 0, recencyBoost: 0, matchedField: '' }
+  }
+
+  const base = scoreEntryWithField(entry, q)
+  if (base.score <= 0) {
+    return { score: 0, baseScore: 0, recencyBoost: 0, matchedField: '' }
+  }
+
+  const maxBoost = Math.max(0, options.recencyMaxBoost ?? 15)
+  const halfLifeDays = Math.max(1, options.halfLifeDays ?? 30)
+  const nowMs = options.nowMs ?? Date.now()
+
+  let recencyBoost = 0
+  if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt > 0) {
+    const updatedMs = entry.updatedAt < 1e11 ? entry.updatedAt * 1000 : entry.updatedAt
+    const ageDays = Math.max(0, (nowMs - updatedMs) / (1000 * 60 * 60 * 24))
+    recencyBoost = Math.round(maxBoost * Math.exp(-ageDays / halfLifeDays) * 100) / 100
+  }
+
+  return {
+    score: Math.round((base.score + recencyBoost) * 100) / 100,
+    baseScore: base.score,
+    recencyBoost,
+    matchedField: base.matchedField,
+  }
+}
+
+export function rankHubSearchWithRecency(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchRecencyOptions = {},
+): HubSearchEntry[] {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return []
+  const limit = Math.max(1, Math.floor(options.limit ?? 12))
+  const kindOrder: Record<HubSearchKind, number> = { route: 0, action: 1, post: 2 }
+
+  const scored: Array<{ entry: HubSearchEntry; detail: HubSearchRecencyScore }> = []
+  for (const entry of entries) {
+    const detail = scoreHubEntryWithRecency(entry, q, options)
+    if (detail.score > 0) {
+      scored.push({ entry, detail })
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.detail.score !== a.detail.score) return b.detail.score - a.detail.score
+    const aTime = a.entry.updatedAt ?? 0
+    const bTime = b.entry.updatedAt ?? 0
+    if (bTime !== aTime) return bTime - aTime
+    return kindOrder[a.entry.kind] - kindOrder[b.entry.kind]
+  })
+
+  return scored.slice(0, limit).map(({ entry, detail }) => ({
+    ...entry,
+    score: detail.score,
+    matchedField: detail.matchedField,
+  }))
+}
+
+export interface HubSearchFacetFilter {
+  kind?: HubSearchKind | 'all'
+  category?: HubSearchCategory | 'all'
+  tag?: string | null
+  tagLimit?: number
+}
+
+export interface HubSearchFacetFilterResult {
+  entries: HubSearchEntry[]
+  facets: HubSearchFacetCounts
+}
+
+export function filterHubEntriesByFacet(
+  entries: readonly HubSearchEntry[],
+  filter: HubSearchFacetFilter = {},
+): HubSearchFacetFilterResult {
+  const kind = filter.kind && filter.kind !== 'all' ? filter.kind : null
+  const category = filter.category && filter.category !== 'all' ? filter.category : null
+  const tagLower = filter.tag?.trim().toLowerCase() || null
+
+  const filtered = entries.filter((entry) => {
+    if (kind && entry.kind !== kind) return false
+    if (category && entry.category !== category) return false
+    if (tagLower) {
+      const hasTag = (entry.tags ?? []).some((t) => t.trim().toLowerCase() === tagLower)
+      if (!hasTag) return false
+    }
+    return true
+  })
+
+  return {
+    entries: filtered,
+    facets: buildHubSearchFacetCounts(filtered, filter.tagLimit ?? 8),
+  }
+}

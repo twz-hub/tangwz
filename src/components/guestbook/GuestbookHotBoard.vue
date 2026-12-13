@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV10,
+  buildGuestbookHotV13,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV10 = computed(() =>
-  buildGuestbookHotV10(props.messages, {
+const hotV13 = computed(() =>
+  buildGuestbookHotV13(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -185,12 +185,21 @@ const hotV10 = computed(() =>
     topicMomentumLimit: 5,
     topicMomentumWindowDays: 7,
     reciprocityLimit: 4,
+    densityWindowDays: 7,
+    risingWindowHours: 72,
+    risingLimit: 4,
+    authorHeatLimit: 5,
+    topicStreakWindowDays: 14,
+    topicStreakLimit: 4,
   }),
 )
 
-const hotV9 = hotV10
-const hotV8 = hotV10
-const hotV7 = hotV10
+const hotV12 = hotV13
+const hotV11 = hotV13
+const hotV10 = hotV13
+const hotV9 = hotV13
+const hotV8 = hotV13
+const hotV7 = hotV13
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -629,6 +638,85 @@ onUnmounted(() => {
             <span class="gb-topic-count">{{ item.repliesGiven }}/{{ item.repliesReceived }}</span>
           </button>
         </div>
+      </div>
+      <div class="gb-hot-block">
+        <span class="gb-hot-label">十一期风向标与互动密度</span>
+        <div class="gb-hot-chips" role="group" aria-label="十一期风向标与互动密度">
+          <span
+            class="gb-hot-topic"
+            :title="hotV11.windvane.summaryText"
+          >
+            <span>{{ hotV11.windvane.summaryText }}</span>
+          </span>
+          <span
+            class="gb-hot-topic"
+            :title="`近${hotV11.interactionDensity.windowDays}天：主贴 ${hotV11.interactionDensity.totalPosts} · 回复 ${hotV11.interactionDensity.totalReplies} · 回应 ${hotV11.interactionDensity.totalReactions}`"
+          >
+            <span>{{ hotV11.interactionDensity.densityLabel }}</span>
+            <span class="gb-topic-count">{{ hotV11.interactionDensity.averageDensity }}</span>
+          </span>
+          <span
+            v-if="hotV11.interactionDensity.peakDay"
+            class="gb-hot-topic"
+            :title="`峰值日 ${hotV11.interactionDensity.peakDay.date}：主贴 ${hotV11.interactionDensity.peakDay.posts} · 回复 ${hotV11.interactionDensity.peakDay.replies} · 回应 ${hotV11.interactionDensity.peakDay.reactions}`"
+          >
+            <span>峰值 {{ hotV11.interactionDensity.peakDay.date.slice(5) }}</span>
+            <span class="gb-topic-count">{{ hotV11.interactionDensity.peakDay.density }}</span>
+          </span>
+        </div>
+      </div>
+      <div v-if="hotV12.risingEntries.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十二期新晋增速榜（72h 动量）</span>
+        <div class="gb-hot-chips" role="group" aria-label="十二期新晋增速榜">
+          <button
+            v-for="item in hotV12.risingEntries"
+            :key="`v12-rise-${item.message.id}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`@${item.message.nickname || '匿名'} · ${item.velocityLabel} · 速率 ${item.velocityScore}（${item.ageHours}h 前 · 回应 ${item.reactionCount} · 回复 ${item.replyCount}）`"
+            @click="selectPreviewItem(item.message)"
+          >
+            <span>{{ item.velocityLabel }} · @{{ item.message.nickname || '匿名' }}</span>
+            <span class="gb-topic-count">{{ item.velocityScore }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV12.authorHeatBreakdown.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十二期作者热力贡献</span>
+        <div class="gb-hot-chips" role="group" aria-label="十二期作者热力贡献">
+          <button
+            v-for="item in hotV12.authorHeatBreakdown"
+            :key="`v12-author-${item.nickname}`"
+            type="button"
+            class="gb-hot-topic"
+            :class="{ 'is-active': props.selectedAuthor === item.nickname }"
+            :title="`@${item.nickname} · 热力分 ${item.heatScore}（占比 ${item.heatSharePct}%）· 主贴 ${item.postCount} · 回复 ${item.replyCount} · 获赞 ${item.reactionReceived}${item.topTopics.length ? ` · 话题 ${item.topTopics.join(' ')}` : ''}`"
+            @click="emit('selectAuthor', item.nickname)"
+          >
+            <span>@{{ item.nickname }}</span>
+            <span class="gb-topic-count">{{ item.heatSharePct }}%</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV13.topicStreaks.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十三期话题连击榜（14d）</span>
+        <div class="gb-hot-chips" role="group" aria-label="十三期话题连击榜">
+          <button
+            v-for="item in hotV13.topicStreaks"
+            :key="`v13-streak-${item.topic}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`${item.topic} · ${item.streakLabel} · 连续 ${item.consecutiveDays} 天 · 活跃 ${item.activeDays} 天 · 提及 ${item.totalMentions} 次 · ${item.uniqueAuthors} 人参与`"
+            @click="emit('selectTopic', item.topic)"
+          >
+            <span>{{ item.streakLabel }} · {{ item.topic }}</span>
+            <span class="gb-topic-count">{{ item.consecutiveDays }}d</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV13.v13Digest.totalMessages > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十三期速览 · 峰值时段 {{ hotV13.v13Digest.hottestHourLabel }}</span>
+        <span class="gb-hot-label">{{ hotV13.v13Digest.digestText }}</span>
       </div>
     </div>
   </aside>

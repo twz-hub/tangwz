@@ -13,9 +13,12 @@ import {
   buildCardComparisonDeltaMap,
   buildCardSparklinePoints,
   buildHubActionPrompts,
+  buildHubCategoryBreakdown,
   buildHubComparisonDigest,
   buildHubDataSummary,
+  buildHubPinnedSummary,
   buildHubSnapshotExportBundle,
+  buildHubTrendMomentum,
   computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
@@ -189,6 +192,11 @@ const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards)
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
 const cardThresholds = computed(() => evaluateHubCardThresholds(report.value))
 const thresholdSummary = computed(() => countHubThresholdSummary(cardThresholds.value))
+const pinnedSummary = computed(() => buildHubPinnedSummary(report.value.cards, pinnedIds.value))
+const categoryBreakdown = computed(() =>
+  buildHubCategoryBreakdown(visibleCards.value, report.value.cards.length),
+)
+const trendMomentum = computed(() => buildHubTrendMomentum(visibleCards.value))
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -333,6 +341,26 @@ async function copyPulseJson() {
         </span>
         <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
+        </span>
+        <span
+          v-if="pinnedSummary.hasPinned"
+          class="hub-health-pill"
+          data-pinned-summary="true"
+        >
+          {{ pinnedSummary.summaryLabel }}
+        </span>
+        <span
+          class="hub-health-pill"
+          data-category-breakdown="true"
+        >
+          {{ categoryBreakdown.summaryLabel }}
+        </span>
+        <span
+          class="hub-health-pill"
+          data-trend-momentum="true"
+          :data-trend-direction="trendMomentum.overallDirection"
+        >
+          {{ trendMomentum.summaryLabel }}
         </span>
         <span
           class="hub-freshness-pill"

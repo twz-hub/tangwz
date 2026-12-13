@@ -4,14 +4,22 @@ import type { YearbookRecord } from '@/lib/yearbook'
 import {
   auditYearbookPrintReadiness,
   buildPrintableYearbookHtml,
+  buildYearbookBindingAndTrimPlan,
   buildYearbookBleedCropConfig,
   buildYearbookBookletImposition,
   buildYearbookChapterSummaries,
   buildYearbookColophonInfo,
+  buildYearbookDuplexProductionPlan,
   buildYearbookPaginationPlan,
   buildYearbookPreflightReport,
+  buildYearbookPrintBindingAndExportSummary,
+  buildYearbookPrintBleedAndChapterSummary,
+  buildYearbookPrintDispatchSheet,
   buildYearbookPrintIndexSummary,
   buildYearbookPrintJobManifest,
+  buildYearbookPrintLayoutAndTocSummary,
+  buildYearbookPrintCoverAndSpineSummary,
+  buildYearbookPrintReadySummary,
   buildYearbookSpinePreview,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
@@ -118,6 +126,38 @@ const printJobManifest = computed(() =>
     },
     config.value,
   ),
+)
+
+const duplexProductionPlan = computed(() =>
+  buildYearbookDuplexProductionPlan(props.records, config.value),
+)
+
+const bindingAndTrimPlan = computed(() =>
+  buildYearbookBindingAndTrimPlan(props.records, config.value),
+)
+
+const printReadySummary = computed(() =>
+  buildYearbookPrintReadySummary(props.records, config.value),
+)
+
+const printDispatchSheet = computed(() =>
+  buildYearbookPrintDispatchSheet(props.records, config.value),
+)
+
+const printBleedAndChapterSummary = computed(() =>
+  buildYearbookPrintBleedAndChapterSummary(props.records, config.value),
+)
+
+const printBindingAndExportSummary = computed(() =>
+  buildYearbookPrintBindingAndExportSummary(props.records, config.value),
+)
+
+const printLayoutAndTocSummary = computed(() =>
+  buildYearbookPrintLayoutAndTocSummary(props.records, config.value),
+)
+
+const printCoverAndSpineSummary = computed(() =>
+  buildYearbookPrintCoverAndSpineSummary(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -495,6 +535,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       </span>
       <span>·</span>
       <span>{{ paginationPlan.pageBreakSummary }}</span>
+      <span>·</span>
+      <span>{{ printLayoutAndTocSummary.summaryLine }}</span>
+      <span>·</span>
+      <span>{{ printCoverAndSpineSummary.summaryLine }}</span>
     </div>
 
     <div v-if="showBookletSummary" class="ybp-v5-colophon glass-chip" aria-label="版权页与题记预览">
@@ -543,6 +587,30 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
         <span>{{ printJobManifest.inkCoverageLabel }}</span>
         <span>·</span>
         <span>{{ printJobManifest.duplexOrderHint }}</span>
+      </div>
+      <div class="ybp-v11-duplex" aria-label="双面装帧与印前估算">
+        <span class="ybp-v11-badge">{{ duplexProductionPlan.editionTag }}</span>
+        <span>{{ duplexProductionPlan.summaryLine }}</span>
+      </div>
+      <div class="ybp-v12-binding" aria-label="装帧裁切与分册装订建议">
+        <span class="ybp-v12-badge">{{ bindingAndTrimPlan.editionTag }}</span>
+        <span>{{ bindingAndTrimPlan.summaryLine }}</span>
+      </div>
+      <div class="ybp-v13-summary" aria-label="印前总览与章节目录校验">
+        <span class="ybp-v13-badge">{{ printReadySummary.editionTag }}</span>
+        <span>{{ printReadySummary.summaryLine }}</span>
+      </div>
+      <div class="ybp-v14-dispatch" aria-label="分册页码编排与印前校对单">
+        <span class="ybp-v14-badge">{{ printDispatchSheet.editionTag }}</span>
+        <span>{{ printDispatchSheet.summaryLine }}</span>
+      </div>
+      <div class="ybp-v15-bleed-chapter" aria-label="出血裁切与章节分页汇总">
+        <span class="ybp-v15-badge">{{ printBleedAndChapterSummary.editionTag }}</span>
+        <span>{{ printBleedAndChapterSummary.summaryLine }}</span>
+      </div>
+      <div class="ybp-v16-binding-export" aria-label="装订双面与导出校验">
+        <span class="ybp-v16-badge">{{ printBindingAndExportSummary.editionTag }}</span>
+        <span>{{ printBindingAndExportSummary.summaryLine }}</span>
       </div>
     </div>
 
@@ -680,6 +748,21 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   font-size: 0.68rem;
   background: rgba(99, 102, 241, 0.22);
   color: #c7d2fe;
+}
+.ybp-v11-duplex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: rgba(226, 232, 240, 0.84);
+}
+.ybp-v11-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  background: rgba(236, 72, 153, 0.18);
+  color: #fbcfe8;
 }
 .ybp-metric span { color: var(--text-dim); }
 .ybp-metric strong { color: var(--text-strong); font-size: 0.86rem; font-variant-numeric: tabular-nums; }

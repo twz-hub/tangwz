@@ -7,7 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
-  buildTravelBudgetV10Summary,
+  buildTravelBudgetV13Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -413,16 +413,21 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
-const v10Summary = computed(() =>
-  buildTravelBudgetV10Summary(
+const v13Summary = computed(() =>
+  buildTravelBudgetV13Summary(
     items.value,
     targetBudget.value,
     tripDays.value,
     elapsedDays.value,
     authorNames.value,
     categoryCaps,
+    5,
+    peopleCount.value,
   ),
 )
+const v12Summary = computed(() => v13Summary.value.v12)
+const v11Summary = computed(() => v12Summary.value.v11)
+const v10Summary = computed(() => v11Summary.value.v10)
 const v9Summary = computed(() => v10Summary.value.v9)
 const v8Summary = computed(() => v9Summary.value.v8)
 const v7Summary = computed(() => v8Summary.value.v7)
@@ -855,6 +860,67 @@ const v7Summary = computed(() => v8Summary.value.v7)
                 实际/有效 ¥{{ formatMoney(cv.activeCny) }} · 预估 ¥{{ formatMoney(cv.estimatedCny) }}
                 <template v-if="cv.capCny !== null"> · 上限 {{ cv.capUsagePct }}%</template>
               </p>
+            </div>
+          </div>
+        </div>
+        <div
+          v-if="items.length"
+          class="travel-budget-templates"
+          style="margin-bottom: 12px"
+        >
+          <h5>十二期结余预测与人均分摊</h5>
+          <div class="travel-budget-tpl-grid">
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>预计总支出</strong>
+                <span>¥{{ formatMoney(v12Summary.forecast.projectedTotalCny) }}</span>
+              </div>
+              <p>{{ v12Summary.forecast.headline }}</p>
+            </div>
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>人均支出（{{ v12Summary.forecast.peopleCount }} 人）</strong>
+                <span>¥{{ formatMoney(v12Summary.forecast.perPersonActiveCny) }}</span>
+              </div>
+              <p>
+                日均 ¥{{ formatMoney(v12Summary.forecast.dailyBurnRateCny) }} · 已付 ¥{{
+                  formatMoney(v12Summary.forecast.paidTotalCny)
+                }}
+              </p>
+            </div>
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>付款进度</strong>
+                <span>{{ v13Summary.paymentReadiness.completionPct }}%</span>
+              </div>
+              <p>{{ v13Summary.paymentReadiness.headline }}</p>
+            </div>
+          </div>
+        </div>
+        <div
+          v-if="v11Summary.overrunAlert.categoryShares.length"
+          class="travel-budget-templates"
+          style="margin-bottom: 12px"
+        >
+          <h5>十一期超支分级预警与分类占比</h5>
+          <div class="travel-budget-tpl-grid">
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>总预算状态（{{ v11Summary.overrunAlert.overallTier.toUpperCase() }}）</strong>
+                <span>{{ v11Summary.overrunAlert.usagePct }}%</span>
+              </div>
+              <p>{{ v11Summary.overrunAlert.headline }}</p>
+            </div>
+            <div
+              v-for="cs in v11Summary.overrunAlert.categoryShares.slice(0, 3)"
+              :key="cs.category"
+              class="travel-budget-tpl-card"
+            >
+              <div class="travel-budget-tpl-top">
+                <strong>{{ cs.category }} · {{ cs.sharePct }}%</strong>
+                <span>¥{{ formatMoney(cs.activeCny) }}</span>
+              </div>
+              <p>{{ cs.reason }}</p>
             </div>
           </div>
         </div>

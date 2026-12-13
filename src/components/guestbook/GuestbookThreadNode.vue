@@ -7,6 +7,7 @@ import {
   buildCollapsedBranchStorageKey,
   buildCollapsedThreadPreview,
   buildGuestbookThreadTree,
+  buildParticipantReplyChainDigest,
   buildReplyMentionPreview,
   buildSmartThreadDigest,
   buildThreadLastReadStorageKey,
@@ -14,26 +15,38 @@ import {
   collapseAllDeepBranches,
   computeAutoCollapsedBranches,
   computeThreadActivityBadge,
+  computeThreadDepthSpan,
+  countRecentReplies,
   countUnreadReplies,
+  countUnreadRepliesByDepth,
   countVisibleThreadReplies,
   expandAllBranches,
   extractReplyTargetContext,
   findFirstUnreadReplyId,
+  findMatchingReplyIds,
   findMostRecentReplyId,
   flattenThreadReplies,
+  formatCollapsedBranchSummary,
+  formatCollapsedOverviewLabel,
   formatQuoteReplySnippet,
+  formatRecentRepliesBadge,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
   formatThreadDepthSummary,
+  formatThreadMatchBadge,
+  formatThreadParticipantOverview,
+  formatUnreadRepliesBadge,
   isRecentReply,
   isUnreadReply,
   parseCollapsedBranchIds,
   parseReplyPermalinkHash,
   parseThreadLastReadAt,
+  resolveMatchNavigationIndex,
   resolveSiblingReplyId,
   resolveThreadAuthorBadge,
   serializeCollapsedBranchIds,
   sortWithPinnedReply,
+  summarizeCollapsedBranchOverview,
   summarizeGuestbookThread,
   summarizeThreadParticipants,
   toggleBranchId,
@@ -116,6 +129,27 @@ const isThreadExpanded = ref(false)
 const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
 const highlightedFloorId = ref<number | null>(null)
+
+const matchingReplyIds = computed(() =>
+  findMatchingReplyIds(flattenedReplies.value, threadQuery.value),
+)
+const currentMatchIndex = computed(() =>
+  highlightedFloorId.value !== null ? matchingReplyIds.value.indexOf(highlightedFloorId.value) : -1,
+)
+const threadMatchBadge = computed(() =>
+  formatThreadMatchBadge(matchingReplyIds.value.length, currentMatchIndex.value),
+)
+
+function jumpToMatch(direction: 'prev' | 'next'): void {
+  const nav = resolveMatchNavigationIndex(
+    matchingReplyIds.value,
+    highlightedFloorId.value,
+    direction,
+  )
+  if (nav.targetId !== null) {
+    jumpToFloor(nav.targetId)
+  }
+}
 const pinnedReplyId = ref<number | null>(null)
 const lastReadAt = ref<number>(0)
 
@@ -166,6 +200,25 @@ const flattenedReplies = computed(() =>
 )
 
 const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
+const collapsedBranchSummary = computed(() => formatCollapsedBranchSummary(flattenedReplies.value))
+const participantChainDigest = computed(() => buildParticipantReplyChainDigest(flattenedReplies.value))
+const participantOverview = computed(() => formatThreadParticipantOverview(participantStats.value))
+const recentRepliesBadge = computed(() =>
+  formatRecentRepliesBadge(countRecentReplies(flattenedReplies.value)),
+)
+const unreadDepthBreakdown = computed(() =>
+  countUnreadRepliesByDepth(flattenedReplies.value, lastReadAt.value),
+)
+const unreadRepliesBadge = computed(() =>
+  formatUnreadRepliesBadge(
+    unreadDepthBreakdown.value.direct + unreadDepthBreakdown.value.nested,
+    unreadDepthBreakdown.value,
+  ),
+)
+const threadDepthSpan = computed(() => computeThreadDepthSpan(flattenedReplies.value))
+const collapsedOverviewLabel = computed(() =>
+  formatCollapsedOverviewLabel(summarizeCollapsedBranchOverview(flattenedReplies.value)),
+)
 
 const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
 
@@ -396,8 +449,27 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-badge" :class="`is-heat-${activityBadge.level}`" :title="smartDigest">
           {{ activityBadge.label }}
         </span>
-        <span class="gb-stat-pill">
+        <span class="gb-stat-pill" :title="participantOverview || participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
+        </span>
+        <span v-if="recentRepliesBadge" class="gb-stat-badge is-recent">
+          {{ recentRepliesBadge }}
+        </span>
+        <span
+          v-if="unreadRepliesBadge"
+          class="gb-stat-badge is-unread"
+          :title="`直属 ${unreadDepthBreakdown.direct} · 楼中楼 ${unreadDepthBreakdown.nested}`"
+        >
+          {{ unreadRepliesBadge }}
+        </span>
+        <span v-if="threadDepthSpan.maxDepth >= 2" class="gb-stat-pill">
+          最深 {{ threadDepthSpan.maxDepth }} 层
+        </span>
+        <span v-if="collapsedOverviewLabel" class="gb-stat-pill">
+          {{ collapsedOverviewLabel }}
+        </span>
+        <span v-if="collapsedBranchSummary" class="gb-stat-pill">
+          {{ collapsedBranchSummary }}
         </span>
         <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge" :title="depthSummary">
           含多级楼中楼 (L{{ threadSummary.maxDepth }})
@@ -511,6 +583,28 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         placeholder="搜楼内关键词或 #楼层…"
         aria-label="搜索本楼回复"
       />
+
+      <span v-if="threadMatchBadge" class="gb-thread-match-nav" role="status" aria-live="polite">
+        <span class="gb-thread-match-badge">{{ threadMatchBadge }}</span>
+        <button
+          type="button"
+          class="gb-match-btn"
+          title="上一条匹配"
+          aria-label="上一条匹配"
+          @click="jumpToMatch('prev')"
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          class="gb-match-btn"
+          title="下一条匹配"
+          aria-label="下一条匹配"
+          @click="jumpToMatch('next')"
+        >
+          ↓
+        </button>
+      </span>
 
       <button
         v-if="hasThreadFilter"
@@ -1059,5 +1153,43 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 @media (max-width: 560px) {
   .gb-reply-item.depth-2 { margin-left: 8px; }
   .gb-reply-item.depth-3 { margin-left: 14px; }
+}
+
+.gb-thread-match-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(165, 180, 252, 0.25);
+  font-size: 12px;
+  color: #e0e7ff;
+}
+
+.gb-thread-match-badge {
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.gb-match-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gb-match-btn:hover {
+  background: rgba(99, 102, 241, 0.28);
+  border-color: rgba(165, 180, 252, 0.45);
 }
 </style>
