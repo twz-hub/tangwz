@@ -19,7 +19,7 @@ const headings = () => [
   { id: 'end', title: '<script>不是 HTML</script>', level: 2 },
 ]
 
-function harness(t, initial = {}) {
+function harness(t, initial = {}, instances = 1) {
   const module = { exports: {} }
   const sandbox = { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return vue } }
   for (const key of ['window', 'document', 'fetch', 'XMLHttpRequest', 'localStorage', 'sessionStorage']) {
@@ -40,7 +40,7 @@ function harness(t, initial = {}) {
     remove, patchProp(node, key, _old, value) { node.props[key] = value },
   })
   const root = new Node('root')
-  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { ...props, onNavigate: id => emitted.push(id) }) })
+  const app = renderer.createApp({ render: () => Array.from({ length: instances }, (_, key) => vue.h(module.exports.default, { ...props, key, onNavigate: id => emitted.push(id) })) })
   app.mount(root)
   t.after(() => app.unmount())
   const all = (type, node = root) => [...(node.type === type ? [node] : []), ...node.children.flatMap(child => all(type, child))]
@@ -68,6 +68,30 @@ test('native chooser is labelled and bounded to existing headings; changing sele
   assert.equal(h.go().props['aria-label'], '前往所选标题：重复标题')
   h.go().props.onClick()
   assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
+})
+
+test('native chooser describes its explicit-action behavior with instance-local instructions', async t => {
+  const h = harness(t, {}, 2)
+  const panels = h.all('nav')
+  const descriptionIds = panels.map(panel => {
+    const select = h.all('select', panel)[0]
+    const descriptionId = select.props['aria-describedby']
+    assert.equal(typeof descriptionId, 'string', 'the chooser must reference its usage instructions')
+    assert.ok(descriptionId.length > 0)
+    const help = h.all('p', panel).find(node => node.props.id === descriptionId)
+    assert.ok(help, 'the description must resolve inside the same navigation panel')
+    assert.match(h.text(help), /选择标题后，点击“前往所选标题”才会跳转/)
+    return descriptionId
+  })
+  assert.equal(new Set(descriptionIds).size, 2, 'two mounted panels must not share instruction IDs')
+  await h.select('end')
+  h.props.activeHeadingId = '开篇'
+  await vue.nextTick()
+  assert.deepEqual(h.all('select').map(node => node.props['aria-describedby']), descriptionIds, 'instruction IDs stay stable across selection and position updates')
+  assert.deepEqual(h.emitted, [])
+  h.props.headings = []
+  await vue.nextTick()
+  assert.equal(h.all('select').length, 0, 'empty panels leave no described chooser behind')
 })
 
 test('native chooser marks only the exact current heading without disabling it or adding controls', t => {
@@ -148,6 +172,23 @@ test('unrelated in-place heading edits preserve a valid pending choice without n
   assert.deepEqual(h.emitted, [])
 })
 
+test('an unknown chooser value is discarded and cannot become actionable when its ID later appears', async t => {
+  const h = harness(t)
+  await h.select('later-heading')
+  assert.equal(h.all('select')[0].props.value, '', 'an unknown value must restore the native placeholder')
+  assert.equal(h.go().props.disabled, true)
+  h.props.headings.push({ id: 'later-heading', title: '稍后出现的标题', level: 2 })
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '', 'new headings must not resurrect an invalid pending choice')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [], 'only a fresh explicit choice may make the new destination actionable')
+  await h.select('later-heading')
+  assert.equal(h.go().props.disabled, false)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['later-heading'])
+})
+
 test('removing a selected heading discards its choice even if restored; empty articles retain bounded adjacent controls', async t => {
   const h = harness(t)
   await h.select('end')
@@ -172,6 +213,36 @@ test('removing a selected heading discards its choice even if restored; empty ar
   assert.equal(h.go(), undefined)
   assert.ok(h.all('button').every(node => node.props.disabled === true))
   assert.match(h.text(h.all('p')[0]), /本文没有可导航的二级或三级标题/)
+})
+
+test('repeated explicit Go discards its choice without waiting for the active heading to update', async t => {
+  const h = harness(t, { activeHeadingId: '开篇' })
+  await h.select('end')
+  h.go().props.onClick()
+  await vue.nextTick()
+  assert.deepEqual(h.emitted, ['end'])
+  assert.equal(h.all('select')[0].props.value, '', 'completed intent returns the chooser to its placeholder')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end'], 'repeat activation cannot replay a completed intent')
+  await h.select('end')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end', 'end'], 'a fresh explicit selection can retry the same target')
+})
+
+test('adjacent navigation cancels a pending Go before the active heading catches up', async t => {
+  const h = harness(t, { activeHeadingId: '重复标题' })
+  for (const [index, target] of ['开篇', '重复标题-2'].entries()) {
+    await h.select('end')
+    const pendingGo = h.go().props.onClick
+    h.all('button')[index].props.onClick()
+    pendingGo()
+    await vue.nextTick()
+    assert.equal(h.emitted.length, index + 1, 'the superseded choice cannot replay even in the same tick')
+    assert.equal(h.emitted[index], target)
+    assert.equal(h.all('select')[0].props.value, '')
+    assert.equal(h.go().props.disabled, true)
+  }
 })
 
 test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {

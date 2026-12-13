@@ -38,7 +38,7 @@ function validSlug(value: unknown): value is string {
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TITLE_LENGTH)
+  return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TITLE_LENGTH).trim()
 }
 
 function safeTimestamp(value: unknown): number | null {
@@ -119,7 +119,8 @@ export function deriveBlogSeries(
 
     return {
       tag,
-      label: tag.replace(/^系列[:：]/, ''),
+      label: tag.slice(3) + (currentTags.includes(`系列${tag[2] === ':' ? '：' : ':'}${tag.slice(3)}`)
+        ? `（${tag[2] === ':' ? '半角' : '全角'}冒号）` : ''),
       posts,
       collectionTo: { path: '/blog', query: { collection: tag } },
       scopeLabel: '仅含当前文章与已加载文章，不代表完整系列',

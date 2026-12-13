@@ -112,6 +112,41 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
   } finally { h.unmount() }
 })
 
+test('article receipt time renders valid Unix epoch zero only after a successful article read', async () => {
+  const h = mount({ postsReadAt: 0, postsStatus: 'loading' })
+  try {
+    const receipt = () => h.nodes().find(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z' && text(item.parent).includes('文章摘要接收于'))
+    assert.equal(receipt() === undefined, true, 'a pending request must not display the zero-value sentinel')
+    await h.update({ postsStatus: 'ready' })
+    assert.ok(receipt(), 'epoch zero is a valid receipt time, not an absent value')
+    await h.update({ posts: [post('epoch', 'tangwz', 0)], postsStatus: 'ready' })
+    assert.ok(h.nodes().some(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z' && text(item.parent).includes('发布于')),
+      'the zero-timestamp post remains renderable alongside the receipt timestamp')
+    assert.equal(h.cards().length, 2)
+    await h.update({ postsStatus: 'error' })
+    assert.equal(receipt() === undefined, true, 'failed reads must not retain receipt claims')
+    await h.update({ postsStatus: 'empty' })
+    assert.ok(receipt(), 'a successful empty response can have a valid receipt time')
+  } finally { h.unmount() }
+})
+
+test('invalid receipt timestamps cannot break the wall and a valid receipt can recover', async () => {
+  const h = mount()
+  try {
+    for (const postsReadAt of [NaN, Infinity, -Infinity, 8_640_000_000_000_001]) {
+      await h.update({ postsReadAt })
+      assert.equal(h.nodes().filter(item => item.tag === 'time').length, 2, 'invalid receipt metadata is omitted without losing publication times')
+      assert.equal(h.cards().length, 2)
+      assert.doesNotMatch(text(h.root), /文章摘要接收于|Invalid Date/)
+    }
+    await h.update({ postsReadAt: 0 })
+    assert.equal(h.nodes().filter(item => item.tag === 'time').length, 3)
+    assert.match(text(h.root), /文章摘要接收于/)
+    await h.update({ postsReadAt: undefined })
+    assert.equal(h.nodes().filter(item => item.tag === 'time').length, 2)
+  } finally { h.unmount() }
+})
+
 test('markerless activity list retains explicit list semantics through local filtering and restoration', async () => {
   const h = mount({
     posts: [post('first'), post('second', 'lixq'), post('third'), post('outside')],

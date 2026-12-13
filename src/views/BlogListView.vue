@@ -149,6 +149,7 @@ async function focusHistory(index: number): Promise<void> {
 }
 
 function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Tab') return cancelHistoryFocus()
   if (!plainSearchKey(event)) return
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && searchHistory.value.length) {
     event.preventDefault()
@@ -161,12 +162,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
 }
 
 function onHistoryKeydown(event: KeyboardEvent, index: number): void {
-  // Suppress the native button activation for an IME-confirmation Enter too.
-  if (event.isComposing || event.keyCode === 229) {
+  if (event.key === 'Tab') return cancelHistoryFocus()
+  // A modified or IME-confirmation Enter must not activate the button via native click.
+  if (!plainSearchKey(event)) {
     if (event.key === 'Enter') event.preventDefault()
     return
   }
-  if (!plainSearchKey(event)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -240,7 +241,7 @@ async function removeHistory(text?: string): Promise<void> {
   cancelHistoryFocus()
   if (mobileLayout.value) closeMobileFilters()
   await nextTick()
-  searchInput.value?.focus()
+  if (!disposed) searchInput.value?.focus()
 }
 
 function submitSearch(event: KeyboardEvent): void {
@@ -553,7 +554,8 @@ const filteredPosts = computed(() => {
     const author = authorName(post.author).toLowerCase()
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
-      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase(), author], author }
+      const tags = post.tags.split(',').map((item) => item.trim())
+      entry = { tags, fields: [post.title.toLowerCase(), post.summary.toLowerCase(), ...tags.map(item => item.toLowerCase()), author], author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)

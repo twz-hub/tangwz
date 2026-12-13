@@ -41,6 +41,7 @@ function failure(error: unknown): void {
 }
 function refresh(): void {
   if (disposed) return
+  confirmation.value = false
   try {
     const inventory = listBlogOfflineArticles(window.localStorage, window.location.origin)
     entries.value = inventory.entries
@@ -56,6 +57,7 @@ function refresh(): void {
 }
 function save(): void {
   if (disposed) return
+  confirmation.value = false
   const replacing = entries.value.some(entry => entry.slug === props.slug)
   try {
     const inventory = saveBlogOfflineArticle(window.localStorage, window.location.origin, {
@@ -81,7 +83,7 @@ async function open(slug: string, event: Event): Promise<void> {
     const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
     readerTrigger = event.currentTarget as HTMLButtonElement
     reader.value = result
-    readerTitle.value = entries.value.find(entry => entry.slug === slug)?.title ?? '离线文章'
+    readerTitle.value = result.title
     notice.value = ''
     await nextTick()
     if (!disposed && reader.value) closeReaderButton.value?.focus()
@@ -112,6 +114,7 @@ function download(slug: string): void {
 }
 async function remove(slug: string): Promise<void> {
   if (disposed) return
+  confirmation.value = false
   try {
     removeBlogOfflineArticle(window.localStorage, window.location.origin, slug)
     reader.value = null
@@ -124,6 +127,7 @@ async function remove(slug: string): Promise<void> {
 }
 async function cleanupExpired(): Promise<void> {
   if (disposed) return
+  confirmation.value = false
   try {
     // Do not trust the displayed expiry flags: a different tab may have updated a copy.
     const inventory = cleanupExpiredBlogOfflineArticles(window.localStorage, window.location.origin)

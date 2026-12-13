@@ -169,7 +169,9 @@ test('IME/229 and modified/repeated keys do not select, record, fetch or hijack 
       const arrow = keyEvent('ArrowDown', extra)
       h.state.onSearchKeydown(arrow)
       assert.equal(arrow.prevented, false)
-      h.state.onHistoryKeydown(keyEvent('Enter', extra), 1)
+      const enter = keyEvent('Enter', extra)
+      h.state.onHistoryKeydown(enter, 1)
+      assert.equal(enter.prevented, true, `${JSON.stringify(extra)} must not activate the history button via native click`)
       h.state.submitSearch(keyEvent('Enter', extra))
     }
     h.state.onHistoryKeydown(keyEvent('Enter', { repeat: true }), 1)
@@ -230,6 +232,30 @@ test('Escape preserves query, closes mobile history panel and returns focus; del
   } finally { h.stop() }
 })
 
+test('Tab cancels queued history focus without preventing native forward or backward navigation', async () => {
+  for (const fromHistory of [false, true]) {
+    for (const shiftKey of [false, true]) {
+      const h = harness()
+      try {
+        h.state.search.value = 'keep this'
+        if (fromHistory) h.state.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+        else h.state.onSearchKeydown(keyEvent('ArrowDown'))
+        const tab = keyEvent('Tab', { shiftKey })
+        if (fromHistory) h.state.onHistoryKeydown(tab, 0)
+        else h.state.onSearchKeydown(tab)
+        await settle()
+        assert.equal(tab.prevented, false)
+        assert.equal(tab.stopped, false)
+        assert.deepEqual(h.focus, [], 'queued history focus must not steal focus after native Tab')
+        assert.equal(h.state.focusedHistory.value, '')
+        assert.equal(h.state.search.value, 'keep this')
+        assert.equal(h.calls.length, 0)
+        assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+      } finally { h.stop() }
+    }
+  }
+})
+
 test('pending history focus is cancelled on unmount without stealing focus', async () => {
   const h = harness()
   h.state.onSearchKeydown(keyEvent('ArrowDown'))
@@ -237,6 +263,22 @@ test('pending history focus is cancelled on unmount without stealing focus', asy
   await settle()
   assert.deepEqual(h.focus, [])
   assert.equal(h.calls.length, 0)
+})
+
+test('removing search history cannot restore focus after the search view unmounts', async () => {
+  for (const text of ['Beta', undefined]) {
+    const h = harness()
+    h.state.search.value = 'keep this'
+    const removal = h.state.removeHistory(text)
+    h.stop()
+    await removal
+    await settle()
+    assert.deepEqual(h.focus, [])
+    assert.equal(h.state.search.value, 'keep this')
+    assert.equal(h.calls.length, 0)
+    if (text) assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Gamma'])
+    else assert.equal(h.storage.has(key), false)
+  }
 })
 
 test('compiled filters keep exact tags and bookmarks with oversized URL queries bounded and history still six by eighty', async () => {

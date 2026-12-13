@@ -45,6 +45,23 @@ test('explicit save lists estimated usage and expiry, replaces same slug, and ne
   assert.deepEqual(s.keys(), [BLOG_OFFLINE_STORAGE_KEY])
 })
 
+test('successful atomic save returns its validated inventory without a fallible post-write read', () => {
+  const s = storage()
+  let reads = 0, writes = 0
+  const port = {
+    getItem(key) { reads++; return s.getItem(key) },
+    setItem(key, value) { writes++; s.setItem(key, value); s.failRead = true },
+  }
+  const result = saveBlogOfflineArticle(port, origin, article('committed'), now)
+  assert.equal(reads, 1)
+  assert.equal(writes, 1)
+  assert.equal(result.entries[0].slug, 'committed')
+  assert.equal(result.entries[0].expired, false)
+  assert.equal(result.estimatedBytes, s.value.length * 2)
+  s.failRead = false
+  assert.deepEqual(result, listBlogOfflineArticles(s, origin, now))
+})
+
 test('retrieval rebuilds protected standalone HTML from untrusted stored text and rejects expiry', () => {
   const hostile = article('hostile', { title: '</title><script>alert(1)</script>',
     content_md: '# 文章\n\n<script>bad()</script> [label](javascript:alert(1)) ![secret](https://evil.invalid/image)' })

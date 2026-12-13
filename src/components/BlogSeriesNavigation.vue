@@ -54,7 +54,7 @@ function selectSeries(event: Event): void {
     <details class="series-disclosure" open>
       <summary class="series-summary">
         <span :id="titleId">系列目录</span>
-        <span class="series-summary-hint">明确展开 · 已加载范围</span>
+        <span class="series-summary-hint">已加载范围</span>
       </summary>
       <div class="series-content">
         <p v-if="loading" class="series-state" role="status">正在整理已加载的近期文章摘要；不会额外请求。</p>
@@ -85,9 +85,9 @@ function selectSeries(event: Event): void {
             <ol class="series-list" role="list" aria-label="本系列已加载文章目录">
               <li v-for="(item, index) in selectedGroup.posts" :key="item.slug" :class="{ 'is-current': item.isCurrent }">
                 <span class="series-index" aria-hidden="true">{{ index + 1 }}</span>
-                <span v-if="item.isCurrent" class="series-current">
+                <span v-if="item.isCurrent" class="series-current" aria-current="page">
                   <span class="series-entry-title">{{ item.title || item.slug }}</span>
-                  <span class="series-current-label" aria-current="page">正在阅读</span>
+                  <span class="series-current-label">正在阅读</span>
                 </span>
                 <RouterLink v-else :to="item.to" class="series-link">{{ item.title || item.slug }}</RouterLink>
                 <time v-if="item.createdAt !== null" class="series-date" :datetime="new Date(item.createdAt).toISOString()">{{ new Date(item.createdAt).toLocaleDateString() }}</time>

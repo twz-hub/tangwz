@@ -124,6 +124,109 @@ test('article metadata collapses ASCII whitespace before applying public text li
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
 })
 
+test('article metadata truncation never leaves half of a supplementary Unicode character', (t) => {
+  const head = useFakeDocument(t)
+  const post = {
+    title: `${'雪'.repeat(199)}🌙 end`,
+    summary: `${'光'.repeat(299)}🌙 end`,
+    author: `${'A'.repeat(119)}🌙 end`,
+    tags: `${'星'.repeat(79)}🌙 end`,
+    status: 'published',
+  }
+  const meta = articleMetadata('/blog/unicode-limits?ref=share#part', post)
+  assert.equal(meta.articleTitle, '雪'.repeat(199))
+  assert.equal(meta.description, '光'.repeat(299))
+  assert.equal(meta.author, 'A'.repeat(119))
+  assert.deepEqual(meta.keywords, ['星'.repeat(79)])
+  applyMetadata(meta)
+  assert.equal(document.title, `${meta.articleTitle} · Blog`)
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'keywords'), meta.keywords[0])
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).author.name, meta.author)
+  assert.equal(head.children.every((item) => item.content.isWellFormed()), true)
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/unicode-limits`)
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+
+  const fitting = articleMetadata('/blog/unicode-fits', {
+    title: `${'雪'.repeat(198)}🌙 end`, summary: `${'光'.repeat(298)}🌙 end`,
+    author: `${'A'.repeat(118)}🌙 end`, tags: `${'星'.repeat(78)}🌙 end`,
+  })
+  assert.equal(fitting.articleTitle, `${'雪'.repeat(198)}🌙`)
+  assert.equal(fitting.description, `${'光'.repeat(298)}🌙`)
+  assert.equal(fitting.author, `${'A'.repeat(118)}🌙`)
+  assert.deepEqual(fitting.keywords, [`${'星'.repeat(78)}🌙`])
+})
+
+test('article sharing omits lone surrogates anywhere without changing valid Unicode pairs', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/unicode-clean', {
+    title: '开\ud800篇🌙', summary: '星\udfff光', author: '\udc00Lixq', tags: ['光\ud800影', '光影', '🌙', '\udfff'],
+  })
+  assert.equal(meta.articleTitle, '开篇🌙')
+  assert.equal(meta.description, '星光')
+  assert.equal(meta.author, 'Lixq')
+  assert.deepEqual(meta.keywords, ['光影', '🌙'])
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'og:title'), '开篇🌙 · Blog')
+  assert.equal(metaContent(head, 'name', 'twitter:description'), '星光')
+  assert.equal(jsonLd(head).headline, '开篇🌙')
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+  const invalid = articleMetadata('/blog/invalid', { title: ' \ud800 ' })
+  assert.equal(invalid.noindex, true)
+  assert.equal(invalid.status, 503)
+})
+
+test('discarded surrogate units do not consume the sharing text budget or split whitespace runs', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/recovered', {
+    title: '\ud800'.repeat(200) + '保留标题', summary: '前 \udc00\t后',
+    author: '\udfff'.repeat(120) + 'Lixq', tags: ['\ud800'.repeat(80) + '🌙', '🌙'],
+  })
+  assert.equal(meta.status, 200)
+  assert.equal(meta.articleTitle, '保留标题')
+  assert.equal(meta.description, '前 后')
+  assert.equal(meta.author, 'Lixq')
+  assert.deepEqual(meta.keywords, ['🌙'])
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'og:title'), '保留标题 · Blog')
+  assert.equal(metaContent(head, 'name', 'twitter:description'), '前 后')
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+})
+
+test('article metadata trims whitespace exposed by truncation in every public text field', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/trimmed-limits?ref=share#part', {
+    title: `${'雪'.repeat(199)} end`,
+    summary: `${'光'.repeat(299)}\tend`,
+    author: `${'A'.repeat(119)} end`,
+    tags: `${'星'.repeat(79)} end`,
+    status: 'published',
+  })
+  assert.equal(meta.articleTitle, '雪'.repeat(199))
+  assert.equal(meta.description, '光'.repeat(299))
+  assert.equal(meta.author, 'A'.repeat(119))
+  assert.deepEqual(meta.keywords, ['星'.repeat(79)])
+  applyMetadata(meta)
+  assert.equal(document.title, `${meta.articleTitle} · Blog`)
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'property', 'og:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'author'), meta.author)
+  assert.equal(metaContent(head, 'name', 'keywords'), meta.keywords[0])
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).description, meta.description)
+  assert.equal(jsonLd(head).author.name, meta.author)
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/trimmed-limits`)
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+
+  const removedSurrogate = articleMetadata('/blog/trimmed-surrogate', { title: `${'雪'.repeat(198)} 🌙` })
+  assert.equal(removedSurrogate.articleTitle, '雪'.repeat(198))
+})
+
 test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
   const head = useFakeDocument(t)
   const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']

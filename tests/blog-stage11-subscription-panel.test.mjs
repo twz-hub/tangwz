@@ -340,6 +340,40 @@ test('explicit OPML export uses same-site selected feed and releases its object 
   assert.equal(h.calls.revoked.length, 2)
 })
 
+for (const exportFails of [false, true]) {
+  test(`OPML export ${exportFails ? 'failure' : 'request'} stays visible alongside a pending and completed copy`, async t => {
+    const pending = deferred()
+    const options = { open: true, clipboard: pending, blobThrows: exportFails }
+    const h = mount(t, options)
+    try {
+      h.invoke(h.button('复制订阅地址'))
+      await vue.nextTick()
+      await h.fire(h.button('导出所选订阅 OPML'))
+      const outcome = exportFails ? /无法导出 OPML/ : /已请求浏览器下载 OPML 文件/
+      assert.match(h.status(), outcome)
+      assert.match(h.status(), /正在复制地址/)
+      pending.resolve()
+      await h.settle()
+      assert.match(h.status(), /地址已复制/)
+      assert.match(h.status(), outcome, 'clipboard completion must not erase export feedback')
+      if (exportFails) {
+        options.blobThrows = false
+        await h.fire(h.button('重试导出 OPML'))
+        assert.doesNotMatch(h.status(), /无法导出 OPML/)
+        assert.match(h.status(), /已请求浏览器下载 OPML 文件/)
+        assert.match(h.status(), /地址已复制/)
+      }
+      assert.equal(h.calls.downloads.length, 1)
+      assert.equal(h.calls.copies.length, 1)
+      await h.choose('atom')
+      assert.doesNotMatch(h.status(), /地址已复制|已请求浏览器下载/)
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 test('close and unmount cancel queued downloads, late clipboard effects and stale field focus', async t => {
   panelClipboardBusy = false
   for (const action of ['close', 'prop', 'unmount']) {
@@ -627,6 +661,75 @@ for (const failed of [false, true]) {
     }
   })
 }
+
+test('Escape closes the subscription session while other keys leave its pending copy intact', async t => {
+  panelClipboardBusy = false
+  const pending = deferred()
+  const h = mount(t, { open: true, clipboard: pending })
+  try {
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    h.invoke(h.button('复制 OPML 文本'))
+    await vue.nextTick()
+    const [panel] = h.all('section')
+    assert.equal(typeof panel.props.onKeydown, 'function', 'panel supports keyboard dismissal')
+    let prevented = 0, stopped = 0
+    const event = key => ({ key, preventDefault() { prevented++ }, stopPropagation() { stopped++ } })
+    panel.props.onKeydown(event('Enter'))
+    await vue.nextTick()
+    assert.equal(h.calls.close, 0)
+    assert.equal(h.all('textarea').length, 1)
+    assert.equal(prevented + stopped, 0)
+    panel.props.onKeydown(event('Escape'))
+    await vue.nextTick()
+    assert.equal(h.calls.close, 1)
+    assert.equal(h.all('section').length, 0)
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1, 'Escape does not dismiss an enclosing control as well')
+    pending.resolve()
+    await h.settle()
+    assert.equal(h.status(), '', 'late clipboard completion cannot revive the closed session')
+    assert.equal(h.focused, null, 'focus restoration remains owned by the existing parent close handler')
+    assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+    await h.open(false); await h.open()
+    assert.equal(h.all('textarea').length, 0)
+    assert.equal(h.all('select')[0].props.disabled, false)
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+})
+
+test('Escape used to cancel IME composition does not dismiss the subscription panel', async t => {
+  for (const composition of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    const h = mount(t, { open: true })
+    await h.choose('atom')
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const [panel] = h.all('section')
+    const [field] = h.all('textarea')
+    await h.fire(field, 'onFocus')
+    let prevented = 0, stopped = 0
+    const event = {
+      key: 'Escape', ...composition,
+      preventDefault() { prevented++ }, stopPropagation() { stopped++ },
+    }
+    panel.props.onKeydown(event)
+    await vue.nextTick()
+    assert.equal(h.calls.close, 0, 'IME cancellation must not close the session')
+    assert.equal(h.all('section')[0], panel)
+    assert.equal(h.all('textarea')[0], field, 'expanded manual fallback remains available')
+    assert.equal(h.all('select')[0].value, 'atom')
+    assert.equal(h.focused, field)
+    assert.equal(prevented + stopped, 0, 'composition Escape retains its native behavior')
+    assert.equal(h.calls.save.length + h.calls.copies.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+    panel.props.onKeydown({ ...event, isComposing: false, keyCode: 27 })
+    await vue.nextTick()
+    assert.equal(h.calls.close, 1, 'ordinary Escape still dismisses the panel')
+    assert.equal(h.all('section').length, 0)
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1)
+  }
+})
 
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')

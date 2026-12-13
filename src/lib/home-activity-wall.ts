@@ -39,12 +39,12 @@ function isAuthor(value: unknown): value is HomeActivityItem['author'] {
 
 function isTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)
-    && value > 0 && Number.isFinite(new Date(value).getTime())
+    && value >= 0 && Number.isFinite(new Date(value).getTime())
 }
 
 function cleanText(value: unknown, limit: number): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  const trimmed = value.replace(/[\t-\r]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim()
   if (!trimmed) return null
   const chars: string[] = []
   for (const char of trimmed) {

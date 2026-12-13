@@ -89,6 +89,24 @@ test('search author index follows profile-name updates and remains composable wi
   } finally { h.close() }
 })
 
+test('search matches individual tag labels, not their storage separators, but keeps literal commas in summaries', () => {
+  const h = harness([
+    row('separate', 'tangwz', 'Road,Trip'),
+    { ...row('literal', 'lixq'), summary: 'Road,Trip' },
+  ])
+  try {
+    const matches = query => {
+      h.state.search.value = query
+      return Array.from(h.state.filteredPosts.value, post => post.slug)
+    }
+    assert.deepEqual(matches('road,trip'), ['literal'])
+    assert.deepEqual(matches(','), ['literal'])
+    h.state.activeTag.value = 'Road'
+    assert.deepEqual(matches(' tri '), ['separate'])
+    assert.deepEqual(matches('road,trip'), [])
+  } finally { h.close() }
+})
+
 test('search affordance describes all searchable loaded summary fields', () => {
   assert.match(source, /placeholder="搜索标题、摘要、标签或作者…"/)
   assert.match(script.content, /entry\.author !== author/)

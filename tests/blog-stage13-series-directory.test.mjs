@@ -63,9 +63,10 @@ test('loaded directory makes the current entry, dates, and bounded rank easy to 
   assert.equal(list.props['aria-label'], '本系列已加载文章目录')
   assert.deepEqual(h.all('li').map(item => h.text(item).match(/^\d+/)?.[0]), ['1', '2', '3'])
   const currentEntry = h.all('span').find(item => item.props.class === 'series-current')
-  const current = h.all('span').find(item => item.props['aria-current'] === 'page')
+  const currentLabel = h.all('span').find(item => item.props.class === 'series-current-label')
   assert.match(h.text(currentEntry), /Current article title.*正在阅读/)
-  assert.equal(h.text(current), '正在阅读')
+  assert.equal(currentEntry.props['aria-current'], 'page', 'the current-page state labels the entry title and status together')
+  assert.equal(currentLabel.props['aria-current'], undefined, 'the status hint does not carry current-page semantics by itself')
   assert.equal(h.all('time').length, 3)
   assert.match(h.text(h.all('p').find(item => item.props.role === 'status')), /已加载目录第 2 \/ 3 项/)
   assert.match(h.text(h.all('p').find(item => item.props.class === 'series-scope')), /不代表完整系列/)
@@ -78,6 +79,23 @@ test('empty current titles fall back to the slug without inventing a route', t =
   assert.equal(h.all('a').some(link => link.props.to?.params?.slug === 'current-slug'), false)
 })
 
+test('blank current and loaded series titles fall back to exact slugs in every directory position', t => {
+  const h = mount(t, { title: ' \t　', slug: 'current-slug', posts: [
+    { slug: 'blank-older', title: '\n　', tags: '系列:alpha', created_at: 1000 },
+  ] })
+  const current = h.all('span').find(item => item.props.class === 'series-current')
+  assert.match(h.text(current), /current-slug.*正在阅读/)
+  const older = h.all('a').filter(link => link.props.to?.params?.slug === 'blank-older')
+  assert.equal(older.length, 2, 'adjacent link and list link keep exact destinations')
+  for (const link of older) assert.match(h.text(link), /blank-older/)
+})
+
+test('series picker distinguishes otherwise identical names that use different colon spellings', t => {
+  const h = mount(t, { tags: '系列:alpha, 系列：alpha', posts: [] })
+  const options = h.all('option').map(h.text)
+  assert.deepEqual(options, ['alpha（半角冒号） · 已加载 1 项', 'alpha（全角冒号） · 已加载 1 项'])
+})
+
 test('series picker counts only each exact loaded directory including the current article once', async t => {
   const h = mount(t, { tags: '系列:alpha,系列：alpha,系列:beta', posts: [
     { slug: 'current', title: 'Stale current', tags: '系列:alpha', created_at: 1000 },
@@ -88,8 +106,8 @@ test('series picker counts only each exact loaded directory including the curren
     { slug: 'unrelated', title: 'Not in a series', tags: 'alpha', created_at: 6000 },
   ] })
   assert.deepEqual(h.all('option').map(item => [item.props.value, h.text(item)]), [
-    ['系列:alpha', 'alpha · 已加载 2 项'],
-    ['系列：alpha', 'alpha · 已加载 2 项'],
+    ['系列:alpha', 'alpha（半角冒号） · 已加载 2 项'],
+    ['系列：alpha', 'alpha（全角冒号） · 已加载 2 项'],
     ['系列:beta', 'beta · 已加载 3 项'],
   ])
   const select = h.all('select')[0]
