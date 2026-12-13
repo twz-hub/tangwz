@@ -1952,3 +1952,122 @@ export function buildHubSearchV12(
     pinnedBoostCount,
   }
 }
+
+export interface HubSearchPreviewSummary {
+  totalResults: number
+  pinnedCount: number
+  recentHitCount: number
+  topEntryId: string | null
+  topEntryTitle: string | null
+  headline: string
+}
+
+export interface HubSearchV13Result extends HubSearchV12Result {
+  recentBoostCount: number
+  previewSummary: HubSearchPreviewSummary
+}
+
+export function boostRecentHubEntries(
+  entries: readonly HubSearchEntry[],
+  recentRoutes: readonly string[] = [],
+  pinnedIds: readonly string[] = [],
+): { results: HubSearchEntry[]; recentBoostCount: number } {
+  if (recentRoutes.length === 0 || entries.length <= 1) {
+    return { results: [...entries], recentBoostCount: 0 }
+  }
+
+  const recentSet = new Set(recentRoutes)
+  const pinSet = new Set(pinnedIds)
+  const pinned: HubSearchEntry[] = []
+  const recent: HubSearchEntry[] = []
+  const regular: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else if (recentSet.has(entry.to)) {
+      recent.push(entry)
+    } else {
+      regular.push(entry)
+    }
+  }
+
+  return {
+    results: [...pinned, ...recent, ...regular],
+    recentBoostCount: recent.length,
+  }
+}
+
+export function buildHubSearchPreviewSummary(
+  results: readonly HubSearchEntry[],
+  options: {
+    pinnedBoostCount?: number
+    recentBoostCount?: number
+    recentRoutes?: readonly string[]
+  } = {},
+): HubSearchPreviewSummary {
+  const totalResults = results.length
+  const pinnedCount = options.pinnedBoostCount ?? 0
+  const recentSet = new Set(options.recentRoutes ?? [])
+  const recentHitCount =
+    options.recentBoostCount ??
+    results.filter((entry) => recentSet.has(entry.to)).length
+  const topEntry = results[0] ?? null
+
+  if (totalResults === 0) {
+    return {
+      totalResults: 0,
+      pinnedCount: 0,
+      recentHitCount: 0,
+      topEntryId: null,
+      topEntryTitle: null,
+      headline: '暂无匹配结果',
+    }
+  }
+
+  const parts = [`共 ${totalResults} 项`]
+  if (pinnedCount > 0) parts.push(`置顶 ${pinnedCount} 项`)
+  if (recentHitCount > 0) parts.push(`最近访问 ${recentHitCount} 项`)
+  if (topEntry) parts.push(`首选：${topEntry.title}`)
+
+  return {
+    totalResults,
+    pinnedCount,
+    recentHitCount,
+    topEntryId: topEntry?.id ?? null,
+    topEntryTitle: topEntry?.title ?? null,
+    headline: parts.join(' · '),
+  }
+}
+
+export function buildHubSearchV13(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV13Result {
+  const v12 = buildHubSearchV12(entries, rawQuery, options)
+  const { results: boostedResults, recentBoostCount } = boostRecentHubEntries(
+    v12.results,
+    options.recentRoutes ?? [],
+    options.pinnedIds ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+  const previewSummary = buildHubSearchPreviewSummary(boostedResults, {
+    pinnedBoostCount: v12.pinnedBoostCount,
+    recentBoostCount,
+    recentRoutes: options.recentRoutes,
+  })
+
+  return {
+    ...v12,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    recentBoostCount,
+    previewSummary,
+  }
+}

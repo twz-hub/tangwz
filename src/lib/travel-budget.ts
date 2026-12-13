@@ -1857,3 +1857,120 @@ export function buildTravelBudgetV12Summary(
     forecast,
   }
 }
+
+export interface UnpaidItemBriefV13 {
+  id: string
+  name: string
+  category: BudgetCategory
+  amountCny: number
+  refundable: boolean
+}
+
+export interface PaymentReadinessV13 {
+  totalItems: number
+  paidCount: number
+  unpaidCount: number
+  paidTotalCny: number
+  unpaidTotalCny: number
+  completionPct: number
+  refundableUnpaidCny: number
+  nonRefundablePaidCny: number
+  topUnpaidItems: UnpaidItemBriefV13[]
+  headline: string
+}
+
+export interface TravelBudgetV13Summary {
+  v12: TravelBudgetV12Summary
+  paymentReadiness: PaymentReadinessV13
+}
+
+export function analyzePaymentReadinessV13(
+  items: readonly BudgetItem[],
+): PaymentReadinessV13 {
+  let paidCount = 0
+  let unpaidCount = 0
+  let paidTotalCny = 0
+  let unpaidTotalCny = 0
+  let refundableUnpaidCny = 0
+  let nonRefundablePaidCny = 0
+  const unpaidList: UnpaidItemBriefV13[] = []
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (it.paid) {
+      paidCount += 1
+      paidTotalCny = roundMoney(paidTotalCny + amountCny)
+      if (!it.refundable) {
+        nonRefundablePaidCny = roundMoney(nonRefundablePaidCny + amountCny)
+      }
+    } else {
+      unpaidCount += 1
+      unpaidTotalCny = roundMoney(unpaidTotalCny + amountCny)
+      if (it.refundable) {
+        refundableUnpaidCny = roundMoney(refundableUnpaidCny + amountCny)
+      }
+      unpaidList.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        amountCny,
+        refundable: Boolean(it.refundable),
+      })
+    }
+  }
+
+  unpaidList.sort((a, b) => b.amountCny - a.amountCny)
+  const topUnpaidItems = unpaidList.slice(0, 3)
+
+  const totalCny = roundMoney(paidTotalCny + unpaidTotalCny)
+  const completionPct =
+    totalCny > 0 ? Math.min(100, Math.round((paidTotalCny / totalCny) * 100)) : 100
+
+  const headline =
+    items.length === 0
+      ? '暂无预算项目'
+      : unpaidCount === 0
+        ? `全部 ${paidCount} 项已结清（¥${paidTotalCny}）`
+        : `已付 ¥${paidTotalCny}（${completionPct}%）· 待付 ¥${unpaidTotalCny}（${unpaidCount} 项）`
+
+  return {
+    totalItems: items.length,
+    paidCount,
+    unpaidCount,
+    paidTotalCny,
+    unpaidTotalCny,
+    completionPct,
+    refundableUnpaidCny,
+    nonRefundablePaidCny,
+    topUnpaidItems,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV13Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV13Summary {
+  const v12 = buildTravelBudgetV12Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const paymentReadiness = analyzePaymentReadinessV13(items)
+
+  return {
+    v12,
+    paymentReadiness,
+  }
+}

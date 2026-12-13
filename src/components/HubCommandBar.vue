@@ -9,7 +9,7 @@ import {
   HUB_COMMAND_MACROS,
   HUB_KEYBOARD_HINTS,
   HUB_USAGE_COUNTS_STORAGE_KEY,
-  buildHubSearchV12,
+  buildHubSearchV13,
   buildQuickActionEntries,
   buildRouteEntries,
   describeHubSearchQuery,
@@ -294,7 +294,7 @@ const effectiveSearchInput = computed(() => {
 })
 
 const searchV10State = computed(() =>
-  buildHubSearchV12(searchEntries.value, effectiveSearchInput.value, {
+  buildHubSearchV13(searchEntries.value, effectiveSearchInput.value, {
     scope: activeScope.value,
     recentRoutes: recentRoutes.value,
     pinnedIds: pinnedIds.value,

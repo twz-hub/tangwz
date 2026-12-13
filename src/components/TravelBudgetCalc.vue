@@ -7,7 +7,7 @@ import {
   BUDGET_PAYMENT_METHODS,
   BUDGET_TEMPLATES,
   buildTravelBudgetV6Summary,
-  buildTravelBudgetV12Summary,
+  buildTravelBudgetV13Summary,
   computeBudgetSettlement,
   computeDailyBurnSchedule,
   computeRemainingSafeSpend,
@@ -413,8 +413,8 @@ const remainingSafeSpend = computed(() =>
 const currencyExposure = computed(() =>
   summarizeCurrencyExposure(items.value).filter((c) => c.currency !== 'CNY'),
 )
-const v12Summary = computed(() =>
-  buildTravelBudgetV12Summary(
+const v13Summary = computed(() =>
+  buildTravelBudgetV13Summary(
     items.value,
     targetBudget.value,
     tripDays.value,
@@ -425,6 +425,7 @@ const v12Summary = computed(() =>
     peopleCount.value,
   ),
 )
+const v12Summary = computed(() => v13Summary.value.v12)
 const v11Summary = computed(() => v12Summary.value.v11)
 const v10Summary = computed(() => v11Summary.value.v10)
 const v9Summary = computed(() => v10Summary.value.v9)
@@ -886,6 +887,13 @@ const v7Summary = computed(() => v8Summary.value.v7)
                   formatMoney(v12Summary.forecast.paidTotalCny)
                 }}
               </p>
+            </div>
+            <div class="travel-budget-tpl-card">
+              <div class="travel-budget-tpl-top">
+                <strong>付款进度</strong>
+                <span>{{ v13Summary.paymentReadiness.completionPct }}%</span>
+              </div>
+              <p>{{ v13Summary.paymentReadiness.headline }}</p>
             </div>
           </div>
         </div>

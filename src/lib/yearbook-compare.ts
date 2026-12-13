@@ -1937,3 +1937,172 @@ export function buildYearbookCompareV12(report: YearbookCompareReport): Yearbook
     v12Headline,
   }
 }
+
+export interface CompareAuthorContributionItem {
+  author: 'tangwz' | 'lixq'
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareAuthorSynergySummary {
+  authors: CompareAuthorContributionItem[]
+  balanceScoreA: number
+  balanceScoreB: number
+  balanceDelta: number
+  leadingAuthorA: 'tangwz' | 'lixq' | 'tie' | null
+  leadingAuthorB: 'tangwz' | 'lixq' | 'tie' | null
+  synergyVerdict: string
+}
+
+export interface CompareSeasonalRhythmSummary {
+  peakSeasonA: SeasonCompareItem | null
+  peakSeasonB: SeasonCompareItem | null
+  topGrowingSeason: SeasonCompareItem | null
+  topDecliningSeason: SeasonCompareItem | null
+  rhythmBadge: string
+}
+
+export interface YearbookCompareV13Summary {
+  authorSynergy: CompareAuthorSynergySummary
+  seasonalRhythm: CompareSeasonalRhythmSummary
+  v13Headline: string
+}
+
+export function computeAuthorSynergySummary(
+  report: YearbookCompareReport,
+): CompareAuthorSynergySummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const authorKeys: ('tangwz' | 'lixq')[] = ['tangwz', 'lixq']
+  const totalA = report.statsA.byAuthor.tangwz + report.statsA.byAuthor.lixq
+  const totalB = report.statsB.byAuthor.tangwz + report.statsB.byAuthor.lixq
+
+  const authors: CompareAuthorContributionItem[] = authorKeys.map((author) => {
+    const countA = report.statsA.byAuthor[author]
+    const countB = report.statsB.byAuthor[author]
+    const delta = countA - countB
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      author,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const { balanceScoreA, balanceScoreB } = report.synergy
+  const balanceDelta = round1(balanceScoreA - balanceScoreB)
+
+  const resolveLeader = (t: number, l: number): 'tangwz' | 'lixq' | 'tie' | null => {
+    if (t === 0 && l === 0) return null
+    if (t === l) return 'tie'
+    return t > l ? 'tangwz' : 'lixq'
+  }
+
+  const leadingAuthorA = resolveLeader(report.statsA.byAuthor.tangwz, report.statsA.byAuthor.lixq)
+  const leadingAuthorB = resolveLeader(report.statsB.byAuthor.tangwz, report.statsB.byAuthor.lixq)
+
+  let synergyVerdict = '暂无作者数据'
+  if (leadingAuthorA === 'tie') {
+    synergyVerdict = '双人均衡协同'
+  } else if (leadingAuthorA === 'tangwz') {
+    synergyVerdict = balanceScoreA >= 70 ? '双人协同 · Tangwz 略多' : 'Tangwz 主导'
+  } else if (leadingAuthorA === 'lixq') {
+    synergyVerdict = balanceScoreA >= 70 ? '双人协同 · Lixq 略多' : 'Lixq 主导'
+  }
+
+  return {
+    authors,
+    balanceScoreA,
+    balanceScoreB,
+    balanceDelta,
+    leadingAuthorA,
+    leadingAuthorB,
+    synergyVerdict,
+  }
+}
+
+export function computeSeasonalRhythmSummary(
+  report: YearbookCompareReport,
+): CompareSeasonalRhythmSummary {
+  const seasons = report.seasonal
+  const activeA = seasons.filter((s) => s.countA > 0)
+  const activeB = seasons.filter((s) => s.countB > 0)
+
+  const peakSeasonA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const peakSeasonB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  const growing = seasons.filter((s) => s.delta > 0)
+  const declining = seasons.filter((s) => s.delta < 0)
+
+  const topGrowingSeason =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSeason =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  const parts: string[] = []
+  if (peakSeasonA) {
+    parts.push(`旺季 ${peakSeasonA.label} (${peakSeasonA.countA} 篇)`)
+  }
+  if (topGrowingSeason) {
+    parts.push(`增幅最大 ${topGrowingSeason.label} (+${topGrowingSeason.delta})`)
+  }
+
+  const rhythmBadge = parts.length > 0 ? parts.join(' · ') : '暂无季节节奏变化'
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    topGrowingSeason,
+    topDecliningSeason,
+    rhythmBadge,
+  }
+}
+
+export function buildYearbookCompareV13(report: YearbookCompareReport): YearbookCompareV13Summary {
+  const authorSynergy = computeAuthorSynergySummary(report)
+  const seasonalRhythm = computeSeasonalRhythmSummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v13Headline = '暂无作者协同与季节节奏对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (authorSynergy.synergyVerdict !== '暂无作者数据') {
+      parts.push(`${authorSynergy.synergyVerdict} (均衡度 ${authorSynergy.balanceScoreA}%)`)
+    }
+    if (seasonalRhythm.rhythmBadge !== '暂无季节节奏变化') {
+      parts.push(seasonalRhythm.rhythmBadge)
+    }
+    v13Headline = parts.length > 0 ? parts.join(' · ') : '作者与季节分布持平'
+  }
+
+  return {
+    authorSynergy,
+    seasonalRhythm,
+    v13Headline,
+  }
+}

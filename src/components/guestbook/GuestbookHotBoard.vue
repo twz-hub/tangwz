@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV12,
+  buildGuestbookHotV13,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV12 = computed(() =>
-  buildGuestbookHotV12(props.messages, {
+const hotV13 = computed(() =>
+  buildGuestbookHotV13(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -189,14 +189,17 @@ const hotV12 = computed(() =>
     risingWindowHours: 72,
     risingLimit: 4,
     authorHeatLimit: 5,
+    topicStreakWindowDays: 14,
+    topicStreakLimit: 4,
   }),
 )
 
-const hotV11 = hotV12
-const hotV10 = hotV12
-const hotV9 = hotV12
-const hotV8 = hotV12
-const hotV7 = hotV12
+const hotV12 = hotV13
+const hotV11 = hotV13
+const hotV10 = hotV13
+const hotV9 = hotV13
+const hotV8 = hotV13
+const hotV7 = hotV13
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -694,6 +697,26 @@ onUnmounted(() => {
             <span class="gb-topic-count">{{ item.heatSharePct }}%</span>
           </button>
         </div>
+      </div>
+      <div v-if="hotV13.topicStreaks.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十三期话题连击榜（14d）</span>
+        <div class="gb-hot-chips" role="group" aria-label="十三期话题连击榜">
+          <button
+            v-for="item in hotV13.topicStreaks"
+            :key="`v13-streak-${item.topic}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`${item.topic} · ${item.streakLabel} · 连续 ${item.consecutiveDays} 天 · 活跃 ${item.activeDays} 天 · 提及 ${item.totalMentions} 次 · ${item.uniqueAuthors} 人参与`"
+            @click="emit('selectTopic', item.topic)"
+          >
+            <span>{{ item.streakLabel }} · {{ item.topic }}</span>
+            <span class="gb-topic-count">{{ item.consecutiveDays }}d</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV13.v13Digest.totalMessages > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十三期速览 · 峰值时段 {{ hotV13.v13Digest.hottestHourLabel }}</span>
+        <span class="gb-hot-label">{{ hotV13.v13Digest.digestText }}</span>
       </div>
     </div>
   </aside>

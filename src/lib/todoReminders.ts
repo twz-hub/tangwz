@@ -2075,3 +2075,166 @@ export function formatV12UrgencyDigestText(
 
   return lines.join('\n')
 }
+
+// ============================================================================
+// Todos 提醒十三期 (v13): 提醒节律与升级阶梯、批量重排计划与汇总播报
+// ============================================================================
+
+export type V13EscalationTier = 'none' | 'gentle' | 'firm' | 'urgent'
+
+export interface TodoReminderV13EscalationItem {
+  item: EnrichedTodoReminderItem
+  tier: V13EscalationTier
+  cadenceMinutes: number
+  overdueMinutes: number
+  reason: string
+}
+
+export function evaluateTodoReminderV13Escalation(
+  item: EnrichedTodoReminderItem,
+  nowMs: number = Date.now(),
+): TodoReminderV13EscalationItem {
+  if (item.done || item.dueMs === null) {
+    return {
+      item,
+      tier: 'none',
+      cadenceMinutes: 0,
+      overdueMinutes: 0,
+      reason: item.done ? '已完成，无需提醒' : '未设置截止时间',
+    }
+  }
+
+  const diffMs = item.dueMs - nowMs
+  if (diffMs < 0) {
+    const overdueMinutes = Math.max(1, Math.round(-diffMs / 60_000))
+    if (item.priority === 'high' || overdueMinutes >= 180 || item.snoozeCount >= 3) {
+      return {
+        item,
+        tier: 'urgent',
+        cadenceMinutes: 15,
+        overdueMinutes,
+        reason: `已逾期 ${overdueMinutes} 分钟且满足高优/长时/多次顺延条件，建议每 15 分钟强提醒`,
+      }
+    }
+    if (item.priority === 'medium' || overdueMinutes >= 30 || item.snoozeCount >= 1) {
+      return {
+        item,
+        tier: 'firm',
+        cadenceMinutes: 60,
+        overdueMinutes,
+        reason: `已逾期 ${overdueMinutes} 分钟，建议每 60 分钟重点提醒`,
+      }
+    }
+    return {
+      item,
+      tier: 'gentle',
+      cadenceMinutes: 180,
+      overdueMinutes,
+      reason: `刚逾期 ${overdueMinutes} 分钟，建议每 180 分钟温和提醒`,
+    }
+  }
+
+  if (diffMs <= 60 * 60_000) {
+    if (item.priority === 'high') {
+      return {
+        item,
+        tier: 'firm',
+        cadenceMinutes: 30,
+        overdueMinutes: 0,
+        reason: '高优先级事项即将到期（1小时内），建议每 30 分钟重点提醒',
+      }
+    }
+    return {
+      item,
+      tier: 'gentle',
+      cadenceMinutes: 60,
+      overdueMinutes: 0,
+      reason: '事项即将到期（1小时内），建议每 60 分钟温和提醒',
+    }
+  }
+
+  return {
+    item,
+    tier: 'none',
+    cadenceMinutes: 0,
+    overdueMinutes: 0,
+    reason: '距离到期尚早，保持常规节律',
+  }
+}
+
+export interface TodoReminderV13ReschedulePlanEntry {
+  id: number
+  content: string
+  nextDueAt: string
+  nextDueMs: number
+  deferredByQuietHours: boolean
+  tier: V13EscalationTier
+}
+
+export interface TodoReminderV13BatchPlan {
+  totalEvaluated: number
+  deferredCount: number
+  escalatedCount: number
+  byTier: Record<V13EscalationTier, number>
+  reschedulePlans: TodoReminderV13ReschedulePlanEntry[]
+}
+
+export function buildTodoReminderV13BatchPlan(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+  quietHours?: QuietHoursConfig,
+): TodoReminderV13BatchPlan {
+  const byTier: Record<V13EscalationTier, number> = {
+    none: 0,
+    gentle: 0,
+    firm: 0,
+    urgent: 0,
+  }
+  const reschedulePlans: TodoReminderV13ReschedulePlanEntry[] = []
+  let deferredCount = 0
+  let escalatedCount = 0
+  let totalEvaluated = 0
+
+  for (const item of model.items) {
+    if (item.done) continue
+    totalEvaluated += 1
+
+    const escalation = evaluateTodoReminderV13Escalation(item, nowMs)
+    byTier[escalation.tier] += 1
+    if (escalation.tier !== 'none') {
+      escalatedCount += 1
+    }
+
+    const suggestion = computeSmartRescheduleWindow(item, nowMs, quietHours)
+    if (suggestion.deferredByQuietHours) {
+      deferredCount += 1
+    }
+
+    reschedulePlans.push({
+      id: item.id,
+      content: item.content,
+      nextDueAt: suggestion.dueAt,
+      nextDueMs: suggestion.dueMs,
+      deferredByQuietHours: suggestion.deferredByQuietHours,
+      tier: escalation.tier,
+    })
+  }
+
+  return {
+    totalEvaluated,
+    deferredCount,
+    escalatedCount,
+    byTier,
+    reschedulePlans,
+  }
+}
+
+export function formatV13EscalationDigestText(plan: TodoReminderV13BatchPlan): string {
+  if (plan.totalEvaluated === 0) {
+    return '【提醒摘要 v13】当前暂无待办事项'
+  }
+  return [
+    `【提醒摘要 v13】共评估 ${plan.totalEvaluated} 项待办（升级提醒 ${plan.escalatedCount} 项，静默顺延 ${plan.deferredCount} 项）`,
+    `升级分布：紧急 ${plan.byTier.urgent} · 重点 ${plan.byTier.firm} · 轻度 ${plan.byTier.gentle} · 常规 ${plan.byTier.none}`,
+  ].join('\n')
+}

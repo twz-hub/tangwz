@@ -2131,5 +2131,231 @@ export function buildGuestbookHotV12<T extends GuestbookMessageLike>(
   }
 }
 
+export interface TopicMomentumStreakItem {
+  topic: string
+  activeDays: number
+  consecutiveDays: number
+  totalMentions: number
+  uniqueAuthors: number
+  streakLabel: '🔥 连续霸榜' | '⚡ 持续升温' | '💬 近期活跃'
+}
+
+export function computeTopicMomentumStreak<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: {
+    nowMs?: number
+    windowDays?: number
+    limit?: number
+  } = {},
+): TopicMomentumStreakItem[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.floor(options.windowDays ?? 14))
+  const limit = Math.max(1, Math.floor(options.limit ?? 5))
+  const dayMs = 86_400_000
+  const todayIndex = Math.floor(nowMs / dayMs)
+  const minDayIndex = todayIndex - windowDays + 1
+
+  const byTopic = new Map<
+    string,
+    { days: Set<number>; authors: Set<string>; totalMentions: number }
+  >()
+
+  for (const msg of messages) {
+    const ts =
+      typeof msg.created_at === 'number'
+        ? msg.created_at
+        : msg.created_at
+          ? Date.parse(msg.created_at)
+          : NaN
+    if (!Number.isFinite(ts) || ts > nowMs) continue
+    const dayIdx = Math.floor(ts / dayMs)
+    if (dayIdx < minDayIndex) continue
+
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches || matches.length === 0) continue
+
+    const author = (msg.nickname || '匿名').trim() || '匿名'
+    for (const rawTag of matches) {
+      let entry = byTopic.get(rawTag)
+      if (!entry) {
+        entry = { days: new Set(), authors: new Set(), totalMentions: 0 }
+        byTopic.set(rawTag, entry)
+      }
+      entry.days.add(dayIdx)
+      entry.authors.add(author)
+      entry.totalMentions += 1
+    }
+  }
+
+  const items: TopicMomentumStreakItem[] = []
+  for (const [topic, data] of byTopic.entries()) {
+    let consecutiveDays = 0
+    let cursor = data.days.has(todayIndex) ? todayIndex : todayIndex - 1
+    while (data.days.has(cursor)) {
+      consecutiveDays += 1
+      cursor -= 1
+    }
+
+    const activeDays = data.days.size
+    const streakLabel: TopicMomentumStreakItem['streakLabel'] =
+      consecutiveDays >= 3
+        ? '🔥 连续霸榜'
+        : consecutiveDays >= 2 || activeDays >= 3
+          ? '⚡ 持续升温'
+          : '💬 近期活跃'
+
+    items.push({
+      topic,
+      activeDays,
+      consecutiveDays,
+      totalMentions: data.totalMentions,
+      uniqueAuthors: data.authors.size,
+      streakLabel,
+    })
+  }
+
+  items.sort((a, b) => {
+    if (b.consecutiveDays !== a.consecutiveDays) return b.consecutiveDays - a.consecutiveDays
+    if (b.totalMentions !== a.totalMentions) return b.totalMentions - a.totalMentions
+    if (b.uniqueAuthors !== a.uniqueAuthors) return b.uniqueAuthors - a.uniqueAuthors
+    return a.topic.localeCompare(b.topic)
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface GuestbookV13Digest {
+  totalMessages: number
+  topLevelCount: number
+  replyCount: number
+  uniqueAuthors: number
+  topTopic: string | null
+  hottestHourLabel: string
+  digestText: string
+}
+
+export function computeGuestbookV13Digest<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+): GuestbookV13Digest {
+  if (messages.length === 0) {
+    return {
+      totalMessages: 0,
+      topLevelCount: 0,
+      replyCount: 0,
+      uniqueAuthors: 0,
+      topTopic: null,
+      hottestHourLabel: '暂无',
+      digestText: '暂无留言动态',
+    }
+  }
+
+  let topLevelCount = 0
+  let replyCount = 0
+  const authors = new Set<string>()
+  const topicCounts = new Map<string, number>()
+  const hourCounts = new Array<number>(24).fill(0)
+
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) {
+      replyCount += 1
+    } else {
+      topLevelCount += 1
+    }
+    authors.add((msg.nickname || '匿名').trim() || '匿名')
+
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (matches) {
+      for (const tag of matches) {
+        topicCounts.set(tag, (topicCounts.get(tag) ?? 0) + 1)
+      }
+    }
+
+    const ts =
+      typeof msg.created_at === 'number'
+        ? msg.created_at
+        : msg.created_at
+          ? Date.parse(msg.created_at)
+          : NaN
+    if (Number.isFinite(ts)) {
+      const hour = new Date(ts).getUTCHours()
+      hourCounts[hour] += 1
+    }
+  }
+
+  let topTopic: string | null = null
+  let topTopicCount = 0
+  for (const [topic, count] of topicCounts.entries()) {
+    if (count > topTopicCount || (count === topTopicCount && topTopic && topic < topTopic)) {
+      topTopic = topic
+      topTopicCount = count
+    }
+  }
+
+  let bestHour = 0
+  let bestHourCount = -1
+  for (let h = 0; h < 24; h += 1) {
+    if (hourCounts[h] > bestHourCount) {
+      bestHourCount = hourCounts[h]
+      bestHour = h
+    }
+  }
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hottestHourLabel =
+    bestHourCount > 0 ? `${pad(bestHour)}:00-${pad((bestHour + 1) % 24)}:00` : '暂无'
+
+  const topicPart = topTopic ? `，热门话题 ${topTopic}` : ''
+  const digestText = `共 ${messages.length} 条留言（${topLevelCount} 主贴 / ${replyCount} 回复），${authors.size} 位访客参与${topicPart}`
+
+  return {
+    totalMessages: messages.length,
+    topLevelCount,
+    replyCount,
+    uniqueAuthors: authors.size,
+    topTopic,
+    hottestHourLabel,
+    digestText,
+  }
+}
+
+export interface GuestbookHotV13Options extends GuestbookHotV12Options {
+  topicStreakWindowDays?: number
+  topicStreakLimit?: number
+}
+
+export interface GuestbookHotV13Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV12Result<T> {
+  topicStreaks: TopicMomentumStreakItem[]
+  v13Digest: GuestbookV13Digest
+  v13Summary: {
+    activeTopicCount: number
+    topStreakTopic: string | null
+    digestText: string
+  }
+}
+
+export function buildGuestbookHotV13<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV13Options = {},
+): GuestbookHotV13Result<T> {
+  const v12 = buildGuestbookHotV12(messages, options)
+  const topicStreaks = computeTopicMomentumStreak(messages, {
+    nowMs: options.nowMs,
+    windowDays: options.topicStreakWindowDays ?? 14,
+    limit: options.topicStreakLimit ?? 5,
+  })
+  const v13Digest = computeGuestbookV13Digest(messages)
+
+  return {
+    ...v12,
+    topicStreaks,
+    v13Digest,
+    v13Summary: {
+      activeTopicCount: topicStreaks.length,
+      topStreakTopic: topicStreaks[0]?.topic ?? null,
+      digestText: v13Digest.digestText,
+    },
+  }
+}
+
 
 
