@@ -145,7 +145,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             {{ entry.summary.unchangedCategoryCount }} 类房间内容保持不变。
           </p>
           <details class="festival-catalog" :data-room-festival-catalog-conditions="entry.guide.id">
-            <summary>{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
+            <summary :id="`${id}-catalog-conditions-${entry.guide.id}`">{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
             <p data-room-festival-catalog-motif>{{ entry.guide.motif }}。</p>
             <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
               当前 → {{ entry.guide.label }}：
@@ -154,7 +154,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             </p>
             <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
             <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
-            <ul>
+            <ul :aria-labelledby="`${id}-catalog-conditions-${entry.guide.id}`">
               <li v-for="condition in entry.effects.conditions" :key="condition.id"
                 :data-room-festival-catalog-condition="condition.id">{{ condition.met ? '满足' : condition.id === 'different' ? '不执行变更' : condition.id === 'enabled' ? '当前不可用' : '待明确操作' }}：{{ condition.label }}</li>
             </ul>

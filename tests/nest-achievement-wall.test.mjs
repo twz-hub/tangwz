@@ -139,7 +139,11 @@ test('eleventh-phase cards merge canonical summaries into closed read-only discl
           assert.equal(details.children[0].type, 'summary')
           const description = earned ? catalog.find(item => item.id === entry.id).description : entry.guidance
           assert.ok(wall.findAll('p', details).some(node => wall.text(node) === description))
-          assert.ok(wall.findAll('p', details).some(node => wall.text(node) === entry.requirement))
+          const requirement = wall.findAll('p', details).find(node => wall.text(node) === entry.requirement)
+          assert.ok(requirement)
+          assert.equal(requirement.props.id, `${heading.props.id}-requirement`)
+          assert.equal(records[0].props['aria-describedby'], requirement.props.id)
+          assert.equal(wall.findAll('p').filter(node => node.props.id === requirement.props.id).length, 1)
           assert.equal(wall.findAll('button', details).length, 0)
           // The custom renderer only models disclosure state; this is not native-browser acceptance.
           details.props.open = true

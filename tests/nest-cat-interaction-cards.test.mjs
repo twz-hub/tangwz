@@ -156,6 +156,9 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
   assert.ok(!Object.keys(compact.props).some(key => key.startsWith('on')), 'request path is read-only explanatory content')
   const ordered = details.children.find(node => node.type === 'ol')
+  assert.ok(summary.props.id?.endsWith(`-steps-${action}`))
+  assert.equal(ordered.props['aria-labelledby'], summary.props.id)
+  assert.equal(c.all().filter(node => node.props.id === summary.props.id).length, 1)
   assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), guide.steps)
   assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation')).text,
     cards.getCatInteractionRequestExplanation(action))
