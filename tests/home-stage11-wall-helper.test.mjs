@@ -61,6 +61,12 @@ test('control whitespace separates excerpt words instead of inventing joined sea
   assert.equal(filterHomeActivityWall(unicodeSpace, { kind: 'all', author: 'all', query: 'morning walk' }).length, 1)
 })
 
+test('directional formatting controls cannot reorder public activity titles or excerpts', () => {
+  const [item] = buildHomeActivityWall([post('bidi', 1, { title: 'Chapter ‮1', summary: 'visible⁦hidden⁩' })], [])
+  assert.equal(item.title, 'Chapter 1')
+  assert.equal(item.text, 'visiblehidden')
+})
+
 test('retains a published post with an empty summary and displays a truthful fallback', () => {
   const items = buildHomeActivityWall([post('empty-summary', 60, { summary: '' })], [])
   assert.equal(items.length, 1)

@@ -38,7 +38,7 @@ function validSlug(value: unknown): value is string {
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\t-\r]+/g, ' ').replace(/[\u0000-\u001f\u007f\ud800-\udfff]/gu, '')
+  return value.replace(/[\t-\r]+/g, ' ').replace(/[\u0000-\u001f\u007f\ud800-\udfff؜‎‏‪-‮⁦-⁩]/gu, '')
     .trim().slice(0, MAX_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd()
 }
 
@@ -55,7 +55,7 @@ function seriesTags(value: unknown): string[] {
     // BlogPostView recognizes both namespace colon spellings. Validate the
     // canonical series name with the shared collection rules while retaining
     // the original exact tag for membership and collection URLs.
-    if (!/^系列[:：]\S/.test(tag) || /[\ud800-\udfff]/u.test(tag)) continue
+    if (!/^系列[:：]\S/.test(tag) || /[\ud800-\udfff؜‎‏‪-‮⁦-⁩]/u.test(tag)) continue
     const canonical = tag.replace(/^系列：/, '系列:')
     if (parseBlogCollectionTag(canonical) && !seen.has(tag)) seen.add(tag)
   }

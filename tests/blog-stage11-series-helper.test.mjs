@@ -101,12 +101,25 @@ test('series links omit unencodable slugs and tags while retaining valid supplem
   assert.equal(deriveBlogSeries(current('now', 'title', '系列:坏\ud800', 1), []).length, 0)
 })
 
+test('directional formatting controls cannot create deceptive series labels or collection links', () => {
+  assert.deepEqual(plain(deriveBlogSeries(current('now', 'title', '系列:alpha‮beta', 1), [])), [])
+})
+
 test('blank legacy titles fall back to safe article slugs in both navigation labels', () => {
   const [group] = deriveBlogSeries(current('current', '  ', '系列:Notes', 2), [
     summary('other', '\u0001\t', '系列:Notes', 1),
   ])
   assert.deepEqual(plain(group.posts.map(({ slug, title }) => [slug, title])), [
     ['current', 'current'], ['other', 'other'],
+  ])
+})
+
+test('bidi-only titles fall back to slugs and directional overrides cannot reorder visible series labels', () => {
+  const [group] = deriveBlogSeries(current('current', '‮', '系列:Notes', 2), [
+    summary('other', 'Chapter ‮1⁦ hidden ⁩', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(({ slug, title }) => [slug, title])), [
+    ['current', 'current'], ['other', 'Chapter 1 hidden'],
   ])
 })
 

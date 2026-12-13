@@ -39,6 +39,12 @@ const addressRecoveryNotice = computed(() => copyFailed.value
   ? '自动复制未成功（订阅地址），请点选下方只读地址手动复制，或重试复制地址。'
   : '')
 const canRetryOpmlCopy = computed(() => copyOpmlFailed.value && !!opmlPreview.value)
+const exportRecoveryNotice = computed(() => {
+  if (!exportFailed.value) return ''
+  if (!opmlOpen.value) return '无法导出 OPML，请重试或手动复制地址到阅读器。也可展开 OPML 文本，手动保存后导入。'
+  if (!opmlPreview.value) return '无法导出 OPML，请重试或手动复制地址到阅读器；OPML 文本暂时无法生成。'
+  return '无法导出 OPML，请重试或点选上方只读 OPML 文本，手动保存后导入。'
+})
 const opmlRecoveryNotice = computed(() => {
   if (!copyOpmlFailed.value) return ''
   if (!opmlOpen.value) return '自动复制 OPML 未成功，请展开 OPML 文本后手动复制或重试。'
@@ -245,7 +251,7 @@ async function exportOpml(): Promise<void> {
     if (current(epoch)) {
       releaseDownload()
       exportFailed.value = true
-      exportNotice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。也可展开 OPML 文本，手动保存后导入。'
+      exportNotice.value = '' // Recovery guidance follows whether a usable preview is currently open.
     }
   } finally {
     anchor?.remove()
@@ -300,6 +306,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p v-if="addressRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ addressRecoveryNotice }}</p>
     <p v-if="opmlRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
+    <p v-if="exportRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
       <button v-if="canRetryOpmlCopy" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>

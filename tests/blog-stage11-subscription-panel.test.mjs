@@ -525,6 +525,37 @@ test('blocked downloads leave a working manual OPML fallback without clipboard, 
   assert.match(h.text(h.all('section')[0]), /复制或保存文本不代表订阅已添加/)
 })
 
+test('failed OPML export guidance follows preview availability without retrying the download', async t => {
+  const options = { open: true, blobThrows: true }
+  const h = mount(t, options)
+  await h.fire(h.button('导出所选订阅 OPML'))
+  assert.match(h.status(), /无法导出 OPML.*展开 OPML 文本/)
+  assert.equal(h.calls.opml.length, 1, 'a collapsed preview stays lazy')
+
+  options.opmlFails = true
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.equal(h.all('textarea').length, 0)
+  assert.match(h.status(), /无法导出 OPML.*手动复制地址.*文本暂时无法生成/)
+  assert.doesNotMatch(h.status(), /手动保存后导入/)
+  assert.ok(h.button('重试导出 OPML'))
+
+  await h.fire(h.button('收起 OPML 文本'))
+  options.opmlFails = false
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.match(h.all('textarea')[0].value, /feed\.xml/)
+  assert.match(h.status(), /无法导出 OPML.*上方.*OPML 文本.*手动保存后导入/)
+  assert.doesNotMatch(h.status(), /展开 OPML 文本|暂时无法生成/)
+  assert.equal(h.calls.opml.length, 3, 'only the export and two explicit expansions generate OPML')
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+  assert.equal(h.focused, null)
+
+  options.blobThrows = false
+  await h.fire(h.button('重试导出 OPML'))
+  assert.equal(h.calls.downloads.length, 1)
+  assert.match(h.status(), /已请求浏览器下载/)
+  assert.doesNotMatch(h.status(), /无法导出 OPML/)
+})
+
 test('OPML generation failures retain the address and can be retried by collapsing and reopening', async t => {
   for (const failure of [{ opmlFails: true }, { opmlThrows: true }]) {
     const options = { open: true, ...failure }

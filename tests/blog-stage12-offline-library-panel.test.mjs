@@ -151,6 +151,38 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
     assert.equal(h.storageCalls.filter(call => call === 'getItem').length - reads, 1,
       'the accessible title and HTML must share one validated storage read')
     assert.equal(frame.props.sandbox, '')
+
+    const trigger = h.button('阅读副本')
+    trigger.connected = true
+    trigger.isConnected = true
+    await h.click('关闭副本阅读'); await vue.nextTick()
+    assert.equal(trigger.focused, 1, 'the same mounted trigger receives focus when the reader closes explicitly')
+    offline.removeBlogOfflineArticle(h.storage, h.origin, 'saved', h.now)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle('saved', h.now), title: '外部更新' }, h.now)
+    h.storageCalls.length = 0
+    const focusListener = h.listeners.get('focus')
+    focusListener()
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'a refresh while the reader is closed must not reopen it')
+    assert.equal(trigger.focused, 1)
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(h.nodes('iframe')[0].props.title, '本机文章副本：外部更新')
+    await h.click('关闭副本阅读'); await vue.nextTick()
+    assert.equal(trigger.focused, 2, 'the refreshed reader must still return focus to its connected opener')
+  } finally { h.stop() }
+})
+
+test('external storage updates close the reader and restore focus to its still-connected opener', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    await h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.equal(h.button('刷新本机列表').focused, 1, 'the removed trigger falls back to the stable refresh control')
   } finally { h.stop() }
 })
 

@@ -172,11 +172,17 @@ async function clear(): Promise<void> {
     if (!disposed) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
-function storageChanged(event: StorageEvent): void {
+async function storageChanged(event: StorageEvent): Promise<void> {
   if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== 'tangwz:blog-offline-library:v1')) return
+  const closeReader = reader.value !== null
   reader.value = null
   revoke()
   refresh()
+  if (closeReader) {
+    await nextTick()
+    if (!disposed) (readerTrigger?.isConnected ? readerTrigger : refreshButton.value)?.focus()
+    readerTrigger = null
+  }
 }
 onMounted(() => {
   refresh()
