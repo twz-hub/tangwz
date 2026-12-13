@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
       <button type="button" @click="save">{{ currentEntry ? '更新本机文章副本' : '保存当前文章到本机' }}</button>
       <button ref="refreshButton" type="button" @click="refresh">刷新本机列表</button>
       <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
-      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="`${id}-clear`" @click="confirmation = !confirmation">清空本机阅读库</button>
+      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="confirmation ? `${id}-clear` : undefined" @click="confirmation = !confirmation">清空本机阅读库</button>
     </div>
     <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
       <p>仅删除此阅读库的全部副本，无法撤销；不会删除其他站点设置或已下载文件。</p>

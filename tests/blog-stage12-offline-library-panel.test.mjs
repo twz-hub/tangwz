@@ -491,6 +491,28 @@ test('external storage changes dismiss stale clear confirmation before refreshin
   } finally { h.stop() }
 })
 
+test('clear disclosure references its confirmation only while that group is mounted', async () => {
+  const h = mountLibrary()
+  try {
+    const toggle = h.button('清空本机阅读库')
+    const assertCollapsed = () => {
+      assert.equal(toggle.props['aria-expanded'], false)
+      assert.equal(toggle.props['aria-controls'], undefined)
+      assert.equal(h.nodes('div').some(node => node.props.role === 'group'), false)
+    }
+    assertCollapsed()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.equal(toggle.props['aria-expanded'], true)
+    assert.equal(toggle.props['aria-controls'], h.nodes('div').find(node => node.props.role === 'group').props.id)
+    await h.click('取消清空'); await vue.nextTick()
+    assertCollapsed()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    h.click('刷新本机列表'); await vue.nextTick()
+    assertCollapsed()
+    assert.equal(h.storageCalls.includes('removeItem'), false)
+  } finally { h.stop() }
+})
+
 test('cancelling clear restores focus to its toggle without reading, writing or changing the snapshot', async () => {
   const h = mountLibrary()
   try {

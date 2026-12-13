@@ -74,6 +74,7 @@ function mount(t, options = {}) {
     static revokeObjectURL(url) { calls.revoked.push(url) }
   }
   const document = {
+    get activeElement() { return focused },
     createElement(type) {
       assert.equal(type, 'a')
       return { click() { if (options.clickThrows) throw new Error('download denied'); calls.downloads.push({ href: this.href, download: this.download, hidden: this.hidden }); options.onDownload?.() }, remove() { calls.removed++ } }
@@ -899,6 +900,70 @@ test('manual fallback fields describe their own copy failure and clear that rela
   assert.match(reopened.value, /atom\.xml/)
   assert.equal(h.calls.copies.length, 5)
   assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
+test('keyboard retries preserve focus on a mounted manual fallback when the retry control disappears', async t => {
+  panelClipboardBusy = false
+  for (const operation of ['address', 'opml', 'export']) {
+    const options = { open: true, blobThrows: true }
+    if (operation !== 'export') options.clipboard = { promise: Promise.reject(new Error('denied')) }
+    const h = mount(t, options)
+    if (operation === 'opml') await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const action = operation === 'address' ? '复制订阅地址' : operation === 'opml' ? '复制 OPML 文本' : '导出所选订阅 OPML'
+    const retryLabel = operation === 'address' ? '重试复制地址' : operation === 'opml' ? '重试复制 OPML 文本' : '重试导出 OPML'
+    await h.fire(h.button(action))
+    const retry = h.button(retryLabel)
+    retry.focus()
+    delete options.clipboard
+    options.blobThrows = false
+    await h.invoke(retry)
+    await h.settle()
+    assert.equal(h.all('button').includes(retry), false, 'successful retry removes its conditional control')
+    const fallback = operation === 'opml' ? h.all('textarea')[0] : h.all('input')[0]
+    assert.equal(h.focused, fallback, `${operation} retry must not leave focus on a removed button`)
+    assert.ok(fallback.parent, 'focused fallback remains mounted')
+    assert.equal(h.calls.save.length, 0)
+  }
+})
+
+test('retry focus moves before a pending clipboard write and late completion does not steal it back', async t => {
+  panelClipboardBusy = false
+  const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }
+  const h = mount(t, options)
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const retry = h.button('重试复制地址')
+  retry.focus()
+  const pending = deferred()
+  options.clipboard = pending
+  try {
+    h.invoke(retry)
+    assert.equal(h.focused, h.all('input')[0], 'focus moves synchronously before v-if removal')
+    await h.settle()
+    assert.equal(h.all('button').includes(retry), false)
+    const [preview] = h.all('textarea')
+    await h.fire(preview, 'onFocus')
+    pending.resolve()
+    await h.settle()
+    assert.equal(h.focused, preview, 'clipboard completion respects the user’s newer focus')
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+})
+
+test('pointer retries do not move focus away from a manual fallback', async t => {
+  panelClipboardBusy = false
+  const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }
+  const h = mount(t, options)
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [preview] = h.all('textarea')
+  await h.fire(preview, 'onFocus')
+  delete options.clipboard
+  await h.fire(h.button('重试复制地址'))
+  assert.equal(h.focused, preview, 'a retry that does not own focus must not move it')
+  assert.match(h.status(), /地址已复制/)
 })
 
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
