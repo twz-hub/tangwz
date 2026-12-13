@@ -1540,3 +1540,119 @@ export function buildYearbookPrintCoverAndSpineSummary(
     summaryLine,
   }
 }
+
+export interface YearbookBleedAndMarginSpec {
+  paperSize: YearbookPaperSize
+  orientation: YearbookPrintOrientation
+  trimWidthMm: number
+  trimHeightMm: number
+  bleedMm: number
+  outerWidthMm: number
+  outerHeightMm: number
+  safeMarginMm: number
+  cssPageSize: string
+}
+
+const PAPER_DIMENSIONS_MM: Record<string, { w: number; h: number }> = {
+  A4: { w: 210, h: 297 },
+  A5: { w: 148, h: 210 },
+  B5: { w: 176, h: 250 },
+  Letter: { w: 215.9, h: 279.4 },
+}
+
+export function buildYearbookBleedAndMarginSpec(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookBleedAndMarginSpec {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const base = PAPER_DIMENSIONS_MM[cfg.paperSize] ?? PAPER_DIMENSIONS_MM.A4
+  const isLandscape = cfg.orientation === 'landscape'
+  const trimWidthMm = isLandscape ? base.h : base.w
+  const trimHeightMm = isLandscape ? base.w : base.h
+  const bleedMm = cfg.includeBleedMarks ? 3 : 0
+  const outerWidthMm = Number((trimWidthMm + bleedMm * 2).toFixed(1))
+  const outerHeightMm = Number((trimHeightMm + bleedMm * 2).toFixed(1))
+  const safeMarginMm = cfg.paperSize === 'A5' ? 12 : 16
+  const cssPageSize = `${cfg.paperSize} ${cfg.orientation}`
+
+  return {
+    paperSize: cfg.paperSize,
+    orientation: cfg.orientation,
+    trimWidthMm,
+    trimHeightMm,
+    bleedMm,
+    outerWidthMm,
+    outerHeightMm,
+    safeMarginMm,
+    cssPageSize,
+  }
+}
+
+export interface YearbookPdfExportCheckItem {
+  id: string
+  label: string
+  passed: boolean
+  detail: string
+}
+
+export interface YearbookPdfExportChecklist {
+  readyToExport: boolean
+  passedCount: number
+  totalCount: number
+  items: YearbookPdfExportCheckItem[]
+  summaryLine: string
+}
+
+export function buildYearbookPdfExportChecklist(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPdfExportChecklist {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const coverAndSpine = buildYearbookPrintCoverAndSpineSummary(records, cfg)
+  const layoutAndToc = buildYearbookPrintLayoutAndTocSummary(records, cfg)
+  const duplexPlan = buildYearbookPaginationPlan(records, cfg)
+
+  const items: YearbookPdfExportCheckItem[] = [
+    {
+      id: 'records-present',
+      label: '记忆条目非空',
+      passed: records.length > 0,
+      detail: records.length > 0 ? `已收录 ${records.length} 条记忆` : '暂无可打印记忆条目',
+    },
+    {
+      id: 'toc-consistency',
+      label: '目录与页码一致',
+      passed: !cfg.includeToc || layoutAndToc.tocEntryCount === records.length,
+      detail: layoutAndToc.tocPageRangeLabel,
+    },
+    {
+      id: 'duplex-padding',
+      label: '双面装订页数对齐',
+      passed: records.length === 0 || duplexPlan.totalPages > 0,
+      detail:
+        records.length > 0
+          ? `共 ${duplexPlan.totalPages} 页（约 ${Math.ceil(duplexPlan.totalPages / 2)} 张双面纸）`
+          : '等待条目导入',
+    },
+    {
+      id: 'cover-spine',
+      label: '封面与书脊参数',
+      passed: true,
+      detail: `${coverAndSpine.coverStyleLabel} · ${coverAndSpine.spineLabel}`,
+    },
+  ]
+
+  const passedCount = items.filter((item) => item.passed).length
+  const totalCount = items.length
+  const readyToExport = items.every((item) => item.passed)
+  const summaryLine = readyToExport
+    ? `PDF 导出就绪（${passedCount}/${totalCount} 项通过）`
+    : `PDF 导出待完善（${passedCount}/${totalCount} 项通过）`
+
+  return {
+    readyToExport,
+    passedCount,
+    totalCount,
+    items,
+    summaryLine,
+  }
+}

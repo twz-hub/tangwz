@@ -2546,3 +2546,206 @@ export function formatTravelAlbumComparisonMarkdown(
 
   return lines.join('\n')
 }
+
+export interface TravelSeasonBreakdownEntry {
+  season: TravelSeasonKey
+  photoCount: number
+  placeCount: number
+  captionedCount: number
+  leadPhotoDataUrl: string
+  leadCity: string
+}
+
+export function buildTravelSeasonBreakdown(
+  items: readonly TravelWallPhotoItem[],
+): TravelSeasonBreakdownEntry[] {
+  if (items.length === 0) return []
+
+  const map = new Map<
+    TravelSeasonKey,
+    {
+      photoCount: number
+      placeIds: Set<number>
+      captionedCount: number
+      leadPhotoDataUrl: string
+      leadCity: string
+      latestDate: string
+    }
+  >()
+
+  for (const item of items) {
+    let entry = map.get(item.season)
+    if (!entry) {
+      entry = {
+        photoCount: 0,
+        placeIds: new Set<number>(),
+        captionedCount: 0,
+        leadPhotoDataUrl: item.dataUrl,
+        leadCity: item.city,
+        latestDate: item.visitedOn || '',
+      }
+      map.set(item.season, entry)
+    }
+    entry.photoCount += 1
+    entry.placeIds.add(item.placeId)
+    if ((item.caption || '').trim()) entry.captionedCount += 1
+    if ((item.visitedOn || '').localeCompare(entry.latestDate) > 0) {
+      entry.latestDate = item.visitedOn
+      entry.leadPhotoDataUrl = item.dataUrl
+      entry.leadCity = item.city
+    }
+  }
+
+  return Array.from(map.entries())
+    .map(([season, entry]) => ({
+      season,
+      photoCount: entry.photoCount,
+      placeCount: entry.placeIds.size,
+      captionedCount: entry.captionedCount,
+      leadPhotoDataUrl: entry.leadPhotoDataUrl,
+      leadCity: entry.leadCity,
+    }))
+    .sort((a, b) => b.photoCount - a.photoCount || a.season.localeCompare(b.season))
+}
+
+export type TravelCollageSpan = 'hero' | 'wide' | 'square'
+
+export interface TravelCollageSlot {
+  index: number
+  placeId: number
+  placeName: string
+  city: string
+  visitedOn: string
+  dataUrl: string
+  caption: string
+  span: TravelCollageSpan
+}
+
+export interface TravelCollagePlan {
+  totalCandidates: number
+  selectedCount: number
+  uniqueCities: number
+  slots: TravelCollageSlot[]
+}
+
+export function buildTravelCollagePlan(
+  items: readonly TravelWallPhotoItem[],
+  options?: { maxSlots?: number; preferCaptioned?: boolean },
+): TravelCollagePlan {
+  const maxSlots =
+    typeof options?.maxSlots === 'number' && options.maxSlots > 0
+      ? Math.floor(options.maxSlots)
+      : 6
+  const preferCaptioned = options?.preferCaptioned ?? true
+
+  if (items.length === 0) {
+    return { totalCandidates: 0, selectedCount: 0, uniqueCities: 0, slots: [] }
+  }
+
+  const ranked = [...items].sort((a, b) => {
+    if (preferCaptioned) {
+      const aCap = (a.caption || '').trim().length > 0 ? 1 : 0
+      const bCap = (b.caption || '').trim().length > 0 ? 1 : 0
+      if (bCap !== aCap) return bCap - aCap
+    }
+    return (b.visitedOn || '').localeCompare(a.visitedOn || '') || a.placeId - b.placeId
+  })
+
+  const picked: TravelWallPhotoItem[] = []
+  const seenPlaces = new Set<number>()
+
+  for (const item of ranked) {
+    if (picked.length >= maxSlots) break
+    if (!seenPlaces.has(item.placeId)) {
+      seenPlaces.add(item.placeId)
+      picked.push(item)
+    }
+  }
+
+  if (picked.length < maxSlots) {
+    const pickedSet = new Set(picked)
+    for (const item of ranked) {
+      if (picked.length >= maxSlots) break
+      if (!pickedSet.has(item)) {
+        picked.push(item)
+      }
+    }
+  }
+
+  const cities = new Set(picked.map((p) => p.city).filter(Boolean))
+  const slots: TravelCollageSlot[] = picked.map((item, idx) => ({
+    index: idx,
+    placeId: item.placeId,
+    placeName: item.placeName,
+    city: item.city,
+    visitedOn: item.visitedOn,
+    dataUrl: item.dataUrl,
+    caption: item.caption,
+    span: idx === 0 ? 'hero' : idx % 3 === 0 ? 'wide' : 'square',
+  }))
+
+  return {
+    totalCandidates: items.length,
+    selectedCount: slots.length,
+    uniqueCities: cities.size,
+    slots,
+  }
+}
+
+export interface TravelAlbumCurationStats {
+  totalPhotos: number
+  captionedCount: number
+  captionCoveragePercent: number
+  tangwzCount: number
+  lixqCount: number
+  topCity: string | null
+  readinessLabel: string
+}
+
+export function buildTravelAlbumCurationStats(
+  items: readonly TravelWallPhotoItem[],
+): TravelAlbumCurationStats {
+  const totalPhotos = items.length
+  if (totalPhotos === 0) {
+    return {
+      totalPhotos: 0,
+      captionedCount: 0,
+      captionCoveragePercent: 0,
+      tangwzCount: 0,
+      lixqCount: 0,
+      topCity: null,
+      readinessLabel: '暂无照片',
+    }
+  }
+
+  let captionedCount = 0
+  let tangwzCount = 0
+  let lixqCount = 0
+
+  for (const item of items) {
+    if ((item.caption || '').trim()) captionedCount += 1
+    const author = (item.author || '').trim().toLowerCase()
+    if (author === 'tangwz') tangwzCount += 1
+    else if (author === 'lixq') lixqCount += 1
+  }
+
+  const captionCoveragePercent = Math.round((captionedCount / totalPhotos) * 100)
+  const cities = buildTravelCityComparison(items, 1)
+  const topCity = cities[0]?.city ?? null
+  const readinessLabel =
+    captionCoveragePercent >= 80
+      ? '配文完善 · 可直接成册'
+      : captionCoveragePercent >= 40
+        ? '已具雏形 · 可补充配文'
+        : '待补充照片配文'
+
+  return {
+    totalPhotos,
+    captionedCount,
+    captionCoveragePercent,
+    tangwzCount,
+    lixqCount,
+    topCity,
+    readinessLabel,
+  }
+}

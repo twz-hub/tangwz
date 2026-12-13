@@ -1888,6 +1888,154 @@ export function filterFlattenedRepliesByParticipant(
   })
 }
 
+export type GuestbookModerationFlag = 'clean' | 'spam_suspect' | 'duplicate' | 'excessive_mentions'
+
+export interface ThreadModerationItem {
+  id: number
+  nickname: string
+  flags: GuestbookModerationFlag[]
+  mentionCount: number
+}
+
+export interface ThreadModerationSummary {
+  totalChecked: number
+  flaggedCount: number
+  flaggedItems: ThreadModerationItem[]
+}
+
+/**
+ * 审核辅助：检测楼中楼回复中的高频 @提及、同作者重复刷屏或敏感词嫌疑。
+ */
+export function inspectThreadModeration(
+  flattened: readonly FlattenedGuestbookReply[],
+  options: { maxMentions?: number; spamKeywords?: readonly string[] } = {},
+): ThreadModerationSummary {
+  const maxMentions = Math.max(1, options.maxMentions ?? 4)
+  const keywords = (options.spamKeywords ?? [])
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean)
+
+  const seenByAuthor = new Map<string, Set<string>>()
+  const flaggedItems: ThreadModerationItem[] = []
+
+  for (const item of flattened) {
+    const flags: GuestbookModerationFlag[] = []
+    const nick = normalizeNickname(item.message.nickname)
+    const contentNorm = item.message.content.replace(/\s+/g, ' ').trim().toLowerCase()
+    const mentions = extractThreadMentions(item.message.content)
+
+    if (mentions.length > maxMentions) {
+      flags.push('excessive_mentions')
+    }
+
+    if (keywords.length > 0 && keywords.some((kw) => contentNorm.includes(kw))) {
+      flags.push('spam_suspect')
+    }
+
+    if (contentNorm) {
+      let authorSeen = seenByAuthor.get(nick)
+      if (!authorSeen) {
+        authorSeen = new Set<string>()
+        seenByAuthor.set(nick, authorSeen)
+      }
+      if (authorSeen.has(contentNorm)) {
+        flags.push('duplicate')
+      } else {
+        authorSeen.add(contentNorm)
+      }
+    }
+
+    if (flags.length > 0) {
+      flaggedItems.push({
+        id: item.message.id,
+        nickname: nick,
+        flags,
+        mentionCount: mentions.length,
+      })
+    }
+  }
+
+  return {
+    totalChecked: flattened.length,
+    flaggedCount: flaggedItems.length,
+    flaggedItems,
+  }
+}
+
+export interface ThreadCollapsedPreview {
+  hiddenCount: number
+  hiddenAuthors: string[]
+  previewLabel: string
+}
+
+/**
+ * 为已折叠的楼中楼分支生成摘要预览（隐藏条数与参与作者列表）。
+ */
+export function buildCollapsedBranchPreview(
+  node: GuestbookReplyMeta,
+  maxAuthors = 3,
+): ThreadCollapsedPreview {
+  const authors: string[] = []
+  const seen = new Set<string>()
+  let hiddenCount = 0
+
+  function walk(children: readonly GuestbookReplyMeta[]): void {
+    for (const child of children) {
+      hiddenCount += 1
+      const nick = normalizeNickname(child.message.nickname)
+      if (!seen.has(nick)) {
+        seen.add(nick)
+        authors.push(nick)
+      }
+      if (child.children.length > 0) {
+        walk(child.children)
+      }
+    }
+  }
+
+  walk(node.children)
+
+  if (hiddenCount === 0) {
+    return { hiddenCount: 0, hiddenAuthors: [], previewLabel: '' }
+  }
+
+  const shown = authors.slice(0, Math.max(1, maxAuthors))
+  const suffix = authors.length > shown.length ? ' 等' : ''
+  return {
+    hiddenCount,
+    hiddenAuthors: authors,
+    previewLabel: `已折叠 ${hiddenCount} 条回复（${shown.join('、')}${suffix}）`,
+  }
+}
+
+/**
+ * 按楼层号（如 #2、2F）或留言 ID 定位扁平化回复列表中的目标节点。
+ */
+export function findThreadReplyAnchor(
+  flattened: readonly FlattenedGuestbookReply[],
+  targetIdOrFloor: number | string,
+): FlattenedGuestbookReply | null {
+  if (typeof targetIdOrFloor === 'number') {
+    if (!Number.isFinite(targetIdOrFloor)) return null
+    return (
+      flattened.find(
+        (item) => item.message.id === targetIdOrFloor || item.floorNumber === targetIdOrFloor,
+      ) ?? null
+    )
+  }
+
+  const raw = targetIdOrFloor.trim()
+  if (!raw) return null
+  const floorMatch = /^#?(\d+)f?$/i.exec(raw)
+  if (!floorMatch) return null
+  const num = Number(floorMatch[1])
+  return (
+    flattened.find((item) => item.floorNumber === num) ??
+    flattened.find((item) => item.message.id === num) ??
+    null
+  )
+}
+
 
 
 

@@ -11,7 +11,16 @@ const script = ts.transpileModule(source, {
 
 const module = { exports: {} }
 vm.runInNewContext(script, { module, exports: module.exports })
-const { groupGuestbookReplies, getRepliesFor, countRepliesFor } = module.exports
+const {
+  groupGuestbookReplies,
+  getRepliesFor,
+  countRepliesFor,
+  buildGuestbookThreadTree,
+  flattenThreadReplies,
+  inspectThreadModeration,
+  buildCollapsedBranchPreview,
+  findThreadReplyAnchor,
+} = module.exports
 
 test('groupGuestbookReplies separates top-level messages and sorts replies chronologically', () => {
   const messages = [
@@ -64,4 +73,40 @@ test('groupGuestbookReplies treats orphan replies as top-level messages', () => 
     [20, 21],
   )
   assert.deepEqual({ ...repliesByParent }, {})
+})
+
+test('inspectThreadModeration flags excessive mentions, duplicates, and spam keywords', () => {
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: '正常回复 @OP', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: '@A @B @C 刷屏广告', created_at: 300, parent_id: 1 },
+    { id: 4, nickname: 'Alice', content: '正常回复 @OP', created_at: 400, parent_id: 1 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 1)
+  const flat = flattenThreadReplies(tree)
+  const report = inspectThreadModeration(flat, { maxMentions: 2, spamKeywords: ['广告'] })
+
+  assert.equal(report.totalChecked, 3)
+  assert.equal(report.flaggedCount, 2)
+  assert.deepEqual(Array.from(report.flaggedItems[0].flags), ['excessive_mentions', 'spam_suspect'])
+  assert.deepEqual(Array.from(report.flaggedItems[1].flags), ['duplicate'])
+})
+
+test('buildCollapsedBranchPreview and findThreadReplyAnchor work on nested threads', () => {
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: '一楼', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: '二楼', created_at: 300, parent_id: 2 },
+    { id: 4, nickname: 'Carol', content: '三楼', created_at: 400, parent_id: 3 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 1)
+  const preview = buildCollapsedBranchPreview(tree[0])
+  assert.equal(preview.hiddenCount, 2)
+  assert.deepEqual(Array.from(preview.hiddenAuthors), ['Bob', 'Carol'])
+  assert.match(preview.previewLabel, /已折叠 2 条回复/)
+
+  const flat = flattenThreadReplies(tree)
+  assert.equal(findThreadReplyAnchor(flat, '#2F')?.message.id, 3)
+  assert.equal(findThreadReplyAnchor(flat, 4)?.floorNumber, 3)
+  assert.equal(findThreadReplyAnchor(flat, 'unknown'), null)
 })

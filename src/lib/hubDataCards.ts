@@ -1601,6 +1601,158 @@ export function buildHubDataCardDigest(
   }
 }
 
+export type HubCardSortStrategy = 'sparkline-desc' | 'delta-desc' | 'label-asc'
+
+export function sortHubDataCards(
+  cards: readonly HubDataMetricCard[],
+  strategy: HubCardSortStrategy = 'sparkline-desc',
+): HubDataMetricCard[] {
+  const copy = [...cards]
+  if (strategy === 'label-asc') {
+    return copy.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  }
+  if (strategy === 'delta-desc') {
+    return copy.sort((a, b) => {
+      const da = buildHubCardSparklineStats(a.sparkline).deltaFromStart
+      const db = buildHubCardSparklineStats(b.sparkline).deltaFromStart
+      return db - da
+    })
+  }
+  return copy.sort((a, b) => {
+    const la = buildHubCardSparklineStats(a.sparkline).latest ?? -Infinity
+    const lb = buildHubCardSparklineStats(b.sparkline).latest ?? -Infinity
+    return lb - la
+  })
+}
+
+export interface HubCardSnapshotDiff {
+  id: HubDataMetricCard['id']
+  label: string
+  status: 'added' | 'removed' | 'changed' | 'unchanged'
+  previousValue: string | null
+  currentValue: string | null
+}
+
+export function buildHubCardComparison(
+  previousCards: readonly HubDataMetricCard[],
+  currentCards: readonly HubDataMetricCard[],
+): HubCardSnapshotDiff[] {
+  const prevMap = new Map<string, HubDataMetricCard>()
+  for (const c of previousCards) {
+    prevMap.set(c.id, c)
+  }
+  const currMap = new Map<string, HubDataMetricCard>()
+  for (const c of currentCards) {
+    currMap.set(c.id, c)
+  }
+
+  const diffs: HubCardSnapshotDiff[] = []
+  for (const curr of currentCards) {
+    const prev = prevMap.get(curr.id)
+    if (!prev) {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'added',
+        previousValue: null,
+        currentValue: curr.value,
+      })
+    } else if (prev.value !== curr.value) {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'changed',
+        previousValue: prev.value,
+        currentValue: curr.value,
+      })
+    } else {
+      diffs.push({
+        id: curr.id,
+        label: curr.label,
+        status: 'unchanged',
+        previousValue: prev.value,
+        currentValue: curr.value,
+      })
+    }
+  }
+
+  for (const prev of previousCards) {
+    if (!currMap.has(prev.id)) {
+      diffs.push({
+        id: prev.id,
+        label: prev.label,
+        status: 'removed',
+        previousValue: prev.value,
+        currentValue: null,
+      })
+    }
+  }
+
+  return diffs
+}
+
+export interface HubCardThresholdAlertRule {
+  cardId: HubDataMetricCard['id']
+  minLatest?: number
+  maxLatest?: number
+  message: string
+  severity: 'info' | 'warning' | 'critical'
+}
+
+export interface HubCardThresholdAlertItem {
+  cardId: HubDataMetricCard['id']
+  label: string
+  latestValue: number
+  severity: 'info' | 'warning' | 'critical'
+  message: string
+}
+
+export function checkHubCardThresholdAlerts(
+  cards: readonly HubDataMetricCard[],
+  rules: readonly HubCardThresholdAlertRule[],
+): HubCardThresholdAlertItem[] {
+  const cardMap = new Map<string, HubDataMetricCard>()
+  for (const c of cards) {
+    cardMap.set(c.id, c)
+  }
+
+  const alerts: HubCardThresholdAlertItem[] = []
+  for (const rule of rules) {
+    const card = cardMap.get(rule.cardId)
+    if (!card) continue
+    const latest = buildHubCardSparklineStats(card.sparkline).latest
+    if (latest === null) continue
+
+    const belowMin = rule.minLatest !== undefined && latest < rule.minLatest
+    const aboveMax = rule.maxLatest !== undefined && latest > rule.maxLatest
+    if (belowMin || aboveMax) {
+      alerts.push({
+        cardId: card.id,
+        label: card.label,
+        latestValue: latest,
+        severity: rule.severity,
+        message: rule.message,
+      })
+    }
+  }
+  return alerts
+}
+
+export function exportHubDataCardsMarkdown(
+  cards: readonly HubDataMetricCard[],
+  title = 'Hub 数据卡概览',
+): string {
+  const lines = [`## ${title}`, '', '| 指标 | 当前值 | 趋势 | 备注 |', '| --- | --- | --- | --- |']
+  for (const card of cards) {
+    const stats = buildHubCardSparklineStats(card.sparkline)
+    const trendLabel =
+      stats.count > 0 ? `${stats.trend} (${stats.deltaFromStart >= 0 ? '+' : ''}${stats.deltaFromStart})` : '-'
+    const note = (card.trendDelta || card.subtext || '-').replace(/\|/g, '\\|')
+    lines.push(`| ${card.label} | ${card.value} | ${trendLabel} | ${note} |`)
+  }
+  return lines.join('\n')
+}
+
 
 
 

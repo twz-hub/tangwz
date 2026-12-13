@@ -1833,6 +1833,132 @@ export function computeMonthPendingPrioritySummary(
   }
 }
 
+export interface CalendarTimeSlotConflict {
+  dateKey: string
+  timeLabel: string
+  items: CalendarTodoItem[]
+  conflictCount: number
+}
+
+/**
+ * 检测同一天同一时间点（timeLabel）存在多个待办的日程冲突。
+ */
+export function detectCalendarTimeConflicts(
+  monthModel: CalendarMonthModel,
+  includeDone = false,
+): CalendarTimeSlotConflict[] {
+  const conflicts: CalendarTimeSlotConflict[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    const byTime = new Map<string, CalendarTodoItem[]>()
+    for (const item of cell.items) {
+      if (!includeDone && item.done) continue
+      if (!item.timeLabel) continue
+      const bucket = byTime.get(item.timeLabel)
+      if (bucket) bucket.push(item)
+      else byTime.set(item.timeLabel, [item])
+    }
+
+    for (const [timeLabel, items] of byTime.entries()) {
+      if (items.length > 1) {
+        conflicts.push({
+          dateKey: cell.dateKey,
+          timeLabel,
+          items,
+          conflictCount: items.length,
+        })
+      }
+    }
+  }
+
+  return conflicts
+}
+
+export interface CalendarIcsEvent {
+  uid: string
+  summary: string
+  dtStart: string
+  description: string
+  status: 'CONFIRMED' | 'COMPLETED'
+}
+
+/**
+ * 生成当月待办的结构化 iCal 事件列表，供导出 .ics 前置组装使用。
+ */
+export function buildCalendarIcsEvents(
+  monthModel: CalendarMonthModel,
+  options: CalendarIcsOptions = {},
+): CalendarIcsEvent[] {
+  const includeDone = options.includeDone ?? false
+  const authorName = options.authorName ?? ((who: string) => (who === 'lixq' ? 'Lixq' : 'Tangwz'))
+  const events: CalendarIcsEvent[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (!includeDone && item.done) continue
+      const compactDate = cell.dateKey.replace(/-/g, '')
+      const dtStart = item.timeLabel
+        ? `${compactDate}T${item.timeLabel.replace(':', '')}00`
+        : compactDate
+      events.push({
+        uid: `todo-${item.id}-${compactDate}@tangwz`,
+        summary: item.content,
+        dtStart,
+        description: `负责人: ${authorName(item.author)} | 优先级: ${item.priority}`,
+        status: item.done ? 'COMPLETED' : 'CONFIRMED',
+      })
+    }
+  }
+
+  return events
+}
+
+export interface CalendarRecurringProjection {
+  dateKey: string
+  sourceTodoId: number
+  content: string
+  author: 'tangwz' | 'lixq'
+  occurrenceIndex: number
+}
+
+/**
+ * 按固定间隔天数推演周期性待办的未来日期；若传入 monthModel，则仅保留当月网格内的日期。
+ */
+export function projectRecurringTodoDates(
+  todo: Pick<CoupleTodo, 'id' | 'content' | 'author'>,
+  startDateKey: string,
+  intervalDays: number,
+  count: number,
+  monthModel?: CalendarMonthModel,
+): CalendarRecurringProjection[] {
+  const safeInterval = Math.max(1, Math.trunc(intervalDays || 1))
+  const safeCount = Math.max(0, Math.trunc(count || 0))
+  if (safeCount === 0 || !toLocalDateKey(startDateKey)) return []
+
+  const validMonthKeys = monthModel
+    ? new Set(monthModel.cells.filter((c) => c.inCurrentMonth).map((c) => c.dateKey))
+    : null
+
+  const author = normalizeAuthor(todo.author)
+  const projections: CalendarRecurringProjection[] = []
+
+  for (let i = 0; i < safeCount; i++) {
+    const dateKey = stepDateKey(startDateKey, i * safeInterval)
+    if (validMonthKeys && !validMonthKeys.has(dateKey)) continue
+    projections.push({
+      dateKey,
+      sourceTodoId: todo.id,
+      content: todo.content,
+      author,
+      occurrenceIndex: i + 1,
+    })
+  }
+
+  return projections
+}
+
 
 
 

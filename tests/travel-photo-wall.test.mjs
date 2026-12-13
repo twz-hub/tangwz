@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+function loadTsModule(relativePath) {
+  const source = readFileSync(new URL(relativePath, import.meta.url), 'utf8')
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText
+
+  const mod = { exports: {} }
+  const fn = new vm.Script(transpiled, { filename: relativePath }).runInThisContext()
+  if (typeof fn === 'function') {
+    fn(mod.exports, () => { throw new Error('unexpected require') }, mod)
+  }
+  return mod.exports
+}
+
+// Use CommonJS wrapper so exports/module work cleanly in vm
+function loadTravelPhotoWall() {
+  const source = readFileSync(new URL('../src/lib/travel-photo-wall.ts', import.meta.url), 'utf8')
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText
+  const mod = { exports: {} }
+  const wrapped = new Function('exports', 'require', 'module', transpiled)
+  wrapped(mod.exports, () => { throw new Error('unexpected require') }, mod)
+  return mod.exports
+}
+
+const lib = loadTravelPhotoWall()
+
+const sampleItems = [
+  {
+    id: 'p1',
+    placeId: 101,
+    placeName: '西湖断桥',
+    city: '杭州',
+    visitedOn: '2026-04-02',
+    season: 'spring',
+    author: 'tangwz',
+    caption: '春风十里',
+    dataUrl: 'data:image/png;base64,AAA',
+  },
+  {
+    id: 'p2',
+    placeId: 101,
+    placeName: '西湖断桥',
+    city: '杭州',
+    visitedOn: '2026-04-03',
+    season: 'spring',
+    author: 'lixq',
+    caption: '',
+    dataUrl: 'data:image/png;base64,BBB',
+  },
+  {
+    id: 'p3',
+    placeId: 102,
+    placeName: '鼓浪屿',
+    city: '厦门',
+    visitedOn: '2026-08-15',
+    season: 'summer',
+    author: 'tangwz',
+    caption: '海边日落',
+    dataUrl: 'data:image/png;base64,CCC',
+  },
+  {
+    id: 'p4',
+    placeId: 103,
+    placeName: '香山红叶',
+    city: '北京',
+    visitedOn: '2026-10-20',
+    season: 'autumn',
+    author: 'lixq',
+    caption: '满山红叶',
+    dataUrl: 'data:image/png;base64,DDD',
+  },
+]
+
+test('buildTravelSeasonBreakdown aggregates photos, places, and captions per season', () => {
+  assert.deepEqual(lib.buildTravelSeasonBreakdown([]), [])
+
+  const breakdown = lib.buildTravelSeasonBreakdown(sampleItems)
+  assert.equal(breakdown.length, 3)
+  assert.equal(breakdown[0].season, 'spring')
+  assert.equal(breakdown[0].photoCount, 2)
+  assert.equal(breakdown[0].placeCount, 1)
+  assert.equal(breakdown[0].captionedCount, 1)
+  assert.equal(breakdown[0].leadPhotoDataUrl, 'data:image/png;base64,BBB')
+  assert.equal(breakdown[0].leadCity, '杭州')
+})
+
+test('buildTravelCollagePlan prioritizes captioned unique places and assigns spans', () => {
+  const empty = lib.buildTravelCollagePlan([])
+  assert.equal(empty.selectedCount, 0)
+  assert.deepEqual(empty.slots, [])
+
+  const plan = lib.buildTravelCollagePlan(sampleItems, { maxSlots: 3, preferCaptioned: true })
+  assert.equal(plan.totalCandidates, 4)
+  assert.equal(plan.selectedCount, 3)
+  assert.equal(plan.uniqueCities, 3)
+  assert.equal(plan.slots[0].span, 'hero')
+  assert.equal(plan.slots[1].span, 'square')
+  assert.equal(plan.slots[2].span, 'square')
+  assert.ok(plan.slots.every((s) => s.caption.length > 0))
+})
+
+test('buildTravelAlbumCurationStats computes coverage, author counts, and readiness', () => {
+  const empty = lib.buildTravelAlbumCurationStats([])
+  assert.equal(empty.totalPhotos, 0)
+  assert.equal(empty.readinessLabel, '暂无照片')
+
+  const stats = lib.buildTravelAlbumCurationStats(sampleItems)
+  assert.equal(stats.totalPhotos, 4)
+  assert.equal(stats.captionedCount, 3)
+  assert.equal(stats.captionCoveragePercent, 75)
+  assert.equal(stats.tangwzCount, 2)
+  assert.equal(stats.lixqCount, 2)
+  assert.equal(stats.topCity, '杭州')
+  assert.equal(stats.readinessLabel, '已具雏形 · 可补充配文')
+})
