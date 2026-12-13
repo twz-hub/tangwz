@@ -95,10 +95,11 @@ async function open(slug: string, event: Event): Promise<void> {
   } catch (error) { failure(error) }
 }
 async function closeReader(): Promise<void> {
+  const trigger = readerTrigger
+  readerTrigger = null
   reader.value = null
   await nextTick()
-  if (!disposed) (readerTrigger?.isConnected ? readerTrigger : refreshButton.value)?.focus()
-  readerTrigger = null
+  if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
 }
 function download(slug: string): void {
   if (disposed) return
@@ -176,14 +177,15 @@ async function clear(): Promise<void> {
 }
 async function storageChanged(event: StorageEvent): Promise<void> {
   if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== 'tangwz:blog-offline-library:v1')) return
-  const closeReader = reader.value !== null
+  const wasReading = reader.value !== null
+  const trigger = readerTrigger
+  readerTrigger = null
   reader.value = null
   revoke()
   refresh()
-  if (closeReader) {
+  if (wasReading) {
     await nextTick()
-    if (!disposed) (readerTrigger?.isConnected ? readerTrigger : refreshButton.value)?.focus()
-    readerTrigger = null
+    if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
   }
 }
 onMounted(() => {

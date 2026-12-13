@@ -50,6 +50,17 @@ test('derives exact series groups from a bounded loaded window and preserves cur
   assert.deepEqual(plain(groups[1].posts[0].to), { name: 'blog-post', params: { slug: 'newer' } })
 })
 
+test('dot-segment slugs cannot produce series links outside article routes', () => {
+  for (const slug of ['.', '..']) {
+    assert.deepEqual(plain(deriveBlogSeries(current(slug, 'Bad', '系列:Notes', 1), [])), [])
+  }
+  const [group] = deriveBlogSeries(current('now', 'Now', '系列:Notes', 4), [
+    summary('.', 'Dot', '系列:Notes', 3), summary('..', 'Parent', '系列:Notes', 2),
+    summary('chapter..one', 'Valid', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.slug)), ['now', 'chapter..one'])
+})
+
 test('accepts series tags at the shared maximum collection-name length', () => {
   const name = '长'.repeat(80)
   const groups = deriveBlogSeries(current('current', 'Current', `系列:${name}`, 10), [])

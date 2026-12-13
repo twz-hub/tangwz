@@ -173,6 +173,40 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
   } finally { h.stop() }
 })
 
+test('a queued close cannot discard a newly opened reader focus-return trigger', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const trigger = h.button('阅读副本')
+    trigger.isConnected = true
+    const pendingClose = h.click('关闭副本阅读')
+    const pendingOpen = h.click('阅读副本')
+    await Promise.all([pendingClose, pendingOpen]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(trigger.focused, 0, 'old close must not move focus outside the new reader')
+    await h.click('关闭副本阅读')
+    assert.equal(trigger.focused, 1, 'new reader retains its own return trigger')
+  } finally { h.stop() }
+})
+
+test('an external storage close cannot steal focus or clear the trigger of a newly opened reader', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const trigger = h.button('阅读副本')
+    trigger.isConnected = true
+    const pending = h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    const reopening = h.click('阅读副本')
+    await Promise.all([pending, reopening]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(trigger.focused, 0)
+    await h.click('关闭副本阅读')
+    assert.equal(trigger.focused, 1)
+  } finally { h.stop() }
+})
+
 test('external storage updates close the reader and restore focus to its still-connected opener', async () => {
   const h = mountLibrary()
   try {

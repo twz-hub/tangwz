@@ -58,7 +58,7 @@ function cleanText(value: unknown, limit: number): string | null {
 
 function validSlug(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > SLUG_LIMIT
-    || value.trim() !== value || /[\u0000-\u001f\u007f]/u.test(value)) return false
+    || value === '.' || value === '..' || value.trim() !== value || /[\u0000-\u001f\u007f]/u.test(value)) return false
   try {
     encodeURIComponent(value)
     return true

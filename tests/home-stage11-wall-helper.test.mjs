@@ -101,6 +101,11 @@ test('search ignores generated placeholders but matches identical author text an
   assert.equal(matches('').length, 4)
 })
 
+test('dot-segment slugs cannot turn article links into unrelated routes', () => {
+  const items = buildHomeActivityWall([post('.', 1), post('..', 2), post('chapter..one', 3)], [])
+  assert.deepEqual(Array.from(items, item => item.href), ['/blog/chapter..one'])
+})
+
 test('accepts the full API slug limit on the home activity wall', () => {
   const slug = 'a'.repeat(200)
   const items = buildHomeActivityWall([post(slug, 60)], [])

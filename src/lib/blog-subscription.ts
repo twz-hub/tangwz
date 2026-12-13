@@ -69,8 +69,10 @@ export function createBlogSubscription(
 }
 
 function escapeXml(value: string): string {
+  // References survive XML attribute whitespace and document line-ending normalization.
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+    .replace(/[\t\n\r]/g, character => `&#${character.charCodeAt(0)};`)
 }
 
 /** Clipboard writes survive panel remounts, so serialize them at module scope. */

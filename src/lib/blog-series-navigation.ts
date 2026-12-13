@@ -33,7 +33,7 @@ export interface BlogSeriesNavigationGroup {
 
 function validSlug(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_SLUG_LENGTH
-    && value.trim() === value && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
+    && value !== '.' && value !== '..' && value.trim() === value && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
 }
 
 function safeTitle(value: unknown): string {

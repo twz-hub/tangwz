@@ -81,6 +81,19 @@ test('OPML titles remove XML-forbidden Unicode without damaging valid supplement
   assert.equal(bounded.title, '𠮷'.repeat(160), 'the existing title limit counts valid Unicode characters')
 })
 
+for (const format of ['rss', 'atom']) {
+  test(`${format} OPML preserves title whitespace through XML attribute and line-ending normalization`, () => {
+    const { api } = load()
+    const title = '第一行\t& <第二行>\n"第三行"\r第四行 &#10; 𠮷'
+    const escaped = '第一行&#9;&amp; &lt;第二行&gt;&#10;&quot;第三行&quot;&#13;第四行 &amp;#10; 𠮷'
+    const xml = api.createBlogSubscriptionOpml('https://example.test/blog', format, title)
+    assert.equal(api.createBlogSubscription('https://example.test/blog', format, title).title, title)
+    assert.ok(xml.includes(`<title>${escaped}</title>`), 'character references preserve carriage returns in the document title')
+    assert.ok(xml.includes(`text="${escaped}" title="${escaped}"`), 'attribute whitespace must use character references instead of being normalized to spaces')
+    assert.ok(xml.includes(`xmlUrl="https://example.test/${format === 'rss' ? 'feed' : 'atom'}.xml"`))
+  })
+}
+
 test('serializes clipboard reservations across panel instances', () => {
   const { api } = load()
   assert.equal(api.acquireBlogSubscriptionClipboard(), true)
