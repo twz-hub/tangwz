@@ -288,6 +288,89 @@ for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
   })
 }
 
+test('closed catalog summary derives current mode and preview eligibility without creating a preview', async t => {
+  const component = panel(t)
+  const assertSummary = (selected, eligible, reason = '') => {
+    const catalog = component.find('data-weather-catalog')
+    const summary = catalog.children.find(child => child.type === 'summary')
+    const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+    assert.equal(component.text(summary), `选择前查看四种插画对照 · 当前：${model.current.label} · ${model.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}（展开仅阅读）`)
+    assert.ok(disclosedText(catalog).includes(component.text(summary)), 'context is readable while the catalog is closed')
+    assert.equal(catalog.props.open, undefined)
+    assert.equal(catalog.props.onToggle, undefined)
+    assert.equal(summary.props.onClick, undefined)
+    assert.equal(summary.props.onKeydown, undefined)
+    assert.equal(component.find('data-weather-comparison'), undefined)
+    assert.equal(component.find('data-weather-confirmation-summary'), undefined)
+    assert.equal(component.find('data-weather-apply'), undefined)
+    assert.deepEqual(component.events, [])
+  }
+  for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+    component.update({ selected })
+    await flush()
+    assertSummary(selected, true)
+    component.update({ disabled: true })
+    await flush()
+    assertSummary(selected, false, '面板禁用')
+    component.update({ disabled: false })
+    await flush()
+    assertSummary(selected, true)
+  }
+  component.find('data-weather-preview').props.onCompositionstart({ stopPropagation() {} })
+  await flush()
+  assertSummary('snow', false, '输入法组合中')
+  component.find('data-weather-preview').props.onCompositionend({ stopPropagation() {} })
+  await flush()
+  assertSummary('snow', true)
+  component.hide()
+  await flush()
+  assertSummary('snow', false, '页面后台')
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  assertSummary('snow', true)
+  component.update({ visible: false })
+  await flush()
+  assert.equal(component.find('data-weather-catalog'), undefined)
+  component.update({ visible: true })
+  await flush()
+  assertSummary('snow', true)
+})
+
+test('catalog summary fails closed for invalid parents and ignores a pending proposal until the parent changes', async t => {
+  const component = panel(t)
+  const summary = () => component.find('data-weather-catalog').children.find(child => child.type === 'summary')
+  for (const selected of ['storm', null, { toString() { throw new Error('must not coerce mode') } }]) {
+    component.update({ selected })
+    await flush()
+    assert.equal(component.text(summary()), '选择前查看四种插画对照 · 当前模式无效（展开仅阅读）')
+    assert.deepEqual(component.catalogOptions(), [])
+    assert.deepEqual(component.events, [])
+  }
+  component.update({ selected: 'rain' })
+  const first = click()
+  component.preview('auto', first)
+  await flush()
+  assert.equal(component.text(summary()), '选择前查看四种插画对照 · 当前：细雨 · 可选择其他插画预演（展开仅阅读）')
+  assert.match(component.text(component.find('data-weather-comparison')), /当前 → 拟议：细雨 → 自动/)
+  for (const open of [true, false]) {
+    component.find('data-weather-catalog').props.open = open // native-disclosure stand-in
+    component.find('data-weather-preview').props.onClick({ stopPropagation() {} })
+    component.apply(first)
+    await flush()
+    assert.deepEqual(component.events, [], 'reading does not supply the distinct confirmation')
+  }
+  component.apply()
+  await flush()
+  assert.deepEqual(component.events, ['auto'])
+  assert.match(component.text(summary()), /当前：细雨/, 'a request does not claim parent acceptance')
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  component.update({ selected: 'auto' })
+  await flush()
+  assert.match(component.text(summary()), /当前：自动/)
+  assert.deepEqual(component.events, ['auto'])
+})
+
 test('opening individual candidate details never changes a pending preview or supplies a second confirmation', async t => {
   const component = panel(t, { selected: 'cloud' })
   const first = click()

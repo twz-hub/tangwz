@@ -7,6 +7,7 @@ import { catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, ty
 const props = withDefaults(defineProps<{ state: CatGrowthState; active?: boolean }>(), { active: true })
 const headingId = useId()
 const summary = computed(() => catGrowthVisitSummary(props.state))
+const experiencedConditionCount = computed(() => summary.value.conditions.filter(condition => condition.completed).length)
 const milestones = computed(() => catGrowthMilestones(props.state))
 const nextStage = computed(() => catGrowthNextStageGuide(props.state))
 const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
@@ -18,7 +19,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <section class="visit-summary" aria-label="本次访问体验摘要">
-      <h4>本次体验</h4>
+      <h4>本次体验 · 已体验 {{ experiencedConditionCount }}/{{ summary.conditions.length }} 项</h4>
       <ul class="summary-list">
         <li v-for="condition in summary.conditions" :key="condition.id" :data-cat-growth-summary="condition.id">
           {{ condition.label }} · {{ condition.completed ? '已体验' : '还可体验' }}

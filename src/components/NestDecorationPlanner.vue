@@ -192,7 +192,11 @@ function guardKeyboard(event: KeyboardEvent): void {
     </section>
     <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
     <p v-if="checklist" class="adoption" role="status">
-      {{ checklist.commitId ? '条件满足；点击下方按钮才会采用此布局。' : '当前不满足采用条件；预演不会改变布局。' }}
+      <template v-if="previewLayout === selectedLayout">这是当前布局，无需重复采用。</template>
+      <template v-else-if="checklist.commitId">
+        {{ checklist.changedCount ? '条件满足' : '墙饰位置不变，但布局尚未切换' }}；点击下方按钮才会采用此布局。
+      </template>
+      <template v-else>当前不满足采用条件；预演不会改变布局。</template>
     </p>
     <div class="preview-actions">
       <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"

@@ -516,6 +516,24 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.equal(visit.getState(), completedSnapshot)
 })
 
+test('visit summary heading shows the canonical unique-condition count without inventing play requirements', async () => {
+  for (const [state, expected] of [
+    [fresh(), '本次体验 · 已体验 0/3 项'],
+    [{ ...fresh(), care: ['cat'] }, '本次体验 · 已体验 1/3 项'],
+    [{ ...fresh(), care: ['cat', 'wand', 'yarn'], memoryWon: true }, '本次体验 · 已体验 2/3 项'],
+    [{ ...fresh(), care: ['cat', 'feed'], memoryWon: true }, '本次体验 · 已体验 3/3 项'],
+    [null, '本次体验 · 已体验 0/3 项'],
+  ]) {
+    const before = JSON.stringify(state)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    assert.match(html, new RegExp(`<h4>${expected}</h4>`))
+    const canonical = growth.catGrowthVisitSummary(state)
+    assert.equal(canonical.conditions.filter(condition => condition.completed).length,
+      Number(expected.match(/已体验 (\d)\/3/)?.[1]))
+    assert.equal(JSON.stringify(state), before, 'count is a read-only projection of the canonical summary')
+  }
+})
+
 test('play disclosure summary reflects the canonical optional play condition', async () => {
   for (const [state, expected] of [
     [fresh(), '任选一种，不要求赢游戏'],

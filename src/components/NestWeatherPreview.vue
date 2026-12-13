@@ -136,7 +136,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
     <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
     <details data-weather-catalog>
-      <summary>选择前查看四种插画对照</summary>
+      <summary>选择前查看四种插画对照{{ catalog ? ` · 当前：${catalog.current.label} · ${catalog.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}` : ' · 当前模式无效' }}（展开仅阅读）</summary>
       <template v-if="catalog">
         <p>当前：{{ catalog.current.label }}。{{ catalog.current.description }}</p>
         <details v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"

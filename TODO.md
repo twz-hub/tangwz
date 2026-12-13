@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第三十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十六期：本次体验标题复用canonical去重条件显示已体验/总数；逗猫棒、毛线球与真实翻牌胜局仍任选一种，仅算一项玩耍。
+- [x] 天气十四期：原折叠目录标题显示父级当前插画与面板可否预演，展开仅阅读；无效模式安全降级，请求不冒充父级接受，原可信二次确认不变。
+- [x] 装饰十四期：真实预演采用提示区分当前布局无需重复采用与零墙饰移动但候选尚未切换；沿用原白名单/父级setter，预演和查看不发出操作。
+- [x] 合并三线及相邻回归159/159，0失败/取消/跳过；装饰加强断言后再跑14/14。成长44/44、天气73/73、装饰14/14、父级集成28/28；日志 `output/nest-thirtyseventh-performance/focused-final.log`、`decoration-final.log`。天气代理首次构建超时不计通过，随后该工作树构建退出0；最终主工作树全量验收另行记录。
+- [x] 最终主工作树 `npm run check` 退出0：Node1109/1109、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。本机仅 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyseventh-performance/check-final.log`。Nest闭包gzip JS/CSS 324,409/19,789 B，预算375,000/20,000 B；首包67,201/9,041 B，Nest chunk49,871 B，Three155,078 B。未重建精确parent产物，不作性能差值归因；gzip非线上传输/GPU/FPS指标。
+- 验收边界：严格2实现子代理（成长、天气），装饰协调者直接实现，无嵌套或额外审查；三组件CSS、规范模型、父级setter/真实完成规则及既有预算不改，无新进度/schema/存储/网络/scene资源/路由。本机无 `ego-browser`，Ego/浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿与两条受保护TODO不动。所有仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第三十六块 Nest（2026-12-13，本地验收进行中）
 - [x] 猫互动十六期：所选互动卡既有原生details标题补明展开只读、不请求互动；请求、场景接受与真实revision完成边界不变。
 - [x] 节日十四期：原应用清单summary区分有效预演可确认/当前无可确认预演；仍需可信独立二次点击及原setter。
