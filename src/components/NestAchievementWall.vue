@@ -93,6 +93,16 @@ const badgePlates = {
   },
 } satisfies Record<keyof typeof icons, { number: string; caption: string; engraving: string }>
 
+// Six fixed die-cut outlines; each visual frame remains catalog-specific.
+const badgeFrames = {
+  'first-pet': 'M32 2C48 2 60 14 60 30S48 58 32 58 4 46 4 30 16 2 32 2Z',
+  'room-explorer': 'M5 57V24L32 2l27 22v33H5Z',
+  'memory-winner': 'M12 3h40l9 27-9 27H12L3 30Z',
+  'first-photo': 'M8 3h48v54H8Z M3 12v36m58-36v36',
+  'object-collector': 'M32 1 61 16v28L32 59 3 44V16Z',
+  'visit-trifecta': 'M32 1 42 7l12 1 3 12 6 10-6 10-3 12-12 1-10 6-10-6-12-1-3-12-6-10 6-10L10 8l12-1Z',
+} satisfies Record<keyof typeof icons, string>
+
 function labelForCategory(category: VisitorAchievementCategory): string {
   return category === 'objects' ? '物件互动' : '游戏与拍照'
 }
@@ -163,6 +173,7 @@ onBeforeUnmount(() => {
             </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[badge.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-frame" :d="badgeFrames[badge.id]" fill="none" stroke="currentColor" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
               <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
               <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
@@ -205,6 +216,7 @@ onBeforeUnmount(() => {
             </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[goal.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-frame" :d="badgeFrames[goal.id]" fill="none" stroke="currentColor" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
               <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
               <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
@@ -273,6 +285,9 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .badge-heading { display: grid; justify-items: center; gap: 8px; padding-bottom: 14px; text-align: center; }
 .badge-heading .badge-emblem { display: block; width: 72px; height: 84px; max-width: 100%; color: #fff; overflow: visible; }
 .badge .badge-emblem { filter: drop-shadow(0 3px 4px #00000030); }
+.badge-frame { stroke-width: 1.5; stroke-linejoin: round; }
+.goal .badge-frame { stroke-dasharray: 2 3; }
+.badge-emblem .badge-ring { opacity: .3; }
 .badge-ring { stroke-width: 1.5; }
 .badge-inset { stroke-width: 0.75; opacity: 0.5; }
 .badge .badge-ring { fill: #ffffff0d; }

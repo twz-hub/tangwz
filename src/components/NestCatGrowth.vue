@@ -34,6 +34,11 @@ const nextStageSummary = computed(() => {
   const remaining = missingConditions.map(condition => condition.label).join('、')
   return `下一阶段：${stage.title} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 还可体验：${remaining}${props.active ? '' : '（恢复场景后可继续）'}`
 })
+const experienceArt = {
+  pet: 'M6 17 7 9l5 3 5-3 1 8q0 7-6 7t-6-7M9 17h1m4 0h1m-4 3h2',
+  play: 'M22 14a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7 10q8-1 12 9M6 15q6-1 10 6M12 6q6 4 9 10M19 21q7 6 9-1',
+  feed: 'M4 17h24l-3 8H7ZM9 11q-3-3 0-6m7 6q-3-3 0-6m7 6q-3-3 0-6',
+} as const
 const latestMilestone = computed(() => [...milestones.value].reverse().find(item => item.unlocked) ?? null)
 const current = computed(() => latestMilestone.value?.title ?? '慢慢认识')
 const growthFeedback = computed(() => {
@@ -69,6 +74,12 @@ const growthFeedback = computed(() => {
       <span class="feedback-copy"><strong>{{ growthFeedback.title }}</strong><span>{{ growthFeedback.message }}</span></span>
       <span class="feedback-next" aria-hidden="true">{{ growthFeedback.stage === 'hello' ? '01' : growthFeedback.stage === 'playmate' ? '02' : growthFeedback.stage === 'companion' ? '03' : '✓' }}</span>
     </section>
+    <div class="experience-stamps" aria-label="本次相处印记">
+      <div v-for="condition in summary.conditions" :key="condition.id" class="experience-stamp" :class="{ 'is-experienced': condition.completed }" :data-experience-stamp="condition.id" :data-experienced="condition.completed">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path :d="experienceArt[condition.id]" /></svg>
+        <strong>{{ condition.label }}</strong><span>{{ condition.completed ? '本次已体验' : '还可体验' }}</span>
+      </div>
+    </div>
     <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <ol class="stage-rail" aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
@@ -152,6 +163,15 @@ p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
 .growth-feedback--complete .feedback-mark { border-style: double; border-width: 3px; box-sizing: border-box; }
 @media (max-width: 390px) { .growth-feedback { grid-template-columns: 32px minmax(0, 1fr); gap: 8px; padding: 10px; } .feedback-mark { width: 30px; height: 30px; } .feedback-next { display: none; } }
 @media (forced-colors: active) { .growth-feedback { background: none; box-shadow: none; border-color: currentColor; } .growth-feedback::before { border-color: currentColor; } .feedback-mark { border-color: currentColor; } }
+.experience-stamps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.experience-stamp { display: grid; justify-items: center; gap: 3px; min-width: 0; padding: 8px 3px; border: 1px dashed rgb(255 255 255 / 28%); border-radius: 22px 22px 6px 6px; color: #e4e7ec; text-align: center; }
+.experience-stamp svg { width: 32px; height: 32px; stroke-width: 1.4; }
+.experience-stamp strong { font-size: 11px; font-weight: 600; }
+.experience-stamp span { font-size: 10px; }
+.experience-stamp.is-experienced { border-style: solid; border-color: rgb(255 255 255 / 60%); background: linear-gradient(160deg, rgb(255 255 255 / 16%), transparent); box-shadow: inset 0 0 0 3px rgb(255 255 255 / 5%); color: #fff; }
+.experience-stamp.is-experienced strong { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 390px) { .experience-stamps { gap: 4px; } }
+@media (forced-colors: active) { .experience-stamp { border-color: currentColor; } .experience-stamp.is-experienced { background: none; box-shadow: none; border-width: 2px; } }
 .visit-summary { margin-top: 10px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px; }
 h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .summary-list { display: grid; gap: 2px; margin: 5px 0 0; padding-inline-start: 17px; }

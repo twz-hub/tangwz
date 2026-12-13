@@ -100,6 +100,9 @@ export function createRoomFestivals(): RoomFestivals {
       stem([-0.014, -0.259], [0.098, -0.137], 0.01, -0.018, accent)
       blossom(-0.108, -0.075, 0.34)
       blossom(0.098, -0.137, 0.3)
+      // Inlaid midribs sit on the two convex leaves, not on a backing plate.
+      stem([-0.121, -0.14], [-0.025, -0.2], 0.004, 0.019, center)
+      stem([0, -0.26], [0.088, -0.206], 0.004, 0.019, center)
     } else {
       // Three crossed arms form six rays; paired swept branches make each ray
       // read as a crisp snow crystal rather than a plain asterisk.
@@ -124,6 +127,9 @@ export function createRoomFestivals(): RoomFestivals {
           0.009, 0.018, center,
         )
         mesh(bead, center, [-Math.sin(angle) * 0.185, Math.cos(angle) * 0.185, 0.008], [0.018, 0.025, 0.01], angle)
+        // A second tier of inset crystals bridges collar and fork, preserving
+        // the open gaps and the sixfold silhouette of the existing wall motif.
+        mesh(vein, accent, [-Math.sin(angle) * 0.103, Math.cos(angle) * 0.103, 0.024], [0.035, 0.018, 0.006], angle)
       }
       mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
     }

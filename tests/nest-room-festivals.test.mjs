@@ -312,6 +312,37 @@ test('winter collar and six pointed facets preserve rotational symmetry and open
   resources.dispose()
 })
 
+test('leaf midribs and six inner ice crystals have real raised colored geometry without a new draw', () => {
+  const decor = createRoomFestivals()
+  for (const [theme, color, targets] of [
+    [0, 0xffd477, [[-0.025, -0.2, 0.019], [0.088, -0.206, 0.019]]],
+    [1, 0xa0dafa, Array.from({ length: 6 }, (_, ray) => {
+      const angle = ray * Math.PI / 3
+      return [-Math.sin(angle) * 0.103, Math.cos(angle) * 0.103, 0.024]
+    })],
+  ]) {
+    const group = decor.group.children[theme]
+    assert.equal(group.children.length, 1)
+    const geometry = group.children[0].geometry
+    const positions = geometry.getAttribute('position'), colors = geometry.getAttribute('color')
+    const expectedColor = new THREE.Color(color)
+    for (const target of targets) {
+      const center = new THREE.Vector3(...target)
+      const close = Array.from({ length: positions.count }, (_, index) => index).filter(index =>
+        new THREE.Vector3().fromBufferAttribute(positions, index).distanceTo(center) < (theme === 0 ? 0.045 : 0.035) &&
+        Math.abs(colors.getX(index) - expectedColor.r) < 1e-6 &&
+        Math.abs(colors.getY(index) - expectedColor.g) < 1e-6 &&
+        Math.abs(colors.getZ(index) - expectedColor.b) < 1e-6)
+      assert.ok(close.length >= 4, `raised detail near ${target}`)
+      assert.ok(close.some(index => positions.getZ(index) > (theme === 0 ? 0.012 : 0.023)), 'detail projects in front of the motif')
+    }
+  }
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 })
+  resources.dispose()
+})
+
 test('enriched motifs stay deterministic, nondegenerate and within bounded geometry buffers', t => {
   const first = createRoomFestivals()
   const second = createRoomFestivals()
@@ -364,7 +395,7 @@ test('construction shapes and baked clones are disposed once while hidden merged
   }
   const decor = createRoomFestivals()
   const live = decor.group.children.flatMap(theme => [theme.children[0].geometry, theme.children[0].material])
-  assert.equal(disposed.size, 74, '60 baked pieces, eight construction geometries and six source materials are released at construction')
+  assert.equal(disposed.size, 82, '68 baked pieces, eight construction geometries and six source materials are released at construction')
   assert.ok([...disposed.values()].every(count => count === 1), 'no shared construction shape is disposed more than once')
   assert.ok(live.every(resource => !disposed.has(resource)), 'returned hidden resources have not been prematurely disposed')
   const temporary = new Set(disposed.keys())

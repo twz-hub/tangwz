@@ -316,12 +316,16 @@ test('wall medallions keep six fixed glyphs, decorative rings and honest earned 
         assert.equal(emblem.props.fill, 'currentColor')
         assert.equal(emblem.props.onClick, undefined)
         const paths = wall.findAll('path', emblem)
-        assert.equal(paths.length, 2)
+        assert.equal(paths.length, 3)
         assert.equal(paths[0].props.class, 'badge-glyph')
         assert.equal(paths[0].props.transform, 'translate(17 15) scale(1.25)')
-        assert.equal(paths[1].props.class, 'badge-ribbon')
+        assert.equal(paths[1].props.class, 'badge-frame')
+        assert.ok(paths[1].props.d.length > 20)
         assert.equal(paths[1].props.fill, 'none')
         assert.equal(paths[1].props.stroke, 'currentColor')
+        assert.equal(paths[2].props.class, 'badge-ribbon')
+        assert.equal(paths[2].props.fill, 'none')
+        assert.equal(paths[2].props.stroke, 'currentColor')
         const circles = wall.findAll('circle', emblem)
         assert.deepEqual(circles.map(node => node.props.class), ['badge-ring', 'badge-inset'])
         assert.deepEqual(circles.map(node => Number(node.props.r)), [27, 23])
@@ -335,6 +339,35 @@ test('wall medallions keep six fixed glyphs, decorative rings and honest earned 
     }
   }
   assert.equal(new Set(glyphs.values()).size, 6)
+  assert.deepEqual(forbiddenCalls, [])
+})
+
+test('six die-cut frames keep their identity through both views, sorting and category changes', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  const frames = new Map()
+  for (const [view, state] of [['待完成建议', empty()], ['已获得', all()], ['待完成建议', empty()]]) {
+    wall.state.value = state
+    await vue.nextTick()
+    wall.click(view)
+    await vue.nextTick()
+    for (const category of [view === '已获得' ? '全部已获得' : '全部建议', '物件互动', '游戏与拍照']) {
+      wall.click(category)
+      await vue.nextTick()
+      for (const card of wall.findAll('li')) {
+        const title = wall.text(wall.findAll('h3', card)[0])
+        const frame = wall.findAll('path', card).find(node => node.props.class === 'badge-frame')
+        assert.ok(frame)
+        assert.equal(frame.props.fill, 'none')
+        assert.equal(frame.props.stroke, 'currentColor')
+        assert.equal(frame.parent.props['aria-hidden'], 'true')
+        if (frames.has(title)) assert.equal(frame.props.d, frames.get(title))
+        else frames.set(title, frame.props.d)
+      }
+      assert.equal(wall.state.value, state)
+    }
+  }
+  assert.equal(new Set(frames.values()).size, 6)
   assert.deepEqual(forbiddenCalls, [])
 })
 

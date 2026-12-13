@@ -1578,6 +1578,48 @@ test('visit feedback card follows canonical milestones without inventing progres
   } finally { app.unmount() }
 })
 
+test('illustrated experience stamps follow all canonical conditions including out-of-order care and resets', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const art = new Map()
+  app.mount(root)
+  try {
+    const states = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+      care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+    for (const state of [...states, null, { ...fresh(), care: ['cat', 'cat'] }, fresh()]) {
+      const before = JSON.stringify(state)
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const stamps = all(root).filter(target => 'data-experience-stamp' in target.props)
+        const conditions = growth.catGrowthVisitSummary(state).conditions
+        assert.equal(stamps.length, 3)
+        stamps.forEach((stamp, index) => {
+          const condition = conditions[index]
+          assert.equal(stamp.props['data-experience-stamp'], condition.id)
+          assert.equal(stamp.props['data-experienced'], condition.completed)
+          assert.equal(stamp.props.class.includes('is-experienced'), condition.completed)
+          assert.equal(text(stamp), `${condition.label}${condition.completed ? '本次已体验' : '还可体验'}`)
+          const svg = stamp.children.find(target => target.type === 'svg')
+          assert.equal(svg.props['aria-hidden'], 'true')
+          assert.equal(svg.props.stroke, 'currentColor')
+          const path = svg.children[0].props.d
+          if (art.has(condition.id)) assert.equal(path, art.get(condition.id))
+          else art.set(condition.id, path)
+          assert.equal(all(stamp).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        })
+        assert.equal(JSON.stringify(state), before)
+        assert.ok(!app._instance.subTree.component.emitted)
+      }
+    }
+    assert.equal(new Set(art.values()).size, 3)
+  } finally { app.unmount() }
+})
+
 test('stage styles compile with a shrinkable single column, keyboard focus and no motion in reduced mode', () => {
   const style = descriptor.styles[0]
   assert.equal(style.scoped, true)
