@@ -1507,6 +1507,243 @@ test('accessible fixed content has no text input, completion claim, scene, persi
   assert.doesNotMatch(css, /infinite|animation-fill-mode|animation-play-state/)
 })
 
+const clueNode = (c, name) => c.all().find(node => Object.hasOwn(node.props, `data-cat-clue-${name}`))
+const clueAnswers = c => c.all().filter(node => Object.hasOwn(node.props, 'data-cat-clue-answer'))
+async function clueNext(c) {
+  clueNode(c, 'next').props.onClick(click(0))
+  await vue.nextTick()
+}
+async function clueGuess(c, action, ...events) {
+  clueAnswers(c).find(node => node.props['data-cat-clue-answer'] === action).props.onClick(events.length ? events[0] : click(0))
+  await vue.nextTick()
+}
+
+test('optional clue game starts collapsed and cycles all fixed riddles with wrong-answer retry and correct feedback', async t => {
+  const c = panel({ receipt: 'yarn' })
+  t.after(() => c.app.unmount())
+  const game = c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue-game'))
+  assert.equal(game.type, 'details')
+  assert.ok(!game.props.open)
+  assert.equal(clueAnswers(c).length, 0)
+  assert.equal(clueNode(c, 'next').text, '出一道题')
+  const clues = new Set()
+  for (let round = 0; round < 6; round++) {
+    await clueNext(c)
+    const expected = cards.CAT_INTERACTION_CARDS[round % 3].id
+    const clue = c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue'))
+    clues.add(clue.text)
+    assert.match(clue.text, new RegExp(`第 ${round % 3 + 1} / 3 题`))
+    assert.equal(clueAnswers(c).length, 3)
+    assert.ok(clueAnswers(c).every(node => node.props['aria-pressed'] === false && !node.props.disabled))
+    await clueGuess(c, cards.CAT_INTERACTION_CARDS[(round + 1) % 3].id)
+    assert.match(clueNode(c, 'feedback').text, /还不符合这条线索/)
+    assert.equal(clueAnswers(c).filter(node => node.props['aria-pressed']).length, 1)
+    await clueGuess(c, expected)
+    assert.match(clueNode(c, 'feedback').text, /猜对了/)
+    assert.match(clueNode(c, 'feedback').text, /不是场景响应，也不计互动进度/)
+    assert.ok(clueAnswers(c).every(node => node.props.disabled))
+    assert.equal(clueNode(c, 'next').text, '下一题，继续玩')
+    await clueGuess(c, cards.CAT_INTERACTION_CARDS[(round + 1) % 3].id)
+    assert.match(clueNode(c, 'feedback').text, /猜对了/, 'solved feedback cannot be overwritten')
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+    assert.equal(c.props.receipt, 'yarn')
+  }
+  assert.equal(clues.size, 3)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('clue game allows skipping and ending; stale round handlers cannot answer, skip or stop a fresh round', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const oldStart = clueNode(c, 'next').props.onClick
+  await clueNext(c)
+  const oldAnswer = clueAnswers(c)[0].props.onClick
+  const oldNext = clueNode(c, 'next').props.onClick
+  const oldStop = clueNode(c, 'stop').props.onClick
+  await clueNext(c)
+  for (const stale of [oldStart, oldAnswer, oldNext, oldStop]) stale(click())
+  await vue.nextTick()
+  assert.match(c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue')).text, /第 2 \/ 3 题/)
+  assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+  clueNode(c, 'stop').props.onClick(click())
+  await vue.nextTick()
+  assert.equal(clueAnswers(c).length, 0)
+  await clueNext(c)
+  assert.match(c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue')).text, /第 1 \/ 3 题/)
+  const feedback = clueNode(c, 'feedback')
+  for (const stale of [oldStart, oldAnswer, oldNext, oldStop]) stale(click())
+  await vue.nextTick()
+  assert.equal(clueNode(c, 'feedback').text, feedback.text)
+  assertCleared(c)
+  assert.deepEqual(c.events, [])
+})
+
+test('clue play stays independent of direct selection, preference suggestions, real receipts and trusted requests', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  await c.select(2)
+  await clueNext(c)
+  await clueGuess(c, 'pet')
+  assert.equal(c.choices()[2].props['aria-pressed'], true)
+  assert.equal(c.perform().text, '请求：开始玩毛线球')
+  c.props.receipt = 'pet'
+  await vue.nextTick()
+  assert.match(clueNode(c, 'feedback').text, /猜对了/)
+  const event = click()
+  c.perform().props.onClick(event)
+  await vue.nextTick()
+  assert.deepEqual(c.events, [['perform', event, 'yarn', 7, 12]])
+  await clueNext(c)
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'quiet').props.onClick(click())
+  await vue.nextTick()
+  c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-suggest')).props.onClick(click())
+  await vue.nextTick()
+  assert.equal(c.choices().length, 1)
+  assert.equal(c.choices()[0].props['aria-pressed'], true)
+  assert.equal(clueAnswers(c).length, 3, 'riddle answers are independent of the preference filter')
+  await clueGuess(c, 'wand')
+  assert.match(clueNode(c, 'feedback').text, /猜对了/)
+  assert.equal(c.choices()[0].props['aria-pressed'], true)
+  assert.equal(c.events.length, 1)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('all clue controls require trusted clicks and live visibility, including keyboard-style activation', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const invalid = [undefined, null, new Event('click'), new TestMouseEvent(),
+    new TestMouseEvent('pointerdown', { trusted: true }), { type: 'click', isTrusted: true }]
+  for (const event of invalid) clueNode(c, 'next').props.onClick(event)
+  await vue.nextTick()
+  assert.equal(clueAnswers(c).length, 0)
+  await clueNext(c)
+  for (const event of invalid) {
+    clueNode(c, 'next').props.onClick(event)
+    clueNode(c, 'stop').props.onClick(event)
+    await clueGuess(c, 'pet', event)
+  }
+  assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+  c.document.hidden = true // Before visibilitychange, every game control reads live document visibility.
+  clueNode(c, 'next').props.onClick(click())
+  clueNode(c, 'stop').props.onClick(click())
+  await clueGuess(c, 'pet')
+  assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+  c.document.hidden = false
+  await clueGuess(c, 'pet')
+  assert.match(clueNode(c, 'feedback').text, /猜对了/)
+  assert.deepEqual(c.events, [])
+})
+
+test('clue state clears on disable, hiding, scene or session changes and never replays detached handlers', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden', 'sessionToken', 'sceneGeneration']) {
+    const c = panel()
+    t.after(() => c.app.unmount())
+    await clueNext(c)
+    await clueGuess(c, 'wand')
+    const stale = [clueNode(c, 'next').props.onClick, clueNode(c, 'stop').props.onClick, clueAnswers(c)[0].props.onClick]
+    if (transition === 'documentHidden') await c.visibility(true)
+    else {
+      c.props[transition] = transition === 'disabled' ? true : transition === 'visible' ? false : c.props[transition] + 1
+      await vue.nextTick()
+    }
+    for (const handler of stale) handler(click())
+    if (transition === 'documentHidden') await c.visibility(false)
+    else if (transition === 'disabled' || transition === 'visible') {
+      c.props[transition] = transition === 'visible'
+      await vue.nextTick()
+    }
+    for (const handler of stale) handler(click())
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0)
+    assert.equal(clueNode(c, 'feedback'), undefined)
+    await clueNext(c)
+    for (const handler of stale) handler(click())
+    await vue.nextTick()
+    assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+    assert.match(c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue')).text, /第 1 \/ 3 题/)
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('IME clears clue rounds, blocks play and preserves direct selection; composition recovery never resumes play', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select(2)
+  for (const recover of ['onCompositionend', 'onFocusout']) {
+    await clueNext(c)
+    const oldAnswer = clueAnswers(c)[0].props.onClick
+    const oldNext = clueNode(c, 'next').props.onClick
+    c.section().props.onCompositionstart(keyEvent(''))
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0)
+    assert.equal(clueNode(c, 'next').props.disabled, true)
+    clueNode(c, 'next').props.onClick(click())
+    oldAnswer(click())
+    oldNext(click())
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0)
+    assert.equal(c.choices()[2].props['aria-pressed'], true)
+    c.section().props[recover](keyEvent(''))
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0)
+    await clueNext(c)
+    oldAnswer(click())
+    oldNext(click())
+    await vue.nextTick()
+    assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+  }
+  assert.deepEqual(c.events, [])
+})
+
+test('closing clue disclosure clears game without selection side effects; unmount removes all game state', async () => {
+  const c = panel()
+  try {
+    await c.select(1)
+    await clueNext(c)
+    const game = c.all().find(node => Object.hasOwn(node.props, 'data-cat-clue-game'))
+    const oldAnswer = clueAnswers(c)[0].props.onClick
+    game.props.onToggle({ currentTarget: { open: false } })
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0)
+    assert.equal(c.choices()[1].props['aria-pressed'], true)
+    game.props.onToggle({ currentTarget: { open: true } })
+    await vue.nextTick()
+    assert.equal(clueAnswers(c).length, 0, 'opening is not starting')
+    await clueNext(c)
+    oldAnswer(click())
+    await vue.nextTick()
+    assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+    const handlers = [clueNode(c, 'next').props.onClick, clueNode(c, 'stop').props.onClick, clueAnswers(c)[0].props.onClick]
+    c.app.unmount()
+    for (const handler of handlers) handler(click())
+    await vue.nextTick()
+    assert.equal(c.listeners.size, 0)
+    assert.equal(clueAnswers(c).length, 0)
+    assert.deepEqual(c.events, [])
+    assert.deepEqual(c.sideEffectCalls, [])
+  } finally { c.app.unmount() }
+})
+
+test('clue question, answer group and feedback have unique accessible associations without new inputs or continuous animation', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await clueNext(c)
+  const group = c.all().find(node => node.props['aria-label'] === '猜哪张互动卡')
+  for (const id of group.props['aria-describedby'].split(' ')) {
+    assert.equal(c.all().filter(node => node.props.id === id).length, 1)
+  }
+  const feedback = clueNode(c, 'feedback')
+  assert.equal(feedback.props.role, 'status')
+  assert.equal(feedback.props['aria-live'], 'polite')
+  assert.equal(feedback.props['aria-atomic'], 'true')
+  assert.ok(clueAnswers(c).every(node => node.props.type === 'button'))
+  assert.equal(c.all().filter(node => ['input', 'textarea', 'form', 'progress', 'dialog'].includes(node.type)).length, 0)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
 test('three gesture illustrations animate selection only, not pre-existing or changed receipts', async t => {
   const c = panel({ receipt: 'pet' })
   t.after(() => c.app.unmount())

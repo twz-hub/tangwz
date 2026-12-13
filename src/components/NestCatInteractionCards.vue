@@ -21,6 +21,23 @@ const gestureArt: Record<CatInteractionAction, string> = {
   wand: 'M4 23 14 9M14 9l2-5 4-2M14 9l5 1 4-3M14 9l1 5 5 1M9 5l1-2M3 11l2-1',
   yarn: 'M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM4 7q8-1 13 9M3 11q7-1 12 7M10 3q7 4 9 10M15 18c0 6 9 6 9 1q0-3-2-2',
 }
+// Fixed authored riddles are a panel-only game, never a scene response.
+const riddles = [
+  { answer: 'pet', clue: '不用玩具，只用手掌轻轻靠近，适合安静陪伴。' },
+  { answer: 'wand', clue: '细杆带着小玩具移动，让目光追随它的方向。' },
+  { answer: 'yarn', clue: '圆圆一团绕着线，沿地面滚一滚。' },
+] as const
+const riddle = ref<number | null>(null)
+const guessAnswer = ref<CatInteractionAction | null>(null)
+const riddleRevision = ref(0)
+const guessCorrect = computed(() => riddle.value !== null && guessAnswer.value === riddles[riddle.value]?.answer)
+const guessFeedback = computed(() => {
+  if (!guessAnswer.value || riddle.value === null) return '选一个答案试试；答错可以重试，也可以随时换题。'
+  const label = CAT_INTERACTION_CARDS.find(card => card.id === guessAnswer.value)!.label
+  return guessCorrect.value
+    ? `猜对了，是「${label}」！可以换题继续玩。这只是线索答案，不是场景响应，也不计互动进度。`
+    : `你试了「${label}」，还不符合这条线索。再看一看，换个答案试试。`
+})
 const goal = ref<CatInteractionGoal>('all')
 const choices = computed(() => getCatInteractionChoices(goal.value))
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
@@ -64,8 +81,36 @@ function clearSelection(): void {
   composing.value = false
 }
 
+function resetRiddle(): void {
+  riddleRevision.value++
+  riddle.value = null
+  guessAnswer.value = null
+}
+
+// Capture the rendered round so detached controls cannot answer or advance a new one.
+function riddleHandler(command: 'next' | 'stop' | CatInteractionAction): (event: MouseEvent) => void {
+  const revision = riddleRevision.value
+  return event => {
+    if (revision !== riddleRevision.value || !acceptsClick(event)) return
+    if (command === 'stop') {
+      resetRiddle()
+    } else if (command === 'next') {
+      riddle.value = riddle.value === null ? 0 : (riddle.value + 1) % riddles.length
+      guessAnswer.value = null
+      riddleRevision.value++
+    } else if (riddle.value !== null && !guessCorrect.value && isCatInteractionAction(command)) {
+      guessAnswer.value = command
+    }
+  }
+}
+
+function riddleDisclosure(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) resetRiddle()
+}
+
 function resetChoices(): void {
   clearSelection()
+  resetRiddle()
   goal.value = 'all'
 }
 
@@ -129,6 +174,7 @@ watch(() => [props.disabled, props.visible], () => {
   if (props.disabled || !props.visible) resetChoices()
 }, { flush: 'sync' })
 watch(() => [props.sessionToken, props.sceneGeneration], resetChoices, { flush: 'sync' })
+watch(composing, value => { if (value) resetRiddle() }, { flush: 'sync' })
 
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -136,7 +182,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   active = false
-  clearSelection()
+  resetChoices()
   document.removeEventListener('visibilitychange', visibilityChanged)
 })
 </script>
@@ -163,6 +209,23 @@ onBeforeUnmount(() => {
           </details>
         </li>
       </ol>
+    </details>
+    <details class="request-guide clue-game" data-cat-clue-game @toggle="riddleDisclosure">
+      <summary>可选小游戏 · 线索猜卡</summary>
+      <p :id="`${id}-clue-note`" class="note">固定创作线索，只在本面板猜卡，不判断猫的心情；试答和换题不会选卡、请求互动或记进度。也可以跳过，直接选卡。</p>
+      <div v-if="riddle !== null" :key="riddleRevision" class="clue-round">
+        <p :id="`${id}-clue`" class="description" data-cat-clue>第 {{ riddle + 1 }} / {{ riddles.length }} 题 · {{ riddles[riddle]?.clue }}</p>
+        <div class="actions" role="group" aria-label="猜哪张互动卡" :aria-describedby="`${id}-clue ${id}-clue-note`">
+          <button v-for="card in CAT_INTERACTION_CARDS" :key="card.id" type="button" :data-cat-clue-answer="card.id"
+            :aria-pressed="guessAnswer === card.id" :disabled="disabled || composing || guessCorrect"
+            :onClick="riddleHandler(card.id)">猜「{{ card.label }}」</button>
+        </div>
+        <p class="note" data-cat-clue-feedback role="status" aria-live="polite" aria-atomic="true">{{ guessFeedback }}</p>
+      </div>
+      <div class="actions">
+        <button type="button" data-cat-clue-next :disabled="disabled || composing" :onClick="riddleHandler('next')">{{ riddle === null ? '出一道题' : guessCorrect ? '下一题，继续玩' : '换一道题' }}</button>
+        <button v-if="riddle !== null" type="button" data-cat-clue-stop :disabled="disabled || composing" :onClick="riddleHandler('stop')">结束猜卡</button>
+      </div>
     </details>
     <div class="actions" role="group" aria-label="这次想怎样陪伴" :aria-describedby="`${id}-goal-note`">
       <button v-for="item in CAT_INTERACTION_GOALS" :key="item.id" type="button" :data-cat-interaction-goal="item.id"
