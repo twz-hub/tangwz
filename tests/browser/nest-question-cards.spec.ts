@@ -2,6 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import type { JournalAuthor, JournalEntry, JournalInput } from '../../src/lib/nest-journal'
 
+// Explicit failure screenshots remain enabled; avoid continuous WebGL encoding.
+test.use({ trace: { mode: 'retain-on-failure', screenshots: false } })
+
 const tokens: Record<JournalAuthor, string> = { tangwz: 'fixture-answer-one', lixq: 'fixture-answer-two' }
 const prompt = '今年最想一起去哪里？'
 const firstDraft = '合成草稿甲：一起去西湖。'

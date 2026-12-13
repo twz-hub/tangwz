@@ -15,11 +15,16 @@ export {
   PERFORMANCE_PRESETS,
   createPerformanceMonitor,
   detectDeviceCapabilities,
+  getRenderBudget,
+  getRenderPixelRatio,
+  MAX_MONITOR_SAMPLES,
   selectPreset,
 } from './device-detection.ts'
-export type { PerformanceMonitor } from './device-detection.ts'
+export type { PerformanceMonitor, RenderBudget } from './device-detection.ts'
 
 export { TrackedResources } from './resource-manager.ts'
+export { shouldHandleActionMenuNavigation } from './accessibility-policy.ts'
+export type { KeyboardTargetLike } from './accessibility-policy.ts'
 
 export type {
   CatBehavior,

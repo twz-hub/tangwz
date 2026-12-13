@@ -8,18 +8,43 @@ import * as vue from 'vue'
 import * as objectContent from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
+import * as visitorReaction from '../src/nest/visitor-reaction.ts'
+import * as growth from '../src/nest/room-growth.ts'
+import * as accessibility from '../src/nest/accessibility-policy.ts'
+import * as achievements from '../src/nest/visitor-achievements.ts'
+import * as bubbles from '../src/nest/voice-bubbles.ts'
+import * as rankings from '../src/nest/visitor-leaderboard.ts'
+import { createCatGrowthVisit } from '../src/nest/cat-growth.ts'
+import * as catCollection from '../src/nest/cat-collection.ts'
+import * as catStatus from '../src/nest/cat-status.ts'
+import { createVisitorBoard } from '../src/nest/visitor-board.ts'
+import * as visitorActivity from '../src/nest/visitor-activity.ts'
+import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
+import * as planner from '../src/nest/decoration-planner.ts'
+import * as furniture from '../src/nest/furniture-editor.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {} } = {}) {
+function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
   const module = { exports: {} }
   const writes = []
   const loads = []
   const frames = []
+  const document = { hidden: documentHidden }
+  let now = 10000
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    '@/nest/cat-growth': { createCatGrowthVisit },
+    '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/nest/visitor-greetings': { isVisitorGreetingMood: value => ['calm', 'curious', 'affectionate', 'playful'].includes(value) },
+    '@/nest/cat-collection': catCollection,
+    '@/nest/visitor-board': { createVisitorBoard },
+    '@/nest/visitor-activity': visitorActivity,
+    '@/nest/offline-weather-preview': weatherPreview,
+    '@/nest/decoration-planner': planner,
+    '@/nest/furniture-editor': furniture,
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/nest/build-cat': catModule, '@/nest/enhanced-scene': enhancedModule,
@@ -27,26 +52,51 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/content/nest-objects': objectContent,
     '@/content/nest-station': station,
     '@/components/NestStation.vue': { default: {} },
+    '@/components/NestCatDiaryLane13.vue': { default: {} },
+    '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestDecorationPlanner.vue': { default: {} },
+    '@/components/NestWeatherPreview.vue': { default: {} },
+    '@/components/NestVisitorNote.vue': { default: {} },
+    '@/components/NestVisitorGreetings.vue': { default: {} },
+    '@/components/NestCatInteractionCards.vue': { default: {} },
+    '@/components/NestDecorationShop.vue': { default: {} },
+    '@/components/NestAchievementWall.vue': { default: {} },
+    '@/components/NestCatStatus.vue': { default: {} },
+    '@/nest/cat-status': catStatus,
+    '@/components/NestRoomGrowth.vue': { default: {} },
+    '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
+    '@/nest/visitor-reaction': visitorReaction,
+    '@/nest/room-growth': growth,
+    '@/nest/accessibility-policy': accessibility,
+    '@/nest/visitor-achievements': achievements,
+    '@/nest/voice-bubbles': bubbles,
+    '@/nest/visitor-leaderboard': rankings,
     '@/lib/nest-object-discoveries': discoveries,
-    '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
+    '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
+    '@/components/NestPhotoMode.vue': { default: {} },
+    '@/components/NestVisitorWall.vue': { default: {} },
+    '@/components/NestVisitorPhotos.vue': { default: {} },
+    '@/components/NestCatGames.vue': { default: {} },
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
+    document, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
+    cancelAnimationFrame() {},
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
   })
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
   const captures = []
-  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop') }
+  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {} }
   state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
   state.joystickRef.value = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 104, height: 104 }) }
   function down(pointerId, clientX, clientY, isPrimary = true) {
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames }
+  return { state, moves, captures, down, writes, loads, frames, document, advance: ms => { now += ms } }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -76,12 +126,78 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && id !== '@/nest/bookshelf-catalog'),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/cat-status'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
+  assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
+  assert.equal(state.audioMounted.value, false)
   assert.deepEqual(calls, ['stop', 'dispose', 'construct', ['resize', 640, 480], 'start'])
   assert.equal(state.ready.value, false)
   frames[0]()
   assert.equal(state.ready.value, true)
+})
+
+test('scene replacement retains chosen room light mode across synchronous constructor state', async () => {
+  let onState
+  const calls = []
+  const { state } = view({ enhancedModule: { EnhancedNestScene: class {
+    constructor(canvas, reduced, builder, callback) {
+      onState = callback
+      callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+    }
+    setRoomTimeMode(mode) { calls.push(mode); onState({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: mode }) }
+    resize() {}
+    start() {}
+  } } })
+  state.canvasRef.value = {}
+  state.scene = null
+  state.roomTimeMode.value = 'night'
+  await state.initialize()
+  assert.deepEqual(calls, ['night'])
+  assert.equal(state.roomTimeMode.value, 'night')
+  onState({ phase: 'inside', mode: 'overview', bookOpen: false, roomTimeMode: 'day' })
+  assert.equal(state.roomTimeMode.value, 'day', 'scene mode callbacks update the controls')
+})
+
+test('scene replacement restores the visit-local indoor light detail toggle after synchronous state defaults', async () => {
+  let onState
+  const calls = []
+  const { state } = view({ enhancedModule: { EnhancedNestScene: class {
+    constructor(canvas, reduced, builder, callback) {
+      onState = callback
+      callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+    }
+    setRoomLightDetail(enabled) { calls.push(enabled) }
+    resize() {}
+    start() {}
+  } } })
+  state.canvasRef.value = {}
+  state.state.value = { ...state.state.value, phase: 'inside', mode: 'walk' }
+  state.settledInside.value = true
+  state.ready.value = true
+  state.actionsOpen.value = true
+  state.scene = { dispose() {}, stopMoving() {}, setRoomLightDetail(enabled) { calls.push(enabled) } }
+  state.toggleRoomLightDetail()
+  assert.equal(state.roomLightDetailEnabled.value, true)
+  await state.initialize()
+  assert.deepEqual(calls, [true, true])
+  assert.equal(state.roomLightDetailEnabled.value, true)
+  onState({ phase: 'inside', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
+  assert.equal(state.roomLightDetailEnabled.value, true)
+})
+
+test('a hidden completed interaction revision is consumed and cannot replay when visible', () => {
+  const { state, writes, document } = view()
+  state.state.value = { ...state.state.value, phase: 'inside', bookOpen: false }
+  state.settledInside.value = true
+  const care = state.catGrowthVisit.beginScene()
+  document.hidden = true
+  state.recordInteraction({ kind: 'cat', revision: 1 }, care)
+  assert.equal(state.achievements.value.interactions.length, 0)
+  assert.deepEqual(writes, [])
+  document.hidden = false
+  state.recordInteraction({ kind: 'cat', revision: 1 }, care)
+  assert.equal(state.achievements.value.interactions.length, 0)
+  assert.deepEqual(writes, [])
 })
 
 test('unmounting while deferred scene modules load does not construct or start a scene', async () => {
@@ -126,24 +242,27 @@ test('an unowned joystick still accepts a nonprimary touch while another finger 
 
 test('only completed object interactions record discoveries once across repeated state emissions', () => {
   const { state, writes } = view()
-  state.recordInteraction(undefined)
-  state.recordInteraction({ kind: 'lamp', revision: 1 })
-  assert.equal(writes.length, 0)
-  state.recordInteraction({ kind: 'tea', revision: 2 })
-  state.recordInteraction({ kind: 'tea', revision: 2 })
-  state.recordInteraction({ kind: 'tea', revision: 3 })
+  const care = state.catGrowthVisit.beginScene()
+  state.recordInteraction(undefined, care)
+  state.recordInteraction({ kind: 'lamp', revision: 1 }, care)
+  assert.deepEqual(writes.map(([key]) => key), [growth.ROOM_GROWTH_KEY])
+  state.recordInteraction({ kind: 'tea', revision: 2 }, care)
+  state.recordInteraction({ kind: 'tea', revision: 2 }, care)
+  state.recordInteraction({ kind: 'tea', revision: 3 }, care)
   assert.deepEqual([...state.discoveredObjects.value], ['tea'])
-  assert.equal(writes.length, 1)
-  state.recordInteraction({ kind: 'cat', revision: 4 })
+  assert.equal(writes.filter(([key]) => key === discoveries.OBJECT_DISCOVERIES_KEY).length, 1)
+  state.recordInteraction({ kind: 'cat', revision: 4 }, care)
   assert.deepEqual([...state.discoveredObjects.value], ['tea', 'cat'])
   assert.equal(state.latestObject.value.id, 'cat')
-  assert.deepEqual(writes.map(([key]) => key), [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
+  assert.deepEqual(writes.filter(([key]) => key !== growth.ROOM_GROWTH_KEY && key !== achievements.VISITOR_ACHIEVEMENTS_KEY).map(([key]) => key),
+    [discoveries.OBJECT_DISCOVERIES_KEY, station.CAT_NOTES_KEY, discoveries.OBJECT_DISCOVERIES_KEY])
 })
 
 test('cat booklet records only completed pet, feed and play, including feed without atlas entry', () => {
   const { state, writes } = view({ storageFails: true })
+  const care = state.catGrowthVisit.beginScene()
   for (const [revision, kind] of [[1, 'cat'], [2, 'feed'], [2, 'feed'], [3, 'yarn'], [4, 'cat'], [5, 'book']]) {
-    state.recordInteraction({ kind, revision })
+    state.recordInteraction({ kind, revision }, care)
   }
   assert.equal(writes.filter(([key]) => key === station.CAT_NOTES_KEY).length, 4)
   assert.deepEqual(Array.from(state.catNotes.value, x => x.kind), ['cat', 'yarn', 'feed'])
@@ -172,7 +291,7 @@ test('station pauses the previously running scene, blocks competing atlas and mo
 
 test('denied discovery storage keeps discoveries available during the current visit', () => {
   const { state } = view({ storageFails: true })
-  state.recordInteraction({ kind: 'fire', revision: 1 })
+  state.recordInteraction({ kind: 'fire', revision: 1 }, state.catGrowthVisit.beginScene())
   assert.equal(state.discoveriesStored.value, false)
   assert.deepEqual([...state.discoveredObjects.value], ['fire'])
 })
@@ -237,4 +356,340 @@ test('opening a book while the atlas loads cannot create overlapping modal locks
   state.state.value.bookOpen = true
   await pending
   assert.equal(state.atlasOpen.value, false)
+})
+
+test('visitor dialog keeps rendering alive, sends only mood, throttles across reopen, and restores the surviving trigger', async () => {
+  const { state, writes, advance } = view()
+  const calls = []
+  state.ready.value = true
+  state.settledInside.value = true
+  state.hotspotsEnabled.value = true
+  state.scene = { stopMoving: () => calls.push('stopMoving'), pointerCancel: () => calls.push('cancel'),
+    stop: () => assert.fail('visitor dialog must keep scene running'), reactToVisitor: (...args) => { calls.push(args); return true } }
+  state.actionsButton.value = { focus: () => calls.push('focus') }
+  state.openVisitorNote()
+  assert.equal(state.visitorOpen.value, true)
+  assert.equal(state.hotspotsAvailable.value, false)
+  assert.equal(state.reactToVisitor('affectionate'), 'accepted')
+  assert.deepEqual(calls.at(-1), ['affectionate'])
+  assert.equal(state.reactToVisitor('playful'), 'cooldown')
+  await state.closeVisitorNote()
+  assert.equal(calls.at(-1), 'focus')
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('curious'), 'cooldown', 'closing cannot bypass visit-local limit')
+  advance(5000)
+  assert.equal(state.reactToVisitor('curious'), 'accepted')
+  assert.deepEqual(calls.at(-1), ['curious'])
+  assert.deepEqual(writes, [], 'visitor reactions do not create cat notes or discovery persistence')
+})
+
+test('visitor rejection, visibility and private reading conflicts never claim success or invoke scene reactions', async () => {
+  const { state, document } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  let calls = 0
+  state.scene = { stopMoving() {}, pointerCancel() {}, reactToVisitor() { calls++; return false } }
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('calm'), 'unavailable')
+  assert.equal(calls, 1)
+  for (const flag of ['bookOpen', 'shelfSwitching', 'stationOpen', 'atlasOpen', 'atlasLoading', 'disposed']) {
+    if (flag === 'bookOpen') state.state.value.bookOpen = true
+    else if (flag === 'disposed') state.disposed = true
+    else state[flag].value = true
+    assert.equal(state.reactToVisitor('calm'), 'unavailable', flag)
+    if (flag === 'bookOpen') state.state.value.bookOpen = false
+    else if (flag === 'disposed') state.disposed = false
+    else state[flag].value = false
+  }
+  assert.equal(calls, 1)
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.visitorOpen.value, false, 'unmount on hidden clears component-only text')
+  assert.equal(state.reactToVisitor('calm'), 'unavailable')
+  document.hidden = false
+  state.settledInside.value = false
+  state.openVisitorNote()
+  assert.equal(state.visitorOpen.value, false, 'outside view does not open the room-only dialog')
+})
+
+test('visitor modal excludes station, reading, atlas, camera, joystick and page shortcuts', async () => {
+  const { state, moves, down } = view()
+  state.ready.value = true
+  state.visitorOpen.value = true
+  state.scene = { visit: () => assert.fail('modal must not move scene'), activate: () => assert.fail('modal must not activate scene') }
+  state.openStation()
+  state.openJournal()
+  await state.openAtlas()
+  state.changeView('walk')
+  state.petCat()
+  state.performAction('book')
+  state.onDown({})
+  down(1, 52, 20)
+  state.onPageKey({ key: 'w', code: 'KeyW' })
+  state.onKey({ key: 'w', code: 'KeyW' })
+  assert.equal(state.stationOpen.value, false)
+  assert.equal(state.atlasOpen.value, false)
+  assert.equal(state.state.value.bookOpen, false)
+  assert.deepEqual(moves, [])
+})
+
+test('room light preference forwards one mode and remains visit-local', () => {
+  const { state, writes } = view()
+  const modes = []
+  state.ready.value = true
+  state.scene = { stopMoving() {}, setRoomTimeMode: mode => modes.push(mode) }
+  for (const mode of ['day', 'night', 'auto']) {
+    state.changeRoomTime(mode)
+    assert.equal(state.roomTimeMode.value, mode)
+  }
+  state.visitorOpen.value = true
+  state.changeRoomTime('day')
+  assert.deepEqual(modes, ['day', 'night', 'auto'])
+  assert.deepEqual(writes, [])
+})
+
+
+test('photo mode is intent-loaded, stops rendering, blocks input and resumes only its own running scene', async () => {
+  const { state, loads, moves, down } = view()
+  const calls = []
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'), capturePhoto: async () => new Blob(['snapshot'], { type: 'image/png' }) }
+  assert.ok(!loads.includes('@/components/NestPhotoMode.vue'))
+  await state.openFeature('photo')
+  assert.equal(state.photoOpen.value, true)
+  assert.deepEqual(calls, ['stop'])
+  assert.equal(state.audioPaused.value, true)
+  assert.equal(await (await state.capturePhoto()).text(), 'snapshot')
+  state.onKey({ key: 'w', code: 'KeyW' })
+  state.onPageKey({ key: 'w', code: 'KeyW' })
+  down(1, 52, 20)
+  assert.deepEqual(moves, [])
+  state.openStation()
+  state.openVisitorNote()
+  assert.equal(state.stationOpen.value, false)
+  assert.equal(state.visitorOpen.value, false)
+  await state.closeFeature()
+  assert.equal(state.photoOpen.value, false)
+  assert.deepEqual(calls, ['stop', 'start'])
+  await assert.rejects(state.capturePhoto(), /照片/)
+})
+
+test('hidden view invalidates lazy photo load and prevents an obsolete modal from pausing rendering', async () => {
+  const { state, document } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, stop: () => assert.fail('obsolete load must not stop scene') }
+  const pending = state.openFeature('photo')
+  document.hidden = true
+  state.visibilityChanged()
+  await pending
+  assert.equal(state.featureLoading.value, false)
+  assert.equal(state.photoOpen.value, false)
+})
+
+test('local wall shares the visitor mood gate, never writes or passes its text, and is cleared on hide', async () => {
+  const { state, writes, document, advance } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  const calls = []
+  state.scene = { stopMoving() {}, pointerCancel() {}, reactToVisitor: mood => { calls.push(mood); return true } }
+  await state.openFeature('wall')
+  assert.equal(state.wallOpen.value, true)
+  assert.equal(state.reactFromWall('calm'), 'accepted')
+  assert.equal(state.reactFromWall('curious'), 'cooldown')
+  await state.closeFeature()
+  state.openVisitorNote()
+  assert.equal(state.reactToVisitor('affectionate'), 'cooldown')
+  advance(5000)
+  assert.equal(state.reactToVisitor('affectionate'), 'accepted')
+  assert.deepEqual(calls, ['calm', 'affectionate'])
+  assert.deepEqual(writes, [])
+  await state.closeVisitorNote()
+  await state.openFeature('wall')
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.wallOpen.value, false)
+  assert.equal(state.reactFromWall('calm'), 'unavailable')
+})
+
+test('closing photo mode preserves a previously stopped scene and diary refresh never persists', async () => {
+  const { state, writes, loads } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => false, stop() {}, start: () => assert.fail('must stay stopped') }
+  await state.openFeature('photo')
+  await state.closeFeature()
+  state.toggleDiary()
+  assert.equal(state.diaryOpen.value, true)
+  state.toggleDiary()
+  assert.equal(state.diaryOpen.value, false)
+  assert.deepEqual(writes, [])
+  assert.ok(!loads.includes('@/components/NestVisitorWall.vue'))
+})
+
+
+test('game intent load pauses scene, blocks movement and awards only completed visible memory wins', async () => {
+  const { state, loads, writes, down, moves, document } = view({ storageFails: true })
+  const calls = []
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start') }
+  state.completeGame('memory')
+  assert.equal(writes.length, 0)
+  assert.ok(!loads.includes('@/components/NestCatGames.vue'))
+  await state.openFeature('game')
+  assert.equal(state.gameOpen.value, true)
+  assert.equal(state.audioPaused.value, true)
+  state.onKey({ key: 'w', code: 'KeyW' }); down(1, 52, 20)
+  await state.openFeature('photo'); state.openVisitorNote()
+  assert.deepEqual(moves, []); assert.equal(state.photoOpen.value, false); assert.equal(state.visitorOpen.value, false)
+  state.completeGame('other'); assert.equal(writes.length, 0)
+  state.completeGame('memory'); state.completeGame('memory')
+  assert.equal(writes.length, 1); assert.equal(state.achievements.value.memoryWon, true)
+  assert.equal(state.achievementsStored.value, false)
+  document.hidden = true; state.visibilityChanged()
+  assert.equal(state.gameOpen.value, false); assert.deepEqual(calls, ['stop', 'start'])
+  state.completeGame('memory'); assert.equal(writes.length, 1)
+})
+
+test('achievements use fresh deduped interactions, preserve progress after write failure and reset explicitly', () => {
+  const { state, writes } = view({ storageFails: true })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 2 })
+  assert.deepEqual([...state.achievements.value.interactions], ['cat'])
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+  assert.equal(state.achievementsStored.value, false)
+  state.resetAchievements(); assert.equal(state.achievements.value.interactions.length, 1)
+  state.actionsOpen.value = true; state.resetAchievements()
+  assert.equal(state.achievements.value.interactions.length, 0)
+  state.recordInteraction({ kind: 'cat', revision: 2 })
+  assert.equal(state.achievements.value.interactions.length, 0, 'reset must not replay the last scene revision')
+})
+
+test('photo achievement waits for nonempty capture and rejects stale close, replacement, empty and failed results', async () => {
+  const { state, writes } = view()
+  let finish
+  const capture = () => new Promise(resolve => { finish = resolve })
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => false, stop() {}, capturePhoto: capture }
+  await state.openFeature('photo')
+  const stale = state.capturePhoto(); await state.closeFeature(); finish(new Blob(['old']))
+  await stale; assert.equal(writes.length, 0)
+  await state.openFeature('photo')
+  const empty = state.capturePhoto(); finish(new Blob()); await empty
+  assert.equal(writes.length, 0)
+  state.scene.capturePhoto = async () => { throw new Error('encode failed') }
+  await assert.rejects(state.capturePhoto(), /encode failed/); assert.equal(writes.length, 0)
+  state.scene.capturePhoto = capture
+  const valid = state.capturePhoto(); finish(new Blob(['png'], { type: 'image/png' })); await valid
+  assert.equal(state.achievements.value.photoCaptured, true); assert.equal(writes.length, 1)
+  const replaced = state.capturePhoto(); state.scene = { capturePhoto: capture }; finish(new Blob(['old']))
+  await replaced; assert.equal(writes.length, 1)
+})
+
+test('stale game close cannot restart a rebuilt scene and hidden pending game never opens', async () => {
+  const { state, document } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() { assert.fail('old scene restart') } }
+  await state.openFeature('game')
+  const closing = state.closeFeature()
+  state.scene = { stopMoving() {}, pointerCancel() {}, start() { assert.fail('replacement scene restart') } }
+  await closing
+  const opening = state.openFeature('game'); document.hidden = true; state.visibilityChanged(); await opening
+  assert.equal(state.gameOpen.value, false)
+})
+
+test('visitor photo wall pauses scene, captures synchronously through the scene bridge, and clears on hide', async () => {
+  const { state, loads, writes, document } = view()
+  state.ready.value = true; state.settledInside.value = true
+  const calls = []
+  let finish
+  state.scene = {
+    stopMoving() {}, pointerCancel() {}, isRunning: () => true,
+    stop: () => calls.push('stop'), start: () => calls.push('start'),
+    capturePhoto: () => { calls.push('capture'); return new Promise(resolve => { finish = resolve }) },
+  }
+  assert.ok(!loads.includes('@/components/NestVisitorPhotos.vue'))
+  await state.openFeature('photos')
+  assert.equal(state.visitorPhotosOpen.value, true)
+  assert.equal(state.audioPaused.value, true)
+  assert.deepEqual(calls, ['stop'])
+  const capture = state.captureVisitorPhoto()
+  assert.deepEqual(calls, ['stop', 'capture'], 'scene capture starts before the first async continuation')
+  finish(new Blob(['png bytes'], { type: 'image/png' }))
+  await capture
+  assert.equal(state.achievements.value.photoCaptured, true)
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+  assert.equal(state.inputOverlayBlocked.value, true)
+  await state.closeFeature()
+  assert.equal(state.visitorPhotosOpen.value, false)
+  assert.deepEqual(calls, ['stop', 'capture', 'start'])
+
+  await state.openFeature('photos')
+  const stale = state.captureVisitorPhoto()
+  await state.closeFeature()
+  finish(new Blob(['late']))
+  await stale
+  assert.equal(writes.filter(([key]) => key === achievements.VISITOR_ACHIEVEMENTS_KEY).length, 1)
+
+  await state.openFeature('photos')
+  document.hidden = true
+  state.visibilityChanged()
+  assert.equal(state.visitorPhotosOpen.value, false)
+  assert.deepEqual(calls.slice(-2), ['stop', 'start'])
+})
+
+test('outfit and festival choices are visit-local scene controls and survive scene recreation', async () => {
+  const rebuilt = []
+  const { state, writes } = view({ enhancedModule: { EnhancedNestScene: class {
+    setCatOutfit(value) { rebuilt.push(['outfit', value]) }
+    setRoomFestival(value) { rebuilt.push(['festival', value]) }
+    resize() {}
+    start() {}
+  } } })
+  const calls = []
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.scene = {
+    setCatOutfit: value => calls.push(['outfit', value]),
+    setRoomFestival: value => calls.push(['festival', value]),
+  }
+  state.selectCatOutfit('bow')
+  state.selectRoomFestival('winter')
+  assert.equal(state.catOutfit.value, 'bow')
+  assert.equal(state.roomFestival.value, 'winter')
+  assert.deepEqual(calls, [['outfit', 'bow'], ['festival', 'winter']])
+  assert.deepEqual(writes, [], 'selections are visit-local and never persisted')
+  state.scene = null
+  state.canvasRef.value = {}
+  await state.initialize()
+  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter']])
+})
+
+
+test('fresh completed interactions create only fixed bubble subtitles and winning rounds create session rankings', async () => {
+  const { state, writes } = view()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.recordInteraction({ kind: 'feed', revision: 2 })
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['cat', 'feed', 'toy'])
+  state.dismissBubble('feed')
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['cat', 'toy'])
+  state.advanceBubble()
+  assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['toy'])
+  state.completeGame('memory', 4)
+  assert.equal(state.leaderboard.value.entries.length, 0)
+  state.ready.value = true; state.gameOpen.value = true
+  state.completeGame('memory', 8)
+  state.completeGame('memory', 4)
+  state.completeGame('memory', NaN)
+  assert.deepEqual(rankings.visitorLeaderboardScores(state.leaderboard.value).map(entry => entry.moves), [4, 8])
+  assert.ok(!writes.some(([key]) => /leaderboard|bubble/.test(key)))
+  state.gameOpen.value = false
+  state.actionsOpen.value = true
+  state.clearLeaderboard()
+  assert.equal(state.leaderboard.value.entries.length, 0)
 })

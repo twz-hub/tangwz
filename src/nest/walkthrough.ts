@@ -92,7 +92,7 @@ export class RoomWalkthrough {
     this.posture = null
   }
 
-  enter(spot: NestSpot): void {
+  enter(spot: NestSpot, lookAtOverride?: THREE.Vector3): void {
     this.outdoor = isGardenSpot(spot)
     this.outdoorSeat = spot === 'swing' || spot === 'bench' ? spot : null
     this.stop()
@@ -113,7 +113,13 @@ export class RoomWalkthrough {
     const station = STATIONS[spot]
     this.camera.position.fromArray(station.position)
     this.eye.copy(this.camera.position)
-    this.forward.fromArray(station.lookAt).sub(this.camera.position).normalize()
+    // A visit can face a moving object without moving its collision-safe station.
+    // Invalid/coincident targets retain the established default view direction.
+    if (lookAtOverride && lookAtOverride.toArray().every(Number.isFinite)
+      && lookAtOverride.distanceToSquared(this.camera.position) > 1e-8) {
+      this.forward.copy(lookAtOverride)
+    } else this.forward.fromArray(station.lookAt)
+    this.forward.sub(this.camera.position).normalize()
     this.controls.target.copy(this.camera.position).addScaledVector(this.forward, LOOK_RADIUS)
     this.controls.update()
     this.seated = spot === 'sofa'

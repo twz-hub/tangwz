@@ -20,9 +20,13 @@ export class TrackedResources implements ResourceManager {
   private readonly geometries = new Set<THREE.BufferGeometry>()
   private readonly materials = new Set<THREE.Material>()
   private readonly textures = new Set<THREE.Texture>()
+  private readonly instancedMeshes = new Set<THREE.InstancedMesh>()
+  private readonly skeletons = new Set<THREE.Skeleton>()
 
   track(object: THREE.Object3D): void {
     object.traverse((child) => {
+      if (child instanceof THREE.InstancedMesh) this.instancedMeshes.add(child)
+      if (child instanceof THREE.SkinnedMesh && child.skeleton) this.skeletons.add(child.skeleton)
       // 不只是 Mesh：Sprite 有材质、Points 有几何+材质，
       // 只收 Mesh 会让标记与尘埃的资源在卸载时泄漏。
       // 但 Sprite 的 geometry 是 three 模块级共享单例，释放它会影响全局，跳过。
@@ -42,7 +46,6 @@ export class TrackedResources implements ResourceManager {
   }
 
   trackMaterial(material: THREE.Material): void {
-    if (this.materials.has(material)) return
     this.materials.add(material)
     const record = material as unknown as Record<string, unknown>
     for (const slot of TEXTURE_SLOTS) {
@@ -60,9 +63,20 @@ export class TrackedResources implements ResourceManager {
   }
 
   dispose(): void {
+    for (const mesh of this.instancedMeshes) {
+      if (mesh.morphTexture) this.textures.delete(mesh.morphTexture)
+      mesh.dispose()
+    }
+    for (const skeleton of this.skeletons) {
+      if (skeleton.boneTexture) this.textures.delete(skeleton.boneTexture)
+      if (skeleton.previousBoneTexture) this.textures.delete(skeleton.previousBoneTexture)
+      skeleton.dispose()
+    }
     for (const texture of this.textures) texture.dispose()
     for (const material of this.materials) material.dispose()
     for (const geometry of this.geometries) geometry.dispose()
+    this.instancedMeshes.clear()
+    this.skeletons.clear()
     this.textures.clear()
     this.materials.clear()
     this.geometries.clear()
