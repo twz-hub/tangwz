@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第三十六块 Nest（2026-12-13，本地验收进行中）
+- [x] 猫互动十六期：所选互动卡既有原生details标题补明展开只读、不请求互动；请求、场景接受与真实revision完成边界不变。
+- [x] 节日十四期：原应用清单summary区分有效预演可确认/当前无可确认预演；仍需可信独立二次点击及原setter。
+- [x] 成就十四期：视图说明已获列表不代表本次探访，待完成建议只根据本机记录生成且非强制、不自动记账；canonical模型与六选四语义不变。
+- [x] 三线聚焦与父级集成131/131，0失败/取消/跳过；证据以当前会话完成报告和 `output/nest-thirtysixth-performance/` 为准。最多2代理为两项实现代理，成就协调者直接实现；未执行浏览器验收。
+- [x] 最终 `npm run check` 退出0：Node1106/1106、0失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest闭包gzip JS/CSS 324,275/19,788 B，预算375,000/20,000 B；gzip不代表线上传输/GPU/FPS。日志 `output/nest-thirtysixth-performance/check-final.log`。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。最多2子代理（互动、节日），成就由协调者直接实现；未委托审查。文档推前完成，本地全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第十四块 Nest（2026-12-12，本地验收）
 - [x] 猫互动四期：新增三张固定预写互动卡（摸猫/逗猫棒/毛线球），选择只展示说明，二次可信点击才请求现有场景动作；父级绑定本地面板 token、场景 generation 与 scene 引用，真实进度仍只由当前场景的真实互动 revision 记录。关闭、隐藏、停用、卸载和 IME 状态均清理/隔离，不增加完成、存储或网络行为。
 - [x] 节日二期：沿用无装饰/春日/冬日现有主题，新增固定灵感与纯文字预览；只有可信“应用主题”才调用既有父级 setter。取消、隐藏、禁用、状态变化和卸载清除预览；不新增节日日期判断、场景资源或效果。

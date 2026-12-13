@@ -87,6 +87,9 @@ onBeforeUnmount(() => {
         @click="selectedCategory = category"
       >{{ labelForCategory(category) }}</button>
     </div>
+    <p class="local-note" data-achievement-view-boundary>
+      {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
+    </p>
 
     <p class="local-note" aria-live="polite" aria-label="当前分类徽章摘要">
       {{ selectedCategory === 'all' ? '全部分类' : labelForCategory(selectedCategory) }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}

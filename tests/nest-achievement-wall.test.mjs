@@ -782,8 +782,11 @@ test('category overview stays derived from canonical badges and preserves six-of
   const initialText = '分类进度：物件互动已获得 2/3 枚，游戏与拍照已获得 1/3 枚；分类完成不等于全部徽章完成。'
   try {
     assert.equal(overviewText(), initialText)
-    assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
+    assert.match(wall.text(wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)), /已获得列表仅供查看，不代表本次探访完成/)
     wall.click('待完成建议')
+    await vue.nextTick()
+    assert.match(wall.text(wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)), /待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账/)
+    assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
     await vue.nextTick()
     assert.match(wall.text(), /六种物件任选四种：已记录 4 种，门槛 4 种；还需 0 种/)
     assert.match(wall.text(), /“小窝六景”另按其全部条件判断/)

@@ -1045,7 +1045,7 @@ function assertRenderedApplicationChecklist(component, current, proposed = curre
   const proposedLabel = roomFestivalGuide(proposed).label
   const prerequisites = model.conditions.filter(condition => condition.id !== 'confirm')
   assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
-    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用`)
+    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${current !== proposed && !disabled ? '当前预览可确认' : '当前无可确认预览'}`)
   const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
   assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
   assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))
@@ -1187,6 +1187,67 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.equal(component.find('data-room-festival-checklist'), undefined)
       assert.equal(component.listeners.size, 0)
       assert.deepEqual(component.events, ['winter'])
+    } finally { component.unmount() }
+  }
+})
+
+test('festival fourteen summary distinguishes checklist prerequisites from a confirmable trusted preview', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    for (const disabled of [false, true]) {
+      const component = renderedPanel({ selected: current.id, disabled })
+      const summary = () => textOf(component.find('data-room-festival-checklist').children[0])
+      const choose = () => component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      try {
+        assert.match(summary(), /当前无可确认预览/)
+        choose()(new TestMouseEvent())
+        await vue.nextTick()
+        assert.match(summary(), /当前无可确认预览/, 'an untrusted choice cannot create a confirmable preview')
+        choose()(trustedClick())
+        await vue.nextTick()
+        const canConfirm = !disabled && current.id !== candidate.id
+        const details = assertRenderedApplicationChecklist(component, current.id, disabled ? current.id : candidate.id, disabled)
+        assert.match(summary(), canConfirm ? /前置条件满足 2\/2.*当前预览可确认/ : /当前无可确认预览/)
+        assert.equal(details.props.open, undefined, 'the clarification remains visible in the collapsed summary')
+        assert.deepEqual(component.events, [], 'readiness is not an application or scene acceptance')
+        const apply = component.find('data-room-festival-apply')
+        if (apply) {
+          assert.equal(apply.props.disabled, !canConfirm)
+          apply.props.onClick(new TestMouseEvent())
+          assert.deepEqual(component.events, [], 'readiness never replaces a trusted second click')
+          apply.props.onClick(trustedClick())
+          await vue.nextTick()
+          assert.deepEqual(component.events, canConfirm ? [candidate.id] : [])
+          assert.match(summary(), /当前无可确认预览/, 'emitting clears the preview even before the parent changes')
+        }
+      } finally { component.unmount() }
+    }
+  }
+})
+
+test('festival fourteen summary clears confirmability on cancel or Escape and requires a fresh trusted preview', async () => {
+  for (const cancel of ['button', 'Escape']) {
+    const component = renderedPanel({ selected: 'spring' })
+    const summary = () => textOf(component.find('data-room-festival-checklist').children[0])
+    const choose = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+    try {
+      choose()
+      await vue.nextTick()
+      assert.match(summary(), /当前预览可确认/)
+      const staleApply = component.find('data-room-festival-apply').props.onClick
+      if (cancel === 'button') component.find('data-room-festival-cancel').props.onClick(trustedClick())
+      else component.find('data-room-festivals').props.onKeydown(key('Escape'))
+      await vue.nextTick()
+      assert.match(summary(), /前置条件满足 1\/2.*当前无可确认预览/)
+      staleApply(trustedClick())
+      assert.deepEqual(component.events, [])
+      choose()
+      await vue.nextTick()
+      assert.match(summary(), /当前预览可确认/)
+      assert.deepEqual(component.events, [])
+      component.find('data-room-festival-apply').props.onClick(trustedClick())
+      await vue.nextTick()
+      assert.deepEqual(component.events, ['winter'])
+      assert.match(summary(), /当前无可确认预览/)
     } finally { component.unmount() }
   }
 })

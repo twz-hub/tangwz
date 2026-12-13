@@ -127,7 +127,7 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   const label = guide.canRequest
     ? '本面板可请求 · 不代表场景接受或完成'
     : '本面板暂不可请求 · 查看原因'
-  assert.equal(summary.text, `${guide.label} · ${label} · 请求步骤与确认边界`)
+  assert.equal(summary.text, `${guide.label} · ${label} · 请求步骤与确认边界 · 展开仅阅读，不会请求互动`)
   assert.equal(details.children[0], summary)
   assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
   assert.equal(summary.children.some(node => node.type === 'button'), false)
@@ -755,6 +755,37 @@ test('selected guide is a collapsed native disclosure with action-specific steps
   assert.match(c.text(), /同类/)
   assert.match(c.text(), /已有回执不能证明下一次请求已完成/)
   assert.deepEqual(c.events, [])
+})
+
+test('selected disclosure clarification stays read-only for every card, receipt and IME eligibility state', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index)
+    const { details, summary } = assertSelectedGuideSummary(c, card.id)
+    for (const composing of [false, true, false]) {
+      c.section().props[composing ? 'onCompositionstart' : 'onCompositionend'](keyEvent(''))
+      await vue.nextTick()
+      for (const receipt of [null, 'pet', 'wand', 'yarn']) {
+        c.props.receipt = receipt
+        await vue.nextTick()
+        const current = assertSelectedGuideSummary(c, card.id, { ...eligiblePanel, composing })
+        assert.equal(current.summary, summary)
+        assert.equal(current.details, details)
+        assert.match(summary.text, /展开仅阅读，不会请求互动$/)
+        assert.equal(c.all(summary).length, 1, 'clarification adds no nested controls or disclosure')
+        for (const open of [true, false]) {
+          // Simulate browser-owned open state, not browser gesture acceptance.
+          details.props.open = open
+          await vue.nextTick()
+          assert.equal(c.choices()[index].props['aria-pressed'], true)
+          assert.equal(c.props.receipt, receipt, 'reading does not change the parent receipt')
+          assert.deepEqual(c.events, [], 'expansion, eligibility and receipt updates never request or confirm')
+          assert.deepEqual(c.sideEffectCalls, [])
+        }
+      }
+    }
+  }
 })
 
 test('selected summary tracks canonical eligibility through IME and recovery without altering steps or confirming receipts', async t => {
