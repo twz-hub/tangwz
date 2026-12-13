@@ -152,6 +152,7 @@ export function filterHomeActivityWall(
   const validAuthor = filter?.author === 'all' || filter?.author === 'tangwz' || filter?.author === 'lixq'
   if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')
     || (filter.month !== undefined && (typeof filter.month !== 'string' || !/^\d{4,}-(0[1-9]|1[0-2])$/u.test(filter.month)))) return []
+  if (/[\ud800-\udfff]/u.test(filter.query ?? '')) return []
   const query = searchText(filter.query ?? '')
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
     && (filter.author === 'all' || item.author === filter.author)

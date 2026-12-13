@@ -36,7 +36,7 @@ const opmlPreview = computed(() => {
   catch { return '' }
 })
 const addressRecoveryNotice = computed(() => copyFailed.value
-  ? '自动复制未成功（订阅地址），请点选下方只读地址手动复制，或重试复制地址。'
+  ? '自动复制未成功（订阅地址），请点选上方只读地址手动复制，或重试复制地址。'
   : '')
 const canRetryOpmlCopy = computed(() => copyOpmlFailed.value && !!opmlPreview.value)
 const exportRecoveryNotice = computed(() => {
@@ -157,7 +157,7 @@ async function copyAddress(): Promise<void> {
   // Clipboard writes cannot be withdrawn by the browser. Serialize across reopenings,
   // and discard their late UI effects after this open session ends.
   if (!acquireBlogSubscriptionClipboard()) {
-    notice.value = '上一次复制仍在处理中，请稍后重试或手动复制下方地址。'
+    notice.value = '上一次复制仍在处理中，请稍后重试或手动复制上方地址。'
     return
   }
   copying.value = true
@@ -203,7 +203,7 @@ async function copyOpml(): Promise<void> {
   const xml = opmlPreview.value
   if (!current(epoch) || !xml || copyingOpml.value) return
   if (!acquireBlogSubscriptionClipboard()) {
-    notice.value = '上一次复制仍在处理中，请稍后重试；也可点选下方 OPML 文本手动复制。'
+    notice.value = '上一次复制仍在处理中，请稍后重试。也可展开 OPML 文本后手动复制。'
     return
   }
   copyingOpml.value = true

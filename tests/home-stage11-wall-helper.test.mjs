@@ -20,6 +20,15 @@ const moment = (id, created_at, extra = {}) => ({
   id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
 })
 
+test('activity search rejects incomplete surrogate queries without excluding complete emoji', () => {
+  const items = buildHomeActivityWall([post('emoji', 1, { title: 'A 🐈 B', summary: '🌙' })], [])
+  for (const query of ['\ud83d', '\udc08', '\udf19', 'A \ud83d']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 0)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🐈' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🌙' }).length, 1)
+})
+
 test('soft hyphens cannot create invisible activity titles or searchable phantom excerpts', () => {
   const items = buildHomeActivityWall([
     post('invisible', 1, { title: '­' }),

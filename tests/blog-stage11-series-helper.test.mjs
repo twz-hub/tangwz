@@ -29,6 +29,13 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('series titles fold repeated display spaces before their cap so visible suffixes survive', () => {
+  const [group] = deriveBlogSeries(current('current', 'First' + ' '.repeat(199) + 'Last', '系列:Notes', 2), [
+    summary('earlier', 'One \t\r\n Two', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['First Last', 'One Two'])
+})
+
 test('soft-hyphen-only series titles fall back to visible slugs without breaking real word labels', () => {
   const [group] = deriveBlogSeries(current('current', '­', '系列:Notes', 2), [
     summary('earlier', 'read­able', '系列:Notes', 1),

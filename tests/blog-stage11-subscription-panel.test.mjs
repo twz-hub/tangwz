@@ -323,6 +323,32 @@ for (const reject of [false, true]) {
   })
 }
 
+test('manual copy guidance points to the visible address and still works with OPML collapsed', async t => {
+  panelClipboardBusy = false
+  const pending = deferred()
+  const options = { open: true, clipboard: pending }
+  const h = mount(t, options)
+  try {
+    h.invoke(h.button('复制订阅地址'))
+    await h.open(false); await h.open()
+    await h.fire(h.button('复制订阅地址'))
+    assert.match(h.status(), /上一次复制仍在处理中.*手动复制上方地址/)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    await h.fire(h.button('复制 OPML 文本'))
+    await h.fire(h.button('收起 OPML 文本'))
+    assert.equal(h.all('textarea').length, 0)
+    assert.match(h.status(), /上一次复制仍在处理中.*展开.*OPML.*手动复制/)
+    assert.equal(h.calls.copies.length, 1, 'manual guidance never starts a competing write')
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+  options.clipboard = { promise: Promise.reject(new Error('denied')) }
+  await h.fire(h.button('复制订阅地址'))
+  assert.match(h.status(), /自动复制未成功.*上方只读地址.*手动复制/)
+  assert.equal(h.focused, null)
+})
+
 test('clipboard writes stay serialized across actual panel unmount and remount', async t => {
   panelClipboardBusy = false
   const oldWrite = deferred()

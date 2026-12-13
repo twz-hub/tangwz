@@ -173,6 +173,22 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
   } finally { h.stop() }
 })
 
+test('queued clear cancellation cannot steal focus from a newer reader opening', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const clearToggle = h.button('清空本机阅读库')
+    const pendingCancel = h.click('取消清空')
+    const pendingOpen = h.click('阅读副本')
+    await Promise.all([pendingCancel, pendingOpen]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(clearToggle.focused, 0)
+    assert.equal(h.button('关闭副本阅读').focused, 1)
+    assert.equal(h.button('确认清空全部副本'), undefined)
+  } finally { h.stop() }
+})
+
 test('queued inventory mutations cannot steal focus from a newly opened reader', async () => {
   for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
     const h = mountLibrary()
