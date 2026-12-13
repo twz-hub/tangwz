@@ -9,6 +9,8 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
+const objectSummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'objects'))
+const activitySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'activities'))
 const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
@@ -63,6 +65,9 @@ onBeforeUnmount(() => {
     </p>
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
+    <p class="local-note" aria-label="徽章分类进度总览">
+      分类进度：物件互动已获得 {{ objectSummary.earned }}/{{ objectSummary.total }} 枚，游戏与拍照已获得 {{ activitySummary.earned }}/{{ activitySummary.total }} 枚；分类完成不等于全部徽章完成。
+    </p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
       {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
     </p>

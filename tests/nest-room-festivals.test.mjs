@@ -275,7 +275,8 @@ test('actual Vue component renders accessible native choices and emits selected 
   const initialChecklist = c.all().find(value => value.props['data-room-festival-checklist'] !== undefined)
   assert.match(initialChecklist.children[0].text, /无装饰 → 无装饰/)
   assert.match(initialChecklist.children[0].text, /主题相同，不执行变更/)
-  assert.match(initialChecklist.children[0].text, /仍需明确确认，不代表已应用/)
+  assert.match(initialChecklist.children[0].text, /前置条件满足 1\/2/)
+  assert.match(initialChecklist.children[0].text, /仍需可信点击确认，不代表已应用/)
 
   initial[1].props.onClick(new TestMouseEvent())
   await vue.nextTick()

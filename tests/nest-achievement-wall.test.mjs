@@ -771,5 +771,37 @@ test('component has no persistence, network, identity, date or scene-writing sur
   assert.equal((html.match(/class="condition-summary"/g) ?? []).length, 6)
   assert.match(html, /六种物件任选四种：已记录 6 种，门槛 4 种；还需 0 种。/)
   assert.match(html, /条件共 3 项，已记录 3 项；还需 0 项。/)
+  assert.match(html, /分类进度：物件互动已获得 3\/3 枚，游戏与拍照已获得 3\/3 枚/)
   assert.doesNotMatch(html, /data:image|private|secret|revision/)
+})
+
+test('category overview stays derived from canonical badges and preserves six-of-four exploration semantics', async () => {
+  const state = vue.reactive({ ...empty(), interactions: [...OBJECTS.slice(0, 4)], memoryWon: true })
+  const wall = mountWall(state, false)
+  const overviewText = () => wall.text(wall.findAll('p').find(node => node.props['aria-label'] === '徽章分类进度总览')).trim()
+  const initialText = '分类进度：物件互动已获得 2/3 枚，游戏与拍照已获得 1/3 枚；分类完成不等于全部徽章完成。'
+  try {
+    assert.equal(overviewText(), initialText)
+    assert.match(wall.text(), /本机记录不表示完成时间、访客身份或当前探访证明/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    assert.match(wall.text(), /六种物件任选四种：已记录 4 种，门槛 4 种；还需 0 种/)
+    assert.match(wall.text(), /“小窝六景”另按其全部条件判断/)
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(overviewText(), initialText)
+    assert.deepEqual(state, { ...empty(), interactions: OBJECTS.slice(0, 4), memoryWon: true })
+    state.interactions.push(OBJECTS[4])
+    await vue.nextTick()
+    assert.equal(overviewText(), initialText)
+    state.interactions.push(OBJECTS[5])
+    await vue.nextTick()
+    assert.equal(overviewText(), '分类进度：物件互动已获得 3/3 枚，游戏与拍照已获得 1/3 枚；分类完成不等于全部徽章完成。')
+    state.photoCaptured = true
+    await vue.nextTick()
+    assert.equal(overviewText(), '分类进度：物件互动已获得 3/3 枚，游戏与拍照已获得 3/3 枚；分类完成不等于全部徽章完成。')
+    assert.deepEqual(forbiddenCalls, [])
+  } finally {
+    wall.app.unmount()
+  }
 })

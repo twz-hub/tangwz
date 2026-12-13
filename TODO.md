@@ -82,6 +82,15 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第三十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十五期：所选卡片摘要补明请求条件、选卡后可信点击请求路径及当前有效场景的新真实interaction revision确认边界；面板资格/请求/场景接受/完成不混淆。原session/generation与可信二步守卫不变。
+- [x] 节日十三期：原只读application checklist摘要将非确认前置条件计数与另需可信点击确认分开，明确不代表已应用；仍复用原checklist与父级应用路径。
+- [x] 成就十三期：以canonical visitorAchievementCategorySummary派生两类已获徽章计数，明确分类完成不等于全部徽章完成；六选四探访者与六物件徽章规则分别保持。
+- [x] 聚焦互动/节日guide与组件/成就四套测试100/100；`git diff --check`通过。只读摘要无副作用，测试验证分类过滤切换、原地进度更新、无状态写入，以及节日可信确认仍独立。
+- [x] 最终完整`npm run check`退出0：Node1102/1102、0失败/取消/跳过；Worker/Functions/Vue类型、生产构建、57项资源完整性与现有性能预算通过。仅本机`%VITE_API_BASE%`未设置提示；报告`output/nest-thirtyfourth-performance/check-final.log`。Nest静态闭包gzip JS/CSS 323,977/19,788 B，低于375,000/20,000 B预算；本地gzip不代表线上传输/GPU/FPS。
+- [x] 流程偏差：最多3代理未遵守，实际启动5次代理执行；互动实现、节日首次未交付后替代实现、成就实现及独立审查。不再新增代理。首轮全量检查与其他工作树检查重叠并停下，不计通过；最终串行独占轮通过。无效并发日志保留在外部任务输出，最终证据为上述日志。
+- [ ] Ego/浏览器/实体设备待验；未改三组件CSS、规范模型、父级setter/真实完成规则，无新增进度/schema/存储/网络/scene资源/路由。未部署、未操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线保持不动。文档推前完成；全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第三十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十四期：所选卡片原readiness旁增加只读“请求条件/回执关系”摘要，直接复用既有request guide的canRequest/blockers与receipt relation；面板资格不解释为场景接受或完成，可信二步、session/generation与真实interaction revision记账不变。
 - [x] 节日十二期：原应用效果与条件summary复用既有current/candidate/checklist，显示当前→候选、同主题无变更或仅调整既有主题显隐、满足条件数以及仍需明确确认；不新增日历判断、主题、资源或应用路径。

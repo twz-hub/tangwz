@@ -1,5 +1,14 @@
 # 小窝卡通化改造（分支预览，未部署）
 
+## 第三十四块互动十五期、节日十三期与成就十三期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+- 互动摘要从原request guide/receipt relation展示请求条件、可信点击请求路径与“仅当前有效场景的新真实interaction revision”确认边界，不把资格或请求说成场景接受/完成。
+- 节日原application checklist摘要区分前置条件满足数与另需可信点击确认，摘要不代表已应用；应用仍走原父级操作。
+- 成就墙从canonical category summary显示物件互动、游戏与拍照类别已获徽章数，说明分类完成不代表全徽章完成；六选四“小窝探访者”和六物件“小窝六景”语义不变。
+- 四套聚焦回归100/100，最终完整`npm run check`退出0：Node1102/1102、Worker/Functions/Vue类型、生产构建、57项资源完整性和既有性能预算均通过。Nest闭包gzip JS/CSS 323,977/19,788 B（375,000/20,000 B预算）；本地gzip非线上/GPU/FPS指标。完整日志`output/nest-thirtyfourth-performance/check-final.log`。
+- 首轮全量检查受其他工作树并发影响后停止，不计通过；最终轮在并发任务结束后串行完成。流程偏差：最多3子代理限制未遵守，实际启动5次代理执行，涉及互动实现、节日首次未交付及替代实现、成就实现和独立审查；不再追加代理。
+- 未运行Ego/浏览器/实体设备验收；无新增进度、schema、存储、网络、scene资源或路由，不改CSS/模型/父级setter。未部署或操作生产，B lane、subhub-worker、错误迁移与保护TODO红线不变。
+
 ## 第三十三块互动十四期、节日十二期与成就十二期（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 
 - 互动卡在原readiness旁增加紧凑的请求条件/回执关系摘要，只从既有request guide与receipt relation取值；可请求仍只是面板资格，不等于场景接受或完成，可信二步、session/generation与真实interaction revision守卫不变。
