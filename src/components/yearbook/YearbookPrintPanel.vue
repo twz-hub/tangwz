@@ -11,6 +11,7 @@ import {
   buildYearbookPaginationPlan,
   buildYearbookPreflightReport,
   buildYearbookPrintIndexSummary,
+  buildYearbookPrintJobManifest,
   buildYearbookSpinePreview,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
   formatYearbookPrintChecklistMarkdown,
@@ -106,6 +107,17 @@ const spinePreview = computed(() =>
 
 const preflightReport = computed(() =>
   buildYearbookPreflightReport(props.records, config.value),
+)
+
+const printJobManifest = computed(() =>
+  buildYearbookPrintJobManifest(
+    {
+      year: props.year,
+      title: props.title,
+      records: props.records,
+    },
+    config.value,
+  ),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -524,6 +536,14 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
           <span class="ybp-preflight-detail">{{ item.detail }}</span>
         </li>
       </ul>
+      <div class="ybp-v9-manifest" aria-label="印制工单摘要">
+        <span class="ybp-v9-badge">{{ printJobManifest.readyBadge }}</span>
+        <span>{{ printJobManifest.summaryLine }}</span>
+        <span>·</span>
+        <span>{{ printJobManifest.inkCoverageLabel }}</span>
+        <span>·</span>
+        <span>{{ printJobManifest.duplexOrderHint }}</span>
+      </div>
     </div>
 
     <footer class="ybp-foot">
@@ -643,6 +663,23 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 }
 .ybp-preflight-detail {
   color: rgba(148, 163, 184, 0.9);
+}
+.ybp-v9-manifest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+  font-size: 0.74rem;
+  color: rgba(226, 232, 240, 0.84);
+}
+.ybp-v9-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
 }
 .ybp-metric span { color: var(--text-dim); }
 .ybp-metric strong { color: var(--text-strong); font-size: 0.86rem; font-variant-numeric: tabular-nums; }

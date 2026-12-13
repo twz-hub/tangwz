@@ -14,10 +14,12 @@ import {
   computeMonthPriorityBreakdown,
   computeOverdueDaysCount,
   computeRescheduledDueAt,
+  computeWeekPaceSummary,
   exportMonthAgendaMarkdown,
   exportMonthTodosIcs,
   filterCalendarDayItems,
   findNextFreeDay,
+  formatDayDensityLabel,
   getDayAgenda,
   getOverdueTodosInMonth,
   groupCalendarTodosSmart,
@@ -114,6 +116,10 @@ const priorityBreakdown = computed(() =>
   computeMonthPriorityBreakdown(monthModel.value),
 )
 
+const weekPaceSummary = computed(() =>
+  computeWeekPaceSummary(weekModel.value),
+)
+
 const searchHits = computed(() =>
   searchCalendarMonthTodos(monthModel.value, searchQuery.value, 10),
 )
@@ -171,6 +177,10 @@ const selectedDayCell = computed<CalendarDayCell | null>(() => {
 
 const focusDaySummary = computed(() =>
   buildFocusDaySummary(selectedDayCell.value),
+)
+
+const selectedDayDensityLabel = computed(() =>
+  formatDayDensityLabel(selectedDayCell.value),
 )
 
 const selectedDayItems = computed(() => {
@@ -556,6 +566,18 @@ function priorityLabel(p: TodoPriority): string {
       </span>
       <span v-if="priorityBreakdown.totalPending > 0" class="cal-stat-chip glass-chip">
         待办优先级 紧急 <b>{{ priorityBreakdown.high }}</b> · 重要 <b>{{ priorityBreakdown.medium }}</b> · 普通 <b>{{ priorityBreakdown.normal }}</b>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        选中日负荷 <b>{{ selectedDayDensityLabel }}</b>
+      </span>
+      <span
+        v-if="calendarMode === 'week' && (weekPaceSummary.weekPending > 0 || weekPaceSummary.weekDone > 0)"
+        class="cal-stat-chip glass-chip"
+      >
+        本周进度 <b>{{ weekPaceSummary.weekCompletionPct }}%</b>
+        <template v-if="weekPaceSummary.busiestDateKey">
+          · 最忙 {{ weekPaceSummary.busiestDateKey.slice(5) }} ({{ weekPaceSummary.busiestCount }})
+        </template>
       </span>
     </div>
 

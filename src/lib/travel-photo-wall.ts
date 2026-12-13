@@ -1344,3 +1344,125 @@ export function computeSlideshowProgress(
     percent: Math.round((current / total) * 100),
   }
 }
+
+export interface TravelAlbumHighlightSummary {
+  totalPhotos: number
+  cityCount: number
+  placeCount: number
+  favoritedCount: number
+  topCity: string | null
+  topTags: string[]
+  dateRange: { start: string; end: string } | null
+}
+
+export function buildTravelAlbumHighlights(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds?: ReadonlySet<string> | readonly string[],
+): TravelAlbumHighlightSummary {
+  const favSet =
+    favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds ?? [])
+  const cityCounts = new Map<string, number>()
+  const placeIds = new Set<number>()
+  const tagCounts = new Map<string, number>()
+  const dates: string[] = []
+  let favoritedCount = 0
+
+  for (const item of items) {
+    if (item.city) {
+      cityCounts.set(item.city, (cityCounts.get(item.city) ?? 0) + 1)
+    }
+    if (item.placeId) {
+      placeIds.add(item.placeId)
+    }
+    if (favSet.has(makePhotoUniqueKey(item)) || favSet.has(item.id)) {
+      favoritedCount += 1
+    }
+    for (const tag of item.tags ?? []) {
+      const clean = tag.trim()
+      if (clean) {
+        tagCounts.set(clean, (tagCounts.get(clean) ?? 0) + 1)
+      }
+    }
+    if (item.visitedOn) {
+      dates.push(item.visitedOn)
+    }
+  }
+
+  let topCity: string | null = null
+  let topCityCount = 0
+  for (const [city, count] of cityCounts.entries()) {
+    if (count > topCityCount) {
+      topCity = city
+      topCityCount = count
+    }
+  }
+
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([tag]) => tag)
+
+  dates.sort()
+  const dateRange =
+    dates.length > 0
+      ? { start: dates[0]!, end: dates[dates.length - 1]! }
+      : null
+
+  return {
+    totalPhotos: items.length,
+    cityCount: cityCounts.size,
+    placeCount: placeIds.size,
+    favoritedCount,
+    topCity,
+    topTags,
+    dateRange,
+  }
+}
+
+export function formatTravelAlbumMarkdown(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    title?: string
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+    maxItems?: number
+  } = {},
+): string {
+  const title = options.title?.trim() || '旅行相册手记'
+  const summary = buildTravelAlbumHighlights(items, options.favoritedIds)
+  const lines: string[] = [`# ${title}`, '']
+
+  const stats: string[] = [
+    `共 ${summary.totalPhotos} 张照片`,
+    `${summary.cityCount} 座城市`,
+    `${summary.placeCount} 个足迹`,
+  ]
+  if (summary.favoritedCount > 0) {
+    stats.push(`${summary.favoritedCount} 张精选`)
+  }
+  if (summary.dateRange) {
+    stats.push(
+      summary.dateRange.start === summary.dateRange.end
+        ? summary.dateRange.start
+        : `${summary.dateRange.start} ~ ${summary.dateRange.end}`,
+    )
+  }
+  lines.push(`> ${stats.join(' · ')}`)
+  if (summary.topTags.length > 0) {
+    lines.push(`> 热门标签：${summary.topTags.map((t) => `#${t}`).join(' ')}`)
+  }
+  lines.push('')
+
+  const limit = Math.max(1, options.maxItems ?? 12)
+  for (const item of items.slice(0, limit)) {
+    const meta = [item.city, item.placeName, item.visitedOn]
+      .filter(Boolean)
+      .join(' · ')
+    const caption = item.caption?.trim()
+    lines.push(caption ? `- **${meta}**：${caption}` : `- **${meta}**`)
+  }
+  if (items.length > limit) {
+    lines.push(`- …以及其余 ${items.length - limit} 张照片`)
+  }
+
+  return lines.join('\n')
+}

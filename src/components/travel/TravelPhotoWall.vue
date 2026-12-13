@@ -7,6 +7,7 @@ import {
   applyTravelPhotoCaptionTemplate,
   buildTravelPhotoCollections,
   buildTravelPhotoComparison,
+  buildTravelAlbumHighlights,
   buildTravelPhotoExportManifest,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
@@ -18,6 +19,7 @@ import {
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
   filterTravelWallPhotos,
+  formatTravelAlbumMarkdown,
   formatTravelPhotoWallMarkdown,
   groupWallPhotosByCity,
   makePhotoUniqueKey,
@@ -442,6 +444,29 @@ const storyProgress = computed(() =>
   computeSlideshowProgress(storyIndex.value, storyDeck.value.length),
 )
 
+const albumHighlights = computed(() =>
+  buildTravelAlbumHighlights(filteredPhotos.value, favoritedIds.value),
+)
+const v10Copied = ref(false)
+let v10CopyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyAlbumMarkdown(): Promise<void> {
+  if (filteredPhotos.value.length === 0) return
+  const md = formatTravelAlbumMarkdown(filteredPhotos.value, {
+    favoritedIds: favoritedIds.value,
+  })
+  try {
+    await navigator.clipboard?.writeText(md)
+    v10Copied.value = true
+    if (v10CopyTimer) clearTimeout(v10CopyTimer)
+    v10CopyTimer = setTimeout(() => {
+      v10Copied.value = false
+    }, 2000)
+  } catch {
+    // 剪贴板不可用时静默降级
+  }
+}
+
 function handleStoryKeydown(event: KeyboardEvent): void {
   if (!storyOpen.value) return
   if (event.key === 'ArrowLeft') {
@@ -676,6 +701,27 @@ onBeforeUnmount(() => {
         </div>
         <span class="tpw-v5-summary">{{ storyProgress.current }} / {{ storyProgress.total }} ({{ storyProgress.percent }}%)</span>
       </div>
+    </div>
+
+    <div
+      v-if="expanded && filteredPhotos.length > 0"
+      class="tpw-v10-highlight-bar glass-chip"
+      role="region"
+      aria-label="相册亮点摘要"
+    >
+      <span class="tpw-v5-summary">
+        {{ albumHighlights.cityCount }} 城 · {{ albumHighlights.placeCount }} 足迹
+        <template v-if="albumHighlights.topCity"> · 最常去 {{ albumHighlights.topCity }}</template>
+        <template v-if="albumHighlights.dateRange">
+          · {{ albumHighlights.dateRange.start }} ~ {{ albumHighlights.dateRange.end }}
+        </template>
+        <template v-if="albumHighlights.topTags.length > 0">
+          · #{{ albumHighlights.topTags.join(' #') }}
+        </template>
+      </span>
+      <button type="button" class="tpw-pill" @click="copyAlbumMarkdown">
+        {{ v10Copied ? '已复制手记 ✓' : '导出旅行手记 (MD)' }}
+      </button>
     </div>
 
     <div v-if="expanded" class="tpw-body">
@@ -1623,6 +1669,10 @@ onBeforeUnmount(() => {
 }
 .tpw-v9-progress-fill {
   height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #ec4899); transition: width 0.25s ease;
+}
+.tpw-v10-highlight-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: 12px;
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

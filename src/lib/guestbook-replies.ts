@@ -1199,6 +1199,55 @@ export function findFirstUnreadReplyId(
   return null
 }
 
+// --- 留言楼中楼十期 (Guestbook Nested v10) ---
+
+/**
+ * 查找当前展开列表中最新一条回复的 ID（按 created_at 降序、id 降序），用于一键跳到最新。
+ */
+export function findMostRecentReplyId(
+  flattened: readonly FlattenedGuestbookReply[],
+): number | null {
+  let latest: FlattenedGuestbookReply | null = null
+  for (const item of flattened) {
+    if (
+      !latest ||
+      item.message.created_at > latest.message.created_at ||
+      (item.message.created_at === latest.message.created_at && item.message.id > latest.message.id)
+    ) {
+      latest = item
+    }
+  }
+  return latest ? latest.message.id : null
+}
+
+/**
+ * 统计当前展开列表中各层级的回复数量分布（如 { 1: 3, 2: 2 }）。
+ */
+export function countReplyDepthDistribution(
+  flattened: readonly FlattenedGuestbookReply[],
+): Record<number, number> {
+  const dist: Record<number, number> = {}
+  for (const item of flattened) {
+    dist[item.depth] = (dist[item.depth] ?? 0) + 1
+  }
+  return dist
+}
+
+/**
+ * 格式化楼层深度分布的紧凑摘要（如 `L1: 3 · L2: 2`）。
+ */
+export function formatThreadDepthSummary(
+  flattened: readonly FlattenedGuestbookReply[],
+): string {
+  const dist = countReplyDepthDistribution(flattened)
+  const depths = Object.keys(dist)
+    .map(Number)
+    .sort((a, b) => a - b)
+  if (depths.length === 0) return ''
+  return depths.map((d) => `L${d}: ${dist[d]}`).join(' · ')
+}
+
+
 
 
 

@@ -1069,6 +1069,72 @@ export function searchCalendarMonthTodos(
   return hits
 }
 
+// --- Todos 日历九期 (Todos Calendar v9) ---
+
+export interface CalendarWeekPaceSummary {
+  weekPending: number
+  weekDone: number
+  weekOverdue: number
+  weekCompletionPct: number
+  busiestDateKey: string | null
+  busiestCount: number
+}
+
+/**
+ * 九期新增：统计当前周视图的完成节奏与最忙日，便于评估周内负荷均衡。
+ */
+export function computeWeekPaceSummary(
+  weekModel: CalendarWeekModel,
+): CalendarWeekPaceSummary {
+  let weekPending = 0
+  let weekDone = 0
+  let weekOverdue = 0
+  let busiestDateKey: string | null = null
+  let busiestCount = 0
+
+  for (const cell of weekModel.days) {
+    weekPending += cell.pendingCount
+    weekDone += cell.doneCount
+    for (const item of cell.items) {
+      if (!item.done && item.isOverdue) {
+        weekOverdue += 1
+      }
+    }
+    const dayTotal = cell.items.length
+    if (dayTotal > busiestCount) {
+      busiestCount = dayTotal
+      busiestDateKey = cell.dateKey
+    }
+  }
+
+  const total = weekPending + weekDone
+  return {
+    weekPending,
+    weekDone,
+    weekOverdue,
+    weekCompletionPct: total > 0 ? Math.round((weekDone / total) * 100) : 0,
+    busiestDateKey,
+    busiestCount,
+  }
+}
+
+/**
+ * 九期新增：将单日负荷等级映射为简洁的中文节奏标签。
+ */
+export function formatDayDensityLabel(cell: CalendarDayCell | null): string {
+  if (!cell || cell.items.length === 0) return '今日空闲'
+  switch (cell.workloadLevel) {
+    case 'overload':
+      return '负荷过载'
+    case 'heavy':
+      return '日程较满'
+    case 'moderate':
+      return '节奏适中'
+    default:
+      return '轻松有序'
+  }
+}
+
 
 
 

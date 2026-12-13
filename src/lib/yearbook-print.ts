@@ -1025,3 +1025,56 @@ export function buildYearbookPreflightReport(
     items,
   }
 }
+
+export interface YearbookPrintJobManifest {
+  editionTag: string
+  summaryLine: string
+  estimatedInkCoverage: 'low' | 'medium' | 'rich'
+  inkCoverageLabel: string
+  duplexOrderHint: string
+  readyBadge: string
+}
+
+export function buildYearbookPrintJobManifest(
+  options: Pick<YearbookOptions, 'year' | 'title' | 'records'>,
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintJobManifest {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const plan = buildYearbookPaginationPlan(options.records, cfg)
+  const preflight = buildYearbookPreflightReport(options.records, cfg)
+  const readiness = auditYearbookPrintReadiness(options.records, cfg)
+  const orientationLabel = cfg.orientation === 'landscape' ? '横向' : '纵向'
+
+  const estimatedInkCoverage: YearbookPrintJobManifest['estimatedInkCoverage'] =
+    cfg.colorMode !== 'warm' && readiness.estimate.inlinePhotoCount === 0
+      ? 'low'
+      : readiness.estimate.inlinePhotoCount >= 6 || cfg.colorMode === 'warm'
+        ? 'rich'
+        : 'medium'
+
+  const inkCoverageLabel =
+    estimatedInkCoverage === 'low'
+      ? '低墨量（纯文字/黑白）'
+      : estimatedInkCoverage === 'rich'
+        ? '高饱和（多图/暖色）'
+        : '均衡墨量'
+
+  const duplexOrderHint =
+    plan.bindingStyle === 'saddle-stitch'
+      ? '双面短边翻转打印后对折骑马钉'
+      : plan.bindingStyle === 'perfect-bound'
+        ? '双面长边翻转打印，预留胶装书脊'
+        : '双面长边翻转打印，左侧打孔装订'
+
+  const bookTitle = options.title?.trim() || `${options.year} 年度回忆册`
+  const summaryLine = `${bookTitle} · ${cfg.paperSize}${orientationLabel} · ${preflight.paperStockLabel} · ${plan.totalPages} 页 / ${readiness.estimate.duplexSheets} 张双面`
+
+  return {
+    editionTag: `PRINT STUDIO V9 · ${options.year}`,
+    summaryLine,
+    estimatedInkCoverage,
+    inkCoverageLabel,
+    duplexOrderHint,
+    readyBadge: preflight.readyToPrint ? '可交付印制' : '建议先处理提醒',
+  }
+}

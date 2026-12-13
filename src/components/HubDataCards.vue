@@ -22,6 +22,7 @@ import {
   countHubThresholdSummary,
   evaluateHubCardHealth,
   evaluateHubCardThresholds,
+  evaluateHubDataFreshness,
   exportHubDataJson,
   filterAndSortHubCards,
   filterHubCardsByQuickMode,
@@ -73,6 +74,8 @@ const densityMode = ref<HubDensityMode>('cozy')
 const quickFilterMode = ref<HubQuickFilterMode>('all')
 const copiedMd = ref(false)
 const copiedJson = ref(false)
+const lastSyncedAtMs = ref<number | null>(null)
+const dataFreshness = computed(() => evaluateHubDataFreshness(lastSyncedAtMs.value))
 
 const categories: Array<{ id: HubCardCategory; label: string }> = [
   { id: 'all', label: '全部' },
@@ -330,6 +333,13 @@ async function copyPulseJson() {
         </span>
         <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
+        </span>
+        <span
+          class="hub-freshness-pill"
+          :data-freshness="dataFreshness.level"
+          :title="`上次同步：${dataFreshness.ageLabel}`"
+        >
+          {{ dataFreshness.statusLabel }}
         </span>
         <button
           v-if="topActionPrompt"
@@ -728,6 +738,27 @@ async function copyPulseJson() {
   background: rgba(236, 72, 153, 0.14);
   border: 1px solid rgba(244, 114, 182, 0.3);
   color: #fbcfe8;
+}
+
+.hub-freshness-pill {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  color: #a7f3d0;
+}
+
+.hub-freshness-pill[data-freshness='aging'] {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(252, 211, 77, 0.32);
+  color: #fde68a;
+}
+
+.hub-freshness-pill[data-freshness='stale'] {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .hub-action-prompt {

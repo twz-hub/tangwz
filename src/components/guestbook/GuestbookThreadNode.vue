@@ -19,10 +19,12 @@ import {
   expandAllBranches,
   extractReplyTargetContext,
   findFirstUnreadReplyId,
+  findMostRecentReplyId,
   flattenThreadReplies,
   formatQuoteReplySnippet,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
+  formatThreadDepthSummary,
   isRecentReply,
   isUnreadReply,
   parseCollapsedBranchIds,
@@ -162,6 +164,15 @@ const flattenedReplies = computed(() =>
     searchQuery: threadQuery.value,
   }),
 )
+
+const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
+
+const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
+
+function jumpToLatestReply() {
+  if (latestReplyId.value === null) return
+  jumpToFloor(latestReplyId.value)
+}
 
 const hasThreadFilter = computed(() =>
   Boolean(
@@ -388,7 +399,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-pill">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
-        <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge">
+        <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge" :title="depthSummary">
           含多级楼中楼 (L{{ threadSummary.maxDepth }})
         </span>
         <button
@@ -456,6 +467,14 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           @click="markThreadAsRead"
         >
           标为已读
+        </button>
+        <button
+          v-if="flattenedReplies.length >= 2 && latestReplyId !== null"
+          type="button"
+          class="gb-ctrl-chip"
+          @click="jumpToLatestReply"
+        >
+          跳到最新
         </button>
         <button
           type="button"

@@ -944,5 +944,62 @@ export function countHubThresholdSummary(
   return { goalMetCount, warningCount }
 }
 
+export type HubDataFreshnessLevel = 'fresh' | 'aging' | 'stale'
+
+export interface HubDataFreshnessSummary {
+  level: HubDataFreshnessLevel
+  ageMinutes: number | null
+  ageLabel: string
+  statusLabel: string
+  needsRefresh: boolean
+}
+
+export function evaluateHubDataFreshness(
+  lastSyncedAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): HubDataFreshnessSummary {
+  if (typeof lastSyncedAtMs !== 'number' || !Number.isFinite(lastSyncedAtMs) || lastSyncedAtMs <= 0) {
+    return {
+      level: 'stale',
+      ageMinutes: null,
+      ageLabel: '未同步',
+      statusLabel: '待同步',
+      needsRefresh: true,
+    }
+  }
+
+  const diffMs = Math.max(0, nowMs - lastSyncedAtMs)
+  const ageMinutes = Math.floor(diffMs / 60_000)
+
+  if (ageMinutes < 5) {
+    return {
+      level: 'fresh',
+      ageMinutes,
+      ageLabel: ageMinutes === 0 ? '刚刚' : `${ageMinutes} 分钟前`,
+      statusLabel: '数据新鲜',
+      needsRefresh: false,
+    }
+  }
+
+  if (ageMinutes < 30) {
+    return {
+      level: 'aging',
+      ageMinutes,
+      ageLabel: `${ageMinutes} 分钟前`,
+      statusLabel: '稍早同步',
+      needsRefresh: false,
+    }
+  }
+
+  return {
+    level: 'stale',
+    ageMinutes,
+    ageLabel: ageMinutes >= 60 ? `${Math.floor(ageMinutes / 60)} 小时前` : `${ageMinutes} 分钟前`,
+    statusLabel: '建议刷新',
+    needsRefresh: true,
+  }
+}
+
+
 
 
