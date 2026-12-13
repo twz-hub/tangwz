@@ -81,7 +81,7 @@ function cleanText(value: unknown, maxLength: number): string {
 function articleKeywords(value: unknown): string[] | undefined {
   const values = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
   const keywords = [...new Set(values
-    .map((item) => cleanText(item, 80))
+    .map((item) => cleanText(item, 80).replace(/\p{White_Space}+/gu, ' ').trim())
     .filter(Boolean))].slice(0, 20)
   return keywords.length ? keywords : undefined
 }

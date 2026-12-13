@@ -47,6 +47,29 @@ test('heading navigation follows the current title and has bounded previous/next
   assert.equal(empty.position.value, '本文没有可导航的二级或三级标题。')
 })
 
+test('empty anchors never enable Go or displace valid adjacent headings', () => {
+  const { props, setup, emitted } = createNavigator([
+    { id: '', title: '无锚点', level: 2 },
+    { id: 'details', title: '细节', level: 3 },
+    { id: '  ', title: '空白锚点', level: 2 },
+  ])
+  assert.equal(setup.selectedHeading.value, undefined)
+  assert.equal(setup.position.value, '尚未定位到标题')
+  assert.equal(setup.nextHeading.value?.id, 'details')
+  setup.goToSelectedHeading()
+  setup.selectedHeadingId.value = 'details'
+  props.headings[1].id = ''
+  assert.equal(setup.selectedHeadingId.value, '')
+  assert.equal(setup.nextHeading.value, null)
+  setup.goToSelectedHeading()
+  assert.deepEqual(emitted, [])
+  props.headings[1].id = 'details'
+  assert.equal(setup.selectedHeading.value, undefined)
+  setup.selectedHeadingId.value = 'details'
+  setup.goToSelectedHeading()
+  assert.deepEqual(emitted, [['navigate', 'details']])
+})
+
 test('heading navigator is lazy, accessible, and delegates hash navigation to the article', () => {
   assert.match(viewSource, /await import\('\@\/lib\/blog-editing-tools'\)\)\[tool\]/)
   assert.match(readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8'), /export \{ default as sectionNav \} from '\@\/components\/BlogStage16SectionNavigation\.vue'/)

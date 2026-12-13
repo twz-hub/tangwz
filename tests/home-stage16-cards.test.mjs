@@ -152,6 +152,17 @@ test('non-text card fields cannot break neighboring cards or add dangling descri
   assert.match(valid, /class="article-summary">摘要/)
 })
 
+test('malformed surrogate units are removed without damaging supplementary title characters', async () => {
+  const html = await renderCards([{
+    slug: 'unicode', title: '探索 🐈‍⬛ 与星河 \ud800 结束', summary: '照片 🎞️ 与旅行 🧳', author: 'tangwz', created_at: 1,
+  }])
+  const link = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/)[0]
+  assert.match(link, /aria-label="探索 🐈‍⬛ 与星河 结束"/)
+  assert.match(link, /<h3>探索 🐈‍⬛ 与星河 结束<\/h3>/)
+  assert.match(link, /class="article-summary">照片 🎞️ 与旅行 🧳<\/p>/)
+  assert.doesNotMatch(link, /[\ud800-\udfff]/u)
+})
+
 test('bidi formatting controls are removed from visible and accessible card text', async () => {
   const html = await renderCards([{
     slug: 'direction', title: 'PayPa\u202eexe', summary: 'safe\u2066 hidden\u2069 text', author: 'tangwz', created_at: 1,

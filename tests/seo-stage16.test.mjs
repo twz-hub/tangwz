@@ -39,6 +39,19 @@ test('Open Graph metadata matches the declared Chinese locale and square site im
   }
 })
 
+test('article metadata preserves supplementary Unicode while normalizing keyword whitespace and malformed surrogates', () => {
+  const article = articleMetadata('/blog/unicode', {
+    title: '猫咪 🐈‍⬛ 故事',
+    summary: '音乐符号 🎼 与表情 🙂',
+    tags: ['旅行 🧳', '旅行\u3000🧳', `孤立高位 \ud800 标签`, `孤立低位 \udc00 标签`],
+    status: 'published',
+  })
+  assert.equal(article.articleTitle, '猫咪 🐈‍⬛ 故事')
+  assert.equal(article.description, '音乐符号 🎼 与表情 🙂')
+  assert.deepEqual(article.keywords, ['旅行 🧳', '孤立高位 标签', '孤立低位 标签'])
+  assert.doesNotMatch(`${article.articleTitle}${article.description}${article.keywords.join('')}`, /[\ud800-\udfff]/u)
+})
+
 test('SEO copy improvements preserve private and error route indexing and canonical behavior', () => {
   for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories', '/unknown']) {
     const meta = pageMetadata(path)

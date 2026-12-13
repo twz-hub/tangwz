@@ -549,6 +549,8 @@ const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
   const keyword = search.value.trim().normalize('NFKC').toLowerCase()
+  // Do not let malformed UTF-16 queries match malformed summary text.
+  if (/[\ud800-\udfff]/u.test(keyword)) return []
   const tag = activeTag.value
   const collection = selectedCollection.value
   const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''

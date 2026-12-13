@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import * as vue from 'vue'
 import * as blogCollections from '../src/lib/blog-collections.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import { highlightSearchText } from '../src/lib/blog-search-highlight.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 
 const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
@@ -97,6 +98,16 @@ test('suggestions match complete supplementary characters but reject unpaired qu
   for (const query of ['\ud83d', '\ude00', '\ude00 notes', '\ud801', '\udc28', '\udc00 notes', '😀\ud83d', '\ude00\ud83d']) {
     assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections), [], `Incomplete query ${JSON.stringify(query)}`)
   }
+})
+
+test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
+  const h = harness([{ ...row('malformed', 'lixq'), title: 'before \ud83d after', summary: '' }])
+  try {
+    h.state.search.value = '\ud83d'
+    await vue.nextTick()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
+    assert.equal(highlightSearchText('before \ud83d after', '\ud83d').some(part => part.matched), false)
+  } finally { h.close() }
 })
 
 test('search matches loaded article author names and highlights author text without requesting more summaries', async () => {
