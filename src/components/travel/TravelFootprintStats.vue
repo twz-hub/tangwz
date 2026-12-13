@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p class="tfs-subtitle">
-          聚合行程天数、四季节律、城市频次与双人足迹里程碑
+          聚合行程天数、四季节律、城市频次与双人足迹里程碑<template v-if="hasFilteredData"> · 完成率 {{ completionRate }}%</template>
         </p>
       </div>
 

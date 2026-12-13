@@ -272,7 +272,7 @@ function importWorkshopPack(): void {
           :aria-selected="activeSection === 'stickers'"
           @click="activeSection = 'stickers'"
         >
-          表情库
+          表情库 ({{ GUESTBOOK_STICKERS_V2.length }})
         </button>
         <button
           type="button"

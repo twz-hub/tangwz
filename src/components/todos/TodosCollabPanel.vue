@@ -335,6 +335,7 @@ async function copyBoardJson(): Promise<void> {
 
     <div class="cp-workload-bar glass-chip" aria-label="双人负载概览">
       <span>均衡度 <strong>{{ workloadSummary.balanceScore }}%</strong></span>
+      <span>总待办 <strong>{{ todos.filter((t) => !t.done).length }}</strong> 项</span>
       <span>{{ authorName('tangwz') }} 待办 {{ workloadSummary.partners.tangwz.pendingCount }} 项 ({{ workloadSummary.partners.tangwz.pendingPoints }}pt)</span>
       <span>共同 {{ workloadSummary.partners.shared.pendingCount }} 项 ({{ workloadSummary.partners.shared.pendingPoints }}pt)</span>
       <span>{{ authorName('lixq') }} 待办 {{ workloadSummary.partners.lixq.pendingCount }} 项 ({{ workloadSummary.partners.lixq.pendingPoints }}pt)</span>
