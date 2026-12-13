@@ -159,6 +159,7 @@ async function clear(): Promise<void> {
 }
 function storageChanged(event: StorageEvent): void {
   if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== 'tangwz:blog-offline-library:v1')) return
+  confirmation.value = false
   reader.value = null
   revoke()
   refresh()

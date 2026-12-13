@@ -112,6 +112,15 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
   } finally { h.unmount() }
 })
 
+test('article receipt time renders when its valid Unix timestamp is zero', () => {
+  const h = mount({ postsReadAt: 0 })
+  try {
+    const receipt = h.nodes().find(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z')
+    assert.ok(receipt, 'the Unix epoch is a valid receipt time, not an absent value')
+    assert.match(text(receipt.parent), /文章摘要接收于/)
+  } finally { h.unmount() }
+})
+
 test('markerless activity list retains explicit list semantics through local filtering and restoration', async () => {
   const h = mount({
     posts: [post('first'), post('second', 'lixq'), post('third'), post('outside')],

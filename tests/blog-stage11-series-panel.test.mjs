@@ -80,7 +80,8 @@ test('mounted directory is immediately visible; each series shows bounded loaded
   assert.deepEqual(plain(links[1].props.to), { name: 'blog-post', params: { slug: 'earlier' } })
   assert.deepEqual(plain(links[2].props.to), { path: '/blog', query: { collection: '系列:alpha' } })
   const current = h.all('span').find(node => node.props['aria-current'] === 'page')
-  assert.equal(h.text(current), '正在阅读')
+  assert.match(h.text(current), /Current article.*正在阅读/)
+  assert.equal(h.all('span').some(node => node.props.class === 'series-current-label' && node.props['aria-current'] === 'page'), false)
   assert.equal(h.all('li').length, 3)
   assert.match(h.text(h.all('p')[0]), /已加载文章.*日期顺序不代表编辑章节顺序/)
   const position = h.all('p').find(item => item.props.role === 'status')
@@ -111,7 +112,7 @@ test('selection switches among current series, and slug/tag changes reset to fir
   h.props.tags = '系列:gamma, 系列:beta'
   await vue.nextTick()
   assert.equal(h.all('select')[0].value, '系列:gamma')
-  assert.equal(h.all('span').some(node => node.props['aria-current'] === 'page' && h.text(node) === '正在阅读'), true)
+  assert.equal(h.all('span').some(node => node.props['aria-current'] === 'page' && /Next article.*正在阅读/.test(h.text(node))), true)
 })
 
 test('empty, loading and failed-summary states are honest and do not invent complete counts', async t => {

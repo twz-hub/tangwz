@@ -231,6 +231,22 @@ test('validity summary disappears on invalid storage rather than presenting zero
   } finally { h.stop() }
 })
 
+test('external storage changes dismiss stale clear confirmation before refreshing the library', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'))
+    const storageListener = h.listeners.get('storage')
+    assert.equal(typeof storageListener, 'function')
+    storageListener({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    await vue.nextTick()
+    assert.equal(h.button('确认清空全部副本'), undefined)
+    assert.equal(h.button('清空本机阅读库').props['aria-expanded'], false)
+    assert.match(h.text(), /已存 1 \/ 10 篇/)
+  } finally { h.stop() }
+})
+
 test('cancelling clear restores focus to its toggle without reading, writing or changing the snapshot', async () => {
   const h = mountLibrary()
   try {
