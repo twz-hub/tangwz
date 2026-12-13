@@ -6,8 +6,11 @@ import {
   buildHubSearchDeepResults,
   buildHubSearchShortcuts,
   buildRouteEntries,
+  computeFuzzyMatchScore,
+  highlightHubSearchSnippet,
   postsToSearchEntries,
   rankHubSearch,
+  suggestHubSearchQueries,
 } from '../src/lib/hubSearch.ts'
 
 test('buildRouteEntries includes profiles and all hub routes', () => {
@@ -137,4 +140,33 @@ test('buildHubSearchDeepResults enriches base search results with intent and sho
   assert.equal(deep.intentAnalysis.intent, 'navigate')
   assert.equal(deep.shortcuts.length <= 2, true)
   assert.equal(deep.results.length > 0, true)
+})
+
+test('highlightHubSearchSnippet splits text into matched and unmatched segments', () => {
+  const segments = highlightHubSearchSnippet('Hello Vue and Cloudflare', ['vue', 'cloud'])
+  assert.deepEqual(segments, [
+    { text: 'Hello ', matched: false },
+    { text: 'Vue', matched: true },
+    { text: ' and ', matched: false },
+    { text: 'Cloud', matched: true },
+    { text: 'flare', matched: false },
+  ])
+  assert.deepEqual(highlightHubSearchSnippet('Plain text', []), [{ text: 'Plain text', matched: false }])
+})
+
+test('suggestHubSearchQueries prioritizes recent queries and deduplicates matches', () => {
+  const entries = buildRouteEntries('Tangwz', 'Lixq')
+  const suggestions = suggestHubSearchQueries(entries, 'blog', ['blog', 'blog notes'], 4)
+  assert.equal(suggestions[0], 'blog')
+  assert.equal(suggestions[1], 'blog notes')
+  assert.equal(suggestions.length <= 4, true)
+  assert.equal(new Set(suggestions.map((s) => s.toLowerCase())).size, suggestions.length)
+})
+
+test('computeFuzzyMatchScore scores exact, substring, subsequence, and non-matching strings', () => {
+  assert.equal(computeFuzzyMatchScore('nest', 'nest'), 1)
+  assert.equal(computeFuzzyMatchScore('nest', 'nest-notes') > 0.75, true)
+  const subseq = computeFuzzyMatchScore('nst', 'nest')
+  assert.equal(subseq > 0 && subseq <= 0.7, true)
+  assert.equal(computeFuzzyMatchScore('xyz', 'nest'), 0)
 })

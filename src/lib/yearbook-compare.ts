@@ -3105,3 +3105,82 @@ export function buildYearbookCompareInsights(report: YearbookCompareReport): Yea
     highlights,
   }
 }
+
+export interface MultiYearTrendPoint {
+  year: number
+  entries: number
+  photos: number
+  entriesDelta: number | null
+  photosDelta: number | null
+}
+
+export function buildMultiYearTrend(
+  items: readonly YearbookCompareInputItem[],
+  years: readonly number[],
+): MultiYearTrendPoint[] {
+  const sortedYears = [...new Set(years.filter((y) => Number.isInteger(y)))].sort((a, b) => a - b)
+  const points: MultiYearTrendPoint[] = []
+
+  for (let i = 0; i < sortedYears.length; i += 1) {
+    const year = sortedYears[i]!
+    const prefix = `${year}-`
+    let entries = 0
+    let photos = 0
+    for (const item of items) {
+      if (item.date.startsWith(prefix)) {
+        entries += 1
+        photos += Math.max(0, Number(item.photoCount) || 0)
+      }
+    }
+    const prev = i > 0 ? points[i - 1]! : null
+    points.push({
+      year,
+      entries,
+      photos,
+      entriesDelta: prev ? entries - prev.entries : null,
+      photosDelta: prev ? photos - prev.photos : null,
+    })
+  }
+
+  return points
+}
+
+export interface YearbookMilestoneComparison {
+  entriesDiff: number
+  photosDiff: number
+  activeMonthsDiff: number
+  busiestMonthChanged: boolean
+  summary: string
+}
+
+export function compareYearbookMilestones(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookMilestoneComparison {
+  const entriesDiff = statsA.entries - statsB.entries
+  const photosDiff = statsA.photos - statsB.photos
+  const activeMonthsDiff = statsA.activeMonths - statsB.activeMonths
+  const busiestMonthChanged =
+    (statsA.busiestMonth?.month ?? null) !== (statsB.busiestMonth?.month ?? null)
+
+  const entriesText =
+    entriesDiff > 0
+      ? `记录增加 ${entriesDiff} 条`
+      : entriesDiff < 0
+        ? `记录减少 ${Math.abs(entriesDiff)} 条`
+        : '记录数持平'
+  const photosText =
+    photosDiff > 0
+      ? `照片增加 ${photosDiff} 张`
+      : photosDiff < 0
+        ? `照片减少 ${Math.abs(photosDiff)} 张`
+        : '照片数持平'
+
+  return {
+    entriesDiff,
+    photosDiff,
+    activeMonthsDiff,
+    busiestMonthChanged,
+    summary: `${statsA.year} 年较 ${statsB.year} 年${entriesText}，${photosText}`,
+  }
+}

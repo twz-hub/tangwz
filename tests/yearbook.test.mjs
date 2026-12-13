@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords } from '../src/lib/yearbook.ts'
-import { buildYearbookCompareInsights, buildYearbookCompareReport } from '../src/lib/yearbook-compare.ts'
+import {
+  buildMultiYearTrend,
+  buildYearbookCompareInsights,
+  buildYearbookCompareReport,
+  compareYearbookMilestones,
+} from '../src/lib/yearbook-compare.ts'
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1cAAAAASUVORK5CYII='
 const record = (patch = {}) => ({
@@ -92,4 +97,33 @@ test('buildYearbookCompareInsights handles empty comparison reports safely', () 
   assert.equal(insights.categoryBalance.balanceScoreA, 0)
   assert.equal(insights.photoDensity.trend, 'same')
   assert.deepEqual(insights.highlights, [])
+})
+
+test('buildMultiYearTrend computes year-over-year entry and photo deltas', () => {
+  const items = [
+    { date: '2024-05-01', source: 'diary', photoCount: 2, author: 'tangwz' },
+    { date: '2025-02-14', source: 'album', photoCount: 5, author: 'lixq' },
+    { date: '2025-06-01', source: 'daily', photoCount: 1, author: 'tangwz' },
+    { date: '2026-01-10', source: 'moment', photoCount: 3, author: 'lixq' },
+  ]
+  const trend = buildMultiYearTrend(items, [2026, 2024, 2025])
+  assert.deepEqual(trend, [
+    { year: 2024, entries: 1, photos: 2, entriesDelta: null, photosDelta: null },
+    { year: 2025, entries: 2, photos: 6, entriesDelta: 1, photosDelta: 4 },
+    { year: 2026, entries: 1, photos: 3, entriesDelta: -1, photosDelta: -3 },
+  ])
+})
+
+test('compareYearbookMilestones summarizes differences between two year stats', () => {
+  const report = buildYearbookCompareReport([
+    { date: '2026-02-14', source: 'album', photoCount: 4, author: 'tangwz' },
+    { date: '2026-05-20', source: 'diary', photoCount: 2, author: 'lixq' },
+    { date: '2025-03-01', source: 'daily', photoCount: 1, author: 'tangwz' },
+  ], 2026, 2025)
+  const diff = compareYearbookMilestones(report.statsA, report.statsB)
+  assert.equal(diff.entriesDiff, 1)
+  assert.equal(diff.photosDiff, 5)
+  assert.equal(diff.activeMonthsDiff, 1)
+  assert.equal(diff.busiestMonthChanged, true)
+  assert.match(diff.summary, /2026 年较 2025 年记录增加 1 条，照片增加 5 张/)
 })

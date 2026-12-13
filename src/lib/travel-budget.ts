@@ -2922,3 +2922,90 @@ export function buildCategoryCapAlerts(
 
   return alerts.sort((a, b) => b.utilizationPct - a.utilizationPct)
 }
+
+export interface NormalizedBudgetItemCny {
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  rateUsed: number
+}
+
+export function normalizeBudgetItemToCny(
+  item: BudgetItem,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): NormalizedBudgetItemCny {
+  const code = item.currency ?? 'CNY'
+  const customRate = customRates?.[code]
+  const rateUsed =
+    item.rateToCny && Number.isFinite(item.rateToCny) && item.rateToCny > 0
+      ? item.rateToCny
+      : customRate && Number.isFinite(customRate) && customRate > 0
+        ? customRate
+        : getCurrencyMeta(code).defaultRateToCny
+
+  const estimatedCny = convertToCny(item.estimated, code, rateUsed)
+  const actualCny = convertToCny(item.actual, code, rateUsed)
+  const activeCny = actualCny > 0 ? actualCny : estimatedCny
+
+  return {
+    estimatedCny,
+    actualCny,
+    activeCny,
+    rateUsed: roundMoney(rateUsed),
+  }
+}
+
+export interface BudgetVarianceSummary {
+  totalEstimatedCny: number
+  totalActualCny: number
+  varianceCny: number
+  variancePct: number
+  status: 'under' | 'on_track' | 'over'
+  topOverspendCategory: BudgetCategory | null
+}
+
+export function computeBudgetVarianceSummary(
+  items: readonly BudgetItem[],
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): BudgetVarianceSummary {
+  let totalEstimatedCny = 0
+  let totalActualCny = 0
+  const overspendByCategory = new Map<BudgetCategory, number>()
+
+  for (const item of items) {
+    const { estimatedCny, actualCny } = normalizeBudgetItemToCny(item, customRates)
+    totalEstimatedCny += estimatedCny
+    totalActualCny += actualCny
+    if (actualCny > estimatedCny) {
+      const diff = actualCny - estimatedCny
+      overspendByCategory.set(item.category, (overspendByCategory.get(item.category) ?? 0) + diff)
+    }
+  }
+
+  totalEstimatedCny = roundMoney(totalEstimatedCny)
+  totalActualCny = roundMoney(totalActualCny)
+  const varianceCny = roundMoney(totalActualCny - totalEstimatedCny)
+  const variancePct =
+    totalEstimatedCny > 0 ? Math.round((varianceCny / totalEstimatedCny) * 1000) / 10 : 0
+
+  const status: BudgetVarianceSummary['status'] =
+    varianceCny > 0.01 ? 'over' : varianceCny < -0.01 ? 'under' : 'on_track'
+
+  let topOverspendCategory: BudgetCategory | null = null
+  let maxOverspend = 0
+  for (const [category, amount] of overspendByCategory.entries()) {
+    if (amount > maxOverspend) {
+      maxOverspend = amount
+      topOverspendCategory = category
+    }
+  }
+
+  return {
+    totalEstimatedCny,
+    totalActualCny,
+    varianceCny,
+    variancePct,
+    status,
+    topOverspendCategory,
+  }
+}

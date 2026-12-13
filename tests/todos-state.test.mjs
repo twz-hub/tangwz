@@ -181,3 +181,58 @@ test('buildOverdueEscalationSummary counts escalation tiers and orders top escal
   assert.equal(clean.highestTier, 'none')
   assert.equal(clean.summaryLabel, '无逾期升级项')
 })
+
+test('computeSnoozeUntil clamps duration and returns future ISO timestamp', () => {
+  const { computeSnoozeUntil } = loadTodoReminders()
+  const now = Date.parse('2026-12-13T10:00:00.000Z')
+  assert.equal(computeSnoozeUntil(now, 30), '2026-12-13T10:30:00.000Z')
+  assert.equal(computeSnoozeUntil(now, 0), '2026-12-13T10:01:00.000Z')
+  assert.equal(computeSnoozeUntil(now, 99999, 24), '2026-12-14T10:00:00.000Z')
+})
+
+test('computeNextRecurringDueAt advances daily, workdays, and monthly rules past nowMs', () => {
+  const { computeNextRecurringDueAt } = loadTodoReminders()
+  assert.equal(computeNextRecurringDueAt('2026-12-13T10:00:00.000Z', 'none'), null)
+  assert.equal(computeNextRecurringDueAt('invalid', 'daily'), null)
+  assert.equal(
+    computeNextRecurringDueAt('2026-12-13T10:00:00.000Z', 'daily'),
+    '2026-12-14T10:00:00.000Z',
+  )
+  // 2026-12-11 is Friday; next workday is Monday 2026-12-14
+  assert.equal(
+    computeNextRecurringDueAt('2026-12-11T10:00:00.000Z', 'workdays'),
+    '2026-12-14T10:00:00.000Z',
+  )
+  // Advance past nowMs
+  const now = Date.parse('2026-12-15T12:00:00.000Z')
+  assert.equal(
+    computeNextRecurringDueAt('2026-12-13T10:00:00.000Z', 'daily', now),
+    '2026-12-16T10:00:00.000Z',
+  )
+})
+
+test('filterRemindersForQuietHours defers non-critical items during overnight quiet hours', () => {
+  const { buildReminderCenterModel, filterRemindersForQuietHours } = loadTodoReminders()
+  const nowLocalQuiet = new Date(2026, 11, 13, 23, 30, 0).getTime()
+  const todos = [
+    { id: 1, content: 'High priority', author: 'tangwz', done: false },
+    { id: 2, content: 'Normal item', author: 'lixq', done: false },
+  ]
+  const reminders = {
+    '1': { dueAt: new Date(2026, 11, 13, 23, 45, 0).toISOString(), priority: 'high' },
+    '2': { dueAt: new Date(2026, 11, 13, 23, 45, 0).toISOString(), priority: 'normal' },
+  }
+  const { items } = buildReminderCenterModel(todos, reminders, nowLocalQuiet)
+  const result = filterRemindersForQuietHours(items, 22, 8, nowLocalQuiet)
+  assert.equal(result.inQuietHours, true)
+  assert.equal(result.deliverable.length, 1)
+  assert.equal(result.deliverable[0].id, 1)
+  assert.equal(result.deferred.length, 1)
+  assert.equal(result.deferred[0].id, 2)
+
+  const daytime = new Date(2026, 11, 13, 14, 0, 0).getTime()
+  const dayResult = filterRemindersForQuietHours(items, 22, 8, daytime)
+  assert.equal(dayResult.inQuietHours, false)
+  assert.equal(dayResult.deliverable.length, 2)
+  assert.equal(dayResult.deferred.length, 0)
+})

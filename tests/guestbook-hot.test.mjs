@@ -18,6 +18,8 @@ const {
   rankActiveGuestbookAuthors,
   extractHotGuestbookTopics,
   buildGuestbookRisingHighlights,
+  diversifyHotGuestbookList,
+  aggregateGuestbookTopicHeat,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -153,4 +155,52 @@ test('buildGuestbookRisingHighlights computes velocity, momentumLabel, and respe
     limit: 10,
   })
   assert.ok(withReplies.some((h) => h.message.id === 105))
+})
+
+test('diversifyHotGuestbookList caps entries per author and re-indexes rank', () => {
+  const messages = [
+    { id: 1, nickname: 'Alice', content: 'Post 1', created_at: NOW - 1000 },
+    { id: 2, nickname: 'Alice', content: 'Post 2', created_at: NOW - 2000 },
+    { id: 3, nickname: 'Alice', content: 'Post 3', created_at: NOW - 3000 },
+    { id: 4, nickname: 'Bob', content: 'Post 4', created_at: NOW - 4000 },
+  ]
+  const reactions = {
+    '1': { '❤️': { count: 5, reacted: true } },
+    '2': { '❤️': { count: 4, reacted: true } },
+    '3': { '❤️': { count: 3, reacted: true } },
+    '4': { '❤️': { count: 2, reacted: true } },
+  }
+  const ranked = rankHotGuestbookMessages(messages, { reactions, nowMs: NOW, limit: 10 })
+  const diversified = diversifyHotGuestbookList(ranked, 2, 3)
+  assert.equal(
+    JSON.stringify(diversified.map((item) => ({ id: item.message.id, rank: item.rank }))),
+    JSON.stringify([
+      { id: 1, rank: 1 },
+      { id: 2, rank: 2 },
+      { id: 4, rank: 3 },
+    ]),
+  )
+})
+
+test('aggregateGuestbookTopicHeat ranks topics by total reactions and replies', () => {
+  const messages = [
+    { id: 201, nickname: 'A', content: 'Hello #旅行 [抱抱]', created_at: NOW - 1000 },
+    { id: 202, nickname: 'B', content: 'Again #旅行', created_at: NOW - 2000 },
+    { id: 203, nickname: 'C', content: 'Other #美食', created_at: NOW - 3000 },
+  ]
+  const reactions = {
+    '201': { '❤️': { count: 3, reacted: true } },
+    '202': { '👍': { count: 2, reacted: false } },
+    '203': { '🎉': { count: 1, reacted: false } },
+  }
+  const repliesByParent = new Map([[201, [{ id: 204, nickname: 'D', content: 'nice', created_at: NOW }]]])
+  const heat = aggregateGuestbookTopicHeat(messages, reactions, repliesByParent, 5)
+  assert.equal(
+    JSON.stringify(heat),
+    JSON.stringify([
+      { topic: '#旅行', messageCount: 2, totalEngagement: 6, avgEngagement: 3 },
+      { topic: '[抱抱]', messageCount: 1, totalEngagement: 4, avgEngagement: 4 },
+      { topic: '#美食', messageCount: 1, totalEngagement: 1, avgEngagement: 1 },
+    ]),
+  )
 })

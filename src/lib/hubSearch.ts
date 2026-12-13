@@ -3107,3 +3107,120 @@ export function buildHubSearchDeepResults(
     shortcuts,
   }
 }
+
+export function highlightHubSearchSnippet(
+  text: string,
+  tokens: readonly string[],
+): HubSearchHighlightSegment[] {
+  if (!text) return []
+  const cleanTokens = tokens
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 0)
+  if (cleanTokens.length === 0) {
+    return [{ text, matched: false }]
+  }
+
+  const lower = text.toLowerCase()
+  const ranges: Array<[number, number]> = []
+  for (const token of cleanTokens) {
+    let idx = lower.indexOf(token)
+    while (idx !== -1) {
+      ranges.push([idx, idx + token.length])
+      idx = lower.indexOf(token, idx + token.length)
+    }
+  }
+
+  if (ranges.length === 0) {
+    return [{ text, matched: false }]
+  }
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const merged: Array<[number, number]> = [ranges[0]]
+  for (let i = 1; i < ranges.length; i += 1) {
+    const prev = merged[merged.length - 1]
+    const curr = ranges[i]
+    if (curr[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], curr[1])
+    } else {
+      merged.push(curr)
+    }
+  }
+
+  const segments: HubSearchHighlightSegment[] = []
+  let cursor = 0
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      segments.push({ text: text.slice(cursor, start), matched: false })
+    }
+    segments.push({ text: text.slice(start, end), matched: true })
+    cursor = end
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), matched: false })
+  }
+  return segments
+}
+
+export function suggestHubSearchQueries(
+  entries: readonly HubSearchEntry[],
+  partialQuery: string,
+  recentQueries: readonly string[] = [],
+  limit = 6,
+): string[] {
+  const cap = Math.max(1, Math.floor(limit))
+  const needle = partialQuery.trim().toLowerCase()
+  const seen = new Set<string>()
+  const suggestions: string[] = []
+
+  const pushSuggestion = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) return
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    suggestions.push(trimmed)
+  }
+
+  for (const recent of recentQueries) {
+    if (!needle || recent.toLowerCase().includes(needle)) {
+      pushSuggestion(recent)
+      if (suggestions.length >= cap) return suggestions
+    }
+  }
+
+  for (const entry of entries) {
+    const candidates = [entry.title, ...(entry.tags ?? []), ...(entry.keywords ?? [])]
+    for (const candidate of candidates) {
+      if (!needle || candidate.toLowerCase().includes(needle)) {
+        pushSuggestion(candidate)
+        if (suggestions.length >= cap) return suggestions
+      }
+    }
+  }
+
+  return suggestions
+}
+
+export function computeFuzzyMatchScore(query: string, target: string): number {
+  const q = query.trim().toLowerCase()
+  const t = target.trim().toLowerCase()
+  if (!q || !t) return 0
+  if (q === t) return 1
+  if (t.includes(q)) return Math.min(0.95, 0.75 + (q.length / t.length) * 0.2)
+
+  let qi = 0
+  let gaps = 0
+  let lastMatchIdx = -1
+  for (let ti = 0; ti < t.length && qi < q.length; ti += 1) {
+    if (t[ti] === q[qi]) {
+      if (lastMatchIdx !== -1 && ti - lastMatchIdx > 1) {
+        gaps += ti - lastMatchIdx - 1
+      }
+      lastMatchIdx = ti
+      qi += 1
+    }
+  }
+  if (qi < q.length) return 0
+  const density = q.length / (q.length + gaps)
+  return Number(Math.max(0.1, Math.min(0.7, density * 0.7)).toFixed(4))
+}

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { computeBudgetVarianceSummary, normalizeBudgetItemToCny } from '../src/lib/travel-budget.ts'
 
 const CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
 
@@ -188,4 +189,33 @@ test('buildCategoryCapAlerts flags exceeded, warning, and ok categories sorted b
   assert.equal(alerts[1].level, 'warning')
   assert.equal(alerts[2].category, '门票')
   assert.equal(alerts[2].level, 'ok')
+})
+
+test('normalizeBudgetItemToCny converts foreign currency with item or custom rates', () => {
+  const jpyItem = { id: '10', name: '拉面', category: '餐饮', estimated: 2000, actual: 2500, shared: true, currency: 'JPY' }
+  const normalized = normalizeBudgetItemToCny(jpyItem, { JPY: 0.05 })
+  assert.equal(normalized.rateUsed, 0.05)
+  assert.equal(normalized.estimatedCny, 100)
+  assert.equal(normalized.actualCny, 125)
+  assert.equal(normalized.activeCny, 125)
+
+  const usdItem = { id: '11', name: '门票', category: '门票', estimated: 100, actual: 0, shared: true, currency: 'USD', rateToCny: 7.1 }
+  const usdNormalized = normalizeBudgetItemToCny(usdItem, { USD: 7.5 })
+  assert.equal(usdNormalized.rateUsed, 7.1)
+  assert.equal(usdNormalized.activeCny, 710)
+})
+
+test('computeBudgetVarianceSummary reports overall variance and top overspend category', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1300, shared: true },
+    { id: '2', name: '酒店', category: '住宿', estimated: 800, actual: 750, shared: true },
+    { id: '3', name: '晚餐', category: '餐饮', estimated: 200, actual: 300, shared: true },
+  ]
+  const summary = computeBudgetVarianceSummary(items)
+  assert.equal(summary.totalEstimatedCny, 2000)
+  assert.equal(summary.totalActualCny, 2350)
+  assert.equal(summary.varianceCny, 350)
+  assert.equal(summary.variancePct, 17.5)
+  assert.equal(summary.status, 'over')
+  assert.equal(summary.topOverspendCategory, '交通')
 })

@@ -3742,6 +3742,77 @@ export function buildGuestbookRisingHighlights<T extends GuestbookMessageLike>(
   }))
 }
 
+export function diversifyHotGuestbookList<T extends GuestbookMessageLike = GuestbookMessage>(
+  items: readonly HotGuestbookItem<T>[],
+  maxPerAuthor = 2,
+  limit = items.length,
+): HotGuestbookItem<T>[] {
+  const cap = Math.max(1, Math.floor(maxPerAuthor))
+  const maxItems = Math.max(0, Math.floor(limit))
+  if (maxItems === 0 || items.length === 0) return []
+
+  const authorCounts = new Map<string, number>()
+  const result: HotGuestbookItem<T>[] = []
+
+  for (const item of items) {
+    if (result.length >= maxItems) break
+    const authorKey = item.message.nickname.trim().toLowerCase() || String(item.message.id)
+    const count = authorCounts.get(authorKey) ?? 0
+    if (count >= cap) continue
+    authorCounts.set(authorKey, count + 1)
+    result.push({
+      ...item,
+      rank: result.length + 1,
+    })
+  }
+
+  return result
+}
+
+export interface GuestbookTopicHeatItem {
+  topic: string
+  messageCount: number
+  totalEngagement: number
+  avgEngagement: number
+}
+
+export function aggregateGuestbookTopicHeat(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent'],
+  limit = 8,
+): GuestbookTopicHeatItem[] {
+  if (limit <= 0 || messages.length === 0) return []
+
+  const topicStats = new Map<string, { messageCount: number; totalEngagement: number }>()
+
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches || matches.length === 0) continue
+
+    const uniqueTopics = new Set(matches.map((t) => t.trim()).filter(Boolean))
+    const engagement = countMessageReactions(reactions, msg.id) + resolveReplyCount(repliesByParent, msg.id)
+
+    for (const topic of uniqueTopics) {
+      const prev = topicStats.get(topic) ?? { messageCount: 0, totalEngagement: 0 }
+      topicStats.set(topic, {
+        messageCount: prev.messageCount + 1,
+        totalEngagement: prev.totalEngagement + engagement,
+      })
+    }
+  }
+
+  return Array.from(topicStats.entries())
+    .map(([topic, stat]) => ({
+      topic,
+      messageCount: stat.messageCount,
+      totalEngagement: stat.totalEngagement,
+      avgEngagement: Math.round((stat.totalEngagement / stat.messageCount) * 100) / 100,
+    }))
+    .sort((a, b) => b.totalEngagement - a.totalEngagement || b.messageCount - a.messageCount || a.topic.localeCompare(b.topic))
+    .slice(0, limit)
+}
+
 
 
 

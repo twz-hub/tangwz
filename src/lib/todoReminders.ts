@@ -3500,3 +3500,97 @@ export function buildOverdueEscalationSummary(
     topEscalated,
   }
 }
+
+export function computeSnoozeUntil(
+  nowMs: number,
+  durationMinutes: number,
+  maxSnoozeHours = 72,
+): string {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const maxMinutes = Math.max(1, Math.floor(maxSnoozeHours * 60))
+  const clampedMinutes = Math.min(maxMinutes, Math.max(1, Math.round(durationMinutes)))
+  return new Date(safeNow + clampedMinutes * 60_000).toISOString()
+}
+
+export function computeNextRecurringDueAt(
+  dueAt: string,
+  repeat: TodoRepeatRule,
+  nowMs?: number,
+): string | null {
+  if (repeat === 'none') return null
+  const baseMs = parseDueMs(dueAt)
+  if (baseMs === null) return null
+
+  const stepDate = (d: Date): Date => {
+    const next = new Date(d.getTime())
+    if (repeat === 'daily') {
+      next.setDate(next.getDate() + 1)
+    } else if (repeat === 'weekly') {
+      next.setDate(next.getDate() + 7)
+    } else if (repeat === 'biweekly') {
+      next.setDate(next.getDate() + 14)
+    } else if (repeat === 'monthly') {
+      const targetDay = next.getDate()
+      next.setMonth(next.getMonth() + 1)
+      if (next.getDate() !== targetDay) {
+        next.setDate(0)
+      }
+    } else if (repeat === 'workdays') {
+      do {
+        next.setDate(next.getDate() + 1)
+      } while (next.getDay() === 0 || next.getDay() === 6)
+    }
+    return next
+  }
+
+  let candidate = stepDate(new Date(baseMs))
+  if (typeof nowMs === 'number' && Number.isFinite(nowMs)) {
+    let guard = 0
+    while (candidate.getTime() <= nowMs && guard < 400) {
+      candidate = stepDate(candidate)
+      guard += 1
+    }
+  }
+  return candidate.toISOString()
+}
+
+export interface QuietHoursFilterResult {
+  inQuietHours: boolean
+  deliverable: EnrichedTodoReminderItem[]
+  deferred: EnrichedTodoReminderItem[]
+}
+
+export function filterRemindersForQuietHours(
+  items: readonly EnrichedTodoReminderItem[],
+  quietStartHour: number,
+  quietEndHour: number,
+  now: number | Date = Date.now(),
+  allowCritical = true,
+): QuietHoursFilterResult {
+  const nowDate = typeof now === 'number' ? new Date(now) : now
+  const hour = nowDate.getHours()
+  const start = ((Math.floor(quietStartHour) % 24) + 24) % 24
+  const end = ((Math.floor(quietEndHour) % 24) + 24) % 24
+
+  const inQuietHours =
+    start === end
+      ? false
+      : start < end
+        ? hour >= start && hour < end
+        : hour >= start || hour < end
+
+  if (!inQuietHours) {
+    return { inQuietHours: false, deliverable: [...items], deferred: [] }
+  }
+
+  const deliverable: EnrichedTodoReminderItem[] = []
+  const deferred: EnrichedTodoReminderItem[] = []
+  for (const item of items) {
+    if (allowCritical && (item.escalationTier === 'critical' || item.priority === 'high')) {
+      deliverable.push(item)
+    } else {
+      deferred.push(item)
+    }
+  }
+  return { inQuietHours: true, deliverable, deferred }
+}
