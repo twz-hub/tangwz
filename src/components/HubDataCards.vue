@@ -611,6 +611,19 @@ async function copyPulseJson() {
         </div>
       </div>
     </div>
+    <div class="hub-pulse-strip" role="status" aria-label="数据卡脉冲摘要">
+      <span>当前展示 {{ visibleCards.length }} 张数据卡</span>
+      <span v-if="pinnedIds.length > 0">已置顶 {{ pinnedIds.length }} 项</span>
+      <span v-if="thresholdSummary.goalMetCount > 0">已达标 {{ thresholdSummary.goalMetCount }} 项</span>
+      <button
+        v-if="quickFilterMode !== 'all'"
+        type="button"
+        class="glass-chip hub-refresh-btn"
+        @click="resetQuickFilter"
+      >
+        显示全部
+      </button>
+    </div>
     <div v-if="visibleCards.length === 0" class="hub-empty-state">
       <span>当前筛选（{{ getHubQuickFilterLabel(quickFilterMode) }}）暂无匹配卡片</span>
       <button type="button" class="glass-chip hub-refresh-btn" @click="resetQuickFilter">

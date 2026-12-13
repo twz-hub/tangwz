@@ -119,6 +119,7 @@ const DEFAULT_COLLAPSED_THRESHOLD = 3
 const sortMode = ref<ThreadSortMode>('oldest')
 const selectedAuthor = ref<string | null>(null)
 const onlyOpReplies = ref(false)
+const onlyUnread = ref(false)
 const onlyBookmarked = ref(false)
 const threadQuery = ref('')
 const bookmarkedIds = ref<number[]>(loadBookmarkedIds())
@@ -186,8 +187,8 @@ const threadTree = computed(() =>
   buildGuestbookThreadTree(combinedMessages.value, props.rootMessage.id),
 )
 
-const flattenedReplies = computed(() =>
-  flattenThreadReplies(threadTree.value, {
+const flattenedReplies = computed(() => {
+  const base = flattenThreadReplies(threadTree.value, {
     sort: sortMode.value,
     filterAuthor: selectedAuthor.value,
     collapseIds: collapsedBranchIds.value,
@@ -196,8 +197,10 @@ const flattenedReplies = computed(() =>
     onlyOpReplies: onlyOpReplies.value,
     onlyBookmarkedIds: onlyBookmarked.value ? bookmarkedSet.value : null,
     searchQuery: threadQuery.value,
-  }),
-)
+  })
+  if (!onlyUnread.value) return base
+  return base.filter((node) => countUnreadReplies([node], lastReadAt.value) > 0)
+})
 
 const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
 const collapsedBranchSummary = computed(() => formatCollapsedBranchSummary(flattenedReplies.value))
@@ -231,6 +234,7 @@ const hasThreadFilter = computed(() =>
   Boolean(
     selectedAuthor.value ||
       onlyOpReplies.value ||
+      onlyUnread.value ||
       onlyBookmarked.value ||
       threadQuery.value.trim(),
   ),
@@ -284,6 +288,7 @@ watch(
   (rootId) => {
     selectedAuthor.value = null
     onlyOpReplies.value = false
+  onlyUnread.value = false
     onlyBookmarked.value = false
     threadQuery.value = ''
     contextTargetId.value = null
@@ -429,6 +434,7 @@ function focusParentMessage(parentId: number, currentId: number): void {
 function resetThreadFilters(): void {
   selectedAuthor.value = null
   onlyOpReplies.value = false
+  onlyUnread.value = false
   onlyBookmarked.value = false
   threadQuery.value = ''
 }
@@ -538,6 +544,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           @click="onlyOpReplies = !onlyOpReplies"
         >
           只看楼主
+        </button>
+        <button
+          v-if="unreadCount > 0 || onlyUnread"
+          type="button"
+          class="gb-ctrl-chip"
+          :class="{ 'is-active': onlyUnread }"
+          :aria-pressed="onlyUnread"
+          @click="onlyUnread = !onlyUnread"
+        >
+          只看未读 ({{ unreadCount }})
         </button>
         <button
           type="button"

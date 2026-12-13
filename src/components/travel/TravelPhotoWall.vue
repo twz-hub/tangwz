@@ -835,6 +835,48 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div
+      v-if="expanded && allWallPhotos.length > 0"
+      class="tpw-album-stamps glass-chip"
+      role="region"
+      aria-label="相册城市印章与双人摄影统计"
+    >
+      <div class="tpw-stamps-list">
+        <span class="tpw-stamps-label">城市印章</span>
+        <button
+          v-for="city in groupWallPhotosByCity(allWallPhotos).slice(0, 6)"
+          :key="city.city"
+          type="button"
+          class="tpw-pill tpw-stamp-btn"
+          :class="{ 'is-active': cityFilter === city.city }"
+          :aria-pressed="cityFilter === city.city"
+          @click="cityFilter = cityFilter === city.city ? 'all' : city.city"
+        >
+          {{ city.city }} · {{ city.photos.length }}
+        </button>
+      </div>
+      <div class="tpw-couple-balance" aria-label="双人摄影贡献">
+        <button
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': authorFilter === 'tangwz' }"
+          :aria-pressed="authorFilter === 'tangwz'"
+          @click="authorFilter = authorFilter === 'tangwz' ? 'all' : 'tangwz'"
+        >
+          {{ props.authorName('tangwz') }} {{ allWallPhotos.filter((p) => p.author === 'tangwz').length }}
+        </button>
+        <button
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': authorFilter === 'lixq' }"
+          :aria-pressed="authorFilter === 'lixq'"
+          @click="authorFilter = authorFilter === 'lixq' ? 'all' : 'lixq'"
+        >
+          {{ props.authorName('lixq') }} {{ allWallPhotos.filter((p) => p.author === 'lixq').length }}
+        </button>
+      </div>
+    </div>
+
     <div v-if="storyOpen && storyDeck.length > 0" class="tpw-v9-slideshow-bar glass-chip" role="region" aria-label="幻灯片播放控制">
       <div class="tpw-v9-slideshow-controls">
         <button
@@ -1970,6 +2012,28 @@ onBeforeUnmount(() => {
 .tpw-card.is-compact .tpw-grid {
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 8px;
+}
+.tpw-album-stamps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.tpw-stamps-list,
+.tpw-couple-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tpw-stamps-label {
+  font-weight: 600;
+  opacity: 0.78;
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>
