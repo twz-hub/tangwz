@@ -219,6 +219,45 @@ test('search history treats Greek final sigma variants as equivalent while retai
   } finally { submitted.stop() }
 })
 
+test('restoring search history skips malformed UTF-16 terms without dropping complete supplementary characters', () => {
+  const stored = ['before \ud83d after', '\ude00', '😀', '𐐀', 'Alpha']
+  const h = harness({ history: stored })
+  try {
+    assert.deepEqual(Array.from(h.state.searchHistory.value), ['😀', '𐐀', 'Alpha'])
+    assert.deepEqual(JSON.parse(h.storage.get(key)), stored, 'restoring must not rewrite persisted history')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
+test('Enter on malformed UTF-16 search neither records an impossible query nor discovers more pages', async () => {
+  for (const query of ['\ud83d', '\ude00', 'before \ud83d after', '😀\ud83d']) {
+    const h = harness()
+    try {
+      h.state.search.value = query
+      const enter = keyEvent('Enter')
+      h.state.submitSearch(enter)
+      await settle()
+      assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
+      assert.deepEqual(h.calls, [], `Impossible query ${JSON.stringify(query)} must not fetch summaries`)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+      assert.equal(h.state.search.value, query, 'validation must not erase the draft query')
+    } finally { h.stop() }
+  }
+})
+
+test('Enter still records and discovers complete supplementary-character searches', async () => {
+  for (const query of ['😀', '𐐀']) {
+    const h = harness()
+    try {
+      h.state.search.value = query
+      h.state.submitSearch(keyEvent('Enter'))
+      await settle()
+      assert.deepEqual(h.calls, [1, 2, 3])
+      assert.deepEqual(JSON.parse(h.storage.get(key)), [query, 'Alpha', 'Beta', 'Gamma'])
+    } finally { h.stop() }
+  }
+})
+
 test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
   for (const [previous, query] of [['Café', '  Café  '], ['Ａｌｐｈａ', 'alpha'], ['①', '1']]) {
     const h = harness({ history: ['Other', previous, '中文', '😀'] })

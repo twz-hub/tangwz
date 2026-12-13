@@ -12,7 +12,7 @@ export async function resolveMetadata(path: string, apiOrigin: string, request: 
   } catch { return errorMetadata(path, 404) }
   // Dot-only path segments are navigation instructions to URL parsers, not valid
   // article identifiers. Reject them before a fetch can target a different path.
-  if (decodedSlug === '.' || decodedSlug === '..') return errorMetadata(path, 404)
+  if (decodedSlug === '.' || decodedSlug === '..' || /[\u0000-\u001f\u007f]/u.test(decodedSlug)) return errorMetadata(path, 404)
   try {
     const result = await request(`${apiOrigin}/api/posts/${slug}`, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(5000) })
     if (result.status === 404) return errorMetadata(path, 404)

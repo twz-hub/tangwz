@@ -205,7 +205,7 @@ function publicArticleText(value: unknown, fallback = ''): string {
 }
 
 function articleDate(timestamp: number): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
+  if (!Number.isFinite(timestamp) || timestamp < 0) return ''
   const date = new Date(timestamp)
   if (!Number.isFinite(date.getTime())) return ''
   return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`

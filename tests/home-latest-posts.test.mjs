@@ -66,7 +66,8 @@ test('home discovery requests only three public summaries and labels authors ind
     assert.equal(page.state.articleAuthor('lixq'), 'Lixq')
     assert.equal(page.state.articleAuthor('tangwz'), 'Tangwz')
     assert.equal(page.state.articleAuthor('unrecognized'), '博客作者')
-    for (const invalid of [0, -1, NaN, Infinity, 9e20]) assert.equal(page.state.articleDate(invalid), '')
+    assert.match(page.state.articleDate(0), /^1970\.01\.01$/)
+    for (const invalid of [-1, NaN, Infinity, 9e20]) assert.equal(page.state.articleDate(invalid), '')
     assert.match(page.state.articleDate(post('one').created_at), /^\d{4}\.\d{2}\.\d{2}$/)
   } finally { page.unmount() }
 })

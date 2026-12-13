@@ -227,9 +227,7 @@ const renderedArticle = computed(() => {
     if (token.type === 'inline') visibleText.push(inlineText(token.children ?? []))
     if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
     const inline = tokens[index + 1]
-    const title = (inline?.children?.filter((child) =>
-      child.type === 'text' || child.type === 'code_inline' || child.type === 'image',
-    ).map((child) => child.content).join('') || inline?.content || '').trim()
+    const title = (inlineText(inline?.children ?? []) || inline?.content || '').trim()
     const base = title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-') || 'section'
     let id = base
     let suffix = 2

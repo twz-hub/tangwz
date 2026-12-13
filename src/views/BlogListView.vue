@@ -199,7 +199,7 @@ function validHistory(value: unknown): string[] {
   for (const item of value) {
     if (typeof item !== 'string') continue
     const text = item.trim()
-    if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
+    if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(text)) continue
     // Match search's equivalence rules without changing the displayed spelling.
     const key = foldSearchText(text)
     if (seen.has(key)) continue
@@ -256,7 +256,7 @@ async function removeHistory(text?: string): Promise<void> {
 }
 
 function submitSearch(event: KeyboardEvent): void {
-  if (!plainSearchKey(event) || event.repeat || searchTooLong.value || !search.value.trim()) return
+  if (!plainSearchKey(event) || event.repeat || searchTooLong.value || !search.value.trim() || /[\ud800-\udfff]/u.test(search.value)) return
   event.preventDefault()
   rememberSearch(search.value)
   void syncQuery()

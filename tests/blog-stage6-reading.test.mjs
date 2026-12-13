@@ -114,6 +114,19 @@ test('corrupt, oversized and throwing storage retains bounded session reading po
   }
 })
 
+test('multiline setext headings retain visible word boundaries in the outline and anchor', async () => {
+  const h = harness({ fetchPost: async slug => ({ ...result(slug), post: {
+    ...result(slug).post, content_md: 'First line\nSecond **line**\n-------------------\n\nBody',
+  } }) })
+  try {
+    await h.navigate('multiline')
+    const heading = h.state.renderedArticle.value.headings[0]
+    assert.equal(heading.title, 'First line Second line')
+    assert.equal(heading.id, 'first-line-second-line')
+    assert.match(h.state.renderedArticle.value.html, /<h2 id="first-line-second-line"/)
+  } finally { h.stop() }
+})
+
 test('compiled article reuses just one recent12 request for explicit series and preserves exact neighbors', async () => {
   const calls = []
   const candidates = [summary('essay'), summary('first'), summary('first'), summary('substring', '系列:手记续'), summary('ordinary', '手记'), summary('second'), ...Array.from({ length: 6 }, (_, i) => summary(`filler-${i}`, 'Other')), summary('outside')]

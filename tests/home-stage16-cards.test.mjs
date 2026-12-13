@@ -20,6 +20,16 @@ vm.runInNewContext(ts.transpileModule(compiledCards.code, {
 }).outputText, { module, exports: module.exports, require: () => vue })
 
 const helpers = {}
+const dateSource = descriptor.scriptSetup.content.match(/function articleDate\([\s\S]*?\n\}/)[0]
+vm.runInNewContext(ts.transpileModule(dateSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  + '\nObject.assign(helpers, { articleDate })', { helpers })
+
+test('card publication labels accept Unix epoch zero and omit invalid timestamps', () => {
+  const epoch = new Date(0)
+  const expected = `${epoch.getFullYear()}.${String(epoch.getMonth() + 1).padStart(2, '0')}.${String(epoch.getDate()).padStart(2, '0')}`
+  assert.equal(helpers.articleDate(0), expected)
+  for (const value of [-1, NaN, Infinity, 8.64e15 + 1]) assert.equal(helpers.articleDate(value), '')
+})
 const scriptAst = ts.createSourceFile('HomeView.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
 const helperSource = scriptAst.statements.filter(statement => ts.isFunctionDeclaration(statement)
   && statement.name?.text === 'publicArticleText').map(statement => statement.getText(scriptAst)).join('\n')
