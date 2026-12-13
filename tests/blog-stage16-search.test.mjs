@@ -17,21 +17,28 @@ const compiled = ts.transpileModule(script.content, {
 }).outputText
 const noop = () => {}
 
-function harness(posts) {
+function harness(posts, snapshot) {
+  let beforeLeave, savedSnapshot
   const scope = vue.effectScope()
   const mounted = [], unmounted = []
   const coupleProfile = vue.ref(null)
-  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath: '/blog', query: {}, hash: '' })
-  const router = { replace: async ({ query }) => { route.query = query }, resolve: () => ({ query: {} }) }
+  const fullPath = snapshot?.listPath ?? '/blog'
+  const resolve = path => ({ query: Object.fromEntries(new URL(path, 'https://example.org').searchParams) })
+  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath, ...resolve(fullPath), hash: '' })
+  const router = { replace: async ({ query }) => { route.query = query }, resolve }
   const imports = {
-    'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: noop },
+    'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: fn => { beforeLeave = fn } },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Site', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => coupleProfile },
     '@/composables/usePausableInterval': { usePausableInterval: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop, removeBookmarks: noop }) },
-    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts, nextOffset: posts.length, hasMore: false }), clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop },
+    '@/composables/blogBrowseCache': {
+      trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop,
+      takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts, nextOffset: posts.length, hasMore: false, ...snapshot }),
+      saveBlogBrowseSnapshot: value => { savedSnapshot = value },
+    },
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
     '@/lib/blog-collections': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
@@ -52,7 +59,11 @@ function harness(posts) {
     },
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
-  return { state, coupleProfile, close() { unmounted.forEach(fn => fn()); scope.stop() } }
+  return {
+    state, coupleProfile,
+    leave() { beforeLeave({ name: 'blog-post' }, route); return savedSnapshot },
+    close() { unmounted.forEach(fn => fn()); scope.stop() },
+  }
 }
 
 const row = (slug, author, tags = 'Notes') => ({ slug, author, title: `${slug} title`, summary: '', tags, created_at: 1000 })
@@ -105,6 +116,69 @@ test('search matches individual tag labels, not their storage separators, but ke
     assert.deepEqual(matches(' tri '), ['separate'])
     assert.deepEqual(matches('road,trip'), [])
   } finally { h.close() }
+})
+
+for (const kind of ['collection', 'tag']) {
+  test(`choosing an empty-result ${kind} suggestion replaces the conflicting filter and keeps the query`, async () => {
+    const h = harness([row('trip', 'lixq', 'Road,系列:Road'), row('other', 'tangwz', 'Home,系列:Home')])
+    try {
+      const s = h.state
+      s.search.value = ' road '
+      if (kind === 'collection') s.activeTag.value = 'Home'
+      else s.selectedCollection.value = '系列:Home'
+      await vue.nextTick()
+      assert.equal(s.filteredPosts.value.length, 0)
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      assert.ok(suggestion)
+      s.selectSearchSuggestion(suggestion)
+      await vue.nextTick()
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['trip'])
+      assert.equal(s.activeTag.value, kind === 'tag' ? 'Road' : '')
+      assert.equal(s.selectedCollection.value, kind === 'collection' ? '系列:Road' : '')
+      assert.equal(s.search.value, ' road ')
+      assert.equal(s.searchHistory.value.length, 0)
+      assert.equal(s.searchSuggestions.value.length, 0)
+    } finally { h.close() }
+  })
+}
+
+test('reselecting the current suggestion clears a conflicting archive year', async () => {
+  const h = harness([row('trip', 'lixq', 'Road')])
+  try {
+    const s = h.state
+    s.search.value = 'road'
+    s.activeTag.value = 'Road'
+    await vue.nextTick()
+    await s.openArchive()
+    s.archiveFilter.value = { year: 2025, month: null }
+    assert.equal(s.filteredPosts.value.length, 0)
+    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag')
+    assert.ok(suggestion)
+    s.selectSearchSuggestion(suggestion)
+    await vue.nextTick()
+    assert.equal(s.archiveFiltering.value, false)
+    assert.equal(s.filteredPosts.value[0].slug, 'trip')
+  } finally { h.close() }
+})
+
+test('returning before URL sync keeps the suggestion and does not revive the previous collection', async () => {
+  const posts = [row('trip', 'lixq', 'Road'), row('other', 'tangwz', '系列:Home')]
+  const h = harness(posts, { listPath: '/blog?q=road&collection=系列:Home', search: 'road' })
+  let snapshot
+  try {
+    const s = h.state
+    assert.equal(s.selectedCollection.value, '系列:Home')
+    s.selectSearchSuggestion(s.searchSuggestions.value.find(item => item.kind === 'tag'))
+    await vue.nextTick()
+    assert.equal(s.filteredPosts.value.length, 1)
+    snapshot = h.leave()
+  } finally { h.close() }
+  const back = harness(posts, snapshot)
+  try {
+    assert.equal(back.state.selectedCollection.value, '')
+    assert.equal(back.state.activeTag.value, 'Road')
+    assert.equal(back.state.filteredPosts.value[0].slug, 'trip')
+  } finally { back.close() }
 })
 
 test('search affordance describes all searchable loaded summary fields', () => {

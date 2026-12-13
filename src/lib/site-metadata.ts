@@ -66,10 +66,10 @@ export function canonicalUrl(path: string): string {
   }
 }
 
-function validDate(value: unknown): string | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+function validDate(value: unknown, earliest = -Infinity): string | undefined {
+  // Check the Date range and ordering before Date truncates fractional milliseconds.
+  return typeof value === 'number' && value >= earliest && Math.abs(value) <= 8.64e15
+    ? new Date(value).toISOString() : undefined
 }
 
 function cleanText(value: unknown, maxLength: number): string {
@@ -101,8 +101,9 @@ export function articleMetadata(path: string, post: {
   const summary = cleanText(post?.summary, 300)
   const author = cleanText(post?.author, 120)
   const keywords = articleKeywords(post?.tags)
-  const datePublished = validDate(post?.created_at)
-  const dateModified = validDate(post?.updated_at)
+  const createdAt = post?.created_at
+  const datePublished = validDate(createdAt)
+  const dateModified = validDate(post?.updated_at, datePublished ? createdAt as number : undefined)
   return {
     ...base,
     publishedArticle: true,

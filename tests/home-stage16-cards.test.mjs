@@ -19,10 +19,13 @@ vm.runInNewContext(ts.transpileModule(compiledCards.code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module, exports: module.exports, require: () => vue })
 
-async function renderCards(posts, profileKey = 'tangwz') {
-  const app = vue.createSSRApp({
+async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
+  const CardList = {
     render: module.exports.render,
-    setup: () => ({ recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+    setup: () => ({ cardsId: vue.useId(), recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+  }
+  const app = vue.createSSRApp({
+    render: () => copies === 1 ? vue.h(CardList) : Array.from({ length: copies }, () => vue.h(CardList)),
   })
   app.component('RouterLink', {
     props: ['to'],
@@ -126,6 +129,19 @@ test('blank card titles fall back to the article slug and whitespace summaries a
       assert.ok(link.includes(`id="${id}" class="article-meta"`))
     }
   }
+})
+
+test('two card lists for the same profile do not share description IDs', async () => {
+  const html = await renderCards([{ slug: 'one', title: '同一篇', summary: '摘要', author: 'lixq', created_at: 1797120000000 }], 'lixq', 2)
+  const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+  assert.equal(links.length, 2)
+  const ids = links.flatMap(link => {
+    const refs = link.match(/aria-describedby="([^"]+)"/)[1].split(' ')
+    for (const id of refs) assert.ok(link.includes(`id="${id}"`))
+    return refs
+  })
+  assert.equal(new Set(ids).size, 4)
+  assert.match(source, /const cardsId = useId\(\)/)
 })
 
 test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {

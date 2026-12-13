@@ -101,6 +101,28 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   }
 })
 
+test('sharing omits modifications earlier than publication and clears a previous article’s date', t => {
+  const head = useFakeDocument(t)
+  const created_at = Date.UTC(2026, 11, 13)
+  const post = { title: '日期检查', created_at, updated_at: created_at }
+  applyMetadata(articleMetadata('/blog/same', post))
+  assert.equal(metaContent(head, 'property', 'article:modified_time'), new Date(created_at).toISOString())
+  const meta = articleMetadata('/blog/earlier', { ...post, updated_at: created_at - 1 })
+  assert.equal(meta.dateModified, undefined)
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'article:modified_time'), undefined)
+  assert.equal(jsonLd(head).dateModified, undefined)
+  assert.equal(jsonLd(head).datePublished, new Date(created_at).toISOString())
+  assert.equal(articleMetadata('/blog/unknown', { title: '已更新', updated_at: 0 }).dateModified, new Date(0).toISOString())
+})
+
+test('sharing compares fractional timestamps before ISO dates lose sub-millisecond precision', () => {
+  const created_at = Date.UTC(2026, 11, 13) + 0.5
+  const metadata = updated_at => articleMetadata('/blog/fraction', { title: '日期', created_at, updated_at })
+  assert.equal(metadata(created_at).dateModified, new Date(created_at).toISOString())
+  assert.equal(metadata(created_at - 0.25).dateModified, undefined)
+})
+
 test('article metadata collapses ASCII whitespace before applying public text limits', (t) => {
   const head = useFakeDocument(t)
   const meta = articleMetadata('/blog/wrapped-copy?ref=share#part', {

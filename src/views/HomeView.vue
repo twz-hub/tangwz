@@ -68,6 +68,7 @@ const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
 // Local response receipt time, not a server validation time or the article's publication date.
 const latestReadAt = ref(0)
 const latestRetrying = ref(false)
+const cardsId = useId()
 const latestTitle = ref<HTMLElement>()
 const latestRetryButton = ref<HTMLButtonElement>()
 function retryLatestPosts(): void {
@@ -342,13 +343,13 @@ onUnmounted(() => {
               <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
                   <RouterLink class="latest-article" :aria-label="post.title?.trim() || post.slug"
-                    :aria-describedby="(post.summary?.trim() ? `home-summary-${profileKey}-${index} ` : '') + `home-meta-${profileKey}-${index}`"
+                    :aria-describedby="(post.summary?.trim() ? `home-summary-${cardsId}-${index} ` : '') + `home-meta-${cardsId}-${index}`"
                     :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
                       <h3>{{ post.title?.trim() || post.slug }}</h3>
-                      <p v-if="post.summary?.trim()" :id="`home-summary-${profileKey}-${index}`" class="article-summary">{{ post.summary }}</p>
-                      <p :id="`home-meta-${profileKey}-${index}`" class="article-meta">
+                      <p v-if="post.summary?.trim()" :id="`home-summary-${cardsId}-${index}`" class="article-summary">{{ post.summary }}</p>
+                      <p :id="`home-meta-${cardsId}-${index}`" class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
                         <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
                         <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>

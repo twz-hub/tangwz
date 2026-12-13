@@ -50,7 +50,7 @@ const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.que
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
 const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
 const collectionQuery = restoreFilters && restored.listPath
-  ? router.resolve(restored.listPath).query.collection
+  ? restored.selectedCollection ?? router.resolve(restored.listPath).query.collection
   : route.query.collection
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
 // Local-only drilldown deliberately never occupies query keys or the browse
@@ -436,6 +436,7 @@ onBeforeRouteLeave((to, from) => {
       hasMore: hasMore.value,
       search: search.value,
       activeTag: activeTag.value,
+      selectedCollection: selectedCollection.value,
       filtersOpen: filtersOpen.value,
       loadMoreError: loadMoreError.value,
     })
@@ -587,8 +588,11 @@ function selectCollection(tag: string): void {
 }
 
 function selectSearchSuggestion(suggestion: { kind: 'tag' | 'collection'; value: string }): void {
-  if (suggestion.kind === 'collection') selectCollection(suggestion.value)
-  else toggleTag(suggestion.value)
+  // Reselecting the same tag or collection won't trigger the filter watcher.
+  clearArchiveFilter()
+  activeTag.value = suggestion.kind === 'tag' ? suggestion.value : ''
+  selectedCollection.value = suggestion.kind === 'collection' ? suggestion.value : ''
+  finishMobileFilterSelection()
 }
 
 function returnToCollectionIndex(): void {

@@ -55,7 +55,7 @@ const position = computed(() => {
       </label>
       <button type="button" class="continue-reading" :disabled="!selectedHeading" :aria-label="selectedHeading ? `前往所选标题：${selectedHeading.title}` : '请先选择标题'" @click="goToSelectedHeading">前往所选标题</button>
     </div>
-    <p :id="helpId" class="section-help">按文章目录中的二级、三级标题跳转，并更新文章锚点。选择标题后，点击“前往所选标题”才会跳转。</p>
+    <p v-if="headings.length" :id="helpId" class="section-help">按文章目录中的二级、三级标题跳转，并更新文章锚点。选择标题后，点击“前往所选标题”才会跳转。</p>
   </nav>
 </template>
 

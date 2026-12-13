@@ -215,6 +215,21 @@ test('removing a selected heading discards its choice even if restored; empty ar
   assert.match(h.text(h.all('p')[0]), /本文没有可导航的二级或三级标题/)
 })
 
+test('chooser instructions disappear with the last heading and return with the picker', async t => {
+  const h = harness(t, { headings: [] })
+  const panel = h.all('nav')[0]
+  assert.doesNotMatch(h.text(panel), /选择标题后|前往所选标题/)
+  h.props.headings = headings()
+  await vue.nextTick()
+  const id = h.all('select')[0].props['aria-describedby']
+  assert.ok(id)
+  assert.match(h.text(h.all('p').find(node => node.props.id === id)), /选择标题后/)
+  h.props.headings = []
+  await vue.nextTick()
+  assert.doesNotMatch(h.text(panel), /选择标题后|前往所选标题/)
+  assert.deepEqual(h.emitted, [])
+})
+
 test('repeated explicit Go discards its choice without waiting for the active heading to update', async t => {
   const h = harness(t, { activeHeadingId: '开篇' })
   await h.select('end')
