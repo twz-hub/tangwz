@@ -13,11 +13,13 @@ import {
   computeHeatmapIntensity,
   computeMonthCarryOverForecast,
   computeMonthPriorityBreakdown,
+  computeMonthPriorityAndWeekendSplit,
   computeMonthlyWorkloadBalance,
   computeOverdueClusterSummary,
   computeOverdueDaysCount,
   computeQuickDateJumpTargets,
   computeRescheduledDueAt,
+  computeSelectedDayFocusBrief,
   computeWeekCompletionMomentum,
   computeWeekPaceSummary,
   exportMonthAgendaMarkdown,
@@ -153,6 +155,14 @@ const weekCompletionMomentum = computed(() =>
 
 const quickDateJumpTargets = computed(() =>
   computeQuickDateJumpTargets(monthModel.value, todayKey.value),
+)
+
+const selectedDayFocusBrief = computed(() =>
+  computeSelectedDayFocusBrief(selectedDayCell.value),
+)
+
+const monthPriorityAndWeekendSplit = computed(() =>
+  computeMonthPriorityAndWeekendSplit(monthModel.value),
 )
 
 const nextFreeDateKey = computed(() => {
@@ -646,6 +656,22 @@ function priorityLabel(p: TodoPriority): string {
         本周进度 <b>{{ weekPaceSummary.weekCompletionPct }}%</b>
         <template v-if="weekPaceSummary.busiestDateKey">
           · 最忙 {{ weekPaceSummary.busiestDateKey.slice(5) }} ({{ weekPaceSummary.busiestCount }})
+        </template>
+      </span>
+      <span
+        v-if="monthPriorityAndWeekendSplit.highPriorityPendingInMonth > 0 || monthPriorityAndWeekendSplit.weekendPendingCount > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        高优待办 <b>{{ monthPriorityAndWeekendSplit.highPriorityPendingInMonth }}</b>
+        · 周末占比 <b>{{ monthPriorityAndWeekendSplit.weekendSharePct }}%</b>
+      </span>
+      <span
+        v-if="selectedDayFocusBrief.totalCount > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        选中日完成 <b>{{ selectedDayFocusBrief.completionPct }}%</b>
+        <template v-if="selectedDayFocusBrief.highPriorityPendingCount > 0">
+          · 高优 <b>{{ selectedDayFocusBrief.highPriorityPendingCount }}</b>
         </template>
       </span>
     </div>

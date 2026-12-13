@@ -16,6 +16,7 @@ import {
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
   buildTravelSlideshowDeck,
+  buildTravelPhotoActivityCalendar,
   clusterTravelPhotosByProximity,
   computeSlideshowProgress,
   computeTravelPhotoCollageLayout,
@@ -27,7 +28,9 @@ import {
   groupTravelPhotosByMonth,
   groupWallPhotosByCity,
   makePhotoUniqueKey,
+  pickRandomTravelPhoto,
   selectSmartAlbumCover,
+  summarizeTravelPhotoInsights,
   summarizeTravelPhotoJourneys,
   summarizeTravelPhotoMetadata,
   summarizeTravelPhotoTagCloud,
@@ -77,6 +80,9 @@ const tagFilter = ref('all')
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const onlyFavorited = ref(false)
 const onlyCaptioned = ref(false)
+const onlyUncaptioned = ref(false)
+const activityYear = ref('')
+const lastRandomKey = ref('')
 const activeCollectionId = ref<string>('all')
 const searchQuery = ref('')
 const sortMode = ref<'newest' | 'oldest' | 'city' | 'place' | 'caption'>('newest')
@@ -199,11 +205,17 @@ const filteredPhotos = computed<TravelWallPhotoItem[]>(() => {
     query: searchQuery.value,
     sort: sortMode.value,
   })
-  if (activeCollectionId.value === 'all') return base
   const col = storyCollections.value.find((c) => c.id === activeCollectionId.value)
-  if (!col) return base
-  const allowed = new Set(col.photoIds)
-  return base.filter((p) => allowed.has(makePhotoUniqueKey(p)))
+  const collectionFiltered = !col
+    ? base
+    : (() => {
+        const allowed = new Set(col.photoIds)
+        return base.filter((p) => allowed.has(p.id) || allowed.has(makePhotoUniqueKey(p)))
+      })()
+  if (onlyUncaptioned.value) {
+    return collectionFiltered.filter((p) => !(p.caption || '').trim())
+  }
+  return collectionFiltered
 })
 
 const cityGroups = computed(() =>
@@ -472,6 +484,29 @@ const smartCoverPhoto = computed(() =>
 const tagCloudSummary = computed(() =>
   summarizeTravelPhotoTagCloud(filteredPhotos.value, 6),
 )
+const activityCalendar = computed(() =>
+  buildTravelPhotoActivityCalendar(allWallPhotos.value, activityYear.value || undefined),
+)
+const photoInsights = computed(() =>
+  summarizeTravelPhotoInsights(filteredPhotos.value, favoritedSet.value),
+)
+
+function toggleUncaptionedFilter(): void {
+  onlyUncaptioned.value = !onlyUncaptioned.value
+  if (onlyUncaptioned.value) {
+    onlyCaptioned.value = false
+  }
+}
+
+function handleRandomWalk(): void {
+  const picked = pickRandomTravelPhoto(filteredPhotos.value, lastRandomKey.value)
+  if (!picked) return
+  lastRandomKey.value = makePhotoUniqueKey(picked.photo)
+  emit('openLightbox', {
+    images: filteredPhotos.value.map((p) => p.dataUrl),
+    index: picked.index,
+  })
+}
 const v10Copied = ref(false)
 let v10CopyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -539,6 +574,7 @@ const hasActiveFilter = computed(
     authorFilter.value !== 'all' ||
     onlyFavorited.value ||
     onlyCaptioned.value ||
+    onlyUncaptioned.value ||
     activeCollectionId.value !== 'all' ||
     Boolean(searchQuery.value.trim()),
 )
@@ -551,6 +587,7 @@ function resetFilters(): void {
   authorFilter.value = 'all'
   onlyFavorited.value = false
   onlyCaptioned.value = false
+  onlyUncaptioned.value = false
   activeCollectionId.value = 'all'
   searchQuery.value = ''
   sortMode.value = 'newest'
@@ -744,8 +781,23 @@ onBeforeUnmount(() => {
           · #{{ albumHighlights.topTags.join(' #') }}
         </template>
         <template v-if="captionAudit.total > 0">
+          · 配文 {{ photoInsights.captionRate }}% ({{ photoInsights.captionedCount }}/{{ photoInsights.totalCount }})
           · 图注 {{ captionAudit.coveragePercent }}%
         </template>
+        <div v-if="activityCalendar.months.length > 0" class="tpw-v14-calendar" aria-label="年度拍摄热力">
+          <button
+            v-for="m in activityCalendar.months"
+            :key="m.monthKey"
+            type="button"
+            class="tpw-v14-month-cell"
+            :class="[`level-${m.level}`, { 'is-active': yearFilter === activityCalendar.year }]"
+            :title="`${m.monthKey}：${m.count} 张${m.cities.length ? ' · ' + m.cities.join('、') : ''}`"
+            :disabled="m.count === 0"
+            @click="yearFilter = activityCalendar.year"
+          >
+            {{ m.label }}
+          </button>
+        </div>
         <template v-if="cityPassports.length > 0">
           · 印章 {{ cityPassports.length }} 城
         </template>
@@ -968,9 +1020,26 @@ onBeforeUnmount(() => {
               class="tpw-pill"
               :class="{ 'is-active': onlyCaptioned }"
               :aria-pressed="onlyCaptioned"
-              @click="onlyCaptioned = !onlyCaptioned"
+              @click="onlyCaptioned = !onlyCaptioned; if (onlyCaptioned) onlyUncaptioned = false"
             >
               仅看带图说
+            </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :class="{ 'is-active': onlyUncaptioned }"
+              :aria-pressed="onlyUncaptioned"
+              @click="toggleUncaptionedFilter"
+            >
+              待补充图说 ({{ photoInsights.uncaptionedCount }})
+            </button>
+            <button
+              type="button"
+              class="tpw-pill"
+              :disabled="filteredPhotos.length === 0"
+              @click="handleRandomWalk"
+            >
+              随机漫步
             </button>
           </div>
 
@@ -1716,6 +1785,44 @@ onBeforeUnmount(() => {
 .tpw-v10-highlight-bar {
   display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 8px 12px; border-radius: 12px;
+}
+.tpw-v14-calendar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tpw-v14-month-cell {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.tpw-v14-month-cell:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tpw-v14-month-cell.level-1 {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: #e0e7ff;
+}
+.tpw-v14-month-cell.level-2 {
+  background: rgba(168, 85, 247, 0.32);
+  border-color: rgba(168, 85, 247, 0.5);
+  color: #f3e8ff;
+}
+.tpw-v14-month-cell.level-3 {
+  background: rgba(236, 72, 153, 0.4);
+  border-color: rgba(236, 72, 153, 0.65);
+  color: #fce7f3;
+}
+.tpw-v14-month-cell:not(:disabled):hover {
+  transform: translateY(-1px);
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

@@ -20,6 +20,7 @@ import {
   expandAllBranches,
   extractReplyTargetContext,
   findFirstUnreadReplyId,
+  findMatchingReplyIds,
   findMostRecentReplyId,
   flattenThreadReplies,
   formatCollapsedBranchSummary,
@@ -27,11 +28,13 @@ import {
   formatReplyChainQuote,
   formatReplyPermalinkHash,
   formatThreadDepthSummary,
+  formatThreadMatchBadge,
   isRecentReply,
   isUnreadReply,
   parseCollapsedBranchIds,
   parseReplyPermalinkHash,
   parseThreadLastReadAt,
+  resolveMatchNavigationIndex,
   resolveSiblingReplyId,
   resolveThreadAuthorBadge,
   serializeCollapsedBranchIds,
@@ -118,6 +121,27 @@ const isThreadExpanded = ref(false)
 const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
 const highlightedFloorId = ref<number | null>(null)
+
+const matchingReplyIds = computed(() =>
+  findMatchingReplyIds(flattenedReplies.value, threadQuery.value),
+)
+const currentMatchIndex = computed(() =>
+  highlightedFloorId.value !== null ? matchingReplyIds.value.indexOf(highlightedFloorId.value) : -1,
+)
+const threadMatchBadge = computed(() =>
+  formatThreadMatchBadge(matchingReplyIds.value.length, currentMatchIndex.value),
+)
+
+function jumpToMatch(direction: 'prev' | 'next'): void {
+  const nav = resolveMatchNavigationIndex(
+    matchingReplyIds.value,
+    highlightedFloorId.value,
+    direction,
+  )
+  if (nav.targetId !== null) {
+    jumpToFloor(nav.targetId)
+  }
+}
 const pinnedReplyId = ref<number | null>(null)
 const lastReadAt = ref<number>(0)
 
@@ -518,6 +542,28 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         placeholder="搜楼内关键词或 #楼层…"
         aria-label="搜索本楼回复"
       />
+
+      <span v-if="threadMatchBadge" class="gb-thread-match-nav" role="status" aria-live="polite">
+        <span class="gb-thread-match-badge">{{ threadMatchBadge }}</span>
+        <button
+          type="button"
+          class="gb-match-btn"
+          title="上一条匹配"
+          aria-label="上一条匹配"
+          @click="jumpToMatch('prev')"
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          class="gb-match-btn"
+          title="下一条匹配"
+          aria-label="下一条匹配"
+          @click="jumpToMatch('next')"
+        >
+          ↓
+        </button>
+      </span>
 
       <button
         v-if="hasThreadFilter"
@@ -1066,5 +1112,43 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 @media (max-width: 560px) {
   .gb-reply-item.depth-2 { margin-left: 8px; }
   .gb-reply-item.depth-3 { margin-left: 14px; }
+}
+
+.gb-thread-match-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(165, 180, 252, 0.25);
+  font-size: 12px;
+  color: #e0e7ff;
+}
+
+.gb-thread-match-badge {
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.gb-match-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gb-match-btn:hover {
+  background: rgba(99, 102, 241, 0.28);
+  border-color: rgba(165, 180, 252, 0.45);
 }
 </style>

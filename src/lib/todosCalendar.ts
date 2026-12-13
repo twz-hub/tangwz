@@ -1497,6 +1497,114 @@ export function computeQuickDateJumpTargets(
   }
 }
 
+export interface CalendarSelectedDayFocusBrief {
+  dateKey: string | null
+  totalCount: number
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  highPriorityPendingCount: number
+  completionPct: number
+  focusLabel: 'clear' | 'done' | 'overdue' | 'busy' | 'normal'
+}
+
+export interface CalendarMonthPriorityAndWeekendSplit {
+  highPriorityPendingInMonth: number
+  weekdayPendingCount: number
+  weekendPendingCount: number
+  weekendSharePct: number
+}
+
+/**
+ * 十四期新增：计算当前选中日期的聚焦摘要（完成率、高优待办数与状态标签）。
+ */
+export function computeSelectedDayFocusBrief(
+  dayCell: CalendarDayCell | null,
+): CalendarSelectedDayFocusBrief {
+  if (!dayCell) {
+    return {
+      dateKey: null,
+      totalCount: 0,
+      pendingCount: 0,
+      doneCount: 0,
+      overdueCount: 0,
+      highPriorityPendingCount: 0,
+      completionPct: 0,
+      focusLabel: 'clear',
+    }
+  }
+
+  const totalCount = dayCell.pendingCount + dayCell.doneCount
+  const completionPct =
+    totalCount > 0 ? Math.round((dayCell.doneCount / totalCount) * 100) : 0
+  const highPriorityPendingCount = dayCell.items.filter(
+    (item) => !item.done && item.priority === 'high',
+  ).length
+
+  let focusLabel: CalendarSelectedDayFocusBrief['focusLabel'] = 'normal'
+  if (totalCount === 0) {
+    focusLabel = 'clear'
+  } else if (dayCell.pendingCount === 0) {
+    focusLabel = 'done'
+  } else if (dayCell.overdueCount > 0) {
+    focusLabel = 'overdue'
+  } else if (dayCell.pendingCount >= 4 || highPriorityPendingCount >= 2) {
+    focusLabel = 'busy'
+  }
+
+  return {
+    dateKey: dayCell.dateKey,
+    totalCount,
+    pendingCount: dayCell.pendingCount,
+    doneCount: dayCell.doneCount,
+    overdueCount: dayCell.overdueCount,
+    highPriorityPendingCount,
+    completionPct,
+    focusLabel,
+  }
+}
+
+/**
+ * 十四期新增：统计当月高优待办数量与工作日/周末待办分布占比。
+ */
+export function computeMonthPriorityAndWeekendSplit(
+  monthModel: CalendarMonthModel,
+): CalendarMonthPriorityAndWeekendSplit {
+  let highPriorityPendingInMonth = 0
+  let weekdayPendingCount = 0
+  let weekendPendingCount = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    const [y, m, d] = cell.dateKey.split('-').map(Number)
+    const dayOfWeek = new Date(y, m - 1, d).getDay()
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
+
+    if (isWeekend) {
+      weekendPendingCount += cell.pendingCount
+    } else {
+      weekdayPendingCount += cell.pendingCount
+    }
+
+    for (const item of cell.items) {
+      if (!item.done && item.priority === 'high') {
+        highPriorityPendingInMonth += 1
+      }
+    }
+  }
+
+  const totalPending = weekdayPendingCount + weekendPendingCount
+  const weekendSharePct =
+    totalPending > 0 ? Math.round((weekendPendingCount / totalPending) * 100) : 0
+
+  return {
+    highPriorityPendingInMonth,
+    weekdayPendingCount,
+    weekendPendingCount,
+    weekendSharePct,
+  }
+}
+
 
 
 

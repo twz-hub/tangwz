@@ -12,6 +12,7 @@ import {
   buildYearbookDuplexProductionPlan,
   buildYearbookPaginationPlan,
   buildYearbookPreflightReport,
+  buildYearbookPrintDispatchSheet,
   buildYearbookPrintIndexSummary,
   buildYearbookPrintJobManifest,
   buildYearbookPrintReadySummary,
@@ -133,6 +134,10 @@ const bindingAndTrimPlan = computed(() =>
 
 const printReadySummary = computed(() =>
   buildYearbookPrintReadySummary(props.records, config.value),
+)
+
+const printDispatchSheet = computed(() =>
+  buildYearbookPrintDispatchSheet(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -570,6 +575,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <div class="ybp-v13-summary" aria-label="印前总览与章节目录校验">
         <span class="ybp-v13-badge">{{ printReadySummary.editionTag }}</span>
         <span>{{ printReadySummary.summaryLine }}</span>
+      </div>
+      <div class="ybp-v14-dispatch" aria-label="分册页码编排与印前校对单">
+        <span class="ybp-v14-badge">{{ printDispatchSheet.editionTag }}</span>
+        <span>{{ printDispatchSheet.summaryLine }}</span>
       </div>
     </div>
 

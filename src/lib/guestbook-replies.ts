@@ -1504,6 +1504,119 @@ export function formatThreadActivityBadge(summary: ThreadActivitySummary): strin
   return `近期 ${summary.recentReplies} 条回复 · ${summary.activeAuthors} 人参与`
 }
 
+// --- 留言楼中楼十四期 (Guestbook Nested v14) ---
+
+export interface ThreadMatchNavigation {
+  targetId: number | null
+  index: number
+  total: number
+}
+
+/**
+ * 在展开的楼中楼回复列表中按关键词（匹配昵称或正文）检索，返回命中的 message.id 有序数组。
+ */
+export function findMatchingReplyIds(
+  flattened: readonly FlattenedGuestbookReply[],
+  query: string,
+): number[] {
+  const normalized = query.trim().toLowerCase()
+  if (!normalized || flattened.length === 0) return []
+
+  const matched: number[] = []
+  for (const item of flattened) {
+    const nickname = normalizeNickname(item.message.nickname).toLowerCase()
+    const content = (item.message.content ?? '').toLowerCase()
+    if (nickname.includes(normalized) || content.includes(normalized)) {
+      matched.push(item.message.id)
+    }
+  }
+  return matched
+}
+
+/**
+ * 在命中回复 ID 列表中按方向循环定位上一条或下一条。
+ */
+export function resolveMatchNavigationIndex(
+  matchIds: readonly number[],
+  currentId: number | null,
+  direction: 'prev' | 'next' = 'next',
+): ThreadMatchNavigation {
+  const total = matchIds.length
+  if (total === 0) {
+    return { targetId: null, index: -1, total: 0 }
+  }
+
+  const currentIdx = currentId !== null ? matchIds.indexOf(currentId) : -1
+  let nextIdx: number
+  if (currentIdx === -1) {
+    nextIdx = direction === 'prev' ? total - 1 : 0
+  } else if (direction === 'prev') {
+    nextIdx = (currentIdx - 1 + total) % total
+  } else {
+    nextIdx = (currentIdx + 1) % total
+  }
+
+  return {
+    targetId: matchIds[nextIdx] ?? null,
+    index: nextIdx,
+    total,
+  }
+}
+
+/**
+ * 格式化楼内关键词命中计数徽标（无命中时返回空字符串）。
+ */
+export function formatThreadMatchBadge(matchCount: number, currentIndex = -1): string {
+  if (matchCount <= 0) return ''
+  if (currentIndex >= 0 && currentIndex < matchCount) {
+    return `命中 ${matchCount} 条 · ${currentIndex + 1}/${matchCount}`
+  }
+  return `命中 ${matchCount} 条`
+}
+
+/**
+ * 生成指定楼中楼回复的紧凑对话链分享摘要，超长自动截断。
+ */
+export function buildBranchShareSnippet(
+  rootMessage: GuestbookMessage,
+  flattened: readonly FlattenedGuestbookReply[],
+  targetReplyId: number,
+  maxLength = 240,
+): string {
+  const byId = new Map<number, GuestbookMessage>()
+  byId.set(rootMessage.id, rootMessage)
+  for (const item of flattened) {
+    byId.set(item.message.id, item.message)
+  }
+
+  const target = byId.get(targetReplyId)
+  if (!target) return ''
+
+  const chain: GuestbookMessage[] = []
+  const visited = new Set<number>()
+  let cursor: GuestbookMessage | undefined = target
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    chain.push(cursor)
+    if (cursor.parent_id == null) break
+    cursor = byId.get(cursor.parent_id)
+  }
+  chain.reverse()
+
+  const lines = chain.map((node, idx) => {
+    const author = normalizeNickname(node.nickname)
+    const clean = (node.content ?? '').replace(/\s+/g, ' ').trim()
+    const prefix = idx === 0 ? '[主楼]' : '↳'
+    return `${prefix} ${author}: ${clean}`
+  })
+
+  const joined = lines.join('\n')
+  const safeMax = Math.max(20, Math.floor(maxLength))
+  if (joined.length <= safeMax) return joined
+  return `${joined.slice(0, safeMax - 1).trimEnd()}…`
+}
+
+
 
 
 

@@ -11,6 +11,7 @@ export interface HubDataMetricCard {
   category?: Exclude<HubCardCategory, 'all'>
   trendDelta?: string
   sparkline?: number[]
+  progressRing?: number
 }
 
 export interface HubDataSnapshotInput {
@@ -1174,6 +1175,55 @@ export function buildHubTrendMomentum(
     overallDirection,
     topRisingCardId,
     summaryLabel,
+  }
+}
+
+export interface HubGoalCompletionSummary {
+  trackedCount: number
+  completedCount: number
+  averagePercent: number
+  topProgressCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export function buildHubGoalCompletionSummary(
+  cards: readonly HubDataMetricCard[],
+): HubGoalCompletionSummary {
+  let trackedCount = 0
+  let completedCount = 0
+  let totalPercent = 0
+  let topProgressCardId: HubDataMetricCard['id'] | null = null
+  let topPercent = -1
+
+  for (const card of cards) {
+    if (card.progressRing == null) continue
+    const percent = normalizeProgressRing(card.progressRing).pct
+    trackedCount += 1
+    totalPercent += percent
+    if (percent >= 100) completedCount += 1
+    if (percent > topPercent) {
+      topPercent = percent
+      topProgressCardId = card.id
+    }
+  }
+
+  if (trackedCount === 0) {
+    return {
+      trackedCount: 0,
+      completedCount: 0,
+      averagePercent: 0,
+      topProgressCardId: null,
+      summaryLabel: '暂无进度追踪',
+    }
+  }
+
+  const averagePercent = Math.round(totalPercent / trackedCount)
+  return {
+    trackedCount,
+    completedCount,
+    averagePercent,
+    topProgressCardId,
+    summaryLabel: `进度 · 均值 ${averagePercent}% · 满额 ${completedCount}/${trackedCount}`,
   }
 }
 

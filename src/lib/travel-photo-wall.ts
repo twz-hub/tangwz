@@ -1934,3 +1934,182 @@ export function summarizeTravelPhotoTagCloud(
     )
     .slice(0, limit)
 }
+
+export interface TravelPhotoActivityMonth {
+  month: string
+  monthKey: string
+  label: string
+  count: number
+  cities: string[]
+  level: 0 | 1 | 2 | 3
+}
+
+export interface TravelPhotoActivityCalendar {
+  year: string
+  availableYears: string[]
+  maxCount: number
+  months: TravelPhotoActivityMonth[]
+}
+
+export function buildTravelPhotoActivityCalendar(
+  items: readonly TravelWallPhotoItem[],
+  targetYear?: string,
+): TravelPhotoActivityCalendar {
+  const yearsSet = new Set<string>()
+  for (const item of items) {
+    if (item.year && /^\d{4}$/.test(item.year)) {
+      yearsSet.add(item.year)
+    }
+  }
+  const availableYears = [...yearsSet].sort((a, b) => b.localeCompare(a))
+  const year =
+    targetYear && availableYears.includes(targetYear)
+      ? targetYear
+      : availableYears[0] ?? String(new Date().getFullYear())
+
+  const monthBuckets = Array.from({ length: 12 }, (_, idx) => {
+    const month = String(idx + 1).padStart(2, '0')
+    return {
+      month,
+      monthKey: `${year}-${month}`,
+      label: `${idx + 1}月`,
+      count: 0,
+      cities: new Set<string>(),
+    }
+  })
+
+  for (const item of items) {
+    if (item.year !== year) continue
+    const monthPart = item.month.includes('-') ? item.month.split('-')[1] : item.month
+    const mIdx = Number(monthPart) - 1
+    if (mIdx >= 0 && mIdx < 12) {
+      monthBuckets[mIdx].count += 1
+      if (item.city) monthBuckets[mIdx].cities.add(item.city)
+    }
+  }
+
+  const maxCount = monthBuckets.reduce((max, b) => (b.count > max ? b.count : max), 0)
+
+  const months: TravelPhotoActivityMonth[] = monthBuckets.map((b) => {
+    let level: 0 | 1 | 2 | 3 = 0
+    if (b.count > 0 && maxCount > 0) {
+      const ratio = b.count / maxCount
+      if (ratio >= 0.67) level = 3
+      else if (ratio >= 0.34) level = 2
+      else level = 1
+    }
+    return {
+      month: b.month,
+      monthKey: b.monthKey,
+      label: b.label,
+      count: b.count,
+      cities: [...b.cities],
+      level,
+    }
+  })
+
+  return {
+    year,
+    availableYears,
+    maxCount,
+    months,
+  }
+}
+
+export interface TravelPhotoInsights {
+  totalCount: number
+  captionedCount: number
+  uncaptionedCount: number
+  captionRate: number
+  favoritedCount: number
+  topCity: string
+  topSeason: TravelSeasonKey | null
+  byAuthor: {
+    tangwz: { count: number; captioned: number }
+    lixq: { count: number; captioned: number }
+  }
+}
+
+export function summarizeTravelPhotoInsights(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds?: ReadonlySet<string> | readonly string[],
+): TravelPhotoInsights {
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds ?? [])
+  const cityCounts = new Map<string, number>()
+  const seasonCounts = new Map<TravelSeasonKey, number>()
+  let captionedCount = 0
+  let favoritedCount = 0
+  const byAuthor = {
+    tangwz: { count: 0, captioned: 0 },
+    lixq: { count: 0, captioned: 0 },
+  }
+
+  for (const item of items) {
+    const hasCaption = Boolean((item.caption || '').trim())
+    if (hasCaption) captionedCount += 1
+    if (favSet.has(makePhotoUniqueKey(item)) || favSet.has(item.id)) {
+      favoritedCount += 1
+    }
+    if (item.city) {
+      cityCounts.set(item.city, (cityCounts.get(item.city) ?? 0) + 1)
+    }
+    seasonCounts.set(item.season, (seasonCounts.get(item.season) ?? 0) + 1)
+
+    const authorKey = item.author === 'lixq' ? 'lixq' : 'tangwz'
+    byAuthor[authorKey].count += 1
+    if (hasCaption) byAuthor[authorKey].captioned += 1
+  }
+
+  const totalCount = items.length
+  const uncaptionedCount = totalCount - captionedCount
+  const captionRate = totalCount > 0 ? Math.round((captionedCount / totalCount) * 100) : 0
+
+  let topCity = ''
+  let topCityCount = 0
+  for (const [city, count] of cityCounts.entries()) {
+    if (count > topCityCount) {
+      topCity = city
+      topCityCount = count
+    }
+  }
+
+  let topSeason: TravelSeasonKey | null = null
+  let topSeasonCount = 0
+  for (const [season, count] of seasonCounts.entries()) {
+    if (count > topSeasonCount) {
+      topSeason = season
+      topSeasonCount = count
+    }
+  }
+
+  return {
+    totalCount,
+    captionedCount,
+    uncaptionedCount,
+    captionRate,
+    favoritedCount,
+    topCity,
+    topSeason,
+    byAuthor,
+  }
+}
+
+export function pickRandomTravelPhoto(
+  items: readonly TravelWallPhotoItem[],
+  excludeKey?: string,
+  rng: () => number = Math.random,
+): { photo: TravelWallPhotoItem; index: number } | null {
+  if (!items.length) return null
+  if (items.length === 1) {
+    return { photo: items[0], index: 0 }
+  }
+  const candidates = excludeKey
+    ? items
+        .map((photo, index) => ({ photo, index }))
+        .filter((entry) => makePhotoUniqueKey(entry.photo) !== excludeKey && entry.photo.id !== excludeKey)
+    : items.map((photo, index) => ({ photo, index }))
+
+  const pool = candidates.length > 0 ? candidates : items.map((photo, index) => ({ photo, index }))
+  const pickIdx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)))
+  return pool[pickIdx]
+}

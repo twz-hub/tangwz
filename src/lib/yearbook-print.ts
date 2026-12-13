@@ -1270,3 +1270,51 @@ export function buildYearbookPrintReadySummary(
     summaryLine,
   }
 }
+
+export interface YearbookPrintDispatchSheet {
+  editionTag: string
+  volumeLabel: string
+  pageRangeLabel: string
+  paperSpecLabel: string
+  marginSpecLabel: string
+  dispatchStatus: 'ready-to-print' | 'check-required'
+  summaryLine: string
+}
+
+export function buildYearbookPrintDispatchSheet(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintDispatchSheet {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingPlan = buildYearbookBindingAndTrimPlan(records, cfg)
+  const preflight = buildYearbookPreflightReport(records, cfg)
+  const layoutValidation = validateYearbookPrintLayout(cfg)
+
+  const volumeLabel = bindingPlan.needsSplitVolumes
+    ? `建议分 ${bindingPlan.volumeCount} 册`
+    : '单册装订'
+  const pageRangeLabel = records.length > 0
+    ? `第 1–${duplexPlan.paddedPages} 页`
+    : '无内容'
+  const orientationLabel = cfg.orientation === 'landscape' ? '横向' : '纵向'
+  const paperSpecLabel = `${cfg.paperSize} · ${orientationLabel} · ${preflight.paperStockLabel}`
+  const marginSpecLabel = `${cfg.marginPreset}（内距 ${preflight.innerGutterMm}mm / 外距 ${preflight.outerMarginMm}mm）`
+  const dispatchStatus: 'ready-to-print' | 'check-required' =
+    records.length > 0 && layoutValidation.safeAreaMm >= 10 && !bindingPlan.needsSplitVolumes
+      ? 'ready-to-print'
+      : 'check-required'
+
+  const statusHint = dispatchStatus === 'ready-to-print' ? '可立即送印' : '建议先调整分册或边距'
+  const summaryLine = `${paperSpecLabel} · ${pageRangeLabel} · ${volumeLabel} · ${statusHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V14 · 分册页码编排与印前校对单',
+    volumeLabel,
+    pageRangeLabel,
+    paperSpecLabel,
+    marginSpecLabel,
+    dispatchStatus,
+    summaryLine,
+  }
+}
