@@ -11,7 +11,7 @@ const emit = defineEmits<{ navigate: [id: string] }>()
 const helpId = useId()
 
 function headingLabel(heading?: Heading): string {
-  return heading?.title.trim() || heading?.id || ''
+  return heading?.title.replace(/[​⁠]+/g, ' ').trim() || heading?.id || ''
 }
 
 // Choosing an option never moves the reader; only the explicit action navigates.

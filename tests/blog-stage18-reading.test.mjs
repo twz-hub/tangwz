@@ -335,6 +335,19 @@ test('adjacent navigation cancels a pending Go before the active heading catches
   }
 })
 
+test('invisible heading labels fall back to their exact anchors without rewriting destinations', async t => {
+  const h = harness(t, { headings: [
+    { id: 'anchor-1', title: '​⁠', level: 2 },
+    { id: 'anchor-2', title: 'First​Second', level: 3 },
+  ] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：anchor-1')
+  assert.match(h.text(h.all('option')[2]), /First Second/)
+  await h.select('anchor-1')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：anchor-1')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['anchor-1'])
+})
+
 test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {
   const h = harness(t, { activeHeadingId: '开篇' })
   assert.equal(h.all('button')[0].props.disabled, true)

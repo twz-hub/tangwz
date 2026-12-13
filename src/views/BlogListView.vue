@@ -402,7 +402,13 @@ function escapeMobileFilters(event: KeyboardEvent): void {
 }
 
 function syncLayout(): void {
+  const wasMobile = mobileLayout.value
   mobileLayout.value = mobileQuery?.matches ?? false
+  if (!wasMobile && mobileLayout.value && !filtersOpen.value && sidebar.value?.contains(document.activeElement)) {
+    // The closed mobile sidebar is display:none; keep keyboard focus out of it.
+    cancelHistoryFocus()
+    searchInput.value?.focus()
+  }
   if (!mobileLayout.value) closeMobileFilters()
 }
 

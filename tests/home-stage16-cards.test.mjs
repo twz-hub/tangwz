@@ -42,6 +42,16 @@ async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   return renderToString(app)
 }
 
+test('word-joiner-only card fields cannot create blank link names or descriptions', async () => {
+  const html = await renderCards([{ slug: 'joiner', title: '⁠', summary: '⁠', author: 'lixq', created_at: 1 }])
+  assert.match(html, /aria-label="joiner"/)
+  assert.match(html, /<h3>joiner<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-/)
+  const words = await renderCards([{ slug: 'words', title: 'First⁠Second', summary: 'One⁠Two', author: 'tangwz', created_at: 1 }])
+  assert.match(words, /aria-label="First Second"/)
+  assert.match(words, /class="article-summary">One Two<\/p>/)
+})
+
 test('zero-width-space-only card fields use the existing title fallback and omit empty summaries', async () => {
   const html = await renderCards([{ slug: 'invisible', title: '​ ​', summary: '​', author: 'tangwz', created_at: 1 }])
   assert.match(html, /aria-label="invisible"/)

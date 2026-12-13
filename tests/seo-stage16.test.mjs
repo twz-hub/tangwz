@@ -93,6 +93,26 @@ test('canonical URLs preserve trailing article-path spaces instead of naming a d
   assert.equal(canonicalUrl('/blog/chapter ?ref=share#part'), `${SITE_ORIGIN}/blog/chapter%20`)
 })
 
+test('initial article sharing retains validated author dates and keywords from the public response', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  const post = { status: 'published', title: 'Public article', summary: 'Summary', author: 'lixq',
+    tags: '旅行,旅行,生活', created_at: 1000, updated_at: 2000, content_md: 'not metadata' }
+  const meta = await resolveMetadata('/blog/initial', 'https://api.test', async () => Response.json({ post }))
+  assert.equal(meta.author, 'lixq')
+  assert.equal(meta.datePublished, new Date(1000).toISOString())
+  assert.equal(meta.dateModified, new Date(2000).toISOString())
+  assert.deepEqual(meta.keywords, ['旅行', '生活'])
+  assert.equal(Object.hasOwn(meta, 'content_md'), false)
+  const invalid = await resolveMetadata('/blog/invalid-fields', 'https://api.test', async () => Response.json({
+    post: { ...post, author: {}, tags: null, created_at: 'bad', updated_at: -Infinity },
+  }))
+  assert.equal(invalid.status, 200)
+  assert.equal(invalid.author, undefined)
+  assert.equal(invalid.datePublished, undefined)
+  assert.equal(invalid.dateModified, undefined)
+  assert.equal(invalid.keywords, undefined)
+})
+
 test('SEO copy improvements preserve private and error route indexing and canonical behavior', () => {
   for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories', '/unknown']) {
     const meta = pageMetadata(path)

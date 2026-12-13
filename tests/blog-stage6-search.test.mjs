@@ -56,16 +56,17 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
   for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
   if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
+  const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
   const component = evaluate(script.content, imports, {
     AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
-    document: { addEventListener: noop, removeEventListener: noop },
+    document,
     window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
   }).default
   const state = scope.run(() => component.setup({}, { expose: noop }))
-  state.searchInput.value = { focus() { focus.push('input') } }
-  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text) } })) }
+  state.searchInput.value = { focus() { focus.push('input'); document.activeElement = this } }
+  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text); document.activeElement = this } })) }
   for (const fn of mounted) fn()
-  return { state, focus, calls, storage, savedSlugs, route, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+  return { state, focus, calls, storage, savedSlugs, route, media, document, stop() { for (const fn of unmounted) fn(); scope.stop() } }
 }
 function keyEvent(key, extra = {}) {
   return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
@@ -362,6 +363,50 @@ test('clearing result filters returns focus to search without dropping saved sco
     assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
     assert.match(descriptor.template.content, /@click="clearResultFilters"/)
   } finally { h.stop() }
+})
+
+test('desktop-to-mobile layout change rescues focus from search history hidden by the closed sidebar', async () => {
+  const h = harness()
+  try {
+    const s = h.state
+    const historyButton = {}
+    s.sidebar.value = { contains: node => node === historyButton }
+    s.search.value = 'keep this'
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    await settle()
+    assert.equal(h.focus.at(-1), 'Alpha')
+    h.document.activeElement = historyButton
+    // Another history move may already be waiting for the next Vue render.
+    s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+    h.media.matches = true
+    s.syncLayout()
+    await settle()
+    assert.deepEqual(h.focus, ['Alpha', 'input'])
+    assert.equal(s.mobileLayout.value, true)
+    assert.equal(s.filtersOpen.value, false)
+    assert.equal(s.focusedHistory.value, '')
+    assert.equal(s.search.value, 'keep this')
+    assert.equal(h.calls.length, 0)
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+  } finally { h.stop() }
+})
+
+test('mobile layout changes leave focus outside the sidebar or inside its visible panel alone', async () => {
+  for (const [inside, open] of [[false, false], [true, true]]) {
+    const h = harness()
+    try {
+      const target = {}
+      h.state.sidebar.value = { contains: node => inside && node === target }
+      h.document.activeElement = target
+      h.state.filtersOpen.value = open
+      h.media.matches = true
+      h.state.syncLayout()
+      await settle()
+      assert.deepEqual(h.focus, [])
+      assert.equal(h.state.filtersOpen.value, open)
+      assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
 })
 
 test('pending history focus is cancelled on unmount without stealing focus', async () => {
