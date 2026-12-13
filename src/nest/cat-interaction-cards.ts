@@ -1,10 +1,18 @@
 export type CatInteractionAction = 'pet' | 'wand' | 'yarn'
+export type CatInteractionGoal = 'all' | 'quiet' | 'play'
+
+export const CAT_INTERACTION_GOALS = Object.freeze([
+  Object.freeze({ id: 'all', label: '自己挑选' }),
+  Object.freeze({ id: 'quiet', label: '安静陪伴' }),
+  Object.freeze({ id: 'play', label: '玩一会儿' }),
+] as const)
 
 export interface CatInteractionCard {
   readonly id: CatInteractionAction
   readonly label: string
   readonly description: string
   readonly performLabel: string
+  readonly observation: string
 }
 
 /** Authored instructions only. Selecting or requesting an action is not completion. */
@@ -14,20 +22,31 @@ export const CAT_INTERACTION_CARDS: readonly CatInteractionCard[] = Object.freez
     label: '摸摸麦麦',
     description: '轻轻摸一摸麦麦，留意它在场景里的小反应。选择卡片还不会开始摸猫。',
     performLabel: '开始摸摸麦麦',
+    observation: '近距离陪伴 · 留意摸摸后的小反应',
   }),
   Object.freeze({
     id: 'wand',
     label: '逗猫棒',
     description: '用逗猫棒陪麦麦玩一会儿，看看它如何追随。选择卡片还不会挥动玩具。',
     performLabel: '开始玩逗猫棒',
+    observation: '追随玩具 · 留意麦麦怎样跟随逗猫棒',
   }),
   Object.freeze({
     id: 'yarn',
     label: '毛线球',
     description: '让麦麦和毛线球玩一会儿，观察它的小动作。选择卡片还不会滚动毛线球。',
     performLabel: '开始玩毛线球',
+    observation: '毛线球玩耍 · 留意麦麦和球的小动作',
   }),
 ])
+
+/** A visitor's preference filters choices only; it says nothing about the cat's state. */
+export function getCatInteractionChoices(goal: unknown): readonly CatInteractionCard[] {
+  if (goal === 'all') return CAT_INTERACTION_CARDS
+  if (goal === 'quiet') return Object.freeze(CAT_INTERACTION_CARDS.filter(card => card.id === 'pet'))
+  if (goal === 'play') return Object.freeze(CAT_INTERACTION_CARDS.filter(card => card.id !== 'pet'))
+  return Object.freeze([])
+}
 
 export function isCatInteractionAction(value: unknown): value is CatInteractionAction {
   return CAT_INTERACTION_CARDS.some(card => card.id === value)

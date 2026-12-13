@@ -146,6 +146,83 @@ test('pet tail is faster and broader, and pet ears flick beyond their static pos
   })
 })
 
+test('pet nuzzle dwells at its peak and the paw and ears follow rather than move in lockstep', () => {
+  withRig((rig) => {
+    const headPeak = Math.PI / 6
+    applyCatMotion(rig, headPeak, 1, true)
+    near(rig.catHead.position.y, rig.catHead.userData.baseY + 0.016, 'nuzzle height')
+    near(rig.catHead.rotation.z, 0.235, 'nuzzle roll')
+    const leadingPaw = rig.catPaw.rotation.x
+    const leadingEar = rig.catEars[0].rotation.z
+    applyCatMotion(rig, headPeak + 0.12, 1, true)
+    near(rig.catPaw.rotation.x, -0.61, 'paw follows head by 120 ms')
+    assert.ok(leadingPaw > rig.catPaw.rotation.x + 0.0003)
+    applyCatMotion(rig, headPeak + 0.08, 1, true)
+    near(rig.catEars[0].rotation.z, rig.catEars[0].userData.baseRotationZ - 0.035 + 0.045, 'left ear follows by 80 ms')
+    assert.ok(rig.catEars[0].rotation.z > leadingEar + 0.00004, 'delayed peak remains distinct despite eased dwell')
+    applyCatMotion(rig, headPeak + 0.12, 1, true)
+    near(rig.catEars[1].rotation.z, rig.catEars[1].userData.baseRotationZ + 0.035 + 0.045, 'right ear follows by 120 ms')
+    applyCatMotion(rig, headPeak + 0.1, 1, true)
+    const normalizedNuzzle = (rig.catHead.rotation.z - 0.2) / 0.035
+    assert.ok(normalizedNuzzle > 0.995, 'peak dwell is flatter than the old cosine (about 0.955)')
+  })
+})
+
+test('pet tail follows at two sweeps per nuzzle without changing its horizontal pivot', () => {
+  withRig((rig) => {
+    const tailPeak = 0.16 + Math.PI / 12
+    for (const time of [tailPeak, tailPeak + Math.PI / 3]) {
+      applyCatMotion(rig, time, 1, true)
+      near(rig.catTail.rotation.y, 0.23, 'tail peak follows by 160 ms')
+      assert.equal(rig.catTail.rotation.x, 0)
+      assert.equal(rig.catTail.rotation.z, 0)
+    }
+    applyCatMotion(rig, tailPeak + Math.PI / 6, 1, true)
+    near(rig.catTail.rotation.y, -0.23, 'opposing sweep stays bounded')
+  })
+})
+
+test('head, paw and squint ease into and out of the pet envelope without an endpoint snap', () => {
+  withRig((rig) => {
+    const sample = (attention) => {
+      applyCatMotion(rig, 0.7, attention, true)
+      return [rig.catHead.rotation.z, rig.catPaw.rotation.x, rig.catEyes[0].scale.y]
+    }
+    const rest = sample(0)
+    const start = sample(0.001)
+    const finish = sample(0.999)
+    const full = sample(1)
+    for (let channel = 0; channel < rest.length; channel++) {
+      const range = Math.abs(full[channel] - rest[channel])
+      assert.ok(Math.abs(start[channel] - rest[channel]) / range < 0.000004, 'soft entry')
+      assert.ok(Math.abs(finish[channel] - full[channel]) / range < 0.000004, 'soft release')
+    }
+    applyCatMotion(rig, 0.7, 0.65, false)
+    const frozen = pose(rig)
+    applyCatMotion(rig, 123, 0.65, false)
+    assert.deepEqual(pose(rig), frozen, 'easing adds no time dependence to static feedback')
+  })
+})
+
+test('blink has a fast closure, a closed hold and a slower smooth reopening across the wrap', () => {
+  withRig((rig) => {
+    const openness = (time) => {
+      applyCatMotion(rig, time, 0, true)
+      return rig.catEyes[0].scale.y
+    }
+    near(openness(4.93), 0.5, 'half closed after 50 ms')
+    near(openness(5.12), 0.5, 'half reopened after 80 ms')
+    for (const time of [4.98, 5, 5.04, -0.2]) near(openness(time), 0, 'closed hold', 1e-12)
+    for (const boundary of [4.88, 4.98, 5.04, 5.2, 0]) {
+      const epsilon = 1e-5
+      const center = openness(boundary)
+      const before = (center - openness(boundary - epsilon)) / epsilon
+      const after = (openness(boundary + epsilon) - center) / epsilon
+      assert.ok(Math.abs(before) < 0.004 && Math.abs(after) < 0.004, `zero boundary velocity at ${boundary}`)
+    }
+  })
+})
+
 test('reduced-motion idle and active poses are time-independent and reset a moving frame', () => {
   withRig((rig) => {
     for (const attention of [0, 0.65, 1]) {

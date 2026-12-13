@@ -1,10 +1,18 @@
 # Project TODO
 
-Status checked: 2026-12-13 (Asia/Shanghai)
+Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
+
+### 第六十一块 Nest（2026-12-14，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 动效视觉优化：在现有确定性绝对采样中为摸猫加入停留式蹭头和错相位爪/耳/尾跟随，眨眼采用快闭、短停、慢开。覆盖相位、边界速度、reduced-motion、落地和不累积约束。
+- [x] 包体瘦身：Vite 精确匹配 `three` 公共 barrel 到当前安装版本的 Three 源模块，让渲染器和 shader 导出可 tree-shake；addons 继续共享同一 Three 类图。基线 `7f91c34` 独立重建后，Nest 懒加载静态闭包 gzip JS/CSS 从 326,154/19,818 B 降为 282,128/16,311 B，合计减少 47,533 B；全 manifest gzip JS/CSS 合计反而增加 5,082 B（JS +5,065、CSS +17），没有声称全站资源合计减少。Nest 上限 375,000/20,000 B 未放宽。
+- [x] 互动深化：新增“自己挑选／安静陪伴／玩一会儿”偏好筛选和“帮我选一个／换一个建议”循环，给出对应观察提示。偏好与建议仅改变本地选择，不自动请求、不记完成；保持可信点击、IME、隐藏、禁用及场景/会话代际守卫，无新增存储或网络。
+- [x] 聚焦回归 69/69，完整 `npm run check` 退出 0：Node 1134/1134，失败、取消、跳过和 todo 均为 0；Worker、Functions、Vue 类型检查及生产构建通过。扫描 50 个文件、93 项资源引用无缺失/孤儿，12 条路由预算通过。
+- 实测预算 `2026-12-13T16:16:15.414Z`（UTC；本地为 2026-12-14），首包 gzip JS/CSS 67,223/9,041 B，Nest/Three chunk 52,075/159,441 B；Nest 静态闭包 JS/CSS 282,128/16,311 B。保留本机 `%VITE_API_BASE%` 未设置提示。
+- 证据见 `output/nest-sixtyfirst-performance/`，含精确父版本重建、基线和最终闭包 JSON、完整与聚焦日志及退出码。归档包装脚本在检查成功后因尝试独占创建已存在的 `performance-budget-final.json` 而报 `FileExistsError`/退出 1；`check-final-simplified.exit` 与 `focused-final-simplified.exit` 均记录实际检查退出 0，预算文件已核对为最终构建数据。Ego 不可用，真实浏览器动效外观和实体设备待验；Node/几何测试不代表 GPU/FPS。未部署或操作生产。本块使用 2 个实现子代理。
 
 ### 第六十块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
 - [x] 互动二十八期为三个选择按钮关联各自的目录介绍。回归核对输入法组合、焦点恢复和场景回执变化时引用唯一且与卡片匹配。

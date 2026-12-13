@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, CAT_INTERACTION_GOALS, getCatInteractionChoices, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction, type CatInteractionGoal } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -14,6 +14,8 @@ const emit = defineEmits<{
 }>()
 const id = useId()
 const selection = ref<CatInteractionAction | null>(null)
+const goal = ref<CatInteractionGoal>('all')
+const choices = computed(() => getCatInteractionChoices(goal.value))
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
 const requestExplanation = computed(() => getCatInteractionRequestExplanation(selection.value))
 const receiptRelation = computed(() => getCatInteractionReceiptRelation(selection.value, props.receipt))
@@ -54,13 +56,30 @@ function clearSelection(): void {
   composing.value = false
 }
 
+function resetChoices(): void {
+  clearSelection()
+  goal.value = 'all'
+}
+
+function chooseGoal(event: MouseEvent, value: unknown): void {
+  if (!acceptsClick(event) || !CAT_INTERACTION_GOALS.some(item => item.id === value)) return
+  clearSelection()
+  goal.value = value as CatInteractionGoal
+}
+
+function suggest(event: MouseEvent): void {
+  if (!acceptsClick(event)) return
+  const index = choices.value.findIndex(card => card.id === selection.value)
+  selection.value = choices.value[(index + 1) % choices.value.length]?.id ?? null
+}
+
 function acceptsClick(event: MouseEvent): boolean {
   return active && props.visible && !props.disabled && !document.hidden && !composing.value
     && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
 }
 
 function select(event: MouseEvent, action: unknown): void {
-  if (acceptsClick(event) && isCatInteractionAction(action)) selection.value = action
+  if (acceptsClick(event) && isCatInteractionAction(action) && choices.value.some(card => card.id === action)) selection.value = action
 }
 
 function cancelSelection(event: MouseEvent): void {
@@ -90,13 +109,13 @@ function guardKeyboard(event: KeyboardEvent): void {
 
 function visibilityChanged(): void {
   documentHidden.value = document.hidden
-  if (documentHidden.value) clearSelection()
+  if (documentHidden.value) resetChoices()
 }
 
 watch(() => [props.disabled, props.visible], () => {
-  if (props.disabled || !props.visible) clearSelection()
+  if (props.disabled || !props.visible) resetChoices()
 }, { flush: 'sync' })
-watch(() => [props.sessionToken, props.sceneGeneration], clearSelection, { flush: 'sync' })
+watch(() => [props.sessionToken, props.sceneGeneration], resetChoices, { flush: 'sync' })
 
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -132,8 +151,14 @@ onBeforeUnmount(() => {
         </li>
       </ol>
     </details>
+    <div class="actions" role="group" aria-label="这次想怎样陪伴" :aria-describedby="`${id}-goal-note`">
+      <button v-for="item in CAT_INTERACTION_GOALS" :key="item.id" type="button" :data-cat-interaction-goal="item.id"
+        :aria-pressed="goal === item.id" :disabled="disabled" @click="chooseGoal($event, item.id)">{{ item.label }}</button>
+    </div>
+    <p :id="`${id}-goal-note`" class="note">按你的偏好筛选，不判断猫的心情。也可以点“帮我选一个”；推荐只选卡，仍须另点请求。</p>
+    <button type="button" data-cat-interaction-suggest :disabled="disabled || composing || (choices.length === 1 && !!selection)" @click="suggest">{{ selection ? (choices.length > 1 ? '换一个建议' : '已选本组唯一建议') : '帮我选一个' }}</button>
     <ul class="cards" role="list" aria-label="选择猫咪互动" :aria-describedby="`${id}-note`">
-      <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
+      <li v-for="card in choices" :key="card.id">
         <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id"
           :aria-describedby="`${id}-intro-${card.id}`" @click="select($event, card.id)">
           {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}
@@ -142,6 +167,7 @@ onBeforeUnmount(() => {
     </ul>
     <p :id="`${id}-description`" class="description" data-cat-interaction-description role="status" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
     <template v-if="selectedCard && requestGuide">
+      <p class="note" data-cat-interaction-observation>{{ selectedCard.observation }}</p>
       <p class="readiness" :id="`${id}-readiness`" data-cat-interaction-readiness>{{ requestGuide.readiness }}</p>
       <p class="receipt-relation" data-cat-interaction-request-receipt-summary>请求条件：{{ requestGuide.canRequest ? '本面板无阻塞项' : `本面板有 ${requestGuide.blockers.length} 项阻塞` }}；回执关系：{{ receiptRelation }} 请求路径：选卡后可信点击“请求：{{ selectedCard.performLabel }}”发起请求；只有当前有效场景新的真实互动 revision 才确认。</p>
       <details :key="requestGuide.action" class="request-guide" data-cat-interaction-guide>
@@ -165,6 +191,7 @@ h3 { margin: 0; font-size: 1rem; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0; padding: 0; list-style: none; }
 button { box-sizing: border-box; width: 100%; min-width: 44px; min-height: 44px; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: inherit; font: inherit; white-space: normal; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; }
 button[aria-pressed="true"] { background: #ffffff20; border-color: #ffffffa0; }
+[data-cat-interaction-suggest] { margin: 6px 0 8px; }
 button:hover:not(:disabled) { background: #ffffff12; }
 button:active:not(:disabled) { background: #ffffff20; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

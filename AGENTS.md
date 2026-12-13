@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第六十一块 Nest（2026-12-14）
+
+猫的确定性绝对采样在摸猫时加入停留蹭头和错相位肢体跟随，眨眼改为快闭、短停、慢开；无新增状态或持续运动。互动选择器按访客偏好筛选安静/玩耍并循环给出本地建议，建议不发请求、不记进度。Vite 精确 alias `three` 到 `three/src/Three.js`，addons 仍由同版本共享类图；几何回归验证实例归属。基线重建下 Nest 静态闭包 gzip JS/CSS 减少 47,533 B，现有预算未放宽；全 manifest 总量不是下降。回归 69/69、完整检查 Node 1134/1134 通过。真实浏览器动效、GPU 与实体设备待验，见 `TODO.md` 和 `output/nest-sixtyfirst-performance/`。
+
 ## 第六十块 Nest（2026-12-13）
 
 互动选择按钮通过 `aria-describedby` 引用本卡的目录介绍。节日目录对照列表依次引用展开行为和类别计数说明。成就建议的尚需条件引用徽章标题和 `remainingSummary`，探索可选物件数与仍需完成的种数分开。聚焦 110/110、完整检查 1127/1127 通过。折叠目录内说明的实际读屏效果待验，见 `TODO.md` 和 `output/nest-sixtieth-performance/`。
