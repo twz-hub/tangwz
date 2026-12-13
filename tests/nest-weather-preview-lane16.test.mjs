@@ -467,10 +467,17 @@ function assertApplicationSummary(component, selected, proposed) {
   const model = weather.offlineWeatherPreviewApplication(selected, proposed, true, {
     available: true, unavailableReason: '',
   })
+  const confirmation = component.find('data-weather-confirmation-summary')
+  assert.ok(confirmation, 'only an actual text preview exposes the confirmation boundary summary')
+  const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  assert.equal(component.text(confirmation), model.canApply
+    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“确认应用插画”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
+    : `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；当前不可确认，需先重新建立有效且与当前不同的文字预演。此摘要不代表场景已接受、已确认或已应用。`)
+  assert.equal(confirmation.props.onClick, undefined)
+  assert.equal(confirmation.props.onKeydown, undefined)
   const application = component.find('data-weather-application')
   assert.ok(application, 'only an actual text preview exposes the application checklist')
   const summary = application.children.find(child => child.type === 'summary')
-  const satisfied = model.conditions.filter(condition => condition.satisfied).length
   const illustrationEffects = model.effects.filter(effect => effect.key === 'illustration').length
   const unchangedEffects = model.effects.length - illustrationEffects
   assert.equal(component.text(summary),

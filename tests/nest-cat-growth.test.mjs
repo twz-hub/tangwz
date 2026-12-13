@@ -492,7 +492,7 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(completeHtml, /data-cat-growth-play="wand"[^>]*>逗猫棒 · 本次已发生/)
   assert.match(completeHtml, /data-cat-growth-play="yarn"[^>]*>毛线球 · 本次已发生/)
   assert.match(completeHtml, /data-cat-growth-play="memory"[^>]*>完整翻牌胜局 · 本次已发生/)
-  assert.match(completeHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
+  assert.match(completeHtml, /<details class="play-details"><summary>玩耍方式与记录 · 本次已体验，无需补玩<\/summary>/)
   assert.match(completeHtml, /毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。/)
   assert.match(completeHtml, /安心相伴体验条件/)
   assert.match(completeHtml, /摸摸麦麦 · 已完成/)
@@ -509,11 +509,27 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   for (const kind of ['wand', 'yarn', 'memory']) assert.match(previewHtml, new RegExp(`data-cat-growth-play="${kind}"[^>]*>.*本次未发生`))
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
   assert.match(previewHtml, /不要求赢游戏/)
-  assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录<\/summary>/)
+  assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
   assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
+})
+
+test('play disclosure summary reflects the canonical optional play condition', async () => {
+  for (const [state, expected] of [
+    [fresh(), '任选一种，不要求赢游戏'],
+    [{ ...fresh(), care: ['wand'] }, '本次已体验，无需补玩'],
+    [{ ...fresh(), care: ['yarn'] }, '本次已体验，无需补玩'],
+    [{ ...fresh(), memoryWon: true }, '本次已体验，无需补玩'],
+  ]) {
+    const before = JSON.stringify(state)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    assert.match(html, new RegExp(`<summary>玩耍方式与记录 · ${expected}</summary>`))
+    assert.match(html, /毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。/)
+    assert.match(html, /仅本次页面访问保留/)
+    assert.equal(JSON.stringify(state), before, 'read-only summary does not mutate canonical visit state')
+  }
 })
 
 test('rendered next-stage details show only missing conditions or an honest done message', async () => {

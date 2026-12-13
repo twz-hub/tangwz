@@ -126,6 +126,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         </li>
       </ul>
       <p>采用布局只改变已摆放墙饰的位置，不会解锁或摆放已收起的墙饰。</p>
+      <p data-decoration-current-layout-summary>当前安全布局：{{ plan.layout.label }}；本次采用只会比较 {{ currentSummary.placed }} 件已摆放墙饰的位置，已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不自动摆放。</p>
     </details>
 
     <details class="current-summary" data-decoration-layout-catalog>

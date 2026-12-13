@@ -574,6 +574,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   assert.ok(summary, 'current inventory is available before any preview is selected')
   assert.equal(summary.props.open, undefined, 'the detailed catalog is compact by default')
   assert.match(summary.children[0].text, /共 3 件 · 已摆放 1 · 已收起 1 · 未解锁 1/)
+  assert.match(textContent(), /当前安全布局：原来位置；本次采用只会比较 1 件已摆放墙饰的位置，已收起 1 件、未解锁 1 件均不自动摆放。/)
   assert.equal(allNodes().filter(value => value.props['data-current-decoration']).length, 3)
   assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)

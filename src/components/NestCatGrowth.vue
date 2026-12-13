@@ -25,7 +25,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
         </li>
       </ul>
       <details class="play-details">
-        <summary>玩耍方式与记录</summary>
+        <summary>玩耍方式与记录 · {{ summary.conditions.find(condition => condition.id === 'play')?.completed ? '本次已体验，无需补玩' : '任选一种，不要求赢游戏' }}</summary>
         <p>毛线球、逗猫棒、完整翻牌胜局任选一种，就算体验过玩耍；不要求赢游戏。</p>
         <ul class="summary-list">
           <li v-for="alternative in summary.playAlternatives" :key="alternative.id" :data-cat-growth-play="alternative.id">

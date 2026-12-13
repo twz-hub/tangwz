@@ -82,6 +82,14 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第三十五块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十五期：玩耍details标题复用canonical play条件，已体验时显示无需补玩，未体验时显示任选一种且不要求赢游戏；不新增阶段/进度或记录。
+- [x] 天气十三期：真实文字预演的既有application区域显示确认前条件计数、可信二次点击要求及失效预演边界；不表示场景接受或已应用，既有IME/hidden失效与父级setter不变。
+- [x] 装饰十三期：当前墙饰摘要补明当前安全布局及只比较已摆放墙饰；已收起和未解锁墙饰不自动摆放，仍由原模型与setter控制。
+- [x] 聚焦成长43/43、天气46/46、装饰14/14、父级集成28/28及合并131/131通过，0失败/取消/跳过；`git diff --check`通过。自定义renderer/模拟事件不代表浏览器或设备验收。
+- [x] 最终 `npm run check` 退出0：Node1103/1103、0失败/取消/跳过；Worker/Functions类型、Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest静态闭包gzip JS/CSS 324,128/19,789 B（预算375,000/20,000 B）；gzip非线上传输/GPU/FPS指标。日志 `output/nest-thirtyfifth-performance/check-final.log`；重启前中断轮次不计通过。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。流程偏差：限最多2子代理，实际启动2次实现代理及1次只读审查，超限；只读审查中断、不计通过，未再追加。文档推前完成，本地全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
 ### 第三十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十五期：所选卡片摘要补明请求条件、选卡后可信点击请求路径及当前有效场景的新真实interaction revision确认边界；面板资格/请求/场景接受/完成不混淆。原session/generation与可信二步守卫不变。
 - [x] 节日十三期：原只读application checklist摘要将非确认前置条件计数与另需可信点击确认分开，明确不代表已应用；仍复用原checklist与父级应用路径。
