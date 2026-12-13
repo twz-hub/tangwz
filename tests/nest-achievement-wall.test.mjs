@@ -801,8 +801,8 @@ test('view buttons show all-category destination counts even when the active cat
   const verify = (earned, pending) => {
     for (const [label, count, unit] of [['已获得', earned, '枚'], ['待完成建议', pending, '条']]) {
       const button = categoryButton(wall, label)
-      assert.equal(wall.text(button), `${label}，共 ${count} ${unit}`)
-      assert.equal(button.props['aria-label'], `${wall.text(button)}（全部分类）`)
+      assert.equal(wall.text(button), `${label}，共 ${count} ${unit}（全部分类）`)
+      assert.equal(button.props['aria-label'], wall.text(button))
     }
   }
   verify(0, 6)

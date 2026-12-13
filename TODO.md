@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十六块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [ ] 互动二十一期：可信操作按钮用“请求”明确动作边界，保留原卡片具体动作名称；请求仍不代表场景接受或完成。
+- [ ] 节日十九期：可信确认按钮显示确切候选主题名，主题未改变时保持禁用且明确无变更。
+- [ ] 成就十九期：视图按钮可见文字直接标注统计覆盖全部分类，范围与真实切换到全部分类一致，并复用现有无障碍名称。
+- [x] 三面板及相邻回归 114/114，失败/取消/跳过/todo 均为 0；第一次 112/114 暴露两个新增节日断言的变量名及 renderer 文本读取错误，修正后原覆盖范围全绿，日志 `output/nest-fortysixth-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0：Node 1122/1122，失败/取消/跳过/todo 均为 0；Worker、Functions、Vue 类型检查及生产构建通过，构建耗时 8.23s。资源引用 92 项、扫描 49 个文件，缺失/孤儿 0，12 条路由及既有首包、Nest/Three 预算通过。构建保留两条本机 `%VITE_API_BASE%` 提示，日记测试保留三条 Vue `Date` 属性类型警告。
+- 本地 gzip 报告时间 `2026-12-13T10:21:31.533Z`：首包 JS/CSS 67,202/9,041 B，Nest 静态依赖闭包 325,489/19,819 B（限额 375,000/20,000 B），Nest 与 Three 单包 50,953/155,078 B。证据及日志 `output/nest-fortysixth-performance/`；本地 gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未使用子代理。只改展示和测试，不改可信操作、父级校验、进度、存储、网络、场景资源或路由。Ego 不可用，浏览器、视觉与真机待验；未部署或操作生产、Worker、D1、Cloudflare。受保护 TODO 与错误 `worker/migrations/0005_auth_rate_limit.sql` 保持不动。
+
 ### 第四十五块 Nest（2026-12-13，交付核验见外部 STATUS）
 - [x] 成长二十期将阶段名、体验状态和已满足条件数合并进折叠标题，删除多余的标题节点和对应样式选择器。覆盖 32 种访问快照、6 种无效输入及场景暂停与恢复。
 - [x] 天气十八期在确认按钮和提示中同步显示预演插画名。切换候选、返回自动、预演当前插画及取消后均按实际预演状态显示。

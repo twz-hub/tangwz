@@ -150,7 +150,7 @@ onBeforeUnmount(() => {
         <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>
       </details>
       <div class="actions">
-        <button type="button" data-cat-interaction-perform :disabled="!requestGuide.canRequest" :aria-describedby="`${id}-description ${id}-readiness`" @click="perform">{{ selectedCard.performLabel }}</button>
+        <button type="button" data-cat-interaction-perform :disabled="!requestGuide.canRequest" :aria-describedby="`${id}-description ${id}-readiness`" @click="perform">请求：{{ selectedCard.performLabel }}</button>
         <button type="button" data-cat-interaction-cancel @click="cancelSelection">取消选择</button>
       </div>
     </template>

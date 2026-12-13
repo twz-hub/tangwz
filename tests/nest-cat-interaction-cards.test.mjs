@@ -500,7 +500,7 @@ test('native catalog disclosure has no handlers or selection/request side effect
   await vue.nextTick()
   assert.equal(c.choices()[2].props['aria-pressed'], true, 'comparison cannot replace an explicit selection')
   assert.deepEqual(c.events, [])
-  assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
+  assert.equal(c.perform().text, `请求：${cards.CAT_INTERACTION_CARDS[2].performLabel}`)
 })
 
 test('all three candidate details start closed with card name and original readiness summaries, enclosing all long prose', t => {
@@ -1076,7 +1076,7 @@ test('compiled component selects and explains without dispatch; explicit perform
     assert.equal(c.events.length, index, 'selecting is never performing or completing')
     assert.match(c.text(), new RegExp(card.description))
     assert.equal(c.choices()[index].props['aria-pressed'], true)
-    assert.equal(c.perform().text, card.performLabel)
+    assert.equal(c.perform().text, `请求：${card.performLabel}`)
     const handler = c.perform().props.onClick
     const event = click(0) // Native keyboard activation has no pointer detail.
     handler(event)

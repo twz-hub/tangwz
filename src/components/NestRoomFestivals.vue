@@ -200,7 +200,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     </details>
     <div v-if="preview()" class="festival-actions">
       <button type="button" class="festival-apply" data-room-festival-apply :disabled="!canApplyPreview()"
-        @click="applyPreview($event)">{{ comparison()?.changed ? '应用主题' : '主题未改变' }}</button>
+        @click="applyPreview($event)">{{ comparison()?.changed ? `应用主题「${comparison()!.proposed.label}」` : '主题未改变' }}</button>
       <button type="button" class="festival-cancel" data-room-festival-cancel :disabled="props.disabled"
         @click="cancelPreview($event)">取消预览</button>
     </div>

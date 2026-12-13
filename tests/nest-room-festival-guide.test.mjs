@@ -159,6 +159,8 @@ test('theme buttons keep the parent selection distinct from a temporary preview 
     for (const candidate of ROOM_FESTIVAL_GUIDE) {
       await choose(candidate.id)
       verify(current.id, candidate.id)
+      assert.equal(textOf(c.find('data-room-festival-apply')),
+        current.id === candidate.id ? '主题未改变' : `应用主题「${roomFestivalGuide(candidate.id).label}」`)
     }
   }
   await choose('spring')
@@ -461,6 +463,7 @@ test('catalog disclosure leaves an existing preview and its explicit confirmatio
     assert.equal(textOf(catalog), before, 'catalog remains based on current spring, not previewed winter')
     assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
     assert.equal(component.find('data-room-festival-apply').props.disabled, false)
+    assert.equal(textOf(component.find('data-room-festival-apply')), '应用主题「冬日」')
     assert.deepEqual(component.events, [], 'disclosure is not the second apply step')
   }
   component.find('data-room-festival-apply').props.onClick(trustedClick())
