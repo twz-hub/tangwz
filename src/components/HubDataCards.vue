@@ -336,6 +336,9 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
           {{ freshnessOverview.label }}
         </span>
+        <span v-if="lastSyncedTimeLabel" class="hub-health-pill" title="最近一次数据同步时间">
+          同步于 {{ lastSyncedTimeLabel }}
+        </span>
         <span v-if="pinnedIds.length > 0" class="hub-health-pill" title="当前已置顶卡片数量">
           置顶 {{ pinnedIds.length }}
         </span>

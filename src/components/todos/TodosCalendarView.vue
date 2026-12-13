@@ -441,6 +441,14 @@ function priorityLabel(p: TodoPriority): string {
             {{ calendarMode === 'week' ? '← 上一周' : '← 上个月' }}
           </button>
           <button type="button" class="cal-pill" @click="jumpToToday">今天</button>
+          <button
+            v-if="filterAuthor !== 'all' || filterStatus !== 'all' || onlyOverdue || onlyHighPriority"
+            type="button"
+            class="cal-pill"
+            @click="filterAuthor = 'all'; filterStatus = 'all'; onlyOverdue = false; onlyHighPriority = false"
+          >
+            重置筛选
+          </button>
           <button type="button" class="cal-pill" @click="shiftPeriod(1)">
             {{ calendarMode === 'week' ? '下一周 →' : '下个月 →' }}
           </button>

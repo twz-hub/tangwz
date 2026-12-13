@@ -367,9 +367,17 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <span>边距：{{ config.marginPreset }}</span>
       <span>{{ COLOR_MODES.find((c) => c.key === config.colorMode)?.label || config.colorMode }} · {{ config.columnLayout === 'two-column' ? '双栏' : '单栏' }}</span>
       <span>{{ config.includeCover ? '含封面' : '无封面' }} · {{ config.includeToc ? '含目录' : '无目录' }}</span>
+      <span>装订：{{ config.bindingStyle }}</span>
       <span :class="layoutValidation.valid ? 'is-ok' : 'is-warn'">
         {{ layoutValidation.valid ? '版式校验通过' : '需调整版式' }}
       </span>
+      <button
+        type="button"
+        class="ybp-chip"
+        @click="config = { ...DEFAULT_YEARBOOK_PRINT_CONFIG }; selectedThemeId = 'classic-warm'"
+      >
+        恢复默认
+      </button>
     </div>
 
     <!-- 版式参数网格 -->
