@@ -1615,3 +1615,232 @@ export function buildCityClusterDensity(
       || a.region.localeCompare(b.region, 'zh-CN'),
   )
 }
+
+export interface YearlySeasonCountEntry {
+  year: string
+  spring: number
+  summer: number
+  autumn: number
+  winter: number
+  total: number
+  dominantSeason: SeasonKey | null
+}
+
+export interface MultiYearSeasonalComparison {
+  years: YearlySeasonCountEntry[]
+  peakYearSeason: { year: string; season: SeasonKey; total: number } | null
+}
+
+export function compareSeasonalTrendsByYear(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: Omit<TravelFootprintStatsOptions, 'year'>,
+): MultiYearSeasonalComparison {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, {
+    author: options?.author,
+  })
+
+  const yearMap = new Map<string, Record<SeasonKey, number>>()
+
+  const record = (dateStr: string) => {
+    const parsed = parseIsoDateUtc(dateStr)
+    const season = inferSeason(dateStr)
+    if (!parsed || !season) return
+    const year = String(parsed.year)
+    let counts = yearMap.get(year)
+    if (!counts) {
+      counts = { spring: 0, summer: 0, autumn: 0, winter: 0 }
+      yearMap.set(year, counts)
+    }
+    counts[season] += 1
+  }
+
+  for (const trip of filteredTrips) record(trip.start_date)
+  for (const place of filteredPlaces) record(place.visited_on)
+
+  let peakYearSeason: { year: string; season: SeasonKey; total: number } | null = null
+
+  const years: YearlySeasonCountEntry[] = [...yearMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([year, counts]) => {
+      const total = counts.spring + counts.summer + counts.autumn + counts.winter
+      let dominantSeason: SeasonKey | null = null
+      let maxCount = 0
+      for (const { season } of SEASON_ORDER) {
+        const count = counts[season]
+        if (count > maxCount) {
+          maxCount = count
+          dominantSeason = season
+        }
+        if (
+          count > 0
+          && (!peakYearSeason || count > peakYearSeason.total)
+        ) {
+          peakYearSeason = { year, season, total: count }
+        }
+      }
+      return {
+        year,
+        spring: counts.spring,
+        summer: counts.summer,
+        autumn: counts.autumn,
+        winter: counts.winter,
+        total,
+        dominantSeason,
+      }
+    })
+
+  return {
+    years,
+    peakYearSeason,
+  }
+}
+
+export interface TravelAnniversaryEntry {
+  kind: 'trip' | 'place'
+  title: string
+  city: string
+  originalDate: string
+  yearsAgo: number
+  daysOffset: number
+}
+
+export interface TravelAnniversarySummary {
+  referenceDate: string
+  windowDays: number
+  anniversaries: TravelAnniversaryEntry[]
+}
+
+export function detectTravelAnniversaries(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  referenceDate: string,
+  windowDays = 14,
+  options?: TravelFootprintStatsOptions,
+): TravelAnniversarySummary {
+  const ref = parseIsoDateUtc(referenceDate)
+  const clampedWindow = Math.max(0, Math.min(90, Math.floor(windowDays)))
+  if (!ref) {
+    return {
+      referenceDate: referenceDate.trim(),
+      windowDays: clampedWindow,
+      anniversaries: [],
+    }
+  }
+
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const anniversaries: TravelAnniversaryEntry[] = []
+
+  const checkEvent = (kind: 'trip' | 'place', title: string, city: string, rawDate: string) => {
+    const parsed = parseIsoDateUtc(rawDate)
+    if (!parsed) return
+    const yearsAgo = ref.year - parsed.year
+    if (yearsAgo < 1) return
+
+    // Compute anniversary date in reference year (handle Feb 29 -> Feb 28 in non-leap years)
+    let annivMs = Date.UTC(ref.year, parsed.month - 1, parsed.day)
+    const check = new Date(annivMs)
+    if (check.getUTCMonth() !== parsed.month - 1) {
+      annivMs = Date.UTC(ref.year, parsed.month - 1, 28)
+    }
+
+    const daysOffset = Math.round((annivMs - ref.ms) / DAY_MS)
+    if (Math.abs(daysOffset) <= clampedWindow) {
+      anniversaries.push({
+        kind,
+        title: title.trim() || city.trim() || '未命名足迹',
+        city: city.trim() || '未知城市',
+        originalDate: rawDate.trim(),
+        yearsAgo,
+        daysOffset,
+      })
+    }
+  }
+
+  for (const trip of filteredTrips) {
+    checkEvent('trip', trip.title, trip.destination, trip.start_date)
+  }
+  for (const place of filteredPlaces) {
+    checkEvent('place', place.name, place.city, place.visited_on)
+  }
+
+  anniversaries.sort(
+    (a, b) =>
+      Math.abs(a.daysOffset) - Math.abs(b.daysOffset)
+      || b.yearsAgo - a.yearsAgo
+      || a.originalDate.localeCompare(b.originalDate),
+  )
+
+  return {
+    referenceDate: referenceDate.trim(),
+    windowDays: clampedWindow,
+    anniversaries,
+  }
+}
+
+export interface FootprintConsistencyIndex {
+  score: number
+  grade: 'S' | 'A' | 'B' | 'C' | 'D'
+  activeMonths: number
+  spanMonths: number
+  activeMonthRatio: number
+  seasonalCoverageCount: number
+}
+
+export function computeFootprintConsistencyIndex(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): FootprintConsistencyIndex {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const monthIndices = new Set<number>()
+  const seasons = new Set<SeasonKey>()
+
+  const record = (dateStr: string) => {
+    const parsed = parseIsoDateUtc(dateStr)
+    if (!parsed) return
+    monthIndices.add(parsed.year * 12 + (parsed.month - 1))
+    const season = inferSeason(dateStr)
+    if (season) seasons.add(season)
+  }
+
+  for (const trip of filteredTrips) record(trip.start_date)
+  for (const place of filteredPlaces) record(place.visited_on)
+
+  if (monthIndices.size === 0) {
+    return {
+      score: 0,
+      grade: 'D',
+      activeMonths: 0,
+      spanMonths: 0,
+      activeMonthRatio: 0,
+      seasonalCoverageCount: 0,
+    }
+  }
+
+  const sortedMonths = [...monthIndices].sort((a, b) => a - b)
+  const minMonth = sortedMonths[0]!
+  const maxMonth = sortedMonths[sortedMonths.length - 1]!
+  const spanMonths = Math.max(1, maxMonth - minMonth + 1)
+  const activeMonths = sortedMonths.length
+  const activeMonthRatio = Math.round((activeMonths / spanMonths) * 1000) / 1000
+  const seasonalCoverageCount = seasons.size
+
+  const revisits = analyzeCityRevisits(filteredTrips, filteredPlaces)
+  const revisitComponent = (revisits.revisitRate / 100) * 20
+  const monthComponent = activeMonthRatio * 50
+  const seasonComponent = (seasonalCoverageCount / 4) * 30
+
+  const score = Math.min(100, Math.max(0, Math.round(monthComponent + seasonComponent + revisitComponent)))
+  const grade: FootprintConsistencyIndex['grade'] =
+    score >= 85 ? 'S' : score >= 70 ? 'A' : score >= 50 ? 'B' : score >= 30 ? 'C' : 'D'
+
+  return {
+    score,
+    grade,
+    activeMonths,
+    spanMonths,
+    activeMonthRatio,
+    seasonalCoverageCount,
+  }
+}

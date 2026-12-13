@@ -1998,3 +1998,80 @@ export function computeStickerPackAvailability(
     }
   })
 }
+
+export interface StickerHourlySummary {
+  hourlyCounts: number[]
+  peakHour: number | null
+  peakCount: number
+  totalStickers: number
+  activeHours: number
+}
+
+export function summarizeStickerUsageByHour(
+  messages: ReadonlyArray<{ content?: string | null; createdAt?: number | null }>,
+): StickerHourlySummary {
+  const hourlyCounts = Array.from({ length: 24 }, () => 0)
+  let totalStickers = 0
+
+  for (const msg of messages) {
+    if (!msg?.content || typeof msg.createdAt !== 'number' || !Number.isFinite(msg.createdAt)) {
+      continue
+    }
+    const dt = new Date(msg.createdAt)
+    if (Number.isNaN(dt.getTime())) continue
+    const hour = dt.getHours()
+    let countInMsg = 0
+    for (const part of parseGuestbookStickers(msg.content)) {
+      if (part.type === 'sticker') countInMsg += 1
+    }
+    if (countInMsg > 0) {
+      hourlyCounts[hour]! += countInMsg
+      totalStickers += countInMsg
+    }
+  }
+
+  let peakHour: number | null = null
+  let peakCount = 0
+  let activeHours = 0
+  for (let h = 0; h < 24; h += 1) {
+    const c = hourlyCounts[h]!
+    if (c > 0) activeHours += 1
+    if (c > peakCount) {
+      peakCount = c
+      peakHour = h
+    }
+  }
+
+  return {
+    hourlyCounts,
+    peakHour,
+    peakCount,
+    totalStickers,
+    activeHours,
+  }
+}
+
+export interface StickerCategoryMatch<T extends { content?: string | null }> {
+  message: T
+  matchedTokens: string[]
+}
+
+export function filterMessagesByStickerCategory<T extends { content?: string | null }>(
+  messages: readonly T[],
+  category: StickerCategory,
+): StickerCategoryMatch<T>[] {
+  const results: StickerCategoryMatch<T>[] = []
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    const matchedTokens: string[] = []
+    for (const part of parseGuestbookStickers(msg.content)) {
+      if (part.type === 'sticker' && part.sticker.category === category) {
+        matchedTokens.push(part.sticker.token)
+      }
+    }
+    if (matchedTokens.length > 0) {
+      results.push({ message: msg, matchedTokens })
+    }
+  }
+  return results
+}

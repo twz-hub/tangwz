@@ -18,6 +18,9 @@ import {
   detectTodoTargetDateConflicts,
   batchTransitionTodoHandoff,
   detectStaleTodoNudges,
+  computeHandoffThroughputSummary,
+  rankBlockerImpacts,
+  buildWeeklyCollabHealthDigest,
 } from '../src/lib/todosCollab.ts'
 
 test('checkAssigneeCapacity detects over-capacity partner by count or effort points', () => {
@@ -455,4 +458,89 @@ test('detectStaleTodoNudges ranks blocked and long-idle tasks by urgency', () =>
   assert.equal(nudges[0].urgency, 'high')
   assert.equal(nudges[1].todoId, 2)
   assert.equal(nudges[1].urgency, 'medium')
+})
+
+test('computeHandoffThroughputSummary aggregates completed points and active handoffs by partner', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_700_000_000_000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Recent done', done: true },
+    { id: 2, author: 'lixq', content: 'Old done', done: true },
+    { id: 3, author: 'lixq', content: 'Active handoff', done: false },
+    { id: 4, author: 'shared', content: 'Normal open', done: false },
+  ]
+  const collabMap = {
+    '1': { effortPoints: 5, updatedAt: now - 2 * day },
+    '2': { effortPoints: 3, updatedAt: now - 20 * day },
+    '3': { handoff: 'needs-review', effortPoints: 2 },
+    '4': { handoff: 'none' },
+  }
+
+  const summary = computeHandoffThroughputSummary(todos, { collabMap, nowMs: now, windowDays: 7 })
+  assert.equal(summary.totalCompleted, 1)
+  assert.equal(summary.totalCompletedPoints, 5)
+  assert.equal(summary.activeHandoffs, 1)
+  assert.equal(summary.byPartner.tangwz.completedCount, 1)
+  assert.equal(summary.byPartner.lixq.activeHandoffCount, 1)
+  assert.ok(summary.headline.includes('完成 1 项'))
+})
+
+test('rankBlockerImpacts scores blocked, overdue, and subtask-heavy items highest', () => {
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Blocked overdue', done: false },
+    { id: 2, author: 'lixq', content: 'Waiting ext', done: false },
+    { id: 3, author: 'tangwz', content: 'Done blocked', done: true },
+    { id: 4, author: 'shared', content: 'Not blocked', done: false },
+  ]
+  const collabMap = {
+    '1': {
+      blocker: 'blocked',
+      effortPoints: 5,
+      targetDate: '2026-12-10',
+      handoff: 'waiting-partner',
+      subtasks: [
+        { id: 's1', title: 'A', done: false },
+        { id: 's2', title: 'B', done: true },
+      ],
+    },
+    '2': { blocker: 'waiting-external', effortPoints: 2 },
+    '3': { blocker: 'blocked', effortPoints: 8 },
+  }
+
+  const ranked = rankBlockerImpacts(todos, { collabMap, todayIso: '2026-12-13' })
+  assert.equal(ranked.length, 2)
+  assert.equal(ranked[0].todoId, 1)
+  assert.equal(ranked[0].overdueDays, 3)
+  assert.equal(ranked[0].incompleteSubtasks, 1)
+  assert.ok(ranked[0].impactScore > ranked[1].impactScore)
+  assert.equal(ranked[1].todoId, 2)
+})
+
+test('buildWeeklyCollabHealthDigest computes health score, status, and action items', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_700_000_000_000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Blocked stale', done: false },
+    { id: 2, author: 'lixq', content: 'Done', done: true },
+  ]
+  const collabMap = {
+    '1': {
+      blocker: 'blocked',
+      updatedAt: now - 6 * day,
+      checkins: [{ id: 'c1', author: 'tangwz', message: 'ping', createdAt: now - 6 * day }],
+    },
+    '2': {
+      checkins: [{ id: 'c2', author: 'lixq', message: 'done', createdAt: now - 1 * day }],
+    },
+  }
+
+  const digest = buildWeeklyCollabHealthDigest(todos, { collabMap, nowMs: now, windowDays: 7, staleDays: 5 })
+  assert.equal(digest.openCount, 1)
+  assert.equal(digest.doneCount, 1)
+  assert.equal(digest.blockedCount, 1)
+  assert.equal(digest.staleCount, 1)
+  assert.equal(digest.recentCheckinCount, 2)
+  assert.equal(digest.healthScore, 75)
+  assert.equal(digest.status, 'attention')
+  assert.equal(digest.actionItems.length, 2)
 })

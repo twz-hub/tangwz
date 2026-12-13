@@ -17,6 +17,9 @@ import {
   filterVisibleHubWidgetsByContext,
   packHubWidgetSlots,
   formatHubCompactDigest,
+  summarizeHubWidgetEngagement,
+  rankHubWidgetsByPriority,
+  diffHubWidgetLayoutSnapshots,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -348,5 +351,78 @@ describe('hubWidgets', () => {
     assert.ok(digest.includes('专注2次/50m'))
     assert.ok(digest.includes('相伴第365天'))
     assert.ok(digest.includes('双人已同步'))
+  })
+
+  it('summarizes widget engagement and filters invalid dwell events', () => {
+    const summary = summarizeHubWidgetEngagement([
+      { widgetId: 'pomo', dwellMs: 120_000, interactions: 3, completed: true },
+      { widgetId: 'pomo', dwellMs: 60_000, interactions: 1, completed: false },
+      { widgetId: 'quote', dwellMs: 30_000, interactions: 2, completed: true },
+      { widgetId: '', dwellMs: 10_000 },
+      { widgetId: 'bad', dwellMs: -5 },
+    ])
+
+    assert.equal(summary.engagedWidgetCount, 2)
+    assert.equal(summary.totalDwellMs, 210_000)
+    assert.equal(summary.topWidgetId, 'pomo')
+    assert.deepEqual(summary.items[0], {
+      widgetId: 'pomo',
+      totalDwellMs: 180_000,
+      sessions: 2,
+      avgDwellMs: 90_000,
+      totalInteractions: 4,
+      completionRatePct: 50,
+    })
+  })
+
+  it('ranks hub widgets by time-of-day, unread count, pinned, and muted state', () => {
+    const ranking = rankHubWidgetsByPriority(
+      [
+        { id: 'muted-w', basePriority: 'high', unreadCount: 5, muted: true },
+        { id: 'pomo', basePriority: 'medium', preferredPeriods: ['morning'] },
+        { id: 'couple', basePriority: 'low', unreadCount: 4 },
+        { id: 'pinned', basePriority: 'low', pinned: true },
+      ],
+      { dayPeriod: 'morning', boostUnread: true },
+    )
+
+    assert.equal(ranking.topWidgetId, 'pinned')
+    assert.equal(ranking.unreadTotal, 9)
+    assert.deepEqual(
+      ranking.ranked.map((r) => r.id),
+      ['pinned', 'pomo', 'couple', 'muted-w'],
+    )
+    assert.equal(ranking.ranked[3].score, -1)
+    assert.deepEqual(ranking.ranked[3].reasons, ['muted'])
+  })
+
+  it('diffs and validates widget layout snapshots', () => {
+    const diff = diffHubWidgetLayoutSnapshots(
+      [
+        { id: 'a', colSpan: 1 },
+        { id: 'b', colSpan: 2 },
+        { id: 'c', colSpan: 1 },
+      ],
+      [
+        { id: 'c', colSpan: 1 },
+        { id: 'b', colSpan: 3 },
+        { id: 'd', colSpan: 2 },
+      ],
+    )
+
+    assert.equal(diff.isValid, true)
+    assert.deepEqual(diff.issues, [])
+    assert.deepEqual(diff.addedIds, ['d'])
+    assert.deepEqual(diff.removedIds, ['a'])
+    assert.deepEqual(diff.movedIds, ['c', 'b'])
+    assert.deepEqual(diff.resizedIds, ['b'])
+    assert.deepEqual(diff.unchangedIds, [])
+
+    const invalid = diffHubWidgetLayoutSnapshots([], [
+      { id: 'x', colSpan: 0 },
+      { id: 'x', colSpan: 1 },
+    ])
+    assert.equal(invalid.isValid, false)
+    assert.deepEqual(invalid.issues, ['invalid-colSpan:x', 'duplicate-widget-id:x'])
   })
 })

@@ -2389,5 +2389,244 @@ export function detectStaleTodoNudges(
   })
 }
 
+export interface PartnerThroughputStats {
+  completedCount: number
+  completedPoints: number
+  activeHandoffCount: number
+}
+
+export interface HandoffThroughputSummary {
+  windowDays: number
+  totalCompleted: number
+  totalCompletedPoints: number
+  activeHandoffs: number
+  byPartner: Record<TodoAssignee, PartnerThroughputStats>
+  headline: string
+}
+
+export function computeHandoffThroughputSummary(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    windowDays?: number
+  } = {},
+): HandoffThroughputSummary {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.floor(options.windowDays ?? 7))
+  const cutoffMs = nowMs - windowDays * 24 * 60 * 60 * 1000
+
+  const byPartner: Record<TodoAssignee, PartnerThroughputStats> = {
+    tangwz: { completedCount: 0, completedPoints: 0, activeHandoffCount: 0 },
+    lixq: { completedCount: 0, completedPoints: 0, activeHandoffCount: 0 },
+    shared: { completedCount: 0, completedPoints: 0, activeHandoffCount: 0 },
+  }
+
+  let totalCompleted = 0
+  let totalCompletedPoints = 0
+  let activeHandoffs = 0
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const points = typeof meta?.effortPoints === 'number' && meta.effortPoints > 0 ? meta.effortPoints : 1
+
+    if (todo.done) {
+      const updatedAt = meta?.updatedAt ?? 0
+      if (updatedAt === 0 || updatedAt >= cutoffMs) {
+        totalCompleted += 1
+        totalCompletedPoints += points
+        byPartner[assignee].completedCount += 1
+        byPartner[assignee].completedPoints += points
+      }
+      continue
+    }
+
+    const handoff = meta?.handoff
+    if (handoff === 'needs-review' || handoff === 'waiting-partner') {
+      activeHandoffs += 1
+      byPartner[assignee].activeHandoffCount += 1
+    }
+  }
+
+  const headline =
+    totalCompleted === 0 && activeHandoffs === 0
+      ? `近 ${windowDays} 天暂无完成或待交接事项`
+      : `近 ${windowDays} 天完成 ${totalCompleted} 项（${totalCompletedPoints} pt），当前待交接 ${activeHandoffs} 项`
+
+  return {
+    windowDays,
+    totalCompleted,
+    totalCompletedPoints,
+    activeHandoffs,
+    byPartner,
+    headline,
+  }
+}
+
+export interface BlockerImpactItem {
+  todoId: number
+  assignee: TodoAssignee
+  blocker: 'blocked' | 'waiting-external'
+  impactScore: number
+  effortPoints: number
+  incompleteSubtasks: number
+  overdueDays: number
+  summary: string
+}
+
+export function rankBlockerImpacts(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    todayIso?: string
+  } = {},
+): BlockerImpactItem[] {
+  const todayIso = options.todayIso ?? new Date().toISOString().slice(0, 10)
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`)
+  const dayMs = 24 * 60 * 60 * 1000
+  const items: BlockerImpactItem[] = []
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const blocker = meta?.blocker
+    if (blocker !== 'blocked' && blocker !== 'waiting-external') continue
+
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const effortPoints = typeof meta?.effortPoints === 'number' && meta.effortPoints > 0 ? meta.effortPoints : 1
+    const incompleteSubtasks = Array.isArray(meta?.subtasks)
+      ? meta.subtasks.filter((s) => !s.done).length
+      : 0
+
+    let overdueDays = 0
+    if (meta?.targetDate && Number.isFinite(todayMs)) {
+      const targetMs = Date.parse(`${meta.targetDate}T00:00:00Z`)
+      if (Number.isFinite(targetMs) && targetMs < todayMs) {
+        overdueDays = Math.floor((todayMs - targetMs) / dayMs)
+      }
+    }
+
+    const baseScore = blocker === 'blocked' ? 40 : 25
+    const handoffBonus = meta?.handoff === 'needs-review' || meta?.handoff === 'waiting-partner' ? 15 : 0
+    const impactScore =
+      baseScore +
+      effortPoints * 5 +
+      incompleteSubtasks * 6 +
+      Math.min(overdueDays, 14) * 8 +
+      handoffBonus
+
+    const parts: string[] = [blocker === 'blocked' ? '内部阻塞' : '等待外部']
+    if (overdueDays > 0) parts.push(`已逾期 ${overdueDays} 天`)
+    if (incompleteSubtasks > 0) parts.push(`${incompleteSubtasks} 个未完子项`)
+
+    items.push({
+      todoId: todo.id,
+      assignee,
+      blocker,
+      impactScore,
+      effortPoints,
+      incompleteSubtasks,
+      overdueDays,
+      summary: parts.join('，'),
+    })
+  }
+
+  return items.sort((a, b) => b.impactScore - a.impactScore || a.todoId - b.todoId)
+}
+
+export interface WeeklyCollabHealthDigest {
+  windowDays: number
+  healthScore: number
+  status: 'healthy' | 'attention' | 'at-risk'
+  openCount: number
+  doneCount: number
+  blockedCount: number
+  staleCount: number
+  recentCheckinCount: number
+  highlights: string[]
+  actionItems: string[]
+}
+
+export function buildWeeklyCollabHealthDigest(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    windowDays?: number
+    staleDays?: number
+  } = {},
+): WeeklyCollabHealthDigest {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.floor(options.windowDays ?? 7))
+  const cutoffMs = nowMs - windowDays * 24 * 60 * 60 * 1000
+
+  let openCount = 0
+  let doneCount = 0
+  let blockedCount = 0
+  let recentCheckinCount = 0
+
+  for (const todo of todos) {
+    if (todo.done) {
+      doneCount += 1
+    } else {
+      openCount += 1
+      const meta = options.collabMap?.[String(todo.id)]
+      if (meta?.blocker === 'blocked' || meta?.blocker === 'waiting-external') {
+        blockedCount += 1
+      }
+    }
+
+    const checkins = options.collabMap?.[String(todo.id)]?.checkins
+    if (Array.isArray(checkins)) {
+      for (const c of checkins) {
+        if (c.createdAt >= cutoffMs) recentCheckinCount += 1
+      }
+    }
+  }
+
+  const staleNudges = detectStaleTodoNudges(todos, {
+    assignees: options.assignees,
+    collabMap: options.collabMap,
+    nowMs,
+    staleDays: options.staleDays ?? 5,
+  })
+  const staleCount = staleNudges.length
+
+  let score = 100
+  score -= blockedCount * 15
+  score -= staleCount * 10
+  if (openCount > 0 && recentCheckinCount === 0) score -= 15
+  const healthScore = Math.max(0, Math.min(100, score))
+
+  const status: WeeklyCollabHealthDigest['status'] =
+    healthScore >= 80 ? 'healthy' : healthScore >= 55 ? 'attention' : 'at-risk'
+
+  const highlights: string[] = [
+    `当前待办 ${openCount} 项，已完成 ${doneCount} 项`,
+    `近 ${windowDays} 天协作动态 ${recentCheckinCount} 条`,
+  ]
+  const actionItems: string[] = []
+  if (blockedCount > 0) actionItems.push(`优先疏通 ${blockedCount} 项阻塞待办`)
+  if (staleCount > 0) actionItems.push(`跟进 ${staleCount} 项长期未更新待办`)
+  if (openCount > 0 && recentCheckinCount === 0) actionItems.push('本周暂无协作同步，建议补充一次进度打卡')
+
+  return {
+    windowDays,
+    healthScore,
+    status,
+    openCount,
+    doneCount,
+    blockedCount,
+    staleCount,
+    recentCheckinCount,
+    highlights,
+    actionItems,
+  }
+}
+
 
 

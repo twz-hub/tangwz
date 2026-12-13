@@ -974,3 +974,265 @@ export function groupSearchResultsByRelevanceTier<T extends YearbookSearchable>(
     items: groups[tier],
   }))
 }
+
+export interface YearbookSpellingReplacement {
+  original: string
+  suggestion: string
+  distance: number
+}
+
+export interface YearbookDidYouMeanResult {
+  originalQuery: string
+  suggestedQuery: string | null
+  replacements: YearbookSpellingReplacement[]
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (m === 0) return n
+  if (n === 0) return m
+
+  const prev = new Array<number>(n + 1)
+  const curr = new Array<number>(n + 1)
+  for (let j = 0; j <= n; j++) prev[j] = j
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i
+    const ca = a.charCodeAt(i - 1)
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j]
+  }
+  return prev[n]
+}
+
+function extractCorpusVocabulary<T extends YearbookSearchable>(items: readonly T[]): string[] {
+  const vocab = new Set<string>()
+  for (const item of items) {
+    for (const tag of item.tags || []) {
+      const t = tag.trim()
+      if (t) vocab.add(t)
+    }
+    if (item.location?.trim()) vocab.add(item.location.trim())
+    if (item.author?.trim()) vocab.add(item.author.trim())
+    const titleWords = (item.title || '')
+      .split(/[\s,，。、;；:：!！?？/\\|()（）]+/)
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 2)
+    for (const w of titleWords) vocab.add(w)
+  }
+  return Array.from(vocab).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+}
+
+export function suggestYearbookDidYouMean<T extends YearbookSearchable>(
+  items: readonly T[],
+  query: string,
+  options: { maxDistance?: number } = {},
+): YearbookDidYouMeanResult {
+  const originalQuery = query.trim()
+  if (!originalQuery) {
+    return { originalQuery, suggestedQuery: null, replacements: [] }
+  }
+
+  const maxDistance = options.maxDistance ?? 2
+  const vocab = extractCorpusVocabulary(items)
+  const vocabLower = vocab.map((v) => v.toLowerCase())
+
+  const tokens = originalQuery.split(/\s+/).filter(Boolean)
+  const replacements: YearbookSpellingReplacement[] = []
+  const rebuilt: string[] = []
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase()
+    const exactOrSub = vocabLower.some((v) => v === lower || v.includes(lower))
+    if (exactOrSub) {
+      rebuilt.push(token)
+      continue
+    }
+
+    let bestIdx = -1
+    let bestDist = Infinity
+    for (let i = 0; i < vocabLower.length; i++) {
+      const candidate = vocabLower[i]
+      if (Math.abs(candidate.length - lower.length) > maxDistance) continue
+      const dist = levenshteinDistance(lower, candidate)
+      if (dist > 0 && dist <= maxDistance && dist < bestDist) {
+        bestDist = dist
+        bestIdx = i
+      }
+    }
+
+    if (bestIdx >= 0) {
+      const suggestion = vocab[bestIdx]
+      replacements.push({ original: token, suggestion, distance: bestDist })
+      rebuilt.push(suggestion)
+    } else {
+      rebuilt.push(token)
+    }
+  }
+
+  return {
+    originalQuery,
+    suggestedQuery: replacements.length > 0 ? rebuilt.join(' ') : null,
+    replacements,
+  }
+}
+
+export interface YearbookSimilarityCluster<T extends YearbookSearchable = YearbookSearchable> {
+  primary: T
+  related: T[]
+  maxSimilarity: number
+}
+
+export interface YearbookClusteringOptions {
+  threshold?: number
+}
+
+function itemFeatureSet(item: YearbookSearchable): Set<string> {
+  const features = new Set<string>()
+  for (const tag of item.tags || []) {
+    const t = tag.trim().toLowerCase()
+    if (t) features.add(`tag:${t}`)
+  }
+  if (item.location?.trim()) features.add(`loc:${item.location.trim().toLowerCase()}`)
+  if (item.date?.trim()) features.add(`date:${item.date.trim().slice(0, 7)}`)
+  const titleTokens = (item.title || '')
+    .toLowerCase()
+    .split(/[\s,，。、;；:：!！?？/\\|()（）]+/)
+    .map((w) => w.trim())
+    .filter(Boolean)
+  for (const w of titleTokens) features.add(`w:${w}`)
+  return features
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 0
+  let intersection = 0
+  for (const x of a) {
+    if (b.has(x)) intersection++
+  }
+  const union = a.size + b.size - intersection
+  return union === 0 ? 0 : intersection / union
+}
+
+export function clusterYearbookResultsBySimilarity<T extends YearbookSearchable>(
+  items: readonly T[],
+  options: YearbookClusteringOptions = {},
+): YearbookSimilarityCluster<T>[] {
+  const threshold = options.threshold ?? 0.5
+  const clusters: { primary: T; features: Set<string>; related: T[]; maxSimilarity: number }[] = []
+
+  for (const item of items) {
+    const features = itemFeatureSet(item)
+    let matchedCluster: (typeof clusters)[number] | null = null
+    let bestSim = 0
+
+    for (const cluster of clusters) {
+      const sim = jaccardSimilarity(features, cluster.features)
+      if (sim >= threshold && sim > bestSim) {
+        bestSim = sim
+        matchedCluster = cluster
+      }
+    }
+
+    if (matchedCluster) {
+      matchedCluster.related.push(item)
+      if (bestSim > matchedCluster.maxSimilarity) {
+        matchedCluster.maxSimilarity = Number(bestSim.toFixed(3))
+      }
+    } else {
+      clusters.push({
+        primary: item,
+        features,
+        related: [],
+        maxSimilarity: 1,
+      })
+    }
+  }
+
+  return clusters.map(({ primary, related, maxSimilarity }) => ({
+    primary,
+    related,
+    maxSimilarity,
+  }))
+}
+
+export type YearbookQueryCompletionKind = 'tag' | 'location' | 'author' | 'title'
+
+export interface YearbookQueryCompletion {
+  value: string
+  kind: YearbookQueryCompletionKind
+  count: number
+  completedQuery: string
+}
+
+export function completeYearbookQueryPrefix<T extends YearbookSearchable>(
+  items: readonly T[],
+  partialQuery: string,
+  limit = 8,
+): YearbookQueryCompletion[] {
+  const trimmed = partialQuery.trimStart()
+  if (!trimmed || limit <= 0) return []
+
+  const lastSpaceIdx = trimmed.lastIndexOf(' ')
+  const prefixContext = lastSpaceIdx >= 0 ? trimmed.slice(0, lastSpaceIdx + 1) : ''
+  const activeToken = lastSpaceIdx >= 0 ? trimmed.slice(lastSpaceIdx + 1) : trimmed
+  if (!activeToken) return []
+
+  let kindFilter: YearbookQueryCompletionKind | null = null
+  let operatorPrefix = ''
+  let needle = activeToken
+
+  const opMatch = /^(tag|location|loc|author):(.*)$/i.exec(activeToken)
+  if (opMatch) {
+    const op = opMatch[1].toLowerCase()
+    kindFilter = op === 'tag' ? 'tag' : op === 'author' ? 'author' : 'location'
+    operatorPrefix = `${opMatch[1]}:`
+    needle = opMatch[2]
+  }
+
+  const needleLower = needle.toLowerCase()
+  const counts = new Map<string, { value: string; kind: YearbookQueryCompletionKind; count: number }>()
+
+  const record = (value: string | undefined, kind: YearbookQueryCompletionKind) => {
+    const clean = (value || '').trim()
+    if (!clean) return
+    if (kindFilter && kind !== kindFilter) return
+    const key = `${kind}:${clean.toLowerCase()}`
+    const existing = counts.get(key)
+    if (existing) existing.count += 1
+    else counts.set(key, { value: clean, kind, count: 1 })
+  }
+
+  for (const item of items) {
+    for (const tag of item.tags || []) record(tag, 'tag')
+    record(item.location, 'location')
+    record(item.author, 'author')
+    record(item.title, 'title')
+  }
+
+  const candidates: YearbookQueryCompletion[] = []
+  for (const entry of counts.values()) {
+    const lower = entry.value.toLowerCase()
+    if (needleLower && !lower.startsWith(needleLower) && !lower.includes(needleLower)) continue
+    candidates.push({
+      value: entry.value,
+      kind: entry.kind,
+      count: entry.count,
+      completedQuery: `${prefixContext}${operatorPrefix}${entry.value}`,
+    })
+  }
+
+  candidates.sort((a, b) => {
+    const aStarts = needleLower ? (a.value.toLowerCase().startsWith(needleLower) ? 0 : 1) : 0
+    const bStarts = needleLower ? (b.value.toLowerCase().startsWith(needleLower) ? 0 : 1) : 0
+    if (aStarts !== bStarts) return aStarts - bStarts
+    if (b.count !== a.count) return b.count - a.count
+    return a.value.localeCompare(b.value, 'zh-CN')
+  })
+
+  return candidates.slice(0, limit)
+}
