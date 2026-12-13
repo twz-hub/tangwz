@@ -1282,3 +1282,65 @@ export function buildTravelPhotoComparison(
     favoritedCount,
   }
 }
+
+export type TravelSlideshowIntervalMs = 2500 | 4000 | 6000
+
+export const TRAVEL_SLIDESHOW_INTERVALS: ReadonlyArray<{
+  ms: TravelSlideshowIntervalMs
+  label: string
+}> = [
+  { ms: 2500, label: '2.5s' },
+  { ms: 4000, label: '4s' },
+  { ms: 6000, label: '6s' },
+]
+
+export interface TravelSlideshowProgress {
+  current: number
+  total: number
+  percent: number
+}
+
+export function buildTravelSlideshowDeck(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    shuffle?: boolean
+    onlyFavorited?: boolean
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+  } = {},
+): TravelWallPhotoItem[] {
+  let pool = [...items]
+  if (options.onlyFavorited) {
+    const favSet =
+      options.favoritedIds instanceof Set
+        ? options.favoritedIds
+        : new Set(options.favoritedIds ?? [])
+    pool = pool.filter(
+      (p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id),
+    )
+  }
+  if (options.shuffle && pool.length > 1) {
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const tmp = pool[i]!
+      pool[i] = pool[j]!
+      pool[j] = tmp
+    }
+  }
+  return pool
+}
+
+export function computeSlideshowProgress(
+  index: number,
+  total: number,
+): TravelSlideshowProgress {
+  if (total <= 0) {
+    return { current: 0, total: 0, percent: 0 }
+  }
+  const safeIndex = ((index % total) + total) % total
+  const current = safeIndex + 1
+  return {
+    current,
+    total,
+    percent: Math.round((current / total) * 100),
+  }
+}

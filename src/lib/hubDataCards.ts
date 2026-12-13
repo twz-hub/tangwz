@@ -855,4 +855,94 @@ export function getHubQuickFilterLabel(mode: HubQuickFilterMode): string {
   return '全部'
 }
 
+export type HubCardThresholdLevel = 'goal-met' | 'warning' | 'normal'
+
+export interface HubCardThresholdStatus {
+  cardId: HubDataMetricCard['id']
+  level: HubCardThresholdLevel
+  label: string
+}
+
+export function evaluateHubCardThresholds(
+  report: HubDataSummaryReport,
+): Record<HubDataMetricCard['id'], HubCardThresholdStatus> {
+  const daysLevel: HubCardThresholdLevel =
+    report.daysTogether >= 1000
+      ? 'goal-met'
+      : report.daysTogether % 100 >= 95
+        ? 'warning'
+        : 'normal'
+  const daysLabel =
+    daysLevel === 'goal-met'
+      ? '千日里程碑'
+      : daysLevel === 'warning'
+        ? '临近整百'
+        : '持续累计'
+
+  const postsLevel: HubCardThresholdLevel =
+    report.postCount >= 10 ? 'goal-met' : report.postCount === 0 ? 'warning' : 'normal'
+  const postsLabel =
+    postsLevel === 'goal-met' ? '高产沉淀' : postsLevel === 'warning' ? '待发布' : '稳步更新'
+
+  const gbLevel: HubCardThresholdLevel =
+    report.recentGuestbook7d >= 3
+      ? 'goal-met'
+      : report.guestbookCount === 0
+        ? 'warning'
+        : 'normal'
+  const gbLabel =
+    gbLevel === 'goal-met' ? '互动活跃' : gbLevel === 'warning' ? '暂无留言' : '正常互动'
+
+  const coupleLevel: HubCardThresholdLevel =
+    report.wishTotal > 0 && report.wishCompletionPct >= 80
+      ? 'goal-met'
+      : report.wishTotal > 0 && report.wishCompletionPct < 25
+        ? 'warning'
+        : 'normal'
+  const coupleLabel =
+    coupleLevel === 'goal-met' ? '心愿将满' : coupleLevel === 'warning' ? '待推进' : '共创中'
+
+  const devicesLevel: HubCardThresholdLevel =
+    report.totalDeviceCount > 0 && report.onlineDeviceCount === report.totalDeviceCount
+      ? 'goal-met'
+      : report.totalDeviceCount > 0 && report.onlineDeviceCount === 0
+        ? 'warning'
+        : 'normal'
+  const devicesLabel =
+    devicesLevel === 'goal-met'
+      ? '全员在线'
+      : devicesLevel === 'warning'
+        ? '全员离线'
+        : '部分在线'
+
+  const habitsCard = report.cards.find((c) => c.id === 'habits')
+  const habitsAllDone = Boolean(
+    habitsCard && habitsCard.value.includes('/') && habitsCard.value.split('/')[0] === habitsCard.value.split('/')[1],
+  )
+  const habitsLevel: HubCardThresholdLevel = habitsAllDone ? 'goal-met' : 'normal'
+  const habitsLabel = habitsAllDone ? '今日全勤' : '日常打卡'
+
+  return {
+    days: { cardId: 'days', level: daysLevel, label: daysLabel },
+    posts: { cardId: 'posts', level: postsLevel, label: postsLabel },
+    guestbook: { cardId: 'guestbook', level: gbLevel, label: gbLabel },
+    couple: { cardId: 'couple', level: coupleLevel, label: coupleLabel },
+    devices: { cardId: 'devices', level: devicesLevel, label: devicesLabel },
+    habits: { cardId: 'habits', level: habitsLevel, label: habitsLabel },
+  }
+}
+
+export function countHubThresholdSummary(
+  thresholds: Record<HubDataMetricCard['id'], HubCardThresholdStatus>,
+): { goalMetCount: number; warningCount: number } {
+  let goalMetCount = 0
+  let warningCount = 0
+  for (const item of Object.values(thresholds)) {
+    if (item.level === 'goal-met') goalMetCount += 1
+    else if (item.level === 'warning') warningCount += 1
+  }
+  return { goalMetCount, warningCount }
+}
+
+
 

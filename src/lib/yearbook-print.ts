@@ -18,6 +18,8 @@ export type YearbookColumnLayout = 'single' | 'two-column'
 export type YearbookTypographyTheme = 'serif' | 'sans' | 'editorial-mono'
 export type YearbookBindingStyle = 'saddle-stitch' | 'perfect-bound' | 'loose-leaf'
 export type YearbookRunningHeaderPreset = 'none' | 'minimal-title' | 'editorial-folio'
+export type YearbookWatermarkPreset = 'none' | 'draft-only' | 'private-keepsake' | 'year-stamp'
+export type YearbookPaperStock = 'uncoated-100g' | 'matte-120g' | 'archival-cotton'
 export type YearbookPrintThemePresetId =
   | 'classic-warm'
   | 'pure-ink-saving'
@@ -89,6 +91,8 @@ export interface YearbookPrintConfig {
   typographyTheme?: YearbookTypographyTheme
   bindingStyle?: YearbookBindingStyle
   runningHeaderPreset?: YearbookRunningHeaderPreset
+  watermarkPreset?: YearbookWatermarkPreset
+  paperStock?: YearbookPaperStock
   includeBleedMarks: boolean
   headerFooterNote?: string
 }
@@ -134,6 +138,8 @@ export const DEFAULT_YEARBOOK_PRINT_CONFIG: YearbookPrintConfig = {
   typographyTheme: 'serif',
   bindingStyle: 'saddle-stitch',
   runningHeaderPreset: 'minimal-title',
+  watermarkPreset: 'none',
+  paperStock: 'uncoated-100g',
   includeBleedMarks: false,
   headerFooterNote: '',
 }
@@ -892,5 +898,130 @@ export function buildYearbookSpinePreview(
     bindingLabel: plan.bindingLabel,
     spineWidthMm: plan.recommendedSpineMm,
     runningHeaderLabel: RUNNING_HEADER_LABELS[runningHeaderPreset],
+  }
+}
+
+export interface YearbookPreflightItem {
+  id: string
+  label: string
+  status: 'pass' | 'warn'
+  detail: string
+}
+
+export interface YearbookPreflightReport {
+  score: number
+  readyToPrint: boolean
+  paperStock: YearbookPaperStock
+  paperStockLabel: string
+  watermarkPreset: YearbookWatermarkPreset
+  watermarkLabel: string
+  estimatedWeightGrams: number
+  innerGutterMm: number
+  outerMarginMm: number
+  items: YearbookPreflightItem[]
+}
+
+const PAPER_STOCK_META: Record<
+  YearbookPaperStock,
+  { label: string; gramsPerSheet: number }
+> = {
+  'uncoated-100g': { label: '100g 米白道林纸', gramsPerSheet: 6.2 },
+  'matte-120g': { label: '120g 哑粉画册纸', gramsPerSheet: 7.5 },
+  'archival-cotton': { label: '140g 典藏棉纸', gramsPerSheet: 8.8 },
+}
+
+const WATERMARK_LABELS: Record<YearbookWatermarkPreset, string> = {
+  none: '无水印',
+  'draft-only': '校样草稿水印',
+  'private-keepsake': '私藏纪念印记',
+  'year-stamp': '年度年份暗纹',
+}
+
+const MARGIN_NUMBER_MM: Record<YearbookMarginPreset, number> = {
+  compact: 12,
+  standard: 18,
+  wide: 24,
+}
+
+export function buildYearbookPreflightReport(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPreflightReport {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const readiness = auditYearbookPrintReadiness(records, cfg)
+  const bleed = buildYearbookBleedCropConfig(cfg)
+  const validation = validateYearbookPrintLayout(cfg)
+  const paperStock = cfg.paperStock ?? 'uncoated-100g'
+  const watermarkPreset = cfg.watermarkPreset ?? 'none'
+  const stockMeta = PAPER_STOCK_META[paperStock]
+  const outerMarginMm = MARGIN_NUMBER_MM[cfg.marginPreset]
+  const innerGutterMm = Math.max(outerMarginMm, bleed.gutterMm)
+  const estimatedWeightGrams = Number(
+    (readiness.estimate.duplexSheets * stockMeta.gramsPerSheet).toFixed(1),
+  )
+
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const saddleRemainder = readiness.estimate.estimatedPages % 4
+
+  const items: YearbookPreflightItem[] = [
+    {
+      id: 'records-ready',
+      label: '内容与页数完整性',
+      status: records.length > 0 ? 'pass' : 'warn',
+      detail:
+        records.length > 0
+          ? `已纳入 ${records.length} 条记录，预计 ${readiness.estimate.estimatedPages} 页`
+          : '暂无可打印记录，请先筛选或添加回忆',
+    },
+    {
+      id: 'binding-signature',
+      label: '装订折手与页数对齐',
+      status:
+        bindingStyle === 'saddle-stitch' && saddleRemainder !== 0 ? 'warn' : 'pass',
+      detail:
+        bindingStyle === 'saddle-stitch' && saddleRemainder !== 0
+          ? `骑马钉建议 4 的倍数页，当前差 ${4 - saddleRemainder} 页可补白`
+          : `${BINDING_LABELS[bindingStyle]}页数结构良好`,
+    },
+    {
+      id: 'layout-compat',
+      label: '版式与双栏兼容',
+      status: validation.warnings.length === 0 ? 'pass' : 'warn',
+      detail:
+        validation.warnings.length === 0
+          ? '纸张、字号与栏宽匹配'
+          : validation.warnings[0] ?? '存在版式提醒',
+    },
+    {
+      id: 'margin-gutter',
+      label: '装订内边距与安全区',
+      status: innerGutterMm >= 14 ? 'pass' : 'warn',
+      detail: `装订内距 ${innerGutterMm}mm · 外边距 ${outerMarginMm}mm`,
+    },
+    {
+      id: 'inline-photos',
+      label: '内嵌照片清晰度',
+      status: readiness.estimate.omittedPhotoCount === 0 ? 'pass' : 'warn',
+      detail:
+        readiness.estimate.omittedPhotoCount === 0
+          ? `共 ${readiness.estimate.inlinePhotoCount} 张照片已就绪`
+          : `有 ${readiness.estimate.omittedPhotoCount} 张外链照片将被跳过`,
+    },
+  ]
+
+  const passCount = items.filter((item) => item.status === 'pass').length
+  const score = Math.round((passCount / items.length) * 100)
+
+  return {
+    score,
+    readyToPrint: records.length > 0 && validation.warnings.length === 0,
+    paperStock,
+    paperStockLabel: stockMeta.label,
+    watermarkPreset,
+    watermarkLabel: WATERMARK_LABELS[watermarkPreset],
+    estimatedWeightGrams,
+    innerGutterMm,
+    outerMarginMm,
+    items,
   }
 }

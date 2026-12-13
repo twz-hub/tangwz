@@ -1139,5 +1139,66 @@ export function resolveSiblingReplyId(
   return target ? target.message.id : null
 }
 
+// --- 留言楼中楼九期 (Guestbook Nested v9) ---
+
+/**
+ * 生成指定顶层留言的最后阅读时间存储键。
+ */
+export function buildThreadLastReadStorageKey(rootId: number): string {
+  return `tangwz:gb-thread-last-read:${rootId}`
+}
+
+/**
+ * 解析持久化的最后阅读时间戳，无效或缺失时返回 0。
+ */
+export function parseThreadLastReadAt(raw: string | null | undefined): number {
+  if (!raw) return 0
+  const num = Number(raw)
+  return Number.isFinite(num) && num > 0 ? num : 0
+}
+
+/**
+ * 判断回复是否为上次阅读后的未读新回复（仅在存在有效 lastReadAt 时生效）。
+ */
+export function isUnreadReply(createdAt: number, lastReadAt: number): boolean {
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return false
+  if (!Number.isFinite(lastReadAt) || lastReadAt <= 0) return false
+  return createdAt > lastReadAt
+}
+
+/**
+ * 统计当前展开列表中未读回复的数量。
+ */
+export function countUnreadReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  lastReadAt: number,
+): number {
+  if (!Number.isFinite(lastReadAt) || lastReadAt <= 0) return 0
+  let count = 0
+  for (const item of flattened) {
+    if (isUnreadReply(item.message.created_at, lastReadAt)) {
+      count += 1
+    }
+  }
+  return count
+}
+
+/**
+ * 查找当前展开列表中第一条未读回复的 ID，用于一键跳转。
+ */
+export function findFirstUnreadReplyId(
+  flattened: readonly FlattenedGuestbookReply[],
+  lastReadAt: number,
+): number | null {
+  if (!Number.isFinite(lastReadAt) || lastReadAt <= 0) return null
+  for (const item of flattened) {
+    if (isUnreadReply(item.message.created_at, lastReadAt)) {
+      return item.message.id
+    }
+  }
+  return null
+}
+
+
 
 

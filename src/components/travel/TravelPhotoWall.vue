@@ -11,7 +11,9 @@ import {
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
+  buildTravelSlideshowDeck,
   clusterTravelPhotosByProximity,
+  computeSlideshowProgress,
   computeTravelPhotoCollageLayout,
   computeTravelPhotoTimeline,
   extractTravelWallPhotos,
@@ -25,9 +27,11 @@ import {
   toggleFavoritePhotoId,
   TRAVEL_PHOTO_CAPTION_TEMPLATES,
   TRAVEL_SEASON_LABELS,
+  TRAVEL_SLIDESHOW_INTERVALS,
   type TravelPhotoCaptionTemplateId,
   type TravelPhotoCollection,
   type TravelSeasonKey,
+  type TravelSlideshowIntervalMs,
   type TravelWallPhotoItem,
 } from '@/lib/travel-photo-wall'
 
@@ -74,6 +78,8 @@ const selectedKeys = ref<string[]>([])
 const batchTagInput = ref('')
 const customTagsMap = ref<Record<string, string[]>>({})
 const compareOpen = ref(false)
+const storyIntervalMs = ref<TravelSlideshowIntervalMs>(4000)
+const storyShuffle = ref(false)
 
 function loadFavoritedIds(): string[] {
   try {
@@ -408,9 +414,33 @@ function toggleStoryAutoPlay(): void {
   if (storyAutoPlay.value && storySlides.value.length > 1) {
     storyTimer = setInterval(() => {
       if (alive && storyOpen.value) stepStory(1)
-    }, 3600)
+    }, storyIntervalMs.value)
   }
 }
+
+function setStoryInterval(ms: TravelSlideshowIntervalMs): void {
+  storyIntervalMs.value = ms
+  if (storyAutoPlay.value) {
+    stopStoryTimer()
+    if (storySlides.value.length > 1) {
+      storyTimer = setInterval(() => {
+        if (alive && storyOpen.value) stepStory(1)
+      }, ms)
+    }
+  }
+}
+
+function toggleStoryShuffle(): void {
+  storyShuffle.value = !storyShuffle.value
+  storyIndex.value = 0
+}
+
+const storyDeck = computed(() =>
+  buildTravelSlideshowDeck(filteredPhotos.value, { shuffle: storyShuffle.value }),
+)
+const storyProgress = computed(() =>
+  computeSlideshowProgress(storyIndex.value, storyDeck.value.length),
+)
 
 function handleStoryKeydown(event: KeyboardEvent): void {
   if (!storyOpen.value) return
@@ -616,6 +646,37 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+
+    <div v-if="storyOpen && storyDeck.length > 0" class="tpw-v9-slideshow-bar glass-chip" role="region" aria-label="幻灯片播放控制">
+      <div class="tpw-v9-slideshow-controls">
+        <button
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': storyShuffle }"
+          :aria-pressed="storyShuffle"
+          @click="toggleStoryShuffle"
+        >
+          {{ storyShuffle ? '随机播放中' : '顺序播放' }}
+        </button>
+        <button
+          v-for="opt in TRAVEL_SLIDESHOW_INTERVALS"
+          :key="opt.ms"
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': storyIntervalMs === opt.ms }"
+          :aria-pressed="storyIntervalMs === opt.ms"
+          @click="setStoryInterval(opt.ms)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+      <div class="tpw-v9-slideshow-progress" aria-label="播放进度">
+        <div class="tpw-v9-progress-track">
+          <div class="tpw-v9-progress-fill" :style="{ width: `${storyProgress.percent}%` }" />
+        </div>
+        <span class="tpw-v5-summary">{{ storyProgress.current }} / {{ storyProgress.total }} ({{ storyProgress.percent }}%)</span>
+      </div>
+    </div>
 
     <div v-if="expanded" class="tpw-body">
       <p v-if="loadError" class="tpw-error" role="alert">
@@ -1551,5 +1612,17 @@ onBeforeUnmount(() => {
 .tpw-compare-panel { padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
 .tpw-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .tpw-compare-card { overflow: hidden; display: flex; flex-direction: column; border-radius: 12px; }
+.tpw-v9-slideshow-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: 12px;
+}
+.tpw-v9-slideshow-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tpw-v9-slideshow-progress { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+.tpw-v9-progress-track {
+  width: 84px; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden;
+}
+.tpw-v9-progress-fill {
+  height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #ec4899); transition: width 0.25s ease;
+}
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>

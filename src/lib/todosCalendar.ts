@@ -1000,6 +1000,76 @@ export function filterCalendarDayItems(
   })
 }
 
+// --- Todos 日历八期 (Todos Calendar v8) ---
+
+export interface CalendarPriorityBreakdown {
+  high: number
+  medium: number
+  normal: number
+  totalPending: number
+}
+
+export interface CalendarSearchHit {
+  item: CalendarTodoItem
+  dateKey: string
+}
+
+/**
+ * 八期新增：统计当月未完成待办的优先级分布。
+ */
+export function computeMonthPriorityBreakdown(
+  monthModel: CalendarMonthModel,
+): CalendarPriorityBreakdown {
+  let high = 0
+  let medium = 0
+  let normal = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.priority === 'high') high += 1
+      else if (item.priority === 'medium') medium += 1
+      else normal += 1
+    }
+  }
+
+  return {
+    high,
+    medium,
+    normal,
+    totalPending: high + medium + normal,
+  }
+}
+
+/**
+ * 八期新增：在当月日历事项中按关键词检索，返回匹配事项与所在日期（最多 limit 条）。
+ */
+export function searchCalendarMonthTodos(
+  monthModel: CalendarMonthModel,
+  query: string,
+  limit = 12,
+): CalendarSearchHit[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return []
+
+  const hits: CalendarSearchHit[] = []
+  const maxHits = Math.max(1, Math.min(50, Math.trunc(limit)))
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.content.toLowerCase().includes(needle)) {
+        hits.push({ item, dateKey: cell.dateKey })
+        if (hits.length >= maxHits) return hits
+      }
+    }
+  }
+
+  return hits
+}
+
+
 
 
 

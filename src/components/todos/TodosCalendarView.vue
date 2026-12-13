@@ -11,6 +11,7 @@ import {
   computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
+  computeMonthPriorityBreakdown,
   computeOverdueDaysCount,
   computeRescheduledDueAt,
   exportMonthAgendaMarkdown,
@@ -20,6 +21,7 @@ import {
   getDayAgenda,
   getOverdueTodosInMonth,
   groupCalendarTodosSmart,
+  searchCalendarMonthTodos,
   stepDateKey,
   stepYearMonth,
   toLocalDateKey,
@@ -68,6 +70,7 @@ const draftTime = ref('18:00')
 const draftPriority = ref<TodoPriority>('normal')
 const quickAddTitle = ref('')
 const selectedUnscheduledId = ref<string>('')
+const searchQuery = ref('')
 
 const monthModel = computed(() =>
   buildTodosCalendarMonth({
@@ -105,6 +108,14 @@ const upcomingDigest = computed(() =>
 
 const authorBalance = computed(() =>
   computeAuthorBalanceInsight(monthModel.value),
+)
+
+const priorityBreakdown = computed(() =>
+  computeMonthPriorityBreakdown(monthModel.value),
+)
+
+const searchHits = computed(() =>
+  searchCalendarMonthTodos(monthModel.value, searchQuery.value, 10),
 )
 
 const todayKey = computed(() => toLocalDateKey(effectiveNowMs.value) ?? '')
@@ -462,6 +473,14 @@ function priorityLabel(p: TodoPriority): string {
         <button type="button" class="cal-pill" @click="downloadMonthIcs">
           导出 .ics
         </button>
+
+        <input
+          v-model="searchQuery"
+          type="search"
+          class="cal-search-input"
+          placeholder="搜本月待办…"
+          aria-label="搜索本月待办事项"
+        />
       </div>
     </header>
 
@@ -535,6 +554,26 @@ function priorityLabel(p: TodoPriority): string {
       <span v-if="calendarMode === 'week'" class="cal-stat-chip glass-chip">
         本周空闲日 <b>{{ weekModel.freeDays.length }}</b> 天
       </span>
+      <span v-if="priorityBreakdown.totalPending > 0" class="cal-stat-chip glass-chip">
+        待办优先级 紧急 <b>{{ priorityBreakdown.high }}</b> · 重要 <b>{{ priorityBreakdown.medium }}</b> · 普通 <b>{{ priorityBreakdown.normal }}</b>
+      </span>
+    </div>
+
+    <!-- 本月关键词检索结果条 -->
+    <div v-if="searchQuery.trim()" class="cal-search-strip" aria-label="本月待办搜索结果">
+      <span class="cal-sub-label">搜索 “{{ searchQuery.trim() }}”：</span>
+      <span v-if="searchHits.length === 0" class="cal-sub-label">本月暂无匹配事项</span>
+      <button
+        v-for="hit in searchHits"
+        :key="`${hit.dateKey}-${hit.item.id}`"
+        type="button"
+        class="cal-pill is-mini"
+        :aria-pressed="selectedDayCell?.dateKey === hit.dateKey"
+        @click="selectedDateKey = hit.dateKey"
+      >
+        {{ hit.dateKey.slice(5) }} · {{ hit.item.content }}
+      </button>
+      <button type="button" class="cal-pill is-mini" @click="searchQuery = ''">清空</button>
     </div>
 
     <!-- 主体：左/上 日历网格 + 右/下 选中日期日程栏 -->
@@ -936,10 +975,12 @@ function priorityLabel(p: TodoPriority): string {
 .cal-badge[data-priority='high'] { background: rgba(244, 63, 94, 0.2); color: #fecdd3; }
 .cal-badge[data-priority='medium'], .cal-badge.is-habit { background: rgba(245, 158, 11, 0.16); color: #fde68a; }
 .cal-empty { padding: 16px 8px; text-align: center; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); }
-.cal-item-editor .field.is-compact, .cal-quick-panel .field {
+.cal-item-editor .field.is-compact, .cal-quick-panel .field, .cal-search-input {
   min-height: 30px; padding: 3px 8px; border-radius: 8px; font-size: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(2, 6, 23, 0.4); color: var(--text-strong);
 }
+.cal-search-input { width: 132px; min-height: 28px; }
+.cal-search-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); }
 @media (max-width: 860px) {
   .cal-body { grid-template-columns: 1fr; }
   .cal-cell-previews { display: none; }

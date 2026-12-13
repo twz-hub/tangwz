@@ -9,6 +9,7 @@ import {
   buildYearbookChapterSummaries,
   buildYearbookColophonInfo,
   buildYearbookPaginationPlan,
+  buildYearbookPreflightReport,
   buildYearbookPrintIndexSummary,
   buildYearbookSpinePreview,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
@@ -23,12 +24,14 @@ import {
   type YearbookFontScale,
   type YearbookMarginPreset,
   type YearbookPaperSize,
+  type YearbookPaperStock,
   type YearbookPhotoLayout,
   type YearbookPrintConfig,
   type YearbookPrintOrientation,
   type YearbookPrintThemePresetId,
   type YearbookRunningHeaderPreset,
   type YearbookTypographyTheme,
+  type YearbookWatermarkPreset,
 } from '@/lib/yearbook-print'
 
 const props = defineProps<{
@@ -99,6 +102,10 @@ const spinePreview = computed(() =>
     },
     config.value,
   ),
+)
+
+const preflightReport = computed(() =>
+  buildYearbookPreflightReport(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -225,6 +232,17 @@ const RUNNING_HEADERS: Array<{ key: YearbookRunningHeaderPreset; label: string }
   { key: 'none', label: '无页眉页脚' },
   { key: 'minimal-title', label: '极简书名页眉' },
   { key: 'editorial-folio', label: '刊物双行页眉' },
+]
+const PAPER_STOCKS: Array<{ key: YearbookPaperStock; label: string }> = [
+  { key: 'uncoated-100g', label: '100g 米白道林纸' },
+  { key: 'matte-120g', label: '120g 哑粉画册纸' },
+  { key: 'archival-cotton', label: '140g 典藏棉纸' },
+]
+const WATERMARK_PRESETS: Array<{ key: YearbookWatermarkPreset; label: string }> = [
+  { key: 'none', label: '无水印' },
+  { key: 'draft-only', label: '校样草稿水印' },
+  { key: 'private-keepsake', label: '私藏纪念印记' },
+  { key: 'year-stamp', label: '年度年份暗纹' },
 ]
 const MARGINS: Array<{ key: YearbookMarginPreset; label: string }> = [
   { key: 'compact', label: '紧凑 12mm' },
@@ -389,6 +407,24 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
           </option>
         </select>
       </label>
+
+      <label class="ybp-field">
+        <span>纸张克重</span>
+        <select v-model="config.paperStock" aria-label="纸张克重">
+          <option v-for="ps in PAPER_STOCKS" :key="ps.key" :value="ps.key">
+            {{ ps.label }}
+          </option>
+        </select>
+      </label>
+
+      <label class="ybp-field">
+        <span>水印印记</span>
+        <select v-model="config.watermarkPreset" aria-label="水印印记">
+          <option v-for="wm in WATERMARK_PRESETS" :key="wm.key" :value="wm.key">
+            {{ wm.label }}
+          </option>
+        </select>
+      </label>
     </div>
 
     <!-- 装帧开关与题记 -->
@@ -469,6 +505,27 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
     </div>
 
     <!-- 印前检查提示与快捷动作 -->
+    <div class="ybp-preflight" aria-label="印前预检与装订边距">
+      <div class="ybp-preflight-head">
+        <strong>印前预检 · {{ preflightReport.score }}%</strong>
+        <span>
+          内距 {{ preflightReport.innerGutterMm }}mm · 外距 {{ preflightReport.outerMarginMm }}mm ·
+          约 {{ preflightReport.estimatedWeightGrams }}g（{{ preflightReport.paperStockLabel }}）
+        </span>
+      </div>
+      <ul class="ybp-preflight-list">
+        <li
+          v-for="item in preflightReport.items"
+          :key="item.id"
+          :class="['ybp-preflight-item', `is-${item.status}`]"
+        >
+          <span class="ybp-preflight-badge">{{ item.status === 'pass' ? '通过' : '提醒' }}</span>
+          <span class="ybp-preflight-label">{{ item.label }}</span>
+          <span class="ybp-preflight-detail">{{ item.detail }}</span>
+        </li>
+      </ul>
+    </div>
+
     <footer class="ybp-foot">
       <ul class="ybp-audits" aria-label="印前检查结果">
         <li
@@ -538,8 +595,54 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   padding: 8px 10px;
   border-radius: 10px;
   display: grid;
-  gap: 2px;
-  font-size: 0.75rem;
+}
+.ybp-preflight {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  display: grid;
+  gap: 8px;
+}
+.ybp-preflight-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: rgba(226, 232, 240, 0.85);
+}
+.ybp-preflight-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+.ybp-preflight-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: rgba(226, 232, 240, 0.82);
+}
+.ybp-preflight-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+.ybp-preflight-item.is-warn .ybp-preflight-badge {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fcd34d;
+}
+.ybp-preflight-label {
+  font-weight: 600;
+}
+.ybp-preflight-detail {
+  color: rgba(148, 163, 184, 0.9);
 }
 .ybp-metric span { color: var(--text-dim); }
 .ybp-metric strong { color: var(--text-strong); font-size: 0.86rem; font-variant-numeric: tabular-nums; }

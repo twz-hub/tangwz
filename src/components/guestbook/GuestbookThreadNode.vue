@@ -9,20 +9,25 @@ import {
   buildGuestbookThreadTree,
   buildReplyMentionPreview,
   buildSmartThreadDigest,
+  buildThreadLastReadStorageKey,
   buildThreadMarkdownTranscript,
   collapseAllDeepBranches,
   computeAutoCollapsedBranches,
   computeThreadActivityBadge,
+  countUnreadReplies,
   countVisibleThreadReplies,
   expandAllBranches,
   extractReplyTargetContext,
+  findFirstUnreadReplyId,
   flattenThreadReplies,
   formatQuoteReplySnippet,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
   isRecentReply,
+  isUnreadReply,
   parseCollapsedBranchIds,
   parseReplyPermalinkHash,
+  parseThreadLastReadAt,
   resolveSiblingReplyId,
   resolveThreadAuthorBadge,
   serializeCollapsedBranchIds,
@@ -110,6 +115,7 @@ const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
 const highlightedFloorId = ref<number | null>(null)
 const pinnedReplyId = ref<number | null>(null)
+const lastReadAt = ref<number>(0)
 
 const rootAuthor = computed(() => props.rootMessage.nickname.trim() || '匿名')
 
@@ -181,6 +187,25 @@ const activeContext = computed(() => {
 
 const visibilityStats = computed(() => countVisibleThreadReplies(flattenedReplies.value))
 
+const unreadCount = computed(() => countUnreadReplies(flattenedReplies.value, lastReadAt.value))
+
+const firstUnreadReplyId = computed(() =>
+  findFirstUnreadReplyId(flattenedReplies.value, lastReadAt.value),
+)
+
+function markThreadAsRead(): void {
+  const latestTs = threadSummary.value.latestReplyAt ?? Date.now()
+  const nextTs = Math.max(latestTs, Date.now())
+  lastReadAt.value = nextTs
+  safeStorage.set(buildThreadLastReadStorageKey(props.rootMessage.id), String(nextTs))
+}
+
+function jumpToFirstUnread(): void {
+  if (firstUnreadReplyId.value !== null) {
+    jumpToFloor(firstUnreadReplyId.value)
+  }
+}
+
 function applyPermalinkHighlightFromHash(): void {
   if (typeof window === 'undefined') return
   const parsed = parseReplyPermalinkHash(window.location.hash)
@@ -202,6 +227,9 @@ watch(
     pinnedReplyId.value = null
     collapsedBranchIds.value = parseCollapsedBranchIds(
       safeStorage.get(buildCollapsedBranchStorageKey(rootId)),
+    )
+    lastReadAt.value = parseThreadLastReadAt(
+      safeStorage.get(buildThreadLastReadStorageKey(rootId)),
     )
     applyPermalinkHighlightFromHash()
   },
@@ -363,6 +391,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge">
           含多级楼中楼 (L{{ threadSummary.maxDepth }})
         </span>
+        <button
+          v-if="unreadCount > 0"
+          type="button"
+          class="gb-stat-badge is-unread"
+          title="点击跳转到第一条未读回复"
+          @click="jumpToFirstUnread"
+        >
+          未读 {{ unreadCount }}
+        </button>
         <span v-if="threadAnalytics.opReplyCount > 0" class="gb-stat-badge is-op">
           楼主回应 {{ threadAnalytics.opResponseRatePct }}%
         </span>
@@ -411,6 +448,14 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           @click="hasCollapsedBranches ? expandAllThreadBranches() : collapseDeepBranches()"
         >
           {{ hasCollapsedBranches ? '全部展开' : '折叠深层' }}
+        </button>
+        <button
+          v-if="unreadCount > 0"
+          type="button"
+          class="gb-ctrl-chip"
+          @click="markThreadAsRead"
+        >
+          标为已读
         </button>
         <button
           type="button"
@@ -501,6 +546,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             'is-highlighted': highlightedFloorId === node.message.id,
             'is-pinned-reply': pinnedReplyId === node.message.id,
             'is-recent-reply': isRecentReply(node.message.created_at),
+            'is-unread-reply': isUnreadReply(node.message.created_at, lastReadAt),
           },
         ]"
         :style="{ '--visual-depth': node.visualDepth }"
@@ -518,6 +564,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             </span>
             <span v-if="(node.message.nickname.trim() || '匿名') === rootAuthor" class="gb-op-tag">楼主</span>
             <span v-if="isRecentReply(node.message.created_at)" class="gb-stat-badge is-recent">新</span>
+            <span v-if="isUnreadReply(node.message.created_at, lastReadAt)" class="gb-stat-badge is-unread">未读</span>
             <span v-if="threadAnalytics.hotBranchRootId === node.message.id && threadAnalytics.hotBranchReplyCount >= 2" class="gb-stat-badge">
               🔥 热门分支
             </span>
@@ -748,6 +795,18 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   color: #6ee7b7;
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.36);
+}
+
+.gb-stat-badge.is-unread {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.42);
+  cursor: pointer;
+}
+
+.gb-reply-item.is-unread-reply {
+  border-left: 2px solid rgba(96, 165, 250, 0.65);
+  padding-left: 8px;
 }
 
 .gb-floor-badge {

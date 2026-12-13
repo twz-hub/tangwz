@@ -19,7 +19,9 @@ import {
   computeCrossCardTrendDelta,
   computeHubMilestones,
   computeSiteVitalityIndex,
+  countHubThresholdSummary,
   evaluateHubCardHealth,
+  evaluateHubCardThresholds,
   exportHubDataJson,
   filterAndSortHubCards,
   filterHubCardsByQuickMode,
@@ -182,6 +184,8 @@ const cardComparisonDeltas = computed(() =>
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
 const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
+const cardThresholds = computed(() => evaluateHubCardThresholds(report.value))
+const thresholdSummary = computed(() => countHubThresholdSummary(cardThresholds.value))
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -317,6 +321,13 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
           {{ freshnessOverview.label }}
         </span>
+        <span
+          v-if="thresholdSummary.goalMetCount > 0"
+          class="hub-health-pill"
+          data-threshold-summary="goal-met"
+        >
+          达标 {{ thresholdSummary.goalMetCount }}
+        </span>
         <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
         </span>
@@ -450,6 +461,7 @@ async function copyPulseJson() {
           'has-activity': Boolean(cardComparisonDeltas[card.id]),
         }"
         :data-tone="card.tone"
+        :data-threshold="cardThresholds[card.id].level"
         :aria-label="formatAccessibleCardSummary(card, { isPinned: pinnedIds.includes(card.id), actionCount: quickBadges.byCardId[card.id] })"
         @click="router.push(card.to)"
         @keydown.enter.prevent="router.push(card.to)"
@@ -517,6 +529,13 @@ async function copyPulseJson() {
         <div v-if="viewMode === 'detailed'" class="metric-foot">
           <span class="metric-sub">{{ card.subtext }}</span>
           <span
+            v-if="cardThresholds[card.id].level !== 'normal'"
+            class="metric-threshold-tag"
+            :data-level="cardThresholds[card.id].level"
+          >
+            {{ cardThresholds[card.id].label }}
+          </span>
+          <span
             v-if="card.trendDelta"
             class="metric-delta"
             :data-trend="resolveCardTrendDirection(card)"
@@ -542,6 +561,32 @@ async function copyPulseJson() {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.hub-metric-card[data-threshold='goal-met'] {
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+
+.hub-metric-card[data-threshold='warning'] {
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
+
+.metric-threshold-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.metric-threshold-tag[data-level='goal-met'] {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.metric-threshold-tag[data-level='warning'] {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
 }
 
 .hub-data-head {
