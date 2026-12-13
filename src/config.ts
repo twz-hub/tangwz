@@ -58,6 +58,14 @@ export interface SiteConfig {
   /** 网站磁贴：url 以 / 开头走站内路由；要加新图标先在 SiteList.vue 的 iconMap 注册 */
   sites: SiteItem[]
   footer: SiteFooter
+  /** 可选音乐信息；src 仅填写 public/ 内自托管音频的根相对路径（如 /media/song.mp3），不填则仅展示信息。 */
+  music?: { title: string; artist?: string; src?: string }
+  /** 自行维护的公开近况，不代表实时在线状态。 */
+  status?: { text: string; updatedAt?: string }
+  /** 可选播客列表；src 使用 public/ 内自托管音频的根相对路径，不使用第三方播放器或外链。 */
+  podcasts?: Array<{ title: string; src: string; description?: string }>
+  /** 可选公开倒计时；target 使用含秒与时区的 ISO 时间，由各主页自行配置，不自动读取情侣纪念日或其他私密记录。 */
+  countdown?: { title: string; target: string }
 }
 
 export const subscriptionSite = {

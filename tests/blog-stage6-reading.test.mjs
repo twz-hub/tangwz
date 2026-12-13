@@ -18,7 +18,7 @@ const key = 'tangwz:blog-reading-progress'
 const noop = () => {}
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 const summary = (slug, tags = '系列:手记') => ({ slug, title: slug, tags, summary: '', created_at: 1000 })
-const result = slug => ({ post: { ...summary(slug), content_md: '## 标题\n\n正文', updated_at: 1000 }, previous: summary('exact-newer'), next: summary('exact-older') })
+const result = (slug, tags = '系列:手记,Vue') => ({ post: { ...summary(slug, tags), content_md: '## 标题\n\n正文', updated_at: 1000 }, previous: summary('exact-newer'), next: summary('exact-older') })
 async function settle() { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
 
 function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchPost = async slug => result(slug), fetchPosts = async () => ({ posts: [], hasMore: false }) } = {}) {
@@ -121,10 +121,20 @@ test('compiled article reuses just one recent12 request for explicit series and 
   try {
     await h.navigate('essay')
     assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(0, 2), [12, 0])
-    assert.deepEqual(Array.from(h.state.seriesPosts.value, item => item.slug), ['first', 'second'])
+    assert.deepEqual(Array.from(h.state.seriesPosts.value, item => item.slug), candidates.slice(0, 12).map(item => item.slug))
     assert.equal(h.state.prevPost.value.slug, 'exact-newer'); assert.equal(h.state.nextPostNav.value.slug, 'exact-older')
-    assert.match(article, /不是完整目录，也不代表章节顺序/)
+    assert.match(source('src/components/BlogSeriesNavigation.vue'), /日期顺序不代表编辑章节顺序/)
     assert.doesNotMatch(article, /第\s*\{\{.*series/)
+  } finally { h.stop() }
+})
+
+test('series-tagged articles retain existing ordinary same-topic recommendations', async () => {
+  const h = harness({ fetchPosts: async () => ({ posts: [summary('topic', '系列:Other,Vue'), summary('series', '系列:手记')], hasMore: true }) })
+  try {
+    await h.navigate('essay')
+    assert.deepEqual(Array.from(h.state.relatedPosts.value, item => item.slug), ['topic', 'series'])
+    const template = parse(article).descriptor.template.content
+    assert.match(template, /<section v-if="post && !loading" class="related-reading"/)
   } finally { h.stop() }
 })
 

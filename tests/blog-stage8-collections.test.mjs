@@ -6,6 +6,8 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { extractBlogCollections, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const viewSource = source('src/views/BlogListView.vue')
@@ -78,6 +80,8 @@ function createHarness({
     '@/config': { blogConfig: { since: '2020-01-01', notice: '', now: '' }, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/api': { fetchPosts: (...args) => { calls.push({ fetch: args }); return fetchPosts(...args) } },
     '@/lib/blog-collections': { extractBlogCollections, parseBlogCollectionTag },
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
+    '@/lib/blog-archive': blogArchive,
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Blog', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
@@ -91,7 +95,7 @@ function createHarness({
       takeBlogBrowseSnapshot: () => restore,
     },
   }
-  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight']) {
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) {
     imports[`@/components/${name}.vue`] = {}
   }
   const document = {
@@ -138,11 +142,25 @@ function createHarness({
 
 test('collection parser recognizes only explicit, canonical, bounded public tags', () => {
   assert.equal(parseBlogCollectionTag('系列:漫游札记').tag, '系列:漫游札记')
+  assert.equal(parseBlogCollectionTag('系列：漫游札记').tag, '系列：漫游札记')
   assert.equal(parseBlogCollectionTag('专栏:阅读').kind, 'column')
   for (const malformed of [
     '', 'ordinary-topic', '系列:', '系列: 有前导空格', '专栏: 名称 ',
     `系列:${'名'.repeat(81)}`, '系列:control\u0001tag', null, 42, {},
   ]) assert.equal(parseBlogCollectionTag(malformed), null)
+})
+
+test('series collection selection includes both accepted namespace spellings when names match', async () => {
+  const rows = [post('half', '系列:Road'), post('full', '系列：Road'), post('column', '专栏:Road')]
+  for (const collection of ['系列:Road', '系列：Road', '专栏:Road']) {
+    const h = createHarness({ posts: rows, query: { collection } })
+    try {
+      await settle()
+      assert.equal(h.state.selectedCollection.value, collection)
+      const expected = collection === '系列:Road' || collection === '系列：Road' ? ['half', 'full'] : ['column']
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), expected)
+    } finally { h.stop() }
+  }
 })
 
 test('loaded public summaries group names in first-seen order and count duplicate tags/slugs once', () => {
@@ -246,7 +264,7 @@ test('real list template exposes bounded loaded-window collections and collectio
   })
   assert.deepEqual(compiled.errors, [])
   assert.match(descriptor.template.content, /最多展示|展示前/)
-  assert.match(descriptor.template.content, /仅统计已加载的/)
+  assert.match(descriptor.template.content, /仅统计已加载 \$\{posts\.length\} 篇/)
   assert.match(descriptor.template.content, /data-collection-option/)
   assert.match(descriptor.template.content, /:aria-pressed="selectedCollection === collection\.tag"/)
   assert.match(descriptor.template.content, /@click="selectCollection\(collection\.tag\)"/)

@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const source = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
+const descriptor = parse(source).descriptor
+
+// Render the real card markup without mounting Home or triggering its requests.
+const cards = descriptor.template.content.match(/<ol v-else class="latest-list"[^>]*>[\s\S]*?<\/ol>/)[0].replace(' v-else', '')
+const compiledCards = compileTemplate({ source: cards, filename: 'HomeView.vue', id: 'home-card-label' })
+assert.deepEqual(compiledCards.errors, [])
+const module = { exports: {} }
+vm.runInNewContext(ts.transpileModule(compiledCards.code, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module, exports: module.exports, require: () => vue })
+
+async function renderCards(posts, profileKey = 'tangwz') {
+  const app = vue.createSSRApp({
+    render: module.exports.render,
+    setup: () => ({ recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+  })
+  app.component('RouterLink', {
+    props: ['to'],
+    setup: (props, { slots }) => () => vue.h('a', { href: `/blog/${props.to.params.slug}` }, slots.default()),
+  })
+  return renderToString(app)
+}
+
+test('card links use the complete plain-text title as their name, not summary or metadata', async () => {
+  const title = '很长的文章标题 '.repeat(20) + '<img src=x onerror=alert(1)> & "结尾"'
+  const html = await renderCards([{ slug: 'long-title', title, summary: '这段摘要不是链接名称', author: 'tangwz', created_at: 1797120000000 }])
+  const link = html.match(/<a\b[^>]*>/)[0]
+  assert.match(link, /href="\/blog\/long-title"/)
+  assert.match(link, /aria-label="很长的文章标题/)
+  assert.match(link, /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;结尾&quot;"/)
+  assert.equal((link.match(/很长的文章标题/g) ?? []).length, 20, 'the accessible name is not visually clamped')
+  assert.doesNotMatch(link, /这段摘要不是链接名称|当前主页|2026\.12\.13/)
+  assert.match(html, /class="article-summary">这段摘要不是链接名称/)
+  assert.match(html, /class="article-current-profile">当前主页/)
+  assert.doesNotMatch(html, /<img\b/)
+})
+
+test('title-only link names preserve other-author cards and cards without summaries on either profile', async () => {
+  const posts = [
+    { slug: 'one', title: 'Tangwz 的文章', summary: '', author: 'tangwz', created_at: 1797120000000 },
+    { slug: 'two', title: 'Lixq 的文章', summary: '', author: 'lixq', created_at: 1797120000000 },
+  ]
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards(posts, profile)
+    const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+    for (const [index, post] of posts.entries()) {
+      assert.match(links[index], new RegExp(`href="/blog/${post.slug}"`))
+      assert.match(links[index], new RegExp(`aria-label="${post.title}"`))
+      assert.equal(links[index].includes('class="article-current-profile"'), post.author === profile)
+    }
+    assert.doesNotMatch(html, /class="article-summary"/)
+    assert.equal((html.match(/aria-hidden="true"/g) ?? []).length, 4, 'card numbers and arrows stay decorative')
+  }
+})
+
+test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-list', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.latest-list\[data-v-home-card-list\]\s*\{[^}]*list-style:\s*none;/)
+
+  for (const profile of ['tangwz', 'lixq']) {
+    for (const count of [1, 3]) {
+      const posts = Array.from({ length: count }, (_, index) => ({
+        slug: `article-${index}`, title: `文章 ${index + 1}`, summary: '', author: profile, created_at: 1797120000000,
+      }))
+      const html = await renderCards(posts, profile)
+      assert.match(html, /^<ol\b[^>]*\brole="list"[^>]*>/,
+        'explicit list semantics survive list-style:none in WebKit accessibility trees')
+      assert.equal((html.match(/<li\b/g) ?? []).length, count)
+      assert.equal((html.match(/<a\b/g) ?? []).length, count)
+      assert.doesNotMatch(html, /role="(?:presentation|none)"|tabindex=/)
+    }
+  }
+})
+
+test('keyboard-visible card focus reveals the full title while idle previews stay bounded', async () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-stage16-cards', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.article-copy h3[^}]*-webkit-line-clamp:\s*2;/)
+  assert.match(style.code, /\.latest-article:focus-visible h3\[data-v-home-stage16-cards\]\s*\{\s*-webkit-line-clamp:\s*unset;\s*\}/)
+  assert.doesNotMatch(style.code, /\.latest-article:hover h3[^}]*-webkit-line-clamp:/)
+  assert.match(style.code, /\.latest-article\[data-v-home-stage16-cards\]\s*\{[^}]*display:\s*grid;[^}]*transition:\s*border-color 0\.2s;/)
+  assert.doesNotMatch(style.code, /\.article-copy(?: h3)?\[data-v-home-stage16-cards\]\s*\{[^}]*[;{]\s*(?:position:\s*absolute|(?:max-)?height:|transition:)/)
+  assert.match(style.code, /\.article-summary[^}]*-webkit-line-clamp:\s*2;/)
+
+  const title = '无需额外点击即可读完的长标题'.repeat(20)
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards([{ slug: 'full-title', title, summary: '摘要仍为两行预览', author: profile, created_at: 1797120000000 }], profile)
+    assert.ok(html.includes(`aria-label="${title}"`))
+    assert.ok(html.includes(`<h3>${title}</h3>`))
+    assert.equal((html.match(/<a\b/g) ?? []).length, 1)
+    assert.match(html, /class="article-current-profile">当前主页/)
+    assert.doesNotMatch(html, /tabindex=|<button\b|<input\b/)
+  }
+})
+
+test('recent article cards identify authors matching the active profile without changing article links', () => {
+  const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage16-cards' })
+  assert.deepEqual(template.errors, [])
+  assert.match(template.code, /post\.author === _ctx\.profileKey/)
+  assert.match(template.code, /class: "article-current-profile"/)
+  assert.match(template.code, /当前主页/)
+  assert.match(template.code, /name: 'blog-post'/)
+  assert.match(template.code, /params: \{ slug: post\.slug \}/)
+  assert.match(source, /fetchPosts\(3, 0, controller\.signal\)/)
+})
+
+test('the profile badge remains noninteractive and article cards retain keyboard focus and reduced motion', () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-stage16-cards', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.article-meta \.article-current-profile[^}]*border-radius:\s*999px/)
+  assert.match(style.code, /\.latest-article\[data-v-home-stage16-cards\]:focus-visible/)
+  assert.match(style.code, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.latest-article\[data-v-home-stage16-cards\]\s*\{[^}]*transition:\s*none/)
+  assert.match(style.code, /\.latest-article[^}]*min-height:\s*100%/)
+  assert.match(source, /class="latest-article"/)
+})

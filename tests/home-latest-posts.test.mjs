@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
@@ -27,6 +27,7 @@ function mount({ minimalMode = false } = {}) {
     'vue-router': { useRoute: () => route },
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
+    '@/lib/home-widget-market': { DEFAULT_HOME_WIDGETS: ['music', 'podcast', 'countdown'], loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'], saveHomeWidgetPreferences: () => true },
     '@/lib/api': { fetchPosts(limit, offset, signal) {
       const pending = Promise.withResolvers()
       calls.push({ limit, offset, signal, ...pending })
@@ -85,6 +86,27 @@ test('empty discovery and a failed request remain distinct and do not invent art
   assert.equal(failed.state.latestPosts.value.length, 0)
   assert.equal(failed.calls.length, 1)
   failed.unmount()
+})
+
+test('failed bounded discovery can be explicitly retried and records response receipt, not publication time', async () => {
+  const page = mount()
+  try {
+    page.calls[0].reject(new Error('offline'))
+    await flush()
+    assert.equal(page.state.latestStatus.value, 'error')
+    assert.equal(page.state.latestReadAt.value, 0)
+    page.state.retryLatestPosts()
+    assert.equal(page.calls.length, 2)
+    assert.equal(page.calls[1].limit, 3)
+    assert.equal(page.calls[1].offset, 0)
+    assert.equal(page.state.latestRetrying.value, true)
+    page.calls[1].resolve({ posts: [post('retry')], hasMore: true })
+    await flush()
+    assert.equal(page.state.latestStatus.value, 'ready')
+    assert.ok(page.state.latestReadAt.value > 0)
+    assert.equal(page.state.latestRetrying.value, false)
+    assert.equal(page.calls.length, 2, 'retry does not walk later pages')
+  } finally { page.unmount() }
 })
 
 test('switching profiles cancels old discovery and ignores its late success and failure', async () => {
@@ -154,4 +176,15 @@ test('leaving home aborts discovery and discards a response even if the transpor
   await flush()
   assert.equal(page.state.latestPosts.value.length, 0)
   assert.notEqual(page.state.latestStatus.value, 'ready')
+})
+
+test('latest article cards have clear boundaries with reduced-motion and keyboard-focus support', () => {
+  const { descriptor } = parse(source)
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-latest-cards', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.latest-article[^}]*min-height:\s*100%/)
+  assert.match(style.code, /\.latest-article[^}]*border:\s*1px solid var\(--home-ink-line\)/)
+  assert.match(style.code, /\.latest-article\[data-v-home-latest-cards\]:focus-visible[^}]*border-color:\s*var\(--home-accent-focus\)/)
+  assert.match(style.code, /\.latest-article\[data-v-home-latest-cards\]:hover[^}]*border-color:\s*color-mix/)
+  assert.match(style.code, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.latest-article\[data-v-home-latest-cards\]\s*\{[^}]*transition:\s*none/)
 })

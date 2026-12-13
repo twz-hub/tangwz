@@ -1,4 +1,6 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -39,6 +41,8 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async next => { route.query = next.query }, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: async (_limit, offset) => { calls.push(offset); return { posts: [{ slug: `page-${offset}`, title: 'Alpha', summary: '', tags: '' }], hasMore: true } } },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
@@ -49,7 +53,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop,
       takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
   }
-  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight']) imports[`@/components/${name}.vue`] = {}
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
   const component = evaluate(script.content, imports, {
     AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
@@ -88,6 +92,25 @@ test('literal Unicode highlighting preserves all source text and never treats ma
     if (query === '<SCRIPT>') assert.match(html, /&lt;script&gt;/)
   }
   assert.doesNotMatch(highlightSource, /v-html|innerHTML|RegExp/)
+})
+
+test('incomplete supplementary query characters never falsely highlight a complete character', async () => {
+  const component = evaluate(compileScript(parse(highlightSource).descriptor, { id: 'complete-highlight', inlineTemplate: true }).content,
+    { vue, '@/lib/blog-search-highlight': helpers }).default
+  const text = 'before 😀 after 𐐀'
+  for (const query of ['\ud83d', '\ude00', 'before \ud83d', '\ud801', '\udc28']) {
+    const parts = helpers.highlightSearchText(text, query)
+    assert.equal(parts.map(part => part.text).join(''), text)
+    assert.equal(parts.some(part => part.matched), false, `Incomplete query ${JSON.stringify(query)}`)
+    const html = await renderToString(vue.createSSRApp(component, { text, query }))
+    assert.doesNotMatch(html, /<mark /)
+  }
+  // Complete surrogate pairs still match, including supplementary case folding.
+  for (const [query, expected] of [['😀', '😀'], ['𐐨', '𐐀']]) {
+    const parts = helpers.highlightSearchText(text, query)
+    assert.deepEqual(Array.from(parts.filter(part => part.matched), part => part.text), [expected])
+    assert.equal(parts.map(part => part.text).join(''), text)
+  }
 })
 
 test('highlight work bounds query, inspected prefix and number of marks without truncating visible text', () => {

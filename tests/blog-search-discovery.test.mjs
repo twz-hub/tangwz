@@ -1,4 +1,6 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -60,6 +62,8 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: (limit, offset, signal) => { calls.push({ limit, offset, signal }); return fetchPosts(limit, offset, signal) } },
   }
   const module = { exports: {} }
@@ -83,6 +87,110 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
   }
 }
 const values = value => Array.from(value)
+
+test('loaded filter suggestions prioritize match quality across facets, then tag and loaded-count ties', () => {
+  const suggestions = suggestLoadedBlogFilters(' garden ', false, [
+    { name: 'Kitchen garden', count: 8 },
+    { name: 'Garden', count: 1 },
+    { name: 'Gardening notes', count: 2 },
+    { name: 'Garden design', count: 5 },
+  ], [
+    { key: 'series:Garden notes', name: 'Garden notes', tag: '系列:Garden notes', kindLabel: '系列', count: 20 },
+  ], 5)
+  assert.deepEqual(suggestions, [
+    { kind: 'tag', label: 'Garden', value: 'Garden', count: 1 },
+    { kind: 'tag', label: 'Garden design', value: 'Garden design', count: 5 },
+    { kind: 'tag', label: 'Gardening notes', value: 'Gardening notes', count: 2 },
+    { kind: 'collection', label: '系列 · Garden notes', value: '系列:Garden notes', count: 20 },
+    { kind: 'tag', label: 'Kitchen garden', value: 'Kitchen garden', count: 8 },
+  ])
+})
+
+test('exact collection suggestions survive the shared limit ahead of looser tag matches', () => {
+  const tags = Array.from({ length: 6 }, (_, index) => ({ name: `My garden ${index}`, count: 100 - index }))
+  const collections = [
+    { key: 'series:Garden', name: 'Garden', tag: '系列:Garden', kindLabel: '系列', count: 1 },
+    { key: 'column:Garden notes', name: 'Garden notes', tag: '专栏:Garden notes', kindLabel: '专栏', count: 2 },
+  ]
+  const suggestions = suggestLoadedBlogFilters(' GARDEN ', false, tags, collections)
+  assert.equal(suggestions.length, 5)
+  assert.deepEqual(suggestions.map(item => item.value), [
+    '系列:Garden', '专栏:Garden notes', 'My garden 0', 'My garden 1', 'My garden 2',
+  ])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 1), [suggestions[0]])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', true, tags, collections), [])
+  assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 0), [])
+  assert.deepEqual(suggestLoadedBlogFilters('missing', false, tags, collections), [])
+})
+
+test('compiled empty-result suggestions rank loaded exact series first without fetching or changing filters', async () => {
+  const h = harness({ initial: [
+    row('one', 'Garden design,系列:Garden'),
+    row('two', 'Kitchen garden,专栏:Garden notes'),
+  ] })
+  try {
+    h.state.hasMore.value = false
+    h.state.search.value = 'garden'
+    h.state.activeTag.value = 'Unloaded tag'
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    const suggestions = h.state.searchSuggestions.value
+    assert.equal(suggestions[0].kind, 'collection')
+    assert.equal(suggestions[0].value, '系列:Garden')
+    assert.equal(suggestions[0].count, 1)
+    assert.equal(suggestions[1].value, 'Garden design') // tag wins an equal-quality tie
+    assert.equal(h.state.search.value, 'garden')
+    assert.equal(h.state.activeTag.value, 'Unloaded tag')
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.storage.writes.length, 0)
+    h.state.activeTag.value = ''
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 2)
+    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(h.calls.length, 0)
+  } finally { h.unmount() }
+})
+
+test('loaded suggestions use the same locale-independent case folding as search and deduplication', t => {
+  const localeLower = String.prototype.toLocaleLowerCase
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return localeLower.call(this, 'tr') })
+  assert.equal('INDEX'.toLocaleLowerCase(), 'ındex')
+  const tags = [{ name: 'INDEX', count: 1 }, { name: 'index', count: 9 }]
+  const collections = [{ key: 'series:INDEX', name: 'INDEX', tag: '系列:INDEX', kindLabel: '系列', count: 2 }]
+  const expected = [
+    { kind: 'tag', label: 'INDEX', value: 'INDEX', count: 1 },
+    { kind: 'collection', label: '系列 · INDEX', value: '系列:INDEX', count: 2 },
+  ]
+  assert.deepEqual(suggestLoadedBlogFilters(' index ', false, tags, collections), expected)
+  assert.deepEqual(suggestLoadedBlogFilters(' INDEX ', false, tags, collections), expected)
+  assert.deepEqual(suggestLoadedBlogFilters('index', false, tags, collections, 1), [expected[0]])
+  assert.deepEqual(suggestLoadedBlogFilters('index', true, tags, collections), [])
+})
+
+test('locale-independent suggestions agree with compiled loaded search without requests or filter changes', async t => {
+  const localeLower = String.prototype.toLocaleLowerCase
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return localeLower.call(this, 'tr') })
+  const h = harness({ initial: [row('one', 'INDEX,系列:INDEX')] })
+  try {
+    h.state.hasMore.value = false
+    h.state.search.value = 'index'
+    h.state.activeTag.value = 'Unloaded tag'
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    assert.deepEqual(values(h.state.searchSuggestions.value).map(item => item.value), ['INDEX', '系列:INDEX', '系列:INDEX'])
+    assert.equal(h.state.search.value, 'index')
+    assert.equal(h.state.activeTag.value, 'Unloaded tag')
+    assert.equal(h.state.savedOnly.value, false)
+    assert.equal(h.state.searchHistory.value.length, 0)
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.storage.writes.length, 0)
+    h.state.activeTag.value = ''
+    await settle()
+    assert.equal(h.state.filteredPosts.value.length, 1)
+    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(h.calls.length, 0)
+  } finally { h.unmount() }
+})
 
 test('history load and keystrokes stay local; Enter records only an explicit bounded search', async () => {
   const storage = memoryStorage(JSON.stringify(['old search']))
@@ -289,7 +397,7 @@ test('duplicate pages stop at the uncertain offset; empty guidance never bypasse
     h.state.nextOffset.value = 10_001
     await h.state.loadMore()
     assert.equal(h.calls.length, 1)
-    assert.match(h.state.discoveryScope.value, /分页范围上限/)
+    assert.match(h.state.discoveryScope.value, /已加载/)
     assert.equal(h.state.moreResults.value, false)
   } finally { h.unmount() }
 })
@@ -317,5 +425,5 @@ test('search history, loaded tag counts and actionable empty guidance compile wi
   assert.match(result.code, /removeHistory/)
   assert.match(result.code, /resetFilters/)
   assert.match(result.code, /已加载标签云/)
-  assert.match(result.code, /每次查找最多读取 3 批摘要/)
+  assert.match(result.code, /Enter 查找更多/)
 })

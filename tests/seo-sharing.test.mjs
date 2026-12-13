@@ -87,10 +87,10 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   const fields = metadataFields(article)
   assert.equal(fields['og:url'], `${SITE_ORIGIN}/blog/a-post`)
   assert.equal(fields['og:type'], 'article')
-  assert.equal(fields['og:site_name'], 'Tangwz')
-  assert.equal(fields['og:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields['og:site_name'], 'Tangwz & Lixq')
+  assert.equal(fields['og:image:alt'], 'Tangwz 的头像')
   assert.equal(fields['twitter:card'], 'summary')
-  assert.equal(fields['twitter:image:alt'], 'Tangwz 和 Lixq 的头像')
+  assert.equal(fields['twitter:image:alt'], 'Tangwz 的头像')
   assert.equal(fields.author, 'Tangwz')
   assert.equal(fields['article:published_time'], '2026-12-12T00:00:00.000Z')
   assert.equal(fields['article:modified_time'], '2026-12-13T00:00:00.000Z')
@@ -99,6 +99,75 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   for (const unsafe of ['https://attacker.example/path', '//attacker.example/path', '/\\attacker.example/path', '/blog/x\nheader']) {
     assert.equal(canonicalUrl(unsafe), `${SITE_ORIGIN}/`)
   }
+})
+
+test('article metadata collapses ASCII whitespace before applying public text limits', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/wrapped-copy?ref=share#part', {
+    title: '  A\r\n\t  wrapped title  ',
+    summary: `  Opening${' \r\n\t'.repeat(100)}retained summary  `,
+    author: 'Lixq', status: 'published',
+  })
+  assert.equal(meta.articleTitle, 'A wrapped title')
+  assert.equal(meta.description, 'Opening retained summary')
+  const unicodeTitle = '雪  与　光'
+  assert.equal(articleMetadata('/blog/unicode', { title: unicodeTitle }).articleTitle, unicodeTitle)
+  applyMetadata(meta)
+  assert.equal(document.title, 'A wrapped title · Blog')
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'property', 'og:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).description, meta.description)
+  assert.equal(jsonLd(head).author.name, 'Lixq')
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
+})
+
+test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
+  const head = useFakeDocument(t)
+  const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']
+    .map((path) => pageMetadata(path))
+  const articles = ['Tangwz', 'Lixq'].map((author) => articleMetadata('/blog/shared-site?ref=share#part', {
+    title: `${author}'s post`, summary: 'Public summary', author, status: 'published',
+  }))
+
+  for (const meta of [...pages, ...articles]) {
+    applyMetadata(meta)
+    const fields = metadataFields(meta)
+    assert.equal(fields['og:site_name'], pageMetadata('/').title)
+    assert.equal(metaContent(head, 'property', 'og:site_name'), jsonLd(head).isPartOf.name)
+    assert.equal(fields['og:title'], meta.title)
+    assert.equal(fields['twitter:title'], meta.title)
+    assert.equal(fields['og:url'], canonicalUrl(meta.path))
+    assert.equal(fields.robots, 'index, follow, max-image-preview:large')
+    if (meta.type === 'article') {
+      assert.equal(fields.author, meta.author)
+      assert.equal(jsonLd(head).author.name, meta.author)
+    }
+  }
+})
+
+test('shared image alt describes Tangwz’s asset, not the current page owner or article author', (t) => {
+  const head = useFakeDocument(t)
+  const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']
+    .map((path) => pageMetadata(path))
+  const article = articleMetadata('/blog/lixq-post', {
+    title: 'Lixq’s post', summary: 'Public summary', author: 'Lixq', status: 'published',
+  })
+
+  for (const meta of [...pages, article]) {
+    applyMetadata(meta)
+    for (const [attribute, prefix] of [['property', 'og'], ['name', 'twitter']]) {
+      assert.equal(metaContent(head, attribute, `${prefix}:image`), `${SITE_ORIGIN}/avatar.jpg`)
+      assert.equal(metaContent(head, attribute, `${prefix}:image:alt`), 'Tangwz 的头像')
+      assert.equal(metaContent(head, attribute, `${prefix}:title`), meta.title)
+    }
+    assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz & Lixq')
+    assert.equal(jsonLd(head).isPartOf.name, 'Tangwz & Lixq')
+  }
+  assert.equal(metaContent(head, 'name', 'author'), 'Lixq')
+  assert.equal(jsonLd(head).author.name, 'Lixq')
 })
 
 test('route updates replace article sharing metadata and remove stale schema on private or error pages', (t) => {
@@ -110,7 +179,7 @@ test('route updates replace article sharing metadata and remove stale schema on 
   applyMetadata(article)
   assert.equal(document.title, 'Public article · Blog')
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/public-post`)
-  assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz')
+  assert.equal(metaContent(head, 'property', 'og:site_name'), 'Tangwz & Lixq')
   assert.equal(jsonLd(head).author.name, 'Lixq')
 
   applyMetadata(pageMetadata('/admin/love'))

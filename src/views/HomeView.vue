@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
 import HomeGreeting from '@/components/HomeGreeting.vue'
-import HomeTimeline from '@/components/HomeTimeline.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
@@ -18,28 +17,35 @@ const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
-const footprintsId = useId()
-const footprintsOpen = ref(false)
-const footprintsLoading = ref(false)
-const footprintsError = ref(false)
-const footprintsComponent = shallowRef<Component>()
+const optionalId = useId()
+const optionalOpen = ref(false)
+const optionalLoading = ref(false)
+const optionalError = ref(false)
+const optionalComponent = shallowRef<Component>()
 let homeDisposed = false
-// 足迹代码仅由显式打开加载；不进入 Home 的冷启动静态依赖闭包。
-async function toggleFootprints(): Promise<void> {
-  footprintsOpen.value = !footprintsOpen.value
-  if (!footprintsOpen.value || footprintsComponent.value || footprintsLoading.value) return
-  footprintsLoading.value = true
-  footprintsError.value = false
+let optionalRevision = 0
+async function openOptionalTools(): Promise<void> {
+  if (!homeToolsActive.value || optionalLoading.value) return
+  optionalOpen.value = true
+  if (optionalComponent.value) return
+  const revision = ++optionalRevision
+  optionalLoading.value = true
+  optionalError.value = false
   try {
-    const component = await import('@/components/HomeFootprints.vue')
-    if (!homeDisposed) footprintsComponent.value = component.default
+    const { default: component } = await import('@/components/HomeOptionalTools.vue')
+    if (revision === optionalRevision && !homeDisposed) optionalComponent.value = component
   } catch {
-    if (!homeDisposed) footprintsError.value = true
+    if (revision === optionalRevision && !homeDisposed) optionalError.value = true
   } finally {
-    if (!homeDisposed) footprintsLoading.value = false
+    if (revision === optionalRevision && !homeDisposed) optionalLoading.value = false
   }
 }
-watch(minimal, value => { if (value) footprintsOpen.value = false }, { flush: 'sync' })
+function closeOptionalTools(): void {
+  optionalRevision += 1
+  optionalOpen.value = false
+  optionalLoading.value = false
+  optionalError.value = false
+}
 const profiles = [
   { key: 'tangwz', name: resolveProfile('tangwz').name },
   { key: 'lixq', name: resolveProfile('lixq').name },
@@ -59,12 +65,73 @@ const recommendedPosts = computed(() => {
   ]
 })
 const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
+// Local response receipt time, not a server validation time or the article's publication date.
+const latestReadAt = ref(0)
+const latestRetrying = ref(false)
+const latestTitle = ref<HTMLElement>()
+const latestRetryButton = ref<HTMLButtonElement>()
+function retryLatestPosts(): void {
+  if (homeDisposed || minimal.value || latestController || latestStatus.value !== 'error') return
+  latestRetrying.value = true
+  void loadLatestPosts()
+}
 let latestController: AbortController | undefined
 let latestRequestRevision = 0
 let layoutRevision = 0
 let layoutAnimations: Animation[] = []
 const profileDirection = ref('profile-next')
 const changingProfile = ref(false)
+
+const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !changingProfile.value)
+
+const timelineId = useId()
+const timelineTitle = ref<HTMLElement>()
+const timelineButton = ref<HTMLButtonElement>()
+const timelineComponent = shallowRef<Component>()
+const timelineStage = ref<'idle' | 'code' | 'code-error' | 'loading' | 'error' | 'done'>('idle')
+const timelineAttempt = ref(0)
+let timelineRevision = 0
+
+function resetTimeline(): void {
+  timelineRevision += 1
+  timelineStage.value = 'idle'
+  timelineComponent.value = undefined
+  timelineAttempt.value = 0
+}
+
+async function loadTimeline(): Promise<void> {
+  if (homeDisposed || !homeToolsActive.value || !['idle', 'code-error', 'error'].includes(timelineStage.value)) return
+  const revision = ++timelineRevision
+  if (!timelineComponent.value) {
+    timelineStage.value = 'code'
+    try {
+      const { default: component } = await import('@/components/HomeTimeline.vue')
+      if (revision !== timelineRevision) return
+      timelineComponent.value = component
+    } catch {
+      if (revision === timelineRevision) timelineStage.value = 'code-error'
+      return
+    }
+  }
+  timelineStage.value = 'loading'
+  timelineAttempt.value += 1
+}
+
+function settleTimeline(success: boolean): void {
+  if (!homeToolsActive.value || timelineStage.value !== 'loading') return
+  if (success && timelineButton.value?.matches(':focus')) {
+    // 按钮完成后移除；仅当焦点仍在该按钮时移到区块标题。
+    timelineTitle.value?.focus({ preventScroll: true })
+  }
+  timelineStage.value = success ? 'done' : 'error'
+}
+
+// import() 无法中止下载；以代际作废回包，恢复视图后不自动挂载旧工具。
+watch([profileKey, minimal, changingProfile], ([profile, isMinimal, changing], [previousProfile]) => {
+  if (profile === previousProfile && !isMinimal && !changing) return
+  closeOptionalTools()
+  resetTimeline()
+}, { flush: 'sync' })
 
 watch(profileKey, (next) => {
   changingProfile.value = true
@@ -85,15 +152,19 @@ watch([profileKey, minimal], () => {
   latestController = undefined
   latestPosts.value = []
   latestStatus.value = 'loading'
+  latestReadAt.value = 0
+  latestRetrying.value = false
 }, { immediate: true, flush: 'sync' })
 
 async function loadLatestPosts(): Promise<void> {
+  if (homeDisposed || minimal.value) return
   const revision = ++latestRequestRevision
   const requestProfile = profileKey.value
   latestController?.abort()
   const controller = new AbortController()
   latestController = controller
   latestPosts.value = []
+  latestReadAt.value = 0
   latestStatus.value = 'loading'
   const isCurrent = (): boolean => !controller.signal.aborted
     && revision === latestRequestRevision && requestProfile === profileKey.value
@@ -101,11 +172,16 @@ async function loadLatestPosts(): Promise<void> {
     const page = await fetchPosts(3, 0, controller.signal)
     if (!isCurrent()) return
     latestPosts.value = page.posts.slice(0, 3)
+    latestReadAt.value = new Date().getTime()
+    if (latestRetryButton.value?.matches(':focus')) latestTitle.value?.focus({ preventScroll: true })
     latestStatus.value = latestPosts.value.length ? 'ready' : 'empty'
   } catch {
     if (isCurrent()) latestStatus.value = 'error'
   } finally {
-    if (latestController === controller) latestController = undefined
+    if (latestController === controller) {
+      latestController = undefined
+      latestRetrying.value = false
+    }
   }
 }
 
@@ -161,6 +237,8 @@ async function toggleLayout(): Promise<void> {
 
 onUnmounted(() => {
   homeDisposed = true
+  resetTimeline()
+  closeOptionalTools()
   latestRequestRevision += 1
   latestController?.abort()
   layoutRevision += 1
@@ -234,7 +312,7 @@ onUnmounted(() => {
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
-                <h2 id="home-latest-title">最近写下</h2>
+                <h2 id="home-latest-title" ref="latestTitle" tabindex="-1">最近写下</h2>
               </div>
               <RouterLink class="latest-more" to="/blog">
                 全部文章
@@ -254,18 +332,23 @@ onUnmounted(() => {
               <p id="home-latest-scope" class="latest-scope">仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。</p>
             </div>
             <div class="latest-content" :aria-busy="latestStatus === 'loading'">
-              <p v-if="latestStatus === 'loading'" class="latest-state" role="status">正在读取公开文章…</p>
+              <p v-if="latestReadAt" class="latest-scope">摘要接收于 <time :datetime="new Date(latestReadAt).toISOString()">{{ new Date(latestReadAt).toLocaleString() }}</time>（本机时间）；非实时快照，停留期间可能已有更新。</p>
+              <template v-if="latestStatus === 'loading'">
+                <p class="latest-state" role="status">正在读取公开文章…</p>
+                <div class="home-skeleton" aria-hidden="true"><span v-for="n in 3" :key="n"></span></div>
+              </template>
               <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
-              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章，稍后可到博客看看。</p>
-              <ol v-else class="latest-list">
+              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
+              <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
-                  <RouterLink class="latest-article" :to="{ name: 'blog-post', params: { slug: post.slug } }">
+                  <RouterLink class="latest-article" :aria-label="post.title" :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
                       <h3>{{ post.title }}</h3>
                       <p v-if="post.summary" class="article-summary">{{ post.summary }}</p>
                       <p class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
+                        <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
                         <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>
                       </p>
                     </div>
@@ -275,33 +358,55 @@ onUnmounted(() => {
                   </RouterLink>
                 </li>
               </ol>
+              <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
             </div>
           </section>
-          <HomeTimeline
-            v-if="!minimal"
-            class="m-timeline"
-            :profile-key="profileKey"
-            :active="!minimal && !changingProfile"
-            :posts="latestPosts"
-            :posts-status="latestStatus"
-          />
-          <section v-if="!minimal" class="home-footprints-host enter" style="--d: 0.16s" aria-live="polite">
-            <button
-              type="button"
-              class="footprints-open"
-              :aria-expanded="footprintsOpen"
-              :aria-controls="footprintsId"
-              @click="toggleFootprints"
-            >{{ footprintsOpen ? '隐藏本机足迹' : '查看本机足迹（可选）' }}</button>
-            <div v-if="footprintsOpen" :id="footprintsId">
-            <p v-if="footprintsLoading" class="footprints-loader" role="status">正在打开本机足迹说明…</p>
-            <p v-else-if="footprintsError" class="footprints-loader" role="alert">本机足迹暂时无法打开；没有读取或写入任何数据。</p>
+          <section v-if="!minimal" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
+            <header class="latest-header">
+              <div>
+                <p class="timeline-eyebrow">公开内容 · 有限时间线</p>
+                <h2 :id="`${timelineId}-title`" ref="timelineTitle" tabindex="-1">最近的片段</h2>
+              </div>
+              <button
+                v-if="timelineStage !== 'done'"
+                ref="timelineButton"
+                type="button"
+                class="timeline-load"
+                :aria-disabled="changingProfile || timelineStage === 'code' || timelineStage === 'loading'"
+                :aria-describedby="`${timelineId}-scope`"
+                @click="loadTimeline"
+              >{{ timelineStage === 'code' ? '正在打开…' : timelineStage === 'loading' ? '正在读取…' : timelineStage === 'code-error' ? '重试打开时间线' : timelineStage === 'error' ? '重试公开动态' : '加载公开动态' }}</button>
+            </header>
+            <p :id="`${timelineId}-scope`" class="timeline-scope">
+              点击后按时间合并最多 3 篇已加载文章和 2 条公开动态，不含私密内容，不是完整历史。
+              不展示动态照片，但接口仍传输图片数据（每条最多约 1.6 MB）；省流时可跳过。
+            </p>
             <component
-              :is="footprintsComponent"
-              v-else-if="footprintsOpen && footprintsComponent"
-              :active="!minimal && !changingProfile"
+              :is="timelineComponent"
+              v-if="timelineComponent"
               :profile-key="profileKey"
+              :active="homeToolsActive"
+              :posts="latestPosts"
+              :posts-status="latestStatus"
+              :posts-read-at="latestReadAt"
+              :attempt="timelineAttempt"
+              @settled="settleTimeline"
             />
+            <p v-else class="timeline-state" role="status">
+              <template v-if="timelineStage === 'code'">正在加载时间线组件，尚未请求公开动态…</template>
+              <template v-else-if="timelineStage === 'code-error'">时间线组件暂时无法打开，尚未请求公开动态，可重试。</template>
+              <template v-else>公开动态尚未读取，由你决定是否加载。</template>
+            </p>
+          </section>
+          <section v-if="!minimal && !changingProfile" class="home-tools" aria-label="可选主页工具">
+            <button type="button" class="timeline-load" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
+            <div v-if="optionalOpen" :id="optionalId" :aria-busy="optionalLoading">
+              <p v-if="optionalLoading" class="timeline-state" role="status">正在打开工具入口，尚未读取媒体或足迹…</p>
+              <div v-else-if="optionalError">
+                <p class="timeline-state" role="status">工具入口暂时无法打开，可重试；尚未读取媒体或足迹。</p>
+                <button type="button" class="timeline-load" @click="openOptionalTools">重试打开工具</button>
+              </div>
+              <component :is="optionalComponent" v-else-if="optionalComponent" :profile-key="profileKey" :active="homeToolsActive" />
             </div>
           </section>
           <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
@@ -406,6 +511,8 @@ onUnmounted(() => {
 }
 
 .home-latest,
+.home-timeline,
+.home-tools,
 .home-footprints-host,
 .home-journeys {
   grid-column: 1 / -1;
@@ -434,6 +541,29 @@ onUnmounted(() => {
 
 .latest-header h2,
 .journeys-header h2 { font-size: var(--home-size-title); font-weight: 500; line-height: var(--home-leading-tight); color: var(--home-ink-strong); }
+
+.timeline-eyebrow { margin-bottom: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.timeline-load {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.timeline-load[aria-disabled='true'] { cursor: default; }
+.timeline-scope,.timeline-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.timeline-scope { margin-top: var(--home-space-3); }
+.timeline-state { margin-top: var(--home-space-2); }
+.home-timeline :is(p, h2, button) { min-width: 0; overflow-wrap: anywhere; }
+.home-timeline :is(h2, button):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.timeline-load:not([aria-disabled='true']):active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .timeline-load:not([aria-disabled='true']):hover { color: var(--home-accent-soft); }
+}
 
 .latest-more {
   display: inline-flex;
@@ -480,7 +610,20 @@ onUnmounted(() => {
 .latest-sort select option { background: #151824; color: #fff; }
 .latest-scope { flex: 1 1 250px; margin: 0; }
 
+.home-skeleton { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-4); padding: var(--home-space-4) 0; }
+.home-skeleton span { height: 72px; border-radius: 4px; background: linear-gradient(transparent 0 8px, var(--home-ink-line) 8px 22px, transparent 22px 36px, var(--home-ink-line) 36px 44px, transparent 44px 54px, var(--home-ink-line) 54px 62px, transparent 62px); }
+.home-tools :is(button, p),.latest-scope { min-width: 0; overflow-wrap: anywhere; }
+.home-tools button:focus-visible,.home-latest :is(button, h2):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
 .latest-content,.journey-links { margin-top: var(--home-space-3); }
+.journey-links { margin-top: var(--home-space-3); }
+.home-tools-row { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.home-tool-button { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink); font: inherit; font-size: var(--home-size-meta); overflow-wrap: anywhere; cursor: pointer; }
+.home-tool-button[aria-expanded='true'],.home-tool-button:active { color: var(--home-accent-soft); }
+.home-tool-button:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.home-tool-content { margin-top: var(--home-space-3); min-width: 0; }
+.home-tool-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.home-tool-state > .home-tool-button { margin-top: var(--home-space-2); }
+@media (hover: hover) and (pointer: fine) { .home-tool-button:hover { color: var(--home-accent-soft); } }
 .footprints-open { min-height: 44px; padding: 8px 14px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-muted); font: inherit; font-size: var(--home-size-meta); cursor: pointer; }
 .footprints-open:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
 .footprints-open:active { color: var(--home-accent-soft); }
@@ -505,9 +648,12 @@ onUnmounted(() => {
   grid-template-columns: 24px minmax(0, 1fr) 18px;
   align-items: start;
   gap: var(--home-space-3);
-  padding: var(--home-space-4) 0;
-  border-radius: 4px;
+  min-height: 100%;
+  padding: var(--home-space-4);
+  border: 1px solid var(--home-ink-line);
+  border-radius: 8px;
   color: inherit;
+  transition: border-color 0.2s;
 }
 
 .article-number {
@@ -531,6 +677,10 @@ onUnmounted(() => {
   line-height: 1.5;
   font-weight: 500;
   color: var(--home-ink-strong);
+}
+
+.latest-article:focus-visible h3 {
+  -webkit-line-clamp: unset;
 }
 
 .article-summary {
@@ -558,6 +708,13 @@ onUnmounted(() => {
 .article-meta > span {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.article-meta .article-current-profile {
+  padding: 0 5px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 999px;
+  color: var(--home-ink);
 }
 
 .article-meta time {
@@ -588,6 +745,7 @@ onUnmounted(() => {
 .latest-more:active,
 .latest-article:active h3,
 .journey-link:active strong { color: var(--home-accent-soft); }
+.latest-article:focus-visible { border-color: var(--home-accent-focus); }
 
 .is-minimal .container {
   grid-template-columns: minmax(0, 440px);
@@ -707,6 +865,7 @@ onUnmounted(() => {
     color: var(--home-accent-soft);
   }
 
+  .latest-article:hover { border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
   .journey-link:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-2px); }
 
   .latest-more:hover {
@@ -767,6 +926,8 @@ onUnmounted(() => {
     display: contents;
   }
 
+  .home-skeleton { grid-template-columns: 1fr; }
+
   .latest-list {
     grid-template-columns: 1fr;
     gap: 0;
@@ -784,6 +945,7 @@ onUnmounted(() => {
 
   .home-latest { order: 3; }
   .m-timeline { order: 4; }
+  .home-tools { order: 5; }
   .home-journeys { order: 5; }
   .m-time { order: 6; }
   .m-device { order: 7; }
@@ -821,12 +983,16 @@ onUnmounted(() => {
   .toolbar-button:first-child .control-tooltip { left: 0; --tooltip-x: 0%; }
   .toolbar-button:last-child .control-tooltip { right: 0; left: auto; --tooltip-x: 0%; }
 
+  .journey-link { flex-wrap: wrap; }
+  .journey-access { white-space: normal; }
+
   .profile-option {
     padding: 5px 6px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .profile-next-enter-active,.profile-next-leave-active,.profile-previous-enter-active,.profile-previous-leave-active,.toolbar-button,.profile-option,.switch-indicator,.control-tooltip,.latest-article { transition: none; }
   .journey-link,.journey-link:hover { transform: none; transition: none; }
   .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,
