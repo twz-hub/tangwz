@@ -4109,6 +4109,325 @@ export function rankSpamDampenedHotMessages<T extends GuestbookMessageLike = Gue
   return adjusted.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
 }
 
+export type BreakoutTier = 'breakout' | 'accelerating' | 'steady'
 
+export interface BreakoutDetectionOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  recentWindowHours?: number
+  minEngagement?: number
+  limit?: number
+}
 
+export interface BreakoutGuestbookItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  engagementTotal: number
+  recentVelocity: number
+  baselineVelocity: number
+  breakoutRatio: number
+  momentumScore: number
+  tier: BreakoutTier
+  isBreakout: boolean
+}
 
+export function detectBreakoutGuestbookMessages<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: BreakoutDetectionOptions = {},
+): BreakoutGuestbookItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const recentWindowHours = Math.max(1, options.recentWindowHours ?? 12)
+  const minEngagement = Math.max(1, options.minEngagement ?? 2)
+  const hourMs = 3_600_000
+
+  const scored: Omit<BreakoutGuestbookItem<T>, 'rank'>[] = []
+
+  for (const message of messages) {
+    if (message.parent_id && message.parent_id > 0) continue
+
+    const reactionCount = countMessageReactions(options.reactions, message.id)
+    const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+    const engagementTotal = reactionCount * 2 + replyCount * 3
+    if (engagementTotal < minEngagement) continue
+
+    const ageHours = Math.max(1, (nowMs - message.created_at) / hourMs)
+    const effectiveRecentHours = Math.min(ageHours, recentWindowHours)
+    const recentVelocity = Math.round((engagementTotal / effectiveRecentHours) * 100) / 100
+    const baselineVelocity = Math.round((engagementTotal / Math.max(ageHours, recentWindowHours * 2)) * 100) / 100
+    const breakoutRatio = baselineVelocity > 0
+      ? Math.round((recentVelocity / baselineVelocity) * 100) / 100
+      : 1
+
+    const recencyBoost = ageHours <= recentWindowHours ? 1.5 : ageHours <= recentWindowHours * 3 ? 1.15 : 0.85
+    const momentumScore = Math.round(recentVelocity * breakoutRatio * recencyBoost * 10) / 10
+
+    const tier: BreakoutTier =
+      breakoutRatio >= 2 && recentVelocity >= 0.5
+        ? 'breakout'
+        : breakoutRatio >= 1.35 || recentVelocity >= 0.35
+          ? 'accelerating'
+          : 'steady'
+
+    scored.push({
+      message,
+      engagementTotal,
+      recentVelocity,
+      baselineVelocity,
+      breakoutRatio,
+      momentumScore,
+      tier,
+      isBreakout: tier === 'breakout',
+    })
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.momentumScore - a.momentumScore ||
+      b.breakoutRatio - a.breakoutRatio ||
+      b.engagementTotal - a.engagementTotal ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id,
+  )
+
+  return scored.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export interface CuratedDigestOptions {
+  reactions?: Record<string, Record<string, { count?: number; reacted?: boolean }>>
+  repliesByParent?: Map<number, readonly GuestbookMessageLike[]>
+  nowMs?: number
+  halfLifeHours?: number
+  maxPerAuthor?: number
+  minScore?: number
+  limit?: number
+}
+
+export interface CuratedGuestbookDigestItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  score: number
+  reactionCount: number
+  replyCount: number
+  ageHours: number
+  highlightReason: 'pinned' | 'high_engagement' | 'fresh_discussion'
+}
+
+export function buildCuratedGuestbookDigest<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: CuratedDigestOptions = {},
+): CuratedGuestbookDigestItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, options.halfLifeHours ?? 24)
+  const maxPerAuthor = Math.max(1, options.maxPerAuthor ?? 2)
+  const minScore = options.minScore ?? 0
+  const hourMs = 3_600_000
+
+  const candidates: Omit<CuratedGuestbookDigestItem<T>, 'rank'>[] = []
+
+  for (const message of messages) {
+    if (message.parent_id && message.parent_id > 0) continue
+
+    const reactionCount = countMessageReactions(
+      options.reactions as GuestbookReactionMap | undefined,
+      message.id,
+    )
+    const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+    const ageHours = Math.max(0, Math.round(((nowMs - message.created_at) / hourMs) * 10) / 10)
+    const decay = Math.pow(0.5, ageHours / halfLifeHours)
+    const isPinned = Boolean((message as { is_pinned?: boolean }).is_pinned)
+    const pinBonus = isPinned ? 6 : 0
+    const contentBonus = Math.min(3, Math.floor((message.content?.trim().length ?? 0) / 40))
+    const rawEngagement = reactionCount * 2 + replyCount * 3 + pinBonus + contentBonus
+    const score = Math.round(rawEngagement * decay * 100) / 100
+
+    if (score < minScore) continue
+
+    const highlightReason: CuratedGuestbookDigestItem<T>['highlightReason'] = isPinned
+      ? 'pinned'
+      : replyCount >= 2 || reactionCount >= 4
+        ? 'high_engagement'
+        : 'fresh_discussion'
+
+    candidates.push({
+      message,
+      score,
+      reactionCount,
+      replyCount,
+      ageHours,
+      highlightReason,
+    })
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.replyCount - a.replyCount ||
+      b.reactionCount - a.reactionCount ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id,
+  )
+
+  const selected: CuratedGuestbookDigestItem<T>[] = []
+  const authorCounts = new Map<string, number>()
+
+  for (const item of candidates) {
+    if (selected.length >= limit) break
+    const authorKey = (item.message.nickname || 'anonymous').trim().toLowerCase()
+    const count = authorCounts.get(authorKey) ?? 0
+    if (count >= maxPerAuthor) continue
+    authorCounts.set(authorKey, count + 1)
+    selected.push({ ...item, rank: selected.length + 1 })
+  }
+
+  return selected
+}
+
+export interface AuthorRisingStarItem {
+  nickname: string
+  recentMessages: number
+  recentReactions: number
+  historicalMessages: number
+  risingScore: number
+  growthRatio: number
+  tier: 'breakout' | 'rising' | 'steady'
+}
+
+export function scoreAuthorRisingStars(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  options: {
+    nowMs?: number
+    recentDays?: number
+    minMessages?: number
+    limit?: number
+  } = {},
+): AuthorRisingStarItem[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const recentDays = Math.max(1, Math.floor(options.recentDays ?? 14))
+  const minMessages = Math.max(1, Math.floor(options.minMessages ?? 1))
+  const cutoffMs = nowMs - recentDays * DAY_MS
+
+  const byAuthor = new Map<
+    string,
+    { recentMessages: number; recentReactions: number; historicalMessages: number; historicalReactions: number }
+  >()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const rx = countMessageReactions(reactions, msg.id)
+    const isRecent = msg.created_at >= cutoffMs
+    const cur = byAuthor.get(nick) ?? {
+      recentMessages: 0,
+      recentReactions: 0,
+      historicalMessages: 0,
+      historicalReactions: 0,
+    }
+    if (isRecent) {
+      cur.recentMessages += 1
+      cur.recentReactions += rx
+    } else {
+      cur.historicalMessages += 1
+      cur.historicalReactions += rx
+    }
+    byAuthor.set(nick, cur)
+  }
+
+  const results: AuthorRisingStarItem[] = []
+  for (const [nickname, stats] of byAuthor.entries()) {
+    const totalMsgs = stats.recentMessages + stats.historicalMessages
+    if (totalMsgs < minMessages || stats.recentMessages === 0) continue
+
+    const recentEngagement = stats.recentMessages * 5 + stats.recentReactions * 8
+    const historicalEngagement = stats.historicalMessages * 5 + stats.historicalReactions * 8
+    const growthRatio =
+      historicalEngagement > 0
+        ? Math.round((recentEngagement / historicalEngagement) * 100) / 100
+        : recentEngagement > 0
+          ? 2
+          : 0
+
+    const risingScore = Math.round(recentEngagement * (1 + Math.min(2, growthRatio) * 0.5))
+    const tier: AuthorRisingStarItem['tier'] =
+      growthRatio >= 1.5 && risingScore >= 20 ? 'breakout' : risingScore >= 12 ? 'rising' : 'steady'
+
+    results.push({
+      nickname,
+      recentMessages: stats.recentMessages,
+      recentReactions: stats.recentReactions,
+      historicalMessages: stats.historicalMessages,
+      risingScore,
+      growthRatio,
+      tier,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.risingScore - a.risingScore || b.recentReactions - a.recentReactions || b.recentMessages - a.recentMessages)
+    .slice(0, limit)
+}
+
+export interface DecayLeaderboardItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  rank: number
+  message: T
+  rawEngagement: number
+  decayFactor: number
+  decayedScore: number
+  ageHours: number
+  reactionCount: number
+  replyCount: number
+}
+
+export function computeEngagementDecayLeaderboard<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: {
+    reactions?: ReactionSummaryLike
+    repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+    nowMs?: number
+    halfLifeHours?: number
+    limit?: number
+  } = {},
+): DecayLeaderboardItem<T>[] {
+  const limit = options.limit ?? 10
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, options.halfLifeHours ?? 48)
+  const hourMs = 3_600_000
+
+  const items: Omit<DecayLeaderboardItem<T>, 'rank'>[] = []
+
+  for (const message of messages) {
+    if (message.parent_id && message.parent_id > 0) continue
+    const reactionCount = countMessageReactions(options.reactions, message.id)
+    const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+    const rawEngagement = reactionCount * 3 + replyCount * 4 + 1
+    const ageHours = Math.max(0, Math.round(((nowMs - message.created_at) / hourMs) * 10) / 10)
+    const decayFactor = Math.round(Math.pow(0.5, ageHours / halfLifeHours) * 1000) / 1000
+    const decayedScore = Math.round(rawEngagement * decayFactor * 100) / 100
+
+    items.push({
+      message,
+      rawEngagement,
+      decayFactor,
+      decayedScore,
+      ageHours,
+      reactionCount,
+      replyCount,
+    })
+  }
+
+  return items
+    .sort((a, b) => b.decayedScore - a.decayedScore || b.rawEngagement - a.rawEngagement || b.message.id - a.message.id)
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}

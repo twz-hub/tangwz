@@ -4,16 +4,21 @@ import { filterYearbookCandidates, matchesYearbookQuery } from '../src/lib/yearb
 import {
   buildYearbookFacetSummary,
   buildYearbookSearchTimeline,
+  clusterYearbookResultsBySimilarity,
+  completeYearbookQueryPrefix,
   computeYearbookCoverageMetrics,
   diversifyYearbookResults,
   filterYearbookByDateWindow,
+  filterYearbookByMultiFacet,
   filterYearbookByStructuredQuery,
+  groupSearchResultsByRelevanceTier,
   groupYearbookItemsByField,
   highlightYearbookSnippet,
   parseStructuredYearbookQuery,
   scoreYearbookRelevanceExplain,
   searchYearbookWeighted,
   suggestRelatedYearbookTags,
+  suggestYearbookDidYouMean,
   suggestYearbookQueries,
 } from '../src/lib/yearbook-search.ts'
 
@@ -298,4 +303,95 @@ test('computeYearbookCoverageMetrics computes metadata completeness and average 
   assert.equal(empty.totalItems, 0)
   assert.equal(empty.withDatePct, 0)
   assert.equal(empty.averageTagsPerItem, 0)
+})
+
+test('filterYearbookByMultiFacet filters by years, tags (any/all), authors, sources, and dateWindow', () => {
+  const byAllTags = filterYearbookByMultiFacet(sampleItems, {
+    years: ['2026'],
+    tags: ['旅行', '海边'],
+    tagMatchMode: 'all',
+    authors: ['tangwz'],
+  })
+  assert.deepEqual(byAllTags.map((i) => i.key), ['diary:1'])
+
+  const byAnyTag = filterYearbookByMultiFacet(sampleItems, {
+    tags: ['美食', '不存在'],
+    tagMatchMode: 'any',
+    sources: ['动态'],
+  })
+  assert.deepEqual(byAnyTag.map((i) => i.key), ['moment:2'])
+
+  const byWindow = filterYearbookByMultiFacet(sampleItems, {
+    dateWindow: { start: '2026-10-01', end: '2026-12-31' },
+  })
+  assert.deepEqual(byWindow.map((i) => i.key), ['moment:2'])
+})
+
+test('groupSearchResultsByRelevanceTier groups weighted results into high, medium, and low tiers', () => {
+  const weighted = [
+    { item: sampleItems[0], score: 12, matchedFields: ['title', 'tags'] },
+    { item: sampleItems[1], score: 5, matchedFields: ['tags'] },
+    { item: sampleItems[1], score: 1.5, matchedFields: ['content'] },
+  ]
+  const grouped = groupSearchResultsByRelevanceTier(weighted)
+  assert.equal(grouped.length, 3)
+  assert.equal(grouped[0].tier, 'high')
+  assert.equal(grouped[0].count, 1)
+  assert.equal(grouped[1].tier, 'medium')
+  assert.equal(grouped[1].count, 1)
+  assert.equal(grouped[2].tier, 'low')
+  assert.equal(grouped[2].count, 1)
+})
+
+test('suggestYearbookDidYouMean suggests closest corpus terms for typos', () => {
+  const typo = suggestYearbookDidYouMean(sampleItems, 'Tangwx 海边')
+  assert.equal(typo.suggestedQuery, 'Tangwz 海边')
+  assert.equal(typo.replacements.length, 1)
+  assert.equal(typo.replacements[0].original, 'Tangwx')
+  assert.equal(typo.replacements[0].suggestion, 'Tangwz')
+  assert.equal(typo.replacements[0].distance, 1)
+
+  const exact = suggestYearbookDidYouMean(sampleItems, '青岛')
+  assert.equal(exact.suggestedQuery, null)
+  assert.deepEqual(exact.replacements, [])
+
+  const empty = suggestYearbookDidYouMean(sampleItems, '   ')
+  assert.equal(empty.suggestedQuery, null)
+})
+
+test('clusterYearbookResultsBySimilarity groups near-duplicate items and keeps distinct ones separate', () => {
+  const duplicateLike = {
+    key: 'moment:1b',
+    title: '海边日落',
+    excerpt: '青岛看海',
+    content: '傍晚的风',
+    date: '2026-08-14',
+    author: 'Lixq',
+    location: '青岛',
+    tags: ['旅行', '海边'],
+    sourceLabel: '动态',
+  }
+  const clusters = clusterYearbookResultsBySimilarity([sampleItems[0], duplicateLike, sampleItems[1]], {
+    threshold: 0.6,
+  })
+  assert.equal(clusters.length, 2)
+  assert.equal(clusters[0].primary.key, 'diary:1')
+  assert.deepEqual(clusters[0].related.map((r) => r.key), ['moment:1b'])
+  assert.equal(clusters[1].primary.key, 'moment:2')
+  assert.deepEqual(clusters[1].related, [])
+})
+
+test('completeYearbookQueryPrefix completes plain and operator-prefixed queries from corpus', () => {
+  const plain = completeYearbookQueryPrefix(sampleItems, '海')
+  assert.ok(plain.some((c) => c.value === '海边' && c.kind === 'tag' && c.completedQuery === '海边'))
+  assert.ok(plain.some((c) => c.value === '海边日落' && c.kind === 'title'))
+
+  const byTagOp = completeYearbookQueryPrefix(sampleItems, '2026 tag:旅')
+  assert.equal(byTagOp.length, 1)
+  assert.equal(byTagOp[0].value, '旅行')
+  assert.equal(byTagOp[0].kind, 'tag')
+  assert.equal(byTagOp[0].completedQuery, '2026 tag:旅行')
+
+  const empty = completeYearbookQueryPrefix(sampleItems, '   ')
+  assert.deepEqual(empty, [])
 })

@@ -21,14 +21,17 @@ import {
   buildHubTrendMomentum,
   computeCrossCardTrendDelta,
   computeHubMilestones,
+  computeHubQuickActionBadges,
   computeSiteVitalityIndex,
   countHubThresholdSummary,
   evaluateHubCardHealth,
   evaluateHubCardThresholds,
   evaluateHubDataFreshness,
+  evaluateHubFreshness,
   exportHubDataJson,
   filterAndSortHubCards,
   filterHubCardsByQuickMode,
+  formatAccessibleCardSummary,
   getHubQuickFilterLabel,
   HUB_DEFAULT_CARD_ORDER,
   HUB_LAYOUT_PRESETS,
@@ -48,11 +51,6 @@ import {
   type HubQuickFilterMode,
   type HubViewMode,
 } from '@/lib/hubDataCards'
-import {
-  computeHubQuickActionBadges,
-  evaluateHubFreshness,
-  formatAccessibleCardSummary,
-} from '@/lib/hub-components-v6'
 import { safeStorage } from '@/utils'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
@@ -79,6 +77,11 @@ const copiedMd = ref(false)
 const copiedJson = ref(false)
 const lastSyncedAtMs = ref<number | null>(null)
 const dataFreshness = computed(() => evaluateHubDataFreshness(lastSyncedAtMs.value))
+const lastSyncedTimeLabel = computed(() => {
+  if (!lastSyncedAtMs.value) return '--:--'
+  const d = new Date(lastSyncedAtMs.value)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
 
 const categories: Array<{ id: HubCardCategory; label: string }> = [
   { id: 'all', label: '全部' },
@@ -156,6 +159,7 @@ async function loadSnapshot() {
   }
   const nextReport = buildHubDataSummary(rawData.value)
   safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
+  lastSyncedAtMs.value = Date.now()
   loading.value = false
 }
 
@@ -329,8 +333,17 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
         </span>
+        <span v-if="healthOverview.attentionCount > 0" class="hub-health-pill" data-attention="true">
+          需关注 {{ healthOverview.attentionCount }}
+        </span>
         <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
           {{ freshnessOverview.label }}
+        </span>
+        <span v-if="lastSyncedTimeLabel" class="hub-health-pill" title="最近一次数据同步时间">
+          同步于 {{ lastSyncedTimeLabel }}
+        </span>
+        <span v-if="pinnedIds.length > 0" class="hub-health-pill" title="当前已置顶卡片数量">
+          置顶 {{ pinnedIds.length }}
         </span>
         <span
           v-if="thresholdSummary.goalMetCount > 0"
@@ -365,9 +378,9 @@ async function copyPulseJson() {
         <span
           class="hub-freshness-pill"
           :data-freshness="dataFreshness.level"
-          :title="`上次同步：${dataFreshness.ageLabel}`"
+          :title="`上次同步：${dataFreshness.ageLabel} (${lastSyncedTimeLabel})`"
         >
-          {{ dataFreshness.statusLabel }}
+          {{ dataFreshness.statusLabel }} · {{ lastSyncedTimeLabel }}
         </span>
         <button
           v-if="topActionPrompt"
@@ -393,6 +406,15 @@ async function copyPulseJson() {
             {{ cat.label }}
           </button>
         </div>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          :disabled="loading"
+          title="重新拉取最新数据"
+          @click="loadSnapshot"
+        >
+          {{ loading ? '刷新中…' : '刷新数据' }}
+        </button>
         <button
           type="button"
           class="glass-chip hub-refresh-btn"

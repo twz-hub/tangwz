@@ -338,6 +338,22 @@ const paymentMethodsSummary = computed(() => summarizePaymentMethods(items.value
 const optimizationSuggestions = computed(() =>
   generateBudgetOptimizationSuggestions(items.value, targetBudget.value, peopleCount.value, categoryCaps),
 )
+const budgetHealthSummary = computed(() => {
+  const days = Math.max(1, tripDays.value || 1)
+  const people = Math.max(1, peopleCount.value || 1)
+  const dailyPerPerson = totalActual.value / days / people
+  const pct = budgetUsagePct.value
+  const statusLabel = isOverBudget.value ? '超支预警' : pct >= 85 ? '接近上限' : '预算健康'
+  const topCat = categoryBreakdown.value.length
+    ? [...categoryBreakdown.value].sort((a, b) => b.value - a.value)[0]
+    : null
+  return {
+    dailyPerPerson,
+    pct,
+    statusLabel,
+    topCategory: topCat ? `${topCat.category} (${topCat.pct}%)` : '暂无支出',
+  }
+})
 
 async function copyCsvBill(): Promise<void> {
   const csv = exportBudgetCsvReport(items.value, authorNames.value)
@@ -351,6 +367,36 @@ async function copyCsvBill(): Promise<void> {
     copyFeedback.value = '复制失败'
   }
 }
+
+const hasActiveFilters = computed(
+  () => filterCategory.value !== 'all' || filterPayer.value !== 'all' || filterStatus.value !== 'all',
+)
+
+function resetFilters(): void {
+  filterCategory.value = 'all'
+  filterPayer.value = 'all'
+  filterStatus.value = 'all'
+}
+
+function getItemOverrunCny(item: BudgetItem): number {
+  const est = getItemEstimatedCny(item)
+  const act = getItemActualCny(item)
+  if (act > 0 && est > 0 && act > est) {
+    return Math.round((act - est) * 100) / 100
+  }
+  return 0
+}
+
+const perPersonDailyAllowance = computed(() => {
+  const days = Math.max(1, Math.floor(tripDays.value || 1))
+  const people = Math.max(1, Math.floor(peopleCount.value || 1))
+  return Math.round((toAmount(targetBudget.value) / days / people) * 100) / 100
+})
+
+const topSpendingCategory = computed(() => {
+  const list = categoryBreakdown.value
+  return list.length ? list[0] : null
+})
 
 const filteredItems = computed(() => {
   return items.value.filter((it) => {
@@ -488,12 +534,22 @@ const v7Summary = computed(() => v8Summary.value.v7)
           <span>{{ isOverBudget ? '已超支' : '预算结余' }}</span>
           <strong>¥{{ formatMoney(Math.abs(budgetDiff)) }}</strong>
         </div>
+        <div class="travel-budget-stat glass-chip">
+          <span>人均日均预算 ({{ peopleCount }}人·{{ tripDays }}天)</span>
+          <strong>
+            ¥{{ formatMoney(perPersonDailyAllowance) }}
+            <small>· 剩余日均 ¥{{ formatMoney(remainingSafeSpend.safeDailySpendCny) }}</small>
+          </strong>
+        </div>
       </div>
 
       <div v-if="targetBudget > 0" class="travel-budget-meter" aria-label="预算使用进度">
         <div class="travel-budget-meter-head">
           <span>
             预算使用率 ({{ totalActual > 0 ? '按实际' : '按预估' }}) · 已付 ¥{{ formatMoney(summary.paidTotal) }} / 待付 ¥{{ formatMoney(summary.unpaidTotal) }}
+          </span>
+          <span v-if="topSpendingCategory" class="travel-budget-top-cat-pill">
+            最高支出：{{ topSpendingCategory.category }} ¥{{ formatMoney(topSpendingCategory.value) }} ({{ topSpendingCategory.pct }}%)
           </span>
           <span>{{ budgetUsagePct }}%</span>
         </div>
@@ -546,6 +602,11 @@ const v7Summary = computed(() => v8Summary.value.v7)
       </div>
 
       <!-- 分类占比条（在所有或概览下展示） -->
+      <div v-if="items.length" class="travel-budget-health-strip" aria-label="预算健康度概览">
+        <span>状态：<strong>{{ budgetHealthSummary.statusLabel }}</strong> ({{ budgetHealthSummary.pct }}%)</span>
+        <span>人均日均：<strong>¥{{ formatMoney(budgetHealthSummary.dailyPerPerson) }}</strong></span>
+        <span>最大支出：<strong>{{ budgetHealthSummary.topCategory }}</strong></span>
+      </div>
       <div v-if="items.length" class="travel-budget-bars">
         <div
           v-for="row in categoryBreakdown"
@@ -670,6 +731,14 @@ const v7Summary = computed(() => v8Summary.value.v7)
             <option value="over">仅看超支项</option>
           </select>
           <span class="travel-budget-filter-count">显示 {{ filteredItems.length }} / {{ items.length }} 笔</span>
+          <button
+            v-if="hasActiveFilters"
+            type="button"
+            class="travel-link travel-budget-filter-reset"
+            @click="resetFilters"
+          >
+            重置筛选
+          </button>
         </div>
 
         <p v-if="!items.length" class="travel-state">
@@ -692,6 +761,9 @@ const v7Summary = computed(() => v8Summary.value.v7)
               <span class="travel-chip">{{ item.category }}</span>
               <span v-if="item.dayIndex && item.dayIndex > 0" class="travel-budget-day-tag">Day {{ item.dayIndex }}</span>
               <strong>{{ item.name }}</strong>
+              <span v-if="getItemOverrunCny(item) > 0" class="travel-budget-overrun-badge">
+                超支 +¥{{ formatMoney(getItemOverrunCny(item)) }}
+              </span>
               <small>
                 {{ item.payer === 'lixq' ? authorNames[1] : authorNames[0] }}垫付 · {{ formatItemSplitLabel(item) }}
               </small>
@@ -1024,6 +1096,19 @@ const v7Summary = computed(() => v8Summary.value.v7)
   border: 1px solid rgba(251, 113, 133, 0.35);
 }
 
+.travel-budget-health-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: var(--ink-muted, #cbd5e1);
+}
+
 .travel-budget-subtabs {
   display: flex;
   flex-wrap: wrap;
@@ -1245,5 +1330,28 @@ const v7Summary = computed(() => v8Summary.value.v7)
   background: rgba(15, 23, 42, 0.45);
   color: #fff;
   font-size: 12px;
+}
+
+.travel-budget-top-cat-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(139, 224, 196, 0.12);
+  border: 1px solid rgba(139, 224, 196, 0.28);
+  color: #b9e8d6;
+}
+
+.travel-budget-overrun-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(248, 113, 113, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+.travel-budget-filter-reset {
+  font-size: 12px;
+  margin-left: auto;
 }
 </style>

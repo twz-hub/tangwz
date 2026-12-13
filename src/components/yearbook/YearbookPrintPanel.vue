@@ -362,6 +362,25 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       </div>
     </div>
 
+    <div class="ybp-status-strip glass-chip" role="status" aria-label="当前排版与装帧摘要">
+      <span>{{ config.paperSize }} · {{ config.orientation === 'landscape' ? '横向' : '纵向' }}</span>
+      <span>边距：{{ config.marginPreset }}</span>
+      <span>{{ COLOR_MODES.find((c) => c.key === config.colorMode)?.label || config.colorMode }} · {{ config.columnLayout === 'two-column' ? '双栏' : '单栏' }}</span>
+      <span>{{ config.includeCover ? '含封面' : '无封面' }} · {{ config.includeToc ? '含目录' : '无目录' }}</span>
+      <span>装订：{{ config.bindingStyle }}</span>
+      <span>字号：{{ config.fontScale }}</span>
+      <span :class="layoutValidation.valid ? 'is-ok' : 'is-warn'">
+        {{ layoutValidation.valid ? '版式校验通过' : '需调整版式' }}
+      </span>
+      <button
+        type="button"
+        class="ybp-chip"
+        @click="config = { ...DEFAULT_YEARBOOK_PRINT_CONFIG }; selectedThemeId = 'classic-warm'"
+      >
+        恢复默认
+      </button>
+    </div>
+
     <!-- 版式参数网格 -->
     <div class="ybp-controls">
       <label class="ybp-field">
@@ -864,5 +883,23 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 .ybp-chip.is-primary {
   background: linear-gradient(120deg, rgba(99, 102, 241, 0.38), rgba(236, 72, 153, 0.38));
   border-color: rgba(236, 72, 153, 0.52);
+}
+.ybp-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+.ybp-status-strip .is-ok {
+  color: #86efac;
+  font-weight: 600;
+}
+.ybp-status-strip .is-warn {
+  color: #fde68a;
+  font-weight: 600;
 }
 </style>

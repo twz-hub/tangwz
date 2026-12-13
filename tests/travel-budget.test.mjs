@@ -2,11 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   analyzeTravelBudgetHealth,
+  computeBudgetBurnRunway,
   computeBudgetVarianceSummary,
   computeMultiCurrencyReimbursement,
+  evaluateBudgetSplitCaps,
   forecastCategoryVariance,
   normalizeBudgetItemToCny,
   optimizeSplitSettlement,
+  simulateExchangeRateShock,
+  computePerPersonDailyBurn,
+  analyzeCategoryVarianceDrift,
 } from '../src/lib/travel-budget.ts'
 
 const CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
@@ -307,4 +312,115 @@ test('computeMultiCurrencyReimbursement groups by currency and computes CNY net 
   assert.equal(result.byCurrency[0].netTransferOriginal, 60)
   assert.equal(result.totalCnySettlement.totalCny, 1000)
   assert.deepEqual(result.totalCnySettlement.transfers, [{ from: 'Tangwz', to: 'Lixq', amountCny: 270 }])
+})
+
+test('simulateExchangeRateShock scales foreign currencies and leaves CNY unchanged', () => {
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 500, actual: 500, shared: true, currency: 'CNY' },
+    { id: '2', name: '拉面', category: '餐饮', estimated: 2000, actual: 2000, shared: true, currency: 'JPY' },
+    { id: '3', name: '门票', category: '门票', estimated: 100, actual: 100, shared: true, currency: 'USD' },
+  ]
+  const shock = simulateExchangeRateShock(items, 10, { JPY: 0.05, USD: 7 })
+  // Baseline: 500 (CNY) + 100 (JPY) + 700 (USD) = 1300
+  // Shocked (+10% FX): 500 + 110 + 770 = 1380 (+80)
+  assert.equal(shock.baselineTotalCny, 1300)
+  assert.equal(shock.shockedTotalCny, 1380)
+  assert.equal(shock.deltaCny, 80)
+  assert.equal(shock.deltaPct, 6.15)
+  assert.equal(shock.byCurrency[0].currency, 'USD')
+  assert.equal(shock.byCurrency[0].deltaCny, 70)
+  const cnyRow = shock.byCurrency.find((r) => r.currency === 'CNY')
+  assert.equal(cnyRow.deltaCny, 0)
+})
+
+test('evaluateBudgetSplitCaps computes category cap levels and per-traveler shares', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1200, shared: true, payer: 'tangwz', splitMode: 'aa' },
+    { id: '2', name: '酒店', category: '住宿', estimated: 800, actual: 850, shared: true, payer: 'lixq', splitMode: 'custom', tangwzRatio: 60 },
+    { id: '3', name: '门票', category: '门票', estimated: 100, actual: 100, shared: false, payer: 'lixq', splitMode: 'payer_only' },
+  ]
+  const evalResult = evaluateBudgetSplitCaps(items, { 交通: 1000, 住宿: 1000, 门票: 500 }, 80)
+  assert.equal(evalResult.exceededCount, 1)
+  assert.equal(evalResult.warningCount, 1)
+  assert.equal(evalResult.totalCapCny, 2500)
+  assert.equal(evalResult.totalCappedSpendCny, 2150)
+
+  assert.equal(evalResult.alerts[0].category, '交通')
+  assert.equal(evalResult.alerts[0].level, 'exceeded')
+  assert.equal(evalResult.alerts[0].tangwzShareCny, 600)
+  assert.equal(evalResult.alerts[0].lixqShareCny, 600)
+
+  assert.equal(evalResult.alerts[1].category, '住宿')
+  assert.equal(evalResult.alerts[1].level, 'warning')
+  assert.equal(evalResult.alerts[1].tangwzShareCny, 510)
+  assert.equal(evalResult.alerts[1].lixqShareCny, 340)
+
+  assert.equal(evalResult.alerts[2].category, '门票')
+  assert.equal(evalResult.alerts[2].level, 'ok')
+  assert.equal(evalResult.alerts[2].tangwzShareCny, 0)
+  assert.equal(evalResult.alerts[2].lixqShareCny, 100)
+})
+
+test('computeBudgetBurnRunway projects daily burn rate, runway days, and status', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1000, shared: true },
+    { id: '2', name: '餐饮', category: '餐饮', estimated: 500, actual: 500, shared: true },
+  ]
+  // 1500 spent in 3 days => 500/day; 5 total days => 2 remaining days => projected 2500
+  const onTrack = computeBudgetBurnRunway(items, 3000, 3, 5)
+  assert.equal(onTrack.spentCny, 1500)
+  assert.equal(onTrack.dailyBurnRateCny, 500)
+  assert.equal(onTrack.remainingDays, 2)
+  assert.equal(onTrack.projectedTotalCny, 2500)
+  assert.equal(onTrack.runwayDays, 3)
+  assert.equal(onTrack.status, 'on_track')
+
+  // Tight: budget 2600, projected 2500 > 2600 * 0.9 (2340)
+  const tight = computeBudgetBurnRunway(items, 2600, 3, 5)
+  assert.equal(tight.status, 'tight')
+
+  // Overrun: budget 2000, projected 2500 > 2000 * 1.05
+  const overrun = computeBudgetBurnRunway(items, 2000, 3, 5)
+  assert.equal(overrun.status, 'overrun')
+})
+
+test('computePerPersonDailyBurn computes per-person daily averages, zero-spend days, and unassigned items', () => {
+  const empty = computePerPersonDailyBurn([], 0, 0)
+  assert.equal(empty.tripDays, 1)
+  assert.equal(empty.peopleCount, 1)
+  assert.equal(empty.totalActiveCny, 0)
+  assert.equal(empty.zeroSpendDays, 1)
+
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 400, actual: 400, shared: true, dayIndex: 0 },
+    { id: '2', name: '晚餐', category: '餐饮', estimated: 200, actual: 200, shared: true, dayIndex: 1 },
+    { id: '3', name: '伴手礼', category: '购物', estimated: 100, actual: 100, shared: false, splitMode: 'payer_only', dayIndex: 3 },
+  ]
+  const res = computePerPersonDailyBurn(items, 3, 2)
+  assert.equal(res.totalActiveCny, 700)
+  assert.equal(res.unassignedCny, 400)
+  // Per-person: 400/2 + 200/2 + 100 = 400
+  assert.equal(res.perPersonTotalCny, 400)
+  assert.equal(res.perPersonDailyAvgCny, 133.33)
+  assert.equal(res.zeroSpendDays, 1) // Day 2 has 0
+  assert.equal(res.days[0].totalCny, 200)
+  assert.equal(res.days[1].isZeroSpendDay, true)
+  assert.equal(res.days[2].perPersonCny, 50)
+})
+
+test('analyzeCategoryVarianceDrift identifies overrun, savings, and unspent categories', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1300, shared: true },
+    { id: '2', name: '酒店', category: '住宿', estimated: 800, actual: 600, shared: true },
+    { id: '3', name: '门票', category: '门票', estimated: 300, actual: 0, shared: true },
+  ]
+  const drift = analyzeCategoryVarianceDrift(items)
+  assert.equal(drift.totalEstimatedCny, 2100)
+  assert.equal(drift.totalActualCny, 1900)
+  assert.equal(drift.totalDriftCny, -200)
+  assert.equal(drift.highestOverrunCategory, '交通')
+  assert.equal(drift.highestSavingsCategory, '住宿')
+
+  const ticketRow = drift.categories.find((c) => c.category === '门票')
+  assert.equal(ticketRow.direction, 'unspent')
 })

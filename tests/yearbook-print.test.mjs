@@ -256,3 +256,103 @@ test('buildYearbookPrintCssVariables emits deterministic CSS variables and :root
   assert.match(css.cssText, /:root \{/)
   assert.match(css.cssText, /--yb-page-size: B5 landscape;/)
 })
+
+test('buildYearbookPaperLayoutPreset computes physical dimensions, margins, and char capacity', () => {
+  const a4Portrait = lib.buildYearbookPaperLayoutPreset({
+    paperSize: 'A4',
+    orientation: 'portrait',
+    marginPreset: 'normal',
+    fontScale: 'md',
+    columnLayout: 'single',
+  })
+  assert.equal(a4Portrait.pageWidthMm, 210)
+  assert.equal(a4Portrait.pageHeightMm, 297)
+  assert.equal(a4Portrait.marginsMm.top, 18)
+  assert.ok(a4Portrait.printableWidthMm > 150)
+  assert.ok(a4Portrait.recommendedMaxCharsPerPage >= 180)
+
+  const a5Landscape = lib.buildYearbookPaperLayoutPreset({
+    paperSize: 'A5',
+    orientation: 'landscape',
+    marginPreset: 'wide',
+  })
+  assert.equal(a5Landscape.pageWidthMm, 210)
+  assert.equal(a5Landscape.pageHeightMm, 148)
+  assert.equal(a5Landscape.marginsMm.top, 24)
+})
+
+test('planYearbookChapterPagination groups chapters and inserts blank verso pages for recto start', () => {
+  const empty = lib.planYearbookChapterPagination([])
+  assert.equal(empty.totalPages, 0)
+  assert.deepEqual(empty.chapters, [])
+
+  const multiChapterRecords = [
+    { ...sampleRecords[0], date: '2025-05-01' },
+    { ...sampleRecords[1], date: '2026-08-12' },
+    { ...sampleRecords[0], id: 'rec-undated', date: '' },
+  ]
+  const plan = lib.planYearbookChapterPagination(multiChapterRecords, {
+    paperSize: 'A4',
+  }, {
+    groupBy: 'year',
+    forceRectoChapterStart: true,
+  })
+  assert.equal(plan.chapters.length, 3)
+  assert.equal(plan.chapters[0].chapterKey, '2025')
+  assert.equal(plan.chapters[0].startPage, 1)
+  assert.equal(plan.chapters[1].startPage % 2, 1)
+  assert.equal(plan.chapters[2].chapterKey, '未归档')
+  assert.equal(plan.totalPages, plan.totalContentPages + plan.totalBlankPages)
+  assert.equal(plan.duplexSheets, Math.ceil(plan.totalPages / 2))
+})
+
+test('validateYearbookPrintReadiness reports errors on empty records and warnings on missing metadata', () => {
+  const emptyReport = lib.validateYearbookPrintReadiness([])
+  assert.equal(emptyReport.ready, false)
+  assert.ok(emptyReport.errors.length > 0)
+
+  const incompleteRecords = [
+    { ...sampleRecords[0], date: '', title: '' },
+    sampleRecords[1],
+  ]
+  const warnReport = lib.validateYearbookPrintReadiness(incompleteRecords, {
+    bindingStyle: 'saddle-stitch',
+  })
+  assert.equal(warnReport.ready, true)
+  assert.equal(warnReport.warnings.length, 2)
+  assert.match(warnReport.summary, /印前检查通过/)
+})
+
+test('buildYearbookDuplexImpositionOrder computes saddle-stitch sheets and blank fillers', () => {
+  const empty = lib.buildYearbookDuplexImpositionOrder(0)
+  assert.equal(empty.sheetCount, 0)
+  assert.equal(empty.paddedPages, 0)
+
+  const plan = lib.buildYearbookDuplexImpositionOrder(6, { signatureSize: 8 })
+  assert.equal(plan.totalPages, 6)
+  assert.equal(plan.paddedPages, 8)
+  assert.equal(plan.blankPagesAdded, 2)
+  assert.equal(plan.sheetCount, 2)
+  assert.deepEqual(plan.sheets[0].front, [null, 1])
+  assert.deepEqual(plan.sheets[0].back, [2, null])
+  assert.deepEqual(plan.sheets[1].front, [6, 3])
+  assert.deepEqual(plan.sheets[1].back, [4, 5])
+})
+
+test('estimateYearbookPrintResourceBudget estimates ink, sheets, duration, and duplex mode', () => {
+  const inkSaving = lib.estimateYearbookPrintResourceBudget(sampleRecords, {
+    colorMode: 'ink-saving',
+    orientation: 'portrait',
+    photoLayout: 'grid-2',
+  })
+  const warmSingle = lib.estimateYearbookPrintResourceBudget(sampleRecords, {
+    colorMode: 'warm',
+    orientation: 'landscape',
+    photoLayout: 'single-large',
+  })
+  assert.ok(inkSaving.totalPages > 0)
+  assert.equal(inkSaving.duplexSheetCount, Math.ceil(inkSaving.totalPages / 2))
+  assert.equal(inkSaving.recommendedDuplexMode, 'long-edge')
+  assert.equal(warmSingle.recommendedDuplexMode, 'short-edge')
+  assert.ok(warmSingle.estimatedInkMl >= inkSaving.estimatedInkMl)
+})

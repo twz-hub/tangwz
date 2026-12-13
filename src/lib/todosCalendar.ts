@@ -2384,5 +2384,228 @@ export function findFreeTimeSlotsForDay(
   }
 }
 
+// --- Todos 日历十三期：连续打卡与多日空闲窗口 (Round 3) ---
+
+export type CalendarBalanceTier = 'balanced' | 'skewed' | 'overloaded'
+
+export interface CalendarStreakAndBalanceReport {
+  activeDaysCount: number
+  longestStreakDays: number
+  currentStreakDays: number
+  weekdayPending: number
+  weekendPending: number
+  balanceScore: number
+  balanceTier: CalendarBalanceTier
+}
+
+/**
+ * 十三期新增：综合检测当月连续完成/打卡天数与工作日/周末负荷均衡度评分（0-100）。
+ */
+export function evaluateCalendarStreakAndBalance(
+  monthModel: CalendarMonthModel,
+): CalendarStreakAndBalanceReport {
+  const streakSummary = computeCalendarStreakSummary(monthModel)
+  const balance = computeMonthlyWorkloadBalance(monthModel)
+
+  let activeDaysCount = 0
+  let totalMonthDays = 0
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    totalMonthDays += 1
+    if (cell.doneCount > 0 || cell.habitCheckins.length > 0) {
+      activeDaysCount += 1
+    }
+  }
+
+  const totalPending = balance.weekdayPending + balance.weekendPending
+  const weekendRatio = totalPending > 0 ? balance.weekendPending / totalPending : 0
+  const overloadRatio =
+    totalMonthDays > 0 ? balance.heavyOrOverloadDays / totalMonthDays : 0
+
+  const penalty = Math.round(weekendRatio * 35 + overloadRatio * 65)
+  const balanceScore = Math.max(0, Math.min(100, 100 - penalty))
+
+  let balanceTier: CalendarBalanceTier = 'balanced'
+  if (balanceScore < 55) balanceTier = 'overloaded'
+  else if (balanceScore < 80) balanceTier = 'skewed'
+
+  return {
+    activeDaysCount,
+    longestStreakDays: streakSummary.longestActiveStreak,
+    currentStreakDays: streakSummary.currentActiveStreak,
+    weekdayPending: balance.weekdayPending,
+    weekendPending: balance.weekendPending,
+    balanceScore,
+    balanceTier,
+  }
+}
+
+export interface MultiDayFreeWindowDay {
+  dateKey: string
+  freeSlotCount: number
+  occupiedCount: number
+  freeSlots: DayFreeTimeSlot[]
+}
+
+export interface MultiDayFreeWindowsResult {
+  fromDateKey: string
+  windowDays: number
+  totalFreeSlots: number
+  bestDateKey: string | null
+  days: MultiDayFreeWindowDay[]
+}
+
+/**
+ * 十三期新增：跨多日窗口扫描空闲时间段，汇总每日可用时段并推荐最宽松日期。
+ */
+export function findMultiDayFreeWindows(
+  monthModel: CalendarMonthModel,
+  options: {
+    fromDateKey?: string
+    days?: number
+    startHour?: number
+    endHour?: number
+    slotMinutes?: number
+  } = {},
+): MultiDayFreeWindowsResult {
+  const windowDays = Math.max(1, Math.min(14, Math.floor(options.days ?? 7)))
+  const monthCells = monthModel.cells.filter((c) => c.inCurrentMonth)
+  const fromDateKey = options.fromDateKey ?? monthCells[0]?.dateKey ?? ''
+
+  const targetCells = monthCells
+    .filter((c) => !fromDateKey || c.dateKey >= fromDateKey)
+    .slice(0, windowDays)
+
+  const days: MultiDayFreeWindowDay[] = []
+  let totalFreeSlots = 0
+  let bestDateKey: string | null = null
+  let bestCount = -1
+
+  for (const cell of targetCells) {
+    const dayResult = findFreeTimeSlotsForDay(cell, {
+      startHour: options.startHour,
+      endHour: options.endHour,
+      slotMinutes: options.slotMinutes,
+    })
+    totalFreeSlots += dayResult.freeSlots.length
+    if (dayResult.freeSlots.length > bestCount) {
+      bestCount = dayResult.freeSlots.length
+      bestDateKey = cell.dateKey
+    }
+    days.push({
+      dateKey: cell.dateKey,
+      freeSlotCount: dayResult.freeSlots.length,
+      occupiedCount: dayResult.occupiedTimes.length,
+      freeSlots: dayResult.freeSlots,
+    })
+  }
+
+  return {
+    fromDateKey,
+    windowDays,
+    totalFreeSlots,
+    bestDateKey,
+    days,
+  }
+}
+
+export interface AgendaRangeSummary {
+  startDateKey: string
+  endDateKey: string
+  dayCount: number
+  totalItems: number
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  habitCheckinTotal: number
+  busiestDateKey: string | null
+}
+
+/**
+ * 汇总指定闭区间 [startDateKey, endDateKey] 内的待办与习惯打卡统计。
+ */
+export function computeAgendaRangeSummary(
+  monthModel: CalendarMonthModel,
+  startDateKey: string,
+  endDateKey: string,
+): AgendaRangeSummary {
+  const [fromKey, toKey] =
+    startDateKey <= endDateKey ? [startDateKey, endDateKey] : [endDateKey, startDateKey]
+
+  const matched = monthModel.cells.filter(
+    (c) => c.dateKey >= fromKey && c.dateKey <= toKey,
+  )
+
+  let totalItems = 0
+  let pendingCount = 0
+  let doneCount = 0
+  let overdueCount = 0
+  let habitCheckinTotal = 0
+  let busiestDateKey: string | null = null
+  let busiestCount = 0
+
+  for (const cell of matched) {
+    totalItems += cell.items.length
+    pendingCount += cell.pendingCount
+    doneCount += cell.doneCount
+    overdueCount += cell.overdueCount
+    habitCheckinTotal += cell.habitCheckins.length
+    if (cell.items.length > busiestCount) {
+      busiestCount = cell.items.length
+      busiestDateKey = cell.dateKey
+    }
+  }
+
+  return {
+    startDateKey: fromKey,
+    endDateKey: toKey,
+    dayCount: matched.length,
+    totalItems,
+    pendingCount,
+    doneCount,
+    overdueCount,
+    habitCheckinTotal,
+    busiestDateKey,
+  }
+}
+
+export interface AuthorOverlapDay {
+  dateKey: string
+  tangwzCount: number
+  lixqCount: number
+  totalCount: number
+}
+
+/**
+ * 查找当月内两位作者均有排期事项的重叠日期，按总事项数降序排列。
+ */
+export function findAuthorOverlapDays(
+  monthModel: CalendarMonthModel,
+): AuthorOverlapDay[] {
+  const overlaps: AuthorOverlapDay[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth || cell.items.length < 2) continue
+    let tangwzCount = 0
+    let lixqCount = 0
+    for (const item of cell.items) {
+      if (item.author === 'lixq') lixqCount += 1
+      else tangwzCount += 1
+    }
+    if (tangwzCount > 0 && lixqCount > 0) {
+      overlaps.push({
+        dateKey: cell.dateKey,
+        tangwzCount,
+        lixqCount,
+        totalCount: tangwzCount + lixqCount,
+      })
+    }
+  }
+
+  overlaps.sort((a, b) => b.totalCount - a.totalCount || a.dateKey.localeCompare(b.dateKey))
+  return overlaps
+}
+
+
 
 

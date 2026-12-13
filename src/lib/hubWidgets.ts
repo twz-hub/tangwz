@@ -1207,6 +1207,362 @@ export function buildHubFocusStreakSummary(
   }
 }
 
+export type HubViewportSize = 'mobile' | 'tablet' | 'desktop'
+
+export interface HubContextualWidget {
+  id: string
+  title: string
+  priority?: HubBadgePriority
+  pinned?: boolean
+  hidden?: boolean
+  minViewport?: HubViewportSize
+  preferredPeriods?: readonly HubDayPeriod[]
+  compactAllowed?: boolean
+}
+
+export interface HubContextualWidgetResult {
+  visible: HubContextualWidget[]
+  hiddenIds: string[]
+  boostedIds: string[]
+}
+
+const VIEWPORT_RANK: Record<HubViewportSize, number> = {
+  mobile: 0,
+  tablet: 1,
+  desktop: 2,
+}
+
+export function filterVisibleHubWidgetsByContext(
+  widgets: readonly HubContextualWidget[],
+  context: {
+    viewport: HubViewportSize
+    dayPeriod?: HubDayPeriod
+    compactMode?: boolean
+    maxWidgets?: number
+  },
+): HubContextualWidgetResult {
+  const currentRank = VIEWPORT_RANK[context.viewport] ?? 2
+  const hiddenIds: string[] = []
+  const boostedIds: string[] = []
+  const candidates: Array<{ widget: HubContextualWidget; score: number }> = []
+
+  for (const w of widgets) {
+    const minRank = w.minViewport ? VIEWPORT_RANK[w.minViewport] : 0
+    if (w.hidden || currentRank < minRank || (context.compactMode && w.compactAllowed === false)) {
+      hiddenIds.push(w.id)
+      continue
+    }
+
+    const basePriority = w.priority ?? 'medium'
+    let score = basePriority === 'high' ? 30 : basePriority === 'medium' ? 20 : 10
+    if (w.pinned) score += 100
+    if (context.dayPeriod && w.preferredPeriods?.includes(context.dayPeriod)) {
+      score += 15
+      boostedIds.push(w.id)
+    }
+    candidates.push({ widget: w, score })
+  }
+
+  candidates.sort((a, b) => b.score - a.score)
+  const limit =
+    typeof context.maxWidgets === 'number' && Number.isFinite(context.maxWidgets) && context.maxWidgets > 0
+      ? Math.floor(context.maxWidgets)
+      : candidates.length
+
+  const visible = candidates.slice(0, limit).map((c) => c.widget)
+  for (const overflow of candidates.slice(limit)) {
+    hiddenIds.push(overflow.widget.id)
+  }
+
+  return { visible, hiddenIds, boostedIds }
+}
+
+export interface HubSlotWidget {
+  id: string
+  colSpan?: number
+}
+
+export interface HubPackedSlotRow {
+  rowIndex: number
+  items: Array<{ id: string; colSpan: number; startCol: number }>
+  usedCols: number
+  remainingCols: number
+}
+
+export interface HubSlotPackingPlan {
+  maxColumns: number
+  rows: HubPackedSlotRow[]
+  totalRows: number
+  utilizationPct: number
+}
+
+export function packHubWidgetSlots(
+  widgets: readonly HubSlotWidget[],
+  maxColumns = 3,
+): HubSlotPackingPlan {
+  const cols = Math.max(1, Math.min(6, Math.floor(maxColumns)))
+  const rows: HubPackedSlotRow[] = []
+  let currentItems: Array<{ id: string; colSpan: number; startCol: number }> = []
+  let usedCols = 0
+
+  const flushRow = () => {
+    if (currentItems.length === 0) return
+    rows.push({
+      rowIndex: rows.length,
+      items: currentItems,
+      usedCols,
+      remainingCols: cols - usedCols,
+    })
+    currentItems = []
+    usedCols = 0
+  }
+
+  for (const w of widgets) {
+    const span = Math.max(1, Math.min(cols, Math.round(w.colSpan ?? 1)))
+    if (usedCols + span > cols) {
+      flushRow()
+    }
+    currentItems.push({ id: w.id, colSpan: span, startCol: usedCols })
+    usedCols += span
+  }
+  flushRow()
+
+  const totalCapacity = rows.length * cols
+  const totalUsed = rows.reduce((sum, r) => sum + r.usedCols, 0)
+  const utilizationPct = totalCapacity > 0 ? Math.round((totalUsed / totalCapacity) * 100) : 0
+
+  return {
+    maxColumns: cols,
+    rows,
+    totalRows: rows.length,
+    utilizationPct,
+  }
+}
+
+export function formatHubCompactDigest(params: {
+  daily: HubDailyState
+  countdown: HubCountdownSummary
+  sync: HubCoupleSyncSummary
+}): string {
+  const { daily, countdown, sync } = params
+  const moodOpt = HUB_MOOD_OPTIONS.find((m) => m.key === daily.mood) ?? HUB_MOOD_OPTIONS[1]!
+  const syncLabel =
+    sync.status === 'both-fresh'
+      ? '双人已同步'
+      : sync.status === 'one-sided'
+        ? '单方待回应'
+        : sync.status === 'stale'
+          ? '双人同步待更新'
+          : '暂无胶囊'
+  const memoPart = daily.memo ? `「${daily.memo}」` : '无便签'
+  return `${daily.date} · ${moodOpt.icon}${moodOpt.label}(${memoPart}) · 专注${daily.focusSessions}次/${daily.focusMinutes}m · 相伴第${countdown.daysTogether}天 · ${syncLabel}`
+}
+
+export interface HubWidgetDwellEvent {
+  widgetId: string
+  dwellMs: number
+  interactions?: number
+  completed?: boolean
+}
+
+export interface HubWidgetEngagementItem {
+  widgetId: string
+  totalDwellMs: number
+  sessions: number
+  avgDwellMs: number
+  totalInteractions: number
+  completionRatePct: number
+}
+
+export interface HubWidgetEngagementSummary {
+  items: HubWidgetEngagementItem[]
+  totalDwellMs: number
+  topWidgetId: string | null
+  engagedWidgetCount: number
+}
+
+export function summarizeHubWidgetEngagement(
+  events: readonly HubWidgetDwellEvent[],
+): HubWidgetEngagementSummary {
+  const buckets = new Map<
+    string,
+    { totalDwellMs: number; sessions: number; totalInteractions: number; completedCount: number }
+  >()
+
+  for (const ev of events) {
+    const id = ev.widgetId?.trim()
+    if (!id || !Number.isFinite(ev.dwellMs) || ev.dwellMs <= 0) continue
+    const interactions =
+      typeof ev.interactions === 'number' && Number.isFinite(ev.interactions) && ev.interactions > 0
+        ? Math.floor(ev.interactions)
+        : 0
+    const prev = buckets.get(id) ?? {
+      totalDwellMs: 0,
+      sessions: 0,
+      totalInteractions: 0,
+      completedCount: 0,
+    }
+    prev.totalDwellMs += Math.round(ev.dwellMs)
+    prev.sessions += 1
+    prev.totalInteractions += interactions
+    if (ev.completed) prev.completedCount += 1
+    buckets.set(id, prev)
+  }
+
+  const items: HubWidgetEngagementItem[] = Array.from(buckets.entries())
+    .map(([widgetId, b]) => ({
+      widgetId,
+      totalDwellMs: b.totalDwellMs,
+      sessions: b.sessions,
+      avgDwellMs: Math.round(b.totalDwellMs / b.sessions),
+      totalInteractions: b.totalInteractions,
+      completionRatePct: Math.round((b.completedCount / b.sessions) * 100),
+    }))
+    .sort((a, b) => b.totalDwellMs - a.totalDwellMs || a.widgetId.localeCompare(b.widgetId))
+
+  const totalDwellMs = items.reduce((sum, item) => sum + item.totalDwellMs, 0)
+
+  return {
+    items,
+    totalDwellMs,
+    topWidgetId: items[0]?.widgetId ?? null,
+    engagedWidgetCount: items.length,
+  }
+}
+
+export interface HubPriorityWidgetInput {
+  id: string
+  basePriority?: 'high' | 'medium' | 'low'
+  unreadCount?: number
+  pinned?: boolean
+  preferredPeriods?: readonly HubDayPeriod[]
+  muted?: boolean
+}
+
+export interface HubRankedWidget {
+  id: string
+  score: number
+  reasons: string[]
+}
+
+export interface HubWidgetPriorityRanking {
+  ranked: HubRankedWidget[]
+  topWidgetId: string | null
+  unreadTotal: number
+}
+
+export function rankHubWidgetsByPriority(
+  widgets: readonly HubPriorityWidgetInput[],
+  context: {
+    dayPeriod: HubDayPeriod
+    boostUnread?: boolean
+  },
+): HubWidgetPriorityRanking {
+  const boostUnread = context.boostUnread !== false
+  let unreadTotal = 0
+
+  const ranked: HubRankedWidget[] = widgets.map((w) => {
+    const unread =
+      typeof w.unreadCount === 'number' && Number.isFinite(w.unreadCount) && w.unreadCount > 0
+        ? Math.floor(w.unreadCount)
+        : 0
+    unreadTotal += unread
+
+    if (w.muted) {
+      return { id: w.id, score: -1, reasons: ['muted'] }
+    }
+
+    const reasons: string[] = []
+    const base = w.basePriority ?? 'medium'
+    let score = base === 'high' ? 30 : base === 'medium' ? 20 : 10
+    reasons.push(`base:${base}`)
+
+    if (w.pinned) {
+      score += 100
+      reasons.push('pinned')
+    }
+    if (w.preferredPeriods?.includes(context.dayPeriod)) {
+      score += 15
+      reasons.push(`period:${context.dayPeriod}`)
+    }
+    if (boostUnread && unread > 0) {
+      score += Math.min(25, unread * 5)
+      reasons.push(`unread:${unread}`)
+    }
+
+    return { id: w.id, score, reasons }
+  })
+
+  ranked.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+
+  return {
+    ranked,
+    topWidgetId: ranked[0]?.id ?? null,
+    unreadTotal,
+  }
+}
+
+export interface HubWidgetLayoutDiff {
+  addedIds: string[]
+  removedIds: string[]
+  movedIds: string[]
+  resizedIds: string[]
+  unchangedIds: string[]
+  isValid: boolean
+  issues: string[]
+}
+
+export function diffHubWidgetLayoutSnapshots(
+  previous: readonly HubSlotWidget[],
+  next: readonly HubSlotWidget[],
+): HubWidgetLayoutDiff {
+  const issues: string[] = []
+  const seenNext = new Set<string>()
+  for (const w of next) {
+    if (!w.id.trim()) {
+      issues.push('empty-widget-id')
+    } else if (seenNext.has(w.id)) {
+      issues.push(`duplicate-widget-id:${w.id}`)
+    }
+    seenNext.add(w.id)
+    if (w.colSpan !== undefined && (!Number.isFinite(w.colSpan) || w.colSpan <= 0)) {
+      issues.push(`invalid-colSpan:${w.id}`)
+    }
+  }
+
+  const prevMap = new Map(previous.map((w, idx) => [w.id, { span: w.colSpan ?? 1, idx }]))
+  const nextMap = new Map(next.map((w, idx) => [w.id, { span: w.colSpan ?? 1, idx }]))
+
+  const addedIds = next.filter((w) => !prevMap.has(w.id)).map((w) => w.id)
+  const removedIds = previous.filter((w) => !nextMap.has(w.id)).map((w) => w.id)
+
+  const commonPrevOrder = previous.filter((w) => nextMap.has(w.id)).map((w) => w.id)
+  const commonNextOrder = next.filter((w) => prevMap.has(w.id)).map((w) => w.id)
+
+  const movedIds: string[] = []
+  const resizedIds: string[] = []
+  const unchangedIds: string[] = []
+
+  for (let i = 0; i < commonNextOrder.length; i++) {
+    const id = commonNextOrder[i]!
+    const moved = commonPrevOrder[i] !== id
+    const resized = prevMap.get(id)!.span !== nextMap.get(id)!.span
+    if (moved) movedIds.push(id)
+    if (resized) resizedIds.push(id)
+    if (!moved && !resized) unchangedIds.push(id)
+  }
+
+  return {
+    addedIds,
+    removedIds,
+    movedIds,
+    resizedIds,
+    unchangedIds,
+    isValid: issues.length === 0,
+    issues,
+  }
+}
+
 
 
 

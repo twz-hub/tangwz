@@ -16,6 +16,10 @@ import {
   buildStickerUsageTimeline,
   detectStickerEchoChamber,
   rankStickerCombosForThread,
+  rankStickersByRecencyAndFrequency,
+  computeStickerPackAvailability,
+  summarizeStickerUsageByHour,
+  filterMessagesByStickerCategory,
 } from '../src/lib/guestbook-stickers.ts'
 
 test('parseGuestbookStickers splits text and sticker tokens', () => {
@@ -251,4 +255,68 @@ test('rankStickerCombosForThread ranks recurring multi-sticker combos', () => {
   assert.deepEqual(combos[0].tokens, ['[抱抱]', '[比心]'])
   assert.equal(combos[0].count, 2)
   assert.equal(combos[1].count, 1)
+})
+
+test('rankStickersByRecencyAndFrequency weights recent stickers higher than stale ones', () => {
+  const now = 1_700_000_000_000
+  const halfLifeMs = 1_000_000
+  const ranked = rankStickersByRecencyAndFrequency(
+    [
+      { content: '[抱抱] [抱抱]', createdAt: now - 10 * halfLifeMs },
+      { content: '[比心]', createdAt: now - 1_000 },
+    ],
+    { nowMs: now, halfLifeMs, topN: 3 },
+  )
+  assert.equal(ranked.length, 2)
+  assert.equal(ranked[0].token, '[比心]')
+  assert.ok(ranked[0].score > ranked[1].score)
+})
+
+test('computeStickerPackAvailability reports unlocked, missing, and readiness percentage', () => {
+  const availability = computeStickerPackAvailability(['[抱抱]', '[比心]', '[贴贴]'])
+  assert.equal(availability.length, 4)
+  const warm = availability.find((p) => p.id === 'warm-trio')
+  assert.equal(warm?.isReady, true)
+  assert.equal(warm?.readinessPct, 100)
+  assert.deepEqual(warm?.missingTokens, [])
+
+  const celebrate = availability.find((p) => p.id === 'celebrate-cheers')
+  assert.equal(celebrate?.isReady, false)
+  assert.equal(celebrate?.readinessPct, 0)
+  assert.equal(celebrate?.missingTokens.length, 3)
+})
+
+test('summarizeStickerUsageByHour aggregates 24h buckets and finds peak hour', () => {
+  const t1 = new Date(2026, 0, 1, 9, 15, 0).getTime()
+  const t2 = new Date(2026, 0, 1, 9, 45, 0).getTime()
+  const t3 = new Date(2026, 0, 1, 21, 10, 0).getTime()
+  const summary = summarizeStickerUsageByHour([
+    { content: '[抱抱] [比心]', createdAt: t1 },
+    { content: '[贴贴]', createdAt: t2 },
+    { content: '[晚安]', createdAt: t3 },
+    { content: 'no sticker', createdAt: t3 },
+    { content: '[抱抱]', createdAt: Number.NaN },
+  ])
+  assert.equal(summary.totalStickers, 4)
+  assert.equal(summary.peakHour, 9)
+  assert.equal(summary.peakCount, 3)
+  assert.equal(summary.activeHours, 2)
+  assert.equal(summary.hourlyCounts[9], 3)
+  assert.equal(summary.hourlyCounts[21], 1)
+})
+
+test('filterMessagesByStickerCategory filters messages by sticker category', () => {
+  const msgs = [
+    { id: 1, content: '早安 [抱抱]' },
+    { id: 2, content: '祝贺 [干杯] [撒花]' },
+    { id: 3, content: '纯文本' },
+  ]
+  const warm = filterMessagesByStickerCategory(msgs, 'warm')
+  assert.equal(warm.length, 1)
+  assert.equal(warm[0].message.id, 1)
+  assert.deepEqual(warm[0].matchedTokens, ['[抱抱]'])
+
+  const celebrate = filterMessagesByStickerCategory(msgs, 'celebrate')
+  assert.equal(celebrate.length, 1)
+  assert.deepEqual(celebrate[0].matchedTokens, ['[干杯]', '[撒花]'])
 })

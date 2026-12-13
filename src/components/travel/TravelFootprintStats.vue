@@ -3,21 +3,15 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import type { PlaceSummary, Trip } from '@/lib/couple-travel'
 import {
   buildTravelFootprintStats,
+  buildTravelFootprintV5Insights,
+  buildTravelFootprintV6Insights,
+  buildTravelFootprintV7Insights,
   formatFootprintReportText,
+  formatFootprintV5Summary,
+  formatFootprintV6Digest,
+  formatFootprintV7Digest,
   type FootprintAuthorFilter,
 } from '@/lib/travel-footprint-stats'
-import {
-  buildTravelFootprintV5Insights,
-  formatFootprintV5Summary,
-} from '@/lib/travel-footprint-v5'
-import {
-  buildTravelFootprintV6Insights,
-  formatFootprintV6Digest,
-} from '@/lib/travel-footprint-v6'
-import {
-  buildTravelFootprintV7Insights,
-  formatFootprintV7Digest,
-} from '@/lib/travel-footprint-v7'
 
 const props = withDefaults(
   defineProps<{
@@ -124,6 +118,23 @@ function handleCityClick(city: string): void {
   emit('filter-city', next)
 }
 
+const rhythmSummary = computed(() => {
+  const totalTrips = stats.value.totalTrips
+  const completed = stats.value.completedTrips
+  const planned = Math.max(0, totalTrips - completed)
+  const citiesCount = stats.value.topCities.length
+  const tTrips = stats.value.authorBreakdown.tangwz.trips
+  const lTrips = stats.value.authorBreakdown.lixq.trips
+  const balancedRatio =
+    totalTrips > 0 ? Math.round((Math.min(tTrips, lTrips) / Math.max(1, totalTrips)) * 200) : 0
+  return {
+    planned,
+    citiesCount,
+    completionRate: completionRate.value,
+    balancedRatio: Math.min(100, balancedRatio),
+  }
+})
+
 function resetFilters(): void {
   selectedYear.value = 'all'
   selectedAuthor.value = 'all'
@@ -185,6 +196,15 @@ onBeforeUnmount(() => {
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
           </span>
+          <button
+            v-if="activeCity && activeCity !== 'all'"
+            type="button"
+            class="tfs-filter-badge tfs-filter-badge-btn"
+            :title="`清除城市筛选：${activeCity}`"
+            @click="emit('filter-city', 'all')"
+          >
+            {{ activeCity }} ×
+          </button>
         </div>
         <p class="tfs-subtitle">
           聚合行程天数、四季节律、城市频次与双人足迹里程碑
@@ -306,6 +326,9 @@ onBeforeUnmount(() => {
           <p class="tfs-kpi-meta">
             已完成 {{ stats.completedTrips }} · 规划中 {{ stats.planningTrips }}（{{ completionRate }}%）
           </p>
+          <div class="tfs-kpi-progress" aria-hidden="true">
+            <div class="tfs-kpi-progress-fill" :style="{ width: `${completionRate}%` }" />
+          </div>
         </article>
 
         <article class="tfs-kpi-card glass-chip">
@@ -351,6 +374,10 @@ onBeforeUnmount(() => {
         <section class="tfs-subcard glass-chip" aria-label="年度旅行趋势">
           <div class="tfs-subhead">
             <h4>年度旅行趋势</h4>
+            <div class="tfs-legend" aria-hidden="true">
+              <span class="tfs-legend-item"><i class="tfs-legend-dot is-trip" />行程</span>
+              <span class="tfs-legend-item"><i class="tfs-legend-dot is-place" />足迹</span>
+            </div>
             <span class="tfs-submeta">点击年份可快速筛选</span>
           </div>
           <div v-if="stats.yearlyTrend.length === 0" class="tfs-mini-empty">
@@ -560,7 +587,7 @@ onBeforeUnmount(() => {
         <section class="tfs-panel tfs-v5-panel" aria-label="旅行节奏与记忆密度">
           <div class="tfs-panel-head">
             <h4 class="tfs-panel-title">旅行节奏与记忆密度</h4>
-            <span class="tfs-panel-hint">{{ v5Insights.explorationTier }}</span>
+            <span class="tfs-panel-hint">{{ v5Insights.explorationTier }} · 共 {{ trips.length }} 次行程</span>
           </div>
           <div class="tfs-v5-grid">
             <div class="tfs-v5-item">
@@ -633,6 +660,33 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </section>
+
+        <section class="tfs-panel tfs-v5-panel" aria-label="出行节奏与同行分布">
+          <div class="tfs-panel-head">
+            <h4 class="tfs-panel-title">出行节奏与同行分布</h4>
+            <span class="tfs-panel-hint">
+              {{ rhythmSummary.citiesCount > 0 ? `覆盖 ${rhythmSummary.citiesCount} 座热门城市` : '暂无城市分布' }}
+            </span>
+          </div>
+          <div class="tfs-v5-grid">
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">行程完成率</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.completionRate }}%</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">待出发计划</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.planned }} 次</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">双人均衡度</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.balancedRatio }}%</strong>
+            </div>
+            <div class="tfs-v5-item">
+              <span class="tfs-v5-label">活跃城市数</span>
+              <strong class="tfs-v5-val">{{ rhythmSummary.citiesCount }} 座</strong>
+            </div>
+          </div>
+        </section>
       </div>
     </template>
   </section>
@@ -692,6 +746,60 @@ onBeforeUnmount(() => {
   background: rgba(129, 140, 248, 0.2);
   border: 1px solid rgba(129, 140, 248, 0.45);
   color: var(--accent-soft);
+}
+
+.tfs-filter-badge-btn {
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.tfs-filter-badge-btn:hover {
+  background: rgba(244, 114, 182, 0.24);
+  border-color: rgba(244, 114, 182, 0.55);
+}
+
+.tfs-kpi-progress {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tfs-kpi-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.85), rgba(244, 114, 182, 0.85));
+  transition: width 0.28s ease;
+}
+
+.tfs-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+.tfs-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tfs-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.tfs-legend-dot.is-trip {
+  background: rgba(129, 140, 248, 0.9);
+}
+
+.tfs-legend-dot.is-place {
+  background: rgba(244, 114, 182, 0.9);
 }
 
 .tfs-subtitle {

@@ -3450,3 +3450,396 @@ export function computeMultiYearTrendTrajectory(
     summary,
   }
 }
+
+export interface SourceDistributionItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  countDelta: number
+}
+
+export interface SourceDistributionComparison {
+  items: SourceDistributionItem[]
+  totalA: number
+  totalB: number
+  dominantSourceA: YearbookCompareSource | null
+  dominantSourceB: YearbookCompareSource | null
+  dominantShifted: boolean
+  diversityScoreA: number
+  diversityScoreB: number
+  divergenceScore: number
+  summary: string
+}
+
+function calcNormalizedEntropy(counts: readonly number[], total: number): number {
+  if (total <= 0 || counts.length <= 1) return 0
+  let entropy = 0
+  for (const c of counts) {
+    if (c <= 0) continue
+    const p = c / total
+    entropy -= p * Math.log2(p)
+  }
+  const maxEntropy = Math.log2(counts.length)
+  if (maxEntropy <= 0) return 0
+  return Math.round((entropy / maxEntropy) * 100)
+}
+
+export function compareSourceDistribution(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): SourceDistributionComparison {
+  const countsA: Record<YearbookCompareSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+  const countsB: Record<YearbookCompareSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+
+  let totalA = 0
+  for (const item of itemsA) {
+    if (item.source in countsA) {
+      countsA[item.source] += 1
+      totalA += 1
+    }
+  }
+
+  let totalB = 0
+  for (const item of itemsB) {
+    if (item.source in countsB) {
+      countsB[item.source] += 1
+      totalB += 1
+    }
+  }
+
+  let dominantSourceA: YearbookCompareSource | null = null
+  let bestA = 0
+  let dominantSourceB: YearbookCompareSource | null = null
+  let bestB = 0
+  let tvdSum = 0
+
+  const items: SourceDistributionItem[] = SOURCES.map((source) => {
+    const countA = countsA[source]
+    const countB = countsB[source]
+    if (countA > bestA) {
+      bestA = countA
+      dominantSourceA = source
+    }
+    if (countB > bestB) {
+      bestB = countB
+      dominantSourceB = source
+    }
+    const pA = totalA > 0 ? countA / totalA : 0
+    const pB = totalB > 0 ? countB / totalB : 0
+    tvdSum += Math.abs(pA - pB)
+
+    const shareA = Math.round(pA * 1000) / 10
+    const shareB = Math.round(pB * 1000) / 10
+    const shareDelta = Math.round((shareA - shareB) * 10) / 10
+
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA,
+      countB,
+      shareA,
+      shareB,
+      shareDelta,
+      countDelta: countA - countB,
+    }
+  })
+
+  const diversityScoreA = calcNormalizedEntropy(
+    SOURCES.map((s) => countsA[s]),
+    totalA,
+  )
+  const diversityScoreB = calcNormalizedEntropy(
+    SOURCES.map((s) => countsB[s]),
+    totalB,
+  )
+  const divergenceScore = totalA > 0 && totalB > 0 ? Math.round((tvdSum / 2) * 100) : 0
+  const dominantShifted =
+    dominantSourceA !== null && dominantSourceB !== null && dominantSourceA !== dominantSourceB
+
+  let summary: string
+  if (totalA === 0 && totalB === 0) {
+    summary = '两年均暂无可统计的来源分布记录'
+  } else if (dominantShifted && dominantSourceA && dominantSourceB) {
+    summary = `主导记录方式从「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceB]}」转向「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}」，分布差异度 ${divergenceScore}%`
+  } else if (dominantSourceA) {
+    summary = `两年均以「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}」为主，分布差异度 ${divergenceScore}%`
+  } else {
+    summary = `来源分布差异度 ${divergenceScore}%`
+  }
+
+  return {
+    items,
+    totalA,
+    totalB,
+    dominantSourceA,
+    dominantSourceB,
+    dominantShifted,
+    diversityScoreA,
+    diversityScoreB,
+    divergenceScore,
+    summary,
+  }
+}
+
+export interface CategoryYoYItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  growthPct: number | null
+  photosA: number
+  photosB: number
+  photosDelta: number
+}
+
+export interface CategoryYoYComparisonResult {
+  items: CategoryYoYItem[]
+  fastestGrowingSource: YearbookCompareSource | null
+  largestDeclineSource: YearbookCompareSource | null
+  summary: string
+}
+
+export function compareCategoryYoYGrowth(
+  itemsA: readonly { source: YearbookCompareSource; photoCount?: number }[],
+  itemsB: readonly { source: YearbookCompareSource; photoCount?: number }[],
+): CategoryYoYComparisonResult {
+  const countsA: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const countsB: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const photosA: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const photosB: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+
+  for (const item of itemsA) {
+    if (item.source in countsA) {
+      countsA[item.source] += 1
+      photosA[item.source] += Math.max(0, item.photoCount || 0)
+    }
+  }
+  for (const item of itemsB) {
+    if (item.source in countsB) {
+      countsB[item.source] += 1
+      photosB[item.source] += Math.max(0, item.photoCount || 0)
+    }
+  }
+
+  let fastestGrowingSource: YearbookCompareSource | null = null
+  let bestDelta = 0
+  let largestDeclineSource: YearbookCompareSource | null = null
+  let worstDelta = 0
+
+  const items: CategoryYoYItem[] = SOURCES.map((source) => {
+    const cA = countsA[source]
+    const cB = countsB[source]
+    const delta = cA - cB
+    const growthPct = cB > 0 ? Math.round((delta / cB) * 1000) / 10 : cA > 0 ? null : 0
+
+    if (delta > bestDelta) {
+      bestDelta = delta
+      fastestGrowingSource = source
+    }
+    if (delta < worstDelta) {
+      worstDelta = delta
+      largestDeclineSource = source
+    }
+
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA: cA,
+      countB: cB,
+      delta,
+      growthPct,
+      photosA: photosA[source],
+      photosB: photosB[source],
+      photosDelta: photosA[source] - photosB[source],
+    }
+  })
+
+  let summary: string
+  if (fastestGrowingSource && largestDeclineSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[fastestGrowingSource]}」增长最多（+${bestDelta}），「${YEARBOOK_COMPARE_SOURCE_LABELS[largestDeclineSource]}」减少最多（${worstDelta}）`
+  } else if (fastestGrowingSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[fastestGrowingSource]}」增长最多（+${bestDelta}）`
+  } else if (largestDeclineSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[largestDeclineSource]}」减少最多（${worstDelta}）`
+  } else {
+    summary = '各分类记录数量与上年持平'
+  }
+
+  return {
+    items,
+    fastestGrowingSource,
+    largestDeclineSource,
+    summary,
+  }
+}
+
+export interface MonthlyConsistencyResult {
+  activeMonths: number
+  longestStreakMonths: number
+  longestGapMonths: number
+  coefficientOfVariation: number
+  consistencyScore: number
+  verdict: 'steady' | 'seasonal' | 'bursty' | 'empty'
+}
+
+export function computeMonthlyConsistencyScore(
+  items: readonly YearbookComparableItem[],
+  year?: number,
+): MonthlyConsistencyResult {
+  const counts = new Array<number>(12).fill(0)
+  let total = 0
+
+  for (const item of items) {
+    const month = year !== undefined ? parseEntryMonth(item.date, year) : parseAnyMonth(item.date)
+    if (month === null) continue
+    counts[month - 1]! += 1
+    total += 1
+  }
+
+  if (total === 0) {
+    return {
+      activeMonths: 0,
+      longestStreakMonths: 0,
+      longestGapMonths: 12,
+      coefficientOfVariation: 0,
+      consistencyScore: 0,
+      verdict: 'empty',
+    }
+  }
+
+  let activeMonths = 0
+  let longestStreakMonths = 0
+  let currentStreak = 0
+  let longestGapMonths = 0
+  let currentGap = 0
+
+  for (let i = 0; i < 12; i++) {
+    if (counts[i]! > 0) {
+      activeMonths += 1
+      currentStreak += 1
+      if (currentStreak > longestStreakMonths) longestStreakMonths = currentStreak
+      currentGap = 0
+    } else {
+      currentGap += 1
+      if (currentGap > longestGapMonths) longestGapMonths = currentGap
+      currentStreak = 0
+    }
+  }
+
+  const mean = total / 12
+  const variance = counts.reduce((acc, c) => acc + Math.pow(c - mean, 2), 0) / 12
+  const stdDev = Math.sqrt(variance)
+  const cv = mean > 0 ? Math.round((stdDev / mean) * 100) / 100 : 0
+
+  // Score combines active month coverage (60%) and evenness (40%)
+  const coveragePart = (activeMonths / 12) * 60
+  const evennessPart = Math.max(0, 1 - Math.min(2, cv) / 2) * 40
+  const consistencyScore = Math.round(coveragePart + evennessPart)
+
+  const verdict: MonthlyConsistencyResult['verdict'] =
+    consistencyScore >= 70 ? 'steady' : consistencyScore >= 40 ? 'seasonal' : 'bursty'
+
+  return {
+    activeMonths,
+    longestStreakMonths,
+    longestGapMonths,
+    coefficientOfVariation: cv,
+    consistencyScore,
+    verdict,
+  }
+}
+
+export interface MilestoneVelocityComparison {
+  yearA: number
+  yearB: number
+  cumulativeEntriesA: [number, number, number, number]
+  cumulativeEntriesB: [number, number, number, number]
+  cumulativePhotosA: [number, number, number, number]
+  cumulativePhotosB: [number, number, number, number]
+  leadQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null
+  entryVelocityDeltaPct: number
+  photoVelocityDeltaPct: number
+}
+
+export function compareMilestoneVelocity(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+  yearA: number,
+  yearB: number,
+): MilestoneVelocityComparison {
+  const qEntriesA = [0, 0, 0, 0]
+  const qEntriesB = [0, 0, 0, 0]
+  const qPhotosA = [0, 0, 0, 0]
+  const qPhotosB = [0, 0, 0, 0]
+
+  for (const item of itemsA) {
+    const m = parseEntryMonth(item.date, yearA) ?? parseAnyMonth(item.date)
+    if (m === null) continue
+    const qIdx = Math.floor((m - 1) / 3)
+    qEntriesA[qIdx]! += 1
+    qPhotosA[qIdx]! += Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+  }
+
+  for (const item of itemsB) {
+    const m = parseEntryMonth(item.date, yearB) ?? parseAnyMonth(item.date)
+    if (m === null) continue
+    const qIdx = Math.floor((m - 1) / 3)
+    qEntriesB[qIdx]! += 1
+    qPhotosB[qIdx]! += Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+  }
+
+  const cumEntriesA: [number, number, number, number] = [0, 0, 0, 0]
+  const cumEntriesB: [number, number, number, number] = [0, 0, 0, 0]
+  const cumPhotosA: [number, number, number, number] = [0, 0, 0, 0]
+  const cumPhotosB: [number, number, number, number] = [0, 0, 0, 0]
+
+  const quarterLabels: Array<'Q1' | 'Q2' | 'Q3' | 'Q4'> = ['Q1', 'Q2', 'Q3', 'Q4']
+  let leadQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null = null
+
+  for (let i = 0; i < 4; i++) {
+    cumEntriesA[i] = (i > 0 ? cumEntriesA[i - 1]! : 0) + qEntriesA[i]!
+    cumEntriesB[i] = (i > 0 ? cumEntriesB[i - 1]! : 0) + qEntriesB[i]!
+    cumPhotosA[i] = (i > 0 ? cumPhotosA[i - 1]! : 0) + qPhotosA[i]!
+    cumPhotosB[i] = (i > 0 ? cumPhotosB[i - 1]! : 0) + qPhotosB[i]!
+
+    if (leadQuarter === null && cumEntriesA[i]! > cumEntriesB[i]!) {
+      leadQuarter = quarterLabels[i]!
+    }
+  }
+
+  const totalEntriesA = cumEntriesA[3]
+  const totalEntriesB = cumEntriesB[3]
+  const totalPhotosA = cumPhotosA[3]
+  const totalPhotosB = cumPhotosB[3]
+
+  const entryVelocityDeltaPct =
+    totalEntriesB > 0
+      ? Math.round(((totalEntriesA - totalEntriesB) / totalEntriesB) * 1000) / 10
+      : totalEntriesA > 0
+        ? 100
+        : 0
+
+  const photoVelocityDeltaPct =
+    totalPhotosB > 0
+      ? Math.round(((totalPhotosA - totalPhotosB) / totalPhotosB) * 1000) / 10
+      : totalPhotosA > 0
+        ? 100
+        : 0
+
+  return {
+    yearA,
+    yearB,
+    cumulativeEntriesA: cumEntriesA,
+    cumulativeEntriesB: cumEntriesB,
+    cumulativePhotosA: cumPhotosA,
+    cumulativePhotosB: cumPhotosB,
+    leadQuarter,
+    entryVelocityDeltaPct,
+    photoVelocityDeltaPct,
+  }
+}

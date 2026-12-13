@@ -5,14 +5,19 @@ import {
   analyzeCityRevisits,
   analyzeRegionalDistribution,
   analyzeSeasonalTravelRhythm,
+  buildCityClusterDensity,
   buildCityTransitionSummary,
   buildFootprintHighlightTimeline,
   buildMonthlyFootprintGrid,
   buildTravelFootprintStats,
+  compareSeasonalTrendsByYear,
   compareYearlyFootprintDeltas,
+  computeFootprintConsistencyIndex,
   computeFootprintDensityByQuarter,
   computeTravelVelocityAndStreak,
   computeTripDurationDays,
+  computeTripDurationTiers,
+  detectTravelAnniversaries,
   evaluateFootprintBadgeProgress,
   formatFootprintReportText,
   inferSeason,
@@ -358,4 +363,106 @@ test('buildFootprintHighlightTimeline orders events chronologically and respects
     [{ ...samplePlaces[0], visited_on: '' }],
   )
   assert.deepEqual(invalid, [])
+})
+
+test('computeTripDurationTiers categorizes trips into duration tiers and computes averages', () => {
+  const tiers = computeTripDurationTiers(sampleTrips)
+  assert.equal(tiers.totalTrips, 3)
+  assert.equal(tiers.averageDays, 3.3)
+  assert.equal(tiers.dominantTier, 'weekend')
+  assert.equal(tiers.tiers.find((t) => t.tier === 'weekend')?.count, 2)
+  assert.equal(tiers.tiers.find((t) => t.tier === 'short')?.count, 1)
+
+  const empty = computeTripDurationTiers([])
+  assert.equal(empty.totalTrips, 0)
+  assert.equal(empty.dominantTier, null)
+  assert.equal(empty.averageDays, 0)
+})
+
+test('buildCityClusterDensity computes events-per-city density and top city per region', () => {
+  const density = buildCityClusterDensity(sampleTrips, samplePlaces)
+  assert.equal(density.length, 2)
+  assert.equal(density[0].region, '华东')
+  assert.equal(density[0].cityCount, 2)
+  assert.equal(density[0].totalEvents, 4)
+  assert.equal(density[0].eventsPerCity, 2)
+  assert.equal(density[0].topCity, '青岛')
+
+  assert.equal(density[1].region, '西南')
+  assert.equal(density[1].topCity, '成都')
+
+  assert.deepEqual(buildCityClusterDensity([], []), [])
+})
+
+test('compareSeasonalTrendsByYear groups seasonal counts per year and identifies peakYearSeason', () => {
+  const comparison = compareSeasonalTrendsByYear(sampleTrips, samplePlaces)
+  assert.equal(comparison.years.length, 2)
+  assert.deepEqual(comparison.years[0], {
+    year: '2025',
+    spring: 2,
+    summer: 3,
+    autumn: 0,
+    winter: 0,
+    total: 5,
+    dominantSeason: 'summer',
+  })
+  assert.deepEqual(comparison.years[1], {
+    year: '2026',
+    spring: 0,
+    summer: 1,
+    autumn: 0,
+    winter: 0,
+    total: 1,
+    dominantSeason: 'summer',
+  })
+  assert.deepEqual(comparison.peakYearSeason, {
+    year: '2025',
+    season: 'summer',
+    total: 3,
+  })
+
+  const empty = compareSeasonalTrendsByYear([], [])
+  assert.deepEqual(empty.years, [])
+  assert.equal(empty.peakYearSeason, null)
+})
+
+test('detectTravelAnniversaries finds past events within windowDays and handles invalid dates', () => {
+  const summary = detectTravelAnniversaries(sampleTrips, samplePlaces, '2026-05-03', 5)
+  assert.equal(summary.referenceDate, '2026-05-03')
+  assert.equal(summary.windowDays, 5)
+  assert.equal(summary.anniversaries.length, 2)
+  assert.deepEqual(summary.anniversaries[0], {
+    kind: 'place',
+    title: '栈桥',
+    city: '青岛',
+    originalDate: '2025-05-02',
+    yearsAgo: 1,
+    daysOffset: -1,
+  })
+  assert.deepEqual(summary.anniversaries[1], {
+    kind: 'trip',
+    title: '青岛看海',
+    city: '青岛',
+    originalDate: '2025-05-01',
+    yearsAgo: 1,
+    daysOffset: -2,
+  })
+
+  const invalid = detectTravelAnniversaries(sampleTrips, samplePlaces, 'not-a-date', 14)
+  assert.deepEqual(invalid.anniversaries, [])
+})
+
+test('computeFootprintConsistencyIndex computes deterministic score, grade, and span metrics', () => {
+  const index = computeFootprintConsistencyIndex(sampleTrips, samplePlaces)
+  assert.equal(index.activeMonths, 4)
+  assert.equal(index.spanMonths, 15)
+  assert.equal(index.seasonalCoverageCount, 2)
+  assert.ok(index.score > 0 && index.score <= 100)
+  assert.ok(['S', 'A', 'B', 'C', 'D'].includes(index.grade))
+
+  const empty = computeFootprintConsistencyIndex([], [])
+  assert.equal(empty.score, 0)
+  assert.equal(empty.grade, 'D')
+  assert.equal(empty.activeMonths, 0)
+  assert.equal(empty.spanMonths, 0)
 })

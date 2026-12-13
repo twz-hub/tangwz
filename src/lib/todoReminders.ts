@@ -3891,3 +3891,492 @@ export function buildWorkloadBalancedDigest(
     authorBreakdown,
   }
 }
+
+export interface RescheduleWindowRecommendation {
+  recommendedMs: number
+  recommendedIso: string
+  shiftedByQuietHours: boolean
+  avoidedConflicts: number
+  reason: string
+}
+
+export interface RecommendRescheduleOptions {
+  nowMs?: number
+  existingDueMs?: readonly number[]
+  quietHours?: { startHour: number; endHour: number; enabled?: boolean }
+  minGapMinutes?: number
+  stepMinutes?: number
+  maxSearchSteps?: number
+}
+
+export function recommendRescheduleWindow(
+  item: Pick<EnrichedTodoReminderItem, 'priority' | 'snoozeCount' | 'escalationTier'>,
+  options: RecommendRescheduleOptions = {},
+): RescheduleWindowRecommendation {
+  const nowMs = options.nowMs ?? Date.now()
+  const minGapMs = Math.max(5, Math.round(options.minGapMinutes ?? 30)) * 60_000
+  const stepMs = Math.max(10, Math.round(options.stepMinutes ?? 30)) * 60_000
+  const maxSteps = Math.max(1, Math.min(96, Math.round(options.maxSearchSteps ?? 48)))
+
+  const baseDelayMinutes =
+    item.escalationTier === 'critical' || item.priority === 'high'
+      ? 15
+      : item.snoozeCount >= 2
+        ? 45
+        : 30
+
+  let candidateMs = nowMs + baseDelayMinutes * 60_000
+  const rounded = new Date(candidateMs)
+  rounded.setSeconds(0, 0)
+  candidateMs = rounded.getTime()
+
+  let shiftedByQuietHours = false
+  let avoidedConflicts = 0
+  const occupied = (options.existingDueMs ?? []).filter((ms) => Number.isFinite(ms))
+
+  const quietEnabled = options.quietHours && options.quietHours.enabled !== false
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (quietEnabled && options.quietHours) {
+      const snoozeCheck = computeQuietHoursAwareSnooze({
+        nowMs: candidateMs,
+        delayMinutes: 0,
+        quietHours: options.quietHours,
+        minBufferMinutes: 10,
+      })
+      if (snoozeCheck.shiftedByQuietHours) {
+        candidateMs = snoozeCheck.targetMs
+        shiftedByQuietHours = true
+      }
+    }
+
+    const hasConflict = occupied.some((ms) => Math.abs(ms - candidateMs) < minGapMs)
+    if (!hasConflict) {
+      break
+    }
+    avoidedConflicts++
+    candidateMs += stepMs
+  }
+
+  const reasons: string[] = []
+  if (item.escalationTier === 'critical' || item.priority === 'high') {
+    reasons.push('高优优先近窗')
+  } else if (item.snoozeCount >= 2) {
+    reasons.push('多次顺延留足缓冲')
+  } else {
+    reasons.push('常规顺延窗口')
+  }
+  if (shiftedByQuietHours) reasons.push('已避开免打扰时段')
+  if (avoidedConflicts > 0) reasons.push(`避开 ${avoidedConflicts} 处排期冲突`)
+
+  return {
+    recommendedMs: candidateMs,
+    recommendedIso: new Date(candidateMs).toISOString(),
+    shiftedByQuietHours,
+    avoidedConflicts,
+    reason: reasons.join(' · '),
+  }
+}
+
+export type OverdueBatchKey = 'immediate' | 'today' | 'gentle'
+
+export interface OverdueEscalationBatch {
+  key: OverdueBatchKey
+  label: string
+  items: EnrichedTodoReminderItem[]
+  totalOverdueHours: number
+  suggestedWindowLabel: string
+  actionSummary: string
+}
+
+export function partitionOverdueEscalationBatches(
+  items: readonly EnrichedTodoReminderItem[],
+  nowMs = Date.now(),
+): OverdueEscalationBatch[] {
+  const immediate: EnrichedTodoReminderItem[] = []
+  const today: EnrichedTodoReminderItem[] = []
+  const gentle: EnrichedTodoReminderItem[] = []
+
+  for (const item of items) {
+    if (item.done || item.dueMs === null || item.dueMs >= nowMs) continue
+    if (item.escalationTier === 'critical' || item.priority === 'high') {
+      immediate.push(item)
+    } else if (item.escalationTier === 'warn' || item.priority === 'medium') {
+      today.push(item)
+    } else {
+      gentle.push(item)
+    }
+  }
+
+  const defs: Array<{
+    key: OverdueBatchKey
+    label: string
+    suggestedWindowLabel: string
+    items: EnrichedTodoReminderItem[]
+  }> = [
+    { key: 'immediate', label: '立即攻坚批', suggestedWindowLabel: '现在起 1 小时内', items: immediate },
+    { key: 'today', label: '今日清零批', suggestedWindowLabel: '今日下班/睡前', items: today },
+    { key: 'gentle', label: '轻度顺延批', suggestedWindowLabel: '可合并至下一专注窗', items: gentle },
+  ]
+
+  return defs
+    .filter((d) => d.items.length > 0)
+    .map((d) => {
+      const sorted = [...d.items].sort((a, b) => (a.dueMs ?? 0) - (b.dueMs ?? 0))
+      const totalOverdueHours = sorted.reduce((sum, it) => {
+        const hrs = it.dueMs !== null ? Math.max(1, Math.round((nowMs - it.dueMs) / 3_600_000)) : 0
+        return sum + hrs
+      }, 0)
+      return {
+        key: d.key,
+        label: d.label,
+        items: sorted,
+        totalOverdueHours,
+        suggestedWindowLabel: d.suggestedWindowLabel,
+        actionSummary: `${d.label} ${sorted.length} 项（累计逾期 ${totalOverdueHours}h）· ${d.suggestedWindowLabel}`,
+      }
+    })
+}
+
+export interface SnoozeEscalationCapOptions {
+  maxSnoozes?: number
+  blockHighPriorityAfter?: number
+}
+
+export interface SnoozeEscalationCapResult {
+  allowSnooze: boolean
+  recommendedAction: 'snooze' | 'complete_now' | 'split_or_delegate'
+  remainingSnoozes: number
+  reason: string
+}
+
+export function evaluateSnoozeEscalationCap(
+  item: Pick<EnrichedTodoReminderItem, 'done' | 'priority' | 'snoozeCount' | 'escalationTier'>,
+  options: SnoozeEscalationCapOptions = {},
+): SnoozeEscalationCapResult {
+  if (item.done) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'complete_now',
+      remainingSnoozes: 0,
+      reason: '该待办已完成，无需顺延',
+    }
+  }
+
+  const maxSnoozes = Math.max(1, Math.floor(options.maxSnoozes ?? 3))
+  const blockHighAfter = Math.max(1, Math.floor(options.blockHighPriorityAfter ?? 1))
+  const count = Math.max(0, item.snoozeCount ?? 0)
+
+  if (item.priority === 'high' && count >= blockHighAfter) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'complete_now',
+      remainingSnoozes: 0,
+      reason: `高优先级事项已顺延 ${count} 次，建议立即处理`,
+    }
+  }
+
+  if (item.escalationTier === 'critical' || count >= maxSnoozes) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'split_or_delegate',
+      remainingSnoozes: 0,
+      reason: `已达顺延上限（${count}/${maxSnoozes}）或处于 L3 预警，建议拆解或协同完成`,
+    }
+  }
+
+  const remainingSnoozes = Math.max(0, maxSnoozes - count)
+  return {
+    allowSnooze: true,
+    recommendedAction: 'snooze',
+    remainingSnoozes,
+    reason: `可继续顺延（剩余 ${remainingSnoozes} 次机会）`,
+  }
+}
+
+export interface RecurrenceWindowConflict {
+  itemAId: number
+  itemBId: number
+  titleA: string
+  titleB: string
+  atMsA: number
+  atMsB: number
+  gapMinutes: number
+}
+
+export function detectRecurrenceWindowConflicts(
+  items: readonly EnrichedTodoReminderItem[],
+  horizonDays = 7,
+  minGapMinutes = 30,
+  nowMs = Date.now(),
+): RecurrenceWindowConflict[] {
+  const safeHorizonDays = Math.max(1, Math.min(30, Math.floor(horizonDays)))
+  const horizonEndMs = nowMs + safeHorizonDays * 86_400_000
+  const maxGapMs = Math.max(1, minGapMinutes) * 60_000
+
+  const occurrences: Array<{ id: number; title: string; atMs: number }> = []
+
+  for (const item of items) {
+    if (item.done || item.dueMs === null || !item.dueAt || item.repeat === 'none') continue
+    let cursorDueAt: string | null = item.dueAt
+    let cursorMs: number | null = item.dueMs
+    let guard = 0
+    while (cursorDueAt && cursorMs !== null && cursorMs <= horizonEndMs && guard < 32) {
+      if (cursorMs >= nowMs) {
+        occurrences.push({ id: item.id, title: item.content, atMs: cursorMs })
+      }
+      cursorDueAt = computeNextRepeatDueAt(cursorDueAt, item.repeat)
+      cursorMs = cursorDueAt ? parseDueMs(cursorDueAt) : null
+      guard += 1
+    }
+  }
+
+  occurrences.sort((a, b) => a.atMs - b.atMs)
+  const conflicts: RecurrenceWindowConflict[] = []
+
+  for (let i = 0; i < occurrences.length; i++) {
+    const a = occurrences[i]!
+    for (let j = i + 1; j < occurrences.length; j++) {
+      const b = occurrences[j]!
+      const diffMs = b.atMs - a.atMs
+      if (diffMs > maxGapMs) break
+      if (a.id === b.id) continue
+      conflicts.push({
+        itemAId: a.id,
+        itemBId: b.id,
+        titleA: a.title,
+        titleB: b.title,
+        atMsA: a.atMs,
+        atMsB: b.atMs,
+        gapMinutes: Math.round(diffMs / 60_000),
+      })
+    }
+  }
+
+  return conflicts
+}
+
+export interface QuietHoursDeferralEntry {
+  id: number
+  content: string
+  originalDueMs: number
+  deferredDueMs: number
+  deferredIso: string
+  deferredMinutes: number
+}
+
+export interface QuietHoursDeferralPlan {
+  deferred: QuietHoursDeferralEntry[]
+  untouchedIds: number[]
+  totalDeferredMinutes: number
+}
+
+export function planQuietHoursDeferralBatch(
+  items: readonly ReminderCenterItem[],
+  quietHours: QuietHoursConfig,
+  options: { nowMs?: number; minBufferMinutes?: number } = {},
+): QuietHoursDeferralPlan {
+  const minBufferMinutes = Math.max(0, Math.floor(options.minBufferMinutes ?? 10))
+  const deferred: QuietHoursDeferralEntry[] = []
+  const untouchedIds: number[] = []
+  let totalDeferredMinutes = 0
+
+  if (!quietHours.enabled) {
+    for (const item of items) {
+      if (!item.done) untouchedIds.push(item.id)
+    }
+    return { deferred, untouchedIds, totalDeferredMinutes: 0 }
+  }
+
+  for (const item of items) {
+    if (item.done) continue
+    if (item.dueMs === null || !Number.isFinite(item.dueMs)) {
+      untouchedIds.push(item.id)
+      continue
+    }
+
+    const start = ((Math.floor(quietHours.startHour) % 24) + 24) % 24
+    const end = ((Math.floor(quietHours.endHour) % 24) + 24) % 24
+    const dueDate = new Date(item.dueMs)
+    const hour = dueDate.getHours()
+    const inQuiet =
+      start === end
+        ? true
+        : start < end
+          ? hour >= start && hour < end
+          : hour >= start || hour < end
+
+    if (!inQuiet) {
+      untouchedIds.push(item.id)
+      continue
+    }
+
+    const shifted = new Date(item.dueMs)
+    if (start > end && hour >= start) {
+      shifted.setDate(shifted.getDate() + 1)
+    }
+    shifted.setHours(end, minBufferMinutes, 0, 0)
+    if (shifted.getTime() <= item.dueMs) {
+      shifted.setDate(shifted.getDate() + 1)
+    }
+
+    const deferredDueMs = shifted.getTime()
+    const deferredMinutes = Math.max(1, Math.round((deferredDueMs - item.dueMs) / 60_000))
+    totalDeferredMinutes += deferredMinutes
+    deferred.push({
+      id: item.id,
+      content: item.content,
+      originalDueMs: item.dueMs,
+      deferredDueMs,
+      deferredIso: shifted.toISOString(),
+      deferredMinutes,
+    })
+  }
+
+  return { deferred, untouchedIds, totalDeferredMinutes }
+}
+
+export type DigestWindowKey =
+  | 'overdue'
+  | 'next_2h'
+  | 'later_today'
+  | 'tomorrow'
+  | 'this_week'
+  | 'later'
+
+export interface ReminderDigestWindowGroup {
+  key: DigestWindowKey
+  label: string
+  items: ReminderCenterItem[]
+  count: number
+  highestPriority: TodoPriority
+}
+
+export function groupRemindersIntoDigestWindows(
+  items: readonly ReminderCenterItem[],
+  nowMs = Date.now(),
+): ReminderDigestWindowGroup[] {
+  const labels: Record<DigestWindowKey, string> = {
+    overdue: '已逾期',
+    next_2h: '2小时内',
+    later_today: '今日稍晚',
+    tomorrow: '明日',
+    this_week: '本周内',
+    later: '更晚或未排期',
+  }
+  const order: DigestWindowKey[] = [
+    'overdue',
+    'next_2h',
+    'later_today',
+    'tomorrow',
+    'this_week',
+    'later',
+  ]
+  const buckets: Record<DigestWindowKey, ReminderCenterItem[]> = {
+    overdue: [],
+    next_2h: [],
+    later_today: [],
+    tomorrow: [],
+    this_week: [],
+    later: [],
+  }
+
+  const nowDate = new Date(nowMs)
+  const twoHoursMs = nowMs + 2 * 3_600_000
+
+  for (const item of items) {
+    if (item.done) continue
+    if (item.dueMs === null || !Number.isFinite(item.dueMs)) {
+      buckets.later.push(item)
+      continue
+    }
+    if (item.dueMs < nowMs) {
+      buckets.overdue.push(item)
+    } else if (item.dueMs <= twoHoursMs) {
+      buckets.next_2h.push(item)
+    } else if (isSameLocalDay(new Date(item.dueMs), nowDate)) {
+      buckets.later_today.push(item)
+    } else {
+      const diffDays = localDayDiff(nowMs, item.dueMs)
+      if (diffDays === 1) {
+        buckets.tomorrow.push(item)
+      } else if (diffDays > 1 && diffDays <= 7) {
+        buckets.this_week.push(item)
+      } else {
+        buckets.later.push(item)
+      }
+    }
+  }
+
+  const priorityRank: Record<TodoPriority, number> = { high: 3, medium: 2, normal: 1 }
+
+  const groups: ReminderDigestWindowGroup[] = []
+  for (const key of order) {
+    const list = buckets[key]
+    if (list.length === 0) continue
+    list.sort((a, b) => {
+      if (b.urgencyScore !== a.urgencyScore) return b.urgencyScore - a.urgencyScore
+      if (a.dueMs !== null && b.dueMs !== null && a.dueMs !== b.dueMs) return a.dueMs - b.dueMs
+      return a.id - b.id
+    })
+    let highestPriority: TodoPriority = 'normal'
+    for (const it of list) {
+      if (priorityRank[it.priority] > priorityRank[highestPriority]) {
+        highestPriority = it.priority
+      }
+    }
+    groups.push({
+      key,
+      label: labels[key],
+      items: list,
+      count: list.length,
+      highestPriority,
+    })
+  }
+
+  return groups
+}
+
+export interface SnoozeBudgetStatus {
+  totalSnoozes: number
+  remainingBudget: number
+  overBudget: boolean
+  flaggedHighPriorityIds: number[]
+  statusLabel: string
+}
+
+export function computeSnoozeBudgetStatus(
+  items: readonly ReminderCenterItem[],
+  options: { maxTotalSnoozesPerDay?: number; highPrioritySnoozeLimit?: number } = {},
+): SnoozeBudgetStatus {
+  const maxTotal = Math.max(1, Math.floor(options.maxTotalSnoozesPerDay ?? 6))
+  const highLimit = Math.max(0, Math.floor(options.highPrioritySnoozeLimit ?? 1))
+
+  let totalSnoozes = 0
+  const flaggedHighPriorityIds: number[] = []
+
+  for (const item of items) {
+    if (item.done) continue
+    const count = Math.max(0, Math.floor(item.snoozeCount || 0))
+    totalSnoozes += count
+    if (item.priority === 'high' && count > highLimit) {
+      flaggedHighPriorityIds.push(item.id)
+    }
+  }
+
+  const remainingBudget = Math.max(0, maxTotal - totalSnoozes)
+  const overBudget = totalSnoozes > maxTotal
+  const statusLabel = overBudget
+    ? `今日顺延已超额（${totalSnoozes}/${maxTotal}）`
+    : flaggedHighPriorityIds.length > 0
+      ? `剩余顺延额度 ${remainingBudget} 次（${flaggedHighPriorityIds.length} 项高优待处理）`
+      : `剩余顺延额度 ${remainingBudget} 次`
+
+  return {
+    totalSnoozes,
+    remainingBudget,
+    overBudget,
+    flaggedHighPriorityIds,
+    statusLabel,
+  }
+}

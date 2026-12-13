@@ -3481,3 +3481,459 @@ export function computeMultiCurrencyReimbursement(
     totalCnySettlement: optimizeSplitSettlement(items, authorNames, customRates),
   }
 }
+
+export interface ExchangeRateShockRow {
+  currency: BudgetCurrencyCode
+  symbol: string
+  baselineCny: number
+  shockedCny: number
+  deltaCny: number
+  itemCount: number
+}
+
+export interface ExchangeRateShockResult {
+  shockPct: number
+  baselineTotalCny: number
+  shockedTotalCny: number
+  deltaCny: number
+  deltaPct: number
+  byCurrency: ExchangeRateShockRow[]
+}
+
+export function simulateExchangeRateShock(
+  items: readonly BudgetItem[],
+  shockPct: number,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): ExchangeRateShockResult {
+  const safeShockPct = Number.isFinite(shockPct) ? Math.max(-99, shockPct) : 0
+  const factor = 1 + safeShockPct / 100
+  const grouped = new Map<BudgetCurrencyCode, { baselineCny: number; shockedCny: number; itemCount: number }>()
+
+  let baselineTotalCny = 0
+  let shockedTotalCny = 0
+
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny <= 0) continue
+
+    const code: BudgetCurrencyCode = item.currency && item.currency in CURRENCY_MAP ? item.currency : 'CNY'
+    const baseCny = norm.activeCny
+    const shockedCny = code === 'CNY' ? baseCny : roundMoney(baseCny * factor)
+
+    baselineTotalCny += baseCny
+    shockedTotalCny += shockedCny
+
+    const bucket = grouped.get(code)
+    if (bucket) {
+      bucket.baselineCny = roundMoney(bucket.baselineCny + baseCny)
+      bucket.shockedCny = roundMoney(bucket.shockedCny + shockedCny)
+      bucket.itemCount += 1
+    } else {
+      grouped.set(code, { baselineCny: baseCny, shockedCny, itemCount: 1 })
+    }
+  }
+
+  baselineTotalCny = roundMoney(baselineTotalCny)
+  shockedTotalCny = roundMoney(shockedTotalCny)
+  const deltaCny = roundMoney(shockedTotalCny - baselineTotalCny)
+  const deltaPct = baselineTotalCny > 0 ? roundMoney((deltaCny / baselineTotalCny) * 100) : 0
+
+  const byCurrency: ExchangeRateShockRow[] = []
+  for (const [currency, stat] of grouped.entries()) {
+    const meta = getCurrencyMeta(currency)
+    byCurrency.push({
+      currency,
+      symbol: meta.symbol,
+      baselineCny: stat.baselineCny,
+      shockedCny: stat.shockedCny,
+      deltaCny: roundMoney(stat.shockedCny - stat.baselineCny),
+      itemCount: stat.itemCount,
+    })
+  }
+
+  byCurrency.sort((a, b) => Math.abs(b.deltaCny) - Math.abs(a.deltaCny))
+
+  return {
+    shockPct: safeShockPct,
+    baselineTotalCny,
+    shockedTotalCny,
+    deltaCny,
+    deltaPct,
+    byCurrency,
+  }
+}
+
+export interface CategorySplitCapAlert {
+  category: BudgetCategory
+  activeCny: number
+  capCny: number
+  remainingCny: number
+  utilizationPct: number
+  level: 'ok' | 'warning' | 'exceeded'
+  tangwzShareCny: number
+  lixqShareCny: number
+  message: string
+}
+
+export interface BudgetSplitCapEvaluation {
+  alerts: CategorySplitCapAlert[]
+  exceededCount: number
+  warningCount: number
+  totalCapCny: number
+  totalCappedSpendCny: number
+}
+
+export function evaluateBudgetSplitCaps(
+  items: readonly BudgetItem[],
+  categoryCaps: Partial<Record<BudgetCategory, number>>,
+  warnThresholdPct = 80,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): BudgetSplitCapEvaluation {
+  const threshold = Math.min(100, Math.max(1, Number.isFinite(warnThresholdPct) ? warnThresholdPct : 80))
+  const alerts: CategorySplitCapAlert[] = []
+  let exceededCount = 0
+  let warningCount = 0
+  let totalCapCny = 0
+  let totalCappedSpendCny = 0
+
+  for (const category of BUDGET_CATEGORIES) {
+    const rawCap = categoryCaps[category]
+    if (typeof rawCap !== 'number' || !Number.isFinite(rawCap) || rawCap <= 0) continue
+
+    const capCny = roundMoney(rawCap)
+    let activeCny = 0
+    let tangwzShareCny = 0
+    let lixqShareCny = 0
+
+    for (const item of items) {
+      if (item.category !== category) continue
+      const norm = normalizeBudgetItemToCny(item, customRates)
+      if (norm.activeCny <= 0) continue
+      activeCny += norm.activeCny
+
+      const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+      const mode: BudgetSplitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+      if (mode === 'aa') {
+        tangwzShareCny += norm.activeCny / 2
+        lixqShareCny += norm.activeCny / 2
+      } else if (mode === 'payer_only') {
+        if (payer === 'tangwz') tangwzShareCny += norm.activeCny
+        else lixqShareCny += norm.activeCny
+      } else {
+        const ratio =
+          typeof item.tangwzRatio === 'number' && Number.isFinite(item.tangwzRatio)
+            ? Math.min(100, Math.max(0, item.tangwzRatio))
+            : 50
+        const tPart = (norm.activeCny * ratio) / 100
+        tangwzShareCny += tPart
+        lixqShareCny += norm.activeCny - tPart
+      }
+    }
+
+    activeCny = roundMoney(activeCny)
+    tangwzShareCny = roundMoney(tangwzShareCny)
+    lixqShareCny = roundMoney(lixqShareCny)
+    const remainingCny = roundMoney(capCny - activeCny)
+    const utilizationPct = Math.round((activeCny / capCny) * 1000) / 10
+
+    let level: 'ok' | 'warning' | 'exceeded' = 'ok'
+    let message = `${category}预算充足（已用 ${utilizationPct}%）`
+    if (utilizationPct > 100) {
+      level = 'exceeded'
+      exceededCount += 1
+      message = `${category}已超支 ¥${Math.abs(remainingCny).toFixed(2)}（${utilizationPct}%）`
+    } else if (utilizationPct >= threshold) {
+      level = 'warning'
+      warningCount += 1
+      message = `${category}接近上限，剩余 ¥${remainingCny.toFixed(2)}（${utilizationPct}%）`
+    }
+
+    totalCapCny = roundMoney(totalCapCny + capCny)
+    totalCappedSpendCny = roundMoney(totalCappedSpendCny + activeCny)
+
+    alerts.push({
+      category,
+      activeCny,
+      capCny,
+      remainingCny,
+      utilizationPct,
+      level,
+      tangwzShareCny,
+      lixqShareCny,
+      message,
+    })
+  }
+
+  alerts.sort((a, b) => b.utilizationPct - a.utilizationPct)
+
+  return {
+    alerts,
+    exceededCount,
+    warningCount,
+    totalCapCny,
+    totalCappedSpendCny,
+  }
+}
+
+export type BudgetRunwayStatus = 'on_track' | 'tight' | 'overrun'
+
+export interface BudgetBurnRunwayResult {
+  spentCny: number
+  totalBudgetCny: number
+  remainingBudgetCny: number
+  elapsedDays: number
+  totalTripDays: number
+  remainingDays: number
+  dailyBurnRateCny: number
+  projectedTotalCny: number
+  runwayDays: number
+  status: BudgetRunwayStatus
+  summary: string
+}
+
+export function computeBudgetBurnRunway(
+  items: readonly BudgetItem[],
+  totalBudgetCny: number,
+  elapsedDays: number,
+  totalTripDays: number,
+  customRates?: Partial<Record<string, number>>,
+): BudgetBurnRunwayResult {
+  const safeBudget = Number.isFinite(totalBudgetCny) && totalBudgetCny > 0 ? roundMoney(totalBudgetCny) : 0
+  const safeElapsed = Number.isFinite(elapsedDays) && elapsedDays > 0 ? Math.floor(elapsedDays) : 0
+  const safeTotalDays = Number.isFinite(totalTripDays) && totalTripDays > 0 ? Math.floor(totalTripDays) : 0
+  const remainingDays = Math.max(0, safeTotalDays - safeElapsed)
+
+  let spentRaw = 0
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny > 0) spentRaw += norm.activeCny
+  }
+  const spentCny = roundMoney(spentRaw)
+  const remainingBudgetCny = roundMoney(safeBudget - spentCny)
+  const dailyBurnRateCny = safeElapsed > 0 ? roundMoney(spentCny / safeElapsed) : 0
+  const projectedTotalCny = roundMoney(spentCny + dailyBurnRateCny * remainingDays)
+  const runwayDays =
+    dailyBurnRateCny > 0
+      ? roundMoney(Math.max(0, remainingBudgetCny) / dailyBurnRateCny)
+      : remainingDays
+
+  let status: BudgetRunwayStatus = 'on_track'
+  if (remainingBudgetCny < 0 || (safeBudget > 0 && projectedTotalCny > safeBudget * 1.05)) {
+    status = 'overrun'
+  } else if (safeBudget > 0 && projectedTotalCny > safeBudget * 0.9) {
+    status = 'tight'
+  }
+
+  let summary: string
+  if (status === 'overrun') {
+    summary = `按日均 ¥${dailyBurnRateCny.toFixed(2)} 消耗，预计总支出 ¥${projectedTotalCny.toFixed(2)}，将超出总预算`
+  } else if (status === 'tight') {
+    summary = `日均支出 ¥${dailyBurnRateCny.toFixed(2)}，剩余预算可支撑约 ${runwayDays} 天，接近上限`
+  } else {
+    summary = `日均支出 ¥${dailyBurnRateCny.toFixed(2)}，预计总支出 ¥${projectedTotalCny.toFixed(2)}，预算节奏稳健`
+  }
+
+  return {
+    spentCny,
+    totalBudgetCny: safeBudget,
+    remainingBudgetCny,
+    elapsedDays: safeElapsed,
+    totalTripDays: safeTotalDays,
+    remainingDays,
+    dailyBurnRateCny,
+    projectedTotalCny,
+    runwayDays,
+    status,
+    summary,
+  }
+}
+
+export interface PerPersonDailyBurnRow {
+  dayIndex: number
+  totalCny: number
+  perPersonCny: number
+  itemCount: number
+  isZeroSpendDay: boolean
+}
+
+export interface PerPersonDailyBurnResult {
+  tripDays: number
+  peopleCount: number
+  totalActiveCny: number
+  unassignedCny: number
+  perPersonTotalCny: number
+  perPersonDailyAvgCny: number
+  zeroSpendDays: number
+  days: PerPersonDailyBurnRow[]
+}
+
+export function computePerPersonDailyBurn(
+  items: readonly BudgetItem[],
+  tripDays: number,
+  peopleCount = 2,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): PerPersonDailyBurnResult {
+  const safeDays = Number.isFinite(tripDays) && tripDays >= 1 ? Math.min(30, Math.floor(tripDays)) : 1
+  const safePeople = Number.isFinite(peopleCount) && peopleCount >= 1 ? Math.floor(peopleCount) : 1
+
+  const dayTotals = new Array<number>(safeDays).fill(0)
+  const dayCounts = new Array<number>(safeDays).fill(0)
+  let totalActiveCny = 0
+  let unassignedCny = 0
+  let perPersonTotalCny = 0
+
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny <= 0) continue
+    totalActiveCny += norm.activeCny
+
+    const isShared = item.splitMode ? item.splitMode !== 'payer_only' : item.shared !== false
+    perPersonTotalCny += isShared ? norm.activeCny / safePeople : norm.activeCny
+
+    const d = typeof item.dayIndex === 'number' && Number.isInteger(item.dayIndex) ? item.dayIndex : 0
+    if (d >= 1 && d <= safeDays) {
+      dayTotals[d - 1]! += norm.activeCny
+      dayCounts[d - 1]! += 1
+    } else {
+      unassignedCny += norm.activeCny
+    }
+  }
+
+  let zeroSpendDays = 0
+  const days: PerPersonDailyBurnRow[] = dayTotals.map((rawTotal, idx) => {
+    const totalCny = roundMoney(rawTotal)
+    const perPersonCny = roundMoney(totalCny / safePeople)
+    const itemCount = dayCounts[idx]!
+    const isZeroSpendDay = totalCny === 0
+    if (isZeroSpendDay) zeroSpendDays += 1
+    return {
+      dayIndex: idx + 1,
+      totalCny,
+      perPersonCny,
+      itemCount,
+      isZeroSpendDay,
+    }
+  })
+
+  const roundedTotal = roundMoney(totalActiveCny)
+  const roundedPerPerson = roundMoney(perPersonTotalCny)
+
+  return {
+    tripDays: safeDays,
+    peopleCount: safePeople,
+    totalActiveCny: roundedTotal,
+    unassignedCny: roundMoney(unassignedCny),
+    perPersonTotalCny: roundedPerPerson,
+    perPersonDailyAvgCny: roundMoney(roundedPerPerson / safeDays),
+    zeroSpendDays,
+    days,
+  }
+}
+
+export type CategoryVarianceDirection = 'over' | 'under' | 'on_budget' | 'unspent'
+
+export interface CategoryVarianceDriftRow {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  driftCny: number
+  driftPct: number
+  direction: CategoryVarianceDirection
+  itemCount: number
+}
+
+export interface CategoryVarianceDriftResult {
+  totalEstimatedCny: number
+  totalActualCny: number
+  totalDriftCny: number
+  totalDriftPct: number
+  highestOverrunCategory: BudgetCategory | null
+  highestSavingsCategory: BudgetCategory | null
+  categories: CategoryVarianceDriftRow[]
+}
+
+export function analyzeCategoryVarianceDrift(
+  items: readonly BudgetItem[],
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): CategoryVarianceDriftResult {
+  const buckets = new Map<BudgetCategory, { est: number; act: number; count: number }>()
+  for (const cat of BUDGET_CATEGORIES) {
+    buckets.set(cat, { est: 0, act: 0, count: 0 })
+  }
+
+  for (const item of items) {
+    const cat = BUDGET_CATEGORIES.includes(item.category) ? item.category : '其他'
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    const bucket = buckets.get(cat)!
+    bucket.est += norm.estimatedCny
+    bucket.act += norm.actualCny
+    bucket.count += 1
+  }
+
+  let totalEstimated = 0
+  let totalActual = 0
+  let highestOverrunCategory: BudgetCategory | null = null
+  let maxOverrun = 0
+  let highestSavingsCategory: BudgetCategory | null = null
+  let maxSavings = 0
+
+  const categories: CategoryVarianceDriftRow[] = []
+
+  for (const cat of BUDGET_CATEGORIES) {
+    const b = buckets.get(cat)!
+    if (b.count === 0 && b.est === 0 && b.act === 0) continue
+
+    const estimatedCny = roundMoney(b.est)
+    const actualCny = roundMoney(b.act)
+    totalEstimated += estimatedCny
+    totalActual += actualCny
+
+    const driftCny = roundMoney(actualCny - estimatedCny)
+    const driftPct =
+      estimatedCny > 0 ? roundMoney((driftCny / estimatedCny) * 100) : actualCny > 0 ? 100 : 0
+
+    let direction: CategoryVarianceDirection = 'on_budget'
+    if (actualCny === 0 && estimatedCny > 0) {
+      direction = 'unspent'
+    } else if (driftCny > 0.01) {
+      direction = 'over'
+      if (driftCny > maxOverrun) {
+        maxOverrun = driftCny
+        highestOverrunCategory = cat
+      }
+    } else if (driftCny < -0.01) {
+      direction = 'under'
+      const savings = Math.abs(driftCny)
+      if (savings > maxSavings) {
+        maxSavings = savings
+        highestSavingsCategory = cat
+      }
+    }
+
+    categories.push({
+      category: cat,
+      estimatedCny,
+      actualCny,
+      driftCny,
+      driftPct,
+      direction,
+      itemCount: b.count,
+    })
+  }
+
+  const totalEstRounded = roundMoney(totalEstimated)
+  const totalActRounded = roundMoney(totalActual)
+  const totalDriftCny = roundMoney(totalActRounded - totalEstRounded)
+  const totalDriftPct =
+    totalEstRounded > 0 ? roundMoney((totalDriftCny / totalEstRounded) * 100) : 0
+
+  return {
+    totalEstimatedCny: totalEstRounded,
+    totalActualCny: totalActRounded,
+    totalDriftCny,
+    totalDriftPct,
+    highestOverrunCategory,
+    highestSavingsCategory,
+    categories,
+  }
+}

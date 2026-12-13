@@ -23,8 +23,12 @@ const {
   scoreEngagementVelocity,
   rankThreadMomentum,
   computeAuthorDiversityEntropy,
+  buildCuratedGuestbookDigest,
   detectGuestbookSpamDampening,
   rankSpamDampenedHotMessages,
+  detectBreakoutGuestbookMessages,
+  scoreAuthorRisingStars,
+  computeEngagementDecayLeaderboard,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -310,4 +314,140 @@ test('detectGuestbookSpamDampening and rankSpamDampenedHotMessages penalize burs
   assert.equal(ranked[0].message.id, 504)
   assert.equal(ranked[0].rank, 1)
   assert.ok(ranked.find((x) => x.message.id === 501).score < ranked[0].score)
+})
+
+test('detectBreakoutGuestbookMessages identifies breakout vs steady messages and excludes replies', () => {
+  assert.equal(detectBreakoutGuestbookMessages([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    // Fresh 2h old with 3 reactions (6 pts) + 1 reply (3 pts) = 9 pts -> breakout
+    { id: 601, nickname: 'Alice', content: 'Breakout post', created_at: NOW - 2 * hour },
+    // Older 48h old with 2 reactions (4 pts) -> steady
+    { id: 602, nickname: 'Bob', content: 'Steady post', created_at: NOW - 48 * hour },
+    // Below minEngagement (1 reaction = 2 pts, if minEngagement=3)
+    { id: 603, nickname: 'Carol', content: 'Low engagement', created_at: NOW - 1 * hour },
+    // Reply to 601 (should be excluded)
+    { id: 604, nickname: 'Dave', content: 'Reply', created_at: NOW - 1 * hour, parent_id: 601 },
+  ]
+  const reactions = {
+    '601': { '❤️': { count: 3, reacted: true } },
+    '602': { '👍': { count: 2, reacted: false } },
+    '603': { '🎉': { count: 1, reacted: false } },
+  }
+  const repliesByParent = new Map([[601, [messages[3]]]])
+
+  const breakouts = detectBreakoutGuestbookMessages(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    recentWindowHours: 12,
+    minEngagement: 3,
+    limit: 5,
+  })
+
+  assert.equal(breakouts.length, 2)
+  assert.equal(breakouts[0].message.id, 601)
+  assert.equal(breakouts[0].rank, 1)
+  assert.equal(breakouts[0].tier, 'breakout')
+  assert.equal(breakouts[0].isBreakout, true)
+  assert.ok(breakouts[0].breakoutRatio >= 2)
+  assert.equal(breakouts[1].message.id, 602)
+  assert.equal(breakouts[1].tier, 'accelerating')
+  assert.equal(breakouts[1].isBreakout, false)
+})
+
+test('buildCuratedGuestbookDigest ranks root messages with decay, author cap, and highlightReason', () => {
+  assert.equal(buildCuratedGuestbookDigest([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    { id: 701, nickname: 'Alice', content: 'Pinned welcome message for everyone!', created_at: NOW - 12 * hour, is_pinned: true },
+    { id: 702, nickname: 'Alice', content: 'Another post by Alice', created_at: NOW - 1 * hour },
+    { id: 703, nickname: 'Alice', content: 'Third post by Alice should be capped', created_at: NOW - 1 * hour },
+    { id: 704, nickname: 'Bob', content: 'High engagement thread', created_at: NOW - 2 * hour },
+    { id: 705, nickname: 'Carol', content: 'Reply to 704', created_at: NOW - 1 * hour, parent_id: 704 },
+  ]
+  const reactions = {
+    '701': { '❤️': { count: 2, reacted: true } },
+    '702': { '👍': { count: 3, reacted: false } },
+    '703': { '🎉': { count: 1, reacted: false } },
+    '704': { '❤️': { count: 5, reacted: true } },
+  }
+  const repliesByParent = new Map([[704, [messages[4]]]])
+
+  const digest = buildCuratedGuestbookDigest(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    halfLifeHours: 24,
+    maxPerAuthor: 2,
+    limit: 5,
+  })
+
+  // Reply 705 excluded, Alice's 3rd post (703) capped by maxPerAuthor=2
+  assert.equal(digest.length, 3)
+  assert.equal(digest[0].rank, 1)
+  assert.equal(digest[0].message.id, 704)
+  assert.equal(digest[0].highlightReason, 'high_engagement')
+  const pinnedItem = digest.find((d) => d.message.id === 701)
+  assert.ok(pinnedItem)
+  assert.equal(pinnedItem.highlightReason, 'pinned')
+  assert.equal(digest.some((d) => d.message.id === 703), false)
+})
+
+test('scoreAuthorRisingStars identifies breakout and rising authors in recent window', () => {
+  assert.equal(scoreAuthorRisingStars([], undefined, { nowMs: NOW }).length, 0)
+
+  const messages = [
+    { id: 801, nickname: 'NewStar', content: 'Hello!', created_at: NOW - 2 * 86_400_000 },
+    { id: 802, nickname: 'NewStar', content: 'Second post!', created_at: NOW - 1 * 86_400_000 },
+    { id: 803, nickname: 'Veteran', content: 'Old post 1', created_at: NOW - 30 * 86_400_000 },
+    { id: 804, nickname: 'Veteran', content: 'Old post 2', created_at: NOW - 25 * 86_400_000 },
+    { id: 805, nickname: 'Veteran', content: 'Recent post', created_at: NOW - 3 * 86_400_000 },
+  ]
+  const reactions = {
+    '801': { '❤️': { count: 3, reacted: true } },
+    '803': { '👍': { count: 2, reacted: false } },
+  }
+
+  const stars = scoreAuthorRisingStars(messages, reactions, { nowMs: NOW, recentDays: 14, limit: 5 })
+  assert.equal(stars.length, 2)
+  assert.equal(stars[0].nickname, 'NewStar')
+  assert.equal(stars[0].tier, 'breakout')
+  assert.equal(stars[0].recentMessages, 2)
+  assert.equal(stars[0].recentReactions, 3)
+  assert.equal(stars[1].nickname, 'Veteran')
+  assert.equal(stars[1].historicalMessages, 2)
+})
+
+test('computeEngagementDecayLeaderboard ranks root messages with exponential half-life decay', () => {
+  assert.equal(computeEngagementDecayLeaderboard([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    { id: 901, nickname: 'A', content: 'Fresh', created_at: NOW - 0 },
+    { id: 902, nickname: 'B', content: 'Half-life', created_at: NOW - 48 * hour },
+    { id: 903, nickname: 'C', content: 'Reply', created_at: NOW - 1 * hour, parent_id: 901 },
+  ]
+  const reactions = {
+    '901': { '❤️': { count: 2, reacted: true } },
+    '902': { '❤️': { count: 2, reacted: true } },
+  }
+  const repliesByParent = new Map([[901, [messages[2]]]])
+
+  const board = computeEngagementDecayLeaderboard(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    halfLifeHours: 48,
+    limit: 5,
+  })
+
+  assert.equal(board.length, 2)
+  assert.equal(board[0].message.id, 901)
+  assert.equal(board[0].decayFactor, 1)
+  assert.equal(board[0].rawEngagement, 11) // 2*3 + 1*4 + 1
+  assert.equal(board[1].message.id, 902)
+  assert.equal(board[1].decayFactor, 0.5)
 })

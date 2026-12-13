@@ -7,15 +7,22 @@ import {
   buildHubSearchFacetCounts,
   buildHubSearchShortcuts,
   buildRouteEntries,
+  buildZeroResultRecoverySuggestions,
   computeFuzzyMatchScore,
   expandHubSearchQuerySynonyms,
+  extractHubSearchEntities,
+  extractMatchedSnippetHighlight,
   filterHubEntriesByFacet,
   highlightHubSearchSnippet,
   postsToSearchEntries,
   rankHubSearch,
   rankHubSearchWithRecency,
+  rerankHubSearchByFacet,
   scoreHubEntryWithRecency,
   suggestHubSearchQueries,
+  matchHubEntryWithFacetedFilters,
+  rankHubEntriesByWeightedTags,
+  buildSearchHistorySuggestions,
 } from '../src/lib/hubSearch.ts'
 
 test('buildRouteEntries includes profiles and all hub routes', () => {
@@ -296,4 +303,156 @@ test('filterHubEntriesByFacet filters by kind, category, and tag and updates fac
   assert.equal(postsOnly.facets.total, 1)
   assert.equal(postsOnly.facets.byKind.post, 1)
   assert.equal(postsOnly.facets.byCategory.content, 1)
+})
+
+test('extractHubSearchEntities extracts tags, authors, routes, years, exclusions, and residual query', () => {
+  const parsed = extractHubSearchEntities('tag:Vue #TypeScript @tangwz author:lixq /nest 2026 -draft 小窝')
+  assert.deepEqual(parsed.tags, ['vue', 'typescript'])
+  assert.deepEqual(parsed.authors, ['tangwz', 'lixq'])
+  assert.deepEqual(parsed.routePaths, ['/nest'])
+  assert.deepEqual(parsed.years, [2026])
+  assert.deepEqual(parsed.excludedTerms, ['draft'])
+  assert.equal(parsed.residualQuery, '小窝')
+})
+
+test('rerankHubSearchByFacet boosts matching kind, category, and preferred tags', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-guide',
+        title: 'Vue Guide',
+        summary: 'vue tips',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'vue-blog',
+        title: 'Vue Notes',
+        summary: 'vue notes',
+        tags: 'vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const reranked = rerankHubSearchByFacet(entries, 'vue', {
+    preferredKind: 'post',
+    preferredCategory: 'content',
+    preferredTags: ['typescript'],
+    limit: 5,
+  })
+  assert.equal(reranked[0].id, 'post:vue-guide')
+  assert.equal(reranked[0].score > reranked[1].score, true)
+  assert.deepEqual(rerankHubSearchByFacet(entries, '   '), [])
+})
+
+test('buildZeroResultRecoverySuggestions provides relaxed query, fuzzy matches, popular tags, and fallbacks', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'cloudflare-workers',
+        title: 'Cloudflare Workers',
+        summary: 'edge runtime',
+        tags: 'cloudflare, workers',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]),
+  ]
+
+  const recovery = buildZeroResultRecoverySuggestions(entries, 'tag:nonexistent cldflare', 3)
+  assert.equal(recovery.relaxedQuery, 'cldflare')
+  assert.equal(recovery.fuzzyMatches.some((m) => m.id === 'post:cloudflare-workers'), true)
+  assert.equal(recovery.popularTags.includes('cloudflare'), true)
+  assert.equal(recovery.fallbackEntries.length, 3)
+  assert.equal(recovery.fallbackEntries.every((e) => e.kind === 'route'), true)
+})
+
+test('extractMatchedSnippetHighlight extracts focused context window with highlight segments', () => {
+  const longText = '这是一段很长的背景介绍文字，用来测试当搜索关键词出现在文章摘要较靠后位置时，能否正确截取包含 Cloudflare Workers 部署指南 的上下文片段。'
+  const res = extractMatchedSnippetHighlight(longText, 'Cloudflare Workers', 36)
+  assert.equal(res.hasMatch, true)
+  assert.equal(res.snippet.includes('Cloudflare Workers'), true)
+  assert.equal(res.segments.some((s) => s.matched && s.text.toLowerCase().includes('cloudflare')), true)
+
+  const noMatch = extractMatchedSnippetHighlight(longText, 'nonexistent', 24)
+  assert.equal(noMatch.hasMatch, false)
+  assert.equal(noMatch.snippet.endsWith('…'), true)
+  assert.equal(noMatch.segments.every((s) => !s.matched), true)
+
+  const empty = extractMatchedSnippetHighlight('', 'vue', 24)
+  assert.deepEqual(empty, { snippet: '', segments: [], hasMatch: false })
+})
+
+test('matchHubEntryWithFacetedFilters evaluates scope, tag, author, exclusion, and tokens', () => {
+  const [post] = postsToSearchEntries([
+    {
+      slug: 'vue-cf',
+      title: 'Vue on Cloudflare',
+      summary: 'edge guide',
+      tags: 'vue, cloudflare',
+      author: 'tangwz',
+      created_at: 1,
+      updated_at: 1,
+    },
+  ])
+
+  const hit = matchHubEntryWithFacetedFilters(post, 'post: tag:vue author:tangwz -draft cloudflare')
+  assert.equal(hit.matched, true)
+  assert.equal(hit.matchedFacets.includes('scope:post'), true)
+  assert.equal(hit.matchedFacets.includes('tag:vue'), true)
+  assert.equal(hit.matchedFacets.includes('author:tangwz'), true)
+
+  const excluded = matchHubEntryWithFacetedFilters(post, 'vue -edge')
+  assert.equal(excluded.matched, false)
+
+  const wrongScope = matchHubEntryWithFacetedFilters(post, 'route: vue')
+  assert.equal(wrongScope.matched, false)
+})
+
+test('rankHubEntriesByWeightedTags boosts entries with matching preferred tags', () => {
+  const entries = postsToSearchEntries([
+    {
+      slug: 'vue-a',
+      title: 'Vue Notes',
+      summary: 'notes',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: 1,
+      updated_at: 1,
+    },
+    {
+      slug: 'vue-b',
+      title: 'Vue Notes',
+      summary: 'notes',
+      tags: 'vue, typescript',
+      author: 'lixq',
+      created_at: 2,
+      updated_at: 2,
+    },
+  ])
+
+  const ranked = rankHubEntriesByWeightedTags(entries, { TypeScript: 25 }, 'vue', 5)
+  assert.equal(ranked[0].id, 'post:vue-b')
+  assert.equal((ranked[0].score ?? 0) > (ranked[1].score ?? 0), true)
+
+  const noQueryRanked = rankHubEntriesByWeightedTags(entries, { typescript: 15 }, '', 1)
+  assert.equal(noQueryRanked.length, 1)
+  assert.equal(noQueryRanked[0].id, 'post:vue-b')
+})
+
+test('buildSearchHistorySuggestions ranks exact, prefix, substring, and subsequence matches with dedup', () => {
+  const history = ['Vue', 'vue', 'vue router', 'my vue notes', 'vuer', 'cloudflare']
+  const suggestions = buildSearchHistorySuggestions(history, 'vue', 4)
+  assert.deepEqual(suggestions, ['Vue', 'vue router', 'vuer', 'my vue notes'])
+
+  const blank = buildSearchHistorySuggestions(history, '   ', 3)
+  assert.deepEqual(blank, ['Vue', 'vue router', 'my vue notes'])
 })

@@ -2186,4 +2186,370 @@ export function buildHubCrossCardDigestLines(
   return { headline, lines, text }
 }
 
+// --- Hub 数据卡四期：跨卡异常高亮摘要与新鲜度审计 (Round 3) ---
 
+export interface HubAnomalyHighlightDigest {
+  totalCards: number
+  anomalyCount: number
+  affectedCardIds: HubDataMetricCard['id'][]
+  topHighlightIds: HubDataMetricCard['id'][]
+  summaryText: string
+}
+
+/**
+ * 综合卡片异常检测与优先级评分，生成跨卡片异常高亮摘要。
+ */
+export function buildHubAnomalyHighlightDigest(
+  cards: readonly HubDataMetricCard[],
+  options: { maxHighlights?: number; pinnedIds?: readonly string[] } = {},
+): HubAnomalyHighlightDigest {
+  const maxHighlights = Math.max(1, Math.floor(options.maxHighlights ?? 3))
+  const anomalyReport = detectHubCardAnomalies(cards)
+  const priorityScores = scoreHubCardPriority(cards, { pinnedIds: options.pinnedIds })
+
+  const affectedSet = new Set(anomalyReport.affectedCardIds)
+  const topHighlightIds = priorityScores
+    .filter((s) => affectedSet.has(s.cardId) || s.tier === 'critical')
+    .slice(0, maxHighlights)
+    .map((s) => s.cardId)
+
+  const summaryText =
+    anomalyReport.anomalies.length === 0
+      ? `全部 ${cards.length} 项指标运行正常`
+      : `发现 ${anomalyReport.anomalies.length} 处异常（涉及 ${anomalyReport.affectedCardIds.length} 张卡片）`
+
+  return {
+    totalCards: cards.length,
+    anomalyCount: anomalyReport.anomalies.length,
+    affectedCardIds: anomalyReport.affectedCardIds,
+    topHighlightIds,
+    summaryText,
+  }
+}
+
+export interface HubCardFreshnessAuditItem {
+  cardId: HubDataMetricCard['id']
+  level: HubDataFreshnessLevel
+  ageMinutes: number | null
+  needsRefresh: boolean
+}
+
+export interface HubCardFreshnessAuditReport {
+  totalCards: number
+  freshCount: number
+  agingCount: number
+  staleCount: number
+  staleCardIds: HubDataMetricCard['id'][]
+  overallLevel: HubDataFreshnessLevel
+  items: HubCardFreshnessAuditItem[]
+}
+
+/**
+ * 审计每张卡片的同步新鲜度与陈旧状态，汇总需要刷新的卡片列表。
+ */
+export function auditHubCardFreshnessAndStaleness(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    lastSyncedAtByCardId?: Record<string, number | null | undefined>
+    nowMs?: number
+  } = {},
+): HubCardFreshnessAuditReport {
+  const nowMs = options.nowMs ?? Date.now()
+  const syncMap = options.lastSyncedAtByCardId ?? {}
+
+  let freshCount = 0
+  let agingCount = 0
+  let staleCount = 0
+  const staleCardIds: HubDataMetricCard['id'][] = []
+
+  const items: HubCardFreshnessAuditItem[] = cards.map((card) => {
+    const freshness = evaluateHubDataFreshness(syncMap[card.id], nowMs)
+    if (freshness.level === 'fresh') freshCount += 1
+    else if (freshness.level === 'aging') agingCount += 1
+    else {
+      staleCount += 1
+      staleCardIds.push(card.id)
+    }
+    return {
+      cardId: card.id,
+      level: freshness.level,
+      ageMinutes: freshness.ageMinutes,
+      needsRefresh: freshness.needsRefresh,
+    }
+  })
+
+  const overallLevel: HubDataFreshnessLevel =
+    staleCount > 0 ? 'stale' : agingCount > 0 ? 'aging' : 'fresh'
+
+  return {
+    totalCards: cards.length,
+    freshCount,
+    agingCount,
+    staleCount,
+    staleCardIds,
+    overallLevel,
+    items,
+  }
+}
+
+export type HubCardVolatilityTier = 'steady' | 'moderate' | 'volatile'
+
+export interface HubCardVolatilityMetric {
+  cardId: HubDataMetricCard['id']
+  min: number
+  max: number
+  range: number
+  mean: number
+  stdDev: number
+  volatilityTier: HubCardVolatilityTier
+}
+
+/**
+ * 计算每张卡片历史序列的波动率指标（极差、均值、标准差与稳定性分级）。
+ */
+export function computeHubCardVolatilityMetrics(
+  cards: readonly HubDataMetricCard[],
+): HubCardVolatilityMetric[] {
+  return cards.map((card) => {
+    const pts = (card.sparkline ?? []).filter((n) => Number.isFinite(n))
+    if (pts.length === 0) {
+      return {
+        cardId: card.id,
+        min: 0,
+        max: 0,
+        range: 0,
+        mean: 0,
+        stdDev: 0,
+        volatilityTier: 'steady',
+      }
+    }
+    const min = Math.min(...pts)
+    const max = Math.max(...pts)
+    const range = Number((max - min).toFixed(2))
+    const sum = pts.reduce((acc, v) => acc + v, 0)
+    const mean = Number((sum / pts.length).toFixed(2))
+    const variance = pts.reduce((acc, v) => acc + (v - mean) ** 2, 0) / pts.length
+    const stdDev = Number(Math.sqrt(variance).toFixed(2))
+    const cv = mean > 0 ? stdDev / mean : stdDev > 0 ? 1 : 0
+    const volatilityTier: HubCardVolatilityTier =
+      cv >= 0.35 ? 'volatile' : cv >= 0.12 ? 'moderate' : 'steady'
+
+    return {
+      cardId: card.id,
+      min,
+      max,
+      range,
+      mean,
+      stdDev,
+      volatilityTier,
+    }
+  })
+}
+
+export interface HubCardRefreshPlanItem {
+  cardId: HubDataMetricCard['id']
+  action: 'immediate' | 'scheduled' | 'skip'
+  priorityScore: number
+  reason: string
+}
+
+export interface HubCardRefreshPlan {
+  immediateIds: HubDataMetricCard['id'][]
+  scheduledIds: HubDataMetricCard['id'][]
+  skipIds: HubDataMetricCard['id'][]
+  items: HubCardRefreshPlanItem[]
+  summaryText: string
+}
+
+/**
+ * 结合新鲜度审计与卡片优先级，生成分批刷新计划。
+ */
+export function buildHubCardRefreshPlan(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    lastSyncedAtByCardId?: Record<string, number | null | undefined>
+    pinnedIds?: readonly string[]
+    nowMs?: number
+  } = {},
+): HubCardRefreshPlan {
+  const audit = auditHubCardFreshnessAndStaleness(cards, {
+    lastSyncedAtByCardId: options.lastSyncedAtByCardId,
+    nowMs: options.nowMs,
+  })
+  const priorities = scoreHubCardPriority(cards, { pinnedIds: options.pinnedIds })
+  const priorityMap = new Map(priorities.map((p) => [p.cardId, p.score]))
+  const auditMap = new Map(audit.items.map((a) => [a.cardId, a]))
+
+  const items: HubCardRefreshPlanItem[] = cards.map((card) => {
+    const fresh = auditMap.get(card.id)
+    const score = priorityMap.get(card.id) ?? 0
+    if (fresh?.level === 'stale' || (fresh?.level === 'aging' && score >= 40)) {
+      return {
+        cardId: card.id,
+        action: 'immediate',
+        priorityScore: score,
+        reason: fresh.level === 'stale' ? '数据已陈旧' : '高优卡片即将过期',
+      }
+    }
+    if (fresh?.level === 'aging') {
+      return {
+        cardId: card.id,
+        action: 'scheduled',
+        priorityScore: score,
+        reason: '建议随下轮轮询刷新',
+      }
+    }
+    return {
+      cardId: card.id,
+      action: 'skip',
+      priorityScore: score,
+      reason: '当前数据新鲜',
+    }
+  })
+
+  items.sort((a, b) => b.priorityScore - a.priorityScore)
+
+  const immediateIds = items.filter((i) => i.action === 'immediate').map((i) => i.cardId)
+  const scheduledIds = items.filter((i) => i.action === 'scheduled').map((i) => i.cardId)
+  const skipIds = items.filter((i) => i.action === 'skip').map((i) => i.cardId)
+
+  const summaryText =
+    immediateIds.length > 0
+      ? `需立即刷新 ${immediateIds.length} 项，计划刷新 ${scheduledIds.length} 项`
+      : scheduledIds.length > 0
+        ? `无需立即刷新，计划刷新 ${scheduledIds.length} 项`
+        : '全部卡片数据新鲜，无需刷新'
+
+  return {
+    immediateIds,
+    scheduledIds,
+    skipIds,
+    items,
+    summaryText,
+  }
+}
+
+
+
+
+// --- Consolidated from hub-components-v6.ts ---
+
+export type HubFreshnessLevel = 'fresh' | 'aging' | 'stale' | 'empty'
+
+export interface HubFreshnessResult {
+  status: Exclude<HubFreshnessLevel, 'empty'>
+  posts: HubFreshnessLevel
+  guestbook: HubFreshnessLevel
+  devices: HubFreshnessLevel
+  staleCount: number
+  label: string
+}
+
+export function evaluateHubFreshness(
+  input: HubDataSnapshotInput = {},
+  nowMs = input.nowMs ?? Date.now(),
+  thresholds: { freshDays?: number; staleDays?: number } = {},
+): HubFreshnessResult {
+  const freshMs = (thresholds.freshDays ?? 7) * 86_400_000
+  const staleMs = (thresholds.staleDays ?? 30) * 86_400_000
+
+  const classifyAge = (timestamps: readonly number[]): HubFreshnessLevel => {
+    const valid = timestamps.filter((t) => Number.isFinite(t))
+    if (valid.length === 0) return 'empty'
+    const latest = Math.max(...valid)
+    const age = Math.max(0, nowMs - latest)
+    if (age <= freshMs) return 'fresh'
+    if (age <= staleMs) return 'aging'
+    return 'stale'
+  }
+
+  const posts = classifyAge((input.posts ?? []).map((p) => p.created_at))
+  const guestbook = classifyAge((input.guestbook ?? []).map((g) => g.created_at))
+
+  const devicesList = input.devices ?? []
+  const devices: HubFreshnessLevel =
+    devicesList.length === 0
+      ? 'empty'
+      : devicesList.some((d) => d.online)
+        ? 'fresh'
+        : 'stale'
+
+  const levels = [posts, guestbook, devices]
+  const staleCount = levels.filter((l) => l === 'stale').length
+  const agingCount = levels.filter((l) => l === 'aging').length
+
+  let status: HubFreshnessResult['status'] = 'fresh'
+  let label = '数据新鲜'
+  if (staleCount > 0) {
+    status = 'stale'
+    label = `${staleCount} 项较陈旧`
+  } else if (agingCount > 0) {
+    status = 'aging'
+    label = `${agingCount} 项待更新`
+  }
+
+  return {
+    status,
+    posts,
+    guestbook,
+    devices,
+    staleCount,
+    label,
+  }
+}
+
+export interface HubQuickActionBadges {
+  pendingWishes: number
+  offlineDevices: number
+  recentGuestbook7d: number
+  totalActionable: number
+  byCardId: Partial<Record<HubDataMetricCard['id'], number>>
+}
+
+export function computeHubQuickActionBadges(
+  report: HubDataSummaryReport,
+): HubQuickActionBadges {
+  const pendingWishes = Math.max(0, report.wishTotal - report.wishDone)
+  const offlineDevices = Math.max(0, report.totalDeviceCount - report.onlineDeviceCount)
+  const recentGuestbook7d = Math.max(0, report.recentGuestbook7d)
+  const totalActionable = pendingWishes + offlineDevices
+
+  const byCardId: Partial<Record<HubDataMetricCard['id'], number>> = {}
+  if (pendingWishes > 0) byCardId.couple = pendingWishes
+  if (offlineDevices > 0) byCardId.devices = offlineDevices
+  if (recentGuestbook7d > 0) byCardId.guestbook = recentGuestbook7d
+
+  return {
+    pendingWishes,
+    offlineDevices,
+    recentGuestbook7d,
+    totalActionable,
+    byCardId,
+  }
+}
+
+export interface AccessibleCardSummaryOptions {
+  isPinned?: boolean
+  actionCount?: number
+  freshnessLabel?: string
+}
+
+export function formatAccessibleCardSummary(
+  card: Pick<HubDataMetricCard, 'label' | 'value' | 'subtext'>,
+  options: AccessibleCardSummaryOptions = {},
+): string {
+  const parts: string[] = [`${card.label}：${card.value}`]
+  if (card.subtext?.trim()) {
+    parts.push(card.subtext.trim())
+  }
+  if (options.isPinned) {
+    parts.push('已置顶')
+  }
+  if (typeof options.actionCount === 'number' && options.actionCount > 0) {
+    parts.push(`有 ${options.actionCount} 项待处理`)
+  }
+  if (options.freshnessLabel?.trim()) {
+    parts.push(options.freshnessLabel.trim())
+  }
+  return parts.join('，')
+}

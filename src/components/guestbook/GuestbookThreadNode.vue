@@ -452,6 +452,12 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-pill" :title="participantOverview || participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
+        <span v-if="unreadCount > 0 && unreadDepthBreakdown.nested > 0" class="gb-stat-pill">
+          含 {{ unreadDepthBreakdown.nested }} 条嵌套未读
+        </span>
+        <span v-if="unreadCount > 0 && unreadDepthBreakdown.direct > 0" class="gb-stat-pill">
+          含 {{ unreadDepthBreakdown.direct }} 条直属未读
+        </span>
         <span v-if="recentRepliesBadge" class="gb-stat-badge is-recent">
           {{ recentRepliesBadge }}
         </span>
@@ -505,6 +511,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
             {{ opt.label }}
           </button>
         </div>
+        <button
+          v-if="latestReplyId !== null && threadSummary.totalReplies >= 2"
+          type="button"
+          class="gb-ctrl-chip"
+          title="定位到最新一条回复"
+          @click="jumpToLatestReply"
+        >
+          定位最新
+        </button>
         <button
           type="button"
           class="gb-ctrl-chip"

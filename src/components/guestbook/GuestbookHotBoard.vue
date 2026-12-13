@@ -163,6 +163,15 @@ const weeklyTrend = computed(() =>
 const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
+const hotMomentumStrip = computed(() => {
+  const topEmoji = emojiLeaderboard.value[0]
+  const topThread = hotDiscussionThreads.value[0]
+  return {
+    recentCount: velocityWindow.value?.currentCount ?? 0,
+    topEmojiLabel: topEmoji ? `${topEmoji.emoji} ×${topEmoji.count}` : '暂无',
+    topThreadLabel: topThread ? `${topThread.totalReplies} 条回复` : '暂无讨论',
+  }
+})
 
 const hotV13 = computed(() =>
   buildGuestbookHotV13(props.messages, {
@@ -259,6 +268,30 @@ async function copyHotReport(): Promise<void> {
 }
 
 const copiedJson = ref(false)
+const expandedBreakdownId = ref<number | null>(null)
+
+function toggleBreakdown(messageId: number): void {
+  expandedBreakdownId.value = expandedBreakdownId.value === messageId ? null : messageId
+}
+
+function getHotnessSummary(msg: GuestbookMessage): string {
+  return explainGuestbookHotness(msg, {
+    reactions: props.reactions,
+    pinnedIds: props.pinnedIds,
+    repliesByParent: derivedRepliesByParent.value,
+    nowMs: props.nowMs,
+  }).summary
+}
+
+const hasActiveFilter = computed(() =>
+  Boolean(props.selectedAuthor || props.filterQuery || activeBadgeFilter.value !== 'all'),
+)
+
+function clearBoardFilters(): void {
+  if (props.selectedAuthor) emit('selectAuthor', '')
+  if (props.filterQuery) emit('selectQuery', '')
+  if (activeBadgeFilter.value !== 'all') setBadgeFilter('all')
+}
 async function copyHotJsonSnapshot(): Promise<void> {
   const json = exportGuestbookHotSnapshotJson(
     topRankedPreview.value,
@@ -288,6 +321,11 @@ onUnmounted(() => {
 
 <template>
   <aside class="gb-hot-board" aria-label="留言热榜控制与风向标">
+    <div class="gb-hot-momentum-strip" aria-label="热榜互动动量概览">
+      <span>24h 新增：<strong>{{ hotMomentumStrip.recentCount }} 条</strong></span>
+      <span>表情冠军：<strong>{{ hotMomentumStrip.topEmojiLabel }}</strong></span>
+      <span>最热串：<strong>{{ hotMomentumStrip.topThreadLabel }}</strong></span>
+    </div>
     <!-- 顶部时间跨度、规模与维度切换栏 -->
     <div class="gb-hot-toolbar">
       <div class="gb-hot-group" role="group" aria-label="热榜排序维度">
@@ -371,6 +409,17 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 当前筛选状态栏 -->
+    <div v-if="hasActiveFilter" class="gb-active-filter-bar" role="status" aria-label="当前热榜筛选">
+      <span class="gb-hot-label">当前筛选：</span>
+      <span v-if="activeBadgeFilter !== 'all'" class="gb-filter-pill">标签 {{ activeBadgeFilter }}</span>
+      <span v-if="props.selectedAuthor" class="gb-filter-pill">作者 @{{ props.selectedAuthor }}</span>
+      <span v-if="props.filterQuery" class="gb-filter-pill">关键词 “{{ props.filterQuery }}”</span>
+      <button type="button" class="gb-hot-chip gb-clear-filter-btn" @click="clearBoardFilters">
+        ✕ 清除筛选
+      </button>
+    </div>
+
     <!-- 社区互动脉搏卡 (Pulse Bar) -->
     <div class="gb-pulse-grid" role="region" aria-label="社区互动脉搏">
       <div class="gb-pulse-item">
@@ -451,29 +500,64 @@ onUnmounted(() => {
           v-for="item in topRankedPreview"
           :key="`preview-${item.message.id}`"
           class="gb-preview-row"
+          :class="{
+            'is-podium': item.rank <= 3,
+            [`podium-${item.rank}`]: item.rank <= 3,
+          }"
         >
-          <button
-            type="button"
-            class="gb-preview-btn"
-            :title="formatHotnessTitle(item.message)"
-            @click="selectPreviewItem(item.message)"
-          >
-            <span class="gb-preview-rank" :class="`rank-${item.rank}`">#{{ item.rank }}</span>
-            <span class="gb-preview-badge">{{ item.badge }}</span>
-            <strong class="gb-preview-author">@{{ item.message.nickname || '匿名' }}</strong>
-            <span class="gb-preview-snippet">{{ formatSnippet(item.message.content) }}</span>
-            <span v-if="item.topEmojis.length > 0" class="gb-preview-emojis">
-              <span v-for="e in item.topEmojis" :key="e.emoji" class="gb-preview-emoji">
-                {{ e.emoji }}{{ e.count }}
+          <div class="gb-preview-main">
+            <button
+              type="button"
+              class="gb-preview-btn"
+              :title="formatHotnessTitle(item.message)"
+              @click="selectPreviewItem(item.message)"
+            >
+              <span class="gb-preview-rank" :class="`rank-${item.rank}`">
+                <template v-if="item.rank === 1">🥇</template>
+                <template v-else-if="item.rank === 2">🥈</template>
+                <template v-else-if="item.rank === 3">🥉</template>
+                #{{ item.rank }}
               </span>
-            </span>
-            <span class="gb-preview-metrics">
-              <template v-if="activeDimension === 'rising'">飙升 {{ item.risingScore }}</template>
-              <template v-else>热度 {{ item.score }}</template>
-              <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }}赞</template>
-              <template v-if="item.replyCount > 0"> · {{ item.replyCount }}评</template>
-            </span>
-          </button>
+              <span class="gb-preview-badge">{{ item.badge }}</span>
+              <strong class="gb-preview-author">@{{ item.message.nickname || '匿名' }}</strong>
+              <span class="gb-preview-snippet">{{ formatSnippet(item.message.content) }}</span>
+              <span v-if="item.topEmojis.length > 0" class="gb-preview-emojis">
+                <span v-for="e in item.topEmojis" :key="e.emoji" class="gb-preview-emoji">
+                  {{ e.emoji }}{{ e.count }}
+                </span>
+              </span>
+              <span class="gb-preview-metrics">
+                <template v-if="activeDimension === 'rising'">飙升 {{ item.risingScore }}</template>
+                <template v-else>热度 {{ item.score }}</template>
+                <template v-if="item.reactionCount > 0"> · {{ item.reactionCount }}赞</template>
+                <template v-if="item.replyCount > 0"> · {{ item.replyCount }}评</template>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="gb-hot-chip gb-breakdown-toggle"
+              :aria-expanded="expandedBreakdownId === item.message.id"
+              :title="expandedBreakdownId === item.message.id ? '收起热度构成' : '查看热度构成'"
+              @click="toggleBreakdown(item.message.id)"
+            >
+              {{ expandedBreakdownId === item.message.id ? '收起' : '拆解' }}
+            </button>
+          </div>
+          <div
+            v-if="expandedBreakdownId === item.message.id"
+            class="gb-preview-breakdown"
+            role="region"
+            :aria-label="`#${item.rank} 热度构成`"
+          >
+            <span class="gb-breakdown-text">{{ getHotnessSummary(item.message) }}</span>
+            <button
+              type="button"
+              class="gb-hot-chip gb-jump-btn"
+              @click="selectPreviewItem(item.message)"
+            >
+              定位到留言 ↗
+            </button>
+          </div>
         </li>
       </ol>
     </div>
@@ -495,7 +579,14 @@ onUnmounted(() => {
             <span class="gb-author-rank">#{{ idx + 1 }}</span>
             <strong class="gb-author-name">{{ author.nickname }}</strong>
             <span class="gb-author-stat">
-              {{ author.badgeLabel }} · {{ author.messageCount }}条<template v-if="author.reactionReceived > 0">/{{ author.reactionReceived }}赞</template><template v-if="(authorStreakMap.get(author.nickname)?.currentStreakDays ?? 0) >= 2"> · {{ authorStreakMap.get(author.nickname)?.streakLabel }}</template>
+              {{ author.badgeLabel }} · {{ author.messageCount }}条<template v-if="author.reactionReceived > 0">/{{ author.reactionReceived }}赞</template>
+            </span>
+            <span
+              v-if="(authorStreakMap.get(author.nickname)?.currentStreakDays ?? 0) >= 2"
+              class="gb-streak-pill"
+              :title="`连续活跃 ${authorStreakMap.get(author.nickname)?.currentStreakDays} 天`"
+            >
+              🔥 {{ authorStreakMap.get(author.nickname)?.streakLabel }}
             </span>
           </button>
         </div>
@@ -939,6 +1030,99 @@ onUnmounted(() => {
 .gb-preview-emojis {
   display: inline-flex;
   gap: 4px;
+}
+
+.gb-active-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(236, 72, 153, 0.1);
+  border: 1px solid rgba(244, 114, 182, 0.28);
+}
+
+.gb-filter-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fbcfe8;
+}
+
+.gb-clear-filter-btn {
+  margin-left: auto;
+  font-size: 11.5px;
+  padding: 2px 8px;
+}
+
+.gb-preview-row {
+  display: grid;
+  gap: 4px;
+  border-radius: 10px;
+}
+
+.gb-preview-row.is-podium {
+  border-left: 3px solid rgba(254, 240, 138, 0.65);
+  background: linear-gradient(90deg, rgba(254, 240, 138, 0.06), transparent 60%);
+}
+
+.gb-preview-row.podium-2 {
+  border-left-color: rgba(226, 232, 240, 0.65);
+  background: linear-gradient(90deg, rgba(226, 232, 240, 0.06), transparent 60%);
+}
+
+.gb-preview-row.podium-3 {
+  border-left-color: rgba(254, 215, 170, 0.65);
+  background: linear-gradient(90deg, rgba(254, 215, 170, 0.06), transparent 60%);
+}
+
+.gb-preview-main {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.gb-preview-main .gb-preview-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-breakdown-toggle {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 0 9px;
+  border-radius: 9px;
+}
+
+.gb-preview-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  margin: 0 2px 2px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.gb-jump-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.gb-streak-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
 }
 </style>
 

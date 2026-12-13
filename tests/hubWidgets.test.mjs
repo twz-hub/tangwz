@@ -14,6 +14,12 @@ import {
   computeWidgetInteractionHeatmap,
   planWidgetRefreshSchedule,
   buildHubFocusStreakSummary,
+  filterVisibleHubWidgetsByContext,
+  packHubWidgetSlots,
+  formatHubCompactDigest,
+  summarizeHubWidgetEngagement,
+  rankHubWidgetsByPriority,
+  diffHubWidgetLayoutSnapshots,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -281,5 +287,142 @@ describe('hubWidgets', () => {
     assert.equal(summary.totalActiveDays, 5)
     assert.equal(summary.consistencyPct, 50)
     assert.deepEqual(summary.bestDay, { date: '2026-12-10', minutes: 75 })
+  })
+
+  it('filters visible hub widgets by viewport, compact mode, and day period', () => {
+    const widgets = [
+      { id: 'desktop-only', title: 'Desktop', minViewport: 'desktop', priority: 'high' },
+      { id: 'pomo', title: 'Pomo', priority: 'medium', preferredPeriods: ['morning'] },
+      { id: 'quote', title: 'Quote', priority: 'low', compactAllowed: false },
+      { id: 'pinned', title: 'Pinned', pinned: true, priority: 'low' },
+    ]
+
+    const mobile = filterVisibleHubWidgetsByContext(widgets, {
+      viewport: 'mobile',
+      dayPeriod: 'morning',
+      compactMode: true,
+    })
+    assert.deepEqual(
+      mobile.visible.map((w) => w.id),
+      ['pinned', 'pomo'],
+    )
+    assert.deepEqual(mobile.boostedIds, ['pomo'])
+    assert.deepEqual(mobile.hiddenIds, ['desktop-only', 'quote'])
+  })
+
+  it('packs widget slots into responsive rows and computes utilization', () => {
+    const plan = packHubWidgetSlots(
+      [
+        { id: 'w1', colSpan: 2 },
+        { id: 'w2', colSpan: 2 },
+        { id: 'w3', colSpan: 1 },
+      ],
+      3,
+    )
+    assert.equal(plan.totalRows, 2)
+    assert.equal(plan.rows[0].items.length, 1)
+    assert.equal(plan.rows[0].remainingCols, 1)
+    assert.equal(plan.rows[1].items.length, 2)
+    assert.equal(plan.rows[1].usedCols, 3)
+    assert.equal(plan.utilizationPct, 83)
+  })
+
+  it('formats compact hub digest string', () => {
+    const digest = formatHubCompactDigest({
+      daily: { date: '2026-12-13', mood: 'sunny', memo: '冲刺', focusSessions: 2, focusMinutes: 50 },
+      countdown: {
+        daysTogether: 365,
+        nextAnniversaryYears: 1,
+        nextAnniversaryDate: '2026-12-13',
+        daysUntilAnniversary: 0,
+        nextMilestoneDays: 500,
+        daysUntilMilestone: 135,
+        milestoneProgressPct: 50,
+      },
+      sync: {
+        status: 'both-fresh',
+        latestByAuthor: { tangwz: null, lixq: null },
+        gapMinutes: 5,
+        prompt: '',
+      },
+    })
+    assert.ok(digest.includes('2026-12-13'))
+    assert.ok(digest.includes('「冲刺」'))
+    assert.ok(digest.includes('专注2次/50m'))
+    assert.ok(digest.includes('相伴第365天'))
+    assert.ok(digest.includes('双人已同步'))
+  })
+
+  it('summarizes widget engagement and filters invalid dwell events', () => {
+    const summary = summarizeHubWidgetEngagement([
+      { widgetId: 'pomo', dwellMs: 120_000, interactions: 3, completed: true },
+      { widgetId: 'pomo', dwellMs: 60_000, interactions: 1, completed: false },
+      { widgetId: 'quote', dwellMs: 30_000, interactions: 2, completed: true },
+      { widgetId: '', dwellMs: 10_000 },
+      { widgetId: 'bad', dwellMs: -5 },
+    ])
+
+    assert.equal(summary.engagedWidgetCount, 2)
+    assert.equal(summary.totalDwellMs, 210_000)
+    assert.equal(summary.topWidgetId, 'pomo')
+    assert.deepEqual(summary.items[0], {
+      widgetId: 'pomo',
+      totalDwellMs: 180_000,
+      sessions: 2,
+      avgDwellMs: 90_000,
+      totalInteractions: 4,
+      completionRatePct: 50,
+    })
+  })
+
+  it('ranks hub widgets by time-of-day, unread count, pinned, and muted state', () => {
+    const ranking = rankHubWidgetsByPriority(
+      [
+        { id: 'muted-w', basePriority: 'high', unreadCount: 5, muted: true },
+        { id: 'pomo', basePriority: 'medium', preferredPeriods: ['morning'] },
+        { id: 'couple', basePriority: 'low', unreadCount: 4 },
+        { id: 'pinned', basePriority: 'low', pinned: true },
+      ],
+      { dayPeriod: 'morning', boostUnread: true },
+    )
+
+    assert.equal(ranking.topWidgetId, 'pinned')
+    assert.equal(ranking.unreadTotal, 9)
+    assert.deepEqual(
+      ranking.ranked.map((r) => r.id),
+      ['pinned', 'pomo', 'couple', 'muted-w'],
+    )
+    assert.equal(ranking.ranked[3].score, -1)
+    assert.deepEqual(ranking.ranked[3].reasons, ['muted'])
+  })
+
+  it('diffs and validates widget layout snapshots', () => {
+    const diff = diffHubWidgetLayoutSnapshots(
+      [
+        { id: 'a', colSpan: 1 },
+        { id: 'b', colSpan: 2 },
+        { id: 'c', colSpan: 1 },
+      ],
+      [
+        { id: 'c', colSpan: 1 },
+        { id: 'b', colSpan: 3 },
+        { id: 'd', colSpan: 2 },
+      ],
+    )
+
+    assert.equal(diff.isValid, true)
+    assert.deepEqual(diff.issues, [])
+    assert.deepEqual(diff.addedIds, ['d'])
+    assert.deepEqual(diff.removedIds, ['a'])
+    assert.deepEqual(diff.movedIds, ['c', 'b'])
+    assert.deepEqual(diff.resizedIds, ['b'])
+    assert.deepEqual(diff.unchangedIds, [])
+
+    const invalid = diffHubWidgetLayoutSnapshots([], [
+      { id: 'x', colSpan: 0 },
+      { id: 'x', colSpan: 1 },
+    ])
+    assert.equal(invalid.isValid, false)
+    assert.deepEqual(invalid.issues, ['invalid-colSpan:x', 'duplicate-widget-id:x'])
   })
 })

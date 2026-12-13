@@ -3439,3 +3439,361 @@ export function filterHubEntriesByFacet(
     facets: buildHubSearchFacetCounts(filtered, filter.tagLimit ?? 8),
   }
 }
+
+export interface HubSearchExtractedEntities {
+  tags: string[]
+  authors: string[]
+  routePaths: string[]
+  years: number[]
+  excludedTerms: string[]
+  residualQuery: string
+}
+
+export function extractHubSearchEntities(rawQuery: string): HubSearchExtractedEntities {
+  const tokens = rawQuery.trim().split(/\s+/).filter(Boolean)
+  const tags: string[] = []
+  const authors: string[] = []
+  const routePaths: string[] = []
+  const years: number[] = []
+  const excludedTerms: string[] = []
+  const residual: string[] = []
+
+  const pushUnique = <T>(arr: T[], value: T) => {
+    if (!arr.includes(value)) arr.push(value)
+  }
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase()
+    if (lower.startsWith('tag:') && token.length > 4) {
+      pushUnique(tags, token.slice(4).toLowerCase())
+    } else if (token.startsWith('#') && token.length > 1) {
+      pushUnique(tags, token.slice(1).toLowerCase())
+    } else if (lower.startsWith('author:') && token.length > 7) {
+      pushUnique(authors, token.slice(7).toLowerCase())
+    } else if (token.startsWith('@') && token.length > 1) {
+      pushUnique(authors, token.slice(1).toLowerCase())
+    } else if (token.startsWith('/') && token.length > 1) {
+      pushUnique(routePaths, lower)
+    } else if (/^(19|20)\d{2}$/.test(token)) {
+      pushUnique(years, Number(token))
+    } else if (token.startsWith('-') && token.length > 1) {
+      pushUnique(excludedTerms, token.slice(1).toLowerCase())
+    } else {
+      residual.push(token)
+    }
+  }
+
+  return {
+    tags,
+    authors,
+    routePaths,
+    years,
+    excludedTerms,
+    residualQuery: residual.join(' '),
+  }
+}
+
+export interface HubSearchFacetRerankOptions {
+  preferredKind?: HubSearchKind | null
+  preferredCategory?: HubSearchCategory | null
+  preferredTags?: readonly string[]
+  kindBoost?: number
+  categoryBoost?: number
+  tagBoost?: number
+  limit?: number
+}
+
+export function rerankHubSearchByFacet(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchFacetRerankOptions = {},
+): HubSearchEntry[] {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return []
+
+  const limit = Math.max(1, Math.floor(options.limit ?? 12))
+  const kindBoost = Math.max(0, options.kindBoost ?? 12)
+  const categoryBoost = Math.max(0, options.categoryBoost ?? 8)
+  const tagBoost = Math.max(0, options.tagBoost ?? 6)
+  const preferredTags = new Set(
+    (options.preferredTags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+  )
+
+  const scored: Array<{ entry: HubSearchEntry; score: number; matchedField: string }> = []
+  for (const entry of entries) {
+    const base = scoreEntryWithField(entry, q)
+    if (base.score <= 0) continue
+
+    let boost = 0
+    if (options.preferredKind && entry.kind === options.preferredKind) {
+      boost += kindBoost
+    }
+    if (options.preferredCategory && entry.category === options.preferredCategory) {
+      boost += categoryBoost
+    }
+    if (preferredTags.size > 0 && entry.tags?.length) {
+      const overlap = entry.tags.filter((t) => preferredTags.has(t.trim().toLowerCase())).length
+      boost += overlap * tagBoost
+    }
+
+    scored.push({
+      entry,
+      score: Math.round((base.score + boost) * 100) / 100,
+      matchedField: base.matchedField,
+    })
+  }
+
+  scored.sort((a, b) => b.score - a.score)
+
+  return scored.slice(0, limit).map(({ entry, score, matchedField }) => ({
+    ...entry,
+    score,
+    matchedField,
+  }))
+}
+
+export interface HubSearchRecoverySuggestions {
+  relaxedQuery: string | null
+  fuzzyMatches: HubSearchEntry[]
+  popularTags: string[]
+  fallbackEntries: HubSearchEntry[]
+}
+
+export function buildZeroResultRecoverySuggestions(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  limit = 4,
+): HubSearchRecoverySuggestions {
+  const safeLimit = Math.max(1, Math.floor(limit))
+  const entities = extractHubSearchEntities(rawQuery)
+  const trimmed = rawQuery.trim()
+  const relaxedQuery =
+    entities.residualQuery && entities.residualQuery.toLowerCase() !== trimmed.toLowerCase()
+      ? entities.residualQuery
+      : null
+
+  const fuzzyTarget = (entities.residualQuery || trimmed).toLowerCase()
+  const fuzzyMatches = fuzzyTarget
+    ? entries
+        .map((entry) => {
+          const titleScore = computeFuzzyMatchScore(fuzzyTarget, entry.title)
+          const routeScore = computeFuzzyMatchScore(fuzzyTarget, entry.to)
+          const best = Math.max(titleScore, routeScore)
+          return { entry, score: best }
+        })
+        .filter((item) => item.score > 0.2)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, safeLimit)
+        .map((item) => ({
+          ...item.entry,
+          score: Math.round(item.score * 100) / 100,
+          matchedField: 'fuzzy',
+        }))
+    : []
+
+  const facets = buildHubSearchFacetCounts(entries, safeLimit)
+  const popularTags = facets.topTags.map((t) => t.tag)
+
+  const fallbackEntries = entries
+    .filter((entry) => entry.kind === 'route')
+    .slice(0, safeLimit)
+
+  return {
+    relaxedQuery,
+    fuzzyMatches,
+    popularTags,
+    fallbackEntries,
+  }
+}
+
+export interface HubSearchSnippetHighlight {
+  snippet: string
+  segments: HubSearchHighlightSegment[]
+  hasMatch: boolean
+}
+
+export function extractMatchedSnippetHighlight(
+  text: string,
+  rawQuery: string,
+  maxLength = 80,
+): HubSearchSnippetHighlight {
+  if (!text) {
+    return { snippet: '', segments: [], hasMatch: false }
+  }
+  const safeMax = Math.max(16, Math.floor(maxLength))
+  const fullSegments = highlightSearchMatch(text, rawQuery)
+  const firstMatchIdx = fullSegments.findIndex((seg) => seg.matched)
+
+  if (firstMatchIdx === -1) {
+    const clipped = text.length > safeMax ? `${text.slice(0, safeMax - 1).trimEnd()}…` : text
+    return {
+      snippet: clipped,
+      segments: [{ text: clipped, matched: false }],
+      hasMatch: false,
+    }
+  }
+
+  if (text.length <= safeMax) {
+    return {
+      snippet: text,
+      segments: fullSegments,
+      hasMatch: true,
+    }
+  }
+
+  let matchStartOffset = 0
+  for (let i = 0; i < firstMatchIdx; i++) {
+    matchStartOffset += fullSegments[i]!.text.length
+  }
+  const matchLen = fullSegments[firstMatchIdx]!.text.length
+  const contextBefore = Math.floor((safeMax - matchLen) / 2)
+  const start = Math.max(0, matchStartOffset - Math.max(8, contextBefore))
+  const end = Math.min(text.length, start + safeMax)
+  const adjustedStart = Math.max(0, end - safeMax)
+
+  const prefix = adjustedStart > 0 ? '…' : ''
+  const suffix = end < text.length ? '…' : ''
+  const windowText = `${prefix}${text.slice(adjustedStart, end)}${suffix}`
+
+  return {
+    snippet: windowText,
+    segments: highlightSearchMatch(windowText, rawQuery),
+    hasMatch: true,
+  }
+}
+
+export interface FacetedMatchResult {
+  matched: boolean
+  matchedFacets: string[]
+}
+
+export function matchHubEntryWithFacetedFilters(
+  entry: HubSearchEntry,
+  rawQuery: string,
+): FacetedMatchResult {
+  const parsed = parseHubSearchQuery(rawQuery)
+  const matchedFacets: string[] = []
+
+  if (parsed.scope && parsed.scope !== 'all') {
+    if (entry.kind !== parsed.scope) return { matched: false, matchedFacets: [] }
+    matchedFacets.push(`scope:${parsed.scope}`)
+  }
+
+  if (parsed.categoryFilter) {
+    if (entry.category !== parsed.categoryFilter) return { matched: false, matchedFacets: [] }
+    matchedFacets.push(`category:${parsed.categoryFilter}`)
+  }
+
+  if (parsed.authorFilter) {
+    const kws = (entry.keywords ?? []).map((k) => k.toLowerCase())
+    const titleLower = entry.title.toLowerCase()
+    if (!kws.some((k) => k.includes(parsed.authorFilter!)) && !titleLower.includes(parsed.authorFilter!)) {
+      return { matched: false, matchedFacets: [] }
+    }
+    matchedFacets.push(`author:${parsed.authorFilter}`)
+  }
+
+  if (parsed.tagFilter) {
+    const tags = entry.tags ?? []
+    if (!tags.some((t) => t.toLowerCase().includes(parsed.tagFilter!))) {
+      return { matched: false, matchedFacets: [] }
+    }
+    matchedFacets.push(`tag:${parsed.tagFilter}`)
+  }
+
+  if (parsed.excludedTerms && parsed.excludedTerms.length > 0) {
+    const haystack = `${entry.title} ${entry.subtitle} ${(entry.tags ?? []).join(' ')} ${(entry.keywords ?? []).join(' ')}`.toLowerCase()
+    if (parsed.excludedTerms.some((ex) => haystack.includes(ex))) {
+      return { matched: false, matchedFacets: [] }
+    }
+  }
+
+  for (const token of parsed.tokens) {
+    const res = scoreEntryWithField(entry, token)
+    if (res.score <= 0) return { matched: false, matchedFacets: [] }
+    if (res.matchedField && !matchedFacets.includes(res.matchedField)) {
+      matchedFacets.push(res.matchedField)
+    }
+  }
+
+  return { matched: true, matchedFacets }
+}
+
+export function rankHubEntriesByWeightedTags(
+  entries: readonly HubSearchEntry[],
+  preferredTags: Readonly<Record<string, number>>,
+  rawQuery = '',
+  limit = 12,
+): HubSearchEntry[] {
+  const normalizedWeights = new Map<string, number>()
+  for (const [tag, weight] of Object.entries(preferredTags)) {
+    const key = tag.trim().toLowerCase()
+    if (key && Number.isFinite(weight) && weight !== 0) {
+      normalizedWeights.set(key, weight)
+    }
+  }
+
+  const trimmedQuery = rawQuery.trim().toLowerCase()
+  const safeLimit = Math.max(1, Math.floor(limit))
+  const scored: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    const baseScore = trimmedQuery ? scoreEntry(entry, trimmedQuery) : 40
+    if (trimmedQuery && baseScore <= 0) continue
+
+    let tagBonus = 0
+    for (const tag of entry.tags ?? []) {
+      const w = normalizedWeights.get(tag.trim().toLowerCase())
+      if (w !== undefined) tagBonus += w
+    }
+
+    const total = baseScore + tagBonus
+    if (total <= 0) continue
+    scored.push({
+      ...entry,
+      score: total,
+    })
+  }
+
+  scored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  return scored.slice(0, safeLimit)
+}
+
+export function buildSearchHistorySuggestions(
+  history: readonly string[],
+  rawQuery: string,
+  limit = 6,
+): string[] {
+  const safeLimit = Math.max(1, Math.floor(limit))
+  const q = rawQuery.trim().toLowerCase()
+  const seen = new Set<string>()
+  const uniqueHistory: string[] = []
+
+  for (const item of history) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    uniqueHistory.push(trimmed)
+  }
+
+  if (!q) return uniqueHistory.slice(0, safeLimit)
+
+  const ranked: Array<{ item: string; rank: number }> = []
+  for (const item of uniqueHistory) {
+    const lower = item.toLowerCase()
+    if (lower === q) {
+      ranked.push({ item, rank: 3 })
+    } else if (lower.startsWith(q)) {
+      ranked.push({ item, rank: 2 })
+    } else if (lower.includes(q)) {
+      ranked.push({ item, rank: 1 })
+    } else if (q.length >= 2 && isSubsequenceMatch(q, lower)) {
+      ranked.push({ item, rank: 0.5 })
+    }
+  }
+
+  ranked.sort((a, b) => b.rank - a.rank)
+  return ranked.slice(0, safeLimit).map((r) => r.item)
+}
