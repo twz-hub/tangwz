@@ -12,11 +12,22 @@ function wave(t: number, frequency: number): number {
   return Math.sin((t % (2 * Math.PI / frequency)) * frequency)
 }
 
-/** A short, smoothly closed pulse inside a repeating interval, including negative time. */
-function pulse(t: number, period: number, start: number, duration: number): number {
+function ease(value: number): number {
+  return value * value * (3 - 2 * value)
+}
+
+/** A closed C1 pulse; optional fast attack/hold, including negative time. */
+function pulse(t: number, period: number, start: number, duration: number, attack = 0.5, hold = 0): number {
   const phase = ((t % period) + period) % period
   if (phase <= start || phase >= start + duration) return 0
-  return Math.sin((phase - start) / duration * Math.PI) ** 2
+  const progress = (phase - start) / duration
+  return ease(Math.min(progress / attack, (1 - progress) / (1 - attack - hold), 1))
+}
+
+/** Dwell at each end of a nuzzle instead of reversing every part like a metronome. */
+function nuzzleWave(t: number): number {
+  const value = wave(t, 3)
+  return value * (1.5 - 0.5 * value * value)
 }
 
 /**
@@ -44,28 +55,33 @@ export function applyCatMotion(
   const stretch = breathe * (1 - a * 0.6) - a * 0.05 + rebound
   room.cat.scale.set(1 - stretch * 0.45, 1 + stretch, 1 - stretch * 0.45)
 
-  const nuzzle = motion ? wave(time, 3) : 0
-  room.catHead.position.y = room.catHead.userData.baseY + a * (0.012 + nuzzle * 0.004)
-  room.catHead.rotation.set(0, 0, a * (0.20 + nuzzle * 0.035))
+  // The body reacts first; eased attention softens the head/paw entry and release.
+  // Phase offsets supply follow-through without remembering a previous frame.
+  const affection = ease(a)
+  const nuzzle = motion ? nuzzleWave(time) : 0
+  room.catHead.position.y = room.catHead.userData.baseY + affection * (0.012 + nuzzle * 0.004)
+  room.catHead.rotation.set(0, 0, affection * (0.20 + nuzzle * 0.035))
 
   const wag = motion
-    ? wave(time, 1.8) * 0.085 * (1 - a) + wave(time, 5.8) * 0.23 * a
+    ? wave(time, 1.8) * 0.085 * (1 - affection) + wave(time - 0.16, 6) * 0.23 * affection
     : 0
   // The curled tail pivots in the cushion plane, never lifts around Z.
   room.catTail.rotation.set(0, wag, 0)
 
-  const blink = motion ? pulse(time, 5.2, 4.88, 0.32) : 0
-  const eyesOpen = (1 - a * 0.68) * (1 - blink)
+  // Close in 100 ms, hold 60 ms, reopen over 160 ms with zero endpoint velocity.
+  const blink = motion ? pulse(time, 5.2, 4.88, 0.32, 0.3125, 0.1875) : 0
+  const eyesOpen = (1 - affection * 0.68) * (1 - blink)
   for (const eye of room.catEyes) eye.scale.y = eyesOpen
 
-  room.catPaw.rotation.x = -a * (0.55 + (motion ? wave(time, 4) * 0.06 : 0))
-  room.catPaw.rotation.z = motion ? a * wave(time, 5) * 0.055 : 0
+  const pawFollow = motion ? nuzzleWave(time - 0.12) : 0
+  room.catPaw.rotation.x = -affection * (0.55 + pawFollow * 0.06)
+  room.catPaw.rotation.z = motion ? affection * nuzzleWave(time - 0.2) * 0.055 : 0
   room.catEars.forEach((ear, index) => {
     const side = index % 2 === 0 ? -1 : 1
     const twitch = motion ? pulse(time, 7.4, 2.1 + index * 0.65, 0.36) : 0
-    const flick = motion ? wave(time, 7 + index * 0.4) * a * 0.045 : 0
+    const flick = motion ? nuzzleWave(time - 0.08 - index * 0.04) * affection * 0.045 : 0
     ear.rotation.x = 0
-    ear.rotation.z = ear.userData.baseRotationZ + side * (a * 0.035 + twitch * 0.07) + flick
+    ear.rotation.z = ear.userData.baseRotationZ + side * (affection * 0.035 + twitch * 0.07) + flick
   })
 }
 

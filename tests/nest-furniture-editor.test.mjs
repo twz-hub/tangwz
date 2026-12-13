@@ -31,6 +31,42 @@ test('editor has exactly three fixed allowlisted layouts for the existing three 
   assert.throws(() => { editor.FURNITURE_LAYOUTS[0].id = 'evil' }, TypeError)
 })
 
+test('compact is an arched composition with reversed side keepsakes, while original and airy stay exact', () => {
+  assert.deepEqual(editor.sampleFurnitureLayout('original').map(pose => pose.position), [
+    [-3.945, 2.48, -1.72], [-3.945, 2.48, -0.87], [-3.945, 2.48, 0.03],
+  ])
+  assert.deepEqual(editor.sampleFurnitureLayout('airy').map(pose => pose.position), [
+    [-3.945, 2.54, -1.78], [-3.945, 2.43, -0.87], [-3.945, 2.52, 0.16],
+  ])
+  const [sprig, shelf, banner] = editor.sampleFurnitureLayout('compact')
+  assert.ok(banner.position[2] < shelf.position[2] && shelf.position[2] < sprig.position[2], 'side keepsakes trade places, not just shrink gaps')
+  assert.ok(shelf.position[1] > Math.max(sprig.position[1], banner.position[1]) + .1, 'shelf forms the top of the arch')
+  assert.match(editor.FURNITURE_LAYOUTS.find(layout => layout.id === 'compact').description, /弧拱/)
+})
+
+test('all preset transitions keep all eight visibility subsets, resource identity and exact reset positions', () => {
+  const decor = createRoomGrowthDecor(), resources = new TrackedResources()
+  resources.track(decor.group)
+  const children = [...decor.group.children]
+  const meshes = []
+  decor.group.traverse(object => { if (object.isMesh) meshes.push([object, object.geometry, object.material]) })
+  try {
+    for (const from of layouts) for (const to of layouts) for (let mask = 0; mask < 8; mask++) {
+      editor.applyFurnitureLayout(decor.items, from)
+      ids.forEach((id, index) => { decor.items[id].visible = !!(mask & (1 << index)) })
+      assert.equal(editor.applyFurnitureLayout(decor.items, to), from !== to)
+      editor.sampleFurnitureLayout(to).forEach((pose, index) => {
+        assert.deepEqual(decor.items[pose.id].position.toArray(), pose.position)
+        assert.equal(decor.items[pose.id].visible, !!(mask & (1 << index)))
+      })
+      assert.deepEqual(decor.group.children, children)
+      meshes.forEach(([mesh, geometry, material]) => { assert.equal(mesh.geometry, geometry); assert.equal(mesh.material, material) })
+      editor.applyFurnitureLayout(decor.items, 'original')
+      editor.sampleFurnitureLayout('original').forEach(pose => assert.deepEqual(decor.items[pose.id].position.toArray(), pose.position))
+    }
+  } finally { resources.dispose() }
+})
+
 test('session updates are immutable, finite and strictly reject text, coordinates and inherited IDs', () => {
   const initial = editor.createFurnitureEditorState()
   assert.deepEqual(initial, { version: 1, selected: 'original' })

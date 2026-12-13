@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
@@ -118,8 +118,15 @@ test('eleventh-phase cards merge canonical summaries into closed read-only discl
           const lists = wall.findAll('dl', card)
           const records = lists.filter(node => node.props['aria-labelledby'] === heading.props.id)
           assert.equal(records.length, 1, 'each full condition list is named by its own badge heading')
-          for (const remaining of lists.filter(node => node.props['aria-label'] === '尚需条件')) {
-            assert.equal(remaining.props['aria-describedby'], heading.props.id)
+          const remaining = lists.filter(node => node.props['aria-label'] === '尚需条件')
+          assert.equal(remaining.length, entry.remainingConditions.length ? 1 : 0)
+          if (remaining.length) {
+            const summaryId = `${heading.props.id}-remaining`
+            const targets = wall.findAll('span').filter(node => node.props.id === summaryId)
+            assert.equal(targets.length, 1)
+            assert.ok(wall.findAll('span', card).includes(targets[0]))
+            assert.equal(wall.text(targets[0]), entry.remainingSummary)
+            assert.equal(remaining[0].props['aria-describedby'], `${heading.props.id} ${summaryId}`)
           }
           const body = earned ? card.children.find(node => node.props.class === 'badge-copy') : card
           const directParagraphs = body.children.filter(node => node.type === 'p')
@@ -139,7 +146,11 @@ test('eleventh-phase cards merge canonical summaries into closed read-only discl
           assert.equal(details.children[0].type, 'summary')
           const description = earned ? catalog.find(item => item.id === entry.id).description : entry.guidance
           assert.ok(wall.findAll('p', details).some(node => wall.text(node) === description))
-          assert.ok(wall.findAll('p', details).some(node => wall.text(node) === entry.requirement))
+          const requirement = wall.findAll('p', details).find(node => wall.text(node) === entry.requirement)
+          assert.ok(requirement)
+          assert.equal(requirement.props.id, `${heading.props.id}-requirement`)
+          assert.equal(records[0].props['aria-describedby'], requirement.props.id)
+          assert.equal(wall.findAll('p').filter(node => node.props.id === requirement.props.id).length, 1)
           assert.equal(wall.findAll('button', details).length, 0)
           // The custom renderer only models disclosure state; this is not native-browser acceptance.
           details.props.open = true
@@ -189,6 +200,166 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
   } finally {
     wall.app.unmount()
   }
+})
+
+test('pending and earned headings share the same six visible badge designs outside the disclosures', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  function designs() {
+    return wall.findAll('li').map(card => {
+      const heading = wall.findAll('h3', card)[0]
+      const icons = wall.findAll('svg', card)
+      assert.equal(icons.length, 1)
+      const icon = icons[0]
+      assert.equal(icon.parent, heading.parent)
+      assert.equal(wall.findAll('svg', wall.findAll('details', card)[0]).length, 0)
+      assert.equal(icon.props['aria-hidden'], 'true')
+      assert.equal(icon.props.focusable, 'false')
+      assert.equal(icon.props.fill, 'currentColor')
+      assert.equal(icon.props.width, '72')
+      assert.equal(icon.props.height, '84')
+      assert.equal(icon.props.viewBox, '0 0 64 76')
+      const path = wall.findAll('path', icon)[0].props.d
+      assert.ok(path)
+      return [wall.text(heading), path]
+    })
+  }
+  wall.click('待完成建议')
+  await vue.nextTick()
+  const pending = designs()
+  assert.equal(new Set(pending.map(([, path]) => path)).size, 6)
+  wall.state.value = all()
+  await vue.nextTick()
+  wall.click('已获得')
+  await vue.nextTick()
+  assert.deepEqual(designs(), pending)
+})
+
+test('wall medallions keep six fixed glyphs, decorative rings and honest earned or pending captions', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  const glyphs = new Map()
+  for (const [view, state, caption] of [
+    ['待完成建议', empty(), '待完成 · 自选建议'],
+    ['已获得', all(), '已获得 · 本机记录'],
+    ['待完成建议', empty(), '待完成 · 自选建议'],
+  ]) {
+    wall.state.value = state
+    await vue.nextTick()
+    wall.click(view)
+    await vue.nextTick()
+    for (const label of [view === '已获得' ? '全部已获得' : '全部建议', '物件互动', '游戏与拍照']) {
+      wall.click(label)
+      await vue.nextTick()
+      const cards = wall.findAll('li')
+      assert.equal(cards.length, label.startsWith('全部') ? 6 : 3)
+      for (const card of cards) {
+        assert.equal(card.props.class, view === '已获得' ? 'badge' : 'goal')
+        const heading = wall.findAll('h3', card)[0]
+        const emblem = wall.findAll('svg', card)[0]
+        const status = wall.findAll('span', card).filter(node => node.props.class === 'badge-state')
+        assert.equal(status.length, 1)
+        assert.equal(wall.text(status[0]), caption)
+        assert.equal(status[0].parent, heading.parent)
+        assert.equal(emblem.parent, heading.parent)
+        assert.equal(emblem.props.class, 'badge-emblem')
+        assert.equal(emblem.props['aria-hidden'], 'true')
+        assert.equal(emblem.props.focusable, 'false')
+        assert.equal(emblem.props.fill, 'currentColor')
+        assert.equal(emblem.props.onClick, undefined)
+        const paths = wall.findAll('path', emblem)
+        assert.equal(paths.length, 2)
+        assert.equal(paths[0].props.class, 'badge-glyph')
+        assert.equal(paths[0].props.transform, 'translate(17 15) scale(1.25)')
+        assert.equal(paths[1].props.class, 'badge-ribbon')
+        assert.equal(paths[1].props.fill, 'none')
+        assert.equal(paths[1].props.stroke, 'currentColor')
+        const circles = wall.findAll('circle', emblem)
+        assert.deepEqual(circles.map(node => node.props.class), ['badge-ring', 'badge-inset'])
+        assert.deepEqual(circles.map(node => Number(node.props.r)), [27, 23])
+        assert.ok(circles.every(node => node.props.cx === '32' && node.props.cy === '30' && node.props.stroke === 'currentColor' && node.props.fill === 'none'))
+        if (glyphs.has(wall.text(heading))) assert.equal(paths[0].props.d, glyphs.get(wall.text(heading)))
+        else glyphs.set(wall.text(heading), paths[0].props.d)
+        assert.equal(wall.findAll('svg', wall.findAll('details', card)[0]).length, 0)
+        assert.equal(wall.findAll('button', card).length, 0)
+      }
+      assert.equal(wall.state.value, state)
+    }
+  }
+  assert.equal(new Set(glyphs.values()).size, 6)
+  assert.deepEqual(forbiddenCalls, [])
+})
+
+test('scoped wall CSS compiles with responsive shelves, distinct medallions and no introduced motion or assets', () => {
+  const style = descriptor.styles[0]
+  assert.equal(style.scoped, true)
+  const result = compileStyle({ source: style.content, filename: filename.pathname, id: 'achievement-wall-test', scoped: true })
+  assert.deepEqual(result.errors, [])
+  const rules = result.rawResult.root.nodes
+  const declarations = selector => {
+    const rule = rules.find(node => node.type === 'rule' && node.selector.replaceAll('[data-v-achievement-wall-test]', '') === selector)
+    assert.ok(rule, `Missing scoped style ${selector}`)
+    return Object.fromEntries(rule.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]))
+  }
+  const shelf = declarations('.badges, .goals')
+  assert.equal(shelf.display, 'grid')
+  assert.equal(shelf['grid-template-columns'], 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))')
+  assert.equal(shelf['align-items'], 'start', 'opening one disclosure does not stretch neighboring medallions')
+  assert.equal(declarations('.badge, .goal')['min-width'], '0')
+  assert.equal(declarations('.badge, .goal')['border-radius'], '16px 16px 6px 6px')
+  assert.equal(declarations('.badge')['background'], 'linear-gradient(160deg, #ffffff10, transparent 65%)')
+  assert.equal(declarations('.goal')['border-style'], 'dashed')
+  assert.equal(declarations('.goal .badge-ring')['stroke-dasharray'], '3 4')
+  assert.equal(declarations('.badge .badge-ring').fill, '#ffffff0d')
+  assert.equal(declarations('.badge-heading')['justify-items'], 'center')
+  const emblem = declarations('.badge-heading .badge-emblem')
+  assert.equal(emblem.width, '72px')
+  assert.equal(emblem.height, '84px')
+  assert.equal(emblem['max-width'], '100%')
+  assert.equal(emblem.color, '#fff')
+  assert.equal(declarations('.conditions summary')['min-height'], '44px')
+  assert.equal(declarations('.conditions summary:focus-visible').outline, '2px solid #fff')
+  assert.ok(rules.some(node => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 380px)'))
+  assert.doesNotMatch(style.content, /animation\s*:|transition\s*:|@keyframes|url\(/, 'static medallions need no reduced-motion animation override or asset request')
+  assert.doesNotMatch(source, /<img|<canvas|<progress|<meter|<animate|<image|<use\s|linearGradient|radialGradient/)
+})
+
+test('goal order follows filters and next suggestion without changing earned order or writing progress', async t => {
+  const state = Object.freeze({ ...empty(), interactions: Object.freeze(['cat', 'tea']), memoryWon: true })
+  const wall = mountWall(state, false)
+  t.after(() => wall.app.unmount())
+  const titles = () => wall.findAll('h3').map(node => wall.text(node))
+  const click = async label => { wall.click(label); await vue.nextTick() }
+  const catalog = ['小窝探访者', '留住一帧', '小窝六景', '一趟满载而归']
+  const closest = ['留住一帧', '一趟满载而归', '小窝探访者', '小窝六景']
+  await click('待完成建议')
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], true)
+  assert.deepEqual(titles(), catalog)
+  const explorer = wall.findAll('details')[0]
+  await click('剩余条件少的优先')
+  assert.deepEqual(titles(), closest)
+  assert.equal(wall.findAll('details')[2], explorer, 'sorting keeps the original disclosure with its badge')
+  assert.equal(categoryButton(wall, '剩余条件少的优先').props['aria-pressed'], true)
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], false)
+  await click('游戏与拍照')
+  assert.deepEqual(titles(), closest.slice(0, 2))
+  await click('已获得')
+  assert.deepEqual(titles(), ['初次摸摸', '记忆搭档'])
+  assert.match(wall.text(), /下一步建议：留住一帧/)
+  await click('待完成建议')
+  assert.deepEqual(titles(), closest)
+  await click('图鉴顺序')
+  assert.deepEqual(titles(), catalog)
+  assert.equal(wall.state.value, state)
+  await click('剩余条件少的优先')
+  wall.state.value = { ...state, interactions: ['cat', 'tea', 'art', 'unknown', 'tea'] }
+  await vue.nextTick()
+  assert.deepEqual(titles(), ['小窝探访者', '留住一帧', '一趟满载而归', '小窝六景'])
+  wall.state.value = empty()
+  await vue.nextTick()
+  await click('待完成建议')
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], true)
+  assert.deepEqual(forbiddenCalls, [])
 })
 
 test('pending-goal disclosures show read-only completion for each relevant v1 condition', async () => {
@@ -923,7 +1094,9 @@ test('both filter groups describe the current read-only view across categories a
           wall.click(category)
           await vue.nextTick()
           const groups = wall.findAll('div').filter(node => node.props.role === 'group')
-          assert.equal(groups.length, 2)
+          const canSort = view === '待完成建议' && wall.findAll('li').length > 1
+          assert.equal(groups.length, canSort ? 3 : 2)
+          assert.equal(groups.some(group => group.props['aria-label'] === '建议排序'), canSort)
           const boundary = wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)
           assert.ok(boundary.props.id)
           assert.equal(wall.findAll('p').filter(node => node.props.id === boundary.props.id).length, 1)

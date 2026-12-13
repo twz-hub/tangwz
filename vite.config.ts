@@ -27,9 +27,13 @@ export default defineConfig({
     watch: { ignored: ['**/output/**', '**/tests/visual/current/**'] },
   },
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: [
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      // Resolve the public barrel to the same-version source modules so the bundler
+      // can prune unused loaders/materials instead of retaining the prebuilt core.
+      // Exact match keeps addons and their own `three` imports on one class graph.
+      { find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/src/Three.js', import.meta.url)) },
+    ],
   },
   build: {
     manifest: true,

@@ -134,9 +134,9 @@ function guardKeyboard(event: KeyboardEvent): void {
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
       <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }} · 其他主题：{{ otherThemes }}</summary>
-      <p>仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
-      <p>主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
-      <ul aria-label="现有主题与当前选择对照">
+      <p :id="`${id}-catalog-note`">仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
+      <p :id="`${id}-catalog-counts`">主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
+      <ul aria-label="现有主题与当前选择对照" :aria-describedby="`${id}-catalog-note ${id}-catalog-counts`">
         <li v-for="entry in catalog" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
           <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>
           <p data-room-festival-catalog-summary>
@@ -145,7 +145,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             {{ entry.summary.unchangedCategoryCount }} 类房间内容保持不变。
           </p>
           <details class="festival-catalog" :data-room-festival-catalog-conditions="entry.guide.id">
-            <summary>{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
+            <summary :id="`${id}-catalog-conditions-${entry.guide.id}`">{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
             <p data-room-festival-catalog-motif>{{ entry.guide.motif }}。</p>
             <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
               当前 → {{ entry.guide.label }}：
@@ -154,7 +154,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             </p>
             <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
             <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
-            <ul>
+            <ul :aria-labelledby="`${id}-catalog-conditions-${entry.guide.id}`">
               <li v-for="condition in entry.effects.conditions" :key="condition.id"
                 :data-room-festival-catalog-condition="condition.id">{{ condition.met ? '满足' : condition.id === 'different' ? '不执行变更' : condition.id === 'enabled' ? '当前不可用' : '待明确操作' }}：{{ condition.label }}</li>
             </ul>

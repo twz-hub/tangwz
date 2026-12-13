@@ -201,6 +201,32 @@ test('category goals preserve canonical catalog order and the first still-locked
   }
 })
 
+test('closest order uses required counts, retaining catalog ties across every v1 state and filter', () => {
+  for (let mask = 0; mask < 256; mask++) {
+    const state = Object.freeze({
+      version: 1,
+      interactions: Object.freeze(VISITOR_ACHIEVEMENT_OBJECTS.filter((_object, index) => mask & (1 << index))),
+      memoryWon: Boolean(mask & 64),
+      photoCaptured: Boolean(mask & 128),
+    })
+    const objects = state.interactions.length
+    const remaining = {
+      'first-pet': Number(!state.interactions.includes('cat')),
+      'room-explorer': Math.max(0, 4 - objects),
+      'memory-winner': Number(!state.memoryWon),
+      'first-photo': Number(!state.photoCaptured),
+      'object-collector': 6 - objects,
+      'visit-trifecta': [state.interactions.includes('cat'), state.memoryWon, state.photoCaptured].filter(done => !done).length,
+    }
+    for (const category of ['all', 'objects', 'activities']) {
+      const catalog = visitorAchievementGoals(state, category)
+      const closest = visitorAchievementGoals(state, category, 'closest')
+      assert.deepEqual(closest, catalog.toSorted((a, b) => remaining[a.id] - remaining[b.id]))
+      assert.deepEqual(visitorAchievementGoals(state, category, 'catalog'), catalog)
+    }
+  }
+})
+
 test('filtered completion does not discard remaining goals from the other category', () => {
   const objectsComplete = earn(...VISITOR_ACHIEVEMENT_OBJECTS.map(interaction))
   assert.deepEqual(visitorAchievementGoals(objectsComplete, 'objects'), [])

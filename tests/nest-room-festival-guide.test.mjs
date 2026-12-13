@@ -951,6 +951,17 @@ test('compact candidate rows keep shared counts visible while detailed effects a
       await vue.nextTick()
       const catalog = component.find('data-room-festival-catalog')
       catalog.props.open = true // Host-owned state only; native browser activation is not simulated.
+      const comparison = catalog.children.find(value => value.type === 'ul')
+      assert.equal(comparison.props['aria-label'], '现有主题与当前选择对照')
+      const notes = catalog.children.filter(value => value.type === 'p')
+      assert.equal(notes.length, 2)
+      assert.match(textOf(notes[0]), /展开目录不会预览或应用/)
+      assert.match(textOf(notes[1]), /按主题装饰类别和不变项目类别计数，不代表物件数量或已应用/)
+      for (const note of notes) {
+        assert.ok(note.props.id)
+        assert.equal(component.all().filter(value => value.props.id === note.props.id).length, 1)
+      }
+      assert.equal(comparison.props['aria-describedby'], notes.map(note => note.props.id).join(' '))
       for (const entry of roomFestivalCatalogComparison(current.id, disabled)) {
         const row = component.all(catalog).find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
         const compact = row.children.find(value => value.props['data-room-festival-catalog-summary'] !== undefined)
@@ -960,7 +971,13 @@ test('compact candidate rows keep shared counts visible while detailed effects a
         assert.equal(details.type, 'details')
         assert.equal(details.props.open, undefined, 'detailed candidate effects initially closed')
         assert.equal(details.children[0].type, 'summary')
-        assert.match(textOf(details.children[0]), /详细效果与应用条件/)
+        const summary = details.children[0]
+        assert.ok(textOf(summary).startsWith(`${entry.guide.label} · `))
+        assert.match(textOf(summary), /详细效果与应用条件/)
+        assert.ok(summary.props.id?.endsWith(`-catalog-conditions-${entry.guide.id}`))
+        const list = details.children.find(value => value.type === 'ul')
+        assert.equal(list.props['aria-labelledby'], summary.props.id)
+        assert.equal(component.all().filter(value => value.props.id === summary.props.id).length, 1)
         assert.equal(details.children[0].props.role, undefined)
         assert.equal(details.children[0].props.tabindex, undefined)
         const effects = component.all(row).find(value => value.props['data-room-festival-catalog-effects'] !== undefined)

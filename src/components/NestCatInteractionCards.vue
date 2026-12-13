@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, CAT_INTERACTION_GOALS, getCatInteractionChoices, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction, type CatInteractionGoal } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -14,6 +14,32 @@ const emit = defineEmits<{
 }>()
 const id = useId()
 const selection = ref<CatInteractionAction | null>(null)
+const requestedAction = ref<CatInteractionAction | null>(null)
+const requestedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === requestedAction.value))
+const gestureArt: Record<CatInteractionAction, string> = {
+  pet: 'M6 17V9a1.5 1.5 0 0 1 3 0v3-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v7c0 5-3 7-6 7s-4-2-6-4l-3-3a1.5 1.5 0 0 1 2-2Z',
+  wand: 'M4 23 14 9M14 9l2-5 4-2M14 9l5 1 4-3M14 9l1 5 5 1M9 5l1-2M3 11l2-1',
+  yarn: 'M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM4 7q8-1 13 9M3 11q7-1 12 7M10 3q7 4 9 10M15 18c0 6 9 6 9 1q0-3-2-2',
+}
+// Fixed authored riddles are a panel-only game, never a scene response.
+const riddles = [
+  { answer: 'pet', clue: '不用玩具，只用手掌轻轻靠近，适合安静陪伴。' },
+  { answer: 'wand', clue: '细杆带着小玩具移动，让目光追随它的方向。' },
+  { answer: 'yarn', clue: '圆圆一团绕着线，沿地面滚一滚。' },
+] as const
+const riddle = ref<number | null>(null)
+const guessAnswer = ref<CatInteractionAction | null>(null)
+const riddleRevision = ref(0)
+const guessCorrect = computed(() => riddle.value !== null && guessAnswer.value === riddles[riddle.value]?.answer)
+const guessFeedback = computed(() => {
+  if (!guessAnswer.value || riddle.value === null) return '选一个答案试试；答错可以重试，也可以随时换题。'
+  const label = CAT_INTERACTION_CARDS.find(card => card.id === guessAnswer.value)!.label
+  return guessCorrect.value
+    ? `猜对了，是「${label}」！可以换题继续玩。这只是线索答案，不是场景响应，也不计互动进度。`
+    : `你试了「${label}」，还不符合这条线索。再看一看，换个答案试试。`
+})
+const goal = ref<CatInteractionGoal>('all')
+const choices = computed(() => getCatInteractionChoices(goal.value))
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
 const requestExplanation = computed(() => getCatInteractionRequestExplanation(selection.value))
 const receiptRelation = computed(() => getCatInteractionReceiptRelation(selection.value, props.receipt))
@@ -50,8 +76,55 @@ const receiptLabel = computed(() => {
 let active = true
 
 function clearSelection(): void {
+  requestedAction.value = null
   selection.value = null
   composing.value = false
+}
+
+function resetRiddle(): void {
+  riddleRevision.value++
+  riddle.value = null
+  guessAnswer.value = null
+}
+
+// Capture the rendered round so detached controls cannot answer or advance a new one.
+function riddleHandler(command: 'next' | 'stop' | CatInteractionAction): (event: MouseEvent) => void {
+  const revision = riddleRevision.value
+  return event => {
+    if (revision !== riddleRevision.value || !acceptsClick(event)) return
+    if (command === 'stop') {
+      resetRiddle()
+    } else if (command === 'next') {
+      riddle.value = riddle.value === null ? 0 : (riddle.value + 1) % riddles.length
+      guessAnswer.value = null
+      riddleRevision.value++
+    } else if (riddle.value !== null && !guessCorrect.value && isCatInteractionAction(command)) {
+      guessAnswer.value = command
+    }
+  }
+}
+
+function riddleDisclosure(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) resetRiddle()
+}
+
+function resetChoices(): void {
+  clearSelection()
+  resetRiddle()
+  goal.value = 'all'
+}
+
+function chooseGoal(event: MouseEvent, value: unknown): void {
+  if (!acceptsClick(event) || !CAT_INTERACTION_GOALS.some(item => item.id === value)) return
+  clearSelection()
+  goal.value = value as CatInteractionGoal
+}
+
+function suggest(event: MouseEvent): void {
+  if (!acceptsClick(event)) return
+  requestedAction.value = null
+  const index = choices.value.findIndex(card => card.id === selection.value)
+  selection.value = choices.value[(index + 1) % choices.value.length]?.id ?? null
 }
 
 function acceptsClick(event: MouseEvent): boolean {
@@ -60,7 +133,10 @@ function acceptsClick(event: MouseEvent): boolean {
 }
 
 function select(event: MouseEvent, action: unknown): void {
-  if (acceptsClick(event) && isCatInteractionAction(action)) selection.value = action
+  if (acceptsClick(event) && isCatInteractionAction(action) && choices.value.some(card => card.id === action)) {
+    requestedAction.value = null
+    selection.value = action
+  }
 }
 
 function cancelSelection(event: MouseEvent): void {
@@ -72,6 +148,7 @@ function perform(event: MouseEvent): void {
   const action = selection.value
   // Consume this confirmation before dispatch: a request never marks progress.
   clearSelection()
+  requestedAction.value = action
   emit('perform', event, action, props.sessionToken, props.sceneGeneration)
 }
 
@@ -90,13 +167,14 @@ function guardKeyboard(event: KeyboardEvent): void {
 
 function visibilityChanged(): void {
   documentHidden.value = document.hidden
-  if (documentHidden.value) clearSelection()
+  if (documentHidden.value) resetChoices()
 }
 
 watch(() => [props.disabled, props.visible], () => {
-  if (props.disabled || !props.visible) clearSelection()
+  if (props.disabled || !props.visible) resetChoices()
 }, { flush: 'sync' })
-watch(() => [props.sessionToken, props.sceneGeneration], clearSelection, { flush: 'sync' })
+watch(() => [props.sessionToken, props.sceneGeneration], resetChoices, { flush: 'sync' })
+watch(composing, value => { if (value) resetRiddle() }, { flush: 'sync' })
 
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -104,7 +182,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   active = false
-  clearSelection()
+  resetChoices()
   document.removeEventListener('visibilitychange', visibilityChanged)
 })
 </script>
@@ -124,7 +202,7 @@ onBeforeUnmount(() => {
         <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">
           <details class="request-guide" :data-cat-interaction-catalog-details="card.id">
             <summary :data-cat-interaction-catalog-summary="card.id">{{ card.label }} · {{ card.readinessLabel }} · 查看条件与回执说明</summary>
-            <p class="description">{{ card.description }}</p>
+            <p :id="`${id}-intro-${card.id}`" class="description">{{ card.description }}</p>
             <p class="readiness" :data-cat-interaction-catalog-readiness="card.id">{{ card.readiness }}</p>
             <p class="explanation">{{ card.requestExplanation }}</p>
             <p class="receipt-relation">{{ card.receiptRelation }}</p>
@@ -132,20 +210,50 @@ onBeforeUnmount(() => {
         </li>
       </ol>
     </details>
+    <details class="request-guide clue-game" data-cat-clue-game @toggle="riddleDisclosure">
+      <summary>可选小游戏 · 线索猜卡</summary>
+      <p :id="`${id}-clue-note`" class="note">固定创作线索，只在本面板猜卡，不判断猫的心情；试答和换题不会选卡、请求互动或记进度。也可以跳过，直接选卡。</p>
+      <div v-if="riddle !== null" :key="riddleRevision" class="clue-round">
+        <p :id="`${id}-clue`" class="description" data-cat-clue>第 {{ riddle + 1 }} / {{ riddles.length }} 题 · {{ riddles[riddle]?.clue }}</p>
+        <div class="actions" role="group" aria-label="猜哪张互动卡" :aria-describedby="`${id}-clue ${id}-clue-note`">
+          <button v-for="card in CAT_INTERACTION_CARDS" :key="card.id" type="button" :data-cat-clue-answer="card.id"
+            :aria-pressed="guessAnswer === card.id" :disabled="disabled || composing || guessCorrect"
+            :onClick="riddleHandler(card.id)">猜「{{ card.label }}」</button>
+        </div>
+        <p class="note" data-cat-clue-feedback role="status" aria-live="polite" aria-atomic="true">{{ guessFeedback }}</p>
+      </div>
+      <div class="actions">
+        <button type="button" data-cat-clue-next :disabled="disabled || composing" :onClick="riddleHandler('next')">{{ riddle === null ? '出一道题' : guessCorrect ? '下一题，继续玩' : '换一道题' }}</button>
+        <button v-if="riddle !== null" type="button" data-cat-clue-stop :disabled="disabled || composing" :onClick="riddleHandler('stop')">结束猜卡</button>
+      </div>
+    </details>
+    <div class="actions" role="group" aria-label="这次想怎样陪伴" :aria-describedby="`${id}-goal-note`">
+      <button v-for="item in CAT_INTERACTION_GOALS" :key="item.id" type="button" :data-cat-interaction-goal="item.id"
+        :aria-pressed="goal === item.id" :disabled="disabled" @click="chooseGoal($event, item.id)">{{ item.label }}</button>
+    </div>
+    <p :id="`${id}-goal-note`" class="note">按你的偏好筛选，不判断猫的心情。也可以点“帮我选一个”；推荐只选卡，仍须另点请求。</p>
+    <button type="button" data-cat-interaction-suggest :disabled="disabled || composing || (choices.length === 1 && !!selection)" @click="suggest">{{ selection ? (choices.length > 1 ? '换一个建议' : '已选本组唯一建议') : '帮我选一个' }}</button>
     <ul class="cards" role="list" aria-label="选择猫咪互动" :aria-describedby="`${id}-note`">
-      <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
-        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">
+      <li v-for="card in choices" :key="card.id" class="gesture-card" :class="{ 'is-selected': selection === card.id }" :data-gesture="card.id">
+        <svg class="gesture-art" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path :d="gestureArt[card.id]" /></svg>
+        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id"
+          :aria-describedby="`${id}-intro-${card.id}`" @click="select($event, card.id)">
           {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}
         </button>
       </li>
     </ul>
+    <div v-if="requestedCard" class="request-feedback" :key="requestedCard.id" data-cat-interaction-request-feedback role="status" aria-live="polite" aria-atomic="true">
+      <svg viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path d="M4 14h17m-6-6 6 6-6 6" /></svg>
+      <p>请求已发出：{{ requestedCard.label }}。不代表场景接受或完成，请留意独立场景回执。</p>
+    </div>
     <p :id="`${id}-description`" class="description" data-cat-interaction-description role="status" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
     <template v-if="selectedCard && requestGuide">
+      <p class="note" data-cat-interaction-observation>{{ selectedCard.observation }}</p>
       <p class="readiness" :id="`${id}-readiness`" data-cat-interaction-readiness>{{ requestGuide.readiness }}</p>
       <p class="receipt-relation" data-cat-interaction-request-receipt-summary>请求条件：{{ requestGuide.canRequest ? '本面板无阻塞项' : `本面板有 ${requestGuide.blockers.length} 项阻塞` }}；回执关系：{{ receiptRelation }} 请求路径：选卡后可信点击“请求：{{ selectedCard.performLabel }}”发起请求；只有当前有效场景新的真实互动 revision 才确认。</p>
       <details :key="requestGuide.action" class="request-guide" data-cat-interaction-guide>
-        <summary>{{ requestGuide.label }} · {{ requestGuide.canRequest ? '本面板可请求 · 不代表场景接受或完成' : '本面板暂不可请求 · 查看原因' }} · 请求步骤与确认边界 · 展开仅阅读，不会请求互动</summary>
-        <ol><li v-for="step in requestGuide.steps" :key="step">{{ step }}</li></ol>
+        <summary :id="`${id}-steps-${requestGuide.action}`">{{ requestGuide.label }} · {{ requestGuide.canRequest ? '本面板可请求 · 不代表场景接受或完成' : '本面板暂不可请求 · 查看原因' }} · 请求步骤与确认边界 · 展开仅阅读，不会请求互动</summary>
+        <ol :aria-labelledby="`${id}-steps-${requestGuide.action}`"><li v-for="step in requestGuide.steps" :key="step">{{ step }}</li></ol>
         <p class="explanation" data-cat-interaction-explanation>{{ requestExplanation }}</p>
         <p class="receipt-relation" data-cat-interaction-receipt-relation>{{ receiptRelation }}</p>
       </details>
@@ -164,6 +272,7 @@ h3 { margin: 0; font-size: 1rem; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0; padding: 0; list-style: none; }
 button { box-sizing: border-box; width: 100%; min-width: 44px; min-height: 44px; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: inherit; font: inherit; white-space: normal; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; }
 button[aria-pressed="true"] { background: #ffffff20; border-color: #ffffffa0; }
+[data-cat-interaction-suggest] { margin: 6px 0 8px; }
 button:hover:not(:disabled) { background: #ffffff12; }
 button:active:not(:disabled) { background: #ffffff20; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -176,5 +285,19 @@ summary { padding: 8px 0; min-height: 44px; box-sizing: border-box; cursor: poin
 summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .request-guide ol { padding-left: 22px; margin: 8px 0; color: #d3e0d8; }
 .request-guide li + li { margin-top: 4px; }
-@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
+.gesture-card { position: relative; display: grid; justify-items: center; gap: 7px; padding: 14px 5px 5px; border: 1px solid #ffffff26; border-radius: 12px; }
+.gesture-card.is-selected { border-color: #ffffffa0; box-shadow: inset 0 2px 0 #ffffff60; }
+.gesture-art { width: 38px; height: 38px; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; transform-origin: 50% 70%; }
+.is-selected[data-gesture="pet"] .gesture-art { animation: gesture-pet 650ms var(--ease-spring, ease-out); }
+.is-selected[data-gesture="wand"] .gesture-art { animation: gesture-wand 650ms var(--ease-spring, ease-out); }
+.is-selected[data-gesture="yarn"] .gesture-art { animation: gesture-yarn 650ms var(--ease-spring, ease-out); }
+.request-feedback { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-left: 2px solid #ffffffa0; background: #ffffff09; border-radius: 6px; }
+.request-feedback svg { width: 28px; height: 28px; flex: 0 0 28px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; animation: request-send 500ms ease-out; }
+.request-feedback p { margin: 0; }
+@keyframes gesture-pet { 30% { transform: translateY(3px) rotate(-8deg); } 65% { transform: translateY(1px) rotate(6deg); } }
+@keyframes gesture-wand { 30% { transform: rotate(16deg); } 65% { transform: rotate(-12deg); } }
+@keyframes gesture-yarn { 35% { transform: translateX(4px) rotate(18deg); } 70% { transform: translateX(-2px) rotate(-9deg); } }
+@keyframes request-send { from { opacity: .35; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .gesture-card.is-selected .gesture-art, .request-feedback svg { animation: none; transform: none; } }
+@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } .gesture-card { grid-template-columns: 38px minmax(0, 1fr); align-items: center; padding: 5px; } }
 </style>

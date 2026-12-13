@@ -18,9 +18,9 @@ export function createRoomFestivals(): RoomFestivals {
   group.userData.dynamic = true
 
   const themes = new Map<DecorationTheme, THREE.Group>()
-  for (const [name, color] of [
-    ['spring', 0xd9a77e],
-    ['winter', 0xb8d9e5],
+  for (const [name, color, accentColor, centerColor] of [
+    ['spring', 0xee887c, 0x578868, 0xffd477],
+    ['winter', 0x609ec8, 0xa0dafa, 0xf5fbff],
   ] as const) {
     const theme = new THREE.Group()
     theme.name = `nest-room-festival-${name}`
@@ -31,11 +31,13 @@ export function createRoomFestivals(): RoomFestivals {
     themes.set(name, theme)
 
     const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
-    const accent = new THREE.MeshBasicMaterial({ color: name === 'spring' ? 0x829b78 : 0xe7edf0, side: THREE.DoubleSide })
-    const center = new THREE.MeshBasicMaterial({ color: name === 'spring' ? 0xe8d18b : 0xf5f7f7, side: THREE.DoubleSide })
+    const accent = new THREE.MeshBasicMaterial({ color: accentColor, side: THREE.DoubleSide })
+    const center = new THREE.MeshBasicMaterial({ color: centerColor, side: THREE.DoubleSide })
     const bar = new THREE.BoxGeometry(1, 1, 1)
-    const petal = new THREE.SphereGeometry(1, 7, 5)
-    const bead = new THREE.SphereGeometry(1, 6, 4)
+    const petal = new THREE.SphereGeometry(1, 6, 5)
+    const bead = name === 'spring'
+      ? new THREE.SphereGeometry(1, 6, 4)
+      : new THREE.SphereGeometry(1, 6, 2).rotateX(Math.PI / 2).rotateZ(Math.PI / 6)
 
     const sourceMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] = []
     const mesh = (
@@ -54,28 +56,56 @@ export function createRoomFestivals(): RoomFestivals {
       sourceMeshes.push(item)
     }
 
+    const stem = (from: [number, number], to: [number, number], width: number, depth: number, color: THREE.Material) => {
+      const dx = to[0] - from[0], dy = to[1] - from[1]
+      mesh(bar, color, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, depth], [width, Math.hypot(dx, dy), 0.012], -Math.atan2(dx, dy))
+    }
+
     if (name === 'spring') {
-      for (let index = 0; index < 5; index++) {
-        const angle = (index / 5) * Math.PI * 2
-        mesh(petal, material, [Math.cos(angle) * 0.075, Math.sin(angle) * 0.075, 0], [0.046, 0.07, 0.018], angle)
+      const blossom = (x: number, y: number, size: number) => {
+        // Local +Y is the long axis. Each flower has its own raised pollen dome.
+        for (let index = 0; index < 6; index++) {
+          const angle = index * Math.PI / 3
+          mesh(petal, material, [x - Math.sin(angle) * 0.092 * size, y + Math.cos(angle) * 0.092 * size, 0], [0.061 * size, 0.108 * size, 0.022 * size], angle)
+        }
+        mesh(bead, center, [x, y, 0.026 * size], [0.052 * size, 0.052 * size, 0.025 * size])
       }
-      mesh(bead, center, [0, 0, 0.012], [0.038, 0.038, 0.02])
-      mesh(bar, accent, [0, -0.17, -0.005], [0.018, 0.19, 0.018], -0.08)
-      mesh(petal, accent, [-0.045, -0.18, 0], [0.026, 0.055, 0.014], -0.8)
-      mesh(petal, accent, [0.045, -0.22, 0], [0.025, 0.05, 0.014], 0.8)
+      blossom(0, 0.039, 1)
+      mesh(bar, accent, [-0.012, -0.162, -0.012], [0.018, 0.258, 0.018], -0.08)
+      mesh(petal, accent, [-0.073, -0.17, 0], [0.034, 0.078, 0.018], 1.02)
+      mesh(petal, accent, [0.044, -0.233, 0], [0.034, 0.078, 0.018], -1.02)
+      // Smaller, staggered blooms turn the single flower into an asymmetric sprig.
+      // Their stems stay behind the petals, inside the original wall footprint.
+      stem([-0.018, -0.218], [-0.108, -0.075], 0.011, -0.018, accent)
+      stem([-0.014, -0.259], [0.098, -0.137], 0.01, -0.018, accent)
+      blossom(-0.108, -0.075, 0.34)
+      blossom(0.098, -0.137, 0.3)
     } else {
-      // Each crossed arm has two ends; local +Y rotates toward -X around Z.
+      // Three crossed arms form six rays; paired swept branches make each ray
+      // read as a crisp snow crystal rather than a plain asterisk.
       for (let arm = 0; arm < 3; arm++) {
         const angle = (arm * Math.PI) / 3
-        mesh(bar, material, [0, 0, 0], [0.018, 0.34, 0.018], angle)
+        mesh(bar, material, [0, 0, 0], [0.022, 0.42, 0.02], angle)
         for (const end of [-1, 1]) {
           for (const side of [-1, 1]) {
-            const branchAngle = angle + side * 0.68
-            mesh(bar, accent, [-Math.sin(angle) * 0.105 * end, Math.cos(angle) * 0.105 * end, 0.004], [0.013, 0.09, 0.014], branchAngle)
+            const branchAngle = angle + side * 0.72
+            mesh(bar, accent, [-Math.sin(angle) * 0.13 * end, Math.cos(angle) * 0.13 * end, 0.004], [0.016, 0.112, 0.016], branchAngle)
           }
         }
       }
-      mesh(bead, center, [0, 0, 0.012], [0.026, 0.026, 0.018])
+      // A raised hexagonal collar and pointed end facets give the flat rays a
+      // cut-paper/crystal structure without adding a light, texture or new draw.
+      for (let ray = 0; ray < 6; ray++) {
+        const angle = ray * Math.PI / 3
+        const nextAngle = (ray + 1) * Math.PI / 3
+        stem(
+          [-Math.sin(angle) * 0.071, Math.cos(angle) * 0.071],
+          [-Math.sin(nextAngle) * 0.071, Math.cos(nextAngle) * 0.071],
+          0.009, 0.018, center,
+        )
+        mesh(bead, center, [-Math.sin(angle) * 0.185, Math.cos(angle) * 0.185, 0.008], [0.018, 0.025, 0.01], angle)
+      }
+      mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
     }
 
     // Bake the three flat colors into vertices so each theme needs one draw.
