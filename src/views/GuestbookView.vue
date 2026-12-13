@@ -452,6 +452,9 @@ function timeAgo(ts: number): string {
         </p>
         <div class="sticker-picker" role="group" aria-label="插入表情包">
           <span class="sticker-label">表情包</span>
+          <span v-if="content.includes('[')" class="sticker-label" aria-live="polite">
+            已插入 {{ content.match(/\[[^\]]+\]/g)?.length ?? 0 }} 个
+          </span>
           <button
             v-for="s in GUESTBOOK_STICKERS"
             :key="s.key"

@@ -461,6 +461,9 @@ const activeFilterPills = computed(() => {
           </template>
           <template v-else>共 {{ totalCount }} 条</template>
         </span>
+        <span class="yb-sb-count" title="当前排序方式">
+          排序：{{ searchSummary.sortLabel }}
+        </span>
         <button
           v-if="hasQuery"
           type="button"

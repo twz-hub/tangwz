@@ -379,6 +379,9 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">{{ currentAmbient.icon }}</span>
           <span>{{ currentAmbient.label }}</span>
         </button>
+        <span class="hub-widget-summary" aria-live="polite">
+          {{ currentMoodOption.label }} · {{ currentAmbient.label }}
+        </span>
       </div>
 
       <div class="hub-widget glass-chip">

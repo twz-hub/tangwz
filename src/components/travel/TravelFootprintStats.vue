@@ -191,7 +191,10 @@ onBeforeUnmount(() => {
       <div class="tfs-title-wrap">
         <span class="eyebrow">FOOTPRINT ANALYTICS V2</span>
         <div class="tfs-title-row">
-          <h3 class="tfs-title">旅行足迹统计 · 二期</h3>
+          <h3 class="tfs-title">旅行足迹统计</h3>
+          <span v-if="hasFilteredData" class="tfs-filter-badge" title="已完成行程占比">
+            完成率 {{ completionRate }}%
+          </span>
           <span v-if="selectedYear !== 'all'" class="tfs-filter-badge">{{ selectedYear }} 年</span>
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
