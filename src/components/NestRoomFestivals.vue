@@ -13,6 +13,7 @@ const emit = defineEmits<{ select: [selected: RoomFestival] }>()
 const previewId = ref<RoomFestival | null>(null)
 const previewBaseId = ref<RoomFestival | null>(null)
 const composing = ref(false)
+const documentHidden = ref(false)
 let consumeEscapeKeyup = false
 let disposed = false
 
@@ -32,6 +33,12 @@ const canApplyPreview = () => !disposed && props.visible && !props.disabled && !
   && previewBaseId.value === props.selected
   && comparison()?.changed === true
   && roomFestivalCommitId(props.selected, previewId.value, props.disabled) !== null
+const confirmationStatus = computed(() => {
+  if (props.disabled) return '面板已停用 · 当前无可确认预览'
+  if (composing.value) return '输入法组合中 · 当前无可确认预览'
+  if (documentHidden.value) return '页面已隐藏 · 当前无可确认预览'
+  return canApplyPreview() ? '当前预览可确认' : '当前无可确认预览'
+})
 
 function clearPreview(): void {
   previewId.value = null
@@ -42,10 +49,15 @@ function clearPreview(): void {
 watch(() => [props.selected, props.disabled, props.visible] as const, clearPreview, { flush: 'sync' })
 
 function onDocumentVisibilityChange(): void {
-  if (document.hidden) clearPreview()
+  documentHidden.value = document.hidden
+  if (documentHidden.value) clearPreview()
 }
 
-onMounted(() => document.addEventListener('visibilitychange', onDocumentVisibilityChange))
+onMounted(() => {
+  if (typeof document === 'undefined') return
+  onDocumentVisibilityChange()
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+})
 onBeforeUnmount(() => {
   disposed = true
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
@@ -171,7 +183,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-checklist aria-label="主题应用效果与条件清单">
-      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ canApplyPreview() ? '当前预览可确认' : '当前无可确认预览' }}</summary>
+      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ confirmationStatus }}</summary>
       <p v-if="applicationChecklist()?.changed">
         收起：{{ applicationChecklist()!.removed.length ? applicationChecklist()!.removed.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}；
         展示：{{ applicationChecklist()!.shown.length ? applicationChecklist()!.shown.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}。

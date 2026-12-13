@@ -210,7 +210,8 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
 }
 
 const control = (f, attribute, value) => f.find(node => node.props[attribute] === value)
-const buttonText = (f, label) => f.find(node => node.type === 'button' && node.text === label)
+const buttonText = (f, label) => f.find(node => node.type === 'button'
+  && (node.text === label || node.props['aria-label']?.startsWith(`${label}，`)))
 
 function unlockFirstDecoration(state) {
   let next = growth.createRoomGrowthState()

@@ -1035,7 +1035,7 @@ test('motif disclosures cannot restore previews invalidated by props, document h
   } finally { component.unmount() }
 })
 
-function assertRenderedApplicationChecklist(component, current, proposed = current, disabled = false) {
+function assertRenderedApplicationChecklist(component, current, proposed = current, disabled = false, composing = false, hidden = false) {
   const model = roomFestivalApplicationChecklist(current, proposed, disabled)
   const details = component.find('data-room-festival-checklist')
   assert.equal(details.type, 'details')
@@ -1046,8 +1046,12 @@ function assertRenderedApplicationChecklist(component, current, proposed = curre
   const currentLabel = roomFestivalGuide(current).label
   const proposedLabel = roomFestivalGuide(proposed).label
   const prerequisites = model.conditions.filter(condition => condition.id !== 'confirm')
+  const confirmation = disabled ? '面板已停用 · 当前无可确认预览'
+    : composing ? '输入法组合中 · 当前无可确认预览'
+      : hidden ? '页面已隐藏 · 当前无可确认预览'
+        : current !== proposed ? '当前预览可确认' : '当前无可确认预览'
   assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
-    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 效果：收起 ${model.removed.length} 类、展示 ${model.shown.length} 类、保持 ${model.unchanged.length} 类 · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${current !== proposed && !disabled ? '当前预览可确认' : '当前无可确认预览'}`)
+    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 效果：收起 ${model.removed.length} 类、展示 ${model.shown.length} 类、保持 ${model.unchanged.length} 类 · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${confirmation}`)
   const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
   assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
   assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))
@@ -1158,7 +1162,8 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.equal(component.find('data-room-festival-apply'), undefined)
       if (invalidation === 'visible') assert.equal(component.find('data-room-festival-checklist'), undefined)
       else assertRenderedApplicationChecklist(component, invalidation === 'selected' ? 'none' : 'spring',
-        invalidation === 'selected' ? 'none' : 'spring', invalidation === 'disabled')
+        invalidation === 'selected' ? 'none' : 'spring', invalidation === 'disabled',
+        invalidation === 'IME', invalidation === 'hidden')
       component.update({ selected: 'spring', disabled: false, visible: true })
       component.document.hidden = false
       component.listeners.get('visibilitychange')()
@@ -1191,6 +1196,38 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.deepEqual(component.events, ['winter'])
     } finally { component.unmount() }
   }
+})
+
+test('application summary explains disabled, IME and hidden blockers and never revives a cleared preview', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const summary = () => textOf(component.find('data-room-festival-checklist').children[0])
+  const selectWinter = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+  try {
+    assert.match(summary(), /当前无可确认预览/)
+    component.update({ disabled: true })
+    await vue.nextTick()
+    assert.match(summary(), /面板已停用 · 当前无可确认预览/)
+    component.update({ disabled: false })
+    await vue.nextTick()
+    component.find('data-room-festivals').props.onCompositionstart({ stopPropagation() {} })
+    await vue.nextTick()
+    assert.match(summary(), /输入法组合中 · 当前无可确认预览/)
+    component.find('data-room-festivals').props.onCompositionend({ stopPropagation() {} })
+    await vue.nextTick()
+    selectWinter()
+    await vue.nextTick()
+    assert.match(summary(), /当前预览可确认/)
+    component.document.hidden = true
+    component.listeners.get('visibilitychange')()
+    await vue.nextTick()
+    assert.match(summary(), /页面已隐藏 · 当前无可确认预览/)
+    component.document.hidden = false
+    component.listeners.get('visibilitychange')()
+    await vue.nextTick()
+    assert.match(summary(), /当前无可确认预览/)
+    assert.doesNotMatch(summary(), /当前预览可确认/)
+    assert.deepEqual(component.events, [])
+  } finally { component.unmount() }
 })
 
 test('festival fifteen summary exposes canonical effect-category counts without replacing confirmation', async () => {

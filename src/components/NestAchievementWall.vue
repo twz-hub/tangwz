@@ -9,17 +9,28 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
-const objectSummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'objects'))
-const activitySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'activities'))
+const summaries = computed(() => ({
+  all: visitorAchievementCategorySummary(snapshots.value),
+  objects: visitorAchievementCategorySummary(snapshots.value, 'objects'),
+  activities: visitorAchievementCategorySummary(snapshots.value, 'activities'),
+}))
 const categoryLabel = computed(() => selectedCategory.value === 'all' ? '全部分类' : labelForCategory(selectedCategory.value))
-const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
+const categorySummary = computed(() => summaries.value[selectedCategory.value])
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
   description: badgeCatalog.find(badge => badge.id === snapshot.id)!.description,
 })))
 const goals = computed(() => visitorAchievementGoals(props.state))
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
-const categories = [...new Set(badgeCatalog.map(badge => badge.category))]
+const categories = ['all', ...new Set(badgeCatalog.map(badge => badge.category))] as const
+const categoryFilters = computed(() => categories.map(category => {
+  const earnedView = selectedView.value === 'earned'
+  const label = category === 'all' ? (earnedView ? '全部已获得' : '全部建议') : labelForCategory(category)
+  const { earned, total, pending } = summaries.value[category]
+  const count = earnedView ? `${earned}/${total}` : String(pending)
+  const ariaLabel = earnedView ? `${label}，已获得 ${count} 枚` : `${label}，待完成 ${count} 条建议`
+  return { category, label, count, ariaLabel }
+}))
 const visibleGoals = computed(() => selectedCategory.value === 'all' ? goals.value : visitorAchievementGoals(props.state, selectedCategory.value))
 const visibleCountLabel = computed(() => selectedView.value === 'earned'
   ? `当前显示 ${visibleEarnedBadges.value.length} 枚已获得徽章`
@@ -70,7 +81,7 @@ onBeforeUnmount(() => {
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
     <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p class="local-note" aria-label="徽章分类进度总览">
-      分类进度：物件互动已获得 {{ objectSummary.earned }}/{{ objectSummary.total }} 枚，游戏与拍照已获得 {{ activitySummary.earned }}/{{ activitySummary.total }} 枚；分类完成不等于全部徽章完成。
+      分类进度：物件互动已获得 {{ summaries.objects.earned }}/{{ summaries.objects.total }} 枚，游戏与拍照已获得 {{ summaries.activities.earned }}/{{ summaries.activities.total }} 枚；分类完成不等于全部徽章完成。
     </p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
       {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
@@ -82,14 +93,14 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
-      <button type="button" :aria-pressed="selectedCategory === 'all'" @click="selectedCategory = 'all'">{{ selectedView === 'earned' ? '全部已获得' : '全部建议' }}</button>
       <button
-        v-for="category in categories"
-        :key="category"
+        v-for="filter in categoryFilters"
+        :key="filter.category"
         type="button"
-        :aria-pressed="selectedCategory === category"
-        @click="selectedCategory = category"
-      >{{ labelForCategory(category) }}</button>
+        :aria-pressed="selectedCategory === filter.category"
+        :aria-label="filter.ariaLabel"
+        @click="selectedCategory = filter.category"
+      >{{ filter.label }} <span class="filter-count" aria-hidden="true">{{ filter.count }}</span></button>
     </div>
     <p class="local-note" data-achievement-view-boundary>
       {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
@@ -164,6 +175,7 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .local-note, .next-goal { font-size: 13px; }
 .view-filter, .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .view-filter button[aria-pressed='true'], .filters button[aria-pressed='true'] { outline: 2px solid #fff; outline-offset: 1px; }
+.filters .filter-count { color: #d3e0d8; font-size: 12px; font-variant-numeric: tabular-nums; }
 .badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
 .badge, .goal { min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
 .badge { display: flex; align-items: flex-start; gap: 12px; }
