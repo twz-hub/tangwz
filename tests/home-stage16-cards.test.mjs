@@ -42,6 +42,13 @@ async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   return renderToString(app)
 }
 
+test('zero-width-space-only card fields use the existing title fallback and omit empty summaries', async () => {
+  const html = await renderCards([{ slug: 'invisible', title: '​ ​', summary: '​', author: 'tangwz', created_at: 1 }])
+  assert.match(html, /aria-label="invisible"/)
+  assert.match(html, /<h3>invisible<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-/)
+})
+
 test('card copy folds line whitespace consistently in visible text and accessible labels', async () => {
   const html = await renderCards([{ slug: 'wrapped', title: 'First\r\n\tSecond', summary: 'One\v\fTwo', author: 'tangwz', created_at: 1 }])
   assert.match(html, /aria-label="First Second"/)

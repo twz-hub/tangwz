@@ -20,7 +20,7 @@ const selectedHeadingId = ref('')
 const targets = computed(() => {
   const counts = new Map<string, number>()
   for (const { id } of props.headings) counts.set(id, (counts.get(id) ?? 0) + 1)
-  return props.headings.filter(({ id }) => id.trim() && counts.get(id) === 1)
+  return props.headings.filter(({ id, level }) => (level === 2 || level === 3) && id.trim() && counts.get(id) === 1)
 })
 const selectedHeading = computed(() => targets.value.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })

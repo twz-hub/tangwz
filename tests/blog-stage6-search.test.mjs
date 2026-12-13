@@ -184,6 +184,35 @@ test('highlight work bounds query, inspected prefix and number of marks without 
   assert.equal(boundaryParts.map(part => part.text).join(''), boundary)
 })
 
+test('search history restores six distinct NFKC-equivalent terms without rewriting storage or the query', () => {
+  const history = ['Café', 'Café', 'Ａｌｐｈａ', 'alpha', '①', '1', '中文', '😀', 'last', 'overflow']
+  const h = harness({ history, query: { q: '  Café  ' } })
+  try {
+    assert.deepEqual(Array.from(h.state.searchHistory.value), ['Café', 'Ａｌｐｈａ', '①', '中文', '😀', 'last'])
+    assert.deepEqual(JSON.parse(h.storage.get(key)), history, 'loading history must not overwrite stored content')
+    assert.equal(h.state.search.value, '  Café  ')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
+test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
+  for (const [previous, query] of [['Café', '  Café  '], ['Ａｌｐｈａ', 'alpha'], ['①', '1']]) {
+    const h = harness({ history: ['Other', previous, '中文', '😀'] })
+    try {
+      h.state.hasMore.value = false
+      h.state.search.value = query
+      h.state.submitSearch(keyEvent('Enter'))
+      await settle()
+      const expected = [query.trim(), 'Other', '中文', '😀']
+      assert.deepEqual(Array.from(h.state.searchHistory.value), expected)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), expected)
+      assert.equal(h.state.search.value, query, 'normalization must not rewrite the typed query')
+      assert.equal(h.route.query.q, query)
+      assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
+})
+
 test('compiled keyboard controls focus real history buttons, Enter selects locally, only the next explicit Enter discovers', async () => {
   const h = harness()
   try {

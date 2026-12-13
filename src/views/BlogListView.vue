@@ -195,11 +195,16 @@ function onHistoryKeydown(event: KeyboardEvent, index: number): void {
 function validHistory(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const result: string[] = []
+  const seen = new Set<string>()
   for (const item of value) {
     if (typeof item !== 'string') continue
     const text = item.trim()
     if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
-    if (!result.some(entry => entry.toLowerCase() === text.toLowerCase())) result.push(text)
+    // Match search's equivalence rules without changing the displayed spelling.
+    const key = text.normalize('NFKC').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(text)
     if (result.length === HISTORY_LIMIT) break
   }
   return result

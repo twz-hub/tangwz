@@ -70,6 +70,19 @@ test('native chooser is labelled and bounded to existing headings; changing sele
   assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
 })
 
+test('only second and third level headings become navigation targets', async t => {
+  const h = harness(t, { headings: [
+    { id: 'main', title: 'Page title', level: 1 },
+    { id: 'valid', title: 'Section', level: 2 },
+    { id: 'deep', title: 'Deep heading', level: 4 },
+  ] })
+  assert.deepEqual(h.all('option').map(node => node.props.value), ['', 'valid'])
+  assert.match(h.all('button')[1].props['aria-label'], /Section/)
+  await h.select('deep')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+})
+
 test('untitled headings have a consistent fallback in options, position and navigation buttons', async t => {
   const h = harness(t, { headings: [
     { id: 'section', title: '', level: 2 },

@@ -70,6 +70,16 @@ test('keyword whitespace normalization precedes the text cap so equivalent label
   assert.deepEqual(meta.keywords, ['prefix tail 🐈'])
 })
 
+test('word-joiner-only metadata cannot produce an invisible title or keyword', () => {
+  const empty = articleMetadata('/blog/blank-joiner', { title: '⁠⁠' })
+  assert.equal(empty.noindex, true)
+  assert.equal(empty.status, 503)
+  const meta = articleMetadata('/blog/joiner', { title: 'Visible⁠title', summary: 'First⁠Second', tags: ['⁠', 'First Second', 'First⁠Second'] })
+  assert.equal(meta.articleTitle, 'Visible title')
+  assert.equal(meta.description, 'First Second')
+  assert.deepEqual(meta.keywords, ['First Second'])
+})
+
 test('canonical URLs reject malformed Unicode instead of advertising replacement-character article paths', () => {
   for (const path of ['/blog/\ud800', '/blog/bad\udfff#section']) {
     assert.equal(canonicalUrl(path), `${SITE_ORIGIN}/`)

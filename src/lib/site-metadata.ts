@@ -75,7 +75,7 @@ function validDate(value: unknown, earliest = -Infinity): string | undefined {
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
   return value.replace(/[\ud800-\udfff]/gu, '')
-    .replace(/[\u0000- \u007f-\u009f\p{Bidi_Control}\u00ad\u200b\ufeff]+/gu, ' ')
+    .replace(/[\u0000- \u007f-\u009f\p{Bidi_Control}\u00ad\u200b\u2060\ufeff]+/gu, ' ')
     .trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
 }
 
