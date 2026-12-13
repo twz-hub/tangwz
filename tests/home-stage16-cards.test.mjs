@@ -77,19 +77,36 @@ test('card summaries provide optional accessible descriptions without changing l
     for (const [index, post] of posts.entries()) {
       const opening = links[index].match(/^<a\b[^>]*>/)[0]
       assert.ok(opening.includes(`aria-label="${post.title}"`))
-      if (!post.summary) {
-        assert.doesNotMatch(opening, /aria-describedby=/, 'no dangling reference for absent summaries')
-        continue
+      const descriptions = opening.match(/aria-describedby="([^"]+)"/)[1].split(' ')
+      assert.equal(descriptions.length, post.summary ? 2 : 1, 'no dangling reference for absent summaries')
+      if (post.summary) assert.ok(links[index].includes(`id="${descriptions[0]}" class="article-summary"`))
+      for (const id of descriptions) {
+        assert.ok(!ids.has(id), 'each card references its own descriptions')
+        ids.add(id)
+        assert.ok(links[index].includes(`id="${id}"`))
+        assert.equal((html.match(new RegExp(`id="${id}"`, 'g')) ?? []).length, 1)
       }
-      const descriptionId = opening.match(/aria-describedby="([^"]+)"/)?.[1]
-      assert.ok(descriptionId, 'a title-named card also exposes its summary as a description')
-      assert.ok(!ids.has(descriptionId), 'each card references its own summary')
-      ids.add(descriptionId)
-      assert.ok(links[index].includes(`id="${descriptionId}"`))
-      assert.equal((html.match(new RegExp(`id="${descriptionId}"`, 'g')) ?? []).length, 1)
     }
     assert.match(links[0], /预览 &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;内容&quot;/)
     assert.doesNotMatch(html, /<img\b/)
+  }
+})
+
+test('title-named card links also describe their visible author and publication metadata', async () => {
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards([
+      { slug: 'with-summary', title: '第一篇', summary: '摘要', author: 'tangwz', created_at: 1797120000000 },
+      { slug: 'no-summary', title: '第二篇', summary: '', author: 'lixq', created_at: 1797120000000 },
+    ], profile)
+    const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+    for (const [index, link] of links.entries()) {
+      const ids = link.match(/aria-describedby="([^"]+)"/)[1].split(' ')
+      assert.equal(ids.length, index === 0 ? 2 : 1)
+      const metadataId = ids.at(-1)
+      assert.ok(link.includes(`id="${metadataId}" class="article-meta"`))
+      assert.ok(link.includes(index === 0 ? 'tangwz' : 'lixq'))
+      assert.match(link, /2026\.12\.13/)
+    }
   }
 })
 

@@ -215,6 +215,21 @@ test('removing a selected heading discards its choice even if restored; empty ar
   assert.match(h.text(h.all('p')[0]), /本文没有可导航的二级或三级标题/)
 })
 
+test('repeated explicit Go discards its choice without waiting for the active heading to update', async t => {
+  const h = harness(t, { activeHeadingId: '开篇' })
+  await h.select('end')
+  h.go().props.onClick()
+  await vue.nextTick()
+  assert.deepEqual(h.emitted, ['end'])
+  assert.equal(h.all('select')[0].props.value, '', 'completed intent returns the chooser to its placeholder')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end'], 'repeat activation cannot replay a completed intent')
+  await h.select('end')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end', 'end'], 'a fresh explicit selection can retry the same target')
+})
+
 test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {
   const h = harness(t, { activeHeadingId: '开篇' })
   assert.equal(h.all('button')[0].props.disabled, true)

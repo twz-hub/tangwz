@@ -163,12 +163,11 @@ function onSearchKeydown(event: KeyboardEvent): void {
 
 function onHistoryKeydown(event: KeyboardEvent, index: number): void {
   if (event.key === 'Tab') return cancelHistoryFocus()
-  // Suppress the native button activation for an IME-confirmation Enter too.
-  if (event.isComposing || event.keyCode === 229) {
+  // A modified or IME-confirmation Enter must not activate the button via native click.
+  if (!plainSearchKey(event)) {
     if (event.key === 'Enter') event.preventDefault()
     return
   }
-  if (!plainSearchKey(event)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()

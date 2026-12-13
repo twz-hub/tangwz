@@ -159,6 +159,25 @@ test('article metadata truncation never leaves half of a supplementary Unicode c
   assert.deepEqual(fitting.keywords, [`${'星'.repeat(78)}🌙`])
 })
 
+test('article sharing omits lone surrogates anywhere without changing valid Unicode pairs', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/unicode-clean', {
+    title: '开\ud800篇🌙', summary: '星\udfff光', author: '\udc00Lixq', tags: ['光\ud800影', '光影', '🌙', '\udfff'],
+  })
+  assert.equal(meta.articleTitle, '开篇🌙')
+  assert.equal(meta.description, '星光')
+  assert.equal(meta.author, 'Lixq')
+  assert.deepEqual(meta.keywords, ['光影', '🌙'])
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'og:title'), '开篇🌙 · Blog')
+  assert.equal(metaContent(head, 'name', 'twitter:description'), '星光')
+  assert.equal(jsonLd(head).headline, '开篇🌙')
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+  const invalid = articleMetadata('/blog/invalid', { title: ' \ud800 ' })
+  assert.equal(invalid.noindex, true)
+  assert.equal(invalid.status, 503)
+})
+
 test('article metadata trims whitespace exposed by truncation in every public text field', (t) => {
   const head = useFakeDocument(t)
   const meta = articleMetadata('/blog/trimmed-limits?ref=share#part', {

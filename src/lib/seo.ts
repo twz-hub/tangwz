@@ -87,16 +87,10 @@ function structuredData(meta: PageMetadata): SchemaObject | null {
 }
 
 function serializeStructuredData(value: SchemaObject): string {
-  const serialized = JSON.stringify(value) ?? '{}'
-  return [...serialized].map((character) => {
-    const code = character.charCodeAt(0)
-    if (character === '<') return '\\u003c'
-    if (character === '>') return '\\u003e'
-    if (character === '&') return '\\u0026'
-    if (code === 0x2028) return '\\u2028'
-    if (code === 0x2029) return '\\u2029'
-    return character
-  }).join('')
+  return JSON.stringify(value).replace(/[<>&]/g, character =>
+    `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .replaceAll(String.fromCharCode(0x2028), '\\u2028')
+    .replaceAll(String.fromCharCode(0x2029), '\\u2029')
 }
 
 function structuredDataScripts(): HTMLScriptElement[] {

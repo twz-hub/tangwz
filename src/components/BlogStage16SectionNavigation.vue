@@ -16,7 +16,10 @@ const selectedHeading = computed(() => props.headings.find(({ id }) => id === se
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
 watch([selectedHeadingId, selectedHeading], ([, heading]) => { if (!heading) selectedHeadingId.value = '' }, { flush: 'sync' })
 function goToSelectedHeading(): void {
-  if (selectedHeading.value) emit('navigate', selectedHeading.value.id)
+  const heading = selectedHeading.value
+  if (!heading) return
+  selectedHeadingId.value = ''
+  emit('navigate', heading.id)
 }
 
 const activeIndex = computed(() => props.headings.findIndex(({ id }) => id === props.activeHeadingId))

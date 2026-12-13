@@ -169,7 +169,9 @@ test('IME/229 and modified/repeated keys do not select, record, fetch or hijack 
       const arrow = keyEvent('ArrowDown', extra)
       h.state.onSearchKeydown(arrow)
       assert.equal(arrow.prevented, false)
-      h.state.onHistoryKeydown(keyEvent('Enter', extra), 1)
+      const enter = keyEvent('Enter', extra)
+      h.state.onHistoryKeydown(enter, 1)
+      assert.equal(enter.prevented, true, `${JSON.stringify(extra)} must not activate the history button via native click`)
       h.state.submitSearch(keyEvent('Enter', extra))
     }
     h.state.onHistoryKeydown(keyEvent('Enter', { repeat: true }), 1)
