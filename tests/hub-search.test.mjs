@@ -7,13 +7,16 @@ import {
   buildHubSearchFacetCounts,
   buildHubSearchShortcuts,
   buildRouteEntries,
+  buildZeroResultRecoverySuggestions,
   computeFuzzyMatchScore,
   expandHubSearchQuerySynonyms,
+  extractHubSearchEntities,
   filterHubEntriesByFacet,
   highlightHubSearchSnippet,
   postsToSearchEntries,
   rankHubSearch,
   rankHubSearchWithRecency,
+  rerankHubSearchByFacet,
   scoreHubEntryWithRecency,
   suggestHubSearchQueries,
 } from '../src/lib/hubSearch.ts'
@@ -296,4 +299,74 @@ test('filterHubEntriesByFacet filters by kind, category, and tag and updates fac
   assert.equal(postsOnly.facets.total, 1)
   assert.equal(postsOnly.facets.byKind.post, 1)
   assert.equal(postsOnly.facets.byCategory.content, 1)
+})
+
+test('extractHubSearchEntities extracts tags, authors, routes, years, exclusions, and residual query', () => {
+  const parsed = extractHubSearchEntities('tag:Vue #TypeScript @tangwz author:lixq /nest 2026 -draft 小窝')
+  assert.deepEqual(parsed.tags, ['vue', 'typescript'])
+  assert.deepEqual(parsed.authors, ['tangwz', 'lixq'])
+  assert.deepEqual(parsed.routePaths, ['/nest'])
+  assert.deepEqual(parsed.years, [2026])
+  assert.deepEqual(parsed.excludedTerms, ['draft'])
+  assert.equal(parsed.residualQuery, '小窝')
+})
+
+test('rerankHubSearchByFacet boosts matching kind, category, and preferred tags', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-guide',
+        title: 'Vue Guide',
+        summary: 'vue tips',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'vue-blog',
+        title: 'Vue Notes',
+        summary: 'vue notes',
+        tags: 'vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const reranked = rerankHubSearchByFacet(entries, 'vue', {
+    preferredKind: 'post',
+    preferredCategory: 'content',
+    preferredTags: ['typescript'],
+    limit: 5,
+  })
+  assert.equal(reranked[0].id, 'post:vue-guide')
+  assert.equal(reranked[0].score > reranked[1].score, true)
+  assert.deepEqual(rerankHubSearchByFacet(entries, '   '), [])
+})
+
+test('buildZeroResultRecoverySuggestions provides relaxed query, fuzzy matches, popular tags, and fallbacks', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'cloudflare-workers',
+        title: 'Cloudflare Workers',
+        summary: 'edge runtime',
+        tags: 'cloudflare, workers',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]),
+  ]
+
+  const recovery = buildZeroResultRecoverySuggestions(entries, 'tag:nonexistent cldflare', 3)
+  assert.equal(recovery.relaxedQuery, 'cldflare')
+  assert.equal(recovery.fuzzyMatches.some((m) => m.id === 'post:cloudflare-workers'), true)
+  assert.equal(recovery.popularTags.includes('cloudflare'), true)
+  assert.equal(recovery.fallbackEntries.length, 3)
+  assert.equal(recovery.fallbackEntries.every((e) => e.kind === 'route'), true)
 })

@@ -3481,3 +3481,196 @@ export function computeMultiCurrencyReimbursement(
     totalCnySettlement: optimizeSplitSettlement(items, authorNames, customRates),
   }
 }
+
+export interface ExchangeRateShockRow {
+  currency: BudgetCurrencyCode
+  symbol: string
+  baselineCny: number
+  shockedCny: number
+  deltaCny: number
+  itemCount: number
+}
+
+export interface ExchangeRateShockResult {
+  shockPct: number
+  baselineTotalCny: number
+  shockedTotalCny: number
+  deltaCny: number
+  deltaPct: number
+  byCurrency: ExchangeRateShockRow[]
+}
+
+export function simulateExchangeRateShock(
+  items: readonly BudgetItem[],
+  shockPct: number,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): ExchangeRateShockResult {
+  const safeShockPct = Number.isFinite(shockPct) ? Math.max(-99, shockPct) : 0
+  const factor = 1 + safeShockPct / 100
+  const grouped = new Map<BudgetCurrencyCode, { baselineCny: number; shockedCny: number; itemCount: number }>()
+
+  let baselineTotalCny = 0
+  let shockedTotalCny = 0
+
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny <= 0) continue
+
+    const code: BudgetCurrencyCode = item.currency && item.currency in CURRENCY_MAP ? item.currency : 'CNY'
+    const baseCny = norm.activeCny
+    const shockedCny = code === 'CNY' ? baseCny : roundMoney(baseCny * factor)
+
+    baselineTotalCny += baseCny
+    shockedTotalCny += shockedCny
+
+    const bucket = grouped.get(code)
+    if (bucket) {
+      bucket.baselineCny = roundMoney(bucket.baselineCny + baseCny)
+      bucket.shockedCny = roundMoney(bucket.shockedCny + shockedCny)
+      bucket.itemCount += 1
+    } else {
+      grouped.set(code, { baselineCny: baseCny, shockedCny, itemCount: 1 })
+    }
+  }
+
+  baselineTotalCny = roundMoney(baselineTotalCny)
+  shockedTotalCny = roundMoney(shockedTotalCny)
+  const deltaCny = roundMoney(shockedTotalCny - baselineTotalCny)
+  const deltaPct = baselineTotalCny > 0 ? roundMoney((deltaCny / baselineTotalCny) * 100) : 0
+
+  const byCurrency: ExchangeRateShockRow[] = []
+  for (const [currency, stat] of grouped.entries()) {
+    const meta = getCurrencyMeta(currency)
+    byCurrency.push({
+      currency,
+      symbol: meta.symbol,
+      baselineCny: stat.baselineCny,
+      shockedCny: stat.shockedCny,
+      deltaCny: roundMoney(stat.shockedCny - stat.baselineCny),
+      itemCount: stat.itemCount,
+    })
+  }
+
+  byCurrency.sort((a, b) => Math.abs(b.deltaCny) - Math.abs(a.deltaCny))
+
+  return {
+    shockPct: safeShockPct,
+    baselineTotalCny,
+    shockedTotalCny,
+    deltaCny,
+    deltaPct,
+    byCurrency,
+  }
+}
+
+export interface CategorySplitCapAlert {
+  category: BudgetCategory
+  activeCny: number
+  capCny: number
+  remainingCny: number
+  utilizationPct: number
+  level: 'ok' | 'warning' | 'exceeded'
+  tangwzShareCny: number
+  lixqShareCny: number
+  message: string
+}
+
+export interface BudgetSplitCapEvaluation {
+  alerts: CategorySplitCapAlert[]
+  exceededCount: number
+  warningCount: number
+  totalCapCny: number
+  totalCappedSpendCny: number
+}
+
+export function evaluateBudgetSplitCaps(
+  items: readonly BudgetItem[],
+  categoryCaps: Partial<Record<BudgetCategory, number>>,
+  warnThresholdPct = 80,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): BudgetSplitCapEvaluation {
+  const threshold = Math.min(100, Math.max(1, Number.isFinite(warnThresholdPct) ? warnThresholdPct : 80))
+  const alerts: CategorySplitCapAlert[] = []
+  let exceededCount = 0
+  let warningCount = 0
+  let totalCapCny = 0
+  let totalCappedSpendCny = 0
+
+  for (const category of BUDGET_CATEGORIES) {
+    const rawCap = categoryCaps[category]
+    if (typeof rawCap !== 'number' || !Number.isFinite(rawCap) || rawCap <= 0) continue
+
+    const capCny = roundMoney(rawCap)
+    let activeCny = 0
+    let tangwzShareCny = 0
+    let lixqShareCny = 0
+
+    for (const item of items) {
+      if (item.category !== category) continue
+      const norm = normalizeBudgetItemToCny(item, customRates)
+      if (norm.activeCny <= 0) continue
+      activeCny += norm.activeCny
+
+      const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+      const mode: BudgetSplitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+      if (mode === 'aa') {
+        tangwzShareCny += norm.activeCny / 2
+        lixqShareCny += norm.activeCny / 2
+      } else if (mode === 'payer_only') {
+        if (payer === 'tangwz') tangwzShareCny += norm.activeCny
+        else lixqShareCny += norm.activeCny
+      } else {
+        const ratio =
+          typeof item.tangwzRatio === 'number' && Number.isFinite(item.tangwzRatio)
+            ? Math.min(100, Math.max(0, item.tangwzRatio))
+            : 50
+        const tPart = (norm.activeCny * ratio) / 100
+        tangwzShareCny += tPart
+        lixqShareCny += norm.activeCny - tPart
+      }
+    }
+
+    activeCny = roundMoney(activeCny)
+    tangwzShareCny = roundMoney(tangwzShareCny)
+    lixqShareCny = roundMoney(lixqShareCny)
+    const remainingCny = roundMoney(capCny - activeCny)
+    const utilizationPct = Math.round((activeCny / capCny) * 1000) / 10
+
+    let level: 'ok' | 'warning' | 'exceeded' = 'ok'
+    let message = `${category}预算充足（已用 ${utilizationPct}%）`
+    if (utilizationPct > 100) {
+      level = 'exceeded'
+      exceededCount += 1
+      message = `${category}已超支 ¥${Math.abs(remainingCny).toFixed(2)}（${utilizationPct}%）`
+    } else if (utilizationPct >= threshold) {
+      level = 'warning'
+      warningCount += 1
+      message = `${category}接近上限，剩余 ¥${remainingCny.toFixed(2)}（${utilizationPct}%）`
+    }
+
+    totalCapCny = roundMoney(totalCapCny + capCny)
+    totalCappedSpendCny = roundMoney(totalCappedSpendCny + activeCny)
+
+    alerts.push({
+      category,
+      activeCny,
+      capCny,
+      remainingCny,
+      utilizationPct,
+      level,
+      tangwzShareCny,
+      lixqShareCny,
+      message,
+    })
+  }
+
+  alerts.sort((a, b) => b.utilizationPct - a.utilizationPct)
+
+  return {
+    alerts,
+    exceededCount,
+    warningCount,
+    totalCapCny,
+    totalCappedSpendCny,
+  }
+}

@@ -5,6 +5,7 @@ import {
   compareYearbookMilestones,
   diffYearbookHighlights,
   compareSeasonalRhythm,
+  compareSourceDistribution,
   summarizeSingleYear,
 } from '../src/lib/yearbook-compare.ts'
 
@@ -100,4 +101,42 @@ test('compareYearbookMilestones, diffYearbookHighlights, and compareSeasonalRhyt
   const rhythm = compareSeasonalRhythm(items2025, items2024)
   assert.equal(rhythm.peakSeasonA, 'winter')
   assert.equal(rhythm.isPeakShifted, true)
+})
+
+test('compareSourceDistribution computes shares, diversity, divergence, and dominant shift', () => {
+  const itemsA = [
+    { date: '2025-01-01', source: 'album', photoCount: 5, author: 'tangwz' },
+    { date: '2025-02-01', source: 'album', photoCount: 4, author: 'lixq' },
+    { date: '2025-03-01', source: 'album', photoCount: 3, author: 'tangwz' },
+    { date: '2025-04-01', source: 'diary', photoCount: 1, author: 'lixq' },
+  ]
+  const itemsB = [
+    { date: '2024-01-01', source: 'diary', photoCount: 1, author: 'tangwz' },
+    { date: '2024-02-01', source: 'daily', photoCount: 1, author: 'lixq' },
+    { date: '2024-03-01', source: 'album', photoCount: 2, author: 'tangwz' },
+    { date: '2024-04-01', source: 'moment', photoCount: 1, author: 'lixq' },
+  ]
+
+  const res = compareSourceDistribution(itemsA, itemsB)
+  assert.equal(res.totalA, 4)
+  assert.equal(res.totalB, 4)
+  assert.equal(res.dominantSourceA, 'album')
+  assert.equal(res.dominantSourceB, 'diary')
+  assert.equal(res.dominantShifted, true)
+  assert.equal(res.diversityScoreB, 100)
+  assert.ok(res.diversityScoreA < res.diversityScoreB)
+  assert.equal(res.divergenceScore, 50)
+  assert.match(res.summary, /转向「照片夹」/)
+
+  const albumRow = res.items.find((i) => i.source === 'album')
+  assert.equal(albumRow.shareA, 75)
+  assert.equal(albumRow.shareB, 25)
+  assert.equal(albumRow.shareDelta, 50)
+  assert.equal(albumRow.countDelta, 2)
+
+  const empty = compareSourceDistribution([], [])
+  assert.equal(empty.totalA, 0)
+  assert.equal(empty.dominantSourceA, null)
+  assert.equal(empty.divergenceScore, 0)
+  assert.match(empty.summary, /暂无可统计/)
 })

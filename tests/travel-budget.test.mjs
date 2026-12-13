@@ -4,9 +4,11 @@ import {
   analyzeTravelBudgetHealth,
   computeBudgetVarianceSummary,
   computeMultiCurrencyReimbursement,
+  evaluateBudgetSplitCaps,
   forecastCategoryVariance,
   normalizeBudgetItemToCny,
   optimizeSplitSettlement,
+  simulateExchangeRateShock,
 } from '../src/lib/travel-budget.ts'
 
 const CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
@@ -307,4 +309,51 @@ test('computeMultiCurrencyReimbursement groups by currency and computes CNY net 
   assert.equal(result.byCurrency[0].netTransferOriginal, 60)
   assert.equal(result.totalCnySettlement.totalCny, 1000)
   assert.deepEqual(result.totalCnySettlement.transfers, [{ from: 'Tangwz', to: 'Lixq', amountCny: 270 }])
+})
+
+test('simulateExchangeRateShock scales foreign currencies and leaves CNY unchanged', () => {
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 500, actual: 500, shared: true, currency: 'CNY' },
+    { id: '2', name: '拉面', category: '餐饮', estimated: 2000, actual: 2000, shared: true, currency: 'JPY' },
+    { id: '3', name: '门票', category: '门票', estimated: 100, actual: 100, shared: true, currency: 'USD' },
+  ]
+  const shock = simulateExchangeRateShock(items, 10, { JPY: 0.05, USD: 7 })
+  // Baseline: 500 (CNY) + 100 (JPY) + 700 (USD) = 1300
+  // Shocked (+10% FX): 500 + 110 + 770 = 1380 (+80)
+  assert.equal(shock.baselineTotalCny, 1300)
+  assert.equal(shock.shockedTotalCny, 1380)
+  assert.equal(shock.deltaCny, 80)
+  assert.equal(shock.deltaPct, 6.15)
+  assert.equal(shock.byCurrency[0].currency, 'USD')
+  assert.equal(shock.byCurrency[0].deltaCny, 70)
+  const cnyRow = shock.byCurrency.find((r) => r.currency === 'CNY')
+  assert.equal(cnyRow.deltaCny, 0)
+})
+
+test('evaluateBudgetSplitCaps computes category cap levels and per-traveler shares', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1200, shared: true, payer: 'tangwz', splitMode: 'aa' },
+    { id: '2', name: '酒店', category: '住宿', estimated: 800, actual: 850, shared: true, payer: 'lixq', splitMode: 'custom', tangwzRatio: 60 },
+    { id: '3', name: '门票', category: '门票', estimated: 100, actual: 100, shared: false, payer: 'lixq', splitMode: 'payer_only' },
+  ]
+  const evalResult = evaluateBudgetSplitCaps(items, { 交通: 1000, 住宿: 1000, 门票: 500 }, 80)
+  assert.equal(evalResult.exceededCount, 1)
+  assert.equal(evalResult.warningCount, 1)
+  assert.equal(evalResult.totalCapCny, 2500)
+  assert.equal(evalResult.totalCappedSpendCny, 2150)
+
+  assert.equal(evalResult.alerts[0].category, '交通')
+  assert.equal(evalResult.alerts[0].level, 'exceeded')
+  assert.equal(evalResult.alerts[0].tangwzShareCny, 600)
+  assert.equal(evalResult.alerts[0].lixqShareCny, 600)
+
+  assert.equal(evalResult.alerts[1].category, '住宿')
+  assert.equal(evalResult.alerts[1].level, 'warning')
+  assert.equal(evalResult.alerts[1].tangwzShareCny, 510)
+  assert.equal(evalResult.alerts[1].lixqShareCny, 340)
+
+  assert.equal(evalResult.alerts[2].category, '门票')
+  assert.equal(evalResult.alerts[2].level, 'ok')
+  assert.equal(evalResult.alerts[2].tangwzShareCny, 0)
+  assert.equal(evalResult.alerts[2].lixqShareCny, 100)
 })

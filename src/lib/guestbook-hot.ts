@@ -4109,6 +4109,89 @@ export function rankSpamDampenedHotMessages<T extends GuestbookMessageLike = Gue
   return adjusted.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
 }
 
+export type BreakoutTier = 'breakout' | 'accelerating' | 'steady'
 
+export interface BreakoutDetectionOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  recentWindowHours?: number
+  minEngagement?: number
+  limit?: number
+}
 
+export interface BreakoutGuestbookItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  engagementTotal: number
+  recentVelocity: number
+  baselineVelocity: number
+  breakoutRatio: number
+  momentumScore: number
+  tier: BreakoutTier
+  isBreakout: boolean
+}
 
+export function detectBreakoutGuestbookMessages<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: BreakoutDetectionOptions = {},
+): BreakoutGuestbookItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const recentWindowHours = Math.max(1, options.recentWindowHours ?? 12)
+  const minEngagement = Math.max(1, options.minEngagement ?? 2)
+  const hourMs = 3_600_000
+
+  const scored: Omit<BreakoutGuestbookItem<T>, 'rank'>[] = []
+
+  for (const message of messages) {
+    if (message.parent_id && message.parent_id > 0) continue
+
+    const reactionCount = countMessageReactions(options.reactions, message.id)
+    const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+    const engagementTotal = reactionCount * 2 + replyCount * 3
+    if (engagementTotal < minEngagement) continue
+
+    const ageHours = Math.max(1, (nowMs - message.created_at) / hourMs)
+    const effectiveRecentHours = Math.min(ageHours, recentWindowHours)
+    const recentVelocity = Math.round((engagementTotal / effectiveRecentHours) * 100) / 100
+    const baselineVelocity = Math.round((engagementTotal / Math.max(ageHours, recentWindowHours * 2)) * 100) / 100
+    const breakoutRatio = baselineVelocity > 0
+      ? Math.round((recentVelocity / baselineVelocity) * 100) / 100
+      : 1
+
+    const recencyBoost = ageHours <= recentWindowHours ? 1.5 : ageHours <= recentWindowHours * 3 ? 1.15 : 0.85
+    const momentumScore = Math.round(recentVelocity * breakoutRatio * recencyBoost * 10) / 10
+
+    const tier: BreakoutTier =
+      breakoutRatio >= 2 && recentVelocity >= 0.5
+        ? 'breakout'
+        : breakoutRatio >= 1.35 || recentVelocity >= 0.35
+          ? 'accelerating'
+          : 'steady'
+
+    scored.push({
+      message,
+      engagementTotal,
+      recentVelocity,
+      baselineVelocity,
+      breakoutRatio,
+      momentumScore,
+      tier,
+      isBreakout: tier === 'breakout',
+    })
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.momentumScore - a.momentumScore ||
+      b.breakoutRatio - a.breakoutRatio ||
+      b.engagementTotal - a.engagementTotal ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id,
+  )
+
+  return scored.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
+}

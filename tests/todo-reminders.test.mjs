@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   computeQuietHoursAwareSnooze,
   buildWorkloadBalancedDigest,
+  recommendRescheduleWindow,
+  partitionOverdueEscalationBatches,
 } from '../src/lib/todoReminders.ts'
 
 function makeItem(overrides = {}) {
@@ -99,4 +101,59 @@ test('buildWorkloadBalancedDigest scores, balances focusNow/queueToday/deferrabl
     tangwz: { pending: 2, overdue: 1, highPriority: 2 },
     lixq: { pending: 2, overdue: 0, highPriority: 0 },
   })
+})
+
+test('recommendRescheduleWindow avoids existing schedule conflicts and quiet hours', () => {
+  const nowMs = Date.parse('2026-12-13T10:00:00.000Z')
+  const existingDueMs = [
+    Date.parse('2026-12-13T10:30:00.000Z'),
+    Date.parse('2026-12-13T11:00:00.000Z'),
+  ]
+
+  const normalRec = recommendRescheduleWindow(
+    makeItem({ priority: 'normal', snoozeCount: 0, escalationTier: 'none' }),
+    { nowMs, existingDueMs, minGapMinutes: 30, stepMinutes: 30 },
+  )
+  assert.equal(normalRec.avoidedConflicts, 2)
+  assert.equal(normalRec.shiftedByQuietHours, false)
+  assert.equal(normalRec.recommendedIso, '2026-12-13T11:30:00.000Z')
+  assert.match(normalRec.reason, /避开 2 处排期冲突/)
+
+  const quietRec = recommendRescheduleWindow(
+    makeItem({ priority: 'high', snoozeCount: 0, escalationTier: 'critical' }),
+    {
+      nowMs: Date.parse('2026-12-13T22:30:00.000Z'),
+      quietHours: { startHour: 22, endHour: 8, enabled: true },
+    },
+  )
+  assert.equal(quietRec.shiftedByQuietHours, true)
+  assert.equal(quietRec.recommendedIso, '2026-12-14T08:10:00.000Z')
+  assert.match(quietRec.reason, /高优优先近窗/)
+  assert.match(quietRec.reason, /已避开免打扰时段/)
+})
+
+test('partitionOverdueEscalationBatches groups overdue items by escalation tier and priority', () => {
+  const nowMs = Date.parse('2026-12-13T12:00:00.000Z')
+  const items = [
+    makeItem({ id: 1, done: true, dueMs: nowMs - 5 * 3_600_000, escalationTier: 'critical' }),
+    makeItem({ id: 2, dueMs: nowMs + 3_600_000, escalationTier: 'none' }), // not overdue
+    makeItem({ id: 3, dueMs: nowMs - 10 * 3_600_000, priority: 'high', escalationTier: 'warn' }),
+    makeItem({ id: 4, dueMs: nowMs - 4 * 3_600_000, priority: 'normal', escalationTier: 'warn' }),
+    makeItem({ id: 5, dueMs: nowMs - 2 * 3_600_000, priority: 'normal', escalationTier: 'gentle' }),
+  ]
+
+  const batches = partitionOverdueEscalationBatches(items, nowMs)
+  assert.equal(batches.length, 3)
+
+  assert.equal(batches[0].key, 'immediate')
+  assert.deepEqual(batches[0].items.map((it) => it.id), [3])
+  assert.equal(batches[0].totalOverdueHours, 10)
+
+  assert.equal(batches[1].key, 'today')
+  assert.deepEqual(batches[1].items.map((it) => it.id), [4])
+  assert.equal(batches[1].totalOverdueHours, 4)
+
+  assert.equal(batches[2].key, 'gentle')
+  assert.deepEqual(batches[2].items.map((it) => it.id), [5])
+  assert.equal(batches[2].totalOverdueHours, 2)
 })

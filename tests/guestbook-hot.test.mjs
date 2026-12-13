@@ -25,6 +25,7 @@ const {
   computeAuthorDiversityEntropy,
   detectGuestbookSpamDampening,
   rankSpamDampenedHotMessages,
+  detectBreakoutGuestbookMessages,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -310,4 +311,45 @@ test('detectGuestbookSpamDampening and rankSpamDampenedHotMessages penalize burs
   assert.equal(ranked[0].message.id, 504)
   assert.equal(ranked[0].rank, 1)
   assert.ok(ranked.find((x) => x.message.id === 501).score < ranked[0].score)
+})
+
+test('detectBreakoutGuestbookMessages identifies breakout vs steady messages and excludes replies', () => {
+  assert.equal(detectBreakoutGuestbookMessages([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    // Fresh 2h old with 3 reactions (6 pts) + 1 reply (3 pts) = 9 pts -> breakout
+    { id: 601, nickname: 'Alice', content: 'Breakout post', created_at: NOW - 2 * hour },
+    // Older 48h old with 2 reactions (4 pts) -> steady
+    { id: 602, nickname: 'Bob', content: 'Steady post', created_at: NOW - 48 * hour },
+    // Below minEngagement (1 reaction = 2 pts, if minEngagement=3)
+    { id: 603, nickname: 'Carol', content: 'Low engagement', created_at: NOW - 1 * hour },
+    // Reply to 601 (should be excluded)
+    { id: 604, nickname: 'Dave', content: 'Reply', created_at: NOW - 1 * hour, parent_id: 601 },
+  ]
+  const reactions = {
+    '601': { '❤️': { count: 3, reacted: true } },
+    '602': { '👍': { count: 2, reacted: false } },
+    '603': { '🎉': { count: 1, reacted: false } },
+  }
+  const repliesByParent = new Map([[601, [messages[3]]]])
+
+  const breakouts = detectBreakoutGuestbookMessages(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    recentWindowHours: 12,
+    minEngagement: 3,
+    limit: 5,
+  })
+
+  assert.equal(breakouts.length, 2)
+  assert.equal(breakouts[0].message.id, 601)
+  assert.equal(breakouts[0].rank, 1)
+  assert.equal(breakouts[0].tier, 'breakout')
+  assert.equal(breakouts[0].isBreakout, true)
+  assert.ok(breakouts[0].breakoutRatio >= 2)
+  assert.equal(breakouts[1].message.id, 602)
+  assert.equal(breakouts[1].tier, 'accelerating')
+  assert.equal(breakouts[1].isBreakout, false)
 })

@@ -3450,3 +3450,137 @@ export function computeMultiYearTrendTrajectory(
     summary,
   }
 }
+
+export interface SourceDistributionItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  countDelta: number
+}
+
+export interface SourceDistributionComparison {
+  items: SourceDistributionItem[]
+  totalA: number
+  totalB: number
+  dominantSourceA: YearbookCompareSource | null
+  dominantSourceB: YearbookCompareSource | null
+  dominantShifted: boolean
+  diversityScoreA: number
+  diversityScoreB: number
+  divergenceScore: number
+  summary: string
+}
+
+function calcNormalizedEntropy(counts: readonly number[], total: number): number {
+  if (total <= 0 || counts.length <= 1) return 0
+  let entropy = 0
+  for (const c of counts) {
+    if (c <= 0) continue
+    const p = c / total
+    entropy -= p * Math.log2(p)
+  }
+  const maxEntropy = Math.log2(counts.length)
+  if (maxEntropy <= 0) return 0
+  return Math.round((entropy / maxEntropy) * 100)
+}
+
+export function compareSourceDistribution(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): SourceDistributionComparison {
+  const countsA: Record<YearbookCompareSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+  const countsB: Record<YearbookCompareSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+
+  let totalA = 0
+  for (const item of itemsA) {
+    if (item.source in countsA) {
+      countsA[item.source] += 1
+      totalA += 1
+    }
+  }
+
+  let totalB = 0
+  for (const item of itemsB) {
+    if (item.source in countsB) {
+      countsB[item.source] += 1
+      totalB += 1
+    }
+  }
+
+  let dominantSourceA: YearbookCompareSource | null = null
+  let bestA = 0
+  let dominantSourceB: YearbookCompareSource | null = null
+  let bestB = 0
+  let tvdSum = 0
+
+  const items: SourceDistributionItem[] = SOURCES.map((source) => {
+    const countA = countsA[source]
+    const countB = countsB[source]
+    if (countA > bestA) {
+      bestA = countA
+      dominantSourceA = source
+    }
+    if (countB > bestB) {
+      bestB = countB
+      dominantSourceB = source
+    }
+    const pA = totalA > 0 ? countA / totalA : 0
+    const pB = totalB > 0 ? countB / totalB : 0
+    tvdSum += Math.abs(pA - pB)
+
+    const shareA = Math.round(pA * 1000) / 10
+    const shareB = Math.round(pB * 1000) / 10
+    const shareDelta = Math.round((shareA - shareB) * 10) / 10
+
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA,
+      countB,
+      shareA,
+      shareB,
+      shareDelta,
+      countDelta: countA - countB,
+    }
+  })
+
+  const diversityScoreA = calcNormalizedEntropy(
+    SOURCES.map((s) => countsA[s]),
+    totalA,
+  )
+  const diversityScoreB = calcNormalizedEntropy(
+    SOURCES.map((s) => countsB[s]),
+    totalB,
+  )
+  const divergenceScore = totalA > 0 && totalB > 0 ? Math.round((tvdSum / 2) * 100) : 0
+  const dominantShifted =
+    dominantSourceA !== null && dominantSourceB !== null && dominantSourceA !== dominantSourceB
+
+  let summary: string
+  if (totalA === 0 && totalB === 0) {
+    summary = '两年均暂无可统计的来源分布记录'
+  } else if (dominantShifted && dominantSourceA && dominantSourceB) {
+    summary = `主导记录方式从「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceB]}」转向「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}」，分布差异度 ${divergenceScore}%`
+  } else if (dominantSourceA) {
+    summary = `两年均以「${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}」为主，分布差异度 ${divergenceScore}%`
+  } else {
+    summary = `来源分布差异度 ${divergenceScore}%`
+  }
+
+  return {
+    items,
+    totalA,
+    totalB,
+    dominantSourceA,
+    dominantSourceB,
+    dominantShifted,
+    diversityScoreA,
+    diversityScoreB,
+    divergenceScore,
+    summary,
+  }
+}

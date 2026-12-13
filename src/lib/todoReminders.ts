@@ -3891,3 +3891,149 @@ export function buildWorkloadBalancedDigest(
     authorBreakdown,
   }
 }
+
+export interface RescheduleWindowRecommendation {
+  recommendedMs: number
+  recommendedIso: string
+  shiftedByQuietHours: boolean
+  avoidedConflicts: number
+  reason: string
+}
+
+export interface RecommendRescheduleOptions {
+  nowMs?: number
+  existingDueMs?: readonly number[]
+  quietHours?: { startHour: number; endHour: number; enabled?: boolean }
+  minGapMinutes?: number
+  stepMinutes?: number
+  maxSearchSteps?: number
+}
+
+export function recommendRescheduleWindow(
+  item: Pick<EnrichedTodoReminderItem, 'priority' | 'snoozeCount' | 'escalationTier'>,
+  options: RecommendRescheduleOptions = {},
+): RescheduleWindowRecommendation {
+  const nowMs = options.nowMs ?? Date.now()
+  const minGapMs = Math.max(5, Math.round(options.minGapMinutes ?? 30)) * 60_000
+  const stepMs = Math.max(10, Math.round(options.stepMinutes ?? 30)) * 60_000
+  const maxSteps = Math.max(1, Math.min(96, Math.round(options.maxSearchSteps ?? 48)))
+
+  const baseDelayMinutes =
+    item.escalationTier === 'critical' || item.priority === 'high'
+      ? 15
+      : item.snoozeCount >= 2
+        ? 45
+        : 30
+
+  let candidateMs = nowMs + baseDelayMinutes * 60_000
+  const rounded = new Date(candidateMs)
+  rounded.setSeconds(0, 0)
+  candidateMs = rounded.getTime()
+
+  let shiftedByQuietHours = false
+  let avoidedConflicts = 0
+  const occupied = (options.existingDueMs ?? []).filter((ms) => Number.isFinite(ms))
+
+  const quietEnabled = options.quietHours && options.quietHours.enabled !== false
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (quietEnabled && options.quietHours) {
+      const snoozeCheck = computeQuietHoursAwareSnooze({
+        nowMs: candidateMs,
+        delayMinutes: 0,
+        quietHours: options.quietHours,
+        minBufferMinutes: 10,
+      })
+      if (snoozeCheck.shiftedByQuietHours) {
+        candidateMs = snoozeCheck.targetMs
+        shiftedByQuietHours = true
+      }
+    }
+
+    const hasConflict = occupied.some((ms) => Math.abs(ms - candidateMs) < minGapMs)
+    if (!hasConflict) {
+      break
+    }
+    avoidedConflicts++
+    candidateMs += stepMs
+  }
+
+  const reasons: string[] = []
+  if (item.escalationTier === 'critical' || item.priority === 'high') {
+    reasons.push('高优优先近窗')
+  } else if (item.snoozeCount >= 2) {
+    reasons.push('多次顺延留足缓冲')
+  } else {
+    reasons.push('常规顺延窗口')
+  }
+  if (shiftedByQuietHours) reasons.push('已避开免打扰时段')
+  if (avoidedConflicts > 0) reasons.push(`避开 ${avoidedConflicts} 处排期冲突`)
+
+  return {
+    recommendedMs: candidateMs,
+    recommendedIso: new Date(candidateMs).toISOString(),
+    shiftedByQuietHours,
+    avoidedConflicts,
+    reason: reasons.join(' · '),
+  }
+}
+
+export type OverdueBatchKey = 'immediate' | 'today' | 'gentle'
+
+export interface OverdueEscalationBatch {
+  key: OverdueBatchKey
+  label: string
+  items: EnrichedTodoReminderItem[]
+  totalOverdueHours: number
+  suggestedWindowLabel: string
+  actionSummary: string
+}
+
+export function partitionOverdueEscalationBatches(
+  items: readonly EnrichedTodoReminderItem[],
+  nowMs = Date.now(),
+): OverdueEscalationBatch[] {
+  const immediate: EnrichedTodoReminderItem[] = []
+  const today: EnrichedTodoReminderItem[] = []
+  const gentle: EnrichedTodoReminderItem[] = []
+
+  for (const item of items) {
+    if (item.done || item.dueMs === null || item.dueMs >= nowMs) continue
+    if (item.escalationTier === 'critical' || item.priority === 'high') {
+      immediate.push(item)
+    } else if (item.escalationTier === 'warn' || item.priority === 'medium') {
+      today.push(item)
+    } else {
+      gentle.push(item)
+    }
+  }
+
+  const defs: Array<{
+    key: OverdueBatchKey
+    label: string
+    suggestedWindowLabel: string
+    items: EnrichedTodoReminderItem[]
+  }> = [
+    { key: 'immediate', label: '立即攻坚批', suggestedWindowLabel: '现在起 1 小时内', items: immediate },
+    { key: 'today', label: '今日清零批', suggestedWindowLabel: '今日下班/睡前', items: today },
+    { key: 'gentle', label: '轻度顺延批', suggestedWindowLabel: '可合并至下一专注窗', items: gentle },
+  ]
+
+  return defs
+    .filter((d) => d.items.length > 0)
+    .map((d) => {
+      const sorted = [...d.items].sort((a, b) => (a.dueMs ?? 0) - (b.dueMs ?? 0))
+      const totalOverdueHours = sorted.reduce((sum, it) => {
+        const hrs = it.dueMs !== null ? Math.max(1, Math.round((nowMs - it.dueMs) / 3_600_000)) : 0
+        return sum + hrs
+      }, 0)
+      return {
+        key: d.key,
+        label: d.label,
+        items: sorted,
+        totalOverdueHours,
+        suggestedWindowLabel: d.suggestedWindowLabel,
+        actionSummary: `${d.label} ${sorted.length} 项（累计逾期 ${totalOverdueHours}h）· ${d.suggestedWindowLabel}`,
+      }
+    })
+}
