@@ -161,6 +161,21 @@ test('current-heading changes and replacement lists reset pending choices withou
   assert.deepEqual(h.emitted, [])
 })
 
+test('renaming the chosen heading invalidates the pending action even when its anchor survives', async t => {
+  const h = harness(t)
+  await h.select('重复标题-2')
+  h.props.headings[2].title = '新章节'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('重复标题-2')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：新章节')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题-2'])
+})
+
 test('unrelated in-place heading edits preserve a valid pending choice without navigating', async t => {
   const h = harness(t)
   await h.select('end')

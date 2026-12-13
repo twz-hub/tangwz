@@ -131,6 +131,19 @@ test('blank card titles fall back to the article slug and whitespace summaries a
   }
 })
 
+test('non-text card fields cannot break neighboring cards or add dangling descriptions', async () => {
+  const html = await renderCards([
+    { slug: 'legacy', title: 42, summary: { text: '旧数据' }, author: 'lixq', created_at: 1 },
+    { slug: 'valid', title: '可读文章', summary: '摘要', author: 'tangwz', created_at: 2 },
+  ])
+  const [legacy, valid] = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(legacy, /aria-label="legacy"/)
+  assert.match(legacy, /<h3>legacy<\/h3>/)
+  assert.doesNotMatch(legacy, /home-summary-|article-summary|旧数据/)
+  assert.match(valid, /aria-label="可读文章"/)
+  assert.match(valid, /class="article-summary">摘要/)
+})
+
 test('two card lists for the same profile do not share description IDs', async () => {
   const html = await renderCards([{ slug: 'one', title: '同一篇', summary: '摘要', author: 'lixq', created_at: 1797120000000 }], 'lixq', 2)
   const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])

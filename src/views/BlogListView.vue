@@ -125,8 +125,8 @@ const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/Blog
 const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
   search.value,
   filteredPosts.value.length > 0,
-  allTags.value,
-  collectionGroups.value,
+  savedOnly.value ? savedTags.value : allTags.value,
+  savedOnly.value ? savedCollections.value : collectionGroups.value,
 ))
 
 function plainSearchKey(event: KeyboardEvent): boolean {
@@ -518,9 +518,9 @@ async function clearUnavailableBookmarks(): Promise<void> {
 }
 
 /** 展开后的标签计数 */
-const allTags = computed(() => {
+function countTags(source: PostSummary[]) {
   const counts = new Map<string, number>()
-  for (const post of posts.value) {
+  for (const post of source) {
     for (const name of new Set(post.tags.split(',').map((tag) => tag.trim()))) {
       if (!name) continue
       counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -528,8 +528,13 @@ const allTags = computed(() => {
   }
   return Array.from(counts, ([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
-})
+}
 
+const allTags = computed(() => countTags(posts.value))
+// Suggestions retain the saved-only filter, while sidebar counts cover all loaded posts.
+const savedPosts = computed(() => posts.value.filter(post => savedSlugs.value.has(post.slug)))
+const savedTags = computed(() => countTags(savedPosts.value))
+const savedCollections = computed(() => extractBlogCollections(savedPosts.value))
 const collectionGroups = computed(() => extractBlogCollections(posts.value))
 const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
 const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
@@ -547,7 +552,7 @@ const filteredPosts = computed(() => {
   const tag = activeTag.value
   const collection = selectedCollection.value
   const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
-  let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  let source = savedOnly.value ? savedPosts.value : posts.value
   const matchDate = matchArchive
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source

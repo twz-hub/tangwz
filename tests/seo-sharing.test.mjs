@@ -101,6 +101,20 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   }
 })
 
+test('article error pages stop advertising an article in sharing previews', t => {
+  const head = useFakeDocument(t)
+  const published = articleMetadata('/blog/live', { title: '公开文章', author: 'Lixq', created_at: 1 })
+  for (const error of [errorMetadata('/blog/unavailable', 503), articleMetadata('/blog/draft', { status: 'draft' })]) {
+    applyMetadata(published)
+    assert.equal(metaContent(head, 'property', 'og:type'), 'article')
+    applyMetadata(error)
+    assert.equal(metaContent(head, 'property', 'og:type'), 'website')
+    assert.equal(metaContent(head, 'property', 'article:published_time'), undefined)
+    assert.equal(metaContent(head, 'name', 'robots'), 'noindex, nofollow')
+    assert.equal(head.querySelector('link[rel="canonical"]').href, SITE_ORIGIN + error.path)
+  }
+})
+
 test('sharing omits modifications earlier than publication and clears a previous article’s date', t => {
   const head = useFakeDocument(t)
   const created_at = Date.UTC(2026, 11, 13)

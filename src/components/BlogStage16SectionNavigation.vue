@@ -14,7 +14,10 @@ const helpId = useId()
 const selectedHeadingId = ref('')
 const selectedHeading = computed(() => props.headings.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
-watch([selectedHeadingId, selectedHeading], ([, heading]) => { if (!heading) selectedHeadingId.value = '' }, { flush: 'sync' })
+// The same anchor can be reused for a different title during an in-place edit.
+watch([selectedHeadingId, () => selectedHeading.value?.title], ([id, title], [previousId]) => {
+  if (title === undefined || id === previousId) selectedHeadingId.value = ''
+}, { flush: 'sync' })
 function goToSelectedHeading(): void {
   const heading = selectedHeading.value
   if (!heading) return

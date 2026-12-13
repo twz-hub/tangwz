@@ -118,7 +118,7 @@ export function articleMetadata(path: string, post: {
 }
 
 export function errorMetadata(path: string, status: number): PageMetadata {
-  return { ...pageMetadata(path), title: status === 404 ? '404' : '\u6682\u65f6\u65e0\u6cd5\u8bbf\u95ee', description: status === 404 ? '\u9875\u9762\u4e0d\u5b58\u5728\u3002' : '\u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002', status, noindex: true }
+  return { ...pageMetadata(path), type: 'website', title: status === 404 ? '404' : '\u6682\u65f6\u65e0\u6cd5\u8bbf\u95ee', description: status === 404 ? '\u9875\u9762\u4e0d\u5b58\u5728\u3002' : '\u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002', status, noindex: true }
 }
 
 export function metadataFields(meta: PageMetadata): Record<string, string> {
