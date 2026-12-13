@@ -38,12 +38,12 @@ function validSlug(value: unknown): value is string {
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\t-\r\u0085]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩]/gu, '')
-    .trim().slice(0, MAX_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd()
+  return value.replace(/[\t-\r\u0085​]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '')
+    .replace(/ {2,}/g, ' ').trim().slice(0, MAX_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd()
 }
 
 function safeTimestamp(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null
   return Number.isNaN(new Date(value).getTime()) ? null : value
 }
 

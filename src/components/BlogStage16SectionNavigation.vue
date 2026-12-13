@@ -10,13 +10,17 @@ const props = defineProps<{
 const emit = defineEmits<{ navigate: [id: string] }>()
 const helpId = useId()
 
+function headingLabel(heading?: Heading): string {
+  return heading?.title.replace(/[​⁠]+/g, ' ').trim() || heading?.id || ''
+}
+
 // Choosing an option never moves the reader; only the explicit action navigates.
 const selectedHeadingId = ref('')
 // Empty IDs are reserved for the native chooser placeholder.
 const targets = computed(() => {
   const counts = new Map<string, number>()
   for (const { id } of props.headings) counts.set(id, (counts.get(id) ?? 0) + 1)
-  return props.headings.filter(({ id }) => id.trim() && counts.get(id) === 1)
+  return props.headings.filter(({ id, level }) => (level === 2 || level === 3) && id.trim() && counts.get(id) === 1)
 })
 const selectedHeading = computed(() => targets.value.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
@@ -32,7 +36,7 @@ function goToSelectedHeading(): void {
 }
 
 function goToAdjacentHeading(heading: Heading | null): void {
-  if (!heading || !targets.value.includes(heading)) return
+  if (!heading || heading !== previousHeading.value && heading !== nextHeading.value) return
   selectedHeadingId.value = ''
   emit('navigate', heading.id)
 }
@@ -49,20 +53,20 @@ const position = computed(() => {
 
 <template>
   <nav class="section-navigation" aria-label="文章标题导航">
-    <p class="section-position">{{ position }}<span v-if="activeIndex >= 0"> · {{ targets[activeIndex]?.title }}</span></p>
+    <p class="section-position">{{ position }}<span v-if="activeIndex >= 0"> · {{ headingLabel(targets[activeIndex]) }}</span></p>
     <div class="section-actions">
-      <button type="button" class="continue-reading" :disabled="!previousHeading" :aria-label="previousHeading ? `上一个标题：${previousHeading.title}` : '没有上一个标题'" @click="goToAdjacentHeading(previousHeading)">上一个标题</button>
-      <button type="button" class="continue-reading" :disabled="!nextHeading" :aria-label="nextHeading ? `前往下一个标题：${nextHeading.title}` : '没有下一个标题'" @click="goToAdjacentHeading(nextHeading)">下一个标题</button>
+      <button type="button" class="continue-reading" :disabled="!previousHeading" :aria-label="previousHeading ? `上一个标题：${headingLabel(previousHeading)}` : '没有上一个标题'" @click="goToAdjacentHeading(previousHeading)">上一个标题</button>
+      <button type="button" class="continue-reading" :disabled="!nextHeading" :aria-label="nextHeading ? `前往下一个标题：${headingLabel(nextHeading)}` : '没有下一个标题'" @click="goToAdjacentHeading(nextHeading)">下一个标题</button>
     </div>
     <div v-if="targets.length" class="form-row section-picker">
       <label class="field">
         <span>选择要前往的标题</span>
         <select :value="selectedHeadingId" :aria-describedby="helpId" @change="selectedHeadingId = ($event.target as HTMLSelectElement).value">
           <option disabled value="">请选择标题</option>
-          <option v-for="(heading, index) in targets" :key="heading.id" :value="heading.id">{{ index + 1 }} · {{ heading.level === 3 ? '子标题：' : '' }}{{ heading.title }}{{ heading.id === activeHeadingId ? ' · 正在阅读' : '' }}</option>
+          <option v-for="(heading, index) in targets" :key="heading.id" :value="heading.id">{{ index + 1 }} · {{ heading.level === 3 ? '子标题：' : '' }}{{ headingLabel(heading) }}{{ heading.id === activeHeadingId ? ' · 正在阅读' : '' }}</option>
         </select>
       </label>
-      <button type="button" class="continue-reading" :disabled="!selectedHeading" :aria-label="selectedHeading ? `前往所选标题：${selectedHeading.title}` : '请先选择标题'" @click="goToSelectedHeading">前往所选标题</button>
+      <button type="button" class="continue-reading" :disabled="!selectedHeading" :aria-label="selectedHeading ? `前往所选标题：${headingLabel(selectedHeading)}` : '请先选择标题'" @click="goToSelectedHeading">前往所选标题</button>
     </div>
     <p v-if="targets.length" :id="helpId" class="section-help">按文章目录中的二级、三级标题跳转，并更新文章锚点。选择标题后，点击“前往所选标题”才会跳转。</p>
   </nav>

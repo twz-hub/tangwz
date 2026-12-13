@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -121,7 +121,13 @@ function cancelHistoryFocus(): void {
   focusedHistory.value = ''
 }
 const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
-const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/BlogSearchHighlight.vue'))
+const BlogSearchTextFallback = (props: { text: string }) => h('span', props.text)
+const LazyHighlight = defineAsyncComponent<Component>({
+  loader: () => import('@/components/BlogSearchHighlight.vue').catch(() => BlogSearchTextFallback),
+  loadingComponent: BlogSearchTextFallback,
+  delay: 0,
+})
+const BlogSearchHighlight = computed(() => search.value.trim() ? LazyHighlight : BlogSearchTextFallback)
 const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
   search.value,
   filteredPosts.value.length > 0,
@@ -189,11 +195,16 @@ function onHistoryKeydown(event: KeyboardEvent, index: number): void {
 function validHistory(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const result: string[] = []
+  const seen = new Set<string>()
   for (const item of value) {
     if (typeof item !== 'string') continue
     const text = item.trim()
     if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
-    if (!result.some(entry => entry.toLowerCase() === text.toLowerCase())) result.push(text)
+    // Match search's equivalence rules without changing the displayed spelling.
+    const key = text.normalize('NFKC').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(text)
     if (result.length === HISTORY_LIMIT) break
   }
   return result
@@ -391,7 +402,13 @@ function escapeMobileFilters(event: KeyboardEvent): void {
 }
 
 function syncLayout(): void {
+  const wasMobile = mobileLayout.value
   mobileLayout.value = mobileQuery?.matches ?? false
+  if (!wasMobile && mobileLayout.value && !filtersOpen.value && sidebar.value?.contains(document.activeElement)) {
+    // The closed mobile sidebar is display:none; keep keyboard focus out of it.
+    cancelHistoryFocus()
+    searchInput.value?.focus()
+  }
   if (!mobileLayout.value) closeMobileFilters()
 }
 

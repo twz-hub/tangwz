@@ -30,7 +30,7 @@ const helpers = evaluate(read('src/lib/blog-search-highlight.ts'), {})
 const key = 'tangwz:blog-search-history'
 const noop = () => {}
 const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
-function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {} } = {}) {
+function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {}, loadHighlight } = {}) {
   const mounted = [], unmounted = [], calls = [], focus = [], storage = new Map([[key, JSON.stringify(history)]])
   const scope = vue.effectScope()
   const route = vue.reactive({ name: 'blog', fullPath: Object.keys(query).length ? `/blog?${new URLSearchParams(query)}` : '/blog', query, hash: '#keep' })
@@ -54,17 +54,19 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
       takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
   }
   for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
+  if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
+  const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
   const component = evaluate(script.content, imports, {
     AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
-    document: { addEventListener: noop, removeEventListener: noop },
+    document,
     window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
   }).default
   const state = scope.run(() => component.setup({}, { expose: noop }))
-  state.searchInput.value = { focus() { focus.push('input') } }
-  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text) } })) }
+  state.searchInput.value = { focus() { focus.push('input'); document.activeElement = this } }
+  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text); document.activeElement = this } })) }
   for (const fn of mounted) fn()
-  return { state, focus, calls, storage, savedSlugs, route, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+  return { state, focus, calls, storage, savedSlugs, route, media, document, stop() { for (const fn of unmounted) fn(); scope.stop() } }
 }
 function keyEvent(key, extra = {}) {
   return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
@@ -93,6 +95,48 @@ test('literal Unicode highlighting preserves all source text and never treats ma
     if (query === '<SCRIPT>') assert.match(html, /&lt;script&gt;/)
   }
   assert.doesNotMatch(highlightSource, /v-html|innerHTML|RegExp/)
+})
+
+test('blank filters skip the highlighter and failed imports preserve escaped title, summary and author', async () => {
+  let calls = 0
+  const list = harness({ loadHighlight() { calls++; throw Error('offline') } })
+  try {
+    for (const query of ['', '   ', 'text']) {
+      list.state.search.value = query
+      const component = list.state.BlogSearchHighlight.value
+      const html = await renderToString(vue.h('div', ['<title & text>', 'summary text', 'author text'].map(
+        text => vue.h(component, { text, query }),
+      )))
+      assert.equal(calls, query.trim() ? 1 : 0)
+      assert.match(html, /&lt;title &amp; text&gt;/)
+      assert.match(html, /summary text/)
+      assert.match(html, /author text/)
+      assert.doesNotMatch(html, /<title|<img/)
+    }
+  } finally { list.stop() }
+})
+
+test('pending highlighter renders the current text immediately, then highlights it when loaded', async () => {
+  const highlight = evaluate(compileScript(parse(highlightSource).descriptor, { id: 'lazy-highlight', inlineTemplate: true }).content,
+    { vue, '@/lib/blog-search-highlight': helpers }).default
+  const list = harness({ loadHighlight: () => ({ __esModule: true, default: highlight }) })
+  const node = (tag, text = '') => ({ tag, text, children: [] })
+  const render = vue.createRenderer({
+    createElement: node, createText: text => node('text', text), createComment: node, patchProp: noop,
+    setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text },
+    insert(el, parent) { el.parent = parent; parent.children.push(el) },
+    remove(el) { el.parent.children.splice(el.parent.children.indexOf(el), 1) },
+    parentNode: el => el.parent, nextSibling: () => null,
+  }).render
+  const root = node('div')
+  try {
+    list.state.search.value = 'Alpha'
+    const component = list.state.BlogSearchHighlight.value
+    render(vue.h(component, { text: 'Alpha', query: 'Alpha' }), root)
+    assert.equal(root.children[0].text, 'Alpha')
+    await settle()
+    assert.ok(root.children[0].children.some(el => el.tag === 'mark' && el.text === 'Alpha'))
+  } finally { render(null, root); list.stop() }
 })
 
 test('browsers without grapheme segmentation keep the complete original text', () => {
@@ -139,6 +183,35 @@ test('highlight work bounds query, inspected prefix and number of marks without 
   const boundaryParts = helpers.highlightSearchText(boundary, String.fromCharCode(0xd83d))
   assert.equal(boundaryParts.some(part => part.matched), false)
   assert.equal(boundaryParts.map(part => part.text).join(''), boundary)
+})
+
+test('search history restores six distinct NFKC-equivalent terms without rewriting storage or the query', () => {
+  const history = ['Café', 'Café', 'Ａｌｐｈａ', 'alpha', '①', '1', '中文', '😀', 'last', 'overflow']
+  const h = harness({ history, query: { q: '  Café  ' } })
+  try {
+    assert.deepEqual(Array.from(h.state.searchHistory.value), ['Café', 'Ａｌｐｈａ', '①', '中文', '😀', 'last'])
+    assert.deepEqual(JSON.parse(h.storage.get(key)), history, 'loading history must not overwrite stored content')
+    assert.equal(h.state.search.value, '  Café  ')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
+test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
+  for (const [previous, query] of [['Café', '  Café  '], ['Ａｌｐｈａ', 'alpha'], ['①', '1']]) {
+    const h = harness({ history: ['Other', previous, '中文', '😀'] })
+    try {
+      h.state.hasMore.value = false
+      h.state.search.value = query
+      h.state.submitSearch(keyEvent('Enter'))
+      await settle()
+      const expected = [query.trim(), 'Other', '中文', '😀']
+      assert.deepEqual(Array.from(h.state.searchHistory.value), expected)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), expected)
+      assert.equal(h.state.search.value, query, 'normalization must not rewrite the typed query')
+      assert.equal(h.route.query.q, query)
+      assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
 })
 
 test('compiled keyboard controls focus real history buttons, Enter selects locally, only the next explicit Enter discovers', async () => {
@@ -290,6 +363,50 @@ test('clearing result filters returns focus to search without dropping saved sco
     assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
     assert.match(descriptor.template.content, /@click="clearResultFilters"/)
   } finally { h.stop() }
+})
+
+test('desktop-to-mobile layout change rescues focus from search history hidden by the closed sidebar', async () => {
+  const h = harness()
+  try {
+    const s = h.state
+    const historyButton = {}
+    s.sidebar.value = { contains: node => node === historyButton }
+    s.search.value = 'keep this'
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    await settle()
+    assert.equal(h.focus.at(-1), 'Alpha')
+    h.document.activeElement = historyButton
+    // Another history move may already be waiting for the next Vue render.
+    s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+    h.media.matches = true
+    s.syncLayout()
+    await settle()
+    assert.deepEqual(h.focus, ['Alpha', 'input'])
+    assert.equal(s.mobileLayout.value, true)
+    assert.equal(s.filtersOpen.value, false)
+    assert.equal(s.focusedHistory.value, '')
+    assert.equal(s.search.value, 'keep this')
+    assert.equal(h.calls.length, 0)
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+  } finally { h.stop() }
+})
+
+test('mobile layout changes leave focus outside the sidebar or inside its visible panel alone', async () => {
+  for (const [inside, open] of [[false, false], [true, true]]) {
+    const h = harness()
+    try {
+      const target = {}
+      h.state.sidebar.value = { contains: node => inside && node === target }
+      h.document.activeElement = target
+      h.state.filtersOpen.value = open
+      h.media.matches = true
+      h.state.syncLayout()
+      await settle()
+      assert.deepEqual(h.focus, [])
+      assert.equal(h.state.filtersOpen.value, open)
+      assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
 })
 
 test('pending history focus is cancelled on unmount without stealing focus', async () => {

@@ -183,7 +183,7 @@ test('explicit continue waits for image decode and fonts, remeasures body after 
     assert.equal(h.scrolls[0].top, 500 + 150 + 3000 * .6)
     assert.equal(h.scrolls[0].behavior, 'instant')
     assert.equal(h.state.restoringReading.value, false); assert.equal(h.timers.size, 0)
-    assert.match(h.state.readingNotice.value, /版面定位/)
+    assert.match(h.state.readingNotice.value, /版面定位到约 60%/)
   } finally { h.stop() }
 })
 

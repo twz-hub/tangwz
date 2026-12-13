@@ -69,27 +69,25 @@ test('hero identity, name, quote and avatar have no component-local entrance opa
   }
 })
 
-test('avatar shares the static viewer while mounting it only behind the click-controlled conditional', () => {
+test('avatar loads the shared viewer only on click with failure feedback', () => {
   const script = components.hero.descriptor.scriptSetup.content
-  assert.match(script, /import Lightbox from '@\/components\/Lightbox\.vue'/)
-  assert.doesNotMatch(script, /defineAsyncComponent|import\('@\/components\/Lightbox\.vue'\)/)
-  assert.match(components.hero.descriptor.template.content, /<Lightbox v-if="avatarOpen && avatarImg"/)
+  assert.doesNotMatch(script, /^import Lightbox from/m)
+  assert.match(script, /await import\('@\/components\/Lightbox\.vue'\)/)
+  assert.match(components.hero.descriptor.template.content, /<Lightbox v-if="avatarOpen && avatarImg && Lightbox"/)
+  assert.match(components.hero.descriptor.template.content, /@click="openAvatar"/)
+  assert.match(components.hero.descriptor.template.content, /role="status"/)
 })
 
-test('compiled hero keeps viewer closed until requested and preserves selected avatar source', async () => {
+function heroHarness(loadViewer, document = {}) {
   const { content } = compileScript(components.hero.descriptor, { id: 'home-stage5-hero' })
-  const { outputText } = ts.transpileModule(content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  const loadedComponent = vue.defineComponent({ render: () => null })
-  let imports = 0
+  const source = content.replace("import('@/components/Lightbox.vue')", 'loadViewer()')
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
   const module = { exports: {} }
+  let unmount
   vm.runInNewContext(outputText, {
-    module, exports: module.exports, AbortController,
+    module, exports: module.exports, AbortController, loadViewer, document,
     require(id) {
-      if (id === 'vue') return { ...vue, inject: () => 'tangwz', onMounted() {}, onUnmounted() {} }
-      if (id === '@/components/Lightbox.vue') {
-        ++imports
-        return { default: loadedComponent }
-      }
+      if (id === 'vue') return { ...vue, inject: () => 'tangwz', onMounted() {}, onUnmounted(fn) { unmount = fn } }
       if (id === '@/composables/useSiteConfig') return { useSiteConfig: () => ({ avatar: '/avatar.webp', quote: 'Hello' }) }
       if (id === '@/composables/useSiteSettings') return { useSiteSettings: () => vue.ref(null) }
       if (id === '@/composables/useCoupleProfile') return { useCoupleProfile: () => vue.ref(null) }
@@ -97,14 +95,64 @@ test('compiled hero keeps viewer closed until requested and preserves selected a
       return {}
     },
   })
-  const state = module.exports.default.setup({}, { expose() {} })
-  assert.equal(imports, 1)
-  assert.equal(state.Lightbox, loadedComponent)
+  return { state: module.exports.default.setup({}, { expose() {} }), unmount: () => unmount() }
+}
+
+test('compiled hero defers viewer, suppresses duplicate imports and opens the selected avatar', async () => {
+  const loadedComponent = vue.defineComponent({ render: () => null })
+  let imports = 0, resolve
+  const { state } = heroHarness(() => { imports++; return new Promise(done => { resolve = done }) })
+  assert.equal(imports, 0)
   assert.equal(state.avatarOpen.value, false)
-  assert.equal(state.avatarImg.value, '/avatar.webp')
-  state.avatarOpen.value = true
+  const opening = state.openAvatar()
+  await state.openAvatar()
+  assert.equal(imports, 1)
+  assert.equal(state.avatarLoading.value, true)
+  resolve({ default: loadedComponent })
+  await opening
+  assert.equal(state.Lightbox.value, loadedComponent)
+  assert.equal(state.avatarLoading.value, false)
   assert.equal(state.avatarOpen.value, true)
   assert.equal(state.avatarImg.value, '/avatar.webp')
+  state.avatarOpen.value = false
+  await state.openAvatar()
+  assert.equal(imports, 1)
+  assert.equal(state.avatarOpen.value, true)
+})
+
+test('avatar import failure is retryable and a late completion cannot open after disposal', async () => {
+  let imports = 0
+  const viewer = vue.defineComponent({ render: () => null })
+  const { state } = heroHarness(async () => { if (++imports === 1) throw Error('offline'); return { default: viewer } })
+  await state.openAvatar()
+  assert.equal(state.avatarError.value, true)
+  assert.equal(state.avatarLoading.value, false)
+  assert.equal(state.avatarOpen.value, false)
+  await state.openAvatar()
+  assert.equal(state.avatarError.value, false)
+  assert.equal(state.avatarOpen.value, true)
+  let resolve
+  const delayed = heroHarness(() => new Promise(done => { resolve = done }))
+  const pending = delayed.state.openAvatar()
+  delayed.unmount()
+  resolve({ default: viewer })
+  await pending
+  assert.equal(delayed.state.avatarOpen.value, false)
+  assert.equal(delayed.state.Lightbox.value, undefined)
+})
+
+test('late avatar imports preserve newer focus instead of unexpectedly opening a dialog', async () => {
+  const document = {}, trigger = { focus() { document.activeElement = trigger } }
+  let resolve
+  const { state } = heroHarness(() => new Promise(done => { resolve = done }), document)
+  const pending = state.openAvatar({ currentTarget: trigger })
+  assert.equal(document.activeElement, trigger)
+  document.activeElement = {}
+  resolve({ default: vue.defineComponent({ render: () => null }) })
+  await pending
+  assert.equal(state.avatarOpen.value, false)
+  await state.openAvatar({ currentTarget: trigger })
+  assert.equal(state.avatarOpen.value, true)
 })
 
 test('background media stays low priority with no video preload and frame/idle-deferred startup', () => {

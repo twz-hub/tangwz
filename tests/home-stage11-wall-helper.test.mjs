@@ -20,6 +20,52 @@ const moment = (id, created_at, extra = {}) => ({
   id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
 })
 
+test('activity search rejects incomplete surrogate queries without excluding complete emoji', () => {
+  const items = buildHomeActivityWall([post('emoji', 1, { title: 'A 🐈 B', summary: '🌙' })], [])
+  for (const query of ['\ud83d', '\udc08', '\udf19', 'A \ud83d']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 0)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🐈' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🌙' }).length, 1)
+})
+
+test('zero-width spaces cannot create blank activity titles or hide placeholder status', () => {
+  const items = buildHomeActivityWall([
+    post('blank', 1, { title: '​ ​' }),
+    post('visible', 2, { title: 'First​Second', summary: '​' }),
+  ], [moment(1, 3, { content: '​' })])
+  assert.equal(items.some(item => item.key === 'post:blank'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'First Second')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
+})
+
+test('word joiners cannot create invisible activity cards or phantom searchable excerpts', () => {
+  const items = buildHomeActivityWall([
+    post('blank', 1, { title: '⁠' }),
+    post('visible', 2, { title: 'First⁠Second', summary: '⁠' }),
+  ], [moment(1, 3, { content: '⁠' })])
+  assert.equal(items.some(item => item.key === 'post:blank'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'First Second')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '⁠' }).length, 0)
+})
+
+test('soft hyphens cannot create invisible activity titles or searchable phantom excerpts', () => {
+  const items = buildHomeActivityWall([
+    post('invisible', 1, { title: '­' }),
+    post('visible', 2, { title: 'read­able', summary: '­' }),
+  ], [moment(1, 3, { content: '­' })])
+  assert.equal(items.some(item => item.key === 'post:invisible'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'readable')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '­' }).length, 0)
+})
+
 test('normalizes bounded recent inputs with exact source-qualified keys and stable time ordering', () => {
   const posts = [post('same', 100), post('newer', 300), post('same', 400), post('not-read', 900)]
   const moments = [moment(1, 200), moment(2, 250), moment(3, 1000)]

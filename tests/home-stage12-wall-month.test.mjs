@@ -43,6 +43,15 @@ test('month options and filtering stay within valid normalized items and use loc
   assert.deepEqual(Array.from(helper.homeActivityWallMonths([])), [])
 })
 
+test('month helpers omit out-of-range item dates instead of exposing a nonselectable month', () => {
+  const invalid = [{ createdAt: 8.64e15 + 1, key: 'outside' }]
+  assert.deepEqual(Array.from(helper.homeActivityWallMonths(invalid)), [])
+  const valid = localDate(2026, 5)
+  const items = [{ createdAt: valid, key: 'valid' }, ...invalid]
+  assert.deepEqual(Array.from(helper.homeActivityWallMonths(items)), ['2026-05'])
+  assert.deepEqual(Array.from(helper.filterHomeActivityWall(items, { kind: 'all', author: 'all', month: '2026-05' }), item => item.key), ['valid'])
+})
+
 test('activity wall exposes an accessible month control and describes its bounded local scope', () => {
   const { descriptor, errors } = parse(read('src/components/HomeActivityWall.vue'))
   assert.deepEqual(errors, [])

@@ -100,6 +100,24 @@ test('suggestions match complete supplementary characters but reject unpaired qu
   }
 })
 
+test('search highlighting maps NFKC syllables across compatibility jamo back to the original text', () => {
+  const text = '前ㄱㅏ가後'
+  for (const query of ['가', 'ㄱㅏ']) {
+    assert.deepEqual(highlightSearchText(text, query), [
+      { text: '前', matched: false },
+      { text: 'ㄱㅏ', matched: true },
+      { text: '가', matched: true },
+      { text: '後', matched: false },
+    ])
+  }
+  assert.deepEqual(highlightSearchText(text, 'ㄱ'), [{ text, matched: false }])
+})
+
+test('search highlighting respects whole-string Greek final-sigma casing like loaded search', () => {
+  assert.deepEqual(highlightSearchText('ΟΣ', 'ος'), [{ text: 'ΟΣ', matched: true }])
+  assert.equal(highlightSearchText('ΟΣ', 'σ').some(part => part.matched), false)
+})
+
 test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
   const h = harness([{ ...row('malformed', 'lixq'), title: 'before \ud83d after', summary: '' }])
   try {

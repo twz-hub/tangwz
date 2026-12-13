@@ -16,7 +16,7 @@ function load() {
     ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'navigator', 'window', 'document']
       .map(name => [name, { get() { unexpected.push(name); throw new Error(`Unexpected access: ${name}`) } }]),
   ))
-  vm.runInNewContext(code, { ...globals, URL, JSON, Array, Object, String, RegExp, module, exports: module.exports })
+  vm.runInNewContext(code, { ...globals, URL, TextEncoder, JSON, Array, Object, String, RegExp, module, exports: module.exports })
   return { api: module.exports, unexpected }
 }
 
@@ -116,6 +116,22 @@ test('loads and saves only bounded, versioned namespaced preferences with honest
   }
   const tooLong = ' '.repeat(api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES + 1)
   assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(tooLong)) }, { ok: false, reason: 'invalid' })
+})
+
+test('preference size limit measures UTF-8 bytes, including multibyte JSON fields', () => {
+  const { api } = load()
+  const base = JSON.stringify({ version: 1, format: 'atom', note: '' })
+  const remaining = api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES - Buffer.byteLength(base, 'utf8')
+  for (const character of ['界', '😀']) {
+    const width = Buffer.byteLength(character, 'utf8')
+    const note = character.repeat(Math.floor(remaining / width)) + 'x'.repeat(remaining % width)
+    const atLimit = JSON.stringify({ version: 1, format: 'atom', note })
+    const overLimit = JSON.stringify({ version: 1, format: 'atom', note: note + 'x' })
+    assert.equal(Buffer.byteLength(atLimit, 'utf8'), api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES)
+    assert.ok(overLimit.length < api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES, 'character count alone misses the oversized record')
+    assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(atLimit)) }, { ok: true, format: 'atom', stored: true })
+    assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(overLimit)) }, { ok: false, reason: 'invalid' })
+  }
 })
 
 test('storage failures and omitted storage are explicit, and helpers perform no browser or network access', () => {

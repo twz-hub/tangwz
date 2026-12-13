@@ -29,6 +29,28 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('zero-width-space series titles retain readable words or fall back to their slugs', () => {
+  const [group] = deriveBlogSeries(current('current', '​', '系列:Notes', 2), [
+    summary('earlier', 'First​Second', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['current', 'First Second'])
+})
+
+test('series titles fold repeated display spaces before their cap so visible suffixes survive', () => {
+  const [group] = deriveBlogSeries(current('current', 'First' + ' '.repeat(199) + 'Last', '系列:Notes', 2), [
+    summary('earlier', 'One \t\r\n Two', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['First Last', 'One Two'])
+})
+
+test('soft-hyphen-only series titles fall back to visible slugs without breaking real word labels', () => {
+  const [group] = deriveBlogSeries(current('current', '­', '系列:Notes', 2), [
+    summary('earlier', 'read­able', '系列:Notes', 1),
+    summary('fallback', '­', '系列:Notes', 0),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['current', 'readable', 'fallback'])
+})
+
 test('derives exact series groups from a bounded loaded window and preserves current article', () => {
   const groups = deriveBlogSeries(current('current', 'Current', 'Topic, 系列：Road,系列:Road,系列:Other', 200), [
     summary('older', 'Older', '系列：Road', 100),
@@ -72,11 +94,13 @@ test('uses newest-first date order, stable slug ties, and invalid dates last', (
   const groups = deriveBlogSeries(current('current', 'Current', '系列:Timeline', 100), [
     summary('tie-b', 'Tie B', '系列:Timeline', 200),
     summary('tie-a', 'Tie A', '系列:Timeline', 200),
+    summary('fractional', 'Fractional', '系列:Timeline', 300.5),
+    summary('unsafe', 'Unsafe', '系列:Timeline', Number.MAX_SAFE_INTEGER + 1),
     summary('invalid-z', 'Invalid Z', '系列:Timeline', Number.NaN),
     summary('invalid-a', 'Invalid A', '系列:Timeline', Number.POSITIVE_INFINITY),
   ])
   assert.deepEqual(plain(groups[0].posts.map(({ slug, createdAt }) => [slug, createdAt])), [
-    ['tie-a', 200], ['tie-b', 200], ['current', 100], ['invalid-a', null], ['invalid-z', null],
+    ['tie-a', 200], ['tie-b', 200], ['current', 100], ['fractional', null], ['invalid-a', null], ['invalid-z', null], ['unsafe', null],
   ])
 })
 

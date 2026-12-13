@@ -75,14 +75,14 @@ function validDate(value: unknown, earliest = -Infinity): string | undefined {
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
   return value.replace(/[\ud800-\udfff]/gu, '')
-    .replace(/[\u0000- \u007f-\u009f\p{Bidi_Control}\u00ad\ufeff]+/gu, ' ')
+    .replace(/[\u0000- \u007f-\u009f\p{Bidi_Control}\u00ad\u200b\u2060\ufeff]+/gu, ' ')
     .trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
 }
 
 function articleKeywords(value: unknown): string[] | undefined {
   const values = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
   const keywords = [...new Set(values
-    .map((item) => cleanText(item, 80).replace(/\p{White_Space}+/gu, ' ').trim())
+    .map((item) => cleanText(typeof item === 'string' ? item.replace(/\p{White_Space}+/gu, ' ') : item, 80))
     .filter(Boolean))].slice(0, 20)
   return keywords.length ? keywords : undefined
 }
@@ -99,24 +99,23 @@ export function articleMetadata(path: string, post: {
   if (post?.status !== undefined && post.status !== 'published') return errorMetadata(path, 404)
   const articleTitle = cleanText(post?.title, 200)
   if (!articleTitle) return errorMetadata(path, 503)
-  const base = pageMetadata(path)
-  const summary = cleanText(post?.summary, 300)
-  const author = cleanText(post?.author, 120)
-  const keywords = articleKeywords(post?.tags)
-  const createdAt = post?.created_at
-  const datePublished = validDate(createdAt)
-  const dateModified = validDate(post?.updated_at, datePublished ? createdAt as number : undefined)
-  return {
-    ...base,
+  const meta: PageMetadata = {
+    ...pageMetadata(path),
     publishedArticle: true,
     articleTitle,
     title: `${articleTitle} \u00b7 Blog`,
-    description: summary || pages['/blog']![1],
-    ...(author ? { author } : {}),
-    ...(keywords ? { keywords } : {}),
-    ...(datePublished ? { datePublished } : {}),
-    ...(dateModified ? { dateModified } : {}),
+    description: cleanText(post.summary, 300) || pages['/blog']![1],
   }
+  const author = cleanText(post.author, 120)
+  const keywords = articleKeywords(post.tags)
+  const createdAt = post.created_at
+  const datePublished = validDate(createdAt)
+  const dateModified = validDate(post.updated_at, datePublished ? createdAt as number : undefined)
+  if (author) meta.author = author
+  if (keywords) meta.keywords = keywords
+  if (datePublished) meta.datePublished = datePublished
+  if (dateModified) meta.dateModified = dateModified
+  return meta
 }
 
 export function errorMetadata(path: string, status: number): PageMetadata {

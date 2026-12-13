@@ -173,6 +173,41 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
   } finally { h.stop() }
 })
 
+test('queued clear cancellation cannot steal focus from a newer reader opening', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const clearToggle = h.button('清空本机阅读库')
+    const pendingCancel = h.click('取消清空')
+    const pendingOpen = h.click('阅读副本')
+    await Promise.all([pendingCancel, pendingOpen]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(clearToggle.focused, 0)
+    assert.equal(h.button('关闭副本阅读').focused, 1)
+    assert.equal(h.button('确认清空全部副本'), undefined)
+  } finally { h.stop() }
+})
+
+test('queued inventory mutations cannot steal focus from a newly opened reader', async () => {
+  for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      if (action === '确认清空全部副本') { h.click('清空本机阅读库'); await vue.nextTick() }
+      const refresh = h.button('刷新本机列表')
+      const pending = h.click(action)
+      // A newer reading intent can arrive before the queued DOM/focus work.
+      offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('current', h.now), h.now)
+      const reopening = h.click('阅读副本')
+      await Promise.all([pending, reopening]); await vue.nextTick()
+      assert.equal(h.nodes('iframe').length, 1, action)
+      assert.equal(refresh.focused, 0, `${action} must not move focus outside the new reader`)
+      assert.equal(h.button('关闭副本阅读').focused, 1, action)
+    } finally { h.stop() }
+  }
+})
+
 test('a queued close cannot discard a newly opened reader focus-return trigger', async () => {
   const h = mountLibrary()
   try {
@@ -456,6 +491,28 @@ test('external storage changes dismiss stale clear confirmation before refreshin
   } finally { h.stop() }
 })
 
+test('clear disclosure references its confirmation only while that group is mounted', async () => {
+  const h = mountLibrary()
+  try {
+    const toggle = h.button('清空本机阅读库')
+    const assertCollapsed = () => {
+      assert.equal(toggle.props['aria-expanded'], false)
+      assert.equal(toggle.props['aria-controls'], undefined)
+      assert.equal(h.nodes('div').some(node => node.props.role === 'group'), false)
+    }
+    assertCollapsed()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    assert.equal(toggle.props['aria-expanded'], true)
+    assert.equal(toggle.props['aria-controls'], h.nodes('div').find(node => node.props.role === 'group').props.id)
+    await h.click('取消清空'); await vue.nextTick()
+    assertCollapsed()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    h.click('刷新本机列表'); await vue.nextTick()
+    assertCollapsed()
+    assert.equal(h.storageCalls.includes('removeItem'), false)
+  } finally { h.stop() }
+})
+
 test('cancelling clear restores focus to its toggle without reading, writing or changing the snapshot', async () => {
   const h = mountLibrary()
   try {
@@ -511,6 +568,38 @@ test('Escape within clear confirmation cancels without storage access and restor
     assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
     h.click('清空本机阅读库'); await vue.nextTick()
     assert.ok(h.button('确认清空全部副本'), 'keyboard cancellation allows reopening')
+  } finally { h.stop() }
+})
+
+test('IME Escape leaves offline confirmation and reader intact without consuming the event', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本'); await vue.nextTick()
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const group = h.nodes('div').find(node => node.props.role === 'group')
+    const reader = h.nodes('section').find(node => node.props.class === 'library-reader')
+    h.storageCalls.length = 0
+    let consumed = 0
+    for (const target of [group, reader]) {
+      for (const state of [{ isComposing: true }, { keyCode: 229 }]) {
+        target.props.onKeydown({ key: 'Escape', ...state, preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+        await vue.nextTick()
+        assert.ok(h.button('确认清空全部副本'))
+        assert.equal(h.nodes('iframe').length, 1)
+        assert.equal(consumed, 0)
+      }
+    }
+    reader.props.onKeydown({ key: 'Enter', preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(consumed, 0)
+    await reader.props.onKeydown({ key: 'Escape', preventDefault() { consumed++ }, stopPropagation() { consumed++ } })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.ok(h.button('确认清空全部副本'))
+    assert.equal(consumed, 2)
+    assert.deepEqual(h.storageCalls, [])
   } finally { h.stop() }
 })
 

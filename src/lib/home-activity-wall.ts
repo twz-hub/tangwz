@@ -46,7 +46,7 @@ function isTimestamp(value: unknown): value is number {
 
 function cleanText(value: unknown, limit: number): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.replace(/[\t-\r\u0085]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩]/gu, '').trim()
+  const trimmed = value.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '').trim()
   if (!trimmed) return null
   const chars: string[] = []
   for (const char of trimmed) {
@@ -130,15 +130,17 @@ function searchText(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/[\s\u0085]+/gu, ' ').trim()
 }
 
-function monthKey(timestamp: number): string {
+function monthKey(timestamp: number): string | null {
   const date = new Date(timestamp)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+  return Number.isFinite(date.getTime())
+    ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+    : null
 }
 
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)
-    ? [...new Set(items.map(item => monthKey(item.createdAt)))].sort((a, b) => b.localeCompare(a))
+    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => b.localeCompare(a))
     : []
 }
 
@@ -152,6 +154,7 @@ export function filterHomeActivityWall(
   const validAuthor = filter?.author === 'all' || filter?.author === 'tangwz' || filter?.author === 'lixq'
   if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')
     || (filter.month !== undefined && (typeof filter.month !== 'string' || !/^\d{4,}-(0[1-9]|1[0-2])$/u.test(filter.month)))) return []
+  if (/[\ud800-\udfff]/u.test(filter.query ?? '')) return []
   const query = searchText(filter.query ?? '')
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
     && (filter.author === 'all' || item.author === filter.author)

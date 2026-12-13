@@ -34,7 +34,8 @@ const iconMap: Record<string, string> = {
       :aria-label="social.name"
     >
       <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-        <path :d="iconMap[social.icon] ?? ''" />
+        <path v-if="social.icon === 'mail'" :d="MAIL_PATH" />
+        <use v-else :href="iconMap[social.icon]" />
       </svg>
       <span class="social-tooltip" aria-hidden="true">{{ social.name }}</span>
     </a>

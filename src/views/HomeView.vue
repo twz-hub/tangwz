@@ -172,7 +172,14 @@ async function loadLatestPosts(): Promise<void> {
   try {
     const page = await fetchPosts(3, 0, controller.signal)
     if (!isCurrent()) return
-    latestPosts.value = page.posts.slice(0, 3)
+    const seen = new Set<string>()
+    latestPosts.value = page.posts.slice(0, 3).filter(post => {
+      const slug = post?.slug
+      if (typeof slug !== 'string' || !slug || slug.length > 200 || slug !== slug.trim()
+        || slug === '.' || slug === '..' || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(slug) || seen.has(slug)) return false
+      seen.add(slug)
+      return true
+    })
     latestReadAt.value = new Date().getTime()
     if (latestRetryButton.value?.matches(':focus')) latestTitle.value?.focus({ preventScroll: true })
     latestStatus.value = latestPosts.value.length ? 'ready' : 'empty'
@@ -193,7 +200,7 @@ function articleAuthor(author: string): string {
 
 function publicArticleText(value: unknown, fallback = ''): string {
   if (typeof value !== 'string') return fallback
-  return value.replace(/\u0085/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
+  return value.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
     .replace(/ {2,}/g, ' ').trim() || fallback
 }
 

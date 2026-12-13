@@ -25,25 +25,31 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
   const last = prefix.charCodeAt(prefix.length - 1)
   const next = text.charCodeAt(prefix.length)
   if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) prefix = prefix.slice(0, -1)
-  // Normalization and case folding can change UTF-16 length and combine code
-  // points (e.g. Cafe + combining acute → Café). Map each grapheme's folded
-  // offsets back to its original source span so highlights never slice by a
-  // transformed-string offset.
-  const foldedParts: string[] = []
+  if (typeof Intl.Segmenter !== 'function') return plain()
+  const normalized = prefix.normalize('NFKC')
+  const folded = normalized.toLowerCase()
+  if (!folded.includes(needle)) return plain()
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const starts: number[] = []
   const ends: number[] = []
-  if (typeof Intl.Segmenter !== 'function') return plain()
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  let sourceStart = 0
+  let offset = 0
   for (const { segment, index } of segmenter.segment(prefix)) {
-    const normalizedSegment = segment.normalize('NFKC')
-    foldedParts.push(normalizedSegment)
-    const foldedLength = normalizedSegment.toLowerCase().length
+    // NFKC can join separate graphemes (ㄱ + ㅏ → 가). Keep the source span
+    // open until its normalized text agrees with the whole prefix.
+    const end = index + segment.length
+    const part = prefix.slice(sourceStart, end).normalize('NFKC')
+    if (!normalized.startsWith(part, offset)) continue
+    offset += part.length
+    // Contextual sigma can change the letter but preserves its folded length.
+    const foldedLength = part.toLowerCase().length
     for (let i = 0; i < foldedLength; i++) {
-      starts.push(index)
-      ends.push(index + segment.length)
+      starts.push(sourceStart)
+      ends.push(end)
     }
+    sourceStart = end
   }
-  const folded = foldedParts.join('').toLowerCase()
+  if (starts.length !== folded.length) return plain()
   const parts: SearchTextPart[] = []
   let cursor = 0
   let from = 0

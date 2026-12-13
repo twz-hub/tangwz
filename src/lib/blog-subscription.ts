@@ -110,7 +110,8 @@ export function loadBlogSubscriptionPreference(
     return { ok: false, reason: 'unavailable' }
   }
   if (raw === null) return { ok: true, format: 'rss', stored: false }
-  if (typeof raw !== 'string' || raw.length > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES) {
+  if (typeof raw !== 'string' || raw.length > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES ||
+      new TextEncoder().encode(raw).byteLength > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES) {
     return { ok: false, reason: 'invalid' }
   }
   let parsed: unknown
