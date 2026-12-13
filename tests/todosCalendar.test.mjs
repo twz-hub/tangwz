@@ -243,3 +243,55 @@ test('findFreeTimeSlotsForDay excludes occupied pending times and handles null c
   ])
 })
 
+test('evaluateCalendarStreakAndBalance detects active streaks and workload balance tier', () => {
+  const { evaluateCalendarStreakAndBalance } = module.exports
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: [
+      ...sampleTodos,
+      { id: 4, content: '昨日完成', author: 'tangwz', done: true, created_at: Date.UTC(2026, 11, 9) },
+    ],
+    reminders: {
+      ...sampleReminders,
+      '4': { dueAt: '2026-12-09T10:00', priority: 'normal' },
+    },
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const report = evaluateCalendarStreakAndBalance(monthModel)
+  assert.equal(report.activeDaysCount, 2)
+  assert.equal(report.longestStreakDays, 2)
+  assert.equal(report.currentStreakDays, 2)
+  assert.equal(report.weekdayPending, 2)
+  assert.equal(report.weekendPending, 0)
+  assert.equal(report.balanceScore, 98)
+  assert.equal(report.balanceTier, 'balanced')
+})
+
+test('findMultiDayFreeWindows scans multi-day window and picks best day', () => {
+  const { findMultiDayFreeWindows } = module.exports
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: sampleTodos,
+    reminders: sampleReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const result = findMultiDayFreeWindows(monthModel, {
+    fromDateKey: '2026-12-10',
+    days: 3,
+    startHour: 17,
+    endHour: 20,
+    slotMinutes: 60,
+  })
+  assert.equal(result.days.length, 3)
+  assert.equal(result.days[0].dateKey, '2026-12-10')
+  assert.equal(result.days[0].occupiedCount, 1)
+  assert.equal(result.days[0].freeSlotCount, 2)
+  assert.equal(result.days[1].freeSlotCount, 3)
+  assert.equal(result.totalFreeSlots, 8)
+  assert.equal(result.bestDateKey, '2026-12-11')
+})
+

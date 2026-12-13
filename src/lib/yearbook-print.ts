@@ -2094,3 +2094,236 @@ export function buildYearbookPrintCssVariables(
   const cssText = `:root {\n${cssLines.join('\n')}\n}`
   return { variables, cssText }
 }
+
+export interface YearbookPaperLayoutPreset {
+  paperSize: YearbookPaperSize
+  orientation: 'portrait' | 'landscape'
+  pageWidthMm: number
+  pageHeightMm: number
+  marginsMm: {
+    top: number
+    right: number
+    bottom: number
+    left: number
+  }
+  bleedMm: number
+  printableWidthMm: number
+  printableHeightMm: number
+  recommendedMaxCharsPerPage: number
+}
+
+const PAPER_DIMS_MM: Record<YearbookPaperSize, { width: number; height: number }> = {
+  A4: { width: 210, height: 297 },
+  A5: { width: 148, height: 210 },
+  B5: { width: 176, height: 250 },
+  Letter: { width: 215.9, height: 279.4 },
+}
+
+const MARGIN_BASE_MM: Record<YearbookMarginPreset, number> = {
+  compact: 12,
+  standard: 18,
+  wide: 24,
+}
+
+export function buildYearbookPaperLayoutPreset(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPaperLayoutPreset {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const base = PAPER_DIMS_MM[cfg.paperSize]
+  const pageWidthMm = cfg.orientation === 'landscape' ? base.height : base.width
+  const pageHeightMm = cfg.orientation === 'landscape' ? base.width : base.height
+  const margin = MARGIN_BASE_MM[cfg.marginPreset] ?? 18
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const leftMargin = margin + bleedCrop.gutterMm
+
+  const printableWidthMm = Number(Math.max(40, pageWidthMm - leftMargin - margin).toFixed(1))
+  const printableHeightMm = Number(Math.max(40, pageHeightMm - margin * 2).toFixed(1))
+  const fontPx = FONT_PX[cfg.fontScale]
+  const areaFactor = (printableWidthMm * printableHeightMm) / (174 * 261)
+  const fontFactor = 14 / fontPx
+  const columnFactor = cfg.columnLayout === 'two-column' ? 0.92 : 1.0
+  const recommendedMaxCharsPerPage = Math.max(
+    180,
+    Math.round(900 * areaFactor * fontFactor * columnFactor),
+  )
+
+  return {
+    paperSize: cfg.paperSize,
+    orientation: cfg.orientation,
+    pageWidthMm,
+    pageHeightMm,
+    marginsMm: {
+      top: margin,
+      right: margin,
+      bottom: margin,
+      left: leftMargin,
+    },
+    bleedMm: bleedCrop.bleedMm,
+    printableWidthMm,
+    printableHeightMm,
+    recommendedMaxCharsPerPage,
+  }
+}
+
+export interface YearbookChapterPagePlan {
+  chapterKey: string
+  label: string
+  recordCount: number
+  startPage: number
+  endPage: number
+  pageCount: number
+  insertedBlankPageBefore: boolean
+}
+
+export interface YearbookChapterPaginationPlan {
+  chapters: YearbookChapterPagePlan[]
+  totalContentPages: number
+  totalBlankPages: number
+  totalPages: number
+  duplexSheets: number
+}
+
+export function planYearbookChapterPagination(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+  options: {
+    groupBy?: 'year' | 'quarter' | 'month'
+    forceRectoChapterStart?: boolean
+  } = {},
+): YearbookChapterPaginationPlan {
+  if (!records.length) {
+    return {
+      chapters: [],
+      totalContentPages: 0,
+      totalBlankPages: 0,
+      totalPages: 0,
+      duplexSheets: 0,
+    }
+  }
+
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const groupBy = options.groupBy ?? 'year'
+  const forceRecto = options.forceRectoChapterStart ?? true
+
+  const groups = new Map<string, YearbookRecord[]>()
+  for (const rec of records) {
+    const dateStr = String(rec.date ?? '').trim()
+    let key = '未归档'
+    if (/^\d{4}-\d{2}/.test(dateStr)) {
+      if (groupBy === 'month') key = dateStr.slice(0, 7)
+      else if (groupBy === 'quarter') {
+        const month = Number(dateStr.slice(5, 7))
+        const q = Math.ceil(month / 3)
+        key = `${dateStr.slice(0, 4)}-Q${q}`
+      } else {
+        key = dateStr.slice(0, 4)
+      }
+    }
+    const list = groups.get(key)
+    if (list) list.push(rec)
+    else groups.set(key, [rec])
+  }
+
+  const sortedKeys = Array.from(groups.keys()).sort((a, b) => {
+    if (a === '未归档') return 1
+    if (b === '未归档') return -1
+    return a.localeCompare(b)
+  })
+
+  const chapters: YearbookChapterPagePlan[] = []
+  let cursorPage = 1
+  let totalContentPages = 0
+  let totalBlankPages = 0
+
+  for (const key of sortedKeys) {
+    const recs = groups.get(key)!
+    const est = estimateYearbookPrintPagination(recs, {
+      ...cfg,
+      includeCover: false,
+      includeToc: false,
+    })
+    const contentPages = Math.max(1, est.estimatedPages)
+    let insertedBlankPageBefore = false
+    if (forceRecto && cursorPage % 2 === 0) {
+      insertedBlankPageBefore = true
+      cursorPage += 1
+      totalBlankPages += 1
+    }
+    const startPage = cursorPage
+    const endPage = startPage + contentPages - 1
+    chapters.push({
+      chapterKey: key,
+      label: key === '未归档' ? '未归档回忆' : `${key} 篇`,
+      recordCount: recs.length,
+      startPage,
+      endPage,
+      pageCount: contentPages,
+      insertedBlankPageBefore,
+    })
+    cursorPage = endPage + 1
+    totalContentPages += contentPages
+  }
+
+  const totalPages = totalContentPages + totalBlankPages
+  return {
+    chapters,
+    totalContentPages,
+    totalBlankPages,
+    totalPages,
+    duplexSheets: Math.ceil(totalPages / 2),
+  }
+}
+
+export interface YearbookPrintValidationReport {
+  ready: boolean
+  errors: string[]
+  warnings: string[]
+  summary: string
+}
+
+export function validateYearbookPrintReadiness(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintValidationReport {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const errors: string[] = []
+  const warnings: string[] = []
+
+  if (!records.length) {
+    errors.push('暂无可打印的回忆记录')
+    return {
+      ready: false,
+      errors,
+      warnings,
+      summary: '未通过印前检查：暂无可打印的回忆记录',
+    }
+  }
+
+  let missingDateCount = 0
+  let missingTitleCount = 0
+  for (const rec of records) {
+    if (!String(rec.date ?? '').trim()) missingDateCount += 1
+    if (!String(rec.title ?? '').trim()) missingTitleCount += 1
+  }
+  if (missingDateCount > 0) warnings.push(`有 ${missingDateCount} 篇回忆缺少日期`)
+  if (missingTitleCount > 0) warnings.push(`有 ${missingTitleCount} 篇回忆缺少标题`)
+
+  const est = estimateYearbookPrintPagination(records, cfg)
+  if ((cfg.bindingStyle ?? 'saddle-stitch') === 'saddle-stitch' && est.estimatedPages > 64) {
+    warnings.push(`当前预估 ${est.estimatedPages} 页，骑马钉建议不超过 64 页，可改用胶装`)
+  }
+
+  const ready = errors.length === 0
+  const summary = ready
+    ? warnings.length === 0
+      ? `印前检查通过（共 ${records.length} 篇，预估 ${est.estimatedPages} 页）`
+      : `印前检查通过，但有 ${warnings.length} 项提醒`
+    : `未通过印前检查：${errors.join('；')}`
+
+  return {
+    ready,
+    errors,
+    warnings,
+    summary,
+  }
+}

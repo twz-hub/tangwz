@@ -2365,6 +2365,159 @@ export function sortThreadWithModerationAndPins(
   })
 }
 
+// --- 留言楼中楼十一期：热度速率与互动图谱 (Round 3) ---
+
+export type ThreadHeatTier = 'cold' | 'warm' | 'hot' | 'blazing'
+
+export interface ThreadHeatVelocityReport {
+  rootId: number
+  totalReplies: number
+  recentReplies: number
+  spanMinutes: number
+  repliesPerHour: number
+  heatScore: number
+  tier: ThreadHeatTier
+}
+
+/**
+ * 计算指定楼中楼主题的回复热度与速率（结合回复总量、近期活跃度与回复频率）。
+ */
+export function computeThreadHeatAndVelocity(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  options: { nowMs?: number; recentWindowMs?: number } = {},
+): ThreadHeatVelocityReport {
+  const nowMs = options.nowMs ?? Date.now()
+  const recentWindowMs = Math.max(60_000, options.recentWindowMs ?? DEFAULT_RECENT_REPLY_WINDOW_MS)
+  const { resolveRootId } = resolveThreadStructure(messages)
+
+  const replies = messages
+    .filter((m) => m.id !== rootId && resolveRootId(m) === rootId)
+    .sort(compareChronological)
+
+  const totalReplies = replies.length
+  if (totalReplies === 0) {
+    return {
+      rootId,
+      totalReplies: 0,
+      recentReplies: 0,
+      spanMinutes: 0,
+      repliesPerHour: 0,
+      heatScore: 0,
+      tier: 'cold',
+    }
+  }
+
+  let recentReplies = 0
+  for (const r of replies) {
+    if (isRecentReply(r.created_at, nowMs, recentWindowMs)) {
+      recentReplies += 1
+    }
+  }
+
+  const firstAt = replies[0]!.created_at
+  const lastAt = replies[replies.length - 1]!.created_at
+  const spanMinutes = Math.max(1, Math.round(Math.max(0, lastAt - firstAt) / 60_000))
+  const spanHours = Math.max(1 / 60, spanMinutes / 60)
+  const repliesPerHour = Math.round((totalReplies / spanHours) * 100) / 100
+
+  const heatScore = Math.round(
+    totalReplies * 8 + recentReplies * 12 + Math.min(40, repliesPerHour * 10),
+  )
+
+  let tier: ThreadHeatTier = 'cold'
+  if (heatScore >= 120) tier = 'blazing'
+  else if (heatScore >= 60) tier = 'hot'
+  else if (heatScore >= 20) tier = 'warm'
+
+  return {
+    rootId,
+    totalReplies,
+    recentReplies,
+    spanMinutes,
+    repliesPerHour,
+    heatScore,
+    tier,
+  }
+}
+
+export interface ThreadInteractionEdge {
+  from: string
+  to: string
+  weight: number
+}
+
+export interface ThreadInteractionGraph {
+  rootId: number
+  participants: string[]
+  edges: ThreadInteractionEdge[]
+  topParticipant: string | null
+  totalInteractions: number
+}
+
+/**
+ * 构建指定楼中楼主题的参与者互动与 @提及关系图谱摘要。
+ */
+export function buildThreadInteractionGraph(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadInteractionGraph {
+  const { byId, resolveRootId } = resolveThreadStructure(messages)
+  const participantSet = new Set<string>()
+  const activityCounts = new Map<string, number>()
+  const edgeMap = new Map<string, ThreadInteractionEdge>()
+
+  const addEdge = (from: string, to: string) => {
+    if (!from || !to || from === to) return
+    const key = `${from}->${to}`
+    const existing = edgeMap.get(key)
+    if (existing) {
+      existing.weight += 1
+    } else {
+      edgeMap.set(key, { from, to, weight: 1 })
+    }
+  }
+
+  for (const msg of messages) {
+    if (msg.id !== rootId && resolveRootId(msg) !== rootId) continue
+    const author = normalizeNickname(msg.nickname)
+    participantSet.add(author)
+    if (msg.id !== rootId) {
+      activityCounts.set(author, (activityCounts.get(author) ?? 0) + 1)
+      const parent = typeof msg.parent_id === 'number' ? byId.get(msg.parent_id) : undefined
+      if (parent) {
+        addEdge(author, normalizeNickname(parent.nickname))
+      }
+      for (const mentioned of extractThreadMentions(msg.content)) {
+        const target = normalizeNickname(mentioned)
+        participantSet.add(target)
+        addEdge(author, target)
+      }
+    }
+  }
+
+  const edges = Array.from(edgeMap.values()).sort(
+    (a, b) => b.weight - a.weight || a.from.localeCompare(b.from),
+  )
+
+  let topParticipant: string | null = null
+  let topCount = 0
+  for (const [name, count] of activityCounts.entries()) {
+    if (count > topCount) {
+      topCount = count
+      topParticipant = name
+    }
+  }
+
+  return {
+    rootId,
+    participants: Array.from(participantSet),
+    edges,
+    topParticipant,
+    totalInteractions: edges.reduce((sum, e) => sum + e.weight, 0),
+  }
+}
+
 
 
 

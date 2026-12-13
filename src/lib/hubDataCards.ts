@@ -2186,4 +2186,110 @@ export function buildHubCrossCardDigestLines(
   return { headline, lines, text }
 }
 
+// --- Hub 数据卡四期：跨卡异常高亮摘要与新鲜度审计 (Round 3) ---
+
+export interface HubAnomalyHighlightDigest {
+  totalCards: number
+  anomalyCount: number
+  affectedCardIds: HubDataMetricCard['id'][]
+  topHighlightIds: HubDataMetricCard['id'][]
+  summaryText: string
+}
+
+/**
+ * 综合卡片异常检测与优先级评分，生成跨卡片异常高亮摘要。
+ */
+export function buildHubAnomalyHighlightDigest(
+  cards: readonly HubDataMetricCard[],
+  options: { maxHighlights?: number; pinnedIds?: readonly string[] } = {},
+): HubAnomalyHighlightDigest {
+  const maxHighlights = Math.max(1, Math.floor(options.maxHighlights ?? 3))
+  const anomalyReport = detectHubCardAnomalies(cards)
+  const priorityScores = scoreHubCardPriority(cards, { pinnedIds: options.pinnedIds })
+
+  const affectedSet = new Set(anomalyReport.affectedCardIds)
+  const topHighlightIds = priorityScores
+    .filter((s) => affectedSet.has(s.cardId) || s.tier === 'critical')
+    .slice(0, maxHighlights)
+    .map((s) => s.cardId)
+
+  const summaryText =
+    anomalyReport.anomalies.length === 0
+      ? `全部 ${cards.length} 项指标运行正常`
+      : `发现 ${anomalyReport.anomalies.length} 处异常（涉及 ${anomalyReport.affectedCardIds.length} 张卡片）`
+
+  return {
+    totalCards: cards.length,
+    anomalyCount: anomalyReport.anomalies.length,
+    affectedCardIds: anomalyReport.affectedCardIds,
+    topHighlightIds,
+    summaryText,
+  }
+}
+
+export interface HubCardFreshnessAuditItem {
+  cardId: HubDataMetricCard['id']
+  level: HubDataFreshnessLevel
+  ageMinutes: number | null
+  needsRefresh: boolean
+}
+
+export interface HubCardFreshnessAuditReport {
+  totalCards: number
+  freshCount: number
+  agingCount: number
+  staleCount: number
+  staleCardIds: HubDataMetricCard['id'][]
+  overallLevel: HubDataFreshnessLevel
+  items: HubCardFreshnessAuditItem[]
+}
+
+/**
+ * 审计每张卡片的同步新鲜度与陈旧状态，汇总需要刷新的卡片列表。
+ */
+export function auditHubCardFreshnessAndStaleness(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    lastSyncedAtByCardId?: Record<string, number | null | undefined>
+    nowMs?: number
+  } = {},
+): HubCardFreshnessAuditReport {
+  const nowMs = options.nowMs ?? Date.now()
+  const syncMap = options.lastSyncedAtByCardId ?? {}
+
+  let freshCount = 0
+  let agingCount = 0
+  let staleCount = 0
+  const staleCardIds: HubDataMetricCard['id'][] = []
+
+  const items: HubCardFreshnessAuditItem[] = cards.map((card) => {
+    const freshness = evaluateHubDataFreshness(syncMap[card.id], nowMs)
+    if (freshness.level === 'fresh') freshCount += 1
+    else if (freshness.level === 'aging') agingCount += 1
+    else {
+      staleCount += 1
+      staleCardIds.push(card.id)
+    }
+    return {
+      cardId: card.id,
+      level: freshness.level,
+      ageMinutes: freshness.ageMinutes,
+      needsRefresh: freshness.needsRefresh,
+    }
+  })
+
+  const overallLevel: HubDataFreshnessLevel =
+    staleCount > 0 ? 'stale' : agingCount > 0 ? 'aging' : 'fresh'
+
+  return {
+    totalCards: cards.length,
+    freshCount,
+    agingCount,
+    staleCount,
+    staleCardIds,
+    overallLevel,
+    items,
+  }
+}
+
 

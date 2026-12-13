@@ -3413,3 +3413,287 @@ export function balanceTravelMasonryRows(
 
   return rows
 }
+
+export interface TravelPhotoChapterTransition {
+  gapDays: number
+  cityChanged: boolean
+  summary: string
+}
+
+export interface TravelPhotoChapterGroup {
+  chapterId: string
+  title: string
+  startDate: string
+  endDate: string
+  cities: string[]
+  photoCount: number
+  photos: TravelWallPhotoItem[]
+  transitionFromPrevious: TravelPhotoChapterTransition | null
+}
+
+export function groupTravelPhotoChapters(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    gapDays?: number
+    groupBy?: 'month' | 'gap'
+  } = {},
+): TravelPhotoChapterGroup[] {
+  if (!items.length) return []
+  const gapDays = Math.max(1, Math.floor(options.gapDays ?? 7))
+  const groupBy = options.groupBy ?? 'gap'
+
+  const dated: Array<{ item: TravelWallPhotoItem; ms: number }> = []
+  const undated: TravelWallPhotoItem[] = []
+
+  for (const item of items) {
+    const ms = parseIsoDayMs(item.visitedOn)
+    if (ms === null) undated.push(item)
+    else dated.push({ item, ms })
+  }
+
+  dated.sort((a, b) => a.ms - b.ms)
+
+  const buckets: Array<{ photos: TravelWallPhotoItem[]; startMs: number | null; endMs: number | null }> = []
+  for (const entry of dated) {
+    const prev = buckets[buckets.length - 1]
+    if (!prev) {
+      buckets.push({ photos: [entry.item], startMs: entry.ms, endMs: entry.ms })
+      continue
+    }
+    const prevDate = prev.photos[prev.photos.length - 1]!.visitedOn
+    const shouldSplit =
+      groupBy === 'month'
+        ? prevDate.slice(0, 7) !== entry.item.visitedOn.slice(0, 7)
+        : (entry.ms - (prev.endMs ?? entry.ms)) / 86_400_000 > gapDays
+    if (shouldSplit) {
+      buckets.push({ photos: [entry.item], startMs: entry.ms, endMs: entry.ms })
+    } else {
+      prev.photos.push(entry.item)
+      prev.endMs = entry.ms
+    }
+  }
+
+  if (undated.length) {
+    buckets.push({ photos: undated, startMs: null, endMs: null })
+  }
+
+  const chapters: TravelPhotoChapterGroup[] = []
+  for (let i = 0; i < buckets.length; i += 1) {
+    const bucket = buckets[i]!
+    const cities = Array.from(
+      new Set(bucket.photos.map((p) => (p.city || '').trim()).filter(Boolean)),
+    )
+    const startDate = bucket.startMs !== null ? bucket.photos[0]!.visitedOn : ''
+    const endDate = bucket.endMs !== null ? bucket.photos[bucket.photos.length - 1]!.visitedOn : ''
+    const title =
+      bucket.startMs === null
+        ? '未标注日期'
+        : startDate === endDate
+          ? `${startDate}${cities[0] ? ` · ${cities[0]}` : ''}`
+          : `${startDate} ~ ${endDate}`
+
+    let transitionFromPrevious: TravelPhotoChapterTransition | null = null
+    if (i > 0) {
+      const prevBucket = buckets[i - 1]!
+      const prevCities = chapters[i - 1]!.cities
+      const gap =
+        bucket.startMs !== null && prevBucket.endMs !== null
+          ? Math.max(0, Math.round((bucket.startMs - prevBucket.endMs) / 86_400_000))
+          : 0
+      const cityChanged =
+        cities.length > 0 && prevCities.length > 0 && cities[0] !== prevCities[prevCities.length - 1]
+      const summary =
+        bucket.startMs === null
+          ? '以下照片未标注拍摄日期'
+          : cityChanged
+            ? `间隔 ${gap} 天，前往 ${cities[0]}`
+            : `间隔 ${gap} 天`
+      transitionFromPrevious = { gapDays: gap, cityChanged, summary }
+    }
+
+    chapters.push({
+      chapterId: bucket.startMs === null ? 'undated' : `chapter-${i + 1}`,
+      title,
+      startDate,
+      endDate,
+      cities,
+      photoCount: bucket.photos.length,
+      photos: bucket.photos,
+      transitionFromPrevious,
+    })
+  }
+
+  return chapters
+}
+
+export type TravelPhotoOrientation = 'landscape' | 'portrait' | 'square'
+
+export interface TravelPhotoAspectDistribution {
+  total: number
+  landscapeCount: number
+  portraitCount: number
+  squareCount: number
+  landscapePercent: number
+  portraitPercent: number
+  squarePercent: number
+  averageAspectRatio: number
+  dominantOrientation: TravelPhotoOrientation
+  recommendedLayout: '2-column-landscape' | '3-column-portrait' | 'mixed-masonry'
+  recommendationReason: string
+}
+
+export function analyzeTravelPhotoAspectDistribution(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    getDimensions?: (item: TravelWallPhotoItem) => { width?: number; height?: number } | null | undefined
+  } = {},
+): TravelPhotoAspectDistribution {
+  if (!items.length) {
+    return {
+      total: 0,
+      landscapeCount: 0,
+      portraitCount: 0,
+      squareCount: 0,
+      landscapePercent: 0,
+      portraitPercent: 0,
+      squarePercent: 0,
+      averageAspectRatio: 0,
+      dominantOrientation: 'landscape',
+      recommendedLayout: 'mixed-masonry',
+      recommendationReason: '暂无照片，建议先添加旅行照片。',
+    }
+  }
+
+  let landscapeCount = 0
+  let portraitCount = 0
+  let squareCount = 0
+  let ratioSum = 0
+
+  for (const item of items) {
+    const dims = options.getDimensions?.(item)
+    const w = dims?.width && dims.width > 0 ? dims.width : 4
+    const h = dims?.height && dims.height > 0 ? dims.height : 3
+    const ratio = w / h
+    ratioSum += ratio
+    if (ratio >= 1.15) landscapeCount += 1
+    else if (ratio <= 0.85) portraitCount += 1
+    else squareCount += 1
+  }
+
+  const total = items.length
+  const landscapePercent = Math.round((landscapeCount / total) * 100)
+  const portraitPercent = Math.round((portraitCount / total) * 100)
+  const squarePercent = Math.max(0, 100 - landscapePercent - portraitPercent)
+  const averageAspectRatio = Number((ratioSum / total).toFixed(2))
+
+  const dominantOrientation: TravelPhotoOrientation =
+    landscapeCount >= portraitCount && landscapeCount >= squareCount
+      ? 'landscape'
+      : portraitCount >= squareCount
+        ? 'portrait'
+        : 'square'
+
+  let recommendedLayout: TravelPhotoAspectDistribution['recommendedLayout'] = 'mixed-masonry'
+  let recommendationReason = '横竖构图较为均衡，适合自适应瀑布流排版。'
+  if (landscapePercent >= 65) {
+    recommendedLayout = '2-column-landscape'
+    recommendationReason = '横屏照片占比超过 65%，适合双栏宽幅排版。'
+  } else if (portraitPercent >= 65) {
+    recommendedLayout = '3-column-portrait'
+    recommendationReason = '竖屏照片占比超过 65%，适合三栏紧凑排版。'
+  }
+
+  return {
+    total,
+    landscapeCount,
+    portraitCount,
+    squareCount,
+    landscapePercent,
+    portraitPercent,
+    squarePercent,
+    averageAspectRatio,
+    dominantOrientation,
+    recommendedLayout,
+    recommendationReason,
+  }
+}
+
+export interface TravelPhotoWallShareDigest {
+  title: string
+  totalPhotos: number
+  cityCount: number
+  dateRange: string
+  highlights: Array<{
+    photoKey: string
+    city: string
+    visitedOn: string
+    caption: string
+  }>
+  shareText: string
+}
+
+export function buildTravelPhotoWallShareDigest(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    title?: string
+    maxHighlights?: number
+    favoritedIds?: readonly string[]
+  } = {},
+): TravelPhotoWallShareDigest {
+  const title = (options.title ?? '旅行照片墙').trim() || '旅行照片墙'
+  const maxHighlights = Math.max(1, Math.floor(options.maxHighlights ?? 3))
+  if (!items.length) {
+    return {
+      title,
+      totalPhotos: 0,
+      cityCount: 0,
+      dateRange: '—',
+      highlights: [],
+      shareText: `${title}：暂无照片`,
+    }
+  }
+
+  const favSet = new Set(options.favoritedIds ?? [])
+  const cities = new Set(items.map((i) => (i.city || '').trim()).filter(Boolean))
+  const dates = items
+    .map((i) => (i.visitedOn || '').trim())
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+  const dateRange =
+    dates.length === 0
+      ? '—'
+      : dates[0] === dates[dates.length - 1]
+        ? dates[0]!
+        : `${dates[0]} ~ ${dates[dates.length - 1]}`
+
+  const ranked = [...items].sort((a, b) => {
+    const aFav = favSet.has(makePhotoUniqueKey(a)) ? 1 : 0
+    const bFav = favSet.has(makePhotoUniqueKey(b)) ? 1 : 0
+    if (aFav !== bFav) return bFav - aFav
+    const aCap = (a.caption || '').trim().length
+    const bCap = (b.caption || '').trim().length
+    return bCap - aCap
+  })
+
+  const highlights = ranked.slice(0, maxHighlights).map((item) => ({
+    photoKey: makePhotoUniqueKey(item),
+    city: (item.city || '').trim() || '未知城市',
+    visitedOn: (item.visitedOn || '').trim() || '未标注日期',
+    caption: (item.caption || '').trim() || '旅行瞬间',
+  }))
+
+  const lines = [
+    `${title}（${dateRange}）`,
+    `共 ${items.length} 张照片 · ${cities.size} 座城市`,
+    ...highlights.map((h, idx) => `${idx + 1}. [${h.city} · ${h.visitedOn}] ${h.caption}`),
+  ]
+
+  return {
+    title,
+    totalPhotos: items.length,
+    cityCount: cities.size,
+    dateRange,
+    highlights,
+    shareText: lines.join('\n'),
+  }
+}

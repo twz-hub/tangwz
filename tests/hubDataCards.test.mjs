@@ -13,6 +13,8 @@ import {
   planHubCardGridLayout,
   scoreHubCardPriority,
   buildHubCrossCardDigestLines,
+  buildHubAnomalyHighlightDigest,
+  auditHubCardFreshnessAndStaleness,
 } from '../src/lib/hubDataCards.ts'
 
 const sampleCards = [
@@ -231,5 +233,41 @@ test('buildHubCrossCardDigestLines formats headline and per-card digest lines', 
   assert.equal(digest.lines[0], '[↑] 博客文章：42 篇（+7）')
   assert.equal(digest.lines[1], '[↓] 待办清单：12 项（-8）')
   assert.ok(digest.text.includes(digest.headline))
+})
+
+test('buildHubAnomalyHighlightDigest combines anomaly detection and priority ranking', () => {
+  const cards = [
+    { ...sampleCards[0] },
+    { ...sampleCards[1], value: '--', sparkline: [20, 14, 10] },
+    { ...sampleCards[2], sparkline: [5, 5, 5] },
+  ]
+  const digest = buildHubAnomalyHighlightDigest(cards, { maxHighlights: 2, pinnedIds: ['todos'] })
+  assert.equal(digest.totalCards, 3)
+  assert.equal(digest.anomalyCount, 2)
+  assert.deepEqual(digest.affectedCardIds, ['todos', 'guestbook'])
+  assert.deepEqual(digest.topHighlightIds, ['todos', 'guestbook'])
+  assert.match(digest.summaryText, /发现 2 处异常/)
+
+  const clean = buildHubAnomalyHighlightDigest([sampleCards[0]])
+  assert.equal(clean.anomalyCount, 0)
+  assert.equal(clean.summaryText, '全部 1 项指标运行正常')
+})
+
+test('auditHubCardFreshnessAndStaleness classifies fresh, aging, and stale cards', () => {
+  const nowMs = 1_700_000_000_000
+  const audit = auditHubCardFreshnessAndStaleness(sampleCards, {
+    nowMs,
+    lastSyncedAtByCardId: {
+      blog: nowMs - 2 * 60_000,
+      todos: nowMs - 15 * 60_000,
+      guestbook: nowMs - 90 * 60_000,
+    },
+  })
+  assert.equal(audit.totalCards, 3)
+  assert.equal(audit.freshCount, 1)
+  assert.equal(audit.agingCount, 1)
+  assert.equal(audit.staleCount, 1)
+  assert.deepEqual(audit.staleCardIds, ['guestbook'])
+  assert.equal(audit.overallLevel, 'stale')
 })
 

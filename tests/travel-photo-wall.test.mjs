@@ -274,3 +274,63 @@ test('balanceTravelMasonryRows groups photos into rows with width percentages su
     assert.ok(Math.abs(sum - 100) < 0.05)
   }
 })
+
+test('groupTravelPhotoChapters groups by gap or month with transition summaries and undated fallback', () => {
+  assert.deepEqual(lib.groupTravelPhotoChapters([]), [])
+
+  const itemsWithUndated = [
+    ...sampleItems,
+    { ...sampleItems[0], id: 'p-undated', placeId: 200, visitedOn: '', city: '成都' },
+  ]
+  const gapChapters = lib.groupTravelPhotoChapters(itemsWithUndated, { gapDays: 10 })
+  assert.equal(gapChapters.length, 4)
+  assert.equal(gapChapters[0].startDate, '2026-04-02')
+  assert.equal(gapChapters[0].transitionFromPrevious, null)
+  assert.ok(gapChapters[1].transitionFromPrevious.gapDays > 10)
+  assert.equal(gapChapters[1].transitionFromPrevious.cityChanged, true)
+  assert.equal(gapChapters[3].chapterId, 'undated')
+  assert.equal(gapChapters[3].title, '未标注日期')
+
+  const monthChapters = lib.groupTravelPhotoChapters(sampleItems, { groupBy: 'month' })
+  assert.equal(monthChapters.length, 3)
+  assert.equal(monthChapters[0].photoCount, 2)
+})
+
+test('analyzeTravelPhotoAspectDistribution computes orientation counts and print-fit layout', () => {
+  const empty = lib.analyzeTravelPhotoAspectDistribution([])
+  assert.equal(empty.total, 0)
+  assert.equal(empty.recommendedLayout, 'mixed-masonry')
+
+  const landscapeHeavy = lib.analyzeTravelPhotoAspectDistribution(sampleItems, {
+    getDimensions: () => ({ width: 1600, height: 900 }),
+  })
+  assert.equal(landscapeHeavy.landscapeCount, 4)
+  assert.equal(landscapeHeavy.landscapePercent, 100)
+  assert.equal(landscapeHeavy.dominantOrientation, 'landscape')
+  assert.equal(landscapeHeavy.recommendedLayout, '2-column-landscape')
+
+  const portraitHeavy = lib.analyzeTravelPhotoAspectDistribution(sampleItems, {
+    getDimensions: () => ({ width: 900, height: 1600 }),
+  })
+  assert.equal(portraitHeavy.portraitCount, 4)
+  assert.equal(portraitHeavy.recommendedLayout, '3-column-portrait')
+})
+
+test('buildTravelPhotoWallShareDigest builds structured digest and shareable text', () => {
+  const empty = lib.buildTravelPhotoWallShareDigest([])
+  assert.equal(empty.totalPhotos, 0)
+  assert.equal(empty.dateRange, '—')
+
+  const digest = lib.buildTravelPhotoWallShareDigest(sampleItems, {
+    title: '年度足迹',
+    maxHighlights: 2,
+    favoritedIds: ['102:p3'],
+  })
+  assert.equal(digest.title, '年度足迹')
+  assert.equal(digest.totalPhotos, 4)
+  assert.equal(digest.cityCount, 3)
+  assert.equal(digest.dateRange, '2026-04-02 ~ 2026-10-20')
+  assert.equal(digest.highlights.length, 2)
+  assert.equal(digest.highlights[0].photoKey, '102:p3')
+  assert.match(digest.shareText, /年度足迹（2026-04-02 ~ 2026-10-20）/)
+})

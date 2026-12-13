@@ -269,3 +269,47 @@ test('sortThreadWithModerationAndPins prioritizes pinned and demotes or hides fl
     [4, 2],
   )
 })
+
+test('computeThreadHeatAndVelocity scores reply velocity, recency, and heat tier', () => {
+  const { computeThreadHeatAndVelocity } = module.exports
+  const nowMs = 1_700_000_000_000
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: nowMs - 10 * 3600_000 },
+    { id: 2, nickname: 'Alice', content: 'r1', created_at: nowMs - 30 * 60_000, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: 'r2', created_at: nowMs - 20 * 60_000, parent_id: 2 },
+    { id: 4, nickname: 'OP', content: 'r3', created_at: nowMs - 10 * 60_000, parent_id: 3 },
+  ]
+  const report = computeThreadHeatAndVelocity(messages, 1, { nowMs })
+  assert.equal(report.rootId, 1)
+  assert.equal(report.totalReplies, 3)
+  assert.equal(report.recentReplies, 3)
+  assert.equal(report.spanMinutes, 20)
+  assert.equal(report.repliesPerHour, 9)
+  assert.ok(report.heatScore >= 60)
+  assert.equal(report.tier, 'hot')
+
+  const empty = computeThreadHeatAndVelocity([{ id: 9, nickname: 'OP', content: 'solo', created_at: nowMs }], 9, {
+    nowMs,
+  })
+  assert.equal(empty.totalReplies, 0)
+  assert.equal(empty.heatScore, 0)
+  assert.equal(empty.tier, 'cold')
+})
+
+test('buildThreadInteractionGraph summarizes participants, directed edges, and top contributor', () => {
+  const { buildThreadInteractionGraph } = module.exports
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: 'hello @Carol', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Alice', content: 'again', created_at: 300, parent_id: 1 },
+    { id: 4, nickname: 'Bob', content: 'reply @Alice', created_at: 400, parent_id: 2 },
+  ]
+  const graph = buildThreadInteractionGraph(messages, 1)
+  assert.equal(graph.rootId, 1)
+  assert.deepEqual(Array.from(graph.participants).sort(), ['Alice', 'Bob', 'Carol', 'OP'])
+  assert.equal(graph.topParticipant, 'Alice')
+  assert.equal(graph.totalInteractions, 5)
+  assert.equal(graph.edges[0].from, 'Alice')
+  assert.equal(graph.edges[0].to, 'OP')
+  assert.equal(graph.edges[0].weight, 2)
+})
