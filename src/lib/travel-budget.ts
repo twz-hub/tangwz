@@ -2266,3 +2266,182 @@ export function buildTravelBudgetV15Summary(
     refundRisk,
   }
 }
+
+export interface PayerShareDetailV16 {
+  payer: BudgetPayer
+  name: string
+  paidCny: number
+  unpaidCny: number
+  totalCny: number
+  shareCny: number
+  netBalanceCny: number
+  itemCount: number
+}
+
+export interface SplitModeStatsV16 {
+  aaCount: number
+  aaCny: number
+  payerOnlyCount: number
+  payerOnlyCny: number
+  customCount: number
+  customCny: number
+}
+
+export interface PayerBreakdownV16 {
+  tangwz: PayerShareDetailV16
+  lixq: PayerShareDetailV16
+  bySplitMode: SplitModeStatsV16
+  totalActiveCny: number
+  headline: string
+}
+
+export interface TravelBudgetV16Summary {
+  v15: TravelBudgetV15Summary
+  payerBreakdown: PayerBreakdownV16
+}
+
+export function analyzePayerBreakdownV16(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): PayerBreakdownV16 {
+  const [name1, name2] = authorNames
+  let tangwzPaidCny = 0
+  let tangwzUnpaidCny = 0
+  let tangwzShareCny = 0
+  let tangwzItemCount = 0
+
+  let lixqPaidCny = 0
+  let lixqUnpaidCny = 0
+  let lixqShareCny = 0
+  let lixqItemCount = 0
+
+  let aaCount = 0
+  let aaCny = 0
+  let payerOnlyCount = 0
+  let payerOnlyCny = 0
+  let customCount = 0
+  let customCny = 0
+  let totalActiveCny = 0
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (amountCny <= 0) continue
+
+    totalActiveCny = roundMoney(totalActiveCny + amountCny)
+    const payer: BudgetPayer = it.payer === 'lixq' ? 'lixq' : 'tangwz'
+
+    if (payer === 'tangwz') {
+      tangwzItemCount += 1
+      if (it.paid) tangwzPaidCny = roundMoney(tangwzPaidCny + amountCny)
+      else tangwzUnpaidCny = roundMoney(tangwzUnpaidCny + amountCny)
+    } else {
+      lixqItemCount += 1
+      if (it.paid) lixqPaidCny = roundMoney(lixqPaidCny + amountCny)
+      else lixqUnpaidCny = roundMoney(lixqUnpaidCny + amountCny)
+    }
+
+    const mode: BudgetSplitMode =
+      it.splitMode ?? (it.shared === false ? 'payer_only' : 'aa')
+
+    if (mode === 'aa') {
+      aaCount += 1
+      aaCny = roundMoney(aaCny + amountCny)
+      const half = amountCny / 2
+      tangwzShareCny += half
+      lixqShareCny += half
+    } else if (mode === 'payer_only') {
+      payerOnlyCount += 1
+      payerOnlyCny = roundMoney(payerOnlyCny + amountCny)
+      if (payer === 'tangwz') tangwzShareCny += amountCny
+      else lixqShareCny += amountCny
+    } else {
+      customCount += 1
+      customCny = roundMoney(customCny + amountCny)
+      const ratio =
+        typeof it.tangwzRatio === 'number' && Number.isFinite(it.tangwzRatio)
+          ? Math.min(100, Math.max(0, it.tangwzRatio))
+          : 50
+      const tPart = (amountCny * ratio) / 100
+      tangwzShareCny += tPart
+      lixqShareCny += amountCny - tPart
+    }
+  }
+
+  const tangwzTotalCny = roundMoney(tangwzPaidCny + tangwzUnpaidCny)
+  const lixqTotalCny = roundMoney(lixqPaidCny + lixqUnpaidCny)
+  tangwzShareCny = roundMoney(tangwzShareCny)
+  lixqShareCny = roundMoney(lixqShareCny)
+
+  const tangwzNetBalanceCny = roundMoney(tangwzTotalCny - tangwzShareCny)
+  const lixqNetBalanceCny = roundMoney(lixqTotalCny - lixqShareCny)
+
+  const headline =
+    totalActiveCny === 0
+      ? '暂无有效分摊项目'
+      : Math.abs(tangwzNetBalanceCny) < 0.01
+        ? `总计 ¥${totalActiveCny}，${name1} 与 ${name2} 各自承担均衡`
+        : tangwzNetBalanceCny > 0
+          ? `总计 ¥${totalActiveCny}，${name1} 垫付较多（净多付 ¥${tangwzNetBalanceCny}）`
+          : `总计 ¥${totalActiveCny}，${name2} 垫付较多（净多付 ¥${Math.abs(tangwzNetBalanceCny)}）`
+
+  return {
+    tangwz: {
+      payer: 'tangwz',
+      name: name1,
+      paidCny: tangwzPaidCny,
+      unpaidCny: tangwzUnpaidCny,
+      totalCny: tangwzTotalCny,
+      shareCny: tangwzShareCny,
+      netBalanceCny: tangwzNetBalanceCny,
+      itemCount: tangwzItemCount,
+    },
+    lixq: {
+      payer: 'lixq',
+      name: name2,
+      paidCny: lixqPaidCny,
+      unpaidCny: lixqUnpaidCny,
+      totalCny: lixqTotalCny,
+      shareCny: lixqShareCny,
+      netBalanceCny: lixqNetBalanceCny,
+      itemCount: lixqItemCount,
+    },
+    bySplitMode: {
+      aaCount,
+      aaCny,
+      payerOnlyCount,
+      payerOnlyCny,
+      customCount,
+      customCny,
+    },
+    totalActiveCny,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV16Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV16Summary {
+  const v15 = buildTravelBudgetV15Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const payerBreakdown = analyzePayerBreakdownV16(items, authorNames)
+
+  return {
+    v15,
+    payerBreakdown,
+  }
+}

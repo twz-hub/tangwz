@@ -2504,3 +2504,178 @@ export function buildYearbookCompareV15(report: YearbookCompareReport): Yearbook
     v15Headline,
   }
 }
+
+export type ConsistencyTier = 'steady' | 'moderate' | 'sporadic' | 'empty'
+
+export interface CompareStreakConsistencySummary {
+  longestStreakA: number
+  longestStreakB: number
+  longestStreakDelta: number
+  coActiveMonthsA: number
+  coActiveMonthsB: number
+  coActiveMonthsDelta: number
+  activeMonthsA: number
+  activeMonthsB: number
+  activeMonthsDelta: number
+  balanceScoreA: number
+  balanceScoreB: number
+  consistencyTierA: ConsistencyTier
+  consistencyTierB: ConsistencyTier
+  consistencyVerdict: string
+}
+
+export interface CompareV16MilestoneDeltaSummary {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  echoesCount: number
+  topGrowthAxis: { label: string; delta: number } | null
+  topDeclineAxis: { label: string; delta: number } | null
+  milestoneVerdict: string
+}
+
+export interface YearbookCompareV16Summary {
+  streakConsistency: CompareStreakConsistencySummary
+  milestoneDelta: CompareV16MilestoneDeltaSummary
+  v16Headline: string
+}
+
+function classifyConsistencyTier(activeMonths: number): ConsistencyTier {
+  if (activeMonths <= 0) return 'empty'
+  if (activeMonths >= 9) return 'steady'
+  if (activeMonths >= 4) return 'moderate'
+  return 'sporadic'
+}
+
+export function computeStreakConsistencyComparison(
+  report: YearbookCompareReport,
+): CompareStreakConsistencySummary {
+  const longestStreakA = report.synergy.longestStreakA
+  const longestStreakB = report.synergy.longestStreakB
+  const longestStreakDelta = longestStreakA - longestStreakB
+
+  const coActiveMonthsA = report.synergy.coActiveMonthsA
+  const coActiveMonthsB = report.synergy.coActiveMonthsB
+  const coActiveMonthsDelta = coActiveMonthsA - coActiveMonthsB
+
+  const activeMonthsA = report.activeMonths.a
+  const activeMonthsB = report.activeMonths.b
+  const activeMonthsDelta = report.activeMonths.delta
+
+  const balanceScoreA = report.synergy.balanceScoreA
+  const balanceScoreB = report.synergy.balanceScoreB
+
+  const consistencyTierA = classifyConsistencyTier(activeMonthsA)
+  const consistencyTierB = classifyConsistencyTier(activeMonthsB)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let consistencyVerdict = '暂无连击与活跃度数据'
+
+  if (hasData) {
+    if (longestStreakDelta > 0 && activeMonthsDelta >= 0) {
+      consistencyVerdict = `连续记录拉长至 ${longestStreakA} 个月 (+${longestStreakDelta})`
+    } else if (longestStreakDelta < 0) {
+      consistencyVerdict = `连续记录回落至 ${longestStreakA} 个月 (${longestStreakDelta})`
+    } else if (coActiveMonthsDelta > 0) {
+      consistencyVerdict = `共同活跃月份增至 ${coActiveMonthsA} 个月 (+${coActiveMonthsDelta})`
+    } else if (activeMonthsDelta > 0) {
+      consistencyVerdict = `活跃月份增至 ${activeMonthsA} 个月 (+${activeMonthsDelta})`
+    } else {
+      consistencyVerdict = `连续记录保持 ${longestStreakA} 个月`
+    }
+  }
+
+  return {
+    longestStreakA,
+    longestStreakB,
+    longestStreakDelta,
+    coActiveMonthsA,
+    coActiveMonthsB,
+    coActiveMonthsDelta,
+    activeMonthsA,
+    activeMonthsB,
+    activeMonthsDelta,
+    balanceScoreA,
+    balanceScoreB,
+    consistencyTierA,
+    consistencyTierB,
+    consistencyVerdict,
+  }
+}
+
+export function computeCompareV16MilestoneDelta(
+  report: YearbookCompareReport,
+): CompareV16MilestoneDeltaSummary {
+  const {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    newTopicsCount,
+    fadedTopicsCount,
+    echoesCount,
+    topGrowthAxis,
+  } = report.milestoneDiff
+
+  const declinedAxes = report.growthRadar.filter((axis) => axis.delta < 0)
+  const topDeclineItem =
+    declinedAxes.length > 0
+      ? declinedAxes.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+  const topDeclineAxis = topDeclineItem
+    ? { label: topDeclineItem.label, delta: topDeclineItem.delta }
+    : null
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let milestoneVerdict = '暂无里程碑对比数据'
+
+  if (hasData) {
+    if (topGrowthAxis && topGrowthAxis.delta > 0) {
+      milestoneVerdict = `${topGrowthAxis.label}维度领先 (+${topGrowthAxis.delta})`
+    } else if (echoesCount > 0) {
+      milestoneVerdict = `同日回响 ${echoesCount} 次`
+    } else if (newTopicsCount > 0) {
+      milestoneVerdict = `新增主题 ${newTopicsCount} 个`
+    } else {
+      milestoneVerdict = '里程碑维度整体持平'
+    }
+  }
+
+  return {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    newTopicsCount,
+    fadedTopicsCount,
+    echoesCount,
+    topGrowthAxis,
+    topDeclineAxis,
+    milestoneVerdict,
+  }
+}
+
+export function buildYearbookCompareV16(report: YearbookCompareReport): YearbookCompareV16Summary {
+  const streakConsistency = computeStreakConsistencyComparison(report)
+  const milestoneDelta = computeCompareV16MilestoneDelta(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v16Headline = '暂无连击与里程碑对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (streakConsistency.consistencyVerdict !== '暂无连击与活跃度数据') {
+      parts.push(streakConsistency.consistencyVerdict)
+    }
+    if (milestoneDelta.milestoneVerdict !== '暂无里程碑对比数据') {
+      parts.push(milestoneDelta.milestoneVerdict)
+    }
+    if (milestoneDelta.echoesCount > 0) {
+      parts.push(`同日回响 ${milestoneDelta.echoesCount} 处`)
+    }
+    v16Headline = parts.length > 0 ? parts.join(' · ') : '连击与里程碑持平'
+  }
+
+  return {
+    streakConsistency,
+    milestoneDelta,
+    v16Headline,
+  }
+}

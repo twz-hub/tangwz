@@ -2305,3 +2305,181 @@ export function buildHubSearchV15(
     snippets,
   }
 }
+
+export interface HubQueryCompletion {
+  query: string
+  label: string
+  source: 'title' | 'tag' | 'macro'
+}
+
+export interface HubRankedRecentQuery {
+  query: string
+  count: number
+  lastIndex: number
+}
+
+export interface HubFacetCounts {
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  byTag: Record<string, number>
+  topTags: Array<{ tag: string; count: number }>
+}
+
+export interface HubSearchV16Options extends HubSearchV9Options {
+  recentQueries?: readonly string[]
+  completionLimit?: number
+}
+
+export interface HubSearchV16Result extends HubSearchV15Result {
+  completions: HubQueryCompletion[]
+  facets: HubFacetCounts
+  rankedRecent: HubRankedRecentQuery[]
+}
+
+export function buildHubQueryCompletions(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  limit = 5,
+): HubQueryCompletion[] {
+  const maxItems = Math.max(1, limit)
+  const needle = rawQuery.trim().toLowerCase()
+  const seen = new Set<string>()
+  const prefixMatches: HubQueryCompletion[] = []
+  const substringMatches: HubQueryCompletion[] = []
+
+  const pushCandidate = (item: HubQueryCompletion) => {
+    const key = item.query.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    if (!needle || key.startsWith(needle)) {
+      prefixMatches.push(item)
+    } else if (key.includes(needle) || item.label.toLowerCase().includes(needle)) {
+      substringMatches.push(item)
+    }
+  }
+
+  for (const macro of HUB_COMMAND_MACROS) {
+    pushCandidate({
+      query: macro.trigger,
+      label: macro.label,
+      source: 'macro',
+    })
+  }
+
+  for (const entry of entries) {
+    if (entry.title?.trim()) {
+      pushCandidate({
+        query: entry.title.trim(),
+        label: entry.subtitle?.trim() || entry.to,
+        source: 'title',
+      })
+    }
+    for (const tag of entry.tags ?? []) {
+      const cleanTag = tag.trim()
+      if (!cleanTag) continue
+      pushCandidate({
+        query: `#${cleanTag}`,
+        label: `标签 · ${cleanTag}`,
+        source: 'tag',
+      })
+    }
+  }
+
+  return [...prefixMatches, ...substringMatches].slice(0, maxItems)
+}
+
+export function rankRecentHubQueries(
+  queries: readonly string[],
+  limit = 8,
+): HubRankedRecentQuery[] {
+  const maxItems = Math.max(1, limit)
+  const stats = new Map<string, HubRankedRecentQuery>()
+
+  queries.forEach((raw, index) => {
+    const trimmed = raw.trim()
+    if (!trimmed) return
+    const key = trimmed.toLowerCase()
+    const existing = stats.get(key)
+    if (existing) {
+      existing.query = trimmed
+      existing.count += 1
+      existing.lastIndex = index
+    } else {
+      stats.set(key, {
+        query: trimmed,
+        count: 1,
+        lastIndex: index,
+      })
+    }
+  })
+
+  return [...stats.values()]
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count
+      return b.lastIndex - a.lastIndex
+    })
+    .slice(0, maxItems)
+}
+
+export function buildHubFacetCounts(
+  entries: readonly HubSearchEntry[],
+): HubFacetCounts {
+  const byKind: Record<HubSearchKind, number> = {
+    route: 0,
+    post: 0,
+    action: 0,
+  }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+  const byTag: Record<string, number> = {}
+
+  for (const entry of entries) {
+    byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1
+    if (entry.category) {
+      byCategory[entry.category] = (byCategory[entry.category] ?? 0) + 1
+    }
+    for (const tag of entry.tags ?? []) {
+      const cleanTag = tag.trim()
+      if (!cleanTag) continue
+      byTag[cleanTag] = (byTag[cleanTag] ?? 0) + 1
+    }
+  }
+
+  const topTags = Object.entries(byTag)
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.tag.localeCompare(b.tag)))
+    .slice(0, 8)
+
+  return {
+    byKind,
+    byCategory,
+    byTag,
+    topTags,
+  }
+}
+
+export function buildHubSearchV16(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV16Options = {},
+): HubSearchV16Result {
+  const v15 = buildHubSearchV15(entries, rawQuery, options)
+  const completions = buildHubQueryCompletions(
+    entries,
+    rawQuery,
+    options.completionLimit ?? 5,
+  )
+  const facets = buildHubFacetCounts(v15.results)
+  const rankedRecent = rankRecentHubQueries(options.recentQueries ?? [])
+
+  return {
+    ...v15,
+    completions,
+    facets,
+    rankedRecent,
+  }
+}

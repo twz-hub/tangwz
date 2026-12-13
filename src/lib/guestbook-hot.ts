@@ -2872,5 +2872,297 @@ export function buildGuestbookHotV15<T extends GuestbookMessageLike>(
   }
 }
 
+export type GuestbookRankChangeStatus = 'new' | 'up' | 'down' | 'same' | 'dropped'
+
+export interface GuestbookRankDiffEntry {
+  messageId: number
+  nickname: string
+  currentRank: number | null
+  previousRank: number | null
+  rankDelta: number | null
+  currentScore: number | null
+  previousScore: number | null
+  status: GuestbookRankChangeStatus
+}
+
+export interface GuestbookHotlistRankDiff {
+  entries: GuestbookRankDiffEntry[]
+  newCount: number
+  upCount: number
+  downCount: number
+  sameCount: number
+  droppedCount: number
+  topRiserId: number | null
+}
+
+export interface ComputeHotlistRankDiffOptions {
+  includeDropped?: boolean
+  limit?: number
+}
+
+export function computeHotlistRankDiff<T extends GuestbookMessageLike>(
+  currentList: readonly Pick<HotGuestbookItem<T>, 'message' | 'rank' | 'score'>[],
+  previousList: readonly Pick<HotGuestbookItem<T>, 'message' | 'rank' | 'score'>[],
+  options: ComputeHotlistRankDiffOptions = {},
+): GuestbookHotlistRankDiff {
+  const includeDropped = options.includeDropped ?? true
+  const prevById = new Map<number, Pick<HotGuestbookItem<T>, 'message' | 'rank' | 'score'>>()
+  for (const item of previousList) {
+    prevById.set(item.message.id, item)
+  }
+
+  const currentIds = new Set<number>()
+  const entries: GuestbookRankDiffEntry[] = []
+
+  let newCount = 0
+  let upCount = 0
+  let downCount = 0
+  let sameCount = 0
+  let droppedCount = 0
+  let topRiserId: number | null = null
+  let bestRiseDelta = 0
+
+  for (const item of currentList) {
+    const id = item.message.id
+    currentIds.add(id)
+    const prev = prevById.get(id)
+    if (!prev) {
+      newCount += 1
+      entries.push({
+        messageId: id,
+        nickname: item.message.nickname,
+        currentRank: item.rank,
+        previousRank: null,
+        rankDelta: null,
+        currentScore: item.score,
+        previousScore: null,
+        status: 'new',
+      })
+      continue
+    }
+
+    const rankDelta = prev.rank - item.rank
+    let status: GuestbookRankChangeStatus = 'same'
+    if (rankDelta > 0) {
+      status = 'up'
+      upCount += 1
+      if (rankDelta > bestRiseDelta) {
+        bestRiseDelta = rankDelta
+        topRiserId = id
+      }
+    } else if (rankDelta < 0) {
+      status = 'down'
+      downCount += 1
+    } else {
+      sameCount += 1
+    }
+
+    entries.push({
+      messageId: id,
+      nickname: item.message.nickname,
+      currentRank: item.rank,
+      previousRank: prev.rank,
+      rankDelta,
+      currentScore: item.score,
+      previousScore: prev.score,
+      status,
+    })
+  }
+
+  for (const prev of previousList) {
+    if (!currentIds.has(prev.message.id)) {
+      droppedCount += 1
+      if (includeDropped) {
+        entries.push({
+          messageId: prev.message.id,
+          nickname: prev.message.nickname,
+          currentRank: null,
+          previousRank: prev.rank,
+          rankDelta: null,
+          currentScore: null,
+          previousScore: prev.score,
+          status: 'dropped',
+        })
+      }
+    }
+  }
+
+  const limitedEntries =
+    typeof options.limit === 'number' && options.limit >= 0
+      ? entries.slice(0, options.limit)
+      : entries
+
+  return {
+    entries: limitedEntries,
+    newCount,
+    upCount,
+    downCount,
+    sameCount,
+    droppedCount,
+    topRiserId,
+  }
+}
+
+export type GuestbookAuthorMomentumTier = 'supernova' | 'rising' | 'steady' | 'quiet'
+
+export interface GuestbookAuthorMomentumItem {
+  nickname: string
+  totalMessages: number
+  recentMessages: number
+  replyCount: number
+  reactionReceived: number
+  momentumScore: number
+  tier: GuestbookAuthorMomentumTier
+  tierLabel: string
+}
+
+export interface ComputeAuthorMomentumOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  recentWindowHours?: number
+  limit?: number
+}
+
+function resolveAuthorMomentumTier(
+  momentumScore: number,
+  recentMessages: number,
+): { tier: GuestbookAuthorMomentumTier; tierLabel: string } {
+  if (momentumScore >= 20 || (recentMessages >= 3 && momentumScore >= 14)) {
+    return { tier: 'supernova', tierLabel: '🌟 超级新星' }
+  }
+  if (momentumScore >= 10 || recentMessages >= 2) {
+    return { tier: 'rising', tierLabel: '🚀 势头正猛' }
+  }
+  if (momentumScore >= 4) {
+    return { tier: 'steady', tierLabel: '🌿 稳定活跃' }
+  }
+  return { tier: 'quiet', tierLabel: '💤 偶尔冒泡' }
+}
+
+export function computeAuthorMomentum<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeAuthorMomentumOptions = {},
+): GuestbookAuthorMomentumItem[] {
+  if (messages.length === 0) return []
+
+  const reactions = options.reactions ?? {}
+  const nowMs = options.nowMs ?? Date.now()
+  const recentWindowHours = Math.max(1, options.recentWindowHours ?? 24 * 7)
+  const recentStart = nowMs - recentWindowHours * 3_600_000
+  const limit = Math.max(0, options.limit ?? 10)
+  if (limit === 0) return []
+
+  const byAuthor = new Map<
+    string,
+    {
+      totalMessages: number
+      recentMessages: number
+      replyCount: number
+      reactionReceived: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const nickname = (msg.nickname || '').trim() || '匿名'
+    const current = byAuthor.get(nickname) ?? {
+      totalMessages: 0,
+      recentMessages: 0,
+      replyCount: 0,
+      reactionReceived: 0,
+    }
+    current.totalMessages += 1
+    if (msg.created_at >= recentStart && msg.created_at <= nowMs) {
+      current.recentMessages += 1
+    }
+    if (msg.parent_id && msg.parent_id > 0) {
+      current.replyCount += 1
+    }
+    current.reactionReceived += countMessageReactions(reactions, msg.id)
+    byAuthor.set(nickname, current)
+  }
+
+  const items: GuestbookAuthorMomentumItem[] = []
+  for (const [nickname, stats] of byAuthor.entries()) {
+    const rawScore =
+      stats.recentMessages * 3 +
+      stats.totalMessages * 1 +
+      stats.replyCount * 1.5 +
+      stats.reactionReceived * 2
+    const momentumScore = Math.round(rawScore * 100) / 100
+    const { tier, tierLabel } = resolveAuthorMomentumTier(momentumScore, stats.recentMessages)
+    items.push({
+      nickname,
+      totalMessages: stats.totalMessages,
+      recentMessages: stats.recentMessages,
+      replyCount: stats.replyCount,
+      reactionReceived: stats.reactionReceived,
+      momentumScore,
+      tier,
+      tierLabel,
+    })
+  }
+
+  items.sort((a, b) => {
+    if (b.momentumScore !== a.momentumScore) return b.momentumScore - a.momentumScore
+    if (b.recentMessages !== a.recentMessages) return b.recentMessages - a.recentMessages
+    if (b.reactionReceived !== a.reactionReceived) return b.reactionReceived - a.reactionReceived
+    return a.nickname.localeCompare(b.nickname)
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface GuestbookHotV16Options<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV15Options {
+  authorMomentumLimit?: number
+  previousHotList?: readonly Pick<HotGuestbookItem<T>, 'message' | 'rank' | 'score'>[]
+  includeDroppedInDiff?: boolean
+}
+
+export interface GuestbookHotV16Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV15Result<T> {
+  authorMomentum: GuestbookAuthorMomentumItem[]
+  rankDiff: GuestbookHotlistRankDiff
+  v16Summary: {
+    topMomentumAuthor: string | null
+    risingAuthorCount: number
+    newHotEntries: number
+    topRiserId: number | null
+  }
+}
+
+export function buildGuestbookHotV16<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV16Options<T> = {},
+): GuestbookHotV16Result<T> {
+  const v15 = buildGuestbookHotV15(messages, options)
+  const authorMomentum = computeAuthorMomentum(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    recentWindowHours: options.recentWindowHours,
+    limit: options.authorMomentumLimit ?? 10,
+  })
+  const rankDiff = computeHotlistRankDiff(v15.hotTop, options.previousHotList ?? [], {
+    includeDropped: options.includeDroppedInDiff ?? true,
+  })
+
+  const risingAuthorCount = authorMomentum.filter(
+    (a) => a.tier === 'supernova' || a.tier === 'rising',
+  ).length
+
+  return {
+    ...v15,
+    authorMomentum,
+    rankDiff,
+    v16Summary: {
+      topMomentumAuthor: authorMomentum[0]?.nickname ?? null,
+      risingAuthorCount,
+      newHotEntries: rankDiff.newCount,
+      topRiserId: rankDiff.topRiserId,
+    },
+  }
+}
+
+
 
 
