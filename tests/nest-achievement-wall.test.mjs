@@ -208,7 +208,7 @@ test('pending and earned headings share the same six visible badge designs outsi
   function designs() {
     return wall.findAll('li').map(card => {
       const heading = wall.findAll('h3', card)[0]
-      const icons = wall.findAll('svg', card)
+      const icons = wall.findAll('svg', card).filter(node => node.props.class === 'badge-emblem')
       assert.equal(icons.length, 1)
       const icon = icons[0]
       assert.equal(icon.parent, heading.parent)
@@ -235,6 +235,54 @@ test('pending and earned headings share the same six visible badge designs outsi
   assert.deepEqual(designs(), pending)
 })
 
+test('engraved catalog plates visibly map one distinct monochrome design to each canonical badge in both filtered views', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  const renderPlateMap = () => new Map(wall.findAll('li').map(card => {
+    const title = wall.findAll('h3', card)[0]
+    const plate = wall.findAll('div', card).find(node => String(node.props.class).split(' ').includes('badge-plate'))
+    assert.ok(plate, `Missing engraved plate for ${wall.text(title)}`)
+    assert.equal(plate.props['aria-hidden'], 'true')
+    const number = wall.findAll('span', plate).find(node => node.props.class === 'plate-number')
+    const caption = wall.findAll('span', plate).find(node => node.props.class === 'plate-caption')
+    const engraving = wall.findAll('svg', plate)[0]
+    assert.ok(number && caption && engraving)
+    assert.equal(engraving.props.viewBox, '0 0 144 112')
+    assert.equal(engraving.props.fill, 'none')
+    assert.equal(engraving.props.stroke, 'currentColor')
+    const path = wall.findAll('path', engraving)[0]
+    assert.ok(path?.props.d)
+    return [wall.text(title), { plateClass: plate.props.class, number: wall.text(number), caption: wall.text(caption), path: path.props.d }]
+  }))
+  const badgeCatalog = badges(empty())
+  const goals = achievementGuide.visitorAchievementGoals(empty())
+  const expectedTitles = badgeCatalog.map(badge => badge.title)
+  const click = async label => { wall.click(label); await vue.nextTick() }
+
+  await click('待完成建议')
+  const pending = renderPlateMap()
+  assert.deepEqual([...pending.keys()], expectedTitles)
+  assert.equal(new Set([...pending.values()].map(plate => plate.path)).size, 6)
+  for (const goal of goals) {
+    assert.ok(pending.has(goal.title))
+    assert.match(pending.get(goal.title).plateClass, new RegExp(`plate-${goal.id}$`))
+    assert.match(pending.get(goal.title).number, /^0[1-6]$/)
+    assert.ok(pending.get(goal.title).caption.length > 0)
+  }
+  await click('游戏与拍照')
+  assert.deepEqual([...renderPlateMap().keys()], goals.filter(goal => goal.category === 'activities').map(goal => goal.title))
+
+  wall.state.value = all()
+  await vue.nextTick()
+  await click('已获得')
+  const earned = renderPlateMap()
+  assert.deepEqual([...earned.keys()], expectedTitles)
+  assert.deepEqual([...earned.values()], [...pending.values()], 'earned and suggestion states retain identical fixed catalog art')
+  await click('物件互动')
+  assert.deepEqual([...renderPlateMap().keys()], badgeCatalog.filter(badge => badge.category === 'objects').map(badge => badge.title))
+  assert.deepEqual(wall.state.value, all(), 'viewing/filtering artwork never changes canonical progress')
+})
+
 test('wall medallions keep six fixed glyphs, decorative rings and honest earned or pending captions', async t => {
   const wall = mountWall()
   t.after(() => wall.app.unmount())
@@ -256,7 +304,7 @@ test('wall medallions keep six fixed glyphs, decorative rings and honest earned 
       for (const card of cards) {
         assert.equal(card.props.class, view === '已获得' ? 'badge' : 'goal')
         const heading = wall.findAll('h3', card)[0]
-        const emblem = wall.findAll('svg', card)[0]
+        const emblem = wall.findAll('svg', card).find(node => node.props.class === 'badge-emblem')
         const status = wall.findAll('span', card).filter(node => node.props.class === 'badge-state')
         assert.equal(status.length, 1)
         assert.equal(wall.text(status[0]), caption)
@@ -297,9 +345,9 @@ test('scoped wall CSS compiles with responsive shelves, distinct medallions and 
   assert.deepEqual(result.errors, [])
   const rules = result.rawResult.root.nodes
   const declarations = selector => {
-    const rule = rules.find(node => node.type === 'rule' && node.selector.replaceAll('[data-v-achievement-wall-test]', '') === selector)
-    assert.ok(rule, `Missing scoped style ${selector}`)
-    return Object.fromEntries(rule.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]))
+    const matching = rules.filter(node => node.type === 'rule' && node.selector.replaceAll('[data-v-achievement-wall-test]', '') === selector)
+    assert.ok(matching.length, `Missing scoped style ${selector}`)
+    return Object.fromEntries(matching.flatMap(rule => rule.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])))
   }
   const shelf = declarations('.badges, .goals')
   assert.equal(shelf.display, 'grid')
@@ -308,6 +356,9 @@ test('scoped wall CSS compiles with responsive shelves, distinct medallions and 
   assert.equal(declarations('.badge, .goal')['min-width'], '0')
   assert.equal(declarations('.badge, .goal')['border-radius'], '16px 16px 6px 6px')
   assert.equal(declarations('.badge')['background'], 'linear-gradient(160deg, #ffffff10, transparent 65%)')
+  assert.equal(declarations('.achievement-wall .badges, .achievement-wall .goals').position, 'relative')
+  assert.equal(declarations('.badge-plate').position, 'relative')
+  assert.equal(declarations('.plate-engraving').position, 'absolute')
   assert.equal(declarations('.goal')['border-style'], 'dashed')
   assert.equal(declarations('.goal .badge-ring')['stroke-dasharray'], '3 4')
   assert.equal(declarations('.badge .badge-ring').fill, '#ffffff0d')
@@ -393,9 +444,9 @@ test('wall derives earned monochrome cards only from existing achievement badges
     await vue.nextTick()
     assert.equal(wall.findAll('li').length, badges(all()).filter(badge => badge.unlocked).length)
     assert.equal(wall.findAll('li').length, 6)
-    assert.equal(wall.findAll('svg').length, 6)
+    assert.equal(wall.findAll('svg').filter(svg => svg.props.class === 'badge-emblem').length, 6)
     assert.match(wall.text(), /当前显示 6 枚已获得徽章/)
-    assert.ok(wall.findAll('svg').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.focusable === 'false' && svg.props.fill === 'currentColor'))
+    assert.ok(wall.findAll('svg').filter(svg => svg.props.class === 'badge-emblem').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.focusable === 'false' && svg.props.fill === 'currentColor'))
     assert.doesNotMatch(wall.text(), /未获得/)
     assert.match(wall.text(), /初次摸摸/)
     assert.match(wall.text(), /一趟满载而归/)

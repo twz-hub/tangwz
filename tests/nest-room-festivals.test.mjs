@@ -209,6 +209,37 @@ test('spring sprig has three staggered six-petal blooms with individually raised
   resources.dispose()
 })
 
+test('spring main blossom carries six raised gold cut-paper veins inside its original petal silhouette', () => {
+  const decor = createRoomFestivals()
+  const geometry = decor.group.children[0].children[0].geometry
+  const position = geometry.getAttribute('position')
+  const color = geometry.getAttribute('color')
+  const gold = new THREE.Color(0xffd477)
+  const goldCentroids = []
+  const index = geometry.index
+  for (let triangle = 0; triangle < index.count; triangle += 3) {
+    const vertices = [0, 1, 2].map(corner => index.getX(triangle + corner))
+    if (!vertices.every(vertex => Math.abs(color.getX(vertex) - gold.r) < 1e-6 && Math.abs(color.getY(vertex) - gold.g) < 1e-6 && Math.abs(color.getZ(vertex) - gold.b) < 1e-6)) continue
+    const points = vertices.map(vertex => new THREE.Vector3().fromBufferAttribute(position, vertex))
+    goldCentroids.push(points[0].add(points[1]).add(points[2]).multiplyScalar(1 / 3))
+  }
+  assert.ok(goldCentroids.length >= 6, 'six raised vein facets have real colored triangles')
+  for (let petal = 0; petal < 6; petal++) {
+    const angle = petal * Math.PI / 3
+    const center = new THREE.Vector3(-Math.sin(angle) * 0.092, 0.039 + Math.cos(angle) * 0.092, 0)
+    const vein = goldCentroids.filter(point => point.distanceTo(center) < 0.09)
+    assert.ok(vein.length >= 2, `petal ${petal} has multiple gold vein facets on its surface`)
+    assert.ok(vein.some(point => point.z > 0.0215), `petal ${petal} vein rises above the flattened petal surface`)
+  }
+  const bounds = new THREE.Box3().setFromBufferAttribute(position)
+  assert.ok(bounds.min.x > -0.19 && bounds.max.x < 0.19)
+  assert.ok(bounds.min.y > -0.30 && bounds.max.y < 0.25)
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 }, 'veins are baked into the existing single mesh')
+  resources.dispose()
+})
+
 test('winter branches are balanced across all six snowflake rays', () => {
   const decor = createRoomFestivals()
   const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
@@ -333,7 +364,7 @@ test('construction shapes and baked clones are disposed once while hidden merged
   }
   const decor = createRoomFestivals()
   const live = decor.group.children.flatMap(theme => [theme.children[0].geometry, theme.children[0].material])
-  assert.equal(disposed.size, 66, '54 baked pieces, six construction geometries and six source materials are released at construction')
+  assert.equal(disposed.size, 74, '60 baked pieces, eight construction geometries and six source materials are released at construction')
   assert.ok([...disposed.values()].every(count => count === 1), 'no shared construction shape is disposed more than once')
   assert.ok(live.every(resource => !disposed.has(resource)), 'returned hidden resources have not been prematurely disposed')
   const temporary = new Set(disposed.keys())

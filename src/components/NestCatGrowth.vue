@@ -34,13 +34,41 @@ const nextStageSummary = computed(() => {
   const remaining = missingConditions.map(condition => condition.label).join('、')
   return `下一阶段：${stage.title} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 还可体验：${remaining}${props.active ? '' : '（恢复场景后可继续）'}`
 })
-const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
+const latestMilestone = computed(() => [...milestones.value].reverse().find(item => item.unlocked) ?? null)
+const current = computed(() => latestMilestone.value?.title ?? '慢慢认识')
+const growthFeedback = computed(() => {
+  if (!latestMilestone.value) return {
+    title: '刚刚认识',
+    message: '从轻轻摸摸开始就好；麦麦会按自己的节奏熟悉你。',
+    stage: 'hello' as const,
+  }
+  if (latestMilestone.value.id === 'hello') return {
+    title: '麦麦记住了这次靠近',
+    message: '初次靠近已经体验过，不用重复；想继续的话，可以任选一种方式一起玩。',
+    stage: 'playmate' as const,
+  }
+  if (latestMilestone.value.id === 'playmate') return {
+    title: '你们已经一起玩过',
+    message: '玩耍体验已满足，不必再赢游戏；喂食是接下来仍可选择的一种相处。',
+    stage: 'companion' as const,
+  }
+  return {
+    title: '这一程已经安心相伴',
+    message: '本次三个阶段都已体验完成。可以自在相伴，不必继续收集或重复互动。',
+    stage: 'complete' as const,
+  }
+})
 </script>
 
 <template>
   <section class="cat-growth" :aria-labelledby="headingId" data-cat-growth>
     <h3 :id="headingId">和麦麦慢慢熟悉</h3>
     <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}{{ experiencedLabels.length ? ` · 已体验${experiencedLabels.join('、')}` : '' }}{{ active ? '' : ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。' }}</p>
+    <section class="growth-feedback" :class="`growth-feedback--${growthFeedback.stage}`" :data-growth-feedback="growthFeedback.stage" :aria-label="growthFeedback.title">
+      <span class="feedback-mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><path d="M5 17q3-7 10-7t12 7M8 19q7 6 14 0M16 5v3m-9 1-2-2m20 2 2-2" /></svg></span>
+      <span class="feedback-copy"><strong>{{ growthFeedback.title }}</strong><span>{{ growthFeedback.message }}</span></span>
+      <span class="feedback-next" aria-hidden="true">{{ growthFeedback.stage === 'hello' ? '01' : growthFeedback.stage === 'playmate' ? '02' : growthFeedback.stage === 'companion' ? '03' : '✓' }}</span>
+    </section>
     <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <ol class="stage-rail" aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
@@ -111,6 +139,19 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
 .growth-status { color: #fff; }
+.growth-feedback { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; margin: 10px 0 12px; padding: 10px 12px 14px; overflow: hidden; border: 1px solid rgb(255 255 255 / 24%); border-radius: 14px 14px 8px 8px; background: linear-gradient(118deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 3%) 60%), repeating-linear-gradient(135deg, transparent 0 13px, rgb(255 255 255 / 2%) 13px 14px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), 0 4px 12px rgb(0 0 0 / 13%); }
+.growth-feedback::before { content: ''; position: absolute; inset: 4px; border: 1px solid rgb(255 255 255 / 8%); border-radius: 10px 10px 5px 5px; pointer-events: none; }
+.growth-feedback--playmate { background: linear-gradient(118deg, rgb(255 255 255 / 16%), rgb(255 255 255 / 4%) 60%), repeating-linear-gradient(135deg, transparent 0 13px, rgb(255 255 255 / 2%) 13px 14px); }
+.growth-feedback--companion, .growth-feedback--complete { border-color: rgb(255 255 255 / 40%); background: linear-gradient(118deg, rgb(255 255 255 / 19%), rgb(255 255 255 / 5%) 60%), repeating-linear-gradient(135deg, transparent 0 13px, rgb(255 255 255 / 2%) 13px 14px); }
+.feedback-mark { display: grid; width: 38px; height: 38px; place-items: center; border: 1px solid rgb(255 255 255 / 25%); border-radius: 50%; background: rgb(255 255 255 / 7%); }
+.feedback-mark svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.feedback-copy { display: grid; min-width: 0; gap: 2px; }
+.feedback-copy strong { font-size: 12px; font-weight: 650; }
+.feedback-copy > span { color: #e4e7ec; font-size: 11px; line-height: 1.55; }
+.feedback-next { min-width: 30px; color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 650; text-align: center; }
+.growth-feedback--complete .feedback-mark { border-style: double; border-width: 3px; box-sizing: border-box; }
+@media (max-width: 390px) { .growth-feedback { grid-template-columns: 32px minmax(0, 1fr); gap: 8px; padding: 10px; } .feedback-mark { width: 30px; height: 30px; } .feedback-next { display: none; } }
+@media (forced-colors: active) { .growth-feedback { background: none; box-shadow: none; border-color: currentColor; } .growth-feedback::before { border-color: currentColor; } .feedback-mark { border-color: currentColor; } }
 .visit-summary { margin-top: 10px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px; }
 h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .summary-list { display: grid; gap: 2px; margin: 5px 0 0; padding-inline-start: 17px; }

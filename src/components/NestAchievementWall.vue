@@ -65,6 +65,34 @@ const icons = {
   'visit-trifecta': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m-1 15-4-4 1.4-1.4L11 14.2l5.6-5.6L18 10z',
 } as const
 
+// Fixed catalog artwork, not a progress display: every plate is identical in both views.
+const badgePlates = {
+  'first-pet': {
+    number: '01', caption: '掌印与软垫',
+    engraving: 'M8 74q12-9 28 0m-26 5q11-5 24 0M12 52q-6-10 1-13 6 0 6 9m2 3q2-12 8-10 5 4-2 12m-12 4q8-10 15 0t-15 0M113 46l16-5m-15 11 19 1m-21 6 15 9M24 94q48 10 96 0l-7 8H31z',
+  },
+  'room-explorer': {
+    number: '02', caption: '门廊与小窗',
+    engraving: 'M9 78V33l13-10 13 10v45M15 78V39h14v39m-11-18h2M111 32h23v34h-23zm11 0v34m-11-17h23M107 74h29M38 94h68m-61 7h54M26 86h13m66 0h13',
+  },
+  'memory-winner': {
+    number: '03', caption: '成对的纸牌',
+    engraving: 'm8 36 20-7 10 36-20 7zm8 4 9-3 6 22-9 3zm6 6-3 7 6 3 3-7zm84-11 20 7-10 36-20-7zm4 9 9 3-6 22-9-3zm1 6-3 7 6 3 3-7M38 96l8-5 8 5-8 5zm52 0 8-5 8 5-8 5zM58 96h28',
+  },
+  'first-photo': {
+    number: '04', caption: '取景框外的山',
+    engraving: 'M9 49V28h24M111 28h24v21M9 66v19h24m78 0h24V66M14 75l9-15 12 15m74-6 9-13 13 19M23 39v9m-4-4h8m96-8v10m-5-5h10M36 97l15-9 14 9 15-6 27 6',
+  },
+  'object-collector': {
+    number: '05', caption: '屋里的风物',
+    engraving: 'M9 32h22v13H9zm22 3h4v7h-4M7 49h28M111 27h23v27l-8-7-5 7-10-7zm11 0v17M11 63h22v18H11zm4 14 6-7 8 7M111 67q11-15 23 0m-23 0q1 16 12 15 12-1 11-15m-22 0 20 9m-18-15 17 20M43 99q-5-10 4-15-1 8 5 9 5-5 4-8 10 12-2 16m35-6q1-12 12-8t2 13q-13 5-14-5m2-4 14 8m-11-13 7 15',
+  },
+  'visit-trifecta': {
+    number: '06', caption: '三叶与结带',
+    engraving: 'M31 83Q11 63 17 31m0 14q-12-2-9-13 11 1 9 13m0 15q-13 0-12-12 11-1 12 12m5 14Q9 78 7 66q10-4 15 8m0-16q13-4 10-16-12 1-10 16m8 15q12-6 8-16-11 3-8 16M113 83q20-20 14-52m0 14q12-2 9-13-11 1-9 13m0 15q13 0 12-12-11-1-12 12m-5 14q13 4 15-8-10-4-15 8m0-16q-13-4-10-16 12 1 10 16m-8 15q-12-6-8-16 11 3 8 16M57 96q-14-13-18-2t18 2q14-13 18-2t-18 2m0 0 8 8m-8-8-8 8M82 96h22',
+  },
+} satisfies Record<keyof typeof icons, { number: string; caption: string; engraving: string }>
+
 function labelForCategory(category: VisitorAchievementCategory): string {
   return category === 'objects' ? '物件互动' : '游戏与拍照'
 }
@@ -126,6 +154,13 @@ onBeforeUnmount(() => {
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <div class="badge-copy">
           <div class="badge-heading">
+            <div class="badge-plate" :class="`plate-${badge.id}`" aria-hidden="true">
+              <span class="plate-number">{{ badgePlates[badge.id].number }}</span>
+              <svg class="plate-engraving" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="badgePlates[badge.id].engraving" />
+              </svg>
+              <span class="plate-caption">{{ badgePlates[badge.id].caption }}</span>
+            </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[badge.id]" transform="translate(17 15) scale(1.25)" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
@@ -161,6 +196,13 @@ onBeforeUnmount(() => {
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <div class="badge-heading">
+            <div class="badge-plate" :class="`plate-${goal.id}`" aria-hidden="true">
+              <span class="plate-number">{{ badgePlates[goal.id].number }}</span>
+              <svg class="plate-engraving" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="badgePlates[goal.id].engraving" />
+              </svg>
+              <span class="plate-caption">{{ badgePlates[goal.id].caption }}</span>
+            </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[goal.id]" transform="translate(17 15) scale(1.25)" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
@@ -196,6 +238,28 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .achievement-wall { min-width: 0; color: #fff; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.achievement-wall > h2 { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.achievement-wall > h2::before, .achievement-wall > h2::after { content: ''; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, #ffffff70); }
+.achievement-wall > h2::after { transform: scaleX(-1); }
+.achievement-wall .badges, .achievement-wall .goals { position: relative; gap: 18px; margin: 22px 0; padding: 18px 14px; border: 1px solid #ffffff35; border-radius: 12px 12px 5px 5px; background: linear-gradient(180deg, #ffffff08, #ffffff02 34%, #0000000b); box-shadow: inset 0 1px 0 #ffffff18, 0 10px 30px #00000013; }
+.badges::before, .goals::before { content: ''; position: absolute; inset: 5px; pointer-events: none; border: 1px solid #ffffff15; border-radius: 8px 8px 3px 3px; }
+.badges::after, .goals::after { content: ''; position: absolute; top: -1px; left: 14px; right: 14px; height: 3px; background: repeating-linear-gradient(90deg, #ffffff48 0 2px, transparent 2px 8px); opacity: .55; }
+.badge, .goal { position: relative; min-width: 0; overflow: hidden; padding: 10px 10px 0; border: 1px solid #ffffff50; border-radius: 16px 16px 6px 6px; }
+.badge::before, .goal::before { content: ''; position: absolute; z-index: 1; top: 0; right: 0; width: 18px; height: 18px; background: linear-gradient(225deg, #ffffff18 0 48%, #ffffff35 49% 52%, transparent 53%); pointer-events: none; }
+.badge::after, .goal::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; background: linear-gradient(180deg, #ffffff70, #ffffff10 70%, transparent); }
+.badge-plate { position: relative; display: grid; place-items: center; width: 100%; min-height: 98px; overflow: hidden; border: 1px solid #ffffff35; border-radius: 5px; color: #fff; background: linear-gradient(145deg, #ffffff0d, #00000013); box-shadow: inset 0 1px 0 #ffffff20, inset 0 -12px 20px #ffffff04; }
+.badge-plate::before, .badge-plate::after { content: ''; position: absolute; left: 8px; right: 8px; height: 1px; background: #ffffff20; }
+.badge-plate::before { top: 7px; }
+.badge-plate::after { bottom: 7px; }
+.plate-number { position: absolute; z-index: 1; top: 9px; left: 11px; color: #ffffffa8; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: .18em; }
+.plate-caption { position: absolute; z-index: 1; right: 9px; bottom: 8px; color: #ffffffb8; font-size: 10px; letter-spacing: .12em; writing-mode: vertical-rl; }
+.plate-engraving { position: absolute; inset: 0 6px; width: calc(100% - 12px); height: 100%; color: #ffffff80; opacity: .9; }
+.plate-first-pet { background-image: radial-gradient(ellipse at 50% 70%, #ffffff0d, transparent 46%), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-room-explorer { background-image: linear-gradient(90deg, #ffffff08 1px, transparent 1px), linear-gradient(145deg, #ffffff0d, #00000013); background-size: 14px 100%, auto; }
+.plate-memory-winner { background-image: repeating-linear-gradient(135deg, #ffffff05 0 1px, transparent 1px 8px), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-first-photo { background-image: radial-gradient(ellipse at 50% 55%, #ffffff0b, transparent 45%), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-object-collector { background-image: repeating-linear-gradient(90deg, transparent 0 18px, #ffffff08 18px 19px), repeating-linear-gradient(0deg, transparent 0 17px, #ffffff08 17px 18px), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-visit-trifecta { background-image: radial-gradient(ellipse at 50% 55%, #ffffff0b, transparent 40%), linear-gradient(145deg, #ffffff0d, #00000013); }
 h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .storage, .earned-count, .empty, .local-note, .next-goal { margin: 8px 0; color: #e0e8df; }
 .local-note, .next-goal { font-size: 13px; }

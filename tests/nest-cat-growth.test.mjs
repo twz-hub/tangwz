@@ -1523,6 +1523,61 @@ test('layered stage styling preserves depth, distinct silhouettes and a shrinkab
   assert.doesNotMatch(descriptor.scriptSetup.content, /\bref\(|watch\(|onMounted|defineEmits|setTimeout|requestAnimationFrame/, 'no new local controller or completion mechanism')
 })
 
+test('visit feedback card follows canonical milestones without inventing progress or required actions', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const feedback = () => all(root).find(target => 'data-growth-feedback' in target.props)
+  app.mount(root)
+  try {
+    const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+    const cases = [
+      [fresh(), 'hello', '刚刚认识', '从轻轻摸摸开始就好', '01', ['next', 'later', 'later']],
+      [{ ...fresh(), care: ['cat'] }, 'playmate', '麦麦记住了这次靠近', '任选一种方式一起玩', '02', ['done', 'next', 'later']],
+      [{ ...fresh(), care: ['cat', 'wand'] }, 'companion', '你们已经一起玩过', '不必再赢游戏', '03', ['done', 'done', 'next']],
+      [{ ...fresh(), care: ['cat', 'yarn', 'feed'], memoryWon: true }, 'complete', '这一程已经安心相伴', '不必继续收集或重复互动', '✓', ['done', 'done', 'done']],
+      [null, 'hello', '刚刚认识', '从轻轻摸摸开始就好', '01', ['next', 'later', 'later']],
+    ]
+    for (const [state, id, title, message, marker, statuses] of cases) {
+      props.state = state
+      await vue.nextTick()
+      const card = feedback()
+      assert.equal(card.props['data-growth-feedback'], id)
+      assert.equal(card.props['aria-label'], title)
+      assert.match(text(card), new RegExp(title))
+      assert.match(text(card), new RegExp(message))
+      assert.match(text(card), new RegExp(marker === '✓' ? '✓' : marker))
+      assert.deepEqual(all(root).filter(target => 'data-stage-status' in target.props).map(target => target.props['data-stage-status']), statuses)
+      assert.equal(all(card).filter(target => target.type === 'svg').length, 1)
+      assert.equal(all(card).filter(target => ['button', 'input', 'progress', 'meter'].includes(target.type)).length, 0)
+      assert.equal(all(card).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    }
+    for (let mask = 0; mask < 32; mask++) {
+      const state = Object.freeze({ version: 1, care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) })
+      const before = JSON.stringify(state)
+      props.state = state
+      await vue.nextTick()
+      const stage = growth.catGrowthNextStageGuide(state).stage
+      assert.equal(feedback().props['data-growth-feedback'], stage?.id ?? 'complete', 'feedback follows canonical missing stage, including out-of-order care and optional play')
+      assert.equal(JSON.stringify(state), before)
+    }
+    assert.equal(accept(completed('cat', 1)), true)
+    props.state = visit.getState()
+    await vue.nextTick()
+    assert.equal(feedback().props['data-growth-feedback'], 'playmate')
+    assert.equal(visit.getState().care.length, 1, 'rendering feedback cannot record extra conditions')
+    props.active = false
+    await vue.nextTick()
+    assert.match(text(all(root).find(target => target.props.role === 'status')), /恢复后可以继续/)
+    assert.equal(feedback().props['data-growth-feedback'], 'playmate', 'pause status does not fabricate or erase growth feedback')
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state: props.state }))
+    assert.match(html, /data-growth-feedback="playmate"/)
+    assert.doesNotMatch(html, /<img|<canvas|<progress|<meter|<animate|<image/)
+  } finally { app.unmount() }
+})
+
 test('stage styles compile with a shrinkable single column, keyboard focus and no motion in reduced mode', () => {
   const style = descriptor.styles[0]
   assert.equal(style.scoped, true)
