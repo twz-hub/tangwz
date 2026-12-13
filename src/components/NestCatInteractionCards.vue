@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { CAT_INTERACTION_CARDS, CAT_INTERACTION_GOALS, getCatInteractionChoices, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction, type CatInteractionGoal } from '@/nest/cat-interaction-cards'
+import { CAT_INTERACTION_CARDS, CAT_INTERACTION_GOALS, CAT_PAPER_CHASE_START, getCatPaperChaseNode, getCatPaperChaseChoice, getCatInteractionChoices, getCatInteractionCatalog, getCatInteractionReceiptRelation, getCatInteractionRequestExplanation, getCatInteractionRequestGuide, isCatInteractionAction, type CatInteractionAction, type CatInteractionGoal, type CatPaperChaseNodeId } from '@/nest/cat-interaction-cards'
 
 const props = withDefaults(defineProps<{
   disabled?: boolean
@@ -59,6 +59,46 @@ const guessFeedback = computed(() => {
     ? `猜对了，是「${label}」！可以换题继续玩。这只是线索答案，不是场景响应，也不计互动进度。`
     : `你试了「${label}」，还不符合这条线索。再看一看，换个答案试试。`
 })
+// This bounded local story never calls the interaction/request path.
+const paperDisclosure = ref<HTMLDetailsElement | null>(null)
+const paperNodeId = ref<CatPaperChaseNodeId | null>(null)
+const paperRevision = ref(0)
+const paperNode = computed(() => getCatPaperChaseNode(paperNodeId.value))
+const paperStep = computed(() => paperNodeId.value === null ? 0 : paperNodeId.value === 'start' ? 1
+  : paperNode.value?.outcome === null ? 2 : 3)
+
+function resetPaperChase(): void {
+  paperRevision.value++
+  paperNodeId.value = null
+}
+
+// Snapshot the rendered step and session; even detached start/restart/exit buttons expire.
+function paperHandler(command: 'start' | 'restart' | 'stop' | 'choice', choiceId?: string): (event: MouseEvent) => void {
+  const revision = paperRevision.value
+  const nodeId = paperNodeId.value
+  const session = props.sessionToken
+  const generation = props.sceneGeneration
+  return event => {
+    if (!acceptsClick(event) || !paperDisclosure.value?.open || revision !== paperRevision.value
+      || session !== props.sessionToken || generation !== props.sceneGeneration || nodeId !== paperNodeId.value) return
+    if (command === 'stop') {
+      resetPaperChase()
+    } else if ((command === 'start' && nodeId === null) || (command === 'restart' && paperNode.value?.outcome)) {
+      resetPaperChase()
+      paperNodeId.value = CAT_PAPER_CHASE_START
+    } else if (command === 'choice') {
+      const choice = getCatPaperChaseChoice(nodeId, choiceId)
+      if (!choice) return
+      paperRevision.value++
+      paperNodeId.value = choice.next
+    }
+  }
+}
+
+function paperDisclosureChanged(event: Event): void {
+  if (event.currentTarget === paperDisclosure.value && !paperDisclosure.value?.open) resetPaperChase()
+}
+
 const goal = ref<CatInteractionGoal>('all')
 const choices = computed(() => getCatInteractionChoices(goal.value))
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
@@ -133,6 +173,7 @@ function riddleDisclosure(event: Event): void {
 function resetChoices(): void {
   clearSelection()
   resetRiddle()
+  resetPaperChase()
   goal.value = 'all'
 }
 
@@ -179,6 +220,7 @@ function perform(event: MouseEvent): void {
 function guardKeyboard(event: KeyboardEvent): void {
   const isComposing = composing.value || event.isComposing || event.keyCode === 229
   if (isComposing) {
+    resetPaperChase()
     illustratedSelection.value = null
     requestedAction.value = null
     // Keep every composition key, including Escape/Tab, inside the panel.
@@ -203,6 +245,7 @@ watch(() => [props.sessionToken, props.sceneGeneration], resetChoices, { flush: 
 watch(composing, value => {
   if (value) {
     resetRiddle()
+    resetPaperChase()
     illustratedSelection.value = null
     requestedAction.value = null
   }
@@ -241,6 +284,25 @@ onBeforeUnmount(() => {
           </details>
         </li>
       </ol>
+    </details>
+    <details ref="paperDisclosure" class="request-guide paper-chase" data-cat-paper-chase @toggle="paperDisclosureChanged">
+      <summary>可选小游戏 · 麦麦的纸条寻踪（仅面板）</summary>
+      <p :id="`${id}-paper-note`" class="note">固定创作的分支故事，仅在本面板寻找纸条，与真实互动请求／场景回执独立。不会让猫行动，不选互动卡，不计陪伴、发现或徽章进度，不保存或上传；收起或离开即清空。</p>
+      <div v-if="paperNode" :key="paperRevision" class="paper-page" :data-cat-paper-node="paperNode.id">
+        <p :id="`${id}-paper-step`" class="note" data-cat-paper-step>纸条故事 · 第 {{ paperStep }} / 3 步 · 非互动进度</p>
+        <h4 :id="`${id}-paper-title`">{{ paperNode.title }}</h4>
+        <p :id="`${id}-paper-story`" class="description" data-cat-paper-story>{{ paperNode.story }}</p>
+        <div v-if="paperNode.choices.length" class="actions" role="group" :aria-labelledby="`${id}-paper-title`" :aria-describedby="`${id}-paper-story ${id}-paper-note`">
+          <button v-for="choice in paperNode.choices" :key="choice.id" type="button" :data-cat-paper-choice="choice.id"
+            :disabled="disabled || composing" :onClick="paperHandler('choice', choice.id)">{{ choice.label }}</button>
+        </div>
+        <p v-if="paperNode.outcome" data-cat-paper-ending class="note" role="status" aria-live="polite" aria-atomic="true">{{ paperNode.outcome === 'found' ? '故事收尾：找到纸条了。' : '故事岔路：这次没找到。' }} 仅是纸上结局，不是场景成功或互动完成，也不记录任何进度。</p>
+        <div class="actions">
+          <button v-if="paperNode.outcome" type="button" data-cat-paper-restart :disabled="disabled || composing" :onClick="paperHandler('restart')">从第一张重新找</button>
+          <button type="button" data-cat-paper-stop :disabled="disabled || composing" :onClick="paperHandler('stop')">结束本次纸条寻踪</button>
+        </div>
+      </div>
+      <button v-else type="button" data-cat-paper-start :disabled="disabled || composing" :onClick="paperHandler('start')">翻开第一张纸条</button>
     </details>
     <details class="request-guide clue-game" data-cat-clue-game @toggle="riddleDisclosure">
       <summary>可选小游戏 · 线索猜卡</summary>
@@ -331,6 +393,9 @@ button:disabled { opacity: .6; cursor: default; }
 .actions button { flex: 1 1 160px; }
 .readiness, .explanation, .receipt-relation { margin: 8px 0; color: #d3e0d8; }
 .request-guide { margin: 8px 0; }
+.paper-page { padding: 10px; border-left: 2px solid #ffffff80; background: #ffffff08; border-radius: 6px; }
+.paper-page h4 { margin: 8px 0; font-size: 1em; }
+.paper-page .actions + .actions, .paper-page > .actions:last-child { margin-top: 8px; }
 summary { padding: 8px 0; min-height: 44px; box-sizing: border-box; cursor: pointer; }
 summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .request-guide ol { padding-left: 22px; margin: 8px 0; color: #d3e0d8; }

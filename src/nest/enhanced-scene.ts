@@ -62,11 +62,39 @@ interface Marker {
   phase: number
 }
 
-/** 猫咪状态机的一条行为定义。 */
+/** A deterministic action choice derived from scene time, not retained RNG state. */
 interface CatAction {
   behavior: CatBehavior
   mood: CatMood
   duration: number
+}
+
+const CAT_REACTION_SECONDS = 2.4
+
+const CAT_AUTONOMOUS_ACTIONS: readonly CatAction[] = [
+  { behavior: 'idle', mood: 'calm', duration: 4.5 },
+  { behavior: 'lookAround', mood: 'curious', duration: 3.2 },
+  { behavior: 'groom', mood: 'calm', duration: 3.6 },
+  { behavior: 'stretch', mood: 'playful', duration: 2.4 },
+  { behavior: 'play', mood: 'playful', duration: 3 },
+  { behavior: 'idle', mood: 'calm', duration: 6 },
+]
+
+function nextCatAction(time: number): CatAction {
+  const phase = Math.floor(Math.max(0, Number.isFinite(time) ? time : 0) / 4)
+  return CAT_AUTONOMOUS_ACTIONS[phase % CAT_AUTONOMOUS_ACTIONS.length]!
+}
+
+function catPhase(time: number, period: number): number {
+  return ((time % period) + period) % period
+}
+
+/** Closed, smooth attack/hold/release. All accents are derived from this sample. */
+function catAccent(phase: number, start: number, attack: number, hold: number, release: number): number {
+  const age = phase - start
+  if (age <= 0 || age >= attack + hold + release) return 0
+  const value = Math.min(1, age / attack, (attack + hold + release - age) / release)
+  return value * value * (3 - 2 * value)
 }
 
 type CatInteractionMood = 'calm' | 'curious' | 'affectionate' | 'playful'
@@ -89,17 +117,6 @@ const DEFAULT_CONFIG: EnhancedSceneConfig = {
   interactionMarkers: true,
   debug: false,
 }
-
-/** 猫的行为池，idle 权重最高以便多数时间保持自然待机。 */
-const CAT_ACTIONS: CatAction[] = [
-  { behavior: 'idle', mood: 'calm', duration: 4.5 },
-  { behavior: 'idle', mood: 'calm', duration: 6 },
-  { behavior: 'lookAround', mood: 'curious', duration: 3.2 },
-  { behavior: 'groom', mood: 'calm', duration: 3.6 },
-  { behavior: 'stretch', mood: 'playful', duration: 2.4 },
-  { behavior: 'sleep', mood: 'sleepy', duration: 7 },
-  { behavior: 'play', mood: 'playful', duration: 3 },
-]
 
 /**
  * 在 NestScene 之上叠加增强表现层：交互提示、猫咪状态机、尘埃粒子与接触阴影。
@@ -242,12 +259,20 @@ export class EnhancedNestScene {
       this.catTimer = 0
       this.catToyReactionActive = false
     }
-    if (furniture === 'wand' || furniture === 'yarn') this.catToyReactionActive = true
-    if (interactionMood && interactionMood !== 'playful') this.catToyReactionActive = false
-    if (!motion || !this.config.enhancedCatAnimation) this.catReactionRemaining = 0
-    else if (interactionMood || furniture) this.catReactionRemaining = 2.4
-    else this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
     const navigationActive = typeof this.nest.canAnimateCat === 'function' && this.nest.canAnimateCat()
+    const animate = motion && this.config.enhancedCatAnimation && this.presetName !== 'low'
+      && (typeof this.nest.canAnimateCat !== 'function' || navigationActive)
+    if (!animate) {
+      this.catReactionRemaining = 0
+      this.catToyReactionActive = false
+    } else if (interactionMood || furniture) {
+      // Only the reaction owned by the toy should end when the toy stops.
+      this.catToyReactionActive = (furniture === 'wand' || furniture === 'yarn')
+        && (!interactionMood || interactionMood === 'playful')
+      this.catReactionRemaining = CAT_REACTION_SECONDS
+    } else {
+      this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
+    }
     const date = this.nest.getFrameDate?.() ?? new Date()
     this.catRoutine = sampleCatRoutine(date)
     if (this.catNavigation) {
@@ -267,7 +292,7 @@ export class EnhancedNestScene {
     const furnitureMood: CatInteractionMood | null = furniture
       ? furniture === 'yarn' || furniture === 'wand' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
       : null
-    this.updateCat(motion ? dt : 0, interactionMood ?? furnitureMood)
+    this.updateCat(dt, interactionMood ?? furnitureMood, animate)
     if (typeof this.nest.canShowCatExpression === 'function') {
       applyCatExpression(this.nest.getRoom(), this.catMood, this.catBehavior, this.elapsed,
         motion && this.presetName !== 'low', {
@@ -552,17 +577,19 @@ export class EnhancedNestScene {
   // ---- 猫咪状态机 -----------------------------------------------------
 
   /** 按状态机切换猫的行为，并用叠加偏移驱动局部骨骼。 */
-  private updateCat(dt: number, pendingMood?: CatInteractionMood | null): void {
+  private updateCat(dt: number, pendingMood?: CatInteractionMood | null, active = true): void {
     // 互动情绪必须无条件消费：增强动画被配置关掉时，主循环写入的 mood 若不清空，
     // 重新开启的瞬间会把陈旧情绪一次性回放出来
     const interactionMood = pendingMood === undefined ? this.nest.consumeCatInteractionMood() : pendingMood
-    if (!this.config.enhancedCatAnimation || this.nest.isReducedMotion() || this.presetName === 'low') {
+    if (!active || !this.config.enhancedCatAnimation || this.nest.isReducedMotion() || this.presetName === 'low') {
       // The base sampler resets owned channels before this overlay runs.
       // Consume the event but never select/replay a random pose in static mode.
       this.catBehavior = 'idle'
       this.catMood = interactionMood ?? 'calm'
       this.catTimer = 0
       this.catBlend = 0
+      this.catReactionRemaining = 0
+      this.catToyReactionActive = false
       return
     }
     const room = this.nest.getRoom()
@@ -593,14 +620,14 @@ export class EnhancedNestScene {
     if (!interactionMood && this.catTimer <= 0) {
       const action = this.catRoutine
         ? { behavior: this.catRoutine.behavior, mood: this.catRoutine.activity === 'play' ? 'playful' as const : 'curious' as const, duration: 3.2 }
-        : CAT_ACTIONS[Math.floor(Math.random() * CAT_ACTIONS.length)]!
+        : nextCatAction(this.elapsed)
       this.catBehavior = action.behavior
       this.catMood = action.mood
       this.catTimer = action.duration
       this.catBlend = 0
     }
     this.catBlend = Math.min(1, this.catBlend + dt)
-    applyCatPose(room, this.catBehavior, this.catBlend, this.elapsed)
+    applyCatPose(room, this.catBehavior, this.catBlend, this.elapsed, this.catNavigationSample)
   }
 }
 
@@ -623,30 +650,51 @@ export function applyCatPose(
   behavior: CatBehavior,
   blend: number,
   t: number,
+  navigation?: CatNavigationSample,
 ): void {
   const head = room.catHead
+  const time = Number.isFinite(t) ? t : 0
+  blend = Number.isFinite(blend) ? Math.max(0, Math.min(1, blend)) : 0
 
   switch (behavior) {
     case 'groom': {
-      head.rotation.y = Math.sin(t * 2.4) * 0.3 * blend
+      const phase = catPhase(time, 3.6)
+      const lick = catAccent(phase, 0, 0.45, 0.27, 0.45)
+        + catAccent(phase, 1.6, 0.38, 0.18, 0.42)
+      head.rotation.y = Math.sin(catPhase(time, Math.PI * 2 / 1.7) * 1.7) * 0.12 * blend
       head.rotation.x = 0
+      head.position.y += lick * 0.012 * blend
+      room.catPaw.rotation.x += -lick * 0.18 * blend
       room.catEars.forEach((ear, index) => {
-        ear.rotation.x = -0.18 * blend * (index === 0 ? 1 : 0.6)
+        ear.rotation.x = -lick * blend * (index === 0 ? 0.18 : 0.1)
       })
       break
     }
     case 'stretch': {
-      const arc = Math.sin(Math.min(1, blend) * Math.PI)
+      const progress = Math.min(1, blend)
+      const arc = Math.sin(progress * Math.PI)
+      const reach = catAccent(progress, 0, 0.3, 0.2, 0.5)
       room.cat.scale.y += arc * 0.1
       head.position.y += arc * 0.06
       head.rotation.y = 0
       head.rotation.x = 0
-      room.catEars.forEach((ear) => { ear.rotation.x = 0 })
+      // A forepaw reaches, then relaxes; the rig sampler resets this channel each frame.
+      room.catPaw.rotation.x += -0.22 * reach
+      room.catEars.forEach((ear, index) => {
+        ear.rotation.x = (index === 0 ? -1 : 1) * arc * 0.035
+      })
       break
     }
     case 'lookAround': {
-      head.rotation.y = Math.sin(t * 1.1) * 0.45 * blend
-      head.rotation.x = Math.sin(t * 0.7) * 0.1 * blend
+      // Keep navigation's pitched window gaze and reclined head unchanged.
+      if (navigation?.pose !== 'window-look' && navigation?.pose !== 'lie') {
+        // Unequal left/right glances each dwell, return to center, then rest.
+        const phase = catPhase(time, 7.2)
+        const glance = catAccent(phase, 0, 0.7, 0.8, 0.9)
+          - catAccent(phase, 3.5, 0.6, 0.5, 0.85) * 0.75
+        head.rotation.y = glance * 0.45 * blend
+        head.rotation.x = catAccent(phase, 0.2, 0.65, 0.5, 0.8) * 0.045 * blend
+      }
       room.catEars.forEach((ear) => { ear.rotation.x = 0 })
       break
     }
@@ -660,9 +708,12 @@ export function applyCatPose(
       break
     }
     case 'play': {
-      room.catPaw.rotation.x += -Math.sin(t * 6) * 0.45 * blend
-      // The cartoon tail pivots on the floor; swing horizontally rather than through the cushion.
-      room.catTail.rotation.y += Math.sin(t * 5) * 0.22 * blend
+      const phase = catPhase(time, 2.4)
+      const bat = catAccent(phase, 0, 0.18, 0.04, 0.28)
+        + catAccent(phase, 0.62, 0.12, 0.03, 0.24) * 0.7
+      room.catPaw.rotation.x += -bat * 0.5 * blend
+      // A late tail response follows the double bat, then both limbs rest.
+      room.catTail.rotation.y += catAccent(phase, 0.18, 0.3, 0.2, 0.7) * 0.16 * blend
       head.rotation.y = 0
       head.rotation.x = 0
       room.catEars.forEach((ear) => { ear.rotation.x = 0 })

@@ -31,17 +31,17 @@ test('editor has exactly three fixed allowlisted layouts for the existing three 
   assert.throws(() => { editor.FURNITURE_LAYOUTS[0].id = 'evil' }, TypeError)
 })
 
-test('compact stays an arched composition and original remains the exact reset option', () => {
+test('compact raises the center shelf above low side keepsakes and original remains the exact reset option', () => {
   assert.deepEqual(editor.sampleFurnitureLayout('original').map(pose => pose.position), [
     [-3.945, 2.48, -1.72], [-3.945, 2.48, -0.87], [-3.945, 2.48, 0.03],
   ])
   assert.deepEqual(editor.sampleFurnitureLayout('compact').map(pose => pose.position), [
-    [-3.945, 2.43, -0.15], [-3.945, 2.54, -0.85], [-3.945, 2.42, -1.55],
+    [-3.945, 2.4, -0.15], [-3.945, 2.59, -0.85], [-3.945, 2.4, -1.55],
   ])
   const [sprig, shelf, banner] = editor.sampleFurnitureLayout('compact')
   assert.ok(banner.position[2] < shelf.position[2] && shelf.position[2] < sprig.position[2], 'side keepsakes trade places, not just shrink gaps')
-  assert.ok(shelf.position[1] > Math.max(sprig.position[1], banner.position[1]) + .1, 'shelf forms the top of the arch')
-  assert.match(editor.FURNITURE_LAYOUTS.find(layout => layout.id === 'compact').description, /弧拱/)
+  assert.ok(shelf.position[1] > Math.max(sprig.position[1], banner.position[1]) + .18, 'shelf forms the high center of the triangle')
+  assert.match(editor.FURNITURE_LAYOUTS.find(layout => layout.id === 'compact').description, /中央抬高.*三角层次/)
 })
 
 test('airy forms a valley of three distinct silhouettes instead of shrinking the original row', () => {
@@ -61,6 +61,30 @@ test('airy forms a valley of three distinct silhouettes instead of shrinking the
       const gap = Math.max(boxes[b].min.z - boxes[a].max.z, boxes[a].min.z - boxes[b].max.z)
       assert.ok(gap > 0.35, 'room-unit spacing leaves a genuine open valley with clear silhouettes')
     }
+  } finally { resources.dispose() }
+})
+
+test('compact triangle keeps all actual shapes separate while reversing the open valley hierarchy', () => {
+  const decor = createRoomGrowthDecor(), resources = new TrackedResources()
+  resources.track(decor.group)
+  try {
+    editor.applyFurnitureLayout(decor.items, 'compact')
+    decor.group.updateWorldMatrix(true, true)
+    const boxes = ids.map(id => new THREE.Box3().setFromObject(decor.items[id]))
+    const centers = boxes.map(box => box.getCenter(new THREE.Vector3()))
+    assert.ok(centers[2].z < centers[1].z && centers[1].z < centers[0].z)
+    assert.ok(centers[1].y > Math.max(centers[0].y, centers[2].y) + 0.1,
+      'the actual shelf silhouette sits above both side keepsakes')
+    for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+      const gap = Math.max(boxes[b].min.z - boxes[a].max.z, boxes[a].min.z - boxes[b].max.z)
+      assert.ok(gap > 0.2, 'compact still leaves clear separation between real shapes')
+    }
+    const width = Math.max(...boxes.map(box => box.max.z)) - Math.min(...boxes.map(box => box.min.z))
+    editor.applyFurnitureLayout(decor.items, 'airy')
+    decor.group.updateWorldMatrix(true, true)
+    const airy = ids.map(id => new THREE.Box3().setFromObject(decor.items[id]))
+    const airyWidth = Math.max(...airy.map(box => box.max.z)) - Math.min(...airy.map(box => box.min.z))
+    assert.ok(width < airyWidth - 0.4, 'compact has a substantially tighter silhouette than airy')
   } finally { resources.dispose() }
 })
 
