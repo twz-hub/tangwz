@@ -377,9 +377,12 @@ test('rendered comparison catalog precedes selection and lists all fixed cards i
   assert.equal(details.type, 'details')
   assert.ok(!details.props.open)
   assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
-  assert.equal(details.children.find(node => node.type === 'summary').text, '三种互动 · 选择前对照')
-  const summary = c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
-  assert.equal(summary.text, '本面板允许请求 3 / 3 种 · 场景已确认：逗猫棒互动。（不代表本次请求完成）')
+  const summary = details.children.find(node => node.type === 'summary')
+  assert.ok(Object.hasOwn(summary.props, 'data-cat-interaction-count-summary'))
+  assert.equal(summary.text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  const receipt = details.children.find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
+  assert.equal(receipt.text, '场景已确认：逗猫棒互动。（不代表本次请求完成）')
+  assert.equal(c.all(details).filter(node => node.text?.includes('本面板允许请求 3 / 3 种')).length, 1)
   assert.ok(c.all().indexOf(details) < c.all().indexOf(c.choices()[0]))
   const entries = c.all(details).filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
@@ -400,13 +403,16 @@ test('comparison receipt relations react to parent receipts before any selection
   t.after(() => c.app.unmount())
   const entries = () => c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   const summary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
+  const receiptSummary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
   const invalid = '<script>untrusted-receipt</script>'
-  assert.equal(summary().text, '本面板允许请求 3 / 3 种 · 暂无场景回执（不代表本次请求完成）')
+  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）')
   for (const [receipt, expected] of [['pet', '场景已确认：摸摸麦麦。'], ['wand', '场景已确认：逗猫棒互动。'],
     ['yarn', '场景已确认：毛线球互动。'], [null, '暂无场景回执'], [invalid, '暂无场景回执'], [{ id: 'pet' }, '暂无场景回执']]) {
     c.props.receipt = receipt
     await vue.nextTick()
-    assert.equal(summary().text, `本面板允许请求 3 / 3 种 · ${expected}（不代表本次请求完成）`)
+    assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+    assert.equal(receiptSummary().text, `${expected}（不代表本次请求完成）`)
     for (const entry of entries()) {
       const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
       assert.equal(relation.text, cards.getCatInteractionReceiptRelation(entry.props['data-cat-interaction-catalog-entry'], receipt))
@@ -418,7 +424,8 @@ test('comparison receipt relations react to parent receipts before any selection
   c.props.receipt = 'pet'
   c.props.disabled = true
   await vue.nextTick()
-  assert.equal(summary().text, '本面板允许请求 0 / 3 种 · 暂无场景回执（不代表本次请求完成）',
+  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 0 / 3 种')
+  assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）',
     'an ineligible panel cannot expose prior receipt in its compact comparison summary')
   for (const entry of entries()) {
     const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
@@ -530,6 +537,10 @@ test('compact candidate summaries and disclosed details react to eligibility and
         c.props.receipt = receipt
         await vue.nextTick()
         const expected = cards.getCatInteractionCatalog(disabled ? null : receipt, { ...eligiblePanel, disabled, composing })
+        const requestableCount = expected.filter(entry => cards.getCatInteractionRequestGuide(entry.id, { ...eligiblePanel, disabled, composing })?.canRequest).length
+        assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary')).text,
+          `三种互动 · 选择前对照 · 本面板允许请求 ${requestableCount} / ${expected.length} 种`,
+          'collapsed summary reflects canonical eligibility, including IME and disabled states')
         for (const [index, details] of disclosures.entries()) {
           const entry = expected[index]
           assert.equal(c.all().find(node => node.props['data-cat-interaction-catalog-details'] === entry.id), details,

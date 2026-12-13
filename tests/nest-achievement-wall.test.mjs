@@ -644,8 +644,10 @@ test('filtered progress summary remains visible in both views, including empty a
           const count = wall.findAll('p').filter(node => Object.hasOwn(node.props, 'data-achievement-visible-count'))
           assert.equal(count.length, 1)
           assert.equal(count[0].props['aria-live'], 'polite')
-          assert.equal(wall.text(count[0]), view === '已获得'
-            ? `当前显示 ${summary.earned} 枚已获得徽章` : `当前显示 ${summary.pending} 条待完成建议`)
+          assert.equal(count[0].props['aria-atomic'], 'true')
+          const categoryName = category === 'all' ? '全部分类' : label
+          const visible = view === '已获得' ? `${summary.earned} 枚已获得徽章` : `${summary.pending} 条待完成建议`
+          assert.equal(wall.text(count[0]), `${categoryName} · 当前显示 ${visible}`)
           assert.equal(wall.findAll('li').length, view === '已获得' ? summary.earned : summary.pending)
           assert.equal(count[0].props.onClick, undefined)
           const exploration = wall.findAll('p').filter(node => node.props['aria-label'] === '探索条件说明')
@@ -690,7 +692,7 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     await vue.nextTick()
     assert.match(summaryText(), /游戏与拍照：共 3 枚，已获得 0 枚，待完成 3 枚/)
     const visibleCount = () => wall.text(wall.findAll('p').find(node => Object.hasOwn(node.props, 'data-achievement-visible-count')))
-    assert.equal(visibleCount(), '当前显示 3 条待完成建议')
+    assert.equal(visibleCount(), '游戏与拍照 · 当前显示 3 条待完成建议')
     state.memoryWon = true
     state.photoCaptured = true
     await vue.nextTick()
@@ -699,7 +701,7 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     await vue.nextTick()
     assert.match(summaryText(), /已获得 3 枚，待完成 0 枚。当前分类徽章已全部获得。分类完成不等于全部徽章完成/)
     assert.equal(wall.findAll('li').length, 0)
-    assert.equal(visibleCount(), '当前显示 0 条待完成建议')
+    assert.equal(visibleCount(), '游戏与拍照 · 当前显示 0 条待完成建议')
     wall.available.value = false
     await vue.nextTick()
     assert.equal(pressed('游戏与拍照'), true)

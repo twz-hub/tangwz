@@ -387,7 +387,9 @@ test('rendered catalog shows all nine visibility effects before preview and reac
     component.update({ selected: current.id })
     await vue.nextTick()
     const catalog = component.find('data-room-festival-catalog')
-    assert.match(textOf(catalog.children[0]), new RegExp(`当前：${current.label}`))
+    const alternatives = ROOM_FESTIVAL_GUIDE.filter(option => option.id !== current.id).map(option => option.label)
+    assert.equal(textOf(catalog.children[0]), `主题目录对照 · 当前：${current.label} · 其他主题：${alternatives.join('、')}`)
+    assert.equal(catalog.props.open, undefined)
     for (const entry of roomFestivalCatalogComparison(current.id)) {
       const row = component.all(catalog).find(value => value.props['data-room-festival-catalog-entry'] === entry.guide.id)
       const effects = component.all(row).find(value => value.props['data-room-festival-catalog-effects'] !== undefined)

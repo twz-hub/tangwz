@@ -11,6 +11,7 @@ const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
 const objectSummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'objects'))
 const activitySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'activities'))
+const categoryLabel = computed(() => selectedCategory.value === 'all' ? '全部分类' : labelForCategory(selectedCategory.value))
 const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
@@ -93,10 +94,10 @@ onBeforeUnmount(() => {
     <p class="local-note" data-achievement-view-boundary>
       {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
     </p>
-    <p class="local-note" aria-live="polite" data-achievement-visible-count>{{ visibleCountLabel }}</p>
+    <p class="local-note" aria-live="polite" aria-atomic="true" data-achievement-visible-count>{{ categoryLabel }} · {{ visibleCountLabel }}</p>
 
     <p class="local-note" aria-live="polite" aria-label="当前分类徽章摘要">
-      {{ selectedCategory === 'all' ? '全部分类' : labelForCategory(selectedCategory) }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
+      {{ categoryLabel }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
     </p>
     <p v-if="categorySummary.explorationSummary" class="local-note" aria-label="探索条件说明">{{ categorySummary.explorationSummary }}</p>
 

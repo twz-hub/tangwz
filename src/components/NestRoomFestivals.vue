@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCatalogComparison, roomFestivalCommitId, roomFestivalComparison, roomFestivalGuide } from '@/nest/room-festival-guide'
 import type { RoomFestival } from '@/nest/room-festivals'
 
@@ -17,7 +17,8 @@ let consumeEscapeKeyup = false
 let disposed = false
 
 const options = ROOM_FESTIVAL_GUIDE
-const catalogComparison = () => roomFestivalCatalogComparison(props.selected, props.disabled)
+const catalog = computed(() => roomFestivalCatalogComparison(props.selected, props.disabled) ?? [])
+const otherThemes = computed(() => catalog.value.filter(entry => !entry.current).map(entry => entry.guide.label).join('、'))
 const preview = () => roomFestivalGuide(previewId.value)
 const displayedGuide = () => roomFestivalGuide(previewId.value ?? props.selected)!
 const comparison = () => roomFestivalComparison(props.selected, previewId.value)
@@ -117,11 +118,11 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
-      <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }}</summary>
+      <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }} · 其他主题：{{ otherThemes }}</summary>
       <p>仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
       <p>主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
       <ul aria-label="现有主题与当前选择对照">
-        <li v-for="entry in catalogComparison()" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
+        <li v-for="entry in catalog" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
           <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>
           <p data-room-festival-catalog-summary>
             {{ roomFestivalGuide(props.selected)?.label }} → {{ entry.guide.label }}：

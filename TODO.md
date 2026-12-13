@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动十八期：原生收起目录标题直接显示 `getCatInteractionRequestGuide(...).canRequest` 派生的可请求种类数；固定场景回执单独列示，仍明确不代表本次请求完成。IME/停用状态由相同资格模型动态反映，可信请求与 session/generation/revision 守卫不变。
+- [x] 节日十六期：折叠目录标题同时显示父级当前主题及当前之外的两项现有候选；来源为既有 `roomFestivalCatalogComparison`，不选择、预览或应用主题，不按日历推荐。
+- [x] 成就十六期：现有 polite 可见列表计数明确带上当前分类，并以 atomic 状态播报；已获得/建议数仍直接对应实际筛选列表，空列表和分类切换不变。
+- [x] 三线及相邻定向回归 132/132，失败/取消/跳过 0；日志 `output/nest-fortieth-performance/focused-initial.log`。最终文档树完整 `npm run check` 退出 0：Node 1112/1112，Worker/Functions/Vue 类型、生产构建、92 项资源引用（49 个文件、缺失/孤儿 0）和 12 条路由及首包性能预算全部通过；本机未设置 `%VITE_API_BASE%` 的既有提示保留。最终日志 `check-final.log`，预算 `measuredAt=2026-12-13T06:33:06.747Z`。推文档前首轮全量通过，独立保存在 `check-before-docs.log`。
+- 性能估算：最终树首包 gzip JS/CSS 67,202/9,041 B，Nest 闭包 JS/CSS 324,956/19,786 B（限额 375,000/20,000 B），Nest 单包 50,423 B，Three 155,078 B。Node gzip 非线上传输/GPU/FPS；无父提交产物基线，不作变化归因。
+- 由协调者直接实现，未启动子代理或额外审查。canonical 模型、三组件 scoped CSS、父级 setter、可信确认和真实完成规则不变；无新进度/schema/存储/网络/scene 资源/路由或预算放宽。Ego 不可用，浏览器/设备验收待办；未部署或操作 Worker/D1/生产/Cloudflare，受保护待办和其他红线未动。
+
 ### 第三十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 成长十七期按 `milestones` 中已体验的阶段数显示本次概览，与去重的体验条件数分开。体验顺序不限，玩耍仍任选一种。
 - [x] 天气十五期在目录收起时也能看到当前插画、不同候选数和其中可预演的数量。无效模式显示未知和零候选，选择后仍需另一次可信点击确认。
