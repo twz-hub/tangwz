@@ -1065,7 +1065,7 @@ function authorName(key: string): string {
                 :aria-pressed="selectedTag === 'all'"
                 @click="selectedTag = 'all'"
               >
-                全部标签
+                全部标签 ({{ allTodoTags.length }})
               </button>
               <button
                 v-for="item in allTodoTags"

@@ -463,6 +463,16 @@ const activeFilterPills = computed(() => {
           </template>
           <template v-else>共 {{ totalCount }} 条</template>
         </span>
+        <button
+          type="button"
+          class="yb-sb-clear"
+          :class="{ 'is-active': sortMode === 'date-asc' }"
+          :aria-pressed="sortMode === 'date-asc'"
+          title="切换年鉴时间线正序/倒序"
+          @click="emit('update:sortMode', sortMode === 'date-asc' ? 'date-desc' : 'date-asc')"
+        >
+          {{ sortMode === 'date-asc' ? '时间线：正序' : '时间线：倒序' }}
+        </button>
         <span class="yb-sb-count" title="当前排序方式">
           排序：{{ searchSummary.sortLabel }}
         </span>

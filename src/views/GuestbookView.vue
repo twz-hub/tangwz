@@ -635,6 +635,9 @@ function timeAgo(ts: number): string {
             aria-label="搜索留言"
             placeholder="搜索留言、昵称或回复…"
           />
+          <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
+            匹配 {{ filteredMessages.length }} / {{ messages.length }} 条
+          </span>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
         <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
