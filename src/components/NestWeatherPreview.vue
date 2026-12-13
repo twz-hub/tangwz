@@ -185,7 +185,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         :aria-pressed="props.selected === option.mode" :data-weather-mode="option.mode"
         @click="selectPreview($event, option.mode)">{{ option.label }}{{ props.selected === option.mode ? '（当前）' : previewMode === option.mode ? '（预演中）' : '' }}</button>
     </div>
-    <p data-weather-current>当前：{{ current()?.label ?? '未知插画模式' }}。{{ current()?.description }}</p>
+    <p data-weather-current role="status" aria-live="polite" aria-atomic="true">当前：{{ current()?.label ?? '未知插画模式' }}。{{ current()?.description }}</p>
     <div v-if="comparison()" role="status" aria-live="polite" aria-atomic="true" data-weather-comparison>
       <p>当前 → 拟议：{{ comparison()!.current.label }} → {{ comparison()!.proposed.label }}</p>
       <p>{{ comparison()!.proposed.description }}</p>

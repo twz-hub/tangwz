@@ -1247,12 +1247,16 @@ test('live companionship status reflects out-of-order care without counting play
     assert.equal(render(visit.getState()), partial)
     accept(completed('wand', 3))
     visit.recordMemoryWin('memory')
-    assert.equal(render(visit.getState(), false), partial)
+    const paused = ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。'
+    assert.equal(render(visit.getState(), false), partial + paused)
     assert.equal(render(visit.getState()), partial)
     assert.deepEqual(unlocked(visit.getState()), [])
     accept(completed('cat', 4))
     const full = visit.getState()
-    assert.equal(render(full), '本次陪伴：安心相伴 · 已体验摸摸麦麦、一起玩、喂食')
+    const completeStatus = '本次陪伴：安心相伴 · 已体验摸摸麦麦、一起玩、喂食'
+    assert.equal(render(full), completeStatus)
+    assert.equal(render(full, false), completeStatus + paused)
+    assert.equal(render(full), completeStatus)
     assert.equal(render({ ...full, care: ['cat', 'cat'] }), initial)
     assert.equal(visit.getState(), full)
     visit.dispose()

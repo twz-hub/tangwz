@@ -89,6 +89,33 @@ function panel(t, initial = {}) {
   }
 }
 const flush = () => vue.nextTick()
+
+test('current illustration has an atomic live status owned only by parent selection', async t => {
+  const component = panel(t)
+  const status = () => component.find('data-weather-current')
+  for (const { mode, label, description } of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+    component.update({ selected: mode })
+    await flush()
+    assert.equal(status().props.role, 'status')
+    assert.equal(status().props['aria-live'], 'polite')
+    assert.equal(status().props['aria-atomic'], 'true')
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`)
+    const candidate = weather.OFFLINE_WEATHER_PREVIEW_GUIDE.find(option => option.mode !== mode)
+    component.preview(candidate.mode)
+    await flush()
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`)
+    component.apply()
+    await flush()
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`, 'a request cannot announce the candidate as applied')
+  }
+  component.update({ selected: 'invalid' })
+  await flush()
+  assert.equal(component.text(status()).trim(), '当前：未知插画模式。')
+  component.update({ selected: 'rain', visible: false })
+  assert.equal(status(), undefined)
+  component.update({ visible: true })
+  assert.match(component.text(status()), /当前：细雨/)
+})
 function key(key, extra = {}) {
   return { key, type: 'keydown', keyCode: 0, isComposing: false, stopped: false, prevented: false,
     stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...extra }

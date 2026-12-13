@@ -449,6 +449,16 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
     const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
+    const items = planner.decorationLayoutPlan(state, props.selectedLayout).items
+    for (const item of items) {
+      const button = allNodes().find(value => value.props['data-decoration-plan-toggle'] === item.id)
+      const action = item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁'
+      const label = `${action}「${item.title}」`
+      assert.equal(nodeText(button), label)
+      assert.equal(button.props['aria-label'], `${label}，${item.unlocked ? item.selected ? '已摆放' : '已解锁' : '尚未解锁'}`)
+      assert.equal(button.props.disabled, props.disabled || !item.unlocked)
+      assert.equal(button.props['aria-pressed'], item.selected)
+    }
     const catalogSummary = catalogNode().children[0]
     assert.deepEqual(allNodes().filter(value => 'data-decoration-layout-catalog-summary' in value.props), [catalogSummary])
     assert.equal(nodeText(catalogNode()).match(/采用条件满足 \d+\/\d+ 个候选/g)?.length, 1, 'no duplicate count after expansion')

@@ -222,8 +222,8 @@ function guardKeyboard(event: KeyboardEvent): void {
         <span><strong>{{ item.title }}</strong><small>{{ item.unlocked ? item.selected ? '已摆放' : '已解锁' : '未解锁' }}</small></span>
         <small class="placement">{{ item.placementLabel }}</small>
         <button type="button" :data-decoration-plan-toggle="item.id" :disabled="disabled || !item.unlocked"
-          :aria-pressed="item.selected" :aria-label="`${item.title}，${item.unlocked ? item.selected ? '已摆放，点击收起' : '已解锁，点击摆放' : '尚未解锁'}`"
-          @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}</button>
+          :aria-pressed="item.selected" :aria-label="`${item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁'}「${item.title}」，${item.unlocked ? item.selected ? '已摆放' : '已解锁' : '尚未解锁'}`"
+          @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}「{{ item.title }}」</button>
       </li>
     </ul>
     <p v-if="!preview && !plan.items.some(item => item.unlocked)" class="guidance">{{ plan.guidance }}</p>
