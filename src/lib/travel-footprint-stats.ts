@@ -1844,3 +1844,637 @@ export function computeFootprintConsistencyIndex(
     seasonalCoverageCount,
   }
 }
+
+
+// --- Consolidated from travel-footprint-v5.ts, v6.ts, v7.ts ---
+
+export type ExplorationTier = '初探旅途' | '渐入佳境' | '山河漫游' | '万里同行'
+
+export interface BusiestMonthMetric {
+  month: string
+  count: number
+}
+
+export interface TravelPaceMetrics {
+  avgTripDays: number
+  avgGapDays: number | null
+  longestMonthlyStreak: number
+  busiestMonth: BusiestMonthMetric | null
+}
+
+export interface MemoryDensityMetrics {
+  photoPerPlace: number
+  richMemoryPlaces: number
+  memoryRichnessRate: number
+}
+
+export interface YearOverYearDelta {
+  latestYear: string
+  previousYear: string
+  tripsDelta: number
+  placesDelta: number
+  citiesDelta: number
+  daysDelta: number
+}
+
+export interface TravelFootprintV5Insights {
+  pace: TravelPaceMetrics
+  explorationTier: ExplorationTier
+  memoryDensity: MemoryDensityMetrics
+  yearOverYear: YearOverYearDelta | null
+}
+
+function parseIsoDayMs(dateStr: string): number | null {
+  if (typeof dateStr !== 'string') return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const ms = Date.UTC(y, mo - 1, d)
+  const check = new Date(ms)
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
+    return null
+  }
+  return ms
+}
+
+function extractMonthKey(dateStr: string): string | null {
+  if (typeof dateStr !== 'string') return null
+  const m = /^(\d{4}-\d{2})/.exec(dateStr.trim())
+  return m?.[1] ?? null
+}
+
+function nextMonthKey(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-')
+  const y = Number(yStr)
+  const m = Number(mStr)
+  if (m === 12) return `${y + 1}-01`
+  return `${y}-${String(m + 1).padStart(2, '0')}`
+}
+
+export function resolveExplorationTier(totalCities: number, totalRegions: number): ExplorationTier {
+  const score = totalCities + totalRegions * 2
+  if (score >= 28 || totalCities >= 15) return '万里同行'
+  if (score >= 14 || totalCities >= 8) return '山河漫游'
+  if (score >= 5 || totalCities >= 3) return '渐入佳境'
+  return '初探旅途'
+}
+
+export function buildTravelFootprintV5Insights(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  stats: TravelFootprintStats,
+): TravelFootprintV5Insights {
+  // 1. Travel Pace
+  const tripDurations = trips
+    .map((t) => computeTripDurationDays(t.start_date, t.end_date))
+    .filter((d) => d > 0)
+  const avgTripDays = tripDurations.length > 0
+    ? Math.round((tripDurations.reduce((a, b) => a + b, 0) / tripDurations.length) * 10) / 10
+    : 0
+
+  const datedStarts = trips
+    .map((t) => parseIsoDayMs(t.start_date))
+    .filter((ms): ms is number => ms !== null)
+    .sort((a, b) => a - b)
+
+  let avgGapDays: number | null = null
+  if (datedStarts.length >= 2) {
+    let gapSum = 0
+    for (let i = 1; i < datedStarts.length; i += 1) {
+      gapSum += Math.round((datedStarts[i]! - datedStarts[i - 1]!) / DAY_MS)
+    }
+    avgGapDays = Math.round((gapSum / (datedStarts.length - 1)) * 10) / 10
+  }
+
+  // Monthly activity across trips and places
+  const monthCounts = new Map<string, number>()
+  for (const t of trips) {
+    const mk = extractMonthKey(t.start_date)
+    if (mk) monthCounts.set(mk, (monthCounts.get(mk) ?? 0) + 1)
+  }
+  for (const p of places) {
+    const mk = extractMonthKey(p.visited_on)
+    if (mk) monthCounts.set(mk, (monthCounts.get(mk) ?? 0) + 1)
+  }
+
+  let busiestMonth: BusiestMonthMetric | null = null
+  for (const [month, count] of monthCounts.entries()) {
+    if (!busiestMonth || count > busiestMonth.count || (count === busiestMonth.count && month > busiestMonth.month)) {
+      busiestMonth = { month, count }
+    }
+  }
+
+  const sortedMonths = [...monthCounts.keys()].sort()
+  let longestMonthlyStreak = 0
+  let currentStreak = 0
+  let prevMonth: string | null = null
+  for (const mk of sortedMonths) {
+    if (prevMonth && nextMonthKey(prevMonth) === mk) {
+      currentStreak += 1
+    } else {
+      currentStreak = 1
+    }
+    if (currentStreak > longestMonthlyStreak) {
+      longestMonthlyStreak = currentStreak
+    }
+    prevMonth = mk
+  }
+
+  // 2. Exploration Tier
+  const explorationTier = resolveExplorationTier(stats.totalCities, stats.totalRegions)
+
+  // 3. Memory Density
+  const totalPlaces = places.length
+  const totalPhotos = places.reduce((sum, p) => sum + (Number.isFinite(p.photo_count) ? Math.max(0, p.photo_count) : 0), 0)
+  const photoPerPlace = totalPlaces > 0 ? Math.round((totalPhotos / totalPlaces) * 10) / 10 : 0
+  const richMemoryPlaces = places.filter(
+    (p) => typeof p.note === 'string' && p.note.trim().length > 0 && (p.photo_count ?? 0) > 0,
+  ).length
+  const memoryRichnessRate = totalPlaces > 0 ? Math.round((richMemoryPlaces / totalPlaces) * 100) : 0
+
+  // 4. Year-over-Year Delta
+  let yearOverYear: YearOverYearDelta | null = null
+  if (stats.yearlyTrend.length >= 2) {
+    const sortedYears = [...stats.yearlyTrend].sort((a, b) => a.year.localeCompare(b.year))
+    const latest = sortedYears[sortedYears.length - 1]!
+    const prev = sortedYears[sortedYears.length - 2]!
+    yearOverYear = {
+      latestYear: latest.year,
+      previousYear: prev.year,
+      tripsDelta: latest.tripCount - prev.tripCount,
+      placesDelta: latest.placeCount - prev.placeCount,
+      citiesDelta: latest.cityCount - prev.cityCount,
+      daysDelta: latest.totalDays - prev.totalDays,
+    }
+  }
+
+  return {
+    pace: {
+      avgTripDays,
+      avgGapDays,
+      longestMonthlyStreak,
+      busiestMonth,
+    },
+    explorationTier,
+    memoryDensity: {
+      photoPerPlace,
+      richMemoryPlaces,
+      memoryRichnessRate,
+    },
+    yearOverYear,
+  }
+}
+
+export function formatFootprintV5Summary(insights: TravelFootprintV5Insights): string {
+  const parts: string[] = [`探索段位：${insights.explorationTier}`]
+  if (insights.pace.avgTripDays > 0) {
+    parts.push(`平均每次 ${insights.pace.avgTripDays} 天`)
+  }
+  if (insights.pace.busiestMonth) {
+    parts.push(`最活跃月份 ${insights.pace.busiestMonth.month}（${insights.pace.busiestMonth.count} 次记录）`)
+  }
+  if (insights.memoryDensity.richMemoryPlaces > 0) {
+    parts.push(`图文丰富足迹 ${insights.memoryDensity.richMemoryPlaces} 处（${insights.memoryDensity.memoryRichnessRate}%）`)
+  }
+  return parts.join(' · ')
+}
+
+export interface FootprintBadge {
+  id: string
+  title: string
+  description: string
+  unlocked: boolean
+  progress: number
+  current: number
+  target: number
+}
+
+export interface FavoriteSeasonMetric {
+  season: SeasonKey
+  label: string
+  count: number
+}
+
+export interface SeasonalCadenceSummary {
+  favoriteSeason: FavoriteSeasonMetric | null
+  activeSeasonsCount: number
+  activeMonthsCount: number
+  currentMonthlyStreak: number
+}
+
+export interface CompanionSynergySummary {
+  sharedCitiesCount: number
+  sharedCities: string[]
+  tangwzUniqueCities: number
+  lixqUniqueCities: number
+  synergyRate: number
+}
+
+export interface TravelFootprintV6Insights {
+  badges: FootprintBadge[]
+  unlockedBadgeCount: number
+  cadence: SeasonalCadenceSummary
+  synergy: CompanionSynergySummary
+}
+
+const SEASON_LABELS: Record<SeasonKey, string> = {
+  spring: '春季',
+  summer: '夏季',
+  autumn: '秋季',
+  winter: '冬季',
+}
+
+function resolveSeasonFromMonth(monthNum: number): SeasonKey {
+  if (monthNum >= 3 && monthNum <= 5) return 'spring'
+  if (monthNum >= 6 && monthNum <= 8) return 'summer'
+  if (monthNum >= 9 && monthNum <= 11) return 'autumn'
+  return 'winter'
+}
+
+function normalizeCity(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function buildBadge(
+  id: string,
+  title: string,
+  description: string,
+  current: number,
+  target: number,
+): FootprintBadge {
+  const safeCurrent = Math.max(0, current)
+  const safeTarget = Math.max(1, target)
+  const unlocked = safeCurrent >= safeTarget
+  const progress = Math.min(100, Math.round((safeCurrent / safeTarget) * 100))
+  return {
+    id,
+    title,
+    description,
+    unlocked,
+    progress,
+    current: safeCurrent,
+    target: safeTarget,
+  }
+}
+
+export function buildTravelFootprintV6Insights(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  stats: TravelFootprintStats,
+): TravelFootprintV6Insights {
+  // 1. Seasonal & monthly cadence
+  const seasonCounts = new Map<SeasonKey, number>([
+    ['spring', 0],
+    ['summer', 0],
+    ['autumn', 0],
+    ['winter', 0],
+  ])
+  const monthSet = new Set<string>()
+
+  const recordDate = (dateStr: string) => {
+    const mk = extractMonthKey(dateStr)
+    if (!mk) return
+    monthSet.add(mk)
+    const monthNum = Number(mk.slice(5, 7))
+    if (Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      const season = resolveSeasonFromMonth(monthNum)
+      seasonCounts.set(season, (seasonCounts.get(season) ?? 0) + 1)
+    }
+  }
+
+  for (const t of trips) recordDate(t.start_date)
+  for (const p of places) recordDate(p.visited_on)
+
+  let favoriteSeason: FavoriteSeasonMetric | null = null
+  let activeSeasonsCount = 0
+  for (const [season, count] of seasonCounts.entries()) {
+    if (count > 0) {
+      activeSeasonsCount += 1
+      if (!favoriteSeason || count > favoriteSeason.count) {
+        favoriteSeason = {
+          season,
+          label: SEASON_LABELS[season],
+          count,
+        }
+      }
+    }
+  }
+
+  const sortedMonths = [...monthSet].sort()
+  let currentMonthlyStreak = 0
+  if (sortedMonths.length > 0) {
+    currentMonthlyStreak = 1
+    for (let i = sortedMonths.length - 1; i > 0; i -= 1) {
+      if (nextMonthKey(sortedMonths[i - 1]!) === sortedMonths[i]) {
+        currentMonthlyStreak += 1
+      } else {
+        break
+      }
+    }
+  }
+
+  // 2. Companion city co-occurrence & synergy
+  const tangwzCities = new Set<string>()
+  const lixqCities = new Set<string>()
+  const allCities = new Set<string>()
+
+  const recordCity = (author: string | undefined, rawCity: string | null | undefined) => {
+    const city = normalizeCity(rawCity)
+    if (!city) return
+    allCities.add(city)
+    if (author === 'tangwz') tangwzCities.add(city)
+    else if (author === 'lixq') lixqCities.add(city)
+  }
+
+  for (const t of trips) recordCity(t.author, t.destination)
+  for (const p of places) recordCity(p.author, p.city)
+
+  const sharedCities: string[] = []
+  for (const city of allCities) {
+    if (tangwzCities.has(city) && lixqCities.has(city)) {
+      sharedCities.push(city)
+    }
+  }
+  sharedCities.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+
+  const tangwzUniqueCities = [...tangwzCities].filter((c) => !lixqCities.has(c)).length
+  const lixqUniqueCities = [...lixqCities].filter((c) => !tangwzCities.has(c)).length
+  const synergyRate = allCities.size > 0
+    ? Math.round((sharedCities.length / allCities.size) * 100)
+    : 0
+
+  // 3. Milestone badges
+  const richMemories = places.filter(
+    (p) => typeof p.note === 'string' && p.note.trim().length > 0 && (p.photo_count ?? 0) > 0,
+  ).length
+
+  const badges: FootprintBadge[] = [
+    buildBadge('first-trip', '初次启程', '完成第 1 次旅行记录', stats.totalTrips, 1),
+    buildBadge('ten-cities', '十城漫游', '点亮 10 座不同城市', stats.totalCities, 10),
+    buildBadge('all-seasons', '四季足迹', '在春夏秋冬四个季节均有足迹', activeSeasonsCount, 4),
+    buildBadge('shared-cities', '双人共鸣', '两人共同打卡至少 3 座城市', sharedCities.length, 3),
+    buildBadge('memory-keeper', '图文记忆官', '记录 5 处图文并茂的足迹', richMemories, 5),
+    buildBadge('hundred-days', '百日同行', '累计旅行天数达到 100 天', stats.totalTripDays, 100),
+  ]
+
+  const unlockedBadgeCount = badges.filter((b) => b.unlocked).length
+
+  return {
+    badges,
+    unlockedBadgeCount,
+    cadence: {
+      favoriteSeason,
+      activeSeasonsCount,
+      activeMonthsCount: sortedMonths.length,
+      currentMonthlyStreak,
+    },
+    synergy: {
+      sharedCitiesCount: sharedCities.length,
+      sharedCities,
+      tangwzUniqueCities,
+      lixqUniqueCities,
+      synergyRate,
+    },
+  }
+}
+
+export function formatFootprintV6Digest(
+  insights: TravelFootprintV6Insights,
+): string {
+  const parts: string[] = [
+    `徽章解锁：${insights.unlockedBadgeCount}/${insights.badges.length}`,
+  ]
+  if (insights.cadence.favoriteSeason) {
+    parts.push(
+      `偏爱季节：${insights.cadence.favoriteSeason.label}（${insights.cadence.favoriteSeason.count} 次）`,
+    )
+  }
+  if (insights.synergy.sharedCitiesCount > 0) {
+    parts.push(
+      `共同城市：${insights.synergy.sharedCitiesCount} 座（共鸣度 ${insights.synergy.synergyRate}%）`,
+    )
+  }
+  return parts.join(' · ')
+}
+
+export interface MonthlyHeatCell {
+  month: number
+  label: string
+  tripCount: number
+  placeCount: number
+  total: number
+  intensity: 0 | 1 | 2 | 3
+}
+
+export interface PeakMonthMetric {
+  month: number
+  label: string
+  total: number
+}
+
+export interface RevisitedCityMetric {
+  city: string
+  count: number
+  tripCount: number
+  placeCount: number
+}
+
+export interface RevisitDensitySummary {
+  revisitedCities: RevisitedCityMetric[]
+  revisitedCitiesCount: number
+  revisitRate: number
+  topRevisitedCity: { city: string; count: number } | null
+  avgFootprintsPerCity: number
+}
+
+export interface ExecutionReadinessSummary {
+  completionRate: number
+  planningTripsCount: number
+  journalLinkedCount: number
+  journalLinkedRate: number
+}
+
+export interface TravelFootprintV7Insights {
+  monthlyDistribution: MonthlyHeatCell[]
+  peakMonth: PeakMonthMetric | null
+  revisitDensity: RevisitDensitySummary
+  execution: ExecutionReadinessSummary
+}
+
+function extractMonthNumber(dateStr: string): number | null {
+  if (typeof dateStr !== 'string') return null
+  const m = /^\d{4}-(\d{2})/.exec(dateStr.trim())
+  if (!m?.[1]) return null
+  const num = Number(m[1])
+  return Number.isFinite(num) && num >= 1 && num <= 12 ? num : null
+}
+
+export function buildTravelFootprintV7Insights(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  stats: TravelFootprintStats,
+): TravelFootprintV7Insights {
+  // 1. 12-month distribution & peak month
+  const monthTrips = new Array<number>(12).fill(0)
+  const monthPlaces = new Array<number>(12).fill(0)
+
+  for (const t of trips) {
+    const m = extractMonthNumber(t.start_date)
+    if (m !== null) monthTrips[m - 1] += 1
+  }
+  for (const p of places) {
+    const m = extractMonthNumber(p.visited_on)
+    if (m !== null) monthPlaces[m - 1] += 1
+  }
+
+  let maxMonthTotal = 0
+  for (let i = 0; i < 12; i += 1) {
+    const total = monthTrips[i]! + monthPlaces[i]!
+    if (total > maxMonthTotal) maxMonthTotal = total
+  }
+
+  let peakMonth: PeakMonthMetric | null = null
+  const monthlyDistribution: MonthlyHeatCell[] = []
+
+  for (let i = 0; i < 12; i += 1) {
+    const month = i + 1
+    const label = `${month}月`
+    const tripCount = monthTrips[i]!
+    const placeCount = monthPlaces[i]!
+    const total = tripCount + placeCount
+
+    let intensity: 0 | 1 | 2 | 3 = 0
+    if (total > 0 && maxMonthTotal > 0) {
+      const ratio = total / maxMonthTotal
+      if (ratio >= 0.75) intensity = 3
+      else if (ratio >= 0.4) intensity = 2
+      else intensity = 1
+    }
+
+    monthlyDistribution.push({
+      month,
+      label,
+      tripCount,
+      placeCount,
+      total,
+      intensity,
+    })
+
+    if (total > 0 && (!peakMonth || total > peakMonth.total)) {
+      peakMonth = { month, label, total }
+    }
+  }
+
+  // 2. Revisit & route density
+  const cityMap = new Map<string, { tripCount: number; placeCount: number }>()
+
+  const ensureCity = (raw: string | null | undefined) => {
+    const city = normalizeCity(raw)
+    if (!city) return null
+    let entry = cityMap.get(city)
+    if (!entry) {
+      entry = { tripCount: 0, placeCount: 0 }
+      cityMap.set(city, entry)
+    }
+    return entry
+  }
+
+  for (const t of trips) {
+    const entry = ensureCity(t.destination)
+    if (entry) entry.tripCount += 1
+  }
+  for (const p of places) {
+    const entry = ensureCity(p.city)
+    if (entry) entry.placeCount += 1
+  }
+
+  const revisitedCities: RevisitedCityMetric[] = []
+  let totalCityFootprints = 0
+
+  for (const [city, counts] of cityMap.entries()) {
+    const count = counts.tripCount + counts.placeCount
+    totalCityFootprints += count
+    if (count >= 2) {
+      revisitedCities.push({
+        city,
+        count,
+        tripCount: counts.tripCount,
+        placeCount: counts.placeCount,
+      })
+    }
+  }
+
+  revisitedCities.sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count
+    return a.city.localeCompare(b.city, 'zh-CN')
+  })
+
+  const uniqueCitiesCount = cityMap.size
+  const revisitedCitiesCount = revisitedCities.length
+  const revisitRate =
+    uniqueCitiesCount > 0
+      ? Math.round((revisitedCitiesCount / uniqueCitiesCount) * 100)
+      : 0
+  const topRevisitedCity = revisitedCities[0]
+    ? { city: revisitedCities[0].city, count: revisitedCities[0].count }
+    : null
+  const avgFootprintsPerCity =
+    uniqueCitiesCount > 0
+      ? Math.round((totalCityFootprints / uniqueCitiesCount) * 10) / 10
+      : 0
+
+  // 3. Execution & journal readiness
+  const totalTrips = trips.length
+  const completedCount = trips.filter((t) => t.status === 'completed').length
+  const planningTripsCount = Math.max(0, totalTrips - completedCount)
+  const completionRate =
+    stats.totalTrips > 0
+      ? Math.round((stats.completedTrips / stats.totalTrips) * 100)
+      : totalTrips > 0
+        ? Math.round((completedCount / totalTrips) * 100)
+        : 0
+
+  const journalLinkedCount = trips.filter(
+    (t) => t.journal_id !== null && t.journal_id !== undefined,
+  ).length
+  const journalLinkedRate =
+    totalTrips > 0 ? Math.round((journalLinkedCount / totalTrips) * 100) : 0
+
+  return {
+    monthlyDistribution,
+    peakMonth,
+    revisitDensity: {
+      revisitedCities,
+      revisitedCitiesCount,
+      revisitRate,
+      topRevisitedCity,
+      avgFootprintsPerCity,
+    },
+    execution: {
+      completionRate,
+      planningTripsCount,
+      journalLinkedCount,
+      journalLinkedRate,
+    },
+  }
+}
+
+export function formatFootprintV7Digest(
+  insights: TravelFootprintV7Insights,
+): string {
+  const parts: string[] = []
+  if (insights.peakMonth) {
+    parts.push(
+      `高频月份：${insights.peakMonth.label}（${insights.peakMonth.total} 次）`,
+    )
+  }
+  parts.push(
+    `重访率：${insights.revisitDensity.revisitRate}%（${insights.revisitDensity.revisitedCitiesCount} 城）`,
+  )
+  parts.push(`游记关联：${insights.execution.journalLinkedRate}%`)
+  return parts.join(' · ')
+}

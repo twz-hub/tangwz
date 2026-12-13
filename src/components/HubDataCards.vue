@@ -21,14 +21,17 @@ import {
   buildHubTrendMomentum,
   computeCrossCardTrendDelta,
   computeHubMilestones,
+  computeHubQuickActionBadges,
   computeSiteVitalityIndex,
   countHubThresholdSummary,
   evaluateHubCardHealth,
   evaluateHubCardThresholds,
   evaluateHubDataFreshness,
+  evaluateHubFreshness,
   exportHubDataJson,
   filterAndSortHubCards,
   filterHubCardsByQuickMode,
+  formatAccessibleCardSummary,
   getHubQuickFilterLabel,
   HUB_DEFAULT_CARD_ORDER,
   HUB_LAYOUT_PRESETS,
@@ -48,11 +51,6 @@ import {
   type HubQuickFilterMode,
   type HubViewMode,
 } from '@/lib/hubDataCards'
-import {
-  computeHubQuickActionBadges,
-  evaluateHubFreshness,
-  formatAccessibleCardSummary,
-} from '@/lib/hub-components-v6'
 import { safeStorage } from '@/utils'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
@@ -331,6 +329,9 @@ async function copyPulseJson() {
         </span>
         <span class="hub-health-pill" :data-attention="freshnessOverview.staleCount > 0">
           {{ freshnessOverview.label }}
+        </span>
+        <span v-if="pinnedIds.length > 0" class="hub-health-pill" title="当前已置顶卡片数量">
+          置顶 {{ pinnedIds.length }}
         </span>
         <span
           v-if="thresholdSummary.goalMetCount > 0"

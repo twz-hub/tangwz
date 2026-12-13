@@ -3,21 +3,15 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import type { PlaceSummary, Trip } from '@/lib/couple-travel'
 import {
   buildTravelFootprintStats,
+  buildTravelFootprintV5Insights,
+  buildTravelFootprintV6Insights,
+  buildTravelFootprintV7Insights,
   formatFootprintReportText,
+  formatFootprintV5Summary,
+  formatFootprintV6Digest,
+  formatFootprintV7Digest,
   type FootprintAuthorFilter,
 } from '@/lib/travel-footprint-stats'
-import {
-  buildTravelFootprintV5Insights,
-  formatFootprintV5Summary,
-} from '@/lib/travel-footprint-v5'
-import {
-  buildTravelFootprintV6Insights,
-  formatFootprintV6Digest,
-} from '@/lib/travel-footprint-v6'
-import {
-  buildTravelFootprintV7Insights,
-  formatFootprintV7Digest,
-} from '@/lib/travel-footprint-v7'
 
 const props = withDefaults(
   defineProps<{
@@ -560,7 +554,7 @@ onBeforeUnmount(() => {
         <section class="tfs-panel tfs-v5-panel" aria-label="旅行节奏与记忆密度">
           <div class="tfs-panel-head">
             <h4 class="tfs-panel-title">旅行节奏与记忆密度</h4>
-            <span class="tfs-panel-hint">{{ v5Insights.explorationTier }}</span>
+            <span class="tfs-panel-hint">{{ v5Insights.explorationTier }} · 共 {{ trips.length }} 次行程</span>
           </div>
           <div class="tfs-v5-grid">
             <div class="tfs-v5-item">
