@@ -72,6 +72,17 @@ test('loaded directory makes the current entry, dates, and bounded rank easy to 
   assert.match(h.text(h.all('p').find(item => item.props.class === 'series-scope')), /不代表完整系列/)
 })
 
+test('Unix epoch publication dates remain visible and sort before unknown dates', t => {
+  const h = mount(t, { createdAt: 0, posts: [
+    { slug: 'newer', title: 'Newer', tags: '系列:alpha', created_at: 1000 },
+    { slug: 'unknown', title: 'Unknown', tags: '系列:alpha', created_at: -1 },
+  ] })
+  assert.equal(h.all('time').length, 2)
+  assert.ok(h.all('time').some(item => item.props.datetime === '1970-01-01T00:00:00.000Z'))
+  assert.match(h.text(h.all('p').find(item => item.props.class === 'series-position')), /第 2 \/ 3 项/)
+  assert.deepEqual(h.all('a', h.all('nav')[0]).map(link => link.props.to.params.slug), ['newer', 'unknown'])
+})
+
 test('empty current titles fall back to the slug without inventing a route', t => {
   const h = mount(t, { title: '', slug: 'current-slug', posts: [] })
   const current = h.all('span').find(item => item.props.class === 'series-current')

@@ -50,7 +50,7 @@ const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.que
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
 const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
 const collectionQuery = restoreFilters && restored.listPath
-  ? router.resolve(restored.listPath).query.collection
+  ? restored.selectedCollection ?? router.resolve(restored.listPath).query.collection
   : route.query.collection
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
 // Local-only drilldown deliberately never occupies query keys or the browse
@@ -125,8 +125,8 @@ const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/Blog
 const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
   search.value,
   filteredPosts.value.length > 0,
-  allTags.value,
-  collectionGroups.value,
+  savedOnly.value ? savedTags.value : allTags.value,
+  savedOnly.value ? savedCollections.value : collectionGroups.value,
 ))
 
 function plainSearchKey(event: KeyboardEvent): boolean {
@@ -356,6 +356,14 @@ function clearSearch(): void {
   searchInput.value?.focus()
 }
 
+function clearResultFilters(): void {
+  activeTag.value = ''
+  selectedCollection.value = ''
+  clearArchiveFilter()
+  // The clear button disappears; keep focus on a stable search control.
+  clearSearch()
+}
+
 function closeMobileFilters(restoreFocus = false): void {
   cancelHistoryFocus()
   filtersOpen.value = false
@@ -436,6 +444,7 @@ onBeforeRouteLeave((to, from) => {
       hasMore: hasMore.value,
       search: search.value,
       activeTag: activeTag.value,
+      selectedCollection: selectedCollection.value,
       filtersOpen: filtersOpen.value,
       loadMoreError: loadMoreError.value,
     })
@@ -517,9 +526,9 @@ async function clearUnavailableBookmarks(): Promise<void> {
 }
 
 /** 展开后的标签计数 */
-const allTags = computed(() => {
+function countTags(source: PostSummary[]) {
   const counts = new Map<string, number>()
-  for (const post of posts.value) {
+  for (const post of source) {
     for (const name of new Set(post.tags.split(',').map((tag) => tag.trim()))) {
       if (!name) continue
       counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -527,8 +536,13 @@ const allTags = computed(() => {
   }
   return Array.from(counts, ([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
-})
+}
 
+const allTags = computed(() => countTags(posts.value))
+// Suggestions retain the saved-only filter, while sidebar counts cover all loaded posts.
+const savedPosts = computed(() => posts.value.filter(post => savedSlugs.value.has(post.slug)))
+const savedTags = computed(() => countTags(savedPosts.value))
+const savedCollections = computed(() => extractBlogCollections(savedPosts.value))
 const collectionGroups = computed(() => extractBlogCollections(posts.value))
 const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
 const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
@@ -542,20 +556,22 @@ const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[];
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
-  const keyword = search.value.trim().toLowerCase()
+  const keyword = search.value.trim().normalize('NFKC').toLowerCase()
+  // Do not let malformed UTF-16 queries match malformed summary text.
+  if (/[\ud800-\udfff]/u.test(keyword)) return []
   const tag = activeTag.value
   const collection = selectedCollection.value
   const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
-  let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  let source = savedOnly.value ? savedPosts.value : posts.value
   const matchDate = matchArchive
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
-    const author = authorName(post.author).toLowerCase()
+    const author = authorName(post.author).normalize('NFKC').toLowerCase()
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
       const tags = post.tags.split(',').map((item) => item.trim())
-      entry = { tags, fields: [post.title.toLowerCase(), post.summary.toLowerCase(), ...tags.map(item => item.toLowerCase()), author], author }
+      entry = { tags, fields: [post.title, post.summary, ...tags].map(field => field.normalize('NFKC').toLowerCase()).concat(author), author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
@@ -587,8 +603,13 @@ function selectCollection(tag: string): void {
 }
 
 function selectSearchSuggestion(suggestion: { kind: 'tag' | 'collection'; value: string }): void {
-  if (suggestion.kind === 'collection') selectCollection(suggestion.value)
-  else toggleTag(suggestion.value)
+  // Reselecting the same tag or collection won't trigger the filter watcher.
+  clearArchiveFilter()
+  activeTag.value = suggestion.kind === 'tag' ? suggestion.value : ''
+  selectedCollection.value = suggestion.kind === 'collection' ? suggestion.value : ''
+  if (mobileLayout.value) { finishMobileFilterSelection(); return }
+  // The selected suggestion disappears with the empty state; retain keyboard focus.
+  void nextTick(() => { if (!disposed) searchInput.value?.focus() })
 }
 
 function returnToCollectionIndex(): void {
@@ -856,7 +877,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   v-if="activeTag || search || selectedCollection || archiveFiltering"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''; selectedCollection = ''; clearArchiveFilter()"
+                  @click="clearResultFilters"
                 >
                   清除筛选
                 </button>

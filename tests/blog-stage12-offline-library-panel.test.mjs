@@ -25,7 +25,7 @@ test('library is loaded only after explicit user activation and storage is not t
       BLOG_OFFLINE_STORAGE_COUNT: 10, BLOG_OFFLINE_STORAGE_LIMIT: 4_000_000, BLOG_OFFLINE_STORAGE_TTL: 30 * 86_400_000,
       cleanupExpiredBlogOfflineArticles() { throw new Error('SSR storage access') },
       clearBlogOfflineArticles() { throw new Error('SSR storage access') }, listBlogOfflineArticles() { throw new Error('SSR storage access') },
-      removeBlogOfflineArticle() { throw new Error('SSR storage access') }, retrieveBlogOfflineArticle() { throw new Error('SSR storage access') },
+      removeBlogOfflineArticle() { throw new Error('SSR storage access') }, retrieveBlogOfflineArticleWithInventory() { throw new Error('SSR storage access') },
       saveBlogOfflineArticle() { throw new Error('SSR storage access') },
     }
     throw new Error(`Unexpected eager import: ${id}`)
@@ -55,7 +55,7 @@ function mountLibrary(initial = undefined) {
     removeItem(key) { storageCalls.push('removeItem'); return values.delete(key) },
   }
   const helpers = { ...offline }
-  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
+  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
   const module = { exports: {} }
@@ -97,6 +97,40 @@ function mountLibrary(initial = undefined) {
 }
 const fixtureArticle = (slug, now) => ({ slug, title: `副本 ${slug}`, content_md: `# 正文 ${slug}`, author: 'Tangwz', created_at: now })
 
+test('a copy expiring after refresh updates its status without writing or opening stale HTML', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    assert.equal(h.button('阅读副本').props.disabled, false)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.storageCalls.length = 0
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.match(h.text(), /该副本已过期/)
+    assert.match(h.text(), /当前文章已有本机副本（已过期）/)
+    assert.equal(h.button('阅读副本').props.disabled, true)
+    assert.equal(h.button('下载副本 HTML').props.disabled, true)
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    await h.click('清理过期副本')
+    assert.match(h.text(), /已清理 1 篇/)
+  } finally { h.stop() }
+})
+
+test('a stale download action refreshes a missing copy instead of leaving actionable phantom entries', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.clearBlogOfflineArticles(h.storage)
+    h.storageCalls.length = 0
+    h.click('下载副本 HTML'); await vue.nextTick()
+    assert.match(h.text(), /该副本已被移除/)
+    assert.match(h.text(), /本机阅读库为空/)
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇/)
+    assert.equal(h.button('阅读副本'), undefined)
+    assert.deepEqual(h.storageCalls, ['getItem'])
+  } finally { h.stop() }
+})
+
 test('reader labels and HTML use the same freshly read snapshot after an external update', async () => {
   const h = mountLibrary()
   try {
@@ -117,6 +151,120 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
     assert.equal(h.storageCalls.filter(call => call === 'getItem').length - reads, 1,
       'the accessible title and HTML must share one validated storage read')
     assert.equal(frame.props.sandbox, '')
+
+    const trigger = h.button('阅读副本')
+    trigger.connected = true
+    trigger.isConnected = true
+    await h.click('关闭副本阅读'); await vue.nextTick()
+    assert.equal(trigger.focused, 1, 'the same mounted trigger receives focus when the reader closes explicitly')
+    offline.removeBlogOfflineArticle(h.storage, h.origin, 'saved', h.now)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle('saved', h.now), title: '外部更新' }, h.now)
+    h.storageCalls.length = 0
+    const focusListener = h.listeners.get('focus')
+    focusListener()
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'a refresh while the reader is closed must not reopen it')
+    assert.equal(trigger.focused, 1)
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(h.nodes('iframe')[0].props.title, '本机文章副本：外部更新')
+    await h.click('关闭副本阅读'); await vue.nextTick()
+    assert.equal(trigger.focused, 2, 'the refreshed reader must still return focus to its connected opener')
+  } finally { h.stop() }
+})
+
+test('a queued close cannot discard a newly opened reader focus-return trigger', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const trigger = h.button('阅读副本')
+    trigger.isConnected = true
+    const pendingClose = h.click('关闭副本阅读')
+    const pendingOpen = h.click('阅读副本')
+    await Promise.all([pendingClose, pendingOpen]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(trigger.focused, 0, 'old close must not move focus outside the new reader')
+    await h.click('关闭副本阅读')
+    assert.equal(trigger.focused, 1, 'new reader retains its own return trigger')
+  } finally { h.stop() }
+})
+
+test('an external storage close cannot steal focus or clear the trigger of a newly opened reader', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const trigger = h.button('阅读副本')
+    trigger.isConnected = true
+    const pending = h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    const reopening = h.click('阅读副本')
+    await Promise.all([pending, reopening]); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    assert.equal(trigger.focused, 0)
+    await h.click('关闭副本阅读')
+    assert.equal(trigger.focused, 1)
+  } finally { h.stop() }
+})
+
+test('external storage updates close the reader and restore focus to its still-connected opener', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 1)
+    await h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.equal(h.button('刷新本机列表').focused, 1, 'the removed trigger falls back to the stable refresh control')
+  } finally { h.stop() }
+})
+
+test('removing from a stale list preserves a renewed copy and lets the reader review it first', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.clock = h.now + 1
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('current', h.now), h.now + 1)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /副本已更新/)
+    assert.match(h.text(), /副本 current/)
+    assert.ok(h.button('移除副本'))
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem', 'setItem'])
+    assert.match(h.text(), /已移除本机副本/)
+    assert.equal(h.button('移除副本'), undefined)
+  } finally { h.stop() }
+})
+
+test('a same-millisecond replacement with only a body change survives stale removal', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.saveBlogOfflineArticle(h.storage, h.origin, {
+      slug: 'current', title: '当前文章', author: 'author', created_at: h.now, content_md: '# 新正文',
+    }, h.now)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /副本已更新/)
+    assert.match(offline.retrieveBlogOfflineArticle(h.storage, h.origin, 'current', h.now).html, /新正文/)
+  } finally { h.stop() }
+})
+
+test('a copy removed in another tab stays absent without recreating the library key', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.clearBlogOfflineArticles(h.storage)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /已不存在/)
+    assert.match(h.text(), /本机阅读库为空/)
   } finally { h.stop() }
 })
 
@@ -269,6 +417,25 @@ test('refresh and local inventory actions invalidate pending clear before an old
       await staleClick()
       assert.deepEqual(h.storageCalls, [], action)
       assert.equal(h.nodes('li').length, action === '移除副本' ? 0 : 1, action)
+    }
+  } finally { h.stop() }
+})
+
+test('opening a fresh copy or rejecting an expired download invalidates pending destructive confirmation', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    for (const action of ['阅读副本', '下载副本 HTML']) {
+      h.click('清空本机阅读库'); await vue.nextTick()
+      const staleClick = h.button('确认清空全部副本').props.onClick
+      if (action === '下载副本 HTML') h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+      await h.click(action); await vue.nextTick()
+      assert.equal(h.button('清空本机阅读库').props['aria-expanded'], false, action)
+      assert.equal(h.button('确认清空全部副本'), undefined, action)
+      h.storageCalls.length = 0
+      await staleClick()
+      assert.deepEqual(h.storageCalls, [], 'an invalidated clear handler must not access storage')
+      assert.ok(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), 'the copy remains stored')
     }
   } finally { h.stop() }
 })

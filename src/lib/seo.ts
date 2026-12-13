@@ -1,5 +1,5 @@
 import { lixqConfig, tangwzConfig } from '../config.ts'
-import { canonicalUrl, metadataFields, SITE_ORIGIN, type PageMetadata } from './site-metadata.ts'
+import { metadataFields, SITE_ORIGIN, type PageMetadata } from './site-metadata.ts'
 
 const STRUCTURED_DATA_ID = 'site-structured-data'
 const ARTICLE_META_FIELDS = ['author', 'article:author', 'article:published_time', 'article:modified_time', 'keywords']
@@ -53,10 +53,9 @@ function breadcrumbSchema(meta: PageMetadata, canonical: string): SchemaObject |
   }
 }
 
-function structuredData(meta: PageMetadata): SchemaObject | null {
+function structuredData(meta: PageMetadata, url: string): SchemaObject | null {
   if (meta.noindex || meta.status !== 200 || (meta.type === 'article' && !meta.publishedArticle)) return null
 
-  const url = canonicalUrl(meta.path)
   const isArticle = meta.type === 'article'
   const breadcrumb = breadcrumbSchema(meta, url)
   const data: SchemaObject = {
@@ -91,13 +90,6 @@ function serializeStructuredData(value: SchemaObject): string {
     `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
-function structuredDataScripts(): HTMLScriptElement[] {
-  const all = document.head.querySelectorAll?.<HTMLScriptElement>(`script#${STRUCTURED_DATA_ID}`)
-  if (all) return [...all]
-  const existing = document.head.querySelector<HTMLScriptElement>(`script#${STRUCTURED_DATA_ID}[type="application/ld+json"]`)
-  return existing ? [existing] : []
-}
-
 export function applyMetadata(meta: PageMetadata): void {
   document.title = meta.title
   const fields = metadataFields(meta)
@@ -124,10 +116,11 @@ export function applyMetadata(meta: PageMetadata): void {
     canonical.rel = 'canonical'
     document.head.append(canonical)
   }
-  canonical.href = canonicalUrl(meta.path)
+  const url = fields['og:url']
+  canonical.href = url
 
-  const scripts = structuredDataScripts()
-  const schema = structuredData(meta)
+  const scripts = [...document.head.querySelectorAll<HTMLScriptElement>(`script#${STRUCTURED_DATA_ID}`)]
+  const schema = structuredData(meta, url)
   if (!schema) {
     for (const script of scripts) script.remove()
     return

@@ -33,16 +33,17 @@ export interface BlogSeriesNavigationGroup {
 
 function validSlug(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_SLUG_LENGTH
-    && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
+    && value !== '.' && value !== '..' && value.trim() === value && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
 }
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TITLE_LENGTH).trim()
+  return value.replace(/[\t-\r\u0085]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩]/gu, '')
+    .trim().slice(0, MAX_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd()
 }
 
 function safeTimestamp(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
   return Number.isNaN(new Date(value).getTime()) ? null : value
 }
 
@@ -54,7 +55,7 @@ function seriesTags(value: unknown): string[] {
     // BlogPostView recognizes both namespace colon spellings. Validate the
     // canonical series name with the shared collection rules while retaining
     // the original exact tag for membership and collection URLs.
-    if (!/^系列[:：]\S/.test(tag)) continue
+    if (!/^系列[:：]\S/.test(tag) || /[\ud800-\udfff؜‎‏‪-‮⁦-⁩]/u.test(tag)) continue
     const canonical = tag.replace(/^系列：/, '系列:')
     if (parseBlogCollectionTag(canonical) && !seen.has(tag)) seen.add(tag)
   }
@@ -78,7 +79,7 @@ export function deriveBlogSeries(
   const currentCreatedAt = 'created_at' in current ? current.created_at : current.createdAt
   const currentPost = {
     slug: current.slug,
-    title: safeTitle(current.title),
+    title: safeTitle(current.title) || current.slug,
     tags: current.tags,
     createdAt: postDate(currentCreatedAt),
     isCurrent: true,
@@ -93,7 +94,7 @@ export function deriveBlogSeries(
     seenSlugs.add(candidate.slug)
     candidates.push({
       slug: candidate.slug,
-      title: safeTitle(candidate.title),
+      title: safeTitle(candidate.title) || candidate.slug,
       tags: candidate.tags,
       createdAt: postDate(candidate.created_at),
       isCurrent: false,

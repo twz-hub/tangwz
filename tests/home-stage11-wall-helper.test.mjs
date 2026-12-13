@@ -55,6 +55,31 @@ test('control whitespace separates excerpt words instead of inventing joined sea
   assert.equal(find('helloworld').length, 0)
   assert.equal(find('hello world').length, 1)
   assert.equal(find('morning walk').length, 1)
+  const unicodeSpace = buildHomeActivityWall([post('unicode-space', 3, { title: 'hello\u0085world', summary: 'morning\u0085walk' })], [])
+  assert.equal(unicodeSpace[0].title, 'hello world')
+  assert.equal(unicodeSpace[0].text, 'morning walk')
+  assert.equal(filterHomeActivityWall(unicodeSpace, { kind: 'all', author: 'all', query: 'morning walk' }).length, 1)
+})
+
+test('directional formatting controls cannot reorder public activity titles or excerpts', () => {
+  const [item] = buildHomeActivityWall([post('bidi', 1, { title: 'Chapter ‮1', summary: 'visible⁦hidden⁩' })], [])
+  assert.equal(item.title, 'Chapter 1')
+  assert.equal(item.text, 'visiblehidden')
+})
+
+test('malformed surrogate text is removed without damaging supplementary activity characters', () => {
+  const items = buildHomeActivityWall([
+    post('valid', 1, { title: '猫 🐈‍⬛\ud800', summary: '音乐 🎼\udfff' }),
+    post('empty-title', 2, { title: '\ud800' }),
+    post('empty-summary', 3, { summary: '\udfff' }),
+  ], [moment(1, 4, { content: '\ud800' }), moment(2, 5, { content: '散步 🙂\udfff' })])
+  assert.equal(items.find(item => item.key === 'post:valid').title, '猫 🐈‍⬛')
+  assert.equal(items.find(item => item.key === 'post:valid').text, '音乐 🎼')
+  assert.equal(items.some(item => item.key === 'post:empty-title'), false)
+  assert.equal(items.find(item => item.key === 'post:empty-summary').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:2').text, '散步 🙂')
+  assert.ok(items.every(item => !/[\ud800-\udfff]/u.test(item.title + item.text)))
 })
 
 test('retains a published post with an empty summary and displays a truthful fallback', () => {
@@ -62,6 +87,23 @@ test('retains a published post with an empty summary and displays a truthful fal
   assert.equal(items.length, 1)
   assert.equal(items[0].key, 'post:empty-summary')
   assert.equal(items[0].text, '本文暂无摘要。')
+})
+
+test('search ignores generated placeholders but matches identical author text and real titles', () => {
+  const items = buildHomeActivityWall([
+    post('empty', 10, { title: '日记', summary: ' ' }),
+    post('real', 20, { summary: '本文暂无摘要。' }),
+  ], [moment(1, 30, { content: '' }), moment(2, 40, { content: '这条公开动态没有文字；首页不展示照片。' })])
+  const matches = query => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }), item => item.key)
+  assert.deepEqual(matches('暂无摘要'), ['post:real'])
+  assert.deepEqual(matches('照片'), ['moment:2'])
+  assert.deepEqual(matches('日记'), ['post:empty'])
+  assert.equal(matches('').length, 4)
+})
+
+test('dot-segment slugs cannot turn article links into unrelated routes', () => {
+  const items = buildHomeActivityWall([post('.', 1), post('..', 2), post('chapter..one', 3)], [])
+  assert.deepEqual(Array.from(items, item => item.href), ['/blog/chapter..one'])
 })
 
 test('accepts the full API slug limit on the home activity wall', () => {

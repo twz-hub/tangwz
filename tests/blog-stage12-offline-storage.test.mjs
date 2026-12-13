@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_KEY, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
   BlogOfflineStorageError, cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle,
-  retrieveBlogOfflineArticle, saveBlogOfflineArticle,
+  retrieveBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory, saveBlogOfflineArticle,
 } from '../src/lib/blog-offline-storage.ts'
 
 const origin = 'https://www.tangwz.cn'
@@ -72,6 +72,12 @@ test('retrieval rebuilds protected standalone HTML from untrusted stored text an
   raw.entries[0].article.content_md = '<img src=x onerror=alert(1)>\n\n[link](https://evil.invalid)'
   s.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(raw))
   const result = retrieveBlogOfflineArticle(s, origin, 'hostile', now + 1)
+  const atomic = retrieveBlogOfflineArticleWithInventory(s, origin, 'hostile', now + 1)
+  assert.deepEqual(atomic.inventory, listBlogOfflineArticles(s, origin, now + 1))
+  assert.equal(atomic.article.html, result.html)
+  const expired = retrieveBlogOfflineArticleWithInventory(s, origin, 'hostile', now + BLOG_OFFLINE_STORAGE_TTL)
+  assert.equal(expired.error, 'expired')
+  assert.equal(expired.inventory.entries[0].expired, true)
   assert.match(result.html, /Content-Security-Policy/)
   assert.match(result.html, /&lt;img src=x onerror=alert\(1\)&gt;/)
   assert.doesNotMatch(result.html, /<script\b|<img\b|<a\b|evil\.invalid|javascript:/i)
@@ -112,6 +118,12 @@ test('quota, unavailable and malformed storage fail honestly without destroying 
   const corrupt = storage('{')
   code(() => listBlogOfflineArticles(corrupt, origin, now), 'corrupt')
   code(() => listBlogOfflineArticles(s, 'https://other.example', now), 'corrupt')
+  const outOfRangeRevision = storage()
+  saveBlogOfflineArticle(outOfRangeRevision, origin, article('bad-revision'), now)
+  const malformedEnvelope = JSON.parse(outOfRangeRevision.value)
+  malformedEnvelope.entries[0].revision = -1
+  outOfRangeRevision.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(malformedEnvelope))
+  code(() => listBlogOfflineArticles(outOfRangeRevision, origin, now), 'corrupt')
   const oversized = storage('x'.repeat(BLOG_OFFLINE_STORAGE_LIMIT / 2 + 1))
   code(() => listBlogOfflineArticles(oversized, origin, now), 'corrupt')
 })

@@ -47,6 +47,56 @@ test('heading navigation follows the current title and has bounded previous/next
   assert.equal(empty.position.value, '本文没有可导航的二级或三级标题。')
 })
 
+test('empty anchors never enable Go or displace valid adjacent headings', () => {
+  const { props, setup, emitted } = createNavigator([
+    { id: '', title: '无锚点', level: 2 },
+    { id: 'details', title: '细节', level: 3 },
+    { id: '  ', title: '空白锚点', level: 2 },
+  ])
+  assert.equal(setup.selectedHeading.value, undefined)
+  assert.equal(setup.position.value, '尚未定位到标题')
+  assert.equal(setup.nextHeading.value?.id, 'details')
+  setup.goToSelectedHeading()
+  setup.selectedHeadingId.value = 'details'
+  props.headings[1].id = ''
+  assert.equal(setup.selectedHeadingId.value, '')
+  assert.equal(setup.nextHeading.value, null)
+  setup.goToSelectedHeading()
+  assert.deepEqual(emitted, [])
+  props.headings[1].id = 'details'
+  assert.equal(setup.selectedHeading.value, undefined)
+  setup.selectedHeadingId.value = 'details'
+  setup.goToSelectedHeading()
+  assert.deepEqual(emitted, [['navigate', 'details']])
+})
+
+test('anchor uniqueness filtering scales linearly and excludes every ambiguous destination', () => {
+  let reads = 0
+  const headings = Array.from({ length: 300 }, (_, i) => ({
+    get id() { reads++; return `part-${i}` }, title: `章节 ${i}`, level: 2,
+  }))
+  headings.push({ id: 'part-1', title: '歧义标题', level: 2 })
+  const { setup } = createNavigator(headings)
+  assert.equal(setup.targets.value.length, 299)
+  assert.equal(setup.targets.value.some(item => item.id === 'part-1'), false)
+  assert.ok(reads < headings.length * 12, `expected bounded linear reads, got ${reads}`)
+  assert.equal(setup.nextHeading.value.id, 'part-0')
+})
+
+test('stale adjacent-heading callbacks cannot navigate removed or replaced targets', () => {
+  const { props, setup, emitted } = createNavigator([{ id: 'first', title: 'First', level: 2 }, { id: 'last', title: 'Last', level: 2 }])
+  const stale = setup.nextHeading.value
+  props.headings.splice(0, 1, { id: 'first', title: 'Replacement', level: 2 })
+  setup.goToAdjacentHeading(stale)
+  assert.deepEqual(emitted, [])
+  setup.goToAdjacentHeading(setup.nextHeading.value)
+  assert.deepEqual(emitted, [['navigate', 'first']])
+  const removed = setup.nextHeading.value
+  props.headings.splice(0, 1)
+  setup.goToAdjacentHeading(removed)
+  assert.equal(emitted.length, 1)
+})
+
 test('heading navigator is lazy, accessible, and delegates hash navigation to the article', () => {
   assert.match(viewSource, /await import\('\@\/lib\/blog-editing-tools'\)\)\[tool\]/)
   assert.match(readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8'), /export \{ default as sectionNav \} from '\@\/components\/BlogStage16SectionNavigation\.vue'/)

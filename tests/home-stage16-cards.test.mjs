@@ -19,10 +19,21 @@ vm.runInNewContext(ts.transpileModule(compiledCards.code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module, exports: module.exports, require: () => vue })
 
-async function renderCards(posts, profileKey = 'tangwz') {
-  const app = vue.createSSRApp({
+const helpers = {}
+const scriptAst = ts.createSourceFile('HomeView.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+const helperSource = scriptAst.statements.filter(statement => ts.isFunctionDeclaration(statement)
+  && statement.name?.text === 'publicArticleText').map(statement => statement.getText(scriptAst)).join('\n')
+assert.equal(helperSource.match(/function /g)?.length, 1)
+vm.runInNewContext(ts.transpileModule(helperSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  + '\nObject.assign(helpers, { publicArticleText })', { helpers })
+
+async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
+  const CardList = {
     render: module.exports.render,
-    setup: () => ({ recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+    setup: () => ({ publicArticleText: helpers.publicArticleText, cardsId: vue.useId(), recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+  }
+  const app = vue.createSSRApp({
+    render: () => copies === 1 ? vue.h(CardList) : Array.from({ length: copies }, () => vue.h(CardList)),
   })
   app.component('RouterLink', {
     props: ['to'],
@@ -126,6 +137,80 @@ test('blank card titles fall back to the article slug and whitespace summaries a
       assert.ok(link.includes(`id="${id}" class="article-meta"`))
     }
   }
+})
+
+test('non-text card fields cannot break neighboring cards or add dangling descriptions', async () => {
+  const html = await renderCards([
+    { slug: 'legacy', title: 42, summary: { text: '旧数据' }, author: 'lixq', created_at: 1 },
+    { slug: 'valid', title: '可读文章', summary: '摘要', author: 'tangwz', created_at: 2 },
+  ])
+  const [legacy, valid] = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(legacy, /aria-label="legacy"/)
+  assert.match(legacy, /<h3>legacy<\/h3>/)
+  assert.doesNotMatch(legacy, /home-summary-|article-summary|旧数据/)
+  assert.match(valid, /aria-label="可读文章"/)
+  assert.match(valid, /class="article-summary">摘要/)
+})
+
+test('malformed surrogate units are removed without damaging supplementary title characters', async () => {
+  const html = await renderCards([{
+    slug: 'unicode', title: '探索 🐈‍⬛ 与星河 \ud800 结束', summary: '照片 🎞️ 与旅行 🧳', author: 'tangwz', created_at: 1,
+  }])
+  const link = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/)[0]
+  assert.match(link, /aria-label="探索 🐈‍⬛ 与星河 结束"/)
+  assert.match(link, /<h3>探索 🐈‍⬛ 与星河 结束<\/h3>/)
+  assert.match(link, /class="article-summary">照片 🎞️ 与旅行 🧳<\/p>/)
+  assert.doesNotMatch(link, /[\ud800-\udfff]/u)
+})
+
+test('C1-only card text falls back while next-line controls preserve readable word boundaries', async () => {
+  const html = await renderCards([
+    { slug: 'control-title', title: '\u009b', summary: '\u009f', author: 'lixq', created_at: 1 },
+    { slug: 'next-line', title: '第一\u0085第二', summary: '音乐\u0085🎼\u009b', author: 'tangwz', created_at: 2 },
+  ])
+  const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(links[0], /aria-label="control-title"/)
+  assert.doesNotMatch(links[0], /article-summary|home-summary-/)
+  assert.match(links[1], /aria-label="第一 第二"/)
+  assert.match(links[1], /class="article-summary">音乐 🎼<\/p>/)
+  assert.doesNotMatch(html, /[\u0080-\u009f]/u)
+})
+
+test('soft-hyphen-only cards use a visible fallback without empty summary descriptions', async () => {
+  const html = await renderCards([{ slug: 'readable', title: '­', summary: '­', author: 'lixq', created_at: 1 }])
+  assert.match(html, /aria-label="readable"/)
+  assert.match(html, /<h3>readable<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-|­/u)
+})
+
+test('bidi formatting controls are removed from visible and accessible card text', async () => {
+  const html = await renderCards([{
+    slug: 'direction', title: 'PayPa\u202eexe', summary: 'safe\u2066 hidden\u2069 text', author: 'tangwz', created_at: 1,
+  }])
+  const link = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/)[0]
+  assert.match(link, /aria-label="PayPaexe"/)
+  assert.match(link, /class="article-summary">safe hidden text/)
+  assert.doesNotMatch(link, /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
+})
+
+test('control-only card fields fall back to a visible title without dangling descriptions', async () => {
+  const html = await renderCards([{ slug: 'legacy-control', title: '\u0001\u007f', summary: '\u0000\u001b', author: 'lixq', created_at: 1 }])
+  assert.match(html, /aria-label="legacy-control"/)
+  assert.match(html, /<h3>legacy-control<\/h3>/)
+  assert.doesNotMatch(html, /home-summary-|article-summary|[\u0000-\u0008\u000e-\u001f\u007f]/u)
+})
+
+test('two card lists for the same profile do not share description IDs', async () => {
+  const html = await renderCards([{ slug: 'one', title: '同一篇', summary: '摘要', author: 'lixq', created_at: 1797120000000 }], 'lixq', 2)
+  const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+  assert.equal(links.length, 2)
+  const ids = links.flatMap(link => {
+    const refs = link.match(/aria-describedby="([^"]+)"/)[1].split(' ')
+    for (const id of refs) assert.ok(link.includes(`id="${id}"`))
+    return refs
+  })
+  assert.equal(new Set(ids).size, 4)
+  assert.match(source, /const cardsId = useId\(\)/)
 })
 
 test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {

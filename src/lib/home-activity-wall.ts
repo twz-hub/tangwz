@@ -15,6 +15,8 @@ export interface HomeActivityItem {
   createdAt: number
   title: string
   text: string
+  /** The excerpt is fallback copy. Moments also use the excerpt as their title. */
+  placeholder: boolean
   href: string
 }
 
@@ -44,7 +46,7 @@ function isTimestamp(value: unknown): value is number {
 
 function cleanText(value: unknown, limit: number): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.replace(/[\t-\r]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  const trimmed = value.replace(/[\t-\r\u0085]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩]/gu, '').trim()
   if (!trimmed) return null
   const chars: string[] = []
   for (const char of trimmed) {
@@ -56,7 +58,7 @@ function cleanText(value: unknown, limit: number): string | null {
 
 function validSlug(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > SLUG_LIMIT
-    || value.trim() !== value || /[\u0000-\u001f\u007f]/u.test(value)) return false
+    || value === '.' || value === '..' || value.trim() !== value || /[\u0000-\u001f\u007f]/u.test(value)) return false
   try {
     encodeURIComponent(value)
     return true
@@ -81,7 +83,7 @@ export function buildHomeActivityWall(
       const post = candidate as Partial<PostSummary>
       if (!validSlug(post.slug) || !isAuthor(post.author) || !isTimestamp(post.created_at)) continue
       const title = cleanText(post.title, TITLE_LIMIT)
-      const text = cleanText(post.summary, TEXT_LIMIT) ?? '本文暂无摘要。'
+      const summary = cleanText(post.summary, TEXT_LIMIT)
       if (!title) continue
       const key = `post:${post.slug}`
       if (seen.has(key)) continue
@@ -90,7 +92,8 @@ export function buildHomeActivityWall(
         sourceOrder: order,
         item: {
           kind: 'post', key, author: post.author, createdAt: post.created_at,
-          title, text, href: `/blog/${encodeURIComponent(post.slug)}`,
+          title, text: summary ?? '本文暂无摘要。', placeholder: summary === null,
+          href: `/blog/${encodeURIComponent(post.slug)}`,
         },
       })
     }
@@ -103,7 +106,8 @@ export function buildHomeActivityWall(
       const moment = candidate as Partial<HomeActivityMoment>
       if (!Number.isSafeInteger(moment.id) || (moment.id as number) <= 0
         || !isAuthor(moment.author) || !isTimestamp(moment.created_at)) continue
-      const text = cleanText(moment.content, TEXT_LIMIT) ?? '这条公开动态没有文字；首页不展示照片。'
+      const content = cleanText(moment.content, TEXT_LIMIT)
+      const text = content ?? '这条公开动态没有文字；首页不展示照片。'
       const key = `moment:${moment.id}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -111,7 +115,7 @@ export function buildHomeActivityWall(
         sourceOrder: order,
         item: {
           kind: 'moment', key, author: moment.author, createdAt: moment.created_at,
-          title: text, text, href: '/love',
+          title: text, text, placeholder: content === null, href: '/love',
         },
       })
     }
@@ -123,7 +127,7 @@ export function buildHomeActivityWall(
 }
 
 function searchText(value: string): string {
-  return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+  return value.normalize('NFKC').toLowerCase().replace(/[\s\u0085]+/gu, ' ').trim()
 }
 
 function monthKey(timestamp: number): string {
@@ -152,5 +156,6 @@ export function filterHomeActivityWall(
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
     && (filter.author === 'all' || item.author === filter.author)
     && (filter.month === undefined || monthKey(item.createdAt) === filter.month)
-    && (!query || searchText(item.title).includes(query) || searchText(item.text).includes(query)))
+    && (!query || (item.kind === 'post' && searchText(item.title).includes(query))
+      || (!item.placeholder && searchText(item.text).includes(query))))
 }

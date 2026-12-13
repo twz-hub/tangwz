@@ -68,6 +68,7 @@ const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
 // Local response receipt time, not a server validation time or the article's publication date.
 const latestReadAt = ref(0)
 const latestRetrying = ref(false)
+const cardsId = useId()
 const latestTitle = ref<HTMLElement>()
 const latestRetryButton = ref<HTMLButtonElement>()
 function retryLatestPosts(): void {
@@ -188,6 +189,12 @@ async function loadLatestPosts(): Promise<void> {
 function articleAuthor(author: string): string {
   // 未识别的历史作者不套用当前身份。
   return profiles.find((profile) => profile.key === author)?.name ?? '博客作者'
+}
+
+function publicArticleText(value: unknown, fallback = ''): string {
+  if (typeof value !== 'string') return fallback
+  return value.replace(/\u0085/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
+    .replace(/ {2,}/g, ' ').trim() || fallback
 }
 
 function articleDate(timestamp: number): string {
@@ -341,14 +348,14 @@ onUnmounted(() => {
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
               <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
-                  <RouterLink class="latest-article" :aria-label="post.title?.trim() || post.slug"
-                    :aria-describedby="(post.summary?.trim() ? `home-summary-${profileKey}-${index} ` : '') + `home-meta-${profileKey}-${index}`"
+                  <RouterLink class="latest-article" :aria-label="publicArticleText(post.title, post.slug)"
+                    :aria-describedby="(publicArticleText(post.summary) ? `home-summary-${cardsId}-${index} ` : '') + `home-meta-${cardsId}-${index}`"
                     :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
-                      <h3>{{ post.title?.trim() || post.slug }}</h3>
-                      <p v-if="post.summary?.trim()" :id="`home-summary-${profileKey}-${index}`" class="article-summary">{{ post.summary }}</p>
-                      <p :id="`home-meta-${profileKey}-${index}`" class="article-meta">
+                      <h3>{{ publicArticleText(post.title, post.slug) }}</h3>
+                      <p v-if="publicArticleText(post.summary)" :id="`home-summary-${cardsId}-${index}`" class="article-summary">{{ publicArticleText(post.summary) }}</p>
+                      <p :id="`home-meta-${cardsId}-${index}`" class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
                         <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
                         <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>

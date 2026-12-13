@@ -123,6 +123,35 @@ test('exact collection suggestions survive the shared limit ahead of looser tag 
   assert.deepEqual(suggestLoadedBlogFilters('missing', false, tags, collections), [])
 })
 
+test('saved-only suggestions count only loaded bookmarks and never offer unsaved matches', async () => {
+  const h = harness({ initial: [
+    row('one', 'Garden,系列:Garden'),
+    row('two', 'Garden,系列:Garden,专栏:Garden notes'),
+  ] })
+  try {
+    const s = h.state
+    s.hasMore.value = false
+    s.savedOnly.value = true
+    s.search.value = 'garden'
+    s.activeTag.value = 'Other'
+    await settle()
+    assert.equal(s.searchSuggestions.value.length, 0)
+    h.savedSlugs.value = new Set(['one'])
+    await settle()
+    assert.deepEqual(values(s.searchSuggestions.value).map(item => [item.kind, item.value, item.count]), [
+      ['tag', 'Garden', 1], ['collection', '系列:Garden', 1], ['tag', '系列:Garden', 1],
+    ])
+    assert.equal(s.allTags.value.find(item => item.name === 'Garden').count, 2)
+    assert.equal(s.collectionGroups.value.find(item => item.name === 'Garden').count, 2)
+    s.selectSearchSuggestion(s.searchSuggestions.value[1])
+    await settle()
+    assert.equal(s.savedOnly.value, true)
+    assert.deepEqual(values(s.filteredPosts.value).map(item => item.slug), ['one'])
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.storage.writes.length, 0)
+  } finally { h.unmount() }
+})
+
 test('compiled empty-result suggestions rank loaded exact series first without fetching or changing filters', async () => {
   const h = harness({ initial: [
     row('one', 'Garden design,系列:Garden'),

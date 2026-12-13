@@ -260,6 +260,49 @@ test('copy is serialized, manual fallback does not steal focus, and success desc
   assert.equal(success.calls.downloads.length, 0)
 })
 
+for (const opmlFails of [false, true]) {
+  test(`address-copy recovery survives a pending OPML copy and its ${opmlFails ? 'failure' : 'success'}`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, clipboard: { promise: Promise.reject(new Error('address denied')) } }
+    const h = mount(t, options)
+    await h.fire(h.button('复制订阅地址'))
+    assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const pending = deferred()
+    options.clipboard = pending
+    try {
+      const copying = h.invoke(h.button('复制 OPML 文本'))
+      await vue.nextTick()
+      assert.match(h.status(), /正在复制 OPML/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'OPML progress must not hide address recovery')
+      assert.equal(h.button('重试复制地址').props.disabled, true)
+      opmlFails ? pending.reject(new Error('OPML denied')) : pending.resolve()
+      await copying
+      await h.settle()
+      assert.match(h.status(), opmlFails ? /自动复制 OPML 未成功/ : /OPML 文本已复制.*不代表订阅已添加/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'an unrelated clipboard outcome must not resolve address failure')
+      assert.equal(h.button('重试复制地址').props.disabled, false)
+      assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
+      assert.equal(h.focused, null)
+      assert.equal(h.calls.copies.length, 2)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+      delete options.clipboard
+      await h.fire(h.button('重试复制地址'))
+      assert.match(h.status(), /地址已复制.*无法确认是否订阅成功/)
+      assert.doesNotMatch(h.status(), /自动复制未成功/)
+      assert.equal(h.button('重试复制地址'), undefined)
+      if (opmlFails) {
+        assert.match(h.status(), /自动复制 OPML 未成功/)
+        assert.ok(h.button('重试复制 OPML 文本'), 'address retry leaves OPML recovery intact')
+      }
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 for (const reject of [false, true]) {
   test(`late clipboard ${reject ? 'failure' : 'success'} cannot update or focus a reopened panel`, async t => {
     panelClipboardBusy = false
@@ -480,6 +523,37 @@ test('blocked downloads leave a working manual OPML fallback without clipboard, 
   assert.equal(h.focused, null)
   assert.equal(h.calls.copies.length + h.calls.downloads.length + h.calls.urls.length, 0)
   assert.match(h.text(h.all('section')[0]), /复制或保存文本不代表订阅已添加/)
+})
+
+test('failed OPML export guidance follows preview availability without retrying the download', async t => {
+  const options = { open: true, blobThrows: true }
+  const h = mount(t, options)
+  await h.fire(h.button('导出所选订阅 OPML'))
+  assert.match(h.status(), /无法导出 OPML.*展开 OPML 文本/)
+  assert.equal(h.calls.opml.length, 1, 'a collapsed preview stays lazy')
+
+  options.opmlFails = true
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.equal(h.all('textarea').length, 0)
+  assert.match(h.status(), /无法导出 OPML.*手动复制地址.*文本暂时无法生成/)
+  assert.doesNotMatch(h.status(), /手动保存后导入/)
+  assert.ok(h.button('重试导出 OPML'))
+
+  await h.fire(h.button('收起 OPML 文本'))
+  options.opmlFails = false
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.match(h.all('textarea')[0].value, /feed\.xml/)
+  assert.match(h.status(), /无法导出 OPML.*上方.*OPML 文本.*手动保存后导入/)
+  assert.doesNotMatch(h.status(), /展开 OPML 文本|暂时无法生成/)
+  assert.equal(h.calls.opml.length, 3, 'only the export and two explicit expansions generate OPML')
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+  assert.equal(h.focused, null)
+
+  options.blobThrows = false
+  await h.fire(h.button('重试导出 OPML'))
+  assert.equal(h.calls.downloads.length, 1)
+  assert.match(h.status(), /已请求浏览器下载/)
+  assert.doesNotMatch(h.status(), /无法导出 OPML/)
 })
 
 test('OPML generation failures retain the address and can be retried by collapsing and reopening', async t => {
