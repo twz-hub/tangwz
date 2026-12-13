@@ -125,6 +125,31 @@ test('Greek sigma search matches case-equivalent text in results and highlights'
   } finally { h.close() }
 })
 
+test('Greek sigma empty-result suggestions recover the same loaded article as direct search', async () => {
+  for (const query of ['σ', 'ς', 'Σ']) {
+    for (const kind of ['tag', 'collection']) {
+      const h = harness([row('greek', 'lixq', 'ΟΣ,系列:ΟΣ')])
+      try {
+        const s = h.state
+        s.search.value = query
+        await vue.nextTick()
+        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+        s.activeTag.value = 'Missing'
+        await vue.nextTick()
+        assert.equal(s.filteredPosts.value.length, 0)
+        const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+        assert.ok(suggestion, `${JSON.stringify(query)} must suggest the loaded ${kind}`)
+        s.selectSearchSuggestion(suggestion)
+        await vue.nextTick()
+        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+        assert.equal(s.search.value, query)
+        assert.equal(s.searchHistory.value.length, 0)
+        assert.equal(s.posts.value.length, 1)
+      } finally { h.close() }
+    }
+  }
+})
+
 test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
   const h = harness([{ ...row('malformed', 'lixq'), title: 'before \ud83d after', summary: '' }])
   try {

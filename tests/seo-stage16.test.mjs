@@ -107,6 +107,17 @@ test('encoded dot-segment articles fail closed without a mismatched origin or me
   }
 })
 
+test('unencodable article paths return noindex 404 without throwing or fetching', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const slug of ['bad\ud800', '\udfff', '%ED%A0%80']) {
+    let requests = 0
+    const meta = await resolveMetadata(`/blog/${slug}`, 'https://api.test', async () => { requests++; throw new Error('must not fetch') })
+    assert.equal(requests, 0)
+    assert.equal(meta.status, 404)
+    assert.equal(meta.noindex, true)
+  }
+})
+
 test('metadata resolution ignores query and fragment before fetching the canonical article slug', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   for (const path of ['/blog/%E9%9B%AA?ref=feed#part', '/blog/%E9%9B%AA/#part', '/blog/%E9%9B%AA/']) {

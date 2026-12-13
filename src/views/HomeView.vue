@@ -200,7 +200,7 @@ function articleAuthor(author: string): string {
 
 function publicArticleText(value: unknown, fallback = ''): string {
   const text = typeof value === 'string' ? value : ''
-  return text.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
+  return text.replace(/[\t-\r\u0085​⁠﻿]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
     .replace(/ {2,}/g, ' ').trim() || (fallback ? publicArticleText(fallback) || '未命名文章' : '')
 }
 

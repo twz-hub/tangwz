@@ -83,6 +83,16 @@ test('only second and third level headings become navigation targets', async t =
   assert.deepEqual(h.emitted, [])
 })
 
+test('interior BOM separators are readable consistently without changing heading targets', async t => {
+  const h = harness(t, { headings: [{ id: 'original﻿id', title: 'First﻿Second', level: 2 }] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：First Second')
+  assert.match(h.text(h.all('option')[1]), /First Second/)
+  await h.select('original﻿id')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：First Second')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['original﻿id'])
+})
+
 test('formatting-only heading text cannot hide navigation labels or reorder visible titles', async t => {
   const h = harness(t, { headings: [
     { id: 'fallback', title: '­\u009b', level: 2 },

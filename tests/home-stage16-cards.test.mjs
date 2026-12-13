@@ -57,6 +57,14 @@ test('slug fallback labels are sanitized while encoded link destinations stay in
   assert.doesNotMatch(html, /article-summary|home-summary-/)
 })
 
+test('copied interior BOM separators stay readable in card names and descriptions', async () => {
+  const html = await renderCards([{ slug: 'copied', title: 'First﻿Second', summary: 'One﻿Two', author: 'tangwz', created_at: 1 }])
+  assert.match(html, /aria-label="First Second"/)
+  assert.match(html, /<h3>First Second<\/h3>/)
+  assert.match(html, /class="article-summary">One Two<\/p>/)
+  assert.doesNotMatch(html, /﻿/u)
+})
+
 test('word-joiner-only card fields cannot create blank link names or descriptions', async () => {
   const html = await renderCards([{ slug: 'joiner', title: '⁠', summary: '⁠', author: 'lixq', created_at: 1 }])
   assert.match(html, /aria-label="joiner"/)
