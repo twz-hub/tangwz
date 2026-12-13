@@ -471,6 +471,14 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     const buttons = allNodes().filter(value => 'data-decoration-plan-preview' in value.props)
     assert.equal(buttons.length, expected.length)
+    const layoutGroup = allNodes().find(value => value.props.class === 'layouts')
+    assert.equal(layoutGroup.props.role, 'group')
+    const descriptionId = layoutGroup.props['aria-describedby']
+    assert.ok(descriptionId)
+    const descriptions = allNodes().filter(value => value.props.id === descriptionId)
+    assert.equal(descriptions.length, 1)
+    assert.match(nodeText(descriptions[0]), /选择布局仅建立预演，采用仍需另一次可信点击确认/)
+    assert.equal(descriptionId, allNodes().find(value => value.props['data-decoration-planner'] !== undefined).props['aria-describedby'])
     const chosen = buttons.find(button => button.props['aria-pressed'])?.props['data-decoration-plan-preview']
     const target = expected.find(option => option.id === chosen)
     assert.equal(applyButton().text, !target ? '请先预演布局' : target.current
@@ -834,6 +842,7 @@ test('template and model stay static, visit-local and resource-free', () => {
   assert.match(source, /不购买、不上传、不新增保存/)
   assert.match(source, /关闭或离开后预演清空/)
   assert.match(source, /aria-pressed/)
+  assert.match(source, /选择布局仅建立预演，采用仍需另一次可信点击确认/)
   assert.match(source, /@compositionstart\.stop/)
   assert.match(source, /watch\(\(\) => \[props\.state, props\.selectedLayout, props\.theme, props\.disabled, props\.visible\], clearPreview\)/)
   assert.match(source, /onBeforeUnmount\(clearPreview\)/)

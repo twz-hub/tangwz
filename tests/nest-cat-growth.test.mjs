@@ -588,10 +588,10 @@ test('rendered milestone details retain satisfied and missing unique conditions,
     for (const active of [true, false]) {
       const before = JSON.stringify(state)
       const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active }))
-      const summaries = [...html.matchAll(/<p data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
-      assert.deepEqual(summaries.map(match => match[1]), ['hello', 'playmate', 'companion'])
+      const summaries = [...html.matchAll(/<p id="([^"]+)" data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
+      assert.deepEqual(summaries.map(match => match[2]), ['hello', 'playmate', 'companion'])
       summaries.forEach((match, index) => {
-        const text = match[2].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+        const text = match[3].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
         const [satisfied, labels, missing, remaining] = expected[index]
         assert.match(text, new RegExp(`已满足 ${satisfied} 项：${labels}；`))
         if (missing) {
@@ -604,6 +604,10 @@ test('rendered milestone details retain satisfied and missing unique conditions,
       })
       const list = html.match(/<ol\b[^>]*>[\s\S]*?<\/ol>/)?.[0]
       assert.equal((list?.match(/data-cat-growth-remaining=/g) ?? []).length, 3, 'summaries stay in the original milestone list')
+      for (const match of summaries) {
+        assert.match(list, new RegExp(`<ul[^>]*aria-describedby="${match[1]}"`), 'stage list references its own live remaining summary')
+        assert.equal((html.match(new RegExp(`id="${match[1]}"`, 'g')) ?? []).length, 1)
+      }
       assert.doesNotMatch(list, /<button|<input|<progress|\son\w+=/)
       assert.equal(JSON.stringify(state), before)
     }
@@ -887,6 +891,12 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           } else assert.match(text(remaining[0]), /没有待补条件，无需重复体验/)
           const conditions = all(comparison).filter(target => 'data-cat-growth-condition' in target.props)
           assert.deepEqual(conditions.map(target => target.props['data-cat-growth-condition']), requirements[stageIndex])
+          const remainingId = remaining[0].props.id
+          assert.ok(remainingId)
+          assert.equal(all(root).filter(target => target.props.id === remainingId).length, 1)
+          assert.equal(conditions[0].parent.props['aria-describedby'], remainingId,
+            'each stage condition list references its own current satisfied/remaining summary')
+          assert.equal(remainingId, `${all(root).find(target => target.type === 'section' && target.props['data-cat-growth'] !== undefined).children.find(target => target.type === 'h3').props.id}-${ids[stageIndex]}-remaining`)
           for (const condition of conditions) {
             const id = condition.props['data-cat-growth-condition']
             assert.ok(text(condition).includes(`${labels[id]} · ${done[id] ? '已完成' : '还可体验'}`))

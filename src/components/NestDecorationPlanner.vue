@@ -121,7 +121,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     data-decoration-planner @keydown="guardKeyboard" @keyup="guardKeyboard" @click.stop
     @compositionstart.stop="startComposition" @compositionend.stop="composing = false">
     <h3 :id="`${id}-title`">墙饰摆放预演</h3>
-    <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。</p>
+    <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。选择布局仅建立预演，采用仍需另一次可信点击确认。</p>
     <p class="theme" role="status" aria-live="polite">当前装饰主题：{{ themeLabel }}</p>
 
     <details class="current-summary" data-current-decoration-summary>
@@ -170,7 +170,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不受影响；查看目录不会预演或采用布局。</p>
     </details>
 
-    <div class="layouts" role="group" aria-label="预演墙饰布局">
+    <div class="layouts" role="group" aria-label="预演墙饰布局" :aria-describedby="`${id}-hint`">
       <button v-for="option in layoutButtons" :key="option.id" type="button"
         :data-decoration-plan-preview="option.id" :disabled="disabled"
         :aria-pressed="previewLayout === option.id" :aria-label="`${option.label}：${option.description}`"

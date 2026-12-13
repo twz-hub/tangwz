@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十五块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十五期：每阶段条件列表通过同实例唯一 ID 关联本阶段已满足/待补摘要；活跃/暂停、部分/完成和无效快照均回归，成长状态与体验规则不变。
+- [x] 天气二十三期：目录资格计数作为 polite/atomic status 汇报变化；模式、禁用、输入法及目录可读性回归，不创建预演或申请。
+- [x] 装饰二十三期：墙饰布局预演组关联手动说明，明确选择仅预演、另需可信采用确认；父级控制和采用规则不变。
+- [x] 三面板及父级相邻聚焦 118/118，失败/取消/跳过/todo 均为 0；最终日志及退出码 `output/nest-fiftyfifth-performance/focused-final.log`、`focused-final.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1127/1127，fail/cancel/skip/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（20.00s）、92 项资源/49 文件、缺失/孤儿 0、12 路由及原预算通过。证据 `check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 提示保留。
+- 最终预算 `2026-12-13T13:07:26.994Z`：首包 gzip JS/CSS 67,204/9,041 B，Nest 静态闭包 325,769/19,818 B（上限 375,000/20,000 B），Nest/Three chunk 51,232/155,078 B。证据 `performance-budget-final.json`；本机 gzip 不代表线上传输、GPU、显存或 FPS，无精确父版本重建基线不归因变化。首次与最终聚焦均为 118/118。
+- 本块未使用子代理；仅改三组件模板及回归，script/CSS、规范模型、父级 setter、可信操作、完成规则、进度/存储/网络/场景资源/路由/预算不变。DOM/Node 不等于浏览器或辅助技术验收；Ego 不可用，浏览器与设备待验。未部署或操作生产，保护 TODO 与错误迁移未动。
+
 ### 第五十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 互动二十五期：互动选择列表关联当前唯一请求边界说明；选择、取消、禁用及隐藏恢复后仍只请求不代表场景接受或完成。
 - [x] 节日二十三期：主题选择组关联手动离线说明，明确选择仅建立文字预览、应用需另一次可信确认；原当前值、预演清理和父级确认不变。

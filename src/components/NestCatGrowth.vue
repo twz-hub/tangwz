@@ -61,12 +61,12 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
         <details class="play-details" :data-cat-growth-comparison="item.id">
           <summary>{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }} · 已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>
           <span class="milestone-description">{{ item.description }}</span>
-          <p :data-cat-growth-remaining="item.id">
+          <p :id="`${headingId}-${item.id}-remaining`" :data-cat-growth-remaining="item.id">
             已满足 {{ item.satisfiedConditions.length }} 项：{{ item.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；
             <template v-if="item.missingConditions.length">{{ active ? '还可体验' : '恢复场景后还可体验' }} {{ item.missingConditions.length }} 项：{{ item.missingConditions.map(condition => condition.label).join('、') }}。</template>
             <template v-else>没有待补条件，无需重复体验。</template>
           </p>
-          <ul class="condition-list" :aria-label="`${item.title}体验条件`">
+          <ul class="condition-list" :aria-label="`${item.title}体验条件`" :aria-describedby="`${headingId}-${item.id}-remaining`">
             <li v-for="condition in item.conditions" :key="condition.id" :data-cat-growth-condition="condition.id">
               <span>{{ condition.label }} · {{ condition.completed ? '已完成' : '还可体验' }}</span>
               <span class="condition-guidance">{{ condition.guidance }}</span>

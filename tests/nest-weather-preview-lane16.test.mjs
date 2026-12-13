@@ -280,6 +280,9 @@ function assertCatalogOverview(component, selected, eligible, reason = '') {
   const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
   const overview = component.find('data-weather-catalog-count-summary')
   assert.ok(overview, 'count summary remains visible beside the collapsed directory')
+  assert.equal(overview.props.role, 'status')
+  assert.equal(overview.props['aria-live'], 'polite')
+  assert.equal(overview.props['aria-atomic'], 'true')
   assert.equal(component.find('data-weather-preview').children.indexOf(overview)
     < component.find('data-weather-preview').children.indexOf(component.find('data-weather-catalog')), true)
   assert.equal(component.text(component.find('data-weather-catalog-current')),
