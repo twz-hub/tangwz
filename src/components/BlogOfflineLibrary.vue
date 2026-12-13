@@ -16,6 +16,7 @@ const loaded = ref(false)
 const confirmation = ref(false)
 const reader = shallowRef<BlogOfflinePackage | null>(null)
 const readerTitle = ref('')
+const readerElement = ref<HTMLElement>()
 const closeReaderButton = ref<HTMLButtonElement>()
 const refreshButton = ref<HTMLButtonElement>()
 const clearButton = ref<HTMLButtonElement>()
@@ -184,13 +185,13 @@ async function clear(): Promise<void> {
 }
 async function storageChanged(event: StorageEvent): Promise<void> {
   if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== 'tangwz:blog-offline-library:v1')) return
-  const wasReading = reader.value !== null
+  const restoreFocus = readerElement.value?.contains(document.activeElement) ?? false
   const trigger = readerTrigger
   readerTrigger = null
   reader.value = null
   revoke()
   refresh()
-  if (wasReading) {
+  if (restoreFocus) {
     await nextTick()
     if (!disposed && !reader.value && !confirmation.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
   }
@@ -245,7 +246,7 @@ onBeforeUnmount(() => {
         </div>
       </li>
     </ul>
-    <section v-if="reader" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown="dismissWithEscape($event, closeReader)">
+    <section v-if="reader" ref="readerElement" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown="dismissWithEscape($event, closeReader)">
       <button ref="closeReaderButton" type="button" @click="closeReader">关闭副本阅读</button>
       <p>隔离只读 HTML；如键盘焦点在文章框内，请使用 Shift+Tab 返回关闭按钮。</p>
       <iframe :title="`本机文章副本：${readerTitle}`" sandbox="" referrerpolicy="no-referrer" :srcdoc="reader.html" />

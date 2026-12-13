@@ -48,7 +48,7 @@ function resetFilters(): void {
   query.value = ''
 }
 function changeQuery(event: Event): void {
-  query.value = (event.target as HTMLInputElement).value.slice(0, 120)
+  query.value = (event.target as HTMLInputElement).value.slice(0, 120).replace(/[\ud800-\udbff]$/, '')
 }
 function changeOrder(event: Event): void {
   const value = (event.target as HTMLSelectElement).value

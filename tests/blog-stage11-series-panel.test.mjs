@@ -117,6 +117,21 @@ test('selection switches among current series, and slug/tag changes reset to fir
   assert.equal(h.all('span').some(node => node.props['aria-current'] === 'page' && /Next article.*正在阅读/.test(h.text(node))), true)
 })
 
+test('tag-only metadata updates retain a selected series while membership still exists', async t => {
+  const h = harness(t, { posts: [{ slug: 'beta', title: 'Beta', tags: '系列:beta', created_at: 2000 }] })
+  const select = h.all('select')[0]
+  select.value = '系列:beta'
+  select.props.onChange({ target: select })
+  await vue.nextTick()
+  h.props.tags = '随笔,系列:alpha,系列:beta,新标签'
+  await vue.nextTick()
+  assert.equal(select.value, '系列:beta', 'unrelated tag edits must not discard deliberate series selection')
+  assert.equal(h.all('li').length, 2)
+  h.props.tags = '系列:alpha'
+  await vue.nextTick()
+  assert.equal(select.value, '系列:alpha', 'removed series still falls back to a live group')
+})
+
 test('invalid series selection preserves the chosen loaded group and restores the native field', async t => {
   const h = harness(t, { posts: [{ slug: 'beta', title: 'Beta', tags: '系列:beta', created_at: 2000 }] })
   const select = h.all('select')[0]

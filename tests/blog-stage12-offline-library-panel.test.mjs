@@ -58,16 +58,20 @@ function mountLibrary(initial = undefined) {
   for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
+  const document = { activeElement: null, createElement() { throw new Error('cleanup must not download') } }
   const module = { exports: {} }
   vm.runInNewContext(code, { module, exports: module.exports,
     require: name => { if (name === 'vue') return vue; if (name === '@/lib/blog-offline-storage') return helpers; throw new Error(name) },
     window: { localStorage: storage, location: { origin },
       addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type) },
     URL: { revokeObjectURL() { throw new Error('no download URL should exist') } },
-    document: { createElement() { throw new Error('cleanup must not download') } },
+    document,
     setTimeout() { throw new Error('cleanup must not schedule work') }, clearTimeout() {},
   })
-  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0, focus() { this.focused++ } })
+  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0,
+    focus() { this.focused++; document.activeElement = this },
+    contains(node) { for (let item = node; item; item = item.parent) if (item === this) return true; return false },
+  })
   const renderer = vue.createRenderer({
     createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
     setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
@@ -298,6 +302,21 @@ test('an external storage close cannot steal focus or clear the trigger of a new
     assert.equal(trigger.focused, 0)
     await h.click('关闭副本阅读')
     assert.equal(trigger.focused, 1)
+  } finally { h.stop() }
+})
+
+test('external storage changes do not steal focus after the user has left the reader', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const toggle = h.button('清空本机阅读库')
+    toggle.focus()
+    await h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'external changes still discard stale content')
+    assert.equal(h.button('刷新本机列表').focused, 0, 'an unrelated focused control must retain focus')
+    assert.equal(toggle.focused, 1)
   } finally { h.stop() }
 })
 

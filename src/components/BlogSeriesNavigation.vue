@@ -37,7 +37,7 @@ const selectedPosition = computed(() => {
   }
 })
 
-watch(() => [props.slug, props.tags] as const, () => {
+watch(() => props.slug, () => {
   selectedTag.value = ''
 }, { flush: 'sync' })
 watch(groups, value => {

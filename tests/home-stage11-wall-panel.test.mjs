@@ -346,6 +346,20 @@ test('native local search combines with filters and sorting, announces misses, a
   } finally { h.unmount() }
 })
 
+test('bounded pasted search never turns a valid astral character into an invalid query', async () => {
+  const query = 'a'.repeat(119)
+  const h = mount({ posts: [{ ...post('bounded'), title: query }], moments: [] })
+  try {
+    h.searchInputs()[0].props.onInput({ target: { value: `${query}😺` } })
+    await vue.nextTick()
+    assert.equal(h.searchInputs()[0].props.value, query)
+    assert.equal(h.cards().length, 1, 'truncation must not append a lone surrogate and hide every card')
+    h.searchInputs()[0].props.onInput({ target: { value: `${'a'.repeat(118)}😺` } })
+    await vue.nextTick()
+    assert.equal(h.searchInputs()[0].props.value, `${'a'.repeat(118)}😺`, 'a complete pair within the cap is retained')
+  } finally { h.unmount() }
+})
+
 test('search survives late article results but stays isolated between mounted walls and resets with an empty source', async () => {
   const h = mount({ posts: [], postsStatus: 'loading' }, 2)
   const searches = () => h.searchInputs()
