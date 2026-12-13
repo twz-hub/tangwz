@@ -1162,3 +1162,188 @@ export function formatStickerAriaLabel(
   }
   return `${item.label} ${item.token}`
 }
+
+export interface StickerBurstRun {
+  token: string
+  sticker: GuestbookStickerItem
+  count: number
+  startIndex: number
+}
+
+export interface StickerBurstDetection {
+  hasBurst: boolean
+  bursts: StickerBurstRun[]
+  totalBurstStickers: number
+}
+
+export function detectStickerBurst(
+  text: string,
+  minRunLength = 2,
+): StickerBurstDetection {
+  const threshold = Math.max(2, Math.floor(minRunLength))
+  if (!text) {
+    return { hasBurst: false, bursts: [], totalBurstStickers: 0 }
+  }
+
+  const parts = parseGuestbookStickers(text)
+  const bursts: StickerBurstRun[] = []
+  let currentToken: string | null = null
+  let currentSticker: GuestbookStickerItem | null = null
+  let currentCount = 0
+  let currentStart = 0
+  let stickerIdx = 0
+
+  const flush = () => {
+    if (currentToken && currentSticker && currentCount >= threshold) {
+      bursts.push({
+        token: currentToken,
+        sticker: currentSticker,
+        count: currentCount,
+        startIndex: currentStart,
+      })
+    }
+    currentToken = null
+    currentSticker = null
+    currentCount = 0
+  }
+
+  for (const part of parts) {
+    if (part.type === 'text') {
+      if (part.value.trim().length > 0) {
+        flush()
+      }
+      continue
+    }
+    if (part.sticker.token === currentToken) {
+      currentCount += 1
+    } else {
+      flush()
+      currentToken = part.sticker.token
+      currentSticker = part.sticker
+      currentCount = 1
+      currentStart = stickerIdx
+    }
+    stickerIdx += 1
+  }
+  flush()
+
+  const totalBurstStickers = bursts.reduce((sum, b) => sum + b.count, 0)
+  return {
+    hasBurst: bursts.length > 0,
+    bursts,
+    totalBurstStickers,
+  }
+}
+
+export interface AuthorStickerAffinity {
+  author: string
+  totalStickers: number
+  dominantCategory: StickerCategory | null
+  topStickers: StickerUsageStat[]
+}
+
+export function computeAuthorStickerAffinity(
+  messages: ReadonlyArray<{ nickname?: string | null; content?: string | null }>,
+  authorName: string,
+  topN = 3,
+): AuthorStickerAffinity {
+  const target = (authorName ?? '').trim().toLowerCase()
+  const limit = Math.max(1, Math.floor(topN))
+  const counts = new Map<string, number>()
+  const catCounts: Record<StickerCategory, number> = {
+    warm: 0,
+    celebrate: 0,
+    daily: 0,
+    kaomoji: 0,
+  }
+  let totalStickers = 0
+
+  for (const msg of messages) {
+    const nick = (msg?.nickname ?? '').trim().toLowerCase()
+    if (!target || nick !== target) continue
+    const content = typeof msg?.content === 'string' ? msg.content : ''
+    if (!content) continue
+    for (const part of parseGuestbookStickers(content)) {
+      if (part.type === 'sticker') {
+        totalStickers += 1
+        counts.set(part.sticker.token, (counts.get(part.sticker.token) ?? 0) + 1)
+        catCounts[part.sticker.category] += 1
+      }
+    }
+  }
+
+  let dominantCategory: StickerCategory | null = null
+  let maxCat = 0
+  for (const cat of ['warm', 'celebrate', 'daily', 'kaomoji'] as const) {
+    if (catCounts[cat] > maxCat) {
+      maxCat = catCounts[cat]
+      dominantCategory = cat
+    }
+  }
+
+  const topStickers: StickerUsageStat[] = []
+  for (const [token, count] of counts.entries()) {
+    const item = STICKER_MAP_V2.get(token)
+    if (!item) continue
+    topStickers.push({ token, key: item.key, icon: item.icon, count })
+  }
+  topStickers.sort((a, b) => b.count - a.count)
+
+  return {
+    author: (authorName ?? '').trim(),
+    totalStickers,
+    dominantCategory,
+    topStickers: topStickers.slice(0, limit),
+  }
+}
+
+export function computeTrendingStickerWindow(
+  messages: ReadonlyArray<{ content?: string | null; createdAt?: number | null }>,
+  options: { nowMs?: number; windowMs?: number; topN?: number } = {},
+): TrendingStickerItem[] {
+  const nowMs = Number.isFinite(options.nowMs) ? (options.nowMs as number) : Date.now()
+  const windowMs = Math.max(1000, options.windowMs ?? 24 * 60 * 60 * 1000)
+  const cutoff = nowMs - windowMs
+  const filtered = messages.filter((m) => {
+    if (typeof m?.createdAt !== 'number' || !Number.isFinite(m.createdAt)) return false
+    return m.createdAt >= cutoff && m.createdAt <= nowMs
+  })
+  return computeTrendingStickers(filtered, options.topN ?? 5)
+}
+
+export interface StickerRateLimitResult {
+  allowed: boolean
+  remaining: number
+  resetInMs: number
+}
+
+export function checkAuthorStickerRateLimit(
+  timestampsMs: readonly number[],
+  nowMs = Date.now(),
+  options: { windowMs?: number; maxInWindow?: number } = {},
+): StickerRateLimitResult {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const windowMs = Math.max(1000, options.windowMs ?? 60_000)
+  const maxInWindow = Math.max(1, Math.floor(options.maxInWindow ?? 5))
+  const cutoff = safeNow - windowMs
+
+  const active = timestampsMs
+    .filter((ts) => typeof ts === 'number' && Number.isFinite(ts) && ts > cutoff && ts <= safeNow)
+    .sort((a, b) => a - b)
+
+  if (active.length < maxInWindow) {
+    return {
+      allowed: true,
+      remaining: maxInWindow - active.length,
+      resetInMs: 0,
+    }
+  }
+
+  const oldestInWindow = active[active.length - maxInWindow]!
+  const resetInMs = Math.max(0, Math.ceil(oldestInWindow + windowMs - safeNow))
+  return {
+    allowed: false,
+    remaining: 0,
+    resetInMs,
+  }
+}

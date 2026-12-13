@@ -555,3 +555,145 @@ export function formatHubDashboardMarkdown(params: {
   return lines.join('\n')
 }
 
+export interface HubWidgetHealthSummary {
+  score: number
+  level: 'idle' | 'warming' | 'active' | 'thriving'
+  breakdown: {
+    focus: number
+    moodAndMemo: number
+    coupleSync: number
+  }
+  nextSuggestion: string
+}
+
+export function computeHubWidgetHealthScore(params: {
+  focusMinutes: number
+  dailyGoalMinutes?: number
+  hasMemo: boolean
+  mood: HubMoodKey
+  capsuleCount: number
+}): HubWidgetHealthSummary {
+  const goal = Math.max(15, Math.floor(params.dailyGoalMinutes ?? 50))
+  const safeFocus = Math.max(0, Math.floor(params.focusMinutes))
+  const focusScore = Math.min(50, Math.round((safeFocus / goal) * 50))
+
+  const moodBonus = params.mood === 'sunny' || params.mood === 'sparkle' ? 15 : 10
+  const memoBonus = params.hasMemo ? 15 : 0
+  const moodAndMemo = Math.min(30, moodBonus + memoBonus)
+
+  const coupleSync = params.capsuleCount >= 2 ? 20 : params.capsuleCount === 1 ? 12 : 0
+  const score = Math.min(100, focusScore + moodAndMemo + coupleSync)
+
+  let level: HubWidgetHealthSummary['level'] = 'idle'
+  if (score >= 80) level = 'thriving'
+  else if (score >= 50) level = 'active'
+  else if (score > 0) level = 'warming'
+
+  let nextSuggestion = '记录一句今日便签，开启今天的好状态'
+  if (focusScore < 25) nextSuggestion = '完成一轮 25 分钟专注，提升今日专注分'
+  else if (!params.hasMemo) nextSuggestion = '写下一句今日便签，留住此刻心情'
+  else if (coupleSync < 20) nextSuggestion = '更新双人微状态胶囊，和对方同步近况'
+  else nextSuggestion = '今日状态拉满，继续保持这份节奏'
+
+  return {
+    score,
+    level,
+    breakdown: { focus: focusScore, moodAndMemo, coupleSync },
+    nextSuggestion,
+  }
+}
+
+export interface HubWidgetLayoutCard {
+  id: string
+  title: string
+  pinned?: boolean
+  hidden?: boolean
+  weight?: number
+}
+
+export interface HubWidgetLayoutPlan {
+  columns: HubWidgetLayoutCard[][]
+  visibleCount: number
+  hiddenCount: number
+  pinnedCount: number
+}
+
+export function planHubWidgetLayout(
+  cards: readonly HubWidgetLayoutCard[],
+  columnCount: 1 | 2 | 3 = 2,
+): HubWidgetLayoutPlan {
+  const cols = columnCount === 1 || columnCount === 3 ? columnCount : 2
+  const buckets: HubWidgetLayoutCard[][] = Array.from({ length: cols }, () => [])
+  const colHeights = new Array<number>(cols).fill(0)
+
+  const visible = cards.filter((c) => !c.hidden)
+  const hiddenCount = cards.length - visible.length
+  const ordered = [...visible].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+
+  for (const card of ordered) {
+    let minIdx = 0
+    for (let i = 1; i < cols; i++) {
+      if (colHeights[i]! < colHeights[minIdx]!) minIdx = i
+    }
+    buckets[minIdx]!.push(card)
+    colHeights[minIdx] = colHeights[minIdx]! + Math.max(1, Math.round(card.weight ?? 1))
+  }
+
+  return {
+    columns: buckets,
+    visibleCount: visible.length,
+    hiddenCount,
+    pinnedCount: visible.filter((c) => c.pinned).length,
+  }
+}
+
+export interface HubCoupleSyncSummary {
+  status: 'empty' | 'one-sided' | 'stale' | 'both-fresh'
+  latestByAuthor: {
+    tangwz: HubCoupleCapsule | null
+    lixq: HubCoupleCapsule | null
+  }
+  gapMinutes: number | null
+  prompt: string
+}
+
+export function summarizeHubCoupleSync(
+  capsules: readonly HubCoupleCapsule[],
+  now = Date.now(),
+  freshWindowMs = 12 * 60 * 60 * 1000,
+): HubCoupleSyncSummary {
+  const clean = sanitizeHubCoupleCapsules(capsules)
+  const tangwz = clean.find((c) => c.author === 'tangwz') ?? null
+  const lixq = clean.find((c) => c.author === 'lixq') ?? null
+
+  if (!tangwz && !lixq) {
+    return {
+      status: 'empty',
+      latestByAuthor: { tangwz: null, lixq: null },
+      gapMinutes: null,
+      prompt: '还没有双人微状态，发一条打个招呼吧',
+    }
+  }
+
+  if (!tangwz || !lixq) {
+    const missing = tangwz ? 'Lixq' : 'Tangwz'
+    return {
+      status: 'one-sided',
+      latestByAuthor: { tangwz, lixq },
+      gapMinutes: null,
+      prompt: `等待 ${missing} 更新一条微状态`,
+    }
+  }
+
+  const gapMinutes = Math.round(Math.abs(tangwz.updatedAt - lixq.updatedAt) / 60_000)
+  const bothFresh = now - tangwz.updatedAt <= freshWindowMs && now - lixq.updatedAt <= freshWindowMs
+
+  return {
+    status: bothFresh ? 'both-fresh' : 'stale',
+    latestByAuthor: { tangwz, lixq },
+    gapMinutes,
+    prompt: bothFresh ? '双人状态已同步，今天也要元气满满' : '距上次双人同步已过一段时间，更新一下近况吧',
+  }
+}
+
+

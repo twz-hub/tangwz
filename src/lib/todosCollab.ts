@@ -1301,4 +1301,166 @@ export function detectCollabEscalations(
   return escalations.sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || a.todoId - b.todoId)
 }
 
+export interface PartnerCapacityDetail {
+  pendingCount: number
+  pendingPoints: number
+  overCount: boolean
+  overPoints: boolean
+}
+
+export interface AssigneeCapacityReport {
+  balanced: boolean
+  overCapacity: Array<'tangwz' | 'lixq'>
+  details: Record<'tangwz' | 'lixq', PartnerCapacityDetail>
+}
+
+export function checkAssigneeCapacity(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    maxPendingPerPartner?: number
+    maxPointsPerPartner?: number
+  } = {},
+): AssigneeCapacityReport {
+  const maxCount = Math.max(1, Math.floor(options.maxPendingPerPartner ?? 6))
+  const maxPoints = Math.max(1, Math.floor(options.maxPointsPerPartner ?? 18))
+  const summary = computePartnerWorkloadSummary(todos, options)
+
+  const details: Record<'tangwz' | 'lixq', PartnerCapacityDetail> = {
+    tangwz: {
+      pendingCount: summary.partners.tangwz.pendingCount,
+      pendingPoints: summary.partners.tangwz.pendingPoints,
+      overCount: summary.partners.tangwz.pendingCount > maxCount,
+      overPoints: summary.partners.tangwz.pendingPoints > maxPoints,
+    },
+    lixq: {
+      pendingCount: summary.partners.lixq.pendingCount,
+      pendingPoints: summary.partners.lixq.pendingPoints,
+      overCount: summary.partners.lixq.pendingCount > maxCount,
+      overPoints: summary.partners.lixq.pendingPoints > maxPoints,
+    },
+  }
+
+  const overCapacity: Array<'tangwz' | 'lixq'> = []
+  if (details.tangwz.overCount || details.tangwz.overPoints) overCapacity.push('tangwz')
+  if (details.lixq.overCount || details.lixq.overPoints) overCapacity.push('lixq')
+
+  return {
+    balanced: overCapacity.length === 0,
+    overCapacity,
+    details,
+  }
+}
+
+export function validateHandoffTransition(
+  from: CollabHandoffState,
+  to: CollabHandoffState,
+): { valid: boolean; reason: string } {
+  if (!isCollabHandoffState(from) || !isCollabHandoffState(to)) {
+    return { valid: false, reason: '无效的交接状态' }
+  }
+  if (from === to) {
+    return { valid: true, reason: '状态未变更' }
+  }
+  if (from === 'needs-review' && to === 'waiting-partner') {
+    return { valid: false, reason: '待确认状态应先完成确认或转为双人共创，不能直接退回等待接力' }
+  }
+  return { valid: true, reason: `允许从 ${HANDOFF_LABELS[from]} 切换为 ${HANDOFF_LABELS[to]}` }
+}
+
+export function mergeStaleTodoCollabMeta(
+  local: TodoCollabMeta | undefined,
+  remote: TodoCollabMeta | undefined,
+  nowMs = Date.now(),
+): TodoCollabMeta {
+  if (!local && !remote) return {}
+  if (!local) return { ...remote }
+  if (!remote) return { ...local }
+
+  const localTs = typeof local.updatedAt === 'number' && Number.isFinite(local.updatedAt) ? local.updatedAt : 0
+  const remoteTs = typeof remote.updatedAt === 'number' && Number.isFinite(remote.updatedAt) ? remote.updatedAt : 0
+  const primary = remoteTs >= localTs ? remote : local
+  const secondary = remoteTs >= localTs ? local : remote
+
+  const subtaskMap = new Map<string, TodoSubtask>()
+  for (const sub of [...(secondary.subtasks ?? []), ...(primary.subtasks ?? [])]) {
+    const prev = subtaskMap.get(sub.id)
+    subtaskMap.set(sub.id, prev ? { ...sub, done: prev.done || sub.done } : { ...sub })
+  }
+
+  const checkinMap = new Map<string, TodoCollabCheckin>()
+  for (const chk of [...(secondary.checkins ?? []), ...(primary.checkins ?? [])]) {
+    if (!checkinMap.has(chk.id)) {
+      checkinMap.set(chk.id, { ...chk })
+    }
+  }
+  const mergedCheckins = Array.from(checkinMap.values())
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .slice(-20)
+
+  const merged: TodoCollabMeta = {
+    ...secondary,
+    ...primary,
+    updatedAt: Math.max(localTs, remoteTs, nowMs),
+  }
+  if (subtaskMap.size > 0) merged.subtasks = Array.from(subtaskMap.values())
+  if (mergedCheckins.length > 0) merged.checkins = mergedCheckins
+  return merged
+}
+
+export interface CollabActivityDigest {
+  recentCheckinCount: number
+  updatedTodoCount: number
+  activeAuthors: TodoAssignee[]
+  summaryText: string
+}
+
+export function buildCollabActivityDigest(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    windowMs?: number
+  } = {},
+): CollabActivityDigest {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowMs = Math.max(1000, options.windowMs ?? 24 * 60 * 60 * 1000)
+  const cutoff = nowMs - windowMs
+
+  let recentCheckinCount = 0
+  let updatedTodoCount = 0
+  const authorSet = new Set<TodoAssignee>()
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    if (!meta) continue
+    if (typeof meta.updatedAt === 'number' && meta.updatedAt >= cutoff && meta.updatedAt <= nowMs) {
+      updatedTodoCount += 1
+    }
+    if (Array.isArray(meta.checkins)) {
+      for (const chk of meta.checkins) {
+        if (chk.createdAt >= cutoff && chk.createdAt <= nowMs) {
+          recentCheckinCount += 1
+          authorSet.add(chk.author)
+        }
+      }
+    }
+  }
+
+  const activeAuthors = Array.from(authorSet)
+  const summaryText =
+    updatedTodoCount === 0 && recentCheckinCount === 0
+      ? '近期暂无协作动态'
+      : `近期更新 ${updatedTodoCount} 项待办，新增 ${recentCheckinCount} 条协作打卡`
+
+  return {
+    recentCheckinCount,
+    updatedTodoCount,
+    activeAuthors,
+    summaryText,
+  }
+}
+
 

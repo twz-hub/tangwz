@@ -1,0 +1,78 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  parseGuestbookStickers,
+  detectStickerBurst,
+  computeAuthorStickerAffinity,
+  computeTrendingStickerWindow,
+  checkAuthorStickerRateLimit,
+} from '../src/lib/guestbook-stickers.ts'
+
+test('parseGuestbookStickers splits text and sticker tokens', () => {
+  const parts = parseGuestbookStickers('你好 [抱抱] 呀 [比心]')
+  assert.equal(parts.length, 4)
+  assert.equal(parts[0].type, 'text')
+  assert.equal(parts[1].type, 'sticker')
+  assert.equal(parts[1].sticker.key, '抱抱')
+})
+
+test('detectStickerBurst detects consecutive repeated stickers and ignores singletons', () => {
+  const res = detectStickerBurst('加油 [抱抱][抱抱][抱抱] 谢谢 [比心] [撒花] [撒花]')
+  assert.equal(res.hasBurst, true)
+  assert.equal(res.bursts.length, 2)
+  assert.equal(res.bursts[0].token, '[抱抱]')
+  assert.equal(res.bursts[0].count, 3)
+  assert.equal(res.bursts[1].token, '[撒花]')
+  assert.equal(res.bursts[1].count, 2)
+  assert.equal(res.totalBurstStickers, 5)
+
+  const none = detectStickerBurst('只有单个 [抱抱] 和文字 [比心]')
+  assert.equal(none.hasBurst, false)
+  assert.equal(none.totalBurstStickers, 0)
+})
+
+test('computeAuthorStickerAffinity summarizes author favorite stickers and dominant category', () => {
+  const messages = [
+    { nickname: 'Alice', content: '[抱抱] [比心] [抱抱]' },
+    { nickname: 'alice ', content: '[贴贴]' },
+    { nickname: 'Bob', content: '[撒花] [干杯]' },
+  ]
+  const affinity = computeAuthorStickerAffinity(messages, 'Alice', 2)
+  assert.equal(affinity.totalStickers, 4)
+  assert.equal(affinity.dominantCategory, 'warm')
+  assert.equal(affinity.topStickers[0].token, '[抱抱]')
+  assert.equal(affinity.topStickers[0].count, 2)
+})
+
+test('computeTrendingStickerWindow filters messages by time window', () => {
+  const now = 1_700_000_000_000
+  const messages = [
+    { content: '[撒花] [撒花]', createdAt: now - 10_000 },
+    { content: '[比心]', createdAt: now - 20_000 },
+    { content: '[晚安] [晚安] [晚安]', createdAt: now - 100_000_000 },
+  ]
+  const trending = computeTrendingStickerWindow(messages, { nowMs: now, windowMs: 60_000, topN: 3 })
+  assert.equal(trending.length, 2)
+  assert.equal(trending[0].token, '[撒花]')
+  assert.equal(trending[0].count, 2)
+})
+
+test('checkAuthorStickerRateLimit enforces sliding window limits', () => {
+  const now = 100_000
+  const underLimit = checkAuthorStickerRateLimit([90_000, 95_000], now, {
+    windowMs: 60_000,
+    maxInWindow: 3,
+  })
+  assert.equal(underLimit.allowed, true)
+  assert.equal(underLimit.remaining, 1)
+  assert.equal(underLimit.resetInMs, 0)
+
+  const atLimit = checkAuthorStickerRateLimit([50_000, 80_000, 95_000], now, {
+    windowMs: 60_000,
+    maxInWindow: 3,
+  })
+  assert.equal(atLimit.allowed, false)
+  assert.equal(atLimit.remaining, 0)
+  assert.equal(atLimit.resetInMs, 10_000)
+})

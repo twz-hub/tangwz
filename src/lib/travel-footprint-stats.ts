@@ -488,3 +488,274 @@ export function formatFootprintReportText(
 
   return lines.join('\n')
 }
+
+export interface MonthlyFootprintCell {
+  month: number
+  label: string
+  tripCount: number
+  placeCount: number
+  photoCount: number
+  totalEvents: number
+  intensity: 0 | 1 | 2 | 3 | 4
+}
+
+export interface TravelVelocityAndStreak {
+  activeMonths: number
+  longestMonthlyStreak: number
+  currentMonthlyStreak: number
+  averageDaysBetweenTrips: number | null
+  tripsPerActiveYear: number
+}
+
+export interface CityRevisitEntry {
+  city: string
+  region: string
+  totalVisits: number
+  distinctYears: number
+  firstDate: string
+  latestDate: string
+  spanDays: number
+}
+
+export interface CityRevisitSummary {
+  revisitedCities: CityRevisitEntry[]
+  oneTimeCitiesCount: number
+  revisitRate: number
+}
+
+function filterByOptions(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): { filteredTrips: Trip[]; filteredPlaces: PlaceSummary[] } {
+  const yearFilter = options?.year?.trim() ? options.year.trim() : 'all'
+  const authorFilter: FootprintAuthorFilter = options?.author ?? 'all'
+
+  const filteredTrips = trips.filter((t) => {
+    if (authorFilter !== 'all' && t.author !== authorFilter) return false
+    if (yearFilter !== 'all' && extractYearPrefix(t.start_date) !== yearFilter) return false
+    return true
+  })
+
+  const filteredPlaces = places.filter((p) => {
+    if (authorFilter !== 'all' && p.author !== authorFilter) return false
+    if (yearFilter !== 'all' && extractYearPrefix(p.visited_on) !== yearFilter) return false
+    return true
+  })
+
+  return { filteredTrips, filteredPlaces }
+}
+
+export function buildMonthlyFootprintGrid(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): MonthlyFootprintCell[] {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const buckets = Array.from({ length: 12 }, (_, idx) => ({
+    month: idx + 1,
+    label: `${idx + 1}月`,
+    tripCount: 0,
+    placeCount: 0,
+    photoCount: 0,
+    totalEvents: 0,
+  }))
+
+  for (const trip of filteredTrips) {
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (!parsed) continue
+    const cell = buckets[parsed.month - 1]
+    if (cell) {
+      cell.tripCount += 1
+      cell.totalEvents += 1
+    }
+  }
+
+  for (const place of filteredPlaces) {
+    const parsed = parseIsoDateUtc(place.visited_on)
+    if (!parsed) continue
+    const cell = buckets[parsed.month - 1]
+    if (cell) {
+      cell.placeCount += 1
+      cell.photoCount += Math.max(0, place.photo_count || 0)
+      cell.totalEvents += 1
+    }
+  }
+
+  const maxEvents = buckets.reduce((max, b) => Math.max(max, b.totalEvents), 0)
+  return buckets.map((b) => {
+    let intensity: 0 | 1 | 2 | 3 | 4 = 0
+    if (b.totalEvents > 0 && maxEvents > 0) {
+      const ratio = b.totalEvents / maxEvents
+      if (ratio >= 0.75) intensity = 4
+      else if (ratio >= 0.5) intensity = 3
+      else if (ratio >= 0.25) intensity = 2
+      else intensity = 1
+    }
+    return {
+      ...b,
+      intensity,
+    }
+  })
+}
+
+export function computeTravelVelocityAndStreak(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): TravelVelocityAndStreak {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const monthIndices = new Set<number>()
+  const activeYears = new Set<number>()
+  const tripStartMs: number[] = []
+
+  for (const trip of filteredTrips) {
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (!parsed) continue
+    monthIndices.add(parsed.year * 12 + (parsed.month - 1))
+    activeYears.add(parsed.year)
+    tripStartMs.push(parsed.ms)
+  }
+
+  for (const place of filteredPlaces) {
+    const parsed = parseIsoDateUtc(place.visited_on)
+    if (!parsed) continue
+    monthIndices.add(parsed.year * 12 + (parsed.month - 1))
+    activeYears.add(parsed.year)
+  }
+
+  const sortedMonths = [...monthIndices].sort((a, b) => a - b)
+  let longestMonthlyStreak = 0
+  let currentRun = 0
+  let prevMonth: number | null = null
+
+  for (const m of sortedMonths) {
+    if (prevMonth !== null && m === prevMonth + 1) {
+      currentRun += 1
+    } else {
+      currentRun = 1
+    }
+    if (currentRun > longestMonthlyStreak) {
+      longestMonthlyStreak = currentRun
+    }
+    prevMonth = m
+  }
+
+  const currentMonthlyStreak = sortedMonths.length > 0 ? currentRun : 0
+
+  tripStartMs.sort((a, b) => a - b)
+  let averageDaysBetweenTrips: number | null = null
+  if (tripStartMs.length >= 2) {
+    let totalGapDays = 0
+    for (let i = 1; i < tripStartMs.length; i++) {
+      totalGapDays += Math.round((tripStartMs[i]! - tripStartMs[i - 1]!) / DAY_MS)
+    }
+    averageDaysBetweenTrips = Math.round((totalGapDays / (tripStartMs.length - 1)) * 10) / 10
+  }
+
+  const tripsPerActiveYear =
+    activeYears.size > 0 ? Math.round((filteredTrips.length / activeYears.size) * 10) / 10 : 0
+
+  return {
+    activeMonths: sortedMonths.length,
+    longestMonthlyStreak,
+    currentMonthlyStreak,
+    averageDaysBetweenTrips,
+    tripsPerActiveYear,
+  }
+}
+
+export function analyzeCityRevisits(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): CityRevisitSummary {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const cityMap = new Map<
+    string,
+    {
+      city: string
+      region: string
+      totalVisits: number
+      years: Set<string>
+      firstDate: string
+      latestDate: string
+    }
+  >()
+
+  const recordVisit = (rawCity: string, rawDate: string) => {
+    const city = rawCity.trim()
+    if (!city) return
+    const parsed = parseIsoDateUtc(rawDate)
+    const cleanDate = parsed ? rawDate.trim() : ''
+    const year = parsed ? String(parsed.year) : ''
+
+    let entry = cityMap.get(city)
+    if (!entry) {
+      entry = {
+        city,
+        region: inferRegion(city),
+        totalVisits: 0,
+        years: new Set<string>(),
+        firstDate: cleanDate,
+        latestDate: cleanDate,
+      }
+      cityMap.set(city, entry)
+    }
+    entry.totalVisits += 1
+    if (year) entry.years.add(year)
+    if (cleanDate) {
+      if (!entry.firstDate || cleanDate < entry.firstDate) entry.firstDate = cleanDate
+      if (!entry.latestDate || cleanDate > entry.latestDate) entry.latestDate = cleanDate
+    }
+  }
+
+  for (const trip of filteredTrips) {
+    recordVisit(trip.destination, trip.start_date)
+  }
+  for (const place of filteredPlaces) {
+    recordVisit(place.city, place.visited_on)
+  }
+
+  const revisitedCities: CityRevisitEntry[] = []
+  let oneTimeCitiesCount = 0
+
+  for (const entry of cityMap.values()) {
+    if (entry.totalVisits >= 2 || entry.years.size >= 2) {
+      const firstParsed = parseIsoDateUtc(entry.firstDate)
+      const latestParsed = parseIsoDateUtc(entry.latestDate)
+      const spanDays =
+        firstParsed && latestParsed && latestParsed.ms >= firstParsed.ms
+          ? Math.round((latestParsed.ms - firstParsed.ms) / DAY_MS)
+          : 0
+      revisitedCities.push({
+        city: entry.city,
+        region: entry.region,
+        totalVisits: entry.totalVisits,
+        distinctYears: entry.years.size,
+        firstDate: entry.firstDate,
+        latestDate: entry.latestDate,
+        spanDays,
+      })
+    } else {
+      oneTimeCitiesCount += 1
+    }
+  }
+
+  revisitedCities.sort(
+    (a, b) =>
+      b.totalVisits - a.totalVisits
+      || b.distinctYears - a.distinctYears
+      || b.spanDays - a.spanDays
+      || a.city.localeCompare(b.city, 'zh-CN'),
+  )
+
+  const totalCities = cityMap.size
+  const revisitRate = totalCities > 0 ? Math.round((revisitedCities.length / totalCities) * 100) : 0
+
+  return {
+    revisitedCities,
+    oneTimeCitiesCount,
+    revisitRate,
+  }
+}
