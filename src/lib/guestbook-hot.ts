@@ -3916,6 +3916,199 @@ export function rankThreadMomentum(
     .slice(0, limit)
 }
 
+export interface GuestbookDiversityEntropy {
+  totalMessages: number
+  uniqueAuthors: number
+  entropy: number
+  normalizedEntropy: number
+  dominantAuthor: string | null
+  dominantSharePct: number
+  diversityLabel: '🌈 多元共鸣' | '✨ 均衡互动' | '🎯 少数主导' | '🫧 暂无数据'
+}
+
+export function computeAuthorDiversityEntropy(
+  messages: readonly GuestbookMessageLike[],
+): GuestbookDiversityEntropy {
+  if (messages.length === 0) {
+    return {
+      totalMessages: 0,
+      uniqueAuthors: 0,
+      entropy: 0,
+      normalizedEntropy: 0,
+      dominantAuthor: null,
+      dominantSharePct: 0,
+      diversityLabel: '🫧 暂无数据',
+    }
+  }
+
+  const counts = new Map<string, number>()
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    counts.set(nick, (counts.get(nick) ?? 0) + 1)
+  }
+
+  const total = messages.length
+  const uniqueAuthors = counts.size
+  let entropy = 0
+  let dominantAuthor: string | null = null
+  let maxCount = 0
+
+  for (const [nick, count] of counts.entries()) {
+    const p = count / total
+    if (p > 0) entropy -= p * Math.log2(p)
+    if (count > maxCount) {
+      maxCount = count
+      dominantAuthor = nick
+    }
+  }
+
+  const maxEntropy = uniqueAuthors > 1 ? Math.log2(uniqueAuthors) : 0
+  const normalizedEntropy = maxEntropy > 0 ? Math.round((entropy / maxEntropy) * 1000) / 1000 : 0
+  const roundedEntropy = Math.round(entropy * 1000) / 1000
+  const dominantSharePct = Math.round((maxCount / total) * 100)
+
+  const diversityLabel: GuestbookDiversityEntropy['diversityLabel'] =
+    uniqueAuthors >= 3 && normalizedEntropy >= 0.8
+      ? '🌈 多元共鸣'
+      : normalizedEntropy >= 0.5
+        ? '✨ 均衡互动'
+        : '🎯 少数主导'
+
+  return {
+    totalMessages: total,
+    uniqueAuthors,
+    entropy: roundedEntropy,
+    normalizedEntropy,
+    dominantAuthor,
+    dominantSharePct,
+    diversityLabel,
+  }
+}
+
+export type SpamDampenReason = 'burst_flood' | 'duplicate_content' | 'ultra_short'
+
+export interface GuestbookSpamDampenEntry {
+  messageId: number
+  dampenFactor: number
+  reasons: SpamDampenReason[]
+}
+
+export interface SpamDampenOptions {
+  burstWindowMs?: number
+  burstMaxCount?: number
+  minContentLength?: number
+}
+
+export function detectGuestbookSpamDampening(
+  messages: readonly GuestbookMessageLike[],
+  options: SpamDampenOptions = {},
+): Map<number, GuestbookSpamDampenEntry> {
+  const result = new Map<number, GuestbookSpamDampenEntry>()
+  if (messages.length === 0) return result
+
+  const burstWindowMs = Math.max(60_000, options.burstWindowMs ?? 10 * 60_000)
+  const burstMaxCount = Math.max(2, options.burstMaxCount ?? 3)
+  const minContentLength = Math.max(1, options.minContentLength ?? 4)
+
+  const byAuthor = new Map<string, GuestbookMessageLike[]>()
+  const contentCounts = new Map<string, number>()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const list = byAuthor.get(nick) ?? []
+    list.push(msg)
+    byAuthor.set(nick, list)
+
+    const norm = msg.content.replace(/\s+/g, ' ').trim().toLowerCase()
+    if (norm.length > 0) {
+      contentCounts.set(norm, (contentCounts.get(norm) ?? 0) + 1)
+    }
+  }
+
+  const burstIds = new Set<number>()
+  for (const list of byAuthor.values()) {
+    if (list.length < burstMaxCount) continue
+    const sorted = [...list].sort((a, b) => a.created_at - b.created_at)
+    let left = 0
+    for (let right = 0; right < sorted.length; right++) {
+      while (sorted[right]!.created_at - sorted[left]!.created_at > burstWindowMs) {
+        left += 1
+      }
+      if (right - left + 1 >= burstMaxCount) {
+        for (let k = left; k <= right; k++) {
+          burstIds.add(sorted[k]!.id)
+        }
+      }
+    }
+  }
+
+  for (const msg of messages) {
+    const reasons: SpamDampenReason[] = []
+    let factor = 1
+
+    if (burstIds.has(msg.id)) {
+      reasons.push('burst_flood')
+      factor *= 0.55
+    }
+    const norm = msg.content.replace(/\s+/g, ' ').trim().toLowerCase()
+    if (norm.length > 0 && (contentCounts.get(norm) ?? 0) >= 2) {
+      reasons.push('duplicate_content')
+      factor *= 0.6
+    }
+    if (msg.content.trim().length < minContentLength) {
+      reasons.push('ultra_short')
+      factor *= 0.75
+    }
+
+    const dampenFactor = Math.max(0.2, Math.round(factor * 100) / 100)
+    result.set(msg.id, { messageId: msg.id, dampenFactor, reasons })
+  }
+
+  return result
+}
+
+export interface SpamDampenedHotItem<T extends GuestbookMessageLike = GuestbookMessage> extends HotGuestbookItem<T> {
+  rawScore: number
+  dampenFactor: number
+  dampenReasons: SpamDampenReason[]
+}
+
+export function rankSpamDampenedHotMessages<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: RankHotGuestbookOptions & SpamDampenOptions = {},
+): SpamDampenedHotItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const dampenMap = detectGuestbookSpamDampening(messages, options)
+  const baseRanked = rankHotGuestbookMessages(messages, { ...options, limit: messages.length })
+
+  const adjusted = baseRanked.map((item) => {
+    const entry = dampenMap.get(item.message.id)
+    const dampenFactor = entry?.dampenFactor ?? 1
+    const rawScore = item.score
+    const score = Math.round(rawScore * dampenFactor)
+    return {
+      ...item,
+      rawScore,
+      score,
+      dampenFactor,
+      dampenReasons: entry?.reasons ?? [],
+    }
+  })
+
+  adjusted.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.reactionCount - a.reactionCount ||
+      b.replyCount - a.replyCount ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id,
+  )
+
+  return adjusted.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
 
 
 

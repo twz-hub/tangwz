@@ -3688,3 +3688,206 @@ export function groupRemindersByDigestBucket(
 
   return { totalActionable, groups }
 }
+
+export interface QuietHoursWindow {
+  startHour: number
+  endHour: number
+}
+
+export interface QuietHoursSnoozeInput {
+  nowMs: number
+  delayMinutes: number
+  quietHours?: QuietHoursWindow
+  minBufferMinutes?: number
+}
+
+export interface QuietHoursSnoozeResult {
+  targetMs: number
+  targetIso: string
+  shiftedByQuietHours: boolean
+  deferredMinutes: number
+}
+
+function isHourInQuietWindow(hour: number, window: QuietHoursWindow): boolean {
+  const start = ((Math.floor(window.startHour) % 24) + 24) % 24
+  const end = ((Math.floor(window.endHour) % 24) + 24) % 24
+  if (start === end) return false
+  if (start < end) {
+    return hour >= start && hour < end
+  }
+  return hour >= start || hour < end
+}
+
+export function computeQuietHoursAwareSnooze(
+  input: QuietHoursSnoozeInput,
+): QuietHoursSnoozeResult {
+  const safeDelay = Math.max(1, Math.round(input.delayMinutes))
+  const rawTargetMs = input.nowMs + safeDelay * 60_000
+  const bufferMs = Math.max(0, Math.round(input.minBufferMinutes ?? 0)) * 60_000
+
+  if (!input.quietHours) {
+    return {
+      targetMs: rawTargetMs,
+      targetIso: new Date(rawTargetMs).toISOString(),
+      shiftedByQuietHours: false,
+      deferredMinutes: 0,
+    }
+  }
+
+  const targetDate = new Date(rawTargetMs)
+  const hour = targetDate.getUTCHours()
+
+  if (!isHourInQuietWindow(hour, input.quietHours)) {
+    return {
+      targetMs: rawTargetMs,
+      targetIso: targetDate.toISOString(),
+      shiftedByQuietHours: false,
+      deferredMinutes: 0,
+    }
+  }
+
+  const endHour = ((Math.floor(input.quietHours.endHour) % 24) + 24) % 24
+  const shifted = new Date(rawTargetMs)
+  shifted.setUTCHours(endHour, 0, 0, 0)
+  if (shifted.getTime() <= rawTargetMs) {
+    shifted.setUTCDate(shifted.getUTCDate() + 1)
+  }
+
+  const finalMs = shifted.getTime() + bufferMs
+  return {
+    targetMs: finalMs,
+    targetIso: new Date(finalMs).toISOString(),
+    shiftedByQuietHours: true,
+    deferredMinutes: Math.max(0, Math.round((finalMs - rawTargetMs) / 60_000)),
+  }
+}
+
+export interface WorkloadBalanceOptions {
+  maxDailyFocusItems?: number
+  overdueWeight?: number
+  snoozePenalty?: number
+  streakBonus?: number
+  highPriorityBonus?: number
+}
+
+export interface ScoredReminderDigestItem {
+  item: EnrichedTodoReminderItem
+  compositeScore: number
+  recommendedSlot: 'now' | 'today' | 'defer'
+  rationale: string
+}
+
+export interface AuthorWorkloadSummary {
+  pending: number
+  overdue: number
+  highPriority: number
+}
+
+export interface WorkloadBalancedDigest {
+  focusNow: ScoredReminderDigestItem[]
+  queueToday: ScoredReminderDigestItem[]
+  deferrable: ScoredReminderDigestItem[]
+  overloadCount: number
+  authorBreakdown: Record<string, AuthorWorkloadSummary>
+}
+
+export function buildWorkloadBalancedDigest(
+  items: readonly EnrichedTodoReminderItem[],
+  options: WorkloadBalanceOptions = {},
+): WorkloadBalancedDigest {
+  const maxFocus = Math.max(1, Math.round(options.maxDailyFocusItems ?? 5))
+  const overdueWeight = options.overdueWeight ?? 30
+  const snoozePenalty = options.snoozePenalty ?? 8
+  const streakBonus = options.streakBonus ?? 4
+  const highPriorityBonus = options.highPriorityBonus ?? 25
+
+  const authorBreakdown: Record<string, AuthorWorkloadSummary> = {}
+  const scored: ScoredReminderDigestItem[] = []
+
+  for (const item of items) {
+    if (item.done) continue
+
+    const authorKey = item.author || 'unknown'
+    if (!authorBreakdown[authorKey]) {
+      authorBreakdown[authorKey] = { pending: 0, overdue: 0, highPriority: 0 }
+    }
+    authorBreakdown[authorKey].pending += 1
+    if (item.bucket === 'overdue') authorBreakdown[authorKey].overdue += 1
+    if (item.priority === 'high') authorBreakdown[authorKey].highPriority += 1
+
+    let score = item.urgencyScore
+    const reasons: string[] = []
+
+    if (item.bucket === 'overdue') {
+      score += overdueWeight
+      reasons.push('已逾期')
+    } else if (item.bucket === 'today') {
+      score += Math.round(overdueWeight * 0.5)
+      reasons.push('今日到期')
+    }
+
+    if (item.priority === 'high') {
+      score += highPriorityBonus
+      reasons.push('高优先级')
+    } else if (item.priority === 'medium') {
+      score += Math.round(highPriorityBonus * 0.4)
+    }
+
+    if (item.snoozeCount > 0) {
+      score += item.snoozeCount * snoozePenalty
+      reasons.push(`已顺延${item.snoozeCount}次`)
+    }
+
+    if (item.streakCount > 0) {
+      score += Math.min(item.streakCount, 5) * streakBonus
+      reasons.push(`连续${item.streakCount}次`)
+    }
+
+    scored.push({
+      item,
+      compositeScore: score,
+      recommendedSlot: 'defer',
+      rationale: reasons.length > 0 ? reasons.join(' · ') : '常规待办',
+    })
+  }
+
+  scored.sort((a, b) => {
+    if (b.compositeScore !== a.compositeScore) {
+      return b.compositeScore - a.compositeScore
+    }
+    const dueA = a.item.dueMs ?? Number.MAX_SAFE_INTEGER
+    const dueB = b.item.dueMs ?? Number.MAX_SAFE_INTEGER
+    if (dueA !== dueB) return dueA - dueB
+    return a.item.id - b.item.id
+  })
+
+  const focusNow: ScoredReminderDigestItem[] = []
+  const queueToday: ScoredReminderDigestItem[] = []
+  const deferrable: ScoredReminderDigestItem[] = []
+
+  for (const entry of scored) {
+    const isActionable =
+      entry.item.bucket === 'overdue' ||
+      entry.item.bucket === 'today' ||
+      entry.item.escalationTier === 'critical'
+
+    if (isActionable && focusNow.length < maxFocus) {
+      entry.recommendedSlot = 'now'
+      focusNow.push(entry)
+    } else if (isActionable) {
+      entry.recommendedSlot = 'today'
+      queueToday.push(entry)
+    } else {
+      entry.recommendedSlot = 'defer'
+      deferrable.push(entry)
+    }
+  }
+
+  return {
+    focusNow,
+    queueToday,
+    deferrable,
+    overloadCount: queueToday.length,
+    authorBreakdown,
+  }
+}

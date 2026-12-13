@@ -9,9 +9,12 @@ import {
   buildRouteEntries,
   computeFuzzyMatchScore,
   expandHubSearchQuerySynonyms,
+  filterHubEntriesByFacet,
   highlightHubSearchSnippet,
   postsToSearchEntries,
   rankHubSearch,
+  rankHubSearchWithRecency,
+  scoreHubEntryWithRecency,
   suggestHubSearchQueries,
 } from '../src/lib/hubSearch.ts'
 
@@ -223,4 +226,74 @@ test('buildHubSearchFacetCounts aggregates kind, category, and top tags', () => 
   assert.equal(facets.topTags[0].tag, 'vue')
   assert.equal(facets.topTags[0].count, 2)
   assert.equal(facets.topTags.length <= 3, true)
+})
+
+test('scoreHubEntryWithRecency and rankHubSearchWithRecency boost fresher posts', () => {
+  const nowMs = Date.UTC(2026, 11, 13)
+  const oldPost = postsToSearchEntries([
+    {
+      slug: 'old-vue',
+      title: 'Vue Notes',
+      summary: 'older',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: Math.floor((nowMs - 180 * 86400 * 1000) / 1000),
+      updated_at: Math.floor((nowMs - 180 * 86400 * 1000) / 1000),
+    },
+  ])[0]
+  const freshPost = postsToSearchEntries([
+    {
+      slug: 'fresh-vue',
+      title: 'Vue Notes',
+      summary: 'newer',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: Math.floor((nowMs - 1 * 86400 * 1000) / 1000),
+      updated_at: Math.floor((nowMs - 1 * 86400 * 1000) / 1000),
+    },
+  ])[0]
+
+  const oldScore = scoreHubEntryWithRecency(oldPost, 'vue notes', { nowMs })
+  const freshScore = scoreHubEntryWithRecency(freshPost, 'vue notes', { nowMs })
+  assert.equal(oldScore.baseScore, freshScore.baseScore)
+  assert.equal(freshScore.recencyBoost > oldScore.recencyBoost, true)
+  assert.equal(freshScore.score > oldScore.score, true)
+
+  const ranked = rankHubSearchWithRecency([oldPost, freshPost], 'vue notes', { nowMs, limit: 2 })
+  assert.equal(ranked[0].id, 'post:fresh-vue')
+  assert.equal(ranked[1].id, 'post:old-vue')
+  assert.deepEqual(rankHubSearchWithRecency([oldPost, freshPost], '   ', { nowMs }), [])
+})
+
+test('filterHubEntriesByFacet filters by kind, category, and tag and updates facet counts', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-tips',
+        title: 'Vue Tips',
+        summary: 'notes',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'cf-workers',
+        title: 'Cloudflare Workers',
+        summary: 'notes',
+        tags: 'cloudflare, vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const postsOnly = filterHubEntriesByFacet(entries, { kind: 'post', tag: 'TypeScript' })
+  assert.equal(postsOnly.entries.length, 1)
+  assert.equal(postsOnly.entries[0].id, 'post:vue-tips')
+  assert.equal(postsOnly.facets.total, 1)
+  assert.equal(postsOnly.facets.byKind.post, 1)
+  assert.equal(postsOnly.facets.byCategory.content, 1)
 })

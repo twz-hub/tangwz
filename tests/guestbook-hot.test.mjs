@@ -22,6 +22,9 @@ const {
   aggregateGuestbookTopicHeat,
   scoreEngagementVelocity,
   rankThreadMomentum,
+  computeAuthorDiversityEntropy,
+  detectGuestbookSpamDampening,
+  rankSpamDampenedHotMessages,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -248,4 +251,63 @@ test('rankThreadMomentum ranks root threads by replies, unique repliers, reactio
   assert.equal(ranked[0].momentumLabel, '🔥 高能讨论')
   assert.equal(ranked[1].rootId, 404)
   assert.ok(ranked[0].momentumScore > ranked[1].momentumScore)
+})
+
+test('computeAuthorDiversityEntropy measures Shannon entropy and dominant author share', () => {
+  const empty = computeAuthorDiversityEntropy([])
+  assert.equal(empty.totalMessages, 0)
+  assert.equal(empty.diversityLabel, '🫧 暂无数据')
+
+  const balanced = computeAuthorDiversityEntropy([
+    { id: 1, nickname: 'Alice', content: 'a', created_at: NOW },
+    { id: 2, nickname: 'Bob', content: 'b', created_at: NOW },
+    { id: 3, nickname: 'Carol', content: 'c', created_at: NOW },
+    { id: 4, nickname: 'Dave', content: 'd', created_at: NOW },
+  ])
+  assert.equal(balanced.uniqueAuthors, 4)
+  assert.equal(balanced.normalizedEntropy, 1)
+  assert.equal(balanced.dominantSharePct, 25)
+  assert.equal(balanced.diversityLabel, '🌈 多元共鸣')
+
+  const dominated = computeAuthorDiversityEntropy([
+    { id: 1, nickname: 'Alice', content: '1', created_at: NOW },
+    { id: 2, nickname: 'Alice', content: '2', created_at: NOW },
+    { id: 3, nickname: 'Alice', content: '3', created_at: NOW },
+    { id: 4, nickname: 'Alice', content: '4', created_at: NOW },
+    { id: 5, nickname: 'Bob', content: '5', created_at: NOW },
+  ])
+  assert.equal(dominated.dominantAuthor, 'Alice')
+  assert.equal(dominated.dominantSharePct, 80)
+  assert.ok(dominated.normalizedEntropy < 0.8)
+})
+
+test('detectGuestbookSpamDampening and rankSpamDampenedHotMessages penalize burst, duplicate, and ultra-short posts', () => {
+  const min = 60_000
+  const messages = [
+    { id: 501, nickname: 'Spammer', content: 'hi', created_at: NOW - 3 * min },
+    { id: 502, nickname: 'Spammer', content: 'hi', created_at: NOW - 2 * min },
+    { id: 503, nickname: 'Spammer', content: 'Another burst', created_at: NOW - 1 * min },
+    { id: 504, nickname: 'Alice', content: 'A thoughtful and unique guestbook message!', created_at: NOW - 5 * min },
+  ]
+  const reactions = {
+    '501': { '❤️': { count: 3, reacted: true } },
+    '504': { '❤️': { count: 2, reacted: true } },
+  }
+
+  const dampen = detectGuestbookSpamDampening(messages)
+  const spamEntry = dampen.get(501)
+  assert.ok(spamEntry)
+  assert.ok(spamEntry.reasons.includes('burst_flood'))
+  assert.ok(spamEntry.reasons.includes('duplicate_content'))
+  assert.ok(spamEntry.reasons.includes('ultra_short'))
+  assert.ok(spamEntry.dampenFactor < 0.5)
+
+  const cleanEntry = dampen.get(504)
+  assert.equal(cleanEntry.dampenFactor, 1)
+  assert.equal(cleanEntry.reasons.length, 0)
+
+  const ranked = rankSpamDampenedHotMessages(messages, { reactions, nowMs: NOW, limit: 4 })
+  assert.equal(ranked[0].message.id, 504)
+  assert.equal(ranked[0].rank, 1)
+  assert.ok(ranked.find((x) => x.message.id === 501).score < ranked[0].score)
 })

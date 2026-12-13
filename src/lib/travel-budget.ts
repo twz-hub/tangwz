@@ -3155,3 +3155,329 @@ export function optimizeSplitSettlement(
     isBalanced: transfers.length === 0,
   }
 }
+
+export interface BudgetHealthAnomaly {
+  type: 'daily_cap_exceeded' | 'spending_spike' | 'unpaid_high_value' | 'estimate_overrun'
+  severity: 'high' | 'medium' | 'low'
+  itemId?: string
+  dayIndex?: number
+  amountCny: number
+  message: string
+}
+
+export interface DailyBudgetHealthRow {
+  dayIndex: number
+  label: string
+  totalCny: number
+  itemCount: number
+  isOverDailyCap: boolean
+  isSpike: boolean
+}
+
+export interface TravelerBudgetHealth {
+  paidCny: number
+  shareCny: number
+  netCny: number
+  itemCount: number
+}
+
+export interface TravelBudgetHealthReport {
+  overallStatus: 'healthy' | 'caution' | 'critical'
+  totalActiveCny: number
+  targetBudgetCny: number
+  utilizationPct: number
+  dailyCapCny: number
+  perDay: DailyBudgetHealthRow[]
+  perTraveler: {
+    tangwz: TravelerBudgetHealth
+    lixq: TravelerBudgetHealth
+  }
+  anomalies: BudgetHealthAnomaly[]
+}
+
+export interface TravelBudgetHealthOptions {
+  targetBudget?: number
+  tripDays?: number
+  dailyCapCny?: number
+  spikeMultiplier?: number
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>
+}
+
+export function analyzeTravelBudgetHealth(
+  items: readonly BudgetItem[],
+  options: TravelBudgetHealthOptions = {},
+): TravelBudgetHealthReport {
+  const targetBudgetCny = roundMoney(Math.max(0, Number(options.targetBudget) || 0))
+  const maxItemDay = items.reduce((max, it) => (it.dayIndex && it.dayIndex > max ? it.dayIndex : max), 0)
+  const tripDays = Math.max(1, Math.min(30, Math.max(Math.floor(Number(options.tripDays) || 1), maxItemDay)))
+  const dailyCapCny =
+    typeof options.dailyCapCny === 'number' && Number.isFinite(options.dailyCapCny) && options.dailyCapCny > 0
+      ? roundMoney(options.dailyCapCny)
+      : targetBudgetCny > 0
+        ? roundMoney(targetBudgetCny / tripDays)
+        : 0
+  const spikeMultiplier =
+    typeof options.spikeMultiplier === 'number' && Number.isFinite(options.spikeMultiplier) && options.spikeMultiplier > 1
+      ? options.spikeMultiplier
+      : 2.5
+
+  const normalized = items.map((it) => ({
+    item: it,
+    norm: normalizeBudgetItemToCny(it, options.customRates),
+  }))
+
+  const activeEntries = normalized.filter((e) => e.norm.activeCny > 0)
+  const totalActiveCny = roundMoney(activeEntries.reduce((sum, e) => sum + e.norm.activeCny, 0))
+  const utilizationPct = targetBudgetCny > 0 ? roundMoney((totalActiveCny / targetBudgetCny) * 100) : 0
+  const avgItemCny = activeEntries.length > 0 ? totalActiveCny / activeEntries.length : 0
+
+  const tangwzHealth: TravelerBudgetHealth = { paidCny: 0, shareCny: 0, netCny: 0, itemCount: 0 }
+  const lixqHealth: TravelerBudgetHealth = { paidCny: 0, shareCny: 0, netCny: 0, itemCount: 0 }
+
+  for (const { item, norm } of activeEntries) {
+    const amount = norm.activeCny
+    const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+    if (payer === 'tangwz') {
+      tangwzHealth.paidCny += amount
+      tangwzHealth.itemCount += 1
+    } else {
+      lixqHealth.paidCny += amount
+      lixqHealth.itemCount += 1
+    }
+
+    const mode: BudgetSplitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+    if (mode === 'aa') {
+      tangwzHealth.shareCny += amount / 2
+      lixqHealth.shareCny += amount / 2
+    } else if (mode === 'payer_only') {
+      if (payer === 'tangwz') tangwzHealth.shareCny += amount
+      else lixqHealth.shareCny += amount
+    } else {
+      const ratio =
+        typeof item.tangwzRatio === 'number' && Number.isFinite(item.tangwzRatio)
+          ? Math.min(100, Math.max(0, item.tangwzRatio))
+          : 50
+      const tPart = (amount * ratio) / 100
+      tangwzHealth.shareCny += tPart
+      lixqHealth.shareCny += amount - tPart
+    }
+  }
+
+  tangwzHealth.paidCny = roundMoney(tangwzHealth.paidCny)
+  tangwzHealth.shareCny = roundMoney(tangwzHealth.shareCny)
+  tangwzHealth.netCny = roundMoney(tangwzHealth.paidCny - tangwzHealth.shareCny)
+  lixqHealth.paidCny = roundMoney(lixqHealth.paidCny)
+  lixqHealth.shareCny = roundMoney(lixqHealth.shareCny)
+  lixqHealth.netCny = roundMoney(lixqHealth.paidCny - lixqHealth.shareCny)
+
+  const anomalies: BudgetHealthAnomaly[] = []
+  const perDay: DailyBudgetHealthRow[] = []
+
+  for (let d = 1; d <= tripDays; d++) {
+    const dayEntries = activeEntries.filter((e) => e.item.dayIndex === d)
+    const dayTotal = roundMoney(dayEntries.reduce((sum, e) => sum + e.norm.activeCny, 0))
+    const isOverDailyCap = dailyCapCny > 0 && dayTotal > dailyCapCny
+    const isSpike = dailyCapCny > 0 && dayTotal >= dailyCapCny * 1.5
+
+    if (isOverDailyCap) {
+      anomalies.push({
+        type: 'daily_cap_exceeded',
+        severity: isSpike ? 'high' : 'medium',
+        dayIndex: d,
+        amountCny: roundMoney(dayTotal - dailyCapCny),
+        message: `Day ${d} 支出 ¥${dayTotal.toFixed(2)} 超出日均上限 ¥${dailyCapCny.toFixed(2)}`,
+      })
+    }
+
+    perDay.push({
+      dayIndex: d,
+      label: `Day ${d}`,
+      totalCny: dayTotal,
+      itemCount: dayEntries.length,
+      isOverDailyCap,
+      isSpike,
+    })
+  }
+
+  const highValueUnpaidThreshold = targetBudgetCny > 0 ? Math.min(500, targetBudgetCny * 0.2) : 500
+  for (const { item, norm } of activeEntries) {
+    if (activeEntries.length >= 3 && avgItemCny > 0 && norm.activeCny >= avgItemCny * spikeMultiplier) {
+      anomalies.push({
+        type: 'spending_spike',
+        severity: 'medium',
+        itemId: item.id,
+        dayIndex: item.dayIndex || undefined,
+        amountCny: norm.activeCny,
+        message: `「${item.name}」支出 ¥${norm.activeCny.toFixed(2)} 显著高于单笔均值 ¥${avgItemCny.toFixed(2)}`,
+      })
+    }
+    if (!item.paid && norm.activeCny >= highValueUnpaidThreshold) {
+      anomalies.push({
+        type: 'unpaid_high_value',
+        severity: 'low',
+        itemId: item.id,
+        dayIndex: item.dayIndex || undefined,
+        amountCny: norm.activeCny,
+        message: `「${item.name}」尚有 ¥${norm.activeCny.toFixed(2)} 待支付`,
+      })
+    }
+    if (norm.estimatedCny > 0 && norm.actualCny > norm.estimatedCny * 1.3) {
+      const overrun = roundMoney(norm.actualCny - norm.estimatedCny)
+      anomalies.push({
+        type: 'estimate_overrun',
+        severity: overrun > norm.estimatedCny * 0.5 ? 'high' : 'medium',
+        itemId: item.id,
+        dayIndex: item.dayIndex || undefined,
+        amountCny: overrun,
+        message: `「${item.name}」实际支出较预估超支 ¥${overrun.toFixed(2)}`,
+      })
+    }
+  }
+
+  let overallStatus: TravelBudgetHealthReport['overallStatus'] = 'healthy'
+  if (
+    (targetBudgetCny > 0 && totalActiveCny > targetBudgetCny) ||
+    anomalies.some((a) => a.severity === 'high')
+  ) {
+    overallStatus = 'critical'
+  } else if (
+    (targetBudgetCny > 0 && utilizationPct >= 85) ||
+    anomalies.some((a) => a.severity === 'medium')
+  ) {
+    overallStatus = 'caution'
+  }
+
+  return {
+    overallStatus,
+    totalActiveCny,
+    targetBudgetCny,
+    utilizationPct,
+    dailyCapCny,
+    perDay,
+    perTraveler: {
+      tangwz: tangwzHealth,
+      lixq: lixqHealth,
+    },
+    anomalies,
+  }
+}
+
+export interface CurrencyReimbursementRow {
+  currency: BudgetCurrencyCode
+  symbol: string
+  rateUsed: number
+  totalOriginal: number
+  totalCny: number
+  paidByPerson: Record<string, number>
+  shareByPerson: Record<string, number>
+  netTransferOriginal: number
+  netTransferCny: number
+  from: string | null
+  to: string | null
+}
+
+export interface MultiCurrencyReimbursementResult {
+  byCurrency: CurrencyReimbursementRow[]
+  totalCnySettlement: OptimizedSplitSettlement
+}
+
+export function computeMultiCurrencyReimbursement(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): MultiCurrencyReimbursementResult {
+  const [name1, name2] = authorNames
+  const grouped = new Map<BudgetCurrencyCode, BudgetItem[]>()
+
+  for (const item of items) {
+    const code: BudgetCurrencyCode = item.currency && item.currency in CURRENCY_MAP ? item.currency : 'CNY'
+    const list = grouped.get(code)
+    if (list) list.push(item)
+    else grouped.set(code, [item])
+  }
+
+  const byCurrency: CurrencyReimbursementRow[] = []
+  for (const [currency, groupItems] of grouped.entries()) {
+    const meta = getCurrencyMeta(currency)
+    let rateUsed = meta.defaultRateToCny
+    let totalOriginal = 0
+    let paid1 = 0
+    let paid2 = 0
+    let share1 = 0
+    let share2 = 0
+
+    for (const item of groupItems) {
+      const raw = item.actual > 0 ? item.actual : item.estimated
+      if (!Number.isFinite(raw) || raw <= 0) continue
+      const norm = normalizeBudgetItemToCny(item, customRates)
+      rateUsed = norm.rateUsed
+      totalOriginal += raw
+
+      const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+      if (payer === 'tangwz') paid1 += raw
+      else paid2 += raw
+
+      const mode: BudgetSplitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+      if (mode === 'aa') {
+        share1 += raw / 2
+        share2 += raw / 2
+      } else if (mode === 'payer_only') {
+        if (payer === 'tangwz') share1 += raw
+        else share2 += raw
+      } else {
+        const ratio =
+          typeof item.tangwzRatio === 'number' && Number.isFinite(item.tangwzRatio)
+            ? Math.min(100, Math.max(0, item.tangwzRatio))
+            : 50
+        const part1 = (raw * ratio) / 100
+        share1 += part1
+        share2 += raw - part1
+      }
+    }
+
+    if (totalOriginal <= 0) continue
+
+    totalOriginal = roundMoney(totalOriginal)
+    paid1 = roundMoney(paid1)
+    paid2 = roundMoney(paid2)
+    share1 = roundMoney(share1)
+    share2 = roundMoney(share2)
+    const totalCny = roundMoney(totalOriginal * rateUsed)
+
+    const net1 = roundMoney(paid1 - share1)
+    const netTransferOriginal = roundMoney(Math.abs(net1))
+    const netTransferCny = roundMoney(netTransferOriginal * rateUsed)
+    let from: string | null = null
+    let to: string | null = null
+    if (netTransferOriginal >= 0.01) {
+      if (net1 > 0) {
+        from = name2
+        to = name1
+      } else {
+        from = name1
+        to = name2
+      }
+    }
+
+    byCurrency.push({
+      currency,
+      symbol: meta.symbol,
+      rateUsed,
+      totalOriginal,
+      totalCny,
+      paidByPerson: { [name1]: paid1, [name2]: paid2 },
+      shareByPerson: { [name1]: share1, [name2]: share2 },
+      netTransferOriginal,
+      netTransferCny,
+      from,
+      to,
+    })
+  }
+
+  byCurrency.sort((a, b) => b.totalCny - a.totalCny)
+
+  return {
+    byCurrency,
+    totalCnySettlement: optimizeSplitSettlement(items, authorNames, customRates),
+  }
+}

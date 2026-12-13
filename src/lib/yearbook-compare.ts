@@ -3281,3 +3281,172 @@ export function compareSeasonalRhythm(
     summary,
   }
 }
+
+export interface MultiYearTrajectoryPoint {
+  year: number
+  entries: number
+  photos: number
+  activeMonths: number
+  photoDensity: number
+  balanceScore: number
+  longestStreak: number
+  momentumScore: number
+  entriesDeltaFromPrev: number | null
+  photosDeltaFromPrev: number | null
+  momentumDeltaFromPrev: number | null
+}
+
+export type MultiYearTrajectoryTrend =
+  | 'accelerating'
+  | 'declining'
+  | 'steady'
+  | 'volatile'
+  | 'insufficient'
+
+export interface MultiYearTrendTrajectory {
+  years: number[]
+  points: MultiYearTrajectoryPoint[]
+  overallTrend: MultiYearTrajectoryTrend
+  bestYearByEntries: number | null
+  bestYearByPhotos: number | null
+  bestYearByMomentum: number | null
+  netEntriesChange: number
+  netPhotosChange: number
+  averageEntriesPerYear: number
+  summary: string
+}
+
+export function computeMultiYearTrendTrajectory(
+  items: readonly YearbookCompareInputItem[],
+  years: readonly number[],
+): MultiYearTrendTrajectory {
+  const sortedYears = Array.from(
+    new Set(years.filter((y) => Number.isInteger(y) && y > 0)),
+  ).sort((a, b) => a - b)
+
+  if (sortedYears.length === 0) {
+    return {
+      years: [],
+      points: [],
+      overallTrend: 'insufficient',
+      bestYearByEntries: null,
+      bestYearByPhotos: null,
+      bestYearByMomentum: null,
+      netEntriesChange: 0,
+      netPhotosChange: 0,
+      averageEntriesPerYear: 0,
+      summary: '暂无有效年份可用于多年度趋势分析',
+    }
+  }
+
+  const points: MultiYearTrajectoryPoint[] = []
+  let bestYearByEntries: number | null = null
+  let bestEntries = -1
+  let bestYearByPhotos: number | null = null
+  let bestPhotos = -1
+  let bestYearByMomentum: number | null = null
+  let bestMomentum = -1
+  let totalEntries = 0
+
+  for (let i = 0; i < sortedYears.length; i += 1) {
+    const year = sortedYears[i]!
+    const stats = summarizeSingleYear(items, year)
+    const yearItems = items.filter((it) => parseEntryMonth(it.date, year) !== null)
+    const syn = calcSingleYearSynergy(yearItems)
+
+    // Composite momentum score (0..100):
+    // - activeMonths coverage (up to 35 pts)
+    // - entry volume (up to 30 pts, saturates around 30 entries)
+    // - author balance (up to 20 pts)
+    // - photo density (up to 15 pts, saturates around 3 photos/entry)
+    const activeScore = Math.min(35, (stats.activeMonths / 12) * 35)
+    const volumeScore = Math.min(30, (stats.entries / 30) * 30)
+    const balancePart = (syn.balanceScore / 100) * 20
+    const densityPart = Math.min(15, (syn.photoDensity / 3) * 15)
+    const momentumScore = Math.round(activeScore + volumeScore + balancePart + densityPart)
+
+    const prev = i > 0 ? points[i - 1]! : null
+    const entriesDeltaFromPrev = prev ? stats.entries - prev.entries : null
+    const photosDeltaFromPrev = prev ? stats.photos - prev.photos : null
+    const momentumDeltaFromPrev = prev ? momentumScore - prev.momentumScore : null
+
+    if (stats.entries > bestEntries) {
+      bestEntries = stats.entries
+      bestYearByEntries = year
+    }
+    if (stats.photos > bestPhotos) {
+      bestPhotos = stats.photos
+      bestYearByPhotos = year
+    }
+    if (momentumScore > bestMomentum) {
+      bestMomentum = momentumScore
+      bestYearByMomentum = year
+    }
+    totalEntries += stats.entries
+
+    points.push({
+      year,
+      entries: stats.entries,
+      photos: stats.photos,
+      activeMonths: stats.activeMonths,
+      photoDensity: syn.photoDensity,
+      balanceScore: syn.balanceScore,
+      longestStreak: syn.longestStreak,
+      momentumScore,
+      entriesDeltaFromPrev,
+      photosDeltaFromPrev,
+      momentumDeltaFromPrev,
+    })
+  }
+
+  const first = points[0]!
+  const last = points[points.length - 1]!
+  const netEntriesChange = last.entries - first.entries
+  const netPhotosChange = last.photos - first.photos
+  const averageEntriesPerYear = Math.round((totalEntries / points.length) * 10) / 10
+
+  let overallTrend: MultiYearTrajectoryTrend = 'insufficient'
+  if (points.length >= 2) {
+    const deltas = points
+      .slice(1)
+      .map((p) => p.momentumDeltaFromPrev ?? 0)
+    const hasUp = deltas.some((d) => d > 3)
+    const hasDown = deltas.some((d) => d < -3)
+
+    if (hasUp && hasDown) {
+      overallTrend = 'volatile'
+    } else if (hasUp && !hasDown) {
+      overallTrend = 'accelerating'
+    } else if (hasDown && !hasUp) {
+      overallTrend = 'declining'
+    } else {
+      overallTrend = 'steady'
+    }
+  }
+
+  const trendTextMap: Record<MultiYearTrajectoryTrend, string> = {
+    accelerating: '整体呈上升加速趋势',
+    declining: '整体呈回落趋势',
+    steady: '整体节奏保持平稳',
+    volatile: '各年度存在起伏波动',
+    insufficient: '单年度样本暂不足以判断跨年趋势',
+  }
+
+  const summary =
+    points.length >= 2
+      ? `${first.year}–${last.year} 年${trendTextMap[overallTrend]}，净变化 ${formatCompareDeltaBadge(netEntriesChange)} 条记录、${formatCompareDeltaBadge(netPhotosChange)} 张照片`
+      : `${first.year} 年共 ${first.entries} 条记录（动量分 ${first.momentumScore}），${trendTextMap[overallTrend]}`
+
+  return {
+    years: sortedYears,
+    points,
+    overallTrend,
+    bestYearByEntries,
+    bestYearByPhotos,
+    bestYearByMomentum,
+    netEntriesChange,
+    netPhotosChange,
+    averageEntriesPerYear,
+    summary,
+  }
+}

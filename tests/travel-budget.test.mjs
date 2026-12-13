@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  analyzeTravelBudgetHealth,
   computeBudgetVarianceSummary,
+  computeMultiCurrencyReimbursement,
   forecastCategoryVariance,
   normalizeBudgetItemToCny,
   optimizeSplitSettlement,
@@ -262,4 +264,47 @@ test('optimizeSplitSettlement computes minimal transfers across split modes and 
   ])
   assert.equal(balanced.isBalanced, true)
   assert.deepEqual(balanced.transfers, [])
+})
+
+test('analyzeTravelBudgetHealth detects daily cap, spending spike, unpaid high value, and estimate overrun', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 800, actual: 1400, shared: true, payer: 'tangwz', splitMode: 'aa', dayIndex: 1, paid: true },
+    { id: '2', name: '酒店', category: '住宿', estimated: 600, actual: 600, shared: true, payer: 'lixq', splitMode: 'aa', dayIndex: 1, paid: false },
+    { id: '3', name: '早餐', category: '餐饮', estimated: 50, actual: 50, shared: true, payer: 'tangwz', splitMode: 'aa', dayIndex: 2, paid: true },
+    { id: '4', name: '咖啡', category: '餐饮', estimated: 40, actual: 40, shared: true, payer: 'lixq', splitMode: 'aa', dayIndex: 2, paid: true },
+  ]
+  const report = analyzeTravelBudgetHealth(items, { targetBudget: 2000, tripDays: 2, spikeMultiplier: 2.5 })
+  assert.equal(report.overallStatus, 'critical')
+  assert.equal(report.totalActiveCny, 2090)
+  assert.equal(report.dailyCapCny, 1000)
+  assert.equal(report.perDay[0].isOverDailyCap, true)
+  assert.equal(report.perDay[0].isSpike, true)
+  assert.equal(report.perDay[1].isOverDailyCap, false)
+  assert.equal(report.perTraveler.tangwz.paidCny, 1450)
+  assert.equal(report.perTraveler.lixq.paidCny, 640)
+  assert.equal(report.perTraveler.tangwz.netCny, 405)
+
+  const anomalyTypes = new Set(report.anomalies.map((a) => a.type))
+  assert.ok(anomalyTypes.has('daily_cap_exceeded'))
+  assert.ok(anomalyTypes.has('spending_spike'))
+  assert.ok(anomalyTypes.has('unpaid_high_value'))
+  assert.ok(anomalyTypes.has('estimate_overrun'))
+})
+
+test('computeMultiCurrencyReimbursement groups by currency and computes CNY net settlement', () => {
+  const items = [
+    { id: '1', name: '拉面', category: '餐饮', estimated: 2000, actual: 2000, shared: true, currency: 'JPY', payer: 'tangwz', splitMode: 'aa' },
+    { id: '2', name: '门票', category: '门票', estimated: 100, actual: 100, shared: true, currency: 'USD', payer: 'lixq', splitMode: 'custom', tangwzRatio: 60 },
+    { id: '3', name: '高铁', category: '交通', estimated: 200, actual: 200, shared: true, currency: 'CNY', payer: 'tangwz', splitMode: 'aa' },
+  ]
+  const result = computeMultiCurrencyReimbursement(items, ['Tangwz', 'Lixq'], { JPY: 0.05, USD: 7 })
+  assert.equal(result.byCurrency.length, 3)
+  assert.equal(result.byCurrency[0].currency, 'USD')
+  assert.equal(result.byCurrency[0].totalOriginal, 100)
+  assert.equal(result.byCurrency[0].totalCny, 700)
+  assert.equal(result.byCurrency[0].from, 'Tangwz')
+  assert.equal(result.byCurrency[0].to, 'Lixq')
+  assert.equal(result.byCurrency[0].netTransferOriginal, 60)
+  assert.equal(result.totalCnySettlement.totalCny, 1000)
+  assert.deepEqual(result.totalCnySettlement.transfers, [{ from: 'Tangwz', to: 'Lixq', amountCny: 270 }])
 })

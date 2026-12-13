@@ -3322,3 +3322,120 @@ export function buildHubSearchFacetCounts(
     topTags,
   }
 }
+
+export interface HubSearchRecencyOptions {
+  nowMs?: number
+  halfLifeDays?: number
+  recencyMaxBoost?: number
+  limit?: number
+}
+
+export interface HubSearchRecencyScore {
+  score: number
+  baseScore: number
+  recencyBoost: number
+  matchedField: string
+}
+
+export function scoreHubEntryWithRecency(
+  entry: HubSearchEntry,
+  rawQuery: string,
+  options: HubSearchRecencyOptions = {},
+): HubSearchRecencyScore {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) {
+    return { score: 0, baseScore: 0, recencyBoost: 0, matchedField: '' }
+  }
+
+  const base = scoreEntryWithField(entry, q)
+  if (base.score <= 0) {
+    return { score: 0, baseScore: 0, recencyBoost: 0, matchedField: '' }
+  }
+
+  const maxBoost = Math.max(0, options.recencyMaxBoost ?? 15)
+  const halfLifeDays = Math.max(1, options.halfLifeDays ?? 30)
+  const nowMs = options.nowMs ?? Date.now()
+
+  let recencyBoost = 0
+  if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt > 0) {
+    const updatedMs = entry.updatedAt < 1e11 ? entry.updatedAt * 1000 : entry.updatedAt
+    const ageDays = Math.max(0, (nowMs - updatedMs) / (1000 * 60 * 60 * 24))
+    recencyBoost = Math.round(maxBoost * Math.exp(-ageDays / halfLifeDays) * 100) / 100
+  }
+
+  return {
+    score: Math.round((base.score + recencyBoost) * 100) / 100,
+    baseScore: base.score,
+    recencyBoost,
+    matchedField: base.matchedField,
+  }
+}
+
+export function rankHubSearchWithRecency(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchRecencyOptions = {},
+): HubSearchEntry[] {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return []
+  const limit = Math.max(1, Math.floor(options.limit ?? 12))
+  const kindOrder: Record<HubSearchKind, number> = { route: 0, action: 1, post: 2 }
+
+  const scored: Array<{ entry: HubSearchEntry; detail: HubSearchRecencyScore }> = []
+  for (const entry of entries) {
+    const detail = scoreHubEntryWithRecency(entry, q, options)
+    if (detail.score > 0) {
+      scored.push({ entry, detail })
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.detail.score !== a.detail.score) return b.detail.score - a.detail.score
+    const aTime = a.entry.updatedAt ?? 0
+    const bTime = b.entry.updatedAt ?? 0
+    if (bTime !== aTime) return bTime - aTime
+    return kindOrder[a.entry.kind] - kindOrder[b.entry.kind]
+  })
+
+  return scored.slice(0, limit).map(({ entry, detail }) => ({
+    ...entry,
+    score: detail.score,
+    matchedField: detail.matchedField,
+  }))
+}
+
+export interface HubSearchFacetFilter {
+  kind?: HubSearchKind | 'all'
+  category?: HubSearchCategory | 'all'
+  tag?: string | null
+  tagLimit?: number
+}
+
+export interface HubSearchFacetFilterResult {
+  entries: HubSearchEntry[]
+  facets: HubSearchFacetCounts
+}
+
+export function filterHubEntriesByFacet(
+  entries: readonly HubSearchEntry[],
+  filter: HubSearchFacetFilter = {},
+): HubSearchFacetFilterResult {
+  const kind = filter.kind && filter.kind !== 'all' ? filter.kind : null
+  const category = filter.category && filter.category !== 'all' ? filter.category : null
+  const tagLower = filter.tag?.trim().toLowerCase() || null
+
+  const filtered = entries.filter((entry) => {
+    if (kind && entry.kind !== kind) return false
+    if (category && entry.category !== category) return false
+    if (tagLower) {
+      const hasTag = (entry.tags ?? []).some((t) => t.trim().toLowerCase() === tagLower)
+      if (!hasTag) return false
+    }
+    return true
+  })
+
+  return {
+    entries: filtered,
+    facets: buildHubSearchFacetCounts(filtered, filter.tagLimit ?? 8),
+  }
+}
