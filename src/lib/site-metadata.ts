@@ -34,8 +34,7 @@ const pages: Record<string, [string, string]> = {
 
 export function normalizedPath(path: string): string {
   if (typeof path !== 'string') return '/'
-  const queryOrHash = path.search(/[?#]/)
-  const pathname = queryOrHash < 0 ? path : path.slice(0, queryOrHash)
+  const pathname = path.split(/[?#]/, 1)[0]!
   return pathname === '/' ? '/' : pathname.replace(/\/+$/, '')
 }
 
@@ -74,7 +73,9 @@ function validDate(value: unknown, earliest = -Infinity): string | undefined {
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\ud800-\udfff]/gu, '').replace(/[\u0000- \u007f]+/g, ' ').trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
+  return value.replace(/[\ud800-\udfff]/gu, '')
+    .replace(/[\u0000- \u007f\p{Bidi_Control}\u00ad\ufeff]+/gu, ' ')
+    .trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
 }
 
 function articleKeywords(value: unknown): string[] | undefined {

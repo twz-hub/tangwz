@@ -176,6 +176,21 @@ test('renaming the chosen heading invalidates the pending action even when its a
   assert.deepEqual(h.emitted, ['重复标题-2'])
 })
 
+test('changing the selected heading level invalidates the old destination description', async t => {
+  const h = harness(t)
+  await h.select('重复标题-2')
+  h.props.headings[2].level = 3
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('重复标题-2')
+  assert.match(h.text(h.all('option')[3]), /子标题：重复标题/)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题-2'])
+})
+
 test('unrelated in-place heading edits preserve a valid pending choice without navigating', async t => {
   const h = harness(t)
   await h.select('end')

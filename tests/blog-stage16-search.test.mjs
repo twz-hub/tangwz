@@ -68,6 +68,22 @@ function harness(posts, snapshot) {
 
 const row = (slug, author, tags = 'Notes') => ({ slug, author, title: `${slug} title`, summary: '', tags, created_at: 1000 })
 
+test('loaded article search and suggestions treat canonically equivalent Unicode as the same text', async () => {
+  const post = { ...row('cafe', 'lixq', 'Café'), title: 'Café', summary: '' }
+  const h = harness([post])
+  try {
+    h.state.search.value = 'Café'
+    await vue.nextTick()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), ['cafe'])
+    h.state.activeTag.value = 'Missing'
+    await vue.nextTick()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => [item.kind, item.value]), [
+      ['tag', 'Café'],
+    ])
+  } finally { h.close() }
+})
+
 test('search matches loaded article author names and highlights author text without requesting more summaries', async () => {
   const h = harness([row('first', 'tangwz'), row('second', 'lixq')])
   try {
@@ -184,5 +200,5 @@ test('returning before URL sync keeps the suggestion and does not revive the pre
 test('search affordance describes all searchable loaded summary fields', () => {
   assert.match(source, /placeholder="搜索标题、摘要、标签或作者…"/)
   assert.match(script.content, /entry\.author !== author/)
-  assert.match(script.content, /authorName\(post\.author\)\.toLowerCase\(\)/)
+  assert.match(script.content, /authorName\(post\.author\)\.normalize\('NFKC'\)\.toLowerCase\(\)/)
 })

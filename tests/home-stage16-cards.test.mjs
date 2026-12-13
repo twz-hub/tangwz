@@ -19,10 +19,18 @@ vm.runInNewContext(ts.transpileModule(compiledCards.code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module, exports: module.exports, require: () => vue })
 
+const helpers = {}
+const scriptAst = ts.createSourceFile('HomeView.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+const helperSource = scriptAst.statements.filter(statement => ts.isFunctionDeclaration(statement)
+  && statement.name?.text === 'publicArticleText').map(statement => statement.getText(scriptAst)).join('\n')
+assert.equal(helperSource.match(/function /g)?.length, 1)
+vm.runInNewContext(ts.transpileModule(helperSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  + '\nObject.assign(helpers, { publicArticleText })', { helpers })
+
 async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   const CardList = {
     render: module.exports.render,
-    setup: () => ({ cardsId: vue.useId(), recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
+    setup: () => ({ publicArticleText: helpers.publicArticleText, cardsId: vue.useId(), recommendedPosts: posts, profileKey, articleAuthor: author => author, articleDate: () => '2026.12.13' }),
   }
   const app = vue.createSSRApp({
     render: () => copies === 1 ? vue.h(CardList) : Array.from({ length: copies }, () => vue.h(CardList)),
@@ -142,6 +150,16 @@ test('non-text card fields cannot break neighboring cards or add dangling descri
   assert.doesNotMatch(legacy, /home-summary-|article-summary|旧数据/)
   assert.match(valid, /aria-label="可读文章"/)
   assert.match(valid, /class="article-summary">摘要/)
+})
+
+test('bidi formatting controls are removed from visible and accessible card text', async () => {
+  const html = await renderCards([{
+    slug: 'direction', title: 'PayPa\u202eexe', summary: 'safe\u2066 hidden\u2069 text', author: 'tangwz', created_at: 1,
+  }])
+  const link = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/)[0]
+  assert.match(link, /aria-label="PayPaexe"/)
+  assert.match(link, /class="article-summary">safe hidden text/)
+  assert.doesNotMatch(link, /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
 })
 
 test('two card lists for the same profile do not share description IDs', async () => {

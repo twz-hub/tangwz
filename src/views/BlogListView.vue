@@ -548,7 +548,7 @@ const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[];
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
-  const keyword = search.value.trim().toLowerCase()
+  const keyword = search.value.trim().normalize('NFKC').toLowerCase()
   const tag = activeTag.value
   const collection = selectedCollection.value
   const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
@@ -557,11 +557,11 @@ const filteredPosts = computed(() => {
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
-    const author = authorName(post.author).toLowerCase()
+    const author = authorName(post.author).normalize('NFKC').toLowerCase()
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
       const tags = post.tags.split(',').map((item) => item.trim())
-      entry = { tags, fields: [post.title.toLowerCase(), post.summary.toLowerCase(), ...tags.map(item => item.toLowerCase()), author], author }
+      entry = { tags, fields: [post.title, post.summary, ...tags].map(field => field.normalize('NFKC').toLowerCase()).concat(author), author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)

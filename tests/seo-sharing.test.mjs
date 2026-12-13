@@ -40,6 +40,11 @@ class FakeHead {
     this.children.push(element)
   }
 
+  querySelectorAll(selector) {
+    assert.equal(selector, 'script#site-structured-data')
+    return this.children.filter(item => item.tagName === 'script' && item.id === 'site-structured-data')
+  }
+
   querySelector(selector) {
     const meta = /^meta\[(name|property)="([^"]+)"\]$/.exec(selector)
     if (meta) return this.children.find((element) =>
@@ -158,6 +163,25 @@ test('article metadata collapses ASCII whitespace before applying public text li
   assert.equal(jsonLd(head).author.name, 'Lixq')
   assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
+})
+
+test('public sharing text removes invisible bidirectional overrides from every social field', (t) => {
+  const head = useFakeDocument(t)
+  const metadata = articleMetadata('/blog/direction', {
+    title: 'PayPa\u202eexe',
+    summary: 'trusted\u2066 hidden\u2069 summary',
+    author: 'Ali\u202dce',
+    tags: ['news\u2067hidden\u2069', 'news hidden'],
+  })
+  assert.equal(metadata.articleTitle, 'PayPa exe')
+  assert.equal(metadata.description, 'trusted hidden summary')
+  assert.equal(metadata.author, 'Ali ce')
+  assert.deepEqual(metadata.keywords, ['news hidden'])
+  applyMetadata(metadata)
+  assert.equal(metaContent(head, 'property', 'og:title'), 'PayPa exe · Blog')
+  assert.equal(metaContent(head, 'name', 'author'), 'Ali ce')
+  assert.equal(jsonLd(head).headline, 'PayPa exe')
+  assert.doesNotMatch(JSON.stringify(jsonLd(head)), /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
 })
 
 test('article metadata truncation never leaves half of a supplementary Unicode character', (t) => {

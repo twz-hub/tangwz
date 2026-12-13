@@ -191,6 +191,10 @@ function articleAuthor(author: string): string {
   return profiles.find((profile) => profile.key === author)?.name ?? '博客作者'
 }
 
+function publicArticleText(value: unknown, fallback = ''): string {
+  return (typeof value === 'string' ? value.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim() : '') || fallback
+}
+
 function articleDate(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
   const date = new Date(timestamp)
@@ -342,13 +346,13 @@ onUnmounted(() => {
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
               <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
-                  <RouterLink class="latest-article" :aria-label="(typeof post.title === 'string' && post.title.trim()) || post.slug"
-                    :aria-describedby="(typeof post.summary === 'string' && post.summary.trim() ? `home-summary-${cardsId}-${index} ` : '') + `home-meta-${cardsId}-${index}`"
+                  <RouterLink class="latest-article" :aria-label="publicArticleText(post.title, post.slug)"
+                    :aria-describedby="(publicArticleText(post.summary) ? `home-summary-${cardsId}-${index} ` : '') + `home-meta-${cardsId}-${index}`"
                     :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
-                      <h3>{{ (typeof post.title === 'string' && post.title.trim()) || post.slug }}</h3>
-                      <p v-if="typeof post.summary === 'string' && post.summary.trim()" :id="`home-summary-${cardsId}-${index}`" class="article-summary">{{ post.summary }}</p>
+                      <h3>{{ publicArticleText(post.title, post.slug) }}</h3>
+                      <p v-if="publicArticleText(post.summary)" :id="`home-summary-${cardsId}-${index}`" class="article-summary">{{ publicArticleText(post.summary) }}</p>
                       <p :id="`home-meta-${cardsId}-${index}`" class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
                         <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
