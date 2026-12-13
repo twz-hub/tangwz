@@ -136,7 +136,7 @@ async function remove(entry: BlogOfflineEntry): Promise<void> {
     notice.value = result.status === 'updated' ? '该副本已更新，已保留新版。请核对刷新后的列表。'
       : result.status === 'missing' ? '该副本已不存在，本机列表已刷新。' : '已移除本机副本。'
     await nextTick()
-    if (!disposed && !reader.value) refreshButton.value?.focus()
+    if (!disposed && !reader.value && !confirmation.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
 async function cleanupExpired(): Promise<void> {
@@ -154,7 +154,7 @@ async function cleanupExpired(): Promise<void> {
       ? `已清理 ${inventory.removedCount} 篇过期副本，未过期副本和已下载文件不受影响。`
       : '没有需要清理的过期副本；本机列表已刷新。'
     await nextTick()
-    if (!disposed && !reader.value) refreshButton.value?.focus()
+    if (!disposed && !reader.value && !confirmation.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
 function dismissWithEscape(event: KeyboardEvent, action: () => Promise<void>): void | Promise<void> {
@@ -179,7 +179,7 @@ async function clear(): Promise<void> {
     refresh()
     if (loaded.value) notice.value = '已清空本机阅读库；独立下载的文件不受影响。'
     await nextTick()
-    if (!disposed && !reader.value) refreshButton.value?.focus()
+    if (!disposed && !reader.value && !confirmation.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
 async function storageChanged(event: StorageEvent): Promise<void> {

@@ -37,6 +37,15 @@ test('series fallback labels clean slug formatting without rewriting article des
   assert.deepEqual(plain(group.posts.map(item => item.to.params.slug)), ['report‮fdp', '­'])
 })
 
+test('word-joiner-only series labels fall back while internal joiners preserve visible word boundaries', () => {
+  const [group] = deriveBlogSeries(current('current', '⁠', '系列:Notes', 2), [
+    summary('earlier', 'First⁠Second', '系列:Notes', 1),
+    summary('⁠', '', '系列:Notes', 0),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['current', 'First Second', '未命名文章'])
+  assert.deepEqual(plain(group.posts.map(item => item.to.params.slug)), ['current', 'earlier', '⁠'])
+})
+
 test('zero-width-space series titles retain readable words or fall back to their slugs', () => {
   const [group] = deriveBlogSeries(current('current', '​', '系列:Notes', 2), [
     summary('earlier', 'First​Second', '系列:Notes', 1),

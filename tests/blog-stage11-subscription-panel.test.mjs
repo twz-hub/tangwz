@@ -986,6 +986,48 @@ test('manual fallback fields describe their own copy failure and clear that rela
   assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
 })
 
+for (const format of ['rss', 'atom']) {
+  test(`manual ${format} fallbacks describe export recovery alongside independent clipboard failures`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, blobThrows: true }
+    const h = mount(t, options)
+    if (format === 'atom') await h.choose(format)
+    const descriptions = field => (field.props['aria-describedby'] ?? '').split(/\s+/).filter(Boolean).map(id => {
+      const paragraph = h.all('p').find(node => node.props.id === id)
+      assert.ok(paragraph, `description ${id} resolves to a mounted paragraph`)
+      return h.text(paragraph)
+    }).join('\n')
+    const [address] = h.all('input')
+    await h.fire(h.button('导出所选订阅 OPML'))
+    assert.match(descriptions(address), /无法导出 OPML.*手动复制地址.*展开 OPML 文本/)
+    assert.equal(h.calls.opml.length, 1, 'describing the address does not expand or generate a preview')
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const [opml] = h.all('textarea')
+    assert.match(descriptions(opml), /UTF-8.*\.opml/)
+    assert.match(descriptions(opml), /无法导出 OPML.*只读 OPML 文本.*手动保存后导入/)
+    assert.match(descriptions(address), /无法导出 OPML/)
+    options.clipboard = { promise: Promise.reject(new Error('denied')) }
+    await h.fire(h.button('复制订阅地址'))
+    await h.fire(h.button('复制 OPML 文本'))
+    assert.match(descriptions(address), /自动复制未成功.*只读地址/)
+    assert.match(descriptions(address), /无法导出 OPML/)
+    assert.match(descriptions(opml), /自动复制 OPML 未成功/)
+    assert.match(descriptions(opml), /无法导出 OPML/)
+
+    options.blobThrows = false
+    await h.fire(h.button('重试导出 OPML'))
+    assert.doesNotMatch(descriptions(address), /无法导出 OPML/)
+    assert.doesNotMatch(descriptions(opml), /无法导出 OPML/)
+    assert.match(descriptions(address), /自动复制未成功/, 'export success preserves independent address recovery')
+    assert.match(descriptions(opml), /自动复制 OPML 未成功/, 'export success preserves independent OPML recovery')
+    assert.match(descriptions(opml), /UTF-8.*\.opml/)
+    assert.equal(h.focused, null, 'descriptions never move focus')
+    assert.equal(h.calls.save.length, 0)
+    assert.equal(h.calls.copies.length, 2)
+    assert.equal(h.calls.downloads.length, 1)
+  })
+}
+
 test('keyboard retries preserve focus on a mounted manual fallback when the retry control disappears', async t => {
   panelClipboardBusy = false
   for (const operation of ['address', 'opml', 'export']) {

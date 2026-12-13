@@ -127,7 +127,7 @@ export function buildHomeActivityWall(
 }
 
 function searchText(value: string): string {
-  return value.normalize('NFKC').toLowerCase().replace(/[\s\u0085]+/gu, ' ').trim()
+  return value.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ').replace(/[\s\u0085]+/gu, ' ').trim()
 }
 
 function monthKey(timestamp: number): string | null {

@@ -29,6 +29,16 @@ test('activity search rejects incomplete surrogate queries without excluding com
   assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🌙' }).length, 1)
 })
 
+test('activity search treats Greek final sigma as the same letter in titles and excerpts', () => {
+  const items = buildHomeActivityWall([post('greek', 1, { title: 'ΛΟΓΟΣ', summary: 'τέλος' })],
+    [moment(1, 2, { content: 'ΚΟΣΜΟΣ' })])
+  const find = query => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }), item => item.key)
+  assert.deepEqual(find('λογοσ'), ['post:greek'])
+  assert.deepEqual(find('τέλοσ'), ['post:greek'])
+  assert.deepEqual(find('κοσμος'), ['moment:1'])
+  assert.deepEqual(find('κοσμοσ'), ['moment:1'])
+})
+
 test('zero-width spaces cannot create blank activity titles or hide placeholder status', () => {
   const items = buildHomeActivityWall([
     post('blank', 1, { title: '​ ​' }),

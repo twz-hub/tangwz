@@ -206,6 +206,25 @@ test('queued clear cancellation cannot steal focus from a newer reader opening',
   } finally { h.stop() }
 })
 
+test('queued inventory mutations cannot move focus outside a newer clear confirmation', async () => {
+  for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      if (action === '确认清空全部副本') { h.click('清空本机阅读库'); await vue.nextTick() }
+      const refresh = h.button('刷新本机列表')
+      const pending = h.click(action)
+      h.click('清空本机阅读库')
+      await pending; await vue.nextTick()
+      assert.ok(h.button('确认清空全部副本'), action)
+      assert.equal(refresh.focused, 0, `${action} must respect the newer confirmation`)
+      await h.click('取消清空')
+      await h.click('清理过期副本')
+      assert.equal(refresh.focused, 1, 'an unsuperseded mutation still restores focus')
+    } finally { h.stop() }
+  }
+})
+
 test('queued inventory mutations cannot steal focus from a newly opened reader', async () => {
   for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
     const h = mountLibrary()
