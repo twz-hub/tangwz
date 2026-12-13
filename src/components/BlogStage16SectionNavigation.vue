@@ -32,7 +32,7 @@ function goToSelectedHeading(): void {
 }
 
 function goToAdjacentHeading(heading: Heading | null): void {
-  if (!heading) return
+  if (!heading || !targets.value.includes(heading)) return
   selectedHeadingId.value = ''
   emit('navigate', heading.id)
 }

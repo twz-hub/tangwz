@@ -57,7 +57,8 @@ export function canonicalUrl(path: string): string {
     return `${SITE_ORIGIN}/`
   }
   try {
-    const url = new URL(path, SITE_ORIGIN)
+    // A fragment delimiter prevents URL parsing from trimming terminal pathname spaces.
+    const url = new URL(path + '#', SITE_ORIGIN)
     if (url.origin !== SITE_ORIGIN || url.username || url.password) return `${SITE_ORIGIN}/`
     return `${SITE_ORIGIN}${url.pathname}`
   } catch {

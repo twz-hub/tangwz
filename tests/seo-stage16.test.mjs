@@ -59,6 +59,12 @@ test('canonical URLs reject malformed Unicode instead of advertising replacement
   assert.equal(canonicalUrl('/blog/猫🐈'), `${SITE_ORIGIN}/blog/%E7%8C%AB%F0%9F%90%88`)
 })
 
+test('canonical URLs preserve trailing article-path spaces instead of naming a different slug', () => {
+  assert.equal(canonicalUrl('/blog/chapter '), `${SITE_ORIGIN}/blog/chapter%20`)
+  assert.equal(canonicalUrl('/blog/chapter  '), `${SITE_ORIGIN}/blog/chapter%20%20`)
+  assert.equal(canonicalUrl('/blog/chapter ?ref=share#part'), `${SITE_ORIGIN}/blog/chapter%20`)
+})
+
 test('SEO copy improvements preserve private and error route indexing and canonical behavior', () => {
   for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories', '/unknown']) {
     const meta = pageMetadata(path)

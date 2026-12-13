@@ -266,6 +266,32 @@ test('Tab cancels queued history focus without preventing native forward or back
   }
 })
 
+test('clearing result filters returns focus to search without dropping saved scope or fetching', async () => {
+  const h = harness({ query: { q: 'Alpha', tag: 'Notes', collection: '系列:Alpha', saved: '1', keep: 'yes' } })
+  try {
+    const s = h.state
+    s.archiveFilter.value = { year: 2025, month: 2 }
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    const clearAction = descriptor.template.content.match(/v-if="activeTag \|\| search \|\| selectedCollection \|\| archiveFiltering"[\s\S]*?@click="([^"]+)"/)[1]
+    const handler = vm.runInNewContext(clearAction, vue.proxyRefs(s))
+    if (typeof handler === 'function') handler()
+    await settle()
+    assert.deepEqual(h.focus, ['input'], 'focus must survive removal of the clear button and cancel queued history navigation')
+    assert.equal(s.focusedHistory.value, '')
+    assert.equal(s.search.value, '')
+    assert.equal(s.activeTag.value, '')
+    assert.equal(s.selectedCollection.value, '')
+    assert.equal(s.archiveFiltering.value, false)
+    assert.equal(s.savedOnly.value, true)
+    await s.syncQuery()
+    assert.deepEqual({ ...h.route.query }, { q: undefined, tag: undefined, collection: undefined, saved: '1', keep: 'yes' })
+    assert.equal(h.route.hash, '#keep')
+    assert.equal(h.calls.length, 0)
+    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+    assert.match(descriptor.template.content, /@click="clearResultFilters"/)
+  } finally { h.stop() }
+})
+
 test('pending history focus is cancelled on unmount without stealing focus', async () => {
   const h = harness()
   h.state.onSearchKeydown(keyEvent('ArrowDown'))

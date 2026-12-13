@@ -176,6 +176,13 @@ test('C1-only card text falls back while next-line controls preserve readable wo
   assert.doesNotMatch(html, /[\u0080-\u009f]/u)
 })
 
+test('soft-hyphen-only cards use a visible fallback without empty summary descriptions', async () => {
+  const html = await renderCards([{ slug: 'readable', title: '­', summary: '­', author: 'lixq', created_at: 1 }])
+  assert.match(html, /aria-label="readable"/)
+  assert.match(html, /<h3>readable<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-|­/u)
+})
+
 test('bidi formatting controls are removed from visible and accessible card text', async () => {
   const html = await renderCards([{
     slug: 'direction', title: 'PayPa\u202eexe', summary: 'safe\u2066 hidden\u2069 text', author: 'tangwz', created_at: 1,

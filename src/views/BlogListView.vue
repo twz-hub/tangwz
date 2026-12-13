@@ -356,6 +356,14 @@ function clearSearch(): void {
   searchInput.value?.focus()
 }
 
+function clearResultFilters(): void {
+  activeTag.value = ''
+  selectedCollection.value = ''
+  clearArchiveFilter()
+  // The clear button disappears; keep focus on a stable search control.
+  clearSearch()
+}
+
 function closeMobileFilters(restoreFocus = false): void {
   cancelHistoryFocus()
   filtersOpen.value = false
@@ -869,7 +877,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   v-if="activeTag || search || selectedCollection || archiveFiltering"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''; selectedCollection = ''; clearArchiveFilter()"
+                  @click="clearResultFilters"
                 >
                   清除筛选
                 </button>

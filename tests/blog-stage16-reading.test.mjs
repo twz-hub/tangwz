@@ -83,6 +83,20 @@ test('anchor uniqueness filtering scales linearly and excludes every ambiguous d
   assert.equal(setup.nextHeading.value.id, 'part-0')
 })
 
+test('stale adjacent-heading callbacks cannot navigate removed or replaced targets', () => {
+  const { props, setup, emitted } = createNavigator([{ id: 'first', title: 'First', level: 2 }, { id: 'last', title: 'Last', level: 2 }])
+  const stale = setup.nextHeading.value
+  props.headings.splice(0, 1, { id: 'first', title: 'Replacement', level: 2 })
+  setup.goToAdjacentHeading(stale)
+  assert.deepEqual(emitted, [])
+  setup.goToAdjacentHeading(setup.nextHeading.value)
+  assert.deepEqual(emitted, [['navigate', 'first']])
+  const removed = setup.nextHeading.value
+  props.headings.splice(0, 1)
+  setup.goToAdjacentHeading(removed)
+  assert.equal(emitted.length, 1)
+})
+
 test('heading navigator is lazy, accessible, and delegates hash navigation to the article', () => {
   assert.match(viewSource, /await import\('\@\/lib\/blog-editing-tools'\)\)\[tool\]/)
   assert.match(readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8'), /export \{ default as sectionNav \} from '\@\/components\/BlogStage16SectionNavigation\.vue'/)
