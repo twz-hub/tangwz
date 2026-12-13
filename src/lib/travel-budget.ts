@@ -1731,3 +1731,129 @@ export function buildTravelBudgetV11Summary(
     overrunAlert,
   }
 }
+
+export type ForecastStatusV12 = 'on_track' | 'tight' | 'over_projected'
+
+export interface EndOfTripForecastV12 {
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  peopleCount: number
+  targetBudgetCny: number
+  activeTotalCny: number
+  paidTotalCny: number
+  unpaidTotalCny: number
+  dailyBurnRateCny: number
+  projectedTotalCny: number
+  projectedVarianceCny: number
+  perPersonActiveCny: number
+  perPersonProjectedCny: number
+  status: ForecastStatusV12
+  headline: string
+}
+
+export interface TravelBudgetV12Summary {
+  v11: TravelBudgetV11Summary
+  forecast: EndOfTripForecastV12
+}
+
+export function forecastEndOfTripBudgetV12(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  peopleCount = 2,
+): EndOfTripForecastV12 {
+  const safeTripDays = Number.isFinite(tripDays) && tripDays > 0 ? Math.floor(tripDays) : 1
+  const rawElapsed = Number.isFinite(elapsedDays) && elapsedDays > 0 ? Math.floor(elapsedDays) : 0
+  const safeElapsedDays = Math.min(safeTripDays, rawElapsed)
+  const remainingDays = Math.max(0, safeTripDays - safeElapsedDays)
+  const safePeople = Number.isFinite(peopleCount) && peopleCount > 0 ? Math.floor(peopleCount) : 1
+  const safeTarget = Number.isFinite(targetBudget) && targetBudget > 0 ? roundMoney(targetBudget) : 0
+
+  let activeTotalCny = 0
+  let paidTotalCny = 0
+  for (const it of items) {
+    const active = getItemActiveCny(it)
+    activeTotalCny = roundMoney(activeTotalCny + active)
+    if (it.paid) {
+      paidTotalCny = roundMoney(paidTotalCny + active)
+    }
+  }
+  const unpaidTotalCny = roundMoney(activeTotalCny - paidTotalCny)
+
+  const divisorDays = safeElapsedDays > 0 ? safeElapsedDays : safeTripDays
+  const dailyBurnRateCny = roundMoney(activeTotalCny / divisorDays)
+  const projectedTotalCny =
+    safeElapsedDays > 0 && remainingDays > 0
+      ? roundMoney(activeTotalCny + dailyBurnRateCny * remainingDays)
+      : activeTotalCny
+  const projectedVarianceCny = roundMoney(safeTarget - projectedTotalCny)
+
+  const perPersonActiveCny = roundMoney(activeTotalCny / safePeople)
+  const perPersonProjectedCny = roundMoney(projectedTotalCny / safePeople)
+
+  let status: ForecastStatusV12 = 'on_track'
+  if (safeTarget > 0) {
+    if (projectedTotalCny > safeTarget) status = 'over_projected'
+    else if (projectedTotalCny >= safeTarget * 0.9) status = 'tight'
+  }
+
+  const headline =
+    safeTarget <= 0
+      ? `日均 ¥${dailyBurnRateCny} · 人均 ¥${perPersonActiveCny}`
+      : projectedVarianceCny >= 0
+        ? `按当前节奏预计结余 ¥${projectedVarianceCny}（人均 ¥${perPersonProjectedCny}）`
+        : `按当前节奏预计超支 ¥${Math.abs(projectedVarianceCny)}（人均 ¥${perPersonProjectedCny}）`
+
+  return {
+    tripDays: safeTripDays,
+    elapsedDays: safeElapsedDays,
+    remainingDays,
+    peopleCount: safePeople,
+    targetBudgetCny: safeTarget,
+    activeTotalCny,
+    paidTotalCny,
+    unpaidTotalCny,
+    dailyBurnRateCny,
+    projectedTotalCny,
+    projectedVarianceCny,
+    perPersonActiveCny,
+    perPersonProjectedCny,
+    status,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV12Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV12Summary {
+  const v11 = buildTravelBudgetV11Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+  )
+  const forecast = forecastEndOfTripBudgetV12(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    peopleCount,
+  )
+
+  return {
+    v11,
+    forecast,
+  }
+}

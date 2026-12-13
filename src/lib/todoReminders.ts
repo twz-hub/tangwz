@@ -1893,3 +1893,185 @@ export function formatV11DigestPlainText(
   }
   return lines.join('\n')
 }
+
+// ============================================================================
+// Todos 提醒十二期 (v12): 静默时段顺延、紧急度智能分组与重排建议
+// ============================================================================
+
+export interface QuietHoursDeferralResult {
+  deferred: boolean
+  resumeAtMs: number
+  resumeAt: string
+  deferredMinutes: number
+}
+
+export function computeQuietHoursDeferralWindow(
+  nowMs: number,
+  config: QuietHoursConfig,
+): QuietHoursDeferralResult {
+  if (!isWithinQuietHours(nowMs, config)) {
+    return {
+      deferred: false,
+      resumeAtMs: nowMs,
+      resumeAt: formatLocalDateTimeInput(new Date(nowMs)),
+      deferredMinutes: 0,
+    }
+  }
+
+  const now = new Date(nowMs)
+  const start = ((Math.floor(config.startHour) % 24) + 24) % 24
+  const end = ((Math.floor(config.endHour) % 24) + 24) % 24
+  const currentHour = now.getHours()
+
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), end, 0, 0, 0)
+  if (start === end) {
+    // 全天静默时，顺延至次日同一时刻
+    target.setDate(target.getDate() + 1)
+  } else if (start > end && currentHour >= start) {
+    // 跨夜静默（如 22:00 - 08:00），当前在晚间，恢复时间为次日 end:00
+    target.setDate(target.getDate() + 1)
+  } else if (target.getTime() <= nowMs) {
+    target.setDate(target.getDate() + 1)
+  }
+
+  const resumeAtMs = target.getTime()
+  const deferredMinutes = Math.max(1, Math.round((resumeAtMs - nowMs) / 60_000))
+  return {
+    deferred: true,
+    resumeAtMs,
+    resumeAt: formatLocalDateTimeInput(target),
+    deferredMinutes,
+  }
+}
+
+export type V12UrgencyBand = 'immediate' | 'soon' | 'today' | 'later' | 'unscheduled'
+
+export interface TodoReminderV12UrgencyGroups {
+  totalPending: number
+  hasImmediate: boolean
+  counts: Record<V12UrgencyBand, number>
+  groups: Record<V12UrgencyBand, EnrichedTodoReminderItem[]>
+}
+
+export function buildTodoReminderV12UrgencyGroups(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+): TodoReminderV12UrgencyGroups {
+  const groups: Record<V12UrgencyBand, EnrichedTodoReminderItem[]> = {
+    immediate: [],
+    soon: [],
+    today: [],
+    later: [],
+    unscheduled: [],
+  }
+
+  const oneHourMs = 60 * 60_000
+  const sixHoursMs = 6 * 60 * 60_000
+  const twentyFourHoursMs = 24 * 60 * 60_000
+
+  for (const item of model.items) {
+    if (item.done) continue
+    if (item.dueMs === null) {
+      groups.unscheduled.push(item)
+      continue
+    }
+    const diffMs = item.dueMs - nowMs
+    if (diffMs <= oneHourMs) {
+      groups.immediate.push(item)
+    } else if (diffMs <= sixHoursMs) {
+      groups.soon.push(item)
+    } else if (diffMs <= twentyFourHoursMs) {
+      groups.today.push(item)
+    } else {
+      groups.later.push(item)
+    }
+  }
+
+  const counts: Record<V12UrgencyBand, number> = {
+    immediate: groups.immediate.length,
+    soon: groups.soon.length,
+    today: groups.today.length,
+    later: groups.later.length,
+    unscheduled: groups.unscheduled.length,
+  }
+
+  const totalPending =
+    counts.immediate + counts.soon + counts.today + counts.later + counts.unscheduled
+
+  return {
+    totalPending,
+    hasImmediate: counts.immediate > 0,
+    counts,
+    groups,
+  }
+}
+
+export interface SmartRescheduleSuggestion {
+  dueAt: string
+  dueMs: number
+  reason: string
+  deferredByQuietHours: boolean
+}
+
+export function computeSmartRescheduleWindow(
+  item: Pick<EnrichedTodoReminderItem, 'priority' | 'snoozeCount'>,
+  nowMs: number = Date.now(),
+  quietHours?: QuietHoursConfig,
+): SmartRescheduleSuggestion {
+  let candidateDueAt: string
+  let reason: string
+
+  if (item.priority === 'high') {
+    candidateDueAt = computeSnoozedDueAt(nowMs, '1h')
+    reason =
+      item.snoozeCount >= 2
+        ? '高优先级且已多次顺延，建议 1 小时后优先处理'
+        : '高优先级事项，建议 1 小时后提醒'
+  } else if (item.priority === 'medium') {
+    candidateDueAt = computeSnoozedDueAt(nowMs, '3h')
+    reason = '中优先级事项，建议 3 小时后提醒'
+  } else {
+    candidateDueAt = computeSnoozedDueAt(nowMs, 'tomorrow9')
+    reason = '普通优先级事项，建议顺延至明早 09:00'
+  }
+
+  let candidateMs = parseDueMs(candidateDueAt) ?? nowMs + 60 * 60_000
+  let deferredByQuietHours = false
+
+  if (quietHours && quietHours.enabled) {
+    const deferral = computeQuietHoursDeferralWindow(candidateMs, quietHours)
+    if (deferral.deferred) {
+      candidateMs = deferral.resumeAtMs
+      candidateDueAt = deferral.resumeAt
+      deferredByQuietHours = true
+      reason = `${reason}（已避开静默时段）`
+    }
+  }
+
+  return {
+    dueAt: candidateDueAt,
+    dueMs: candidateMs,
+    reason,
+    deferredByQuietHours,
+  }
+}
+
+export function formatV12UrgencyDigestText(
+  grouped: TodoReminderV12UrgencyGroups,
+  deferral?: QuietHoursDeferralResult,
+): string {
+  if (grouped.totalPending === 0) {
+    return '【提醒摘要 v12】当前暂无待办事项'
+  }
+
+  const lines = [
+    `【提醒摘要 v12】共 ${grouped.totalPending} 项待办`,
+    `紧急分组：立即处理 ${grouped.counts.immediate} · 6小时内 ${grouped.counts.soon} · 24小时内 ${grouped.counts.today} · 稍后 ${grouped.counts.later} · 未排期 ${grouped.counts.unscheduled}`,
+  ]
+
+  if (deferral?.deferred) {
+    lines.push(`静默时段顺延：将在 ${deferral.resumeAt}（约 ${deferral.deferredMinutes} 分钟后）恢复提醒`)
+  }
+
+  return lines.join('\n')
+}

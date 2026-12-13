@@ -1937,5 +1937,199 @@ export function buildGuestbookHotV11<T extends GuestbookMessageLike>(
   }
 }
 
+export interface RisingEntryVelocityItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  ageHours: number
+  reactionCount: number
+  replyCount: number
+  velocityScore: number
+  velocityLabel: '🚀 极速蹿升' | '📈 稳定升温' | '✨ 新鲜冒泡'
+}
+
+export function computeRisingEntryVelocity<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: {
+    reactions?: ReactionSummaryLike
+    repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+    nowMs?: number
+    windowHours?: number
+    limit?: number
+  } = {},
+): RisingEntryVelocityItem<T>[] {
+  const windowHours = Math.max(1, Math.floor(options.windowHours ?? 72))
+  const limit = Math.max(1, Math.floor(options.limit ?? 5))
+  const nowMs = options.nowMs ?? Date.now()
+  const windowMs = windowHours * 3_600_000
+
+  const replyCounts = new Map<number, number>()
+  if (!options.repliesByParent) {
+    for (const msg of messages) {
+      if (msg.parent_id && msg.parent_id > 0) {
+        replyCounts.set(msg.parent_id, (replyCounts.get(msg.parent_id) ?? 0) + 1)
+      }
+    }
+  }
+
+  const items: RisingEntryVelocityItem<T>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const ts = typeof msg.created_at === 'number' ? msg.created_at : (msg.created_at ? Date.parse(msg.created_at) : NaN)
+    if (!Number.isFinite(ts) || ts > nowMs || nowMs - ts > windowMs) continue
+
+    const ageHours = Math.max(1, Math.round(((nowMs - ts) / 3_600_000) * 10) / 10)
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const replyCount = options.repliesByParent
+      ? resolveReplyCount(options.repliesByParent, msg.id)
+      : (replyCounts.get(msg.id) ?? 0)
+    const rawEngagement = reactionCount * 2 + replyCount * 3 + 1
+    const velocityScore = Math.round((rawEngagement / Math.pow(ageHours + 2, 0.7)) * 100) / 100
+    const velocityLabel: RisingEntryVelocityItem<T>['velocityLabel'] =
+      velocityScore >= 2.5
+        ? '🚀 极速蹿升'
+        : velocityScore >= 1
+          ? '📈 稳定升温'
+          : '✨ 新鲜冒泡'
+
+    items.push({
+      message: msg,
+      ageHours,
+      reactionCount,
+      replyCount,
+      velocityScore,
+      velocityLabel,
+    })
+  }
+
+  items.sort((a, b) => {
+    if (b.velocityScore !== a.velocityScore) return b.velocityScore - a.velocityScore
+    if (a.ageHours !== b.ageHours) return a.ageHours - b.ageHours
+    return b.message.id - a.message.id
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface AuthorHeatBreakdownItem {
+  nickname: string
+  postCount: number
+  replyCount: number
+  reactionReceived: number
+  topTopics: string[]
+  heatScore: number
+  heatSharePct: number
+}
+
+export function computeAuthorHeatBreakdown<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: {
+    reactions?: ReactionSummaryLike
+    limit?: number
+  } = {},
+): AuthorHeatBreakdownItem[] {
+  const limit = Math.max(1, Math.floor(options.limit ?? 5))
+  const byAuthor = new Map<
+    string,
+    { postCount: number; replyCount: number; reactionReceived: number; topics: Map<string, number> }
+  >()
+
+  for (const msg of messages) {
+    const nickname = (msg.nickname || '匿名').trim() || '匿名'
+    let entry = byAuthor.get(nickname)
+    if (!entry) {
+      entry = { postCount: 0, replyCount: 0, reactionReceived: 0, topics: new Map() }
+      byAuthor.set(nickname, entry)
+    }
+    if (msg.parent_id && msg.parent_id > 0) {
+      entry.replyCount += 1
+    } else {
+      entry.postCount += 1
+    }
+    entry.reactionReceived += countMessageReactions(options.reactions, msg.id)
+
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (matches) {
+      for (const tag of matches) {
+        entry.topics.set(tag, (entry.topics.get(tag) ?? 0) + 1)
+      }
+    }
+  }
+
+  const rawList = Array.from(byAuthor.entries()).map(([nickname, data]) => {
+    const heatScore =
+      Math.round((data.postCount * 2 + data.replyCount * 2.5 + data.reactionReceived * 1.5) * 100) / 100
+    const topTopics = Array.from(data.topics.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 2)
+      .map(([t]) => t)
+    return {
+      nickname,
+      postCount: data.postCount,
+      replyCount: data.replyCount,
+      reactionReceived: data.reactionReceived,
+      topTopics,
+      heatScore,
+    }
+  })
+
+  const totalHeat = rawList.reduce((sum, item) => sum + item.heatScore, 0)
+
+  rawList.sort((a, b) => {
+    if (b.heatScore !== a.heatScore) return b.heatScore - a.heatScore
+    if (b.postCount !== a.postCount) return b.postCount - a.postCount
+    return a.nickname.localeCompare(b.nickname)
+  })
+
+  return rawList.slice(0, limit).map((item) => ({
+    ...item,
+    heatSharePct: totalHeat > 0 ? Math.round((item.heatScore / totalHeat) * 1000) / 10 : 0,
+  }))
+}
+
+export interface GuestbookHotV12Options extends GuestbookHotV11Options {
+  risingWindowHours?: number
+  risingLimit?: number
+  authorHeatLimit?: number
+}
+
+export interface GuestbookHotV12Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV11Result<T> {
+  risingEntries: RisingEntryVelocityItem<T>[]
+  authorHeatBreakdown: AuthorHeatBreakdownItem[]
+  v12Summary: {
+    risingCount: number
+    topVelocityAuthor: string | null
+    topHeatAuthor: string | null
+  }
+}
+
+export function buildGuestbookHotV12<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV12Options = {},
+): GuestbookHotV12Result<T> {
+  const v11 = buildGuestbookHotV11(messages, options)
+  const risingEntries = computeRisingEntryVelocity(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    nowMs: options.nowMs,
+    windowHours: options.risingWindowHours ?? 72,
+    limit: options.risingLimit ?? 5,
+  })
+  const authorHeatBreakdown = computeAuthorHeatBreakdown(messages, {
+    reactions: options.reactions,
+    limit: options.authorHeatLimit ?? 5,
+  })
+
+  return {
+    ...v11,
+    risingEntries,
+    authorHeatBreakdown,
+    v12Summary: {
+      risingCount: risingEntries.length,
+      topVelocityAuthor: risingEntries[0] ? (risingEntries[0].message.nickname || '匿名') : null,
+      topHeatAuthor: authorHeatBreakdown[0]?.nickname ?? null,
+    },
+  }
+}
+
 
 

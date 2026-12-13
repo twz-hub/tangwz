@@ -1871,3 +1871,84 @@ export function buildHubSearchV11(
     emptyRecovery,
   }
 }
+
+export interface HubScopeChip {
+  scope: HubSearchScope
+  label: string
+  count: number
+}
+
+export interface HubSearchV12Result extends HubSearchV11Result {
+  scopeChips: HubScopeChip[]
+  pinnedBoostCount: number
+}
+
+export function buildHubScopeChips(entries: readonly HubSearchEntry[]): HubScopeChip[] {
+  let routeCount = 0
+  let postCount = 0
+  let actionCount = 0
+
+  for (const entry of entries) {
+    if (entry.kind === 'route') routeCount += 1
+    else if (entry.kind === 'post') postCount += 1
+    else if (entry.kind === 'action') actionCount += 1
+  }
+
+  return [
+    { scope: 'all', label: '全部', count: entries.length },
+    { scope: 'route', label: '页面', count: routeCount },
+    { scope: 'post', label: '文章', count: postCount },
+    { scope: 'action', label: '指令', count: actionCount },
+  ]
+}
+
+export function boostPinnedHubEntries(
+  entries: readonly HubSearchEntry[],
+  pinnedIds: readonly string[] = [],
+): { results: HubSearchEntry[]; pinnedBoostCount: number } {
+  if (pinnedIds.length === 0 || entries.length <= 1) {
+    return { results: [...entries], pinnedBoostCount: 0 }
+  }
+
+  const pinSet = new Set(pinnedIds)
+  const pinned: HubSearchEntry[] = []
+  const regular: HubSearchEntry[] = []
+
+  for (const entry of entries) {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else {
+      regular.push(entry)
+    }
+  }
+
+  return {
+    results: [...pinned, ...regular],
+    pinnedBoostCount: pinned.length,
+  }
+}
+
+export function buildHubSearchV12(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV12Result {
+  const v11 = buildHubSearchV11(entries, rawQuery, options)
+  const { results: boostedResults, pinnedBoostCount } = boostPinnedHubEntries(
+    v11.results,
+    options.pinnedIds ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+
+  return {
+    ...v11,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    pinnedBoostCount,
+  }
+}

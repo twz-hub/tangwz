@@ -1774,3 +1774,166 @@ export function buildYearbookCompareV11(report: YearbookCompareReport): Yearbook
     v11Headline,
   }
 }
+
+export interface CompareSourceBreakdownItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareCategoryShiftSummary {
+  sources: CompareSourceBreakdownItem[]
+  topGrowingSource: CompareSourceBreakdownItem | null
+  topDecliningSource: CompareSourceBreakdownItem | null
+  dominantSourceA: CompareSourceBreakdownItem | null
+  dominantSourceB: CompareSourceBreakdownItem | null
+}
+
+export interface CompareMilestoneDeltaSummary {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  echoesCount: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  milestoneBadge: string
+}
+
+export interface YearbookCompareV12Summary {
+  categoryShift: CompareCategoryShiftSummary
+  milestoneSummary: CompareMilestoneDeltaSummary
+  v12Headline: string
+}
+
+export function computeCategoryShiftSummary(
+  report: YearbookCompareReport,
+): CompareCategoryShiftSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+
+  const sources: CompareSourceBreakdownItem[] = SOURCES.map((source) => {
+    const entry = report.bySource[source]
+    const countA = entry.a
+    const countB = entry.b
+    const delta = countA - countB
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      source,
+      label: entry.label,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const growing = sources.filter((s) => s.delta > 0)
+  const declining = sources.filter((s) => s.delta < 0)
+
+  const topGrowingSource =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSource =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  const activeA = sources.filter((s) => s.countA > 0)
+  const activeB = sources.filter((s) => s.countB > 0)
+
+  const dominantSourceA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const dominantSourceB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  return {
+    sources,
+    topGrowingSource,
+    topDecliningSource,
+    dominantSourceA,
+    dominantSourceB,
+  }
+}
+
+export function computeMilestoneDeltaSummary(
+  report: YearbookCompareReport,
+): CompareMilestoneDeltaSummary {
+  const {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    echoesCount,
+    newTopicsCount,
+    fadedTopicsCount,
+  } = report.milestoneDiff
+
+  const parts: string[] = []
+  if (longestStreakDelta !== 0) {
+    parts.push(`连更 ${formatCompareDeltaBadge(longestStreakDelta)} 月`)
+  }
+  if (coActiveMonthsDelta !== 0) {
+    parts.push(`共写 ${formatCompareDeltaBadge(coActiveMonthsDelta)} 月`)
+  }
+  if (echoesCount > 0) {
+    parts.push(`同日回响 ${echoesCount} 处`)
+  }
+
+  const milestoneBadge = parts.length > 0 ? parts.join(' · ') : '暂无里程碑变化'
+
+  return {
+    longestStreakDelta,
+    coActiveMonthsDelta,
+    echoesCount,
+    newTopicsCount,
+    fadedTopicsCount,
+    milestoneBadge,
+  }
+}
+
+export function buildYearbookCompareV12(report: YearbookCompareReport): YearbookCompareV12Summary {
+  const categoryShift = computeCategoryShiftSummary(report)
+  const milestoneSummary = computeMilestoneDeltaSummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v12Headline = '暂无分类与里程碑对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (categoryShift.dominantSourceA) {
+      parts.push(`主力 ${categoryShift.dominantSourceA.label} (${categoryShift.dominantSourceA.shareA}%)`)
+    }
+    if (categoryShift.topGrowingSource) {
+      parts.push(
+        `增幅最大 ${categoryShift.topGrowingSource.label} (+${categoryShift.topGrowingSource.delta})`,
+      )
+    }
+    if (milestoneSummary.milestoneBadge !== '暂无里程碑变化') {
+      parts.push(milestoneSummary.milestoneBadge)
+    }
+    v12Headline = parts.length > 0 ? parts.join(' · ') : '各分类分布持平'
+  }
+
+  return {
+    categoryShift,
+    milestoneSummary,
+    v12Headline,
+  }
+}

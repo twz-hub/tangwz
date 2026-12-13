@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV11,
+  buildGuestbookHotV12,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV11 = computed(() =>
-  buildGuestbookHotV11(props.messages, {
+const hotV12 = computed(() =>
+  buildGuestbookHotV12(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -186,13 +186,17 @@ const hotV11 = computed(() =>
     topicMomentumWindowDays: 7,
     reciprocityLimit: 4,
     densityWindowDays: 7,
+    risingWindowHours: 72,
+    risingLimit: 4,
+    authorHeatLimit: 5,
   }),
 )
 
-const hotV10 = hotV11
-const hotV9 = hotV11
-const hotV8 = hotV11
-const hotV7 = hotV11
+const hotV11 = hotV12
+const hotV10 = hotV12
+const hotV9 = hotV12
+const hotV8 = hotV12
+const hotV7 = hotV12
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -656,6 +660,39 @@ onUnmounted(() => {
             <span>峰值 {{ hotV11.interactionDensity.peakDay.date.slice(5) }}</span>
             <span class="gb-topic-count">{{ hotV11.interactionDensity.peakDay.density }}</span>
           </span>
+        </div>
+      </div>
+      <div v-if="hotV12.risingEntries.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十二期新晋增速榜（72h 动量）</span>
+        <div class="gb-hot-chips" role="group" aria-label="十二期新晋增速榜">
+          <button
+            v-for="item in hotV12.risingEntries"
+            :key="`v12-rise-${item.message.id}`"
+            type="button"
+            class="gb-hot-topic"
+            :title="`@${item.message.nickname || '匿名'} · ${item.velocityLabel} · 速率 ${item.velocityScore}（${item.ageHours}h 前 · 回应 ${item.reactionCount} · 回复 ${item.replyCount}）`"
+            @click="selectPreviewItem(item.message)"
+          >
+            <span>{{ item.velocityLabel }} · @{{ item.message.nickname || '匿名' }}</span>
+            <span class="gb-topic-count">{{ item.velocityScore }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="hotV12.authorHeatBreakdown.length > 0" class="gb-hot-block">
+        <span class="gb-hot-label">十二期作者热力贡献</span>
+        <div class="gb-hot-chips" role="group" aria-label="十二期作者热力贡献">
+          <button
+            v-for="item in hotV12.authorHeatBreakdown"
+            :key="`v12-author-${item.nickname}`"
+            type="button"
+            class="gb-hot-topic"
+            :class="{ 'is-active': props.selectedAuthor === item.nickname }"
+            :title="`@${item.nickname} · 热力分 ${item.heatScore}（占比 ${item.heatSharePct}%）· 主贴 ${item.postCount} · 回复 ${item.replyCount} · 获赞 ${item.reactionReceived}${item.topTopics.length ? ` · 话题 ${item.topTopics.join(' ')}` : ''}`"
+            @click="emit('selectAuthor', item.nickname)"
+          >
+            <span>@{{ item.nickname }}</span>
+            <span class="gb-topic-count">{{ item.heatSharePct }}%</span>
+          </button>
         </div>
       </div>
     </div>
