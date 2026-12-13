@@ -136,6 +136,11 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   }
   assert.equal(c.perform().props.disabled, !guide.canRequest, 'compact eligibility and button share the canonical guide')
   assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')).text, guide.readiness)
+  const compact = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-receipt-summary'))
+  const condition = guide.canRequest ? '本面板无阻塞项' : `本面板有 ${guide.blockers.length} 项阻塞`
+  assert.equal(compact.text, `请求条件：${condition}；回执关系：${cards.getCatInteractionReceiptRelation(action, c.props.receipt)}`)
+  assert.match(compact.text, /回执关系：/)
+  assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
   const ordered = details.children.find(node => node.type === 'ol')
   assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), guide.steps)
   assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation')).text,

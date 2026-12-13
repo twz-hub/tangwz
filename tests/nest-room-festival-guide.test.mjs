@@ -1041,8 +1041,10 @@ function assertRenderedApplicationChecklist(component, current, proposed = curre
   assert.match(details.props.class, /\bfestival-checklist\b/)
   const summary = details.children[0]
   assert.equal(summary.type, 'summary')
+  const currentLabel = roomFestivalGuide(current).label
+  const proposedLabel = roomFestivalGuide(proposed).label
   assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
-    `应用效果与条件 · 条件满足 ${model.conditions.filter(condition => condition.met).length}/${model.conditions.length}（不代表已应用）`)
+    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 条件满足 ${model.conditions.filter(condition => condition.met).length}/${model.conditions.length}（仍需明确确认，不代表已应用）`)
   const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
   assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
   assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))

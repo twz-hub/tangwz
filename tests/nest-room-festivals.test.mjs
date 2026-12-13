@@ -272,6 +272,10 @@ test('actual Vue component renders accessible native choices and emits selected 
   assert.ok(initial.every(button => button.props.tabindex === undefined && !button.props.disabled), 'native buttons remain in sequential keyboard focus')
   assert.ok(c.all().filter(value => value.type === 'svg').every(value => value.props['aria-hidden'] === 'true'))
   assert.match(c.all().map(value => value.text).join(' '), /手动选择的小装饰，不代表真实节假日日历/)
+  const initialChecklist = c.all().find(value => value.props['data-room-festival-checklist'] !== undefined)
+  assert.match(initialChecklist.children[0].text, /无装饰 → 无装饰/)
+  assert.match(initialChecklist.children[0].text, /主题相同，不执行变更/)
+  assert.match(initialChecklist.children[0].text, /仍需明确确认，不代表已应用/)
 
   initial[1].props.onClick(new TestMouseEvent())
   await vue.nextTick()

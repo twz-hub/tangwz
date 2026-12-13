@@ -114,7 +114,7 @@ test('eleventh-phase cards merge canonical summaries into closed read-only discl
           const trigger = details.children[0]
           const summaries = wall.findAll('span', trigger).filter(node => node.props.class === 'condition-summary')
           assert.equal(summaries.length, 1)
-          assert.equal(wall.text(summaries[0]), entry.conditionSummary)
+          assert.equal(wall.text(summaries[0]), `${entry.conditionSummary} ${earned ? '徽章已获得' : entry.remainingSummary}`)
           assert.equal(summaries[0].parent, trigger)
           assert.equal(trigger.props.onClick, undefined)
           assert.equal(wall.findAll('button', trigger).length, 0)
@@ -331,7 +331,7 @@ test('earned and pending cards retain visible shared counts in native summary tr
       const card = cards.find(node => wall.text(node).includes(snapshot.title))
       assert.ok(card)
       const summary = wall.findAll('span', card).find(node => node.props.class === 'condition-summary')
-      assert.equal(wall.text(summary), snapshot.conditionSummary)
+      assert.equal(wall.text(summary), `${snapshot.conditionSummary} ${earned ? '徽章已获得' : snapshot.remainingSummary}`)
       // Phrasing content in the native trigger stays visible while details is closed.
       assert.equal(summary.parent.type, 'summary')
       assert.equal(summary.parent.parent.type, 'details')
@@ -388,10 +388,10 @@ test('rendered badge status and summaries use the same safe snapshot for invalid
       wall.click('待完成建议')
       await vue.nextTick()
       const summaries = wall.findAll('span').filter(node => node.props.class === 'condition-summary').map(node => wall.text(node))
-      assert.deepEqual(summaries, snapshots.filter(snapshot => !snapshot.unlocked).map(snapshot => snapshot.conditionSummary))
+      assert.deepEqual(summaries, snapshots.filter(snapshot => !snapshot.unlocked).map(snapshot => `${snapshot.conditionSummary} ${snapshot.remainingSummary}`))
       for (const snapshot of snapshots.filter(snapshot => !snapshot.unlocked)) {
         const details = wall.findAll('details').find(node => wall.text(node).startsWith(`${snapshot.title}：`))
-        assert.ok(wall.findAll('p', details).some(node => wall.text(node) === snapshot.remainingSummary))
+        assert.ok(wall.text(wall.findAll('summary', details)[0]).includes(snapshot.remainingSummary))
         const remainingList = wall.findAll('dl', details).find(node => node.props['aria-label'] === '尚需条件')
         assert.deepEqual(wall.findAll('dt', remainingList).map(node => wall.text(node)), snapshot.remainingConditions.map(condition => condition.label))
       }
@@ -411,7 +411,7 @@ test('remaining conditions react within existing disclosures without requiring a
       assert.ok(details)
       assert.equal(details.props.open, undefined)
       assert.equal(details.props.onToggle, undefined)
-      assert.ok(wall.findAll('p', details).some(node => wall.text(node) === snapshot.remainingSummary))
+      assert.ok(wall.text(wall.findAll('summary', details)[0]).includes(earned ? '徽章已获得' : snapshot.remainingSummary))
       const lists = wall.findAll('dl', details).filter(node => node.props['aria-label'] === '尚需条件')
       assert.equal(lists.length, snapshot.remainingConditions.length ? 1 : 0)
       if (lists.length) {
@@ -437,7 +437,9 @@ test('remaining conditions react within existing disclosures without requiring a
       await vue.nextTick()
       assertRemaining(true)
       const explorer = wall.findAll('details').find(node => wall.text(node).startsWith('小窝探访者：'))
-      assert.match(wall.text(explorer), /没有尚需完成的必需条件/)
+      assert.match(wall.text(wall.findAll('summary', explorer)[0]), /徽章已获得/)
+      assert.doesNotMatch(wall.text(wall.findAll('summary', explorer)[0]), /没有尚需完成的必需条件/)
+      if (count < 6) assert.match(wall.text(explorer), /尚无本机记录 · 探访门槛已满足，此项可选/)
       assert.equal(wall.findAll('dd', explorer).filter(node => wall.text(node) === '尚无本机记录 · 探访门槛已满足，此项可选').length, 6 - count)
       assert.equal(wall.findAll('dl', explorer).filter(node => node.props['aria-label'] === '尚需条件').length, 0)
       wall.click('待完成建议')
@@ -456,7 +458,7 @@ test('remaining conditions react within existing disclosures without requiring a
     assertRemaining(true)
     assert.equal(wall.findAll('details').length, 6)
     assert.equal(wall.findAll('dl').filter(node => node.props['aria-label'] === '尚需条件').length, 0)
-    assert.equal(wall.text().match(/没有尚需完成的必需条件/g)?.length, 6)
+    assert.equal(wall.findAll('span').filter(node => node.props.class === 'condition-summary' && wall.text(node).includes('徽章已获得')).length, 6)
     assert.equal(wall.findAll('section')[0].props.onToggle, undefined)
     assert.deepEqual(Object.keys(CompiledWall.emits ?? {}), [])
   } finally {

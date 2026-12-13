@@ -129,6 +129,7 @@ onBeforeUnmount(() => {
     <p :id="`${id}-description`" class="description" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
     <template v-if="selectedCard && requestGuide">
       <p class="readiness" :id="`${id}-readiness`" data-cat-interaction-readiness>{{ requestGuide.readiness }}</p>
+      <p class="receipt-relation" data-cat-interaction-request-receipt-summary>请求条件：{{ requestGuide.canRequest ? '本面板无阻塞项' : `本面板有 ${requestGuide.blockers.length} 项阻塞` }}；回执关系：{{ receiptRelation }}</p>
       <details :key="requestGuide.action" class="request-guide" data-cat-interaction-guide>
         <summary>{{ requestGuide.label }} · {{ requestGuide.canRequest ? '本面板可请求 · 不代表场景接受或完成' : '本面板暂不可请求 · 查看原因' }} · 请求步骤与确认边界</summary>
         <ol><li v-for="step in requestGuide.steps" :key="step">{{ step }}</li></ol>

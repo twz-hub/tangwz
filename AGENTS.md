@@ -18,9 +18,13 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
-## 第三十二块 Nest（2026-12-13，本地工程验收进行中）
+## 第三十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 
-成长十一期把原下一阶段summary改为复用同一canonical阶段条件显示已满足/总数，保留inactive恢复提示、全部完成空态与玩耍任选一项语义；天气十一期仅在真实文字预演的原application summary里复用原effects显示5项影响，其中插画1项、其余4项保持不变，同时保留原conditions满足数与“摘要不代表场景接受/已应用”；装饰十一期在每个安全布局原采用条件summary复用原conditions显示满足/总数，当前/可采用/不可采用语义及二次可信应用不变。三个组件script/CSS、规范模型与父级setter/完成规则不改，无新进度/schema/存储/网络/scene资源/路由。聚焦成长42/42、天气37/37、装饰14/14，相邻16/16通过；证据`output/nest-thirtysecond-performance/`。独立只读审查无已验证阻塞、独立三聚焦93/93通过；排除并行工作树后独占串行完整`npm run check`退出0：Node1101/1101、Worker/Functions/Vue类型、生产构建、57项资源及原预算均通过，日志`check-final.log`。本地构建预算Pages97/100、首包gzip JS/CSS67,199/9,041 B、Nest闭包323,655/19,793 B、Nest chunk49,121 B、Three155,078 B；gzip非线上/GPU/FPS指标。首次并行导致的失败日志保留且不计通过。Ego/浏览器/实体设备仍待验，生产与保护TODO红线不变；本块严格最多3代理且无嵌套委派/fork skill，文档须推前完成，本地全绿后单一提交并origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。
+互动十四期在所选卡片原readiness旁增加请求条件/回执关系紧凑摘要，直接复用原request guide与receipt relation；面板资格仍不代表场景接受或完成，可信二步、session/generation/真实interaction revision规则不变。节日十二期在原应用效果与条件summary复用既有current/candidate/checklist，显示当前→候选、是否仅调整既有主题显隐、满足条件数及仍需明确确认；不按日历自动选择，也不代表已应用。成就十二期把同一canonical remaining summary合并到原条件summary；未获项显示余下条件，已获项改为“徽章已获得”，避免重复“没有尚需完成的必需条件”，六选四/六景/分类/空态及v1白名单语义不变。三个组件script/CSS、规范模型、父级setter/完成规则不改，无新进度/schema/存储/网络/scene资源/路由。最新四套聚焦回归99/99通过，`git diff --check`通过；最终完整`npm run check`在当前树退出0：Node1101/1101、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、资源引用与现有性能预算通过。当前构建Nest静态闭包gzip JS/CSS为323,775/19,792 B，均在375,000/20,000 B预算内；gzip非线上传输/GPU/FPS指标。Ego/浏览器/实体设备仍待验，生产与保护TODO红线不变。流程偏差：本块用户要求最多3子代理，实际显式启动5次（互动实现、节日实现、独立审查、成就协助、额外成就复审；最后一次未形成有效审查），未嵌套委派/fork skill；此偏差如实保留，不再追加代理。多次并行/重复全量检查退出143/144或被中止均不计通过，仅最终退出0轮作为本块全量验收。仓库文档推前完成，本地全绿后单一提交并向origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。
+
+## 第三十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+
+成长十一期把原下一阶段summary改为复用同一canonical阶段条件显示已满足/总数，保留inactive恢复提示、全部完成空态与玩耍任选一项语义；天气十一期仅在真实文字预演的原application summary里复用原effects显示5项影响，其中插画1项、其余4项保持不变，同时保留原conditions满足数与“摘要不代表场景接受/已应用”；装饰十一期在每个安全布局原采用条件summary复用原conditions显示满足/总数，当前/可采用/不可采用语义及二次可信应用不变。三个组件script/CSS、规范模型与父级setter/完成规则不改，无新进度/schema/存储/网络/scene资源/路由。聚焦成长42/42、天气37/37、装饰14/14，相邻16/16通过；证据`output/nest-thirtysecond-performance/`。独立只读审查无已验证阻塞、独立三聚焦93/93通过；排除并行工作树后独占串行完整`npm run check`退出0：Node1101/1101、Worker/Functions/Vue类型、生产构建、57项资源及原预算均通过，日志`check-final.log`。本地构建预算Pages97/100、首包gzip JS/CSS67,199/9,041 B、Nest闭包323,655/19,793 B、Nest chunk49,121 B、Three155,078 B；gzip非线上/GPU/FPS指标。首次并行导致的失败日志保留且不计通过。Ego/浏览器/实体设备仍待验，生产与保护TODO红线不变；本块严格最多3代理且无嵌套委派/fork skill，文档推前完成、本地全绿后已单一提交并向origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。
 
 ## 第三十一块 Nest（2026-12-13，本地工程验收完成）
 

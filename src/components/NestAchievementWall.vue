@@ -95,10 +95,9 @@ onBeforeUnmount(() => {
         <div class="badge-copy">
           <h3>{{ badge.title }}</h3>
           <details class="conditions">
-            <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }}</span></summary>
+            <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }} {{ badge.unlocked ? '徽章已获得' : badge.remainingSummary }}</span></summary>
             <p>{{ badge.description }}</p>
             <p>{{ badge.requirement }}</p>
-            <p>{{ badge.remainingSummary }}</p>
             <dl v-if="badge.remainingConditions.length" aria-label="尚需条件">
               <div v-for="condition in badge.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
@@ -122,10 +121,9 @@ onBeforeUnmount(() => {
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>
           <details class="conditions">
-            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }}</span></summary>
+            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} {{ goal.remainingSummary }}</span></summary>
             <p>{{ goal.guidance }}</p>
             <p>{{ goal.requirement }}</p>
-            <p>{{ goal.remainingSummary }}</p>
             <dl v-if="goal.remainingConditions.length" aria-label="尚需条件">
               <div v-for="condition in goal.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
