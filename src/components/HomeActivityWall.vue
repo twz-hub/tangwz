@@ -58,7 +58,7 @@ function changeMonth(event: Event): void {
   const input = event.target as HTMLInputElement
   const value = input.value
   if (!value) month.value = 'all'
-  else if (/^\d{4}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
+  else if (/^\d{4,}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
   else input.value = month.value === 'all' ? '' : month.value
 }
 function changeKind(event: Event): void {

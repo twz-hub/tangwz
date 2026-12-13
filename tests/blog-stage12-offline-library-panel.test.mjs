@@ -305,6 +305,23 @@ test('an external storage close cannot steal focus or clear the trigger of a new
   } finally { h.stop() }
 })
 
+test('returning to the tab closes an expired reader without discarding its stored snapshot', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const stored = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.storageCalls.length = 0
+    await h.listeners.get('focus')(); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'a successful refresh must not leave the now-expired snapshot open')
+    assert.equal(h.button('阅读副本').props.disabled, true)
+    assert.equal(h.button('刷新本机列表').focused, 1, 'focus inside the removed reader returns to the stable list control')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), stored, 'refresh never deletes expired data')
+  } finally { h.stop() }
+})
+
 test('external storage changes do not steal focus after the user has left the reader', async () => {
   const h = mountLibrary()
   try {

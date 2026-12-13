@@ -132,6 +132,17 @@ test('tag-only metadata updates retain a selected series while membership still 
   assert.equal(select.value, '系列:alpha', 'removed series still falls back to a live group')
 })
 
+test('the initially displayed series survives tag reordering without an explicit picker change', async t => {
+  const h = harness(t)
+  assert.equal(h.all('select')[0].value, '系列:alpha')
+  h.props.tags = '系列:beta,系列:alpha'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].value, '系列:alpha', 'metadata ordering must not silently switch the directory being read')
+  h.props.tags = '系列:beta'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].value, '系列:beta', 'a removed initial series falls back to an available group')
+})
+
 test('invalid series selection preserves the chosen loaded group and restores the native field', async t => {
   const h = harness(t, { posts: [{ slug: 'beta', title: 'Beta', tags: '系列:beta', created_at: 2000 }] })
   const select = h.all('select')[0]

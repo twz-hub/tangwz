@@ -42,7 +42,14 @@ function failure(error: unknown): void {
 }
 function refresh(): void {
   if (disposed) return
+  const restoreFocus = reader.value !== null && (readerElement.value?.contains(document.activeElement) ?? false)
+  readerTrigger = null
+  reader.value = null
+  revoke()
   confirmation.value = false
+  if (restoreFocus) void nextTick(() => {
+    if (!disposed && !reader.value && !confirmation.value) refreshButton.value?.focus()
+  })
   try {
     const inventory = listBlogOfflineArticles(window.localStorage, window.location.origin)
     entries.value = inventory.entries
