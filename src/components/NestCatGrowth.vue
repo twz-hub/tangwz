@@ -58,9 +58,8 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     </details>
     <ol>
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
-        <span class="milestone-title">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }}</span>
         <details class="play-details" :data-cat-growth-comparison="item.id">
-          <summary>已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>
+          <summary>{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }} · 已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>
           <span class="milestone-description">{{ item.description }}</span>
           <p :data-cat-growth-remaining="item.id">
             已满足 {{ item.satisfiedConditions.length }} 项：{{ item.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；
@@ -96,7 +95,7 @@ h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .play-details .summary-list { margin-top: 4px; }
 ol { display: grid; gap: 10px; margin: 12px 0; padding-inline-start: 22px; }
 li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7; }
-.milestone-title, .milestone-description { display: block; }
+.milestone-description { display: block; }
 .milestone-description, .growth-privacy, .condition-guidance { color: #d5d9e0; }
 .condition-list { display: grid; gap: 4px; margin: 5px 0 0; padding-inline-start: 16px; }
 .condition-list li { padding-inline-start: 0; }

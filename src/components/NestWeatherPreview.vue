@@ -49,6 +49,11 @@ const catalogOverview = computed(() => {
   }
 })
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
+const applyLabel = computed(() => {
+  const target = comparison()
+  if (!target) return '请先预演插画'
+  return target.changed ? `确认应用插画「${target.proposed.label}」` : `已是「${target.current.label}」，无需切换`
+})
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && !documentHidden.value && (typeof document === 'undefined' || !document.hidden)
 const application = () => offlineWeatherPreviewApplication(
@@ -185,7 +190,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>当前 → 拟议：{{ comparison()!.current.label }} → {{ comparison()!.proposed.label }}</p>
       <p>{{ comparison()!.proposed.description }}</p>
       <p>{{ comparison()!.changed ? '仅文字预演，尚未应用。确认后才请求切换现有插画。' : '模式未改变，无需应用。' }}</p>
-      <p v-if="application()" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? '仍需另一次可信点击“确认应用插画”才会向原父级请求切换。' : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
+      <p v-if="application()" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? `仍需另一次可信点击“${applyLabel}”才会向原父级请求切换。` : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
       <details v-if="application()" data-weather-application>
         <summary>查看应用条件与影响范围 · 已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项 · 影响 {{ application()!.effects.length }} 项（插画 {{ application()!.effects.filter(effect => effect.key === 'illustration').length }} · 其余 {{ application()!.effects.filter(effect => effect.key !== 'illustration').length }} 项保持不变）（摘要不代表场景已接受或已应用）</summary>
         <h4>应用条件</h4>
@@ -200,7 +205,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </details>
     </div>
     <div v-if="previewMode !== null" class="form-row end">
-      <button type="button" data-weather-apply :disabled="!canApplyPreview()" @click="applyPreview($event)">确认应用插画</button>
+      <button type="button" data-weather-apply :disabled="!canApplyPreview()" @click="applyPreview($event)">{{ applyLabel }}</button>
       <button type="button" data-weather-cancel :disabled="props.disabled" @click="cancelPreview($event)">取消预演</button>
     </div>
   </section>

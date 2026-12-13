@@ -877,7 +877,7 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
           const satisfied = requirements[stageIndex].filter(id => done[id]).length
           assert.equal(text(comparison.children.find(target => target.type === 'summary')),
-            `已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+            `${['初次靠近', '一起玩过', '安心相伴'][stageIndex]} · ${satisfied === requirements[stageIndex].length ? '已体验' : '还可体验'} · 已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
           const remaining = all(comparison).filter(target => target.props['data-cat-growth-remaining'] === ids[stageIndex])
           assert.equal(remaining.length, 1, 'verbose remaining guidance stays inside its own disclosure')
           const missing = requirements[stageIndex].filter(id => !done[id])
@@ -927,9 +927,9 @@ test('all-stage comparison disclosures are closed initially and browsing preserv
       assert.equal(comparison.props.open, undefined, 'keep detailed explanations out of the compact default list')
       const stage = growth.catGrowthMilestones(snapshot)[index]
       const summary = comparison.children.find(target => target.type === 'summary')
-      assert.equal(summary.text, `已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
+      assert.equal(summary.text, `${stage.title} · ${stage.unlocked ? '已体验' : '还可体验'} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
       assert.deepEqual(comparison.parent.children.filter(target => !target.type.startsWith('#')).map(target => target.type),
-        ['span', 'details'], 'only the stage title and compact disclosure remain outside the closed content')
+        ['details'], 'the stage title belongs to the disclosure trigger and is not duplicated outside it')
       assert.equal(comparison.children.some(target => target.props.class === 'milestone-description'), true)
       assert.equal(comparison.children.some(target => target.props['data-cat-growth-remaining'] === stage.id), true)
       comparison.props.open = true
@@ -962,7 +962,10 @@ test('mounted compact stage counts reset with the parent visit and browsing neve
   const comparisons = () => all(root).filter(target => 'data-cat-growth-comparison' in target.props)
   const assertCounts = expected => {
     assert.deepEqual(comparisons().map(target => text(target.children.find(child => child.type === 'summary'))),
-      expected.map((count, index) => `已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`))
+      expected.map((count, index) => {
+        const { title, unlocked } = growth.catGrowthMilestones(props.state)[index]
+        return `${title} · ${unlocked ? '已体验' : '还可体验'} · 已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`
+      }))
     assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }

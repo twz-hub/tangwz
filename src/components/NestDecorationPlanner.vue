@@ -210,7 +210,9 @@ function guardKeyboard(event: KeyboardEvent): void {
     </p>
     <div class="preview-actions">
       <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
-        @click="applyPreview($event)">采用预演布局</button>
+        @click="applyPreview($event)">
+        {{ !preview ? '请先预演布局' : previewLayout === selectedLayout ? `已是「${preview.layout.label}」，无需切换` : `采用布局「${preview.layout.label}」` }}
+      </button>
       <button v-if="previewLayout" type="button" class="cancel" data-decoration-plan-cancel :disabled="disabled"
         @click="clearPreview">取消预演</button>
     </div>

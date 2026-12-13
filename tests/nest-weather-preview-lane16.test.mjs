@@ -599,8 +599,10 @@ function assertApplicationSummary(component, selected, proposed) {
   const confirmation = component.find('data-weather-confirmation-summary')
   assert.ok(confirmation, 'only an actual text preview exposes the confirmation boundary summary')
   const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  const label = selected === proposed ? `已是「${model.current.label}」，无需切换` : `确认应用插画「${model.proposed.label}」`
+  assert.equal(component.find('data-weather-apply').text, label)
   assert.equal(component.text(confirmation), model.canApply
-    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“确认应用插画”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
+    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“${label}”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
     : `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；当前不可确认，需先重新建立有效且与当前不同的文字预演。此摘要不代表场景已接受、已确认或已应用。`)
   assert.equal(confirmation.props.onClick, undefined)
   assert.equal(confirmation.props.onKeydown, undefined)
@@ -841,6 +843,23 @@ test('weather buttons distinguish current illustration from a text preview until
   component.update({ selected: 'storm' })
   verify(null)
   assert.deepEqual(component.events, ['auto'])
+})
+
+test('confirmation follows a replaced weather preview and drops the target when cancelled', async t => {
+  const component = panel(t, { selected: 'rain' })
+  const button = () => component.find('data-weather-apply')
+  for (const [mode, label] of [['cloud', '云影'], ['auto', '自动'], ['snow', '小雪']]) {
+    component.preview(mode)
+    await flush()
+    assert.equal(button().text, `确认应用插画「${label}」`)
+    assert.ok(component.text(component.find('data-weather-confirmation-summary')).includes(`“${button().text}”`))
+    assert.equal(component.option('rain').props['aria-pressed'], true)
+  }
+  component.find('data-weather-cancel').props.onClick(click())
+  await flush()
+  assert.equal(button(), undefined)
+  assert.equal(component.find('data-weather-confirmation-summary'), undefined)
+  assert.deepEqual(component.events, [])
 })
 
 test('all modes including return to auto use parent-controlled selection and text-only comparison', async t => {

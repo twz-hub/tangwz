@@ -460,6 +460,10 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     const buttons = allNodes().filter(value => 'data-decoration-plan-preview' in value.props)
     assert.equal(buttons.length, expected.length)
+    const chosen = buttons.find(button => button.props['aria-pressed'])?.props['data-decoration-plan-preview']
+    const target = expected.find(option => option.id === chosen)
+    assert.equal(applyButton().text, !target ? '请先预演布局' : target.current
+      ? `已是「${target.label}」，无需切换` : `采用布局「${target.label}」`)
     buttons.forEach((button, index) => {
       const option = expected[index]
       const preset = editor.FURNITURE_LAYOUTS[index]
@@ -642,12 +646,14 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   await vue.nextTick()
   const adoptionText = () => nodeText(allNodes().find(value => value.props.class === 'adoption'))
   assert.match(adoptionText(), /墙饰位置不变，但布局尚未切换；点击下方按钮才会采用此布局/)
+  assert.equal(applyButton().text, '采用布局「舒展错落」')
   assert.equal(applyButton().props.disabled, false, 'zero movement does not block adopting another safe layout')
   assert.deepEqual(events, [], 'the zero-movement message does not adopt the layout')
   const currentLayoutPreview = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'compact')
   currentLayoutPreview.props.onClick(click())
   await vue.nextTick()
   assert.equal(adoptionText(), '这是当前布局，无需重复采用。')
+  assert.equal(applyButton().text, '已是「紧凑相伴」，无需切换')
   assert.equal(applyButton().props.disabled, true, 'the current layout still cannot be adopted again')
   assert.deepEqual(events, [], 'reading current-layout guidance does not emit an action')
   state.interactions.push(...growth.ROOM_GROWTH_INTERACTIONS)
