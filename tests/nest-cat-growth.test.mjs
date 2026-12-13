@@ -791,8 +791,12 @@ test('mounted next-stage counts react across 32 combinations, malformed snapshot
         const guides = all(root).filter(target => 'data-cat-growth-next' in target.props)
         assert.equal(guides.length, 1, 'extend the existing guide, never duplicate the panel')
         const guide = guides[0], content = text(guide).replace(/\s+/g, ' ')
+        const lists = all(guide).filter(target => target.type === 'ul')
+        assert.equal(lists.length, missing.length ? 1 : 0)
         assert.deepEqual(all(guide).flatMap(target => target.props['data-cat-growth-missing'] ?? []), missing)
         if (expected.length) {
+          const stageTitle = ['初次靠近', '一起玩过', '安心相伴'][expected.length - 1]
+          assert.equal(lists[0].props['aria-label'], `「${stageTitle}」待补体验条件`)
           assert.match(content, new RegExp(`已满足 ${satisfied.length} 项：${satisfied.map(id => labels[id]).join('、') || '暂无'}；还余 ${missing.length} 项。`))
           assert.match(content, /按去重后的体验条件计算/)
           assert.match(content, /玩耍任选一种，不要求赢游戏；三选一只计一项，不逐项必做，体验顺序不限/)

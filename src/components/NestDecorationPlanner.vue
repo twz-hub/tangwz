@@ -189,9 +189,9 @@ function guardKeyboard(event: KeyboardEvent): void {
           <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span>{{ condition.label }}
         </li>
       </ul>
-      <p class="impact-summary">{{ checklist.changedCount }} 件已摆放墙饰将移动；其他墙饰按下列状态保持不变或不占位置。</p>
+      <p :id="`${id}-impact-summary`" class="impact-summary">{{ checklist.changedCount }} 件已摆放墙饰将移动；其他墙饰按下列状态保持不变或不占位置。</p>
       <h4>完整影响</h4>
-      <ul class="comparison" aria-label="全部墙饰采用影响">
+      <ul class="comparison" :aria-label="`「${preview?.layout.label}」全部墙饰采用影响`" :aria-describedby="`${id}-impact-summary`">
         <li v-for="item in checklist.items" :key="item.id" :data-impact="item.effect">
           <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
           <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">

@@ -686,9 +686,18 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     const headings = allNodes().filter(value => value.props.id === list.props['aria-labelledby'])
     assert.equal(headings.length, 1)
     assert.equal(headings[0].type, 'h4')
-    assert.equal(nodeText(headings[0]), `「${editor.FURNITURE_LAYOUTS.find(item => item.id === layout).label}」采用条件`)
-    assert.equal(list.children.filter(value => value.type === 'li').length,
-      planner.decorationLayoutChecklist(state, props.selectedLayout, layout, props.disabled).conditions.length)
+    const label = editor.FURNITURE_LAYOUTS.find(item => item.id === layout).label
+    const checklist = planner.decorationLayoutChecklist(state, props.selectedLayout, layout, props.disabled)
+    assert.equal(nodeText(headings[0]), `「${label}」采用条件`)
+    assert.equal(list.children.filter(value => value.type === 'li').length, checklist.conditions.length)
+    const impacts = allNodes().find(value => value.props.class === 'comparison')
+    assert.equal(impacts.props['aria-label'], `「${label}」全部墙饰采用影响`)
+    const summaryId = impacts.props['aria-describedby']
+    assert.ok(summaryId)
+    const summaries = allNodes().filter(value => value.props.id === summaryId)
+    assert.equal(summaries.length, 1)
+    assert.equal(summaries[0].props.class, 'impact-summary')
+    assert.ok(nodeText(summaries[0]).startsWith(`${checklist.changedCount} 件已摆放墙饰将移动`))
   }
   const adoptionText = () => nodeText(adoptionStatus())
   assertConditionLabel('airy')
@@ -729,6 +738,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   previewButton.props.onClick(click())
   await vue.nextTick()
   assert.match(textContent(), /采用条件/)
+  assertConditionLabel('airy')
   assert.match(textContent(), /完整影响/)
   assert.match(textContent(), /一枝墙绿 已解锁.*已摆放，将移动到预演位置/)
   assert.match(textContent(), /小小置物架 已解锁.*已解锁但已收起，不占位置/)
@@ -780,6 +790,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     await viewCatalog()
     assert.equal(compactPreviewButton.props['aria-pressed'], false, 'invalidated previews never return with eligibility')
     assert.equal(allNodes().find(value => value.props.class === 'conditions'), undefined, 'invalidation removes the preview conditions and label')
+    assert.equal(allNodes().some(value => ['comparison', 'impact-summary'].includes(value.props.class)), false,
+      'invalidation removes both the layout-specific impact list and its description')
     assert.equal(applyButton().props.disabled, true)
     applyButton().props.onClick(click())
     assert.deepEqual(events, [['select-layout', 'airy']], 'summary viewing cannot restore or apply an invalidated preview')

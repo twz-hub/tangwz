@@ -168,11 +168,11 @@ function guardKeyboard(event: KeyboardEvent): void {
           <p>{{ option.label }}：{{ option.description }}</p>
           <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。</p>
           <p data-weather-catalog-summary>{{ option.summary }}</p>
-          <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet>
+          <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet :aria-label="`「${option.label}」待满足条件`">
             <li v-for="condition in option.unmetConditions" :key="condition.key"
               :data-unmet-condition="condition.key">尚未满足：{{ condition.text }}</li>
           </ul>
-          <ul>
+          <ul :aria-label="`「${option.label}」插画影响范围`">
             <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
           </ul>
         </details>

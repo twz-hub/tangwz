@@ -321,6 +321,12 @@ for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
         assert.equal(summary.props.onClick, undefined)
         assert.equal(summary.props.onKeydown, undefined)
         assertCandidateLabel(component, row, option)
+        const lists = row.children.filter(child => child.type === 'ul')
+        assert.deepEqual(lists.map(list => list.props['aria-label']), [
+          `「${option.label}」待满足条件`, `「${option.label}」插画影响范围`,
+        ])
+        assert.ok(Object.hasOwn(lists[0].props, 'data-weather-catalog-unmet'))
+        assert.equal(lists[1].children.filter(child => child.type === 'li').length, option.effects.length)
         const compact = disclosedText(row)
         assert.ok(compact.includes(option.label))
         assert.ok(!compact.includes(option.description))

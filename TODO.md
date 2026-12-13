@@ -6,6 +6,13 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十九块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 成长二十七期为待补体验条件列表加上下一阶段名称，全部完成时移除列表。回归覆盖 32 种体验组合、异常快照和暂停恢复。
+- [x] 天气二十五期用插画名和用途区分目录内的待满足条件与影响范围列表，覆盖四种当前模式及面板资格变化。
+- [x] 装饰二十五期为完整影响列表加上预演布局名，关联同实例的移动件数摘要。回归覆盖当前布局、零移动候选、实际移动和预演失效清理。
+- [x] 聚焦 118/118，完整 `npm run check` 退出 0，Node 1127/1127，失败、取消、跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，92 项资源引用无缺失或孤儿。首包与 12 条路由预算通过。保留本机 `%VITE_API_BASE%` 未设置和插件耗时提示。
+- 证据见 `output/nest-fiftyninth-performance/` 下的 `focused-final.log`、`check-final.log`、对应退出码、`source-boundaries.json` 和 `performance-budget-final.json`。Nest 静态闭包 gzip JS/CSS 为 326,088/19,818 B，限额 375,000/20,000 B。Ego 不可用，浏览器、读屏器和实体设备待验。未使用子代理，未部署或操作生产。
+
 ### 第五十八块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
 - [x] 互动二十七期将请求步骤列表关联所选卡片的动态摘要。回归检查三张卡片在输入法组合和恢复时的名称与请求资格。
 - [x] 节日二十五期将目录条件列表关联本主题摘要。回归覆盖九种当前与候选主题组合及禁用、恢复，展开仍只读。
