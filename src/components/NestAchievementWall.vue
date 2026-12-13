@@ -126,8 +126,14 @@ onBeforeUnmount(() => {
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <div class="badge-copy">
           <div class="badge-heading">
-            <svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
+            <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
+              <path class="badge-glyph" :d="icons[badge.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
+              <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
+              <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
+            </svg>
             <h3 :id="`${id}-earned-${badge.id}`">{{ badge.title }}</h3>
+            <span class="badge-state">已获得 · 本机记录</span>
           </div>
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }} {{ badge.unlocked ? '徽章已获得' : badge.remainingSummary }}</span></summary>
@@ -155,8 +161,14 @@ onBeforeUnmount(() => {
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <div class="badge-heading">
-            <svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path :d="icons[goal.id]" /></svg>
+            <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
+              <path class="badge-glyph" :d="icons[goal.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
+              <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
+              <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
+            </svg>
             <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
+            <span class="badge-state">待完成 · 自选建议</span>
           </div>
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} <span :id="`${id}-goal-${goal.id}-remaining`">{{ goal.remainingSummary }}</span></span></summary>
@@ -190,17 +202,34 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .view-filter, .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .view-filter button[aria-pressed='true'], .filters button[aria-pressed='true'] { outline: 2px solid #fff; outline-offset: 1px; }
 .filters .filter-count { color: #d3e0d8; font-size: 12px; font-variant-numeric: tabular-nums; }
-.badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
-.badge, .goal { min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
-.badge-heading { display: flex; align-items: center; gap: 10px; }
-.badge-heading svg { flex: none; box-sizing: border-box; padding: 5px; color: #fff; border: 1px solid #ffffffad; border-radius: 50%; }
-.badge svg { background: #ffffff18; box-shadow: 0 0 0 2px #ffffff24; }
-.goal svg { border-style: dashed; }
-h3 { min-width: 0; margin: 0; font-size: 15px; font-weight: 550; }
+.badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: start; gap: 16px; margin: 20px 0; padding: 0; list-style: none; }
+.badge, .goal { min-width: 0; padding: 16px 12px 0; border: 1px solid #ffffff50; border-radius: 16px 16px 6px 6px; }
+.badge { background: linear-gradient(160deg, #ffffff10, transparent 65%); box-shadow: inset 0 1px 0 #ffffff30; }
+.goal { border-style: dashed; border-color: #ffffff38; }
+.badge-heading { display: grid; justify-items: center; gap: 8px; padding-bottom: 14px; text-align: center; }
+.badge-heading .badge-emblem { display: block; width: 72px; height: 84px; max-width: 100%; color: #fff; overflow: visible; }
+.badge .badge-emblem { filter: drop-shadow(0 3px 4px #00000030); }
+.badge-ring { stroke-width: 1.5; }
+.badge-inset { stroke-width: 0.75; opacity: 0.5; }
+.badge .badge-ring { fill: #ffffff0d; }
+.badge-ribbon { stroke-width: 1.5; }
+.goal .badge-ring { stroke-dasharray: 3 4; }
+.goal .badge-inset { opacity: 0.25; }
+.goal .badge-ribbon { opacity: 0.45; }
+.badge-state { font-size: 12px; line-height: 1.5; letter-spacing: 0.04em; }
+.badge .badge-state { padding: 3px 8px; border: 1px solid #ffffff60; border-radius: 20px; background: #ffffff12; }
+.goal .badge-state { color: #e0e8df; padding: 4px 0; }
+h3 { min-width: 0; margin: 0; font-size: 16px; font-weight: 550; line-height: 1.45; text-wrap: balance; }
+@media (max-width: 380px) {
+  .badges, .goals { gap: 12px; }
+  .badge, .goal { padding-inline: 10px; }
+}
 .badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
 .condition-summary { display: block; margin-top: 4px; font-size: 13px; color: #e0e8df; }
-.conditions { margin-top: 8px; }
-.conditions summary { min-height: 44px; cursor: pointer; }
+.conditions { margin-top: 0; border-top: 1px solid #ffffff26; }
+.conditions summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-size: 13px; }
+.conditions[open] { padding-bottom: 12px; }
+.conditions[open] summary { margin-bottom: 8px; border-bottom: 1px solid #ffffff26; }
 .conditions summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .conditions > p { margin: 4px 0; color: #e0e8df; font-size: 13px; }
 .conditions dl { display: grid; gap: 4px; margin: 6px 0 0; }

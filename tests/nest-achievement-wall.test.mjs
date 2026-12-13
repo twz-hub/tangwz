@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
@@ -216,7 +216,9 @@ test('pending and earned headings share the same six visible badge designs outsi
       assert.equal(icon.props['aria-hidden'], 'true')
       assert.equal(icon.props.focusable, 'false')
       assert.equal(icon.props.fill, 'currentColor')
-      assert.ok(Number(icon.props.width) >= 32 && icon.props.height === icon.props.width)
+      assert.equal(icon.props.width, '72')
+      assert.equal(icon.props.height, '84')
+      assert.equal(icon.props.viewBox, '0 0 64 76')
       const path = wall.findAll('path', icon)[0].props.d
       assert.ok(path)
       return [wall.text(heading), path]
@@ -231,6 +233,95 @@ test('pending and earned headings share the same six visible badge designs outsi
   wall.click('已获得')
   await vue.nextTick()
   assert.deepEqual(designs(), pending)
+})
+
+test('wall medallions keep six fixed glyphs, decorative rings and honest earned or pending captions', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  const glyphs = new Map()
+  for (const [view, state, caption] of [
+    ['待完成建议', empty(), '待完成 · 自选建议'],
+    ['已获得', all(), '已获得 · 本机记录'],
+    ['待完成建议', empty(), '待完成 · 自选建议'],
+  ]) {
+    wall.state.value = state
+    await vue.nextTick()
+    wall.click(view)
+    await vue.nextTick()
+    for (const label of [view === '已获得' ? '全部已获得' : '全部建议', '物件互动', '游戏与拍照']) {
+      wall.click(label)
+      await vue.nextTick()
+      const cards = wall.findAll('li')
+      assert.equal(cards.length, label.startsWith('全部') ? 6 : 3)
+      for (const card of cards) {
+        assert.equal(card.props.class, view === '已获得' ? 'badge' : 'goal')
+        const heading = wall.findAll('h3', card)[0]
+        const emblem = wall.findAll('svg', card)[0]
+        const status = wall.findAll('span', card).filter(node => node.props.class === 'badge-state')
+        assert.equal(status.length, 1)
+        assert.equal(wall.text(status[0]), caption)
+        assert.equal(status[0].parent, heading.parent)
+        assert.equal(emblem.parent, heading.parent)
+        assert.equal(emblem.props.class, 'badge-emblem')
+        assert.equal(emblem.props['aria-hidden'], 'true')
+        assert.equal(emblem.props.focusable, 'false')
+        assert.equal(emblem.props.fill, 'currentColor')
+        assert.equal(emblem.props.onClick, undefined)
+        const paths = wall.findAll('path', emblem)
+        assert.equal(paths.length, 2)
+        assert.equal(paths[0].props.class, 'badge-glyph')
+        assert.equal(paths[0].props.transform, 'translate(17 15) scale(1.25)')
+        assert.equal(paths[1].props.class, 'badge-ribbon')
+        assert.equal(paths[1].props.fill, 'none')
+        assert.equal(paths[1].props.stroke, 'currentColor')
+        const circles = wall.findAll('circle', emblem)
+        assert.deepEqual(circles.map(node => node.props.class), ['badge-ring', 'badge-inset'])
+        assert.deepEqual(circles.map(node => Number(node.props.r)), [27, 23])
+        assert.ok(circles.every(node => node.props.cx === '32' && node.props.cy === '30' && node.props.stroke === 'currentColor' && node.props.fill === 'none'))
+        if (glyphs.has(wall.text(heading))) assert.equal(paths[0].props.d, glyphs.get(wall.text(heading)))
+        else glyphs.set(wall.text(heading), paths[0].props.d)
+        assert.equal(wall.findAll('svg', wall.findAll('details', card)[0]).length, 0)
+        assert.equal(wall.findAll('button', card).length, 0)
+      }
+      assert.equal(wall.state.value, state)
+    }
+  }
+  assert.equal(new Set(glyphs.values()).size, 6)
+  assert.deepEqual(forbiddenCalls, [])
+})
+
+test('scoped wall CSS compiles with responsive shelves, distinct medallions and no introduced motion or assets', () => {
+  const style = descriptor.styles[0]
+  assert.equal(style.scoped, true)
+  const result = compileStyle({ source: style.content, filename: filename.pathname, id: 'achievement-wall-test', scoped: true })
+  assert.deepEqual(result.errors, [])
+  const rules = result.rawResult.root.nodes
+  const declarations = selector => {
+    const rule = rules.find(node => node.type === 'rule' && node.selector.replaceAll('[data-v-achievement-wall-test]', '') === selector)
+    assert.ok(rule, `Missing scoped style ${selector}`)
+    return Object.fromEntries(rule.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]))
+  }
+  const shelf = declarations('.badges, .goals')
+  assert.equal(shelf.display, 'grid')
+  assert.equal(shelf['grid-template-columns'], 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))')
+  assert.equal(shelf['align-items'], 'start', 'opening one disclosure does not stretch neighboring medallions')
+  assert.equal(declarations('.badge, .goal')['min-width'], '0')
+  assert.equal(declarations('.badge, .goal')['border-radius'], '16px 16px 6px 6px')
+  assert.equal(declarations('.badge')['background'], 'linear-gradient(160deg, #ffffff10, transparent 65%)')
+  assert.equal(declarations('.goal')['border-style'], 'dashed')
+  assert.equal(declarations('.goal .badge-ring')['stroke-dasharray'], '3 4')
+  assert.equal(declarations('.badge .badge-ring').fill, '#ffffff0d')
+  assert.equal(declarations('.badge-heading')['justify-items'], 'center')
+  const emblem = declarations('.badge-heading .badge-emblem')
+  assert.equal(emblem.width, '72px')
+  assert.equal(emblem.height, '84px')
+  assert.equal(emblem['max-width'], '100%')
+  assert.equal(emblem.color, '#fff')
+  assert.equal(declarations('.conditions summary')['min-height'], '44px')
+  assert.equal(declarations('.conditions summary:focus-visible').outline, '2px solid #fff')
+  assert.ok(rules.some(node => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 380px)'))
+  assert.doesNotMatch(style.content, /animation\s*:|transition\s*:|@keyframes|url\(/, 'static medallions need no reduced-motion animation override or asset request')
+  assert.doesNotMatch(source, /<img|<canvas|<progress|<meter|<animate|<image|<use\s|linearGradient|radialGradient/)
 })
 
 test('goal order follows filters and next suggestion without changing earned order or writing progress', async t => {

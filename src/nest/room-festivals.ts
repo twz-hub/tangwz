@@ -35,7 +35,9 @@ export function createRoomFestivals(): RoomFestivals {
     const center = new THREE.MeshBasicMaterial({ color: centerColor, side: THREE.DoubleSide })
     const bar = new THREE.BoxGeometry(1, 1, 1)
     const petal = new THREE.SphereGeometry(1, 6, 5)
-    const bead = new THREE.SphereGeometry(1, 6, 4)
+    const bead = name === 'spring'
+      ? new THREE.SphereGeometry(1, 6, 4)
+      : new THREE.SphereGeometry(1, 6, 2).rotateX(Math.PI / 2).rotateZ(Math.PI / 6)
 
     const sourceMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] = []
     const mesh = (
@@ -54,16 +56,30 @@ export function createRoomFestivals(): RoomFestivals {
       sourceMeshes.push(item)
     }
 
+    const stem = (from: [number, number], to: [number, number], width: number, depth: number, color: THREE.Material) => {
+      const dx = to[0] - from[0], dy = to[1] - from[1]
+      mesh(bar, color, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, depth], [width, Math.hypot(dx, dy), 0.012], -Math.atan2(dx, dy))
+    }
+
     if (name === 'spring') {
-      // Local +Y is the long axis. Fan the petals outwards behind the raised pollen dome.
-      for (let index = 0; index < 6; index++) {
-        const angle = index * Math.PI / 3
-        mesh(petal, material, [-Math.sin(angle) * 0.092, 0.039 + Math.cos(angle) * 0.092, 0], [0.061, 0.108, 0.022], angle)
+      const blossom = (x: number, y: number, size: number) => {
+        // Local +Y is the long axis. Each flower has its own raised pollen dome.
+        for (let index = 0; index < 6; index++) {
+          const angle = index * Math.PI / 3
+          mesh(petal, material, [x - Math.sin(angle) * 0.092 * size, y + Math.cos(angle) * 0.092 * size, 0], [0.061 * size, 0.108 * size, 0.022 * size], angle)
+        }
+        mesh(bead, center, [x, y, 0.026 * size], [0.052 * size, 0.052 * size, 0.025 * size])
       }
-      mesh(bead, center, [0, 0.039, 0.026], [0.052, 0.052, 0.025])
+      blossom(0, 0.039, 1)
       mesh(bar, accent, [-0.012, -0.162, -0.012], [0.018, 0.258, 0.018], -0.08)
       mesh(petal, accent, [-0.073, -0.17, 0], [0.034, 0.078, 0.018], 1.02)
       mesh(petal, accent, [0.044, -0.233, 0], [0.034, 0.078, 0.018], -1.02)
+      // Smaller, staggered blooms turn the single flower into an asymmetric sprig.
+      // Their stems stay behind the petals, inside the original wall footprint.
+      stem([-0.018, -0.218], [-0.108, -0.075], 0.011, -0.018, accent)
+      stem([-0.014, -0.259], [0.098, -0.137], 0.01, -0.018, accent)
+      blossom(-0.108, -0.075, 0.34)
+      blossom(0.098, -0.137, 0.3)
     } else {
       // Three crossed arms form six rays; paired swept branches make each ray
       // read as a crisp snow crystal rather than a plain asterisk.
@@ -76,6 +92,18 @@ export function createRoomFestivals(): RoomFestivals {
             mesh(bar, accent, [-Math.sin(angle) * 0.13 * end, Math.cos(angle) * 0.13 * end, 0.004], [0.016, 0.112, 0.016], branchAngle)
           }
         }
+      }
+      // A raised hexagonal collar and pointed end facets give the flat rays a
+      // cut-paper/crystal structure without adding a light, texture or new draw.
+      for (let ray = 0; ray < 6; ray++) {
+        const angle = ray * Math.PI / 3
+        const nextAngle = (ray + 1) * Math.PI / 3
+        stem(
+          [-Math.sin(angle) * 0.071, Math.cos(angle) * 0.071],
+          [-Math.sin(nextAngle) * 0.071, Math.cos(nextAngle) * 0.071],
+          0.009, 0.018, center,
+        )
+        mesh(bead, center, [-Math.sin(angle) * 0.185, Math.cos(angle) * 0.185, 0.008], [0.018, 0.025, 0.01], angle)
       }
       mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
     }

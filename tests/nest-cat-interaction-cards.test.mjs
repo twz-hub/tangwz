@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as cards from '../src/nest/cat-interaction-cards.ts'
@@ -1500,5 +1500,69 @@ test('accessible fixed content has no text input, completion claim, scene, persi
   assert.match(descriptor.styles[0].content, /min-height: 44px/)
   assert.match(descriptor.styles[0].content, /min-width: 44px/)
   assert.match(descriptor.styles[0].content, /button:focus-visible\s*\{[^}]*outline:/)
-  assert.doesNotMatch(descriptor.styles[0].content, /\b(?:animation|transition|transform)\s*:/)
+  const css = descriptor.styles[0].content
+  assert.deepEqual(compileStyle({ source: css, filename: filename.pathname, id: 'cat-interaction-cards-test', scoped: true }).errors, [])
+  assert.match(css, /prefers-reduced-motion: reduce/)
+  assert.match(css, /\.gesture-card\.is-selected \.gesture-art, \.request-feedback svg\s*\{ animation: none; transform: none;/)
+  assert.doesNotMatch(css, /infinite|animation-fill-mode|animation-play-state/)
+})
+
+test('three gesture illustrations animate selection only, not pre-existing or changed receipts', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const illustrations = () => c.all().filter(node => node.props.class === 'gesture-art')
+  assert.equal(illustrations().length, 3)
+  assert.equal(new Set(illustrations().map(svg => svg.children[0].props.d)).size, 3)
+  for (const svg of illustrations()) {
+    assert.equal(svg.props['aria-hidden'], 'true')
+    assert.equal(svg.props.focusable, 'false')
+    assert.ok(!Object.keys(svg.props).some(key => key.startsWith('on')))
+  }
+  const selected = () => c.all().filter(node => node.props['data-gesture'] && node.props.class.includes('is-selected'))
+  assert.equal(selected().length, 0)
+  for (let i = 0; i < 3; i++) {
+    await c.select(i)
+    assert.deepEqual(selected().map(node => node.props['data-gesture']), [cards.CAT_INTERACTION_CARDS[i].id])
+    c.props.receipt = cards.CAT_INTERACTION_CARDS[(i + 1) % 3].id
+    await vue.nextTick()
+    assert.deepEqual(selected().map(node => node.props['data-gesture']), [cards.CAT_INTERACTION_CARDS[i].id])
+  }
+  assert.deepEqual(c.events, [])
+})
+
+test('request feedback follows trusted dispatch only and is cleared by new selection or lifecycle invalidation', async t => {
+  const c = panel({ receipt: 'yarn' })
+  t.after(() => c.app.unmount())
+  const feedback = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-feedback'))
+  assert.equal(feedback(), undefined)
+  await c.select()
+  c.perform().props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.equal(feedback(), undefined)
+  c.perform().props.onClick(click())
+  await vue.nextTick()
+  assert.equal(c.events.length, 1)
+  assertCleared(c)
+  assert.match(c.all(feedback()).map(node => node.text).join(' '), /请求已发出：摸摸麦麦。不代表场景接受或完成/)
+  assert.equal(c.props.receipt, 'yarn')
+  c.props.receipt = 'wand'
+  await vue.nextTick()
+  assert.ok(feedback(), 'independent scene receipt does not fabricate a new request')
+  await c.select(1)
+  assert.equal(feedback(), undefined)
+  for (const invalidate of [
+    async () => { c.props.sessionToken++; await vue.nextTick() },
+    async () => { c.props.sceneGeneration++; await vue.nextTick() },
+    async () => { c.props.disabled = true; await vue.nextTick(); c.props.disabled = false; await vue.nextTick() },
+    async () => { c.props.visible = false; await vue.nextTick(); c.props.visible = true; await vue.nextTick() },
+    async () => { await c.visibility(true); await c.visibility(false) },
+  ]) {
+    await c.select()
+    c.perform().props.onClick(click())
+    await vue.nextTick()
+    assert.ok(feedback())
+    await invalidate()
+    assert.equal(feedback(), undefined, 'invalidated request is not replayed')
+  }
+  assert.deepEqual(c.sideEffectCalls, [])
 })

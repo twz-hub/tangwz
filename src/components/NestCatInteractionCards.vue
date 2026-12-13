@@ -14,6 +14,13 @@ const emit = defineEmits<{
 }>()
 const id = useId()
 const selection = ref<CatInteractionAction | null>(null)
+const requestedAction = ref<CatInteractionAction | null>(null)
+const requestedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === requestedAction.value))
+const gestureArt: Record<CatInteractionAction, string> = {
+  pet: 'M6 17V9a1.5 1.5 0 0 1 3 0v3-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v7c0 5-3 7-6 7s-4-2-6-4l-3-3a1.5 1.5 0 0 1 2-2Z',
+  wand: 'M4 23 14 9M14 9l2-5 4-2M14 9l5 1 4-3M14 9l1 5 5 1M9 5l1-2M3 11l2-1',
+  yarn: 'M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM4 7q8-1 13 9M3 11q7-1 12 7M10 3q7 4 9 10M15 18c0 6 9 6 9 1q0-3-2-2',
+}
 const goal = ref<CatInteractionGoal>('all')
 const choices = computed(() => getCatInteractionChoices(goal.value))
 const selectedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === selection.value))
@@ -52,6 +59,7 @@ const receiptLabel = computed(() => {
 let active = true
 
 function clearSelection(): void {
+  requestedAction.value = null
   selection.value = null
   composing.value = false
 }
@@ -69,6 +77,7 @@ function chooseGoal(event: MouseEvent, value: unknown): void {
 
 function suggest(event: MouseEvent): void {
   if (!acceptsClick(event)) return
+  requestedAction.value = null
   const index = choices.value.findIndex(card => card.id === selection.value)
   selection.value = choices.value[(index + 1) % choices.value.length]?.id ?? null
 }
@@ -79,7 +88,10 @@ function acceptsClick(event: MouseEvent): boolean {
 }
 
 function select(event: MouseEvent, action: unknown): void {
-  if (acceptsClick(event) && isCatInteractionAction(action) && choices.value.some(card => card.id === action)) selection.value = action
+  if (acceptsClick(event) && isCatInteractionAction(action) && choices.value.some(card => card.id === action)) {
+    requestedAction.value = null
+    selection.value = action
+  }
 }
 
 function cancelSelection(event: MouseEvent): void {
@@ -91,6 +103,7 @@ function perform(event: MouseEvent): void {
   const action = selection.value
   // Consume this confirmation before dispatch: a request never marks progress.
   clearSelection()
+  requestedAction.value = action
   emit('perform', event, action, props.sessionToken, props.sceneGeneration)
 }
 
@@ -158,13 +171,18 @@ onBeforeUnmount(() => {
     <p :id="`${id}-goal-note`" class="note">按你的偏好筛选，不判断猫的心情。也可以点“帮我选一个”；推荐只选卡，仍须另点请求。</p>
     <button type="button" data-cat-interaction-suggest :disabled="disabled || composing || (choices.length === 1 && !!selection)" @click="suggest">{{ selection ? (choices.length > 1 ? '换一个建议' : '已选本组唯一建议') : '帮我选一个' }}</button>
     <ul class="cards" role="list" aria-label="选择猫咪互动" :aria-describedby="`${id}-note`">
-      <li v-for="card in choices" :key="card.id">
+      <li v-for="card in choices" :key="card.id" class="gesture-card" :class="{ 'is-selected': selection === card.id }" :data-gesture="card.id">
+        <svg class="gesture-art" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path :d="gestureArt[card.id]" /></svg>
         <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id"
           :aria-describedby="`${id}-intro-${card.id}`" @click="select($event, card.id)">
           {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}
         </button>
       </li>
     </ul>
+    <div v-if="requestedCard" class="request-feedback" :key="requestedCard.id" data-cat-interaction-request-feedback role="status" aria-live="polite" aria-atomic="true">
+      <svg viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path d="M4 14h17m-6-6 6 6-6 6" /></svg>
+      <p>请求已发出：{{ requestedCard.label }}。不代表场景接受或完成，请留意独立场景回执。</p>
+    </div>
     <p :id="`${id}-description`" class="description" data-cat-interaction-description role="status" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
     <template v-if="selectedCard && requestGuide">
       <p class="note" data-cat-interaction-observation>{{ selectedCard.observation }}</p>
@@ -204,5 +222,19 @@ summary { padding: 8px 0; min-height: 44px; box-sizing: border-box; cursor: poin
 summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .request-guide ol { padding-left: 22px; margin: 8px 0; color: #d3e0d8; }
 .request-guide li + li { margin-top: 4px; }
-@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
+.gesture-card { position: relative; display: grid; justify-items: center; gap: 7px; padding: 14px 5px 5px; border: 1px solid #ffffff26; border-radius: 12px; }
+.gesture-card.is-selected { border-color: #ffffffa0; box-shadow: inset 0 2px 0 #ffffff60; }
+.gesture-art { width: 38px; height: 38px; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; transform-origin: 50% 70%; }
+.is-selected[data-gesture="pet"] .gesture-art { animation: gesture-pet 650ms var(--ease-spring, ease-out); }
+.is-selected[data-gesture="wand"] .gesture-art { animation: gesture-wand 650ms var(--ease-spring, ease-out); }
+.is-selected[data-gesture="yarn"] .gesture-art { animation: gesture-yarn 650ms var(--ease-spring, ease-out); }
+.request-feedback { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-left: 2px solid #ffffffa0; background: #ffffff09; border-radius: 6px; }
+.request-feedback svg { width: 28px; height: 28px; flex: 0 0 28px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; animation: request-send 500ms ease-out; }
+.request-feedback p { margin: 0; }
+@keyframes gesture-pet { 30% { transform: translateY(3px) rotate(-8deg); } 65% { transform: translateY(1px) rotate(6deg); } }
+@keyframes gesture-wand { 30% { transform: rotate(16deg); } 65% { transform: rotate(-12deg); } }
+@keyframes gesture-yarn { 35% { transform: translateX(4px) rotate(18deg); } 70% { transform: translateX(-2px) rotate(-9deg); } }
+@keyframes request-send { from { opacity: .35; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .gesture-card.is-selected .gesture-art, .request-feedback svg { animation: none; transform: none; } }
+@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } .gesture-card { grid-template-columns: 38px minmax(0, 1fr); align-items: center; padding: 5px; } }
 </style>
