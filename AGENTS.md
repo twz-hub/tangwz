@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第三十二块 Nest（2026-12-13，本地工程验收进行中）
+
+成长十一期把原下一阶段summary改为复用同一canonical阶段条件显示已满足/总数，保留inactive恢复提示、全部完成空态与玩耍任选一项语义；天气十一期仅在真实文字预演的原application summary里复用原effects显示5项影响，其中插画1项、其余4项保持不变，同时保留原conditions满足数与“摘要不代表场景接受/已应用”；装饰十一期在每个安全布局原采用条件summary复用原conditions显示满足/总数，当前/可采用/不可采用语义及二次可信应用不变。三个组件script/CSS、规范模型与父级setter/完成规则不改，无新进度/schema/存储/网络/scene资源/路由。聚焦成长42/42、天气37/37、装饰14/14，相邻16/16通过；证据`output/nest-thirtysecond-performance/`。独立只读审查无已验证阻塞、独立三聚焦93/93通过；排除并行工作树后独占串行完整`npm run check`退出0：Node1101/1101、Worker/Functions/Vue类型、生产构建、57项资源及原预算均通过，日志`check-final.log`。本地构建预算Pages97/100、首包gzip JS/CSS67,199/9,041 B、Nest闭包323,655/19,793 B、Nest chunk49,121 B、Three155,078 B；gzip非线上/GPU/FPS指标。首次并行导致的失败日志保留且不计通过。Ego/浏览器/实体设备仍待验，生产与保护TODO红线不变；本块严格最多3代理且无嵌套委派/fork skill，文档须推前完成，本地全绿后单一提交并origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。
+
 ## 第三十一块 Nest（2026-12-13，本地工程验收完成）
 
 互动十三期只在所选卡片原summary复用canRequest展示面板资格，不表示场景接受/完成；节日十一期原应用效果清单改默认关闭details，从原conditions显示满足/总数，不表示已应用；成就十一期将同源条件摘要迁入原summary，关闭时仍可读且无重复行。三组件script/CSS、规范模型及父级操作未改；无新进度/schema/存储/网络/scene资源/路由或预算放宽。分项113/113、相邻57/57、独立审查113/113无已验证阻塞；最终串行`npm run check`退出0：Node1100/1100、Worker/Functions/Vue类型、生产构建、92资源完整性与原预算通过。证据`output/nest-thirtyfirst-performance/`。Ego/浏览器/实体设备待验，生产与保护TODO红线不变；严格3代理且无嵌套委派/fork skill。首轮check被重启中断不计通过，随后串行重跑通过；文档推前完成，全绿后单一提交与origin/alt各推一次，推后仅外部STATUS记录最终SHA并停止等评审。

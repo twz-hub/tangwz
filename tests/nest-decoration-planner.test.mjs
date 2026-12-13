@@ -495,7 +495,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       const readiness = expected[index].current ? '当前布局，无需重复采用'
         : expected[index].commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足'
       readinessSeen.add(readiness)
-      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 查看采用条件（只读）`)
+      const satisfiedConditions = expected[index].conditions.filter(condition => condition.met).length
+      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 已满足 ${satisfiedConditions}/${expected[index].conditions.length} 项条件 · 查看采用条件（只读）`)
       assert.doesNotMatch(conditionsDetail.children[0].text, /已经采用|场景已接受|已完成/)
       assert.equal(conditionsDetail.props.onKeydown, undefined)
       assert.equal(conditionsDetail.props.onKeyup, undefined)

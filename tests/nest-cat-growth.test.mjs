@@ -529,7 +529,8 @@ test('rendered next-stage details show only missing conditions or an honest done
     assert.ok(guide)
     assert.deepEqual([...guide.matchAll(/data-cat-growth-missing="([^"]+)"/g)].map(match => match[1]), missing)
     if (stage) {
-      assert.match(guide, new RegExp(`<summary>下一阶段：${stage} · 还余 ${missing.length} 项条件（恢复场景后可继续）</summary>`))
+      const canonical = growth.catGrowthNextStageGuide(state).stage
+      assert.match(guide, new RegExp(`<summary>下一阶段：${stage} · 已满足 ${canonical.satisfiedConditions.length}/${canonical.conditions.length} 项条件（恢复场景后可继续）</summary>`))
       assert.match(guide, /这里只提供指引，不会记录完成/)
     } else {
       assert.match(guide, /<summary>本次阶段已全部体验<\/summary>/)
@@ -1012,7 +1013,7 @@ test('mounted next-stage summary keeps the title and canonical remaining count a
         const guide = guides[0], summary = guide.children.find(target => target.type === 'summary')
         assert.equal(guide.type, 'details')
         assert.equal(text(summary), expected.stage
-          ? `下一阶段：${expected.stage.title} · 还余 ${expected.missingConditions.length} 项条件${active ? '' : '（恢复场景后可继续）'}`
+          ? `下一阶段：${expected.stage.title} · 已满足 ${expected.stage.satisfiedConditions.length}/${expected.stage.conditions.length} 项条件${active ? '' : '（恢复场景后可继续）'}`
           : '本次阶段已全部体验')
         if (!expected.stage) {
           assert.match(text(guide), /没有待补条件.*无需重复互动或补玩游戏/)
@@ -1056,26 +1057,26 @@ test('mounted next-stage summary restores inactive guidance and resets only with
   app.mount(root)
   try {
     assert.equal(guide().props.open, undefined, 'summary starts compact, with no new disclosure state')
-    assertSummary('下一阶段：一起玩过 · 还余 1 项条件')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件')
     const paused = visit.getState()
     props.active = false
     await vue.nextTick()
-    assertSummary('下一阶段：一起玩过 · 还余 1 项条件（恢复场景后可继续）')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件（恢复场景后可继续）')
     for (const open of [true, false]) {
       guide().props.open = open
       await vue.nextTick()
       assert.equal(visit.getState(), paused)
-      assertSummary('下一阶段：一起玩过 · 还余 1 项条件（恢复场景后可继续）')
+      assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件（恢复场景后可继续）')
     }
     props.active = true
     await vue.nextTick()
-    assertSummary('下一阶段：一起玩过 · 还余 1 项条件')
+    assertSummary('下一阶段：一起玩过 · 已满足 1/2 项条件')
     assert.equal(visit.getState(), paused, 'resuming is guidance only, not care')
     assert.equal(stale(completed('feed', 9)), false, 'browsing cannot restore an obsolete scene')
     accept(completed('yarn', 1))
     props.state = visit.getState()
     await vue.nextTick()
-    assertSummary('下一阶段：安心相伴 · 还余 1 项条件')
+    assertSummary('下一阶段：安心相伴 · 已满足 2/3 项条件')
     assert.equal(visit.getState().memoryWon, false, 'a toy remains sufficient play without a game')
     accept(completed('feed', 2))
     props.state = visit.getState()
@@ -1090,19 +1091,77 @@ test('mounted next-stage summary restores inactive guidance and resets only with
     visit.dispose()
     props.state = visit.getState()
     await vue.nextTick()
-    assertSummary('下一阶段：初次靠近 · 还余 1 项条件（恢复场景后可继续）')
+    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件（恢复场景后可继续）')
     assert.deepEqual(visit.getState(), fresh())
     assert.equal(accept(completed('cat', 3)), false, 'reset cannot revive the disposed visit')
     const nextVisit = growth.createCatGrowthVisit(), nextSnapshot = nextVisit.getState()
     props.state = nextSnapshot
     props.active = true
     await vue.nextTick()
-    assertSummary('下一阶段：初次靠近 · 还余 1 项条件')
+    assertSummary('下一阶段：初次靠近 · 已满足 0/1 项条件')
     assert.equal(nextVisit.getState(), nextSnapshot, 'a new parent visit is not advanced by the view')
   } finally {
     app.unmount()
   }
   assert.deepEqual(visit.getState(), fresh())
+})
+
+test('mounted next-stage satisfied counts cover canonical stages, invalid state, recovery and optional play without side effects', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
+  const summary = () => text(guide().children.find(target => target.type === 'summary'))
+  const cases = [
+    [fresh(), '下一阶段：初次靠近 · 已满足 0/1 项条件'],
+    [{ ...fresh(), care: ['cat'] }, '下一阶段：一起玩过 · 已满足 1/2 项条件'],
+    [{ ...fresh(), care: ['cat', 'yarn'] }, '下一阶段：安心相伴 · 已满足 2/3 项条件'],
+    [{ ...fresh(), care: ['cat', 'feed', 'wand'] }, '本次阶段已全部体验'],
+    [null, '下一阶段：初次靠近 · 已满足 0/1 项条件'],
+  ]
+  app.mount(root)
+  try {
+    for (const [state, expected] of cases) {
+      const before = JSON.stringify(state)
+      props.state = state
+      props.active = true
+      await vue.nextTick()
+      assert.equal(summary(), expected)
+      if (state === cases[0][0]) assert.equal(guide().props.open, undefined, 'next-stage disclosure stays closed by default')
+      guide().props.open = true
+      await vue.nextTick()
+      guide().props.open = false
+      await vue.nextTick()
+      assert.equal(props.state, state)
+      assert.equal(JSON.stringify(state), before)
+      assert.ok(!app._instance.subTree.component.emitted, 'browsing the native disclosure emits nothing')
+      assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    }
+
+    const optionalPlay = Object.freeze({ version: 1, care: Object.freeze(['cat', 'wand', 'yarn']), memoryWon: true })
+    props.state = optionalPlay
+    await vue.nextTick()
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件', 'all play alternatives still satisfy one canonical play condition')
+    const optionalGuide = growth.catGrowthNextStageGuide(optionalPlay)
+    assert.deepEqual(optionalGuide.stage.satisfiedConditions.map(item => item.id), ['pet', 'play'])
+    assert.equal(optionalGuide.stage.conditions.length, 3)
+
+    const paused = JSON.stringify(optionalPlay)
+    props.active = false
+    await vue.nextTick()
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件（恢复场景后可继续）')
+    guide().props.open = true
+    await vue.nextTick()
+    assert.equal(JSON.stringify(optionalPlay), paused)
+    props.active = true
+    await vue.nextTick()
+    assert.equal(summary(), '下一阶段：安心相伴 · 已满足 2/3 项条件')
+    assert.equal(JSON.stringify(optionalPlay), paused, 'inactive/recovery guidance never changes progress')
+  } finally {
+    app.unmount()
+  }
 })
 
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {

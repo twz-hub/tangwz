@@ -471,8 +471,10 @@ function assertApplicationSummary(component, selected, proposed) {
   assert.ok(application, 'only an actual text preview exposes the application checklist')
   const summary = application.children.find(child => child.type === 'summary')
   const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  const illustrationEffects = model.effects.filter(effect => effect.key === 'illustration').length
+  const unchangedEffects = model.effects.length - illustrationEffects
   assert.equal(component.text(summary),
-    `查看应用条件与影响范围 · 已满足 ${satisfied}/${model.conditions.length} 项（条件摘要不代表场景已接受或已应用）`)
+    `查看应用条件与影响范围 · 已满足 ${satisfied}/${model.conditions.length} 项 · 影响 ${model.effects.length} 项（插画 ${illustrationEffects} · 其余 ${unchangedEffects} 项保持不变）（摘要不代表场景已接受或已应用）`)
   const rows = component.find('data-weather-conditions').children.filter(child => child.type === 'li')
   assert.deepEqual(rows.map(row => [row.props['data-condition'], row.props['data-satisfied'], component.text(row)]),
     model.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))

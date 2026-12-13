@@ -82,6 +82,16 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
 - [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
 
+### 第三十二块 Nest（2026-12-13，本地工程验收进行中）
+- [x] 成长十一期：下一阶段原生summary改为直接复用canonical阶段条件显示“已满足/总数”，保留inactive恢复提示、全部完成空态与玩耍任选一项语义；script/CSS/model不变。聚焦42/42通过，日志`output/nest-thirtysecond-performance/growth-focused-recheck.log`。
+- [x] 天气十一期：只在真实文字预演的原application summary复用同一effects显示影响5项（插画1项、其余4项保持不变），并继续显示原conditions满足数/总数；不代表场景接受或已应用，可信二步、IME/hidden失效与父级setter不变。聚焦37/37通过，日志`output/nest-thirtysecond-performance/weather-focused.log`。
+- [x] 装饰十一期：安全布局原采用条件summary复用同一conditions显示满足/总数；当前/条件满足/未满足三态、零移动不等于已采用、可信预演/确认与原父级setter不变。聚焦14/14通过，日志`output/nest-thirtysecond-performance/decoration-focused.log`。
+- [x] 相邻装饰商店与窗光联动16/16通过，日志`output/nest-thirtysecond-performance/adjacent.log`。三个组件script/CSS、规范模型、路由/scene资源/网络/存储schema/进度均未新增或修改。
+- [x] 独立只读审查无已验证阻塞，独立三聚焦93/93通过；审查范围仅本批六个组件/测试，无改动。自定义renderer不代表浏览器验收。日志与结论`independent-focused.log`、`independent-review.json`。
+- [x] 排除并行工作树后独占串行完整`npm run check`退出0：Node1101/1101、无失败/取消/跳过，Worker/Functions类型、Vue类型与生产构建、57项资源和现有性能预算通过；本机`%VITE_API_BASE%`未设置仅产生预期提示。首轮并行导致的失败/中止日志保留，不计通过；最终日志`check-final.log`。
+- [x] 最终构建预算：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B、Nest静态闭包323,655/19,793 B、Nest chunk49,121 B、Three155,078 B。均符合现有预算；Node gzip不是线上传输/GPU/FPS指标，无精确parent构建对比不作增量归因。
+- [ ] Ego/浏览器/实体设备仍待验。两条受保护TODO、生产红线与B lane/subhub-worker隔离保持不变；本块最多3子代理、无嵌套委派/fork skill。仓库文档推前完成，本地全绿后只创建一个提交并对origin/alt各推一次，推后只更新外部STATUS并停止等评审。
+
 ### 第三十一块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十三期：所选卡片请求步骤summary复用原canRequest显示面板资格，明确可请求不代表场景接受或完成；不可请求时可展开查看原因。聚焦36/36通过，含三卡、IME、隐藏/停用、session/generation失效及可信二步请求。
 - [x] 节日十一期：原应用效果与条件清单收为默认关闭details，summary复用同一conditions满足数/总数且明确不代表已应用；script/CSS、模型与二步应用不变。guide36+festivals7合计43/43通过，含九种主题转换及生命周期。
