@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildRouteEntries, postsToSearchEntries, rankHubSearch } from '../src/lib/hubSearch.ts'
+import {
+  analyzeHubSearchIntent,
+  buildHubSearchDeepResults,
+  buildHubSearchShortcuts,
+  buildRouteEntries,
+  postsToSearchEntries,
+  rankHubSearch,
+} from '../src/lib/hubSearch.ts'
 
 test('buildRouteEntries includes profiles and all hub routes', () => {
   const entries = buildRouteEntries('Tangwz', 'Lixq')
@@ -73,4 +80,61 @@ test('rankHubSearch respects limit and case-insensitive tag matching', () => {
 
   const results = rankHubSearch(posts, 'typescript', 5)
   assert.equal(results.length, 5)
+})
+
+test('analyzeHubSearchIntent classifies empty, filter, action, read, navigate, and explore queries', () => {
+  assert.equal(analyzeHubSearchIntent('   ').intent, 'empty')
+  assert.equal(analyzeHubSearchIntent('tag:vue').intent, 'filter')
+  assert.equal(analyzeHubSearchIntent('action:toggle-theme').intent, 'action')
+  assert.equal(analyzeHubSearchIntent('post:hello').intent, 'read')
+  assert.equal(analyzeHubSearchIntent('/nest').intent, 'navigate')
+  assert.equal(analyzeHubSearchIntent('random-keyword').intent, 'explore')
+})
+
+test('buildHubSearchShortcuts returns macros, matching actions, and recent routes within limit', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    {
+      id: 'action:theme',
+      title: '切换主题',
+      subtitle: '深色/浅色外观',
+      to: '',
+      kind: 'action',
+      action: 'toggle-theme',
+      keywords: ['theme', '深色'],
+      shortcutHint: 'T',
+    },
+  ]
+
+  const shortcuts = buildHubSearchShortcuts(entries, '切换', {
+    limit: 3,
+    recentRoutes: ['/nest'],
+  })
+  assert.equal(shortcuts.length <= 3, true)
+  assert.equal(shortcuts.some((item) => item.kind === 'action' && item.action === 'toggle-theme'), true)
+})
+
+test('buildHubSearchDeepResults enriches base search results with intent and shortcuts', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'nest-notes',
+        title: '小窝装修记录',
+        summary: '记录三维小窝的灯光调整',
+        tags: 'nest, 3d',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]),
+  ]
+
+  const deep = buildHubSearchDeepResults(entries, '小窝', {
+    recentRoutes: ['/blog'],
+    shortcutLimit: 2,
+  })
+  assert.equal(deep.intentAnalysis.intent, 'navigate')
+  assert.equal(deep.shortcuts.length <= 2, true)
+  assert.equal(deep.results.length > 0, true)
 })

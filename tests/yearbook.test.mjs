@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords } from '../src/lib/yearbook.ts'
+import { buildYearbookCompareInsights, buildYearbookCompareReport } from '../src/lib/yearbook-compare.ts'
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1cAAAAASUVORK5CYII='
 const record = (patch = {}) => ({
@@ -61,4 +62,34 @@ test('stable date ordering leaves the source selection unchanged', () => {
   const records = [record({ key: 'moment:4' }), record({ key: 'diary:2' }), record({ key: 'album:3', date: '2026-03-01' })]
   assert.deepEqual(sortYearbookRecords(records).map(({ key }) => key), ['album:3', 'diary:2', 'moment:4'])
   assert.deepEqual(records.map(({ key }) => key), ['moment:4', 'diary:2', 'album:3'])
+})
+
+test('buildYearbookCompareInsights summarizes category balance and photo density', () => {
+  const report = buildYearbookCompareReport([
+    { date: '2026-02-14', source: 'album', photoCount: 4, author: 'tangwz', title: '情人节' },
+    { date: '2026-05-20', source: 'diary', photoCount: 2, author: 'lixq', title: '五月' },
+    { date: '2026-08-01', source: 'album', photoCount: 3, author: 'tangwz', title: '八月' },
+    { date: '2025-03-01', source: 'daily', photoCount: 1, author: 'tangwz', title: '日常' },
+    { date: '2025-04-01', source: 'daily', photoCount: 1, author: 'lixq', title: '春日' },
+  ], 2026, 2025)
+  const insights = buildYearbookCompareInsights(report)
+  assert.equal(insights.hasData, true)
+  assert.equal(insights.categoryBalance.dominantSourceA, 'album')
+  assert.equal(insights.categoryBalance.dominantSourceB, 'daily')
+  assert.equal(insights.categoryBalance.shifted, true)
+  assert.equal(insights.categoryBalance.diversityCountA, 2)
+  assert.equal(insights.photoDensity.photosPerEntryA, 3)
+  assert.equal(insights.photoDensity.photosPerEntryB, 1)
+  assert.equal(insights.photoDensity.trend, 'up')
+  assert.ok(insights.highlights.length >= 2)
+})
+
+test('buildYearbookCompareInsights handles empty comparison reports safely', () => {
+  const emptyReport = buildYearbookCompareReport([], 2026, 2025)
+  const insights = buildYearbookCompareInsights(emptyReport)
+  assert.equal(insights.hasData, false)
+  assert.equal(insights.categoryBalance.dominantSourceA, null)
+  assert.equal(insights.categoryBalance.balanceScoreA, 0)
+  assert.equal(insights.photoDensity.trend, 'same')
+  assert.deepEqual(insights.highlights, [])
 })

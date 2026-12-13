@@ -2771,3 +2771,154 @@ export function buildTravelBudgetV18Summary(
     categoryVariance,
   }
 }
+
+export interface BudgetSettlementPlan {
+  tangwzPaidCny: number
+  lixqPaidCny: number
+  tangwzShareCny: number
+  lixqShareCny: number
+  totalCny: number
+  netTransferCny: number
+  debtor: BudgetPayer | null
+  creditor: BudgetPayer | null
+  summary: string
+}
+
+function resolveItemCny(item: BudgetItem): number {
+  const raw = item.actual > 0 ? item.actual : item.estimated
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  const meta = BUDGET_CURRENCIES.find((c) => c.code === (item.currency ?? 'CNY'))
+  const rate = item.rateToCny && item.rateToCny > 0 ? item.rateToCny : (meta?.defaultRateToCny ?? 1)
+  return Math.round(raw * rate * 100) / 100
+}
+
+export function buildBudgetSettlementPlan(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): BudgetSettlementPlan {
+  let tangwzPaid = 0
+  let lixqPaid = 0
+  let tangwzShare = 0
+  let lixqShare = 0
+
+  for (const item of items) {
+    const amountCny = resolveItemCny(item)
+    if (amountCny <= 0) continue
+
+    const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+    if (payer === 'tangwz') {
+      tangwzPaid += amountCny
+    } else {
+      lixqPaid += amountCny
+    }
+
+    const mode: BudgetSplitMode = item.splitMode ?? (item.shared ? 'aa' : 'payer_only')
+    if (mode === 'aa') {
+      tangwzShare += amountCny / 2
+      lixqShare += amountCny / 2
+    } else if (mode === 'custom') {
+      const ratio = Math.min(1, Math.max(0, Number(item.tangwzRatio ?? 0.5)))
+      tangwzShare += amountCny * ratio
+      lixqShare += amountCny * (1 - ratio)
+    } else {
+      if (payer === 'tangwz') {
+        tangwzShare += amountCny
+      } else {
+        lixqShare += amountCny
+      }
+    }
+  }
+
+  const tangwzPaidCny = Math.round(tangwzPaid * 100) / 100
+  const lixqPaidCny = Math.round(lixqPaid * 100) / 100
+  const tangwzShareCny = Math.round(tangwzShare * 100) / 100
+  const lixqShareCny = Math.round(lixqShare * 100) / 100
+  const totalCny = Math.round((tangwzPaidCny + lixqPaidCny) * 100) / 100
+
+  const tangwzNet = Math.round((tangwzPaidCny - tangwzShareCny) * 100) / 100
+  if (Math.abs(tangwzNet) < 0.01) {
+    return {
+      tangwzPaidCny,
+      lixqPaidCny,
+      tangwzShareCny,
+      lixqShareCny,
+      totalCny,
+      netTransferCny: 0,
+      debtor: null,
+      creditor: null,
+      summary: '双方已结清，无需转账',
+    }
+  }
+
+  const debtor: BudgetPayer = tangwzNet < 0 ? 'tangwz' : 'lixq'
+  const creditor: BudgetPayer = tangwzNet < 0 ? 'lixq' : 'tangwz'
+  const netTransferCny = Math.round(Math.abs(tangwzNet) * 100) / 100
+  const debtorName = debtor === 'tangwz' ? authorNames[0] : authorNames[1]
+  const creditorName = creditor === 'tangwz' ? authorNames[0] : authorNames[1]
+
+  return {
+    tangwzPaidCny,
+    lixqPaidCny,
+    tangwzShareCny,
+    lixqShareCny,
+    totalCny,
+    netTransferCny,
+    debtor,
+    creditor,
+    summary: `${debtorName} 应向 ${creditorName} 支付 ¥${netTransferCny.toFixed(2)}`,
+  }
+}
+
+export interface CategoryCapAlert {
+  category: BudgetCategory
+  activeCny: number
+  capCny: number
+  remainingCny: number
+  utilizationPct: number
+  level: 'ok' | 'warning' | 'exceeded'
+  message: string
+}
+
+export function buildCategoryCapAlerts(
+  items: readonly BudgetItem[],
+  categoryCaps: Partial<Record<BudgetCategory, number>>,
+  warnThresholdPct = 80,
+): CategoryCapAlert[] {
+  const alerts: CategoryCapAlert[] = []
+  const threshold = Math.min(100, Math.max(1, Number(warnThresholdPct) || 80))
+
+  for (const category of BUDGET_CATEGORIES) {
+    const capRaw = categoryCaps[category]
+    if (capRaw == null || !Number.isFinite(capRaw) || capRaw <= 0) continue
+    const capCny = Math.round(capRaw * 100) / 100
+    const activeCny = Math.round(
+      items
+        .filter((it) => it.category === category)
+        .reduce((sum, it) => sum + resolveItemCny(it), 0) * 100,
+    ) / 100
+    const remainingCny = Math.round((capCny - activeCny) * 100) / 100
+    const utilizationPct = Math.round((activeCny / capCny) * 1000) / 10
+
+    let level: CategoryCapAlert['level'] = 'ok'
+    let message = `${category}预算充足（已用 ${utilizationPct}%）`
+    if (utilizationPct > 100) {
+      level = 'exceeded'
+      message = `${category}已超支 ¥${Math.abs(remainingCny).toFixed(2)}（${utilizationPct}%）`
+    } else if (utilizationPct >= threshold) {
+      level = 'warning'
+      message = `${category}接近上限，剩余 ¥${remainingCny.toFixed(2)}（${utilizationPct}%）`
+    }
+
+    alerts.push({
+      category,
+      activeCny,
+      capCny,
+      remainingCny,
+      utilizationPct,
+      level,
+      message,
+    })
+  }
+
+  return alerts.sort((a, b) => b.utilizationPct - a.utilizationPct)
+}

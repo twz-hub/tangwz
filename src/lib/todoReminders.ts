@@ -3389,3 +3389,114 @@ export function summarizeTodoReminderV18CoupleBalance(
     summaryLabel,
   }
 }
+
+export interface TodoReminderDigest {
+  generatedAt: string
+  totalPending: number
+  overdueCount: number
+  todayCount: number
+  dueSoonCount: number
+  highPriorityCount: number
+  topFocusItems: EnrichedTodoReminderItem[]
+  headline: string
+}
+
+export interface OverdueEscalationSummary {
+  totalOverdue: number
+  criticalCount: number
+  warnCount: number
+  gentleCount: number
+  highestTier: EscalationTier
+  summaryLabel: string
+  topEscalated: EnrichedTodoReminderItem[]
+}
+
+export function buildTodoReminderDigest(
+  todos: TodoItemInput[],
+  reminders: TodoReminderMap,
+  now: number | Date = Date.now(),
+  maxFocusItems = 3,
+): TodoReminderDigest {
+  const nowMs = typeof now === 'number' ? now : now.getTime()
+  const model = buildReminderCenterModel(todos, reminders, nowMs)
+  const pending = model.items.filter((item) => !item.done)
+  const limit = Math.max(1, Math.floor(maxFocusItems))
+
+  const topFocusItems = [...pending]
+    .sort((a, b) => {
+      if (b.urgencyScore !== a.urgencyScore) return b.urgencyScore - a.urgencyScore
+      const aDue = a.dueMs ?? Number.POSITIVE_INFINITY
+      const bDue = b.dueMs ?? Number.POSITIVE_INFINITY
+      if (aDue !== bDue) return aDue - bDue
+      return a.id - b.id
+    })
+    .slice(0, limit)
+
+  const { overdueCount, todayCount, dueSoonCount, highPriorityPending } = model.summary
+  let headline = '暂无待办'
+  if (pending.length > 0) {
+    const parts: string[] = []
+    if (overdueCount > 0) parts.push(`已逾期 ${overdueCount} 项`)
+    if (todayCount > 0) parts.push(`今日待办 ${todayCount} 项`)
+    if (dueSoonCount > 0) parts.push(`即将到期 ${dueSoonCount} 项`)
+    headline = parts.length > 0 ? parts.join('，') : `共 ${pending.length} 项待办`
+  }
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    totalPending: pending.length,
+    overdueCount,
+    todayCount,
+    dueSoonCount,
+    highPriorityCount: highPriorityPending,
+    topFocusItems,
+    headline,
+  }
+}
+
+export function buildOverdueEscalationSummary(
+  todos: TodoItemInput[],
+  reminders: TodoReminderMap,
+  now: number | Date = Date.now(),
+  maxItems = 5,
+): OverdueEscalationSummary {
+  const nowMs = typeof now === 'number' ? now : now.getTime()
+  const model = buildReminderCenterModel(todos, reminders, nowMs)
+  const overdue = model.items.filter((item) => !item.done && item.bucket === 'overdue')
+
+  let criticalCount = 0
+  let warnCount = 0
+  let gentleCount = 0
+  for (const item of overdue) {
+    if (item.escalationTier === 'critical') criticalCount += 1
+    else if (item.escalationTier === 'warn') warnCount += 1
+    else if (item.escalationTier === 'gentle') gentleCount += 1
+  }
+
+  const highestTier: EscalationTier =
+    criticalCount > 0 ? 'critical' : warnCount > 0 ? 'warn' : gentleCount > 0 ? 'gentle' : 'none'
+
+  const summaryLabel =
+    overdue.length === 0
+      ? '无逾期升级项'
+      : criticalCount > 0
+        ? `严重逾期 ${criticalCount} 项（共 ${overdue.length} 项逾期）`
+        : warnCount > 0
+          ? `警告逾期 ${warnCount} 项（共 ${overdue.length} 项逾期）`
+          : `轻度逾期 ${overdue.length} 项`
+
+  const limit = Math.max(1, Math.floor(maxItems))
+  const topEscalated = [...overdue]
+    .sort((a, b) => b.urgencyScore - a.urgencyScore || (a.dueMs ?? 0) - (b.dueMs ?? 0) || a.id - b.id)
+    .slice(0, limit)
+
+  return {
+    totalOverdue: overdue.length,
+    criticalCount,
+    warnCount,
+    gentleCount,
+    highestTier,
+    summaryLabel,
+    topEscalated,
+  }
+}

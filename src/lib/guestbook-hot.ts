@@ -3641,6 +3641,107 @@ export function buildGuestbookHotV18<T extends GuestbookMessageLike>(
   }
 }
 
+export type GuestbookMomentumLabel = 'surging' | 'rising' | 'steady'
+
+export interface GuestbookRisingHighlight<T extends GuestbookMessageLike = GuestbookMessage> {
+  rank: number
+  message: T
+  reactionCount: number
+  replyCount: number
+  ageHours: number
+  velocityPerHour: number
+  momentumScore: number
+  momentumLabel: GuestbookMomentumLabel
+}
+
+export interface BuildGuestbookRisingHighlightsOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: ReadonlyMap<number, readonly GuestbookMessageLike[]> | Readonly<Record<number, readonly GuestbookMessageLike[]>>
+  pinnedIds?: Iterable<number>
+  nowMs?: number
+  windowHours?: number
+  limit?: number
+  includeReplies?: boolean
+}
+
+export function buildGuestbookRisingHighlights<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: BuildGuestbookRisingHighlightsOptions = {},
+): GuestbookRisingHighlight<T>[] {
+  if (!messages.length) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const windowHours = options.windowHours ?? 72
+  const limit = Math.max(1, options.limit ?? 5)
+  const includeReplies = options.includeReplies ?? false
+  const pinnedSet = new Set<number>(options.pinnedIds ?? [])
+
+  const replyCountByParent = new Map<number, number>()
+  if (options.repliesByParent) {
+    if (options.repliesByParent instanceof Map) {
+      for (const [parentId, list] of options.repliesByParent.entries()) {
+        replyCountByParent.set(parentId, list.length)
+      }
+    } else {
+      for (const [parentId, list] of Object.entries(options.repliesByParent)) {
+        const numericId = Number(parentId)
+        if (Number.isFinite(numericId)) {
+          replyCountByParent.set(numericId, list.length)
+        }
+      }
+    }
+  } else {
+    for (const msg of messages) {
+      if (msg.parent_id != null) {
+        replyCountByParent.set(msg.parent_id, (replyCountByParent.get(msg.parent_id) ?? 0) + 1)
+      }
+    }
+  }
+
+  const candidates: Omit<GuestbookRisingHighlight<T>, 'rank'>[] = []
+
+  for (const msg of messages) {
+    if (!includeReplies && msg.parent_id != null) continue
+
+    const rawAgeHours = Math.max(0, (nowMs - msg.created_at) / 3_600_000)
+    if (Number.isFinite(windowHours) && windowHours > 0 && rawAgeHours > windowHours) {
+      continue
+    }
+
+    const ageHours = Math.round(Math.max(1, rawAgeHours) * 100) / 100
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const replyCount = replyCountByParent.get(msg.id) ?? 0
+    const engagementPoints = reactionCount * 2 + replyCount * 3 + (pinnedSet.has(msg.id) ? 5 : 0)
+
+    const velocityPerHour = Math.round((engagementPoints / ageHours) * 100) / 100
+    const momentumScore = Math.round(((engagementPoints * 10) / Math.pow(ageHours + 2, 0.8)) * 100) / 100
+    const momentumLabel: GuestbookMomentumLabel =
+      velocityPerHour >= 1.5 ? 'surging' : velocityPerHour >= 0.4 ? 'rising' : 'steady'
+
+    candidates.push({
+      message: msg,
+      reactionCount,
+      replyCount,
+      ageHours,
+      velocityPerHour,
+      momentumScore,
+      momentumLabel,
+    })
+  }
+
+  candidates.sort((a, b) => {
+    if (b.momentumScore !== a.momentumScore) return b.momentumScore - a.momentumScore
+    if (b.velocityPerHour !== a.velocityPerHour) return b.velocityPerHour - a.velocityPerHour
+    if (b.message.created_at !== a.message.created_at) return b.message.created_at - a.message.created_at
+    return a.message.id - b.message.id
+  })
+
+  return candidates.slice(0, limit).map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }))
+}
+
 
 
 

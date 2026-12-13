@@ -17,6 +17,7 @@ const {
   rankHotGuestbookMessages,
   rankActiveGuestbookAuthors,
   extractHotGuestbookTopics,
+  buildGuestbookRisingHighlights,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -97,4 +98,59 @@ test('guestbook hotlist v2 supports reply boost, timeRange filter, active author
   const topics = extractHotGuestbookTopics(messages, 5)
   assert.ok(topics.some((t) => t.topic === '[抱抱]' && t.count === 2))
   assert.ok(topics.some((t) => t.topic === '#旅行' && t.count === 2))
+})
+
+test('buildGuestbookRisingHighlights computes velocity, momentumLabel, and respects windowHours & limit', () => {
+  assert.equal(buildGuestbookRisingHighlights([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    // 2h old, 3 reactions (6 pts) + 1 reply (3 pts) = 9 pts -> velocity 4.5/h -> surging
+    { id: 101, nickname: 'A', content: 'Surging post', created_at: NOW - 2 * hour },
+    // 10h old, 2 reactions (4 pts) + 1 reply (3 pts) = 7 pts -> velocity 0.7/h -> rising
+    { id: 102, nickname: 'B', content: 'Rising post', created_at: NOW - 10 * hour },
+    // 48h old, 1 reaction (2 pts) -> velocity 0.04/h -> steady
+    { id: 103, nickname: 'C', content: 'Steady post', created_at: NOW - 48 * hour },
+    // 100h old -> outside default 72h window
+    { id: 104, nickname: 'D', content: 'Expired post', created_at: NOW - 100 * hour },
+    // Reply to 101 (excluded by default)
+    { id: 105, nickname: 'E', content: 'Reply to 101', created_at: NOW - 1 * hour, parent_id: 101 },
+    // Reply to 102 (excluded by default)
+    { id: 106, nickname: 'F', content: 'Reply to 102', created_at: NOW - 5 * hour, parent_id: 102 },
+  ]
+
+  const reactions = {
+    '101': { '❤️': { count: 3, reacted: true } },
+    '102': { '👍': { count: 2, reacted: false } },
+    '103': { '🎉': { count: 1, reacted: false } },
+    '104': { '❤️': { count: 10, reacted: true } },
+  }
+
+  const highlights = buildGuestbookRisingHighlights(messages, {
+    reactions,
+    nowMs: NOW,
+    windowHours: 72,
+    limit: 3,
+  })
+
+  assert.equal(highlights.length, 3)
+  assert.equal(
+    JSON.stringify(highlights.map((h) => ({ id: h.message.id, rank: h.rank, label: h.momentumLabel }))),
+    JSON.stringify([
+      { id: 101, rank: 1, label: 'surging' },
+      { id: 102, rank: 2, label: 'rising' },
+      { id: 103, rank: 3, label: 'steady' },
+    ]),
+  )
+  assert.equal(highlights[0].reactionCount, 3)
+  assert.equal(highlights[0].replyCount, 1)
+  assert.equal(highlights[0].velocityPerHour, 4.5)
+
+  const withReplies = buildGuestbookRisingHighlights(messages, {
+    reactions,
+    nowMs: NOW,
+    includeReplies: true,
+    limit: 10,
+  })
+  assert.ok(withReplies.some((h) => h.message.id === 105))
 })

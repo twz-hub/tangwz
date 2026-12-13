@@ -2980,3 +2980,128 @@ export function buildYearbookCompareV18(report: YearbookCompareReport): Yearbook
     v18Headline,
   }
 }
+
+export interface YearbookCategoryBalanceInsight {
+  dominantSourceA: YearbookCompareSource | null
+  dominantSourceB: YearbookCompareSource | null
+  diversityCountA: number
+  diversityCountB: number
+  balanceScoreA: number
+  balanceScoreB: number
+  shifted: boolean
+  summary: string
+}
+
+export interface YearbookPhotoDensityInsight {
+  photosPerEntryA: number
+  photosPerEntryB: number
+  delta: number
+  trend: 'up' | 'down' | 'same'
+  summary: string
+}
+
+export interface YearbookCompareInsights {
+  yearA: number
+  yearB: number
+  hasData: boolean
+  categoryBalance: YearbookCategoryBalanceInsight
+  photoDensity: YearbookPhotoDensityInsight
+  highlights: string[]
+}
+
+const COMPARE_SOURCES: YearbookCompareSource[] = ['diary', 'daily', 'album', 'moment']
+
+function computeCategoryBalanceScore(counts: Record<YearbookCompareSource, number>, total: number): number {
+  if (total <= 0) return 0
+  const active = COMPARE_SOURCES.filter((s) => counts[s] > 0)
+  if (active.length <= 1) return active.length === 1 ? 25 : 0
+  const maxShare = Math.max(...active.map((s) => counts[s] / total))
+  const evenness = 1 - (maxShare - 1 / active.length)
+  return Math.max(0, Math.min(100, Math.round((active.length / COMPARE_SOURCES.length) * 50 + evenness * 50)))
+}
+
+export function buildYearbookCompareInsights(report: YearbookCompareReport): YearbookCompareInsights {
+  const { yearA, yearB, statsA, statsB } = report
+  const hasData = statsA.entries > 0 || statsB.entries > 0
+
+  const dominantSourceA =
+    COMPARE_SOURCES.reduce<YearbookCompareSource | null>((best, src) => {
+      if (statsA.bySource[src] <= 0) return best
+      if (!best || statsA.bySource[src] > statsA.bySource[best]) return src
+      return best
+    }, null)
+
+  const dominantSourceB =
+    COMPARE_SOURCES.reduce<YearbookCompareSource | null>((best, src) => {
+      if (statsB.bySource[src] <= 0) return best
+      if (!best || statsB.bySource[src] > statsB.bySource[best]) return src
+      return best
+    }, null)
+
+  const diversityCountA = COMPARE_SOURCES.filter((s) => statsA.bySource[s] > 0).length
+  const diversityCountB = COMPARE_SOURCES.filter((s) => statsB.bySource[s] > 0).length
+  const balanceScoreA = computeCategoryBalanceScore(statsA.bySource, statsA.entries)
+  const balanceScoreB = computeCategoryBalanceScore(statsB.bySource, statsB.entries)
+  const shifted = Boolean(dominantSourceA && dominantSourceB && dominantSourceA !== dominantSourceB)
+
+  let balanceSummary = '暂无足够记录评估分类均衡度'
+  if (hasData) {
+    if (shifted && dominantSourceA && dominantSourceB) {
+      balanceSummary = `${yearA} 年主力记录从 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceB]} 转向 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]}，均衡度 ${balanceScoreA} 分`
+    } else if (dominantSourceA) {
+      balanceSummary = `${yearA} 年以 ${YEARBOOK_COMPARE_SOURCE_LABELS[dominantSourceA]} 为主，覆盖 ${diversityCountA} 类记录，均衡度 ${balanceScoreA} 分`
+    } else {
+      balanceSummary = `${yearA} 年暂无新增分类记录（${yearB} 年覆盖 ${diversityCountB} 类）`
+    }
+  }
+
+  const photosPerEntryA = statsA.entries > 0 ? Number((statsA.photos / statsA.entries).toFixed(2)) : 0
+  const photosPerEntryB = statsB.entries > 0 ? Number((statsB.photos / statsB.entries).toFixed(2)) : 0
+  const densityDelta = Number((photosPerEntryA - photosPerEntryB).toFixed(2))
+  const densityTrend: 'up' | 'down' | 'same' =
+    densityDelta > 0.05 ? 'up' : densityDelta < -0.05 ? 'down' : 'same'
+
+  let densitySummary = '暂无影像密度对比数据'
+  if (hasData) {
+    if (densityTrend === 'up') {
+      densitySummary = `${yearA} 年平均每条记录配图 ${photosPerEntryA} 张，较 ${yearB} 年提升 ${densityDelta} 张`
+    } else if (densityTrend === 'down') {
+      densitySummary = `${yearA} 年平均每条记录配图 ${photosPerEntryA} 张，较 ${yearB} 年减少 ${Math.abs(densityDelta)} 张`
+    } else {
+      densitySummary = `${yearA} 年与 ${yearB} 年影像密度持平（约 ${photosPerEntryA} 张/条）`
+    }
+  }
+
+  const highlights: string[] = []
+  if (hasData) {
+    highlights.push(balanceSummary)
+    highlights.push(densitySummary)
+    if (report.busiestMonthA) {
+      highlights.push(`${yearA} 年最活跃月份为 ${report.busiestMonthA.label}（${report.busiestMonthA.count} 条）`)
+    }
+  }
+
+  return {
+    yearA,
+    yearB,
+    hasData,
+    categoryBalance: {
+      dominantSourceA,
+      dominantSourceB,
+      diversityCountA,
+      diversityCountB,
+      balanceScoreA,
+      balanceScoreB,
+      shifted,
+      summary: balanceSummary,
+    },
+    photoDensity: {
+      photosPerEntryA,
+      photosPerEntryB,
+      delta: densityDelta,
+      trend: densityTrend,
+      summary: densitySummary,
+    },
+    highlights,
+  }
+}

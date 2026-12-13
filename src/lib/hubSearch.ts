@@ -2846,3 +2846,264 @@ export function buildHubSearchV18(
     keyboardHints,
   }
 }
+
+export type HubSearchDeepIntentKind =
+  | 'empty'
+  | 'action'
+  | 'filter'
+  | 'read'
+  | 'navigate'
+  | 'explore'
+
+export interface HubSearchIntentAnalysis {
+  intent: HubSearchDeepIntentKind
+  confidence: 'high' | 'medium' | 'low'
+  matchedSignals: string[]
+  suggestedScope: HubSearchScope | null
+}
+
+export interface HubSearchShortcut {
+  id: string
+  label: string
+  description: string
+  query: string
+  to?: string
+  action?: string
+  kind: 'macro' | 'action' | 'route'
+  shortcutHint?: string
+}
+
+export interface HubSearchShortcutsOptions {
+  limit?: number
+  recentRoutes?: readonly string[]
+}
+
+export interface HubSearchDeepResultsOptions extends HubSearchV18Options {
+  shortcutLimit?: number
+}
+
+export interface HubSearchDeepResult extends HubSearchV18Result {
+  intentAnalysis: HubSearchIntentAnalysis
+  shortcuts: HubSearchShortcut[]
+}
+
+const ACTION_INTENT_KEYWORDS = [
+  'action:',
+  'macro:',
+  '切换',
+  '打开',
+  '跳转',
+  '设置',
+  '极简',
+  '夜间',
+  '深色',
+  '浅色',
+  '复制',
+  '清空',
+] as const
+
+const READ_INTENT_KEYWORDS = [
+  'post:',
+  '博客',
+  '文章',
+  '随笔',
+  '记录',
+  '笔记',
+  'blog',
+  'post',
+  'article',
+  'notes',
+] as const
+
+const NAVIGATE_INTENT_KEYWORDS = [
+  'route:',
+  '主页',
+  '小窝',
+  '情侣',
+  '旅行',
+  '回忆',
+  '清单',
+  '留言',
+  '关于',
+  'nest',
+  'love',
+  'trips',
+  'memories',
+  'todos',
+  'guestbook',
+  'about',
+] as const
+
+export function analyzeHubSearchIntent(rawQuery: string): HubSearchIntentAnalysis {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) {
+    return {
+      intent: 'empty',
+      confidence: 'high',
+      matchedSignals: [],
+      suggestedScope: null,
+    }
+  }
+
+  const lower = trimmed.toLowerCase()
+  const signals: string[] = []
+
+  if (
+    lower.includes('tag:') ||
+    lower.includes('cat:') ||
+    lower.includes('author:') ||
+    /(?:^|\s)-\S+/.test(trimmed)
+  ) {
+    signals.push('structured-filter')
+    return {
+      intent: 'filter',
+      confidence: 'high',
+      matchedSignals: signals,
+      suggestedScope: null,
+    }
+  }
+
+  for (const kw of ACTION_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0) {
+    return {
+      intent: 'action',
+      confidence: signals.some((s) => s.endsWith(':')) ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'action',
+    }
+  }
+
+  for (const kw of READ_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0) {
+    return {
+      intent: 'read',
+      confidence: lower.includes('post:') ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'post',
+    }
+  }
+
+  for (const kw of NAVIGATE_INTENT_KEYWORDS) {
+    if (lower.includes(kw)) {
+      signals.push(kw)
+    }
+  }
+  if (signals.length > 0 || trimmed.startsWith('/')) {
+    if (trimmed.startsWith('/')) signals.push('path-prefix')
+    return {
+      intent: 'navigate',
+      confidence: lower.includes('route:') || trimmed.startsWith('/') ? 'high' : 'medium',
+      matchedSignals: signals,
+      suggestedScope: 'route',
+    }
+  }
+
+  return {
+    intent: 'explore',
+    confidence: 'low',
+    matchedSignals: [],
+    suggestedScope: 'all',
+  }
+}
+
+export function buildHubSearchShortcuts(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchShortcutsOptions = {},
+): HubSearchShortcut[] {
+  const cap = Math.max(0, options.limit ?? 4)
+  if (cap === 0) return []
+
+  const trimmed = rawQuery.trim()
+  const lower = trimmed.toLowerCase()
+  const intent = analyzeHubSearchIntent(rawQuery)
+  const shortcuts: HubSearchShortcut[] = []
+  const seenIds = new Set<string>()
+
+  const pushShortcut = (item: HubSearchShortcut) => {
+    if (shortcuts.length >= cap || seenIds.has(item.id)) return
+    seenIds.add(item.id)
+    shortcuts.push(item)
+  }
+
+  const actionEntries = entries.filter((entry) => entry.kind === 'action')
+  for (const entry of actionEntries) {
+    const haystack = `${entry.title} ${entry.subtitle} ${(entry.keywords ?? []).join(' ')}`.toLowerCase()
+    if (!lower || haystack.includes(lower) || intent.intent === 'action') {
+      pushShortcut({
+        id: `shortcut:${entry.id}`,
+        label: entry.title,
+        description: entry.subtitle,
+        query: entry.title,
+        to: entry.to,
+        action: entry.action,
+        kind: 'action',
+        shortcutHint: entry.shortcutHint,
+      })
+    }
+  }
+
+  for (const macro of HUB_COMMAND_MACROS) {
+    const matchesQuery =
+      !lower ||
+      macro.trigger.toLowerCase().includes(lower) ||
+      macro.label.toLowerCase().includes(lower) ||
+      macro.expandedQuery.toLowerCase().includes(lower)
+    if (matchesQuery || intent.intent === 'empty' || intent.intent === 'action') {
+      pushShortcut({
+        id: macro.id,
+        label: macro.label,
+        description: macro.description,
+        query: macro.trigger,
+        to: macro.targetRoute,
+        kind: 'macro',
+        shortcutHint: macro.trigger,
+      })
+    }
+  }
+
+  if (options.recentRoutes && options.recentRoutes.length > 0) {
+    for (const recentRoute of options.recentRoutes) {
+      const routeEntry = entries.find((entry) => entry.kind === 'route' && entry.to === recentRoute)
+      if (!routeEntry) continue
+      pushShortcut({
+        id: `recent:${routeEntry.id}`,
+        label: routeEntry.title,
+        description: `最近访问 · ${routeEntry.subtitle}`,
+        query: routeEntry.title,
+        to: routeEntry.to,
+        kind: 'route',
+        shortcutHint: routeEntry.shortcutHint ?? routeEntry.to,
+      })
+    }
+  }
+
+  return shortcuts.slice(0, cap)
+}
+
+export function buildHubSearchDeepResults(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchDeepResultsOptions = {},
+): HubSearchDeepResult {
+  const base = buildHubSearchV18(entries, rawQuery, options)
+  const intentAnalysis = analyzeHubSearchIntent(rawQuery)
+  const shortcuts = buildHubSearchShortcuts(entries, rawQuery, {
+    limit: options.shortcutLimit ?? 4,
+    recentRoutes: options.recentRoutes,
+  })
+
+  return {
+    ...base,
+    intentAnalysis,
+    shortcuts,
+  }
+}

@@ -116,3 +116,68 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
 test('TodosView delete buttons provide contextual aria labels', () => {
   assert.match(source, /aria-label="`删除待办：\$\{todo\.content\}`"/, 'Delete buttons must specify which todo they target')
 })
+
+function loadTodoReminders() {
+  const remindersSource = readFileSync(new URL('../src/lib/todoReminders.ts', import.meta.url), 'utf8')
+  const remindersScript = ts.transpileModule(remindersSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText
+  const module = { exports: {} }
+  vm.runInNewContext(remindersScript, { module, exports: module.exports, console, Date, Math, Number, Array, Object, JSON })
+  return module.exports
+}
+
+test('buildTodoReminderDigest summarizes pending, overdue, today, and top focus items', () => {
+  const { buildTodoReminderDigest } = loadTodoReminders()
+  const now = Date.parse('2026-12-13T10:00:00.000Z')
+  const todos = [
+    { id: 1, content: 'Overdue high', author: 'tangwz', done: false },
+    { id: 2, content: 'Due today', author: 'lixq', done: false },
+    { id: 3, content: 'Done item', author: 'tangwz', done: true },
+    { id: 4, content: 'Unscheduled', author: 'lixq', done: false },
+  ]
+  const reminders = {
+    '1': { dueAt: '2026-12-12T08:00:00.000Z', priority: 'high' },
+    '2': { dueAt: '2026-12-13T12:00:00.000Z', priority: 'medium' },
+    '3': { dueAt: '2026-12-12T08:00:00.000Z', priority: 'high' },
+  }
+  const digest = buildTodoReminderDigest(todos, reminders, now, 2)
+  assert.equal(digest.totalPending, 2)
+  assert.equal(digest.overdueCount, 1)
+  assert.equal(digest.todayCount, 1)
+  assert.equal(digest.highPriorityCount, 1)
+  assert.equal(digest.topFocusItems.length, 2)
+  assert.equal(digest.topFocusItems[0].id, 1)
+  assert.match(digest.headline, /已逾期 1 项/)
+  assert.match(digest.headline, /今日待办 1 项/)
+
+  const emptyDigest = buildTodoReminderDigest([], {}, now)
+  assert.equal(emptyDigest.totalPending, 0)
+  assert.equal(emptyDigest.headline, '暂无待办')
+})
+
+test('buildOverdueEscalationSummary counts escalation tiers and orders top escalated items', () => {
+  const { buildOverdueEscalationSummary } = loadTodoReminders()
+  const now = Date.parse('2026-12-13T10:00:00.000Z')
+  const todos = [
+    { id: 10, content: 'Critical overdue', author: 'tangwz', done: false },
+    { id: 11, content: 'Gentle overdue', author: 'lixq', done: false },
+    { id: 12, content: 'Future todo', author: 'tangwz', done: false },
+  ]
+  const reminders = {
+    '10': { dueAt: '2026-12-10T08:00:00.000Z', priority: 'high' },
+    '11': { dueAt: '2026-12-13T09:00:00.000Z', priority: 'normal' },
+    '12': { dueAt: '2026-12-14T10:00:00.000Z', priority: 'normal' },
+  }
+  const summary = buildOverdueEscalationSummary(todos, reminders, now)
+  assert.equal(summary.totalOverdue, 2)
+  assert.equal(summary.criticalCount, 1)
+  assert.equal(summary.highestTier, 'critical')
+  assert.equal(summary.topEscalated[0].id, 10)
+  assert.match(summary.summaryLabel, /严重逾期 1 项/)
+
+  const clean = buildOverdueEscalationSummary([todos[2]], reminders, now)
+  assert.equal(clean.totalOverdue, 0)
+  assert.equal(clean.highestTier, 'none')
+  assert.equal(clean.summaryLabel, '无逾期升级项')
+})

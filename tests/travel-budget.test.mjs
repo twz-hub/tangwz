@@ -49,3 +49,143 @@ test('summarizeBudget computes AA per-person, category breakdown, and over-budge
   assert.equal(res.isOverBudget, true)
   assert.equal(res.breakdown.find((b) => b.category === '住宿')?.pct, 57)
 })
+
+const CURRENCY_RATES = { CNY: 1, JPY: 0.048, USD: 7.2, HKD: 0.92, EUR: 7.8, THB: 0.21 }
+
+function resolveItemCny(item) {
+  const raw = item.actual > 0 ? item.actual : item.estimated
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  const rate = item.rateToCny && item.rateToCny > 0 ? item.rateToCny : (CURRENCY_RATES[item.currency ?? 'CNY'] ?? 1)
+  return Math.round(raw * rate * 100) / 100
+}
+
+function buildBudgetSettlementPlan(items, authorNames = ['Tangwz', 'Lixq']) {
+  let tangwzPaid = 0
+  let lixqPaid = 0
+  let tangwzShare = 0
+  let lixqShare = 0
+
+  for (const item of items) {
+    const amountCny = resolveItemCny(item)
+    if (amountCny <= 0) continue
+    const payer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+    if (payer === 'tangwz') tangwzPaid += amountCny
+    else lixqPaid += amountCny
+
+    const mode = item.splitMode ?? (item.shared ? 'aa' : 'payer_only')
+    if (mode === 'aa') {
+      tangwzShare += amountCny / 2
+      lixqShare += amountCny / 2
+    } else if (mode === 'custom') {
+      const ratio = Math.min(1, Math.max(0, Number(item.tangwzRatio ?? 0.5)))
+      tangwzShare += amountCny * ratio
+      lixqShare += amountCny * (1 - ratio)
+    } else {
+      if (payer === 'tangwz') tangwzShare += amountCny
+      else lixqShare += amountCny
+    }
+  }
+
+  const tangwzPaidCny = Math.round(tangwzPaid * 100) / 100
+  const lixqPaidCny = Math.round(lixqPaid * 100) / 100
+  const tangwzShareCny = Math.round(tangwzShare * 100) / 100
+  const lixqShareCny = Math.round(lixqShare * 100) / 100
+  const totalCny = Math.round((tangwzPaidCny + lixqPaidCny) * 100) / 100
+  const tangwzNet = Math.round((tangwzPaidCny - tangwzShareCny) * 100) / 100
+
+  if (Math.abs(tangwzNet) < 0.01) {
+    return {
+      tangwzPaidCny,
+      lixqPaidCny,
+      tangwzShareCny,
+      lixqShareCny,
+      totalCny,
+      netTransferCny: 0,
+      debtor: null,
+      creditor: null,
+      summary: '双方已结清，无需转账',
+    }
+  }
+
+  const debtor = tangwzNet < 0 ? 'tangwz' : 'lixq'
+  const creditor = tangwzNet < 0 ? 'lixq' : 'tangwz'
+  const netTransferCny = Math.round(Math.abs(tangwzNet) * 100) / 100
+  const debtorName = debtor === 'tangwz' ? authorNames[0] : authorNames[1]
+  const creditorName = creditor === 'tangwz' ? authorNames[0] : authorNames[1]
+
+  return {
+    tangwzPaidCny,
+    lixqPaidCny,
+    tangwzShareCny,
+    lixqShareCny,
+    totalCny,
+    netTransferCny,
+    debtor,
+    creditor,
+    summary: `${debtorName} 应向 ${creditorName} 支付 ¥${netTransferCny.toFixed(2)}`,
+  }
+}
+
+function buildCategoryCapAlerts(items, categoryCaps, warnThresholdPct = 80) {
+  const alerts = []
+  const threshold = Math.min(100, Math.max(1, Number(warnThresholdPct) || 80))
+
+  for (const category of CATEGORIES) {
+    const capRaw = categoryCaps[category]
+    if (capRaw == null || !Number.isFinite(capRaw) || capRaw <= 0) continue
+    const capCny = Math.round(capRaw * 100) / 100
+    const activeCny = Math.round(
+      items.filter((it) => it.category === category).reduce((sum, it) => sum + resolveItemCny(it), 0) * 100,
+    ) / 100
+    const remainingCny = Math.round((capCny - activeCny) * 100) / 100
+    const utilizationPct = Math.round((activeCny / capCny) * 1000) / 10
+
+    let level = 'ok'
+    let message = `${category}预算充足（已用 ${utilizationPct}%）`
+    if (utilizationPct > 100) {
+      level = 'exceeded'
+      message = `${category}已超支 ¥${Math.abs(remainingCny).toFixed(2)}（${utilizationPct}%）`
+    } else if (utilizationPct >= threshold) {
+      level = 'warning'
+      message = `${category}接近上限，剩余 ¥${remainingCny.toFixed(2)}（${utilizationPct}%）`
+    }
+
+    alerts.push({ category, activeCny, capCny, remainingCny, utilizationPct, level, message })
+  }
+
+  return alerts.sort((a, b) => b.utilizationPct - a.utilizationPct)
+}
+
+test('buildBudgetSettlementPlan computes AA, custom split, and net transfer', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1000, shared: true, payer: 'tangwz', splitMode: 'aa' },
+    { id: '2', name: '酒店', category: '住宿', estimated: 600, actual: 600, shared: true, payer: 'lixq', splitMode: 'custom', tangwzRatio: 0.7 },
+    { id: '3', name: '纪念品', category: '购物', estimated: 200, actual: 200, shared: false, payer: 'lixq', splitMode: 'payer_only' },
+  ]
+  const plan = buildBudgetSettlementPlan(items)
+  assert.equal(plan.tangwzPaidCny, 1000)
+  assert.equal(plan.lixqPaidCny, 800)
+  assert.equal(plan.tangwzShareCny, 920) // 500 + 420
+  assert.equal(plan.lixqShareCny, 880) // 500 + 180 + 200
+  assert.equal(plan.debtor, 'lixq')
+  assert.equal(plan.creditor, 'tangwz')
+  assert.equal(plan.netTransferCny, 80)
+  assert.equal(plan.summary, 'Lixq 应向 Tangwz 支付 ¥80.00')
+})
+
+test('buildCategoryCapAlerts flags exceeded, warning, and ok categories sorted by utilization', () => {
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 500, actual: 650, shared: true },
+    { id: '2', name: '晚餐', category: '餐饮', estimated: 400, actual: 420, shared: true },
+    { id: '3', name: '门票', category: '门票', estimated: 200, actual: 100, shared: true },
+  ]
+  const alerts = buildCategoryCapAlerts(items, { 交通: 600, 餐饮: 500, 门票: 500 }, 80)
+  assert.equal(alerts.length, 3)
+  assert.equal(alerts[0].category, '交通')
+  assert.equal(alerts[0].level, 'exceeded')
+  assert.equal(alerts[0].remainingCny, -50)
+  assert.equal(alerts[1].category, '餐饮')
+  assert.equal(alerts[1].level, 'warning')
+  assert.equal(alerts[2].category, '门票')
+  assert.equal(alerts[2].level, 'ok')
+})
