@@ -67,6 +67,21 @@ test('directional formatting controls cannot reorder public activity titles or e
   assert.equal(item.text, 'visiblehidden')
 })
 
+test('malformed surrogate text is removed without damaging supplementary activity characters', () => {
+  const items = buildHomeActivityWall([
+    post('valid', 1, { title: '猫 🐈‍⬛\ud800', summary: '音乐 🎼\udfff' }),
+    post('empty-title', 2, { title: '\ud800' }),
+    post('empty-summary', 3, { summary: '\udfff' }),
+  ], [moment(1, 4, { content: '\ud800' }), moment(2, 5, { content: '散步 🙂\udfff' })])
+  assert.equal(items.find(item => item.key === 'post:valid').title, '猫 🐈‍⬛')
+  assert.equal(items.find(item => item.key === 'post:valid').text, '音乐 🎼')
+  assert.equal(items.some(item => item.key === 'post:empty-title'), false)
+  assert.equal(items.find(item => item.key === 'post:empty-summary').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:2').text, '散步 🙂')
+  assert.ok(items.every(item => !/[\ud800-\udfff]/u.test(item.title + item.text)))
+})
+
 test('retains a published post with an empty summary and displays a truthful fallback', () => {
   const items = buildHomeActivityWall([post('empty-summary', 60, { summary: '' })], [])
   assert.equal(items.length, 1)

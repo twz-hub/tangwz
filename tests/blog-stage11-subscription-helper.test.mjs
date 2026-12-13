@@ -63,6 +63,24 @@ test('OPML exports exactly the fixed same-origin feed and escapes XML metacharac
   assert.equal(Array.from(long.title).length, 160)
 })
 
+test('OPML titles remove XML-forbidden Unicode without damaging valid supplementary characters', () => {
+  const { api } = load()
+  for (const format of ['rss', 'atom']) {
+    const title = '订阅\uD800 & \uDC00\ufffe\uffff𠮷😀'
+    const subscription = api.createBlogSubscription('https://example.test/blog', format, title)
+    assert.equal(subscription.title, '订阅 & 𠮷😀')
+    const xml = api.createBlogSubscriptionOpml('https://example.test/blog', format, title)
+    assert.match(xml, /<title>订阅 &amp; 𠮷😀<\/title>/)
+    assert.match(xml, /text="订阅 &amp; 𠮷😀" title="订阅 &amp; 𠮷😀"/)
+    assert.doesNotMatch(xml, /[\uD800-\uDFFF\ufffe\uffff]/u, 'every exported title uses XML-valid characters')
+    const fallback = api.createBlogSubscriptionOpml('https://example.test/blog', format, '\uD800\ufffe\uDC00\uffff')
+    assert.match(fallback, /<title>博客订阅<\/title>/)
+    assert.match(fallback, /text="博客订阅" title="博客订阅"/)
+  }
+  const bounded = api.createBlogSubscription('https://example.test', 'rss', '\uD800' + '𠮷'.repeat(161))
+  assert.equal(bounded.title, '𠮷'.repeat(160), 'the existing title limit counts valid Unicode characters')
+})
+
 test('serializes clipboard reservations across panel instances', () => {
   const { api } = load()
   assert.equal(api.acquireBlogSubscriptionClipboard(), true)

@@ -77,6 +77,7 @@ function revoke(): void {
 }
 async function open(slug: string, event: Event): Promise<void> {
   if (disposed) return
+  confirmation.value = false
   reader.value = null
   try {
     // Read one fresh atomic snapshot so expiry, inventory, title and HTML agree.
@@ -101,6 +102,7 @@ async function closeReader(): Promise<void> {
 }
 function download(slug: string): void {
   if (disposed) return
+  confirmation.value = false
   let link: HTMLAnchorElement | undefined
   try {
     const result = retrieveBlogOfflineArticleWithInventory(window.localStorage, window.location.origin, slug)

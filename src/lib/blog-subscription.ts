@@ -46,7 +46,8 @@ function pageOrigin(pageUrl: string): string | null {
 
 function safeTitle(title: string): string {
   if (typeof title !== 'string') return '博客订阅'
-  const cleaned = title.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '').trim()
+  // Unicode mode removes lone surrogates, but preserves valid supplementary characters.
+  const cleaned = title.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff\ufffe\uffff]/gu, '').trim()
   return Array.from(cleaned || '博客订阅').slice(0, MAX_TITLE_LENGTH).join('')
 }
 

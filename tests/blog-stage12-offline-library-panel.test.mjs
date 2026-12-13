@@ -387,6 +387,25 @@ test('refresh and local inventory actions invalidate pending clear before an old
   } finally { h.stop() }
 })
 
+test('opening a fresh copy or rejecting an expired download invalidates pending destructive confirmation', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    for (const action of ['阅读副本', '下载副本 HTML']) {
+      h.click('清空本机阅读库'); await vue.nextTick()
+      const staleClick = h.button('确认清空全部副本').props.onClick
+      if (action === '下载副本 HTML') h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+      await h.click(action); await vue.nextTick()
+      assert.equal(h.button('清空本机阅读库').props['aria-expanded'], false, action)
+      assert.equal(h.button('确认清空全部副本'), undefined, action)
+      h.storageCalls.length = 0
+      await staleClick()
+      assert.deepEqual(h.storageCalls, [], 'an invalidated clear handler must not access storage')
+      assert.ok(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), 'the copy remains stored')
+    }
+  } finally { h.stop() }
+})
+
 test('external storage changes dismiss stale clear confirmation before refreshing the library', async () => {
   const h = mountLibrary()
   try {

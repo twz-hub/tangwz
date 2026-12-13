@@ -93,6 +93,13 @@ test('series titles keep complete Unicode characters and preserve word boundarie
   assert.deepEqual(plain(group.posts.map(item => item.title)), ['b'.repeat(198) + '🌙', 'a'.repeat(199), '晚霞 落日 🌙'])
 })
 
+test('series title C1 controls cannot hide labels and next-line controls preserve word boundaries', () => {
+  const [group] = deriveBlogSeries(current('now', '\u009b', '系列:文字', 2), [
+    summary('other', '晚霞\u0085落日\u009b 🌙', '系列:文字', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['now', '晚霞 落日 🌙'])
+})
+
 test('series links omit unencodable slugs and tags while retaining valid supplementary characters', () => {
   const [group] = deriveBlogSeries(current('🌙', 'now', '系列:夜,系列:坏\ud800', 2), [
     summary('bad\udfff', 'invalid', '系列:夜', 3), summary('星🌟', 'valid', '系列:夜', 1),
