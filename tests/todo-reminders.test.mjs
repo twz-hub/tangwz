@@ -5,6 +5,8 @@ import {
   buildWorkloadBalancedDigest,
   recommendRescheduleWindow,
   partitionOverdueEscalationBatches,
+  evaluateSnoozeEscalationCap,
+  detectRecurrenceWindowConflicts,
 } from '../src/lib/todoReminders.ts'
 
 function makeItem(overrides = {}) {
@@ -156,4 +158,55 @@ test('partitionOverdueEscalationBatches groups overdue items by escalation tier 
   assert.equal(batches[2].key, 'gentle')
   assert.deepEqual(batches[2].items.map((it) => it.id), [5])
   assert.equal(batches[2].totalOverdueHours, 2)
+})
+
+test('evaluateSnoozeEscalationCap enforces caps and high-priority escalation', () => {
+  const normalFresh = makeItem({ priority: 'normal', snoozeCount: 1, escalationTier: 'gentle' })
+  const res1 = evaluateSnoozeEscalationCap(normalFresh, { maxSnoozes: 3 })
+  assert.equal(res1.allowSnooze, true)
+  assert.equal(res1.recommendedAction, 'snooze')
+  assert.equal(res1.remainingSnoozes, 2)
+
+  const highSnoozed = makeItem({ priority: 'high', snoozeCount: 1, escalationTier: 'warn' })
+  const res2 = evaluateSnoozeEscalationCap(highSnoozed, { maxSnoozes: 3, blockHighPriorityAfter: 1 })
+  assert.equal(res2.allowSnooze, false)
+  assert.equal(res2.recommendedAction, 'complete_now')
+
+  const critical = makeItem({ priority: 'normal', snoozeCount: 3, escalationTier: 'critical' })
+  const res3 = evaluateSnoozeEscalationCap(critical, { maxSnoozes: 3 })
+  assert.equal(res3.allowSnooze, false)
+  assert.equal(res3.recommendedAction, 'split_or_delegate')
+})
+
+test('detectRecurrenceWindowConflicts projects recurring reminders and finds overlapping windows', () => {
+  const nowMs = new Date(2026, 11, 13, 8, 0, 0, 0).getTime()
+  const items = [
+    makeItem({
+      id: 10,
+      content: 'Daily standup',
+      repeat: 'daily',
+      dueAt: '2026-12-13T10:00',
+      dueMs: new Date(2026, 11, 13, 10, 0, 0, 0).getTime(),
+    }),
+    makeItem({
+      id: 11,
+      content: 'Weekly sync',
+      repeat: 'weekly',
+      dueAt: '2026-12-13T10:15',
+      dueMs: new Date(2026, 11, 13, 10, 15, 0, 0).getTime(),
+    }),
+    makeItem({
+      id: 12,
+      content: 'Evening walk',
+      repeat: 'daily',
+      dueAt: '2026-12-13T20:00',
+      dueMs: new Date(2026, 11, 13, 20, 0, 0, 0).getTime(),
+    }),
+  ]
+
+  const conflicts = detectRecurrenceWindowConflicts(items, 7, 30, nowMs)
+  assert.equal(conflicts.length >= 1, true)
+  assert.equal(conflicts[0].itemAId, 10)
+  assert.equal(conflicts[0].itemBId, 11)
+  assert.equal(conflicts[0].gapMinutes, 15)
 })

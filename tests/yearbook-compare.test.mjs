@@ -6,6 +6,7 @@ import {
   diffYearbookHighlights,
   compareSeasonalRhythm,
   compareSourceDistribution,
+  compareCategoryYoYGrowth,
   summarizeSingleYear,
 } from '../src/lib/yearbook-compare.ts'
 
@@ -139,4 +140,37 @@ test('compareSourceDistribution computes shares, diversity, divergence, and domi
   assert.equal(empty.dominantSourceA, null)
   assert.equal(empty.divergenceScore, 0)
   assert.match(empty.summary, /暂无可统计/)
+})
+
+test('compareCategoryYoYGrowth computes per-source YoY deltas, growthPct, and summary', () => {
+  const itemsA = [
+    { date: '2025-01-01', source: 'album', photoCount: 6, author: 'tangwz' },
+    { date: '2025-02-01', source: 'album', photoCount: 4, author: 'lixq' },
+    { date: '2025-03-01', source: 'album', photoCount: 5, author: 'tangwz' },
+    { date: '2025-04-01', source: 'diary', photoCount: 1, author: 'lixq' },
+  ]
+  const itemsB = [
+    { date: '2024-01-01', source: 'album', photoCount: 2, author: 'tangwz' },
+    { date: '2024-02-01', source: 'diary', photoCount: 1, author: 'lixq' },
+    { date: '2024-03-01', source: 'diary', photoCount: 1, author: 'tangwz' },
+    { date: '2024-04-01', source: 'daily', photoCount: 1, author: 'lixq' },
+  ]
+
+  const res = compareCategoryYoYGrowth(itemsA, itemsB)
+  assert.equal(res.fastestGrowingSource, 'album')
+  assert.equal(res.largestDeclineSource, 'diary')
+  assert.match(res.summary, /「照片夹」增长最多（\+2）/)
+  assert.match(res.summary, /「我们的日记」减少最多（-1）/)
+
+  const album = res.items.find((i) => i.source === 'album')
+  assert.equal(album.countA, 3)
+  assert.equal(album.countB, 1)
+  assert.equal(album.delta, 2)
+  assert.equal(album.growthPct, 200)
+  assert.equal(album.photosDelta, 13)
+
+  const flat = compareCategoryYoYGrowth([], [])
+  assert.equal(flat.fastestGrowingSource, null)
+  assert.equal(flat.largestDeclineSource, null)
+  assert.match(flat.summary, /持平/)
 })

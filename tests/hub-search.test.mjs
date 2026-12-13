@@ -11,6 +11,7 @@ import {
   computeFuzzyMatchScore,
   expandHubSearchQuerySynonyms,
   extractHubSearchEntities,
+  extractMatchedSnippetHighlight,
   filterHubEntriesByFacet,
   highlightHubSearchSnippet,
   postsToSearchEntries,
@@ -369,4 +370,20 @@ test('buildZeroResultRecoverySuggestions provides relaxed query, fuzzy matches, 
   assert.equal(recovery.popularTags.includes('cloudflare'), true)
   assert.equal(recovery.fallbackEntries.length, 3)
   assert.equal(recovery.fallbackEntries.every((e) => e.kind === 'route'), true)
+})
+
+test('extractMatchedSnippetHighlight extracts focused context window with highlight segments', () => {
+  const longText = '这是一段很长的背景介绍文字，用来测试当搜索关键词出现在文章摘要较靠后位置时，能否正确截取包含 Cloudflare Workers 部署指南 的上下文片段。'
+  const res = extractMatchedSnippetHighlight(longText, 'Cloudflare Workers', 36)
+  assert.equal(res.hasMatch, true)
+  assert.equal(res.snippet.includes('Cloudflare Workers'), true)
+  assert.equal(res.segments.some((s) => s.matched && s.text.toLowerCase().includes('cloudflare')), true)
+
+  const noMatch = extractMatchedSnippetHighlight(longText, 'nonexistent', 24)
+  assert.equal(noMatch.hasMatch, false)
+  assert.equal(noMatch.snippet.endsWith('…'), true)
+  assert.equal(noMatch.segments.every((s) => !s.matched), true)
+
+  const empty = extractMatchedSnippetHighlight('', 'vue', 24)
+  assert.deepEqual(empty, { snippet: '', segments: [], hasMatch: false })
 })

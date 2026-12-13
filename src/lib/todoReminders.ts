@@ -4037,3 +4037,121 @@ export function partitionOverdueEscalationBatches(
       }
     })
 }
+
+export interface SnoozeEscalationCapOptions {
+  maxSnoozes?: number
+  blockHighPriorityAfter?: number
+}
+
+export interface SnoozeEscalationCapResult {
+  allowSnooze: boolean
+  recommendedAction: 'snooze' | 'complete_now' | 'split_or_delegate'
+  remainingSnoozes: number
+  reason: string
+}
+
+export function evaluateSnoozeEscalationCap(
+  item: Pick<EnrichedTodoReminderItem, 'done' | 'priority' | 'snoozeCount' | 'escalationTier'>,
+  options: SnoozeEscalationCapOptions = {},
+): SnoozeEscalationCapResult {
+  if (item.done) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'complete_now',
+      remainingSnoozes: 0,
+      reason: '该待办已完成，无需顺延',
+    }
+  }
+
+  const maxSnoozes = Math.max(1, Math.floor(options.maxSnoozes ?? 3))
+  const blockHighAfter = Math.max(1, Math.floor(options.blockHighPriorityAfter ?? 1))
+  const count = Math.max(0, item.snoozeCount ?? 0)
+
+  if (item.priority === 'high' && count >= blockHighAfter) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'complete_now',
+      remainingSnoozes: 0,
+      reason: `高优先级事项已顺延 ${count} 次，建议立即处理`,
+    }
+  }
+
+  if (item.escalationTier === 'critical' || count >= maxSnoozes) {
+    return {
+      allowSnooze: false,
+      recommendedAction: 'split_or_delegate',
+      remainingSnoozes: 0,
+      reason: `已达顺延上限（${count}/${maxSnoozes}）或处于 L3 预警，建议拆解或协同完成`,
+    }
+  }
+
+  const remainingSnoozes = Math.max(0, maxSnoozes - count)
+  return {
+    allowSnooze: true,
+    recommendedAction: 'snooze',
+    remainingSnoozes,
+    reason: `可继续顺延（剩余 ${remainingSnoozes} 次机会）`,
+  }
+}
+
+export interface RecurrenceWindowConflict {
+  itemAId: number
+  itemBId: number
+  titleA: string
+  titleB: string
+  atMsA: number
+  atMsB: number
+  gapMinutes: number
+}
+
+export function detectRecurrenceWindowConflicts(
+  items: readonly EnrichedTodoReminderItem[],
+  horizonDays = 7,
+  minGapMinutes = 30,
+  nowMs = Date.now(),
+): RecurrenceWindowConflict[] {
+  const safeHorizonDays = Math.max(1, Math.min(30, Math.floor(horizonDays)))
+  const horizonEndMs = nowMs + safeHorizonDays * 86_400_000
+  const maxGapMs = Math.max(1, minGapMinutes) * 60_000
+
+  const occurrences: Array<{ id: number; title: string; atMs: number }> = []
+
+  for (const item of items) {
+    if (item.done || item.dueMs === null || !item.dueAt || item.repeat === 'none') continue
+    let cursorDueAt: string | null = item.dueAt
+    let cursorMs: number | null = item.dueMs
+    let guard = 0
+    while (cursorDueAt && cursorMs !== null && cursorMs <= horizonEndMs && guard < 32) {
+      if (cursorMs >= nowMs) {
+        occurrences.push({ id: item.id, title: item.content, atMs: cursorMs })
+      }
+      cursorDueAt = computeNextRepeatDueAt(cursorDueAt, item.repeat)
+      cursorMs = cursorDueAt ? parseDueMs(cursorDueAt) : null
+      guard += 1
+    }
+  }
+
+  occurrences.sort((a, b) => a.atMs - b.atMs)
+  const conflicts: RecurrenceWindowConflict[] = []
+
+  for (let i = 0; i < occurrences.length; i++) {
+    const a = occurrences[i]!
+    for (let j = i + 1; j < occurrences.length; j++) {
+      const b = occurrences[j]!
+      const diffMs = b.atMs - a.atMs
+      if (diffMs > maxGapMs) break
+      if (a.id === b.id) continue
+      conflicts.push({
+        itemAId: a.id,
+        itemBId: b.id,
+        titleA: a.title,
+        titleB: b.title,
+        atMsA: a.atMs,
+        atMsB: b.atMs,
+        gapMinutes: Math.round(diffMs / 60_000),
+      })
+    }
+  }
+
+  return conflicts
+}

@@ -3674,3 +3674,76 @@ export function evaluateBudgetSplitCaps(
     totalCappedSpendCny,
   }
 }
+
+export type BudgetRunwayStatus = 'on_track' | 'tight' | 'overrun'
+
+export interface BudgetBurnRunwayResult {
+  spentCny: number
+  totalBudgetCny: number
+  remainingBudgetCny: number
+  elapsedDays: number
+  totalTripDays: number
+  remainingDays: number
+  dailyBurnRateCny: number
+  projectedTotalCny: number
+  runwayDays: number
+  status: BudgetRunwayStatus
+  summary: string
+}
+
+export function computeBudgetBurnRunway(
+  items: readonly BudgetItem[],
+  totalBudgetCny: number,
+  elapsedDays: number,
+  totalTripDays: number,
+  customRates?: Partial<Record<string, number>>,
+): BudgetBurnRunwayResult {
+  const safeBudget = Number.isFinite(totalBudgetCny) && totalBudgetCny > 0 ? roundMoney(totalBudgetCny) : 0
+  const safeElapsed = Number.isFinite(elapsedDays) && elapsedDays > 0 ? Math.floor(elapsedDays) : 0
+  const safeTotalDays = Number.isFinite(totalTripDays) && totalTripDays > 0 ? Math.floor(totalTripDays) : 0
+  const remainingDays = Math.max(0, safeTotalDays - safeElapsed)
+
+  let spentRaw = 0
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny > 0) spentRaw += norm.activeCny
+  }
+  const spentCny = roundMoney(spentRaw)
+  const remainingBudgetCny = roundMoney(safeBudget - spentCny)
+  const dailyBurnRateCny = safeElapsed > 0 ? roundMoney(spentCny / safeElapsed) : 0
+  const projectedTotalCny = roundMoney(spentCny + dailyBurnRateCny * remainingDays)
+  const runwayDays =
+    dailyBurnRateCny > 0
+      ? roundMoney(Math.max(0, remainingBudgetCny) / dailyBurnRateCny)
+      : remainingDays
+
+  let status: BudgetRunwayStatus = 'on_track'
+  if (remainingBudgetCny < 0 || (safeBudget > 0 && projectedTotalCny > safeBudget * 1.05)) {
+    status = 'overrun'
+  } else if (safeBudget > 0 && projectedTotalCny > safeBudget * 0.9) {
+    status = 'tight'
+  }
+
+  let summary: string
+  if (status === 'overrun') {
+    summary = `按日均 ¥${dailyBurnRateCny.toFixed(2)} 消耗，预计总支出 ¥${projectedTotalCny.toFixed(2)}，将超出总预算`
+  } else if (status === 'tight') {
+    summary = `日均支出 ¥${dailyBurnRateCny.toFixed(2)}，剩余预算可支撑约 ${runwayDays} 天，接近上限`
+  } else {
+    summary = `日均支出 ¥${dailyBurnRateCny.toFixed(2)}，预计总支出 ¥${projectedTotalCny.toFixed(2)}，预算节奏稳健`
+  }
+
+  return {
+    spentCny,
+    totalBudgetCny: safeBudget,
+    remainingBudgetCny,
+    elapsedDays: safeElapsed,
+    totalTripDays: safeTotalDays,
+    remainingDays,
+    dailyBurnRateCny,
+    projectedTotalCny,
+    runwayDays,
+    status,
+    summary,
+  }
+}

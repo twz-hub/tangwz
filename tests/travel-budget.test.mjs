@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   analyzeTravelBudgetHealth,
+  computeBudgetBurnRunway,
   computeBudgetVarianceSummary,
   computeMultiCurrencyReimbursement,
   evaluateBudgetSplitCaps,
@@ -356,4 +357,27 @@ test('evaluateBudgetSplitCaps computes category cap levels and per-traveler shar
   assert.equal(evalResult.alerts[2].level, 'ok')
   assert.equal(evalResult.alerts[2].tangwzShareCny, 0)
   assert.equal(evalResult.alerts[2].lixqShareCny, 100)
+})
+
+test('computeBudgetBurnRunway projects daily burn rate, runway days, and status', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1000, shared: true },
+    { id: '2', name: '餐饮', category: '餐饮', estimated: 500, actual: 500, shared: true },
+  ]
+  // 1500 spent in 3 days => 500/day; 5 total days => 2 remaining days => projected 2500
+  const onTrack = computeBudgetBurnRunway(items, 3000, 3, 5)
+  assert.equal(onTrack.spentCny, 1500)
+  assert.equal(onTrack.dailyBurnRateCny, 500)
+  assert.equal(onTrack.remainingDays, 2)
+  assert.equal(onTrack.projectedTotalCny, 2500)
+  assert.equal(onTrack.runwayDays, 3)
+  assert.equal(onTrack.status, 'on_track')
+
+  // Tight: budget 2600, projected 2500 > 2600 * 0.9 (2340)
+  const tight = computeBudgetBurnRunway(items, 2600, 3, 5)
+  assert.equal(tight.status, 'tight')
+
+  // Overrun: budget 2000, projected 2500 > 2000 * 1.05
+  const overrun = computeBudgetBurnRunway(items, 2000, 3, 5)
+  assert.equal(overrun.status, 'overrun')
 })

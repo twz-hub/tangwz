@@ -23,6 +23,7 @@ const {
   scoreEngagementVelocity,
   rankThreadMomentum,
   computeAuthorDiversityEntropy,
+  buildCuratedGuestbookDigest,
   detectGuestbookSpamDampening,
   rankSpamDampenedHotMessages,
   detectBreakoutGuestbookMessages,
@@ -352,4 +353,43 @@ test('detectBreakoutGuestbookMessages identifies breakout vs steady messages and
   assert.equal(breakouts[1].message.id, 602)
   assert.equal(breakouts[1].tier, 'accelerating')
   assert.equal(breakouts[1].isBreakout, false)
+})
+
+test('buildCuratedGuestbookDigest ranks root messages with decay, author cap, and highlightReason', () => {
+  assert.equal(buildCuratedGuestbookDigest([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    { id: 701, nickname: 'Alice', content: 'Pinned welcome message for everyone!', created_at: NOW - 12 * hour, is_pinned: true },
+    { id: 702, nickname: 'Alice', content: 'Another post by Alice', created_at: NOW - 1 * hour },
+    { id: 703, nickname: 'Alice', content: 'Third post by Alice should be capped', created_at: NOW - 1 * hour },
+    { id: 704, nickname: 'Bob', content: 'High engagement thread', created_at: NOW - 2 * hour },
+    { id: 705, nickname: 'Carol', content: 'Reply to 704', created_at: NOW - 1 * hour, parent_id: 704 },
+  ]
+  const reactions = {
+    '701': { '❤️': { count: 2, reacted: true } },
+    '702': { '👍': { count: 3, reacted: false } },
+    '703': { '🎉': { count: 1, reacted: false } },
+    '704': { '❤️': { count: 5, reacted: true } },
+  }
+  const repliesByParent = new Map([[704, [messages[4]]]])
+
+  const digest = buildCuratedGuestbookDigest(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    halfLifeHours: 24,
+    maxPerAuthor: 2,
+    limit: 5,
+  })
+
+  // Reply 705 excluded, Alice's 3rd post (703) capped by maxPerAuthor=2
+  assert.equal(digest.length, 3)
+  assert.equal(digest[0].rank, 1)
+  assert.equal(digest[0].message.id, 704)
+  assert.equal(digest[0].highlightReason, 'high_engagement')
+  const pinnedItem = digest.find((d) => d.message.id === 701)
+  assert.ok(pinnedItem)
+  assert.equal(pinnedItem.highlightReason, 'pinned')
+  assert.equal(digest.some((d) => d.message.id === 703), false)
 })

@@ -3605,3 +3605,59 @@ export function buildZeroResultRecoverySuggestions(
     fallbackEntries,
   }
 }
+
+export interface HubSearchSnippetHighlight {
+  snippet: string
+  segments: HubSearchHighlightSegment[]
+  hasMatch: boolean
+}
+
+export function extractMatchedSnippetHighlight(
+  text: string,
+  rawQuery: string,
+  maxLength = 80,
+): HubSearchSnippetHighlight {
+  if (!text) {
+    return { snippet: '', segments: [], hasMatch: false }
+  }
+  const safeMax = Math.max(16, Math.floor(maxLength))
+  const fullSegments = highlightSearchMatch(text, rawQuery)
+  const firstMatchIdx = fullSegments.findIndex((seg) => seg.matched)
+
+  if (firstMatchIdx === -1) {
+    const clipped = text.length > safeMax ? `${text.slice(0, safeMax - 1).trimEnd()}…` : text
+    return {
+      snippet: clipped,
+      segments: [{ text: clipped, matched: false }],
+      hasMatch: false,
+    }
+  }
+
+  if (text.length <= safeMax) {
+    return {
+      snippet: text,
+      segments: fullSegments,
+      hasMatch: true,
+    }
+  }
+
+  let matchStartOffset = 0
+  for (let i = 0; i < firstMatchIdx; i++) {
+    matchStartOffset += fullSegments[i]!.text.length
+  }
+  const matchLen = fullSegments[firstMatchIdx]!.text.length
+  const contextBefore = Math.floor((safeMax - matchLen) / 2)
+  const start = Math.max(0, matchStartOffset - Math.max(8, contextBefore))
+  const end = Math.min(text.length, start + safeMax)
+  const adjustedStart = Math.max(0, end - safeMax)
+
+  const prefix = adjustedStart > 0 ? '…' : ''
+  const suffix = end < text.length ? '…' : ''
+  const windowText = `${prefix}${text.slice(adjustedStart, end)}${suffix}`
+
+  return {
+    snippet: windowText,
+    segments: highlightSearchMatch(windowText, rawQuery),
+    hasMatch: true,
+  }
+}

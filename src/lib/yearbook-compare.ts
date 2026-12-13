@@ -3584,3 +3584,96 @@ export function compareSourceDistribution(
     summary,
   }
 }
+
+export interface CategoryYoYItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  growthPct: number | null
+  photosA: number
+  photosB: number
+  photosDelta: number
+}
+
+export interface CategoryYoYComparisonResult {
+  items: CategoryYoYItem[]
+  fastestGrowingSource: YearbookCompareSource | null
+  largestDeclineSource: YearbookCompareSource | null
+  summary: string
+}
+
+export function compareCategoryYoYGrowth(
+  itemsA: readonly { source: YearbookCompareSource; photoCount?: number }[],
+  itemsB: readonly { source: YearbookCompareSource; photoCount?: number }[],
+): CategoryYoYComparisonResult {
+  const countsA: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const countsB: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const photosA: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+  const photosB: Record<YearbookCompareSource, number> = { album: 0, diary: 0, daily: 0, moment: 0 }
+
+  for (const item of itemsA) {
+    if (item.source in countsA) {
+      countsA[item.source] += 1
+      photosA[item.source] += Math.max(0, item.photoCount || 0)
+    }
+  }
+  for (const item of itemsB) {
+    if (item.source in countsB) {
+      countsB[item.source] += 1
+      photosB[item.source] += Math.max(0, item.photoCount || 0)
+    }
+  }
+
+  let fastestGrowingSource: YearbookCompareSource | null = null
+  let bestDelta = 0
+  let largestDeclineSource: YearbookCompareSource | null = null
+  let worstDelta = 0
+
+  const items: CategoryYoYItem[] = SOURCES.map((source) => {
+    const cA = countsA[source]
+    const cB = countsB[source]
+    const delta = cA - cB
+    const growthPct = cB > 0 ? Math.round((delta / cB) * 1000) / 10 : cA > 0 ? null : 0
+
+    if (delta > bestDelta) {
+      bestDelta = delta
+      fastestGrowingSource = source
+    }
+    if (delta < worstDelta) {
+      worstDelta = delta
+      largestDeclineSource = source
+    }
+
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA: cA,
+      countB: cB,
+      delta,
+      growthPct,
+      photosA: photosA[source],
+      photosB: photosB[source],
+      photosDelta: photosA[source] - photosB[source],
+    }
+  })
+
+  let summary: string
+  if (fastestGrowingSource && largestDeclineSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[fastestGrowingSource]}」增长最多（+${bestDelta}），「${YEARBOOK_COMPARE_SOURCE_LABELS[largestDeclineSource]}」减少最多（${worstDelta}）`
+  } else if (fastestGrowingSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[fastestGrowingSource]}」增长最多（+${bestDelta}）`
+  } else if (largestDeclineSource) {
+    summary = `「${YEARBOOK_COMPARE_SOURCE_LABELS[largestDeclineSource]}」减少最多（${worstDelta}）`
+  } else {
+    summary = '各分类记录数量与上年持平'
+  }
+
+  return {
+    items,
+    fastestGrowingSource,
+    largestDeclineSource,
+    summary,
+  }
+}

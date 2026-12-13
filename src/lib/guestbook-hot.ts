@@ -4195,3 +4195,96 @@ export function detectBreakoutGuestbookMessages<T extends GuestbookMessageLike =
 
   return scored.slice(0, limit).map((item, idx) => ({ ...item, rank: idx + 1 }))
 }
+
+export interface CuratedDigestOptions {
+  reactions?: Record<string, Record<string, { count?: number; reacted?: boolean }>>
+  repliesByParent?: Map<number, readonly GuestbookMessageLike[]>
+  nowMs?: number
+  halfLifeHours?: number
+  maxPerAuthor?: number
+  minScore?: number
+  limit?: number
+}
+
+export interface CuratedGuestbookDigestItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  score: number
+  reactionCount: number
+  replyCount: number
+  ageHours: number
+  highlightReason: 'pinned' | 'high_engagement' | 'fresh_discussion'
+}
+
+export function buildCuratedGuestbookDigest<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: CuratedDigestOptions = {},
+): CuratedGuestbookDigestItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, options.halfLifeHours ?? 24)
+  const maxPerAuthor = Math.max(1, options.maxPerAuthor ?? 2)
+  const minScore = options.minScore ?? 0
+  const hourMs = 3_600_000
+
+  const candidates: Omit<CuratedGuestbookDigestItem<T>, 'rank'>[] = []
+
+  for (const message of messages) {
+    if (message.parent_id && message.parent_id > 0) continue
+
+    const reactionCount = countMessageReactions(
+      options.reactions as GuestbookReactionMap | undefined,
+      message.id,
+    )
+    const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+    const ageHours = Math.max(0, Math.round(((nowMs - message.created_at) / hourMs) * 10) / 10)
+    const decay = Math.pow(0.5, ageHours / halfLifeHours)
+    const isPinned = Boolean((message as { is_pinned?: boolean }).is_pinned)
+    const pinBonus = isPinned ? 6 : 0
+    const contentBonus = Math.min(3, Math.floor((message.content?.trim().length ?? 0) / 40))
+    const rawEngagement = reactionCount * 2 + replyCount * 3 + pinBonus + contentBonus
+    const score = Math.round(rawEngagement * decay * 100) / 100
+
+    if (score < minScore) continue
+
+    const highlightReason: CuratedGuestbookDigestItem<T>['highlightReason'] = isPinned
+      ? 'pinned'
+      : replyCount >= 2 || reactionCount >= 4
+        ? 'high_engagement'
+        : 'fresh_discussion'
+
+    candidates.push({
+      message,
+      score,
+      reactionCount,
+      replyCount,
+      ageHours,
+      highlightReason,
+    })
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.replyCount - a.replyCount ||
+      b.reactionCount - a.reactionCount ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id,
+  )
+
+  const selected: CuratedGuestbookDigestItem<T>[] = []
+  const authorCounts = new Map<string, number>()
+
+  for (const item of candidates) {
+    if (selected.length >= limit) break
+    const authorKey = (item.message.nickname || 'anonymous').trim().toLowerCase()
+    const count = authorCounts.get(authorKey) ?? 0
+    if (count >= maxPerAuthor) continue
+    authorCounts.set(authorKey, count + 1)
+    selected.push({ ...item, rank: selected.length + 1 })
+  }
+
+  return selected
+}
