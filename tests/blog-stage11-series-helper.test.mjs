@@ -29,6 +29,14 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('soft-hyphen-only series titles fall back to visible slugs without breaking real word labels', () => {
+  const [group] = deriveBlogSeries(current('current', '­', '系列:Notes', 2), [
+    summary('earlier', 'read­able', '系列:Notes', 1),
+    summary('fallback', '­', '系列:Notes', 0),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['current', 'readable', 'fallback'])
+})
+
 test('derives exact series groups from a bounded loaded window and preserves current article', () => {
   const groups = deriveBlogSeries(current('current', 'Current', 'Topic, 系列：Road,系列:Road,系列:Other', 200), [
     summary('older', 'Older', '系列：Road', 100),
