@@ -2598,5 +2598,279 @@ export function buildGuestbookHotV14<T extends GuestbookMessageLike>(
   }
 }
 
+export interface GuestbookReplyChainMomentumItem {
+  rootId: number
+  nickname: string
+  snippet: string
+  directReplies: number
+  totalReplies: number
+  maxDepth: number
+  uniqueParticipants: number
+  reactionCount: number
+  recentActivityCount: number
+  momentumScore: number
+  momentumLabel: '🔥 高能讨论' | '💬 持续升温' | '🌱 刚刚起步'
+}
+
+export interface ComputeReplyChainMomentumOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  recentWindowHours?: number
+  limit?: number
+}
+
+export function computeReplyChainMomentum<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeReplyChainMomentumOptions = {},
+): GuestbookReplyChainMomentumItem[] {
+  if (messages.length === 0) return []
+
+  const reactions = options.reactions ?? {}
+  const nowMs = options.nowMs ?? Date.now()
+  const recentWindowMs = Math.max(1, options.recentWindowHours ?? 24) * 3_600_000
+  const recentCutoff = nowMs - recentWindowMs
+  const limit = Math.max(1, options.limit ?? 5)
+
+  const byId = new Map<number, T>()
+  const childrenByParent = new Map<number, T[]>()
+  const roots: T[] = []
+
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+    if (msg.parent_id && msg.parent_id > 0) {
+      const list = childrenByParent.get(msg.parent_id)
+      if (list) list.push(msg)
+      else childrenByParent.set(msg.parent_id, [msg])
+    } else {
+      roots.push(msg)
+    }
+  }
+
+  const items: GuestbookReplyChainMomentumItem[] = []
+
+  for (const root of roots) {
+    const directReplies = childrenByParent.get(root.id)?.length ?? 0
+    let totalReplies = 0
+    let maxDepth = 0
+    const participants = new Set<string>()
+    participants.add((root.nickname || '匿名').trim() || '匿名')
+
+    let reactionCount = countMessageReactions(reactions, root.id)
+    let recentActivityCount = root.created_at >= recentCutoff ? 1 : 0
+
+    const stack: { node: T; depth: number }[] = (childrenByParent.get(root.id) ?? []).map((child) => ({
+      node: child,
+      depth: 1,
+    }))
+    const visited = new Set<number>([root.id])
+
+    while (stack.length > 0) {
+      const current = stack.pop()!
+      if (visited.has(current.node.id)) continue
+      visited.add(current.node.id)
+
+      totalReplies += 1
+      if (current.depth > maxDepth) maxDepth = current.depth
+      participants.add((current.node.nickname || '匿名').trim() || '匿名')
+      reactionCount += countMessageReactions(reactions, current.node.id)
+      if (current.node.created_at >= recentCutoff) {
+        recentActivityCount += 1
+      }
+
+      const nextChildren = childrenByParent.get(current.node.id)
+      if (nextChildren) {
+        for (const child of nextChildren) {
+          if (!visited.has(child.id)) {
+            stack.push({ node: child, depth: current.depth + 1 })
+          }
+        }
+      }
+    }
+
+    const uniqueParticipants = participants.size
+    const momentumScore =
+      Math.round(
+        (totalReplies * 2.5 +
+          maxDepth * 3 +
+          uniqueParticipants * 2 +
+          reactionCount * 1.5 +
+          recentActivityCount * 2) *
+          10,
+      ) / 10
+
+    const momentumLabel: GuestbookReplyChainMomentumItem['momentumLabel'] =
+      momentumScore >= 20
+        ? '🔥 高能讨论'
+        : momentumScore >= 8
+          ? '💬 持续升温'
+          : '🌱 刚刚起步'
+
+    const rawSnippet = root.content?.replace(/\s+/g, ' ').trim() ?? ''
+    const snippet = rawSnippet.length > 32 ? `${rawSnippet.slice(0, 32)}…` : rawSnippet
+
+    items.push({
+      rootId: root.id,
+      nickname: (root.nickname || '匿名').trim() || '匿名',
+      snippet,
+      directReplies,
+      totalReplies,
+      maxDepth,
+      uniqueParticipants,
+      reactionCount,
+      recentActivityCount,
+      momentumScore,
+      momentumLabel,
+    })
+  }
+
+  items.sort((a, b) => {
+    if (b.momentumScore !== a.momentumScore) return b.momentumScore - a.momentumScore
+    if (b.totalReplies !== a.totalReplies) return b.totalReplies - a.totalReplies
+    if (b.reactionCount !== a.reactionCount) return b.reactionCount - a.reactionCount
+    return a.rootId - b.rootId
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface GuestbookWindowComparison {
+  windowHours: number
+  currentCount: number
+  previousCount: number
+  countDelta: number
+  countChangePct: number | null
+  currentReplies: number
+  previousReplies: number
+  currentReactions: number
+  previousReactions: number
+  trend: 'up' | 'down' | 'flat'
+  comparisonText: string
+}
+
+export interface ComputeWindowComparisonOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  windowHours?: number
+}
+
+export function computeGuestbookWindowComparison<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeWindowComparisonOptions = {},
+): GuestbookWindowComparison {
+  const reactions = options.reactions ?? {}
+  const nowMs = options.nowMs ?? Date.now()
+  const windowHours = Math.max(1, options.windowHours ?? 24 * 7)
+  const windowMs = windowHours * 3_600_000
+  const currentStart = nowMs - windowMs
+  const previousStart = currentStart - windowMs
+
+  let currentCount = 0
+  let previousCount = 0
+  let currentReplies = 0
+  let previousReplies = 0
+  let currentReactions = 0
+  let previousReactions = 0
+
+  for (const msg of messages) {
+    const isReply = Boolean(msg.parent_id && msg.parent_id > 0)
+    const msgReactions = countMessageReactions(reactions, msg.id)
+
+    if (msg.created_at >= currentStart && msg.created_at <= nowMs) {
+      currentCount += 1
+      if (isReply) currentReplies += 1
+      currentReactions += msgReactions
+    } else if (msg.created_at >= previousStart && msg.created_at < currentStart) {
+      previousCount += 1
+      if (isReply) previousReplies += 1
+      previousReactions += msgReactions
+    }
+  }
+
+  const countDelta = currentCount - previousCount
+  const countChangePct =
+    previousCount === 0
+      ? currentCount === 0
+        ? 0
+        : null
+      : Math.round((countDelta / previousCount) * 1000) / 10
+
+  const trend: GuestbookWindowComparison['trend'] =
+    countDelta > 0 ? 'up' : countDelta < 0 ? 'down' : 'flat'
+
+  const windowLabel =
+    windowHours % 24 === 0 ? `${windowHours / 24} 天` : `${windowHours} 小时`
+
+  let comparisonText = `近 ${windowLabel}暂无留言`
+  if (currentCount > 0 || previousCount > 0) {
+    const changePart =
+      countChangePct === null
+        ? '（上周期无留言）'
+        : `（较前周期 ${countChangePct >= 0 ? '+' : ''}${countChangePct.toFixed(1)}%）`
+    comparisonText = `近 ${windowLabel}共 ${currentCount} 条留言${changePart}，回复 ${currentReplies} 条，互动 ${currentReactions} 次`
+  }
+
+  return {
+    windowHours,
+    currentCount,
+    previousCount,
+    countDelta,
+    countChangePct,
+    currentReplies,
+    previousReplies,
+    currentReactions,
+    previousReactions,
+    trend,
+    comparisonText,
+  }
+}
+
+export interface GuestbookHotV15Options extends GuestbookHotV14Options {
+  replyChainLimit?: number
+  recentWindowHours?: number
+  comparisonWindowHours?: number
+}
+
+export interface GuestbookHotV15Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV14Result<T> {
+  replyChainMomentum: GuestbookReplyChainMomentumItem[]
+  windowComparison: GuestbookWindowComparison
+  v15Summary: {
+    activeChainCount: number
+    hottestChainRootId: number | null
+    trend: 'up' | 'down' | 'flat'
+    comparisonText: string
+  }
+}
+
+export function buildGuestbookHotV15<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV15Options = {},
+): GuestbookHotV15Result<T> {
+  const v14 = buildGuestbookHotV14(messages, options)
+  const replyChainMomentum = computeReplyChainMomentum(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    recentWindowHours: options.recentWindowHours,
+    limit: options.replyChainLimit ?? 5,
+  })
+  const windowComparison = computeGuestbookWindowComparison(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    windowHours: options.comparisonWindowHours,
+  })
+
+  return {
+    ...v14,
+    replyChainMomentum,
+    windowComparison,
+    v15Summary: {
+      activeChainCount: replyChainMomentum.length,
+      hottestChainRootId: replyChainMomentum[0]?.rootId ?? null,
+      trend: windowComparison.trend,
+      comparisonText: windowComparison.comparisonText,
+    },
+  }
+}
+
 
 

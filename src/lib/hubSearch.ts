@@ -2197,3 +2197,111 @@ export function buildHubSearchV14(
     breakdown,
   }
 }
+
+export type HubQueryIntentKind =
+  | 'empty'
+  | 'instant'
+  | 'macro'
+  | 'scoped'
+  | 'navigation'
+  | 'content'
+
+export interface HubQueryIntentSummary {
+  kind: HubQueryIntentKind
+  activeFacets: string[]
+  hasExclusions: boolean
+}
+
+export interface HubSearchV15Result extends Omit<HubSearchV14Result, 'intent'> {
+  intent: HubQueryIntentSummary
+  snippets: Record<string, string>
+}
+
+export function detectHubQueryIntent(
+  rawQuery: string,
+  v14: Pick<HubSearchV14Result, 'isEmpty' | 'breakdown'> & {
+    instantAnswer?: unknown
+    parsed?: {
+      scope?: string
+      tagFilter?: string
+      authorFilter?: string
+      categoryFilter?: string
+      excludedTerms?: string[]
+    }
+  },
+): HubQueryIntentSummary {
+  const trimmed = rawQuery.trim()
+  const activeFacets: string[] = []
+  const parsed = v14.parsed
+  if (parsed?.scope) activeFacets.push(`scope:${parsed.scope}`)
+  if (parsed?.tagFilter) activeFacets.push(`tag:${parsed.tagFilter}`)
+  if (parsed?.authorFilter) activeFacets.push(`author:${parsed.authorFilter}`)
+  if (parsed?.categoryFilter) activeFacets.push(`category:${parsed.categoryFilter}`)
+  const excluded = parsed?.excludedTerms ?? []
+  for (const term of excluded) {
+    activeFacets.push(`-${term}`)
+  }
+
+  let kind: HubQueryIntentKind = 'content'
+  if (v14.instantAnswer) {
+    kind = 'instant'
+  } else if (v14.isEmpty && activeFacets.length === 0) {
+    kind = 'empty'
+  } else if (/^macro:/i.test(trimmed)) {
+    kind = 'macro'
+  } else if (activeFacets.length > 0) {
+    kind = 'scoped'
+  } else if (
+    v14.breakdown.dominantKind === 'route' ||
+    v14.breakdown.dominantKind === 'action'
+  ) {
+    kind = 'navigation'
+  }
+
+  return {
+    kind,
+    activeFacets,
+    hasExclusions: excluded.length > 0,
+  }
+}
+
+export function buildHubSearchSnippets(
+  results: readonly HubSearchEntry[],
+  maxLength = 72,
+): Record<string, string> {
+  const snippets: Record<string, string> = {}
+  const limit = Math.max(16, maxLength)
+
+  for (const entry of results) {
+    let raw = entry.subtitle?.trim() || ''
+    if (!raw && entry.tags?.length) {
+      raw = entry.tags.map((t) => `#${t}`).join(' ')
+    }
+    if (!raw && entry.keywords?.length) {
+      raw = entry.keywords.join(' · ')
+    }
+    if (!raw) {
+      raw = entry.to
+    }
+    snippets[entry.id] =
+      raw.length > limit ? `${raw.slice(0, limit - 1).trimEnd()}…` : raw
+  }
+
+  return snippets
+}
+
+export function buildHubSearchV15(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV15Result {
+  const v14 = buildHubSearchV14(entries, rawQuery, options)
+  const intent = detectHubQueryIntent(rawQuery, v14)
+  const snippets = buildHubSearchSnippets(v14.results)
+
+  return {
+    ...v14,
+    intent,
+    snippets,
+  }
+}

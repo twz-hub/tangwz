@@ -2104,3 +2104,165 @@ export function buildTravelBudgetV14Summary(
     variance,
   }
 }
+
+export interface RefundRiskItemBriefV15 {
+  id: string
+  name: string
+  category: BudgetCategory
+  amountCny: number
+  paid: boolean
+}
+
+export interface RefundRiskCategoryItemV15 {
+  category: BudgetCategory
+  totalCny: number
+  refundableCny: number
+  nonRefundableCny: number
+  nonRefundablePct: number
+}
+
+export interface BudgetRefundRiskV15 {
+  totalActiveCny: number
+  refundableCny: number
+  nonRefundableCny: number
+  refundablePct: number
+  nonRefundablePct: number
+  paidNonRefundableCny: number
+  unpaidNonRefundableCny: number
+  riskLevel: 'low' | 'medium' | 'high'
+  topLockedItems: RefundRiskItemBriefV15[]
+  byCategory: RefundRiskCategoryItemV15[]
+  headline: string
+}
+
+export interface TravelBudgetV15Summary {
+  v14: TravelBudgetV14Summary
+  refundRisk: BudgetRefundRiskV15
+}
+
+export function analyzeRefundRiskV15(
+  items: readonly BudgetItem[],
+): BudgetRefundRiskV15 {
+  let totalActiveCny = 0
+  let refundableCny = 0
+  let nonRefundableCny = 0
+  let paidNonRefundableCny = 0
+  let unpaidNonRefundableCny = 0
+
+  const lockedItems: RefundRiskItemBriefV15[] = []
+  const catMap = new Map<
+    BudgetCategory,
+    { totalCny: number; refundableCny: number; nonRefundableCny: number }
+  >()
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (amountCny <= 0) continue
+
+    totalActiveCny = roundMoney(totalActiveCny + amountCny)
+    const bucket = catMap.get(it.category) ?? {
+      totalCny: 0,
+      refundableCny: 0,
+      nonRefundableCny: 0,
+    }
+    bucket.totalCny = roundMoney(bucket.totalCny + amountCny)
+
+    if (it.refundable) {
+      refundableCny = roundMoney(refundableCny + amountCny)
+      bucket.refundableCny = roundMoney(bucket.refundableCny + amountCny)
+    } else {
+      nonRefundableCny = roundMoney(nonRefundableCny + amountCny)
+      bucket.nonRefundableCny = roundMoney(bucket.nonRefundableCny + amountCny)
+      if (it.paid) {
+        paidNonRefundableCny = roundMoney(paidNonRefundableCny + amountCny)
+      } else {
+        unpaidNonRefundableCny = roundMoney(unpaidNonRefundableCny + amountCny)
+      }
+      lockedItems.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        amountCny,
+        paid: Boolean(it.paid),
+      })
+    }
+
+    catMap.set(it.category, bucket)
+  }
+
+  lockedItems.sort((a, b) => b.amountCny - a.amountCny)
+
+  const refundablePct =
+    totalActiveCny > 0 ? Math.round((refundableCny / totalActiveCny) * 100) : 0
+  const nonRefundablePct =
+    totalActiveCny > 0 ? Math.round((nonRefundableCny / totalActiveCny) * 100) : 0
+
+  const riskLevel: 'low' | 'medium' | 'high' =
+    totalActiveCny === 0 || nonRefundablePct < 40
+      ? 'low'
+      : nonRefundablePct < 70
+        ? 'medium'
+        : 'high'
+
+  const byCategory: RefundRiskCategoryItemV15[] = []
+  for (const cat of BUDGET_CATEGORIES) {
+    const stat = catMap.get(cat)
+    if (!stat || stat.totalCny <= 0) continue
+    byCategory.push({
+      category: cat,
+      totalCny: stat.totalCny,
+      refundableCny: stat.refundableCny,
+      nonRefundableCny: stat.nonRefundableCny,
+      nonRefundablePct: Math.round((stat.nonRefundableCny / stat.totalCny) * 100),
+    })
+  }
+
+  const headline =
+    totalActiveCny === 0
+      ? '暂无有效预算项目'
+      : nonRefundableCny === 0
+        ? `全部 ¥${totalActiveCny} 均为可退改项目，行程灵活性高`
+        : `不可退改 ¥${nonRefundableCny}（占比 ${nonRefundablePct}%），其中已支付锁定 ¥${paidNonRefundableCny}`
+
+  return {
+    totalActiveCny,
+    refundableCny,
+    nonRefundableCny,
+    refundablePct,
+    nonRefundablePct,
+    paidNonRefundableCny,
+    unpaidNonRefundableCny,
+    riskLevel,
+    topLockedItems: lockedItems.slice(0, 3),
+    byCategory,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV15Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV15Summary {
+  const v14 = buildTravelBudgetV14Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const refundRisk = analyzeRefundRiskV15(items)
+
+  return {
+    v14,
+    refundRisk,
+  }
+}

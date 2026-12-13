@@ -2314,3 +2314,193 @@ export function buildYearbookCompareV14(report: YearbookCompareReport): Yearbook
     v14Headline,
   }
 }
+
+export interface CompareTopicOverlapSummary {
+  sharedCount: number
+  emergingCount: number
+  fadingCount: number
+  totalUniqueTopics: number
+  overlapRate: number
+  topSharedTopic: { token: string; countA: number; countB: number; combinedCount: number } | null
+  topEmergingTopic: { token: string; count: number } | null
+  topFadingTopic: { token: string; count: number } | null
+  topicVerdict: string
+}
+
+export interface CompareQuarterlyMomentumShift {
+  strongestQuarterA: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; momentumScore: number } | null
+  strongestQuarterB: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; momentumScore: number } | null
+  mostImprovedQuarter: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; deltaScore: number } | null
+  mostDeclinedQuarter: { quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; deltaScore: number } | null
+  momentumVerdict: string
+}
+
+export interface YearbookCompareV15Summary {
+  topicOverlap: CompareTopicOverlapSummary
+  quarterlyShift: CompareQuarterlyMomentumShift
+  v15Headline: string
+}
+
+export function computeTopicOverlapSummary(
+  report: YearbookCompareReport,
+): CompareTopicOverlapSummary {
+  const { sharedTopics, emergingInA, fadingFromB } = report.topics
+  const sharedCount = sharedTopics.length
+  const emergingCount = emergingInA.length
+  const fadingCount = fadingFromB.length
+  const totalUniqueTopics = sharedCount + emergingCount + fadingCount
+  const overlapRate =
+    totalUniqueTopics > 0 ? Math.round((sharedCount / totalUniqueTopics) * 100) : 0
+
+  const topSharedTopic =
+    sharedTopics.length > 0
+      ? sharedTopics
+          .map((t) => ({
+            token: t.token,
+            countA: t.countA,
+            countB: t.countB,
+            combinedCount: t.countA + t.countB,
+          }))
+          .reduce((best, cur) => (cur.combinedCount > best.combinedCount ? cur : best))
+      : null
+
+  const topEmergingTopic =
+    emergingInA.length > 0
+      ? emergingInA.reduce((best, cur) => (cur.count > best.count ? cur : best))
+      : null
+
+  const topFadingTopic =
+    fadingFromB.length > 0
+      ? fadingFromB.reduce((best, cur) => (cur.count > best.count ? cur : best))
+      : null
+
+  let topicVerdict = '暂无主题重叠数据'
+  if (totalUniqueTopics > 0) {
+    if (overlapRate >= 50) {
+      topicVerdict = `主题高度延续 (${overlapRate}%)`
+    } else if (overlapRate >= 20) {
+      topicVerdict = `主题稳步演进 (${overlapRate}%)`
+    } else {
+      topicVerdict = `主题大幅焕新 (${overlapRate}%)`
+    }
+  }
+
+  return {
+    sharedCount,
+    emergingCount,
+    fadingCount,
+    totalUniqueTopics,
+    overlapRate,
+    topSharedTopic,
+    topEmergingTopic,
+    topFadingTopic,
+    topicVerdict,
+  }
+}
+
+export function computeQuarterlyMomentumShift(
+  report: YearbookCompareReport,
+): CompareQuarterlyMomentumShift {
+  const activeA = report.quarterlyMomentum.filter((q) => q.momentumScoreA > 0)
+  const activeB = report.quarterlyMomentum.filter((q) => q.momentumScoreB > 0)
+
+  const strongestAItem =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.momentumScoreA > best.momentumScoreA ? cur : best))
+      : null
+  const strongestBItem =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.momentumScoreB > best.momentumScoreB ? cur : best))
+      : null
+
+  const strongestQuarterA = strongestAItem
+    ? {
+        quarter: strongestAItem.quarter,
+        label: strongestAItem.label,
+        momentumScore: strongestAItem.momentumScoreA,
+      }
+    : null
+
+  const strongestQuarterB = strongestBItem
+    ? {
+        quarter: strongestBItem.quarter,
+        label: strongestBItem.label,
+        momentumScore: strongestBItem.momentumScoreB,
+      }
+    : null
+
+  const improved = report.quarterlyMomentum.filter((q) => q.deltaScore > 0)
+  const declined = report.quarterlyMomentum.filter((q) => q.deltaScore < 0)
+
+  const mostImprovedItem =
+    improved.length > 0
+      ? improved.reduce((best, cur) => (cur.deltaScore > best.deltaScore ? cur : best))
+      : null
+  const mostDeclinedItem =
+    declined.length > 0
+      ? declined.reduce((worst, cur) => (cur.deltaScore < worst.deltaScore ? cur : worst))
+      : null
+
+  const mostImprovedQuarter = mostImprovedItem
+    ? {
+        quarter: mostImprovedItem.quarter,
+        label: mostImprovedItem.label,
+        deltaScore: mostImprovedItem.deltaScore,
+      }
+    : null
+
+  const mostDeclinedQuarter = mostDeclinedItem
+    ? {
+        quarter: mostDeclinedItem.quarter,
+        label: mostDeclinedItem.label,
+        deltaScore: mostDeclinedItem.deltaScore,
+      }
+    : null
+
+  let momentumVerdict = '暂无季度动能数据'
+  if (report.statsA.entries > 0 || report.statsB.entries > 0) {
+    if (mostImprovedQuarter) {
+      momentumVerdict = `季度动能跃升 ${mostImprovedQuarter.quarter} (+${mostImprovedQuarter.deltaScore})`
+    } else if (strongestQuarterA) {
+      momentumVerdict = `${strongestQuarterA.quarter} 动能领先 (${strongestQuarterA.momentumScore})`
+    } else {
+      momentumVerdict = '季度动能持平'
+    }
+  }
+
+  return {
+    strongestQuarterA,
+    strongestQuarterB,
+    mostImprovedQuarter,
+    mostDeclinedQuarter,
+    momentumVerdict,
+  }
+}
+
+export function buildYearbookCompareV15(report: YearbookCompareReport): YearbookCompareV15Summary {
+  const topicOverlap = computeTopicOverlapSummary(report)
+  const quarterlyShift = computeQuarterlyMomentumShift(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v15Headline = '暂无主题重叠与季度动能对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (topicOverlap.topicVerdict !== '暂无主题重叠数据') {
+      parts.push(topicOverlap.topicVerdict)
+    }
+    if (quarterlyShift.momentumVerdict !== '暂无季度动能数据') {
+      parts.push(quarterlyShift.momentumVerdict)
+    }
+    if (topicOverlap.topEmergingTopic) {
+      parts.push(`新增焦点「${topicOverlap.topEmergingTopic.token}」`)
+    }
+    v15Headline = parts.length > 0 ? parts.join(' · ') : '主题与季度动能持平'
+  }
+
+  return {
+    topicOverlap,
+    quarterlyShift,
+    v15Headline,
+  }
+}

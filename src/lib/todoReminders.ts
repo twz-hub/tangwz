@@ -2443,3 +2443,281 @@ export function formatV14WorkloadDigestText(
   }
   return lines.join('\n')
 }
+
+export type TodoReminderV15DeferralRisk = 'healthy' | 'watch' | 'fatigued'
+
+export type TodoReminderV15HealthStatus = 'healthy' | 'attention' | 'critical'
+
+export interface TodoReminderV15FatiguedItem {
+  id: number
+  content: string
+  author: string
+  snoozeCount: number
+  bucket: ReminderBucket
+  priority: TodoPriority
+  escalationTier: EscalationTier
+  risk: TodoReminderV15DeferralRisk
+}
+
+export interface TodoReminderV15SnoozeHealthReport {
+  totalPending: number
+  snoozedCount: number
+  totalSnoozes: number
+  fatiguedCount: number
+  watchCount: number
+  healthScore: number
+  healthStatus: TodoReminderV15HealthStatus
+  fatiguedItems: TodoReminderV15FatiguedItem[]
+}
+
+export function analyzeTodoReminderV15SnoozeHealth(
+  model: ReminderCenterModel,
+  options?: {
+    fatigueThreshold?: number
+    maxFatiguedItems?: number
+  },
+): TodoReminderV15SnoozeHealthReport {
+  const fatigueThreshold = Math.max(2, options?.fatigueThreshold ?? 3)
+  const maxFatiguedItems = Math.max(1, options?.maxFatiguedItems ?? 5)
+  const pending = model.items.filter((it) => !it.done)
+
+  if (pending.length === 0) {
+    return {
+      totalPending: 0,
+      snoozedCount: 0,
+      totalSnoozes: 0,
+      fatiguedCount: 0,
+      watchCount: 0,
+      healthScore: 100,
+      healthStatus: 'healthy',
+      fatiguedItems: [],
+    }
+  }
+
+  let snoozedCount = 0
+  let totalSnoozes = 0
+  let fatiguedCount = 0
+  let watchCount = 0
+  const fatiguedCandidates: Array<TodoReminderV15FatiguedItem & { urgencyScore: number }> = []
+
+  for (const item of pending) {
+    if (item.bucket === 'snoozed') snoozedCount += 1
+    const count = Math.max(0, item.snoozeCount || 0)
+    totalSnoozes += count
+
+    let risk: TodoReminderV15DeferralRisk = 'healthy'
+    if (count >= fatigueThreshold || (count >= 2 && item.bucket === 'overdue')) {
+      risk = 'fatigued'
+      fatiguedCount += 1
+    } else if (count >= 1) {
+      risk = 'watch'
+      watchCount += 1
+    }
+
+    if (risk !== 'healthy') {
+      fatiguedCandidates.push({
+        id: item.id,
+        content: item.content,
+        author: item.author || 'tangwz',
+        snoozeCount: count,
+        bucket: item.bucket,
+        priority: item.priority,
+        escalationTier: item.escalationTier,
+        risk,
+        urgencyScore: item.urgencyScore,
+      })
+    }
+  }
+
+  const penalty = Math.min(
+    100,
+    fatiguedCount * 18 + watchCount * 6 + Math.max(0, totalSnoozes - fatiguedCount) * 2,
+  )
+  const healthScore = Math.max(0, 100 - penalty)
+  const healthStatus: TodoReminderV15HealthStatus =
+    healthScore >= 80 ? 'healthy' : healthScore >= 50 ? 'attention' : 'critical'
+
+  const fatiguedItems = fatiguedCandidates
+    .sort(
+      (a, b) =>
+        (a.risk === b.risk ? 0 : a.risk === 'fatigued' ? -1 : 1) ||
+        b.snoozeCount - a.snoozeCount ||
+        b.urgencyScore - a.urgencyScore ||
+        a.id - b.id,
+    )
+    .slice(0, maxFatiguedItems)
+    .map(({ urgencyScore: _u, ...rest }) => rest)
+
+  return {
+    totalPending: pending.length,
+    snoozedCount,
+    totalSnoozes,
+    fatiguedCount,
+    watchCount,
+    healthScore,
+    healthStatus,
+    fatiguedItems,
+  }
+}
+
+export type TodoReminderV15BatchGroupBy = 'bucket' | 'author' | 'category'
+
+export interface TodoReminderV15DigestBatch {
+  key: string
+  label: string
+  totalCount: number
+  highPriorityCount: number
+  hasMore: boolean
+  items: EnrichedTodoReminderItem[]
+}
+
+const V15_BUCKET_LABELS: Record<ReminderBucket, string> = {
+  overdue: '已逾期',
+  today: '今日到期',
+  upcoming: '即将到来',
+  snoozed: '已延后',
+  unscheduled: '未排期',
+}
+
+const V15_BUCKET_ORDER: ReminderBucket[] = [
+  'overdue',
+  'today',
+  'upcoming',
+  'snoozed',
+  'unscheduled',
+]
+
+export function buildTodoReminderV15DigestBatches(
+  model: ReminderCenterModel,
+  options?: {
+    groupBy?: TodoReminderV15BatchGroupBy
+    maxItemsPerBatch?: number
+    includeUnscheduled?: boolean
+  },
+): TodoReminderV15DigestBatch[] {
+  const groupBy = options?.groupBy ?? 'bucket'
+  const maxItemsPerBatch = Math.max(1, options?.maxItemsPerBatch ?? 5)
+  const includeUnscheduled = options?.includeUnscheduled ?? true
+
+  const pending = model.items.filter(
+    (it) => !it.done && (includeUnscheduled || it.bucket !== 'unscheduled'),
+  )
+  if (pending.length === 0) return []
+
+  const groups = new Map<string, EnrichedTodoReminderItem[]>()
+  for (const item of pending) {
+    let key: string
+    if (groupBy === 'bucket') {
+      key = item.bucket
+    } else if (groupBy === 'author') {
+      key = item.author?.trim() || 'tangwz'
+    } else {
+      key = item.category?.trim() || '未分类'
+    }
+    const list = groups.get(key)
+    if (list) list.push(item)
+    else groups.set(key, [item])
+  }
+
+  const keys = [...groups.keys()]
+  if (groupBy === 'bucket') {
+    keys.sort(
+      (a, b) =>
+        V15_BUCKET_ORDER.indexOf(a as ReminderBucket) -
+        V15_BUCKET_ORDER.indexOf(b as ReminderBucket),
+    )
+  } else {
+    keys.sort((a, b) => (groups.get(b)?.length ?? 0) - (groups.get(a)?.length ?? 0) || a.localeCompare(b))
+  }
+
+  return keys.map((key) => {
+    const sorted = [...(groups.get(key) ?? [])].sort(
+      (a, b) => b.urgencyScore - a.urgencyScore || a.id - b.id,
+    )
+    const label = groupBy === 'bucket' ? V15_BUCKET_LABELS[key as ReminderBucket] : key
+    return {
+      key,
+      label,
+      totalCount: sorted.length,
+      highPriorityCount: sorted.filter((it) => it.priority === 'high').length,
+      hasMore: sorted.length > maxItemsPerBatch,
+      items: sorted.slice(0, maxItemsPerBatch),
+    }
+  })
+}
+
+export interface TodoReminderV15StreakAndEscalationSummary {
+  activeStreakCount: number
+  maxStreak: number
+  totalStreakPoints: number
+  criticalCount: number
+  warnCount: number
+  gentleCount: number
+}
+
+export function summarizeTodoReminderV15StreakAndEscalation(
+  model: ReminderCenterModel,
+): TodoReminderV15StreakAndEscalationSummary {
+  const pending = model.items.filter((it) => !it.done)
+  let activeStreakCount = 0
+  let maxStreak = 0
+  let totalStreakPoints = 0
+  let criticalCount = 0
+  let warnCount = 0
+  let gentleCount = 0
+
+  for (const item of pending) {
+    const streak = Math.max(0, item.streakCount || 0)
+    if (streak > 0) {
+      activeStreakCount += 1
+      totalStreakPoints += streak
+      if (streak > maxStreak) maxStreak = streak
+    }
+    if (item.escalationTier === 'critical') criticalCount += 1
+    else if (item.escalationTier === 'warn') warnCount += 1
+    else if (item.escalationTier === 'gentle') gentleCount += 1
+  }
+
+  return {
+    activeStreakCount,
+    maxStreak,
+    totalStreakPoints,
+    criticalCount,
+    warnCount,
+    gentleCount,
+  }
+}
+
+export function formatV15ReminderDigestText(
+  snoozeHealth: TodoReminderV15SnoozeHealthReport,
+  batches: TodoReminderV15DigestBatch[],
+  streakSummary?: TodoReminderV15StreakAndEscalationSummary,
+): string {
+  if (snoozeHealth.totalPending === 0) {
+    return '【提醒摘要 v15】当前暂无待办事项'
+  }
+
+  const statusLabel =
+    snoozeHealth.healthStatus === 'healthy'
+      ? '状态良好'
+      : snoozeHealth.healthStatus === 'attention'
+        ? '需关注延后'
+        : '延后疲劳预警'
+
+  const lines = [
+    `【提醒摘要 v15】共 ${snoozeHealth.totalPending} 项待办，健康度 ${snoozeHealth.healthScore} 分（${statusLabel}）`,
+  ]
+
+  if (batches.length > 0) {
+    const batchSummary = batches.map((b) => `${b.label} ${b.totalCount} 项`).join('、')
+    lines.push(`分组概览：${batchSummary}`)
+  }
+
+  if (streakSummary && (streakSummary.criticalCount > 0 || streakSummary.maxStreak > 0)) {
+    lines.push(
+      `升级与连击：严重逾期 ${streakSummary.criticalCount} 项，最长连击 ${streakSummary.maxStreak} 次`,
+    )
+  }
+
+  return lines.join('\n')
+}
