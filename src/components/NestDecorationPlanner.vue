@@ -138,15 +138,15 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p data-decoration-current-layout-summary>当前安全布局：{{ plan.layout.label }}；本次采用只会比较 {{ currentSummary.placed }} 件已摆放墙饰的位置，已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不自动摆放。</p>
     </details>
 
-    <details class="current-summary" data-decoration-layout-catalog>
-      <summary data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }} · 展开仅查看</summary>
+    <details class="current-summary" data-decoration-layout-catalog :aria-labelledby="`${id}-layout-catalog-summary`">
+      <summary :id="`${id}-layout-catalog-summary`" data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }} · 展开仅查看</summary>
       <p>满足采用条件只表示候选符合清单；查看或计数不创建预演，也不会采用布局。</p>
       <ul aria-label="现有安全布局">
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
           <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
           <details class="current-summary" :data-decoration-layout-detail="option.id">
-            <summary>{{ option.label }}：逐件位置与影响（只读） · <span :data-decoration-layout-effect-summary="option.id">采用时：移动 {{ option.effectCounts.moved }} · 原位不变 {{ option.effectCounts.unchanged }} · 已收起 {{ option.effectCounts.stored }} · 未解锁 {{ option.effectCounts.locked }}（件墙饰）</span></summary>
-            <ul :aria-label="`${option.label}的全部墙饰影响`">
+            <summary :id="`${id}-layout-impact-${option.id}`">{{ option.label }}：逐件位置与影响（只读） · <span :data-decoration-layout-effect-summary="option.id">采用时：移动 {{ option.effectCounts.moved }} · 原位不变 {{ option.effectCounts.unchanged }} · 已收起 {{ option.effectCounts.stored }} · 未解锁 {{ option.effectCounts.locked }}（件墙饰）</span></summary>
+            <ul :aria-labelledby="`${id}-layout-impact-${option.id}`">
               <li v-for="item in option.items" :key="item.id" :data-layout-decoration="item.id" :data-layout-effect="item.effect">
                 <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
                 <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">
@@ -155,9 +155,9 @@ function guardKeyboard(event: KeyboardEvent): void {
               </li>
             </ul>
           </details>
-          <details class="current-summary" :data-decoration-layout-conditions="option.id">
-            <summary>{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 已满足 {{ option.conditions.filter(condition => condition.met).length }}/{{ option.conditions.length }} 项条件 · {{ option.current ? '当前布局无需采用' : option.conditions.every(condition => condition.met) ? '采用条件已满足' : `仍需满足 ${option.conditions.filter(condition => !condition.met).length} 项` }} · 查看采用条件（只读）</summary>
-            <ul :aria-label="`${option.label}的采用条件`">
+          <details class="current-summary" :data-decoration-layout-conditions="option.id" :aria-labelledby="`${id}-layout-conditions-${option.id}`">
+            <summary :id="`${id}-layout-conditions-${option.id}`">{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 已满足 {{ option.conditions.filter(condition => condition.met).length }}/{{ option.conditions.length }} 项条件 · {{ option.current ? '当前布局无需采用' : option.conditions.every(condition => condition.met) ? '采用条件已满足' : `仍需满足 ${option.conditions.filter(condition => !condition.met).length} 项` }} · 查看采用条件（只读）</summary>
+            <ul :aria-labelledby="`${id}-layout-conditions-${option.id}`">
               <li v-for="condition in option.conditions" :key="condition.id" :data-layout-condition="condition.id">
                 <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span><span>{{ condition.label }}</span>
               </li>

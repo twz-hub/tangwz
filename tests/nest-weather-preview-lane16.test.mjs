@@ -80,6 +80,7 @@ function panel(t, initial = {}) {
   const option = mode => walk(root).find(target => target.props['data-weather-mode'] === mode)
   return {
     root, events, document, listeners, unmount, find, option,
+    nodesById(id) { return walk(root).filter(target => target.props.id === id) },
     update(change) { props = { ...props, ...change }; render() },
     preview(mode, event = click()) { option(mode).props.onClick(event) },
     apply(event = click()) { find('data-weather-apply')?.props.onClick(event) },
@@ -687,6 +688,18 @@ function assertApplicationSummary(component, selected, proposed) {
   const unchangedEffects = model.effects.length - illustrationEffects
   assert.equal(component.text(summary),
     `查看应用条件与影响范围 · 已满足 ${satisfied}/${model.conditions.length} 项 · 影响 ${model.effects.length} 项（插画 ${illustrationEffects} · 其余 ${unchangedEffects} 项保持不变）（摘要不代表场景已接受或已应用）`)
+  for (const [listName, headingSuffix] of [['data-weather-conditions', 'application-conditions'], ['data-weather-effects', 'application-effects']]) {
+    const list = component.find(listName)
+    const headingId = list.props['aria-labelledby']
+    assert.ok(headingId)
+    assert.equal(headingId, `${confirmation.props.id.replace(/-confirmation$/, '')}-${headingSuffix}`)
+    const headings = component.nodesById(headingId)
+    assert.equal(headings.length, 1)
+    const [heading] = headings
+    assert.ok(application.children.includes(heading))
+    assert.equal(heading.type, 'h4')
+    assert.equal(component.text(heading), listName === 'data-weather-conditions' ? '应用条件' : '影响范围')
+  }
   const rows = component.find('data-weather-conditions').children.filter(child => child.type === 'li')
   assert.deepEqual(rows.map(row => [row.props['data-condition'], row.props['data-satisfied'], component.text(row)]),
     model.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))

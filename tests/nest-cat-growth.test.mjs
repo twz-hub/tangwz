@@ -881,8 +881,14 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
         for (const [stageIndex, comparison] of comparisons.entries()) {
           assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
           const satisfied = requirements[stageIndex].filter(id => done[id]).length
-          assert.equal(text(comparison.children.find(target => target.type === 'summary')),
-            `${['初次靠近', '一起玩过', '安心相伴'][stageIndex]} · ${satisfied === requirements[stageIndex].length ? '已体验' : '还可体验'} · 已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+          const stageSummary = comparison.children.find(target => target.type === 'summary')
+          const stageTitle = ['初次靠近', '一起玩过', '安心相伴'][stageIndex]
+          assert.equal(text(stageSummary),
+            `${stageTitle} · ${satisfied === requirements[stageIndex].length ? '已体验' : '还可体验'} · 已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+          assert.ok(stageSummary.props.id)
+          assert.equal(comparison.props['aria-labelledby'], stageSummary.props.id)
+          assert.equal(all(root).filter(target => target.props.id === stageSummary.props.id).length, 1)
+          assert.ok(stageSummary.props.id.endsWith(`-${ids[stageIndex]}-title`))
           const remaining = all(comparison).filter(target => target.props['data-cat-growth-remaining'] === ids[stageIndex])
           assert.equal(remaining.length, 1, 'verbose remaining guidance stays inside its own disclosure')
           const missing = requirements[stageIndex].filter(id => !done[id])

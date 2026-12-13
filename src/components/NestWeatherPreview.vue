@@ -193,13 +193,13 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p v-if="application()" :id="`${id}-confirmation`" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? `仍需另一次可信点击“${applyLabel}”才会向原父级请求切换。` : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
       <details v-if="application()" data-weather-application>
         <summary>查看应用条件与影响范围 · 已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项 · 影响 {{ application()!.effects.length }} 项（插画 {{ application()!.effects.filter(effect => effect.key === 'illustration').length }} · 其余 {{ application()!.effects.filter(effect => effect.key !== 'illustration').length }} 项保持不变）（摘要不代表场景已接受或已应用）</summary>
-        <h4>应用条件</h4>
-        <ul data-weather-conditions>
+        <h4 :id="`${id}-application-conditions`">应用条件</h4>
+        <ul data-weather-conditions :aria-labelledby="`${id}-application-conditions`">
           <li v-for="condition in application()!.conditions" :key="condition.key"
             :data-condition="condition.key" :data-satisfied="condition.satisfied">{{ condition.text }}</li>
         </ul>
-        <h4>影响范围</h4>
-        <ul data-weather-effects>
+        <h4 :id="`${id}-application-effects`">影响范围</h4>
+        <ul data-weather-effects :aria-labelledby="`${id}-application-effects`">
           <li v-for="effect in application()!.effects" :key="effect.key" :data-effect="effect.key">{{ effect.text }}</li>
         </ul>
       </details>

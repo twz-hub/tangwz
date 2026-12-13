@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十七块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 成长二十六期：每个阶段的原生折叠条目通过本实例唯一 ID 命名，详情标题继续直接读对应阶段状态；canonical 阶段与体验规则不变。
+- [x] 天气二十四期：应用条件和影响清单分别由应用区域内的唯一小标题命名；目录/预演/可信应用边界不变。
+- [x] 装饰二十四期：只读目录、逐件位置影响和采用条件均关联各自唯一的当前摘要；候选身份、只读目录与可信采用规则不变。
+- [x] 复用天气测试的节点遍历并检查标题归属，装饰测试检查旧标签已移除。三线与父级相邻聚焦重跑 118/118，失败、取消、跳过、todo 均为 0，见 `output/nest-fiftyseventh-performance/focused-resumed.log` 和 `focused-resumed.exit`。
+- 首轮装饰测试重复声明 `catalogSummary` 的失败记录在 `focused.log`。中间几轮修正了断言节点与旧标签预期，日志被后续重跑覆盖。首次全量检查在 Node 阶段中断，`check-final.log` 无对应退出码，不计通过。
+- [x] 完整 `npm run check` 重跑退出 0，Node 1127/1127，Worker、Functions、Vue 类型和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。12 条懒加载路由及首包预算通过。Nest 静态闭包 gzip JS/CSS 325,975/19,819 B，限额 375,000/20,000 B。保留本机 `%VITE_API_BASE%` 和插件耗时提示。见 `check-resumed.log`、`check-resumed.exit` 和 `performance-budget-final.json`。
+- 本块未用子代理；仅三组件模板及对应测试变更，script/CSS 与 `bd132b9` 基线逐字一致（`source-boundaries.json`）。canonical 模型、父级 setter、可信操作、真实完成规则、进度/存储/网络/场景资源/路由/预算不变。Ego 不可用；DOM/Node 不等于浏览器、读屏器或设备验收。未部署或操作生产，保护 TODO 与错误迁移不动。
+
 ### 第五十六块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 互动二十六期：只读互动目录以“互动请求条件对照”命名，并关联同实例唯一的目录请求/回执边界说明；输入法、回执变化、禁用与隐藏恢复仍不选择或请求。
 - [x] 节日二十四期：应用条件列表以当前显示的主题命名，关联当前→候选的唯一确认摘要；九种主题转换、禁用、IME、隐藏及清理沿用原可信二次确认。

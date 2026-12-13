@@ -446,6 +446,10 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const verifyCatalog = () => {
     assert.equal(catalogNode().type, 'details')
     assert.equal(catalogNode().children[0].type, 'summary')
+    const catalogSummary = catalogNode().children[0]
+    assert.ok(catalogSummary.props.id)
+    assert.equal(catalogNode().props['aria-labelledby'], catalogSummary.props.id)
+    assert.equal(allNodes().filter(value => value.props.id === catalogSummary.props.id).length, 1)
     assert.equal(catalogNode().props.onToggle, undefined)
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
@@ -460,7 +464,6 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(button.props.disabled, props.disabled || !item.unlocked)
       assert.equal(button.props['aria-pressed'], item.selected)
     }
-    const catalogSummary = catalogNode().children[0]
     assert.deepEqual(allNodes().filter(value => 'data-decoration-layout-catalog-summary' in value.props), [catalogSummary])
     assert.equal(nodeText(catalogNode()).match(/采用条件满足 \d+\/\d+ 个候选/g)?.length, 1, 'no duplicate count after expansion')
     const alternatives = expected.filter(option => !option.current)
@@ -517,6 +520,9 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(row.children.filter(child => child.type === 'span').length, 0, 'no duplicate standalone impact count row')
       assert.equal(detail.type, 'details')
       assert.equal(detail.props['data-decoration-layout-detail'], expected[index].id)
+      assert.ok(detail.children[0].props.id)
+      assert.equal(allNodes().filter(value => value.props.id === detail.children[0].props.id).length, 1)
+      assert.ok(detail.children[0].props.id.endsWith(`-layout-impact-${expected[index].id}`))
       assert.equal(detail.props.onToggle, undefined)
       assert.equal(detail.props.onClick, undefined)
       assert.equal(detail.children[0].type, 'summary')
@@ -525,7 +531,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(effectSummary.props.onClick, undefined)
       assert.equal(detail.children[0].props.onClick, undefined)
       assert.equal(detail.children[0].props.onKeydown, undefined)
-      assert.equal(detail.children[1].props['aria-label'], `${expected[index].label}的全部墙饰影响`)
+      assert.equal(detail.children[1].props['aria-labelledby'], detail.children[0].props.id)
+      assert.equal(detail.children[1].props['aria-label'], undefined)
       const impacts = descendants(detail).filter(child => child.props['data-layout-decoration'] !== undefined)
       assert.equal(impacts.length, growth.ROOM_GROWTH_DECORATIONS.length)
       impacts.forEach((impact, itemIndex) => {
@@ -540,6 +547,11 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       const conditionsDetail = row.children[2]
       assert.equal(conditionsDetail.type, 'details')
       assert.equal(conditionsDetail.props['data-decoration-layout-conditions'], expected[index].id)
+      assert.ok(conditionsDetail.children[0].props.id)
+      assert.equal(conditionsDetail.props['aria-labelledby'], conditionsDetail.children[0].props.id)
+      assert.equal(allNodes().filter(value => value.props.id === conditionsDetail.children[0].props.id).length, 1)
+      assert.ok(conditionsDetail.children[0].props.id.endsWith(`-layout-conditions-${expected[index].id}`))
+      assert.equal(conditionsDetail.children[1].props['aria-labelledby'], conditionsDetail.children[0].props.id)
       assert.equal(conditionsDetail.props.onToggle, undefined)
       assert.equal(conditionsDetail.props.onClick, undefined)
       const readiness = expected[index].current ? '当前布局，无需重复采用'
@@ -559,7 +571,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(conditionsDetail.props.onKeyup, undefined)
       assert.equal(conditionsDetail.children[0].props.onClick, undefined)
       assert.equal(conditionsDetail.children[0].props.onKeydown, undefined)
-      assert.equal(conditionsDetail.children[1].props['aria-label'], `${expected[index].label}的采用条件`)
+      assert.equal(conditionsDetail.children[1].props['aria-label'], undefined)
       const conditions = descendants(conditionsDetail).filter(child => child.props['data-layout-condition'] !== undefined)
       assert.equal(conditions.length, 3)
       conditions.forEach((condition, conditionIndex) => {

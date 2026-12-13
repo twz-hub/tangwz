@@ -58,8 +58,8 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     </details>
     <ol aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
-        <details class="play-details" :data-cat-growth-comparison="item.id">
-          <summary>{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }} · 已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>
+        <details class="play-details" :data-cat-growth-comparison="item.id" :aria-labelledby="`${headingId}-${item.id}-title`">
+          <summary :id="`${headingId}-${item.id}-title`">{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }} · 已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>
           <span class="milestone-description">{{ item.description }}</span>
           <p :id="`${headingId}-${item.id}-remaining`" :data-cat-growth-remaining="item.id">
             已满足 {{ item.satisfiedConditions.length }} 项：{{ item.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；
