@@ -698,6 +698,33 @@ async function copyV9BatchPlan(): Promise<void> {
       </div>
     </div>
 
+    <div class="rc-quick-strip" aria-label="提醒状态速览">
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'overdue' }"
+        @click="selectedBucket = selectedBucket === 'overdue' ? 'all' : 'overdue'"
+      >
+        已逾期 <strong>{{ centerModel.summary.overdueCount }}</strong>
+      </button>
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'today' }"
+        @click="selectedBucket = selectedBucket === 'today' ? 'all' : 'today'"
+      >
+        今日待办 <strong>{{ centerModel.summary.todayCount }}</strong>
+      </button>
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'upcoming' }"
+        @click="selectedBucket = selectedBucket === 'upcoming' ? 'all' : 'upcoming'"
+      >
+        即将到期 <strong>{{ centerModel.summary.upcomingCount }}</strong>
+      </button>
+    </div>
+
     <div v-if="centerModel.items.length === 0" class="rc-empty">
       <p>当前筛选下暂无提醒事项，可切换到「未设提醒」为待办配置到期时间与周期</p>
       <button

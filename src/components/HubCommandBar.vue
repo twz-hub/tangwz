@@ -518,6 +518,22 @@ function onSearchKeydown(event: KeyboardEvent): void {
       <span>快捷键：<strong>↑↓ 选择 · Enter 直达</strong></span>
     </div>
 
+    <div v-if="!searchQuery && searchHistory.length" class="hub-search-history-strip" aria-label="最近搜索">
+      <span class="hub-shortcuts-title">最近搜索：</span>
+      <button
+        v-for="item in searchHistory"
+        :key="item"
+        type="button"
+        class="hub-shortcut-tab"
+        @click="applyQuickQuery(item)"
+      >
+        {{ item }}
+      </button>
+      <button type="button" class="hub-shortcut-tab" @click="clearSearchHistory">
+        清空
+      </button>
+    </div>
+
     <div v-if="showSyntaxHelp" class="hub-syntax-sheet glass-chip" aria-label="搜索语法速查指南">
       <div class="hub-assist-row">
         <span class="hub-shortcuts-title">四期命令语法速查：</span>

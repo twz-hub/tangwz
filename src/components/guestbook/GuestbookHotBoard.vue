@@ -84,9 +84,17 @@ const BADGE_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
 
 const localDimension = ref<HotSortDimension>('comprehensive')
 const localBadgeFilter = ref<string>('all')
+const localKeyword = ref('')
 
 const activeDimension = computed<HotSortDimension>(() => props.dimension ?? localDimension.value)
 const activeBadgeFilter = computed<string>(() => props.badgeFilter ?? localBadgeFilter.value)
+
+function resetHotFilters(): void {
+  localKeyword.value = ''
+  localBadgeFilter.value = 'all'
+  emit('update:badgeFilter', 'all')
+  emit('selectQuery', '')
+}
 
 function setDimension(dim: HotSortDimension): void {
   localDimension.value = dim
@@ -370,6 +378,24 @@ onUnmounted(() => {
           @click="emit('update:limit', size)"
         >
           Top {{ size }}
+        </button>
+      </div>
+      <div class="gb-hot-group gb-hot-quick-search" role="search" aria-label="热榜关键词过滤">
+        <input
+          v-model.trim="localKeyword"
+          type="search"
+          class="gb-hot-search-input"
+          placeholder="按关键词过滤热榜…"
+          aria-label="按关键词过滤热榜"
+          @input="emit('selectQuery', localKeyword)"
+        />
+        <button
+          v-if="localKeyword || activeBadgeFilter !== 'all' || props.selectedAuthor"
+          type="button"
+          class="gb-hot-chip"
+          @click="resetHotFilters"
+        >
+          重置筛选
         </button>
       </div>
     </div>

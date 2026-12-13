@@ -108,6 +108,29 @@ const yearDeltaStrip = computed(() => {
   }
 })
 
+const selectedCompareMonth = ref<number | null>(null)
+
+const monthlyComparison = computed(() => {
+  const countsA = Array.from({ length: 12 }, () => 0)
+  const countsB = Array.from({ length: 12 }, () => 0)
+  for (const item of props.items) {
+    const rawDate = String(item.date || '').slice(0, 10)
+    const year = Number(rawDate.slice(0, 4))
+    const month = Number(rawDate.slice(5, 7))
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) continue
+    if (year === effectiveYearA.value) countsA[month - 1] += 1
+    if (year === effectiveYearB.value) countsB[month - 1] += 1
+  }
+  const maxVal = Math.max(1, ...countsA, ...countsB)
+  return Array.from({ length: 12 }, (_, idx) => ({
+    month: idx + 1,
+    a: countsA[idx],
+    b: countsB[idx],
+    pctA: Math.round((countsA[idx] / maxVal) * 100),
+    pctB: Math.round((countsB[idx] / maxVal) * 100),
+  }))
+})
+
 function resolveAuthorLabel(author: string): string {
   if (props.authorName) return props.authorName(author)
   return author === 'tangwz' ? 'Tangwz' : author === 'lixq' ? 'Lixq' : author
@@ -227,6 +250,29 @@ async function copyCompareJson(): Promise<void> {
       <span>净变化：<strong>{{ yearDeltaStrip.diffLabel }}</strong></span>
       <span>最大增幅：<strong>{{ yearDeltaStrip.gainText }}</strong></span>
       <span>变动分类：<strong>{{ yearDeltaStrip.changedCount }} 项</strong></span>
+    </div>
+
+    <div class="yb-cmp-monthly-strip" aria-label="双年月份活跃度对比">
+      <div class="yb-cmp-monthly-head">
+        <span>月份活跃度对比（{{ effectiveYearA }} vs {{ effectiveYearB }}）</span>
+        <span v-if="selectedCompareMonth !== null" class="yb-cmp-monthly-detail">
+          {{ selectedCompareMonth }}月：{{ monthlyComparison[selectedCompareMonth - 1]?.a ?? 0 }} vs {{ monthlyComparison[selectedCompareMonth - 1]?.b ?? 0 }} 条
+        </span>
+      </div>
+      <div class="yb-cmp-monthly-bars">
+        <button
+          v-for="m in monthlyComparison"
+          :key="m.month"
+          type="button"
+          class="yb-cmp-month-btn"
+          :class="{ active: selectedCompareMonth === m.month }"
+          :title="`${m.month}月：${effectiveYearA}年 ${m.a}条 / ${effectiveYearB}年 ${m.b}条`"
+          @click="selectedCompareMonth = selectedCompareMonth === m.month ? null : m.month"
+        >
+          <span class="yb-cmp-month-label">{{ m.month }}月</span>
+          <span class="yb-cmp-month-val">{{ m.a }}/{{ m.b }}</span>
+        </button>
+      </div>
     </div>
 
     <div class="yb-cmp-metrics" role="region" aria-label="核心指标双栏对比">
