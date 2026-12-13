@@ -470,6 +470,9 @@ const activeFilterPills = computed(() => {
         <span v-if="savedSearches.length > 0" class="yb-sb-count" title="已保存的检索条件">
           已存 {{ savedSearches.length }} 条
         </span>
+        <span v-if="hasQuery && matchedCount > 0 && matchedCount < totalCount" class="yb-sb-count" title="当前筛选之外的条目数">
+          未匹配 {{ totalCount - matchedCount }} 条
+        </span>
         <span v-if="hasQuery && matchedCount === 0" class="yb-sb-count" title="当前搜索无匹配">
           无匹配结果
         </span>
