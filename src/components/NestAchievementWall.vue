@@ -119,19 +119,19 @@ onBeforeUnmount(() => {
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
-          <h3>{{ badge.title }}</h3>
+          <h3 :id="`${id}-earned-${badge.id}`">{{ badge.title }}</h3>
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }} {{ badge.unlocked ? '徽章已获得' : badge.remainingSummary }}</span></summary>
             <p>{{ badge.description }}</p>
             <p>{{ badge.requirement }}</p>
-            <dl v-if="badge.remainingConditions.length" aria-label="尚需条件">
+            <dl v-if="badge.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-earned-${badge.id}`">
               <div v-for="condition in badge.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ badge.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
               </div>
             </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
-            <dl>
+            <dl :aria-labelledby="`${id}-earned-${badge.id}`">
               <div v-for="condition in badge.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ condition.completed ? '已有本机记录' : badge.id === 'room-explorer' ? '尚无本机记录 · 探访门槛已满足，此项可选' : '尚无本机记录' }}</dd>
@@ -145,19 +145,19 @@ onBeforeUnmount(() => {
       <p v-if="!visibleGoals.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noGoalsMessage }}</p>
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
-          <h3>{{ goal.title }}</h3>
+          <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} {{ goal.remainingSummary }}</span></summary>
             <p>{{ goal.guidance }}</p>
             <p>{{ goal.requirement }}</p>
-            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件">
+            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-goal-${goal.id}`">
               <div v-for="condition in goal.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ goal.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
               </div>
             </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
-            <dl>
+            <dl :aria-labelledby="`${id}-goal-${goal.id}`">
               <div v-for="condition in goal.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ condition.completed ? '已有完成记录' : '尚无完成记录' }}</dd>

@@ -642,6 +642,15 @@ test('browsing each named candidate summary retains IME guards without selecting
 function assertCatalogReadiness(c, state) {
   const catalogSummary = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
   assert.equal(catalogSummary.text, expectedCatalogSummary(state))
+  const list = c.all().find(node => node.type === 'ol' && node.props['aria-label'] === '互动请求条件对照')
+  assert.ok(list)
+  const descriptionId = list.props['aria-describedby']
+  assert.ok(descriptionId)
+  const descriptions = c.all().filter(node => node.props.id === descriptionId)
+  assert.equal(descriptions.length, 1)
+  assert.equal(descriptions[0].parent, list.parent)
+  assert.match(descriptions[0].text, /展开不会请求互动/)
+  assert.match(descriptions[0].text, /当前回执不证明下一次请求完成/)
   const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
   for (const entry of entries) {

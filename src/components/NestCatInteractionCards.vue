@@ -119,8 +119,8 @@ onBeforeUnmount(() => {
     <details class="request-guide" data-cat-interaction-catalog>
       <summary data-cat-interaction-count-summary>三种互动 · 选择前对照 · 本面板允许请求 {{ requestableCount }} / {{ catalog.length }} 种 · {{ catalogStatus }}</summary>
       <p class="note" data-cat-interaction-catalog-receipt>{{ receiptLabel || '暂无场景回执' }}（不代表本次请求完成）</p>
-      <p class="note">这里只对照说明，无需选择卡片；展开不会请求互动。三张卡共用面板资格，不表示场景里同样可用；允许请求后仍须先选卡，再可信点击“请求”按钮。下列“所选”指对应卡片，当前回执不证明下一次请求完成。</p>
-      <ol>
+      <p :id="`${id}-catalog-note`" class="note">这里只对照说明，无需选择卡片；展开不会请求互动。三张卡共用面板资格，不表示场景里同样可用；允许请求后仍须先选卡，再可信点击“请求”按钮。下列“所选”指对应卡片，当前回执不证明下一次请求完成。</p>
+      <ol aria-label="互动请求条件对照" :aria-describedby="`${id}-catalog-note`">
         <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">
           <details class="request-guide" :data-cat-interaction-catalog-details="card.id">
             <summary :data-cat-interaction-catalog-summary="card.id">{{ card.label }} · {{ card.readinessLabel }} · 查看条件与回执说明</summary>

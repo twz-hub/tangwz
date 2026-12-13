@@ -111,6 +111,16 @@ test('eleventh-phase cards merge canonical summaries into closed read-only discl
         for (const entry of entries) {
           const card = cards.find(node => wall.findAll('h3', node).some(title => wall.text(title) === entry.title))
           assert.ok(card)
+          const heading = wall.findAll('h3', card)[0]
+          assert.ok(heading.props.id)
+          assert.equal(wall.findAll('h3').filter(node => node.props.id === heading.props.id).length, 1)
+          assert.ok(heading.props.id.endsWith(`-${earned ? 'earned' : 'goal'}-${entry.id}`))
+          const lists = wall.findAll('dl', card)
+          const records = lists.filter(node => node.props['aria-labelledby'] === heading.props.id)
+          assert.equal(records.length, 1, 'each full condition list is named by its own badge heading')
+          for (const remaining of lists.filter(node => node.props['aria-label'] === '尚需条件')) {
+            assert.equal(remaining.props['aria-describedby'], heading.props.id)
+          }
           const body = earned ? card.children.find(node => node.props.class === 'badge-copy') : card
           const directParagraphs = body.children.filter(node => node.type === 'p')
           assert.deepEqual(directParagraphs, [])

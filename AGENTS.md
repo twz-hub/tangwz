@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第五十六块 Nest（2026-12-13）
+
+只读互动目录关联原请求/回执边界；主题应用条件列表以当前显示主题命名并关联确认摘要；成就条件明细关联本项唯一标题，尚需条件保留原名称并补充归属。保持 script/CSS、规范模型、可信操作及完成规则不变。聚焦 110/110，完整 `npm run check` 1127/1127 通过；实测预算与 DOM/Node 验收边界见 `TODO.md`、`output/nest-fiftysixth-performance/`。
+
 ## 第五十五块 Nest（2026-12-13）
 
 成长阶段条件列表关联本阶段当前满足/待补摘要；天气目录计数用 polite/atomic status；装饰布局按钮组关联仅预演与另需可信采用的说明。全量回归 1127/1127、聚焦 118/118 通过；预算与边界见 `TODO.md`、`output/nest-fiftyfifth-performance/`。模板-only 修改保持三组件 script/CSS 不变。

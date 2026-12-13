@@ -193,7 +193,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </p>
       <p v-else>当前与拟议主题相同；不执行主题变化。</p>
       <p>保持不变：{{ applicationChecklist()!.unchanged.join('；') }}。</p>
-      <ul>
+      <ul :aria-label="`${displayedGuide().label}主题应用条件`" :aria-describedby="`${id}-festival-confirmation`">
         <li v-for="condition in applicationChecklist()!.conditions" :key="condition.id"
           :data-room-festival-condition="condition.id">{{ condition.met ? '满足' : '待确认' }}：{{ condition.label }}</li>
       </ul>
