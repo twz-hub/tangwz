@@ -1369,3 +1369,52 @@ export function buildYearbookPrintBleedAndChapterSummary(
     summaryLine,
   }
 }
+
+export interface YearbookPrintBindingAndExportSummary {
+  editionTag: string
+  bindingStyle: YearbookBindingStyle
+  bindingLabel: string
+  totalSheets: number
+  blankBackPages: number
+  preflightReady: boolean
+  preflightStatusLabel: string
+  summaryLine: string
+}
+
+const BINDING_STYLE_LABELS: Record<YearbookBindingStyle, string> = {
+  'saddle-stitch': '骑马钉装订',
+  'perfect-bound': '胶装书脊',
+  'loose-leaf': '活页装订',
+}
+
+export function buildYearbookPrintBindingAndExportSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintBindingAndExportSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const preflight = buildYearbookPreflightReport(records, cfg)
+
+  const bindingStyle: YearbookBindingStyle = cfg.bindingStyle ?? 'perfect-bound'
+  const bindingLabel = BINDING_STYLE_LABELS[bindingStyle]
+  const totalSheets = records.length > 0 ? (duplexPlan.duplexSheetCount ?? 0) : 0
+  const blankBackPages = records.length > 0 ? (duplexPlan.blankPaddingPages ?? 0) : 0
+  const preflightReady = Boolean(preflight.readyToPrint)
+  const preflightStatusLabel = preflightReady ? '导出校验通过' : '导出校验待处理'
+
+  const summaryLine =
+    records.length > 0
+      ? `${bindingLabel} · 需 ${totalSheets} 张双面纸（补白 ${blankBackPages} 页） · ${preflightStatusLabel}`
+      : `暂无记忆条目 · ${bindingLabel} · ${preflightStatusLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V16 · 装订双面与导出校验',
+    bindingStyle,
+    bindingLabel,
+    totalSheets,
+    blankBackPages,
+    preflightReady,
+    preflightStatusLabel,
+    summaryLine,
+  }
+}

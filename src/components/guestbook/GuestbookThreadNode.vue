@@ -15,8 +15,10 @@ import {
   collapseAllDeepBranches,
   computeAutoCollapsedBranches,
   computeThreadActivityBadge,
+  computeThreadDepthSpan,
   countRecentReplies,
   countUnreadReplies,
+  countUnreadRepliesByDepth,
   countVisibleThreadReplies,
   expandAllBranches,
   extractReplyTargetContext,
@@ -32,6 +34,7 @@ import {
   formatThreadDepthSummary,
   formatThreadMatchBadge,
   formatThreadParticipantOverview,
+  formatUnreadRepliesBadge,
   isRecentReply,
   isUnreadReply,
   parseCollapsedBranchIds,
@@ -201,6 +204,16 @@ const participantOverview = computed(() => formatThreadParticipantOverview(parti
 const recentRepliesBadge = computed(() =>
   formatRecentRepliesBadge(countRecentReplies(flattenedReplies.value)),
 )
+const unreadDepthBreakdown = computed(() =>
+  countUnreadRepliesByDepth(flattenedReplies.value, lastReadAt.value),
+)
+const unreadRepliesBadge = computed(() =>
+  formatUnreadRepliesBadge(
+    unreadDepthBreakdown.value.direct + unreadDepthBreakdown.value.nested,
+    unreadDepthBreakdown.value,
+  ),
+)
+const threadDepthSpan = computed(() => computeThreadDepthSpan(flattenedReplies.value))
 
 const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
 
@@ -436,6 +449,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         </span>
         <span v-if="recentRepliesBadge" class="gb-stat-badge is-recent">
           {{ recentRepliesBadge }}
+        </span>
+        <span
+          v-if="unreadRepliesBadge"
+          class="gb-stat-badge is-unread"
+          :title="`直属 ${unreadDepthBreakdown.direct} · 楼中楼 ${unreadDepthBreakdown.nested}`"
+        >
+          {{ unreadRepliesBadge }}
+        </span>
+        <span v-if="threadDepthSpan.maxDepth >= 2" class="gb-stat-pill">
+          最深 {{ threadDepthSpan.maxDepth }} 层
         </span>
         <span v-if="collapsedBranchSummary" class="gb-stat-pill">
           {{ collapsedBranchSummary }}

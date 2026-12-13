@@ -12,6 +12,7 @@ import {
   buildYearbookDuplexProductionPlan,
   buildYearbookPaginationPlan,
   buildYearbookPreflightReport,
+  buildYearbookPrintBindingAndExportSummary,
   buildYearbookPrintBleedAndChapterSummary,
   buildYearbookPrintDispatchSheet,
   buildYearbookPrintIndexSummary,
@@ -143,6 +144,10 @@ const printDispatchSheet = computed(() =>
 
 const printBleedAndChapterSummary = computed(() =>
   buildYearbookPrintBleedAndChapterSummary(props.records, config.value),
+)
+
+const printBindingAndExportSummary = computed(() =>
+  buildYearbookPrintBindingAndExportSummary(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -588,6 +593,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <div class="ybp-v15-bleed-chapter" aria-label="出血裁切与章节分页汇总">
         <span class="ybp-v15-badge">{{ printBleedAndChapterSummary.editionTag }}</span>
         <span>{{ printBleedAndChapterSummary.summaryLine }}</span>
+      </div>
+      <div class="ybp-v16-binding-export" aria-label="装订双面与导出校验">
+        <span class="ybp-v16-badge">{{ printBindingAndExportSummary.editionTag }}</span>
+        <span>{{ printBindingAndExportSummary.summaryLine }}</span>
       </div>
     </div>
 

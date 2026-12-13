@@ -1662,6 +1662,74 @@ export function formatRecentRepliesBadge(recentCount: number): string {
   return `近24h +${recentCount}`
 }
 
+// --- 留言楼中楼十六期 (Guestbook Nested v16) ---
+
+export interface UnreadDepthBreakdown {
+  direct: number
+  nested: number
+}
+
+export interface ThreadDepthSpan {
+  maxDepth: number
+  deepBranchCount: number
+}
+
+/**
+ * 按层级统计未读回复数量：直属回复（depth === 1）与楼中楼回复（depth > 1）。
+ */
+export function countUnreadRepliesByDepth(
+  flattened: readonly FlattenedGuestbookReply[],
+  lastReadAtMs?: number | null,
+): UnreadDepthBreakdown {
+  if (flattened.length === 0 || !lastReadAtMs || lastReadAtMs <= 0) {
+    return { direct: 0, nested: 0 }
+  }
+  let direct = 0
+  let nested = 0
+  for (const item of flattened) {
+    if (!isUnreadReply(item.message.created_at, lastReadAtMs)) continue
+    if (item.depth <= 1) {
+      direct += 1
+    } else {
+      nested += 1
+    }
+  }
+  return { direct, nested }
+}
+
+/**
+ * 格式化未读回复徽标（无未读时返回空字符串）。
+ */
+export function formatUnreadRepliesBadge(
+  unreadCount: number,
+  breakdown?: UnreadDepthBreakdown,
+): string {
+  if (unreadCount <= 0) return ''
+  if (breakdown && breakdown.nested > 0) {
+    return `未读 ${unreadCount}（含 ${breakdown.nested} 楼中楼）`
+  }
+  return `未读 ${unreadCount}`
+}
+
+/**
+ * 计算楼中楼最大深度与深层（depth >= 2）回复数量。
+ */
+export function computeThreadDepthSpan(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadDepthSpan {
+  if (flattened.length === 0) {
+    return { maxDepth: 0, deepBranchCount: 0 }
+  }
+  let maxDepth = 0
+  let deepBranchCount = 0
+  for (const item of flattened) {
+    if (item.depth > maxDepth) maxDepth = item.depth
+    if (item.depth >= 2) deepBranchCount += 1
+  }
+  return { maxDepth, deepBranchCount }
+}
+
+
 
 
 

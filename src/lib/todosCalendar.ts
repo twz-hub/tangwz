@@ -1665,6 +1665,58 @@ export function computeMonthDensitySummary(
   }
 }
 
+export interface CalendarMonthPeakDaySummary {
+  peakDateKey: string | null
+  peakTotalCount: number
+  peakPendingCount: number
+  peakDoneCount: number
+  multiItemDays: number
+  singleItemDays: number
+}
+
+/**
+ * 十六期新增：统计当月峰值日（事项最多的一天）及单/多事项天数分布。
+ */
+export function computeMonthPeakDaySummary(
+  monthModel: CalendarMonthModel,
+): CalendarMonthPeakDaySummary {
+  let peakDateKey: string | null = null
+  let peakTotalCount = 0
+  let peakPendingCount = 0
+  let peakDoneCount = 0
+  let multiItemDays = 0
+  let singleItemDays = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    const total = cell.pendingCount + cell.doneCount
+    if (total === 1) {
+      singleItemDays += 1
+    } else if (total >= 2) {
+      multiItemDays += 1
+    }
+
+    if (
+      total > peakTotalCount ||
+      (total > 0 && total === peakTotalCount && cell.pendingCount > peakPendingCount)
+    ) {
+      peakDateKey = cell.dateKey
+      peakTotalCount = total
+      peakPendingCount = cell.pendingCount
+      peakDoneCount = cell.doneCount
+    }
+  }
+
+  return {
+    peakDateKey,
+    peakTotalCount,
+    peakPendingCount,
+    peakDoneCount,
+    multiItemDays,
+    singleItemDays,
+  }
+}
+
 
 
 

@@ -10,12 +10,14 @@ import {
   buildTravelPhotoComparison,
   buildTravelAlbumHighlights,
   buildTravelCityPassports,
+  buildTravelCouplePhotoBalance,
   buildTravelMemoryFlashbacks,
   buildTravelPhotoExportManifest,
   buildTravelPhotoMilestones,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
   buildTravelPhotoStorySequence,
+  buildTravelSeasonSummary,
   buildTravelSlideshowDeck,
   buildTravelPhotoActivityCalendar,
   clusterTravelPhotosByProximity,
@@ -497,6 +499,11 @@ const achievedMilestoneCount = computed(() =>
   photoMilestones.value.filter((m) => m.achieved).length,
 )
 const onThisDayPhotos = computed(() => findOnThisDayTravelPhotos(allWallPhotos.value))
+const seasonSummary = computed(() => buildTravelSeasonSummary(allWallPhotos.value))
+const activeSeasonCount = computed(() =>
+  seasonSummary.value.filter((s) => s.count > 0).length,
+)
+const couplePhotoBalance = computed(() => buildTravelCouplePhotoBalance(allWallPhotos.value))
 
 function toggleUncaptionedFilter(): void {
   onlyUncaptioned.value = !onlyUncaptioned.value
@@ -819,6 +826,12 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="onThisDayPhotos.length > 0">
           · 那年今日 {{ onThisDayPhotos.length }} 张
+        </template>
+        <template v-if="activeSeasonCount > 0">
+          · 四季 {{ activeSeasonCount }}/4
+        </template>
+        <template v-if="couplePhotoBalance.total > 0">
+          · 双人 {{ couplePhotoBalance.tangwz }}:{{ couplePhotoBalance.lixq }}
         </template>
         <template v-if="smartCoverPhoto">
           · 封面 {{ smartCoverPhoto.city }}

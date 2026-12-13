@@ -2178,3 +2178,82 @@ export function findOnThisDayTravelPhotos(
     .slice()
     .sort((a, b) => b.visitedOn.localeCompare(a.visitedOn))
 }
+
+export interface TravelSeasonSummaryItem {
+  season: TravelSeasonKey
+  label: string
+  count: number
+  cityCount: number
+}
+
+const SEASON_META: Array<{ season: TravelSeasonKey; label: string }> = [
+  { season: 'spring', label: '春' },
+  { season: 'summer', label: '夏' },
+  { season: 'autumn', label: '秋' },
+  { season: 'winter', label: '冬' },
+]
+
+export function buildTravelSeasonSummary(
+  items: readonly TravelWallPhotoItem[],
+): TravelSeasonSummaryItem[] {
+  const counts = new Map<TravelSeasonKey, number>()
+  const cities = new Map<TravelSeasonKey, Set<string>>()
+
+  for (const meta of SEASON_META) {
+    counts.set(meta.season, 0)
+    cities.set(meta.season, new Set<string>())
+  }
+
+  for (const item of items) {
+    const key = item.season
+    if (!counts.has(key)) continue
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    if (item.city) {
+      cities.get(key)?.add(item.city)
+    }
+  }
+
+  return SEASON_META.map((meta) => ({
+    season: meta.season,
+    label: meta.label,
+    count: counts.get(meta.season) ?? 0,
+    cityCount: cities.get(meta.season)?.size ?? 0,
+  }))
+}
+
+export interface TravelCouplePhotoBalance {
+  tangwz: number
+  lixq: number
+  other: number
+  total: number
+  leader: 'tangwz' | 'lixq' | 'tie' | 'none'
+}
+
+export function buildTravelCouplePhotoBalance(
+  items: readonly TravelWallPhotoItem[],
+): TravelCouplePhotoBalance {
+  let tangwz = 0
+  let lixq = 0
+  let other = 0
+
+  for (const item of items) {
+    const author = (item.author || '').trim().toLowerCase()
+    if (author === 'tangwz') {
+      tangwz += 1
+    } else if (author === 'lixq') {
+      lixq += 1
+    } else {
+      other += 1
+    }
+  }
+
+  const total = items.length
+  let leader: TravelCouplePhotoBalance['leader'] = 'none'
+  if (tangwz > 0 || lixq > 0) {
+    if (tangwz > lixq) leader = 'tangwz'
+    else if (lixq > tangwz) leader = 'lixq'
+    else leader = 'tie'
+  }
+
+  return { tangwz, lixq, other, total, leader }
+}

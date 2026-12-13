@@ -13,6 +13,7 @@ import {
   computeHeatmapIntensity,
   computeMonthCarryOverForecast,
   computeMonthDensitySummary,
+  computeMonthPeakDaySummary,
   computeMonthPriorityBreakdown,
   computeMonthPriorityAndWeekendSplit,
   computeMonthlyWorkloadBalance,
@@ -178,6 +179,10 @@ const monthCompletionPct = computed(() => {
 
 const monthDensitySummary = computed(() =>
   computeMonthDensitySummary(monthModel.value),
+)
+
+const monthPeakDaySummary = computed(() =>
+  computeMonthPeakDaySummary(monthModel.value),
 )
 
 const monthDensityLabel = computed(() => {
@@ -560,6 +565,12 @@ function priorityLabel(p: TodoPriority): string {
       </span>
       <span class="cal-stat-chip glass-chip">
         月度密度 <b>{{ monthDensityLabel }}</b> ({{ monthDensitySummary.activeDays }}/{{ monthDensitySummary.totalDaysInMonth }}天)
+      </span>
+      <span
+        v-if="monthPeakDaySummary.peakDateKey"
+        class="cal-stat-chip glass-chip"
+      >
+        峰值日 <b>{{ monthPeakDaySummary.peakDateKey.slice(5) }}</b> ({{ monthPeakDaySummary.peakTotalCount }}项)
       </span>
       <button
         v-if="overdueTodosInMonth.length > 0"

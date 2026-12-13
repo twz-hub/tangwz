@@ -1292,6 +1292,70 @@ export function buildHubFreshnessSummary(
   }
 }
 
+export function filterHubCardsByTone(
+  cards: readonly HubDataMetricCard[],
+  tone: HubDataMetricCard['tone'] | 'all' = 'all',
+): HubDataMetricCard[] {
+  if (tone === 'all') {
+    return [...cards]
+  }
+  return cards.filter((card) => card.tone === tone)
+}
+
+export interface HubSparklineTrendSummary {
+  pointCount: number
+  min: number
+  max: number
+  latest: number
+  direction: HubCardTrendDirection
+  summaryLabel: string
+}
+
+export function buildHubSparklineTrendSummary(
+  sparkline: readonly number[],
+  unit = '',
+): HubSparklineTrendSummary {
+  const points = sparkline.filter((n) => Number.isFinite(n))
+  if (points.length === 0) {
+    return {
+      pointCount: 0,
+      min: 0,
+      max: 0,
+      latest: 0,
+      direction: 'flat',
+      summaryLabel: '暂无趋势',
+    }
+  }
+
+  let min = points[0]
+  let max = points[0]
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i] < min) min = points[i]
+    if (points[i] > max) max = points[i]
+  }
+
+  const first = points[0]
+  const latest = points[points.length - 1]
+  const direction: HubCardTrendDirection =
+    points.length < 2
+      ? 'flat'
+      : latest > first
+        ? 'up'
+        : latest < first
+          ? 'down'
+          : 'flat'
+
+  return {
+    pointCount: points.length,
+    min,
+    max,
+    latest,
+    direction,
+    summaryLabel: `最新 ${latest}${unit} · 区间 ${min}-${max}${unit}`,
+  }
+}
+
+
 
 
 
