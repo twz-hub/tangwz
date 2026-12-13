@@ -97,6 +97,29 @@ function mountLibrary(initial = undefined) {
 }
 const fixtureArticle = (slug, now) => ({ slug, title: `副本 ${slug}`, content_md: `# 正文 ${slug}`, author: 'Tangwz', created_at: now })
 
+test('reader labels and HTML use the same freshly read snapshot after an external update', async () => {
+  const h = mountLibrary()
+  try {
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('saved', h.now), h.now)
+    h.click('刷新本机列表'); await vue.nextTick()
+    assert.match(h.text(), /副本 saved/)
+    const title = '新版 <标题> & 正文'
+    offline.saveBlogOfflineArticle(h.storage, h.origin, {
+      ...fixtureArticle('saved', h.now), title, content_md: '更新后的正文',
+    }, h.now)
+    const reads = h.storageCalls.filter(call => call === 'getItem').length
+    await h.click('阅读副本'); await vue.nextTick()
+    const frame = h.nodes('iframe')[0]
+    assert.equal(frame.props.title, `本机文章副本：${title}`)
+    assert.ok(h.nodes('section').some(node => node.props['aria-label'] === `正在阅读本机副本：${title}`))
+    assert.match(frame.props.srcdoc, /新版 &lt;标题&gt; &amp; 正文/)
+    assert.match(frame.props.srcdoc, /更新后的正文/)
+    assert.equal(h.storageCalls.filter(call => call === 'getItem').length - reads, 1,
+      'the accessible title and HTML must share one validated storage read')
+    assert.equal(frame.props.sandbox, '')
+  } finally { h.stop() }
+})
+
 test('explicit cleanup re-reads storage, removes expired copies only, updates inventory and restores focus', async () => {
   const h = mountLibrary()
   try {

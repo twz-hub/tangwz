@@ -39,7 +39,7 @@ function isAuthor(value: unknown): value is HomeActivityItem['author'] {
 
 function isTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)
-    && value > 0 && Number.isFinite(new Date(value).getTime())
+    && value >= 0 && Number.isFinite(new Date(value).getTime())
 }
 
 function cleanText(value: unknown, limit: number): string | null {

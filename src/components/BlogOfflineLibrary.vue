@@ -83,7 +83,7 @@ async function open(slug: string, event: Event): Promise<void> {
     const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
     readerTrigger = event.currentTarget as HTMLButtonElement
     reader.value = result
-    readerTitle.value = entries.value.find(entry => entry.slug === slug)?.title ?? '离线文章'
+    readerTitle.value = result.title
     notice.value = ''
     await nextTick()
     if (!disposed && reader.value) closeReaderButton.value?.focus()

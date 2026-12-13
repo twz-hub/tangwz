@@ -38,7 +38,7 @@ test('derives exact series groups from a bounded loaded window and preserves cur
   ])
 
   assert.deepEqual(plain(groups.map(({ tag, label }) => [tag, label])), [
-    ['系列：Road', 'Road'], ['系列:Road', 'Road'], ['系列:Other', 'Other'],
+    ['系列：Road', 'Road（全角冒号）'], ['系列:Road', 'Road（半角冒号）'], ['系列:Other', 'Other'],
   ])
   assert.deepEqual(plain(groups[0].posts.map(item => [item.slug, item.isCurrent])), [['current', true], ['older', false]])
   assert.deepEqual(plain(groups[1].posts.map(item => [item.slug, item.isCurrent])), [['newer', false], ['current', true]])

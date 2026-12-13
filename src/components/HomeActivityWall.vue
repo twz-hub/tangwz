@@ -17,7 +17,7 @@ const order = ref<'newest' | 'oldest'>('newest')
 const month = ref('all')
 const query = ref('')
 const postsReceiptDate = computed(() => {
-  if (props.postsReadAt === undefined) return null
+  if (props.postsStatus === 'loading' || props.postsStatus === 'error' || props.postsReadAt === undefined) return null
   const date = new Date(props.postsReadAt)
   return Number.isFinite(date.getTime()) ? date : null
 })

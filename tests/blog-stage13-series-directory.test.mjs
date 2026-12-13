@@ -79,6 +79,12 @@ test('empty current titles fall back to the slug without inventing a route', t =
   assert.equal(h.all('a').some(link => link.props.to?.params?.slug === 'current-slug'), false)
 })
 
+test('series picker distinguishes otherwise identical names that use different colon spellings', t => {
+  const h = mount(t, { tags: '系列:alpha, 系列：alpha', posts: [] })
+  const options = h.all('option').map(h.text)
+  assert.deepEqual(options, ['alpha（半角冒号） · 已加载 1 项', 'alpha（全角冒号） · 已加载 1 项'])
+})
+
 test('series picker counts only each exact loaded directory including the current article once', async t => {
   const h = mount(t, { tags: '系列:alpha,系列：alpha,系列:beta', posts: [
     { slug: 'current', title: 'Stale current', tags: '系列:alpha', created_at: 1000 },
@@ -89,8 +95,8 @@ test('series picker counts only each exact loaded directory including the curren
     { slug: 'unrelated', title: 'Not in a series', tags: 'alpha', created_at: 6000 },
   ] })
   assert.deepEqual(h.all('option').map(item => [item.props.value, h.text(item)]), [
-    ['系列:alpha', 'alpha · 已加载 2 项'],
-    ['系列：alpha', 'alpha · 已加载 2 项'],
+    ['系列:alpha', 'alpha（半角冒号） · 已加载 2 项'],
+    ['系列：alpha', 'alpha（全角冒号） · 已加载 2 项'],
     ['系列:beta', 'beta · 已加载 3 项'],
   ])
   const select = h.all('select')[0]

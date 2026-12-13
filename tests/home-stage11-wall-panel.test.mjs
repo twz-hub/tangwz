@@ -112,12 +112,21 @@ test('real Vue panel renders bounded semantic cards, safe public destinations an
   } finally { h.unmount() }
 })
 
-test('article receipt time renders when its valid Unix timestamp is zero', () => {
-  const h = mount({ postsReadAt: 0 })
+test('article receipt time renders valid Unix epoch zero only after a successful article read', async () => {
+  const h = mount({ postsReadAt: 0, postsStatus: 'loading' })
   try {
-    const receipt = h.nodes().find(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z')
-    assert.ok(receipt, 'the Unix epoch is a valid receipt time, not an absent value')
-    assert.match(text(receipt.parent), /文章摘要接收于/)
+    const receipt = () => h.nodes().find(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z' && text(item.parent).includes('文章摘要接收于'))
+    assert.equal(receipt() === undefined, true, 'a pending request must not display the zero-value sentinel')
+    await h.update({ postsStatus: 'ready' })
+    assert.ok(receipt(), 'epoch zero is a valid receipt time, not an absent value')
+    await h.update({ posts: [post('epoch', 'tangwz', 0)], postsStatus: 'ready' })
+    assert.ok(h.nodes().some(item => item.tag === 'time' && item.props.datetime === '1970-01-01T00:00:00.000Z' && text(item.parent).includes('发布于')),
+      'the zero-timestamp post remains renderable alongside the receipt timestamp')
+    assert.equal(h.cards().length, 2)
+    await h.update({ postsStatus: 'error' })
+    assert.equal(receipt() === undefined, true, 'failed reads must not retain receipt claims')
+    await h.update({ postsStatus: 'empty' })
+    assert.ok(receipt(), 'a successful empty response can have a valid receipt time')
   } finally { h.unmount() }
 })
 

@@ -99,11 +99,11 @@ export function saveBlogOfflineArticle(storage: StoragePort, origin: string, art
 }
 /** Storage is untrusted: do not persist or execute stored HTML. Rebuild from a validated
  * text snapshot with today's fixed CSP, escaped metadata, disabled HTML, links and images. */
-export function retrieveBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): BlogOfflinePackage {
+export function retrieveBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): BlogOfflinePackage & { title: string } {
   const entry = read(storage, origin, now).data.entries.find(e => e.article.slug === slug)
   if (!entry) return fail('missing')
   if (entry.expiresAt <= now) return fail('expired')
-  return createBlogOfflinePackage(snapshot(entry.article), origin)
+  return { ...createBlogOfflinePackage(snapshot(entry.article), origin), title: entry.article.title }
 }
 export function removeBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): void {
   const { data } = read(storage, origin, now)

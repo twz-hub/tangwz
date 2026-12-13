@@ -665,6 +665,38 @@ test('Escape closes the subscription session while other keys leave its pending 
   }
 })
 
+test('Escape used to cancel IME composition does not dismiss the subscription panel', async t => {
+  for (const composition of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    const h = mount(t, { open: true })
+    await h.choose('atom')
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const [panel] = h.all('section')
+    const [field] = h.all('textarea')
+    await h.fire(field, 'onFocus')
+    let prevented = 0, stopped = 0
+    const event = {
+      key: 'Escape', ...composition,
+      preventDefault() { prevented++ }, stopPropagation() { stopped++ },
+    }
+    panel.props.onKeydown(event)
+    await vue.nextTick()
+    assert.equal(h.calls.close, 0, 'IME cancellation must not close the session')
+    assert.equal(h.all('section')[0], panel)
+    assert.equal(h.all('textarea')[0], field, 'expanded manual fallback remains available')
+    assert.equal(h.all('select')[0].value, 'atom')
+    assert.equal(h.focused, field)
+    assert.equal(prevented + stopped, 0, 'composition Escape retains its native behavior')
+    assert.equal(h.calls.save.length + h.calls.copies.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+    panel.props.onKeydown({ ...event, isComposing: false, keyCode: 27 })
+    await vue.nextTick()
+    assert.equal(h.calls.close, 1, 'ordinary Escape still dismisses the panel')
+    assert.equal(h.all('section').length, 0)
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1)
+  }
+})
+
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
   assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)
