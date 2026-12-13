@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十一块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十三期：移除与陪伴状态 live region 重复的暂停说明；已有阶段、条件和本次体验摘要不变。
+- [x] 天气二十一期：应用按钮通过唯一动态 `aria-describedby` 关联当前有效预演的确认条件；预演清理时关联随内容一起消失。
+- [x] 装饰二十一期：采用按钮仅在有效布局预演时关联本预演状态说明；请求发出并清除预演后移除关联。
+- [x] 聚焦及相邻回归 119/119，失败/取消/跳过/todo 均为 0，日志 `output/nest-fiftyfirst-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（4.92s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原性能预算通过。日志/退出码 `output/nest-fiftyfirst-performance/check.log`、`check.exit`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- 最终预算 `2026-12-13T11:57:53.926Z`：首包 gzip JS/CSS 67,201/9,041 B，Nest 静态闭包 325,638/19,823 B（上限 375,000/20,000 B），Nest/Three 单包 51,102/155,078 B。与先前基线不作精确差值归因；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未改 CSS、规范模型、父级 setter、可信操作或真实完成规则、进度、存储、网络、场景资源、路由与预算。Ego 不可用；DOM/Node 断言不代表真实屏幕阅读器、浏览器、IME 或设备验收。未部署或操作生产，保护 TODO 与错误迁移不动。
+
 ### 第五十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 互动二十三期：取消选择按钮点明被取消的互动，并使请求路径文字与真实“请求：”按钮一致；可信点击、请求与真实场景回执边界不变。
 - [x] 节日二十一期：取消预览按钮显示当前临时主题；选择、取消或状态清理后不留旧目标，应用仍须既有可信确认。

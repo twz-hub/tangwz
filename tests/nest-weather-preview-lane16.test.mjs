@@ -627,7 +627,10 @@ function assertApplicationSummary(component, selected, proposed) {
   assert.ok(confirmation, 'only an actual text preview exposes the confirmation boundary summary')
   const satisfied = model.conditions.filter(condition => condition.satisfied).length
   const label = selected === proposed ? `已是「${model.current.label}」，无需切换` : `确认应用插画「${model.proposed.label}」`
-  assert.equal(component.find('data-weather-apply').text, label)
+  const applyButton = component.find('data-weather-apply')
+  assert.equal(applyButton.text, label)
+  assert.equal(confirmation.props.id, `${component.find('data-weather-preview').props['aria-labelledby'].replace(/-weather-heading$/, '')}-confirmation`)
+  assert.equal(applyButton.props['aria-describedby'], confirmation.props.id, 'the confirmation action directly references the current preview conditions')
   assert.equal(component.text(confirmation), model.canApply
     ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“${label}”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
     : `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；当前不可确认，需先重新建立有效且与当前不同的文字预演。此摘要不代表场景已接受、已确认或已应用。`)

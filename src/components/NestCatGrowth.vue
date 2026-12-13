@@ -75,7 +75,6 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
         </details>
       </li>
     </ol>
-    <p v-if="!active">场景暂不可互动，已有体验仍在；恢复后可以继续。</p>
     <p class="growth-privacy">仅本次页面访问保留，不写入浏览器存储、不上传、不同步；刷新或离页后重置。房间装饰和既有猫咪记录仍按原来的方式保存。</p>
   </section>
 </template>

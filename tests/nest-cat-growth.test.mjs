@@ -510,7 +510,8 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
   assert.match(previewHtml, /不要求赢游戏/)
   assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
-  assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.match(previewHtml, /本次陪伴：慢慢认识 · 场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.equal((previewHtml.match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1, 'paused guidance is announced only once')
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
@@ -1249,6 +1250,7 @@ test('live companionship status reflects out-of-order care without counting play
     visit.recordMemoryWin('memory')
     const paused = ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。'
     assert.equal(render(visit.getState(), false), partial + paused)
+    assert.equal((render(visit.getState(), false).match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1)
     assert.equal(render(visit.getState()), partial)
     assert.deepEqual(unlocked(visit.getState()), [])
     accept(completed('cat', 4))
