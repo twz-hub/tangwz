@@ -76,6 +76,32 @@ test('copies the selected, same-origin OPML only after explicit preview and repo
   assert.equal(h.calls.urls.length, 0)
 })
 
+test('a late OPML copy failure guides users back to the collapsed preview and allows an explicit retry', async t => {
+  clipboardBusy = false
+  const pending = Promise.withResolvers()
+  const h = mount(t, { clipboard: () => h.calls.writes.length === 1 ? pending.promise : Promise.resolve() })
+  const status = () => h.all('p').filter(node => node.props.role === 'status').map(h.text).join('\n')
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const xml = h.all('textarea')[0].value
+  await h.fire(h.button('复制 OPML 文本'))
+  await h.fire(h.button('收起 OPML 文本'))
+  pending.reject(new Error('denied'))
+  await pending.promise.catch(() => {})
+  await vue.nextTick()
+  assert.equal(h.all('textarea').length, 0)
+  assert.match(status(), /自动复制 OPML 未成功.*展开.*手动复制.*重试/)
+  assert.equal(h.button('重试复制 OPML 文本'), undefined)
+
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.match(status(), /自动复制 OPML 未成功.*点选.*手动复制/)
+  assert.deepEqual(h.calls.writes, [xml], 'reopening never writes to the clipboard')
+  await h.fire(h.button('重试复制 OPML 文本'))
+  assert.deepEqual(h.calls.writes, [xml, xml])
+  assert.match(status(), /OPML 文本已复制/)
+  assert.doesNotMatch(status(), /自动复制 OPML 未成功/)
+  assert.equal(h.calls.urls.length, 0)
+})
+
 test('clipboard failure leaves the labelled manual fallback and retry available without stealing focus', async t => {
   clipboardBusy = false
   const h = mount(t, { clipboard: () => Promise.reject(new Error('denied')) })

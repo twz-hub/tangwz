@@ -8,10 +8,12 @@ const ARTICLE_LIMIT = 1_500_000
 const MAX_DATE = 8_640_000_000_000_000
 
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-interface SavedArticle { article: BlogOfflineArticle; savedAt: number; expiresAt: number }
+// Older v1 snapshots have no revision. New saves can share a timestamp across tabs.
+interface SavedArticle { article: BlogOfflineArticle; savedAt: number; expiresAt: number; revision?: number }
 interface Envelope { version: 1; origin: string; entries: SavedArticle[] }
 export interface BlogOfflineEntry {
   slug: string; title: string; author: string; createdAt: number; savedAt: number; expiresAt: number; expired: boolean
+  revision?: number
 }
 export interface BlogOfflineInventory { entries: BlogOfflineEntry[]; estimatedBytes: number }
 export type BlogOfflineStorageCode = 'unavailable' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
@@ -55,6 +57,7 @@ function read(storage: StoragePort, origin: string, now: number): { data: Envelo
     const slugs = new Set<string>()
     for (const entry of data.entries) {
       if (!entry || !isArticle(entry.article) || !Number.isSafeInteger(entry.savedAt) || entry.savedAt < 0 ||
+        (entry.revision !== undefined && !Number.isSafeInteger(entry.revision)) ||
         entry.savedAt > now || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt > MAX_DATE ||
         entry.expiresAt !== entry.savedAt + BLOG_OFFLINE_STORAGE_TTL || slugs.has(entry.article.slug)) return fail('corrupt')
       slugs.add(entry.article.slug)
@@ -65,7 +68,7 @@ function read(storage: StoragePort, origin: string, now: number): { data: Envelo
 function inventory(data: Envelope, bytes: number, now: number): BlogOfflineInventory {
   return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
     author: e.article.author, createdAt: e.article.created_at, savedAt: e.savedAt, expiresAt: e.expiresAt,
-    expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+    revision: e.revision, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
 }
 export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
   const { data, bytes } = read(storage, origin, now)
@@ -91,7 +94,8 @@ export function saveBlogOfflineArticle(storage: StoragePort, origin: string, art
   try { createBlogOfflinePackage(article, origin) } catch { return fail('invalid') }
   const { data } = read(storage, origin, now)
   const entries = data.entries.filter(e => e.expiresAt > now && e.article.slug !== article.slug)
-  entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL })
+  const revision = crypto.getRandomValues(new Uint32Array(1))[0]
+  entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL, revision })
   const next: Envelope = { version: 1, origin, entries }
   const raw = JSON.stringify(next)
   if (entries.length > BLOG_OFFLINE_STORAGE_COUNT || raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
@@ -106,10 +110,20 @@ export function retrieveBlogOfflineArticle(storage: StoragePort, origin: string,
   if (entry.expiresAt <= now) return fail('expired')
   return { ...createBlogOfflinePackage(snapshot(entry.article), origin), title: entry.article.title }
 }
-export function removeBlogOfflineArticle(storage: StoragePort, origin: string, slug: string, now = Date.now()): void {
-  const { data } = read(storage, origin, now)
-  data.entries = data.entries.filter(e => e.article.slug !== slug)
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(data)) } catch { fail('unavailable') }
+export function removeBlogOfflineArticle(
+  storage: StoragePort, origin: string, target: string | BlogOfflineEntry, now = Date.now(),
+): BlogOfflineInventory & { status: 'missing' | 'updated' | 'removed' } {
+  const { data, bytes } = read(storage, origin, now)
+  const slug = typeof target === 'string' ? target : target.slug
+  const entry = data.entries.find(e => e.article.slug === slug)
+  // The storage event for another tab's update may still be queued.
+  if (!entry || (typeof target !== 'string' && (entry.savedAt !== target.savedAt || entry.revision !== target.revision))) {
+    return { ...inventory(data, bytes, now), status: entry ? 'updated' : 'missing' }
+  }
+  data.entries = data.entries.filter(e => e !== entry)
+  const raw = JSON.stringify(data)
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  return { ...inventory(data, raw.length * 2, now), status: 'removed' }
 }
 export function clearBlogOfflineArticles(storage: StoragePort): void {
   // Works even if the envelope is corrupt. Never clear unrelated same-origin storage.

@@ -112,15 +112,18 @@ function download(slug: string): void {
     notice.value = '已向浏览器发起副本下载；保存结果请查看下载列表。'
   } catch (error) { revoke(); failure(error) } finally { link?.remove() }
 }
-async function remove(slug: string): Promise<void> {
+async function remove(entry: BlogOfflineEntry): Promise<void> {
   if (disposed) return
   confirmation.value = false
   try {
-    removeBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    const result = removeBlogOfflineArticle(window.localStorage, window.location.origin, entry)
+    entries.value = result.entries
+    estimatedBytes.value = result.estimatedBytes
+    loaded.value = true
     reader.value = null
     revoke()
-    refresh()
-    if (loaded.value) notice.value = '已移除本机副本。'
+    notice.value = result.status === 'updated' ? '该副本已更新，已保留新版。请核对刷新后的列表。'
+      : result.status === 'missing' ? '该副本已不存在，本机列表已刷新。' : '已移除本机副本。'
     await nextTick()
     if (!disposed) refreshButton.value?.focus()
   } catch (error) { failure(error) }
@@ -213,7 +216,7 @@ onBeforeUnmount(() => {
         <div class="library-actions">
           <button type="button" :disabled="entry.expired" :aria-label="`阅读本机副本：${entry.title}`" @click="open(entry.slug, $event)">阅读副本</button>
           <button type="button" :disabled="entry.expired" :aria-label="`下载本机副本：${entry.title}`" @click="download(entry.slug)">下载副本 HTML</button>
-          <button type="button" :aria-label="`移除本机副本：${entry.title}`" @click="remove(entry.slug)">移除副本</button>
+          <button type="button" :aria-label="`移除本机副本：${entry.title}`" @click="remove(entry)">移除副本</button>
         </div>
       </li>
     </ul>

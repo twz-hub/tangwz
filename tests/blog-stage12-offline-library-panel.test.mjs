@@ -55,7 +55,7 @@ function mountLibrary(initial = undefined) {
     removeItem(key) { storageCalls.push('removeItem'); return values.delete(key) },
   }
   const helpers = { ...offline }
-  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
+  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
   const module = { exports: {} }
@@ -117,6 +117,54 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
     assert.equal(h.storageCalls.filter(call => call === 'getItem').length - reads, 1,
       'the accessible title and HTML must share one validated storage read')
     assert.equal(frame.props.sandbox, '')
+  } finally { h.stop() }
+})
+
+test('removing from a stale list preserves a renewed copy and lets the reader review it first', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.clock = h.now + 1
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('current', h.now), h.now + 1)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /副本已更新/)
+    assert.match(h.text(), /副本 current/)
+    assert.ok(h.button('移除副本'))
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem', 'setItem'])
+    assert.match(h.text(), /已移除本机副本/)
+    assert.equal(h.button('移除副本'), undefined)
+  } finally { h.stop() }
+})
+
+test('a same-millisecond replacement with only a body change survives stale removal', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.saveBlogOfflineArticle(h.storage, h.origin, {
+      slug: 'current', title: '当前文章', author: 'author', created_at: h.now, content_md: '# 新正文',
+    }, h.now)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /副本已更新/)
+    assert.match(offline.retrieveBlogOfflineArticle(h.storage, h.origin, 'current', h.now).html, /新正文/)
+  } finally { h.stop() }
+})
+
+test('a copy removed in another tab stays absent without recreating the library key', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.clearBlogOfflineArticles(h.storage)
+    h.storageCalls.length = 0
+    await h.click('移除副本')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /已不存在/)
+    assert.match(h.text(), /本机阅读库为空/)
   } finally { h.stop() }
 })
 

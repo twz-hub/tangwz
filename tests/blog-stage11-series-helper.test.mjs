@@ -85,6 +85,22 @@ test('caps summaries, title, tags, and group count without mutating inputs', () 
   assert.deepEqual(rows, beforeRows)
 })
 
+test('series titles keep complete Unicode characters and preserve word boundaries within the title limit', () => {
+  const [group] = deriveBlogSeries(current('now', 'a'.repeat(199) + '🌙', '系列:文字', 2), [
+    summary('other', '晚霞\r\n落日\t🌙\ud800', '系列:文字', 1),
+    summary('exact', 'b'.repeat(198) + '🌙', '系列:文字', 3),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['b'.repeat(198) + '🌙', 'a'.repeat(199), '晚霞 落日 🌙'])
+})
+
+test('series links omit unencodable slugs and tags while retaining valid supplementary characters', () => {
+  const [group] = deriveBlogSeries(current('🌙', 'now', '系列:夜,系列:坏\ud800', 2), [
+    summary('bad\udfff', 'invalid', '系列:夜', 3), summary('星🌟', 'valid', '系列:夜', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.slug)), ['🌙', '星🌟'])
+  assert.equal(deriveBlogSeries(current('now', 'title', '系列:坏\ud800', 1), []).length, 0)
+})
+
 test('handles missing current summary membership and rejects malformed/oversized inputs safely', () => {
   const groups = deriveBlogSeries(current('current', 'Current', '系列:Present,系列:bad\u0001tag', 10), [
     summary('x'.repeat(201), 'Invalid slug', '系列:Present', 20),

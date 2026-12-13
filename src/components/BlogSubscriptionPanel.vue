@@ -35,6 +35,13 @@ const opmlPreview = computed(() => {
   try { return createBlogSubscriptionOpml(pageUrl.value, format.value) ?? '' }
   catch { return '' }
 })
+const canRetryOpmlCopy = computed(() => copyOpmlFailed.value && !!opmlPreview.value)
+const copyNotice = computed(() => {
+  if (notice.value || !copyOpmlFailed.value) return notice.value
+  if (!opmlOpen.value) return '自动复制 OPML 未成功，请展开 OPML 文本后手动复制或重试。'
+  if (!opmlPreview.value) return '自动复制 OPML 未成功，文本暂时无法生成，请收起后重新展开。'
+  return '自动复制 OPML 未成功，请点选上方只读文本手动复制，或重试。'
+})
 let disposed = false
 let generation = 0
 let objectUrl: string | null = null
@@ -199,7 +206,7 @@ async function copyOpml(): Promise<void> {
   } catch {
     if (current(epoch)) {
       copyOpmlFailed.value = true
-      notice.value = '自动复制 OPML 未成功，请点选下方只读文本手动复制，或重试。'
+      notice.value = '' // Derive recovery instructions from the current preview state.
     }
   } finally {
     releaseBlogSubscriptionClipboard()
@@ -286,11 +293,11 @@ onBeforeUnmount(() => { disposed = true; reset() })
       </div>
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
-    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
+    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ copyNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
-    <div v-if="copyFailed || (copyOpmlFailed && opmlOpen) || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
+    <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
-      <button v-if="copyOpmlFailed && opmlOpen" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
+      <button v-if="canRetryOpmlCopy" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
       <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
     </div>
   </section>

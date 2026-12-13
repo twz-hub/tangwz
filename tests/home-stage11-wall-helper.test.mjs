@@ -64,6 +64,18 @@ test('retains a published post with an empty summary and displays a truthful fal
   assert.equal(items[0].text, '本文暂无摘要。')
 })
 
+test('search ignores generated placeholders but matches identical author text and real titles', () => {
+  const items = buildHomeActivityWall([
+    post('empty', 10, { title: '日记', summary: ' ' }),
+    post('real', 20, { summary: '本文暂无摘要。' }),
+  ], [moment(1, 30, { content: '' }), moment(2, 40, { content: '这条公开动态没有文字；首页不展示照片。' })])
+  const matches = query => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }), item => item.key)
+  assert.deepEqual(matches('暂无摘要'), ['post:real'])
+  assert.deepEqual(matches('照片'), ['moment:2'])
+  assert.deepEqual(matches('日记'), ['post:empty'])
+  assert.equal(matches('').length, 4)
+})
+
 test('accepts the full API slug limit on the home activity wall', () => {
   const slug = 'a'.repeat(200)
   const items = buildHomeActivityWall([post(slug, 60)], [])
