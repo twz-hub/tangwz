@@ -1226,3 +1226,265 @@ export function evaluateFootprintBadgeProgress(
     }
   })
 }
+
+export interface QuarterlyFootprintDensity {
+  quarter: string
+  year: string
+  q: 1 | 2 | 3 | 4
+  tripCount: number
+  placeCount: number
+  cityCount: number
+  photoCount: number
+  totalDays: number
+  totalEvents: number
+}
+
+export interface FootprintQuarterlyDensitySummary {
+  quarters: QuarterlyFootprintDensity[]
+  peakQuarter: string | null
+  totalQuarters: number
+}
+
+export function computeFootprintDensityByQuarter(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): FootprintQuarterlyDensitySummary {
+  const yearFilter = options?.year?.trim() ? options.year.trim() : 'all'
+  const authorFilter: FootprintAuthorFilter = options?.author ?? 'all'
+
+  const filteredTrips = trips.filter((t) => {
+    if (authorFilter !== 'all' && t.author !== authorFilter) return false
+    if (yearFilter !== 'all' && extractYearPrefix(t.start_date) !== yearFilter) return false
+    return true
+  })
+  const filteredPlaces = places.filter((p) => {
+    if (authorFilter !== 'all' && p.author !== authorFilter) return false
+    if (yearFilter !== 'all' && extractYearPrefix(p.visited_on) !== yearFilter) return false
+    return true
+  })
+
+  const bucketMap = new Map<
+    string,
+    {
+      year: string
+      q: 1 | 2 | 3 | 4
+      tripCount: number
+      placeCount: number
+      cities: Set<string>
+      photoCount: number
+      totalDays: number
+    }
+  >()
+
+  const ensureBucket = (yearNum: number, monthNum: number) => {
+    const q = (Math.floor((monthNum - 1) / 3) + 1) as 1 | 2 | 3 | 4
+    const year = String(yearNum)
+    const key = `${year}-Q${q}`
+    let bucket = bucketMap.get(key)
+    if (!bucket) {
+      bucket = {
+        year,
+        q,
+        tripCount: 0,
+        placeCount: 0,
+        cities: new Set<string>(),
+        photoCount: 0,
+        totalDays: 0,
+      }
+      bucketMap.set(key, bucket)
+    }
+    return bucket
+  }
+
+  for (const trip of filteredTrips) {
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (!parsed) continue
+    const bucket = ensureBucket(parsed.year, parsed.month)
+    bucket.tripCount += 1
+    bucket.totalDays += computeTripDurationDays(trip.start_date, trip.end_date)
+    const city = (trip.destination || '').trim()
+    if (city) bucket.cities.add(city)
+  }
+
+  for (const place of filteredPlaces) {
+    const parsed = parseIsoDateUtc(place.visited_on)
+    if (!parsed) continue
+    const bucket = ensureBucket(parsed.year, parsed.month)
+    bucket.placeCount += 1
+    const photos = typeof place.photo_count === 'number' && place.photo_count > 0 ? place.photo_count : 0
+    bucket.photoCount += photos
+    const city = (place.city || '').trim()
+    if (city) bucket.cities.add(city)
+  }
+
+  const quarters: QuarterlyFootprintDensity[] = [...bucketMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([quarter, b]) => ({
+      quarter,
+      year: b.year,
+      q: b.q,
+      tripCount: b.tripCount,
+      placeCount: b.placeCount,
+      cityCount: b.cities.size,
+      photoCount: b.photoCount,
+      totalDays: b.totalDays,
+      totalEvents: b.tripCount + b.placeCount,
+    }))
+
+  let peakQuarter: string | null = null
+  let maxEvents = -1
+  for (const item of quarters) {
+    if (item.totalEvents > maxEvents) {
+      maxEvents = item.totalEvents
+      peakQuarter = item.quarter
+    }
+  }
+
+  return {
+    quarters,
+    peakQuarter,
+    totalQuarters: quarters.length,
+  }
+}
+
+export interface FootprintGapPeriod {
+  startDate: string
+  endDate: string
+  gapDays: number
+  fromLabel: string
+  toLabel: string
+}
+
+export interface FootprintGapSummary {
+  gaps: FootprintGapPeriod[]
+  longestGap: FootprintGapPeriod | null
+  averageGapDays: number | null
+}
+
+export function summarizeFootprintGapPeriods(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  minGapDays = 30,
+): FootprintGapSummary {
+  const threshold = Math.max(1, Math.floor(minGapDays))
+  const events: Array<{ date: string; ms: number; label: string }> = []
+
+  for (const trip of trips) {
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (!parsed) continue
+    const label = (trip.destination || trip.title || '旅行').trim()
+    events.push({ date: trip.start_date.trim(), ms: parsed.ms, label })
+  }
+
+  for (const place of places) {
+    const parsed = parseIsoDateUtc(place.visited_on)
+    if (!parsed) continue
+    const label = (place.city || place.name || '足迹').trim()
+    events.push({ date: place.visited_on.trim(), ms: parsed.ms, label })
+  }
+
+  events.sort((a, b) => a.ms - b.ms)
+
+  const gaps: FootprintGapPeriod[] = []
+  for (let i = 1; i < events.length; i += 1) {
+    const prev = events[i - 1]
+    const curr = events[i]
+    const gapDays = Math.round((curr.ms - prev.ms) / DAY_MS)
+    if (gapDays >= threshold) {
+      gaps.push({
+        startDate: prev.date,
+        endDate: curr.date,
+        gapDays,
+        fromLabel: prev.label,
+        toLabel: curr.label,
+      })
+    }
+  }
+
+  let longestGap: FootprintGapPeriod | null = null
+  let totalGapDays = 0
+  for (const g of gaps) {
+    totalGapDays += g.gapDays
+    if (!longestGap || g.gapDays > longestGap.gapDays) {
+      longestGap = g
+    }
+  }
+
+  return {
+    gaps,
+    longestGap,
+    averageGapDays: gaps.length > 0 ? Math.round(totalGapDays / gaps.length) : null,
+  }
+}
+
+export interface FootprintHighlightEntry {
+  kind: 'trip' | 'place'
+  date: string
+  title: string
+  city: string
+  region: string
+  author: string
+  photoCount: number
+  days: number
+}
+
+export interface FootprintHighlightTimelineOptions extends TravelFootprintStatsOptions {
+  limit?: number
+}
+
+export function buildFootprintHighlightTimeline(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: FootprintHighlightTimelineOptions,
+): FootprintHighlightEntry[] {
+  const yearFilter = options?.year?.trim() ? options.year.trim() : 'all'
+  const authorFilter: FootprintAuthorFilter = options?.author ?? 'all'
+  const entries: Array<FootprintHighlightEntry & { ms: number }> = []
+
+  for (const trip of trips) {
+    if (authorFilter !== 'all' && trip.author !== authorFilter) continue
+    if (yearFilter !== 'all' && extractYearPrefix(trip.start_date) !== yearFilter) continue
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (!parsed) continue
+    const city = (trip.destination || '').trim()
+    entries.push({
+      kind: 'trip',
+      date: trip.start_date.trim(),
+      title: (trip.title || city || '未命名行程').trim(),
+      city,
+      region: city ? inferRegion(city) : '未知区域',
+      author: trip.author,
+      photoCount: 0,
+      days: computeTripDurationDays(trip.start_date, trip.end_date),
+      ms: parsed.ms,
+    })
+  }
+
+  for (const place of places) {
+    if (authorFilter !== 'all' && place.author !== authorFilter) continue
+    if (yearFilter !== 'all' && extractYearPrefix(place.visited_on) !== yearFilter) continue
+    const parsed = parseIsoDateUtc(place.visited_on)
+    if (!parsed) continue
+    const city = (place.city || '').trim()
+    const photos = typeof place.photo_count === 'number' && place.photo_count > 0 ? place.photo_count : 0
+    entries.push({
+      kind: 'place',
+      date: place.visited_on.trim(),
+      title: (place.name || city || '未命名足迹').trim(),
+      city,
+      region: city ? inferRegion(city) : '未知区域',
+      author: place.author,
+      photoCount: photos,
+      days: 1,
+      ms: parsed.ms,
+    })
+  }
+
+  entries.sort((a, b) => a.ms - b.ms || (a.kind === 'trip' ? -1 : 1))
+  const mapped = entries.map(({ ms: _ms, ...rest }) => rest)
+  if (options?.limit && options.limit > 0) {
+    return mapped.slice(0, Math.floor(options.limit))
+  }
+  return mapped
+}

@@ -1009,6 +1009,204 @@ export function buildHubDailyBriefing(params: {
   return { greeting, highlights, actionHint }
 }
 
+export interface WidgetInteractionEvent {
+  widgetId: string
+  timestamp: number
+  action?: string
+}
+
+export interface WidgetInteractionHeatmap {
+  totalInteractions: number
+  byWidget: Record<string, { count: number; lastActiveAt: number }>
+  byPeriod: Record<HubDayPeriod, number>
+  topWidgetId: string | null
+  peakPeriod: HubDayPeriod | null
+}
+
+function resolvePeriodFromTimestamp(timestamp: number): HubDayPeriod {
+  const hour = new Date(timestamp).getHours()
+  if (hour >= 5 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 18) return 'afternoon'
+  if (hour >= 18 && hour < 23) return 'evening'
+  return 'late-night'
+}
+
+export function computeWidgetInteractionHeatmap(
+  events: readonly WidgetInteractionEvent[],
+): WidgetInteractionHeatmap {
+  const byWidget: Record<string, { count: number; lastActiveAt: number }> = {}
+  const byPeriod: Record<HubDayPeriod, number> = {
+    morning: 0,
+    afternoon: 0,
+    evening: 0,
+    'late-night': 0,
+  }
+
+  let totalInteractions = 0
+  for (const ev of events) {
+    if (!ev || typeof ev.widgetId !== 'string') continue
+    const widgetId = ev.widgetId.trim()
+    if (!widgetId) continue
+    if (typeof ev.timestamp !== 'number' || !Number.isFinite(ev.timestamp) || ev.timestamp <= 0) continue
+
+    totalInteractions++
+    const prev = byWidget[widgetId]
+    if (prev) {
+      prev.count += 1
+      prev.lastActiveAt = Math.max(prev.lastActiveAt, Math.trunc(ev.timestamp))
+    } else {
+      byWidget[widgetId] = { count: 1, lastActiveAt: Math.trunc(ev.timestamp) }
+    }
+
+    const period = resolvePeriodFromTimestamp(ev.timestamp)
+    byPeriod[period] += 1
+  }
+
+  let topWidgetId: string | null = null
+  let topWidgetCount = 0
+  for (const [id, stats] of Object.entries(byWidget)) {
+    if (stats.count > topWidgetCount || (stats.count === topWidgetCount && topWidgetId && id < topWidgetId)) {
+      topWidgetId = id
+      topWidgetCount = stats.count
+    }
+  }
+
+  let peakPeriod: HubDayPeriod | null = null
+  let peakCount = 0
+  for (const period of ['morning', 'afternoon', 'evening', 'late-night'] as const) {
+    if (byPeriod[period] > peakCount) {
+      peakCount = byPeriod[period]
+      peakPeriod = period
+    }
+  }
+
+  return {
+    totalInteractions,
+    byWidget,
+    byPeriod,
+    topWidgetId,
+    peakPeriod,
+  }
+}
+
+export interface WidgetRefreshDescriptor {
+  id: string
+  visible?: boolean
+  priority?: HubBadgePriority
+  staleAfterMs?: number
+  lastUpdatedAt?: number
+}
+
+export interface WidgetRefreshSchedulePlan {
+  dueNowIds: string[]
+  upcomingIds: string[]
+  skippedHiddenIds: string[]
+  nextRefreshInMs: number | null
+}
+
+export function planWidgetRefreshSchedule(
+  widgets: readonly WidgetRefreshDescriptor[],
+  nowMs = Date.now(),
+  minIntervalMs = 5_000,
+): WidgetRefreshSchedulePlan {
+  const safeNow = Number.isFinite(nowMs) ? Math.max(0, Math.floor(nowMs)) : Date.now()
+  const safeMinInterval = Number.isFinite(minIntervalMs) ? Math.max(1_000, Math.floor(minIntervalMs)) : 5_000
+
+  const dueCandidates: Array<{ id: string; priority: HubBadgePriority; overdueMs: number }> = []
+  const upcomingCandidates: Array<{ id: string; remainingMs: number }> = []
+  const skippedHiddenIds: string[] = []
+
+  for (const w of widgets) {
+    const id = typeof w.id === 'string' ? w.id.trim() : ''
+    if (!id) continue
+    if (w.visible === false) {
+      skippedHiddenIds.push(id)
+      continue
+    }
+
+    const priority: HubBadgePriority = w.priority === 'high' || w.priority === 'low' ? w.priority : 'medium'
+    const staleAfterMs =
+      typeof w.staleAfterMs === 'number' && Number.isFinite(w.staleAfterMs) && w.staleAfterMs > 0
+        ? Math.max(safeMinInterval, Math.floor(w.staleAfterMs))
+        : 60_000
+    const lastUpdatedAt =
+      typeof w.lastUpdatedAt === 'number' && Number.isFinite(w.lastUpdatedAt) && w.lastUpdatedAt > 0
+        ? Math.floor(w.lastUpdatedAt)
+        : 0
+
+    const elapsed = safeNow - lastUpdatedAt
+    if (lastUpdatedAt === 0 || elapsed >= staleAfterMs) {
+      dueCandidates.push({ id, priority, overdueMs: lastUpdatedAt === 0 ? Number.MAX_SAFE_INTEGER : elapsed - staleAfterMs })
+    } else {
+      upcomingCandidates.push({ id, remainingMs: Math.max(safeMinInterval, staleAfterMs - elapsed) })
+    }
+  }
+
+  dueCandidates.sort(
+    (a, b) => BADGE_PRIORITY_RANK[a.priority] - BADGE_PRIORITY_RANK[b.priority] || b.overdueMs - a.overdueMs || a.id.localeCompare(b.id),
+  )
+  upcomingCandidates.sort((a, b) => a.remainingMs - b.remainingMs || a.id.localeCompare(b.id))
+
+  return {
+    dueNowIds: dueCandidates.map((d) => d.id),
+    upcomingIds: upcomingCandidates.map((u) => u.id),
+    skippedHiddenIds,
+    nextRefreshInMs: upcomingCandidates[0]?.remainingMs ?? null,
+  }
+}
+
+export interface HubFocusStreakSummary {
+  currentStreakDays: number
+  longestStreakDays: number
+  totalActiveDays: number
+  consistencyPct: number
+  bestDay: { date: string; minutes: number } | null
+}
+
+export function buildHubFocusStreakSummary(
+  history: readonly HubFocusHistoryEntry[],
+  todayKey: string,
+  windowDays = 14,
+): HubFocusStreakSummary {
+  const safeWindow = Math.max(1, Math.min(90, Math.floor(windowDays)))
+  const streak = computeHubFocusStreak(history, todayKey)
+  const normalized = sanitizeHubFocusHistory(history, 90)
+  const activeDates = normalized
+    .filter((entry) => entry.focusMinutes > 0 || entry.focusSessions > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+
+  let longestStreakDays = 0
+  let run = 0
+  let prevDate: string | null = null
+  let bestDay: { date: string; minutes: number } | null = null
+
+  for (const entry of activeDates) {
+    if (!bestDay || entry.focusMinutes > bestDay.minutes) {
+      bestDay = { date: entry.date, minutes: entry.focusMinutes }
+    }
+    if (prevDate && shiftIsoDateDays(prevDate, 1) === entry.date) {
+      run += 1
+    } else {
+      run = 1
+    }
+    if (run > longestStreakDays) longestStreakDays = run
+    prevDate = entry.date
+  }
+
+  const safeToday = ISO_DATE_RE.test(todayKey.trim()) ? todayKey.trim() : '2026-12-12'
+  const windowStart = shiftIsoDateDays(safeToday, -(safeWindow - 1))
+  const activeInWindow = activeDates.filter((e) => e.date >= windowStart && e.date <= safeToday).length
+  const consistencyPct = Math.min(100, Math.round((activeInWindow / safeWindow) * 100))
+
+  return {
+    currentStreakDays: streak.streakDays,
+    longestStreakDays: Math.max(longestStreakDays, streak.streakDays),
+    totalActiveDays: activeDates.length,
+    consistencyPct,
+    bestDay,
+  }
+}
+
 
 
 

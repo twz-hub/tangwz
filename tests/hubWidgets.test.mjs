@@ -11,6 +11,9 @@ import {
   summarizeHubFocusGoalProgress,
   summarizeHubWeeklyFocusTrend,
   buildHubDailyBriefing,
+  computeWidgetInteractionHeatmap,
+  planWidgetRefreshSchedule,
+  buildHubFocusStreakSummary,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -218,5 +221,65 @@ describe('hubWidgets', () => {
     assert.ok(briefing.greeting.includes('早安'))
     assert.equal(briefing.highlights.length, 3)
     assert.ok(briefing.actionHint.includes('便签'))
+  })
+
+  it('computes widget interaction heatmap and ignores invalid events', () => {
+    const morning = new Date(2026, 11, 13, 9, 0).getTime()
+    const evening = new Date(2026, 11, 13, 20, 0).getTime()
+    const heatmap = computeWidgetInteractionHeatmap([
+      { widgetId: 'pomo', timestamp: morning },
+      { widgetId: 'pomo', timestamp: evening },
+      { widgetId: 'quote', timestamp: morning },
+      { widgetId: '  ', timestamp: morning },
+      { widgetId: 'broken', timestamp: -1 },
+    ])
+    assert.equal(heatmap.totalInteractions, 3)
+    assert.equal(heatmap.topWidgetId, 'pomo')
+    assert.equal(heatmap.peakPeriod, 'morning')
+    assert.equal(heatmap.byWidget.pomo.count, 2)
+    assert.equal(heatmap.byPeriod.morning, 2)
+    assert.equal(heatmap.byPeriod.evening, 1)
+
+    const empty = computeWidgetInteractionHeatmap([])
+    assert.equal(empty.totalInteractions, 0)
+    assert.equal(empty.topWidgetId, null)
+    assert.equal(empty.peakPeriod, null)
+  })
+
+  it('plans widget refresh schedule by visibility, priority, and staleness', () => {
+    const now = 1_700_000_000_000
+    const plan = planWidgetRefreshSchedule(
+      [
+        { id: 'hidden-w', visible: false, priority: 'high', lastUpdatedAt: 0 },
+        { id: 'fresh-w', visible: true, priority: 'high', staleAfterMs: 60_000, lastUpdatedAt: now - 10_000 },
+        { id: 'stale-low', visible: true, priority: 'low', staleAfterMs: 30_000, lastUpdatedAt: now - 40_000 },
+        { id: 'stale-high', visible: true, priority: 'high', staleAfterMs: 30_000, lastUpdatedAt: 0 },
+      ],
+      now,
+      5_000,
+    )
+    assert.deepEqual(plan.skippedHiddenIds, ['hidden-w'])
+    assert.deepEqual(plan.dueNowIds, ['stale-high', 'stale-low'])
+    assert.deepEqual(plan.upcomingIds, ['fresh-w'])
+    assert.equal(plan.nextRefreshInMs, 50_000)
+  })
+
+  it('builds hub focus streak summary with longest streak and consistency', () => {
+    const summary = buildHubFocusStreakSummary(
+      [
+        { date: '2026-12-08', focusMinutes: 25, focusSessions: 1, mood: 'calm', targetMinutes: 60 },
+        { date: '2026-12-09', focusMinutes: 50, focusSessions: 2, mood: 'sunny', targetMinutes: 60 },
+        { date: '2026-12-10', focusMinutes: 75, focusSessions: 3, mood: 'sparkle', targetMinutes: 60 },
+        { date: '2026-12-12', focusMinutes: 30, focusSessions: 1, mood: 'cozy', targetMinutes: 60 },
+        { date: '2026-12-13', focusMinutes: 40, focusSessions: 2, mood: 'sunny', targetMinutes: 60 },
+      ],
+      '2026-12-13',
+      10,
+    )
+    assert.equal(summary.currentStreakDays, 2)
+    assert.equal(summary.longestStreakDays, 3)
+    assert.equal(summary.totalActiveDays, 5)
+    assert.equal(summary.consistencyPct, 50)
+    assert.deepEqual(summary.bestDay, { date: '2026-12-10', minutes: 75 })
   })
 })

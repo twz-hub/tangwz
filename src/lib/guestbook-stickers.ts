@@ -1706,3 +1706,195 @@ export function computeThreadStickerMoodBalance(
     balanceRatio,
   }
 }
+
+export interface StickerTimelineBucket {
+  bucketStartMs: number
+  messageCount: number
+  totalStickers: number
+  topToken: string | null
+}
+
+function toTimestampMs(createdAt: unknown): number | null {
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt)) {
+    return createdAt
+  }
+  if (typeof createdAt === 'string' && createdAt.trim()) {
+    const ms = Date.parse(createdAt.trim())
+    return Number.isFinite(ms) ? ms : null
+  }
+  return null
+}
+
+export function buildStickerUsageTimeline(
+  messages: ReadonlyArray<{ content?: string | null; createdAt?: number | string | null }>,
+  bucketMs = 86_400_000,
+): StickerTimelineBucket[] {
+  const safeBucketMs = Math.max(60_000, Math.floor(bucketMs))
+  const buckets = new Map<
+    number,
+    { messageCount: number; totalStickers: number; tokenCounts: Map<string, number> }
+  >()
+
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    const ts = toTimestampMs(msg.createdAt)
+    if (ts === null) continue
+
+    const parts = parseGuestbookStickers(msg.content).filter(
+      (p): p is { type: 'sticker'; sticker: GuestbookStickerItem } => p.type === 'sticker',
+    )
+    if (parts.length === 0) continue
+
+    const bucketStartMs = Math.floor(ts / safeBucketMs) * safeBucketMs
+    let bucket = buckets.get(bucketStartMs)
+    if (!bucket) {
+      bucket = { messageCount: 0, totalStickers: 0, tokenCounts: new Map<string, number>() }
+      buckets.set(bucketStartMs, bucket)
+    }
+    bucket.messageCount += 1
+    bucket.totalStickers += parts.length
+    for (const part of parts) {
+      bucket.tokenCounts.set(
+        part.sticker.token,
+        (bucket.tokenCounts.get(part.sticker.token) ?? 0) + 1,
+      )
+    }
+  }
+
+  return [...buckets.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([bucketStartMs, data]) => {
+      let topToken: string | null = null
+      let maxCount = 0
+      for (const [token, count] of data.tokenCounts.entries()) {
+        if (count > maxCount) {
+          maxCount = count
+          topToken = token
+        }
+      }
+      return {
+        bucketStartMs,
+        messageCount: data.messageCount,
+        totalStickers: data.totalStickers,
+        topToken,
+      }
+    })
+}
+
+export interface StickerEchoChamberResult {
+  isEchoChamber: boolean
+  totalStickers: number
+  dominantToken: string | null
+  dominantTokenShare: number
+  dominantCategory: StickerCategory | null
+  dominantCategoryShare: number
+}
+
+export function detectStickerEchoChamber(
+  messages: ReadonlyArray<{ content?: string | null }>,
+  thresholdShare = 0.6,
+): StickerEchoChamberResult {
+  const threshold = Math.min(1, Math.max(0.1, thresholdShare))
+  const tokenCounts = new Map<string, number>()
+  const categoryCounts = new Map<StickerCategory, number>()
+  let totalStickers = 0
+
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    for (const part of parseGuestbookStickers(msg.content)) {
+      if (part.type === 'sticker') {
+        totalStickers += 1
+        tokenCounts.set(part.sticker.token, (tokenCounts.get(part.sticker.token) ?? 0) + 1)
+        categoryCounts.set(
+          part.sticker.category,
+          (categoryCounts.get(part.sticker.category) ?? 0) + 1,
+        )
+      }
+    }
+  }
+
+  if (totalStickers === 0) {
+    return {
+      isEchoChamber: false,
+      totalStickers: 0,
+      dominantToken: null,
+      dominantTokenShare: 0,
+      dominantCategory: null,
+      dominantCategoryShare: 0,
+    }
+  }
+
+  let dominantToken: string | null = null
+  let maxTokenCount = 0
+  for (const [token, count] of tokenCounts.entries()) {
+    if (count > maxTokenCount) {
+      maxTokenCount = count
+      dominantToken = token
+    }
+  }
+
+  let dominantCategory: StickerCategory | null = null
+  let maxCategoryCount = 0
+  for (const [category, count] of categoryCounts.entries()) {
+    if (count > maxCategoryCount) {
+      maxCategoryCount = count
+      dominantCategory = category
+    }
+  }
+
+  const dominantTokenShare = Number((maxTokenCount / totalStickers).toFixed(4))
+  const dominantCategoryShare = Number((maxCategoryCount / totalStickers).toFixed(4))
+
+  return {
+    isEchoChamber: dominantTokenShare >= threshold || dominantCategoryShare >= threshold,
+    totalStickers,
+    dominantToken,
+    dominantTokenShare,
+    dominantCategory,
+    dominantCategoryShare,
+  }
+}
+
+export interface RankedStickerCombo {
+  tokens: string[]
+  label: string
+  count: number
+}
+
+export function rankStickerCombosForThread(
+  messages: ReadonlyArray<{ content?: string | null }>,
+  topN = 5,
+): RankedStickerCombo[] {
+  const limit = Math.max(1, Math.floor(topN))
+  const comboMap = new Map<string, { tokens: string[]; count: number }>()
+
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    const uniqueTokens = Array.from(
+      new Set(
+        parseGuestbookStickers(msg.content)
+          .filter((p): p is { type: 'sticker'; sticker: GuestbookStickerItem } => p.type === 'sticker')
+          .map((p) => p.sticker.token),
+      ),
+    ).sort((a, b) => a.localeCompare(b))
+
+    if (uniqueTokens.length < 2) continue
+    const comboTokens = uniqueTokens.slice(0, 3)
+    const label = comboTokens.join(' + ')
+    const existing = comboMap.get(label)
+    if (existing) {
+      existing.count += 1
+    } else {
+      comboMap.set(label, { tokens: comboTokens, count: 1 })
+    }
+  }
+
+  return [...comboMap.entries()]
+    .map(([label, data]) => ({
+      tokens: data.tokens,
+      label,
+      count: data.count,
+    }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .slice(0, limit)
+}

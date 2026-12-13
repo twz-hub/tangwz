@@ -1936,5 +1936,263 @@ export function recommendBatchReassignPlan(
   }
 }
 
+export interface HandoffBottleneckBucket {
+  state: Exclude<CollabHandoffState, 'none'>
+  count: number
+  effortPoints: number
+  oldestAgeHours: number
+  todoIds: number[]
+}
+
+export interface HandoffBottleneckReport {
+  totalActiveHandoffs: number
+  bottleneckState: Exclude<CollabHandoffState, 'none'> | null
+  buckets: Record<Exclude<CollabHandoffState, 'none'>, HandoffBottleneckBucket>
+  byPartner: Record<TodoAssignee, number>
+  summaryText: string
+}
+
+export function buildHandoffBottleneckReport(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+  } = {},
+): HandoffBottleneckReport {
+  const nowMs = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now()
+  const buckets: Record<Exclude<CollabHandoffState, 'none'>, HandoffBottleneckBucket> = {
+    'needs-review': { state: 'needs-review', count: 0, effortPoints: 0, oldestAgeHours: 0, todoIds: [] },
+    'waiting-partner': { state: 'waiting-partner', count: 0, effortPoints: 0, oldestAgeHours: 0, todoIds: [] },
+    'co-working': { state: 'co-working', count: 0, effortPoints: 0, oldestAgeHours: 0, todoIds: [] },
+  }
+  const byPartner: Record<TodoAssignee, number> = {
+    tangwz: 0,
+    lixq: 0,
+    shared: 0,
+  }
+
+  let totalActiveHandoffs = 0
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const handoff: CollabHandoffState = meta?.handoff && isCollabHandoffState(meta.handoff) ? meta.handoff : 'none'
+    if (handoff === 'none') continue
+
+    totalActiveHandoffs++
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    byPartner[assignee]++
+
+    const pts =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const updatedAt =
+      typeof meta?.updatedAt === 'number' && Number.isFinite(meta.updatedAt) && meta.updatedAt > 0
+        ? meta.updatedAt
+        : nowMs
+    const ageHours = Math.max(0, Math.round(((nowMs - updatedAt) / 3_600_000) * 10) / 10)
+
+    const bucket = buckets[handoff]
+    bucket.count++
+    bucket.effortPoints += pts
+    bucket.oldestAgeHours = Math.max(bucket.oldestAgeHours, ageHours)
+    bucket.todoIds.push(todo.id)
+  }
+
+  const ranked = Object.values(buckets)
+    .filter((b) => b.count > 0)
+    .sort((a, b) => b.count - a.count || b.effortPoints - a.effortPoints || b.oldestAgeHours - a.oldestAgeHours)
+
+  const bottleneckState = ranked[0]?.state ?? null
+  const summaryText = bottleneckState
+    ? `当前共 ${totalActiveHandoffs} 项交接中，主要卡点为「${HANDOFF_LABELS[bottleneckState]}」（${buckets[bottleneckState].count} 项）`
+    : '当前无积压交接事项，协作流转顺畅'
+
+  return {
+    totalActiveHandoffs,
+    bottleneckState,
+    buckets,
+    byPartner,
+    summaryText,
+  }
+}
+
+export interface PartnerLatencyStats {
+  replyCount: number
+  averageReplyHours: number | null
+  medianReplyHours: number | null
+}
+
+export interface PartnerResponseLatencyReport {
+  tangwz: PartnerLatencyStats
+  lixq: PartnerLatencyStats
+  overallAverageHours: number | null
+  totalReplies: number
+}
+
+export function computePartnerResponseLatency(
+  todos: ReadonlyArray<{ id: number }>,
+  options: { collabMap?: TodoCollabMap } = {},
+): PartnerResponseLatencyReport {
+  const latencies: Record<'tangwz' | 'lixq', number[]> = {
+    tangwz: [],
+    lixq: [],
+  }
+
+  for (const todo of todos) {
+    const checkins = options.collabMap?.[String(todo.id)]?.checkins
+    if (!Array.isArray(checkins) || checkins.length < 2) continue
+
+    const sorted = [...checkins]
+      .filter((c) => c && (c.author === 'tangwz' || c.author === 'lixq') && Number.isFinite(c.createdAt) && c.createdAt > 0)
+      .sort((a, b) => a.createdAt - b.createdAt)
+
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1]!
+      const curr = sorted[i]!
+      if (prev.author !== curr.author && (curr.author === 'tangwz' || curr.author === 'lixq')) {
+        const hours = Math.max(0, (curr.createdAt - prev.createdAt) / 3_600_000)
+        latencies[curr.author].push(hours)
+      }
+    }
+  }
+
+  const summarize = (arr: number[]): PartnerLatencyStats => {
+    if (arr.length === 0) {
+      return { replyCount: 0, averageReplyHours: null, medianReplyHours: null }
+    }
+    const sorted = [...arr].sort((a, b) => a - b)
+    const sum = sorted.reduce((acc, v) => acc + v, 0)
+    const mid = Math.floor(sorted.length / 2)
+    const medianRaw = sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+    return {
+      replyCount: sorted.length,
+      averageReplyHours: Math.round((sum / sorted.length) * 100) / 100,
+      medianReplyHours: Math.round(medianRaw * 100) / 100,
+    }
+  }
+
+  const tangwz = summarize(latencies.tangwz)
+  const lixq = summarize(latencies.lixq)
+  const all = [...latencies.tangwz, ...latencies.lixq]
+  const overallAverageHours =
+    all.length > 0 ? Math.round((all.reduce((acc, v) => acc + v, 0) / all.length) * 100) / 100 : null
+
+  return {
+    tangwz,
+    lixq,
+    overallAverageHours,
+    totalReplies: all.length,
+  }
+}
+
+export interface StandupFocusItem {
+  todoId: number
+  content: string
+  assignee: TodoAssignee
+  effortPoints: number
+  handoff: CollabHandoffState
+  blocker: TodoBlockerState
+  targetDate: string | null
+  overdue: boolean
+}
+
+export interface CollabDailyStandupPlan {
+  todayIso: string
+  focusItemsByPartner: Record<TodoAssignee, StandupFocusItem[]>
+  unblockQueue: StandupFocusItem[]
+  overdueCount: number
+  standupHeadline: string
+}
+
+export function planCollabDailyStandup(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    todayIso?: string
+    maxPerPartner?: number
+  } = {},
+): CollabDailyStandupPlan {
+  const todayIso =
+    typeof options.todayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(options.todayIso.trim())
+      ? options.todayIso.trim()
+      : '2026-12-13'
+  const maxPerPartner = Math.max(1, Math.min(10, Math.floor(options.maxPerPartner ?? 3)))
+
+  const focusItemsByPartner: Record<TodoAssignee, StandupFocusItem[]> = {
+    tangwz: [],
+    lixq: [],
+    shared: [],
+  }
+  const unblockQueue: StandupFocusItem[] = []
+  let overdueCount = 0
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const handoff: CollabHandoffState = meta?.handoff && isCollabHandoffState(meta.handoff) ? meta.handoff : 'none'
+    const blocker: TodoBlockerState = meta?.blocker && isTodoBlockerState(meta.blocker) ? meta.blocker : 'clear'
+    const effortPoints =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const targetDate =
+      typeof meta?.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.targetDate.trim())
+        ? meta.targetDate.trim()
+        : null
+    const overdue = Boolean(targetDate && targetDate < todayIso)
+    if (overdue) overdueCount++
+
+    const item: StandupFocusItem = {
+      todoId: todo.id,
+      content: todo.content,
+      assignee,
+      effortPoints,
+      handoff,
+      blocker,
+      targetDate,
+      overdue,
+    }
+
+    if (blocker === 'blocked' || blocker === 'waiting-external') {
+      unblockQueue.push(item)
+    }
+    focusItemsByPartner[assignee].push(item)
+  }
+
+  const priorityScore = (item: StandupFocusItem): number => {
+    let score = item.effortPoints
+    if (item.overdue) score += 50
+    if (item.blocker !== 'clear') score += 30
+    if (item.handoff === 'needs-review' || item.handoff === 'waiting-partner') score += 20
+    return score
+  }
+
+  for (const key of ['tangwz', 'lixq', 'shared'] as const) {
+    focusItemsByPartner[key] = focusItemsByPartner[key]
+      .sort((a, b) => priorityScore(b) - priorityScore(a) || a.todoId - b.todoId)
+      .slice(0, maxPerPartner)
+  }
+
+  unblockQueue.sort((a, b) => (a.blocker === 'blocked' ? -1 : 1) - (b.blocker === 'blocked' ? -1 : 1) || a.todoId - b.todoId)
+
+  const totalPending = todos.filter((t) => !t.done).length
+  const standupHeadline =
+    totalPending === 0
+      ? '今日待办已全部清空，可以轻松安排双人休闲时光'
+      : `今日站会：共 ${totalPending} 项待办，${unblockQueue.length} 项待疏通，${overdueCount} 项已逾期`
+
+  return {
+    todayIso,
+    focusItemsByPartner,
+    unblockQueue,
+    overdueCount,
+    standupHeadline,
+  }
+}
+
 
 

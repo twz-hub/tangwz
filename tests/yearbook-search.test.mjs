@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import { filterYearbookCandidates, matchesYearbookQuery } from '../src/lib/yearbook.ts'
 import {
   buildYearbookFacetSummary,
+  buildYearbookSearchTimeline,
+  computeYearbookCoverageMetrics,
   diversifyYearbookResults,
   filterYearbookByDateWindow,
   filterYearbookByStructuredQuery,
   groupYearbookItemsByField,
   highlightYearbookSnippet,
   parseStructuredYearbookQuery,
+  scoreYearbookRelevanceExplain,
   searchYearbookWeighted,
   suggestRelatedYearbookTags,
   suggestYearbookQueries,
@@ -246,4 +249,53 @@ test('diversifyYearbookResults caps items per cluster while preserving order', (
     limited.map((i) => i.key),
     ['d1', 'd2'],
   )
+})
+
+test('buildYearbookSearchTimeline groups items by month or year and counts undated items', () => {
+  const withUndated = [
+    ...sampleItems,
+    { ...sampleItems[0], key: 'undated:1', date: '' },
+  ]
+  const byMonth = buildYearbookSearchTimeline(withUndated, 'month')
+  assert.equal(byMonth.totalItems, 3)
+  assert.equal(byMonth.undatedCount, 1)
+  assert.deepEqual(
+    byMonth.buckets.map((b) => [b.period, b.count]),
+    [
+      ['2026-08', 1],
+      ['2026-11', 1],
+    ],
+  )
+
+  const byYear = buildYearbookSearchTimeline(withUndated, 'year')
+  assert.equal(byYear.buckets.length, 1)
+  assert.equal(byYear.buckets[0].period, '2026')
+  assert.equal(byYear.buckets[0].count, 2)
+})
+
+test('scoreYearbookRelevanceExplain breaks down field contributions and unmatched tokens', () => {
+  const explain = scoreYearbookRelevanceExplain(sampleItems[0], '海边 不存在')
+  assert.ok(explain.totalScore > 0)
+  assert.deepEqual(explain.matchedTokens, ['海边'])
+  assert.deepEqual(explain.unmatchedTokens, ['不存在'])
+  assert.equal(explain.fieldContributions[0].field, 'title')
+  assert.equal(explain.fieldContributions[0].contribution, 5)
+
+  const empty = scoreYearbookRelevanceExplain(sampleItems[0], '   ')
+  assert.equal(empty.totalScore, 0)
+  assert.deepEqual(empty.fieldContributions, [])
+})
+
+test('computeYearbookCoverageMetrics computes metadata completeness and average tags', () => {
+  const metrics = computeYearbookCoverageMetrics(sampleItems)
+  assert.equal(metrics.totalItems, 2)
+  assert.equal(metrics.withDatePct, 100)
+  assert.equal(metrics.withLocationPct, 100)
+  assert.equal(metrics.withTagsPct, 100)
+  assert.equal(metrics.averageTagsPerItem, 1.5)
+
+  const empty = computeYearbookCoverageMetrics([])
+  assert.equal(empty.totalItems, 0)
+  assert.equal(empty.withDatePct, 0)
+  assert.equal(empty.averageTagsPerItem, 0)
 })

@@ -6,14 +6,17 @@ import {
   analyzeRegionalDistribution,
   analyzeSeasonalTravelRhythm,
   buildCityTransitionSummary,
+  buildFootprintHighlightTimeline,
   buildMonthlyFootprintGrid,
   buildTravelFootprintStats,
   compareYearlyFootprintDeltas,
+  computeFootprintDensityByQuarter,
   computeTravelVelocityAndStreak,
   computeTripDurationDays,
   evaluateFootprintBadgeProgress,
   formatFootprintReportText,
   inferSeason,
+  summarizeFootprintGapPeriods,
 } from '../src/lib/travel-footprint-stats.ts'
 
 const sampleTrips = [
@@ -289,4 +292,70 @@ test('evaluateFootprintBadgeProgress calculates milestone progress and unlock fl
   assert.equal(fiveCities?.target, 5)
   assert.equal(fiveCities?.progressPct, 60)
   assert.equal(fiveCities?.unlocked, false)
+})
+
+test('computeFootprintDensityByQuarter aggregates quarterly counts, peak quarter, and filters', () => {
+  const density = computeFootprintDensityByQuarter(sampleTrips, samplePlaces)
+  assert.equal(density.totalQuarters, 3)
+  assert.equal(density.peakQuarter, '2025-Q2')
+  assert.deepEqual(
+    density.quarters.map((q) => [q.quarter, q.totalEvents]),
+    [
+      ['2025-Q2', 4],
+      ['2025-Q3', 1],
+      ['2026-Q3', 1],
+    ],
+  )
+
+  const lixqOnly = computeFootprintDensityByQuarter(sampleTrips, samplePlaces, {
+    year: '2025',
+    author: 'lixq',
+  })
+  assert.equal(lixqOnly.totalQuarters, 1)
+  assert.equal(lixqOnly.quarters[0].quarter, '2025-Q2')
+  assert.equal(lixqOnly.quarters[0].tripCount, 1)
+  assert.equal(lixqOnly.quarters[0].placeCount, 1)
+
+  const empty = computeFootprintDensityByQuarter([], [])
+  assert.equal(empty.totalQuarters, 0)
+  assert.equal(empty.peakQuarter, null)
+})
+
+test('summarizeFootprintGapPeriods detects travel gaps above threshold and computes longest/average', () => {
+  const summary = summarizeFootprintGapPeriods(sampleTrips, samplePlaces, 30)
+  assert.equal(summary.gaps.length, 3)
+  assert.equal(summary.longestGap?.startDate, '2025-07-15')
+  assert.equal(summary.longestGap?.endDate, '2026-07-01')
+  assert.ok((summary.longestGap?.gapDays ?? 0) > 300)
+  assert.ok(typeof summary.averageGapDays === 'number' && summary.averageGapDays > 0)
+
+  const highThreshold = summarizeFootprintGapPeriods(sampleTrips, samplePlaces, 400)
+  assert.equal(highThreshold.gaps.length, 0)
+  assert.equal(highThreshold.longestGap, null)
+  assert.equal(highThreshold.averageGapDays, null)
+})
+
+test('buildFootprintHighlightTimeline orders events chronologically and respects filters and limit', () => {
+  const timeline = buildFootprintHighlightTimeline(sampleTrips, samplePlaces)
+  assert.equal(timeline.length, 6)
+  assert.equal(timeline[0].kind, 'trip')
+  assert.equal(timeline[0].date, '2025-05-01')
+  assert.equal(timeline[1].kind, 'place')
+  assert.equal(timeline[1].date, '2025-05-02')
+  assert.equal(timeline[timeline.length - 1].date, '2026-07-01')
+
+  const limited = buildFootprintHighlightTimeline(sampleTrips, samplePlaces, {
+    author: 'tangwz',
+    year: '2025',
+    limit: 2,
+  })
+  assert.equal(limited.length, 2)
+  assert.equal(limited[0].title, '青岛看海')
+  assert.equal(limited[1].title, '栈桥')
+
+  const invalid = buildFootprintHighlightTimeline(
+    [{ ...sampleTrips[0], start_date: 'bad-date' }],
+    [{ ...samplePlaces[0], visited_on: '' }],
+  )
+  assert.deepEqual(invalid, [])
 })

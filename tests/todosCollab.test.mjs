@@ -12,6 +12,9 @@ import {
   scoreHandoffEscalationRisk,
   computeCollabCadenceSummary,
   recommendBatchReassignPlan,
+  buildHandoffBottleneckReport,
+  computePartnerResponseLatency,
+  planCollabDailyStandup,
 } from '../src/lib/todosCollab.ts'
 
 test('checkAssigneeCapacity detects over-capacity partner by count or effort points', () => {
@@ -298,4 +301,86 @@ test('recommendBatchReassignPlan selects non-blocked items to reduce workload de
   const evenPlan = recommendBatchReassignPlan([{ id: 1, author: 'tangwz', content: 'A', done: false }])
   assert.equal(evenPlan.shouldReassign, false)
   assert.deepEqual(evenPlan.todoIds, [])
+})
+
+test('buildHandoffBottleneckReport identifies primary handoff bottleneck and ignores done items', () => {
+  const now = 1_000_000_000
+  const hour = 60 * 60 * 1000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Review A', done: false },
+    { id: 2, author: 'lixq', content: 'Review B', done: false },
+    { id: 3, author: 'tangwz', content: 'Waiting C', done: false },
+    { id: 4, author: 'lixq', content: 'Done review', done: true },
+  ]
+  const collabMap = {
+    '1': { handoff: 'needs-review', effortPoints: 3, updatedAt: now - 10 * hour },
+    '2': { handoff: 'needs-review', effortPoints: 5, updatedAt: now - 20 * hour },
+    '3': { handoff: 'waiting-partner', effortPoints: 2, updatedAt: now - 5 * hour },
+    '4': { handoff: 'needs-review', effortPoints: 8, updatedAt: now - 50 * hour },
+  }
+
+  const report = buildHandoffBottleneckReport(todos, { collabMap, nowMs: now })
+  assert.equal(report.totalActiveHandoffs, 3)
+  assert.equal(report.bottleneckState, 'needs-review')
+  assert.equal(report.buckets['needs-review'].count, 2)
+  assert.equal(report.buckets['needs-review'].effortPoints, 8)
+  assert.equal(report.buckets['needs-review'].oldestAgeHours, 20)
+  assert.equal(report.byPartner.tangwz, 2)
+  assert.equal(report.byPartner.lixq, 1)
+
+  const empty = buildHandoffBottleneckReport([])
+  assert.equal(empty.totalActiveHandoffs, 0)
+  assert.equal(empty.bottleneckState, null)
+})
+
+test('computePartnerResponseLatency measures alternating partner reply times', () => {
+  const hour = 60 * 60 * 1000
+  const todos = [{ id: 1 }, { id: 2 }]
+  const collabMap = {
+    '1': {
+      checkins: [
+        { id: 'c1', author: 'tangwz', message: 'ping', createdAt: 10 * hour },
+        { id: 'c2', author: 'tangwz', message: 'follow-up', createdAt: 11 * hour },
+        { id: 'c3', author: 'lixq', message: 'pong', createdAt: 13 * hour },
+        { id: 'c4', author: 'tangwz', message: 'ack', createdAt: 17 * hour },
+      ],
+    },
+    '2': {
+      checkins: [{ id: 'c5', author: 'shared', message: 'note', createdAt: 20 * hour }],
+    },
+  }
+
+  const latency = computePartnerResponseLatency(todos, { collabMap })
+  assert.equal(latency.lixq.replyCount, 1)
+  assert.equal(latency.lixq.averageReplyHours, 2)
+  assert.equal(latency.tangwz.replyCount, 1)
+  assert.equal(latency.tangwz.averageReplyHours, 4)
+  assert.equal(latency.overallAverageHours, 3)
+  assert.equal(latency.totalReplies, 2)
+
+  const empty = computePartnerResponseLatency([])
+  assert.equal(empty.totalReplies, 0)
+  assert.equal(empty.overallAverageHours, null)
+})
+
+test('planCollabDailyStandup prioritizes overdue/blocked items and builds unblock queue', () => {
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Overdue blocked', done: false },
+    { id: 2, author: 'tangwz', content: 'Normal', done: false },
+    { id: 3, author: 'lixq', content: 'Waiting ext', done: false },
+    { id: 4, author: 'lixq', content: 'Done item', done: true },
+  ]
+  const collabMap = {
+    '1': { blocker: 'blocked', targetDate: '2026-12-10', effortPoints: 3 },
+    '2': { effortPoints: 5 },
+    '3': { blocker: 'waiting-external', targetDate: '2026-12-15', effortPoints: 2 },
+    '4': { blocker: 'blocked', targetDate: '2026-12-01' },
+  }
+
+  const plan = planCollabDailyStandup(todos, { collabMap, todayIso: '2026-12-13' })
+  assert.equal(plan.overdueCount, 1)
+  assert.equal(plan.unblockQueue.length, 2)
+  assert.equal(plan.unblockQueue[0].todoId, 1)
+  assert.equal(plan.focusItemsByPartner.tangwz[0].todoId, 1)
+  assert.ok(plan.standupHeadline.includes('3 项待办'))
 })

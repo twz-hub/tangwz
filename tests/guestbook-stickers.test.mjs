@@ -13,6 +13,9 @@ import {
   computeStickerPackCompletion,
   analyzeStickerSpamScore,
   computeThreadStickerMoodBalance,
+  buildStickerUsageTimeline,
+  detectStickerEchoChamber,
+  rankStickerCombosForThread,
 } from '../src/lib/guestbook-stickers.ts'
 
 test('parseGuestbookStickers splits text and sticker tokens', () => {
@@ -189,4 +192,63 @@ test('computeThreadStickerMoodBalance identifies underrepresented categories and
     { content: '[抱抱] [撒花] [打卡] [害羞]' },
   ])
   assert.equal(balanced.balanceRatio, 1)
+})
+
+test('buildStickerUsageTimeline groups messages into chronological buckets and skips invalid timestamps', () => {
+  const bucketMs = 3_600_000
+  const base = 1_700_000_000_000
+  const timeline = buildStickerUsageTimeline(
+    [
+      { content: '[抱抱] [比心]', createdAt: base + 10_000 },
+      { content: '[抱抱]', createdAt: base + 20_000 },
+      { content: '[撒花]', createdAt: base + bucketMs + 10_000 },
+      { content: '纯文本', createdAt: base + 30_000 },
+      { content: '[晚安]', createdAt: 'not-a-date' },
+    ],
+    bucketMs,
+  )
+
+  assert.equal(timeline.length, 2)
+  assert.equal(timeline[0].messageCount, 2)
+  assert.equal(timeline[0].totalStickers, 3)
+  assert.equal(timeline[0].topToken, '[抱抱]')
+  assert.equal(timeline[1].messageCount, 1)
+  assert.equal(timeline[1].topToken, '[撒花]')
+})
+
+test('detectStickerEchoChamber flags threads dominated by a single token or category', () => {
+  const empty = detectStickerEchoChamber([{ content: 'hello' }])
+  assert.equal(empty.isEchoChamber, false)
+  assert.equal(empty.totalStickers, 0)
+
+  const echo = detectStickerEchoChamber([
+    { content: '[抱抱] [比心] [贴贴]' },
+    { content: '[撒花]' },
+  ])
+  assert.equal(echo.isEchoChamber, true)
+  assert.equal(echo.dominantCategory, 'warm')
+  assert.equal(echo.dominantCategoryShare, 0.75)
+
+  const diverse = detectStickerEchoChamber([
+    { content: '[抱抱] [撒花] [打卡] [害羞]' },
+  ])
+  assert.equal(diverse.isEchoChamber, false)
+  assert.equal(diverse.dominantCategoryShare, 0.25)
+})
+
+test('rankStickerCombosForThread ranks recurring multi-sticker combos', () => {
+  const combos = rankStickerCombosForThread(
+    [
+      { content: '[比心] [抱抱]' },
+      { content: '[抱抱] [比心] [抱抱]' },
+      { content: '[撒花] [干杯] [好运]' },
+      { content: '[打卡]' },
+    ],
+    2,
+  )
+
+  assert.equal(combos.length, 2)
+  assert.deepEqual(combos[0].tokens, ['[抱抱]', '[比心]'])
+  assert.equal(combos[0].count, 2)
+  assert.equal(combos[1].count, 1)
 })

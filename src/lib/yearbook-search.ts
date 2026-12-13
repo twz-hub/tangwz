@@ -667,3 +667,219 @@ export function diversifyYearbookResults<T extends YearbookSearchable>(
 
   return result
 }
+
+export type YearbookTimelineGranularity = 'year' | 'month'
+
+export interface YearbookTimelineBucket<T extends YearbookSearchable = YearbookSearchable> {
+  period: string
+  count: number
+  items: T[]
+}
+
+export interface YearbookSearchTimeline<T extends YearbookSearchable = YearbookSearchable> {
+  granularity: YearbookTimelineGranularity
+  buckets: YearbookTimelineBucket<T>[]
+  undatedCount: number
+  totalItems: number
+}
+
+export function buildYearbookSearchTimeline<T extends YearbookSearchable>(
+  items: readonly T[],
+  granularity: YearbookTimelineGranularity = 'month',
+): YearbookSearchTimeline<T> {
+  const bucketMap = new Map<string, T[]>()
+  let undatedCount = 0
+
+  for (const item of items) {
+    const rawDate = (item.date || '').trim()
+    const match = granularity === 'year'
+      ? /^(\d{4})/.exec(rawDate)
+      : /^(\d{4}-\d{2})/.exec(rawDate)
+    if (!match) {
+      undatedCount += 1
+      continue
+    }
+    const period = match[1]
+    const list = bucketMap.get(period)
+    if (list) {
+      list.push(item)
+    } else {
+      bucketMap.set(period, [item])
+    }
+  }
+
+  const buckets: YearbookTimelineBucket<T>[] = [...bucketMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([period, bucketItems]) => ({
+      period,
+      count: bucketItems.length,
+      items: bucketItems,
+    }))
+
+  return {
+    granularity,
+    buckets,
+    undatedCount,
+    totalItems: items.length,
+  }
+}
+
+export interface YearbookFieldContribution {
+  field: YearbookSearchField
+  weight: number
+  matchedTokens: string[]
+  contribution: number
+}
+
+export interface YearbookRelevanceExplanation {
+  totalScore: number
+  matchedTokens: string[]
+  unmatchedTokens: string[]
+  fieldContributions: YearbookFieldContribution[]
+}
+
+export function scoreYearbookRelevanceExplain(
+  item: YearbookSearchable,
+  rawQuery: string,
+  options?: Pick<YearbookWeightedSearchOptions, 'fuzzy' | 'weights'>,
+): YearbookRelevanceExplanation {
+  const tokens = rawQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+
+  if (tokens.length === 0) {
+    return {
+      totalScore: 0,
+      matchedTokens: [],
+      unmatchedTokens: [],
+      fieldContributions: [],
+    }
+  }
+
+  const weights: Record<YearbookSearchField, number> = {
+    ...DEFAULT_FIELD_WEIGHTS,
+    ...options?.weights,
+  }
+  const allowFuzzy = options?.fuzzy ?? true
+
+  const fieldValues: Record<YearbookSearchField, string> = {
+    title: (item.title || '').toLowerCase(),
+    tags: (item.tags || []).join(' ').toLowerCase(),
+    location: (item.location || '').toLowerCase(),
+    excerpt: (item.excerpt || '').toLowerCase(),
+    content: (item.content || '').toLowerCase(),
+    author: (item.author || '').toLowerCase(),
+    date: (item.date || '').toLowerCase(),
+  }
+
+  const fields = Object.keys(fieldValues) as YearbookSearchField[]
+  const fieldMatches = new Map<YearbookSearchField, { tokens: string[]; contribution: number }>()
+  const matchedTokenSet = new Set<string>()
+  const unmatchedTokens: string[] = []
+  let totalScore = 0
+
+  for (const token of tokens) {
+    let tokenMatched = false
+    for (const field of fields) {
+      const value = fieldValues[field]
+      if (!value) continue
+      let factor = 0
+      if (value.includes(token)) {
+        factor = 1
+      } else if (allowFuzzy && token.length >= 2 && isSubsequenceMatch(value, token)) {
+        factor = 0.45
+      }
+      if (factor > 0) {
+        tokenMatched = true
+        const contribution = Number((weights[field] * factor).toFixed(4))
+        totalScore += contribution
+        const existing = fieldMatches.get(field)
+        if (existing) {
+          existing.tokens.push(token)
+          existing.contribution = Number((existing.contribution + contribution).toFixed(4))
+        } else {
+          fieldMatches.set(field, { tokens: [token], contribution })
+        }
+      }
+    }
+    if (tokenMatched) {
+      matchedTokenSet.add(token)
+    } else {
+      unmatchedTokens.push(token)
+    }
+  }
+
+  const fieldContributions: YearbookFieldContribution[] = [...fieldMatches.entries()]
+    .map(([field, data]) => ({
+      field,
+      weight: weights[field],
+      matchedTokens: data.tokens,
+      contribution: data.contribution,
+    }))
+    .sort((a, b) => b.contribution - a.contribution)
+
+  return {
+    totalScore: Number(totalScore.toFixed(4)),
+    matchedTokens: [...matchedTokenSet],
+    unmatchedTokens,
+    fieldContributions,
+  }
+}
+
+export interface YearbookCoverageMetrics {
+  totalItems: number
+  withDatePct: number
+  withLocationPct: number
+  withTagsPct: number
+  withExcerptPct: number
+  withAuthorPct: number
+  averageTagsPerItem: number
+}
+
+export function computeYearbookCoverageMetrics(
+  items: readonly YearbookSearchable[],
+): YearbookCoverageMetrics {
+  const totalItems = items.length
+  if (totalItems === 0) {
+    return {
+      totalItems: 0,
+      withDatePct: 0,
+      withLocationPct: 0,
+      withTagsPct: 0,
+      withExcerptPct: 0,
+      withAuthorPct: 0,
+      averageTagsPerItem: 0,
+    }
+  }
+
+  let withDate = 0
+  let withLocation = 0
+  let withTags = 0
+  let withExcerpt = 0
+  let withAuthor = 0
+  let totalTags = 0
+
+  for (const item of items) {
+    if ((item.date || '').trim()) withDate += 1
+    if ((item.location || '').trim()) withLocation += 1
+    const cleanTags = (item.tags || []).map((t) => t.trim()).filter(Boolean)
+    if (cleanTags.length > 0) withTags += 1
+    totalTags += cleanTags.length
+    if ((item.excerpt || '').trim()) withExcerpt += 1
+    if ((item.author || '').trim()) withAuthor += 1
+  }
+
+  const pct = (count: number) => Math.round((count / totalItems) * 100)
+
+  return {
+    totalItems,
+    withDatePct: pct(withDate),
+    withLocationPct: pct(withLocation),
+    withTagsPct: pct(withTags),
+    withExcerptPct: pct(withExcerpt),
+    withAuthorPct: pct(withAuthor),
+    averageTagsPerItem: Number((totalTags / totalItems).toFixed(2)),
+  }
+}
