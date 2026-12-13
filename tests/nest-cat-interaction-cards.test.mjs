@@ -1358,6 +1358,48 @@ test('keyboard guards isolate room controls and preserve Escape/Tab, including d
   assert.deepEqual(c.events, [['perform', event, 'pet', 7, 12]])
 })
 
+test('selection list retains its unique request-boundary description through selection and cleanup', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const verify = () => {
+    const list = c.all().find(node => node.props['aria-label'] === '选择猫咪互动')
+    assert.equal(list.type, 'ul')
+    const id = list.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = c.all().filter(node => node.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(descriptions[0].text, /先选卡片阅读说明，再点击“请求”按钮/)
+    assert.match(descriptions[0].text, /这里只请求互动，是否可用及完成进度以场景为准/)
+    assert.equal(id, c.section().props['aria-describedby'])
+    assert.deepEqual(c.events, [])
+  }
+  verify()
+  for (let index = 0; index < cards.CAT_INTERACTION_CARDS.length; index++) {
+    await c.select(index)
+    verify()
+  }
+  c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel')).props.onClick(click())
+  await vue.nextTick()
+  assertCleared(c)
+  verify()
+  c.props.disabled = true
+  await vue.nextTick()
+  verify()
+  c.props.disabled = false
+  await c.visibility(true)
+  assert.equal(c.section(), undefined)
+  await c.visibility(false)
+  assertCleared(c)
+  verify()
+  c.props.visible = false
+  await vue.nextTick()
+  assert.equal(c.section(), undefined)
+  c.props.visible = true
+  await vue.nextTick()
+  verify()
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
 test('accessible fixed content has no text input, completion claim, scene, persistence or network dependency', async t => {
   const c = panel()
   t.after(() => c.app.unmount())

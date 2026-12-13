@@ -900,6 +900,35 @@ test('category filter buttons preview canonical earned or pending counts and upd
   }
 })
 
+test('both filter groups describe the current read-only view across categories and empty states', async () => {
+  const wall = mountWall()
+  try {
+    for (const state of [empty(), all(), empty()]) {
+      wall.state.value = state
+      await vue.nextTick()
+      for (const view of ['已获得', '待完成建议']) {
+        wall.click(view)
+        await vue.nextTick()
+        for (const category of [view === '已获得' ? '全部已获得' : '全部建议', '物件互动', '游戏与拍照']) {
+          wall.click(category)
+          await vue.nextTick()
+          const groups = wall.findAll('div').filter(node => node.props.role === 'group')
+          assert.equal(groups.length, 2)
+          const boundary = wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)
+          assert.ok(boundary.props.id)
+          assert.equal(wall.findAll('p').filter(node => node.props.id === boundary.props.id).length, 1)
+          for (const group of groups) assert.equal(group.props['aria-describedby'], boundary.props.id)
+          assert.equal(wall.text(boundary).trim(), view === '已获得'
+            ? '已获得列表仅供查看，不代表本次探访完成。'
+            : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。')
+          assert.equal(wall.state.value, state, 'filtering remains read-only')
+        }
+      }
+    }
+    assert.deepEqual(forbiddenCalls, [])
+  } finally { wall.app.unmount() }
+})
+
 test('category overview stays derived from canonical badges and preserves six-of-four exploration semantics', async () => {
   const state = vue.reactive({ ...empty(), interactions: [...OBJECTS.slice(0, 4)], memoryWon: true })
   const wall = mountWall(state, false)

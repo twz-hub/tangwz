@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
         </li>
       </ol>
     </details>
-    <ul class="cards" role="list" aria-label="选择猫咪互动">
+    <ul class="cards" role="list" aria-label="选择猫咪互动" :aria-describedby="`${id}-note`">
       <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
         <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">
           {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}

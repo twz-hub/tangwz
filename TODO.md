@@ -6,13 +6,22 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十五期：互动选择列表关联当前唯一请求边界说明；选择、取消、禁用及隐藏恢复后仍只请求不代表场景接受或完成。
+- [x] 节日二十三期：主题选择组关联手动离线说明，明确选择仅建立文字预览、应用需另一次可信确认；原当前值、预演清理和父级确认不变。
+- [x] 成就二十三期：视图和分类筛选组关联同实例动态的只读边界说明；两视图、各分类和空状态测试验证，进度模型不变。
+- [x] 三面板及父级相邻聚焦 110/110，失败/取消/跳过/todo 均为 0；证据 `output/nest-fiftyfourth-performance/focused-final.log`、`focused-final.exit`。首次新增测试有一个错误按钮文案断言（109/110），修正测试后重跑通过；原失败日志保留于 `focused.log`、`focused.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1127/1127，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（12.38s）、92 项资源/49 文件、缺失/孤儿 0、12 路由及原性能预算均通过。证据 `check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 警告保留。
+- 最终预算 `2026-12-13T12:49:43.509Z`：首包 gzip JS/CSS 67,196/9,041 B，Nest 静态闭包 325,733/19,821 B（限额 375,000/20,000 B），Nest/Three chunk 51,201/155,078 B。证据 `performance-budget-final.json`；gzip 是本机估算，不代表线上传输、GPU、显存或 FPS，无精确父版本重建基线，不归因变化。
+- 本块未使用子代理，script/CSS 哈希与基线一致；未改规范模型、父级 setter、可信操作、完成规则、进度、存储、网络、场景资源、路由或预算。DOM/Node 不等于浏览器或屏幕阅读器验收；Ego 不可用，浏览器/辅助技术/设备待验。未部署或操作生产，保护 TODO 与错误迁移未动。
+
 ### 第五十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 成长二十四期：本次体验的原生列表通过同实例唯一 ID 关联原标题与去重体验计数，不改变阶段或玩耍任选规则。
 - [x] 天气二十二期：插画选择组关联离线说明，并明确选择只建立文字预演、应用另需可信确认；父级当前值与真实应用守卫不变。
 - [x] 装饰二十二期：实际预演的采用条件列表关联包含候选布局名的标题；更换候选同步更新，清理预演后标题与列表一同消失。
 - [x] 三面板及父级相邻聚焦 118/118，失败/取消/跳过/todo 均为 0；证据 `output/nest-fiftythird-performance/focused.log`、`focused.exit`。
 - [x] 最终完整 `npm run check` 串行执行退出 0：Node 1124/1124，fail/cancel/skip/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（16.70s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原预算通过。最终日志/退出码 `output/nest-fiftythird-performance/check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 未设置警告保留。
-- 最终预算 `2026-12-13T12:31:10.192Z`：首包 gzip JS/CSS 67,202/9,041 B，Nest 静态闭包 325,643/19,820 B（上限 375,000/20,000 B），Nest/Three 单包 51,180/155,078 B；证据 `performance-budget-final.json`。无精确父提交重建预算基线，不归因字节变化；gzip 不代表线上传输、GPU、显存或 FPS。
+- 最终预算 `2026-12-13T12:31:10.192Z`：首包 gzip JS/CSS 67,202/9,041 B，Nest 静态闭包 325,716/19,820 B（上限 375,000/20,000 B；第五十四块按原归档 JSON 更正此前误抄的 JS 值），Nest/Three 单包 51,180/155,078 B；证据 `performance-budget-final.json`。无精确父提交重建预算基线，不归因字节变化；gzip 不代表线上传输、GPU、显存或 FPS。
 - 本块未使用子代理；三个组件 script/CSS 与基线相同，不改规范模型、父级 setter、可信操作、完成规则、进度、存储、网络、场景资源、路由或预算。Ego 不可用，浏览器、屏幕阅读器、真实 IME、六机位和设备待验；未部署或操作生产，既有保护 TODO 与错误迁移不动。
 
 ### 第五十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）

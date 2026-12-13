@@ -87,14 +87,14 @@ onBeforeUnmount(() => {
       {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
     </p>
 
-    <div class="view-filter" role="group" aria-label="选择徽章列表">
+    <div class="view-filter" role="group" aria-label="选择徽章列表" :aria-describedby="`${id}-view-boundary`">
       <button type="button" :aria-pressed="selectedView === 'earned'" :aria-label="`已获得，共 ${summaries.all.earned} 枚（全部分类）`"
         @click="selectedView = 'earned'; selectedCategory = 'all'">已获得，共 {{ summaries.all.earned }} 枚（全部分类）</button>
       <button type="button" :aria-pressed="selectedView === 'goals'" :aria-label="`待完成建议，共 ${summaries.all.pending} 条（全部分类）`"
         @click="selectedView = 'goals'; selectedCategory = 'all'">待完成建议，共 {{ summaries.all.pending }} 条（全部分类）</button>
     </div>
 
-    <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
+    <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'" :aria-describedby="`${id}-view-boundary`">
       <button
         v-for="filter in categoryFilters"
         :key="filter.category"
@@ -104,7 +104,7 @@ onBeforeUnmount(() => {
         @click="selectedCategory = filter.category"
       >{{ filter.label }} <span class="filter-count" aria-hidden="true">{{ filter.count }}</span></button>
     </div>
-    <p class="local-note" data-achievement-view-boundary>
+    <p :id="`${id}-view-boundary`" class="local-note" data-achievement-view-boundary>
       {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
     </p>
     <p :id="`${id}-visible-count`" class="local-note" aria-live="polite" aria-atomic="true" data-achievement-visible-count>{{ categoryLabel }} · {{ visibleCountLabel }}</p>

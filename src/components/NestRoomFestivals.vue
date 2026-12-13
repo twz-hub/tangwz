@@ -130,7 +130,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     @click.stop @compositionstart.stop="composing = true; clearPreview()" @compositionend.stop="composing = false">
     <div class="festival-copy">
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
-      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
+      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。选择按钮仅建立文字预览，应用仍需另一次可信点击确认。</p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
       <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }} · 其他主题：{{ otherThemes }}</summary>
@@ -163,7 +163,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         </li>
       </ul>
     </details>
-    <div class="festival-options" role="group" aria-label="选择房间装饰主题">
+    <div class="festival-options" role="group" aria-label="选择房间装饰主题" :aria-describedby="`${id}-festival-copy`">
       <button v-for="option in options" :key="option.id" type="button" :disabled="props.disabled"
         :data-room-festival="option.id" :aria-pressed="props.selected === option.id"
         :aria-label="`${option.label}装饰主题`" @click="selectPreview($event, option.id)">

@@ -137,6 +137,51 @@ function preview(component, id) {
   component.result.selectPreview(trustedClick(), id)
 }
 
+test('theme choice group describes preview and separate confirmation across candidates and cleanup', async t => {
+  const c = renderedPanel()
+  t.after(() => c.unmount())
+  const verify = () => {
+    const group = c.all().find(node => node.props['aria-label'] === '选择房间装饰主题')
+    assert.equal(group.props.role, 'group')
+    const id = group.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = c.all().filter(node => node.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(textOf(descriptions[0]), /不代表真实节假日日历/)
+    assert.match(textOf(descriptions[0]), /选择按钮仅建立文字预览，应用仍需另一次可信点击确认/)
+    assert.equal(id, c.find('data-room-festivals').props['aria-describedby'])
+    assert.deepEqual(c.events, [])
+  }
+  verify()
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    c.update({ selected: current.id })
+    for (const candidate of ROOM_FESTIVAL_GUIDE) {
+      c.all().find(node => node.props['data-room-festival'] === candidate.id).props.onClick(trustedClick())
+      await vue.nextTick()
+      verify()
+    }
+  }
+  c.find('data-room-festival-cancel').props.onClick(trustedClick())
+  await vue.nextTick()
+  verify()
+  c.update({ disabled: true })
+  verify()
+  c.update({ disabled: false })
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  verify()
+  c.document.hidden = false
+  c.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  assert.equal(c.find('data-room-festival-apply'), undefined)
+  verify()
+  c.update({ visible: false })
+  assert.equal(c.find('data-room-festivals'), undefined)
+  c.update({ visible: true })
+  verify()
+})
+
 test('theme buttons keep the parent selection distinct from a temporary preview through cleanup and apply', async t => {
   const c = renderedPanel()
   t.after(() => c.unmount())
