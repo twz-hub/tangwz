@@ -345,6 +345,9 @@ async function copyPulseJson() {
         <span v-if="pinnedIds.length > 0" class="hub-health-pill" title="当前已置顶卡片数量">
           置顶 {{ pinnedIds.length }}
         </span>
+        <span v-if="quickFilterMode !== 'all'" class="hub-health-pill" title="当前快捷筛选模式">
+          筛选：{{ getHubQuickFilterLabel(quickFilterMode) }}
+        </span>
         <span
           v-if="thresholdSummary.goalMetCount > 0"
           class="hub-health-pill"

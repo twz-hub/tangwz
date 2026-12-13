@@ -735,6 +735,7 @@ onBeforeUnmount(() => {
           <span class="tpw-badge">{{ stats.totalCities }} 城</span>
           <span v-if="unloadedPlaces.length > 0" class="tpw-badge">待载 {{ unloadedPlaces.length }} 站</span>
           <span v-if="hasActiveFilters" class="tpw-badge">命中 {{ filteredPhotos.length }} 张</span>
+          <span v-if="batchMode" class="tpw-badge">已选 {{ selectedKeys.length }} 张</span>
           <span v-if="favoritedIds.length > 0" class="tpw-badge is-fav">★ {{ favoritedIds.length }}</span>
         </div>
         <p class="tpw-sub">

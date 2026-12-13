@@ -453,6 +453,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
         <span v-if="unreadCount === 0" class="gb-stat-pill">已全部阅读</span>
+        <button
+          v-if="selectedAuthor"
+          type="button"
+          class="gb-stat-pill"
+          title="点击清除作者筛选"
+          @click="selectedAuthor = null"
+        >
+          仅看 {{ selectedAuthor }} ×
+        </button>
         <span v-if="unreadCount > 0 && unreadDepthBreakdown.nested > 0" class="gb-stat-pill">
           含 {{ unreadDepthBreakdown.nested }} 条嵌套未读
         </span>

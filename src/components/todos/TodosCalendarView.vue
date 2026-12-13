@@ -445,10 +445,10 @@ function priorityLabel(p: TodoPriority): string {
           </button>
           <button type="button" class="cal-pill" @click="jumpToToday">今天</button>
           <button
-            v-if="filterAuthor !== 'all' || filterStatus !== 'all' || onlyOverdue || onlyHighPriority"
+            v-if="filterAuthor !== 'all' || filterStatus !== 'all' || onlyOverdue || onlyHighPriority || searchQuery.trim().length > 0"
             type="button"
             class="cal-pill"
-            @click="filterAuthor = 'all'; filterStatus = 'all'; onlyOverdue = false; onlyHighPriority = false"
+            @click="filterAuthor = 'all'; filterStatus = 'all'; onlyOverdue = false; onlyHighPriority = false; searchQuery = ''"
           >
             重置筛选
           </button>

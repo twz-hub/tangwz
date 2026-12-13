@@ -373,6 +373,7 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <span :class="layoutValidation.valid ? 'is-ok' : 'is-warn'">
         {{ layoutValidation.valid ? '版式校验通过' : '需调整版式' }}
       </span>
+      <span>主题：{{ getYearbookPrintThemePreset(selectedThemeId).label }}</span>
       <button
         type="button"
         class="ybp-chip"
