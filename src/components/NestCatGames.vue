@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
+import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 
 // Caller owns modal mutual exclusion, room pause/resume and unmounting after close.
 const props = withDefaults(defineProps<{ available?: boolean }>(), { available: true })
@@ -10,6 +10,8 @@ const panel = ref<HTMLDialogElement>()
 const gameId = ref<CatGameId>('memory')
 const round = ref<MemoryRound | null>(null)
 const sequence = ref<SequenceRound | null>(null)
+const keepsake = computed(() => sequenceKeepsake(sequence.value))
+const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
 const ready = ref(false)
 const composing = ref(false)
@@ -20,7 +22,7 @@ const status = computed(() => {
     const game = sequence.value
     if (!game) return '准备好后点击“开始排序”。没有倒计时，可以慢慢想。'
     const progress = `已排好 ${game.order.length} / ${SEQUENCE_STEPS.length} 步，尝试 ${game.attempts} 次。`
-    if (game.phase === 'won') return `顺序正确！${game.level + 1 === SEQUENCE_LEVELS.length ? '本次三关已完成。' : '点击“开始下一关”继续。'}${progress}`
+    if (game.phase === 'won') return `顺序正确！本轮获得「${keepsake.value?.name}」，可展开纸上小景。${game.level + 1 === SEQUENCE_LEVELS.length ? '本次三关已完成。' : '点击“开始下一关”继续。'}${progress}`
     if (game.phase === 'exhausted') return `本轮已达到最多 ${SEQUENCE_MAX_ATTEMPTS} 次尝试，请重新开始。${progress}`
     if (game.phase === 'incorrect') return `顺序还不对，记住这次排列后点击“重新排序”。${progress}`
     return `${game.order.length ? '继续选择下一步，或撤回最后一步。' : '请按麦麦的日常动作顺序排列。'}${progress}`
@@ -33,7 +35,7 @@ const status = computed(() => {
   return `${game.revealed.length ? '再翻一张，找相同的图案。' : '请选择两张卡片。'}${progress}`
 })
 const privacy = computed(() => gameId.value === 'sequence'
-  ? '只在当前弹窗内游玩，不上传。顺序游戏不会记录记忆翻牌徽章或排行榜；关闭、切到后台或离开即清空本轮。'
+  ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
   : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
 let seed = 1
 let completed = false
@@ -47,6 +49,7 @@ function invalidateRound(): void {
   roundGeneration.value += 1
   round.value = null
   sequence.value = null
+  keepsakeOpen.value = false
   completed = false
 }
 function selectGame(next: CatGameId): void {
@@ -106,6 +109,12 @@ function nextLevel(generation: number): void {
   if (next === sequence.value) return
   invalidateRound()
   sequence.value = next
+}
+function keepsakeClick(generation: number): () => void {
+  return () => {
+    if (!usable() || gameId.value !== 'sequence' || generation !== roundGeneration.value || !keepsake.value) return
+    keepsakeOpen.value = !keepsakeOpen.value
+  }
 }
 function startClick(generation: number): () => void { return () => start(generation) }
 function nextLevelClick(generation: number): () => void { return () => nextLevel(generation) }
@@ -199,7 +208,7 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : '三关排序：按每关提示排列四步，再提交检查。过关后手动开始下一关；重玩只清空本关。没有计时，可用 Tab、Enter 或空格操作。' }}</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' }}</p>
         <div class="game-picker" role="group" aria-label="选择游戏">
           <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
           <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
@@ -229,6 +238,16 @@ onBeforeUnmount(() => {
           <div class="sequence-steps" role="group" aria-label="选择日常动作">
             <button v-for="step in sequenceChoices" :key="step.id" type="button" :data-sequence-step="step.id" :aria-pressed="sequence.order.includes(step.id)" :disabled="!ready || !available || sequence.phase !== 'playing' || sequence.order.includes(step.id)" :onClick="sequenceStepClick(step.id, roundGeneration)">{{ step.label }}</button>
           </div>
+          <section v-if="keepsake" :key="roundGeneration" class="keepsake" :data-sequence-keepsake="keepsake.id" :aria-labelledby="`${id}-keepsake-title`" :aria-describedby="`${id}-keepsake-boundary`">
+            <svg class="keepsake-art" viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="keepsake.path" /></svg>
+            <div class="keepsake-copy">
+              <small>正确提交 · 本轮限定纸签</small>
+              <h3 :id="`${id}-keepsake-title`">{{ keepsake.name }}</h3>
+              <p :id="`${id}-keepsake-boundary`">仅本轮展示，不是物品解锁或成就进度；重玩或下一关即清空。</p>
+              <button type="button" data-sequence-keepsake-toggle :aria-expanded="keepsakeOpen" :aria-controls="`${id}-keepsake-note`" :disabled="!ready || !available || composing" :onClick="keepsakeClick(roundGeneration)">{{ keepsakeOpen ? '折起' : '展开' }}「{{ keepsake.name }}」纸上小景</button>
+              <p :id="`${id}-keepsake-note`" :hidden="!keepsakeOpen" class="keepsake-note" data-sequence-keepsake-note>{{ keepsake.note }}</p>
+            </div>
+          </section>
           <div class="form-row sequence-actions">
             <button type="button" data-sequence-undo :disabled="!ready || !available || sequence.phase !== 'playing' || !sequence.order.length" :onClick="sequenceUndoClick(roundGeneration)">撤回一步</button>
             <button type="button" data-sequence-submit :disabled="!ready || !available || sequence.phase !== 'playing' || sequence.order.length !== SEQUENCE_STEPS.length" :onClick="sequenceSubmitClick(roundGeneration)">提交顺序</button>
@@ -273,8 +292,16 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .sequence-list li:empty { visibility: hidden; }
 .sequence-steps button[aria-pressed="true"] { background: #385445; border-style: dashed; }
 .sequence-actions { margin-top: 2px; }
+.keepsake { display: flex; align-items: flex-start; gap: 14px; padding: 14px; border: 1px solid #ffffff70; border-left: 4px double #fff; border-radius: 4px 14px 14px 4px; background: #ffffff09; }
+.keepsake-art { flex: 0 0 64px; padding: 6px; box-sizing: border-box; border: 1px dashed #ffffff70; border-radius: 50%; }
+.keepsake-copy { min-width: 0; }
+.keepsake small { color: #d7e3da; }
+.keepsake h3 { margin: 2px 0 6px; font: 500 20px/1.5 'Songti SC', SimSun, serif; }
+.keepsake p { margin: 0 0 8px; }
+.keepsake button { text-align: left; }
+.keepsake .keepsake-note { margin: 10px 0 0; padding-top: 10px; border-top: 1px dashed #ffffff55; }
 .privacy { margin: 16px 0 0; color: #c1d0c7; }
-@media (max-width: 380px) { .game-content { padding: 12px; } .cards { gap: 8px; } .card { min-height: 110px; font-size: 12px; } }
+@media (max-width: 380px) { .keepsake { flex-direction: column; gap: 8px; padding: 10px; } .game-content { padding: 12px; } .cards { gap: 8px; } .card { min-height: 110px; font-size: 12px; } }
 @media (max-height: 430px) { .game-content { padding: 10px 14px; } .card { min-height: 94px; } }
 @media (prefers-reduced-motion: reduce) { .card, .card:hover, .card:focus-visible, .card:active { transition: none; animation: none; transform: none; } }
 </style>

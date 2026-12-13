@@ -706,6 +706,51 @@ test('mounted milestone summaries and guide react to parent snapshots without re
   assert.equal(visit.getState(), done, 'view teardown does not dispose the parent controller')
 })
 
+test('growth stair meters render exact canonical condition segments for all snapshots without simulating a time history', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.reactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  app.mount(root)
+  try {
+    for (let mask = 0; mask < 32; mask++) {
+      const state = Object.freeze({ version: 1,
+        care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) })
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const meters = all(root).filter(target => target.props['data-growth-meter'])
+        const stages = growth.catGrowthMilestones(state)
+        assert.deepEqual(meters.map(target => target.props['data-growth-meter']), stages.map(stage => stage.id))
+        meters.forEach((meter, index) => {
+          const stage = stages[index]
+          assert.equal(meter.props.role, 'meter')
+          assert.equal(meter.props['aria-valuenow'], stage.satisfiedConditions.length)
+          assert.equal(meter.props['aria-valuemax'], stage.conditions.length)
+          const steps = all(meter).filter(target => target.props['data-meter-condition'])
+          assert.deepEqual(steps.map(step => [step.props['data-meter-condition'], step.props['data-met']]),
+            stage.conditions.map(condition => [condition.id, condition.completed]))
+          steps.forEach((step, i) => {
+            assert.equal(step.props.title, `${stage.conditions[i].label}：${stage.conditions[i].completed ? '本次已体验' : '本次尚未体验'}`)
+            assert.equal(all(step).find(target => target.type === 'path').props.d,
+              stage.conditions[i].completed ? 'm3 8 3 3 7-7' : 'M4 8h8')
+          })
+        })
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.equal(props.state, state)
+      }
+    }
+    props.state = null
+    await vue.nextTick()
+    assert.ok(all(root).filter(target => target.props['data-growth-meter']).every(meter => meter.props['aria-valuenow'] === 0))
+  } finally { app.unmount() }
+  assert.match(source, /不是时间曲线或亲密度/)
+  assert.match(descriptor.styles[0].content, /stage-meter-step\.is-met/)
+  assert.match(descriptor.styles[0].content, /border: 1px dashed/)
+  assert.doesNotMatch(source, /Date\(|Date\.now|setTimeout|setInterval|localStorage|sessionStorage|fetch\(/)
+})
+
 test('next-stage counts partition unique requirements across all 32 snapshots, not play alternatives', () => {
   let checked = 0
   for (let mask = 0; mask < 32; mask++) {
@@ -892,7 +937,7 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           const visualState = all(comparison).find(target => 'data-stage-state' in target.props)
           assert.equal(visualState.props['data-stage-state'], expectedStatus)
           assert.equal(text(visualState), { done: '已体验', next: '下一阶段', later: '后续阶段' }[expectedStatus])
-          const artwork = all(comparison).filter(target => target.type === 'svg')
+          const artwork = all(comparison).filter(target => target.props['data-stage-art'])
           assert.equal(artwork.length, 1)
           assert.equal(artwork[0].props['aria-hidden'], 'true')
           assert.equal(artwork[0].props.focusable, 'false')

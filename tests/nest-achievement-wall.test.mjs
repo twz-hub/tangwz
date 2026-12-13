@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
+import { createHash } from 'node:crypto'
+import sharp from 'sharp'
 import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
@@ -283,6 +285,78 @@ test('engraved catalog plates visibly map one distinct monochrome design to each
   assert.deepEqual(wall.state.value, all(), 'viewing/filtering artwork never changes canonical progress')
 })
 
+test('raised exhibit geometry rasterizes as six bounded distinct silhouettes and survives keyed view changes', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  const click = async label => { wall.click(label); await vue.nextTick() }
+  const reliefs = () => new Map(wall.findAll('li').map(card => {
+    const heading = wall.findAll('h3', card)[0]
+    const plate = wall.findAll('div', card).find(node => String(node.props.class).split(' ').includes('badge-plate'))
+    const relief = wall.findAll('svg', plate).find(node => node.props.class === 'plate-relief')
+    assert.ok(relief)
+    assert.equal(relief.props.viewBox, '0 0 144 112')
+    assert.equal(relief.props.focusable, 'false')
+    assert.equal(relief.props.stroke, 'currentColor')
+    const paths = wall.findAll('path', relief)
+    assert.deepEqual(paths.map(path => path.props.class), ['relief-mount', 'relief-tooling'])
+    assert.equal(paths[0].props['fill-rule'], 'evenodd')
+    assert.equal(paths[0].props.fill, 'currentColor')
+    assert.equal(paths[1].props.fill, undefined, 'tool marks inherit the unfilled SVG, not the mount fill')
+    assert.equal(wall.findAll('svg', wall.findAll('details', card)[0]).length, 0)
+    assert.ok([relief, ...paths].every(node => !Object.keys(node.props).some(key => key.startsWith('on'))))
+    return [wall.text(heading), paths.map(path => path.props.d)]
+  }))
+  await click('待完成建议')
+  const pending = reliefs()
+  const silhouettes = new Set()
+  const engravings = new Set()
+  for (const [title, paths] of pending) {
+    for (const [index, path] of paths.entries()) {
+      // Rasterize the actual rendered path data, not a string-length proxy. The
+      // solid mount pass tests physical geometry independently of low-alpha styling.
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 112" width="288" height="224"><path d="${path}" fill="${index ? 'none' : 'white'}" fill-rule="evenodd" stroke="white" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/></svg>`
+      const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+      let pixels = 0
+      let minX = info.width, minY = info.height, maxX = -1, maxY = -1
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const offset = (y * info.width + x) * 4
+          if (data[offset + 3] < 64) continue
+          assert.equal(data[offset], data[offset + 1], `${title} remains monochrome`)
+          assert.equal(data[offset + 1], data[offset + 2])
+          pixels++
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+        }
+      }
+      assert.ok(pixels > (index ? 300 : 1800), `${title} has substantial ${index ? 'etched' : 'mount'} geometry`)
+      assert.ok(minX > 0 && minY > 0 && maxX < info.width - 1 && maxY < info.height - 1, `${title} geometry is not clipped`)
+      assert.ok(maxX - minX > 100 && maxY - minY > 100, `${title} is more than a tiny incidental mark`)
+      const hash = createHash('sha256').update(data).digest('hex')
+      const renderedDesigns = index ? engravings : silhouettes
+      renderedDesigns.add(hash)
+    }
+  }
+  assert.equal(silhouettes.size, 6)
+  assert.equal(engravings.size, 6)
+  await click('剩余条件少的优先')
+  assert.deepEqual([...reliefs()].sort(), [...pending].sort())
+  await click('物件互动')
+  assert.equal(reliefs().size, 3)
+  for (const [title, art] of reliefs()) assert.deepEqual(art, pending.get(title))
+  wall.state.value = all()
+  await vue.nextTick()
+  await click('已获得')
+  assert.deepEqual(reliefs(), pending, 'earned plates retain their fixed artwork; CSS and status alone change state treatment')
+  assert.deepEqual(wall.state.value, all())
+  wall.state.value = empty()
+  await vue.nextTick()
+  assert.equal(wall.findAll('svg').length, 0, 'reset does not leave obsolete mounts behind')
+  await click('待完成建议')
+  assert.deepEqual(reliefs(), pending)
+  assert.deepEqual(forbiddenCalls, [])
+})
+
 test('wall medallions keep six fixed glyphs, decorative rings and honest earned or pending captions', async t => {
   const wall = mountWall()
   t.after(() => wall.app.unmount())
@@ -391,7 +465,20 @@ test('scoped wall CSS compiles with responsive shelves, distinct medallions and 
   assert.equal(declarations('.badge')['background'], 'linear-gradient(160deg, #ffffff10, transparent 65%)')
   assert.equal(declarations('.achievement-wall .badges, .achievement-wall .goals').position, 'relative')
   assert.equal(declarations('.badge-plate').position, 'relative')
-  assert.equal(declarations('.plate-engraving').position, 'absolute')
+  assert.equal(declarations('.plate-engraving, .plate-relief').position, 'absolute')
+  assert.equal(declarations('.badge-plate')['grid-area'], 'exhibit')
+  assert.equal(declarations('.badge-plate')['min-height'], '148px')
+  assert.equal(declarations('.badge-heading')['grid-template-areas'], "'exhibit' 'title' 'state'")
+  assert.equal(declarations('.badge-heading')['grid-template-columns'], 'minmax(0, 1fr)')
+  assert.equal(declarations('.badge-heading .badge-emblem')['grid-area'], 'exhibit')
+  assert.equal(declarations('.badge-heading h3')['grid-area'], 'title')
+  assert.equal(declarations('.badge-heading .badge-state')['grid-area'], 'state')
+  assert.equal(declarations('.goal .relief-mount')['stroke-dasharray'], '3 2')
+  assert.equal(declarations('.goal .relief-mount')['fill-opacity'], '0')
+  const forcedColors = rules.find(node => node.type === 'atrule' && node.params === '(forced-colors: active)')
+  assert.ok(forcedColors)
+  assert.ok(forcedColors.nodes.some(node => node.selector?.includes('.badge-plate') && node.nodes.some(decl => decl.prop === 'color' && decl.value === 'CanvasText')))
+  assert.ok(forcedColors.nodes.some(node => node.selector?.replaceAll('[data-v-achievement-wall-test]', '') === '.relief-mount, .badge .badge-ring' && node.nodes.some(decl => decl.prop === 'fill' && decl.value === 'none')))
   assert.equal(declarations('.goal')['border-style'], 'dashed')
   assert.equal(declarations('.goal .badge-ring')['stroke-dasharray'], '3 4')
   assert.equal(declarations('.badge .badge-ring').fill, '#ffffff0d')

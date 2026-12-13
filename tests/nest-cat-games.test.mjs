@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as games from '../src/nest/cat-games.ts'
@@ -234,6 +234,8 @@ test('actual Vue mount keeps sequence separate, emits one bounded completion and
 })
 
 function control(c, name) { return c.find(value => value.props[`data-sequence-${name}`] !== undefined) }
+function keepsake(c) { return c.find(value => value.props['data-sequence-keepsake'] !== undefined) }
+function nodeText(node) { return [node.text, ...node.children.map(nodeText)].join(' ') }
 async function order(c, steps) {
   for (const id of steps) await c.click(c.sequenceSteps().find(value => value.props['data-sequence-step'] === id))
 }
@@ -277,6 +279,169 @@ test('each authored level accepts exactly one distinct four-step permutation and
   assert.equal(targets.size, 3)
   assert.deepEqual(games.SEQUENCE_LEVELS[0].target, games.SEQUENCE_STEPS.map(step => step.id))
   for (const level of [-1, 3, .5, NaN, Infinity, '0', null]) assert.throws(() => games.createSequenceRound(level), RangeError)
+})
+
+test('keepsakes are distinct frozen paper rewards derived only from a correctly submitted level', () => {
+  assert.equal(games.sequenceKeepsake(null), null)
+  assert.equal(games.SEQUENCE_KEEPSAKES.length, 3)
+  assert.ok(Object.isFrozen(games.SEQUENCE_KEEPSAKES))
+  for (const field of ['id', 'name', 'path', 'note']) {
+    assert.equal(new Set(games.SEQUENCE_KEEPSAKES.map(item => item[field])).size, 3)
+  }
+  for (const [level, challenge] of games.SEQUENCE_LEVELS.entries()) {
+    const empty = games.createSequenceRound(level)
+    assert.equal(games.sequenceKeepsake(empty), null)
+    for (const steps of permutations(games.SEQUENCE_STEPS.map(step => step.id))) {
+      let round = empty
+      for (const step of steps) {
+        round = games.chooseSequenceStep(round, step)
+        assert.equal(games.sequenceKeepsake(round), null, 'even the full correct order is not a reward')
+      }
+      const checked = games.checkSequenceOrder(round)
+      const reward = games.sequenceKeepsake(checked)
+      if (steps.join(',') === challenge.target.join(',')) {
+        assert.equal(reward, games.SEQUENCE_KEEPSAKES[level])
+        assert.ok(Object.isFrozen(reward))
+        assert.throws(() => { reward.name = 'changed' }, TypeError)
+        assert.equal(games.sequenceKeepsake(games.checkSequenceOrder(checked)), reward)
+        if (level < 2) assert.equal(games.sequenceKeepsake(games.nextSequenceLevel(checked)), null)
+      } else {
+        assert.equal(reward, null)
+        assert.equal(games.sequenceKeepsake(games.retrySequenceRound(checked)), null)
+      }
+      assert.equal(games.sequenceKeepsake(round), null, 'old snapshots stay unawarded')
+    }
+    let lastAttempt = { ...empty, attempts: games.SEQUENCE_MAX_ATTEMPTS - 1 }
+    for (const step of [...challenge.target].reverse()) lastAttempt = games.chooseSequenceStep(lastAttempt, step)
+    lastAttempt = games.checkSequenceOrder(lastAttempt)
+    assert.equal(lastAttempt.phase, 'exhausted')
+    assert.equal(games.sequenceKeepsake(lastAttempt), null)
+    assert.equal(games.sequenceKeepsake(games.createSequenceRound(level)), null)
+  }
+})
+
+test('actual Vue earns a different paper keepsake per submit and only explicitly unfolds its local scene', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start()
+  for (let level = 0; level < 3; level++) {
+    assert.equal(keepsake(c), undefined)
+    assert.equal(control(c, 'keepsake-toggle'), undefined)
+    await order(c, games.SEQUENCE_LEVELS[level].target)
+    assert.equal(keepsake(c), undefined, 'full answer cannot award without submit')
+    const submit = control(c, 'submit').props.onClick
+    await c.click(control(c, 'submit'))
+    const reward = keepsake(c)
+    const authored = games.SEQUENCE_KEEPSAKES[level]
+    assert.equal(reward.props['data-sequence-keepsake'], authored.id)
+    assert.match(nodeText(reward), new RegExp(authored.name))
+    assert.match(nodeText(reward), /仅本轮展示，不是物品解锁或成就进度/)
+    const title = c.find(node => node.props.id === reward.props['aria-labelledby'])
+    assert.equal(title.text, authored.name)
+    const boundary = c.find(node => node.props.id === reward.props['aria-describedby'])
+    assert.ok(reward.children.some(child => child.children.includes(boundary)))
+    const art = reward.children.find(node => node.type === 'svg')
+    assert.equal(art.props['aria-hidden'], 'true')
+    assert.equal(art.children[0].props.d, authored.path)
+    const toggle = control(c, 'keepsake-toggle')
+    const note = control(c, 'keepsake-note')
+    assert.equal(toggle.props['aria-expanded'], false)
+    assert.equal(toggle.props['aria-controls'], note.props.id)
+    assert.equal(note.props.hidden, true)
+    assert.equal(note.text, authored.note)
+    await c.click(toggle)
+    assert.equal(control(c, 'keepsake-toggle').props['aria-expanded'], true)
+    assert.equal(control(c, 'keepsake-note').props.hidden, false)
+    submit({}); submit({})
+    await vue.nextTick()
+    assert.equal(control(c, 'keepsake-note').props.hidden, false, 'duplicate submit never re-awards or folds the note')
+    await c.click(control(c, 'keepsake-toggle'))
+    assert.equal(control(c, 'keepsake-note').props.hidden, true)
+    assert.equal(c.events.length, level + 1, 'viewing paper never emits a completion')
+    assert.deepEqual(c.events.at(-1), ['completed', 'sequence', 1])
+    if (level < 2) {
+      const staleToggle = control(c, 'keepsake-toggle').props.onClick
+      await c.click(control(c, 'next'))
+      staleToggle({}); submit({})
+      await vue.nextTick()
+      assert.equal(keepsake(c), undefined)
+    }
+  }
+  assert.equal(control(c, 'next'), undefined)
+  assert.match(c.text(), /本次三关已完成/)
+  assert.equal(c.events.length, 3)
+  c.unmount()
+})
+
+test('actual Vue wrong answers and retry earn nothing, then a later correct submit earns exactly once', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start()
+  await order(c, games.SEQUENCE_LEVELS[1].target)
+  await c.click(control(c, 'submit'))
+  assert.equal(keepsake(c), undefined)
+  assert.deepEqual(c.events, [])
+  const staleSubmit = control(c, 'submit').props.onClick
+  await c.click(control(c, 'retry'))
+  await order(c, games.SEQUENCE_LEVELS[0].target)
+  staleSubmit({})
+  await vue.nextTick()
+  assert.equal(keepsake(c), undefined)
+  await c.click(control(c, 'submit'))
+  assert.equal(keepsake(c).props['data-sequence-keepsake'], 'morning')
+  assert.deepEqual(c.events, [['completed', 'sequence', 2]])
+  c.unmount()
+})
+
+test('actual Vue earned paper and unfolded note clear on every invalidation; old controls cannot reopen later rewards', async t => {
+  for (const mode of ['restart', 'next', 'hide', 'unavailable', 'close', 'unmount', 'game']) {
+    await t.test(mode, async () => {
+      const c = component()
+      await c.selectGame('sequence'); await c.start(); await solve(c)
+      const staleToggle = control(c, 'keepsake-toggle').props.onClick
+      const staleSubmit = control(c, 'submit').props.onClick
+      await c.click(control(c, 'keepsake-toggle'))
+      assert.equal(control(c, 'keepsake-note').props.hidden, false)
+      if (mode === 'restart') await c.start()
+      if (mode === 'next') await c.click(control(c, 'next'))
+      if (mode === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      if (mode === 'unavailable') { c.render(false); c.render(true) }
+      if (mode === 'close') c.dialog().close()
+      if (mode === 'unmount') c.unmount()
+      if (mode === 'game') await c.selectGame('memory')
+      staleToggle({}); staleSubmit({})
+      await vue.nextTick()
+      assert.equal(keepsake(c), undefined)
+      assert.equal(control(c, 'keepsake-note'), undefined)
+      assert.equal(c.events.filter(event => event[0] === 'completed').length, 1)
+      if (['restart', 'next', 'game'].includes(mode)) {
+        if (mode === 'game') { await c.selectGame('sequence'); await c.start() }
+        await solve(c, mode === 'next' ? 1 : 0)
+        staleToggle({}); staleSubmit({})
+        await vue.nextTick()
+        assert.equal(control(c, 'keepsake-note').props.hidden, true)
+        assert.equal(c.events.filter(event => event[0] === 'completed').length, 2)
+      }
+      c.unmount()
+    })
+  }
+})
+
+test('actual Vue keepsake unfolding respects IME and hidden-document guards without extra completion', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  const toggle = control(c, 'keepsake-toggle').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  toggle({}); await vue.nextTick()
+  assert.equal(control(c, 'keepsake-note').props.hidden, true)
+  assert.equal(control(c, 'keepsake-toggle').props.disabled, true)
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  toggle({}); await vue.nextTick()
+  assert.equal(control(c, 'keepsake-note').props.hidden, true)
+  c.listeners.get('visibilitychange')()
+  toggle({}); await vue.nextTick()
+  assert.equal(keepsake(c), undefined)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1], ['close']])
+  c.unmount()
 })
 
 test('actual Vue plays all three levels with visible hints, explicit next and submit, and no final auto-replay', async () => {
@@ -351,6 +516,7 @@ test('actual Vue later-level retry and exhaustion preserve level, attempts and m
     assert.match(c.text(), /第 2 \/ 3 关/)
     assert.match(c.text(), new RegExp(`尝试 ${attempt} 次`))
     assert.equal(control(c, 'next'), undefined)
+    assert.equal(keepsake(c), undefined, 'wrong answers and exhaustion cannot earn paper')
     assert.deepEqual(c.events, [['completed', 'sequence', 1]])
     if (attempt < games.SEQUENCE_MAX_ATTEMPTS) {
       const staleRetry = control(c, 'retry').props.onClick
@@ -627,6 +793,14 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /@keyup.stop/)
   assert.match(source, /aria-live="polite"/)
   assert.match(source, /prefers-reduced-motion: reduce/)
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: filename.pathname, id: 'cat-games-test', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(descriptor.styles[0].content, /\.keepsake \{[^}]*border-left: 4px double #fff;/)
+  assert.doesNotMatch(style.code, /@keyframes/)
+  assert.match(style.code, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(style.code, /\.card\[data-v-cat-games-test\].*:hover/)
+  assert.match(style.code, /@media \(max-width: 380px\)/)
+  assert.match(style.code, /\.keepsake\[data-v-cat-games-test\] \{ flex-direction: column;/)
   assert.match(source, /<Teleport to="body">/)
   assert.match(source, /完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数/)
   assert.match(source, /刷新或离页清空排行，不保存牌局/)

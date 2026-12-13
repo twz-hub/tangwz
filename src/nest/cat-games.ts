@@ -71,6 +71,12 @@ export const SEQUENCE_LEVELS: ReadonlyArray<Readonly<{ name: string; hint: strin
   { name: '先洗脸', hint: '醒来后先洗脸，再伸懒腰，最后趴下休息。', target: ['wake', 'wash', 'stretch', 'rest'] },
   { name: '午后醒来', hint: '先趴下休息，醒来后伸懒腰，最后洗脸。', target: ['rest', 'wake', 'stretch', 'wash'] },
 ].map(level => Object.freeze({ ...level, target: Object.freeze(level.target as SequenceStepId[]) })))
+/** Authored paper keepsakes, not inventory, pet actions or canonical achievements. */
+export const SEQUENCE_KEEPSAKES = Object.freeze([
+  Object.freeze({ id: 'morning', name: '晨光书签', path: 'M8 3h8v18l-4-3-4 3V3Zm2 7h4m-2-2v4M3 8l2 1m14 0 2-1M4 14h2m12 0h2', note: '纸上小景：一缕晨光夹在书页间，把不慌不忙的早晨留在这一页。' }),
+  Object.freeze({ id: 'ripples', name: '涟漪纸签', path: 'M12 3c-2 3-5 6-5 9a5 5 0 0 0 10 0c0-3-3-6-5-9Zm-2 9a2 2 0 0 0 2 2M4 17c-4 5 20 5 16 0M6 22h12', note: '纸上小景：一滴水画出两圈涟漪，洗脸在前、伸展在后的节奏，有了自己的小小印记。' }),
+  Object.freeze({ id: 'afternoon', name: '午后折页', path: 'M4 4h11l5 5v11H4V4Zm11 0v5h5M7 16h10M7 12h3m-2-5v2m4 1 1-1m1 4h2', note: '纸上小景：把午后折成一角，先歇一歇再醒来，日常也可以有另一种开头。' }),
+])
 export const SEQUENCE_MAX_ATTEMPTS = 20
 export interface SequenceRound {
   readonly level: number
@@ -99,6 +105,10 @@ export function checkSequenceOrder(round: SequenceRound): SequenceRound {
   const attempts = Math.min(SEQUENCE_MAX_ATTEMPTS, round.attempts + 1)
   const correct = SEQUENCE_LEVELS[round.level]!.target.every((step, index) => round.order[index] === step)
   return sequenceSnapshot({ ...round, attempts, phase: correct ? 'won' : attempts === SEQUENCE_MAX_ATTEMPTS ? 'exhausted' : 'incorrect' })
+}
+/** Derived only from this submitted win; starting/advancing discards it with the round. */
+export function sequenceKeepsake(round: SequenceRound | null): typeof SEQUENCE_KEEPSAKES[number] | null {
+  return round?.phase === 'won' && round.attempts > 0 ? SEQUENCE_KEEPSAKES[round.level] ?? null : null
 }
 /** Call only after an explicit next-level action; a win alone never starts another round. */
 export function nextSequenceLevel(round: SequenceRound): SequenceRound {

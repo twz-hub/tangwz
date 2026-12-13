@@ -82,6 +82,7 @@ const growthFeedback = computed(() => {
     </div>
     <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
+    <p class="growth-curve-note">成长阶梯按各阶段的条件满足比例展示，不是时间曲线或亲密度；同一种体验只计一次，先喂食或玩耍也会保留，但不会替代摸摸。</p>
     <ol class="stage-rail" aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
       <li v-for="row in stageRows" :key="row.item.id" class="stage-card" :class="`stage-card--${row.status}`" :data-cat-growth-milestone="row.item.id" :data-stage-status="row.status">
         <details class="play-details stage-details" :data-cat-growth-comparison="row.item.id" :aria-labelledby="`${headingId}-${row.item.id}-title`">
@@ -94,6 +95,16 @@ const growthFeedback = computed(() => {
               <span class="stage-heading"><span class="stage-name">{{ row.item.title }}</span> · <span class="stage-state" :data-stage-state="row.status">{{ stageLabels[row.status] }}</span></span>
               <span class="stage-count"> · 已满足 {{ row.item.satisfiedConditions.length }}/{{ row.item.conditions.length }} 项条件</span>
               <span class="stage-cue"> · 逐项对照（体验顺序不限）</span>
+              <span class="stage-meter" :data-growth-meter="row.item.id" role="meter"
+                :aria-label="`${row.item.title}条件满足数`" aria-valuemin="0" :aria-valuemax="row.item.conditions.length"
+                :aria-valuenow="row.item.satisfiedConditions.length"
+                :aria-valuetext="`${row.item.satisfiedConditions.length}/${row.item.conditions.length} 项条件满足；${row.item.unlocked ? '阶段已体验' : '阶段尚未体验'}`">
+                <span v-for="condition in row.item.conditions" :key="condition.id" class="stage-meter-step"
+                  :class="{ 'is-met': condition.completed }" :data-meter-condition="condition.id" :data-met="condition.completed"
+                  :title="`${condition.label}：${condition.completed ? '本次已体验' : '本次尚未体验'}`" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" focusable="false"><path :d="condition.completed ? 'm3 8 3 3 7-7' : 'M4 8h8'" /></svg>
+                </span>
+              </span>
             </span>
           </summary>
           <span class="milestone-description">{{ row.item.description }}</span>
@@ -206,6 +217,12 @@ li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7;
 .stage-count, .stage-cue { display: block; color: #d5d9e0; font-size: 11px; }
 .stage-count { margin-top: 3px; font-variant-numeric: tabular-nums; }
 .stage-cue { margin-top: 2px; }
+.growth-curve-note { padding-left: 10px; border-left: 2px solid rgb(255 255 255 / 28%); font-size: 11px; }
+.stage-meter { display: flex; gap: 3px; width: 100%; max-width: 180px; margin-top: 8px; }
+.stage-meter-step { display: grid; flex: 1; min-width: 0; height: 18px; place-items: center; border: 1px dashed rgb(255 255 255 / 45%); border-radius: 4px; background: transparent; }
+.stage-meter-step svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.stage-meter-step.is-met { border-style: solid; background: rgb(255 255 255 / 24%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%); }
+@media (forced-colors: active) { .stage-meter-step { border-color: currentColor; } .stage-meter-step.is-met { background: none; box-shadow: none; border-width: 2px; } .stage-meter-step svg { stroke: currentColor; } }
 .stage-details { width: 100%; min-width: 0; margin-top: 0; }
 .stage-details summary { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 44px; color: inherit; list-style: none; }
 .stage-details summary::after { content: ''; box-sizing: border-box; flex: 0 0 7px; width: 7px; height: 7px; margin: 8px 2px 0 0; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: 45deg; pointer-events: none; }
