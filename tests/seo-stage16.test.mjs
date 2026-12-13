@@ -52,6 +52,12 @@ test('article metadata preserves supplementary Unicode while normalizing keyword
   assert.doesNotMatch(`${article.articleTitle}${article.description}${article.keywords.join('')}`, /[\ud800-\udfff]/u)
 })
 
+test('keyword whitespace normalization precedes the text cap so equivalent labels retain the same suffix', () => {
+  const keyword = 'prefix' + '　'.repeat(75) + 'tail 🐈'
+  const meta = articleMetadata('/blog/keywords', { title: 'Keywords', tags: [keyword, 'prefix tail 🐈'] })
+  assert.deepEqual(meta.keywords, ['prefix tail 🐈'])
+})
+
 test('canonical URLs reject malformed Unicode instead of advertising replacement-character article paths', () => {
   for (const path of ['/blog/\ud800', '/blog/bad\udfff#section']) {
     assert.equal(canonicalUrl(path), `${SITE_ORIGIN}/`)

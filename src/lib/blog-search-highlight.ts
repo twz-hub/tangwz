@@ -29,21 +29,27 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
   // points (e.g. Cafe + combining acute → Café). Map each grapheme's folded
   // offsets back to its original source span so highlights never slice by a
   // transformed-string offset.
-  const foldedParts: string[] = []
-  const starts: number[] = []
-  const ends: number[] = []
+  const normalizedParts: { text: string; start: number; end: number }[] = []
   if (typeof Intl.Segmenter !== 'function') return plain()
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   for (const { segment, index } of segmenter.segment(prefix)) {
-    const normalizedSegment = segment.normalize('NFKC')
-    foldedParts.push(normalizedSegment)
-    const foldedLength = normalizedSegment.toLowerCase().length
+    normalizedParts.push({ text: segment.normalize('NFKC'), start: index, end: index + segment.length })
+  }
+  const normalized = normalizedParts.map(part => part.text).join('')
+  const folded = normalized.toLowerCase()
+  const starts: number[] = []
+  const ends: number[] = []
+  for (const part of normalizedParts) {
+    // Whole-string lowercasing determines actual folded text; per-grapheme
+    // lengths map it back without repeated prefix work (e.g. contextual sigma
+    // changes a character but not the folded UTF-16 length).
+    const foldedLength = part.text.toLowerCase().length
     for (let i = 0; i < foldedLength; i++) {
-      starts.push(index)
-      ends.push(index + segment.length)
+      starts.push(part.start)
+      ends.push(part.end)
     }
   }
-  const folded = foldedParts.join('').toLowerCase()
+  if (starts.length !== folded.length) return plain()
   const parts: SearchTextPart[] = []
   let cursor = 0
   let from = 0

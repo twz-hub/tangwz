@@ -100,6 +100,11 @@ test('suggestions match complete supplementary characters but reject unpaired qu
   }
 })
 
+test('search highlighting respects whole-string Greek final-sigma casing like loaded search', () => {
+  assert.deepEqual(highlightSearchText('ΟΣ', 'ος'), [{ text: 'ΟΣ', matched: true }])
+  assert.equal(highlightSearchText('ΟΣ', 'σ').some(part => part.matched), false)
+})
+
 test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
   const h = harness([{ ...row('malformed', 'lixq'), title: 'before \ud83d after', summary: '' }])
   try {
