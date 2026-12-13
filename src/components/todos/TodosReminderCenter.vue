@@ -101,6 +101,14 @@ function toggleQuietHours(): void {
 }
 
 const quietActiveNow = computed(() => isWithinQuietHours(props.nowMs, quietHours.value))
+const reminderRhythmSummary = computed(() => {
+  const highCount = allPendingScheduledModel.value.items.filter((item) => item.priority === 'high').length
+  return {
+    quietLabel: quietActiveNow.value ? '免打扰时段中' : '正常提醒窗口',
+    highCount,
+    conflictCount: scheduleConflicts.value.length,
+  }
+})
 const nextActiveWindow = computed(() =>
   computeNextActiveWindowStatus(props.nowMs, quietHours.value),
 )
@@ -586,6 +594,12 @@ async function copyV9BatchPlan(): Promise<void> {
         </button>
       </div>
     </header>
+
+    <div class="rc-rhythm-strip" aria-label="提醒节奏与冲突概览">
+      <span>时段：<strong>{{ reminderRhythmSummary.quietLabel }}</strong></span>
+      <span>紧急待办：<strong>{{ reminderRhythmSummary.highCount }} 项</strong></span>
+      <span>时段冲突：<strong>{{ reminderRhythmSummary.conflictCount }} 处</strong></span>
+    </div>
 
     <div class="rc-digest" role="status" aria-live="polite">
       <span>{{ v5Digest.digestText }}</span>

@@ -163,6 +163,15 @@ const weeklyTrend = computed(() =>
 const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
+const hotMomentumStrip = computed(() => {
+  const topEmoji = emojiLeaderboard.value[0]
+  const topThread = hotDiscussionThreads.value[0]
+  return {
+    recentCount: velocityWindow.value?.currentCount ?? 0,
+    topEmojiLabel: topEmoji ? `${topEmoji.emoji} ×${topEmoji.count}` : '暂无',
+    topThreadLabel: topThread ? `${topThread.totalReplies} 条回复` : '暂无讨论',
+  }
+})
 
 const hotV13 = computed(() =>
   buildGuestbookHotV13(props.messages, {
@@ -312,6 +321,11 @@ onUnmounted(() => {
 
 <template>
   <aside class="gb-hot-board" aria-label="留言热榜控制与风向标">
+    <div class="gb-hot-momentum-strip" aria-label="热榜互动动量概览">
+      <span>24h 新增：<strong>{{ hotMomentumStrip.recentCount }} 条</strong></span>
+      <span>表情冠军：<strong>{{ hotMomentumStrip.topEmojiLabel }}</strong></span>
+      <span>最热串：<strong>{{ hotMomentumStrip.topThreadLabel }}</strong></span>
+    </div>
     <!-- 顶部时间跨度、规模与维度切换栏 -->
     <div class="gb-hot-toolbar">
       <div class="gb-hot-group" role="group" aria-label="热榜排序维度">

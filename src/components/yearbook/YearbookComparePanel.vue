@@ -94,6 +94,19 @@ const maxSourceCount = computed(() => {
   }
   return max
 })
+const yearDeltaStrip = computed(() => {
+  const totalA = report.value.entries.a
+  const totalB = report.value.entries.b
+  const diff = totalA - totalB
+  const diffLabel = diff > 0 ? `+${diff} 条` : `${diff} 条`
+  const spot = shiftSpotlight.value
+  const gainText = spot.biggestGain ? `${spot.biggestGain.label} (+${spot.biggestGain.delta})` : '无明显增长'
+  return {
+    diffLabel,
+    gainText,
+    changedCount: spot.changedCount,
+  }
+})
 
 function resolveAuthorLabel(author: string): string {
   if (props.authorName) return props.authorName(author)
@@ -206,6 +219,12 @@ async function copyCompareJson(): Promise<void> {
         </button>
       </div>
     </header>
+
+    <div class="yb-cmp-delta-strip" aria-label="双年亮点差值摘要">
+      <span>净变化：<strong>{{ yearDeltaStrip.diffLabel }}</strong></span>
+      <span>最大增幅：<strong>{{ yearDeltaStrip.gainText }}</strong></span>
+      <span>变动分类：<strong>{{ yearDeltaStrip.changedCount }} 项</strong></span>
+    </div>
 
     <div class="yb-cmp-metrics" role="region" aria-label="核心指标双栏对比">
       <article class="yb-cmp-card">

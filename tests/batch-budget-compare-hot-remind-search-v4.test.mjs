@@ -313,3 +313,11 @@ test('Hub Search v4 supports exclusion/category/author filters, command macros, 
   assert.match(cmdVue, /hub-search-footer/)
   assert.match(cmdVue, /正在加载文章索引/)
 })
+
+test('Visible UI deepening strips are rendered in all five target components', () => {
+  assert.match(read('src/components/TravelBudgetCalc.vue'), /travel-budget-health-strip/)
+  assert.match(read('src/components/yearbook/YearbookComparePanel.vue'), /yb-cmp-delta-strip/)
+  assert.match(read('src/components/guestbook/GuestbookHotBoard.vue'), /gb-hot-momentum-strip/)
+  assert.match(read('src/components/todos/TodosReminderCenter.vue'), /rc-rhythm-strip/)
+  assert.match(read('src/components/HubCommandBar.vue'), /hub-search-status-strip/)
+})

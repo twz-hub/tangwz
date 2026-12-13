@@ -338,6 +338,22 @@ const paymentMethodsSummary = computed(() => summarizePaymentMethods(items.value
 const optimizationSuggestions = computed(() =>
   generateBudgetOptimizationSuggestions(items.value, targetBudget.value, peopleCount.value, categoryCaps),
 )
+const budgetHealthSummary = computed(() => {
+  const days = Math.max(1, tripDays.value || 1)
+  const people = Math.max(1, peopleCount.value || 1)
+  const dailyPerPerson = totalActual.value / days / people
+  const pct = budgetUsagePct.value
+  const statusLabel = isOverBudget.value ? '超支预警' : pct >= 85 ? '接近上限' : '预算健康'
+  const topCat = categoryBreakdown.value.length
+    ? [...categoryBreakdown.value].sort((a, b) => b.value - a.value)[0]
+    : null
+  return {
+    dailyPerPerson,
+    pct,
+    statusLabel,
+    topCategory: topCat ? `${topCat.category} (${topCat.pct}%)` : '暂无支出',
+  }
+})
 
 async function copyCsvBill(): Promise<void> {
   const csv = exportBudgetCsvReport(items.value, authorNames.value)
@@ -586,6 +602,11 @@ const v7Summary = computed(() => v8Summary.value.v7)
       </div>
 
       <!-- 分类占比条（在所有或概览下展示） -->
+      <div v-if="items.length" class="travel-budget-health-strip" aria-label="预算健康度概览">
+        <span>状态：<strong>{{ budgetHealthSummary.statusLabel }}</strong> ({{ budgetHealthSummary.pct }}%)</span>
+        <span>人均日均：<strong>¥{{ formatMoney(budgetHealthSummary.dailyPerPerson) }}</strong></span>
+        <span>最大支出：<strong>{{ budgetHealthSummary.topCategory }}</strong></span>
+      </div>
       <div v-if="items.length" class="travel-budget-bars">
         <div
           v-for="row in categoryBreakdown"
@@ -1073,6 +1094,19 @@ const v7Summary = computed(() => v8Summary.value.v7)
   background: rgba(244, 63, 94, 0.18);
   color: #fda4af;
   border: 1px solid rgba(251, 113, 133, 0.35);
+}
+
+.travel-budget-health-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: var(--ink-muted, #cbd5e1);
 }
 
 .travel-budget-subtabs {
