@@ -334,3 +334,39 @@ test('buildTravelPhotoWallShareDigest builds structured digest and shareable tex
   assert.equal(digest.highlights[0].photoKey, '102:p3')
   assert.match(digest.shareText, /年度足迹（2026-04-02 ~ 2026-10-20）/)
 })
+
+test('buildTravelPhotoLocationClusters groups by city, tracks multi-visit cities and solo places', () => {
+  const empty = lib.buildTravelPhotoLocationClusters([])
+  assert.equal(empty.totalClusters, 0)
+  assert.deepEqual(empty.multiVisitCities, [])
+  assert.deepEqual(empty.soloPlaces, [])
+
+  const report = lib.buildTravelPhotoLocationClusters(sampleItems)
+  assert.equal(report.totalClusters, 3)
+  assert.equal(report.clusters[0].city, '杭州')
+  assert.equal(report.clusters[0].photoCount, 2)
+  assert.ok(report.multiVisitCities.includes('杭州'))
+  assert.ok(report.soloPlaces.length >= 2)
+
+  const filtered = lib.buildTravelPhotoLocationClusters(sampleItems, { minClusterSize: 2 })
+  assert.equal(filtered.totalClusters, 1)
+  assert.equal(filtered.clusters[0].city, '杭州')
+})
+
+test('buildTravelPhotoBatchSelectionPlan matches ids, detects unmatched and limit overflow', () => {
+  const empty = lib.buildTravelPhotoBatchSelectionPlan(sampleItems, [])
+  assert.equal(empty.selectedItems.length, 0)
+  assert.equal(empty.exceedsLimit, false)
+  assert.equal(empty.summary, '未选中可导出的照片')
+
+  const plan = lib.buildTravelPhotoBatchSelectionPlan(
+    sampleItems,
+    ['101:p1', 'p2', 'missing-id', '101:p1'],
+    { maxExportCount: 1 },
+  )
+  assert.equal(plan.selectedItems.length, 2)
+  assert.deepEqual(plan.unmatchedIds, ['missing-id'])
+  assert.equal(plan.exceedsLimit, true)
+  assert.deepEqual(plan.cities, ['杭州'])
+  assert.match(plan.summary, /超出单批上限 1 张/)
+})

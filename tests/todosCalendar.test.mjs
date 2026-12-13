@@ -295,3 +295,51 @@ test('findMultiDayFreeWindows scans multi-day window and picks best day', () => 
   assert.equal(result.bestDateKey, '2026-12-11')
 })
 
+test('computeAgendaRangeSummary aggregates custom inclusive date range', () => {
+  const { computeAgendaRangeSummary } = module.exports
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: sampleTodos,
+    reminders: sampleReminders,
+    habits: [{ id: 'h1', name: '早睡', dates: ['2026-12-10', '2026-12-11'] }],
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const summary = computeAgendaRangeSummary(monthModel, '2026-12-12', '2026-12-10')
+  assert.equal(summary.startDateKey, '2026-12-10')
+  assert.equal(summary.endDateKey, '2026-12-12')
+  assert.equal(summary.dayCount, 3)
+  assert.equal(summary.totalItems, 3)
+  assert.equal(summary.pendingCount, 2)
+  assert.equal(summary.doneCount, 1)
+  assert.equal(summary.habitCheckinTotal, 2)
+  assert.equal(summary.busiestDateKey, '2026-12-10')
+})
+
+test('findAuthorOverlapDays detects days where both authors have scheduled todos', () => {
+  const { findAuthorOverlapDays } = module.exports
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: [
+      ...sampleTodos,
+      { id: 4, content: '单人事项', author: 'tangwz', done: false, created_at: Date.UTC(2026, 11, 12) },
+    ],
+    reminders: {
+      ...sampleReminders,
+      '4': { dueAt: '2026-12-12T09:00', priority: 'normal' },
+    },
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const overlaps = findAuthorOverlapDays(monthModel)
+  assert.equal(overlaps.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(overlaps[0])), {
+    dateKey: '2026-12-10',
+    tangwzCount: 2,
+    lixqCount: 1,
+    totalCount: 3,
+  })
+})
+

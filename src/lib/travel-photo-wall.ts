@@ -3697,3 +3697,189 @@ export function buildTravelPhotoWallShareDigest(
     shareText: lines.join('\n'),
   }
 }
+
+export interface TravelPhotoLocationCluster {
+  city: string
+  placeCount: number
+  photoCount: number
+  dateRange: { start: string; end: string }
+  authors: {
+    tangwz: number
+    lixq: number
+    other: number
+  }
+  captionedCount: number
+  topTags: string[]
+}
+
+export interface TravelPhotoLocationClusterReport {
+  clusters: TravelPhotoLocationCluster[]
+  multiVisitCities: string[]
+  soloPlaces: string[]
+  totalClusters: number
+}
+
+export function buildTravelPhotoLocationClusters(
+  items: readonly TravelWallPhotoItem[],
+  options: { minClusterSize?: number } = {},
+): TravelPhotoLocationClusterReport {
+  const minClusterSize = Math.max(1, Math.floor(options.minClusterSize ?? 1))
+  if (items.length === 0) {
+    return {
+      clusters: [],
+      multiVisitCities: [],
+      soloPlaces: [],
+      totalClusters: 0,
+    }
+  }
+
+  const cityMap = new Map<string, TravelWallPhotoItem[]>()
+  const placeCountMap = new Map<string, number>()
+
+  for (const item of items) {
+    const city = (item.city || '').trim() || '未知城市'
+    const list = cityMap.get(city) ?? []
+    list.push(item)
+    cityMap.set(city, list)
+
+    const placeKey = `${city}::${(item.placeName || '').trim() || `#${item.placeId}`}`
+    placeCountMap.set(placeKey, (placeCountMap.get(placeKey) ?? 0) + 1)
+  }
+
+  const soloPlaces: string[] = []
+  for (const [placeKey, count] of placeCountMap.entries()) {
+    if (count === 1) soloPlaces.push(placeKey.split('::')[1] || placeKey)
+  }
+  soloPlaces.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+
+  const clusters: TravelPhotoLocationCluster[] = []
+  const multiVisitCities: string[] = []
+
+  for (const [city, group] of cityMap.entries()) {
+    const places = new Set(group.map((g) => `${g.placeId}:${(g.placeName || '').trim()}`))
+    const dates = group
+      .map((g) => (g.visitedOn || '').trim())
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()
+    const uniqueDates = new Set(dates)
+
+    if (places.size >= 2 || uniqueDates.size >= 2) {
+      multiVisitCities.push(city)
+    }
+
+    if (group.length < minClusterSize) continue
+
+    const authors = { tangwz: 0, lixq: 0, other: 0 }
+    let captionedCount = 0
+    const tagCounts = new Map<string, number>()
+
+    for (const item of group) {
+      const author = (item.author || '').trim().toLowerCase()
+      if (author === 'tangwz') authors.tangwz += 1
+      else if (author === 'lixq') authors.lixq += 1
+      else authors.other += 1
+
+      if ((item.caption || '').trim().length > 0) captionedCount += 1
+
+      for (const tag of item.tags ?? []) {
+        const t = tag.trim()
+        if (t) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
+      }
+    }
+
+    const topTags = [...tagCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+      .slice(0, 3)
+      .map(([tag]) => tag)
+
+    clusters.push({
+      city,
+      placeCount: places.size,
+      photoCount: group.length,
+      dateRange: {
+        start: dates[0] ?? '',
+        end: dates[dates.length - 1] ?? '',
+      },
+      authors,
+      captionedCount,
+      topTags,
+    })
+  }
+
+  clusters.sort((a, b) => b.photoCount - a.photoCount || a.city.localeCompare(b.city, 'zh-CN'))
+  multiVisitCities.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+
+  return {
+    clusters,
+    multiVisitCities,
+    soloPlaces,
+    totalClusters: clusters.length,
+  }
+}
+
+export interface TravelPhotoBatchSelectionPlan {
+  selectedItems: TravelWallPhotoItem[]
+  unmatchedIds: string[]
+  exceedsLimit: boolean
+  maxExportCount: number
+  cities: string[]
+  dateRange: { start: string; end: string }
+  summary: string
+}
+
+export function buildTravelPhotoBatchSelectionPlan(
+  items: readonly TravelWallPhotoItem[],
+  selectedIds: ReadonlySet<string> | readonly string[],
+  options: { maxExportCount?: number } = {},
+): TravelPhotoBatchSelectionPlan {
+  const maxExportCount = Math.max(1, Math.floor(options.maxExportCount ?? 50))
+  const idList = Array.isArray(selectedIds) ? selectedIds : [...selectedIds]
+  const wanted = new Set(idList.map((id) => String(id).trim()).filter(Boolean))
+
+  const selectedItems: TravelWallPhotoItem[] = []
+  const matchedKeys = new Set<string>()
+
+  for (const item of items) {
+    const uniqueKey = makePhotoUniqueKey(item)
+    if (wanted.has(item.id) || wanted.has(uniqueKey)) {
+      if (!matchedKeys.has(uniqueKey)) {
+        matchedKeys.add(uniqueKey)
+        selectedItems.push(item)
+      }
+      wanted.delete(item.id)
+      wanted.delete(uniqueKey)
+    }
+  }
+
+  const unmatchedIds = [...wanted].sort()
+  const exceedsLimit = selectedItems.length > maxExportCount
+  const cities = [...new Set(selectedItems.map((i) => (i.city || '').trim()).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, 'zh-CN'),
+  )
+  const dates = selectedItems
+    .map((i) => (i.visitedOn || '').trim())
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+
+  const dateRange = {
+    start: dates[0] ?? '',
+    end: dates[dates.length - 1] ?? '',
+  }
+
+  const summary =
+    selectedItems.length === 0
+      ? '未选中可导出的照片'
+      : exceedsLimit
+        ? `已选 ${selectedItems.length} 张照片（超出单批上限 ${maxExportCount} 张）`
+        : `已选 ${selectedItems.length} 张照片 · 覆盖 ${cities.length} 座城市`
+
+  return {
+    selectedItems,
+    unmatchedIds,
+    exceedsLimit,
+    maxExportCount,
+    cities,
+    dateRange,
+    summary,
+  }
+}

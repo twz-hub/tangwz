@@ -15,6 +15,8 @@ import {
   buildHubCrossCardDigestLines,
   buildHubAnomalyHighlightDigest,
   auditHubCardFreshnessAndStaleness,
+  computeHubCardVolatilityMetrics,
+  buildHubCardRefreshPlan,
 } from '../src/lib/hubDataCards.ts'
 
 const sampleCards = [
@@ -269,5 +271,36 @@ test('auditHubCardFreshnessAndStaleness classifies fresh, aging, and stale cards
   assert.equal(audit.staleCount, 1)
   assert.deepEqual(audit.staleCardIds, ['guestbook'])
   assert.equal(audit.overallLevel, 'stale')
+})
+
+test('computeHubCardVolatilityMetrics computes range, mean, stdDev, and tier', () => {
+  const metrics = computeHubCardVolatilityMetrics([
+    { ...sampleCards[0], sparkline: [10, 10, 10] },
+    { ...sampleCards[1], sparkline: [10, 20, 30] },
+    { ...sampleCards[2], sparkline: [] },
+  ])
+  assert.equal(metrics.length, 3)
+  assert.equal(metrics[0].volatilityTier, 'steady')
+  assert.equal(metrics[0].range, 0)
+  assert.equal(metrics[1].volatilityTier, 'volatile')
+  assert.equal(metrics[1].mean, 20)
+  assert.equal(metrics[2].volatilityTier, 'steady')
+  assert.equal(metrics[2].stdDev, 0)
+})
+
+test('buildHubCardRefreshPlan prioritizes stale and high-priority aging cards', () => {
+  const nowMs = 1_700_000_000_000
+  const plan = buildHubCardRefreshPlan(sampleCards, {
+    nowMs,
+    pinnedIds: ['todos'],
+    lastSyncedAtByCardId: {
+      blog: nowMs - 2 * 60_000,
+      todos: nowMs - 15 * 60_000,
+      guestbook: nowMs - 90 * 60_000,
+    },
+  })
+  assert.deepEqual(plan.immediateIds.sort(), ['guestbook', 'todos'])
+  assert.deepEqual(plan.skipIds, ['blog'])
+  assert.match(plan.summaryText, /需立即刷新 2 项/)
 })
 

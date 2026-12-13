@@ -322,3 +322,37 @@ test('validateYearbookPrintReadiness reports errors on empty records and warning
   assert.equal(warnReport.warnings.length, 2)
   assert.match(warnReport.summary, /印前检查通过/)
 })
+
+test('buildYearbookDuplexImpositionOrder computes saddle-stitch sheets and blank fillers', () => {
+  const empty = lib.buildYearbookDuplexImpositionOrder(0)
+  assert.equal(empty.sheetCount, 0)
+  assert.equal(empty.paddedPages, 0)
+
+  const plan = lib.buildYearbookDuplexImpositionOrder(6, { signatureSize: 8 })
+  assert.equal(plan.totalPages, 6)
+  assert.equal(plan.paddedPages, 8)
+  assert.equal(plan.blankPagesAdded, 2)
+  assert.equal(plan.sheetCount, 2)
+  assert.deepEqual(plan.sheets[0].front, [null, 1])
+  assert.deepEqual(plan.sheets[0].back, [2, null])
+  assert.deepEqual(plan.sheets[1].front, [6, 3])
+  assert.deepEqual(plan.sheets[1].back, [4, 5])
+})
+
+test('estimateYearbookPrintResourceBudget estimates ink, sheets, duration, and duplex mode', () => {
+  const inkSaving = lib.estimateYearbookPrintResourceBudget(sampleRecords, {
+    colorMode: 'ink-saving',
+    orientation: 'portrait',
+    photoLayout: 'grid-2',
+  })
+  const warmSingle = lib.estimateYearbookPrintResourceBudget(sampleRecords, {
+    colorMode: 'warm',
+    orientation: 'landscape',
+    photoLayout: 'single-large',
+  })
+  assert.ok(inkSaving.totalPages > 0)
+  assert.equal(inkSaving.duplexSheetCount, Math.ceil(inkSaving.totalPages / 2))
+  assert.equal(inkSaving.recommendedDuplexMode, 'long-edge')
+  assert.equal(warmSingle.recommendedDuplexMode, 'short-edge')
+  assert.ok(warmSingle.estimatedInkMl >= inkSaving.estimatedInkMl)
+})

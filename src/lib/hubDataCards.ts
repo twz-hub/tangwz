@@ -2292,4 +2292,141 @@ export function auditHubCardFreshnessAndStaleness(
   }
 }
 
+export type HubCardVolatilityTier = 'steady' | 'moderate' | 'volatile'
+
+export interface HubCardVolatilityMetric {
+  cardId: HubDataMetricCard['id']
+  min: number
+  max: number
+  range: number
+  mean: number
+  stdDev: number
+  volatilityTier: HubCardVolatilityTier
+}
+
+/**
+ * 计算每张卡片历史序列的波动率指标（极差、均值、标准差与稳定性分级）。
+ */
+export function computeHubCardVolatilityMetrics(
+  cards: readonly HubDataMetricCard[],
+): HubCardVolatilityMetric[] {
+  return cards.map((card) => {
+    const pts = (card.sparkline ?? []).filter((n) => Number.isFinite(n))
+    if (pts.length === 0) {
+      return {
+        cardId: card.id,
+        min: 0,
+        max: 0,
+        range: 0,
+        mean: 0,
+        stdDev: 0,
+        volatilityTier: 'steady',
+      }
+    }
+    const min = Math.min(...pts)
+    const max = Math.max(...pts)
+    const range = Number((max - min).toFixed(2))
+    const sum = pts.reduce((acc, v) => acc + v, 0)
+    const mean = Number((sum / pts.length).toFixed(2))
+    const variance = pts.reduce((acc, v) => acc + (v - mean) ** 2, 0) / pts.length
+    const stdDev = Number(Math.sqrt(variance).toFixed(2))
+    const cv = mean > 0 ? stdDev / mean : stdDev > 0 ? 1 : 0
+    const volatilityTier: HubCardVolatilityTier =
+      cv >= 0.35 ? 'volatile' : cv >= 0.12 ? 'moderate' : 'steady'
+
+    return {
+      cardId: card.id,
+      min,
+      max,
+      range,
+      mean,
+      stdDev,
+      volatilityTier,
+    }
+  })
+}
+
+export interface HubCardRefreshPlanItem {
+  cardId: HubDataMetricCard['id']
+  action: 'immediate' | 'scheduled' | 'skip'
+  priorityScore: number
+  reason: string
+}
+
+export interface HubCardRefreshPlan {
+  immediateIds: HubDataMetricCard['id'][]
+  scheduledIds: HubDataMetricCard['id'][]
+  skipIds: HubDataMetricCard['id'][]
+  items: HubCardRefreshPlanItem[]
+  summaryText: string
+}
+
+/**
+ * 结合新鲜度审计与卡片优先级，生成分批刷新计划。
+ */
+export function buildHubCardRefreshPlan(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    lastSyncedAtByCardId?: Record<string, number | null | undefined>
+    pinnedIds?: readonly string[]
+    nowMs?: number
+  } = {},
+): HubCardRefreshPlan {
+  const audit = auditHubCardFreshnessAndStaleness(cards, {
+    lastSyncedAtByCardId: options.lastSyncedAtByCardId,
+    nowMs: options.nowMs,
+  })
+  const priorities = scoreHubCardPriority(cards, { pinnedIds: options.pinnedIds })
+  const priorityMap = new Map(priorities.map((p) => [p.cardId, p.score]))
+  const auditMap = new Map(audit.items.map((a) => [a.cardId, a]))
+
+  const items: HubCardRefreshPlanItem[] = cards.map((card) => {
+    const fresh = auditMap.get(card.id)
+    const score = priorityMap.get(card.id) ?? 0
+    if (fresh?.level === 'stale' || (fresh?.level === 'aging' && score >= 40)) {
+      return {
+        cardId: card.id,
+        action: 'immediate',
+        priorityScore: score,
+        reason: fresh.level === 'stale' ? '数据已陈旧' : '高优卡片即将过期',
+      }
+    }
+    if (fresh?.level === 'aging') {
+      return {
+        cardId: card.id,
+        action: 'scheduled',
+        priorityScore: score,
+        reason: '建议随下轮轮询刷新',
+      }
+    }
+    return {
+      cardId: card.id,
+      action: 'skip',
+      priorityScore: score,
+      reason: '当前数据新鲜',
+    }
+  })
+
+  items.sort((a, b) => b.priorityScore - a.priorityScore)
+
+  const immediateIds = items.filter((i) => i.action === 'immediate').map((i) => i.cardId)
+  const scheduledIds = items.filter((i) => i.action === 'scheduled').map((i) => i.cardId)
+  const skipIds = items.filter((i) => i.action === 'skip').map((i) => i.cardId)
+
+  const summaryText =
+    immediateIds.length > 0
+      ? `需立即刷新 ${immediateIds.length} 项，计划刷新 ${scheduledIds.length} 项`
+      : scheduledIds.length > 0
+        ? `无需立即刷新，计划刷新 ${scheduledIds.length} 项`
+        : '全部卡片数据新鲜，无需刷新'
+
+  return {
+    immediateIds,
+    scheduledIds,
+    skipIds,
+    items,
+    summaryText,
+  }
+}
+
 

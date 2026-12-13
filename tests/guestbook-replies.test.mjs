@@ -313,3 +313,57 @@ test('buildThreadInteractionGraph summarizes participants, directed edges, and t
   assert.equal(graph.edges[0].to, 'OP')
   assert.equal(graph.edges[0].weight, 2)
 })
+
+test('buildThreadReplyBreadcrumb traces root-to-target path and handles missing or top-level targets', () => {
+  const { buildThreadReplyBreadcrumb } = module.exports
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼内容很长需要截断测试一下', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: '一楼回复', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: '二楼回复', created_at: 300, parent_id: 2 },
+  ]
+
+  const deep = buildThreadReplyBreadcrumb(messages, 3, 6)
+  assert.ok(deep)
+  assert.equal(deep.rootId, 1)
+  assert.equal(deep.targetId, 3)
+  assert.equal(deep.isTopLevel, false)
+  assert.equal(deep.depth, 2)
+  assert.deepEqual(
+    Array.from(deep.items.map((i) => ({ id: i.id, depth: i.depth }))),
+    [
+      { id: 1, depth: 0 },
+      { id: 2, depth: 1 },
+      { id: 3, depth: 2 },
+    ],
+  )
+  assert.equal(deep.items[0].excerpt, '主楼内容很长…')
+
+  const top = buildThreadReplyBreadcrumb(messages, 1)
+  assert.ok(top)
+  assert.equal(top.isTopLevel, true)
+  assert.equal(top.depth, 0)
+
+  assert.equal(buildThreadReplyBreadcrumb(messages, 999), null)
+})
+
+test('computeThreadReplyDepthHistogram summarizes depth counts and deepest node', () => {
+  const { computeThreadReplyDepthHistogram } = module.exports
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'A', content: 'd1-a', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'B', content: 'd1-b', created_at: 300, parent_id: 1 },
+    { id: 4, nickname: 'C', content: 'd2', created_at: 400, parent_id: 2 },
+    { id: 5, nickname: 'D', content: 'd3', created_at: 500, parent_id: 4 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 1)
+  const hist = computeThreadReplyDepthHistogram(tree)
+  assert.equal(hist.totalNodes, 4)
+  assert.equal(hist.maxDepth, 3)
+  assert.equal(hist.deepestNodeId, 5)
+  assert.deepEqual(JSON.parse(JSON.stringify(hist.byDepth)), { 1: 2, 2: 1, 3: 1 })
+
+  const emptyHist = computeThreadReplyDepthHistogram([])
+  assert.equal(emptyHist.totalNodes, 0)
+  assert.equal(emptyHist.maxDepth, 0)
+  assert.equal(emptyHist.deepestNodeId, null)
+})

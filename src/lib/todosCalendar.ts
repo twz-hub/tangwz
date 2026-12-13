@@ -2509,5 +2509,103 @@ export function findMultiDayFreeWindows(
   }
 }
 
+export interface AgendaRangeSummary {
+  startDateKey: string
+  endDateKey: string
+  dayCount: number
+  totalItems: number
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  habitCheckinTotal: number
+  busiestDateKey: string | null
+}
+
+/**
+ * 汇总指定闭区间 [startDateKey, endDateKey] 内的待办与习惯打卡统计。
+ */
+export function computeAgendaRangeSummary(
+  monthModel: CalendarMonthModel,
+  startDateKey: string,
+  endDateKey: string,
+): AgendaRangeSummary {
+  const [fromKey, toKey] =
+    startDateKey <= endDateKey ? [startDateKey, endDateKey] : [endDateKey, startDateKey]
+
+  const matched = monthModel.cells.filter(
+    (c) => c.dateKey >= fromKey && c.dateKey <= toKey,
+  )
+
+  let totalItems = 0
+  let pendingCount = 0
+  let doneCount = 0
+  let overdueCount = 0
+  let habitCheckinTotal = 0
+  let busiestDateKey: string | null = null
+  let busiestCount = 0
+
+  for (const cell of matched) {
+    totalItems += cell.items.length
+    pendingCount += cell.pendingCount
+    doneCount += cell.doneCount
+    overdueCount += cell.overdueCount
+    habitCheckinTotal += cell.habitCheckins.length
+    if (cell.items.length > busiestCount) {
+      busiestCount = cell.items.length
+      busiestDateKey = cell.dateKey
+    }
+  }
+
+  return {
+    startDateKey: fromKey,
+    endDateKey: toKey,
+    dayCount: matched.length,
+    totalItems,
+    pendingCount,
+    doneCount,
+    overdueCount,
+    habitCheckinTotal,
+    busiestDateKey,
+  }
+}
+
+export interface AuthorOverlapDay {
+  dateKey: string
+  tangwzCount: number
+  lixqCount: number
+  totalCount: number
+}
+
+/**
+ * 查找当月内两位作者均有排期事项的重叠日期，按总事项数降序排列。
+ */
+export function findAuthorOverlapDays(
+  monthModel: CalendarMonthModel,
+): AuthorOverlapDay[] {
+  const overlaps: AuthorOverlapDay[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth || cell.items.length < 2) continue
+    let tangwzCount = 0
+    let lixqCount = 0
+    for (const item of cell.items) {
+      if (item.author === 'lixq') lixqCount += 1
+      else tangwzCount += 1
+    }
+    if (tangwzCount > 0 && lixqCount > 0) {
+      overlaps.push({
+        dateKey: cell.dateKey,
+        tangwzCount,
+        lixqCount,
+        totalCount: tangwzCount + lixqCount,
+      })
+    }
+  }
+
+  overlaps.sort((a, b) => b.totalCount - a.totalCount || a.dateKey.localeCompare(b.dateKey))
+  return overlaps
+}
+
+
 
 

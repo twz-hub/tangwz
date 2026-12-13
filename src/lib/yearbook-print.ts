@@ -2327,3 +2327,104 @@ export function validateYearbookPrintReadiness(
     summary,
   }
 }
+
+export interface YearbookDuplexImpositionSheet {
+  sheetNumber: number
+  front: [number | null, number | null]
+  back: [number | null, number | null]
+}
+
+export interface YearbookDuplexImpositionPlan {
+  totalPages: number
+  paddedPages: number
+  blankPagesAdded: number
+  sheetCount: number
+  sheets: YearbookDuplexImpositionSheet[]
+}
+
+export function buildYearbookDuplexImpositionOrder(
+  totalPages: number,
+  options: { signatureSize?: 4 | 8 | 16; padToMultiple?: boolean } = {},
+): YearbookDuplexImpositionPlan {
+  const safeTotal = Math.max(0, Math.floor(totalPages))
+  if (safeTotal === 0) {
+    return {
+      totalPages: 0,
+      paddedPages: 0,
+      blankPagesAdded: 0,
+      sheetCount: 0,
+      sheets: [],
+    }
+  }
+
+  const unit = options.padToMultiple === false ? 4 : (options.signatureSize ?? 4)
+  const paddedPages = Math.ceil(safeTotal / unit) * unit
+  const blankPagesAdded = paddedPages - safeTotal
+  const sheetCount = paddedPages / 4
+  const sheets: YearbookDuplexImpositionSheet[] = []
+
+  const pageOrNull = (p: number): number | null => (p <= safeTotal ? p : null)
+
+  for (let i = 0; i < sheetCount; i += 1) {
+    const frontLeft = paddedPages - i * 2
+    const frontRight = 1 + i * 2
+    const backLeft = 2 + i * 2
+    const backRight = paddedPages - 1 - i * 2
+
+    sheets.push({
+      sheetNumber: i + 1,
+      front: [pageOrNull(frontLeft), pageOrNull(frontRight)],
+      back: [pageOrNull(backLeft), pageOrNull(backRight)],
+    })
+  }
+
+  return {
+    totalPages: safeTotal,
+    paddedPages,
+    blankPagesAdded,
+    sheetCount,
+    sheets,
+  }
+}
+
+export interface YearbookPrintResourceBudget {
+  totalPages: number
+  duplexSheetCount: number
+  inlinePhotoCount: number
+  estimatedInkMl: number
+  estimatedDurationMinutes: number
+  recommendedDuplexMode: 'long-edge' | 'short-edge'
+}
+
+export function estimateYearbookPrintResourceBudget(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintResourceBudget {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const est = estimateYearbookPrintPagination(records, cfg)
+  const totalPages = Math.max(0, est.estimatedPages)
+  const duplexSheetCount = Math.ceil(totalPages / 2)
+
+  let inlinePhotoCount = 0
+  for (const rec of records) {
+    for (const photo of rec.photos ?? []) {
+      if (isInlineYearbookPhoto(photo.dataUrl)) inlinePhotoCount += 1
+    }
+  }
+
+  const inkPerPageMl =
+    cfg.colorMode === 'ink-saving' ? 0.12 : cfg.colorMode === 'high-contrast' ? 0.22 : 0.28
+  const photoInkMl = cfg.photoLayout === 'text-only' ? 0 : inlinePhotoCount * (cfg.photoLayout === 'single-large' ? 0.45 : 0.28)
+  const estimatedInkMl = Number((totalPages * inkPerPageMl + photoInkMl).toFixed(2))
+  const estimatedDurationMinutes = Number((duplexSheetCount * 0.35 + inlinePhotoCount * 0.08).toFixed(1))
+  const recommendedDuplexMode = cfg.orientation === 'landscape' ? 'short-edge' : 'long-edge'
+
+  return {
+    totalPages,
+    duplexSheetCount,
+    inlinePhotoCount,
+    estimatedInkMl,
+    estimatedDurationMinutes,
+    recommendedDuplexMode,
+  }
+}

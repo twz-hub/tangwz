@@ -2518,6 +2518,91 @@ export function buildThreadInteractionGraph(
   }
 }
 
+export interface ThreadReplyBreadcrumbItem {
+  id: number
+  nickname: string
+  excerpt: string | null
+  depth: number
+}
+
+export interface ThreadReplyBreadcrumb {
+  targetId: number
+  rootId: number
+  isTopLevel: boolean
+  depth: number
+  items: ThreadReplyBreadcrumbItem[]
+}
+
+/**
+ * 构建从顶层主帖到指定回复节点的面包屑路径，便于深层楼中楼跳转与上下文展示。
+ */
+export function buildThreadReplyBreadcrumb(
+  messages: readonly GuestbookMessage[],
+  targetId: number,
+  excerptLimit = 24,
+): ThreadReplyBreadcrumb | null {
+  const ctx = extractReplyTargetContext(messages, targetId)
+  if (!ctx) return null
+
+  const items: ThreadReplyBreadcrumbItem[] = ctx.chain.map((msg, index) => ({
+    id: msg.id,
+    nickname: normalizeNickname(msg.nickname),
+    excerpt: buildContentExcerpt(msg.content, excerptLimit),
+    depth: index,
+  }))
+
+  return {
+    targetId: ctx.target.id,
+    rootId: ctx.root.id,
+    isTopLevel: ctx.chain.length === 1,
+    depth: Math.max(0, ctx.chain.length - 1),
+    items,
+  }
+}
+
+export interface ThreadDepthHistogram {
+  totalNodes: number
+  maxDepth: number
+  deepestNodeId: number | null
+  byDepth: Record<number, number>
+}
+
+/**
+ * 统计楼中楼树各深度的节点分布、最大深度与最深节点 ID。
+ */
+export function computeThreadReplyDepthHistogram(
+  tree: readonly GuestbookReplyMeta[],
+): ThreadDepthHistogram {
+  const byDepth: Record<number, number> = {}
+  let totalNodes = 0
+  let maxDepth = 0
+  let deepestNodeId: number | null = null
+
+  function walk(nodes: readonly GuestbookReplyMeta[]): void {
+    for (const node of nodes) {
+      totalNodes += 1
+      byDepth[node.depth] = (byDepth[node.depth] ?? 0) + 1
+      if (node.depth > maxDepth) {
+        maxDepth = node.depth
+        deepestNodeId = node.message.id
+      }
+      if (node.children.length > 0) {
+        walk(node.children)
+      }
+    }
+  }
+
+  walk(tree)
+
+  return {
+    totalNodes,
+    maxDepth,
+    deepestNodeId,
+    byDepth,
+  }
+}
+
+
 
 
 
