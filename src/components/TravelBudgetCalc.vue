@@ -484,6 +484,9 @@ const v7Summary = computed(() => v8Summary.value.v7)
     <div class="travel-editor-heading">
       <div class="travel-budget-head-title">
         <h4>旅行预算计算器</h4>
+        <span class="travel-budget-alert-pill" role="status">
+          {{ budgetHealthSummary.statusLabel }} · {{ Math.round(budgetUsagePct) }}%
+        </span>
         <span v-if="summary.alertCategories.length" class="travel-budget-alert-pill" role="status">
           ⚠️ {{ summary.alertCategories.join(' / ') }} 占比偏高
         </span>

@@ -466,6 +466,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
         @focus="searchFocused = true; ensurePostsLoaded()"
         @keydown="onSearchKeydown"
       />
+      <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
+        {{ queryDescription }}
+      </span>
       <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
         {{ postEntries.length }} 篇已索引
       </span>
@@ -628,6 +631,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <strong class="hub-instant-val">{{ instantAnswer.primaryValue }}</strong>
         <span class="hub-search-sub">{{ instantAnswer.subtitle }}</span>
       </div>
+      <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
+        {{ queryDescription }}
+      </span>
       <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
         {{ postEntries.length }} 篇已索引
       </span>

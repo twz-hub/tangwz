@@ -183,6 +183,9 @@ async function copyCompareJson(): Promise<void> {
           </select>
         </label>
         <span v-if="swapped" class="yb-cmp-swap-hint">（已对调视角：基准 {{ effectiveYearA }} vs {{ effectiveYearB }}）</span>
+        <span class="yb-cmp-swap-hint">
+          {{ report.entries.a }} vs {{ report.entries.b }} 条
+        </span>
       </div>
 
       <div class="yb-cmp-actions">

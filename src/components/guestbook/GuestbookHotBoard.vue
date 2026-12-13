@@ -325,6 +325,7 @@ onUnmounted(() => {
       <span>24h 新增：<strong>{{ hotMomentumStrip.recentCount }} 条</strong></span>
       <span>表情冠军：<strong>{{ hotMomentumStrip.topEmojiLabel }}</strong></span>
       <span>最热串：<strong>{{ hotMomentumStrip.topThreadLabel }}</strong></span>
+      <span>热议串：<strong>{{ hotDiscussionThreads.length }} 个</strong></span>
     </div>
     <!-- 顶部时间跨度、规模与维度切换栏 -->
     <div class="gb-hot-toolbar">

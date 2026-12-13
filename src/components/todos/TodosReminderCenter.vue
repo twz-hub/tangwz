@@ -506,6 +506,7 @@ async function copyV9BatchPlan(): Promise<void> {
           />
         </svg>
         <strong class="rc-title">智能提醒中心</strong>
+        <span class="rc-badge glass-chip">{{ reminderRhythmSummary.quietLabel }}</span>
         <span class="rc-badge glass-chip">已设 {{ centerModel.summary.totalScheduled }}</span>
         <span v-if="centerModel.summary.overdueCount > 0" class="rc-badge is-overdue">
           已逾期 {{ centerModel.summary.overdueCount }}
