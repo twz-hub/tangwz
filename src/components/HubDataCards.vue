@@ -77,6 +77,11 @@ const copiedMd = ref(false)
 const copiedJson = ref(false)
 const lastSyncedAtMs = ref<number | null>(null)
 const dataFreshness = computed(() => evaluateHubDataFreshness(lastSyncedAtMs.value))
+const lastSyncedTimeLabel = computed(() => {
+  if (!lastSyncedAtMs.value) return '--:--'
+  const d = new Date(lastSyncedAtMs.value)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
 
 const categories: Array<{ id: HubCardCategory; label: string }> = [
   { id: 'all', label: '全部' },
@@ -154,6 +159,7 @@ async function loadSnapshot() {
   }
   const nextReport = buildHubDataSummary(rawData.value)
   safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
+  lastSyncedAtMs.value = Date.now()
   loading.value = false
 }
 
@@ -366,9 +372,9 @@ async function copyPulseJson() {
         <span
           class="hub-freshness-pill"
           :data-freshness="dataFreshness.level"
-          :title="`上次同步：${dataFreshness.ageLabel}`"
+          :title="`上次同步：${dataFreshness.ageLabel} (${lastSyncedTimeLabel})`"
         >
-          {{ dataFreshness.statusLabel }}
+          {{ dataFreshness.statusLabel }} · {{ lastSyncedTimeLabel }}
         </span>
         <button
           v-if="topActionPrompt"
@@ -394,6 +400,15 @@ async function copyPulseJson() {
             {{ cat.label }}
           </button>
         </div>
+        <button
+          type="button"
+          class="glass-chip hub-refresh-btn"
+          :disabled="loading"
+          title="重新拉取最新数据"
+          @click="loadSnapshot"
+        >
+          {{ loading ? '刷新中…' : '刷新数据' }}
+        </button>
         <button
           type="button"
           class="glass-chip hub-refresh-btn"

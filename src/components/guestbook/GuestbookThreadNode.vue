@@ -506,6 +506,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           </button>
         </div>
         <button
+          v-if="latestReplyId !== null && threadSummary.totalReplies >= 2"
+          type="button"
+          class="gb-ctrl-chip"
+          title="定位到最新一条回复"
+          @click="jumpToLatestReply"
+        >
+          定位最新
+        </button>
+        <button
           type="button"
           class="gb-ctrl-chip"
           :class="{ 'is-active': onlyOpReplies }"

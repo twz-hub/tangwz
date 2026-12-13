@@ -595,6 +595,14 @@ function priorityLabel(p: TodoPriority): string {
         高优待办 <b>{{ monthPendingPrioritySummary.highPendingCount }}项</b> ({{ monthPendingPrioritySummary.highPrioritySharePct }}%)
       </span>
       <button
+        type="button"
+        class="cal-pill is-mini"
+        :aria-pressed="filterStatus === 'pending'"
+        @click="filterStatus = filterStatus === 'pending' ? 'all' : 'pending'"
+      >
+        {{ filterStatus === 'pending' ? '显示全部状态' : `仅看未完成 (${monthModel.summary.pendingInMonth})` }}
+      </button>
+      <button
         v-if="overdueTodosInMonth.length > 0"
         type="button"
         class="cal-pill is-mini"
@@ -629,6 +637,20 @@ function priorityLabel(p: TodoPriority): string {
       <span v-if="streakSummary.longestActiveStreak > 0" class="cal-stat-chip glass-chip">
         最长连胜 <b>{{ streakSummary.longestActiveStreak }}</b> 天
       </span>
+      <span class="cal-stat-chip glass-chip cal-completion-chip" :title="`已完成 ${monthModel.summary.doneInMonth} / 待办 ${monthModel.summary.pendingInMonth}`">
+        本月完成率 <b>{{ monthCompletionPct }}%</b>
+        <span class="cal-progress-track" aria-hidden="true">
+          <span class="cal-progress-fill" :style="{ width: `${monthCompletionPct}%` }" />
+        </span>
+      </span>
+      <button
+        v-if="todayKey && selectedDateKey !== todayKey"
+        type="button"
+        class="cal-pill is-mini cal-today-jump"
+        @click="jumpToToday"
+      >
+        回到今日 ({{ todayKey.slice(5) }})
+      </button>
       <span class="cal-stat-chip glass-chip">
         完成率 <b>{{ monthCompletionPct }}%</b>
       </span>
@@ -1146,6 +1168,10 @@ function priorityLabel(p: TodoPriority): string {
 }
 .cal-search-input { width: 132px; min-height: 28px; }
 .cal-search-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); }
+.cal-completion-chip { display: inline-flex; align-items: center; gap: 6px; }
+.cal-progress-track { width: 44px; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; display: inline-block; }
+.cal-progress-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #818cf8, #ec4899); transition: width 0.25s ease; }
+.cal-today-jump { border-color: rgba(244, 114, 182, 0.4); color: #fbcfe8; }
 @media (max-width: 860px) {
   .cal-body { grid-template-columns: 1fr; }
   .cal-cell-previews { display: none; }

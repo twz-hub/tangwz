@@ -102,6 +102,33 @@ const customTagsMap = ref<Record<string, string[]>>({})
 const compareOpen = ref(false)
 const storyIntervalMs = ref<TravelSlideshowIntervalMs>(4000)
 const storyShuffle = ref(false)
+const gridDensity = ref<'comfortable' | 'compact'>('comfortable')
+
+const hasActiveFilters = computed(() => (
+  yearFilter.value !== 'all' ||
+  cityFilter.value !== 'all' ||
+  seasonFilter.value !== 'all' ||
+  tagFilter.value !== 'all' ||
+  authorFilter.value !== 'all' ||
+  onlyFavorited.value ||
+  onlyCaptioned.value ||
+  onlyUncaptioned.value ||
+  activeCollectionId.value !== 'all' ||
+  searchQuery.value.trim().length > 0
+))
+
+function resetWallFilters() {
+  yearFilter.value = 'all'
+  cityFilter.value = 'all'
+  seasonFilter.value = 'all'
+  tagFilter.value = 'all'
+  authorFilter.value = 'all'
+  onlyFavorited.value = false
+  onlyCaptioned.value = false
+  onlyUncaptioned.value = false
+  activeCollectionId.value = 'all'
+  searchQuery.value = ''
+}
 
 function loadFavoritedIds(): string[] {
   try {
@@ -693,6 +720,7 @@ onBeforeUnmount(() => {
   <section
     v-if="places.length > 0 || allWallPhotos.length > 0"
     class="tpw-card glass"
+    :class="{ 'is-compact': gridDensity === 'compact' }"
     role="region"
     aria-label="旅行照片墙"
   >
@@ -755,6 +783,45 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+
+    <div
+      v-if="expanded && allWallPhotos.length > 0"
+      class="tpw-view-summary glass-chip"
+      role="status"
+      aria-label="照片墙视图与筛选摘要"
+    >
+      <div class="tpw-view-summary-info">
+        <span>当前显示 <strong>{{ filteredPhotos.length }}</strong> / {{ allWallPhotos.length }} 张</span>
+        <button
+          v-if="hasActiveFilters"
+          type="button"
+          class="tpw-pill is-reset"
+          @click="resetWallFilters"
+        >
+          重置筛选
+        </button>
+      </div>
+      <div class="tpw-view-density" role="group" aria-label="照片墙网格密度">
+        <button
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': gridDensity === 'comfortable' }"
+          :aria-pressed="gridDensity === 'comfortable'"
+          @click="gridDensity = 'comfortable'"
+        >
+          舒适网格
+        </button>
+        <button
+          type="button"
+          class="tpw-pill"
+          :class="{ 'is-active': gridDensity === 'compact' }"
+          :aria-pressed="gridDensity === 'compact'"
+          @click="gridDensity = 'compact'"
+        >
+          紧凑网格
+        </button>
+      </div>
+    </div>
 
     <div v-if="storyOpen && storyDeck.length > 0" class="tpw-v9-slideshow-bar glass-chip" role="region" aria-label="幻灯片播放控制">
       <div class="tpw-v9-slideshow-controls">
@@ -1869,6 +1936,28 @@ onBeforeUnmount(() => {
 }
 .tpw-v14-month-cell:not(:disabled):hover {
   transform: translateY(-1px);
+}
+.tpw-view-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.tpw-view-summary-info,
+.tpw-view-density {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tpw-card.is-compact .tpw-grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 </style>
