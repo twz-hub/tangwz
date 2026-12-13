@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
-  cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticle,
+  cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory,
   saveBlogOfflineArticle, type BlogOfflineEntry,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflinePackage } from '@/lib/blog-offline-package'
@@ -79,11 +79,15 @@ async function open(slug: string, event: Event): Promise<void> {
   if (disposed) return
   reader.value = null
   try {
-    // Re-read at activation: another tab or same-origin code may have changed storage.
-    const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    // Read one fresh atomic snapshot so expiry, inventory, title and HTML agree.
+    const result = retrieveBlogOfflineArticleWithInventory(window.localStorage, window.location.origin, slug)
+    entries.value = result.inventory.entries
+    estimatedBytes.value = result.inventory.estimatedBytes
+    loaded.value = true
+    if (result.error) { failure(Object.assign(new Error(), { code: result.error })); return }
     readerTrigger = event.currentTarget as HTMLButtonElement
-    reader.value = result
-    readerTitle.value = result.title
+    reader.value = result.article!
+    readerTitle.value = result.article!.title
     notice.value = ''
     await nextTick()
     if (!disposed && reader.value) closeReaderButton.value?.focus()
@@ -99,12 +103,16 @@ function download(slug: string): void {
   if (disposed) return
   let link: HTMLAnchorElement | undefined
   try {
-    const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    const result = retrieveBlogOfflineArticleWithInventory(window.localStorage, window.location.origin, slug)
+    entries.value = result.inventory.entries
+    estimatedBytes.value = result.inventory.estimatedBytes
+    loaded.value = true
+    if (result.error) { failure(Object.assign(new Error(), { code: result.error })); return }
     revoke()
-    downloadUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }))
+    downloadUrl = URL.createObjectURL(new Blob([result.article!.html], { type: 'text/html;charset=utf-8' }))
     link = document.createElement('a')
     link.href = downloadUrl
-    link.download = result.filename
+    link.download = result.article!.filename
     link.hidden = true
     document.body.appendChild(link)
     link.click()

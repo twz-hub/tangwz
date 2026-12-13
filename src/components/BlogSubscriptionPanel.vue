@@ -35,6 +35,9 @@ const opmlPreview = computed(() => {
   try { return createBlogSubscriptionOpml(pageUrl.value, format.value) ?? '' }
   catch { return '' }
 })
+const addressRecoveryNotice = computed(() => copyFailed.value
+  ? '自动复制未成功（订阅地址），请点选下方只读地址手动复制，或重试复制地址。'
+  : '')
 const canRetryOpmlCopy = computed(() => copyOpmlFailed.value && !!opmlPreview.value)
 const opmlRecoveryNotice = computed(() => {
   if (!copyOpmlFailed.value) return ''
@@ -160,7 +163,7 @@ async function copyAddress(): Promise<void> {
   } catch {
     if (current(epoch)) {
       copyFailed.value = true
-      notice.value = '自动复制未成功，请点选下方只读地址，用 Ctrl/Cmd+C 或手机复制菜单手动复制。'
+      notice.value = '' // Keep address recovery guidance independent of other clipboard actions.
     }
   } finally {
     releaseBlogSubscriptionClipboard()
@@ -294,6 +297,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
+    <p v-if="addressRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ addressRecoveryNotice }}</p>
     <p v-if="opmlRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">

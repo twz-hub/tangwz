@@ -405,6 +405,22 @@ test('reactive loaded props preserve valid filters, remove obsolete authors and 
   finally { fresh.unmount() }
 })
 
+test('an empty loading snapshot does not announce a final empty result before completion', async () => {
+  const h = mount({ posts: [], moments: [], postsStatus: 'loading' })
+  try {
+    assert.match(h.messages(), /文章摘要仍在读取/)
+    assert.doesNotMatch(h.messages(), /尚无可展示|没有符合当前筛选/)
+    await h.update({ postsStatus: 'empty' })
+    assert.match(h.messages(), /本次尚无可展示/)
+    await h.update({ postsStatus: 'error' })
+    assert.match(h.messages(), /暂时无法读取/)
+    assert.match(h.messages(), /本次尚无可展示/)
+    await h.update({ postsStatus: 'loading', moments: [moment(1)] })
+    await h.select(0, 'posts')
+    assert.match(h.messages(), /没有符合当前筛选/)
+  } finally { h.unmount() }
+})
+
 test('loading, empty and failed article states announce limits while existing public cards remain usable', async () => {
   const h = mount({ posts: [], postsStatus: 'loading' })
   try {

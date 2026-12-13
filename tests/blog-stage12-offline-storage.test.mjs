@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_KEY, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
   BlogOfflineStorageError, cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle,
-  retrieveBlogOfflineArticle, saveBlogOfflineArticle,
+  retrieveBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory, saveBlogOfflineArticle,
 } from '../src/lib/blog-offline-storage.ts'
 
 const origin = 'https://www.tangwz.cn'
@@ -72,6 +72,12 @@ test('retrieval rebuilds protected standalone HTML from untrusted stored text an
   raw.entries[0].article.content_md = '<img src=x onerror=alert(1)>\n\n[link](https://evil.invalid)'
   s.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(raw))
   const result = retrieveBlogOfflineArticle(s, origin, 'hostile', now + 1)
+  const atomic = retrieveBlogOfflineArticleWithInventory(s, origin, 'hostile', now + 1)
+  assert.deepEqual(atomic.inventory, listBlogOfflineArticles(s, origin, now + 1))
+  assert.equal(atomic.article.html, result.html)
+  const expired = retrieveBlogOfflineArticleWithInventory(s, origin, 'hostile', now + BLOG_OFFLINE_STORAGE_TTL)
+  assert.equal(expired.error, 'expired')
+  assert.equal(expired.inventory.entries[0].expired, true)
   assert.match(result.html, /Content-Security-Policy/)
   assert.match(result.html, /&lt;img src=x onerror=alert\(1\)&gt;/)
   assert.doesNotMatch(result.html, /<script\b|<img\b|<a\b|evil\.invalid|javascript:/i)

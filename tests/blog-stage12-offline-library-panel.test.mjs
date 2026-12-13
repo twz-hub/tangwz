@@ -25,7 +25,7 @@ test('library is loaded only after explicit user activation and storage is not t
       BLOG_OFFLINE_STORAGE_COUNT: 10, BLOG_OFFLINE_STORAGE_LIMIT: 4_000_000, BLOG_OFFLINE_STORAGE_TTL: 30 * 86_400_000,
       cleanupExpiredBlogOfflineArticles() { throw new Error('SSR storage access') },
       clearBlogOfflineArticles() { throw new Error('SSR storage access') }, listBlogOfflineArticles() { throw new Error('SSR storage access') },
-      removeBlogOfflineArticle() { throw new Error('SSR storage access') }, retrieveBlogOfflineArticle() { throw new Error('SSR storage access') },
+      removeBlogOfflineArticle() { throw new Error('SSR storage access') }, retrieveBlogOfflineArticleWithInventory() { throw new Error('SSR storage access') },
       saveBlogOfflineArticle() { throw new Error('SSR storage access') },
     }
     throw new Error(`Unexpected eager import: ${id}`)
@@ -55,7 +55,7 @@ function mountLibrary(initial = undefined) {
     removeItem(key) { storageCalls.push('removeItem'); return values.delete(key) },
   }
   const helpers = { ...offline }
-  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticle', 'saveBlogOfflineArticle']) {
+  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
   const module = { exports: {} }
@@ -96,6 +96,40 @@ function mountLibrary(initial = undefined) {
   }
 }
 const fixtureArticle = (slug, now) => ({ slug, title: `副本 ${slug}`, content_md: `# 正文 ${slug}`, author: 'Tangwz', created_at: now })
+
+test('a copy expiring after refresh updates its status without writing or opening stale HTML', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    assert.equal(h.button('阅读副本').props.disabled, false)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.storageCalls.length = 0
+    await h.click('阅读副本'); await vue.nextTick()
+    assert.match(h.text(), /该副本已过期/)
+    assert.match(h.text(), /当前文章已有本机副本（已过期）/)
+    assert.equal(h.button('阅读副本').props.disabled, true)
+    assert.equal(h.button('下载副本 HTML').props.disabled, true)
+    assert.equal(h.nodes('iframe').length, 0)
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    await h.click('清理过期副本')
+    assert.match(h.text(), /已清理 1 篇/)
+  } finally { h.stop() }
+})
+
+test('a stale download action refreshes a missing copy instead of leaving actionable phantom entries', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.clearBlogOfflineArticles(h.storage)
+    h.storageCalls.length = 0
+    h.click('下载副本 HTML'); await vue.nextTick()
+    assert.match(h.text(), /该副本已被移除/)
+    assert.match(h.text(), /本机阅读库为空/)
+    assert.match(h.text(), /有效期内 0 篇 · 已过期 0 篇/)
+    assert.equal(h.button('阅读副本'), undefined)
+    assert.deepEqual(h.storageCalls, ['getItem'])
+  } finally { h.stop() }
+})
 
 test('reader labels and HTML use the same freshly read snapshot after an external update', async () => {
   const h = mountLibrary()

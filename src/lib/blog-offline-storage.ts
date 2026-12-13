@@ -110,6 +110,16 @@ export function retrieveBlogOfflineArticle(storage: StoragePort, origin: string,
   if (entry.expiresAt <= now) return fail('expired')
   return { ...createBlogOfflinePackage(snapshot(entry.article), origin), title: entry.article.title }
 }
+export function retrieveBlogOfflineArticleWithInventory(
+  storage: StoragePort, origin: string, slug: string, now = Date.now(),
+): { inventory: BlogOfflineInventory; article?: BlogOfflinePackage & { title: string }; error?: 'missing' | 'expired' } {
+  const { data, bytes } = read(storage, origin, now)
+  const entry = data.entries.find(candidate => candidate.article.slug === slug)
+  const currentInventory = inventory(data, bytes, now)
+  if (!entry) return { inventory: currentInventory, error: 'missing' }
+  if (entry.expiresAt <= now) return { inventory: currentInventory, error: 'expired' }
+  return { inventory: currentInventory, article: { ...createBlogOfflinePackage(snapshot(entry.article), origin), title: entry.article.title } }
+}
 export function removeBlogOfflineArticle(
   storage: StoragePort, origin: string, target: string | BlogOfflineEntry, now = Date.now(),
 ): BlogOfflineInventory & { status: 'missing' | 'updated' | 'removed' } {

@@ -260,6 +260,49 @@ test('copy is serialized, manual fallback does not steal focus, and success desc
   assert.equal(success.calls.downloads.length, 0)
 })
 
+for (const opmlFails of [false, true]) {
+  test(`address-copy recovery survives a pending OPML copy and its ${opmlFails ? 'failure' : 'success'}`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, clipboard: { promise: Promise.reject(new Error('address denied')) } }
+    const h = mount(t, options)
+    await h.fire(h.button('复制订阅地址'))
+    assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const pending = deferred()
+    options.clipboard = pending
+    try {
+      const copying = h.invoke(h.button('复制 OPML 文本'))
+      await vue.nextTick()
+      assert.match(h.status(), /正在复制 OPML/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'OPML progress must not hide address recovery')
+      assert.equal(h.button('重试复制地址').props.disabled, true)
+      opmlFails ? pending.reject(new Error('OPML denied')) : pending.resolve()
+      await copying
+      await h.settle()
+      assert.match(h.status(), opmlFails ? /自动复制 OPML 未成功/ : /OPML 文本已复制.*不代表订阅已添加/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'an unrelated clipboard outcome must not resolve address failure')
+      assert.equal(h.button('重试复制地址').props.disabled, false)
+      assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
+      assert.equal(h.focused, null)
+      assert.equal(h.calls.copies.length, 2)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+      delete options.clipboard
+      await h.fire(h.button('重试复制地址'))
+      assert.match(h.status(), /地址已复制.*无法确认是否订阅成功/)
+      assert.doesNotMatch(h.status(), /自动复制未成功/)
+      assert.equal(h.button('重试复制地址'), undefined)
+      if (opmlFails) {
+        assert.match(h.status(), /自动复制 OPML 未成功/)
+        assert.ok(h.button('重试复制 OPML 文本'), 'address retry leaves OPML recovery intact')
+      }
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 for (const reject of [false, true]) {
   test(`late clipboard ${reject ? 'failure' : 'success'} cannot update or focus a reopened panel`, async t => {
     panelClipboardBusy = false

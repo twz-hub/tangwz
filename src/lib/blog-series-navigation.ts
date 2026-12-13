@@ -43,7 +43,7 @@ function safeTitle(value: unknown): string {
 }
 
 function safeTimestamp(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
   return Number.isNaN(new Date(value).getTime()) ? null : value
 }
 
