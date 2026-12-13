@@ -496,8 +496,15 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
         : expected[index].commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足'
       readinessSeen.add(readiness)
       const satisfiedConditions = expected[index].conditions.filter(condition => condition.met).length
-      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 已满足 ${satisfiedConditions}/${expected[index].conditions.length} 项条件 · 查看采用条件（只读）`)
+      const remainingConditions = expected[index].conditions.length - satisfiedConditions
+      const remainingSummary = expected[index].current ? '当前布局无需采用'
+        : expected[index].conditions.every(condition => condition.met) ? '采用条件已满足'
+          : `仍需满足 ${remainingConditions} 项`
+      assert.equal(conditionsDetail.children[0].text, `${expected[index].label}：${readiness} · 已满足 ${satisfiedConditions}/${expected[index].conditions.length} 项条件 · ${remainingSummary} · 查看采用条件（只读）`)
       assert.doesNotMatch(conditionsDetail.children[0].text, /已经采用|场景已接受|已完成/)
+      if (expected[index].current) assert.match(conditionsDetail.children[0].text, /当前布局无需采用/)
+      else if (expected[index].conditions.every(condition => condition.met)) assert.match(conditionsDetail.children[0].text, /采用条件已满足/)
+      else assert.match(conditionsDetail.children[0].text, new RegExp(`仍需满足 ${remainingConditions} 项`))
       assert.equal(conditionsDetail.props.onKeydown, undefined)
       assert.equal(conditionsDetail.props.onKeyup, undefined)
       assert.equal(conditionsDetail.children[0].props.onClick, undefined)
