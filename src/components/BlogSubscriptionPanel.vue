@@ -137,8 +137,13 @@ function dismiss(event: KeyboardEvent): void {
 
 function chooseFormat(event: Event): void {
   if (!current(generation) || copying.value || copyingOpml.value || exporting.value) return
-  const value = (event.currentTarget as HTMLSelectElement).value
+  const field = event.currentTarget as HTMLSelectElement
+  const value = field.value
   if (value !== 'rss' && value !== 'atom') return
+  // Format changes clear every retry; pointer selection need not take focus.
+  for (const retry of [addressRetry.value, opmlRetry.value, exportRetry.value]) {
+    focusRetryFallback(retry, field)
+  }
   format.value = value
   notice.value = ''
   exportNotice.value = ''

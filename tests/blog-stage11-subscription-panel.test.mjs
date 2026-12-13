@@ -1088,6 +1088,51 @@ for (const operation of ['address', 'opml', 'export']) {
   })
 }
 
+for (const operation of ['address', 'opml', 'export']) {
+  test(`format changes rescue a focused ${operation} retry before removing it`, async t => {
+    panelClipboardBusy = false
+    for (const format of ['rss', 'atom']) {
+      const options = { open: true, blobThrows: operation === 'export' }
+      if (operation !== 'export') options.clipboard = { promise: Promise.reject(new Error('denied')) }
+      const h = mount(t, options)
+      if (format === 'atom') await h.choose(format)
+      if (operation === 'opml') await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+      const action = operation === 'address' ? '复制订阅地址' : operation === 'opml' ? '复制 OPML 文本' : '导出所选订阅 OPML'
+      const retryLabel = operation === 'address' ? '重试复制地址' : operation === 'opml' ? '重试复制 OPML 文本' : '重试导出 OPML'
+      await h.fire(h.button(action))
+      const retry = h.button(retryLabel)
+      retry.focus()
+      const [select] = h.all('select')
+      const nextFormat = format === 'rss' ? 'atom' : 'rss'
+      select.value = nextFormat
+      const before = { copies: h.calls.copies.length, opml: h.calls.opml.length }
+      // Pointer changes need not focus the native select (for example on Safari).
+      h.invoke(select, 'onChange')
+      assert.ok(h.focused === select, 'rescue focus synchronously before clearing the retry owner')
+      await h.settle()
+      assert.equal(h.all('button').includes(retry), false)
+      assert.equal(h.button(retryLabel), undefined)
+      assert.equal(h.focused, select)
+      assert.ok(select.parent, 'format control remains mounted')
+      assert.equal(h.all('input')[0].value, `https://preview.example/${nextFormat === 'rss' ? 'feed' : 'atom'}.xml`)
+      assert.doesNotMatch(h.status(), /未成功|无法导出 OPML/)
+      assert.equal(h.calls.copies.length, before.copies, 'format changes never retry clipboard writes')
+      assert.equal(h.calls.opml.length, before.opml + (operation === 'opml' ? 1 : 0), 'only an already expanded preview regenerates')
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+      // Clearing a retry must not steal focus when a persistent field owns it.
+      await h.fire(h.button(action))
+      assert.ok(h.button(retryLabel))
+      const [address] = h.all('input')
+      address.focus()
+      await h.choose(format)
+      assert.equal(h.button(retryLabel), undefined)
+      assert.equal(h.focused, address)
+      assert.equal(h.all('select')[0].value, format)
+    }
+  })
+}
+
 test('retry focus moves before a pending clipboard write and late completion does not steal it back', async t => {
   panelClipboardBusy = false
   const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }

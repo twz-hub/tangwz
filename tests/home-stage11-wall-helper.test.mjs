@@ -20,6 +20,18 @@ const moment = (id, created_at, extra = {}) => ({
   id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
 })
 
+test('interior BOM separators preserve activity word boundaries in display and search', () => {
+  const items = buildHomeActivityWall([post('copied', 1, { title: 'First﻿Second', summary: 'One﻿Two' })],
+    [moment(1, 2, { content: 'Morning﻿Walk' })])
+  assert.equal(items.find(item => item.kind === 'post').title, 'First Second')
+  assert.equal(items.find(item => item.kind === 'post').text, 'One Two')
+  assert.equal(items.find(item => item.kind === 'moment').text, 'Morning Walk')
+  for (const query of ['First Second', 'One Two', 'Morning Walk']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 1)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'FirstSecond' }).length, 0)
+})
+
 test('activity search rejects incomplete surrogate queries without excluding complete emoji', () => {
   const items = buildHomeActivityWall([post('emoji', 1, { title: 'A 🐈 B', summary: '🌙' })], [])
   for (const query of ['\ud83d', '\udc08', '\udf19', 'A \ud83d']) {

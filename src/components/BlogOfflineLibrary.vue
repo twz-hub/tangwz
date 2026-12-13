@@ -91,7 +91,7 @@ async function open(slug: string, event: Event): Promise<void> {
     readerTitle.value = result.article!.title
     notice.value = ''
     await nextTick()
-    if (!disposed && reader.value) closeReaderButton.value?.focus()
+    if (!disposed && reader.value && !confirmation.value) closeReaderButton.value?.focus()
   } catch (error) { failure(error) }
 }
 async function closeReader(): Promise<void> {
@@ -99,7 +99,7 @@ async function closeReader(): Promise<void> {
   readerTrigger = null
   reader.value = null
   await nextTick()
-  if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
+  if (!disposed && !reader.value && !confirmation.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
 }
 function download(slug: string): void {
   if (disposed) return
@@ -192,7 +192,7 @@ async function storageChanged(event: StorageEvent): Promise<void> {
   refresh()
   if (wasReading) {
     await nextTick()
-    if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
+    if (!disposed && !reader.value && !confirmation.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
   }
 }
 onMounted(() => {

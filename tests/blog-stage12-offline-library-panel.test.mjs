@@ -206,6 +206,29 @@ test('queued clear cancellation cannot steal focus from a newer reader opening',
   } finally { h.stop() }
 })
 
+test('queued reader focus cannot escape a newer clear confirmation', async () => {
+  for (const action of ['open', 'close', 'storage']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      if (action !== 'open') await h.click('阅读副本')
+      const trigger = h.button('阅读副本')
+      trigger.isConnected = true
+      const refresh = h.button('刷新本机列表')
+      const close = h.button('关闭副本阅读')
+      const baseline = close?.focused ?? 0
+      const pending = action === 'open' ? h.click('阅读副本') : action === 'close' ? h.click('关闭副本阅读')
+        : h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+      h.click('清空本机阅读库')
+      await pending; await vue.nextTick()
+      assert.ok(h.button('确认清空全部副本'), action)
+      assert.equal(trigger.focused, 0, `${action} must not focus outside confirmation`)
+      assert.equal(refresh.focused, 0, action)
+      assert.equal(h.button('关闭副本阅读')?.focused ?? baseline, baseline, action)
+    } finally { h.stop() }
+  }
+})
+
 test('queued inventory mutations cannot move focus outside a newer clear confirmation', async () => {
   for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
     const h = mountLibrary()

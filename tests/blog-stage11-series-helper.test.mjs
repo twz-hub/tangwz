@@ -29,6 +29,14 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('copied BOM separators preserve series label word boundaries without rewriting slugs', () => {
+  const [group] = deriveBlogSeries(current('current', 'First﻿Second', '系列:Notes', 2), [
+    summary('original﻿slug', '', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['First Second', 'original slug'])
+  assert.deepEqual(plain(group.posts.map(item => item.to.params.slug)), ['current', 'original﻿slug'])
+})
+
 test('series fallback labels clean slug formatting without rewriting article destinations', () => {
   const [group] = deriveBlogSeries(current('report‮fdp', '', '系列:Notes', 2), [
     summary('­', '', '系列:Notes', 1),
