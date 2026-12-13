@@ -20,6 +20,9 @@ import {
   rerankHubSearchByFacet,
   scoreHubEntryWithRecency,
   suggestHubSearchQueries,
+  matchHubEntryWithFacetedFilters,
+  rankHubEntriesByWeightedTags,
+  buildSearchHistorySuggestions,
 } from '../src/lib/hubSearch.ts'
 
 test('buildRouteEntries includes profiles and all hub routes', () => {
@@ -386,4 +389,70 @@ test('extractMatchedSnippetHighlight extracts focused context window with highli
 
   const empty = extractMatchedSnippetHighlight('', 'vue', 24)
   assert.deepEqual(empty, { snippet: '', segments: [], hasMatch: false })
+})
+
+test('matchHubEntryWithFacetedFilters evaluates scope, tag, author, exclusion, and tokens', () => {
+  const [post] = postsToSearchEntries([
+    {
+      slug: 'vue-cf',
+      title: 'Vue on Cloudflare',
+      summary: 'edge guide',
+      tags: 'vue, cloudflare',
+      author: 'tangwz',
+      created_at: 1,
+      updated_at: 1,
+    },
+  ])
+
+  const hit = matchHubEntryWithFacetedFilters(post, 'post: tag:vue author:tangwz -draft cloudflare')
+  assert.equal(hit.matched, true)
+  assert.equal(hit.matchedFacets.includes('scope:post'), true)
+  assert.equal(hit.matchedFacets.includes('tag:vue'), true)
+  assert.equal(hit.matchedFacets.includes('author:tangwz'), true)
+
+  const excluded = matchHubEntryWithFacetedFilters(post, 'vue -edge')
+  assert.equal(excluded.matched, false)
+
+  const wrongScope = matchHubEntryWithFacetedFilters(post, 'route: vue')
+  assert.equal(wrongScope.matched, false)
+})
+
+test('rankHubEntriesByWeightedTags boosts entries with matching preferred tags', () => {
+  const entries = postsToSearchEntries([
+    {
+      slug: 'vue-a',
+      title: 'Vue Notes',
+      summary: 'notes',
+      tags: 'vue',
+      author: 'tangwz',
+      created_at: 1,
+      updated_at: 1,
+    },
+    {
+      slug: 'vue-b',
+      title: 'Vue Notes',
+      summary: 'notes',
+      tags: 'vue, typescript',
+      author: 'lixq',
+      created_at: 2,
+      updated_at: 2,
+    },
+  ])
+
+  const ranked = rankHubEntriesByWeightedTags(entries, { TypeScript: 25 }, 'vue', 5)
+  assert.equal(ranked[0].id, 'post:vue-b')
+  assert.equal((ranked[0].score ?? 0) > (ranked[1].score ?? 0), true)
+
+  const noQueryRanked = rankHubEntriesByWeightedTags(entries, { typescript: 15 }, '', 1)
+  assert.equal(noQueryRanked.length, 1)
+  assert.equal(noQueryRanked[0].id, 'post:vue-b')
+})
+
+test('buildSearchHistorySuggestions ranks exact, prefix, substring, and subsequence matches with dedup', () => {
+  const history = ['Vue', 'vue', 'vue router', 'my vue notes', 'vuer', 'cloudflare']
+  const suggestions = buildSearchHistorySuggestions(history, 'vue', 4)
+  assert.deepEqual(suggestions, ['Vue', 'vue router', 'vuer', 'my vue notes'])
+
+  const blank = buildSearchHistorySuggestions(history, '   ', 3)
+  assert.deepEqual(blank, ['Vue', 'vue router', 'my vue notes'])
 })

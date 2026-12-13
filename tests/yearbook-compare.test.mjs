@@ -8,6 +8,8 @@ import {
   compareSourceDistribution,
   compareCategoryYoYGrowth,
   summarizeSingleYear,
+  computeMonthlyConsistencyScore,
+  compareMilestoneVelocity,
 } from '../src/lib/yearbook-compare.ts'
 
 const sampleItems = [
@@ -173,4 +175,55 @@ test('compareCategoryYoYGrowth computes per-source YoY deltas, growthPct, and su
   assert.equal(flat.fastestGrowingSource, null)
   assert.equal(flat.largestDeclineSource, null)
   assert.match(flat.summary, /持平/)
+})
+
+test('computeMonthlyConsistencyScore evaluates streaks, gaps, and empty/steady/bursty verdicts', () => {
+  const empty = computeMonthlyConsistencyScore([], 2025)
+  assert.equal(empty.verdict, 'empty')
+  assert.equal(empty.longestGapMonths, 12)
+  assert.equal(empty.consistencyScore, 0)
+
+  const steadyItems = Array.from({ length: 12 }, (_, i) => ({
+    date: `2025-${String(i + 1).padStart(2, '0')}-15`,
+    source: 'diary',
+    photoCount: 1,
+    author: 'tangwz',
+  }))
+  const steady = computeMonthlyConsistencyScore(steadyItems, 2025)
+  assert.equal(steady.activeMonths, 12)
+  assert.equal(steady.longestStreakMonths, 12)
+  assert.equal(steady.longestGapMonths, 0)
+  assert.equal(steady.coefficientOfVariation, 0)
+  assert.equal(steady.consistencyScore, 100)
+  assert.equal(steady.verdict, 'steady')
+
+  const burstyItems = [
+    { date: '2025-02-01', source: 'diary', photoCount: 1, author: 'tangwz' },
+    { date: '2025-02-02', source: 'diary', photoCount: 1, author: 'lixq' },
+    { date: '2025-02-03', source: 'diary', photoCount: 1, author: 'tangwz' },
+  ]
+  const bursty = computeMonthlyConsistencyScore(burstyItems, 2025)
+  assert.equal(bursty.activeMonths, 1)
+  assert.equal(bursty.longestGapMonths, 10)
+  assert.equal(bursty.verdict, 'bursty')
+})
+
+test('compareMilestoneVelocity tracks quarterly cumulative entries, photos, and leadQuarter', () => {
+  const itemsA = [
+    { date: '2025-01-10', source: 'diary', photoCount: 4, author: 'tangwz' },
+    { date: '2025-04-12', source: 'album', photoCount: 6, author: 'lixq' },
+    { date: '2025-10-01', source: 'moment', photoCount: 2, author: 'tangwz' },
+  ]
+  const itemsB = [
+    { date: '2024-02-14', source: 'diary', photoCount: 2, author: 'tangwz' },
+    { date: '2024-08-20', source: 'album', photoCount: 4, author: 'lixq' },
+  ]
+  const vel = compareMilestoneVelocity(itemsA, itemsB, 2025, 2024)
+  assert.deepEqual(vel.cumulativeEntriesA, [1, 2, 2, 3])
+  assert.deepEqual(vel.cumulativeEntriesB, [1, 1, 2, 2])
+  assert.deepEqual(vel.cumulativePhotosA, [4, 10, 10, 12])
+  assert.deepEqual(vel.cumulativePhotosB, [2, 2, 6, 6])
+  assert.equal(vel.leadQuarter, 'Q2')
+  assert.equal(vel.entryVelocityDeltaPct, 50)
+  assert.equal(vel.photoVelocityDeltaPct, 100)
 })

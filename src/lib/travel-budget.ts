@@ -3747,3 +3747,193 @@ export function computeBudgetBurnRunway(
     summary,
   }
 }
+
+export interface PerPersonDailyBurnRow {
+  dayIndex: number
+  totalCny: number
+  perPersonCny: number
+  itemCount: number
+  isZeroSpendDay: boolean
+}
+
+export interface PerPersonDailyBurnResult {
+  tripDays: number
+  peopleCount: number
+  totalActiveCny: number
+  unassignedCny: number
+  perPersonTotalCny: number
+  perPersonDailyAvgCny: number
+  zeroSpendDays: number
+  days: PerPersonDailyBurnRow[]
+}
+
+export function computePerPersonDailyBurn(
+  items: readonly BudgetItem[],
+  tripDays: number,
+  peopleCount = 2,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): PerPersonDailyBurnResult {
+  const safeDays = Number.isFinite(tripDays) && tripDays >= 1 ? Math.min(30, Math.floor(tripDays)) : 1
+  const safePeople = Number.isFinite(peopleCount) && peopleCount >= 1 ? Math.floor(peopleCount) : 1
+
+  const dayTotals = new Array<number>(safeDays).fill(0)
+  const dayCounts = new Array<number>(safeDays).fill(0)
+  let totalActiveCny = 0
+  let unassignedCny = 0
+  let perPersonTotalCny = 0
+
+  for (const item of items) {
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    if (norm.activeCny <= 0) continue
+    totalActiveCny += norm.activeCny
+
+    const isShared = item.splitMode ? item.splitMode !== 'payer_only' : item.shared !== false
+    perPersonTotalCny += isShared ? norm.activeCny / safePeople : norm.activeCny
+
+    const d = typeof item.dayIndex === 'number' && Number.isInteger(item.dayIndex) ? item.dayIndex : 0
+    if (d >= 1 && d <= safeDays) {
+      dayTotals[d - 1]! += norm.activeCny
+      dayCounts[d - 1]! += 1
+    } else {
+      unassignedCny += norm.activeCny
+    }
+  }
+
+  let zeroSpendDays = 0
+  const days: PerPersonDailyBurnRow[] = dayTotals.map((rawTotal, idx) => {
+    const totalCny = roundMoney(rawTotal)
+    const perPersonCny = roundMoney(totalCny / safePeople)
+    const itemCount = dayCounts[idx]!
+    const isZeroSpendDay = totalCny === 0
+    if (isZeroSpendDay) zeroSpendDays += 1
+    return {
+      dayIndex: idx + 1,
+      totalCny,
+      perPersonCny,
+      itemCount,
+      isZeroSpendDay,
+    }
+  })
+
+  const roundedTotal = roundMoney(totalActiveCny)
+  const roundedPerPerson = roundMoney(perPersonTotalCny)
+
+  return {
+    tripDays: safeDays,
+    peopleCount: safePeople,
+    totalActiveCny: roundedTotal,
+    unassignedCny: roundMoney(unassignedCny),
+    perPersonTotalCny: roundedPerPerson,
+    perPersonDailyAvgCny: roundMoney(roundedPerPerson / safeDays),
+    zeroSpendDays,
+    days,
+  }
+}
+
+export type CategoryVarianceDirection = 'over' | 'under' | 'on_budget' | 'unspent'
+
+export interface CategoryVarianceDriftRow {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  driftCny: number
+  driftPct: number
+  direction: CategoryVarianceDirection
+  itemCount: number
+}
+
+export interface CategoryVarianceDriftResult {
+  totalEstimatedCny: number
+  totalActualCny: number
+  totalDriftCny: number
+  totalDriftPct: number
+  highestOverrunCategory: BudgetCategory | null
+  highestSavingsCategory: BudgetCategory | null
+  categories: CategoryVarianceDriftRow[]
+}
+
+export function analyzeCategoryVarianceDrift(
+  items: readonly BudgetItem[],
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): CategoryVarianceDriftResult {
+  const buckets = new Map<BudgetCategory, { est: number; act: number; count: number }>()
+  for (const cat of BUDGET_CATEGORIES) {
+    buckets.set(cat, { est: 0, act: 0, count: 0 })
+  }
+
+  for (const item of items) {
+    const cat = BUDGET_CATEGORIES.includes(item.category) ? item.category : '其他'
+    const norm = normalizeBudgetItemToCny(item, customRates)
+    const bucket = buckets.get(cat)!
+    bucket.est += norm.estimatedCny
+    bucket.act += norm.actualCny
+    bucket.count += 1
+  }
+
+  let totalEstimated = 0
+  let totalActual = 0
+  let highestOverrunCategory: BudgetCategory | null = null
+  let maxOverrun = 0
+  let highestSavingsCategory: BudgetCategory | null = null
+  let maxSavings = 0
+
+  const categories: CategoryVarianceDriftRow[] = []
+
+  for (const cat of BUDGET_CATEGORIES) {
+    const b = buckets.get(cat)!
+    if (b.count === 0 && b.est === 0 && b.act === 0) continue
+
+    const estimatedCny = roundMoney(b.est)
+    const actualCny = roundMoney(b.act)
+    totalEstimated += estimatedCny
+    totalActual += actualCny
+
+    const driftCny = roundMoney(actualCny - estimatedCny)
+    const driftPct =
+      estimatedCny > 0 ? roundMoney((driftCny / estimatedCny) * 100) : actualCny > 0 ? 100 : 0
+
+    let direction: CategoryVarianceDirection = 'on_budget'
+    if (actualCny === 0 && estimatedCny > 0) {
+      direction = 'unspent'
+    } else if (driftCny > 0.01) {
+      direction = 'over'
+      if (driftCny > maxOverrun) {
+        maxOverrun = driftCny
+        highestOverrunCategory = cat
+      }
+    } else if (driftCny < -0.01) {
+      direction = 'under'
+      const savings = Math.abs(driftCny)
+      if (savings > maxSavings) {
+        maxSavings = savings
+        highestSavingsCategory = cat
+      }
+    }
+
+    categories.push({
+      category: cat,
+      estimatedCny,
+      actualCny,
+      driftCny,
+      driftPct,
+      direction,
+      itemCount: b.count,
+    })
+  }
+
+  const totalEstRounded = roundMoney(totalEstimated)
+  const totalActRounded = roundMoney(totalActual)
+  const totalDriftCny = roundMoney(totalActRounded - totalEstRounded)
+  const totalDriftPct =
+    totalEstRounded > 0 ? roundMoney((totalDriftCny / totalEstRounded) * 100) : 0
+
+  return {
+    totalEstimatedCny: totalEstRounded,
+    totalActualCny: totalActRounded,
+    totalDriftCny,
+    totalDriftPct,
+    highestOverrunCategory,
+    highestSavingsCategory,
+    categories,
+  }
+}

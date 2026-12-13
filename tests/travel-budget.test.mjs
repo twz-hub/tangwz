@@ -10,6 +10,8 @@ import {
   normalizeBudgetItemToCny,
   optimizeSplitSettlement,
   simulateExchangeRateShock,
+  computePerPersonDailyBurn,
+  analyzeCategoryVarianceDrift,
 } from '../src/lib/travel-budget.ts'
 
 const CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
@@ -380,4 +382,45 @@ test('computeBudgetBurnRunway projects daily burn rate, runway days, and status'
   // Overrun: budget 2000, projected 2500 > 2000 * 1.05
   const overrun = computeBudgetBurnRunway(items, 2000, 3, 5)
   assert.equal(overrun.status, 'overrun')
+})
+
+test('computePerPersonDailyBurn computes per-person daily averages, zero-spend days, and unassigned items', () => {
+  const empty = computePerPersonDailyBurn([], 0, 0)
+  assert.equal(empty.tripDays, 1)
+  assert.equal(empty.peopleCount, 1)
+  assert.equal(empty.totalActiveCny, 0)
+  assert.equal(empty.zeroSpendDays, 1)
+
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 400, actual: 400, shared: true, dayIndex: 0 },
+    { id: '2', name: '晚餐', category: '餐饮', estimated: 200, actual: 200, shared: true, dayIndex: 1 },
+    { id: '3', name: '伴手礼', category: '购物', estimated: 100, actual: 100, shared: false, splitMode: 'payer_only', dayIndex: 3 },
+  ]
+  const res = computePerPersonDailyBurn(items, 3, 2)
+  assert.equal(res.totalActiveCny, 700)
+  assert.equal(res.unassignedCny, 400)
+  // Per-person: 400/2 + 200/2 + 100 = 400
+  assert.equal(res.perPersonTotalCny, 400)
+  assert.equal(res.perPersonDailyAvgCny, 133.33)
+  assert.equal(res.zeroSpendDays, 1) // Day 2 has 0
+  assert.equal(res.days[0].totalCny, 200)
+  assert.equal(res.days[1].isZeroSpendDay, true)
+  assert.equal(res.days[2].perPersonCny, 50)
+})
+
+test('analyzeCategoryVarianceDrift identifies overrun, savings, and unspent categories', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1300, shared: true },
+    { id: '2', name: '酒店', category: '住宿', estimated: 800, actual: 600, shared: true },
+    { id: '3', name: '门票', category: '门票', estimated: 300, actual: 0, shared: true },
+  ]
+  const drift = analyzeCategoryVarianceDrift(items)
+  assert.equal(drift.totalEstimatedCny, 2100)
+  assert.equal(drift.totalActualCny, 1900)
+  assert.equal(drift.totalDriftCny, -200)
+  assert.equal(drift.highestOverrunCategory, '交通')
+  assert.equal(drift.highestSavingsCategory, '住宿')
+
+  const ticketRow = drift.categories.find((c) => c.category === '门票')
+  assert.equal(ticketRow.direction, 'unspent')
 })

@@ -27,6 +27,8 @@ const {
   detectGuestbookSpamDampening,
   rankSpamDampenedHotMessages,
   detectBreakoutGuestbookMessages,
+  scoreAuthorRisingStars,
+  computeEngagementDecayLeaderboard,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -392,4 +394,60 @@ test('buildCuratedGuestbookDigest ranks root messages with decay, author cap, an
   assert.ok(pinnedItem)
   assert.equal(pinnedItem.highlightReason, 'pinned')
   assert.equal(digest.some((d) => d.message.id === 703), false)
+})
+
+test('scoreAuthorRisingStars identifies breakout and rising authors in recent window', () => {
+  assert.equal(scoreAuthorRisingStars([], undefined, { nowMs: NOW }).length, 0)
+
+  const messages = [
+    { id: 801, nickname: 'NewStar', content: 'Hello!', created_at: NOW - 2 * 86_400_000 },
+    { id: 802, nickname: 'NewStar', content: 'Second post!', created_at: NOW - 1 * 86_400_000 },
+    { id: 803, nickname: 'Veteran', content: 'Old post 1', created_at: NOW - 30 * 86_400_000 },
+    { id: 804, nickname: 'Veteran', content: 'Old post 2', created_at: NOW - 25 * 86_400_000 },
+    { id: 805, nickname: 'Veteran', content: 'Recent post', created_at: NOW - 3 * 86_400_000 },
+  ]
+  const reactions = {
+    '801': { '❤️': { count: 3, reacted: true } },
+    '803': { '👍': { count: 2, reacted: false } },
+  }
+
+  const stars = scoreAuthorRisingStars(messages, reactions, { nowMs: NOW, recentDays: 14, limit: 5 })
+  assert.equal(stars.length, 2)
+  assert.equal(stars[0].nickname, 'NewStar')
+  assert.equal(stars[0].tier, 'breakout')
+  assert.equal(stars[0].recentMessages, 2)
+  assert.equal(stars[0].recentReactions, 3)
+  assert.equal(stars[1].nickname, 'Veteran')
+  assert.equal(stars[1].historicalMessages, 2)
+})
+
+test('computeEngagementDecayLeaderboard ranks root messages with exponential half-life decay', () => {
+  assert.equal(computeEngagementDecayLeaderboard([], { nowMs: NOW }).length, 0)
+
+  const hour = 3_600_000
+  const messages = [
+    { id: 901, nickname: 'A', content: 'Fresh', created_at: NOW - 0 },
+    { id: 902, nickname: 'B', content: 'Half-life', created_at: NOW - 48 * hour },
+    { id: 903, nickname: 'C', content: 'Reply', created_at: NOW - 1 * hour, parent_id: 901 },
+  ]
+  const reactions = {
+    '901': { '❤️': { count: 2, reacted: true } },
+    '902': { '❤️': { count: 2, reacted: true } },
+  }
+  const repliesByParent = new Map([[901, [messages[2]]]])
+
+  const board = computeEngagementDecayLeaderboard(messages, {
+    reactions,
+    repliesByParent,
+    nowMs: NOW,
+    halfLifeHours: 48,
+    limit: 5,
+  })
+
+  assert.equal(board.length, 2)
+  assert.equal(board[0].message.id, 901)
+  assert.equal(board[0].decayFactor, 1)
+  assert.equal(board[0].rawEngagement, 11) // 2*3 + 1*4 + 1
+  assert.equal(board[1].message.id, 902)
+  assert.equal(board[1].decayFactor, 0.5)
 })

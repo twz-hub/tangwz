@@ -3677,3 +3677,169 @@ export function compareCategoryYoYGrowth(
     summary,
   }
 }
+
+export interface MonthlyConsistencyResult {
+  activeMonths: number
+  longestStreakMonths: number
+  longestGapMonths: number
+  coefficientOfVariation: number
+  consistencyScore: number
+  verdict: 'steady' | 'seasonal' | 'bursty' | 'empty'
+}
+
+export function computeMonthlyConsistencyScore(
+  items: readonly YearbookComparableItem[],
+  year?: number,
+): MonthlyConsistencyResult {
+  const counts = new Array<number>(12).fill(0)
+  let total = 0
+
+  for (const item of items) {
+    const month = year !== undefined ? parseEntryMonth(item.date, year) : parseAnyMonth(item.date)
+    if (month === null) continue
+    counts[month - 1]! += 1
+    total += 1
+  }
+
+  if (total === 0) {
+    return {
+      activeMonths: 0,
+      longestStreakMonths: 0,
+      longestGapMonths: 12,
+      coefficientOfVariation: 0,
+      consistencyScore: 0,
+      verdict: 'empty',
+    }
+  }
+
+  let activeMonths = 0
+  let longestStreakMonths = 0
+  let currentStreak = 0
+  let longestGapMonths = 0
+  let currentGap = 0
+
+  for (let i = 0; i < 12; i++) {
+    if (counts[i]! > 0) {
+      activeMonths += 1
+      currentStreak += 1
+      if (currentStreak > longestStreakMonths) longestStreakMonths = currentStreak
+      currentGap = 0
+    } else {
+      currentGap += 1
+      if (currentGap > longestGapMonths) longestGapMonths = currentGap
+      currentStreak = 0
+    }
+  }
+
+  const mean = total / 12
+  const variance = counts.reduce((acc, c) => acc + Math.pow(c - mean, 2), 0) / 12
+  const stdDev = Math.sqrt(variance)
+  const cv = mean > 0 ? Math.round((stdDev / mean) * 100) / 100 : 0
+
+  // Score combines active month coverage (60%) and evenness (40%)
+  const coveragePart = (activeMonths / 12) * 60
+  const evennessPart = Math.max(0, 1 - Math.min(2, cv) / 2) * 40
+  const consistencyScore = Math.round(coveragePart + evennessPart)
+
+  const verdict: MonthlyConsistencyResult['verdict'] =
+    consistencyScore >= 70 ? 'steady' : consistencyScore >= 40 ? 'seasonal' : 'bursty'
+
+  return {
+    activeMonths,
+    longestStreakMonths,
+    longestGapMonths,
+    coefficientOfVariation: cv,
+    consistencyScore,
+    verdict,
+  }
+}
+
+export interface MilestoneVelocityComparison {
+  yearA: number
+  yearB: number
+  cumulativeEntriesA: [number, number, number, number]
+  cumulativeEntriesB: [number, number, number, number]
+  cumulativePhotosA: [number, number, number, number]
+  cumulativePhotosB: [number, number, number, number]
+  leadQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null
+  entryVelocityDeltaPct: number
+  photoVelocityDeltaPct: number
+}
+
+export function compareMilestoneVelocity(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+  yearA: number,
+  yearB: number,
+): MilestoneVelocityComparison {
+  const qEntriesA = [0, 0, 0, 0]
+  const qEntriesB = [0, 0, 0, 0]
+  const qPhotosA = [0, 0, 0, 0]
+  const qPhotosB = [0, 0, 0, 0]
+
+  for (const item of itemsA) {
+    const m = parseEntryMonth(item.date, yearA) ?? parseAnyMonth(item.date)
+    if (m === null) continue
+    const qIdx = Math.floor((m - 1) / 3)
+    qEntriesA[qIdx]! += 1
+    qPhotosA[qIdx]! += Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+  }
+
+  for (const item of itemsB) {
+    const m = parseEntryMonth(item.date, yearB) ?? parseAnyMonth(item.date)
+    if (m === null) continue
+    const qIdx = Math.floor((m - 1) / 3)
+    qEntriesB[qIdx]! += 1
+    qPhotosB[qIdx]! += Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+  }
+
+  const cumEntriesA: [number, number, number, number] = [0, 0, 0, 0]
+  const cumEntriesB: [number, number, number, number] = [0, 0, 0, 0]
+  const cumPhotosA: [number, number, number, number] = [0, 0, 0, 0]
+  const cumPhotosB: [number, number, number, number] = [0, 0, 0, 0]
+
+  const quarterLabels: Array<'Q1' | 'Q2' | 'Q3' | 'Q4'> = ['Q1', 'Q2', 'Q3', 'Q4']
+  let leadQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null = null
+
+  for (let i = 0; i < 4; i++) {
+    cumEntriesA[i] = (i > 0 ? cumEntriesA[i - 1]! : 0) + qEntriesA[i]!
+    cumEntriesB[i] = (i > 0 ? cumEntriesB[i - 1]! : 0) + qEntriesB[i]!
+    cumPhotosA[i] = (i > 0 ? cumPhotosA[i - 1]! : 0) + qPhotosA[i]!
+    cumPhotosB[i] = (i > 0 ? cumPhotosB[i - 1]! : 0) + qPhotosB[i]!
+
+    if (leadQuarter === null && cumEntriesA[i]! > cumEntriesB[i]!) {
+      leadQuarter = quarterLabels[i]!
+    }
+  }
+
+  const totalEntriesA = cumEntriesA[3]
+  const totalEntriesB = cumEntriesB[3]
+  const totalPhotosA = cumPhotosA[3]
+  const totalPhotosB = cumPhotosB[3]
+
+  const entryVelocityDeltaPct =
+    totalEntriesB > 0
+      ? Math.round(((totalEntriesA - totalEntriesB) / totalEntriesB) * 1000) / 10
+      : totalEntriesA > 0
+        ? 100
+        : 0
+
+  const photoVelocityDeltaPct =
+    totalPhotosB > 0
+      ? Math.round(((totalPhotosA - totalPhotosB) / totalPhotosB) * 1000) / 10
+      : totalPhotosA > 0
+        ? 100
+        : 0
+
+  return {
+    yearA,
+    yearB,
+    cumulativeEntriesA: cumEntriesA,
+    cumulativeEntriesB: cumEntriesB,
+    cumulativePhotosA: cumPhotosA,
+    cumulativePhotosB: cumPhotosB,
+    leadQuarter,
+    entryVelocityDeltaPct,
+    photoVelocityDeltaPct,
+  }
+}
