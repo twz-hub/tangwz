@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第五十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十三期：取消选择按钮点明被取消的互动，并使请求路径文字与真实“请求：”按钮一致；可信点击、请求与真实场景回执边界不变。
+- [x] 节日二十一期：取消预览按钮显示当前临时主题；选择、取消或状态清理后不留旧目标，应用仍须既有可信确认。
+- [x] 成就二十一期：已获/待完成列表通过唯一实例 ID 关联当前分类及实际显示数提示；筛选和进度模型不变。
+- [x] 聚焦与相邻回归 153/153，失败/取消/跳过/todo 均为 0，日志 `output/nest-fiftieth-performance/focused.log`。
+- [x] 完整 `npm run check` 重跑退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（18.51s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原性能预算通过。第一次检查在 Node 阶段中断且没有退出记录，原日志保留；完整重跑日志及退出码见 `output/nest-fiftieth-performance/check-retry2.log`、`check-retry2.exit`。
+- 本地预算 `2026-12-13T11:38:54.601Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,583/19,823 B（限额 375,000/20,000 B），Nest/Three 单包 51,048/155,078 B。证据 `output/nest-fiftieth-performance/`；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本机 `%VITE_API_BASE%` 未设置提示保留。本块未用子代理；未改 CSS、规范模型、父级 setter、可信确认、真实完成规则、进度、存储、网络、场景资源、路由或预算。Ego 不可用，屏幕阅读器、浏览器/六机位、真实 IME 和设备待验；未部署或操作生产，保护 TODO 与错误迁移不动。
+
 ### 第四十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 成长二十二期：为三阶段原生列表添加明确 accessible name，并关联既有阶段概览；标题仍用本次状态，顺序与只读规则不变。
 - [x] 天气二十期、装饰二十期：取消预演按钮显示具体插画/布局目标，当前预演被取消后消失且不得沿用旧目标；不改变预览及确认逻辑。

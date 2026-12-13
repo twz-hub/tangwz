@@ -146,6 +146,9 @@ test('theme buttons keep the parent selection distinct from a temporary preview 
     await vue.nextTick()
   }
   const verify = (current, preview) => {
+    const cancel = c.find('data-room-festival-cancel')
+    if (preview) assert.equal(textOf(cancel), `取消「${roomFestivalGuide(preview).label}」预览`)
+    else assert.equal(cancel, undefined, 'clearing the preview removes its cancel target')
     for (const { id, label } of ROOM_FESTIVAL_GUIDE) {
       const name = label + (id === current ? '（当前）' : id === preview ? '（预览中）' : '')
       assert.equal(textOf(button(id)).trim(), name)
@@ -1348,6 +1351,7 @@ test('festival fourteen summary clears confirmability on cancel or Escape and re
       else component.find('data-room-festivals').props.onKeydown(key('Escape'))
       await vue.nextTick()
       assert.match(summary(), /前置条件满足 1\/2.*当前无可确认预览/)
+      assert.equal(component.find('data-room-festival-cancel'), undefined)
       staleApply(trustedClick())
       assert.deepEqual(component.events, [])
       choose()

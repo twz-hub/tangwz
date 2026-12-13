@@ -114,6 +114,7 @@ function keyEvent(key, overrides = {}) {
 
 function assertCleared(panel) {
   assert.equal(panel.perform(), undefined)
+  assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel')), false)
   assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-guide')), false)
   assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')), false)
   assert.ok(panel.choices().every(choice => choice.props['aria-pressed'] === false))
@@ -148,9 +149,9 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   const compact = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-receipt-summary'))
   const condition = guide.canRequest ? '本面板无阻塞项' : `本面板有 ${guide.blockers.length} 项阻塞`
   const relation = cards.getCatInteractionReceiptRelation(action, c.props.receipt)
-  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
+  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“请求：${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
   assert.match(compact.text, /回执关系：/)
-  assert.match(compact.text, /请求路径：选卡后可信点击/)
+  assert.match(compact.text, /请求路径：选卡后可信点击“请求：/)
   assert.match(compact.text, /当前有效场景新的真实互动 revision/)
   assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
   assert.ok(!Object.keys(compact.props).some(key => key.startsWith('on')), 'request path is read-only explanatory content')
@@ -1094,6 +1095,9 @@ test('only the chosen card is marked, independently of receipts and cleared on i
   t.after(() => c.app.unmount())
   const verify = selected => {
     assert.equal(c.choices().length, cards.CAT_INTERACTION_CARDS.length)
+    const cancel = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
+    if (selected) assert.equal(cancel.text, `取消选择「${cards.CAT_INTERACTION_CARDS.find(card => card.id === selected).label}」`)
+    else assert.equal(cancel, undefined)
     c.choices().forEach((button, index) => {
       const { id, label } = cards.CAT_INTERACTION_CARDS[index]
       assert.equal(button.text, label + (selected === id ? '（已选）' : ''))
@@ -1179,7 +1183,7 @@ test('explicit cancel requires a trusted click and consumes selection without di
   t.after(() => c.app.unmount())
   await c.select(1)
   const cancel = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
-  assert.equal(cancel().text, '取消选择')
+  assert.equal(cancel().text, '取消选择「逗猫棒」')
   const stalePerform = c.perform().props.onClick
   cancel().props.onClick(new TestMouseEvent('click'))
   assert.equal(c.perform() !== undefined, true, 'untrusted cancellation leaves the current selection intact')

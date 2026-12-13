@@ -664,10 +664,15 @@ test('filtered progress summary remains visible in both views, including empty a
           assert.equal(count.length, 1)
           assert.equal(count[0].props['aria-live'], 'polite')
           assert.equal(count[0].props['aria-atomic'], 'true')
+          assert.ok(count[0].props.id)
+          const lists = wall.findAll('ul')
+          const size = view === '已获得' ? summary.earned : summary.pending
+          assert.equal(lists.length, size ? 1 : 0)
+          if (size) assert.equal(lists[0].props['aria-describedby'], count[0].props.id)
           const categoryName = category === 'all' ? '全部分类' : label
           const visible = view === '已获得' ? `${summary.earned} 枚已获得徽章` : `${summary.pending} 条待完成建议`
           assert.equal(wall.text(count[0]), `${categoryName} · 当前显示 ${visible}`)
-          assert.equal(wall.findAll('li').length, view === '已获得' ? summary.earned : summary.pending)
+          assert.equal(wall.findAll('li').length, size)
           assert.equal(count[0].props.onClick, undefined)
           const exploration = wall.findAll('p').filter(node => node.props['aria-label'] === '探索条件说明')
           assert.equal(exploration.length, summary.explorationSummary ? 1 : 0)
