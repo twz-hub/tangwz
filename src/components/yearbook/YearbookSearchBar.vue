@@ -464,6 +464,9 @@ const activeFilterPills = computed(() => {
         <span class="yb-sb-count" title="当前排序方式">
           排序：{{ searchSummary.sortLabel }}
         </span>
+        <span v-if="activeFilterChips.length > 0" class="yb-sb-count" title="已启用筛选条件数">
+          已选 {{ activeFilterChips.length }} 项筛选
+        </span>
         <button
           v-if="hasQuery"
           type="button"

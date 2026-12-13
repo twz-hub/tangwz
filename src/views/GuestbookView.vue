@@ -455,6 +455,9 @@ function timeAgo(ts: number): string {
           <span v-if="content.includes('[')" class="sticker-label" aria-live="polite">
             已插入 {{ content.match(/\[[^\]]+\]/g)?.length ?? 0 }} 个
           </span>
+          <span v-if="content.length > 0" class="sticker-label" aria-live="polite">
+            {{ content.length }}/500 字
+          </span>
           <button
             v-for="s in GUESTBOOK_STICKERS"
             :key="s.key"

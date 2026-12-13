@@ -195,6 +195,13 @@ onBeforeUnmount(() => {
           <span v-if="hasFilteredData" class="tfs-filter-badge" title="已完成行程占比">
             完成率 {{ completionRate }}%
           </span>
+          <span
+            v-if="selectedYear === 'all' && selectedAuthor === 'all'"
+            class="tfs-filter-badge"
+            title="当前统计范围"
+          >
+            全部年份与作者
+          </span>
           <span v-if="selectedYear !== 'all'" class="tfs-filter-badge">{{ selectedYear }} 年</span>
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
