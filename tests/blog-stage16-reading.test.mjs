@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const viewSource = readFileSync(new URL('../src/views/BlogPostView.vue', import.meta.url), 'utf8')
+const componentSource = readFileSync(new URL('../src/components/BlogStage16SectionNavigation.vue', import.meta.url), 'utf8')
+const component = parse(componentSource)
+
+function createNavigator(headings, activeHeadingId = '') {
+  const script = compileScript(component.descriptor, { id: 'stage16-section-navigation' })
+  const output = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
+  const module = { exports: {} }
+  // This setup-only harness has no mounted instance; real useId behavior is covered in stage18.
+  vm.runInNewContext(output, { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return { ...vue, useId: () => 'stage16-section-help' } } })
+  const emitted = []
+  const props = vue.reactive({ headings, activeHeadingId })
+  const setup = module.exports.default.setup(props, { emit: (...args) => emitted.push(args), expose() {} })
+  return { props, setup, emitted }
+}
+
+test('heading navigation follows the current title and has bounded previous/next targets', () => {
+  const headings = [
+    { id: 'start', title: '开篇', level: 2 },
+    { id: 'details', title: '细节', level: 3 },
+    { id: 'end', title: '收尾', level: 2 },
+  ]
+  const { props, setup } = createNavigator(headings)
+  assert.equal(setup.position.value, '尚未定位到标题')
+  assert.equal(setup.previousHeading.value, null)
+  assert.equal(setup.nextHeading.value?.id, 'start')
+
+  props.activeHeadingId = 'details'
+  assert.equal(setup.position.value, '标题 2 / 3')
+  assert.equal(setup.previousHeading.value?.id, 'start')
+  assert.equal(setup.nextHeading.value?.id, 'end')
+
+  props.activeHeadingId = 'end'
+  assert.equal(setup.previousHeading.value?.id, 'details')
+  assert.equal(setup.nextHeading.value, null, 'the final heading must not wrap to the start')
+  const empty = createNavigator([]).setup
+  assert.equal(empty.nextHeading.value, null)
+  assert.equal(empty.previousHeading.value, null)
+  assert.equal(empty.position.value, '本文没有可导航的二级或三级标题。')
+})
+
+test('heading navigator is lazy, accessible, and delegates hash navigation to the article', () => {
+  assert.match(viewSource, /await import\('\@\/lib\/blog-editing-tools'\)\)\[tool\]/)
+  assert.match(readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8'), /export \{ default as sectionNav \} from '\@\/components\/BlogStage16SectionNavigation\.vue'/)
+  assert.match(viewSource, /articleTool === 'sectionNav'.*articleTools\.sectionNav/s)
+  assert.match(viewSource, /:headings="renderedArticle\.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap"/)
+  assert.doesNotMatch(viewSource, /^import .*BlogStage16SectionNavigation/m)
+
+  const template = compileTemplate({
+    source: component.descriptor.template.content,
+    filename: 'BlogStage16SectionNavigation.vue',
+    id: 'stage16-section-navigation',
+    compilerOptions: { bindingMetadata: compileScript(component.descriptor, { id: 'stage16-section-navigation' }).bindings },
+  })
+  assert.deepEqual(template.errors, [])
+  assert.match(componentSource, /<nav[^>]+aria-label="文章标题导航"/)
+  assert.match(componentSource, /:disabled="!previousHeading"/)
+  assert.match(componentSource, /:disabled="!nextHeading"/)
+  assert.match(componentSource, /:aria-label="nextHeading \? `前往下一个标题：\$\{nextHeading\.title\}` : '没有下一个标题'"/)
+})

@@ -2,6 +2,10 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { SHELF_BOOKS, shelfBookAt } from './bookshelf-catalog.ts'
+import { createBedsideLandscape } from './bedside-landscape.ts'
+import { createRoomWeather, createRoomSeasonalProp, type RoomWeather, type RoomSeasonalProp } from './room-weather.ts'
+import { createCatWand, type CatWand } from './cat-toys.ts'
+import { createRoomGrowthDecor } from './room-growth-decor.ts'
 import {
   box,
   fabricTexture,
@@ -19,6 +23,8 @@ function mat(color: number, roughness = 0.82): THREE.MeshStandardMaterial {
 
 export interface RoomDecor {
   group: THREE.Group
+  catWand: CatWand
+  growth: ReturnType<typeof createRoomGrowthDecor>
   fireGroup: THREE.Group
   firePlanes: THREE.Sprite[]
   fireLight: THREE.PointLight
@@ -26,13 +32,21 @@ export interface RoomDecor {
   fireHit: THREE.Mesh
   tvScreen: THREE.Mesh
   tvMaps: THREE.Texture[]
+  windowBase: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+  windowOverlay: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+  windowPhaseMaps: ReturnType<typeof createBedsideLandscape>['phases']
+  windowWeather: RoomWeather
+  seasonalProp: RoomSeasonalProp
   artwork: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
   artworks: ReadonlyArray<{ title: string; map: THREE.CanvasTexture }>
   tvLight: THREE.PointLight
   lampLight: THREE.PointLight
   lampShade: THREE.Mesh
+  lampGlow: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>
   /** 室内绿植（带浇水壶），交互标记挂在它身上。 */
   plant: THREE.Group
+  /** Clickable paper pinwheel shares plant interaction, never book permissions. */
+  pinwheel: THREE.Group
   bookshelf: THREE.Group
   journalBooks: Record<'diary' | 'daily' | 'album', THREE.Mesh>
   roomWarm: THREE.PointLight
@@ -45,15 +59,18 @@ export interface RoomDecor {
 }
 
 /** 房间内的固定陈设与可互动灯具。 */
-export function buildRoomDecor(): RoomDecor {
+export function buildRoomDecor(landscape = createBedsideLandscape()): RoomDecor {
   const g = new THREE.Group()
+  const catWand = createCatWand()
+  const growth = createRoomGrowthDecor()
+  g.add(catWand.group, growth.group)
   const firePlanes: THREE.Sprite[] = []
   const fireGroup = new THREE.Group()
   const leaves: THREE.Mesh[] = []
   const curtains: THREE.Group[] = []
   const timber = new THREE.MeshStandardMaterial({
-    map: woodTexture('#b89b77', '#a88b68'),
-    roughness: 0.82,
+    map: woodTexture('#baa88b', '#aa967a'),
+    roughness: 0.9,
   })
   const darkMetal = mat(0x343d40, 0.5)
 
@@ -175,7 +192,7 @@ export function buildRoomDecor(): RoomDecor {
   fireplace.position.set(-3.05, 0.02, -2.65)
   g.add(fireplace)
 
-  // 电视是日暮海岸；窗外保留夜色，避免两块相同月亮画面争夺视线。
+  // 电视保留独立海岸节目；窗景的时段纹理由场景统一驱动。
   const tvBezel = new THREE.Mesh(new RoundedBoxGeometry(1.95, 1.12, 0.09, 3, 0.025), darkMetal)
   tvBezel.position.set(-0.86, 1.78, -2.94)
   tvBezel.castShadow = true
@@ -344,48 +361,42 @@ export function buildRoomDecor(): RoomDecor {
   twig.scale.set(0.85, 1.4, 0.85)
   g.add(vase, twig)
 
-  const nightTex = makeCanvasTexture((ctx, w, h) => {
-    const sky = ctx.createLinearGradient(0, 0, 0, h)
-    sky.addColorStop(0, '#263a55')
-    sky.addColorStop(1, '#708493')
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#ecedda'
-    ctx.beginPath()
-    ctx.arc(w * 0.69, h * 0.28, 18, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#c3d6db'
-    for (const [x, y] of [[0.18, 0.18], [0.36, 0.37], [0.5, 0.12], [0.83, 0.49], [0.16, 0.52]]) {
-      ctx.beginPath()
-      ctx.arc(w * x, h * y, 1.4, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.fillStyle = '#283e49'
-    ctx.beginPath()
-    ctx.moveTo(0, h)
-    ctx.lineTo(0, h * 0.8)
-    ctx.bezierCurveTo(w * 0.24, h * 0.65, w * 0.3, h * 0.78, w * 0.55, h * 0.72)
-    ctx.bezierCurveTo(w * 0.74, h * 0.68, w * 0.88, h * 0.54, w, h * 0.66)
-    ctx.lineTo(w, h)
-    ctx.fill()
-  }, 256, 320)
+  // Keep even inactive phase maps reachable for the scene's deduplicated teardown.
+  const windowPhaseMaps = landscape.phases
   const frameMat = mat(0xd8dfd6, 0.7)
   const winFrame = new THREE.Mesh(new RoundedBoxGeometry(1.15, 1.42, 0.13, 3, 0.025), frameMat)
   winFrame.position.set(2.55, 1.97, -2.93)
   const winGlass = new THREE.Mesh(
     new THREE.PlaneGeometry(0.97, 1.24),
-    new THREE.MeshBasicMaterial({ map: nightTex, toneMapped: false }),
+    new THREE.MeshBasicMaterial({ map: landscape.day, toneMapped: false }),
   )
-  winGlass.position.set(2.55, 1.97, -2.854)
+  winGlass.position.set(2.55, 1.97, -2.858)
   winGlass.name = 'nest-bedside-window-landscape'
-  winGlass.userData = { interactive: true, kind: 'curtain' }
+  winGlass.userData = { interactive: true, kind: 'curtain', dynamic: true }
+  const windowOverlay = new THREE.Mesh(
+    winGlass.geometry,
+    new THREE.MeshBasicMaterial({
+      map: landscape.day, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
+      blending: THREE.NormalBlending,
+    }),
+  )
+  windowOverlay.name = 'nest-bedside-window-landscape-overlay'
+  windowOverlay.position.copy(winGlass.position)
+  windowOverlay.position.z += 0.002
+  windowOverlay.userData.dynamic = true
+  windowOverlay.raycast = () => {}
   const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.24, 0.035), frameMat)
   mullV.position.set(2.55, 1.97, -2.836)
   const mullH = new THREE.Mesh(new THREE.BoxGeometry(0.97, 0.045, 0.035), frameMat)
   mullH.position.set(2.55, 1.97, -2.836)
   const sill = new THREE.Mesh(new RoundedBoxGeometry(1.28, 0.075, 0.3, 2, 0.015), frameMat)
   sill.position.set(2.55, 1.24, -2.81)
-  g.add(winFrame, winGlass, mullV, mullH, sill)
+  const windowWeather = createRoomWeather()
+  windowWeather.group.position.copy(winGlass.position)
+  windowWeather.group.position.z += 0.006
+  const seasonalProp = createRoomSeasonalProp()
+  seasonalProp.group.position.set(2.89, 1.279, -2.76)
+  g.add(winFrame, winGlass, windowOverlay, windowWeather.group, mullV, mullH, sill, seasonalProp.group)
   const windowLatch = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.11, 0.025), darkMetal)
   windowLatch.position.set(2.59, 1.89, -2.803)
   const latchBase = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.035, 0.03), darkMetal)
@@ -786,7 +797,17 @@ export function buildRoomDecor(): RoomDecor {
   lampShade.position.y = 1.55
   const lampLight = new THREE.PointLight(0xffe4be, 1.7, 4.2)
   lampLight.position.y = 1.49
-  lamp.add(lampBase, pole, lampShade, lampLight)
+  // A lit diffuser makes the existing switch legible even against warm room lights.
+  // The scene drives its opacity from the same light intensity as the shade.
+  const lampGlow = new THREE.Mesh(new THREE.CircleGeometry(0.272, 24), new THREE.MeshBasicMaterial({
+    color: 0xffdfaa, side: THREE.DoubleSide, transparent: true, opacity: 0.55,
+    depthWrite: false, toneMapped: false,
+  }))
+  lampGlow.rotation.x = Math.PI / 2
+  lampGlow.position.y = 1.386
+  lampGlow.userData.dynamic = true
+  lampGlow.raycast = () => {}
+  lamp.add(lampBase, pole, lampShade, lampLight, lampGlow)
   lamp.position.set(-2.75, 0.02, 2.0)
   const lampHit = new THREE.Mesh(
     new THREE.SphereGeometry(0.34, 16, 12),
@@ -889,6 +910,37 @@ export function buildRoomDecor(): RoomDecor {
   can.rotation.y = -0.55
   plant.add(can)
 
+  // A real paper pinwheel tucked into the pot: every mesh keeps plant identity
+  // and dynamic ownership, including the stem, after static batching.
+  const pinwheelStick = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.45, 6), mat(0xc5ad85))
+  pinwheelStick.position.set(-0.1, 0.54, 0.04)
+  const pinwheel = new THREE.Group()
+  pinwheel.name = 'nest-paper-pinwheel'
+  pinwheel.position.set(-0.1, 0.76, 0.05)
+  pinwheel.userData.turned = false
+  const paperShape = new THREE.Shape()
+  paperShape.moveTo(0, 0)
+  paperShape.lineTo(0.035, 0.105)
+  paperShape.lineTo(0.105, 0.07)
+  paperShape.lineTo(0, 0)
+  const paperGeometry = new THREE.ShapeGeometry(paperShape)
+  const papers = [0xd0a38a, 0xa7bcb0].map((color) => new THREE.MeshStandardMaterial({
+    color, roughness: 0.95, side: THREE.DoubleSide,
+  }))
+  for (let index = 0; index < 4; index++) {
+    const blade = new THREE.Mesh(paperGeometry, papers[index % 2])
+    blade.rotation.z = index * Math.PI / 2
+    pinwheel.add(blade)
+  }
+  const pin = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), mat(0xe2cd91))
+  pin.position.z = 0.012
+  pinwheel.add(pin)
+  for (const root of [pinwheel, pinwheelStick]) root.traverse((object) => {
+    object.userData = { ...object.userData, dynamic: true }
+    if (object instanceof THREE.Mesh) object.userData = { ...object.userData, interactive: true, kind: 'plant' }
+  })
+  plant.add(pinwheelStick, pinwheel)
+
   // 壶身随植物一起动，但会被并进静态批：盆必须留在组里当标记锚点。
   plant.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return
@@ -984,6 +1036,8 @@ export function buildRoomDecor(): RoomDecor {
 
   return {
     group: g,
+    catWand,
+    growth,
     fireGroup,
     firePlanes,
     fireLight,
@@ -991,12 +1045,19 @@ export function buildRoomDecor(): RoomDecor {
     fireHit,
     tvScreen,
     tvMaps,
+    windowBase: winGlass,
+    windowOverlay,
+    windowPhaseMaps,
+    windowWeather,
+    seasonalProp,
     artwork: art,
     artworks,
     tvLight,
     lampLight,
     lampShade,
+    lampGlow,
     plant,
+    pinwheel,
     bookshelf: shelf,
     journalBooks,
     roomWarm,

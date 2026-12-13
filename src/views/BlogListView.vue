@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 import SocialLinks from '@/components/SocialLinks.vue'
@@ -7,8 +7,6 @@ import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
-import BlogFeedLinks from '@/components/BlogFeedLinks.vue'
-import BlogSearchHighlight from '@/components/BlogSearchHighlight.vue'
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -24,6 +22,8 @@ import {
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
+import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
+import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
@@ -53,6 +53,56 @@ const collectionQuery = restoreFilters && restored.listPath
   ? router.resolve(restored.listPath).query.collection
   : route.query.collection
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
+// Local-only drilldown deliberately never occupies query keys or the browse
+// snapshot: returning from an article starts with the existing URL filters.
+const reportPanel = shallowRef<Component>()
+const reportDetails = ref<HTMLDetailsElement>()
+const reportOpen = ref(false)
+const reportLoading = ref(false)
+const reportError = ref(false)
+async function toggleReadingReport(event: Event): Promise<void> {
+  reportOpen.value = (event.currentTarget as HTMLDetailsElement).open
+  if (!reportOpen.value || reportPanel.value || reportLoading.value || disposed) return
+  reportLoading.value = true
+  reportError.value = false
+  try {
+    const component = (await import('@/components/BlogReadingYearReport.vue')).default
+    if (!disposed) reportPanel.value = component
+  } catch { if (!disposed) reportError.value = true }
+  finally { if (!disposed) reportLoading.value = false }
+}
+function closeReadingReport(): void {
+  reportOpen.value = false
+  if (reportDetails.value) {
+    reportDetails.value.open = false
+    reportDetails.value.querySelector('summary')?.focus()
+  }
+}
+const archiveFilter = ref<BlogArchiveFilter>({ year: null, month: null })
+const archivePanel = shallowRef<Component>()
+const archiveLoading = ref(false)
+const archiveError = ref(false)
+let matchArchive: typeof matchesBlogArchiveFilter | undefined
+async function openArchive(event?: Event): Promise<void> {
+  if ((event && !(event.currentTarget as HTMLDetailsElement).open) || archivePanel.value || archiveLoading.value || disposed) return
+  archiveError.value = false
+  archiveLoading.value = true
+  try {
+    const [panel, dates] = await Promise.all([import('@/components/BlogAnnualArchive.vue'), import('@/lib/blog-archive')])
+    if (disposed) return
+    matchArchive = dates.matchesBlogArchiveFilter
+    archivePanel.value = panel.default
+  } catch {
+    if (!disposed) archiveError.value = true
+  } finally {
+    if (!disposed) archiveLoading.value = false
+  }
+}
+const archiveFiltering = computed(() => archiveFilter.value.year !== null || archiveFilter.value.month !== null)
+function clearArchiveFilter(): void {
+  archiveFilter.value = { year: null, month: null }
+}
+const archiveLabel = computed(() => `${archiveFilter.value.year === null ? '所有已加载年份' : `${archiveFilter.value.year} 年`}${archiveFilter.value.month === null ? '' : ` · ${archiveFilter.value.month} 月`}`)
 const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
 const savedToggle = ref<HTMLButtonElement>()
 const postList = ref<HTMLUListElement>()
@@ -71,6 +121,13 @@ function cancelHistoryFocus(): void {
   focusedHistory.value = ''
 }
 const searchTooLong = computed(() => search.value.length > HISTORY_TEXT_LIMIT)
+const BlogSearchHighlight = defineAsyncComponent(() => import('@/components/BlogSearchHighlight.vue'))
+const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
+  search.value,
+  filteredPosts.value.length > 0,
+  allTags.value,
+  collectionGroups.value,
+))
 
 function plainSearchKey(event: KeyboardEvent): boolean {
   return !event.isComposing && event.keyCode !== 229 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
@@ -92,6 +149,7 @@ async function focusHistory(index: number): Promise<void> {
 }
 
 function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Tab') return cancelHistoryFocus()
   if (!plainSearchKey(event)) return
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && searchHistory.value.length) {
     event.preventDefault()
@@ -104,12 +162,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
 }
 
 function onHistoryKeydown(event: KeyboardEvent, index: number): void {
-  // Suppress the native button activation for an IME-confirmation Enter too.
-  if (event.isComposing || event.keyCode === 229) {
+  if (event.key === 'Tab') return cancelHistoryFocus()
+  // A modified or IME-confirmation Enter must not activate the button via native click.
+  if (!plainSearchKey(event)) {
     if (event.key === 'Enter') event.preventDefault()
     return
   }
-  if (!plainSearchKey(event)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -183,7 +241,7 @@ async function removeHistory(text?: string): Promise<void> {
   cancelHistoryFocus()
   if (mobileLayout.value) closeMobileFilters()
   await nextTick()
-  searchInput.value?.focus()
+  if (!disposed) searchInput.value?.focus()
 }
 
 function submitSearch(event: KeyboardEvent): void {
@@ -195,6 +253,7 @@ function submitSearch(event: KeyboardEvent): void {
 }
 
 function resetFilters(): void {
+  clearArchiveFilter()
   search.value = ''
   activeTag.value = ''
   selectedCollection.value = ''
@@ -210,31 +269,42 @@ const collectionSection = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
 const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value))
+const listFiltering = computed(() => filtering.value || archiveFiltering.value)
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
   const loaded = new Set(posts.value.map(post => post.slug))
   return [...savedSlugs.value].filter(slug => !loaded.has(slug))
 })
 const unavailableSavedSlugs = computed(() =>
-  !filtering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
+  !listFiltering.value && !loading.value && !loadingMore.value && !hasMore.value && !errorText.value && !loadMoreError.value
     ? missingSavedSlugs.value : [])
 const paginationLimitReached = computed(() => hasMore.value && nextOffset.value > 10_000)
 const moreResults = computed(() => hasMore.value && !paginationLimitReached.value && (!savedOnly.value || missingSavedSlugs.value.length > 0))
 const shouldSearchMore = computed(() => savedOnly.value ? missingSavedSlugs.value.length > 0 : filtering.value)
 const DISCOVERY_PAGE_LIMIT = 3
 const COLLECTION_DISPLAY_LIMIT = 12
-const discoveryScope = computed(() => {
-  if (loading.value || errorText.value) return ''
-  const range = hasMore.value ? `已加载最近 ${posts.value.length} 篇` : `已加载全部 ${posts.value.length} 篇公开文章`
-  const limitNote = paginationLimitReached.value ? '已到达公开目录的分页范围上限，未加载部分无法继续查找。' : ''
-  if (savedOnly.value) return `${range}；收藏保存在本机。${limitNote || (missingSavedSlugs.value.length > 0 && hasMore.value ? '还有收藏尚未找到，可继续分批查找。' : '当前仅显示符合筛选的收藏。')}`
-  return `${range}。${limitNote || (filtering.value ? '搜索、标签与专栏/系列均只匹配已加载摘要和标签，不检索正文。' : '从新到旧阅读，或用搜索、标签与专栏/系列发现内容。')}`
-})
+const discoveryScope = computed(() => loading.value || errorText.value ? '' : `${posts.value.length} 篇，${savedOnly.value ? '本机收藏' : paginationLimitReached.value ? '已加载范围达上限' : hasMore.value ? '已加载范围内筛选' : '公开文章'}`)
 const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
 let syncingQuery: { q: string; tag: string; saved: string; collection: string } | undefined
 const requests = new AbortController()
+const feedLinksComponent = shallowRef<Component>()
+const feedLinksLoading = ref(false)
+const feedLinksError = ref(false)
+async function loadFeedLinks(): Promise<void> {
+  if (disposed || feedLinksLoading.value || feedLinksComponent.value) return
+  feedLinksLoading.value = true
+  feedLinksError.value = false
+  try {
+    const panel = await import('@/components/BlogFeedLinks.vue')
+    if (!disposed) feedLinksComponent.value = panel.default
+  } catch {
+    if (!disposed) feedLinksError.value = true
+  } finally {
+    if (!disposed) feedLinksLoading.value = false
+  }
+}
 
 function cancelQueryTimer(): void {
   clearTimeout(queryTimer)
@@ -273,6 +343,7 @@ watch(() => [route.query.q, route.query.tag, route.query.saved, route.query.coll
   const collection = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
   if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved && syncingQuery.collection === collection) return
   cancelQueryTimer()
+  clearArchiveFilter()
   search.value = q
   activeTag.value = tag
   savedOnly.value = saved === '1'
@@ -410,6 +481,7 @@ async function loadMore(): Promise<void> {
 
 // 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
 watch(search, scheduleQuery)
+watch([search, activeTag, selectedCollection, savedOnly], clearArchiveFilter)
 watch(activeTag, () => {
   scheduleQuery()
   if (activeTag.value) void loadMore()
@@ -466,22 +538,28 @@ const selectedCollectionInfo = computed(() => {
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
-const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[] }>()
+const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
   const keyword = search.value.trim().toLowerCase()
   const tag = activeTag.value
   const collection = selectedCollection.value
-  const source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
+  let source = savedOnly.value ? posts.value.filter(post => savedSlugs.value.has(post.slug)) : posts.value
+  const matchDate = matchArchive
+  if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
+    const author = authorName(post.author).toLowerCase()
     let entry = searchIndex.get(post)
-    if (!entry) {
-      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase()] }
+    if (!entry || entry.author !== author) {
+      const tags = post.tags.split(',').map((item) => item.trim())
+      entry = { tags, fields: [post.title.toLowerCase(), post.summary.toLowerCase(), ...tags.map(item => item.toLowerCase()), author], author }
       searchIndex.set(post, entry)
     }
-    return (!tag || entry.tags.includes(tag)) && (!collection || entry.tags.includes(collection))
+    const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
+    return (!tag || entry.tags.includes(tag)) && matchesCollection
       && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
@@ -506,6 +584,11 @@ function toggleTag(name: string): void {
 function selectCollection(tag: string): void {
   selectedCollection.value = selectedCollection.value === tag ? '' : tag
   finishMobileFilterSelection()
+}
+
+function selectSearchSuggestion(suggestion: { kind: 'tag' | 'collection'; value: string }): void {
+  if (suggestion.kind === 'collection') selectCollection(suggestion.value)
+  else toggleTag(suggestion.value)
 }
 
 function returnToCollectionIndex(): void {
@@ -567,7 +650,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             class="search"
             type="search"
             :maxlength="HISTORY_TEXT_LIMIT"
-            placeholder="搜索标题、摘要或标签…"
+            placeholder="搜索标题、摘要、标签或作者…"
             aria-label="搜索文章"
             aria-describedby="blog-discovery-scope blog-search-keyboard-help"
             @keydown="onSearchKeydown"
@@ -586,7 +669,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </svg>
           </button>
         </div>
-        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；输入只筛选已加载文章，Enter 分批查找更多。有最近搜索时按上下方向键进入记录，记录内用上下键切换，Enter 仅选用，Escape 返回搜索框并保留关键词。</span>
+        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；Enter 查找更多。上下键使用记录，Enter 选用，Escape 返回搜索框。</span>
         <button
           ref="filterToggle"
           class="icon-btn filter-toggle"
@@ -632,7 +715,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <button v-if="mobileLayout" class="clear-btn filter-close" type="button" @click="closeMobileFilters(true)">收起筛选</button>
           <div class="side-section" aria-labelledby="blog-history-title">
             <h2 id="blog-history-title" class="side-title">最近搜索</h2>
-            <p id="blog-search-help" class="side-empty">输入即筛选已加载内容；按 Enter 记住关键词并分批查找更多。最近 6 条仅存本机，可随时删除。</p>
+            <p id="blog-search-help" class="side-empty">筛选已加载内容；Enter 查找更多。最近 6 条存本机。</p>
             <p v-if="historySessionOnly" class="side-empty" role="status">历史记录存储不可用，更改仅在本次浏览中保留。</p>
             <p v-if="!searchHistory.length" class="side-empty">还没有搜索记录</p>
             <ul v-else ref="historyList" class="history-list" aria-labelledby="blog-history-title">
@@ -667,10 +750,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
           <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
             <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
-            <p class="side-empty">
-              {{ hasMore ? `仅统计已加载的 ${posts.length} 篇；加载更多后分组和篇数可能变化。` : `统计已加载全部 ${posts.length} 篇公开文章。` }}
-              <template v-if="collectionGroupsTruncated">按文章摘要中的首见顺序展示前 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template>
-            </p>
+            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template></p>
             <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
             <ul v-else class="collection-list">
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">
@@ -708,7 +788,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </RouterLink>
           </nav>
 
-          <BlogFeedLinks />
+          <component :is="feedLinksComponent" v-if="feedLinksComponent" />
+          <button v-else type="button" class="tag-chip" :aria-disabled="feedLinksLoading" @click="loadFeedLinks">{{ feedLinksLoading ? '正在打开订阅…' : feedLinksError ? '重试打开订阅' : '打开博客订阅' }}</button>
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
@@ -735,12 +816,26 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <SocialLinks class="profile-socials" />
           </section>
 
+          <details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive">
+            <summary>年度归档</summary>
+            <component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
+            <p v-else-if="archiveLoading" role="status">正在加载年度归档…</p>
+            <button v-else-if="archiveError" class="saved-filter" type="button" @click="openArchive()">年度归档加载失败，重试</button>
+          </details>
+
+          <details v-if="!loading && !errorText" ref="reportDetails" class="archive-disclosure" @toggle="toggleReadingReport">
+            <summary>本机阅读年报</summary>
+            <component :is="reportPanel" v-if="reportOpen && reportPanel" :open="reportOpen" @close="closeReadingReport" />
+            <p v-else-if="reportLoading" role="status">正在加载本机阅读年报…</p>
+            <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
+          </details>
+
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
               <div class="posts-heading">
                 <p class="section-kicker">文字存档 · 从新到旧</p>
-                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : filtering ? '筛选结果' : '文章与随笔' }}</h2>
+                <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : listFiltering ? '筛选结果' : '文章与随笔' }}</h2>
               </div>
               <button v-if="selectedCollection" class="saved-filter collection-back" type="button" @click="returnToCollectionIndex">返回专栏与系列</button>
               <button ref="savedToggle" class="saved-filter" type="button" :aria-pressed="savedOnly"
@@ -756,11 +851,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 <template v-if="activeTag">· {{ activeTag }}</template>
                 <template v-if="selectedCollection">· {{ selectedCollection }}</template>
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
+                <span v-if="archiveFiltering">· {{ archiveLabel }}（本次列表）</span>
                 <button
-                  v-if="activeTag || search || selectedCollection"
+                  v-if="activeTag || search || selectedCollection || archiveFiltering"
                   class="clear-btn"
                   type="button"
-                  @click="activeTag = ''; search = ''; selectedCollection = ''"
+                  @click="activeTag = ''; search = ''; selectedCollection = ''; clearArchiveFilter()"
                 >
                   清除筛选
                 </button>
@@ -782,10 +878,17 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
             <div v-else-if="filteredPosts.length === 0" class="state">
-              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : filtering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
-              <p v-if="filtering">试试更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
-              <p v-else-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
-              <p v-else-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
+              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : listFiltering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
+              <p v-if="listFiltering">试试其他年月、更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
+              <ul v-if="searchSuggestions.length" class="search-suggestions" aria-label="已加载标签建议">
+                <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
+                  <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
+                    <span>{{ suggestion.label }}</span><span class="tag-count">{{ suggestion.count }}</span>
+                  </button>
+                </li>
+              </ul>
+              <p v-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
+              <p v-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
               <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
               <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
@@ -799,7 +902,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   </div>
                   <p v-if="post.summary" class="post-summary"><BlogSearchHighlight :text="post.summary" :query="search" /></p>
                   <p class="post-meta">
-                    <span class="post-author">{{ authorName(post.author) }}</span>
+                    <span class="post-author"><BlogSearchHighlight :text="authorName(post.author)" :query="search" /></span>
                     <template v-if="formatDate(post.created_at)">
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span>{{ formatDate(post.created_at) }}</span>
@@ -815,7 +918,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-if="loadMoreError && moreResults" class="state" role="alert">{{ loadMoreError }}</p>
             <div v-if="!loading && !errorText && moreResults" class="load-more" :aria-busy="loadingMore">
               <button class="btn ghost" type="button" :disabled="loadingMore" @click="loadMore">
-                {{ loadingMore ? (filtering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
+                {{ loadingMore ? (listFiltering || savedOnly ? '正在查找…' : '正在加载…') : loadMoreError ? '重试加载' : filtering ? '继续查找更多结果' : savedOnly ? '继续查找收藏' : '加载更多文章' }}
               </button>
             </div>
           </section>
@@ -1124,7 +1227,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
-.collection-list {
+.collection-list,
+.search-suggestions {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -1132,7 +1236,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   list-style: none;
 }
 
-.collection-chip {
+.collection-chip,
+.suggestion-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1211,6 +1316,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 .profile-socials {
   gap: 10px;
 }
+
+.archive-disclosure summary { min-height: 44px; padding: 10px 12px; line-height: 24px; cursor: pointer; }
 
 /* ---------- 统计 ---------- */
 .stats,

@@ -5,42 +5,41 @@ import { test, expect, type Page } from '@playwright/test'
 test.use({ trace: { mode: 'on', screenshots: false } })
 
 async function stableNestCamera(page: Page) {
-  return page.evaluate(async () => {
-    await document.fonts.ready
-    type Sample = { size: number[]; position: number[]; target: number[]; fov: number; radius: number }
-    return new Promise<Sample>((resolve, reject) => {
-      const deadline = performance.now() + 5000
-      let anchor: number[] | undefined
-      let stableSince = 0
-      let stableFrames = 0
-      const sample = (now: number) => {
-        if (now > deadline) { reject(new Error('Nest layout and camera did not settle')); return }
-        const root = document.querySelector<HTMLElement>('[data-route-path]')
-        const stage = document.querySelector<HTMLElement>('.nest-stage')
-        const canvas = document.querySelector<HTMLCanvasElement>('.nest-canvas.is-ready')
-        const scene = (window as any).__nest?.getNestScene()
-        if (root?.dataset.routePath === '/nest' && root.dataset.pageLoading !== 'true'
-          && !root.matches('.page-enter-active, .page-leave-active')
-          && stage?.getAttribute('aria-busy') === 'false' && stage.clientWidth > 0 && stage.clientHeight > 0
-          && canvas?.getAttribute('aria-hidden') === 'false' && getComputedStyle(canvas).opacity === '1'
-          && scene?.transition === null && scene.phase === 'far' && scene.getMode() === 'overview') {
-          const camera = scene.getCamera()
-          const size = [stage.clientWidth, stage.clientHeight]
-          const position = camera.position.toArray() as number[]
-          const target = scene.controls.target.toArray() as number[]
-          const values = [...size, ...position, ...target, camera.fov]
-          if (anchor && values.every((value, index) => Math.abs(value - anchor![index]!) < 0.000001)) stableFrames++
-          else { anchor = values; stableSince = now; stableFrames = 1 }
-          if (stableFrames >= 4 && now - stableSince >= 200) {
-            resolve({ size, position, target, fov: camera.fov, radius: camera.position.distanceTo(scene.controls.target) })
-            return
-          }
-        } else { anchor = undefined; stableFrames = 0 }
-        requestAnimationFrame(sample)
-      }
-      requestAnimationFrame(sample)
-    })
-  })
+  // Poll camera/layout values independently of expensive SwiftShader renders.
+  // Frame advancement is asserted separately below; stability is not an FPS test.
+  const stability = await page.evaluateHandle(() => ({ anchor: null as number[] | null, stableSince: 0, samples: 0 }))
+  try {
+    const sample = await page.waitForFunction((state) => {
+      const root = document.querySelector<HTMLElement>('[data-route-path]')
+      const stage = document.querySelector<HTMLElement>('.nest-stage')
+      const canvas = document.querySelector<HTMLCanvasElement>('.nest-canvas.is-ready')
+      const scene = (window as any).__nest?.getNestScene()
+      if (document.fonts.status === 'loaded'
+        && root?.dataset.routePath === '/nest' && root.dataset.pageLoading !== 'true'
+        && !root.matches('.page-enter-active, .page-leave-active')
+        && stage?.getAttribute('aria-busy') === 'false' && stage.clientWidth > 0 && stage.clientHeight > 0
+        && canvas?.getAttribute('aria-hidden') === 'false' && getComputedStyle(canvas).opacity === '1'
+        && scene?.transition === null && scene.phase === 'far' && scene.getMode() === 'overview') {
+        const camera = scene.getCamera()
+        const size = [stage.clientWidth, stage.clientHeight]
+        const position = camera.position.toArray() as number[]
+        const target = scene.controls.target.toArray() as number[]
+        const values = [...size, ...position, ...target, camera.fov]
+        const now = performance.now()
+        if (state.anchor && values.every((value, index) => Math.abs(value - state.anchor![index]!) < 0.000001)) state.samples++
+        else { state.anchor = values; state.stableSince = now; state.samples = 1 }
+        if (state.samples >= 4 && now - state.stableSince >= 200) {
+          return { size, position, target, fov: camera.fov as number, radius: camera.position.distanceTo(scene.controls.target) as number }
+        }
+      } else { state.anchor = null; state.samples = 0 }
+      return false
+    }, stability, { timeout: 5000, polling: 100 })
+    try {
+      const value = await sample.jsonValue()
+      if (!value) throw new Error('Nest camera wait returned no stable sample')
+      return value
+    } finally { await sample.dispose() }
+  } finally { await stability.dispose() }
 }
 
 test('nest moves and resets in normal motion', async ({ page }) => {
@@ -72,7 +71,7 @@ test('nest moves and resets in normal motion', async ({ page }) => {
   await page.waitForFunction((frame) => {
     const scene = (window as any).__nest.getNestScene()
     return scene.isRunning() && scene.getRenderer().info.render.frame >= frame + 2
-  }, capturedFrame, { polling: 100 })
+  }, capturedFrame, { timeout: 10000, polling: 100 })
   const scene = await page.evaluateHandle(() => (window as any).__nest.getNestScene())
   // Leave through the UI so the scene is disposed before context/trace teardown.
   await page.emulateMedia({ reducedMotion: 'reduce' })

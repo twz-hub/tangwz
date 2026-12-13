@@ -1,0 +1,264 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
+import {
+  decorationCurrentSummary,
+  decorationLayoutCatalog,
+  decorationLayoutChecklist,
+  decorationLayoutComparison,
+  decorationLayoutCommitId,
+  decorationLayoutPlan,
+  decorationPlanToggleId,
+  decorationThemeLabel,
+} from '@/nest/decoration-planner'
+import { FURNITURE_LAYOUTS, isFurnitureLayoutId, type FurnitureLayoutId } from '@/nest/furniture-editor'
+import type { RoomFestival } from '@/nest/room-festivals'
+import type { RoomGrowthDecorationId, RoomGrowthState } from '@/nest/room-growth'
+
+const props = withDefaults(defineProps<{
+  state: RoomGrowthState
+  selectedLayout: FurnitureLayoutId
+  theme: RoomFestival
+  disabled?: boolean
+  visible?: boolean
+}>(), { disabled: false, visible: true })
+const emit = defineEmits<{
+  'select-layout': [id: FurnitureLayoutId]
+  'toggle-decoration': [id: RoomGrowthDecorationId]
+}>()
+const id = useId()
+const previewLayout = ref<FurnitureLayoutId | null>(null)
+const composing = ref(false)
+
+const plan = computed(() => decorationLayoutPlan(props.state, props.selectedLayout))
+const currentSummary = computed(() => decorationCurrentSummary(props.state, props.selectedLayout))
+const layoutCatalog = computed(() => decorationLayoutCatalog(props.state, props.selectedLayout, props.disabled))
+const preview = computed(() => previewLayout.value
+  ? decorationLayoutPlan(props.state, previewLayout.value)
+  : null)
+const comparison = computed(() => previewLayout.value
+  ? decorationLayoutComparison(props.state, props.selectedLayout, previewLayout.value)
+  : null)
+const checklist = computed(() => previewLayout.value
+  ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
+  : null)
+const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
+const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
+const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
+const themeLabel = computed(() => decorationThemeLabel(props.theme))
+
+function clearPreview(): void {
+  previewLayout.value = null
+}
+
+function startComposition(): void {
+  composing.value = true
+  clearPreview()
+}
+
+watch(() => [props.state, props.selectedLayout, props.theme, props.disabled, props.visible], clearPreview)
+
+function visibilityChanged(): void {
+  if (document.hidden) clearPreview()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  visibilityChanged()
+})
+onBeforeUnmount(clearPreview)
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
+
+function trustedClick(event: MouseEvent): boolean {
+  return props.visible && !props.disabled && !document.hidden && !composing.value
+    && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
+}
+
+function selectPreview(event: MouseEvent, value: unknown): void {
+  if (!trustedClick(event) || !isFurnitureLayoutId(value)) return
+  previewLayout.value = value
+}
+
+function applyPreview(event: MouseEvent): void {
+  if (!trustedClick(event)) return
+  const validId = decorationLayoutCommitId(props.selectedLayout, previewLayout.value, props.disabled)
+  if (!validId) return
+  emit('select-layout', validId)
+  clearPreview()
+}
+
+function toggleDecoration(event: MouseEvent, value: unknown): void {
+  if (!trustedClick(event)) return
+  const validId = decorationPlanToggleId(props.state, value, props.disabled)
+  if (validId) emit('toggle-decoration', validId)
+}
+
+function guardKeyboard(event: KeyboardEvent): void {
+  if (composing.value || event.isComposing || event.keyCode === 229) {
+    event.stopPropagation()
+    if (event.key === 'Enter' || event.key === ' ') event.preventDefault()
+    return
+  }
+  if (event.key === 'Escape' && previewLayout.value) {
+    clearPreview()
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation()
+}
+</script>
+
+<template>
+  <section class="decoration-planner" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-hint`"
+    data-decoration-planner @keydown="guardKeyboard" @keyup="guardKeyboard" @click.stop
+    @compositionstart.stop="startComposition" @compositionend.stop="composing = false">
+    <h3 :id="`${id}-title`">墙饰摆放预演</h3>
+    <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。</p>
+    <p class="theme" role="status" aria-live="polite">当前装饰主题：{{ themeLabel }}</p>
+
+    <details class="current-summary" data-current-decoration-summary>
+      <summary>当前墙饰：共 {{ currentSummary.total }} 件 · 已摆放 {{ currentSummary.placed }} · 已收起 {{ currentSummary.stored }} · 未解锁 {{ currentSummary.locked }}</summary>
+      <ul aria-label="当前墙饰状态">
+        <li v-for="item in currentSummary.items" :key="item.id" :data-current-decoration="item.id">
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.selected ? '当前已摆放' : item.unlocked ? '当前已收起' : '当前未解锁' }}</span>
+          <span>{{ item.conditionLabel }}</span>
+          <span v-if="item.selected">{{ item.placementLabel }}</span>
+        </li>
+      </ul>
+      <p>采用布局只改变已摆放墙饰的位置，不会解锁或摆放已收起的墙饰。</p>
+      <p data-decoration-current-layout-summary>当前安全布局：{{ plan.layout.label }}；本次采用只会比较 {{ currentSummary.placed }} 件已摆放墙饰的位置，已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不自动摆放。</p>
+    </details>
+
+    <details class="current-summary" data-decoration-layout-catalog>
+      <summary data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }} · 展开仅查看</summary>
+      <p>满足采用条件只表示候选符合清单；查看或计数不创建预演，也不会采用布局。</p>
+      <ul aria-label="现有安全布局">
+        <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
+          <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>
+          <details class="current-summary" :data-decoration-layout-detail="option.id">
+            <summary>{{ option.label }}：逐件位置与影响（只读） · <span :data-decoration-layout-effect-summary="option.id">采用时：移动 {{ option.effectCounts.moved }} · 原位不变 {{ option.effectCounts.unchanged }} · 已收起 {{ option.effectCounts.stored }} · 未解锁 {{ option.effectCounts.locked }}（件墙饰）</span></summary>
+            <ul :aria-label="`${option.label}的全部墙饰影响`">
+              <li v-for="item in option.items" :key="item.id" :data-layout-decoration="item.id" :data-layout-effect="item.effect">
+                <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
+                <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">
+                  <span>当前：{{ item.beforeLabel }}</span><span>采用后：{{ item.afterLabel }}</span>
+                </template>
+              </li>
+            </ul>
+          </details>
+          <details class="current-summary" :data-decoration-layout-conditions="option.id">
+            <summary>{{ option.label }}：{{ option.current ? '当前布局，无需重复采用' : option.commitId ? '布局条件满足，仍需有效预演与确认' : '布局条件未满足' }} · 已满足 {{ option.conditions.filter(condition => condition.met).length }}/{{ option.conditions.length }} 项条件 · {{ option.current ? '当前布局无需采用' : option.conditions.every(condition => condition.met) ? '采用条件已满足' : `仍需满足 ${option.conditions.filter(condition => !condition.met).length} 项` }} · 查看采用条件（只读）</summary>
+            <ul :aria-label="`${option.label}的采用条件`">
+              <li v-for="condition in option.conditions" :key="condition.id" :data-layout-condition="condition.id">
+                <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span><span>{{ condition.label }}</span>
+              </li>
+            </ul>
+            <p>{{ option.adoptionLabel }}</p>
+            <p v-if="!option.current && !option.changedCount">已摆放墙饰移动数为零，不代表已采用此布局；已收起或未解锁墙饰不会自动摆放。</p>
+          </details>
+        </li>
+      </ul>
+      <p>已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不受影响；查看目录不会预演或采用布局。</p>
+    </details>
+
+    <div class="layouts" role="group" aria-label="预演墙饰布局">
+      <button v-for="option in FURNITURE_LAYOUTS" :key="option.id" type="button"
+        :data-decoration-plan-preview="option.id" :disabled="disabled"
+        :aria-pressed="previewLayout === option.id" :aria-label="`${option.label}：${option.description}`"
+        @click="selectPreview($event, option.id)">
+        <span>{{ option.label }}</span>
+        <small>{{ option.description }}</small>
+      </button>
+    </div>
+    <p class="preview" aria-live="polite" aria-atomic="true">
+      {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
+    </p>
+    <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
+      <h4>采用条件</h4>
+      <ul class="conditions">
+        <li v-for="condition in checklist.conditions" :key="condition.id">
+          <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span>{{ condition.label }}
+        </li>
+      </ul>
+      <p class="impact-summary">{{ checklist.changedCount }} 件已摆放墙饰将移动；其他墙饰按下列状态保持不变或不占位置。</p>
+      <h4>完整影响</h4>
+      <ul class="comparison" aria-label="全部墙饰采用影响">
+        <li v-for="item in checklist.items" :key="item.id" :data-impact="item.effect">
+          <strong>{{ item.title }}</strong><span>{{ item.conditionLabel }}</span><span>{{ item.effectLabel }}</span>
+          <template v-if="item.effect === 'moved' || item.effect === 'unchanged'">
+            <span>之前：{{ item.beforeLabel }}</span><span>之后：{{ item.afterLabel }}</span>
+          </template>
+        </li>
+      </ul>
+    </section>
+    <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
+    <p v-if="checklist" class="adoption" role="status">
+      <template v-if="previewLayout === selectedLayout">这是当前布局，无需重复采用。</template>
+      <template v-else-if="checklist.commitId">
+        {{ checklist.changedCount ? '条件满足' : '墙饰位置不变，但布局尚未切换' }}；点击下方按钮才会采用此布局。
+      </template>
+      <template v-else>当前不满足采用条件；预演不会改变布局。</template>
+    </p>
+    <div class="preview-actions">
+      <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
+        @click="applyPreview($event)">采用预演布局</button>
+      <button v-if="previewLayout" type="button" class="cancel" data-decoration-plan-cancel :disabled="disabled"
+        @click="clearPreview">取消预演</button>
+    </div>
+
+    <ul class="decorations" aria-label="已有墙饰">
+      <li v-for="item in plan.items" :key="item.id">
+        <span><strong>{{ item.title }}</strong><small>{{ item.unlocked ? item.selected ? '已摆放' : '已解锁' : '未解锁' }}</small></span>
+        <small class="placement">{{ item.placementLabel }}</small>
+        <button type="button" :data-decoration-plan-toggle="item.id" :disabled="disabled || !item.unlocked"
+          :aria-pressed="item.selected" :aria-label="`${item.title}，${item.unlocked ? item.selected ? '已摆放，点击收起' : '已解锁，点击摆放' : '尚未解锁'}`"
+          @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}</button>
+      </li>
+    </ul>
+    <p v-if="!preview && !plan.items.some(item => item.unlocked)" class="guidance">{{ plan.guidance }}</p>
+    <p v-else-if="!preview && !plan.placed.length" class="guidance">{{ plan.guidance }}</p>
+    <p class="privacy">预演和按钮只调用当前访问中的已有装饰状态，不购买、不上传、不新增保存；关闭或离开后预演清空。</p>
+  </section>
+</template>
+
+<style scoped>
+.decoration-planner { min-width: 0; color: #fff; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.hint, .theme, .preview, .privacy { margin: 7px 0 0; color: #e4e7ec; }
+.current-summary { margin-top: 8px; color: #e4e7ec; }
+.current-summary summary { min-height: 32px; padding: 4px 0; color: #fff; cursor: pointer; }
+.current-summary ul { display: grid; gap: 5px; margin: 5px 0 0; padding: 0; list-style: none; }
+.current-summary li { display: grid; gap: 1px; padding-left: 8px; border-left: 2px solid #ffffff40; }
+.current-summary li span, .current-summary p { color: #e4e7ec; }
+.current-summary p { margin: 6px 0 0; }
+.theme, .preview { color: #fff; }
+.layouts { display: grid; gap: 5px; margin-top: 10px; }
+.layouts button, .apply, .decorations button { display: flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.layouts button { width: 100%; justify-content: space-between; }
+.layouts small { color: #d5d9e0; }
+button[aria-pressed='true'] { border-color: #ffffff40; background: #ffffff10; }
+button:hover:not(:disabled) { background: #ffffff12; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+button:disabled { color: #d5d9e0; cursor: default; }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.apply, .cancel { justify-content: center; border-color: #ffffff30; }
+.apply { flex: 1 1 180px; }
+.cancel { flex: 0 0 auto; }
+.guidance, .comparison, .checklist { margin: 7px 0 0; color: #fff; }
+.checklist h4 { margin: 8px 0 0; font-size: 12px; }
+.conditions, .comparison { display: grid; gap: 5px; padding: 0; list-style: none; }
+.conditions li { display: flex; gap: 6px; }
+.impact-summary, .adoption { margin: 7px 0 0; color: #fff; }
+
+.comparison li { display: grid; gap: 1px; padding-left: 8px; border-left: 2px solid #ffffff40; }
+.comparison span, .placement { color: #e4e7ec; }
+.decorations { display: grid; gap: 5px; margin: 12px 0 0; padding: 0; list-style: none; }
+.decorations li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.decorations li > span { display: grid; min-width: 0; flex: 1; }
+.decorations small { color: #d5d9e0; }
+.placement { flex: 0 1 auto; }
+.decorations button { flex: 0 0 auto; justify-content: center; }
+</style>

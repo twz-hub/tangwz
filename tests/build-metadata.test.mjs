@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkPublicBuildFiles, privatizeBuildManifest } from '../scripts/private-build-manifest.mjs'
 
-test('build keeps its dependency graph outside the deployable directory without changing public assets', async () => {
+test('build keeps its dependency graph private and bypasses Pages Functions for known assets', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'tangwz-build-metadata-'))
   try {
     const directory = join(temporary, 'site-dist')
@@ -22,6 +22,26 @@ test('build keeps its dependency graph outside the deployable directory without 
     assert.deepEqual(JSON.parse(await readFile(join(directory, '_routes.json'), 'utf8')).exclude, ['/assets/index.js', '/manifest.webmanifest'])
     assert.equal(await readFile(join(directory, 'index.html'), 'utf8'), '<script type="module" src="/assets/index.js"></script>')
     await checkPublicBuildFiles(directory)
+  } finally { await rm(temporary, { recursive: true, force: true }) }
+})
+
+test('route generation caps exact assets and leaves overflow routed through the metadata guard', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'tangwz-route-cap-'))
+  try {
+    const directory = join(temporary, 'site-dist')
+    const destination = join(temporary, 'private/manifest.json')
+    await mkdir(join(directory, '.vite'), { recursive: true })
+    const manifest = { 'index.html': { file: 'assets/index.js', isEntry: true, css: ['assets/index.css'] } }
+    for (let i = 0; i < 110; i++) manifest[`asset-${i}`] = { file: `assets/chunk-${i}.js` }
+    manifest['asset-overflow'] = { file: 'assets/z-last.js' }
+    await writeFile(join(directory, '.vite/manifest.json'), JSON.stringify(manifest))
+    await writeFile(join(directory, '_routes.json'), JSON.stringify({ version: 1, include: ['/*'], exclude: ['/assets/*', '/manifest.webmanifest'] }))
+    await privatizeBuildManifest(directory, destination)
+    const routes = JSON.parse(await readFile(join(directory, '_routes.json'), 'utf8'))
+    assert.equal(routes.include.length + routes.exclude.length, 100)
+    assert.ok(routes.exclude.includes('/assets/chunk-0.js'))
+    assert.ok(!routes.exclude.includes('/assets/z-last.js'))
+    assert.ok(!routes.exclude.includes('/assets/.vite/manifest.json'))
   } finally { await rm(temporary, { recursive: true, force: true }) }
 })
 

@@ -1,16 +1,36 @@
 import * as THREE from 'three'
 
 export type CatQuality = 'low' | 'medium' | 'high'
-export type CatHead = THREE.Group & { userData: { baseY: number } }
+/** Dedicated expression pivots avoid reopening base/routine blinks or moving the root. */
+export interface CatExpressionRig {
+  eyes: THREE.Group[]
+  lids: THREE.Mesh[]
+  mouth: THREE.Group
+  smiles: THREE.Mesh[]
+  yawn: THREE.Mesh
+}
+export type CatHead = THREE.Group & { userData: { baseY: number; expression?: CatExpressionRig } }
+
+/** Hard model ceilings, including hidden expression geometry; no fur/extra texture tiers. */
+export const CAT_MODEL_BUDGET = { meshes: 72, triangles: 22000, materials: 12, textures: 1 } as const
 export type CatEar = THREE.Mesh & { userData: { baseRotationZ: number } }
 
+export type CatRigPivot = THREE.Group & { userData: { basePosition: [number, number, number] } }
+export interface CatLocomotionRig {
+  torso: CatRigPivot
+  forelegs: CatRigPivot[]
+  hindlegs: CatRigPivot[]
+}
+
 export interface CatModel {
+  rig: CatLocomotionRig
   group: THREE.Group
   head: CatHead
   tail: THREE.Group
   eyes: THREE.Group[]
   paw: THREE.Group
   ears: CatEar[]
+  expression: CatExpressionRig
 }
 
 type Point = [number, number, number]
@@ -71,6 +91,8 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
     })
     return material
   }
+  // Broad toon materials plus a few low-poly patch meshes provide coat depth without
+  // diffuse decals, transparent layers, extra textures or a fur shell.
   const coat = toon(COLORS.coat)
   const cream = toon(COLORS.cream)
   const patch = toon(COLORS.patch)
@@ -107,6 +129,18 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
     return mesh
   }
 
+  const pivot = (name: string): CatRigPivot => {
+    const part: CatRigPivot = Object.assign(new THREE.Group(), {
+      userData: { basePosition: [0, 0, 0] as [number, number, number] },
+    })
+    part.name = name
+    group.add(part)
+    return part
+  }
+  const torso = pivot('nest-cat-torso')
+  const forelegs: CatRigPivot[] = []
+  const hindlegs: CatRigPivot[] = []
+
   // Broad haunches and a tapered chest read as a seated cat even at room-overview scale.
   const profile = [
     [0.001, 0], [0.26, 0], [0.345, 0.05], [0.365, 0.16], [0.345, 0.30],
@@ -116,27 +150,30 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
   bodyGeometry.scale(1, 1, 0.88)
   const body = new THREE.Mesh(bodyGeometry, coat)
   body.name = 'Maimai_Body'
-  group.add(body)
+  torso.add(body)
 
   for (const side of [-1, 1]) {
-    ellipsoid(coat, [0.16, 0.20, 0.24], [side * 0.27, 0.17, 0.02], group, `Maimai_Haunch_${side}`)
-    const foot = ellipsoid(cream, [0.105, 0.065, 0.16], [side * 0.27, 0.055, 0.24], group)
+    const leg = pivot(`nest-cat-hindleg-${side}`)
+    hindlegs.push(leg)
+    ellipsoid(coat, [0.16, 0.20, 0.24], [side * 0.27, 0.17, 0.02], leg, `Maimai_Haunch_${side}`)
+    const foot = ellipsoid(cream, [0.105, 0.065, 0.16], [side * 0.27, 0.055, 0.24], leg)
     foot.rotation.y = side * -0.25
     for (const offset of [-0.035, 0.035]) {
       tube([[side * 0.27 + offset, 0.10, 0.345], [side * 0.27 + offset, 0.055, 0.385]],
-        0.006, line, group, `Maimai_HindToe_${side}_${offset}`, 4)
+        0.006, line, leg, `Maimai_HindToe_${side}_${offset}`, 4)
     }
   }
-  ellipsoid(cream, [0.20, 0.30, 0.16], [0, 0.36, 0.17], group, 'Maimai_Bib')
-  const backPatch = ellipsoid(patchSoft, [0.20, 0.26, 0.14], [0.13, 0.42, -0.20], group)
+  ellipsoid(cream, [0.20, 0.30, 0.16], [0, 0.36, 0.17], torso, 'Maimai_Bib')
+  const chestPatch = ellipsoid(patchSoft, [0.14, 0.20, 0.17], [-0.12, 0.48, 0.12], torso, 'Maimai_ChestPatch')
+  chestPatch.rotation.z = 0.18
+  const backPatch = ellipsoid(patchSoft, [0.20, 0.26, 0.14], [0.13, 0.42, -0.20], torso, 'Maimai_BackPatch')
   backPatch.rotation.z = -0.3
 
-  const paw = new THREE.Group()
+  const paw = pivot('nest-cat-paw')
   for (const side of [-1, 1]) {
-    const leg = side === 1 ? paw : new THREE.Group()
-    leg.name = side === 1 ? 'nest-cat-paw' : 'nest-cat-resting-paw'
+    const leg = side === 1 ? paw : pivot('nest-cat-resting-paw')
+    forelegs.push(leg)
     leg.position.set(side * 0.12, 0.34, 0.27)
-    group.add(leg)
     const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.20, 4, 12), coat)
     upper.position.y = -0.13
     leg.add(upper)
@@ -177,6 +214,8 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
 
   const ears: CatEar[] = []
   const eyes: THREE.Group[] = []
+  const expressionEyes: THREE.Group[] = []
+  const lids: THREE.Mesh[] = []
   for (const side of [-1, 1]) {
     const ear: CatEar = Object.assign(
       new THREE.Mesh(earGeometry(0.24, 0.30, 0.055), side === -1 ? patch : coat),
@@ -198,17 +237,38 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
     eye.position.set(side * 0.125, 0.015, 0.272)
     eye.rotation.y = side * 0.28
     head.add(eye)
+    const expressionEye = new THREE.Group()
+    expressionEye.name = `nest-cat-expression-eye-${side}`
+    eye.add(expressionEye)
+    expressionEyes.push(expressionEye)
     eyes.push(eye)
-    ellipsoid(iris, [0.052, 0.068, 0.028], [0, 0, 0], eye, 'Maimai_Iris', true)
-    ellipsoid(pupil, [0.034, 0.052, 0.020], [0, 0, 0.016], eye, 'Maimai_Pupil', true)
-    ellipsoid(glint, [0.016, 0.016, 0.008], [-0.014, 0.024, 0.034], eye, 'Maimai_EyeCatchlight', true)
-    ellipsoid(glint, [0.007, 0.007, 0.005], [0.016, -0.02, 0.034], eye, 'Maimai_EyeCatchlightSmall', true)
+    ellipsoid(iris, [0.052, 0.068, 0.028], [0, 0, 0], expressionEye, 'Maimai_Iris', true)
+    ellipsoid(pupil, [0.034, 0.052, 0.020], [0, 0, 0.016], expressionEye, 'Maimai_Pupil', true)
+    ellipsoid(glint, [0.016, 0.016, 0.008], [-0.014, 0.024, 0.034], expressionEye, 'Maimai_EyeCatchlight', true)
+    ellipsoid(glint, [0.007, 0.007, 0.005], [0.016, -0.02, 0.034], expressionEye, 'Maimai_EyeCatchlightSmall', true)
+    const lid = tube([[-0.052, 0, 0.034], [0, -0.012, 0.040], [0.052, 0, 0.034]],
+      0.004, line, eye, `Maimai_ClosedLid_${side}`, 8, 5)
+    lid.visible = false
+    lids.push(lid)
+    // Small asymmetric gray cheek stripes retain the warm-white muzzle.
+    const stripe = ellipsoid(patchSoft, [0.075, 0.017, 0.030],
+      [side * 0.235, -0.035, 0.205], head, `Maimai_CheekStripe_${side}`, true)
+    stripe.rotation.y = side * 0.6
+    stripe.rotation.z = side * 0.2
   }
 
   ellipsoid(noseMaterial, [0.034, 0.024, 0.020], [0, -0.105, 0.318], head, 'Maimai_Nose', true)
+  const mouth = new THREE.Group()
+  mouth.name = 'nest-cat-mouth'
+  mouth.position.set(0, -0.16, 0.328)
+  head.add(mouth)
+  const yawn = ellipsoid(line, [0.042, 0.068, 0.012], [0, 0, 0], mouth, 'Maimai_Yawn', true)
+  ellipsoid(pink, [0.025, 0.018, 0.007], [0, -0.036, 0.012], mouth, 'Maimai_Tongue', true)
+  mouth.visible = false
+  const smiles: THREE.Mesh[] = []
   for (const side of [-1, 1]) {
-    tube([[0, -0.135, 0.322], [side * 0.032, -0.158, 0.318], [side * 0.062, -0.142, 0.30]],
-      0.006, line, head, `Maimai_Smile_${side}`)
+    smiles.push(tube([[0, -0.135, 0.322], [side * 0.032, -0.158, 0.318], [side * 0.062, -0.142, 0.30]],
+      0.006, line, head, `Maimai_Smile_${side}`))
     const cheek = ellipsoid(blush, [0.055, 0.032, 0.018], [side * 0.215, -0.115, 0.205], head, '', true)
     cheek.rotation.y = side * 0.7
     for (let i = 0; i < 3; i++) {
@@ -232,11 +292,18 @@ export function buildCat(_quality: CatQuality = 'high'): CatModel {
   })
   for (const child of group.children) child.position.y -= bounds.min.y * scale
   head.userData.baseY = head.position.y
+  for (const part of [torso, ...forelegs, ...hindlegs]) {
+    part.userData.basePosition = part.position.toArray()
+  }
 
   group.traverse((object) => {
     Object.assign(object.userData, { interactive: true, kind: 'cat', dynamic: true })
     if (object instanceof THREE.Mesh) object.castShadow = object.receiveShadow = true
   })
+  const expression: CatExpressionRig = {
+    eyes: expressionEyes, lids, mouth, smiles, yawn,
+  }
+  head.userData.expression = expression
   group.updateMatrixWorld(true)
-  return { group, head, tail, eyes, paw, ears }
+  return { group, head, tail, eyes, paw, ears, expression, rig: { torso, forelegs, hindlegs } }
 }

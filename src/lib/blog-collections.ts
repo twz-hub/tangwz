@@ -4,6 +4,7 @@
  */
 const COLLECTION_PREFIXES = [
   { prefix: '系列:', kind: 'series' as const, label: '系列' as const },
+  { prefix: '系列：', kind: 'series' as const, label: '系列' as const },
   { prefix: '专栏:', kind: 'column' as const, label: '专栏' as const },
 ]
 

@@ -1,4 +1,6 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
 import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -112,6 +114,8 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },
   }, { setTimeout: () => 1, clearTimeout: noop })
 }

@@ -29,8 +29,16 @@ export async function privatizeBuildManifest(directory = 'site-dist', destinatio
   const routes = JSON.parse(await readFile(routesPath, 'utf8'))
   const assets = [...new Set(Object.values(manifest).flatMap(item => [item.file, ...(item.css ?? []), ...(item.assets ?? [])])
     .filter(file => file.startsWith('assets/')).map(file => `/${file}`))].sort()
-  // Known files bypass Functions; unknown asset paths still reach the metadata guard.
-  routes.exclude = routes.exclude.flatMap(rule => rule === '/assets/*' ? assets : [rule])
+  // Exact known assets bypass Functions when the route budget allows it. If a
+  // build emits more files than Pages can exclude, leave the overflow routed
+  // through middleware; non-HTML assets pass through unchanged, while unknown
+  // paths (including .vite and maps) still reach the metadata guard.
+  const retainedRules = routes.exclude.filter(rule => rule !== '/assets/*')
+  const availableAssetRules = 100 - routes.include.length - retainedRules.length
+  assert.ok(availableAssetRules >= 0, 'Pages fixed route rules exceed the 100-rule limit')
+  routes.exclude = routes.exclude.flatMap(rule => rule === '/assets/*'
+    ? assets.slice(0, availableAssetRules)
+    : [rule])
   assert.ok(routes.include.length + routes.exclude.length <= 100, 'Pages route limit exceeded by explicit asset exclusions')
   await writeFile(routesPath, JSON.stringify(routes, null, 2) + '\n')
   await mkdir(dirname(destination), { recursive: true })

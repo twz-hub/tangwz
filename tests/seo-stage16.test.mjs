@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { lixqConfig, tangwzConfig } from '../src/config.ts'
+import {
+  articleMetadata,
+  canonicalUrl,
+  errorMetadata,
+  metadataFields,
+  pageMetadata,
+  SITE_ORIGIN,
+} from '../src/lib/site-metadata.ts'
+
+const publicPages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']
+
+test('existing public page descriptions are route-specific and grounded in page content', () => {
+  const descriptions = ['/', '/blog', '/love', '/nest', '/guestbook', '/about']
+    .map((path) => pageMetadata(path).description)
+  assert.ok(descriptions.every((description) => description.length > 0))
+  assert.equal(new Set(descriptions).size, descriptions.length)
+
+  assert.match(pageMetadata('/').description, /个人主页.*情侣空间.*博客/)
+  assert.match(pageMetadata('/blog').description, /文章、笔记与生活记录/)
+  assert.match(pageMetadata('/love').description, /日常动态、纪念日与共同心愿/)
+  assert.match(pageMetadata('/nest').description, /庭院与房间.*书架故事/)
+  assert.match(pageMetadata('/guestbook').description, /浏览留言并留下/)
+  assert.match(pageMetadata('/about').description, /小站.*主页.*技术/)
+  assert.equal(pageMetadata('/tangwz').description, tangwzConfig.quote)
+  assert.equal(pageMetadata('/lixq').description, lixqConfig.quote)
+})
+
+test('Open Graph metadata matches the declared Chinese locale and square site image', () => {
+  for (const path of publicPages) {
+    const fields = metadataFields(pageMetadata(path))
+    assert.equal(fields['og:locale'], 'zh_CN')
+    assert.equal(fields['og:image'], `${SITE_ORIGIN}/avatar.jpg`)
+    assert.equal(fields['og:image:width'], '1080')
+    assert.equal(fields['og:image:height'], '1080')
+    assert.equal(fields['og:image:alt'], 'Tangwz 的头像')
+  }
+})
+
+test('SEO copy improvements preserve private and error route indexing and canonical behavior', () => {
+  for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories', '/unknown']) {
+    const meta = pageMetadata(path)
+    assert.equal(meta.noindex, true)
+    assert.equal(metadataFields(meta).robots, 'noindex, nofollow')
+    assert.equal(metadataFields(meta)['og:url'], canonicalUrl(path))
+  }
+
+  for (const meta of [errorMetadata('/blog/missing?from=feed', 404), errorMetadata('/blog/failed', 503)]) {
+    assert.equal(meta.noindex, true)
+    assert.equal(metadataFields(meta).robots, 'noindex, nofollow')
+    assert.equal(metadataFields(meta)['og:url'], `${SITE_ORIGIN}${meta.path}`)
+  }
+
+  const article = articleMetadata('/blog/public?source=feed#section', {
+    title: 'A published post', summary: 'A public summary', status: 'published',
+  })
+  assert.equal(article.path, '/blog/public')
+  assert.equal(metadataFields(article)['og:url'], `${SITE_ORIGIN}/blog/public`)
+})

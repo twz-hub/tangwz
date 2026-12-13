@@ -205,6 +205,33 @@ test('compiled speech component handles extraction failures, unsupported APIs an
   assert.equal(unmounting.calls.cancel, 2, 'explicit playback and unmount both cancel only owned speech')
 })
 
+test('active readers can seek by segment, while keyboard-style seeking preserves pause and invalid values', () => {
+  const h = speechHarness()
+  try {
+    h.mount()
+    h.state.play()
+    const first = h.utterances[0]
+    h.state.seek({ target: { value: '1' } })
+    assert.equal(h.calls.cancel, 2, 'seeking cancels only the currently owned utterance')
+    assert.equal(h.calls.speak, 2)
+    assert.match(h.utterances[1].text, /第二句/)
+    first.onend()
+    assert.equal(h.calls.speak, 2, 'stale completion cannot advance after seeking')
+    assert.equal(h.state.position.value, 1)
+
+    h.state.pauseOrResume()
+    const duringPause = h.calls.speak
+    h.state.seek({ target: { value: '0' } })
+    assert.equal(h.calls.speak, duringPause, 'seeking while paused does not restart speech')
+    assert.equal(h.state.status.value, 'paused')
+    h.state.pauseOrResume()
+    assert.equal(h.calls.speak, duringPause + 1)
+    assert.match(h.utterances.at(-1).text, /第一句/)
+    h.state.seek({ target: { value: '99' } })
+    assert.equal(h.state.position.value, 0, 'out-of-range values are ignored')
+  } finally { h.stop() }
+})
+
 test('compiled speech handles engine failure, slug/body replacement, voices updates, voice/rate and IME Escape controls', () => {
   const h = speechHarness()
   try {
@@ -299,6 +326,8 @@ test('compiled Vue renders an accessible unsupported message and 44px controls; 
   assert.match(html, /role="status"/)
   assert.match(html, /当前浏览器不支持语音朗读/)
   assert.match(componentSource, /min-height:\s*44px/)
+  assert.match(componentSource, /type="range"[^\n]*@input="seek"/)
+  assert.match(componentSource, /朗读段落 \{\{ position \+ 1 \}\} \/ \{\{ total \}\}（可拖动或用方向键跳段）/)
   assert.match(componentSource, /event\.isComposing \|\| event\.keyCode === 229/)
   assert.match(componentSource, /event\.stopPropagation\(\)/)
   assert.match(articleSource, /import\('\@\/components\/BlogReadAloud\.vue'\)/)
