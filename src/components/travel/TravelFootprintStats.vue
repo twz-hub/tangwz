@@ -195,6 +195,9 @@ onBeforeUnmount(() => {
           <span v-if="hasFilteredData" class="tfs-filter-badge" title="已完成行程占比">
             完成率 {{ completionRate }}%
           </span>
+          <span v-if="hasFilteredData" class="tfs-filter-badge" title="当前筛选统计">
+            {{ stats.totalTrips }} 次行程 · {{ stats.totalPlaces }} 个足迹
+          </span>
           <span
             v-if="selectedYear === 'all' && selectedAuthor === 'all'"
             class="tfs-filter-badge"

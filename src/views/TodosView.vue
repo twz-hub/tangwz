@@ -971,7 +971,7 @@ function authorName(key: string): string {
         <section class="summary glass enter" style="--d: 0.13s">
           <div class="progress-head">
             <span>愿望进度</span>
-            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · 待办 {{ todos.length - done.length }} 项 · {{ progressPct }}%<template v-if="progressPct >= 80 && progressPct < 100"> · 即将完成</template><template v-else-if="progressPct === 100 && todos.length > 0"> · 全部达成</template></span>
+            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · 待办 {{ todos.length - done.length }} 项 · {{ progressPct }}%<template v-if="progressPct >= 80 && progressPct < 100"> · 即将完成</template><template v-else-if="progressPct === 100 && todos.length > 0"> · 全部达成</template><template v-else-if="todos.length === 0"> · 暂无愿望</template></span>
           </div>
           <div
             class="progress-track"
