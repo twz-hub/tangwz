@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
           <span>{{ currentAmbient.label }}</span>
         </button>
         <span class="hub-widget-summary" aria-live="polite">
-          {{ currentMoodOption.label }} · {{ currentAmbient.label }}<template v-if="isCurrentQuoteFav"> · 已收藏语录</template>
+          {{ currentMoodOption.label }} · {{ currentAmbient.label }}<template v-if="isCurrentQuoteFav"> · 已收藏语录</template><template v-if="coupleCapsules.length > 0"> · {{ coupleCapsules.length }} 条胶囊</template>
         </span>
       </div>
 

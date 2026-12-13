@@ -203,6 +203,7 @@ onBeforeUnmount(() => {
             全部年份与作者
           </span>
           <span v-if="selectedYear !== 'all'" class="tfs-filter-badge">{{ selectedYear }} 年</span>
+          <span v-if="activeCity !== 'all'" class="tfs-filter-badge" title="当前城市筛选">城市：{{ activeCity }}</span>
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
           </span>
