@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS)
+- [x] 互动二十二期：卡片选择后的说明作为 polite/atomic status 汇报说明变化；请求/回执、可信点击及场景 revision 完成边界不变。
+- [x] 节日二十期：当前/预览主题单独以 polite/atomic status 播报，不重复播报长篇主题介绍；预览仍不代表已应用。
+- [x] 成就二十期：已获得徽章总数以 polite/atomic status 更新；本机只读、视图筛选与进度规则不变。
+- [x] 三面板及相邻聚焦回归 115/115，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortyeighth-performance/focused-final.log`。首次 114/115 为测试选择器/目标文案定位错误，修正后同范围全绿，初次失败记录保留。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建通过（2.68s）。资源引用 92 项/49 文件，缺失/孤儿 0，12 条路由与既有预算通过。
+- 本地预算 `2026-12-13T10:47:22.893Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,510/19,819 B（限额 375,000/20,000 B），Nest/Three 单包 50,977/155,078 B。完整日志与报告在 `output/nest-fortyeighth-performance/`；本地 gzip 不代表线上传输/GPU/显存/FPS。保留 3 条日记测试 Vue `Date` 类型警告、2 条本机 `%VITE_API_BASE%` 未设置提示。
+- 本块未使用子代理；仅改模板与回归测试，不改规范模型、父级 setter、可信操作、真实完成规则、进度、存储、网络、场景资源、CSS 或路由。Ego 不可用，浏览器、屏幕阅读器及实体设备待验；未部署或操作生产，保护项与错误迁移不动。
+
 ### 第四十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 成长二十一期：本次陪伴的 polite/atomic 状态同时反映场景暂停；恢复后去掉暂停提示，已体验阶段与去重项目不重置，覆盖部分体验和全部体验。
 - [x] 天气十九期：父级当前插画使用独立 polite/atomic 状态，文字预演和已发请求不提前成为当前；覆盖四模式、非法模式、面板隐藏和恢复。不是实时天气播报。

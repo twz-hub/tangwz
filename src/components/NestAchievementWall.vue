@@ -79,7 +79,7 @@ onBeforeUnmount(() => {
       {{ storageAvailable ? '进度保留在此浏览器本机；本图鉴只读，不会上传或更改进度。' : '浏览器存储不可用：进度仅在当前页面内存中保留；本图鉴不会上传或更改进度。' }}
     </p>
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
-    <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
+    <p class="earned-count" role="status" aria-live="polite" aria-atomic="true">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p class="local-note" aria-label="徽章分类进度总览">
       分类进度：物件互动已获得 {{ summaries.objects.earned }}/{{ summaries.objects.total }} 枚，游戏与拍照已获得 {{ summaries.activities.earned }}/{{ summaries.activities.total }} 枚；分类完成不等于全部徽章完成。
     </p>

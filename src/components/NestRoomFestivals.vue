@@ -175,8 +175,8 @@ function guardKeyboard(event: KeyboardEvent): void {
         <span>{{ option.label }}</span>
       </button>
     </div>
-    <div class="festival-preview" data-room-festival-preview role="status" aria-live="polite" aria-atomic="true">
-      <strong>{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
+    <div class="festival-preview" data-room-festival-preview>
+      <strong data-room-festival-preview-status role="status" aria-live="polite" aria-atomic="true">{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
       <p>{{ displayedGuide().inspiration }}</p>
       <p>{{ displayedGuide().preview }}</p>
       <p v-if="comparison()" data-room-festival-comparison aria-label="当前到预览主题的装饰变化">
