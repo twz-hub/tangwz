@@ -81,7 +81,8 @@ function panel(initialProps = {}, { hidden = false } = {}) {
       return imports[name]
     },
   }
-  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator']) {
+  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator',
+    'setTimeout', 'setInterval', 'requestAnimationFrame']) {
     Object.defineProperty(context, name, { get() {
       sideEffectCalls.push(name)
       throw new Error(`Unexpected interaction card external API access: ${name}`)
@@ -1802,4 +1803,215 @@ test('request feedback follows trusted dispatch only and is cleared by new selec
     assert.equal(feedback(), undefined, 'invalidated request is not replayed')
   }
   assert.deepEqual(c.sideEffectCalls, [])
+})
+
+const selectionStory = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-selection-story'))
+const requestFeedback = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-feedback'))
+const renderedText = (c, node) => c.all(node).map(value => value.text).join(' ')
+
+function assertSelectionStory(c, action) {
+  const story = selectionStory(c)
+  assert.ok(story, 'actual Vue renderer mounts the selected action illustration')
+  assert.equal(story.type, 'figure')
+  assert.equal(story.props['data-cat-selection-story'], action)
+  const card = cards.CAT_INTERACTION_CARDS.find(card => card.id === action)
+  const text = renderedText(c, story)
+  assert.ok(text.includes(`${card.label} · 动作小分镜`))
+  assert.match(text, /仅选卡 · 未请求/)
+  assert.match(text, /固定创作示意，非场景画面/)
+  assert.match(text, /不表示互动正在发生或已完成/)
+  assert.match(text, /真实回执独立显示在上方/)
+  const tiles = c.all(story).filter(node => Object.hasOwn(node.props, 'data-cat-selection-pose'))
+  assert.equal(tiles.length, 3)
+  assert.equal(new Set(tiles.map(tile => tile.children.find(node => node.type === 'span').text)).size, 3)
+  const transforms = new Set()
+  for (const tile of tiles) {
+    const svg = tile.children.find(node => node.type === 'svg')
+    assert.equal(svg.props.viewBox, '0 0 72 64')
+    assert.equal(svg.props['aria-hidden'], 'true')
+    assert.equal(svg.props.focusable, 'false')
+    assert.equal(svg.children.length, 3, 'cat silhouette, pose trail and original gesture are separate visible layers')
+    assert.equal(svg.children[0].props.class, 'pose-cat')
+    assert.equal(svg.children[1].props.class, 'pose-trail')
+    assert.ok(svg.children[1].props.d)
+    const gesture = svg.children[2]
+    assert.equal(gesture.props.d, c.all().find(node => node.props['data-gesture'] === action).children[0].children[0].props.d)
+    transforms.add(gesture.props.transform)
+  }
+  assert.equal(transforms.size, 3, 'each pose has an authored spatial transformation rather than three repeated icons')
+  assert.ok(c.all(story).every(node => !Object.keys(node.props).some(key => key.startsWith('on'))),
+    'still poses have no action, completion or animation callbacks')
+  assert.equal(c.all(story).some(node => ['button', 'input', 'progress'].includes(node.type)), false)
+  assert.deepEqual(c.sideEffectCalls, [])
+  return story
+}
+
+test('local selection mounts three distinct still poses per card, independently of every real receipt', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  assert.equal(selectionStory(c), undefined, 'a real receipt alone never creates a selected-card story')
+  let previous
+  const poseSets = new Set()
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index, click(0))
+    const story = assertSelectionStory(c, card.id)
+    assert.notEqual(story, previous, 'switching cards replaces the old story')
+    previous = story
+    poseSets.add(c.all(story).filter(node => node.type === 'path').map(node => `${node.props.d}|${node.props.transform}`).join(';'))
+    for (const receipt of [null, 'pet', 'wand', 'yarn', '<script>invalid</script>', { id: 'pet' }]) {
+      c.props.receipt = receipt
+      await vue.nextTick()
+      assert.equal(assertSelectionStory(c, card.id), story, 'parent receipt updates cannot advance or replace panel-only poses')
+      assert.equal(requestFeedback(c), undefined)
+      assert.deepEqual(c.events, [])
+      assert.ok(!renderedText(c, story).includes('<script>'))
+    }
+  }
+  assert.equal(poseSets.size, 3, 'each action has its own authored pose sequence')
+})
+
+test('still-pose selection, trusted request and real receipt stay three separate rendered states', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  const receipt = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt')).text
+  await c.select(2)
+  assertSelectionStory(c, 'yarn')
+  assert.equal(receipt(), '场景已确认：逗猫棒互动。')
+  const perform = c.perform().props.onClick
+  perform(new TestMouseEvent())
+  await vue.nextTick()
+  assertSelectionStory(c, 'yarn')
+  assert.equal(requestFeedback(c), undefined)
+  const event = click(0)
+  perform(event)
+  perform(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined, 'request consumes the local selection story, not a scene interaction')
+  assert.match(renderedText(c, requestFeedback(c)), /请求已发出：毛线球。不代表场景接受或完成/)
+  assert.deepEqual(c.events, [['perform', event, 'yarn', 7, 12]])
+  assert.equal(receipt(), '场景已确认：逗猫棒互动。', 'dispatch cannot overwrite a pre-existing receipt')
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  assert.equal(receipt(), '场景已确认：毛线球互动。')
+  assert.equal(selectionStory(c), undefined)
+  await c.select(0)
+  assertSelectionStory(c, 'pet')
+  assert.equal(requestFeedback(c), undefined)
+  assert.equal(receipt(), '场景已确认：毛线球互动。')
+  assert.equal(c.events.length, 1)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('recommendation and cancellation change still poses locally; clue play cannot select or advance them', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const suggest = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-suggest'))
+  suggest().props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  const original = assertSelectionStory(c, 'pet')
+  await clueNext(c)
+  await clueGuess(c, 'pet')
+  assert.equal(assertSelectionStory(c, 'pet'), original, 'guessing correctly is not performing the illustrated action')
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  assertSelectionStory(c, 'wand')
+  const cancel = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
+  cancel.props.onClick(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'quiet').props.onClick(click())
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  assertSelectionStory(c, 'pet')
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'play').props.onClick(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined, 'changing the preference removes the old illustration')
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('IME clears still poses and request feedback without changing selection guards or replaying on recovery', async t => {
+  for (const interrupt of ['composition', 'isComposing', 'keyCode']) {
+    const c = panel({ receipt: 'yarn' })
+    t.after(() => c.app.unmount())
+    for (const state of ['selection', 'request']) {
+      await c.select(1)
+      assertSelectionStory(c, 'wand')
+      if (state === 'request') {
+        c.perform().props.onClick(click())
+        await vue.nextTick()
+        assert.ok(requestFeedback(c))
+      }
+      const eventsBefore = c.events.length
+      if (interrupt === 'composition') c.section().props.onCompositionstart(keyEvent(''))
+      else c.section().props.onKeydown(keyEvent('Enter', interrupt === 'isComposing' ? { isComposing: true } : { keyCode: 229 }))
+      await vue.nextTick()
+      assert.equal(selectionStory(c), undefined)
+      assert.equal(requestFeedback(c), undefined)
+      c.section().props.onCompositionend(keyEvent(''))
+      c.section().props.onFocusout()
+      await vue.nextTick()
+      assert.equal(selectionStory(c), undefined, 'ending composition does not replay the local illustration')
+      assert.equal(requestFeedback(c), undefined, 'ending composition does not replay dispatch feedback')
+      assert.equal(c.events.length, eventsBefore)
+      if (state === 'selection') {
+        assert.equal(c.choices()[1].props['aria-pressed'], true, 'existing panel selection semantics are preserved')
+        assert.equal(c.perform().props.disabled, false)
+      }
+      assert.equal(c.props.receipt, 'yarn', 'IME cleanup never mutates the real receipt prop')
+    }
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('selection story clears across hidden disabled session and scene lifecycle, with no automatic recovery', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden', 'sessionToken', 'sceneGeneration']) {
+    const c = panel({ receipt: 'pet' })
+    t.after(() => c.app.unmount())
+    await c.select(2)
+    const original = assertSelectionStory(c, 'yarn')
+    const stalePerform = c.perform().props.onClick
+    if (transition === 'documentHidden') await c.visibility(true)
+    else {
+      c.props[transition] = transition === 'disabled' ? true : transition === 'visible' ? false : c.props[transition] + 1
+      await vue.nextTick()
+    }
+    assert.equal(selectionStory(c), undefined)
+    if (transition === 'documentHidden') await c.visibility(false)
+    else if (transition === 'disabled' || transition === 'visible') {
+      c.props[transition] = transition === 'visible'
+      await vue.nextTick()
+    }
+    stalePerform(click())
+    await vue.nextTick()
+    assert.equal(selectionStory(c), undefined)
+    assert.equal(requestFeedback(c), undefined)
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+    await c.select(0)
+    assert.notEqual(assertSelectionStory(c, 'pet'), original)
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('still-pose feedback unmounts without side effects and requires no animation or scheduling API', async () => {
+  const c = panel({ receipt: 'pet' })
+  await c.select(0)
+  assertSelectionStory(c, 'pet')
+  const stale = c.perform().props.onClick
+  c.app.unmount()
+  stale(click())
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  assert.equal(c.listeners.size, 0)
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [], 'VM traps network, storage and timer/frame access during all renders and cleanup')
+  const css = descriptor.styles[0].content
+  assert.match(css, /\.pose-strip\s*\{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/)
+  assert.doesNotMatch(css, /(?:\.selection-story|\.pose-strip|\.pose-tile|\.pose-cat|\.pose-trail)[^{]*\{[^}]*(?:animation|transition):/,
+    'the new feedback is equally static with or without reduced motion')
 })

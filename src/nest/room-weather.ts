@@ -173,6 +173,12 @@ export function updateRoomWeather(
   const gust = amplitude * wave ** 3
   weather.clouds.position.x = Math.sin(time * 0.06) * 0.025 + gust * 0.12
   weather.clouds.position.y = sample.season === 'summer' ? Math.sin(time * 0.045) * 0.018 : 0
+  // Slowly spreading/compressing bank, with the same gust stretching its edge.
+  // Object transforms preserve the cloud buffer and its analytic local bounds;
+  // absolute sampling also restores every channel to identity in the quiet pose.
+  const spread = Math.sin(time * 0.085)
+  weather.clouds.scale.set(1 + spread * 0.025 + gust * 0.16, 1 - spread * 0.018 - gust * 0.1, 1)
+  weather.clouds.rotation.z = Math.sin(time * 0.05) * 0.012 + gust * 0.035
   weather.clouds.material.color.lerpColors(CLOUD_NIGHT, CLOUD_DAY, light)
     .lerp(CLOUD_TWILIGHT, 4 * light * (1 - light) * 0.28)
   weather.clouds.material.opacity = (sample.kind === 'rain' ? 0.34 : 0.24)
@@ -191,9 +197,8 @@ export function updateRoomWeather(
   weather.poseTime = time
   weather.poseWind = wind
   const positions = weather.precipitation.geometry.getAttribute('position') as THREE.BufferAttribute
-  // Tangent of the raindrop path, including the derivative of sin³(phase).
-  const drift = 0.14
-  const rainSlope = drift + amplitude * 3 * wave * wave * frequency * Math.cos(phase)
+  // Shared gust derivative; each rain depth adds its own steady wind shear.
+  const gustSlope = amplitude * 3 * wave * wave * frequency * Math.cos(phase)
   // Use both segments for each flake/leaf, or two independent streaks for rain.
   const stride = sample.kind === 'rain' ? 2 : 4
   for (let j = 0; j < positions.count; j += stride) {
@@ -204,7 +209,9 @@ export function updateRoomWeather(
     const depth = ((i * 5) % 7) / 6
     const rate = leaves ? 0.045 + depth * 0.045 : snow ? 0.052 + depth * 0.052 : 0.48 + depth * 0.31
     const fall = (0.5 + i * 0.569840291 + time * rate) % 1
-    const y = (0.5 - fall) * 1.06
+    // A shallow settling arc slows snow between layers, without reversing its
+    // fall or moving the wrap seam; wind never alters this vertical phase.
+    const y = (0.5 - fall) * 1.06 + (snow ? Math.sin(fall * Math.PI * 2) * (0.006 + depth * 0.008) : 0)
     const edge = Math.min(1, (0.53 - Math.abs(y)) * 16)
     if (leaves) {
       // Depth-staggered figure-eight flutter, not sixteen rigid falling crosses.
@@ -225,21 +232,34 @@ export function updateRoomWeather(
       continue
     }
     if (snow) {
-      const sway = Math.sin(i * 2.4 + time * (0.55 + depth * 0.35))
-      const x = lane * 0.74 + sway * 0.041 + gust * 0.4
+      const flutter = i * 2.4 + time * (0.55 + depth * 0.35)
+      const sway = Math.sin(flutter), bank = Math.cos(flutter)
+      const x = lane * 0.74 + sway * (0.027 + depth * 0.024)
+        + sway * bank * 0.012 + gust * 0.4
       const angle = i * 1.7 + sway * 0.55 + time * (i % 2 ? 0.32 : -0.32)
+      // Project a tumbling flake onto the pane. Both veins share its center,
+      // but the short one narrows as its face turns away (no extra vertices).
       const r = (0.011 + depth * 0.006) * smooth(edge)
       const dx = Math.cos(angle) * r, dy = Math.sin(angle) * r
+      const projection = 0.38 + 0.62 * bank * bank
       positions.setXYZ(j, x - dx, y - dy, 0)
       positions.setXYZ(j + 1, x + dx, y + dy, 0)
-      positions.setXYZ(j + 2, x + dy, y - dx, 0)
-      positions.setXYZ(j + 3, x - dy, y + dx, 0)
+      positions.setXYZ(j + 2, x + dy * projection, y - dx * projection, 0)
+      positions.setXYZ(j + 3, x - dy * projection, y + dx * projection, 0)
     } else {
       const width = 0.87
-      const path = lane * width - y * drift + gust * rate * 1.06
+      const drift = 0.12 + depth * 0.04
+      // A small depth-staggered bend, anchored to each fall rather than frame
+      // history, makes near streaks sweep past quieter distant drizzle.
+      const bend = Math.sin(fall * Math.PI * 2) * (0.001 + depth * 0.002)
+      const path = lane * width - y * drift + bend + gust * rate * 1.06
       const x = path - Math.round(path / width) * width
       const side = (width / 2 - Math.abs(x)) * 32
       const length = (0.017 + depth * 0.017) * smooth(Math.max(0, Math.min(edge, side)))
+      // dy/dt = -rate*1.06: derivative of the actual path, not an
+      // independently wiggling line angle. Gust remains common to all drops.
+      const rainSlope = drift + gustSlope + Math.cos(fall * Math.PI * 2)
+        * Math.PI * 2 * (0.001 + depth * 0.002) / 1.06
       const dx = length * rainSlope
       positions.setXYZ(j, x - dx, y + length, 0)
       positions.setXYZ(j + 1, x + dx, y - length, 0)

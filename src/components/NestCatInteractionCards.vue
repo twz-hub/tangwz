@@ -15,6 +15,27 @@ const emit = defineEmits<{
 const id = useId()
 const selection = ref<CatInteractionAction | null>(null)
 const requestedAction = ref<CatInteractionAction | null>(null)
+const illustratedSelection = ref<CatInteractionAction | null>(null)
+// Authored still poses explain the selected card, not a timeline of scene events.
+const selectionPoses: Record<CatInteractionAction, readonly { label: string, transform: string, trail: string }[]> = {
+  pet: [
+    { label: '手掌靠近', transform: 'translate(8 1) rotate(-16 14 14)', trail: 'M13 37q4-5 10-5' },
+    { label: '轻轻抚过', transform: 'translate(27 8) rotate(12 14 14)', trail: 'M29 5q10-3 18 3' },
+    { label: '留一点空隙', transform: 'translate(10 0) rotate(-8 14 14)', trail: 'M28 30h9' },
+  ],
+  wand: [
+    { label: '玩具在一侧', transform: 'translate(4 1) rotate(-22 14 14)', trail: 'M12 35q-3-8 1-13' },
+    { label: '换一个方向', transform: 'translate(29 0) rotate(28 14 14)', trail: 'M26 7q12-7 24 0' },
+    { label: '停一停再玩', transform: 'translate(14 8) rotate(-4 14 14)', trail: 'M15 41h12' },
+  ],
+  yarn: [
+    { label: '线团落在地面', transform: 'translate(2 28) scale(.8)', trail: 'M4 55h18' },
+    { label: '轻轻滚一小段', transform: 'translate(19 28) rotate(24 11 11) scale(.8)', trail: 'M3 48q8-4 15 0' },
+    { label: '留在一旁', transform: 'translate(5 28) scale(.8)', trail: 'M27 49h8' },
+  ],
+}
+const selectionFeedback = computed(() => selectedCard.value && illustratedSelection.value === selection.value
+  && props.visible && !props.disabled && !documentHidden.value && !composing.value ? selectedCard.value : null)
 const requestedCard = computed(() => CAT_INTERACTION_CARDS.find(card => card.id === requestedAction.value))
 const gestureArt: Record<CatInteractionAction, string> = {
   pet: 'M6 17V9a1.5 1.5 0 0 1 3 0v3-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v7c0 5-3 7-6 7s-4-2-6-4l-3-3a1.5 1.5 0 0 1 2-2Z',
@@ -76,6 +97,7 @@ const receiptLabel = computed(() => {
 let active = true
 
 function clearSelection(): void {
+  illustratedSelection.value = null
   requestedAction.value = null
   selection.value = null
   composing.value = false
@@ -125,6 +147,7 @@ function suggest(event: MouseEvent): void {
   requestedAction.value = null
   const index = choices.value.findIndex(card => card.id === selection.value)
   selection.value = choices.value[(index + 1) % choices.value.length]?.id ?? null
+  illustratedSelection.value = selection.value
 }
 
 function acceptsClick(event: MouseEvent): boolean {
@@ -136,6 +159,7 @@ function select(event: MouseEvent, action: unknown): void {
   if (acceptsClick(event) && isCatInteractionAction(action) && choices.value.some(card => card.id === action)) {
     requestedAction.value = null
     selection.value = action
+    illustratedSelection.value = action
   }
 }
 
@@ -155,6 +179,8 @@ function perform(event: MouseEvent): void {
 function guardKeyboard(event: KeyboardEvent): void {
   const isComposing = composing.value || event.isComposing || event.keyCode === 229
   if (isComposing) {
+    illustratedSelection.value = null
+    requestedAction.value = null
     // Keep every composition key, including Escape/Tab, inside the panel.
     event.stopPropagation()
     if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') event.preventDefault()
@@ -174,7 +200,13 @@ watch(() => [props.disabled, props.visible], () => {
   if (props.disabled || !props.visible) resetChoices()
 }, { flush: 'sync' })
 watch(() => [props.sessionToken, props.sceneGeneration], resetChoices, { flush: 'sync' })
-watch(composing, value => { if (value) resetRiddle() }, { flush: 'sync' })
+watch(composing, value => {
+  if (value) {
+    resetRiddle()
+    illustratedSelection.value = null
+    requestedAction.value = null
+  }
+}, { flush: 'sync' })
 
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -242,6 +274,24 @@ onBeforeUnmount(() => {
         </button>
       </li>
     </ul>
+    <figure v-if="selectionFeedback" class="selection-story" :key="selectionFeedback.id" :data-cat-selection-story="selectionFeedback.id">
+      <figcaption>
+        <span class="selection-stamp">仅选卡 · 未请求</span>
+        <strong>{{ selectionFeedback.label }} · 动作小分镜</strong>
+        <span>固定创作示意，非场景画面；三幅姿态不表示互动正在发生或已完成。</span>
+      </figcaption>
+      <ol class="pose-strip" aria-label="所选卡片的固定动作示意">
+        <li v-for="pose in selectionPoses[selectionFeedback.id]" :key="pose.label" class="pose-tile" data-cat-selection-pose>
+          <svg viewBox="0 0 72 64" aria-hidden="true" focusable="false">
+            <path class="pose-cat" d="M39 54q-5-5-4-12l-1-13 9 7q6-2 11 0l9-7-1 14q1 9-6 12M40 44h2m12 0h2m-11 5q3 3 6 0M30 58h37" />
+            <path class="pose-trail" :d="pose.trail" />
+            <path :d="gestureArt[selectionFeedback.id]" :transform="pose.transform" />
+          </svg>
+          <span>{{ pose.label }}</span>
+        </li>
+      </ol>
+      <p class="selection-boundary">只是在阅读「{{ selectionFeedback.label }}」卡片。想发起请求，请另点下方“请求”按钮；真实回执独立显示在上方。</p>
+    </figure>
     <div v-if="requestedCard" class="request-feedback" :key="requestedCard.id" data-cat-interaction-request-feedback role="status" aria-live="polite" aria-atomic="true">
       <svg viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path d="M4 14h17m-6-6 6 6-6 6" /></svg>
       <p>请求已发出：{{ requestedCard.label }}。不代表场景接受或完成，请留意独立场景回执。</p>
@@ -291,6 +341,16 @@ summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .is-selected[data-gesture="pet"] .gesture-art { animation: gesture-pet 650ms var(--ease-spring, ease-out); }
 .is-selected[data-gesture="wand"] .gesture-art { animation: gesture-wand 650ms var(--ease-spring, ease-out); }
 .is-selected[data-gesture="yarn"] .gesture-art { animation: gesture-yarn 650ms var(--ease-spring, ease-out); }
+.selection-story { margin: 12px 0; padding: 12px; border: 1px solid #ffffff45; border-radius: 12px; background: #ffffff08; }
+.selection-story figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.selection-story figcaption > span:last-child { flex-basis: 100%; color: #d3e0d8; font-size: 12px; }
+.selection-stamp { padding: 2px 7px; border: 1px dashed #ffffff80; border-radius: 4px; font-size: 12px; }
+.pose-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 12px 0; list-style: none; }
+.pose-tile { min-width: 0; display: grid; justify-items: center; align-content: start; gap: 4px; padding: 6px 2px; border-radius: 6px; background: #ffffff09; text-align: center; font-size: 12px; }
+.pose-tile svg { width: 100%; max-width: 96px; height: auto; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.pose-cat { stroke-opacity: .7; }
+.pose-trail { stroke-dasharray: 2 3; }
+.selection-boundary { margin: 0; padding-top: 8px; border-top: 1px solid #ffffff26; color: #d3e0d8; font-size: 12px; }
 .request-feedback { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-left: 2px solid #ffffffa0; background: #ffffff09; border-radius: 6px; }
 .request-feedback svg { width: 28px; height: 28px; flex: 0 0 28px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; animation: request-send 500ms ease-out; }
 .request-feedback p { margin: 0; }

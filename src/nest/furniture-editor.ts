@@ -15,7 +15,7 @@ export interface FurniturePlacement {
 
 export const FURNITURE_LAYOUTS = Object.freeze([
   Object.freeze({ id: 'original', label: '原来位置', description: '三件墙饰保持原来的间距' }),
-  Object.freeze({ id: 'airy', label: '舒展错落', description: '稍微拉开间距，高低错落' }),
+  Object.freeze({ id: 'airy', label: '舒展错落', description: '花枝与搁板分列两侧，织旗居中稍低，留出舒展的凹谷轮廓' }),
   Object.freeze({ id: 'compact', label: '紧凑相伴', description: '织旗与枝叶分列两侧，小搁板抬高形成弧拱，仍各自留白' }),
 ] as const)
 
@@ -31,13 +31,15 @@ const LAYOUT_PLACEMENTS: Readonly<Record<FurnitureLayoutId, readonly FurniturePl
     placement('keepsake-shelf', 2.48, -0.87),
     placement('woven-banner', 2.48, 0.03),
   ]),
+  // An open valley contrasts with compact's arch: center the lower banner,
+  // with the branch and shelf at the two high shoulders. Keep the same wall plane.
   airy: Object.freeze([
     placement('wall-sprig', 2.54, -1.78),
-    placement('keepsake-shelf', 2.43, -0.87),
-    placement('woven-banner', 2.52, 0.16),
+    placement('keepsake-shelf', 2.52, 0.1),
+    placement('woven-banner', 2.4, -0.87),
   ]),
   // A distinct composition, not a tighter copy: the banner and sprig trade
-  // sides around a raised shelf. Original/airy remain unchanged reset options.
+  // sides around a raised shelf. Original remains the exact reset option.
   compact: Object.freeze([
     placement('wall-sprig', 2.43, -0.15),
     placement('keepsake-shelf', 2.54, -0.85),
