@@ -114,9 +114,19 @@ function keyEvent(key, overrides = {}) {
 
 function assertCleared(panel) {
   assert.equal(panel.perform(), undefined)
+  assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel')), false)
   assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-guide')), false)
   assert.equal(panel.all().some(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')), false)
   assert.ok(panel.choices().every(choice => choice.props['aria-pressed'] === false))
+}
+
+function expectedCatalogSummary(state) {
+  const guide = cards.getCatInteractionRequestGuide('pet', state)
+  const count = cards.CAT_INTERACTION_CARDS.filter(card => cards.getCatInteractionRequestGuide(card.id, state)?.canRequest).length
+  const status = guide.blockers.length
+    ? `暂不可请求：${guide.blockers.map(blocker => blocker.replace(/。$/, '')).join('、')}`
+    : '请求条件满足'
+  return `三种互动 · 选择前对照 · 本面板允许请求 ${count} / ${cards.CAT_INTERACTION_CARDS.length} 种 · ${status}`
 }
 
 function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
@@ -139,9 +149,9 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   const compact = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-receipt-summary'))
   const condition = guide.canRequest ? '本面板无阻塞项' : `本面板有 ${guide.blockers.length} 项阻塞`
   const relation = cards.getCatInteractionReceiptRelation(action, c.props.receipt)
-  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
+  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“请求：${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
   assert.match(compact.text, /回执关系：/)
-  assert.match(compact.text, /请求路径：选卡后可信点击/)
+  assert.match(compact.text, /请求路径：选卡后可信点击“请求：/)
   assert.match(compact.text, /当前有效场景新的真实互动 revision/)
   assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
   assert.ok(!Object.keys(compact.props).some(key => key.startsWith('on')), 'request path is read-only explanatory content')
@@ -379,7 +389,7 @@ test('rendered comparison catalog precedes selection and lists all fixed cards i
   assert.equal(details.children.filter(node => node.type === 'summary').length, 1)
   const summary = details.children.find(node => node.type === 'summary')
   assert.ok(Object.hasOwn(summary.props, 'data-cat-interaction-count-summary'))
-  assert.equal(summary.text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  assert.equal(summary.text, expectedCatalogSummary(eligiblePanel))
   const receipt = details.children.find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
   assert.equal(receipt.text, '场景已确认：逗猫棒互动。（不代表本次请求完成）')
   assert.equal(c.all(details).filter(node => node.text?.includes('本面板允许请求 3 / 3 种')).length, 1)
@@ -405,13 +415,13 @@ test('comparison receipt relations react to parent receipts before any selection
   const summary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
   const receiptSummary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-receipt'))
   const invalid = '<script>untrusted-receipt</script>'
-  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+  assert.equal(summary().text, expectedCatalogSummary(eligiblePanel))
   assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）')
   for (const [receipt, expected] of [['pet', '场景已确认：摸摸麦麦。'], ['wand', '场景已确认：逗猫棒互动。'],
     ['yarn', '场景已确认：毛线球互动。'], [null, '暂无场景回执'], [invalid, '暂无场景回执'], [{ id: 'pet' }, '暂无场景回执']]) {
     c.props.receipt = receipt
     await vue.nextTick()
-    assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 3 / 3 种')
+    assert.equal(summary().text, expectedCatalogSummary(eligiblePanel))
     assert.equal(receiptSummary().text, `${expected}（不代表本次请求完成）`)
     for (const entry of entries()) {
       const relation = c.all(entry).find(node => node.props.class === 'receipt-relation')
@@ -424,7 +434,7 @@ test('comparison receipt relations react to parent receipts before any selection
   c.props.receipt = 'pet'
   c.props.disabled = true
   await vue.nextTick()
-  assert.equal(summary().text, '三种互动 · 选择前对照 · 本面板允许请求 0 / 3 种')
+  assert.equal(summary().text, expectedCatalogSummary({ ...eligiblePanel, disabled: true }))
   assert.equal(receiptSummary().text, '暂无场景回执（不代表本次请求完成）',
     'an ineligible panel cannot expose prior receipt in its compact comparison summary')
   for (const entry of entries()) {
@@ -440,6 +450,27 @@ test('comparison receipt relations react to parent receipts before any selection
   await c.visibility(false)
   assertCleared(c)
   assert.deepEqual(c.events, [])
+})
+
+test('collapsed catalog names every concurrent request blocker and clears each one independently', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const summary = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary')).text
+  assert.equal(summary(), expectedCatalogSummary(eligiblePanel))
+  c.props.disabled = true
+  await vue.nextTick()
+  assert.equal(summary(), expectedCatalogSummary({ ...eligiblePanel, disabled: true }))
+  c.section().props.onCompositionstart(keyEvent(''))
+  await vue.nextTick()
+  assert.equal(summary(), '三种互动 · 选择前对照 · 本面板允许请求 0 / 3 种 · 暂不可请求：面板已停用、输入法正在组合输入')
+  c.props.disabled = false
+  await vue.nextTick()
+  assert.equal(summary(), expectedCatalogSummary({ ...eligiblePanel, composing: true }))
+  c.section().props.onCompositionend(keyEvent(''))
+  await vue.nextTick()
+  assert.equal(summary(), expectedCatalogSummary(eligiblePanel))
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
 })
 
 test('native catalog disclosure has no handlers or selection/request side effects and preserves native summary keys', async t => {
@@ -470,7 +501,7 @@ test('native catalog disclosure has no handlers or selection/request side effect
   await vue.nextTick()
   assert.equal(c.choices()[2].props['aria-pressed'], true, 'comparison cannot replace an explicit selection')
   assert.deepEqual(c.events, [])
-  assert.equal(c.perform().text, cards.CAT_INTERACTION_CARDS[2].performLabel)
+  assert.equal(c.perform().text, `请求：${cards.CAT_INTERACTION_CARDS[2].performLabel}`)
 })
 
 test('all three candidate details start closed with card name and original readiness summaries, enclosing all long prose', t => {
@@ -537,10 +568,10 @@ test('compact candidate summaries and disclosed details react to eligibility and
         c.props.receipt = receipt
         await vue.nextTick()
         const expected = cards.getCatInteractionCatalog(disabled ? null : receipt, { ...eligiblePanel, disabled, composing })
-        const requestableCount = expected.filter(entry => cards.getCatInteractionRequestGuide(entry.id, { ...eligiblePanel, disabled, composing })?.canRequest).length
+        const panelState = { ...eligiblePanel, disabled, composing }
         assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary')).text,
-          `三种互动 · 选择前对照 · 本面板允许请求 ${requestableCount} / ${expected.length} 种`,
-          'collapsed summary reflects canonical eligibility, including IME and disabled states')
+          expectedCatalogSummary(panelState),
+          'collapsed summary reflects canonical eligibility and every current blocker')
         for (const [index, details] of disclosures.entries()) {
           const entry = expected[index]
           assert.equal(c.all().find(node => node.props['data-cat-interaction-catalog-details'] === entry.id), details,
@@ -609,6 +640,17 @@ test('browsing each named candidate summary retains IME guards without selecting
 })
 
 function assertCatalogReadiness(c, state) {
+  const catalogSummary = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-count-summary'))
+  assert.equal(catalogSummary.text, expectedCatalogSummary(state))
+  const list = c.all().find(node => node.type === 'ol' && node.props['aria-label'] === '互动请求条件对照')
+  assert.ok(list)
+  const descriptionId = list.props['aria-describedby']
+  assert.ok(descriptionId)
+  const descriptions = c.all().filter(node => node.props.id === descriptionId)
+  assert.equal(descriptions.length, 1)
+  assert.equal(descriptions[0].parent, list.parent)
+  assert.match(descriptions[0].text, /展开不会请求互动/)
+  assert.match(descriptions[0].text, /当前回执不证明下一次请求完成/)
   const entries = c.all().filter(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog-entry'))
   assert.deepEqual(entries.map(node => node.props['data-cat-interaction-catalog-entry']), ['pet', 'wand', 'yarn'])
   for (const entry of entries) {
@@ -635,7 +677,9 @@ test('preselection readiness reacts to composition, focus recovery and receipts 
   const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
   assertCatalogReadiness(c, eligiblePanel)
   assert.match(c.text(), /三张卡共用面板资格，不表示场景里同样可用/)
-  assert.match(c.text(), /允许请求后仍须先选卡，再可信点击开始/)
+  assert.match(c.text(), /允许请求后仍须先选卡，再可信点击“请求”按钮/)
+  assert.match(c.text(), /先选卡片阅读说明，再点击“请求”按钮/)
+  assert.doesNotMatch(c.text(), /再点击开始|再可信点击开始/)
   for (const recover of ['onCompositionend', 'onFocusout']) {
     c.section().props.onCompositionstart(keyEvent(''))
     await vue.nextTick()
@@ -1044,7 +1088,7 @@ test('compiled component selects and explains without dispatch; explicit perform
     assert.equal(c.events.length, index, 'selecting is never performing or completing')
     assert.match(c.text(), new RegExp(card.description))
     assert.equal(c.choices()[index].props['aria-pressed'], true)
-    assert.equal(c.perform().text, card.performLabel)
+    assert.equal(c.perform().text, `请求：${card.performLabel}`)
     const handler = c.perform().props.onClick
     const event = click(0) // Native keyboard activation has no pointer detail.
     handler(event)
@@ -1057,6 +1101,43 @@ test('compiled component selects and explains without dispatch; explicit perform
   assert.deepEqual(c.events.map(([name, , action]) => [name, action]), [['perform', 'pet'], ['perform', 'wand'], ['perform', 'yarn']])
 })
 
+test('only the chosen card is marked, independently of receipts and cleared on invalidation or dispatch', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const verify = selected => {
+    assert.equal(c.choices().length, cards.CAT_INTERACTION_CARDS.length)
+    const cancel = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
+    if (selected) assert.equal(cancel.text, `取消选择「${cards.CAT_INTERACTION_CARDS.find(card => card.id === selected).label}」`)
+    else assert.equal(cancel, undefined)
+    c.choices().forEach((button, index) => {
+      const { id, label } = cards.CAT_INTERACTION_CARDS[index]
+      assert.equal(button.text, label + (selected === id ? '（已选）' : ''))
+      assert.equal(button.props['aria-pressed'], selected === id)
+    })
+  }
+  verify(null)
+  await c.select(1)
+  verify('wand')
+  await c.select(2)
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  verify('yarn')
+  await c.visibility(true)
+  await c.visibility(false)
+  verify(null)
+  await c.select(0)
+  verify('pet')
+  c.props.sceneGeneration++
+  await vue.nextTick()
+  verify(null)
+  assert.deepEqual(c.events, [])
+  await c.select(2)
+  c.perform().props.onClick(click())
+  await vue.nextTick()
+  verify(null)
+  assert.deepEqual(c.events.map(event => event[2]), ['yarn'])
+})
+
 test('receipt is a constrained live status and never follows selection or request dispatch', async t => {
   const c = panel({ receipt: null })
   t.after(() => c.app.unmount())
@@ -1066,6 +1147,10 @@ test('receipt is a constrained live status and never follows selection or reques
   assert.equal(receipt().text, '')
   await c.select(0)
   assert.equal(receipt().text, '', 'selection alone is not a receipt')
+  const selectionDescription = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-description'))
+  assert.equal(selectionDescription().props.role, 'status')
+  assert.equal(selectionDescription().props['aria-live'], 'polite')
+  assert.equal(selectionDescription().props['aria-atomic'], 'true')
   const explanation = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation'))
   const relation = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt-relation'))
   assert.match(explanation().text, /只会请求“摸摸麦麦”/)
@@ -1109,7 +1194,7 @@ test('explicit cancel requires a trusted click and consumes selection without di
   t.after(() => c.app.unmount())
   await c.select(1)
   const cancel = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
-  assert.equal(cancel().text, '取消选择')
+  assert.equal(cancel().text, '取消选择「逗猫棒」')
   const stalePerform = c.perform().props.onClick
   cancel().props.onClick(new TestMouseEvent('click'))
   assert.equal(c.perform() !== undefined, true, 'untrusted cancellation leaves the current selection intact')
@@ -1280,6 +1365,48 @@ test('keyboard guards isolate room controls and preserve Escape/Tab, including d
   const event = click(0)
   handler(event)
   assert.deepEqual(c.events, [['perform', event, 'pet', 7, 12]])
+})
+
+test('selection list retains its unique request-boundary description through selection and cleanup', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const verify = () => {
+    const list = c.all().find(node => node.props['aria-label'] === '选择猫咪互动')
+    assert.equal(list.type, 'ul')
+    const id = list.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = c.all().filter(node => node.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(descriptions[0].text, /先选卡片阅读说明，再点击“请求”按钮/)
+    assert.match(descriptions[0].text, /这里只请求互动，是否可用及完成进度以场景为准/)
+    assert.equal(id, c.section().props['aria-describedby'])
+    assert.deepEqual(c.events, [])
+  }
+  verify()
+  for (let index = 0; index < cards.CAT_INTERACTION_CARDS.length; index++) {
+    await c.select(index)
+    verify()
+  }
+  c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel')).props.onClick(click())
+  await vue.nextTick()
+  assertCleared(c)
+  verify()
+  c.props.disabled = true
+  await vue.nextTick()
+  verify()
+  c.props.disabled = false
+  await c.visibility(true)
+  assert.equal(c.section(), undefined)
+  await c.visibility(false)
+  assertCleared(c)
+  verify()
+  c.props.visible = false
+  await vue.nextTick()
+  assert.equal(c.section(), undefined)
+  c.props.visible = true
+  await vue.nextTick()
+  verify()
+  assert.deepEqual(c.sideEffectCalls, [])
 })
 
 test('accessible fixed content has no text input, completion claim, scene, persistence or network dependency', async t => {

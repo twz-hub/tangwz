@@ -510,7 +510,8 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
   assert.match(previewHtml, /不要求赢游戏/)
   assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
-  assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.match(previewHtml, /本次陪伴：慢慢认识 · 场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.equal((previewHtml.match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1, 'paused guidance is announced only once')
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
@@ -526,7 +527,7 @@ test('visit summary heading shows the canonical unique-condition count without i
   ]) {
     const before = JSON.stringify(state)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    assert.match(html, new RegExp(`<h4>${expected}</h4>`))
+    assert.match(html, new RegExp(`<h4 id="[^"]+">${expected}</h4>`))
     const canonical = growth.catGrowthVisitSummary(state)
     assert.equal(canonical.conditions.filter(condition => condition.completed).length,
       Number(expected.match(/已体验 (\d)\/3/)?.[1]))
@@ -587,10 +588,10 @@ test('rendered milestone details retain satisfied and missing unique conditions,
     for (const active of [true, false]) {
       const before = JSON.stringify(state)
       const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active }))
-      const summaries = [...html.matchAll(/<p data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
-      assert.deepEqual(summaries.map(match => match[1]), ['hello', 'playmate', 'companion'])
+      const summaries = [...html.matchAll(/<p id="([^"]+)" data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
+      assert.deepEqual(summaries.map(match => match[2]), ['hello', 'playmate', 'companion'])
       summaries.forEach((match, index) => {
-        const text = match[2].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+        const text = match[3].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
         const [satisfied, labels, missing, remaining] = expected[index]
         assert.match(text, new RegExp(`已满足 ${satisfied} 项：${labels}；`))
         if (missing) {
@@ -601,8 +602,12 @@ test('rendered milestone details retain satisfied and missing unique conditions,
           assert.doesNotMatch(text, /还可体验/)
         }
       })
-      const list = html.match(/<ol>[\s\S]*?<\/ol>/)?.[0]
+      const list = html.match(/<ol\b[^>]*>[\s\S]*?<\/ol>/)?.[0]
       assert.equal((list?.match(/data-cat-growth-remaining=/g) ?? []).length, 3, 'summaries stay in the original milestone list')
+      for (const match of summaries) {
+        assert.match(list, new RegExp(`<ul[^>]*aria-describedby="${match[1]}"`), 'stage list references its own live remaining summary')
+        assert.equal((html.match(new RegExp(`id="${match[1]}"`, 'g')) ?? []).length, 1)
+      }
       assert.doesNotMatch(list, /<button|<input|<progress|\son\w+=/)
       assert.equal(JSON.stringify(state), before)
     }
@@ -877,7 +882,7 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
           const satisfied = requirements[stageIndex].filter(id => done[id]).length
           assert.equal(text(comparison.children.find(target => target.type === 'summary')),
-            `已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+            `${['初次靠近', '一起玩过', '安心相伴'][stageIndex]} · ${satisfied === requirements[stageIndex].length ? '已体验' : '还可体验'} · 已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
           const remaining = all(comparison).filter(target => target.props['data-cat-growth-remaining'] === ids[stageIndex])
           assert.equal(remaining.length, 1, 'verbose remaining guidance stays inside its own disclosure')
           const missing = requirements[stageIndex].filter(id => !done[id])
@@ -886,6 +891,12 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           } else assert.match(text(remaining[0]), /没有待补条件，无需重复体验/)
           const conditions = all(comparison).filter(target => 'data-cat-growth-condition' in target.props)
           assert.deepEqual(conditions.map(target => target.props['data-cat-growth-condition']), requirements[stageIndex])
+          const remainingId = remaining[0].props.id
+          assert.ok(remainingId)
+          assert.equal(all(root).filter(target => target.props.id === remainingId).length, 1)
+          assert.equal(conditions[0].parent.props['aria-describedby'], remainingId,
+            'each stage condition list references its own current satisfied/remaining summary')
+          assert.equal(remainingId, `${all(root).find(target => target.type === 'section' && target.props['data-cat-growth'] !== undefined).children.find(target => target.type === 'h3').props.id}-${ids[stageIndex]}-remaining`)
           for (const condition of conditions) {
             const id = condition.props['data-cat-growth-condition']
             assert.ok(text(condition).includes(`${labels[id]} · ${done[id] ? '已完成' : '还可体验'}`))
@@ -927,9 +938,9 @@ test('all-stage comparison disclosures are closed initially and browsing preserv
       assert.equal(comparison.props.open, undefined, 'keep detailed explanations out of the compact default list')
       const stage = growth.catGrowthMilestones(snapshot)[index]
       const summary = comparison.children.find(target => target.type === 'summary')
-      assert.equal(summary.text, `已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
+      assert.equal(summary.text, `${stage.title} · ${stage.unlocked ? '已体验' : '还可体验'} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
       assert.deepEqual(comparison.parent.children.filter(target => !target.type.startsWith('#')).map(target => target.type),
-        ['span', 'details'], 'only the stage title and compact disclosure remain outside the closed content')
+        ['details'], 'the stage title belongs to the disclosure trigger and is not duplicated outside it')
       assert.equal(comparison.children.some(target => target.props.class === 'milestone-description'), true)
       assert.equal(comparison.children.some(target => target.props['data-cat-growth-remaining'] === stage.id), true)
       comparison.props.open = true
@@ -962,7 +973,10 @@ test('mounted compact stage counts reset with the parent visit and browsing neve
   const comparisons = () => all(root).filter(target => 'data-cat-growth-comparison' in target.props)
   const assertCounts = expected => {
     assert.deepEqual(comparisons().map(target => text(target.children.find(child => child.type === 'summary'))),
-      expected.map((count, index) => `已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`))
+      expected.map((count, index) => {
+        const { title, unlocked } = growth.catGrowthMilestones(props.state)[index]
+        return `${title} · ${unlocked ? '已体验' : '还可体验'} · 已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`
+      }))
     assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
@@ -1215,10 +1229,52 @@ test('stage overview counts only canonical unlocked milestones and fails closed 
     const milestones = growth.catGrowthMilestones(state)
     assert.equal(milestones.filter(item => item.unlocked).length, expected)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    const overview = html.match(/<p data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
+    const overview = html.match(/<p[^>]* data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
     assert.equal(overview, `本次阶段概览：已体验 ${expected}/${milestones.length} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
     assert.equal(milestones.length, 3)
     assert.equal(JSON.stringify(state), before, 'overview is a read-only projection of the canonical milestones')
+  }
+})
+
+test('live companionship status reflects out-of-order care without counting play routes as separate experiences', async () => {
+  const visit = growth.createCatGrowthVisit()
+  const accept = visit.beginScene()
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root')
+  const render = (state, active = true) => {
+    renderer.render(vue.h(CompiledPanel, { state, active }), root)
+    const status = root.children[0].children.find(child => child.props.role === 'status')
+    assert.equal(status.props['aria-live'], 'polite')
+    assert.equal(status.props['aria-atomic'], 'true')
+    return status.text
+  }
+  try {
+    const initial = '本次陪伴：慢慢认识'
+    assert.equal(render(visit.getState()), initial)
+    accept(completed('feed', 1))
+    assert.equal(render(visit.getState()), `${initial} · 已体验喂食`)
+    accept(completed('yarn', 2))
+    const partial = `${initial} · 已体验一起玩、喂食`
+    assert.equal(render(visit.getState()), partial)
+    accept(completed('wand', 3))
+    visit.recordMemoryWin('memory')
+    const paused = ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。'
+    assert.equal(render(visit.getState(), false), partial + paused)
+    assert.equal((render(visit.getState(), false).match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1)
+    assert.equal(render(visit.getState()), partial)
+    assert.deepEqual(unlocked(visit.getState()), [])
+    accept(completed('cat', 4))
+    const full = visit.getState()
+    const completeStatus = '本次陪伴：安心相伴 · 已体验摸摸麦麦、一起玩、喂食'
+    assert.equal(render(full), completeStatus)
+    assert.equal(render(full, false), completeStatus + paused)
+    assert.equal(render(full), completeStatus)
+    assert.equal(render({ ...full, care: ['cat', 'cat'] }), initial)
+    assert.equal(visit.getState(), full)
+    visit.dispose()
+    assert.equal(render(visit.getState()), initial)
+  } finally {
+    renderer.render(null, root)
   }
 })
 
@@ -1235,8 +1291,21 @@ test('mounted stage overview follows parent snapshots and active guidance withou
     assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
-  const assertOverview = count => assert.equal(text(overview()),
-    `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+  const assertOverview = count => {
+    const heading = all(root).find(target => target.type === 'h4')
+    const experiences = all(root).find(target => target.type === 'ul' && target.props['aria-labelledby'] === heading.props.id)
+    assert.ok(heading.props.id)
+    assert.ok(experiences, 'unique-condition experience list is named by its current heading and count')
+    assert.equal(all(root).filter(target => target.props.id === heading.props.id).length, 1)
+    assert.equal(text(heading), `本次体验 · 已体验 ${growth.catGrowthVisitSummary(props.state).conditions.filter(item => item.completed).length}/3 项`)
+    assert.equal(all(experiences).filter(target => 'data-cat-growth-summary' in target.props).length, 3)
+    assert.equal(text(overview()), `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+    const list = all(root).find(target => target.type === 'ol')
+    assert.equal(list.props['aria-label'], '本次陪伴阶段')
+    assert.ok(overview().props.id)
+    assert.equal(list.props['aria-describedby'], overview().props.id)
+    assert.equal(all(root).filter(target => target.props.id === list.props['aria-describedby']).length, 1)
+  }
   app.mount(root)
   try {
     assertOverview(0)
@@ -1290,7 +1359,7 @@ test('template compiles with semantic milestones, polite status and honest visit
   assert.deepEqual(result.errors, [])
   assert.match(source, /:aria-labelledby="headingId"/)
   assert.match(source, /role="status" aria-live="polite" aria-atomic="true"/)
-  assert.match(source, /<ol>/)
+  assert.match(source, /<ol aria-label="本次陪伴阶段" :aria-describedby="`\$\{headingId\}-stages`">/)
   assert.match(source, /不写入浏览器存储、不上传、不同步/)
   assert.match(source, /刷新或离页后重置/)
   assert.doesNotMatch(source, /defineEmits|localStorage|sessionStorage|fetch\(|telemetry|v-html|setInterval|setTimeout|<button|<progress/)

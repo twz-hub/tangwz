@@ -41,6 +41,12 @@ const comparison = computed(() => previewLayout.value
 const checklist = computed(() => previewLayout.value
   ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
   : null)
+const layoutButtons = computed(() => layoutCatalog.value.map(({ id, label, current, changedCount }) => {
+  const { description } = FURNITURE_LAYOUTS.find(layout => layout.id === id)!
+  const marker = current ? '（当前）' : previewLayout.value === id ? '（预演中）' : ''
+  const impact = current ? '' : changedCount ? ` · 采用后移动 ${changedCount} 件墙饰` : ' · 墙饰位置不变'
+  return { id, label: label + marker, description: description + impact }
+}))
 const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
 const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
 const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
@@ -115,7 +121,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     data-decoration-planner @keydown="guardKeyboard" @keyup="guardKeyboard" @click.stop
     @compositionstart.stop="startComposition" @compositionend.stop="composing = false">
     <h3 :id="`${id}-title`">墙饰摆放预演</h3>
-    <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。</p>
+    <p :id="`${id}-hint`" class="hint">只预演现有的安全墙饰布局；不会移动家具、书架或书本。选择布局仅建立预演，采用仍需另一次可信点击确认。</p>
     <p class="theme" role="status" aria-live="polite">当前装饰主题：{{ themeLabel }}</p>
 
     <details class="current-summary" data-current-decoration-summary>
@@ -164,8 +170,8 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p>已收起 {{ currentSummary.stored }} 件、未解锁 {{ currentSummary.locked }} 件均不受影响；查看目录不会预演或采用布局。</p>
     </details>
 
-    <div class="layouts" role="group" aria-label="预演墙饰布局">
-      <button v-for="option in FURNITURE_LAYOUTS" :key="option.id" type="button"
+    <div class="layouts" role="group" aria-label="预演墙饰布局" :aria-describedby="`${id}-hint`">
+      <button v-for="option in layoutButtons" :key="option.id" type="button"
         :data-decoration-plan-preview="option.id" :disabled="disabled"
         :aria-pressed="previewLayout === option.id" :aria-label="`${option.label}：${option.description}`"
         @click="selectPreview($event, option.id)">
@@ -177,8 +183,8 @@ function guardKeyboard(event: KeyboardEvent): void {
       {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
     <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
-      <h4>采用条件</h4>
-      <ul class="conditions">
+      <h4 :id="`${id}-conditions`">「{{ preview?.layout.label }}」采用条件</h4>
+      <ul class="conditions" :aria-labelledby="`${id}-conditions`">
         <li v-for="condition in checklist.conditions" :key="condition.id">
           <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span>{{ condition.label }}
         </li>
@@ -195,7 +201,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </ul>
     </section>
     <p v-if="preview?.guidance" class="guidance">{{ preview.guidance }}</p>
-    <p v-if="checklist" class="adoption" role="status">
+    <p v-if="checklist" :id="`${id}-adoption`" class="adoption" role="status">
       <template v-if="previewLayout === selectedLayout">这是当前布局，无需重复采用。</template>
       <template v-else-if="checklist.commitId">
         {{ checklist.changedCount ? '条件满足' : '墙饰位置不变，但布局尚未切换' }}；点击下方按钮才会采用此布局。
@@ -203,10 +209,12 @@ function guardKeyboard(event: KeyboardEvent): void {
       <template v-else>当前不满足采用条件；预演不会改变布局。</template>
     </p>
     <div class="preview-actions">
-      <button type="button" class="apply" data-decoration-plan-apply :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
-        @click="applyPreview($event)">采用预演布局</button>
+      <button type="button" class="apply" data-decoration-plan-apply :aria-describedby="preview && checklist ? `${id}-adoption` : undefined" :disabled="disabled || !previewLayout || previewLayout === selectedLayout"
+        @click="applyPreview($event)">
+        {{ !preview ? '请先预演布局' : previewLayout === selectedLayout ? `已是「${preview.layout.label}」，无需切换` : `采用布局「${preview.layout.label}」` }}
+      </button>
       <button v-if="previewLayout" type="button" class="cancel" data-decoration-plan-cancel :disabled="disabled"
-        @click="clearPreview">取消预演</button>
+        @click="clearPreview">取消布局「{{ preview?.layout.label }}」预演</button>
     </div>
 
     <ul class="decorations" aria-label="已有墙饰">
@@ -214,8 +222,8 @@ function guardKeyboard(event: KeyboardEvent): void {
         <span><strong>{{ item.title }}</strong><small>{{ item.unlocked ? item.selected ? '已摆放' : '已解锁' : '未解锁' }}</small></span>
         <small class="placement">{{ item.placementLabel }}</small>
         <button type="button" :data-decoration-plan-toggle="item.id" :disabled="disabled || !item.unlocked"
-          :aria-pressed="item.selected" :aria-label="`${item.title}，${item.unlocked ? item.selected ? '已摆放，点击收起' : '已解锁，点击摆放' : '尚未解锁'}`"
-          @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}</button>
+          :aria-pressed="item.selected" :aria-label="`${item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁'}「${item.title}」，${item.unlocked ? item.selected ? '已摆放' : '已解锁' : '尚未解锁'}`"
+          @click="toggleDecoration($event, item.id)">{{ item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁' }}「{{ item.title }}」</button>
       </li>
     </ul>
     <p v-if="!preview && !plan.items.some(item => item.unlocked)" class="guidance">{{ plan.guidance }}</p>

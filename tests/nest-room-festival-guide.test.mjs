@@ -137,6 +137,96 @@ function preview(component, id) {
   component.result.selectPreview(trustedClick(), id)
 }
 
+test('theme choice group describes preview and separate confirmation across candidates and cleanup', async t => {
+  const c = renderedPanel()
+  t.after(() => c.unmount())
+  const verify = () => {
+    const group = c.all().find(node => node.props['aria-label'] === '选择房间装饰主题')
+    assert.equal(group.props.role, 'group')
+    const id = group.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = c.all().filter(node => node.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(textOf(descriptions[0]), /不代表真实节假日日历/)
+    assert.match(textOf(descriptions[0]), /选择按钮仅建立文字预览，应用仍需另一次可信点击确认/)
+    assert.equal(id, c.find('data-room-festivals').props['aria-describedby'])
+    assert.deepEqual(c.events, [])
+  }
+  verify()
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    c.update({ selected: current.id })
+    for (const candidate of ROOM_FESTIVAL_GUIDE) {
+      c.all().find(node => node.props['data-room-festival'] === candidate.id).props.onClick(trustedClick())
+      await vue.nextTick()
+      verify()
+    }
+  }
+  c.find('data-room-festival-cancel').props.onClick(trustedClick())
+  await vue.nextTick()
+  verify()
+  c.update({ disabled: true })
+  verify()
+  c.update({ disabled: false })
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  verify()
+  c.document.hidden = false
+  c.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  assert.equal(c.find('data-room-festival-apply'), undefined)
+  verify()
+  c.update({ visible: false })
+  assert.equal(c.find('data-room-festivals'), undefined)
+  c.update({ visible: true })
+  verify()
+})
+
+test('theme buttons keep the parent selection distinct from a temporary preview through cleanup and apply', async t => {
+  const c = renderedPanel()
+  t.after(() => c.unmount())
+  const button = id => c.all().find(node => node.props['data-room-festival'] === id)
+  const choose = async id => {
+    button(id).props.onClick(trustedClick())
+    await vue.nextTick()
+  }
+  const verify = (current, preview) => {
+    const cancel = c.find('data-room-festival-cancel')
+    if (preview) assert.equal(textOf(cancel), `取消「${roomFestivalGuide(preview).label}」预览`)
+    else assert.equal(cancel, undefined, 'clearing the preview removes its cancel target')
+    for (const { id, label } of ROOM_FESTIVAL_GUIDE) {
+      const name = label + (id === current ? '（当前）' : id === preview ? '（预览中）' : '')
+      assert.equal(textOf(button(id)).trim(), name)
+      assert.equal(button(id).props['aria-label'], `${name}装饰主题`)
+      assert.equal(button(id).props['aria-pressed'], id === current)
+    }
+  }
+  for (const current of ROOM_FESTIVAL_GUIDE) {
+    c.update({ selected: current.id })
+    verify(current.id)
+    for (const candidate of ROOM_FESTIVAL_GUIDE) {
+      await choose(candidate.id)
+      verify(current.id, candidate.id)
+      assert.equal(textOf(c.find('data-room-festival-apply')),
+        current.id === candidate.id ? '主题未改变' : `应用主题「${roomFestivalGuide(candidate.id).label}」`)
+    }
+  }
+  await choose('spring')
+  const section = c.find('data-room-festivals')
+  section.props.onCompositionstart({ stopPropagation() {} })
+  section.props.onCompositionend({ stopPropagation() {} })
+  await vue.nextTick()
+  verify('winter')
+  assert.deepEqual(c.events, [])
+  await choose('none')
+  c.find('data-room-festival-apply').props.onClick(trustedClick())
+  await vue.nextTick()
+  assert.deepEqual(c.events, ['none'])
+  verify('winter')
+  c.update({ selected: 'none' })
+  verify('none')
+})
+
 test('guide provides fixed authored copy for only the existing motifs', () => {
   assert.deepEqual(ROOM_FESTIVAL_GUIDE.map(option => option.id), ['none', 'spring', 'winter'])
   assert.equal(new Set(ROOM_FESTIVAL_GUIDE.map(option => option.inspiration)).size, 3)
@@ -421,6 +511,7 @@ test('catalog disclosure leaves an existing preview and its explicit confirmatio
     assert.equal(textOf(catalog), before, 'catalog remains based on current spring, not previewed winter')
     assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
     assert.equal(component.find('data-room-festival-apply').props.disabled, false)
+    assert.equal(textOf(component.find('data-room-festival-apply')), '应用主题「冬日」')
     assert.deepEqual(component.events, [], 'disclosure is not the second apply step')
   }
   component.find('data-room-festival-apply').props.onClick(trustedClick())
@@ -466,6 +557,12 @@ test('rendered catalog tracks only parent selection, not previews, and keeps tru
   await vue.nextTick()
   assert.match(textOf(component.find('data-room-festival-catalog')), /当前：春日/)
   assert.match(textOf(component.find('data-room-festival-preview')), /预览：冬日/)
+  const previewStatus = component.find('data-room-festival-preview-status')
+  assert.equal(previewStatus.type, 'strong')
+  assert.equal(previewStatus.props.role, 'status')
+  assert.equal(previewStatus.props['aria-live'], 'polite')
+  assert.equal(previewStatus.props['aria-atomic'], 'true')
+  assert.equal(textOf(previewStatus), '预览：冬日')
   assert.deepEqual(component.events, [])
   component.find('data-room-festival-apply').props.onClick(new TestMouseEvent())
   assert.deepEqual(component.events, [])
@@ -1035,7 +1132,7 @@ test('motif disclosures cannot restore previews invalidated by props, document h
   } finally { component.unmount() }
 })
 
-function assertRenderedApplicationChecklist(component, current, proposed = current, disabled = false) {
+function assertRenderedApplicationChecklist(component, current, proposed = current, disabled = false, composing = false, hidden = false) {
   const model = roomFestivalApplicationChecklist(current, proposed, disabled)
   const details = component.find('data-room-festival-checklist')
   assert.equal(details.type, 'details')
@@ -1046,8 +1143,17 @@ function assertRenderedApplicationChecklist(component, current, proposed = curre
   const currentLabel = roomFestivalGuide(current).label
   const proposedLabel = roomFestivalGuide(proposed).label
   const prerequisites = model.conditions.filter(condition => condition.id !== 'confirm')
+  const confirmation = disabled ? '面板已停用 · 当前无可确认预览'
+    : composing ? '输入法组合中 · 当前无可确认预览'
+      : hidden ? '页面已隐藏 · 当前无可确认预览'
+        : current !== proposed ? '当前预览可确认' : '当前无可确认预览'
   assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
-    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 效果：收起 ${model.removed.length} 类、展示 ${model.shown.length} 类、保持 ${model.unchanged.length} 类 · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${current !== proposed && !disabled ? '当前预览可确认' : '当前无可确认预览'}`)
+    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 效果：收起 ${model.removed.length} 类、展示 ${model.shown.length} 类、保持 ${model.unchanged.length} 类 · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${confirmation}`)
+  const list = details.children.find(value => value.type === 'ul')
+  assert.equal(list.props['aria-label'], `${proposedLabel}主题应用条件`)
+  assert.ok(summary.props.id)
+  assert.equal(list.props['aria-describedby'], summary.props.id)
+  assert.equal(component.all().filter(value => value.props.id === summary.props.id).length, 1)
   const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
   assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
   assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))
@@ -1089,6 +1195,12 @@ test('application disclosure is collapsed and read-only across all nine actual p
       }
       const apply = component.find('data-room-festival-apply')
       assert.equal(apply.props.disabled, current.id === candidate.id)
+      const descriptionId = apply.props['aria-describedby']
+      assert.ok(descriptionId)
+      const descriptions = component.all().filter(node => node.props.id === descriptionId)
+      assert.equal(descriptions.length, 1, 'application links to exactly one current preview summary')
+      assert.equal(descriptions[0], details.children[0])
+      assert.match(textOf(descriptions[0]), new RegExp(`${current.label} → ${candidate.label}`))
       apply.props.onClick(new TestMouseEvent())
       assert.deepEqual(component.events, [])
       apply.props.onClick(trustedClick())
@@ -1158,7 +1270,8 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.equal(component.find('data-room-festival-apply'), undefined)
       if (invalidation === 'visible') assert.equal(component.find('data-room-festival-checklist'), undefined)
       else assertRenderedApplicationChecklist(component, invalidation === 'selected' ? 'none' : 'spring',
-        invalidation === 'selected' ? 'none' : 'spring', invalidation === 'disabled')
+        invalidation === 'selected' ? 'none' : 'spring', invalidation === 'disabled',
+        invalidation === 'IME', invalidation === 'hidden')
       component.update({ selected: 'spring', disabled: false, visible: true })
       component.document.hidden = false
       component.listeners.get('visibilitychange')()
@@ -1191,6 +1304,38 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.deepEqual(component.events, ['winter'])
     } finally { component.unmount() }
   }
+})
+
+test('application summary explains disabled, IME and hidden blockers and never revives a cleared preview', async () => {
+  const component = renderedPanel({ selected: 'spring' })
+  const summary = () => textOf(component.find('data-room-festival-checklist').children[0])
+  const selectWinter = () => component.all().find(value => value.props['data-room-festival'] === 'winter').props.onClick(trustedClick())
+  try {
+    assert.match(summary(), /当前无可确认预览/)
+    component.update({ disabled: true })
+    await vue.nextTick()
+    assert.match(summary(), /面板已停用 · 当前无可确认预览/)
+    component.update({ disabled: false })
+    await vue.nextTick()
+    component.find('data-room-festivals').props.onCompositionstart({ stopPropagation() {} })
+    await vue.nextTick()
+    assert.match(summary(), /输入法组合中 · 当前无可确认预览/)
+    component.find('data-room-festivals').props.onCompositionend({ stopPropagation() {} })
+    await vue.nextTick()
+    selectWinter()
+    await vue.nextTick()
+    assert.match(summary(), /当前预览可确认/)
+    component.document.hidden = true
+    component.listeners.get('visibilitychange')()
+    await vue.nextTick()
+    assert.match(summary(), /页面已隐藏 · 当前无可确认预览/)
+    component.document.hidden = false
+    component.listeners.get('visibilitychange')()
+    await vue.nextTick()
+    assert.match(summary(), /当前无可确认预览/)
+    assert.doesNotMatch(summary(), /当前预览可确认/)
+    assert.deepEqual(component.events, [])
+  } finally { component.unmount() }
 })
 
 test('festival fifteen summary exposes canonical effect-category counts without replacing confirmation', async () => {
@@ -1262,6 +1407,7 @@ test('festival fourteen summary clears confirmability on cancel or Escape and re
       else component.find('data-room-festivals').props.onKeydown(key('Escape'))
       await vue.nextTick()
       assert.match(summary(), /前置条件满足 1\/2.*当前无可确认预览/)
+      assert.equal(component.find('data-room-festival-cancel'), undefined)
       staleApply(trustedClick())
       assert.deepEqual(component.events, [])
       choose()
