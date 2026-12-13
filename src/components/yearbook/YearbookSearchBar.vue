@@ -437,6 +437,9 @@ const activeFilterPills = computed(() => {
 
 <template>
   <section class="yb-search-bar glass" aria-label="年鉴高级搜索与排序">
+    <div v-if="totalCount > 0" class="yb-sb-meta" aria-label="年鉴搜索命中概览">
+      <span>命中 {{ matchedCount }}/{{ totalCount }} · {{ searchSummary.hitRate }}% · {{ searchSummary.sortLabel }}</span>
+    </div>
     <div class="yb-sb-main">
       <div class="yb-sb-input-wrap">
         <svg class="yb-sb-icon" viewBox="0 0 24 24" aria-hidden="true">

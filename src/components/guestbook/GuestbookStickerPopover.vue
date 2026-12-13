@@ -331,6 +331,14 @@ function pickRandomSticker(): void {
         >
           清空
         </button>
+        <button
+          type="button"
+          class="gb-sp-tab"
+          aria-label="随机手气表情"
+          @click="emit('select-sticker', GUESTBOOK_STICKERS_V2[Math.floor(Math.random() * GUESTBOOK_STICKERS_V2.length)]!.token)"
+        >
+          🎲 手气表情
+        </button>
         <div class="gb-sp-burst" role="group" aria-label="连发倍数">
           <button
             v-for="count in ([1, 2, 3] as const)"

@@ -299,6 +299,15 @@ onBeforeUnmount(() => {
           重置筛选
         </button>
 
+        <!-- 足迹完成率徽章 -->
+        <span
+          v-if="hasFilteredData"
+          class="tfs-pill"
+          aria-label="筛选行程完成率"
+        >
+          已完成 {{ stats.completedTrips }}/{{ stats.totalTrips }} · {{ completionRate }}%
+        </span>
+
         <!-- 复制报告按钮 -->
         <button
           type="button"

@@ -324,6 +324,17 @@ async function copyBoardJson(): Promise<void> {
         <span class="cp-score glass-chip">
           协作打卡 <strong>{{ velocity.checkinCount }}</strong>
         </span>
+        <span class="cp-score glass-chip">
+          共 <strong>{{ props.todos.length }}</strong> 项
+        </span>
+        <button
+          v-if="selectedIds.length > 0"
+          type="button"
+          class="cp-btn glass-chip"
+          @click="selectedIds = []"
+        >
+          取消已选 ({{ selectedIds.length }})
+        </button>
         <button
           v-if="velocity.blockedCount > 0"
           type="button"

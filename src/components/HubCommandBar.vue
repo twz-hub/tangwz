@@ -469,6 +469,18 @@ function onSearchKeydown(event: KeyboardEvent): void {
       <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
         {{ queryDescription }}
       </span>
+      <span v-if="searchQuery.trim()" class="hub-search-kbd" aria-label="命令栏匹配结果数">
+        {{ filteredEntries.length }} 条
+      </span>
+      <button
+        v-if="searchQuery.trim()"
+        type="button"
+        class="hub-search-kbd"
+        aria-label="清空命令栏"
+        @click="searchQuery = ''; searchInputRef?.focus()"
+      >
+        清空
+      </button>
       <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
         {{ postEntries.length }} 篇已索引
       </span>
@@ -651,6 +663,18 @@ function onSearchKeydown(event: KeyboardEvent): void {
       <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
         {{ queryDescription }}
       </span>
+      <span v-if="searchQuery.trim()" class="hub-search-kbd" aria-label="命令栏匹配结果数">
+        {{ filteredEntries.length }} 条
+      </span>
+      <button
+        v-if="searchQuery.trim()"
+        type="button"
+        class="hub-search-kbd"
+        aria-label="清空命令栏"
+        @click="searchQuery = ''; searchInputRef?.focus()"
+      >
+        清空
+      </button>
       <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
         {{ postEntries.length }} 篇已索引
       </span>
