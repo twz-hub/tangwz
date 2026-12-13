@@ -340,6 +340,40 @@ test('explicit OPML export uses same-site selected feed and releases its object 
   assert.equal(h.calls.revoked.length, 2)
 })
 
+for (const exportFails of [false, true]) {
+  test(`OPML export ${exportFails ? 'failure' : 'request'} stays visible alongside a pending and completed copy`, async t => {
+    const pending = deferred()
+    const options = { open: true, clipboard: pending, blobThrows: exportFails }
+    const h = mount(t, options)
+    try {
+      h.invoke(h.button('复制订阅地址'))
+      await vue.nextTick()
+      await h.fire(h.button('导出所选订阅 OPML'))
+      const outcome = exportFails ? /无法导出 OPML/ : /已请求浏览器下载 OPML 文件/
+      assert.match(h.status(), outcome)
+      assert.match(h.status(), /正在复制地址/)
+      pending.resolve()
+      await h.settle()
+      assert.match(h.status(), /地址已复制/)
+      assert.match(h.status(), outcome, 'clipboard completion must not erase export feedback')
+      if (exportFails) {
+        options.blobThrows = false
+        await h.fire(h.button('重试导出 OPML'))
+        assert.doesNotMatch(h.status(), /无法导出 OPML/)
+        assert.match(h.status(), /已请求浏览器下载 OPML 文件/)
+        assert.match(h.status(), /地址已复制/)
+      }
+      assert.equal(h.calls.downloads.length, 1)
+      assert.equal(h.calls.copies.length, 1)
+      await h.choose('atom')
+      assert.doesNotMatch(h.status(), /地址已复制|已请求浏览器下载/)
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 test('close and unmount cancel queued downloads, late clipboard effects and stale field focus', async t => {
   panelClipboardBusy = false
   for (const action of ['close', 'prop', 'unmount']) {

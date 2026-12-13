@@ -45,6 +45,18 @@ test('rejects malformed entries, invalid timestamps, and unsupported authors saf
   assert.deepEqual(Array.from(buildHomeActivityWall(null, undefined)), [])
 })
 
+test('control whitespace separates excerpt words instead of inventing joined search tokens', () => {
+  const items = buildHomeActivityWall([post('lines', 1, { title: 'First\nSecond', summary: 'hello\tworld' })], [moment(1, 2, { content: 'morning\r\nwalk' })])
+  const p = items.find(item => item.kind === 'post')
+  assert.equal(p.title, 'First Second')
+  assert.equal(p.text, 'hello world')
+  assert.equal(items.find(item => item.kind === 'moment').text, 'morning walk')
+  const find = query => filterHomeActivityWall(items, { kind: 'all', author: 'all', query })
+  assert.equal(find('helloworld').length, 0)
+  assert.equal(find('hello world').length, 1)
+  assert.equal(find('morning walk').length, 1)
+})
+
 test('retains a published post with an empty summary and displays a truthful fallback', () => {
   const items = buildHomeActivityWall([post('empty-summary', 60, { summary: '' })], [])
   assert.equal(items.length, 1)

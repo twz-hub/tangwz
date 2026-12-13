@@ -92,10 +92,11 @@ export function saveBlogOfflineArticle(storage: StoragePort, origin: string, art
   const { data } = read(storage, origin, now)
   const entries = data.entries.filter(e => e.expiresAt > now && e.article.slug !== article.slug)
   entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL })
-  const raw = JSON.stringify({ version: 1, origin, entries })
+  const next: Envelope = { version: 1, origin, entries }
+  const raw = JSON.stringify(next)
   if (entries.length > BLOG_OFFLINE_STORAGE_COUNT || raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
   try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
-  return listBlogOfflineArticles(storage, origin, now)
+  return inventory(next, raw.length * 2, now)
 }
 /** Storage is untrusted: do not persist or execute stored HTML. Rebuild from a validated
  * text snapshot with today's fixed CSP, escaped metadata, disabled HTML, links and images. */

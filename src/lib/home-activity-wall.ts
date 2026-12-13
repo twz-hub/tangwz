@@ -44,7 +44,7 @@ function isTimestamp(value: unknown): value is number {
 
 function cleanText(value: unknown, limit: number): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  const trimmed = value.replace(/[\t-\r]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim()
   if (!trimmed) return null
   const chars: string[] = []
   for (const char of trimmed) {

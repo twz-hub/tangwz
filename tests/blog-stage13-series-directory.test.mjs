@@ -79,6 +79,17 @@ test('empty current titles fall back to the slug without inventing a route', t =
   assert.equal(h.all('a').some(link => link.props.to?.params?.slug === 'current-slug'), false)
 })
 
+test('blank current and loaded series titles fall back to exact slugs in every directory position', t => {
+  const h = mount(t, { title: ' \t　', slug: 'current-slug', posts: [
+    { slug: 'blank-older', title: '\n　', tags: '系列:alpha', created_at: 1000 },
+  ] })
+  const current = h.all('span').find(item => item.props.class === 'series-current')
+  assert.match(h.text(current), /current-slug.*正在阅读/)
+  const older = h.all('a').filter(link => link.props.to?.params?.slug === 'blank-older')
+  assert.equal(older.length, 2, 'adjacent link and list link keep exact destinations')
+  for (const link of older) assert.match(h.text(link), /blank-older/)
+})
+
 test('series picker distinguishes otherwise identical names that use different colon spellings', t => {
   const h = mount(t, { tags: '系列:alpha, 系列：alpha', posts: [] })
   const options = h.all('option').map(h.text)

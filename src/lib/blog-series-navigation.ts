@@ -38,7 +38,7 @@ function validSlug(value: unknown): value is string {
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TITLE_LENGTH)
+  return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TITLE_LENGTH).trim()
 }
 
 function safeTimestamp(value: unknown): number | null {

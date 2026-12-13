@@ -16,6 +16,7 @@ const id = useId()
 const visible = ref(false)
 const format = ref<BlogSubscriptionFormat>('rss')
 const notice = ref('')
+const exportNotice = ref('')
 const preferenceNotice = ref('')
 const savedFormat = ref<BlogSubscriptionFormat | null>(null)
 const copying = ref(false)
@@ -54,6 +55,7 @@ function reset(): void {
   visible.value = false
   pageUrl.value = ''
   notice.value = ''
+  exportNotice.value = ''
   preferenceNotice.value = ''
   savedFormat.value = null
   copying.value = false
@@ -109,6 +111,7 @@ function chooseFormat(event: Event): void {
   if (value !== 'rss' && value !== 'atom') return
   format.value = value
   notice.value = ''
+  exportNotice.value = ''
   preferenceNotice.value = value === savedFormat.value
     ? `当前选择与本机保存的 ${value === 'rss' ? 'RSS' : 'Atom'} 格式一致。`
     : `当前选择为 ${value === 'rss' ? 'RSS' : 'Atom'}，只用于本次打开；点击“在本浏览器记住选择”才会保存。`
@@ -209,7 +212,7 @@ async function exportOpml(): Promise<void> {
   if (!current(epoch) || !feed.value || exporting.value) return
   exporting.value = true
   exportFailed.value = false
-  notice.value = ''
+  exportNotice.value = ''
   releaseDownload()
   let anchor: HTMLAnchorElement | undefined
   try {
@@ -226,13 +229,13 @@ async function exportOpml(): Promise<void> {
     document.body.appendChild(anchor)
     anchor.click()
     if (!current(epoch)) return
-    notice.value = '已请求浏览器下载 OPML 文件，请自行导入阅读器；这不代表订阅已添加。'
+    exportNotice.value = '已请求浏览器下载 OPML 文件，请自行导入阅读器；这不代表订阅已添加。'
     revokeTimer = setTimeout(releaseDownload, 1000)
   } catch {
     if (current(epoch)) {
       releaseDownload()
       exportFailed.value = true
-      notice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。也可展开 OPML 文本，手动保存后导入。'
+      exportNotice.value = '无法导出 OPML，请重试或手动复制地址到阅读器。也可展开 OPML 文本，手动保存后导入。'
     }
   } finally {
     anchor?.remove()
@@ -284,6 +287,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
+    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
     <div v-if="copyFailed || (copyOpmlFailed && opmlOpen) || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
       <button v-if="copyOpmlFailed && opmlOpen" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
