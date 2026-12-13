@@ -170,7 +170,7 @@ async function win(c, seed = 1) {
 
 test('sequence routine is immutable, explicitly submitted, and bounded to twenty attempts', () => {
   let round = games.createSequenceRound()
-  assert.deepEqual(round, { order: [], attempts: 0, phase: 'playing' })
+  assert.deepEqual(round, { level: 0, order: [], attempts: 0, phase: 'playing' })
   const first = games.chooseSequenceStep(round, 'wake')
   assert.deepEqual(round.order, [])
   assert.deepEqual(first.order, ['wake'])
@@ -231,6 +231,201 @@ test('actual Vue mount keeps sequence separate, emits one bounded completion and
   assert.deepEqual(c.events, [['completed', 'sequence', 1], ['completed', 'sequence', 1]])
   assert.equal(c.events.some(event => event[1] === 'memory'), false)
   c.unmount()
+})
+
+function control(c, name) { return c.find(value => value.props[`data-sequence-${name}`] !== undefined) }
+async function order(c, steps) {
+  for (const id of steps) await c.click(c.sequenceSteps().find(value => value.props['data-sequence-step'] === id))
+}
+async function solve(c, level = 0) {
+  await order(c, games.SEQUENCE_LEVELS[level].target)
+  await c.click(control(c, 'submit'))
+}
+
+function permutations(items) {
+  return items.length ? items.flatMap((item, index) => permutations(items.filter((_, i) => i !== index)).map(rest => [item, ...rest])) : [[]]
+}
+
+test('each authored level accepts exactly one distinct four-step permutation and explicit next never skips or wraps', () => {
+  const targets = new Set()
+  assert.equal(games.SEQUENCE_LEVELS.length, 3)
+  assert.ok(Object.isFrozen(games.SEQUENCE_LEVELS))
+  for (const [level, challenge] of games.SEQUENCE_LEVELS.entries()) {
+    assert.ok(challenge.name && challenge.hint)
+    assert.ok(Object.isFrozen(challenge) && Object.isFrozen(challenge.target))
+    targets.add(challenge.target.join(','))
+    for (const steps of permutations(games.SEQUENCE_STEPS.map(step => step.id))) {
+      let round = games.createSequenceRound(level)
+      assert.equal(games.nextSequenceLevel(round), round)
+      assert.equal(games.checkSequenceOrder(round), round)
+      for (const step of steps) round = games.chooseSequenceStep(round, step)
+      assert.equal(round.phase, 'playing', 'filling the row cannot auto-submit')
+      const checked = games.checkSequenceOrder(round)
+      assert.equal(checked.phase, steps.join(',') === challenge.target.join(',') ? 'won' : 'incorrect')
+      assert.equal(checked.attempts, 1)
+      assert.equal(checked.level, level)
+      if (checked.phase === 'won' && level < 2) {
+        const next = games.nextSequenceLevel(checked)
+        assert.equal(next.level, level + 1)
+        assert.equal(next.phase, 'playing')
+        assert.deepEqual(next.order, [])
+        assert.equal(next.attempts, 0)
+        assert.equal(games.nextSequenceLevel(next), next)
+      } else assert.equal(games.nextSequenceLevel(checked), checked)
+    }
+  }
+  assert.equal(targets.size, 3)
+  assert.deepEqual(games.SEQUENCE_LEVELS[0].target, games.SEQUENCE_STEPS.map(step => step.id))
+  for (const level of [-1, 3, .5, NaN, Infinity, '0', null]) assert.throws(() => games.createSequenceRound(level), RangeError)
+})
+
+test('actual Vue plays all three levels with visible hints, explicit next and submit, and no final auto-replay', async () => {
+  const c = component()
+  await c.selectGame('sequence')
+  assert.equal(control(c, 'next'), undefined)
+  await c.start()
+  for (let level = 0; level < 3; level++) {
+    const hint = c.find(value => value.props['data-sequence-level'] !== undefined)
+    assert.equal(hint.props.id, c.find(value => value.props.class === 'sequence-board').props['aria-describedby'].split(' ')[1])
+    assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`))
+    assert.ok(c.text().includes(games.SEQUENCE_LEVELS[level].hint))
+    assert.match(c.text(), /已排好 0 \/ 4/)
+    assert.equal(control(c, 'next'), undefined)
+    await order(c, games.SEQUENCE_LEVELS[level].target)
+    assert.equal(c.events.length, level, 'four choices alone never complete a level')
+    await c.click(control(c, 'submit'))
+    assert.deepEqual(c.events, Array.from({ length: level + 1 }, () => ['completed', 'sequence', 1]))
+    assert.match(c.text(), /顺序正确/)
+    assert.match(c.text(), /已排好 4 \/ 4/)
+    await vue.nextTick()
+    assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`), 'win must wait at the current level')
+    await c.click(control(c, 'submit'))
+    assert.equal(c.events.length, level + 1)
+    if (level < 2) {
+      const staleNext = control(c, 'next').props.onClick
+      const staleStart = c.find(value => value.props['data-game-start'] !== undefined).props.onClick
+      const staleStep = c.sequenceSteps()[0].props.onClick
+      const staleSubmit = control(c, 'submit').props.onClick
+      await c.click(control(c, 'next'))
+      await c.click(c.sequenceSteps()[0])
+      for (const callback of [staleNext, staleStart, staleStep, staleSubmit]) callback({})
+      await vue.nextTick()
+      assert.match(c.text(), /已排好 1 \/ 4/, 'old callbacks must not restart or fill the new level')
+      await c.start()
+    }
+  }
+  assert.match(c.text(), /本次三关已完成/)
+  assert.equal(control(c, 'next'), undefined)
+  await c.start()
+  assert.match(c.text(), /第 3 \/ 3 关/)
+  assert.match(c.text(), /已排好 0 \/ 4/)
+  assert.equal(c.events.length, 3)
+  await c.selectGame('memory')
+  assert.equal(c.sequenceSteps().length, 0)
+  await c.start()
+  assert.equal(c.cards().length, 8)
+  await win(c)
+  assert.deepEqual(c.events.at(-1), ['completed', 'memory', 4])
+  await c.selectGame('sequence')
+  assert.equal(c.sequenceSteps().length, 0)
+  await c.start()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  c.unmount()
+})
+
+test('actual Vue later-level retry and exhaustion preserve level, attempts and manual controls', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  await c.click(control(c, 'next'))
+  await c.click(c.sequenceSteps()[0])
+  await c.click(control(c, 'undo'))
+  assert.match(c.text(), /已排好 0 \/ 4/)
+  let staleStep, staleSubmit
+  for (let attempt = 1; attempt <= games.SEQUENCE_MAX_ATTEMPTS; attempt++) {
+    await order(c, games.SEQUENCE_LEVELS[0].target)
+    if (attempt === 1) {
+      staleStep = c.sequenceSteps()[0].props.onClick
+      staleSubmit = control(c, 'submit').props.onClick
+    }
+    await c.click(control(c, 'submit'))
+    assert.match(c.text(), /第 2 \/ 3 关/)
+    assert.match(c.text(), new RegExp(`尝试 ${attempt} 次`))
+    assert.equal(control(c, 'next'), undefined)
+    assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+    if (attempt < games.SEQUENCE_MAX_ATTEMPTS) {
+      const staleRetry = control(c, 'retry').props.onClick
+      await c.click(control(c, 'retry'))
+      await c.click(c.sequenceSteps()[0])
+      staleStep({}); staleSubmit({}); staleRetry({})
+      await vue.nextTick()
+      assert.match(c.text(), /已排好 1 \/ 4/)
+      await c.click(control(c, 'undo'))
+    }
+  }
+  assert.match(c.text(), /本轮已达到最多/)
+  assert.equal(control(c, 'retry'), undefined)
+  await c.click(control(c, 'submit'))
+  assert.equal(c.events.length, 1)
+  await c.start()
+  assert.match(c.text(), /第 2 \/ 3 关/)
+  assert.match(c.text(), /尝试 0 次/)
+  await solve(c, 1)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1], ['completed', 'sequence', 1]])
+  c.unmount()
+})
+
+test('actual Vue next-level action respects IME and current visibility before any close notification', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  const next = control(c, 'next').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  next({})
+  await vue.nextTick()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  assert.equal(control(c, 'next').props.disabled, true)
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  next({})
+  await vue.nextTick()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+  c.listeners.get('visibilitychange')()
+  c.unmount()
+})
+
+test('actual Vue progression clears on hide, unavailable, close, unmount and game change; detached next cannot restore it', async t => {
+  for (const mode of ['hide', 'unavailable', 'close', 'unmount', 'game']) {
+    await t.test(mode, async () => {
+      const c = component()
+      await c.selectGame('sequence'); await c.start(); await solve(c)
+      await c.click(control(c, 'next')); await solve(c, 1)
+      const next = control(c, 'next').props.onClick
+      const start = c.find(value => value.props['data-game-start'] !== undefined).props.onClick
+      const submit = control(c, 'submit').props.onClick
+      if (mode === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      if (mode === 'unavailable') { c.render(false); c.render(true) }
+      if (mode === 'close') c.dialog().close()
+      if (mode === 'unmount') c.unmount()
+      if (mode === 'game') await c.selectGame('memory')
+      next({}); start({}); submit({})
+      await vue.nextTick()
+      assert.equal(c.sequenceSteps().length, 0)
+      assert.equal(c.cards().length, 0)
+      assert.equal(c.events.filter(event => event[0] === 'completed').length, 2)
+      if (mode === 'game') {
+        await c.selectGame('sequence'); await c.start()
+        assert.match(c.text(), /第 1 \/ 3 关/)
+      }
+      c.unmount()
+      const fresh = component()
+      await fresh.selectGame('sequence')
+      assert.equal(fresh.sequenceSteps().length, 0)
+      await fresh.start()
+      assert.match(fresh.text(), /第 1 \/ 3 关/)
+      assert.deepEqual(fresh.events, [])
+      fresh.unmount()
+    })
+  }
 })
 
 test('actual Vue sequence close and hidden lifecycle clear the round without completion', async () => {

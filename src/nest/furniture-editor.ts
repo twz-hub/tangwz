@@ -16,7 +16,7 @@ export interface FurniturePlacement {
 export const FURNITURE_LAYOUTS = Object.freeze([
   Object.freeze({ id: 'original', label: '原来位置', description: '三件墙饰保持原来的间距' }),
   Object.freeze({ id: 'airy', label: '舒展错落', description: '花枝与搁板分列两侧，织旗居中稍低，留出舒展的凹谷轮廓' }),
-  Object.freeze({ id: 'compact', label: '紧凑相伴', description: '枝叶与织旗低位相望，小搁板在中央抬高，构成紧凑的三角层次' }),
+  Object.freeze({ id: 'compact', label: '紧凑相伴', description: '织旗低起、搁板居中、花枝高收，沿左墙排成紧凑上行的阶梯' }),
 ] as const)
 
 function placement(id: RoomGrowthDecorationId, y: number, z: number): FurniturePlacement {
@@ -38,11 +38,11 @@ const LAYOUT_PLACEMENTS: Readonly<Record<FurnitureLayoutId, readonly FurniturePl
     placement('keepsake-shelf', 2.52, 0.1),
     placement('woven-banner', 2.4, -0.87),
   ]),
-  // A distinct composition, not a tighter copy: lower the side keepsakes around
-  // a high center shelf for a compact triangle. Original remains the reset option.
+  // Ascending steps contrast with airy's valley. All three silhouettes fit the
+  // same safe upper-wall strip; original remains the exact reset option.
   compact: Object.freeze([
-    placement('wall-sprig', 2.4, -0.15),
-    placement('keepsake-shelf', 2.59, -0.85),
+    placement('wall-sprig', 2.5, -0.15),
+    placement('keepsake-shelf', 2.45, -0.85),
     placement('woven-banner', 2.4, -1.55),
   ]),
 })

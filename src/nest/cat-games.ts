@@ -66,8 +66,14 @@ export const SEQUENCE_STEPS: ReadonlyArray<Readonly<{ id: SequenceStepId; label:
   Object.freeze({ id: 'wash', label: '洗脸' }),
   Object.freeze({ id: 'rest', label: '趴下休息' }),
 ])
+export const SEQUENCE_LEVELS: ReadonlyArray<Readonly<{ name: string; hint: string; target: readonly SequenceStepId[] }>> = Object.freeze([
+  { name: '晨起日常', hint: '醒来后伸懒腰，再洗脸，最后趴下休息。', target: ['wake', 'stretch', 'wash', 'rest'] },
+  { name: '先洗脸', hint: '醒来后先洗脸，再伸懒腰，最后趴下休息。', target: ['wake', 'wash', 'stretch', 'rest'] },
+  { name: '午后醒来', hint: '先趴下休息，醒来后伸懒腰，最后洗脸。', target: ['rest', 'wake', 'stretch', 'wash'] },
+].map(level => Object.freeze({ ...level, target: Object.freeze(level.target as SequenceStepId[]) })))
 export const SEQUENCE_MAX_ATTEMPTS = 20
 export interface SequenceRound {
+  readonly level: number
   readonly order: readonly SequenceStepId[]
   readonly attempts: number
   readonly phase: 'playing' | 'incorrect' | 'won' | 'exhausted'
@@ -75,8 +81,9 @@ export interface SequenceRound {
 function sequenceSnapshot(round: SequenceRound): SequenceRound {
   return Object.freeze({ ...round, order: Object.freeze([...round.order]) })
 }
-export function createSequenceRound(): SequenceRound {
-  return sequenceSnapshot({ order: [], attempts: 0, phase: 'playing' })
+export function createSequenceRound(level = 0): SequenceRound {
+  if (!Number.isInteger(level) || !SEQUENCE_LEVELS[level]) throw new RangeError('Invalid sequence level')
+  return sequenceSnapshot({ level, order: [], attempts: 0, phase: 'playing' })
 }
 /** Pick each routine step once, in the order the player chooses. No implicit checking. */
 export function chooseSequenceStep(round: SequenceRound, step: SequenceStepId): SequenceRound {
@@ -90,8 +97,12 @@ export function undoSequenceStep(round: SequenceRound): SequenceRound {
 export function checkSequenceOrder(round: SequenceRound): SequenceRound {
   if (round.phase !== 'playing' || round.order.length !== SEQUENCE_STEPS.length) return round
   const attempts = Math.min(SEQUENCE_MAX_ATTEMPTS, round.attempts + 1)
-  const correct = SEQUENCE_STEPS.every((step, index) => round.order[index] === step.id)
+  const correct = SEQUENCE_LEVELS[round.level]!.target.every((step, index) => round.order[index] === step)
   return sequenceSnapshot({ ...round, attempts, phase: correct ? 'won' : attempts === SEQUENCE_MAX_ATTEMPTS ? 'exhausted' : 'incorrect' })
+}
+/** Call only after an explicit next-level action; a win alone never starts another round. */
+export function nextSequenceLevel(round: SequenceRound): SequenceRound {
+  return round.phase === 'won' && round.level + 1 < SEQUENCE_LEVELS.length ? createSequenceRound(round.level + 1) : round
 }
 /** A wrong answer remains visible until the player explicitly chooses to try again. */
 export function retrySequenceRound(round: SequenceRound): SequenceRound {

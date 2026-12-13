@@ -31,17 +31,17 @@ test('editor has exactly three fixed allowlisted layouts for the existing three 
   assert.throws(() => { editor.FURNITURE_LAYOUTS[0].id = 'evil' }, TypeError)
 })
 
-test('compact raises the center shelf above low side keepsakes and original remains the exact reset option', () => {
+test('compact ascends from banner through shelf to sprig and original remains the exact reset option', () => {
   assert.deepEqual(editor.sampleFurnitureLayout('original').map(pose => pose.position), [
     [-3.945, 2.48, -1.72], [-3.945, 2.48, -0.87], [-3.945, 2.48, 0.03],
   ])
   assert.deepEqual(editor.sampleFurnitureLayout('compact').map(pose => pose.position), [
-    [-3.945, 2.4, -0.15], [-3.945, 2.59, -0.85], [-3.945, 2.4, -1.55],
+    [-3.945, 2.5, -0.15], [-3.945, 2.45, -0.85], [-3.945, 2.4, -1.55],
   ])
   const [sprig, shelf, banner] = editor.sampleFurnitureLayout('compact')
   assert.ok(banner.position[2] < shelf.position[2] && shelf.position[2] < sprig.position[2], 'side keepsakes trade places, not just shrink gaps')
-  assert.ok(shelf.position[1] > Math.max(sprig.position[1], banner.position[1]) + .18, 'shelf forms the high center of the triangle')
-  assert.match(editor.FURNITURE_LAYOUTS.find(layout => layout.id === 'compact').description, /中央抬高.*三角层次/)
+  assert.ok(banner.position[1] < shelf.position[1] && shelf.position[1] < sprig.position[1], 'successive wall ornaments climb in height')
+  assert.match(editor.FURNITURE_LAYOUTS.find(layout => layout.id === 'compact').description, /搁板居中.*上行的阶梯/)
 })
 
 test('airy forms a valley of three distinct silhouettes instead of shrinking the original row', () => {
@@ -64,7 +64,7 @@ test('airy forms a valley of three distinct silhouettes instead of shrinking the
   } finally { resources.dispose() }
 })
 
-test('compact triangle keeps all actual shapes separate while reversing the open valley hierarchy', () => {
+test('compact rising steps keep actual shapes separate and tighter than the open valley', () => {
   const decor = createRoomGrowthDecor(), resources = new TrackedResources()
   resources.track(decor.group)
   try {
@@ -73,8 +73,8 @@ test('compact triangle keeps all actual shapes separate while reversing the open
     const boxes = ids.map(id => new THREE.Box3().setFromObject(decor.items[id]))
     const centers = boxes.map(box => box.getCenter(new THREE.Vector3()))
     assert.ok(centers[2].z < centers[1].z && centers[1].z < centers[0].z)
-    assert.ok(centers[1].y > Math.max(centers[0].y, centers[2].y) + 0.1,
-      'the actual shelf silhouette sits above both side keepsakes')
+    assert.ok(centers[2].y < centers[1].y && centers[1].y < centers[0].y,
+      'actual wall silhouettes climb from banner through shelf to sprig')
     for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
       const gap = Math.max(boxes[b].min.z - boxes[a].max.z, boxes[a].min.z - boxes[b].max.z)
       assert.ok(gap > 0.2, 'compact still leaves clear separation between real shapes')
@@ -222,6 +222,19 @@ function component(selected = 'original', disabled = false) {
   return { state: result, events, props }
 }
 
+test('preset sketches use exact canonical coordinates and have no independent placement state', () => {
+  const { state, events } = component()
+  assert.deepEqual(state.sketches.map(item => item.id), layouts)
+  for (const sketch of state.sketches) {
+    assert.equal(sketch.placements, editor.sampleFurnitureLayout(sketch.id))
+    for (const pose of sketch.placements) {
+      const [, y, z] = pose.position
+      assert.equal(state.sketchPoint(pose.position), `translate(${18 + (z + 2.1) / 2.6 * 112} ${43 - (y - 2.1) / .7 * 28})`)
+    }
+  }
+  assert.deepEqual(events, [])
+})
+
 function key(overrides = {}) {
   return { key: 'Enter', keyCode: 13, isComposing: false, repeat: false, stopped: false, prevented: false,
     stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...overrides }
@@ -276,6 +289,10 @@ test('template compiles with honest visit-only copy, native ARIA controls, 44px 
   assert.match(source, /只调整已解锁并摆放的三件墙饰/)
   assert.match(source, /刷新或离页后恢复原位/)
   assert.match(source, /aria-pressed/)
+  assert.match(source, /class="preset-sketch"/)
+  assert.match(source, /sampleFurnitureLayout\(option\.id\)/)
+  assert.match(source, /data-preset-item/)
+  assert.match(source, /收起项保持收起/)
   assert.match(source, /role="group"/)
   assert.match(source, /@keydown="guardKeyboard"/)
   assert.match(source, /@keyup="guardKeyboard"/)

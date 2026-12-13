@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
+import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 
 // Caller owns modal mutual exclusion, room pause/resume and unmounting after close.
 const props = withDefaults(defineProps<{ available?: boolean }>(), { available: true })
@@ -20,7 +20,7 @@ const status = computed(() => {
     const game = sequence.value
     if (!game) return '准备好后点击“开始排序”。没有倒计时，可以慢慢想。'
     const progress = `已排好 ${game.order.length} / ${SEQUENCE_STEPS.length} 步，尝试 ${game.attempts} 次。`
-    if (game.phase === 'won') return `顺序正确！麦麦完成了这套日常动作。${progress}`
+    if (game.phase === 'won') return `顺序正确！${game.level + 1 === SEQUENCE_LEVELS.length ? '本次三关已完成。' : '点击“开始下一关”继续。'}${progress}`
     if (game.phase === 'exhausted') return `本轮已达到最多 ${SEQUENCE_MAX_ATTEMPTS} 次尝试，请重新开始。${progress}`
     if (game.phase === 'incorrect') return `顺序还不对，记住这次排列后点击“重新排序”。${progress}`
     return `${game.order.length ? '继续选择下一步，或撤回最后一步。' : '请按麦麦的日常动作顺序排列。'}${progress}`
@@ -54,10 +54,11 @@ function selectGame(next: CatGameId): void {
   gameId.value = next
   invalidateRound()
 }
-function start(): void {
-  if (!usable()) return
+function start(expectedGeneration = roundGeneration.value): void {
+  if (!usable() || expectedGeneration !== roundGeneration.value) return
+  const level = sequence.value?.level ?? 0
   invalidateRound()
-  if (gameId.value === 'sequence') sequence.value = createSequenceRound()
+  if (gameId.value === 'sequence') sequence.value = createSequenceRound(level)
   else {
     round.value = createMemoryRound(seed)
     seed = (seed + 1) >>> 0
@@ -94,8 +95,20 @@ function undoSequence(expectedGeneration = roundGeneration.value): void {
   if (usable() && gameId.value === 'sequence' && expectedGeneration === roundGeneration.value && sequence.value) sequence.value = undoSequenceStep(sequence.value)
 }
 function retrySequence(expectedGeneration = roundGeneration.value): void {
-  if (usable() && gameId.value === 'sequence' && expectedGeneration === roundGeneration.value && sequence.value) sequence.value = retrySequenceRound(sequence.value)
+  if (!usable() || gameId.value !== 'sequence' || expectedGeneration !== roundGeneration.value || !sequence.value) return
+  const next = retrySequenceRound(sequence.value)
+  if (next !== sequence.value) roundGeneration.value += 1
+  sequence.value = next
 }
+function nextLevel(generation: number): void {
+  if (!usable() || gameId.value !== 'sequence' || generation !== roundGeneration.value || !sequence.value) return
+  const next = nextSequenceLevel(sequence.value)
+  if (next === sequence.value) return
+  invalidateRound()
+  sequence.value = next
+}
+function startClick(generation: number): () => void { return () => start(generation) }
+function nextLevelClick(generation: number): () => void { return () => nextLevel(generation) }
 function memoryClick(index: number, generation: number): () => void { return () => flip(index, generation) }
 function sequenceStepClick(step: SequenceStepId, generation: number): () => void { return () => chooseSequence(step, generation) }
 function sequenceSubmitClick(generation: number): () => void { return () => submitSequence(generation) }
@@ -186,13 +199,13 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : '按麦麦的日常动作排列四个步骤，再提交检查。没有计时，提交错误后可重新排序。可用 Tab 选择按钮、Enter 或空格操作。' }}</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : '三关排序：按每关提示排列四步，再提交检查。过关后手动开始下一关；重玩只清空本关。没有计时，可用 Tab、Enter 或空格操作。' }}</p>
         <div class="game-picker" role="group" aria-label="选择游戏">
           <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
           <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
         </div>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available" @click="start">{{ (gameId === 'memory' ? round : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : '开始排序') }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : '开始排序') }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
         <ol v-if="gameId === 'memory' && round" class="cards" aria-label="四对记忆卡片" :aria-describedby="`${id}-status`">
@@ -208,7 +221,8 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <button v-if="gameId === 'memory' && round?.phase === 'mismatch'" type="button" data-game-continue :disabled="!ready || !available" @click="continueRound(roundGeneration)">盖回两张，继续</button>
-        <div v-if="gameId === 'sequence' && sequence" class="sequence-board" :aria-describedby="`${id}-status`">
+        <div v-if="gameId === 'sequence' && sequence" class="sequence-board" :aria-describedby="`${id}-status ${id}-hint`">
+          <p :id="`${id}-hint`" data-sequence-level>第 {{ sequence.level + 1 }} / {{ SEQUENCE_LEVELS.length }} 关 · {{ SEQUENCE_LEVELS[sequence.level]!.name }}<br>{{ SEQUENCE_LEVELS[sequence.level]!.hint }}</p>
           <ol class="sequence-list" aria-label="已选择的日常动作">
             <li v-for="(step, index) in sequence.order" :key="step"><span>{{ index + 1 }}. {{ SEQUENCE_STEPS.find(item => item.id === step)?.label }}</span></li>
           </ol>
@@ -218,6 +232,7 @@ onBeforeUnmount(() => {
           <div class="form-row sequence-actions">
             <button type="button" data-sequence-undo :disabled="!ready || !available || sequence.phase !== 'playing' || !sequence.order.length" :onClick="sequenceUndoClick(roundGeneration)">撤回一步</button>
             <button type="button" data-sequence-submit :disabled="!ready || !available || sequence.phase !== 'playing' || sequence.order.length !== SEQUENCE_STEPS.length" :onClick="sequenceSubmitClick(roundGeneration)">提交顺序</button>
+            <button v-if="sequence.phase === 'won' && sequence.level + 1 < SEQUENCE_LEVELS.length" type="button" data-sequence-next :disabled="!ready || !available || composing" :onClick="nextLevelClick(roundGeneration)">开始下一关</button>
             <button v-if="sequence.phase === 'incorrect'" type="button" data-sequence-retry :disabled="!ready || !available" :onClick="sequenceRetryClick(roundGeneration)">重新排序</button>
           </div>
         </div>
