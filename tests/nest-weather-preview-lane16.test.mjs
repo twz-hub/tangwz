@@ -122,6 +122,47 @@ function key(key, extra = {}) {
 }
 
 // Each test below exercises this assignment's code only, without launching the app.
+test('preview choice group retains its local text-only and separate-confirmation description across state changes', async t => {
+  const component = panel(t)
+  const walk = target => [target, ...target.children.flatMap(walk)]
+  const verify = () => {
+    const nodes = walk(component.root)
+    const group = nodes.find(target => target.props.class === 'weather-options')
+    assert.equal(group.props.role, 'group')
+    assert.equal(group.props['aria-label'], '选择窗外插画的文字预演')
+    const id = group.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = nodes.filter(target => target.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(component.text(descriptions[0]), /不是天气观测或预报/)
+    assert.match(component.text(descriptions[0]), /选择按钮仅建立文字预演，应用仍需另一次可信点击确认/)
+    return id
+  }
+  const id = verify()
+  for (const selected of ['auto', 'rain', 'snow', 'cloud', 'invalid']) {
+    component.update({ selected })
+    await flush()
+    assert.equal(verify(), id)
+  }
+  component.update({ selected: 'auto' })
+  component.preview('rain')
+  await flush()
+  verify()
+  component.find('data-weather-cancel').props.onClick(click())
+  await flush()
+  verify()
+  component.update({ disabled: true })
+  await flush()
+  verify()
+  component.update({ visible: false })
+  assert.equal(walk(component.root).find(target => target.props.class === 'weather-options'), undefined)
+  component.update({ visible: true, disabled: false })
+  await flush()
+  assert.equal(verify(), id)
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.deepEqual(component.events, [], 'description updates never request application')
+})
+
 test('four immutable authored meanings and all current-to-proposed pairs are finite', () => {
   assert.deepEqual(weather.OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => option.mode), ['auto', 'rain', 'cloud', 'snow'])
   assert.ok(Object.isFrozen(weather.OFFLINE_WEATHER_PREVIEW_GUIDE))

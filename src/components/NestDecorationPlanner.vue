@@ -183,8 +183,8 @@ function guardKeyboard(event: KeyboardEvent): void {
       {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
     <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
-      <h4>采用条件</h4>
-      <ul class="conditions">
+      <h4 :id="`${id}-conditions`">「{{ preview?.layout.label }}」采用条件</h4>
+      <ul class="conditions" :aria-labelledby="`${id}-conditions`">
         <li v-for="condition in checklist.conditions" :key="condition.id">
           <span :aria-label="condition.met ? '满足' : '不满足'">{{ condition.met ? '满足' : '不满足' }}</span>{{ condition.label }}
         </li>

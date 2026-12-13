@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第五十三块 Nest（2026-12-13）
+
+体验列表的名称复用本次体验标题与去重计数；天气选择组关联文字预演和独立确认边界；布局采用条件列表以当前预演布局命名，清理时同步移除。保持原模型、父级 setter、可信操作与真实完成规则，script/CSS 不改。聚焦 118/118；完整 `npm run check` 退出 0，Node 1124/1124；最终串行 Nest 静态闭包 gzip JS/CSS 325,643/19,820 B。DOM/Node 不代表真实辅助技术验收。证据见 `TODO.md` 和 `output/nest-fiftythird-performance/`。
+
 ## 第五十二块 Nest（2026-12-13）
 
 互动入口和目录说明使用与实际按钮一致的“请求”动作，不将请求表述为开始或完成；节日应用按钮关联同实例的当前确认摘要；成就空态与非空列表都关联本分类实际显示数。保持原模型、可信操作与真实完成规则。完整 `npm run check` 退出 0，Node 1123/1123；最终串行重跑 Nest 静态闭包 gzip JS/CSS 325,643/19,820 B。DOM/Node 断言不代表真实辅助技术验收。证据见 `TODO.md` 和 `output/nest-fiftysecond-performance/`。

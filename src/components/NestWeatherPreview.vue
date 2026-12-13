@@ -151,7 +151,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     @click.stop @keydown="guardKeyboard" @keyup="guardKeyboard"
     @compositionstart.stop="clearPreview(); composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
-    <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
+    <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。选择按钮仅建立文字预演，应用仍需另一次可信点击确认。</p>
     <p data-weather-catalog-count-summary>
       当前：<span data-weather-catalog-current>{{ catalogOverview.current }}</span> ·
       与当前不同的候选数：<span data-weather-catalog-changed-count>{{ catalogOverview.changed }}</span> ·
@@ -180,7 +180,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p v-else>当前插画模式无效，无法对照或预演。</p>
       <p>以下未满足项仅按目录自身未创建预演列出，不代替实际预演状态；面板资格不代表场景已接受。展开不会选择、预演或应用；切换仍需可信点击选择后再单独确认，确认必须是另一次可信点击，且预演仍有效、可用并与当前模式不同，才由原父级校验并请求切换。</p>
     </details>
-    <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演">
+    <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演" :aria-describedby="`${id}-weather-copy`">
       <button v-for="option in options" :key="option.mode" type="button" :disabled="props.disabled"
         :aria-pressed="props.selected === option.mode" :data-weather-mode="option.mode"
         @click="selectPreview($event, option.mode)">{{ option.label }}{{ props.selected === option.mode ? '（当前）' : previewMode === option.mode ? '（预演中）' : '' }}</button>

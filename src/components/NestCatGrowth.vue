@@ -27,8 +27,8 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
     <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <section class="visit-summary" aria-label="本次访问体验摘要">
-      <h4>本次体验 · 已体验 {{ experiencedLabels.length }}/{{ summary.conditions.length }} 项</h4>
-      <ul class="summary-list">
+      <h4 :id="`${headingId}-experiences`">本次体验 · 已体验 {{ experiencedLabels.length }}/{{ summary.conditions.length }} 项</h4>
+      <ul class="summary-list" :aria-labelledby="`${headingId}-experiences`">
         <li v-for="condition in summary.conditions" :key="condition.id" :data-cat-growth-summary="condition.id">
           {{ condition.label }} · {{ condition.completed ? '已体验' : '还可体验' }}
         </li>

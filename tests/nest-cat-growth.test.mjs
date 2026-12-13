@@ -527,7 +527,7 @@ test('visit summary heading shows the canonical unique-condition count without i
   ]) {
     const before = JSON.stringify(state)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    assert.match(html, new RegExp(`<h4>${expected}</h4>`))
+    assert.match(html, new RegExp(`<h4 id="[^"]+">${expected}</h4>`))
     const canonical = growth.catGrowthVisitSummary(state)
     assert.equal(canonical.conditions.filter(condition => condition.completed).length,
       Number(expected.match(/已体验 (\d)\/3/)?.[1]))
@@ -1282,6 +1282,13 @@ test('mounted stage overview follows parent snapshots and active guidance withou
     assert.ok(!app._instance.subTree.component.emitted)
   }
   const assertOverview = count => {
+    const heading = all(root).find(target => target.type === 'h4')
+    const experiences = all(root).find(target => target.type === 'ul' && target.props['aria-labelledby'] === heading.props.id)
+    assert.ok(heading.props.id)
+    assert.ok(experiences, 'unique-condition experience list is named by its current heading and count')
+    assert.equal(all(root).filter(target => target.props.id === heading.props.id).length, 1)
+    assert.equal(text(heading), `本次体验 · 已体验 ${growth.catGrowthVisitSummary(props.state).conditions.filter(item => item.completed).length}/3 项`)
+    assert.equal(all(experiences).filter(target => 'data-cat-growth-summary' in target.props).length, 3)
     assert.equal(text(overview()), `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
     const list = all(root).find(target => target.type === 'ol')
     assert.equal(list.props['aria-label'], '本次陪伴阶段')
