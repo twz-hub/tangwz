@@ -184,11 +184,11 @@ test('hot-path sampling/updates reuse all resources, avoid constructors and boun
   resources.dispose()
 })
 
-test('rain and snow keep the 768-byte upload budget and frozen-time pause/resume semantics', () => {
+test('rain, snow and leaves keep the 768-byte upload budget and frozen-time pause/resume semantics', () => {
   const weather = createRoomWeather()
   const attribute = weather.precipitation.geometry.getAttribute('position')
   assert.equal(attribute.array.byteLength, 768)
-  for (const month of [1, 3]) {
+  for (const month of [1, 3, 9]) {
     const sample = sampleRoomWeather(at(12, 0, 0, 0, month))
     updateRoomWeather(weather, sample, 9, true)
     let version = attribute.version
@@ -215,7 +215,7 @@ test('rain and snow keep the 768-byte upload budget and frozen-time pause/resume
     sample.cycle.wind = 0
     updateRoomWeather(weather, sample, 1_000_000, true)
     const after = pose(weather)
-    for (let j = 0; j < 64; j += month === 1 ? 4 : 2) {
+    for (let j = 0; j < 64; j += month === 3 ? 2 : 4) {
       assert.ok(Math.abs((before[j * 3 + 1] + before[(j + 1) * 3 + 1]) / 2
         - (after[j * 3 + 1] + after[(j + 1) * 3 + 1]) / 2) < 1e-7)
     }

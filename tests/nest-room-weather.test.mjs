@@ -111,8 +111,8 @@ test('all animated weather endpoints and clouds stay confined to the glazing', (
   dispose(weather.group)
 })
 
-test('reduced/low motion resets rain and snow to a stable pose and repeated updates are no-ops', () => {
-  for (const month of [1, 3, 6]) {
+test('reduced/low motion resets rain, snow, clouds and leaves to a stable pose and repeated updates are no-ops', () => {
+  for (const month of [1, 3, 6, 9]) {
     const weather = createRoomWeather()
     updateRoomWeather(weather, sample(month), 0, false)
     const quiet = pose(weather)
@@ -224,6 +224,103 @@ test('rain and snow shrink at vertical wrap boundaries instead of teleporting a 
     updateRoomWeather(weather, weatherSample, wrap + 0.25 / rate, true)
     const a = positions(weather)
     assert.ok(Math.hypot(a[3] - a[0], a[4] - a[1]) > 0.01, 'stroke returns smoothly away from the border')
+  }
+  dispose(weather.group)
+})
+
+test('autumn leaves flutter, bank and foreshorten in dispersed depth layers without pose history', () => {
+  const weather = createRoomWeather(), autumn = sample(9)
+  autumn.cycle.wind = 0 // isolate individual flutter from the separately tested shared gust
+  const frame = (time) => {
+    updateRoomWeather(weather, autumn, time, true)
+    return positions(weather)
+  }
+  const first = frame(7), later = frame(7.5)
+  frame(3600)
+  assert.deepEqual(frame(7), first, 'returning from a distant time restores every leaf channel')
+  const falls = [], drifts = [], turns = [], sizes = [], folds = []
+  for (let i = 0; i < 16; i++) {
+    const j = i * 4, offset = j * 3
+    const a = center(first, j), b = center(later, j)
+    const dx = first[offset + 3] - first[offset], dy = first[offset + 4] - first[offset + 1]
+    const length = Math.hypot(dx, dy)
+    const acrossX = first[offset + 9] - first[offset + 6]
+    const acrossY = first[offset + 10] - first[offset + 7]
+    assert.ok(length > 0.005)
+    assert.ok(Math.abs(dx * acrossX + dy * acrossY) < 1e-8, 'two veins keep their perpendicular bank')
+    const fold = Math.hypot(acrossX, acrossY) / length
+    assert.ok(fold >= 0.24999 && fold <= 0.60001, 'short vein foreshortens rather than growing outside its leaf')
+    const laterLength = Math.hypot(later[offset + 3] - later[offset], later[offset + 4] - later[offset + 1])
+    const laterFold = Math.hypot(later[offset + 9] - later[offset + 6], later[offset + 10] - later[offset + 7]) / laterLength
+    assert.ok(Math.abs(laterFold - fold) > 0.001, 'each short vein foreshortens over time, not just between particles')
+    folds.push(fold)
+    sizes.push(length)
+    drifts.push(b[0] - a[0])
+    if (a[1] > b[1]) falls.push(a[1] - b[1])
+    turns.push((later[offset + 4] - later[offset + 1]) * dx
+      - (later[offset + 3] - later[offset]) * dy)
+  }
+  assert.ok(Math.max(...falls) - Math.min(...falls) > 0.02, 'near and far leaves do not fall as one rigid row')
+  assert.ok(Math.max(...drifts) > 0.001 && Math.min(...drifts) < -0.001, 'individual flutter counters the common breeze')
+  assert.ok(Math.max(...turns) > 0.00001 && Math.min(...turns) < -0.00001, 'tumble directions are staggered')
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) > 0.01, 'foreground leaves have larger silhouettes')
+  assert.ok(Math.max(...folds) - Math.min(...folds) > 0.25, 'leaves expose different banks instead of fixed crosses')
+  // Small steps on either side of an ordinary pose have continuous velocities.
+  const dt = 0.001, before = frame(7 - dt), after = frame(7 + dt)
+  for (let j = 0; j < 64; j += 4) {
+    const a = center(before, j), b = center(first, j), c = center(after, j)
+    assert.ok(c[1] < a[1], 'flutter never reverses the downward fall clock')
+    for (let axis = 0; axis < 2; axis++) {
+      assert.ok(Math.abs(c[axis] - a[axis]) < 0.001)
+      assert.ok(Math.abs((c[axis] - b[axis]) - (b[axis] - a[axis])) < 2e-7, 'no cusp in flutter trajectory')
+    }
+  }
+  dispose(weather.group)
+})
+
+test('all autumn leaves vanish smoothly at their own wrap boundaries and reappear inside the pane', () => {
+  const weather = createRoomWeather(), autumn = sample(9)
+  for (let i = 0; i < 16; i++) {
+    const rate = 0.045 + ((i * 5) % 7) / 6 * 0.045
+    const seed = (0.5 + i * 0.569840291) % 1
+    const wrap = (1 - seed) / rate
+    for (const time of [wrap - 0.0001, wrap, wrap + 0.0001]) {
+      updateRoomWeather(weather, autumn, time, true)
+      const a = positions(weather), offset = i * 12
+      for (const vein of [0, 6]) {
+        assert.ok(Math.hypot(a[offset + vein + 3] - a[offset + vein],
+          a[offset + vein + 4] - a[offset + vein + 1]) < 1e-6, 'neither leaf vein teleports at full size')
+      }
+    }
+    updateRoomWeather(weather, autumn, wrap + 0.25 / rate, true)
+    const a = positions(weather), offset = i * 12
+    assert.ok(Math.hypot(a[offset + 3] - a[offset], a[offset + 4] - a[offset + 1]) > 0.03)
+  }
+  dispose(weather.group)
+})
+
+test('clouds and all precipitation layers follow the same bounded gust without changing their fall clocks', () => {
+  const weather = createRoomWeather(), time = 2
+  const gust = 0.11 * Math.sin(time * 0.95) ** 3
+  for (const month of [1, 3, 9]) {
+    const weatherSample = sample(month)
+    weatherSample.cycle.wind = 0
+    updateRoomWeather(weather, weatherSample, time, true)
+    const calm = positions(weather), cloudX = weather.clouds.position.x
+    weatherSample.cycle.wind = 1
+    updateRoomWeather(weather, weatherSample, time, true)
+    const windy = positions(weather)
+    assert.ok(Math.abs(weather.clouds.position.x - cloudX - gust * 0.12) < 1e-10)
+    for (let j = 0; j < 64; j += month === 3 ? 2 : 4) {
+      const a = center(calm, j), b = center(windy, j)
+      assert.ok(Math.abs(b[1] - a[1]) < 1e-7, 'breeze never changes elapsed fall phase')
+      const rate = 0.48 + (((j / 2) * 5) % 7) / 6 * 0.31
+      const expected = gust * (month === 1 ? 0.4 : month === 9 ? 0.65 : rate * 1.06)
+      const width = 0.87
+      const difference = b[0] - a[0] - expected
+      assert.ok(Math.abs(month === 3 ? difference - Math.round(difference / width) * width : difference) < 1e-7,
+        'gust coherently advects each layer, allowing rain to wrap horizontally')
+    }
   }
   dispose(weather.group)
 })

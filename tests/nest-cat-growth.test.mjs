@@ -1417,10 +1417,110 @@ test('each stage keeps its distinct monochrome artwork through completion, reset
       }
     }
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state: props.state }))
-    const paths = [...html.matchAll(/<path d="([^"]+)"/g)].map(match => match[1])
+    const paths = [...html.matchAll(/<path class="stage-subject" d="([^"]+)"/g)].map(match => match[1])
     assert.deepEqual(paths, original, 'reopening uses the same fixed art without loading resources')
     assert.doesNotMatch(html, /<img|<canvas|<progress|<meter|<animate|<image/)
   } finally { app.unmount() }
+})
+
+test('all three illustrated settings remain decorative, fixed and reactive only to canonical stage status', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const settings = new Map()
+  app.mount(root)
+  try {
+    const snapshots = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+      care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+    for (const state of [...snapshots, null, { ...fresh(), care: ['cat', 'cat'], memoryWon: true }]) {
+      const before = JSON.stringify(state)
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const canonical = growth.catGrowthMilestones(state)
+        const next = growth.catGrowthNextStageGuide(state).stage?.id
+        const cards = all(root).filter(target => 'data-cat-growth-milestone' in target.props)
+        assert.equal(cards.length, 3)
+        for (const [index, card] of cards.entries()) {
+          const stage = canonical[index]
+          assert.equal(card.props['data-stage-status'], stage.unlocked ? 'done' : stage.id === next ? 'next' : 'later')
+          const disclosure = card.children.find(target => target.type === 'details')
+          const summary = disclosure.children.find(target => target.type === 'summary')
+          const artwork = summary.children.find(target => target.type === 'svg')
+          assert.equal(artwork.props['data-stage-art'], stage.id)
+          assert.equal(artwork.props.viewBox, '0 0 64 64')
+          assert.equal(artwork.props.width, '64')
+          assert.equal(artwork.props.height, '64')
+          assert.equal(artwork.props['aria-hidden'], 'true')
+          assert.equal(artwork.props.focusable, 'false')
+          assert.equal(artwork.props.stroke, 'currentColor')
+          assert.equal(artwork.props.fill, 'none')
+          assert.equal(artwork.children.length, 2, 'one fixed subject and one stage-specific setting, no scene resources')
+          const [subject, setting] = artwork.children
+          assert.equal(subject.props.class, 'stage-subject')
+          assert.equal(subject.props.transform, 'translate(20 20)', 'original 24-unit artwork stays centered in the 64-unit setting')
+          assert.equal(setting.props.class, 'stage-setting')
+          assert.ok(setting.props.d.length > 100)
+          if (!settings.has(stage.id)) settings.set(stage.id, setting.props.d)
+          assert.equal(setting.props.d, settings.get(stage.id), 'the setting never becomes a condition/progress visualization')
+          for (const path of artwork.children) {
+            assert.equal(path.type, 'path')
+            assert.equal(path.props.fill, undefined)
+            assert.equal(path.props.stroke, undefined, 'both layers inherit the same monochrome paint')
+          }
+          disclosure.props.open = !disclosure.props.open
+        }
+        assert.equal(JSON.stringify(state), before)
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.ok(!app._instance.subTree.component.emitted)
+      }
+    }
+    assert.equal(new Set(settings.values()).size, 3, 'doorway, yarn trail and resting nook are genuinely different settings')
+  } finally { app.unmount() }
+})
+
+test('layered stage styling preserves depth, distinct silhouettes and a shrinkable narrow-screen disclosure', () => {
+  const style = descriptor.styles[0]
+  const result = compileStyle({ source: style.content, filename: filename.pathname, id: 'growth-depth', scoped: false })
+  assert.deepEqual(result.errors, [])
+  const root = result.rawResult.root
+  const rule = (selector, media = null) => {
+    const matches = []
+    root.walkRules(selector, target => {
+      const parentMedia = target.parent.type === 'atrule' ? target.parent.params : null
+      if (parentMedia === media) matches.push(target)
+    })
+    assert.equal(matches.length, 1, `${selector} in ${media ?? 'base styles'}`)
+    return Object.fromEntries(matches[0].nodes.filter(target => target.type === 'decl').map(target => [target.prop, target.value]))
+  }
+  assert.match(rule('.stage-card').background, /linear-gradient/)
+  assert.match(rule('.stage-card')['box-shadow'], /inset.*0 4px 12px/)
+  assert.equal(rule('.stage-card::before')['pointer-events'], 'none', 'inset rim cannot block native summary interaction')
+  assert.equal(rule('.stage-card::before').position, 'absolute')
+  assert.equal(rule('.stage-card--later')['border-style'], 'dashed')
+  assert.match(rule('.stage-card--done').background, /linear-gradient/)
+  assert.match(rule('.stage-card--next').background, /radial-gradient/)
+  const silhouettes = ['hello', 'playmate', 'companion'].map(id => rule(`.stage-art[data-stage-art="${id}"]`)['border-radius'])
+  assert.equal(new Set(silhouettes).size, 3)
+  assert.equal(rule('.stage-setting')['stroke-width'], '1')
+  assert.equal(rule('.stage-subject')['stroke-width'], '1.7')
+  assert.equal(rule('.stage-details summary::after').rotate, '45deg')
+  assert.equal(rule('.stage-details[open] summary::after').rotate, '225deg', 'visible chevron follows native open state without script')
+  assert.equal(rule('.stage-details summary::after')['pointer-events'], 'none')
+  assert.equal(rule('.stage-content')['min-width'], '0')
+  assert.equal(rule('.stage-content').flex, '1')
+  assert.equal(rule('.stage-art')['flex'], '0 0 64px')
+  const narrowArt = rule('.stage-art', '(max-width: 390px)')
+  assert.deepEqual([narrowArt['flex-basis'], narrowArt.width, narrowArt.height], ['48px', '48px', '48px'])
+  assert.equal(rule('.stage-details summary', '(max-width: 390px)').gap, '8px')
+  assert.equal(rule('.stage-details summary')['min-height'], '44px')
+  assert.equal(rule('.stage-card--next .stage-art', '(prefers-reduced-motion: reduce)').filter, 'none')
+  assert.equal(rule('.stage-setting', '(forced-colors: active)').opacity, '1')
+  assert.equal(rule('.stage-state', '(forced-colors: active)')['border-color'], 'currentColor')
+  assert.doesNotMatch(style.content, /url\(|animation\s*:|transition\s*:|@keyframes/, 'depth uses no downloaded asset, timer or motion')
+  assert.doesNotMatch(descriptor.scriptSetup.content, /\bref\(|watch\(|onMounted|defineEmits|setTimeout|requestAnimationFrame/, 'no new local controller or completion mechanism')
 })
 
 test('stage styles compile with a shrinkable single column, keyboard focus and no motion in reduced mode', () => {

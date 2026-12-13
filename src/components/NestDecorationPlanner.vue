@@ -47,6 +47,14 @@ const layoutButtons = computed(() => layoutCatalog.value.map(({ id, label, curre
   const impact = current ? '' : changedCount ? ` · 采用后移动 ${changedCount} 件墙饰` : ' · 墙饰位置不变'
   return { id, label: label + marker, description: description + impact, placements: sampleFurnitureLayout(id) }
 }))
+// Both drawings reuse the exact canonical plans; absent keepsakes stay absent.
+const previewFrames = computed(() => preview.value ? [
+  { side: 'current', label: `当前：${plan.value.layout.label}`, plan: plan.value },
+  { side: 'candidate', label: `预演：${preview.value.layout.label}（尚未采用）`, plan: preview.value },
+] : [])
+function wallPoint(position: readonly [number, number, number]): string {
+  return `translate(${18 + ((position[2] + 2.1) / 2.6) * 112} ${43 - ((position[1] - 2.1) / .7) * 28})`
+}
 const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
 const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
 const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
@@ -181,7 +189,7 @@ function guardKeyboard(event: KeyboardEvent): void {
           <path class="layout-rail" d="M17 38h116" />
           <g v-for="item in option.placements" :key="item.id" class="layout-ornament"
             :class="[`ornament-${item.id}`, { 'is-stored': !plan.items.find(current => current.id === item.id)?.selected }]"
-            :transform="`translate(${18 + ((item.position[2] + 2.1) / 2.6) * 112} ${43 - ((item.position[1] - 2.1) / .7) * 28})`">
+            :transform="wallPoint(item.position)">
             <circle r="5.5" /><path v-if="item.id === 'wall-sprig'" d="M0-3v6m-3-2 3-2 3 2" />
             <path v-else-if="item.id === 'keepsake-shelf'" d="M-4 2h8M-3 1l1-3h4l1 3" />
             <path v-else d="M0-3v5m-3-3h6" />
@@ -193,6 +201,23 @@ function guardKeyboard(event: KeyboardEvent): void {
     <p class="preview" aria-live="polite" aria-atomic="true">
       {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
+    <div v-if="preview" class="preview-diptych" data-layout-diptych>
+      <figure v-for="frame in previewFrames" :key="frame.side" :data-layout-frame="frame.side">
+        <figcaption>{{ frame.label }}</figcaption>
+        <svg viewBox="0 0 150 50" aria-hidden="true" focusable="false">
+          <path class="layout-wall" d="M12 43V9h126v34" />
+          <path class="layout-rail" d="M17 38h116" />
+          <g v-for="item in frame.plan.placed" :key="item.id" :data-preview-ornament="item.id"
+            class="layout-ornament" :transform="wallPoint(item.placement.position)">
+            <circle r="5.5" /><path v-if="item.id === 'wall-sprig'" d="M0-3v6m-3-2 3-2 3 2" />
+            <path v-else-if="item.id === 'keepsake-shelf'" d="M-4 2h8M-3 1l1-3h4l1 3" />
+            <path v-else d="M0-3v5m-3-3h6" />
+          </g>
+        </svg>
+        <p v-if="!frame.plan.placed.length" class="empty-wall">当前没有已摆放墙饰</p>
+      </figure>
+      <p class="diptych-note">并排图只画已摆放墙饰；左为当前，右为预演，位置细节见下方清单。收起和未解锁项不补画，预演不会改动场景。</p>
+    </div>
     <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
       <h4 :id="`${id}-conditions`">「{{ preview?.layout.label }}」采用条件</h4>
       <ul class="conditions" :aria-labelledby="`${id}-conditions`">
@@ -268,6 +293,14 @@ h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .layout-ornament circle { fill: #ffffff1c; stroke: #fff; stroke-width: 1.6; }
 .layout-ornament path { fill: none; stroke: #fff; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .layout-ornament.is-stored { opacity: .3; }
+.preview-diptych { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.preview-diptych figure { min-width: 0; margin: 0; padding: 10px 6px; border: 1px solid #ffffff50; border-radius: 10px; }
+.preview-diptych figure[data-layout-frame='candidate'] { border-style: dashed; }
+.preview-diptych figcaption { min-height: 3.2em; font-weight: 600; }
+.preview-diptych svg { display: block; width: 100%; height: auto; }
+.empty-wall { margin: 4px 0 0; color: #e4e7ec; }
+.diptych-note { grid-column: 1 / -1; margin: 0; color: #e4e7ec; }
+@media (max-width: 360px) { .preview-diptych { grid-template-columns: 1fr; } .preview-diptych figcaption { min-height: 0; } }
 @media (max-width: 420px) { .layout-miniature { width: 90px; min-width: 90px; } .layout-choice-copy { min-width: 0; } }
 button[aria-pressed='true'] { border-color: #ffffff40; background: #ffffff10; }
 button:hover:not(:disabled) { background: #ffffff12; }

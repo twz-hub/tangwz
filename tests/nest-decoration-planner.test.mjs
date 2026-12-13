@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as planner from '../src/nest/decoration-planner.ts'
@@ -444,6 +444,27 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const adoptionStatus = () => allNodes().find(value => value.props.class === 'adoption')
   const readinessSeen = new Set()
   const verifyCatalog = () => {
+    const frames = allNodes().filter(value => 'data-layout-frame' in value.props)
+    const chosenLayout = allNodes().find(value => 'data-decoration-plan-preview' in value.props && value.props['aria-pressed'])?.props['data-decoration-plan-preview']
+    assert.equal(frames.length, chosenLayout ? 2 : 0, 'comparison exists only during a live preview')
+    frames.forEach((frame, index) => {
+      const layout = index === 0 ? props.selectedLayout : chosenLayout
+      const expectedPlan = planner.decorationLayoutPlan(state, layout)
+      assert.equal(frame.props['data-layout-frame'], index === 0 ? 'current' : 'candidate')
+      assert.equal(nodeText(frame.children[0]), index === 0 ? `当前：${expectedPlan.layout.label}` : `预演：${expectedPlan.layout.label}（尚未采用）`)
+      const ornaments = descendants(frame).filter(value => 'data-preview-ornament' in value.props)
+      assert.deepEqual(ornaments.map(value => value.props['data-preview-ornament']), expectedPlan.placed.map(item => item.id))
+      ornaments.forEach((ornament, i) => {
+        const pose = expectedPlan.placed[i].placement.position
+        assert.equal(ornament.props.transform, `translate(${18 + ((pose[2] + 2.1) / 2.6) * 112} ${43 - ((pose[1] - 2.1) / .7) * 28})`)
+        assert.equal(ornament.props.onClick, undefined)
+      })
+      assert.equal(descendants(frame).some(value => value.props.class === 'empty-wall'), expectedPlan.placed.length === 0)
+      const svg = descendants(frame).find(value => value.type === 'svg')
+      assert.equal(svg.props['aria-hidden'], 'true')
+      assert.equal(svg.props.focusable, 'false')
+      assert.equal(svg.props.onClick, undefined)
+    })
     assert.equal(catalogNode().type, 'details')
     assert.equal(catalogNode().children[0].type, 'summary')
     const catalogSummary = catalogNode().children[0]
@@ -672,6 +693,27 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     }
   }
   assert.equal(renderedCombinations, 432, 'all three candidates rendered in every state/current/disabled combination')
+  props.disabled = false
+  let comparedPairs = 0
+  for (const current of editor.FURNITURE_LAYOUTS) {
+    props.selectedLayout = current.id
+    for (const candidate of editor.FURNITURE_LAYOUTS) {
+      for (let mask = 0; mask < 8; mask++) {
+        state.interactions = [...growth.ROOM_GROWTH_INTERACTIONS]
+        state.selected = growth.ROOM_GROWTH_DECORATIONS.filter((_, i) => mask & (1 << i)).map(item => item.id)
+        await vue.nextTick()
+        allNodes().find(value => value.props['data-decoration-plan-preview'] === candidate.id).props.onClick(click())
+        await vue.nextTick()
+        verifyCatalog()
+        assert.deepEqual(events, [], 'drawing previews never applies or places keepsakes')
+        comparedPairs++
+      }
+    }
+  }
+  assert.equal(comparedPairs, 72)
+  props.disabled = true
+  await vue.nextTick()
+  verifyCatalog()
   assert.deepEqual([...readinessSeen].sort(), [
     '当前布局，无需重复采用', '布局条件满足，仍需有效预演与确认', '布局条件未满足',
   ].sort(), 'compact summaries cover current, eligible and disabled states without claiming application')
@@ -881,6 +923,12 @@ test('template and model stay static, visit-local and resource-free', () => {
   assert.match(source, /layout-miniature/)
   assert.match(source, /sampleFurnitureLayout\(id\)/)
   assert.match(descriptor.styles[0].content, /\.layout-ornament/)
+  const css = descriptor.styles[0].content
+  assert.deepEqual(compileStyle({ source: css, filename: filename.pathname, id: 'planner-test', scoped: true }).errors, [])
+  assert.match(css, /\.preview-diptych\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
+  assert.match(css, /max-width: 360px[^}]*\.preview-diptych\s*\{ grid-template-columns: 1fr;/)
+  assert.match(css, /data-layout-frame='candidate'[^}]*border-style: dashed/)
+  assert.doesNotMatch(css, /animation\s*:|transition\s*:/, 'comparison has no motion or delayed state')
   assert.match(source, /选择布局仅建立预演，采用仍需另一次可信点击确认/)
   assert.match(source, /@compositionstart\.stop/)
   assert.match(source, /watch\(\(\) => \[props\.state, props\.selectedLayout, props\.theme, props\.disabled, props\.visible\], clearPreview\)/)
