@@ -1974,3 +1974,133 @@ export function buildTravelBudgetV13Summary(
     paymentReadiness,
   }
 }
+
+export interface VarianceItemBriefV14 {
+  id: string
+  name: string
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  varianceCny: number
+}
+
+export interface BudgetVarianceV14 {
+  trackedCount: number
+  untrackedCount: number
+  trackedEstimatedCny: number
+  trackedActualCny: number
+  netVarianceCny: number
+  variancePct: number
+  overrunItems: VarianceItemBriefV14[]
+  savedItems: VarianceItemBriefV14[]
+  headline: string
+}
+
+export interface TravelBudgetV14Summary {
+  v13: TravelBudgetV13Summary
+  variance: BudgetVarianceV14
+}
+
+export function analyzeBudgetVarianceV14(
+  items: readonly BudgetItem[],
+): BudgetVarianceV14 {
+  let trackedCount = 0
+  let untrackedCount = 0
+  let trackedEstimatedCny = 0
+  let trackedActualCny = 0
+  const overrunList: VarianceItemBriefV14[] = []
+  const savedList: VarianceItemBriefV14[] = []
+
+  for (const it of items) {
+    const actualCny = getItemActualCny(it)
+    if (actualCny <= 0) {
+      untrackedCount += 1
+      continue
+    }
+    trackedCount += 1
+    const estimatedCny = getItemEstimatedCny(it)
+    trackedEstimatedCny = roundMoney(trackedEstimatedCny + estimatedCny)
+    trackedActualCny = roundMoney(trackedActualCny + actualCny)
+
+    const varianceCny = roundMoney(actualCny - estimatedCny)
+    if (varianceCny > 0) {
+      overrunList.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        estimatedCny,
+        actualCny,
+        varianceCny,
+      })
+    } else if (varianceCny < 0) {
+      savedList.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        estimatedCny,
+        actualCny,
+        varianceCny,
+      })
+    }
+  }
+
+  overrunList.sort((a, b) => b.varianceCny - a.varianceCny)
+  savedList.sort((a, b) => a.varianceCny - b.varianceCny)
+
+  const netVarianceCny = roundMoney(trackedActualCny - trackedEstimatedCny)
+  const variancePct =
+    trackedEstimatedCny > 0
+      ? Math.round((netVarianceCny / trackedEstimatedCny) * 100)
+      : 0
+
+  const headline =
+    items.length === 0
+      ? '暂无预算项目'
+      : trackedCount === 0
+        ? '尚无实付记录，暂无法对比预估偏差'
+        : netVarianceCny > 0
+          ? `已录 ${trackedCount} 项实付 · 超出预估 ¥${netVarianceCny}（+${variancePct}%）`
+          : netVarianceCny < 0
+            ? `已录 ${trackedCount} 项实付 · 低于预估 ¥${Math.abs(netVarianceCny)}（${variancePct}%）`
+            : `已录 ${trackedCount} 项实付 · 与预估完全一致`
+
+  return {
+    trackedCount,
+    untrackedCount,
+    trackedEstimatedCny,
+    trackedActualCny,
+    netVarianceCny,
+    variancePct,
+    overrunItems: overrunList.slice(0, 3),
+    savedItems: savedList.slice(0, 3),
+    headline,
+  }
+}
+
+export function buildTravelBudgetV14Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV14Summary {
+  const v13 = buildTravelBudgetV13Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const variance = analyzeBudgetVarianceV14(items)
+
+  return {
+    v13,
+    variance,
+  }
+}

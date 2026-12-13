@@ -2357,5 +2357,246 @@ export function buildGuestbookHotV13<T extends GuestbookMessageLike>(
   }
 }
 
+export interface GuestbookAuthorEngagementItem {
+  nickname: string
+  messageCount: number
+  replyCount: number
+  reactionsReceived: number
+  repliesReceived: number
+  engagementScore: number
+  tierLabel: '🌟 互动之星' | '💬 热心访客' | '🌱 新晋留言'
+}
+
+export interface ComputeAuthorEngagementOptions {
+  reactions?: ReactionSummaryLike
+  limit?: number
+}
+
+export function computeAuthorEngagementLeaderboard<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeAuthorEngagementOptions = {},
+): GuestbookAuthorEngagementItem[] {
+  if (messages.length === 0) return []
+
+  const reactions = options.reactions ?? {}
+  const limit = Math.max(1, options.limit ?? 5)
+
+  const replyCountByParent = new Map<number, number>()
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) {
+      replyCountByParent.set(msg.parent_id, (replyCountByParent.get(msg.parent_id) ?? 0) + 1)
+    }
+  }
+
+  const byAuthor = new Map<
+    string,
+    {
+      messageCount: number
+      replyCount: number
+      reactionsReceived: number
+      repliesReceived: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const nickname = (msg.nickname || '匿名').trim() || '匿名'
+    let entry = byAuthor.get(nickname)
+    if (!entry) {
+      entry = {
+        messageCount: 0,
+        replyCount: 0,
+        reactionsReceived: 0,
+        repliesReceived: 0,
+      }
+      byAuthor.set(nickname, entry)
+    }
+
+    if (msg.parent_id && msg.parent_id > 0) {
+      entry.replyCount += 1
+    } else {
+      entry.messageCount += 1
+      entry.repliesReceived += replyCountByParent.get(msg.id) ?? 0
+    }
+
+    const msgReactions = reactions[String(msg.id)]
+    if (msgReactions) {
+      for (const r of Object.values(msgReactions)) {
+        entry.reactionsReceived += Math.max(0, r?.count ?? 0)
+      }
+    }
+  }
+
+  const items: GuestbookAuthorEngagementItem[] = []
+  for (const [nickname, data] of byAuthor.entries()) {
+    const engagementScore = Math.round(
+      (data.messageCount * 3 +
+        data.replyCount * 2 +
+        data.reactionsReceived * 2 +
+        data.repliesReceived * 2.5) *
+        10,
+    ) / 10
+
+    const tierLabel: GuestbookAuthorEngagementItem['tierLabel'] =
+      engagementScore >= 15
+        ? '🌟 互动之星'
+        : engagementScore >= 5
+          ? '💬 热心访客'
+          : '🌱 新晋留言'
+
+    items.push({
+      nickname,
+      messageCount: data.messageCount,
+      replyCount: data.replyCount,
+      reactionsReceived: data.reactionsReceived,
+      repliesReceived: data.repliesReceived,
+      engagementScore,
+      tierLabel,
+    })
+  }
+
+  items.sort((a, b) => {
+    if (b.engagementScore !== a.engagementScore) return b.engagementScore - a.engagementScore
+    if (b.reactionsReceived !== a.reactionsReceived) return b.reactionsReceived - a.reactionsReceived
+    if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount
+    return a.nickname.localeCompare(b.nickname)
+  })
+
+  return items.slice(0, limit)
+}
+
+export interface GuestbookV14Highlights {
+  topEngagedAuthor: string | null
+  mostDiscussedSnippet: string | null
+  avgRepliesPerThread: number
+  engagementRatePct: number
+  highlightText: string
+}
+
+export function computeGuestbookV14Highlights<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: { reactions?: ReactionSummaryLike } = {},
+): GuestbookV14Highlights {
+  if (messages.length === 0) {
+    return {
+      topEngagedAuthor: null,
+      mostDiscussedSnippet: null,
+      avgRepliesPerThread: 0,
+      engagementRatePct: 0,
+      highlightText: '暂无互动亮点',
+    }
+  }
+
+  const reactions = options.reactions ?? {}
+  const replyCountByParent = new Map<number, number>()
+  const topLevelMessages: T[] = []
+
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) {
+      replyCountByParent.set(msg.parent_id, (replyCountByParent.get(msg.parent_id) ?? 0) + 1)
+    } else {
+      topLevelMessages.push(msg)
+    }
+  }
+
+  let totalRepliesOnTopLevel = 0
+  let engagedThreads = 0
+  let bestThread: T | null = null
+  let bestThreadScore = -1
+
+  for (const msg of topLevelMessages) {
+    const replies = replyCountByParent.get(msg.id) ?? 0
+    totalRepliesOnTopLevel += replies
+
+    let reactionTotal = 0
+    const msgReactions = reactions[String(msg.id)]
+    if (msgReactions) {
+      for (const r of Object.values(msgReactions)) {
+        reactionTotal += Math.max(0, r?.count ?? 0)
+      }
+    }
+
+    if (replies > 0 || reactionTotal > 0) {
+      engagedThreads += 1
+    }
+
+    const threadScore = replies * 2 + reactionTotal
+    if (threadScore > bestThreadScore) {
+      bestThreadScore = threadScore
+      bestThread = msg
+    }
+  }
+
+  const avgRepliesPerThread =
+    topLevelMessages.length > 0
+      ? Math.round((totalRepliesOnTopLevel / topLevelMessages.length) * 100) / 100
+      : 0
+
+  const engagementRatePct =
+    topLevelMessages.length > 0
+      ? Math.round((engagedThreads / topLevelMessages.length) * 1000) / 10
+      : 0
+
+  const leaderboard = computeAuthorEngagementLeaderboard(messages, { reactions, limit: 1 })
+  const topEngagedAuthor = leaderboard[0]?.nickname ?? null
+
+  const rawSnippet = bestThread?.content?.replace(/\s+/g, ' ').trim() ?? ''
+  const mostDiscussedSnippet = rawSnippet
+    ? rawSnippet.length > 32
+      ? `${rawSnippet.slice(0, 32)}…`
+      : rawSnippet
+    : null
+
+  const authorPart = topEngagedAuthor ? `互动之星：${topEngagedAuthor}，` : ''
+  const highlightText = `${authorPart}线程均回复 ${avgRepliesPerThread.toFixed(2)} 条，互动率 ${engagementRatePct.toFixed(1)}%`
+
+  return {
+    topEngagedAuthor,
+    mostDiscussedSnippet,
+    avgRepliesPerThread,
+    engagementRatePct,
+    highlightText,
+  }
+}
+
+export interface GuestbookHotV14Options extends GuestbookHotV13Options {
+  authorEngagementLimit?: number
+}
+
+export interface GuestbookHotV14Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV13Result<T> {
+  authorEngagement: GuestbookAuthorEngagementItem[]
+  v14Highlights: GuestbookV14Highlights
+  v14Summary: {
+    engagedAuthorCount: number
+    topEngagedAuthor: string | null
+    highlightText: string
+  }
+}
+
+export function buildGuestbookHotV14<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV14Options = {},
+): GuestbookHotV14Result<T> {
+  const v13 = buildGuestbookHotV13(messages, options)
+  const authorEngagement = computeAuthorEngagementLeaderboard(messages, {
+    reactions: options.reactions,
+    limit: options.authorEngagementLimit ?? 5,
+  })
+  const v14Highlights = computeGuestbookV14Highlights(messages, {
+    reactions: options.reactions,
+  })
+
+  return {
+    ...v13,
+    authorEngagement,
+    v14Highlights,
+    v14Summary: {
+      engagedAuthorCount: authorEngagement.length,
+      topEngagedAuthor: v14Highlights.topEngagedAuthor,
+      highlightText: v14Highlights.highlightText,
+    },
+  }
+}
+
 
 

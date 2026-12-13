@@ -2106,3 +2106,211 @@ export function buildYearbookCompareV13(report: YearbookCompareReport): Yearbook
     v13Headline,
   }
 }
+
+export interface CompareSourceMixItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: CompareTrendDirection
+}
+
+export interface CompareSourceMixSummary {
+  sources: CompareSourceMixItem[]
+  dominantSourceA: CompareSourceMixItem | null
+  dominantSourceB: CompareSourceMixItem | null
+  topGrowingSource: CompareSourceMixItem | null
+  topDecliningSource: CompareSourceMixItem | null
+  mixVerdict: string
+}
+
+export interface CompareMonthlyExtreme {
+  month: number
+  label: string
+  countA: number
+  countB: number
+  delta: number
+}
+
+export interface CompareMonthlyVolatilitySummary {
+  activeMonthsA: number
+  activeMonthsB: number
+  activeMonthsDelta: number
+  peakMonthA: YearbookBusiestMonth | null
+  peakMonthB: YearbookBusiestMonth | null
+  mostImprovedMonth: CompareMonthlyExtreme | null
+  mostDeclinedMonth: CompareMonthlyExtreme | null
+  consistencyVerdict: string
+}
+
+export interface YearbookCompareV14Summary {
+  sourceMix: CompareSourceMixSummary
+  monthlyVolatility: CompareMonthlyVolatilitySummary
+  v14Headline: string
+}
+
+export function computeSourceMixSummary(
+  report: YearbookCompareReport,
+): CompareSourceMixSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const sourceKeys: YearbookCompareSource[] = ['diary', 'daily', 'album', 'moment']
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+
+  const sources: CompareSourceMixItem[] = sourceKeys.map((source) => {
+    const entry = report.bySource[source]
+    const countA = entry.a
+    const countB = entry.b
+    const delta = entry.delta
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    const shareDelta = round1(shareA - shareB)
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      source,
+      label: entry.label,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const activeA = sources.filter((s) => s.countA > 0)
+  const activeB = sources.filter((s) => s.countB > 0)
+
+  const dominantSourceA =
+    activeA.length > 0
+      ? activeA.reduce((best, cur) => (cur.countA > best.countA ? cur : best))
+      : null
+
+  const dominantSourceB =
+    activeB.length > 0
+      ? activeB.reduce((best, cur) => (cur.countB > best.countB ? cur : best))
+      : null
+
+  const growing = sources.filter((s) => s.delta > 0)
+  const declining = sources.filter((s) => s.delta < 0)
+
+  const topGrowingSource =
+    growing.length > 0
+      ? growing.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const topDecliningSource =
+    declining.length > 0
+      ? declining.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  let mixVerdict = '暂无来源数据'
+  if (totalA > 0 || totalB > 0) {
+    if (topGrowingSource && topGrowingSource.shareDelta > 0) {
+      mixVerdict = `重心倾向${topGrowingSource.label} (+${topGrowingSource.shareDelta}%)`
+    } else if (dominantSourceA) {
+      mixVerdict = `${dominantSourceA.label}为主 (${dominantSourceA.shareA}%)`
+    } else {
+      mixVerdict = '来源结构持平'
+    }
+  }
+
+  return {
+    sources,
+    dominantSourceA,
+    dominantSourceB,
+    topGrowingSource,
+    topDecliningSource,
+    mixVerdict,
+  }
+}
+
+export function computeMonthlyVolatilitySummary(
+  report: YearbookCompareReport,
+): CompareMonthlyVolatilitySummary {
+  const activeMonthsA = report.statsA.activeMonths
+  const activeMonthsB = report.statsB.activeMonths
+  const activeMonthsDelta = activeMonthsA - activeMonthsB
+  const peakMonthA = report.busiestMonthA
+  const peakMonthB = report.busiestMonthB
+
+  const extremes: CompareMonthlyExtreme[] = report.monthlySeries.map((m) => ({
+    month: m.month,
+    label: m.label,
+    countA: m.countA,
+    countB: m.countB,
+    delta: m.countA - m.countB,
+  }))
+
+  const improved = extremes.filter((m) => m.delta > 0)
+  const declined = extremes.filter((m) => m.delta < 0)
+
+  const mostImprovedMonth =
+    improved.length > 0
+      ? improved.reduce((best, cur) => (cur.delta > best.delta ? cur : best))
+      : null
+
+  const mostDeclinedMonth =
+    declined.length > 0
+      ? declined.reduce((worst, cur) => (cur.delta < worst.delta ? cur : worst))
+      : null
+
+  let consistencyVerdict = '暂无月度数据'
+  if (report.statsA.entries > 0 || report.statsB.entries > 0) {
+    if (activeMonthsA >= 8) {
+      consistencyVerdict = `全年高频活跃 (${activeMonthsA} 个月)`
+    } else if (activeMonthsA >= 4) {
+      consistencyVerdict = `阶段性活跃 (${activeMonthsA} 个月)`
+    } else if (activeMonthsA > 0) {
+      consistencyVerdict = `波峰集中 (${activeMonthsA} 个月)`
+    } else {
+      consistencyVerdict = '基准年暂无月度记录'
+    }
+  }
+
+  return {
+    activeMonthsA,
+    activeMonthsB,
+    activeMonthsDelta,
+    peakMonthA,
+    peakMonthB,
+    mostImprovedMonth,
+    mostDeclinedMonth,
+    consistencyVerdict,
+  }
+}
+
+export function buildYearbookCompareV14(report: YearbookCompareReport): YearbookCompareV14Summary {
+  const sourceMix = computeSourceMixSummary(report)
+  const monthlyVolatility = computeMonthlyVolatilitySummary(report)
+
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+  let v14Headline = '暂无来源结构与月度波动对比'
+
+  if (hasData) {
+    const parts: string[] = []
+    if (sourceMix.mixVerdict !== '暂无来源数据') {
+      parts.push(sourceMix.mixVerdict)
+    }
+    if (monthlyVolatility.consistencyVerdict !== '暂无月度数据') {
+      parts.push(monthlyVolatility.consistencyVerdict)
+    }
+    if (monthlyVolatility.mostImprovedMonth) {
+      parts.push(
+        `单月增幅最大 ${monthlyVolatility.mostImprovedMonth.label} (+${monthlyVolatility.mostImprovedMonth.delta})`,
+      )
+    }
+    v14Headline = parts.length > 0 ? parts.join(' · ') : '来源结构与月度分布持平'
+  }
+
+  return {
+    sourceMix,
+    monthlyVolatility,
+    v14Headline,
+  }
+}

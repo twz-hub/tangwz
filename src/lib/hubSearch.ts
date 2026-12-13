@@ -2071,3 +2071,129 @@ export function buildHubSearchV13(
     previewSummary,
   }
 }
+
+export interface HubSearchBreakdown {
+  total: number
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  dominantKind: HubSearchKind | null
+}
+
+export interface HubSearchV14Result extends HubSearchV13Result {
+  frequentBoostCount: number
+  breakdown: HubSearchBreakdown
+}
+
+export function boostFrequentHubEntries(
+  entries: readonly HubSearchEntry[],
+  usageCounts: Readonly<Record<string, number>> = {},
+  pinnedIds: readonly string[] = [],
+  recentRoutes: readonly string[] = [],
+): { results: HubSearchEntry[]; frequentBoostCount: number } {
+  if (entries.length <= 1 || Object.keys(usageCounts).length === 0) {
+    return { results: [...entries], frequentBoostCount: 0 }
+  }
+
+  const pinSet = new Set(pinnedIds)
+  const recentSet = new Set(recentRoutes)
+  const pinned: HubSearchEntry[] = []
+  const recent: HubSearchEntry[] = []
+  const frequent: { entry: HubSearchEntry; count: number; index: number }[] = []
+  const regular: HubSearchEntry[] = []
+
+  entries.forEach((entry, index) => {
+    const normalizedId = entry.id.replace(/^route:/, '')
+    if (pinSet.has(entry.id) || pinSet.has(normalizedId)) {
+      pinned.push(entry)
+    } else if (recentSet.has(entry.to)) {
+      recent.push(entry)
+    } else {
+      const count = usageCounts[entry.id] ?? 0
+      if (count > 0) {
+        frequent.push({ entry, count, index })
+      } else {
+        regular.push(entry)
+      }
+    }
+  })
+
+  frequent.sort((a, b) => (b.count !== a.count ? b.count - a.count : a.index - b.index))
+
+  return {
+    results: [...pinned, ...recent, ...frequent.map((item) => item.entry), ...regular],
+    frequentBoostCount: frequent.length,
+  }
+}
+
+export function buildHubSearchBreakdown(
+  results: readonly HubSearchEntry[],
+): HubSearchBreakdown {
+  const byKind: Record<HubSearchKind, number> = {
+    route: 0,
+    post: 0,
+    action: 0,
+  }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+
+  for (const entry of results) {
+    byKind[entry.kind] += 1
+    if (entry.category) {
+      byCategory[entry.category] += 1
+    }
+  }
+
+  let dominantKind: HubSearchKind | null = null
+  let maxCount = 0
+  for (const kind of ['route', 'post', 'action'] as const) {
+    if (byKind[kind] > maxCount) {
+      maxCount = byKind[kind]
+      dominantKind = kind
+    }
+  }
+
+  return {
+    total: results.length,
+    byKind,
+    byCategory,
+    dominantKind,
+  }
+}
+
+export function buildHubSearchV14(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV14Result {
+  const v13 = buildHubSearchV13(entries, rawQuery, options)
+  const { results: boostedResults, frequentBoostCount } = boostFrequentHubEntries(
+    v13.results,
+    options.usageCounts ?? {},
+    options.pinnedIds ?? [],
+    options.recentRoutes ?? [],
+  )
+  const groups = groupHubSearchResults(boostedResults)
+  const groupedNav = buildGroupedNavResults(groups)
+  const scopeChips = buildHubScopeChips(boostedResults)
+  const previewSummary = buildHubSearchPreviewSummary(boostedResults, {
+    pinnedBoostCount: v13.pinnedBoostCount,
+    recentBoostCount: v13.recentBoostCount,
+    recentRoutes: options.recentRoutes,
+  })
+  const breakdown = buildHubSearchBreakdown(boostedResults)
+
+  return {
+    ...v13,
+    results: boostedResults,
+    groups,
+    groupedNav,
+    scopeChips,
+    previewSummary,
+    frequentBoostCount,
+    breakdown,
+  }
+}

@@ -2238,3 +2238,208 @@ export function formatV13EscalationDigestText(plan: TodoReminderV13BatchPlan): s
     `升级分布：紧急 ${plan.byTier.urgent} · 重点 ${plan.byTier.firm} · 轻度 ${plan.byTier.gentle} · 常规 ${plan.byTier.none}`,
   ].join('\n')
 }
+
+// ============================================================================
+// Todos 提醒十四期 (v14): 双人协同负载平衡、智能专注时段推荐与摘要播报
+// ============================================================================
+
+export interface TodoReminderV14AuthorLoad {
+  author: string
+  pendingCount: number
+  overdueCount: number
+  highPriorityCount: number
+  loadScore: number
+}
+
+export interface TodoReminderV14RebalanceCandidate {
+  id: number
+  content: string
+  fromAuthor: string
+  toAuthor: string
+  priority: TodoPriority
+  bucket: ReminderBucket
+}
+
+export interface TodoReminderV14WorkloadReport {
+  totalPending: number
+  authors: TodoReminderV14AuthorLoad[]
+  imbalanceScore: number
+  isBalanced: boolean
+  rebalanceCandidates: TodoReminderV14RebalanceCandidate[]
+}
+
+export function evaluateTodoReminderV14WorkloadBalance(
+  model: ReminderCenterModel,
+  maxCandidates = 3,
+): TodoReminderV14WorkloadReport {
+  const pending = model.items.filter((it) => !it.done)
+  if (pending.length === 0) {
+    return {
+      totalPending: 0,
+      authors: [],
+      imbalanceScore: 0,
+      isBalanced: true,
+      rebalanceCandidates: [],
+    }
+  }
+
+  const priorityWeight: Record<TodoPriority, number> = {
+    high: 3,
+    medium: 2,
+    normal: 1,
+  }
+
+  const byAuthor = new Map<string, TodoReminderV14AuthorLoad>()
+  for (const item of pending) {
+    const key = item.author || 'tangwz'
+    const entry = byAuthor.get(key) ?? {
+      author: key,
+      pendingCount: 0,
+      overdueCount: 0,
+      highPriorityCount: 0,
+      loadScore: 0,
+    }
+    entry.pendingCount += 1
+    if (item.bucket === 'overdue') entry.overdueCount += 1
+    if (item.priority === 'high') entry.highPriorityCount += 1
+    entry.loadScore += priorityWeight[item.priority] + (item.bucket === 'overdue' ? 1 : 0)
+    byAuthor.set(key, entry)
+  }
+
+  const authors = [...byAuthor.values()].sort((a, b) => b.loadScore - a.loadScore)
+  if (authors.length <= 1) {
+    return {
+      totalPending: pending.length,
+      authors,
+      imbalanceScore: 0,
+      isBalanced: true,
+      rebalanceCandidates: [],
+    }
+  }
+
+  const heaviest = authors[0]!
+  const lightest = authors[authors.length - 1]!
+  const imbalanceScore = heaviest.loadScore - lightest.loadScore
+  const isBalanced = imbalanceScore <= 2
+
+  const rebalanceCandidates: TodoReminderV14RebalanceCandidate[] = []
+  if (!isBalanced && maxCandidates > 0) {
+    const candidates = pending
+      .filter((it) => (it.author || 'tangwz') === heaviest.author)
+      .sort((a, b) => a.urgencyScore - b.urgencyScore || a.id - b.id)
+      .slice(0, maxCandidates)
+
+    for (const c of candidates) {
+      rebalanceCandidates.push({
+        id: c.id,
+        content: c.content,
+        fromAuthor: heaviest.author,
+        toAuthor: lightest.author,
+        priority: c.priority,
+        bucket: c.bucket,
+      })
+    }
+  }
+
+  return {
+    totalPending: pending.length,
+    authors,
+    imbalanceScore,
+    isBalanced,
+    rebalanceCandidates,
+  }
+}
+
+export interface TodoReminderV14FocusItem {
+  id: number
+  content: string
+  priority: TodoPriority
+  bucket: ReminderBucket
+  estimatedMinutes: number
+}
+
+export interface TodoReminderV14FocusSession {
+  activeInQuietHours: boolean
+  selectedItems: TodoReminderV14FocusItem[]
+  estimatedMinutes: number
+  focusWindowLabel: string
+}
+
+export function buildTodoReminderV14FocusSession(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+  options?: {
+    maxItems?: number
+    maxMinutes?: number
+    quietHours?: QuietHoursConfig
+  },
+): TodoReminderV14FocusSession {
+  if (options?.quietHours && isWithinQuietHours(nowMs, options.quietHours)) {
+    return {
+      activeInQuietHours: true,
+      selectedItems: [],
+      estimatedMinutes: 0,
+      focusWindowLabel: '静默时段内，建议暂缓专注提醒',
+    }
+  }
+
+  const maxItems = Math.max(1, options?.maxItems ?? 3)
+  const maxMinutes = Math.max(5, options?.maxMinutes ?? 45)
+  const estimateMap: Record<TodoPriority, number> = {
+    high: 15,
+    medium: 10,
+    normal: 5,
+  }
+
+  const sorted = [...model.items]
+    .filter((it) => !it.done)
+    .sort((a, b) => b.urgencyScore - a.urgencyScore || a.id - b.id)
+
+  const selectedItems: TodoReminderV14FocusItem[] = []
+  let estimatedMinutes = 0
+
+  for (const item of sorted) {
+    if (selectedItems.length >= maxItems) break
+    const est = estimateMap[item.priority]
+    if (selectedItems.length > 0 && estimatedMinutes + est > maxMinutes) continue
+    selectedItems.push({
+      id: item.id,
+      content: item.content,
+      priority: item.priority,
+      bucket: item.bucket,
+      estimatedMinutes: est,
+    })
+    estimatedMinutes += est
+  }
+
+  const focusWindowLabel =
+    selectedItems.length === 0
+      ? '暂无待办，可自由安排时间'
+      : `建议专注 ${estimatedMinutes} 分钟处理 ${selectedItems.length} 项高优待办`
+
+  return {
+    activeInQuietHours: false,
+    selectedItems,
+    estimatedMinutes,
+    focusWindowLabel,
+  }
+}
+
+export function formatV14WorkloadDigestText(
+  report: TodoReminderV14WorkloadReport,
+  focus?: TodoReminderV14FocusSession,
+): string {
+  if (report.totalPending === 0) {
+    return '【提醒摘要 v14】当前暂无待办事项'
+  }
+  const balanceLabel = report.isBalanced
+    ? '双人负载基本均衡'
+    : `负载差 ${report.imbalanceScore}，建议协同分担 ${report.rebalanceCandidates.length} 项`
+  const lines = [
+    `【提醒摘要 v14】共 ${report.totalPending} 项待办（${balanceLabel}）`,
+  ]
+  if (focus) {
+    lines.push(`专注建议：${focus.focusWindowLabel}`)
+  }
+  return lines.join('\n')
+}
