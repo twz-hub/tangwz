@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第三十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+
+成长阶段数只统计 `milestones` 中的 `unlocked`，与去重体验数分开。例如先喂食和玩耍但还未摸猫时，已体验两项，阶段仍为零。天气先按 `changed` 排除当前模式，再按 `panelEligible` 统计可预演项。墙饰按 `!current` 选候选，用 `commitId` 判断清单条件，不能用墙饰移动数推断。三处概览只读，CSS、规范模型、父级操作和原预算保持不变。恢复后聚焦 161/161，完整 `npm run check` 通过，Node 1112/1112，证据见 `output/nest-thirtyninth-performance/`。本块共 2 个实现代理。Ego 不可用，浏览器和设备待验，未部署。
+
 ## 第三十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 
 互动十七期在既有目录内复用canonical canRequest显示可请求种类数及固定场景回执，不表示本次请求完成；节日十五期在原应用清单summary显示canonical收起/展示/保持类别数，不当成Mesh或物件数；成就十五期复用原过滤结果显示实际可见列表数量。成就21/21、节日/成就合并67/67及父级相邻28/28通过；最终三线与相邻合并132/132、0失败/取消/跳过，日志 `output/nest-thirtyeighth-performance/focused-final.log`。唯一一轮主工作树 `npm run check` 退出0：Node1110/1110、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过，仅本机 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyeighth-performance/check-final.log`。Nest闭包gzip JS/CSS324,581/19,788 B，预算375,000/20,000 B；本地gzip非线上/GPU/FPS，未重建精确parent产物不作差值归因。严格2个实现子代理（互动、节日），成就协调者直接完成，无嵌套或额外审查。CSS、规范模型、父级setter/真实完成规则及预算不改，无新进度/schema/存储/网络/scene资源/路由。Ego不可用，浏览器/设备待验，未部署或操作生产，保护TODO等红线保持。

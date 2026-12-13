@@ -9,6 +9,7 @@ const headingId = useId()
 const summary = computed(() => catGrowthVisitSummary(props.state))
 const experiencedConditionCount = computed(() => summary.value.conditions.filter(condition => condition.completed).length)
 const milestones = computed(() => catGrowthMilestones(props.state))
+const experiencedStageCount = computed(() => milestones.value.filter(item => item.unlocked).length)
 const nextStage = computed(() => catGrowthNextStageGuide(props.state))
 const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
 </script>
@@ -17,6 +18,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
   <section class="cat-growth" :aria-labelledby="headingId" data-cat-growth>
     <h3 :id="headingId">和麦麦慢慢熟悉</h3>
     <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}</p>
+    <p data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <section class="visit-summary" aria-label="本次访问体验摘要">
       <h4>本次体验 · 已体验 {{ experiencedConditionCount }}/{{ summary.conditions.length }} 项</h4>

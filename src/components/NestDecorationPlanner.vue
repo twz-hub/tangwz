@@ -41,6 +41,9 @@ const comparison = computed(() => previewLayout.value
 const checklist = computed(() => previewLayout.value
   ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
   : null)
+const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
+const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
+const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
 const themeLabel = computed(() => decorationThemeLabel(props.theme))
 
 function clearPreview(): void {
@@ -131,6 +134,8 @@ function guardKeyboard(event: KeyboardEvent): void {
 
     <details class="current-summary" data-decoration-layout-catalog>
       <summary>安全布局目录（只读）</summary>
+      <p data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }}</p>
+      <p>满足采用条件只表示候选符合清单；查看或计数不创建预演，也不会采用布局。</p>
       <ul aria-label="现有安全布局">
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">
           <strong>{{ option.label }}{{ option.current ? ' · 当前布局' : '' }}</strong>

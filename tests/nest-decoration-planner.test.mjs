@@ -449,6 +449,13 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
     const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
+    const catalogSummary = allNodes().find(value => value.props['data-decoration-layout-catalog-summary'] !== undefined)
+    assert.ok(catalogSummary)
+    const alternatives = expected.filter(option => !option.current)
+    const eligible = alternatives.filter(option => option.commitId !== null).length
+    assert.equal(catalogSummary.text,
+      `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认）`)
+    assert.equal(catalogSummary.props.onClick, undefined, 'the count is read-only')
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)

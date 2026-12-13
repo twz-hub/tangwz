@@ -208,6 +208,27 @@ function assertCandidateLabel(component, row, model) {
   assert.equal(candidateLabel(component, row),
     `${model.label}${model.changed ? '' : '（当前）'} · ${model.changed ? '候选不同' : '无需切换'} · ${model.panelEligible ? '面板具备资格' : '面板暂无资格'} · 目录待满足 ${model.unmetConditions.length} 项`)
 }
+function assertCatalogOverview(component, selected, eligible, reason = '') {
+  const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+  const overview = component.find('data-weather-catalog-count-summary')
+  assert.ok(overview, 'count summary remains visible beside the collapsed directory')
+  assert.equal(component.find('data-weather-preview').children.indexOf(overview)
+    < component.find('data-weather-preview').children.indexOf(component.find('data-weather-catalog')), true)
+  assert.equal(component.text(component.find('data-weather-catalog-current')),
+    model?.current.label ?? '未知插画模式')
+  const candidates = model?.options.filter(option => option.changed) ?? []
+  assert.equal(component.text(component.find('data-weather-catalog-changed-count')), String(candidates.length))
+  assert.equal(component.text(component.find('data-weather-catalog-eligible-count')),
+    String(candidates.filter(option => option.panelEligible).length))
+  assert.match(component.text(overview), /仅为目录资格计数，不创建预演、不确认或应用/)
+  assert.match(component.text(overview), /真实申请仍须可信选择，再由另一次可信点击确认/)
+  assert.equal(overview.props.onClick, undefined)
+  assert.equal(overview.props.onKeydown, undefined)
+  assert.equal(component.find('data-weather-catalog').props.open, undefined)
+  assert.equal(component.find('data-weather-comparison'), undefined)
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.deepEqual(component.events, [])
+}
 
 for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
   test(`${selected}: nested native candidate disclosures stay closed, reactive and read-only across panel states`, async t => {
@@ -294,6 +315,7 @@ test('closed catalog summary derives current mode and preview eligibility withou
     const catalog = component.find('data-weather-catalog')
     const summary = catalog.children.find(child => child.type === 'summary')
     const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
+    assertCatalogOverview(component, selected, eligible, reason)
     assert.equal(component.text(summary), `选择前查看四种插画对照 · 当前：${model.current.label} · ${model.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}（展开仅阅读）`)
     assert.ok(disclosedText(catalog).includes(component.text(summary)), 'context is readable while the catalog is closed')
     assert.equal(catalog.props.open, undefined)
@@ -344,6 +366,7 @@ test('catalog summary fails closed for invalid parents and ignores a pending pro
     component.update({ selected })
     await flush()
     assert.equal(component.text(summary()), '选择前查看四种插画对照 · 当前模式无效（展开仅阅读）')
+    assertCatalogOverview(component, selected, true)
     assert.deepEqual(component.catalogOptions(), [])
     assert.deepEqual(component.events, [])
   }

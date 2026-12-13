@@ -36,6 +36,15 @@ const panelConditions = () => ({
 const catalog = computed(() => offlineWeatherPreviewCatalog(
   props.selected, panelConditions().available, panelConditions().unavailableReason,
 ))
+const catalogOverview = computed(() => {
+  const value = catalog.value
+  const candidates = value?.options.filter(option => option.changed) ?? []
+  return {
+    current: value?.current.label ?? '未知插画模式',
+    changed: candidates.length,
+    eligible: candidates.filter(option => option.panelEligible).length,
+  }
+})
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && !documentHidden.value && (typeof document === 'undefined' || !document.hidden)
@@ -135,6 +144,12 @@ function guardKeyboard(event: KeyboardEvent): void {
     @compositionstart.stop="clearPreview(); composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
     <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
+    <p data-weather-catalog-count-summary>
+      当前：<span data-weather-catalog-current>{{ catalogOverview.current }}</span> ·
+      与当前不同的候选数：<span data-weather-catalog-changed-count>{{ catalogOverview.changed }}</span> ·
+      其中面板当前具备资格的候选数：<span data-weather-catalog-eligible-count>{{ catalogOverview.eligible }}</span>。
+      仅为目录资格计数，不创建预演、不确认或应用；真实申请仍须可信选择，再由另一次可信点击确认。
+    </p>
     <details data-weather-catalog>
       <summary>选择前查看四种插画对照{{ catalog ? ` · 当前：${catalog.current.label} · ${catalog.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}` : ' · 当前模式无效' }}（展开仅阅读）</summary>
       <template v-if="catalog">

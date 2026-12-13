@@ -1198,6 +1198,93 @@ test('mounted next-stage satisfied counts cover canonical stages, invalid state,
   }
 })
 
+test('stage overview counts only canonical unlocked milestones and fails closed on invalid snapshots', async () => {
+  const cases = [
+    [fresh(), 0],
+    [{ ...fresh(), care: ['cat'] }, 1],
+    [{ ...fresh(), care: ['cat', 'feed', 'yarn'] }, 3],
+    [null, 0],
+    [{ ...fresh(), version: 2, care: ['cat'] }, 0],
+    [{ ...fresh(), care: ['cat', 'cat'] }, 0],
+    [{ ...fresh(), care: ['cat', 'visitor'] }, 0],
+    [{ ...fresh(), care: ['cat'], memoryWon: 1 }, 0],
+    [{ ...fresh(), care: ['cat', , 'feed'] }, 0],
+  ]
+  for (const [state, expected] of cases) {
+    const before = JSON.stringify(state)
+    const milestones = growth.catGrowthMilestones(state)
+    assert.equal(milestones.filter(item => item.unlocked).length, expected)
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
+    const overview = html.match(/<p data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
+    assert.equal(overview, `本次阶段概览：已体验 ${expected}/${milestones.length} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+    assert.equal(milestones.length, 3)
+    assert.equal(JSON.stringify(state), before, 'overview is a read-only projection of the canonical milestones')
+  }
+})
+
+test('mounted stage overview follows parent snapshots and active guidance without emitting or recording progress', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const overview = () => all(root).find(target => 'data-cat-growth-stage-overview' in target.props)
+  const remaining = id => all(root).find(target => target.props['data-cat-growth-remaining'] === id)
+  const assertReadOnly = () => {
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+    assert.ok(!app._instance.subTree.component.emitted)
+  }
+  const assertOverview = count => assert.equal(text(overview()),
+    `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+  app.mount(root)
+  try {
+    assertOverview(0)
+    assert.equal(all(root).filter(target => 'data-cat-growth-milestone' in target.props).length, 3)
+    assertReadOnly()
+
+    const partial = { ...fresh(), care: ['cat'] }
+    props.state = partial
+    await vue.nextTick()
+    assertOverview(1)
+    assert.match(text(all(root).find(target => target.type === 'h4')), /本次体验 · 已体验 1\/3 项/, 'existing unique-condition count stays unchanged')
+    assert.match(text(remaining('playmate')), /还可体验 1 项：一起玩/)
+    const partialSnapshot = JSON.stringify(partial)
+    props.active = false
+    await vue.nextTick()
+    assertOverview(1)
+    assert.match(text(remaining('playmate')), /恢复场景后还可体验 1 项：一起玩/)
+    assert.equal(JSON.stringify(partial), partialSnapshot, 'inactive recovery guidance does not change the snapshot')
+    assertReadOnly()
+    const comparison = all(root).find(target => target.props['data-cat-growth-comparison'] === 'playmate')
+    comparison.props.open = true
+    await vue.nextTick()
+    comparison.props.open = false
+    await vue.nextTick()
+    assertOverview(1)
+    assert.equal(JSON.stringify(partial), partialSnapshot, 'browsing the existing disclosure is read-only')
+    assertReadOnly()
+
+    props.state = null
+    props.active = true
+    await vue.nextTick()
+    assertOverview(0)
+    const complete = { ...fresh(), care: ['cat', 'feed', 'yarn'] }
+    props.state = complete
+    await vue.nextTick()
+    assertOverview(3)
+    assert.match(text(all(root).find(target => target.props['data-cat-growth-next'] !== undefined)), /本次阶段已全部体验/)
+    const completeSnapshot = JSON.stringify(complete)
+    props.active = false
+    await vue.nextTick()
+    assertOverview(3)
+    assert.equal(JSON.stringify(complete), completeSnapshot)
+    assertReadOnly()
+  } finally {
+    app.unmount()
+  }
+})
+
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-growth-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])

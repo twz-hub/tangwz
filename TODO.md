@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第三十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长十七期按 `milestones` 中已体验的阶段数显示本次概览，与去重的体验条件数分开。体验顺序不限，玩耍仍任选一种。
+- [x] 天气十五期在目录收起时也能看到当前插画、不同候选数和其中可预演的数量。无效模式显示未知和零候选，选择后仍需另一次可信点击确认。
+- [x] 装饰十五期在只读目录内显示当前安全布局和满足采用条件的候选比例。当前布局不计入候选，零移动不影响资格，查看不预演或采用。
+- [x] 成长文案调整后一处挂载断言未同步，聚焦 160/161。修正后成长 46/46，随后中断的合并轮不计通过。恢复后完整聚焦 161/161，失败、取消、跳过均为 0。证据见 `output/nest-thirtyninth-performance/focused-final.log`。
+- [x] `npm run check` 通过，Node 1112/1112，失败、取消、跳过均为 0。Worker、Functions 和 Vue 类型检查、生产构建、资源检查（49 个文件、92 项引用、缺失或孤儿 0）及原性能预算全部通过。构建提示本机未设置 `%VITE_API_BASE%`。Nest 闭包 gzip JS/CSS 为 324,971/19,789 B，限额 375,000/20,000 B。日志见 `output/nest-thirtyninth-performance/check-final.log`。
+- 本块含中断前共 2 个实现子代理，未追加审查或嵌套委派。Ego 不可用，浏览器、六机位和实体设备待验。未部署或操作生产，受保护待办保持原样。
+
 ### 第三十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 互动十七期：既有目录内复用canonical canRequest与固定回执显示当前可请求种类数，回执不代表本次请求完成；原可信点击/session/generation/真实revision守卫不变，canonical模型未改。代理聚焦含相邻41/41通过；协调者改用canonical布尔资格计数替代显示文案比较，已纳入下列最终132/132聚焦及1110/1110全量验收。
 - [x] 节日十五期：原应用清单summary复用canonical效果清单显示收起/展示/保持类别数，仍需独立可信确认；不把类别数当Mesh数或物件数。
