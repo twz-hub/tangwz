@@ -149,6 +149,7 @@ async function focusHistory(index: number): Promise<void> {
 }
 
 function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Tab') return cancelHistoryFocus()
   if (!plainSearchKey(event)) return
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && searchHistory.value.length) {
     event.preventDefault()
@@ -161,6 +162,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
 }
 
 function onHistoryKeydown(event: KeyboardEvent, index: number): void {
+  if (event.key === 'Tab') return cancelHistoryFocus()
   // Suppress the native button activation for an IME-confirmation Enter too.
   if (event.isComposing || event.keyCode === 229) {
     if (event.key === 'Enter') event.preventDefault()

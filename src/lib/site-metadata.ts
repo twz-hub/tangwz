@@ -74,7 +74,7 @@ function validDate(value: unknown): string | undefined {
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\u0000- \u007f]+/g, ' ').trim().slice(0, maxLength).replace(/[\ud800-\udbff]$/u, '')
+  return value.replace(/[\u0000- \u007f]+/g, ' ').trim().slice(0, maxLength).replace(/[\ud800-\udbff]$/u, '').trim()
 }
 
 function articleKeywords(value: unknown): string[] | undefined {

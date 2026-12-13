@@ -159,6 +159,37 @@ test('article metadata truncation never leaves half of a supplementary Unicode c
   assert.deepEqual(fitting.keywords, [`${'星'.repeat(78)}🌙`])
 })
 
+test('article metadata trims whitespace exposed by truncation in every public text field', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/trimmed-limits?ref=share#part', {
+    title: `${'雪'.repeat(199)} end`,
+    summary: `${'光'.repeat(299)}\tend`,
+    author: `${'A'.repeat(119)} end`,
+    tags: `${'星'.repeat(79)} end`,
+    status: 'published',
+  })
+  assert.equal(meta.articleTitle, '雪'.repeat(199))
+  assert.equal(meta.description, '光'.repeat(299))
+  assert.equal(meta.author, 'A'.repeat(119))
+  assert.deepEqual(meta.keywords, ['星'.repeat(79)])
+  applyMetadata(meta)
+  assert.equal(document.title, `${meta.articleTitle} · Blog`)
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'property', 'og:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'author'), meta.author)
+  assert.equal(metaContent(head, 'name', 'keywords'), meta.keywords[0])
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).description, meta.description)
+  assert.equal(jsonLd(head).author.name, meta.author)
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/trimmed-limits`)
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+
+  const removedSurrogate = articleMetadata('/blog/trimmed-surrogate', { title: `${'雪'.repeat(198)} 🌙` })
+  assert.equal(removedSurrogate.articleTitle, '雪'.repeat(198))
+})
+
 test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
   const head = useFakeDocument(t)
   const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']

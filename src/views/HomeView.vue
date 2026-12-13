@@ -695,6 +695,10 @@ onUnmounted(() => {
   color: var(--home-ink);
 }
 
+.latest-article:focus-visible .article-summary {
+  -webkit-line-clamp: unset;
+}
+
 .article-meta {
   display: flex;
   flex-wrap: wrap;

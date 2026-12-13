@@ -134,6 +134,23 @@ test('keyboard-visible card focus reveals the full title while idle previews sta
   }
 })
 
+test('keyboard-visible card focus reveals the full summary without expanding idle or hovered previews', async () => {
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-summary', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(style.code, /\.article-summary[^}]*-webkit-line-clamp:\s*2;/)
+  assert.match(style.code, /\.latest-article:focus-visible \.article-summary\[data-v-home-card-summary\]\s*\{\s*-webkit-line-clamp:\s*unset;\s*\}/,
+    'keyboard readers must be able to see the complete description of a focused article link')
+  assert.doesNotMatch(style.code, /\.latest-article:hover \.article-summary[^}]*-webkit-line-clamp:/)
+  const summary = '键盘阅读时应完整显示的摘要'.repeat(30)
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards([{ slug: 'full-summary', title: '文章标题', summary, author: profile, created_at: 1797120000000 }], profile)
+    assert.ok(html.includes(`class="article-summary">${summary}</p>`))
+    assert.match(html, /aria-label="文章标题" aria-describedby="[^"]+"/)
+    assert.equal((html.match(/<a\b/g) ?? []).length, 1)
+    assert.doesNotMatch(html, /tabindex=|<button\b/)
+  }
+})
+
 test('recent article cards identify authors matching the active profile without changing article links', () => {
   const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage16-cards' })
   assert.deepEqual(template.errors, [])

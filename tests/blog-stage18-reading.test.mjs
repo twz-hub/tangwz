@@ -172,6 +172,23 @@ test('unrelated in-place heading edits preserve a valid pending choice without n
   assert.deepEqual(h.emitted, [])
 })
 
+test('an unknown chooser value is discarded and cannot become actionable when its ID later appears', async t => {
+  const h = harness(t)
+  await h.select('later-heading')
+  assert.equal(h.all('select')[0].props.value, '', 'an unknown value must restore the native placeholder')
+  assert.equal(h.go().props.disabled, true)
+  h.props.headings.push({ id: 'later-heading', title: '稍后出现的标题', level: 2 })
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '', 'new headings must not resurrect an invalid pending choice')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [], 'only a fresh explicit choice may make the new destination actionable')
+  await h.select('later-heading')
+  assert.equal(h.go().props.disabled, false)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['later-heading'])
+})
+
 test('removing a selected heading discards its choice even if restored; empty articles retain bounded adjacent controls', async t => {
   const h = harness(t)
   await h.select('end')

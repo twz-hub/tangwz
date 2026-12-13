@@ -230,6 +230,30 @@ test('Escape preserves query, closes mobile history panel and returns focus; del
   } finally { h.stop() }
 })
 
+test('Tab cancels queued history focus without preventing native forward or backward navigation', async () => {
+  for (const fromHistory of [false, true]) {
+    for (const shiftKey of [false, true]) {
+      const h = harness()
+      try {
+        h.state.search.value = 'keep this'
+        if (fromHistory) h.state.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+        else h.state.onSearchKeydown(keyEvent('ArrowDown'))
+        const tab = keyEvent('Tab', { shiftKey })
+        if (fromHistory) h.state.onHistoryKeydown(tab, 0)
+        else h.state.onSearchKeydown(tab)
+        await settle()
+        assert.equal(tab.prevented, false)
+        assert.equal(tab.stopped, false)
+        assert.deepEqual(h.focus, [], 'queued history focus must not steal focus after native Tab')
+        assert.equal(h.state.focusedHistory.value, '')
+        assert.equal(h.state.search.value, 'keep this')
+        assert.equal(h.calls.length, 0)
+        assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+      } finally { h.stop() }
+    }
+  }
+})
+
 test('pending history focus is cancelled on unmount without stealing focus', async () => {
   const h = harness()
   h.state.onSearchKeydown(keyEvent('ArrowDown'))
