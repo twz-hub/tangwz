@@ -74,3 +74,18 @@ export {
   type YearbookFacetOption,
   type YearbookResultPreview,
 } from './yearbook-search-v8.ts'
+
+export {
+  DEFAULT_YEARBOOK_TAG_GROUPS,
+  computeYearbookDateRangeFacets,
+  createYearbookSavedSearchPreset,
+  expandYearbookTagGroups,
+  extractYearbookMultiFieldSnippets,
+  filterYearbookByDateRange,
+  findYearbookTagGroups,
+  matchYearbookSavedPresets,
+  type YearbookDateRangeFacet,
+  type YearbookDateRangeFacets,
+  type YearbookMultiFieldHighlights,
+  type YearbookPresetMatch,
+} from './yearbook-search-v9.ts'
