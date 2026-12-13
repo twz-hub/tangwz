@@ -363,6 +363,7 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
     </div>
 
     <div class="ybp-status-strip glass-chip" role="status" aria-label="当前排版与装帧摘要">
+      <span>共 {{ records.length }} 条记录</span>
       <span>{{ config.paperSize }} · {{ config.orientation === 'landscape' ? '横向' : '纵向' }}</span>
       <span>边距：{{ config.marginPreset }}</span>
       <span>{{ COLOR_MODES.find((c) => c.key === config.colorMode)?.label || config.colorMode }} · {{ config.columnLayout === 'two-column' ? '双栏' : '单栏' }}</span>

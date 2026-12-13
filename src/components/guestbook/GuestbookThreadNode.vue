@@ -452,6 +452,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-pill" :title="participantOverview || participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
+        <span v-if="unreadCount === 0" class="gb-stat-pill">已全部阅读</span>
         <span v-if="unreadCount > 0 && unreadDepthBreakdown.nested > 0" class="gb-stat-pill">
           含 {{ unreadDepthBreakdown.nested }} 条嵌套未读
         </span>

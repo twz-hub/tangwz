@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
           <span>{{ currentAmbient.label }}</span>
         </button>
         <span class="hub-widget-summary" aria-live="polite">
-          {{ currentMoodOption.label }} · {{ currentAmbient.label }}<template v-if="isCurrentQuoteFav"> · 已收藏语录</template><template v-else-if="favoriteQuoteIds.length > 0"> · {{ favoriteQuoteIds.length }} 条收藏</template><template v-if="favoritesOnly"> · 仅看收藏</template><template v-if="coupleCapsules.length > 0"> · {{ coupleCapsules.length }} 条胶囊</template>
+          {{ currentMoodOption.label }} · {{ currentAmbient.label }}<template v-if="isCurrentQuoteFav"> · 已收藏语录</template><template v-else-if="favoriteQuoteIds.length > 0"> · {{ favoriteQuoteIds.length }} 条收藏</template><template v-if="favoritesOnly"> · 仅看收藏</template><template v-if="coupleCapsules.length > 0"> · {{ coupleCapsules.length }} 条胶囊</template><template v-else> · 暂无胶囊</template>
         </span>
       </div>
 
