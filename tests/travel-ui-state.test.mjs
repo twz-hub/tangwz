@@ -23,6 +23,8 @@ function fixture(api = {}, { confirm = () => true } = {}) {
   const travel = {
     listTrips: async () => ({ trips: [], hasMore: false }),
     listPlaces: async () => ({ places: [], hasMore: false }),
+    buildTravelShareCardData: () => null,
+    buildTravelShareText: () => '',
     ...api,
   }
   const mocks = {
@@ -31,10 +33,12 @@ function fixture(api = {}, { confirm = () => true } = {}) {
     '@/lib/api': { coupleCheckAuth: async (token) => token === 'lixq' ? 'lixq' : 'tangwz' },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/couple-travel': travel,
+    '@/lib/travel-story': { buildTravelStorySlides: () => [] },
     '@/utils': {
       HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
       safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
     },
+    '@/utils/travelOfflinePack': { downloadTravelOfflinePack() {} },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports,

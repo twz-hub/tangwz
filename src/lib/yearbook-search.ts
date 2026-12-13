@@ -1,0 +1,91 @@
+export {
+  DEFAULT_YEARBOOK_SEARCH_PRESETS,
+  buildYearbookSearchMonthSummary,
+  buildYearbookSearchSnippet,
+  buildYearbookSearchStats,
+  extractYearbookSearchSuggestions,
+  filterYearbookCandidates,
+  highlightYearbookText,
+  matchesYearbookQuery,
+  parseYearbookSearchQuery,
+  recordYearbookSearchHistory,
+  removeYearbookSavedSearch,
+  resolveSeasonFromMonth,
+  scoreYearbookCandidate,
+  searchYearbookCandidates,
+  toggleYearbookSavedSearchPin,
+  upsertYearbookSavedSearch,
+  yearbookSeasonLabels,
+  yearbookSourceLabels,
+  type ParsedYearbookQuery,
+  type YearbookHighlightSegment,
+  type YearbookSavedSearch,
+  type YearbookSearchMonthBucket,
+  type YearbookSearchStats,
+  type YearbookSearchable,
+  type YearbookSeason,
+  type YearbookSortMode,
+  type YearbookSource,
+} from './yearbook.ts'
+
+export {
+  extractYearbookActiveFilters,
+  groupYearbookSearchResults,
+  normalizeYearbookSearchQuery,
+  removeYearbookFilterToken,
+  suggestYearbookSearchRecovery,
+  type YearbookActiveFilterChip,
+  type YearbookFilterChipKind,
+  type YearbookSearchRecoverySuggestion,
+  type YearbookSearchResultGroup,
+} from './yearbook-search-v5.ts'
+
+export {
+  buildYearbookContextualSnippet,
+  rankYearbookSavedSearches,
+  summarizeYearbookSearchAnalytics,
+  validateYearbookSearchQuery,
+  type YearbookQueryIssueCode,
+  type YearbookQueryValidationIssue,
+  type YearbookQueryValidationResult,
+  type YearbookSearchAnalytics,
+} from './yearbook-search-v6.ts'
+
+export {
+  buildYearbookHighlightedSnippet,
+  computeYearbookFacetCounts,
+  suggestYearbookAutocomplete,
+  toggleYearbookFilterToken,
+  type YearbookAutocompleteKind,
+  type YearbookAutocompleteSuggestion,
+  type YearbookFacetCounts,
+  type YearbookHighlightedSnippet,
+} from './yearbook-search-v7.ts'
+
+export {
+  DEFAULT_YEARBOOK_SYNONYMS,
+  applyYearbookPreset,
+  buildYearbookFacetDrilldown,
+  buildYearbookResultPreview,
+  buildYearbookSmartPresets,
+  expandYearbookQueryTerms,
+  isFuzzyYearbookMatch,
+  type YearbookFacetDrilldown,
+  type YearbookFacetOption,
+  type YearbookResultPreview,
+} from './yearbook-search-v8.ts'
+
+export {
+  DEFAULT_YEARBOOK_TAG_GROUPS,
+  computeYearbookDateRangeFacets,
+  createYearbookSavedSearchPreset,
+  expandYearbookTagGroups,
+  extractYearbookMultiFieldSnippets,
+  filterYearbookByDateRange,
+  findYearbookTagGroups,
+  matchYearbookSavedPresets,
+  type YearbookDateRangeFacet,
+  type YearbookDateRangeFacets,
+  type YearbookMultiFieldHighlights,
+  type YearbookPresetMatch,
+} from './yearbook-search-v9.ts'

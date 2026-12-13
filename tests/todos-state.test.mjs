@@ -23,6 +23,16 @@ function setup(api = {}) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
+    '@/lib/todoQuadrants': {
+      QUADRANT_META: [],
+      classifyTodoQuadrant: () => 'q4',
+      groupTodosByQuadrant: () => ({ q1: [], q2: [], q3: [], q4: [] }),
+      isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
+    },
+    '@/lib/todosWeeklyReport': {
+      buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
+      formatWeeklyReportMarkdown: () => '',
+    },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
   }
   vm.runInNewContext(script, {
@@ -102,3 +112,7 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
     if (action === 'toggle') assert.equal(state.todos.value[0].done, true)
   })
 }
+
+test('TodosView delete buttons provide contextual aria labels', () => {
+  assert.match(source, /aria-label="`删除待办：\$\{todo\.content\}`"/, 'Delete buttons must specify which todo they target')
+})

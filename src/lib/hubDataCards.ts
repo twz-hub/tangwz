@@ -1,0 +1,1005 @@
+export type HubCardCategory = 'all' | 'love' | 'content' | 'system'
+
+export interface HubDataMetricCard {
+  id: 'days' | 'posts' | 'guestbook' | 'couple' | 'devices' | 'habits'
+  label: string
+  value: string
+  subtext: string
+  to: string
+  tone: 'pink' | 'indigo' | 'emerald' | 'amber'
+  badge?: string
+  category?: Exclude<HubCardCategory, 'all'>
+  trendDelta?: string
+  sparkline?: number[]
+}
+
+export interface HubDataSnapshotInput {
+  anniversary?: string
+  blogSince?: string
+  nowMs?: number
+  posts?: Array<{ slug: string; title: string; author: string; created_at: number }>
+  guestbook?: Array<{ id: number; nickname: string; content: string; created_at: number }>
+  wishes?: Array<{ id: number; done: boolean }>
+  dates?: Array<{ id: number; title: string; date: string; repeat: boolean }>
+  devices?: Array<{ id: string; name: string; online: boolean; author: string }>
+  habitCompletedToday?: number
+  habitTotal?: number
+}
+
+export interface HubDataSummaryReport {
+  daysTogether: number
+  runningDays: number
+  postCount: number
+  latestPostTitle: string
+  guestbookCount: number
+  recentGuestbook7d: number
+  wishTotal: number
+  wishDone: number
+  wishCompletionPct: number
+  onlineDeviceCount: number
+  totalDeviceCount: number
+  cards: HubDataMetricCard[]
+}
+
+export interface SiteVitalityIndex {
+  score: number
+  level: 'vibrant' | 'steady' | 'calm'
+  label: string
+}
+
+export type HubViewMode = 'detailed' | 'compact'
+
+export type HubDensityMode = 'cozy' | 'dense'
+
+export type HubCardTrendDirection = 'up' | 'flat' | 'down'
+
+export type HubLayoutPreset = 'balanced' | 'focus-love' | 'focus-content' | 'compact-pin'
+
+export interface HubLayoutPresetSpec {
+  id: HubLayoutPreset
+  label: string
+  category: HubCardCategory
+  viewMode: HubViewMode
+  preferredOrder: HubDataMetricCard['id'][]
+}
+
+export interface HubCrossCardTrendSummary {
+  totalSparkPoints: number
+  positiveTrendCount: number
+  peakCardId: HubDataMetricCard['id'] | null
+  summaryLabel: string
+}
+
+export interface HubProgressRingMetrics {
+  pct: number
+  circumference: number
+  dashOffset: number
+}
+
+export type HubCardHealthStatus = 'healthy' | 'attention' | 'idle'
+
+export interface HubCardHealthItem {
+  cardId: HubDataMetricCard['id']
+  status: HubCardHealthStatus
+  reason: string
+}
+
+export interface HubHealthOverview {
+  items: HubCardHealthItem[]
+  healthyCount: number
+  attentionCount: number
+  idleCount: number
+  statusLabel: string
+}
+
+export interface HubActionPrompt {
+  id: string
+  cardId: HubDataMetricCard['id']
+  title: string
+  actionLabel: string
+  to: string
+  priority: 'high' | 'normal'
+}
+
+export interface HubSnapshotComparison {
+  postsDelta: number
+  guestbookDelta: number
+  wishPctDelta: number
+  onlineDeviceDelta: number
+  hasChanges: boolean
+  summaryText: string
+}
+
+export interface HubMilestoneItem {
+  id: string
+  label: string
+  targetValue: number
+  currentValue: number
+  remainingDays: number
+  progressPct: number
+  kind: 'together' | 'running' | 'anniversary'
+}
+
+function calcDaysSince(isoDate: string | undefined, nowMs: number, fallbackIso = '2026-10-24'): number {
+  const raw = (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim()) ? isoDate.trim() : fallbackIso)
+  const [y, m, d] = raw.split('-').map(Number)
+  const now = new Date(nowMs)
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const sinceUtc = Date.UTC(y || 2026, (m || 1) - 1, d || 1)
+  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+}
+
+function buildDailyBuckets(timestamps: readonly number[], nowMs: number, days = 7): number[] {
+  const buckets = new Array<number>(days).fill(0)
+  const dayMs = 86_400_000
+  for (const ts of timestamps) {
+    if (!Number.isFinite(ts)) continue
+    const diffDays = Math.floor((nowMs - ts) / dayMs)
+    if (diffDays >= 0 && diffDays < days) {
+      buckets[days - 1 - diffDays] = (buckets[days - 1 - diffDays] ?? 0) + 1
+    }
+  }
+  return buckets
+}
+
+export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSummaryReport {
+  const nowMs = input.nowMs ?? Date.now()
+  const daysTogether = calcDaysSince(input.anniversary, nowMs, '2023-05-20')
+  const runningDays = calcDaysSince(input.blogSince, nowMs, '2026-10-24')
+
+  const posts = input.posts ?? []
+  const postCount = posts.length
+  const latestPostTitle = posts[0]?.title?.trim() || '记录生活与技术笔记'
+  const cutoff30d = nowMs - 30 * 86_400_000
+  const recentPosts30d = posts.filter((p) => p.created_at >= cutoff30d).length
+
+  const guestbook = input.guestbook ?? []
+  const guestbookCount = guestbook.length
+  const cutoff7d = nowMs - 7 * 86_400_000
+  const recentGuestbook7d = guestbook.filter((m) => m.created_at >= cutoff7d).length
+
+  const wishes = input.wishes ?? []
+  const wishTotal = wishes.length
+  const wishDone = wishes.filter((w) => w.done).length
+  const wishCompletionPct = wishTotal > 0 ? Math.round((wishDone / wishTotal) * 100) : 0
+
+  const devices = input.devices ?? []
+  const totalDeviceCount = devices.length
+  const onlineDeviceCount = devices.filter((d) => d.online).length
+
+  const habitDone = input.habitCompletedToday ?? 0
+  const habitTotal = input.habitTotal ?? 0
+  const habitPct = habitTotal > 0 ? Math.round((habitDone / habitTotal) * 100) : 0
+
+  const gbSpark = buildDailyBuckets(guestbook.map((m) => m.created_at), nowMs, 7)
+  const postSpark = buildDailyBuckets(posts.map((p) => p.created_at), nowMs, 7)
+
+  const cards: HubDataMetricCard[] = [
+    {
+      id: 'days',
+      label: '相伴时光',
+      value: `${daysTogether} 天`,
+      subtext: `小站已运行 ${runningDays} 天`,
+      to: '/love',
+      tone: 'pink',
+      badge: '纪念日',
+      category: 'love',
+      trendDelta: '+1d',
+      sparkline: [1, 2, 3, 4, 5, 6, 7],
+    },
+    {
+      id: 'posts',
+      label: '博客随笔',
+      value: `${postCount} 篇`,
+      subtext: postCount > 0 ? `最新：《${latestPostTitle.slice(0, 14)}》` : '点击浏览全部文章',
+      to: '/blog',
+      tone: 'indigo',
+      badge: postCount > 0 ? '已同步' : '文章',
+      category: 'content',
+      trendDelta: recentPosts30d > 0 ? `近30天 +${recentPosts30d}` : '稳定沉淀',
+      sparkline: postSpark.some((v) => v > 0) ? postSpark : [0, 1, 1, 2, 1, 2, Math.min(3, postCount)],
+    },
+    {
+      id: 'guestbook',
+      label: '留言互动',
+      value: `${guestbookCount} 条`,
+      subtext: recentGuestbook7d > 0 ? `近 7 天新增 ${recentGuestbook7d} 条` : '路过留下一句话吧',
+      to: '/guestbook',
+      tone: 'emerald',
+      badge: recentGuestbook7d > 0 ? `+${recentGuestbook7d}` : '公开墙',
+      category: 'content',
+      trendDelta: recentGuestbook7d > 0 ? `7d +${recentGuestbook7d}` : '等你留声',
+      sparkline: gbSpark.some((v) => v > 0) ? gbSpark : [0, 0, 1, 0, 1, 1, Math.min(2, guestbookCount)],
+    },
+    {
+      id: 'couple',
+      label: '心愿达成',
+      value: wishTotal > 0 ? `${wishDone}/${wishTotal}` : '心愿单',
+      subtext: wishTotal > 0 ? `完成率 ${wishCompletionPct}%` : '两个人的共同心愿',
+      to: '/love',
+      tone: 'amber',
+      badge: wishTotal > 0 ? `${wishCompletionPct}%` : '情侣空间',
+      category: 'love',
+      trendDelta: wishTotal > 0 ? `达成 ${wishDone} 项` : '共创清单',
+      sparkline: [20, 35, 45, 50, 65, 75, Math.max(15, wishCompletionPct)],
+    },
+    {
+      id: 'devices',
+      label: '设备在线',
+      value: totalDeviceCount > 0 ? `${onlineDeviceCount}/${totalDeviceCount}` : '实时状态',
+      subtext: onlineDeviceCount > 0 ? `${onlineDeviceCount} 台设备在线中` : '双人设备心跳面板',
+      to: '/tangwz',
+      tone: 'emerald',
+      badge: onlineDeviceCount > 0 ? '在线' : '待机',
+      category: 'system',
+      trendDelta: totalDeviceCount > 0 ? `在线率 ${Math.round((onlineDeviceCount / totalDeviceCount) * 100)}%` : '心跳就绪',
+      sparkline: [1, 1, 2, 1, 2, 2, Math.max(1, onlineDeviceCount)],
+    },
+    {
+      id: 'habits',
+      label: '今日打卡',
+      value: habitTotal > 0 ? `${habitDone}/${habitTotal}` : '想做的事',
+      subtext: habitTotal > 0 ? '日常习惯与愿望清单' : '前往管理待办与习惯',
+      to: '/todos',
+      tone: 'indigo',
+      badge: '清单',
+      category: 'system',
+      trendDelta: habitTotal > 0 ? `今日 ${habitPct}%` : '日常推进',
+      sparkline: [30, 40, 55, 50, 70, 80, Math.max(20, habitPct)],
+    },
+  ]
+
+  return {
+    daysTogether,
+    runningDays,
+    postCount,
+    latestPostTitle,
+    guestbookCount,
+    recentGuestbook7d,
+    wishTotal,
+    wishDone,
+    wishCompletionPct,
+    onlineDeviceCount,
+    totalDeviceCount,
+    cards,
+  }
+}
+
+export function computeSiteVitalityIndex(report: HubDataSummaryReport): SiteVitalityIndex {
+  const postScore = Math.min(25, report.postCount * 3)
+  const gbScore = Math.min(25, report.guestbookCount * 2 + report.recentGuestbook7d * 4)
+  const wishScore = Math.min(20, Math.round(report.wishCompletionPct * 0.2))
+  const devScore = report.onlineDeviceCount > 0 ? Math.min(15, report.onlineDeviceCount * 7) : 4
+  const runScore = Math.min(15, Math.max(5, Math.floor(report.runningDays / 10)))
+
+  const score = Math.max(10, Math.min(100, postScore + gbScore + wishScore + devScore + runScore))
+  if (score >= 75) {
+    return { score, level: 'vibrant', label: '高频活跃' }
+  }
+  if (score >= 45) {
+    return { score, level: 'steady', label: '平稳运行' }
+  }
+  return { score, level: 'calm', label: '静谧沉淀' }
+}
+
+export function togglePinnedHubCard(current: readonly string[], cardId: string): string[] {
+  const clean = cardId.trim()
+  if (!clean) return [...current]
+  const set = new Set(current)
+  if (set.has(clean)) {
+    set.delete(clean)
+  } else {
+    set.add(clean)
+  }
+  return Array.from(set)
+}
+
+export function filterAndSortHubCards(
+  cards: readonly HubDataMetricCard[],
+  options: { category?: HubCardCategory; pinnedIds?: readonly string[] } = {},
+): HubDataMetricCard[] {
+  const cat = options.category ?? 'all'
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+
+  const filtered = cards.filter((c) => {
+    if (cat === 'all') return true
+    return c.category === cat
+  })
+
+  return [...filtered].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    return bPin - aPin
+  })
+}
+
+export function buildCardSparklinePoints(
+  values: readonly number[] | undefined,
+  width = 56,
+  height = 18,
+): string {
+  const pts = values && values.length >= 2 ? values : [1, 2, 2, 3, 2, 4, 4]
+  const min = Math.min(...pts)
+  const max = Math.max(...pts)
+  const range = max - min || 1
+  const pad = 2
+  const innerW = Math.max(4, width - pad * 2)
+  const innerH = Math.max(4, height - pad * 2)
+
+  return pts
+    .map((val, idx) => {
+      const x = pad + (idx / (pts.length - 1)) * innerW
+      const y = pad + innerH - ((val - min) / range) * innerH
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+}
+
+export function formatHubDataMarkdown(report: HubDataSummaryReport): string {
+  const vitality = computeSiteVitalityIndex(report)
+  const lines = [
+    '# 全站实时脉冲摘要',
+    '',
+    `- **站点活力指数**：${vitality.score} / 100（${vitality.label}）`,
+    `- **相伴与运行**：相伴 ${report.daysTogether} 天 · 小站运行 ${report.runningDays} 天`,
+    '',
+    '## 核心指标',
+    ...report.cards.map(
+      (c) => `- **${c.label}**：${c.value}（${c.subtext}${c.trendDelta ? ` · ${c.trendDelta}` : ''}）`,
+    ),
+  ]
+  return lines.join('\n')
+}
+
+function nextHundredStep(current: number): number {
+  const safe = Math.max(1, Math.floor(current))
+  return Math.ceil((safe + 1) / 100) * 100
+}
+
+function calcNextAnniversaryDays(isoDate: string | undefined, nowMs: number): number | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim())) return null
+  const [, m, d] = isoDate.trim().split('-').map(Number)
+  if (!m || !d) return null
+  const now = new Date(nowMs)
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  let nextUtc = Date.UTC(now.getFullYear(), m - 1, d)
+  if (nextUtc <= todayUtc) {
+    nextUtc = Date.UTC(now.getFullYear() + 1, m - 1, d)
+  }
+  return Math.max(0, Math.round((nextUtc - todayUtc) / 86_400_000))
+}
+
+export function computeHubMilestones(
+  report: HubDataSummaryReport,
+  options: { anniversary?: string; nowMs?: number } = {},
+): HubMilestoneItem[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const togetherTarget = nextHundredStep(report.daysTogether)
+  const togetherPrev = Math.max(0, togetherTarget - 100)
+  const togetherPct = Math.min(
+    100,
+    Math.max(0, Math.round(((report.daysTogether - togetherPrev) / 100) * 100)),
+  )
+
+  const runningTarget = nextHundredStep(report.runningDays)
+  const runningPrev = Math.max(0, runningTarget - 100)
+  const runningPct = Math.min(
+    100,
+    Math.max(0, Math.round(((report.runningDays - runningPrev) / 100) * 100)),
+  )
+
+  const items: HubMilestoneItem[] = [
+    {
+      id: 'together-milestone',
+      label: `相伴 ${togetherTarget} 天`,
+      targetValue: togetherTarget,
+      currentValue: report.daysTogether,
+      remainingDays: Math.max(0, togetherTarget - report.daysTogether),
+      progressPct: togetherPct,
+      kind: 'together',
+    },
+    {
+      id: 'running-milestone',
+      label: `建站 ${runningTarget} 天`,
+      targetValue: runningTarget,
+      currentValue: report.runningDays,
+      remainingDays: Math.max(0, runningTarget - report.runningDays),
+      progressPct: runningPct,
+      kind: 'running',
+    },
+  ]
+
+  const annivDays = calcNextAnniversaryDays(options.anniversary, nowMs)
+  if (annivDays !== null) {
+    const elapsed = Math.max(0, 365 - annivDays)
+    items.push({
+      id: 'next-anniversary',
+      label: '下个周年日',
+      targetValue: 365,
+      currentValue: elapsed,
+      remainingDays: annivDays,
+      progressPct: Math.min(100, Math.max(0, Math.round((elapsed / 365) * 100))),
+      kind: 'anniversary',
+    })
+  }
+
+  return items
+}
+
+export function exportHubDataJson(
+  report: HubDataSummaryReport,
+  options: { generatedAtMs?: number; milestones?: HubMilestoneItem[] } = {},
+): string {
+  const generatedAtMs = options.generatedAtMs ?? Date.now()
+  const vitality = computeSiteVitalityIndex(report)
+  const milestones = options.milestones ?? computeHubMilestones(report, { nowMs: generatedAtMs })
+  return JSON.stringify(
+    {
+      version: 3,
+      generatedAt: new Date(generatedAtMs).toISOString(),
+      vitality,
+      summary: {
+        daysTogether: report.daysTogether,
+        runningDays: report.runningDays,
+        postCount: report.postCount,
+        guestbookCount: report.guestbookCount,
+        recentGuestbook7d: report.recentGuestbook7d,
+        wishTotal: report.wishTotal,
+        wishDone: report.wishDone,
+        wishCompletionPct: report.wishCompletionPct,
+        onlineDeviceCount: report.onlineDeviceCount,
+        totalDeviceCount: report.totalDeviceCount,
+      },
+      milestones,
+      cards: report.cards,
+    },
+    null,
+    2,
+  )
+}
+
+export const HUB_LAYOUT_PRESETS: HubLayoutPresetSpec[] = [
+  {
+    id: 'balanced',
+    label: '均衡全景',
+    category: 'all',
+    viewMode: 'detailed',
+    preferredOrder: ['days', 'posts', 'guestbook', 'couple', 'devices', 'habits'],
+  },
+  {
+    id: 'focus-love',
+    label: '双人纪念',
+    category: 'love',
+    viewMode: 'detailed',
+    preferredOrder: ['days', 'couple', 'posts', 'guestbook', 'devices', 'habits'],
+  },
+  {
+    id: 'focus-content',
+    label: '内容脉冲',
+    category: 'content',
+    viewMode: 'detailed',
+    preferredOrder: ['posts', 'guestbook', 'days', 'couple', 'devices', 'habits'],
+  },
+  {
+    id: 'compact-pin',
+    label: '极简看板',
+    category: 'all',
+    viewMode: 'compact',
+    preferredOrder: ['days', 'devices', 'habits', 'posts', 'guestbook', 'couple'],
+  },
+]
+
+export function applyHubLayoutPreset(
+  cards: readonly HubDataMetricCard[],
+  preset: HubLayoutPreset,
+  pinnedIds: readonly string[] = [],
+): HubDataMetricCard[] {
+  const spec = HUB_LAYOUT_PRESETS.find((p) => p.id === preset) ?? HUB_LAYOUT_PRESETS[0]!
+  const orderMap = new Map<string, number>(spec.preferredOrder.map((id, idx) => [id, idx]))
+  const pinnedSet = new Set(pinnedIds)
+
+  const filtered = cards.filter((c) => spec.category === 'all' || c.category === spec.category)
+  return [...filtered].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+    const aOrd = orderMap.get(a.id) ?? 99
+    const bOrd = orderMap.get(b.id) ?? 99
+    return aOrd - bOrd
+  })
+}
+
+export function computeCrossCardTrendDelta(
+  cards: readonly HubDataMetricCard[],
+): HubCrossCardTrendSummary {
+  let totalSparkPoints = 0
+  let positiveTrendCount = 0
+  let peakCardId: HubDataMetricCard['id'] | null = null
+  let peakSlope = -Infinity
+
+  for (const card of cards) {
+    const pts = card.sparkline ?? []
+    totalSparkPoints += pts.length
+    if (card.trendDelta && (card.trendDelta.includes('+') || card.trendDelta.includes('%'))) {
+      positiveTrendCount += 1
+    }
+    if (pts.length >= 2) {
+      const slope = (pts[pts.length - 1] ?? 0) - (pts[0] ?? 0)
+      if (slope > peakSlope) {
+        peakSlope = slope
+        peakCardId = card.id
+      }
+    }
+  }
+
+  const summaryLabel =
+    positiveTrendCount > 0 ? `${positiveTrendCount} 项指标上行` : '全站指标平稳'
+
+  return {
+    totalSparkPoints,
+    positiveTrendCount,
+    peakCardId,
+    summaryLabel,
+  }
+}
+
+export function normalizeProgressRing(
+  value: number,
+  max = 100,
+  radius = 6,
+): HubProgressRingMetrics {
+  const safeMax = max > 0 && Number.isFinite(max) ? max : 100
+  const safeVal = Number.isFinite(value) ? value : 0
+  const pct = Math.max(0, Math.min(100, Math.round((safeVal / safeMax) * 100)))
+  const safeRadius = Math.max(2, radius)
+  const circumference = Number((2 * Math.PI * safeRadius).toFixed(2))
+  const dashOffset = Number((circumference * (1 - pct / 100)).toFixed(2))
+  return { pct, circumference, dashOffset }
+}
+
+export function evaluateHubCardHealth(report: HubDataSummaryReport): HubHealthOverview {
+  const items: HubCardHealthItem[] = report.cards.map((card) => {
+    if (card.id === 'devices') {
+      if (report.totalDeviceCount > 0 && report.onlineDeviceCount === 0) {
+        return { cardId: card.id, status: 'attention', reason: '暂无在线设备' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '设备状态正常' }
+    }
+    if (card.id === 'guestbook') {
+      if (report.recentGuestbook7d === 0) {
+        return { cardId: card.id, status: 'idle', reason: '近 7 天暂无新留言' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '近期有新留言' }
+    }
+    if (card.id === 'habits') {
+      if (card.value.startsWith('0/')) {
+        return { cardId: card.id, status: 'idle', reason: '今日尚未打卡' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '习惯保持中' }
+    }
+    if (card.id === 'couple') {
+      if (report.wishTotal > 0 && report.wishCompletionPct < 50) {
+        return { cardId: card.id, status: 'idle', reason: '心愿待继续推进' }
+      }
+      return { cardId: card.id, status: 'healthy', reason: '双人空间活跃' }
+    }
+    return { cardId: card.id, status: 'healthy', reason: '运行平稳' }
+  })
+
+  const healthyCount = items.filter((i) => i.status === 'healthy').length
+  const attentionCount = items.filter((i) => i.status === 'attention').length
+  const idleCount = items.filter((i) => i.status === 'idle').length
+  const statusLabel =
+    attentionCount > 0
+      ? `${attentionCount} 项需关注`
+      : idleCount > 0
+        ? `${healthyCount}/${items.length} 项活跃`
+        : '全站健康'
+
+  return {
+    items,
+    healthyCount,
+    attentionCount,
+    idleCount,
+    statusLabel,
+  }
+}
+
+export function buildHubActionPrompts(
+  report: HubDataSummaryReport,
+  milestones: readonly HubMilestoneItem[] = [],
+  limit = 3,
+): HubActionPrompt[] {
+  const prompts: HubActionPrompt[] = []
+
+  const soonMilestone = milestones.find((m) => m.remainingDays <= 7)
+  if (soonMilestone) {
+    prompts.push({
+      id: `milestone-${soonMilestone.id}`,
+      cardId: 'days',
+      title: `${soonMilestone.label}仅剩 ${soonMilestone.remainingDays} 天`,
+      actionLabel: '查看纪念',
+      to: '/love',
+      priority: 'high',
+    })
+  }
+
+  if (report.totalDeviceCount > 0 && report.onlineDeviceCount === 0) {
+    prompts.push({
+      id: 'devices-offline',
+      cardId: 'devices',
+      title: '当前设备均离线',
+      actionLabel: '检查状态',
+      to: '/tangwz',
+      priority: 'high',
+    })
+  }
+
+  if (report.wishTotal > 0 && report.wishCompletionPct < 100) {
+    prompts.push({
+      id: 'wishes-pending',
+      cardId: 'couple',
+      title: `心愿已完成 ${report.wishCompletionPct}%`,
+      actionLabel: '去看看',
+      to: '/love',
+      priority: 'normal',
+    })
+  }
+
+  if (report.recentGuestbook7d === 0) {
+    prompts.push({
+      id: 'guestbook-quiet',
+      cardId: 'guestbook',
+      title: '近 7 天暂无新留言',
+      actionLabel: '写一条',
+      to: '/guestbook',
+      priority: 'normal',
+    })
+  }
+
+  const safeLimit = Math.max(1, limit)
+  return prompts.slice(0, safeLimit)
+}
+
+export function buildHubComparisonDigest(
+  current: HubDataSummaryReport,
+  previous: HubDataSummaryReport | null | undefined,
+): HubSnapshotComparison {
+  if (!previous) {
+    return {
+      postsDelta: 0,
+      guestbookDelta: 0,
+      wishPctDelta: 0,
+      onlineDeviceDelta: 0,
+      hasChanges: false,
+      summaryText: '首次记录快照',
+    }
+  }
+
+  const postsDelta = current.postCount - previous.postCount
+  const guestbookDelta = current.guestbookCount - previous.guestbookCount
+  const wishPctDelta = current.wishCompletionPct - previous.wishCompletionPct
+  const onlineDeviceDelta = current.onlineDeviceCount - previous.onlineDeviceCount
+
+  const parts: string[] = []
+  if (postsDelta !== 0) parts.push(`文章 ${postsDelta > 0 ? `+${postsDelta}` : postsDelta}`)
+  if (guestbookDelta !== 0) parts.push(`留言 ${guestbookDelta > 0 ? `+${guestbookDelta}` : guestbookDelta}`)
+  if (wishPctDelta !== 0) parts.push(`心愿 ${wishPctDelta > 0 ? `+${wishPctDelta}%` : `${wishPctDelta}%`}`)
+  if (onlineDeviceDelta !== 0) {
+    parts.push(`在线设备 ${onlineDeviceDelta > 0 ? `+${onlineDeviceDelta}` : onlineDeviceDelta}`)
+  }
+
+  const hasChanges = parts.length > 0
+  return {
+    postsDelta,
+    guestbookDelta,
+    wishPctDelta,
+    onlineDeviceDelta,
+    hasChanges,
+    summaryText: hasChanges ? parts.join(' · ') : '较上次无变化',
+  }
+}
+
+export type HubCardComparisonDeltaMap = Partial<Record<HubDataMetricCard['id'], string>>
+
+export function buildCardComparisonDeltaMap(
+  current: HubDataSummaryReport,
+  previous: HubDataSummaryReport | null | undefined,
+): HubCardComparisonDeltaMap {
+  if (!previous) return {}
+  const map: HubCardComparisonDeltaMap = {}
+  const postsDiff = current.postCount - previous.postCount
+  if (postsDiff !== 0) map.posts = postsDiff > 0 ? `+${postsDiff} 篇` : `${postsDiff} 篇`
+
+  const gbDiff = current.guestbookCount - previous.guestbookCount
+  if (gbDiff !== 0) map.guestbook = gbDiff > 0 ? `+${gbDiff} 条` : `${gbDiff} 条`
+
+  const wishDiff = current.wishCompletionPct - previous.wishCompletionPct
+  if (wishDiff !== 0) map.couple = wishDiff > 0 ? `+${wishDiff}%` : `${wishDiff}%`
+
+  const devDiff = current.onlineDeviceCount - previous.onlineDeviceCount
+  if (devDiff !== 0) map.devices = devDiff > 0 ? `+${devDiff} 台` : `${devDiff} 台`
+
+  return map
+}
+
+export function moveHubCardInOrder(
+  currentOrder: readonly HubDataMetricCard['id'][],
+  cardId: HubDataMetricCard['id'],
+  direction: 'left' | 'right',
+): HubDataMetricCard['id'][] {
+  const list = [...currentOrder]
+  const idx = list.indexOf(cardId)
+  if (idx === -1) return list
+  const targetIdx = direction === 'left' ? idx - 1 : idx + 1
+  if (targetIdx < 0 || targetIdx >= list.length) return list
+  const [item] = list.splice(idx, 1)
+  if (item) {
+    list.splice(targetIdx, 0, item)
+  }
+  return list
+}
+
+export function reorderHubCards(
+  cards: readonly HubDataMetricCard[],
+  customOrder: readonly HubDataMetricCard['id'][],
+  pinnedIds: readonly string[] = [],
+): HubDataMetricCard[] {
+  const orderMap = new Map<string, number>(customOrder.map((id, idx) => [id, idx]))
+  const pinnedSet = new Set(pinnedIds)
+  return [...cards].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+    const aOrd = orderMap.get(a.id) ?? 99
+    const bOrd = orderMap.get(b.id) ?? 99
+    return aOrd - bOrd
+  })
+}
+
+export const HUB_DEFAULT_CARD_ORDER: readonly HubDataMetricCard['id'][] = [
+  'days',
+  'posts',
+  'guestbook',
+  'couple',
+  'devices',
+  'habits',
+]
+
+export function resetHubCardOrder(): HubDataMetricCard['id'][] {
+  return [...HUB_DEFAULT_CARD_ORDER]
+}
+
+export function resolveCardTrendDirection(card: HubDataMetricCard): HubCardTrendDirection {
+  const pts = card.sparkline
+  if (pts && pts.length >= 2) {
+    const first = pts[0] ?? 0
+    const last = pts[pts.length - 1] ?? 0
+    if (last > first) return 'up'
+    if (last < first) return 'down'
+  }
+  if (card.trendDelta) {
+    if (card.trendDelta.includes('+')) return 'up'
+    if (card.trendDelta.includes('-')) return 'down'
+  }
+  return 'flat'
+}
+
+export interface HubSnapshotExportBundle {
+  version: 6
+  generatedAt: string
+  markdown: string
+  json: string
+  comparisonDigest: HubSnapshotComparison
+}
+
+export function buildHubSnapshotExportBundle(
+  report: HubDataSummaryReport,
+  options: {
+    generatedAtMs?: number
+    milestones?: HubMilestoneItem[]
+    previousReport?: HubDataSummaryReport | null
+  } = {},
+): HubSnapshotExportBundle {
+  const generatedAtMs = options.generatedAtMs ?? Date.now()
+  return {
+    version: 6,
+    generatedAt: new Date(generatedAtMs).toISOString(),
+    markdown: formatHubDataMarkdown(report),
+    json: exportHubDataJson(report, {
+      generatedAtMs,
+      milestones: options.milestones,
+    }),
+    comparisonDigest: buildHubComparisonDigest(report, options.previousReport),
+  }
+}
+
+export type HubQuickFilterMode = 'all' | 'pinned' | 'attention'
+
+export function filterHubCardsByQuickMode(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    mode?: HubQuickFilterMode
+    pinnedIds?: readonly string[]
+    healthOverview?: HubHealthOverview
+    comparisonDeltas?: HubCardComparisonDeltaMap
+  } = {},
+): HubDataMetricCard[] {
+  const mode = options.mode ?? 'all'
+  if (mode === 'all') return [...cards]
+
+  if (mode === 'pinned') {
+    const pinnedSet = new Set(options.pinnedIds ?? [])
+    return cards.filter((c) => pinnedSet.has(c.id))
+  }
+
+  const healthMap = new Map(
+    (options.healthOverview?.items ?? []).map((item) => [item.cardId, item.status]),
+  )
+  const deltas = options.comparisonDeltas ?? {}
+  return cards.filter((c) => {
+    const status = healthMap.get(c.id)
+    return status === 'attention' || status === 'idle' || Boolean(deltas[c.id])
+  })
+}
+
+export function nextHubQuickFilterMode(current: HubQuickFilterMode): HubQuickFilterMode {
+  if (current === 'all') return 'pinned'
+  if (current === 'pinned') return 'attention'
+  return 'all'
+}
+
+export function getHubQuickFilterLabel(mode: HubQuickFilterMode): string {
+  if (mode === 'pinned') return '仅置顶'
+  if (mode === 'attention') return '待关注'
+  return '全部'
+}
+
+export type HubCardThresholdLevel = 'goal-met' | 'warning' | 'normal'
+
+export interface HubCardThresholdStatus {
+  cardId: HubDataMetricCard['id']
+  level: HubCardThresholdLevel
+  label: string
+}
+
+export function evaluateHubCardThresholds(
+  report: HubDataSummaryReport,
+): Record<HubDataMetricCard['id'], HubCardThresholdStatus> {
+  const daysLevel: HubCardThresholdLevel =
+    report.daysTogether >= 1000
+      ? 'goal-met'
+      : report.daysTogether % 100 >= 95
+        ? 'warning'
+        : 'normal'
+  const daysLabel =
+    daysLevel === 'goal-met'
+      ? '千日里程碑'
+      : daysLevel === 'warning'
+        ? '临近整百'
+        : '持续累计'
+
+  const postsLevel: HubCardThresholdLevel =
+    report.postCount >= 10 ? 'goal-met' : report.postCount === 0 ? 'warning' : 'normal'
+  const postsLabel =
+    postsLevel === 'goal-met' ? '高产沉淀' : postsLevel === 'warning' ? '待发布' : '稳步更新'
+
+  const gbLevel: HubCardThresholdLevel =
+    report.recentGuestbook7d >= 3
+      ? 'goal-met'
+      : report.guestbookCount === 0
+        ? 'warning'
+        : 'normal'
+  const gbLabel =
+    gbLevel === 'goal-met' ? '互动活跃' : gbLevel === 'warning' ? '暂无留言' : '正常互动'
+
+  const coupleLevel: HubCardThresholdLevel =
+    report.wishTotal > 0 && report.wishCompletionPct >= 80
+      ? 'goal-met'
+      : report.wishTotal > 0 && report.wishCompletionPct < 25
+        ? 'warning'
+        : 'normal'
+  const coupleLabel =
+    coupleLevel === 'goal-met' ? '心愿将满' : coupleLevel === 'warning' ? '待推进' : '共创中'
+
+  const devicesLevel: HubCardThresholdLevel =
+    report.totalDeviceCount > 0 && report.onlineDeviceCount === report.totalDeviceCount
+      ? 'goal-met'
+      : report.totalDeviceCount > 0 && report.onlineDeviceCount === 0
+        ? 'warning'
+        : 'normal'
+  const devicesLabel =
+    devicesLevel === 'goal-met'
+      ? '全员在线'
+      : devicesLevel === 'warning'
+        ? '全员离线'
+        : '部分在线'
+
+  const habitsCard = report.cards.find((c) => c.id === 'habits')
+  const habitsAllDone = Boolean(
+    habitsCard && habitsCard.value.includes('/') && habitsCard.value.split('/')[0] === habitsCard.value.split('/')[1],
+  )
+  const habitsLevel: HubCardThresholdLevel = habitsAllDone ? 'goal-met' : 'normal'
+  const habitsLabel = habitsAllDone ? '今日全勤' : '日常打卡'
+
+  return {
+    days: { cardId: 'days', level: daysLevel, label: daysLabel },
+    posts: { cardId: 'posts', level: postsLevel, label: postsLabel },
+    guestbook: { cardId: 'guestbook', level: gbLevel, label: gbLabel },
+    couple: { cardId: 'couple', level: coupleLevel, label: coupleLabel },
+    devices: { cardId: 'devices', level: devicesLevel, label: devicesLabel },
+    habits: { cardId: 'habits', level: habitsLevel, label: habitsLabel },
+  }
+}
+
+export function countHubThresholdSummary(
+  thresholds: Record<HubDataMetricCard['id'], HubCardThresholdStatus>,
+): { goalMetCount: number; warningCount: number } {
+  let goalMetCount = 0
+  let warningCount = 0
+  for (const item of Object.values(thresholds)) {
+    if (item.level === 'goal-met') goalMetCount += 1
+    else if (item.level === 'warning') warningCount += 1
+  }
+  return { goalMetCount, warningCount }
+}
+
+export type HubDataFreshnessLevel = 'fresh' | 'aging' | 'stale'
+
+export interface HubDataFreshnessSummary {
+  level: HubDataFreshnessLevel
+  ageMinutes: number | null
+  ageLabel: string
+  statusLabel: string
+  needsRefresh: boolean
+}
+
+export function evaluateHubDataFreshness(
+  lastSyncedAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): HubDataFreshnessSummary {
+  if (typeof lastSyncedAtMs !== 'number' || !Number.isFinite(lastSyncedAtMs) || lastSyncedAtMs <= 0) {
+    return {
+      level: 'stale',
+      ageMinutes: null,
+      ageLabel: '未同步',
+      statusLabel: '待同步',
+      needsRefresh: true,
+    }
+  }
+
+  const diffMs = Math.max(0, nowMs - lastSyncedAtMs)
+  const ageMinutes = Math.floor(diffMs / 60_000)
+
+  if (ageMinutes < 5) {
+    return {
+      level: 'fresh',
+      ageMinutes,
+      ageLabel: ageMinutes === 0 ? '刚刚' : `${ageMinutes} 分钟前`,
+      statusLabel: '数据新鲜',
+      needsRefresh: false,
+    }
+  }
+
+  if (ageMinutes < 30) {
+    return {
+      level: 'aging',
+      ageMinutes,
+      ageLabel: `${ageMinutes} 分钟前`,
+      statusLabel: '稍早同步',
+      needsRefresh: false,
+    }
+  }
+
+  return {
+    level: 'stale',
+    ageMinutes,
+    ageLabel: ageMinutes >= 60 ? `${Math.floor(ageMinutes / 60)} 小时前` : `${ageMinutes} 分钟前`,
+    statusLabel: '建议刷新',
+    needsRefresh: true,
+  }
+}
+
+
+
+

@@ -1,0 +1,490 @@
+import type { PlaceSummary, Trip } from './couple-travel.ts'
+import { inferRegion } from './travel-map-aggregation.ts'
+
+export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter'
+
+export type FootprintAuthorFilter = 'all' | 'tangwz' | 'lixq'
+
+export interface TravelFootprintStatsOptions {
+  year?: string
+  author?: FootprintAuthorFilter
+}
+
+export interface YearlyFootprintTrend {
+  year: string
+  tripCount: number
+  placeCount: number
+  cityCount: number
+  photoCount: number
+  totalDays: number
+}
+
+export interface SeasonalFootprintBreakdown {
+  season: SeasonKey
+  label: string
+  tripCount: number
+  placeCount: number
+  total: number
+  percentage: number
+}
+
+export interface TopFootprintCity {
+  city: string
+  region: string
+  count: number
+  tripCount: number
+  placeCount: number
+  photoCount: number
+  latestDate: string
+}
+
+export interface AuthorFootprintMetric {
+  trips: number
+  places: number
+  photos: number
+}
+
+export interface AuthorFootprintBreakdown {
+  tangwz: AuthorFootprintMetric
+  lixq: AuthorFootprintMetric
+}
+
+export interface FootprintEventMilestone {
+  title: string
+  city: string
+  date: string
+}
+
+export interface LongestTripMilestone {
+  title: string
+  destination: string
+  days: number
+  startDate: string
+}
+
+export interface MostVisitedCityMilestone {
+  city: string
+  count: number
+}
+
+export interface TravelFootprintMilestones {
+  firstFootprint: FootprintEventMilestone | null
+  latestFootprint: FootprintEventMilestone | null
+  longestTrip: LongestTripMilestone | null
+  mostVisitedCity: MostVisitedCityMilestone | null
+}
+
+export interface TravelFootprintStats {
+  totalTrips: number
+  completedTrips: number
+  planningTrips: number
+  totalTripDays: number
+  totalPlaces: number
+  totalCities: number
+  totalRegions: number
+  totalPhotos: number
+  yearlyTrend: YearlyFootprintTrend[]
+  seasonalBreakdown: SeasonalFootprintBreakdown[]
+  topCities: TopFootprintCity[]
+  authorBreakdown: AuthorFootprintBreakdown
+  milestones: TravelFootprintMilestones
+  availableYears: string[]
+}
+
+const DAY_MS = 86_400_000
+const MAX_TRIP_DAYS = 3650
+
+const SEASON_ORDER: readonly { season: SeasonKey; label: string }[] = [
+  { season: 'spring', label: '春季' },
+  { season: 'summer', label: '夏季' },
+  { season: 'autumn', label: '秋季' },
+  { season: 'winter', label: '冬季' },
+]
+
+function parseIsoDateUtc(dateStr: string): { year: number; month: number; day: number; ms: number } | null {
+  if (typeof dateStr !== 'string') return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const ms = Date.UTC(year, month - 1, day)
+  const check = new Date(ms)
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() !== month - 1
+    || check.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return { year, month, day, ms }
+}
+
+function extractYearPrefix(dateStr: string): string | null {
+  if (typeof dateStr !== 'string') return null
+  const trimmed = dateStr.trim()
+  const match = /^(\d{4})/.exec(trimmed)
+  return match?.[1] ?? null
+}
+
+export function inferSeason(dateStr: string): SeasonKey | null {
+  const parsed = parseIsoDateUtc(dateStr)
+  if (!parsed) return null
+  const m = parsed.month
+  if (m >= 3 && m <= 5) return 'spring'
+  if (m >= 6 && m <= 8) return 'summer'
+  if (m >= 9 && m <= 11) return 'autumn'
+  return 'winter'
+}
+
+export function computeTripDurationDays(startDate: string, endDate: string): number {
+  const start = parseIsoDateUtc(startDate)
+  const end = parseIsoDateUtc(endDate)
+  if (!start || !end || end.ms < start.ms) return 1
+  const diffDays = Math.round((end.ms - start.ms) / DAY_MS) + 1
+  return Math.max(1, Math.min(MAX_TRIP_DAYS, diffDays))
+}
+
+export function buildTravelFootprintStats(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): TravelFootprintStats {
+  const yearFilter = options?.year?.trim() ? options.year.trim() : 'all'
+  const authorFilter: FootprintAuthorFilter = options?.author ?? 'all'
+
+  // Collect all available years across the entire dataset (descending)
+  const allYearsSet = new Set<string>()
+  for (const trip of trips) {
+    const y = extractYearPrefix(trip.start_date)
+    if (y) allYearsSet.add(y)
+  }
+  for (const place of places) {
+    const y = extractYearPrefix(place.visited_on)
+    if (y) allYearsSet.add(y)
+  }
+  const availableYears = [...allYearsSet].sort((a, b) => b.localeCompare(a))
+
+  // Filter by author first (used for yearlyTrend so multi-year comparison works even when a single year is selected)
+  const authorTrips = authorFilter === 'all'
+    ? trips
+    : trips.filter((t) => t.author === authorFilter)
+  const authorPlaces = authorFilter === 'all'
+    ? places
+    : places.filter((p) => p.author === authorFilter)
+
+  // Build yearlyTrend from author-filtered data
+  const yearlyMap = new Map<
+    string,
+    {
+      tripCount: number
+      placeCount: number
+      cities: Set<string>
+      photoCount: number
+      totalDays: number
+    }
+  >()
+
+  const ensureYearBucket = (year: string) => {
+    let bucket = yearlyMap.get(year)
+    if (!bucket) {
+      bucket = {
+        tripCount: 0,
+        placeCount: 0,
+        cities: new Set<string>(),
+        photoCount: 0,
+        totalDays: 0,
+      }
+      yearlyMap.set(year, bucket)
+    }
+    return bucket
+  }
+
+  for (const trip of authorTrips) {
+    const y = extractYearPrefix(trip.start_date)
+    if (!y) continue
+    const bucket = ensureYearBucket(y)
+    bucket.tripCount += 1
+    bucket.totalDays += computeTripDurationDays(trip.start_date, trip.end_date)
+    const dest = trip.destination.trim()
+    if (dest) bucket.cities.add(dest)
+  }
+
+  for (const place of authorPlaces) {
+    const y = extractYearPrefix(place.visited_on)
+    if (!y) continue
+    const bucket = ensureYearBucket(y)
+    bucket.placeCount += 1
+    bucket.photoCount += Math.max(0, place.photo_count || 0)
+    const city = place.city.trim()
+    if (city) bucket.cities.add(city)
+  }
+
+  const yearlyTrend: YearlyFootprintTrend[] = [...yearlyMap.entries()]
+    .sort(([ya], [yb]) => ya.localeCompare(yb))
+    .map(([year, bucket]) => ({
+      year,
+      tripCount: bucket.tripCount,
+      placeCount: bucket.placeCount,
+      cityCount: bucket.cities.size,
+      photoCount: bucket.photoCount,
+      totalDays: bucket.totalDays,
+    }))
+
+  // Filter by year + author for detailed metrics
+  const filteredTrips = yearFilter === 'all'
+    ? authorTrips
+    : authorTrips.filter((t) => extractYearPrefix(t.start_date) === yearFilter)
+  const filteredPlaces = yearFilter === 'all'
+    ? authorPlaces
+    : authorPlaces.filter((p) => extractYearPrefix(p.visited_on) === yearFilter)
+
+  // Author breakdown (filtered by yearFilter if active, or matching current filtered dataset; if authorFilter is set, still compute from year-filtered or filtered items)
+  // Note: computing authorBreakdown from filteredTrips & filteredPlaces reflects the active filter scope accurately,
+  // while if author === 'all' both authors are populated for comparison.
+  const authorBreakdown: AuthorFootprintBreakdown = {
+    tangwz: { trips: 0, places: 0, photos: 0 },
+    lixq: { trips: 0, places: 0, photos: 0 },
+  }
+
+  let completedTrips = 0
+  let planningTrips = 0
+  let totalTripDays = 0
+  const citySet = new Set<string>()
+  const regionSet = new Set<string>()
+
+  const seasonCounts: Record<SeasonKey, { tripCount: number; placeCount: number }> = {
+    spring: { tripCount: 0, placeCount: 0 },
+    summer: { tripCount: 0, placeCount: 0 },
+    autumn: { tripCount: 0, placeCount: 0 },
+    winter: { tripCount: 0, placeCount: 0 },
+  }
+
+  const cityAggregator = new Map<
+    string,
+    {
+      city: string
+      region: string
+      count: number
+      tripCount: number
+      placeCount: number
+      photoCount: number
+      latestDate: string
+    }
+  >()
+
+  const upsertCity = (rawCity: string, kind: 'trip' | 'place', dateStr: string, photos: number) => {
+    const clean = rawCity.trim()
+    if (!clean) return
+    citySet.add(clean)
+    const region = inferRegion(clean)
+    regionSet.add(region)
+
+    const existing = cityAggregator.get(clean)
+    const validDate = parseIsoDateUtc(dateStr) ? dateStr.trim() : ''
+    if (!existing) {
+      cityAggregator.set(clean, {
+        city: clean,
+        region,
+        count: 1,
+        tripCount: kind === 'trip' ? 1 : 0,
+        placeCount: kind === 'place' ? 1 : 0,
+        photoCount: photos,
+        latestDate: validDate,
+      })
+    } else {
+      existing.count += 1
+      if (kind === 'trip') existing.tripCount += 1
+      else existing.placeCount += 1
+      existing.photoCount += photos
+      if (validDate && (!existing.latestDate || validDate > existing.latestDate)) {
+        existing.latestDate = validDate
+      }
+    }
+  }
+
+  const eventCandidates: FootprintEventMilestone[] = []
+  let longestTrip: LongestTripMilestone | null = null
+
+  for (const trip of filteredTrips) {
+    if (trip.status === 'completed') completedTrips += 1
+    else planningTrips += 1
+
+    const days = computeTripDurationDays(trip.start_date, trip.end_date)
+    totalTripDays += days
+
+    if (trip.author === 'tangwz' || trip.author === 'lixq') {
+      authorBreakdown[trip.author].trips += 1
+    }
+
+    const season = inferSeason(trip.start_date)
+    if (season) {
+      seasonCounts[season].tripCount += 1
+    }
+
+    upsertCity(trip.destination, 'trip', trip.start_date, 0)
+
+    const dest = trip.destination.trim()
+    const title = trip.title.trim() || dest || '未命名行程'
+    if (parseIsoDateUtc(trip.start_date)) {
+      eventCandidates.push({
+        title,
+        city: dest || '未知目的地',
+        date: trip.start_date.trim(),
+      })
+    }
+
+    const startTrimmed = trip.start_date.trim()
+    if (
+      !longestTrip
+      || days > longestTrip.days
+      || (days === longestTrip.days && startTrimmed > longestTrip.startDate)
+    ) {
+      longestTrip = {
+        title,
+        destination: dest || '未知目的地',
+        days,
+        startDate: startTrimmed,
+      }
+    }
+  }
+
+  let totalPhotos = 0
+  for (const place of filteredPlaces) {
+    const photos = Math.max(0, place.photo_count || 0)
+    totalPhotos += photos
+
+    if (place.author === 'tangwz' || place.author === 'lixq') {
+      authorBreakdown[place.author].places += 1
+      authorBreakdown[place.author].photos += photos
+    }
+
+    const season = inferSeason(place.visited_on)
+    if (season) {
+      seasonCounts[season].placeCount += 1
+    }
+
+    upsertCity(place.city, 'place', place.visited_on, photos)
+
+    const city = place.city.trim()
+    const title = place.name.trim() || city || '未命名足迹'
+    if (parseIsoDateUtc(place.visited_on)) {
+      eventCandidates.push({
+        title,
+        city: city || '未知城市',
+        date: place.visited_on.trim(),
+      })
+    }
+  }
+
+  const totalSeasonalEvents = SEASON_ORDER.reduce(
+    (sum, item) => sum + seasonCounts[item.season].tripCount + seasonCounts[item.season].placeCount,
+    0,
+  )
+
+  const seasonalBreakdown: SeasonalFootprintBreakdown[] = SEASON_ORDER.map(({ season, label }) => {
+    const { tripCount, placeCount } = seasonCounts[season]
+    const total = tripCount + placeCount
+    const percentage = totalSeasonalEvents > 0 ? Math.round((total / totalSeasonalEvents) * 100) : 0
+    return {
+      season,
+      label,
+      tripCount,
+      placeCount,
+      total,
+      percentage,
+    }
+  })
+
+  const topCities: TopFootprintCity[] = [...cityAggregator.values()].sort(
+    (a, b) =>
+      b.count - a.count
+      || b.photoCount - a.photoCount
+      || b.latestDate.localeCompare(a.latestDate)
+      || a.city.localeCompare(b.city, 'zh-CN'),
+  )
+
+  let firstFootprint: FootprintEventMilestone | null = null
+  let latestFootprint: FootprintEventMilestone | null = null
+  if (eventCandidates.length > 0) {
+    const sortedEvents = [...eventCandidates].sort((a, b) => a.date.localeCompare(b.date))
+    const first = sortedEvents[0]
+    const last = sortedEvents[sortedEvents.length - 1]
+    if (first) firstFootprint = { ...first }
+    if (last) latestFootprint = { ...last }
+  }
+
+  const topCityFirst = topCities[0]
+  const mostVisitedCity: MostVisitedCityMilestone | null = topCityFirst
+    ? { city: topCityFirst.city, count: topCityFirst.count }
+    : null
+
+  return {
+    totalTrips: filteredTrips.length,
+    completedTrips,
+    planningTrips,
+    totalTripDays,
+    totalPlaces: filteredPlaces.length,
+    totalCities: citySet.size,
+    totalRegions: regionSet.size,
+    totalPhotos,
+    yearlyTrend,
+    seasonalBreakdown,
+    topCities,
+    authorBreakdown,
+    milestones: {
+      firstFootprint,
+      latestFootprint,
+      longestTrip,
+      mostVisitedCity,
+    },
+    availableYears,
+  }
+}
+
+export function formatFootprintReportText(
+  stats: TravelFootprintStats,
+  coupleNames: [string, string] = ['Tangwz', 'Lixq'],
+): string {
+  const [name1, name2] = coupleNames
+  const lines: string[] = [
+    `🧭 旅行足迹统计报告 · ${name1} & ${name2}`,
+    `📊 行程 ${stats.totalTrips} 次（已完成 ${stats.completedTrips} / 规划中 ${stats.planningTrips}）· 累计 ${stats.totalTripDays} 天`,
+    `📍 点亮 ${stats.totalCities} 座城市 · 覆盖 ${stats.totalRegions} 个区域 · 记录 ${stats.totalPlaces} 处足迹 · ${stats.totalPhotos} 张照片`,
+  ]
+
+  if (stats.topCities.length > 0) {
+    const topStr = stats.topCities
+      .slice(0, 3)
+      .map((c) => `${c.city}(${c.count}次)`)
+      .join('、')
+    lines.push(`🏆 常去城市：${topStr}`)
+  }
+
+  const activeSeasons = stats.seasonalBreakdown.filter((s) => s.total > 0)
+  if (activeSeasons.length > 0) {
+    const seasonStr = activeSeasons.map((s) => `${s.label}${s.total}次(${s.percentage}%)`).join(' · ')
+    lines.push(`🍃 四季偏好：${seasonStr}`)
+  }
+
+  if (stats.milestones.firstFootprint || stats.milestones.longestTrip) {
+    const parts: string[] = []
+    if (stats.milestones.firstFootprint) {
+      const f = stats.milestones.firstFootprint
+      parts.push(`最早足迹「${f.title}」(${f.city} · ${f.date})`)
+    }
+    if (stats.milestones.longestTrip) {
+      const l = stats.milestones.longestTrip
+      parts.push(`最长旅程「${l.title}」(${l.days}天)`)
+    }
+    lines.push(`✨ 里程碑：${parts.join(' ｜ ')}`)
+  }
+
+  lines.push(
+    `💑 贡献记录：${name1}（${stats.authorBreakdown.tangwz.trips}行程/${stats.authorBreakdown.tangwz.places}足迹）· ${name2}（${stats.authorBreakdown.lixq.trips}行程/${stats.authorBreakdown.lixq.places}足迹）`,
+  )
+
+  return lines.join('\n')
+}

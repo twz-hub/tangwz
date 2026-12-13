@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/lib/guestbook-replies.ts', import.meta.url), 'utf8')
+const script = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+}).outputText
+
+const module = { exports: {} }
+vm.runInNewContext(script, { module, exports: module.exports })
+const { groupGuestbookReplies, getRepliesFor, countRepliesFor } = module.exports
+
+test('groupGuestbookReplies separates top-level messages and sorts replies chronologically', () => {
+  const messages = [
+    { id: 1, nickname: 'A', content: 'top 1', created_at: 1000 },
+    { id: 2, nickname: 'B', content: 'reply 2', created_at: 3000, parent_id: 1 },
+    { id: 3, nickname: 'C', content: 'reply 1', created_at: 2000, parent_id: 1 },
+    { id: 4, nickname: 'D', content: 'top 2', created_at: 4000, parent_id: null },
+  ]
+
+  const { topLevel, repliesByParent } = groupGuestbookReplies(messages)
+  assert.deepEqual(
+    Array.from(topLevel.map((m) => m.id)),
+    [1, 4],
+  )
+  assert.deepEqual(
+    Array.from(getRepliesFor(repliesByParent, 1).map((m) => m.id)),
+    [3, 2],
+  )
+  assert.equal(countRepliesFor(repliesByParent, 1), 2)
+  assert.equal(countRepliesFor(repliesByParent, 4), 0)
+})
+
+test('groupGuestbookReplies flattens nested reply-to-reply under root thread', () => {
+  const messages = [
+    { id: 10, nickname: 'Root', content: 'root', created_at: 100 },
+    { id: 11, nickname: 'R1', content: 'first', created_at: 200, parent_id: 10 },
+    { id: 12, nickname: 'R2', content: 'second', created_at: 300, parent_id: 11 },
+  ]
+
+  const { topLevel, repliesByParent } = groupGuestbookReplies(messages)
+  assert.deepEqual(
+    Array.from(topLevel.map((m) => m.id)),
+    [10],
+  )
+  assert.deepEqual(
+    Array.from(getRepliesFor(repliesByParent, 10).map((m) => m.id)),
+    [11, 12],
+  )
+})
+
+test('groupGuestbookReplies treats orphan replies as top-level messages', () => {
+  const messages = [
+    { id: 20, nickname: 'Orphan', content: 'missing parent', created_at: 500, parent_id: 999 },
+    { id: 21, nickname: 'Self', content: 'self parent', created_at: 600, parent_id: 21 },
+  ]
+
+  const { topLevel, repliesByParent } = groupGuestbookReplies(messages)
+  assert.deepEqual(
+    Array.from(topLevel.map((m) => m.id)),
+    [20, 21],
+  )
+  assert.deepEqual({ ...repliesByParent }, {})
+})

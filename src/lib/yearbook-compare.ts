@@ -1,0 +1,1608 @@
+export type YearbookCompareSource = 'diary' | 'daily' | 'album' | 'moment'
+
+export interface YearbookCompareInputItem {
+  date: string
+  source: 'diary' | 'daily' | 'album' | 'moment'
+  photoCount: number
+  author: string
+  title?: string
+  excerpt?: string
+}
+
+export type YearbookComparableItem = YearbookCompareInputItem
+
+export interface YearbookBusiestMonth {
+  month: number
+  label: string
+  count: number
+}
+
+export interface YearbookYearStats {
+  year: number
+  entries: number
+  photos: number
+  activeMonths: number
+  bySource: Record<YearbookCompareSource, number>
+  byAuthor: {
+    tangwz: number
+    lixq: number
+    other: number
+  }
+  monthlyCounts: number[]
+  busiestMonth: YearbookBusiestMonth | null
+  topMemory: YearbookCompareInputItem | null
+}
+
+export interface YearbookMetricDelta {
+  diff: number
+  trend: 'up' | 'down' | 'same'
+  badge: string
+  label: string
+}
+
+export type YearbookDeltaMetric = YearbookMetricDelta
+
+export interface YearbookMonthlySeriesItem {
+  month: number
+  label: string
+  countA: number
+  countB: number
+}
+
+export type MonthCompareBar = YearbookMonthlySeriesItem
+
+export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter'
+
+export interface SeasonCompareItem {
+  season: SeasonKey
+  label: string
+  countA: number
+  countB: number
+  photosA: number
+  photosB: number
+  delta: number
+  dominantSourceA: string | null
+}
+
+export interface AuthorSynergyComparison {
+  balanceScoreA: number
+  balanceScoreB: number
+  coActiveMonthsA: number
+  coActiveMonthsB: number
+  longestStreakA: number
+  longestStreakB: number
+  photoDensityA: number
+  photoDensityB: number
+}
+
+export interface TopicEvolutionResult {
+  sharedTopics: { token: string; countA: number; countB: number }[]
+  emergingInA: { token: string; count: number }[]
+  fadingFromB: { token: string; count: number }[]
+}
+
+export interface SameCalendarDayEcho {
+  monthDay: string
+  label: string
+  itemA: YearbookCompareInputItem
+  itemB: YearbookCompareInputItem
+  totalPhotos: number
+}
+
+export interface QuarterlyMomentumItem {
+  quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'
+  label: string
+  entriesA: number
+  entriesB: number
+  photosA: number
+  photosB: number
+  momentumScoreA: number
+  momentumScoreB: number
+  deltaScore: number
+}
+
+export interface YearbookGrowthRadarAxis {
+  key: 'volume' | 'imagery' | 'consistency' | 'synergy' | 'diversity'
+  label: string
+  scoreA: number
+  scoreB: number
+  delta: number
+}
+
+export interface YearbookPaceComparison {
+  avgEntriesPerActiveMonthA: number
+  avgEntriesPerActiveMonthB: number
+  avgPhotosPerEntryA: number
+  avgPhotosPerEntryB: number
+  peakMonthShareA: number
+  peakMonthShareB: number
+  paceVerdict: string
+}
+
+export interface YearbookMilestoneDiff {
+  longestStreakDelta: number
+  coActiveMonthsDelta: number
+  newTopicsCount: number
+  fadedTopicsCount: number
+  echoesCount: number
+  topGrowthAxis: { label: string; delta: number } | null
+}
+
+export interface YearbookCompareReport {
+  yearA: number
+  yearB: number
+  statsA: YearbookYearStats
+  statsB: YearbookYearStats
+  entries: { a: number; b: number; delta: number; badge: string }
+  photos: { a: number; b: number; delta: number; badge: string }
+  activeMonths: { a: number; b: number; delta: number; badge: string }
+  bySource: Record<YearbookCompareSource, { a: number; b: number; delta: number; label: string }>
+  byAuthor: {
+    tangwz: { a: number; b: number; delta: number }
+    lixq: { a: number; b: number; delta: number }
+  }
+  monthlySeries: Array<{ month: number; label: string; countA: number; countB: number }>
+  maxMonthlyCount: number
+  busiestMonthA: YearbookBusiestMonth | null
+  busiestMonthB: YearbookBusiestMonth | null
+  deltas: {
+    entries: YearbookMetricDelta
+    photos: YearbookMetricDelta
+    activeMonths: YearbookMetricDelta
+  }
+  seasonal: SeasonCompareItem[]
+  synergy: AuthorSynergyComparison
+  topics: TopicEvolutionResult
+  insightHighlights: string[]
+  sameDayEchoes: SameCalendarDayEcho[]
+  quarterlyMomentum: QuarterlyMomentumItem[]
+  growthRadar: YearbookGrowthRadarAxis[]
+  pace: YearbookPaceComparison
+  milestoneDiff: YearbookMilestoneDiff
+}
+
+export const YEARBOOK_COMPARE_SOURCE_LABELS: Record<YearbookCompareSource, string> = {
+  diary: '我们的日记',
+  daily: '日常碎片',
+  album: '照片夹',
+  moment: '我们的动态',
+}
+
+const SOURCES: readonly YearbookCompareSource[] = ['diary', 'daily', 'album', 'moment']
+
+const SEASON_DEFS: readonly { key: SeasonKey; label: string; months: readonly number[] }[] = [
+  { key: 'spring', label: '春季 (3–5月)', months: [3, 4, 5] },
+  { key: 'summer', label: '夏季 (6–8月)', months: [6, 7, 8] },
+  { key: 'autumn', label: '秋季 (9–11月)', months: [9, 10, 11] },
+  { key: 'winter', label: '冬季 (12–2月)', months: [12, 1, 2] },
+]
+
+const TOPIC_STOPWORDS = new Set([
+  '我们',
+  '一起',
+  '今天',
+  '今年',
+  '去年',
+  '这一',
+  '一个',
+  '一次',
+  '一天',
+  '时候',
+  '可以',
+  '没有',
+  '还是',
+  '就是',
+  '因为',
+  '所以',
+  '觉得',
+  '非常',
+  '很多',
+  '一些',
+  '这个',
+  '那个',
+  '这里',
+  '那里',
+  '已经',
+  '开始',
+  '自己',
+  '出来',
+  '回来',
+  '留下',
+  '照片',
+  '记录',
+  '日记',
+  '动态',
+  '日常',
+  '的',
+  '了',
+  '在',
+  '和',
+  '与',
+  '是',
+  'the',
+  'and',
+  'for',
+  'with',
+  'this',
+  'that',
+  'from',
+])
+
+export function formatCompareDeltaBadge(diff: number): string {
+  if (!Number.isFinite(diff) || diff === 0) return '±0'
+  return diff > 0 ? `+${diff}` : `${diff}`
+}
+
+function buildMetricDelta(a: number, b: number, unit: string): YearbookMetricDelta {
+  const diff = a - b
+  const trend: 'up' | 'down' | 'same' = diff > 0 ? 'up' : diff < 0 ? 'down' : 'same'
+  const badge = formatCompareDeltaBadge(diff)
+  const label =
+    diff > 0
+      ? `较对比年增加 ${diff} ${unit}`
+      : diff < 0
+        ? `较对比年减少 ${Math.abs(diff)} ${unit}`
+        : '与对比年持平'
+  return { diff, trend, badge, label }
+}
+
+function parseEntryMonth(date: string, targetYear: number): number | null {
+  const prefix = `${targetYear}-`
+  if (!date.startsWith(prefix)) return null
+  const monthPart = date.slice(prefix.length, prefix.length + 2)
+  if (!/^\d{2}$/.test(monthPart)) return null
+  const month = Number(monthPart)
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null
+  return month
+}
+
+function parseAnyMonth(date: string): number | null {
+  const match = /^\d{4}-(\d{2})/.exec(date)
+  if (!match) return null
+  const month = Number(match[1])
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null
+  return month
+}
+
+function normalizeAuthorBucket(author: string): 'tangwz' | 'lixq' | 'other' {
+  const lower = author.trim().toLowerCase()
+  if (lower === 'tangwz') return 'tangwz'
+  if (lower === 'lixq') return 'lixq'
+  return 'other'
+}
+
+function monthToSeason(month: number): SeasonKey {
+  if (month >= 3 && month <= 5) return 'spring'
+  if (month >= 6 && month <= 8) return 'summer'
+  if (month >= 9 && month <= 11) return 'autumn'
+  return 'winter'
+}
+
+export function buildSeasonalComparison(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): SeasonCompareItem[] {
+  const bucketA: Record<
+    SeasonKey,
+    { count: number; photos: number; bySource: Record<YearbookCompareSource, number> }
+  > = {
+    spring: { count: 0, photos: 0, bySource: { diary: 0, daily: 0, album: 0, moment: 0 } },
+    summer: { count: 0, photos: 0, bySource: { diary: 0, daily: 0, album: 0, moment: 0 } },
+    autumn: { count: 0, photos: 0, bySource: { diary: 0, daily: 0, album: 0, moment: 0 } },
+    winter: { count: 0, photos: 0, bySource: { diary: 0, daily: 0, album: 0, moment: 0 } },
+  }
+  const bucketB: Record<SeasonKey, { count: number; photos: number }> = {
+    spring: { count: 0, photos: 0 },
+    summer: { count: 0, photos: 0 },
+    autumn: { count: 0, photos: 0 },
+    winter: { count: 0, photos: 0 },
+  }
+
+  for (const item of itemsA) {
+    const month = parseAnyMonth(item.date)
+    if (month === null) continue
+    const sk = monthToSeason(month)
+    const safePhotos =
+      Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+    bucketA[sk].count += 1
+    bucketA[sk].photos += safePhotos
+    if (item.source in bucketA[sk].bySource) {
+      bucketA[sk].bySource[item.source] += 1
+    }
+  }
+
+  for (const item of itemsB) {
+    const month = parseAnyMonth(item.date)
+    if (month === null) continue
+    const sk = monthToSeason(month)
+    const safePhotos =
+      Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+    bucketB[sk].count += 1
+    bucketB[sk].photos += safePhotos
+  }
+
+  return SEASON_DEFS.map((def) => {
+    const a = bucketA[def.key]
+    const b = bucketB[def.key]
+    let dominantSourceA: string | null = null
+    let bestCount = 0
+    for (const src of SOURCES) {
+      if (a.bySource[src] > bestCount) {
+        bestCount = a.bySource[src]
+        dominantSourceA = YEARBOOK_COMPARE_SOURCE_LABELS[src]
+      }
+    }
+    return {
+      season: def.key,
+      label: def.label,
+      countA: a.count,
+      countB: b.count,
+      photosA: a.photos,
+      photosB: b.photos,
+      delta: a.count - b.count,
+      dominantSourceA,
+    }
+  })
+}
+
+function calcSingleYearSynergy(items: readonly YearbookComparableItem[]) {
+  let tangwzCount = 0
+  let lixqCount = 0
+  let totalEntries = 0
+  let totalPhotos = 0
+  const monthAuthors = Array.from({ length: 12 }, () => ({ tangwz: 0, lixq: 0, any: 0 }))
+
+  for (const item of items) {
+    const month = parseAnyMonth(item.date)
+    if (month === null) continue
+    totalEntries += 1
+    const safePhotos =
+      Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+    totalPhotos += safePhotos
+
+    const bucket = normalizeAuthorBucket(item.author)
+    const mSlot = monthAuthors[month - 1]!
+    mSlot.any += 1
+    if (bucket === 'tangwz') {
+      tangwzCount += 1
+      mSlot.tangwz += 1
+    } else if (bucket === 'lixq') {
+      lixqCount += 1
+      mSlot.lixq += 1
+    }
+  }
+
+  const coupleTotal = tangwzCount + lixqCount
+  const balanceScore =
+    coupleTotal > 0
+      ? Math.round((1 - Math.abs(tangwzCount - lixqCount) / coupleTotal) * 100)
+      : 0
+
+  let coActiveMonths = 0
+  let longestStreak = 0
+  let currentStreak = 0
+  for (let i = 0; i < 12; i++) {
+    const slot = monthAuthors[i]!
+    if (slot.tangwz > 0 && slot.lixq > 0) {
+      coActiveMonths += 1
+    }
+    if (slot.any > 0) {
+      currentStreak += 1
+      if (currentStreak > longestStreak) longestStreak = currentStreak
+    } else {
+      currentStreak = 0
+    }
+  }
+
+  const photoDensity =
+    totalEntries > 0 ? Math.round((totalPhotos / totalEntries) * 10) / 10 : 0
+
+  return {
+    balanceScore,
+    coActiveMonths,
+    longestStreak,
+    photoDensity,
+  }
+}
+
+export function computeAuthorSynergy(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): AuthorSynergyComparison {
+  const synA = calcSingleYearSynergy(itemsA)
+  const synB = calcSingleYearSynergy(itemsB)
+  return {
+    balanceScoreA: synA.balanceScore,
+    balanceScoreB: synB.balanceScore,
+    coActiveMonthsA: synA.coActiveMonths,
+    coActiveMonthsB: synB.coActiveMonths,
+    longestStreakA: synA.longestStreak,
+    longestStreakB: synB.longestStreak,
+    photoDensityA: synA.photoDensity,
+    photoDensityB: synB.photoDensity,
+  }
+}
+
+function extractTokensFromItems(items: readonly YearbookComparableItem[]): Map<string, number> {
+  const counts = new Map<string, number>()
+
+  for (const item of items) {
+    const text = `${item.title ?? ''} ${item.excerpt ?? ''}`.trim()
+    if (!text) continue
+
+    const seenInItem = new Set<string>()
+
+    // 1. Extract explicit #tags
+    for (const match of text.matchAll(/#([\u4e00-\u9fa5A-Za-z0-9_-]{2,12})/g)) {
+      const tag = `#${match[1]!.toLowerCase()}`
+      seenInItem.add(tag)
+    }
+
+    // 2. Extract Chinese phrases (2..6 chars) and English words (3..12 chars)
+    const cleaned = text.replace(/#[\u4e00-\u9fa5A-Za-z0-9_-]+/g, ' ')
+    for (const match of cleaned.matchAll(/[\u4e00-\u9fa5]{2,6}|[A-Za-z]{3,12}/g)) {
+      const raw = match[0]!.toLowerCase()
+      if (TOPIC_STOPWORDS.has(raw)) continue
+      seenInItem.add(raw)
+    }
+
+    for (const tok of seenInItem) {
+      counts.set(tok, (counts.get(tok) ?? 0) + 1)
+    }
+  }
+
+  return counts
+}
+
+export function compareYearlyTopics(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+  limit = 6,
+): TopicEvolutionResult {
+  const safeLimit = Math.max(1, Math.floor(limit || 6))
+  const mapA = extractTokensFromItems(itemsA)
+  const mapB = extractTokensFromItems(itemsB)
+
+  const sharedTopics: { token: string; countA: number; countB: number }[] = []
+  const emergingInA: { token: string; count: number }[] = []
+  const fadingFromB: { token: string; count: number }[] = []
+
+  for (const [token, countA] of mapA.entries()) {
+    const countB = mapB.get(token) ?? 0
+    if (countB > 0) {
+      sharedTopics.push({ token, countA, countB })
+    } else {
+      emergingInA.push({ token, count: countA })
+    }
+  }
+
+  for (const [token, countB] of mapB.entries()) {
+    if (!mapA.has(token)) {
+      fadingFromB.push({ token, count: countB })
+    }
+  }
+
+  sharedTopics.sort(
+    (x, y) => y.countA + y.countB - (x.countA + x.countB) || x.token.localeCompare(y.token, 'zh-CN'),
+  )
+  emergingInA.sort((x, y) => y.count - x.count || x.token.localeCompare(y.token, 'zh-CN'))
+  fadingFromB.sort((x, y) => y.count - x.count || x.token.localeCompare(y.token, 'zh-CN'))
+
+  return {
+    sharedTopics: sharedTopics.slice(0, safeLimit),
+    emergingInA: emergingInA.slice(0, safeLimit),
+    fadingFromB: fadingFromB.slice(0, safeLimit),
+  }
+}
+
+export function summarizeSingleYear(
+  items: readonly YearbookCompareInputItem[],
+  year: number,
+): YearbookYearStats {
+  const bySource: Record<YearbookCompareSource, number> = {
+    diary: 0,
+    daily: 0,
+    album: 0,
+    moment: 0,
+  }
+  const byAuthor = {
+    tangwz: 0,
+    lixq: 0,
+    other: 0,
+  }
+  const monthlyCounts = Array.from({ length: 12 }, () => 0)
+  let entries = 0
+  let photos = 0
+  let topMemory: YearbookCompareInputItem | null = null
+
+  for (const item of items) {
+    const month = parseEntryMonth(item.date, year)
+    if (month === null) continue
+    entries += 1
+    const safePhotos = Number.isFinite(item.photoCount) && item.photoCount > 0 ? Math.floor(item.photoCount) : 0
+    photos += safePhotos
+    if (item.source in bySource) {
+      bySource[item.source] += 1
+    }
+    const authorBucket = normalizeAuthorBucket(item.author)
+    byAuthor[authorBucket] += 1
+    monthlyCounts[month - 1]! += 1
+
+    if (
+      !topMemory ||
+      safePhotos > topMemory.photoCount ||
+      (safePhotos === topMemory.photoCount && item.date.localeCompare(topMemory.date) > 0)
+    ) {
+      topMemory = item
+    }
+  }
+
+  let activeMonths = 0
+  let busiestMonth: YearbookBusiestMonth | null = null
+  for (let i = 0; i < 12; i++) {
+    const count = monthlyCounts[i]!
+    if (count > 0) {
+      activeMonths += 1
+      if (!busiestMonth || count > busiestMonth.count) {
+        busiestMonth = {
+          month: i + 1,
+          label: `${i + 1}月`,
+          count,
+        }
+      }
+    }
+  }
+
+  return {
+    year,
+    entries,
+    photos,
+    activeMonths,
+    bySource,
+    byAuthor,
+    monthlyCounts,
+    busiestMonth,
+    topMemory,
+  }
+}
+
+function buildInsightHighlights(
+  yearA: number,
+  yearB: number,
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+  seasonal: SeasonCompareItem[],
+  synergy: AuthorSynergyComparison,
+  topics: TopicEvolutionResult,
+): string[] {
+  const insights: string[] = []
+
+  const entryDiff = statsA.entries - statsB.entries
+  if (entryDiff > 0) {
+    insights.push(`${yearA} 年共留下 ${statsA.entries} 条回忆，比 ${yearB} 年多记录了 ${entryDiff} 条。`)
+  } else if (entryDiff < 0) {
+    insights.push(`${yearA} 年收录 ${statsA.entries} 条回忆，较 ${yearB} 年精简了 ${Math.abs(entryDiff)} 条。`)
+  } else {
+    insights.push(`${yearA} 年与 ${yearB} 年记录数持平（各 ${statsA.entries} 条），节奏稳定如一。`)
+  }
+
+  const topSeasonA = [...seasonal].sort((a, b) => b.countA - a.countA)[0]
+  if (topSeasonA && topSeasonA.countA > 0) {
+    insights.push(
+      `${yearA} 年最活跃的季节是${topSeasonA.label}（${topSeasonA.countA} 条记录、${topSeasonA.photosA} 张照片）。`,
+    )
+  }
+
+  insights.push(
+    `双人共创均衡度为 ${synergy.balanceScoreA} 分（${yearB} 年 ${synergy.balanceScoreB} 分），共同活跃 ${synergy.coActiveMonthsA} 个月，最长连续记录 ${synergy.longestStreakA} 个月。`,
+  )
+
+  if (topics.sharedTopics.length > 0) {
+    const names = topics.sharedTopics.slice(0, 3).map((t) => `「${t.token}」`).join('、')
+    insights.push(`跨年延续的共同高频主题：${names}。`)
+  } else if (topics.emergingInA.length > 0) {
+    const names = topics.emergingInA.slice(0, 3).map((t) => `「${t.token}」`).join('、')
+    insights.push(`${yearA} 年解锁的新兴记忆关键词：${names}。`)
+  }
+
+  return insights
+}
+
+export function buildYearbookCompareReport(
+  items: readonly YearbookCompareInputItem[],
+  yearA: number,
+  yearB: number,
+): YearbookCompareReport {
+  const statsA = summarizeSingleYear(items, yearA)
+  const statsB = summarizeSingleYear(items, yearB)
+
+  const itemsA = items.filter((it) => parseEntryMonth(it.date, yearA) !== null)
+  const itemsB = items.filter((it) => parseEntryMonth(it.date, yearB) !== null)
+
+  const seasonal = buildSeasonalComparison(itemsA, itemsB)
+  const synergy = computeAuthorSynergy(itemsA, itemsB)
+  const topics = compareYearlyTopics(itemsA, itemsB)
+  const sameDayEchoes = findSameCalendarDayEchoes(itemsA, itemsB)
+  const quarterlyMomentum = computeQuarterlyMomentum(itemsA, itemsB)
+  const growthRadar = computeYearbookGrowthRadar(statsA, statsB, synergy)
+  const pace = computeYearbookPaceComparison(statsA, statsB)
+  const milestoneDiff = computeYearbookMilestoneDiff(synergy, topics, sameDayEchoes, growthRadar)
+  const insightHighlights = buildInsightHighlights(
+    yearA,
+    yearB,
+    statsA,
+    statsB,
+    seasonal,
+    synergy,
+    topics,
+  )
+
+  const entriesDelta = buildMetricDelta(statsA.entries, statsB.entries, '条')
+  const photosDelta = buildMetricDelta(statsA.photos, statsB.photos, '张')
+  const activeMonthsDelta = buildMetricDelta(statsA.activeMonths, statsB.activeMonths, '个月')
+
+  const monthlySeries: YearbookMonthlySeriesItem[] = Array.from({ length: 12 }, (_, idx) => {
+    const month = idx + 1
+    const countA = statsA.monthlyCounts[idx]!
+    const countB = statsB.monthlyCounts[idx]!
+    return {
+      month,
+      label: `${month}月`,
+      countA,
+      countB,
+    }
+  })
+
+  const maxMonthlyCount = Math.max(
+    1,
+    ...monthlySeries.map((item) => Math.max(item.countA, item.countB)),
+  )
+
+  const bySource = {} as Record<YearbookCompareSource, { a: number; b: number; delta: number; label: string }>
+  for (const src of SOURCES) {
+    const a = statsA.bySource[src]
+    const b = statsB.bySource[src]
+    bySource[src] = {
+      a,
+      b,
+      delta: a - b,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[src],
+    }
+  }
+
+  return {
+    yearA,
+    yearB,
+    statsA,
+    statsB,
+    entries: {
+      a: statsA.entries,
+      b: statsB.entries,
+      delta: entriesDelta.diff,
+      badge: entriesDelta.badge,
+    },
+    photos: {
+      a: statsA.photos,
+      b: statsB.photos,
+      delta: photosDelta.diff,
+      badge: photosDelta.badge,
+    },
+    activeMonths: {
+      a: statsA.activeMonths,
+      b: statsB.activeMonths,
+      delta: activeMonthsDelta.diff,
+      badge: activeMonthsDelta.badge,
+    },
+    bySource,
+    byAuthor: {
+      tangwz: {
+        a: statsA.byAuthor.tangwz,
+        b: statsB.byAuthor.tangwz,
+        delta: statsA.byAuthor.tangwz - statsB.byAuthor.tangwz,
+      },
+      lixq: {
+        a: statsA.byAuthor.lixq,
+        b: statsB.byAuthor.lixq,
+        delta: statsA.byAuthor.lixq - statsB.byAuthor.lixq,
+      },
+    },
+    monthlySeries,
+    maxMonthlyCount,
+    busiestMonthA: statsA.busiestMonth,
+    busiestMonthB: statsB.busiestMonth,
+    deltas: {
+      entries: entriesDelta,
+      photos: photosDelta,
+      activeMonths: activeMonthsDelta,
+    },
+    seasonal,
+    synergy,
+    topics,
+    insightHighlights,
+    sameDayEchoes,
+    quarterlyMomentum,
+    growthRadar,
+    pace,
+    milestoneDiff,
+  }
+}
+
+export function formatYearbookCompareMarkdown(
+  report: YearbookCompareReport,
+  authorLabels: { tangwz: string; lixq: string } = { tangwz: 'Tangwz', lixq: 'Lixq' },
+): string {
+  const { yearA, yearB, entries, photos, activeMonths, seasonal, synergy, topics, insightHighlights } =
+    report
+
+  const lines: string[] = [
+    `# ${yearA} vs ${yearB} 年度深度对比报告`,
+    '',
+    '## 核心指标总览',
+    `- **记录总数**：${yearA}年 **${entries.a}** 条 vs ${yearB}年 **${entries.b}** 条（${entries.badge}）`,
+    `- **珍藏照片**：${yearA}年 **${photos.a}** 张 vs ${yearB}年 **${photos.b}** 张（${photos.badge}）`,
+    `- **活跃月份**：${yearA}年 **${activeMonths.a}** 个月 vs ${yearB}年 **${activeMonths.b}** 个月（${activeMonths.badge}）`,
+    `- **最忙碌月份**：${yearA}年 ${report.busiestMonthA ? `${report.busiestMonthA.label}(${report.busiestMonthA.count}条)` : '暂无'} / ${yearB}年 ${report.busiestMonthB ? `${report.busiestMonthB.label}(${report.busiestMonthB.count}条)` : '暂无'}`,
+    '',
+    '## 四季节律对照',
+    '| 季节 | ' + `${yearA}年 (记录/照片)` + ' | ' + `${yearB}年 (记录/照片)` + ' | 增减 | 主导来源 |',
+    '| :--- | :---: | :---: | :---: | :--- |',
+  ]
+
+  for (const s of seasonal) {
+    lines.push(
+      `| ${s.label} | ${s.countA} 条 / ${s.photosA} 张 | ${s.countB} 条 / ${s.photosB} 张 | ${formatCompareDeltaBadge(s.delta)} | ${s.dominantSourceA ?? '—'} |`,
+    )
+  }
+
+  lines.push(
+    '',
+    '## 共创默契指标',
+    `- **${authorLabels.tangwz} 记录数**：${report.byAuthor.tangwz.a} vs ${report.byAuthor.tangwz.b}`,
+    `- **${authorLabels.lixq} 记录数**：${report.byAuthor.lixq.a} vs ${report.byAuthor.lixq.b}`,
+    `- **双人均衡度**：${synergy.balanceScoreA} 分 vs ${synergy.balanceScoreB} 分`,
+    `- **共同活跃月份**：${synergy.coActiveMonthsA} 个月 vs ${synergy.coActiveMonthsB} 个月`,
+    `- **最长连续记录**：${synergy.longestStreakA} 个月 vs ${synergy.longestStreakB} 个月`,
+    `- **篇均配图密度**：${synergy.photoDensityA} 张/篇 vs ${synergy.photoDensityB} 张/篇`,
+  )
+
+  if (
+    topics.sharedTopics.length ||
+    topics.emergingInA.length ||
+    topics.fadingFromB.length
+  ) {
+    lines.push('', '## 主题与记忆演变')
+    if (topics.sharedTopics.length) {
+      lines.push(
+        `- **共同高频记忆**：${topics.sharedTopics.map((t) => `${t.token}(${t.countA}/${t.countB})`).join('、')}`,
+      )
+    }
+    if (topics.emergingInA.length) {
+      lines.push(
+        `- **${yearA} 新兴主题**：${topics.emergingInA.map((t) => `${t.token}(${t.count})`).join('、')}`,
+      )
+    }
+    if (topics.fadingFromB.length) {
+      lines.push(
+        `- **${yearB} 专属印记**：${topics.fadingFromB.map((t) => `${t.token}(${t.count})`).join('、')}`,
+      )
+    }
+  }
+
+  if (insightHighlights.length) {
+    lines.push('', '## 年度洞察摘要')
+    for (const item of insightHighlights) {
+      lines.push(`- ${item}`)
+    }
+  }
+
+  return lines.join('\n')
+}
+
+export function findSameCalendarDayEchoes(
+  itemsA: readonly YearbookCompareInputItem[],
+  itemsB: readonly YearbookCompareInputItem[],
+  limit = 6,
+): SameCalendarDayEcho[] {
+  const extractMd = (date: string): string | null => {
+    const m = /^\d{4}-(\d{2}-\d{2})/.exec(date.trim())
+    return m ? m[1]! : null
+  }
+  const mapB = new Map<string, YearbookCompareInputItem>()
+  for (const b of itemsB) {
+    const md = extractMd(b.date)
+    if (!md) continue
+    const prev = mapB.get(md)
+    if (!prev || (b.photoCount ?? 0) > (prev.photoCount ?? 0)) {
+      mapB.set(md, b)
+    }
+  }
+
+  const echoes: SameCalendarDayEcho[] = []
+  const seenMd = new Set<string>()
+  for (const a of itemsA) {
+    const md = extractMd(a.date)
+    if (!md || seenMd.has(md)) continue
+    const matchedB = mapB.get(md)
+    if (!matchedB) continue
+    seenMd.add(md)
+    const [mm, dd] = md.split('-')
+    echoes.push({
+      monthDay: md,
+      label: `${Number(mm)}月${Number(dd)}日`,
+      itemA: a,
+      itemB: matchedB,
+      totalPhotos: Math.max(0, a.photoCount || 0) + Math.max(0, matchedB.photoCount || 0),
+    })
+  }
+
+  return echoes
+    .sort((x, y) => y.totalPhotos - x.totalPhotos || x.monthDay.localeCompare(y.monthDay))
+    .slice(0, Math.max(1, limit))
+}
+
+export function computeQuarterlyMomentum(
+  itemsA: readonly YearbookCompareInputItem[],
+  itemsB: readonly YearbookCompareInputItem[],
+): QuarterlyMomentumItem[] {
+  const quarters: readonly { key: 'Q1' | 'Q2' | 'Q3' | 'Q4'; label: string; months: readonly number[] }[] = [
+    { key: 'Q1', label: 'Q1 (1–3月)', months: [1, 2, 3] },
+    { key: 'Q2', label: 'Q2 (4–6月)', months: [4, 5, 6] },
+    { key: 'Q3', label: 'Q3 (7–9月)', months: [7, 8, 9] },
+    { key: 'Q4', label: 'Q4 (10–12月)', months: [10, 11, 12] },
+  ]
+
+  return quarters.map((q) => {
+    let entriesA = 0
+    let photosA = 0
+    let entriesB = 0
+    let photosB = 0
+
+    for (const it of itemsA) {
+      const m = parseAnyMonth(it.date)
+      if (m !== null && q.months.includes(m)) {
+        entriesA += 1
+        photosA += Math.max(0, Math.floor(it.photoCount || 0))
+      }
+    }
+    for (const it of itemsB) {
+      const m = parseAnyMonth(it.date)
+      if (m !== null && q.months.includes(m)) {
+        entriesB += 1
+        photosB += Math.max(0, Math.floor(it.photoCount || 0))
+      }
+    }
+
+    const momentumScoreA = entriesA * 10 + photosA * 3
+    const momentumScoreB = entriesB * 10 + photosB * 3
+    return {
+      quarter: q.key,
+      label: q.label,
+      entriesA,
+      entriesB,
+      photosA,
+      photosB,
+      momentumScoreA,
+      momentumScoreB,
+      deltaScore: momentumScoreA - momentumScoreB,
+    }
+  })
+}
+
+export function computeYearbookGrowthRadar(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+  synergy: AuthorSynergyComparison,
+): YearbookGrowthRadarAxis[] {
+  const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)))
+  const maxEntries = Math.max(12, statsA.entries, statsB.entries)
+  const maxPhotos = Math.max(24, statsA.photos, statsB.photos)
+
+  const countActiveSources = (bySource: Record<YearbookCompareSource, number>): number =>
+    SOURCES.filter((s) => (bySource[s] ?? 0) > 0).length
+
+  const volA = clamp100((statsA.entries / maxEntries) * 100)
+  const volB = clamp100((statsB.entries / maxEntries) * 100)
+
+  const imgA = clamp100((statsA.photos / maxPhotos) * 100)
+  const imgB = clamp100((statsB.photos / maxPhotos) * 100)
+
+  const conA = clamp100((statsA.activeMonths / 12) * 100)
+  const conB = clamp100((statsB.activeMonths / 12) * 100)
+
+  const synA = clamp100(synergy.balanceScoreA)
+  const synB = clamp100(synergy.balanceScoreB)
+
+  const divA = clamp100((countActiveSources(statsA.bySource) / 4) * 100)
+  const divB = clamp100((countActiveSources(statsB.bySource) / 4) * 100)
+
+  return [
+    { key: 'volume', label: '记录丰度', scoreA: volA, scoreB: volB, delta: volA - volB },
+    { key: 'imagery', label: '影像珍藏', scoreA: imgA, scoreB: imgB, delta: imgA - imgB },
+    { key: 'consistency', label: '月度连贯', scoreA: conA, scoreB: conB, delta: conA - conB },
+    { key: 'synergy', label: '双人共创', scoreA: synA, scoreB: synB, delta: synA - synB },
+    { key: 'diversity', label: '载体多元', scoreA: divA, scoreB: divB, delta: divA - divB },
+  ]
+}
+
+export function computeYearbookPaceComparison(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookPaceComparison {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const avgEntriesPerActiveMonthA =
+    statsA.activeMonths > 0 ? round1(statsA.entries / statsA.activeMonths) : 0
+  const avgEntriesPerActiveMonthB =
+    statsB.activeMonths > 0 ? round1(statsB.entries / statsB.activeMonths) : 0
+  const avgPhotosPerEntryA = statsA.entries > 0 ? round1(statsA.photos / statsA.entries) : 0
+  const avgPhotosPerEntryB = statsB.entries > 0 ? round1(statsB.photos / statsB.entries) : 0
+  const peakMonthShareA =
+    statsA.entries > 0 && statsA.busiestMonth
+      ? Math.round((statsA.busiestMonth.count / statsA.entries) * 100)
+      : 0
+  const peakMonthShareB =
+    statsB.entries > 0 && statsB.busiestMonth
+      ? Math.round((statsB.busiestMonth.count / statsB.entries) * 100)
+      : 0
+
+  let paceVerdict = '均衡沉淀'
+  if (avgEntriesPerActiveMonthA > avgEntriesPerActiveMonthB && statsA.activeMonths >= statsB.activeMonths) {
+    paceVerdict = '稳步提速'
+  } else if (peakMonthShareA >= 45 && statsA.entries > 0) {
+    paceVerdict = '集中爆发'
+  } else if (avgEntriesPerActiveMonthA < avgEntriesPerActiveMonthB) {
+    paceVerdict = '节奏放缓'
+  }
+
+  return {
+    avgEntriesPerActiveMonthA,
+    avgEntriesPerActiveMonthB,
+    avgPhotosPerEntryA,
+    avgPhotosPerEntryB,
+    peakMonthShareA,
+    peakMonthShareB,
+    paceVerdict,
+  }
+}
+
+export function computeYearbookMilestoneDiff(
+  synergy: AuthorSynergyComparison,
+  topics: TopicEvolutionResult,
+  sameDayEchoes: readonly SameCalendarDayEcho[],
+  growthRadar: readonly YearbookGrowthRadarAxis[],
+): YearbookMilestoneDiff {
+  const bestAxis = [...growthRadar]
+    .filter((axis) => axis.delta > 0)
+    .sort((a, b) => b.delta - a.delta)[0]
+
+  return {
+    longestStreakDelta: synergy.longestStreakA - synergy.longestStreakB,
+    coActiveMonthsDelta: synergy.coActiveMonthsA - synergy.coActiveMonthsB,
+    newTopicsCount: topics.emergingInA.length,
+    fadedTopicsCount: topics.fadingFromB.length,
+    echoesCount: sameDayEchoes.length,
+    topGrowthAxis: bestAxis ? { label: bestAxis.label, delta: bestAxis.delta } : null,
+  }
+}
+
+export function exportYearbookCompareJson(report: YearbookCompareReport): string {
+  return JSON.stringify(
+    {
+      version: 5,
+      yearA: report.yearA,
+      yearB: report.yearB,
+      entries: report.entries,
+      photos: report.photos,
+      activeMonths: report.activeMonths,
+      synergy: report.synergy,
+      quarterlyMomentum: report.quarterlyMomentum,
+      growthRadar: report.growthRadar,
+      pace: report.pace,
+      milestoneDiff: report.milestoneDiff,
+      sameDayEchoesCount: report.sameDayEchoes.length,
+    },
+    null,
+    2,
+  )
+}
+
+export interface CategoryShiftItem {
+  source: YearbookCompareSource
+  label: string
+  countA: number
+  countB: number
+  countDelta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+}
+
+export interface YearbookCompareV6Summary {
+  categoryShifts: CategoryShiftItem[]
+  dominantShift: CategoryShiftItem | null
+  highlightDeltaScore: number
+  highlightVerdict: '全面跃升' | '稳中有进' | '轻量沉淀' | '平缓过渡'
+  streakSummary: string
+}
+
+export function computeCategoryShift(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): CategoryShiftItem[] {
+  const totalA = Math.max(0, statsA.entries)
+  const totalB = Math.max(0, statsB.entries)
+  const round1 = (n: number) => Math.round(n * 10) / 10
+
+  const items: CategoryShiftItem[] = SOURCES.map((source) => {
+    const countA = Math.max(0, statsA.bySource[source] ?? 0)
+    const countB = Math.max(0, statsB.bySource[source] ?? 0)
+    const shareA = totalA > 0 ? round1((countA / totalA) * 100) : 0
+    const shareB = totalB > 0 ? round1((countB / totalB) * 100) : 0
+    return {
+      source,
+      label: YEARBOOK_COMPARE_SOURCE_LABELS[source],
+      countA,
+      countB,
+      countDelta: countA - countB,
+      shareA,
+      shareB,
+      shareDelta: round1(shareA - shareB),
+    }
+  })
+
+  return items.sort(
+    (a, b) =>
+      Math.abs(b.shareDelta) - Math.abs(a.shareDelta) ||
+      Math.abs(b.countDelta) - Math.abs(a.countDelta) ||
+      SOURCES.indexOf(a.source) - SOURCES.indexOf(b.source),
+  )
+}
+
+export function buildYearbookCompareV6(report: YearbookCompareReport): YearbookCompareV6Summary {
+  const categoryShifts = computeCategoryShift(report.statsA, report.statsB)
+  const topShift = categoryShifts[0] ?? null
+  const dominantShift =
+    topShift && (topShift.shareDelta !== 0 || topShift.countDelta !== 0) ? topShift : null
+
+  const highlightDeltaScore =
+    report.entries.delta * 3 +
+    report.photos.delta +
+    report.activeMonths.delta * 5 +
+    report.milestoneDiff.longestStreakDelta * 4 +
+    report.milestoneDiff.echoesCount * 2
+
+  let highlightVerdict: YearbookCompareV6Summary['highlightVerdict'] = '平缓过渡'
+  if (highlightDeltaScore >= 20 && report.entries.delta > 0) {
+    highlightVerdict = '全面跃升'
+  } else if (highlightDeltaScore > 0) {
+    highlightVerdict = '稳中有进'
+  } else if (highlightDeltaScore < 0) {
+    highlightVerdict = '轻量沉淀'
+  }
+
+  const streakDelta = report.milestoneDiff.longestStreakDelta
+  const coActiveDelta = report.milestoneDiff.coActiveMonthsDelta
+  const streakPart =
+    streakDelta > 0
+      ? `最长连月 +${streakDelta} 月`
+      : streakDelta < 0
+        ? `最长连月 ${streakDelta} 月`
+        : '最长连月持平'
+  const coActivePart =
+    coActiveDelta > 0
+      ? `双人共创月 +${coActiveDelta}`
+      : coActiveDelta < 0
+        ? `双人共创月 ${coActiveDelta}`
+        : '双人共创月持平'
+
+  return {
+    categoryShifts,
+    dominantShift,
+    highlightDeltaScore,
+    highlightVerdict,
+    streakSummary: `${streakPart} · ${coActivePart}`,
+  }
+}
+
+export interface QuarterlyShiftSummary {
+  bestQuarterA: QuarterlyMomentumItem | null
+  bestQuarterB: QuarterlyMomentumItem | null
+  biggestGainQuarter: QuarterlyMomentumItem | null
+  biggestDropQuarter: QuarterlyMomentumItem | null
+}
+
+export interface AuthorBalanceShift {
+  tangwzShareA: number
+  tangwzShareB: number
+  tangwzShareDelta: number
+  lixqShareA: number
+  lixqShareB: number
+  lixqShareDelta: number
+  balanceDelta: number
+  balanceTrend: 'more-balanced' | 'less-balanced' | 'steady'
+}
+
+export interface YearbookCompareV7Summary {
+  quarterlyShift: QuarterlyShiftSummary
+  authorShift: AuthorBalanceShift
+  echoDensityRate: number
+  v7Headline: string
+}
+
+export function computeQuarterlyShift(
+  quarterlyMomentum: readonly QuarterlyMomentumItem[],
+): QuarterlyShiftSummary {
+  let bestQuarterA: QuarterlyMomentumItem | null = null
+  let bestQuarterB: QuarterlyMomentumItem | null = null
+  let biggestGainQuarter: QuarterlyMomentumItem | null = null
+  let biggestDropQuarter: QuarterlyMomentumItem | null = null
+
+  for (const q of quarterlyMomentum) {
+    if (q.momentumScoreA > 0 && (!bestQuarterA || q.momentumScoreA > bestQuarterA.momentumScoreA)) {
+      bestQuarterA = q
+    }
+    if (q.momentumScoreB > 0 && (!bestQuarterB || q.momentumScoreB > bestQuarterB.momentumScoreB)) {
+      bestQuarterB = q
+    }
+    if (q.deltaScore > 0 && (!biggestGainQuarter || q.deltaScore > biggestGainQuarter.deltaScore)) {
+      biggestGainQuarter = q
+    }
+    if (q.deltaScore < 0 && (!biggestDropQuarter || q.deltaScore < biggestDropQuarter.deltaScore)) {
+      biggestDropQuarter = q
+    }
+  }
+
+  return {
+    bestQuarterA,
+    bestQuarterB,
+    biggestGainQuarter,
+    biggestDropQuarter,
+  }
+}
+
+export function computeAuthorBalanceShift(report: YearbookCompareReport): AuthorBalanceShift {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const totalA = Math.max(0, report.byAuthor.tangwz.a) + Math.max(0, report.byAuthor.lixq.a)
+  const totalB = Math.max(0, report.byAuthor.tangwz.b) + Math.max(0, report.byAuthor.lixq.b)
+
+  const tangwzShareA = totalA > 0 ? round1((report.byAuthor.tangwz.a / totalA) * 100) : 0
+  const tangwzShareB = totalB > 0 ? round1((report.byAuthor.tangwz.b / totalB) * 100) : 0
+  const lixqShareA = totalA > 0 ? round1((report.byAuthor.lixq.a / totalA) * 100) : 0
+  const lixqShareB = totalB > 0 ? round1((report.byAuthor.lixq.b / totalB) * 100) : 0
+
+  const balanceDelta = report.synergy.balanceScoreA - report.synergy.balanceScoreB
+  const balanceTrend: AuthorBalanceShift['balanceTrend'] =
+    balanceDelta > 0 ? 'more-balanced' : balanceDelta < 0 ? 'less-balanced' : 'steady'
+
+  return {
+    tangwzShareA,
+    tangwzShareB,
+    tangwzShareDelta: round1(tangwzShareA - tangwzShareB),
+    lixqShareA,
+    lixqShareB,
+    lixqShareDelta: round1(lixqShareA - lixqShareB),
+    balanceDelta,
+    balanceTrend,
+  }
+}
+
+export function buildYearbookCompareV7(report: YearbookCompareReport): YearbookCompareV7Summary {
+  const quarterlyShift = computeQuarterlyShift(report.quarterlyMomentum)
+  const authorShift = computeAuthorBalanceShift(report)
+  const echoDensityRate =
+    report.statsA.entries > 0
+      ? Math.round((report.sameDayEchoes.length / report.statsA.entries) * 1000) / 10
+      : 0
+
+  const qPart = quarterlyShift.bestQuarterA
+    ? `高光季度 ${quarterlyShift.bestQuarterA.quarter}`
+    : '暂无季度峰值'
+  const balancePart =
+    authorShift.balanceTrend === 'more-balanced'
+      ? `共创均衡度 +${authorShift.balanceDelta}%`
+      : authorShift.balanceTrend === 'less-balanced'
+        ? `共创均衡度 ${authorShift.balanceDelta}%`
+        : '共创均衡度持平'
+  const echoPart = `同日回响率 ${echoDensityRate}%`
+
+  return {
+    quarterlyShift,
+    authorShift,
+    echoDensityRate,
+    v7Headline: `${qPart} · ${balancePart} · ${echoPart}`,
+  }
+}
+
+export interface SeasonalShiftSummary {
+  peakSeasonA: SeasonCompareItem | null
+  peakSeasonB: SeasonCompareItem | null
+  biggestGainSeason: SeasonCompareItem | null
+  biggestDropSeason: SeasonCompareItem | null
+  seasonalConcentrationA: number
+}
+
+export interface TopicTurnoverSummary {
+  sharedCount: number
+  emergingCount: number
+  fadingCount: number
+  turnoverRate: number
+  continuityTrend: 'high-continuity' | 'balanced-shift' | 'fresh-chapter' | 'empty'
+}
+
+export interface YearbookCompareV8Summary {
+  seasonalShift: SeasonalShiftSummary
+  topicTurnover: TopicTurnoverSummary
+  v8Headline: string
+}
+
+export function computeSeasonalShift(seasons: readonly SeasonCompareItem[]): SeasonalShiftSummary {
+  let peakSeasonA: SeasonCompareItem | null = null
+  let peakSeasonB: SeasonCompareItem | null = null
+  let biggestGainSeason: SeasonCompareItem | null = null
+  let biggestDropSeason: SeasonCompareItem | null = null
+  let totalA = 0
+
+  for (const s of seasons) {
+    totalA += Math.max(0, s.countA)
+    if (s.countA > 0 && (!peakSeasonA || s.countA > peakSeasonA.countA)) {
+      peakSeasonA = s
+    }
+    if (s.countB > 0 && (!peakSeasonB || s.countB > peakSeasonB.countB)) {
+      peakSeasonB = s
+    }
+    if (s.delta > 0 && (!biggestGainSeason || s.delta > biggestGainSeason.delta)) {
+      biggestGainSeason = s
+    }
+    if (s.delta < 0 && (!biggestDropSeason || s.delta < biggestDropSeason.delta)) {
+      biggestDropSeason = s
+    }
+  }
+
+  const seasonalConcentrationA =
+    totalA > 0 && peakSeasonA ? Math.round((peakSeasonA.countA / totalA) * 1000) / 10 : 0
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    biggestGainSeason,
+    biggestDropSeason,
+    seasonalConcentrationA,
+  }
+}
+
+export function computeTopicTurnover(topics: TopicEvolutionResult): TopicTurnoverSummary {
+  const sharedCount = topics.sharedTopics.length
+  const emergingCount = topics.emergingInA.length
+  const fadingCount = topics.fadingFromB.length
+  const total = sharedCount + emergingCount + fadingCount
+  const turnoverRate = total > 0 ? Math.round(((emergingCount + fadingCount) / total) * 1000) / 10 : 0
+
+  let continuityTrend: TopicTurnoverSummary['continuityTrend'] = 'empty'
+  if (total > 0) {
+    if (turnoverRate <= 40) continuityTrend = 'high-continuity'
+    else if (turnoverRate < 75) continuityTrend = 'balanced-shift'
+    else continuityTrend = 'fresh-chapter'
+  }
+
+  return {
+    sharedCount,
+    emergingCount,
+    fadingCount,
+    turnoverRate,
+    continuityTrend,
+  }
+}
+
+export function buildYearbookCompareV8(report: YearbookCompareReport): YearbookCompareV8Summary {
+  const seasonalShift = computeSeasonalShift(report.seasonal)
+  const topicTurnover = computeTopicTurnover(report.topics)
+
+  const seasonPart = seasonalShift.peakSeasonA
+    ? `旺季 ${seasonalShift.peakSeasonA.label}`
+    : '暂无旺季数据'
+  const turnoverPart = `主题更替率 ${topicTurnover.turnoverRate}%`
+  const trendPart =
+    topicTurnover.continuityTrend === 'high-continuity'
+      ? '延续性强'
+      : topicTurnover.continuityTrend === 'balanced-shift'
+        ? '稳步演进'
+        : topicTurnover.continuityTrend === 'fresh-chapter'
+          ? '全新篇章'
+          : '暂无主题'
+
+  return {
+    seasonalShift,
+    topicTurnover,
+    v8Headline: `${seasonPart} · ${turnoverPart} · ${trendPart}`,
+  }
+}
+
+export interface SourceMixEntry {
+  source: YearbookCompareSource
+  label: string
+  count: number
+  share: number
+}
+
+export interface SourceMixDeltaEntry {
+  source: YearbookCompareSource
+  label: string
+  delta: number
+}
+
+export interface SourceMixShiftSummary {
+  dominantSourceA: SourceMixEntry | null
+  dominantSourceB: SourceMixEntry | null
+  biggestGainSource: SourceMixDeltaEntry | null
+  biggestDropSource: SourceMixDeltaEntry | null
+  diversityCountA: number
+  diversityCountB: number
+}
+
+export interface ConsistencyComparisonSummary {
+  longestStreakA: number
+  longestStreakB: number
+  longestStreakDelta: number
+  activeMonthRateA: number
+  activeMonthRateB: number
+  consistencyTrend: 'more-consistent' | 'less-consistent' | 'steady' | 'empty'
+}
+
+export interface YearbookCompareV9Summary {
+  sourceMixShift: SourceMixShiftSummary
+  consistency: ConsistencyComparisonSummary
+  v9Headline: string
+}
+
+export function computeSourceMixShift(report: YearbookCompareReport): SourceMixShiftSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  let totalA = 0
+  let totalB = 0
+  for (const s of SOURCES) {
+    totalA += Math.max(0, report.bySource[s].a)
+    totalB += Math.max(0, report.bySource[s].b)
+  }
+
+  let dominantSourceA: SourceMixEntry | null = null
+  let dominantSourceB: SourceMixEntry | null = null
+  let biggestGainSource: SourceMixDeltaEntry | null = null
+  let biggestDropSource: SourceMixDeltaEntry | null = null
+  let diversityCountA = 0
+  let diversityCountB = 0
+
+  for (const s of SOURCES) {
+    const item = report.bySource[s]
+    if (item.a > 0) {
+      diversityCountA += 1
+      if (!dominantSourceA || item.a > dominantSourceA.count) {
+        dominantSourceA = {
+          source: s,
+          label: item.label,
+          count: item.a,
+          share: totalA > 0 ? round1((item.a / totalA) * 100) : 0,
+        }
+      }
+    }
+    if (item.b > 0) {
+      diversityCountB += 1
+      if (!dominantSourceB || item.b > dominantSourceB.count) {
+        dominantSourceB = {
+          source: s,
+          label: item.label,
+          count: item.b,
+          share: totalB > 0 ? round1((item.b / totalB) * 100) : 0,
+        }
+      }
+    }
+    if (item.delta > 0 && (!biggestGainSource || item.delta > biggestGainSource.delta)) {
+      biggestGainSource = { source: s, label: item.label, delta: item.delta }
+    }
+    if (item.delta < 0 && (!biggestDropSource || item.delta < biggestDropSource.delta)) {
+      biggestDropSource = { source: s, label: item.label, delta: item.delta }
+    }
+  }
+
+  return {
+    dominantSourceA,
+    dominantSourceB,
+    biggestGainSource,
+    biggestDropSource,
+    diversityCountA,
+    diversityCountB,
+  }
+}
+
+export function computeConsistencyComparison(
+  report: YearbookCompareReport,
+): ConsistencyComparisonSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const longestStreakA = report.synergy.longestStreakA
+  const longestStreakB = report.synergy.longestStreakB
+  const longestStreakDelta = longestStreakA - longestStreakB
+  const activeMonthRateA = round1((report.statsA.activeMonths / 12) * 100)
+  const activeMonthRateB = round1((report.statsB.activeMonths / 12) * 100)
+
+  let consistencyTrend: ConsistencyComparisonSummary['consistencyTrend'] = 'steady'
+  if (report.statsA.entries === 0 && report.statsB.entries === 0) {
+    consistencyTrend = 'empty'
+  } else if (
+    longestStreakDelta > 0 ||
+    (longestStreakDelta === 0 && report.statsA.activeMonths > report.statsB.activeMonths)
+  ) {
+    consistencyTrend = 'more-consistent'
+  } else if (
+    longestStreakDelta < 0 ||
+    (longestStreakDelta === 0 && report.statsA.activeMonths < report.statsB.activeMonths)
+  ) {
+    consistencyTrend = 'less-consistent'
+  }
+
+  return {
+    longestStreakA,
+    longestStreakB,
+    longestStreakDelta,
+    activeMonthRateA,
+    activeMonthRateB,
+    consistencyTrend,
+  }
+}
+
+export function buildYearbookCompareV9(report: YearbookCompareReport): YearbookCompareV9Summary {
+  const sourceMixShift = computeSourceMixShift(report)
+  const consistency = computeConsistencyComparison(report)
+
+  const sourcePart = sourceMixShift.dominantSourceA
+    ? `主力 ${sourceMixShift.dominantSourceA.label} (${sourceMixShift.dominantSourceA.share}%)`
+    : '暂无内容分布'
+  const streakPart = `最长连更 ${consistency.longestStreakA} 月`
+  const trendPart =
+    consistency.consistencyTrend === 'more-consistent'
+      ? '节奏更稳'
+      : consistency.consistencyTrend === 'less-consistent'
+        ? '节奏放缓'
+        : consistency.consistencyTrend === 'steady'
+          ? '节奏持平'
+          : '暂无记录'
+
+  return {
+    sourceMixShift,
+    consistency,
+    v9Headline: `${sourcePart} · ${streakPart} · ${trendPart}`,
+  }
+}
+
+export interface PeakMonthSummaryItem {
+  month: number
+  label: string
+  count: number
+  share: number
+}
+
+export interface PeakMonthComparisonSummary {
+  peakMonthA: PeakMonthSummaryItem | null
+  peakMonthB: PeakMonthSummaryItem | null
+  peakCountDelta: number
+  quietMonthsA: number
+  quietMonthsB: number
+}
+
+export interface MilestoneEchoTopItem {
+  monthDay: string
+  label: string
+  totalPhotos: number
+}
+
+export interface MilestoneMemoryItem {
+  title: string
+  date: string
+  photoCount: number
+}
+
+export interface MilestoneEchoSummary {
+  echoCount: number
+  topEcho: MilestoneEchoTopItem | null
+  topMemoryA: MilestoneMemoryItem | null
+  topMemoryB: MilestoneMemoryItem | null
+}
+
+export interface YearbookCompareV10Summary {
+  peakComparison: PeakMonthComparisonSummary
+  milestoneEcho: MilestoneEchoSummary
+  v10Headline: string
+}
+
+export function computePeakMonthComparison(
+  report: YearbookCompareReport,
+): PeakMonthComparisonSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const busiestA = report.statsA.busiestMonth
+  const busiestB = report.statsB.busiestMonth
+
+  const peakMonthA: PeakMonthSummaryItem | null =
+    busiestA && busiestA.count > 0
+      ? {
+          month: busiestA.month,
+          label: busiestA.label,
+          count: busiestA.count,
+          share:
+            report.statsA.entries > 0 ? round1((busiestA.count / report.statsA.entries) * 100) : 0,
+        }
+      : null
+
+  const peakMonthB: PeakMonthSummaryItem | null =
+    busiestB && busiestB.count > 0
+      ? {
+          month: busiestB.month,
+          label: busiestB.label,
+          count: busiestB.count,
+          share:
+            report.statsB.entries > 0 ? round1((busiestB.count / report.statsB.entries) * 100) : 0,
+        }
+      : null
+
+  const peakCountDelta = (peakMonthA?.count ?? 0) - (peakMonthB?.count ?? 0)
+  const quietMonthsA = report.statsA.monthlyCounts.filter((c) => c === 0).length
+  const quietMonthsB = report.statsB.monthlyCounts.filter((c) => c === 0).length
+
+  return {
+    peakMonthA,
+    peakMonthB,
+    peakCountDelta,
+    quietMonthsA,
+    quietMonthsB,
+  }
+}
+
+export function computeMilestoneEchoSummary(report: YearbookCompareReport): MilestoneEchoSummary {
+  const echoCount = report.sameDayEchoes.length
+  const firstEcho = report.sameDayEchoes[0] ?? null
+  const topEcho: MilestoneEchoTopItem | null = firstEcho
+    ? {
+        monthDay: firstEcho.monthDay,
+        label: firstEcho.label,
+        totalPhotos: firstEcho.totalPhotos,
+      }
+    : null
+
+  const memA = report.statsA.topMemory
+  const memB = report.statsB.topMemory
+
+  const topMemoryA: MilestoneMemoryItem | null = memA
+    ? {
+        title: memA.title || memA.excerpt || memA.date,
+        date: memA.date,
+        photoCount: memA.photoCount,
+      }
+    : null
+
+  const topMemoryB: MilestoneMemoryItem | null = memB
+    ? {
+        title: memB.title || memB.excerpt || memB.date,
+        date: memB.date,
+        photoCount: memB.photoCount,
+      }
+    : null
+
+  return {
+    echoCount,
+    topEcho,
+    topMemoryA,
+    topMemoryB,
+  }
+}
+
+export function buildYearbookCompareV10(report: YearbookCompareReport): YearbookCompareV10Summary {
+  const peakComparison = computePeakMonthComparison(report)
+  const milestoneEcho = computeMilestoneEchoSummary(report)
+
+  const peakPart = peakComparison.peakMonthA
+    ? `峰值 ${peakComparison.peakMonthA.label} (${peakComparison.peakMonthA.count} 篇)`
+    : '暂无峰值月'
+  const echoPart = `同日回响 ${milestoneEcho.echoCount} 处`
+  const quietPart = `留白 ${peakComparison.quietMonthsA} 月`
+
+  return {
+    peakComparison,
+    milestoneEcho,
+    v10Headline: `${peakPart} · ${echoPart} · ${quietPart}`,
+  }
+}

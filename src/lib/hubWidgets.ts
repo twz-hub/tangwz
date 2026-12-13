@@ -1,0 +1,557 @@
+export type HubPomoPresetKey = 'focus-25' | 'deep-45' | 'short-break-5' | 'long-break-15'
+
+export interface HubPomoPreset {
+  key: HubPomoPresetKey
+  label: string
+  seconds: number
+  mode: 'focus' | 'break'
+}
+
+export const HUB_POMO_PRESETS: ReadonlyArray<HubPomoPreset> = [
+  { key: 'focus-25', label: '专注 25m', seconds: 25 * 60, mode: 'focus' },
+  { key: 'deep-45', label: '深度 45m', seconds: 45 * 60, mode: 'focus' },
+  { key: 'short-break-5', label: '小憩 5m', seconds: 5 * 60, mode: 'break' },
+  { key: 'long-break-15', label: '长休 15m', seconds: 15 * 60, mode: 'break' },
+]
+
+export function formatPomoClock(seconds: number): string {
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+  const m = String(Math.floor(safe / 60)).padStart(2, '0')
+  const s = String(safe % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
+
+export interface HubFocusRecord {
+  date: string
+  sessions: number
+  focusMinutes: number
+}
+
+export function recordFocusCompletion(
+  current: HubFocusRecord | null,
+  dateKey: string,
+  durationSeconds: number,
+): HubFocusRecord {
+  const addedMinutes = Math.max(1, Math.round(Math.max(0, durationSeconds) / 60))
+  if (current && current.date === dateKey) {
+    return {
+      date: dateKey,
+      sessions: Math.max(0, Math.floor(current.sessions)) + 1,
+      focusMinutes: Math.max(0, Math.floor(current.focusMinutes)) + addedMinutes,
+    }
+  }
+  return {
+    date: dateKey,
+    sessions: 1,
+    focusMinutes: addedMinutes,
+  }
+}
+
+export type HubQuoteCategory = 'all' | 'warm' | 'love' | 'calm'
+
+export interface HubQuoteItem {
+  id: string
+  text: string
+  category: Exclude<HubQuoteCategory, 'all'>
+}
+
+export const HUB_QUOTES_V2: ReadonlyArray<HubQuoteItem> = [
+  { id: 'q-shine', text: '把普通的日子过得闪闪发光', category: 'warm' },
+  { id: 'q-pace', text: '慢慢来，一切都会如期而至', category: 'calm' },
+  { id: 'q-wind', text: '风吹过的时候，记得抬头看看天', category: 'calm' },
+  { id: 'q-meal', text: '今天也要好好吃饭，好好休息', category: 'warm' },
+  { id: 'q-meet', text: '山海自有归期，风雨自有相逢', category: 'love' },
+  { id: 'q-sunset', text: '想和你一起看每一个傍晚的晚霞', category: 'love' },
+  { id: 'q-trivial', text: '碎碎念念的日常，都藏着长长久久的喜欢', category: 'love' },
+  { id: 'q-tea', text: '泡一杯热茶，给忙碌的心留白片刻', category: 'calm' },
+  { id: 'q-pocket', text: '收集今日份的小确幸，揣进温柔的口袋里', category: 'warm' },
+  { id: 'q-moon', text: '月亮不会奔你而来，但我永远向你倾斜', category: 'love' },
+  { id: 'q-breeze', text: '允许自己慢半拍，松弛地度过这个下午', category: 'calm' },
+  { id: 'q-light', text: '愿你眼里有光，心里有爱，脚下有远方', category: 'warm' },
+]
+
+export function filterHubQuotes(
+  category: HubQuoteCategory,
+  favoritesOnly = false,
+  favoriteIds: readonly string[] = [],
+): HubQuoteItem[] {
+  const favSet = new Set(favoriteIds)
+  return HUB_QUOTES_V2.filter((item) => {
+    if (category !== 'all' && item.category !== category) return false
+    if (favoritesOnly && !favSet.has(item.id)) return false
+    return true
+  })
+}
+
+export function toggleQuoteFavorite(
+  favoriteIds: readonly string[],
+  quoteId: string,
+): string[] {
+  const trimmed = quoteId.trim()
+  if (!trimmed) return [...favoriteIds]
+  if (favoriteIds.includes(trimmed)) {
+    return favoriteIds.filter((id) => id !== trimmed)
+  }
+  return [...favoriteIds, trimmed]
+}
+
+export interface HubCountdownSummary {
+  daysTogether: number
+  nextAnniversaryYears: number
+  nextAnniversaryDate: string
+  daysUntilAnniversary: number
+  nextMilestoneDays: number
+  daysUntilMilestone: number
+  milestoneProgressPct: number
+}
+
+const BASE_MILESTONES = [
+  100, 200, 300, 365, 500, 520, 600, 700, 730, 800, 900, 1000, 1095, 1200, 1314, 1500, 1825, 2000, 2500, 3000, 3650,
+  5000, 5200, 10000,
+]
+
+function parseIsoDateParts(iso: string): [number, number, number] {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim())
+  if (!match) return [2023, 5, 20]
+  const y = Number(match[1])
+  const m = Number(match[2])
+  const d = Number(match[3])
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) || m < 1 || m > 12 || d < 1 || d > 31) {
+    return [2023, 5, 20]
+  }
+  return [y, m, d]
+}
+
+function daysInUtcMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate()
+}
+
+function makeSafeUtcDate(year: number, month1Based: number, day: number): { utc: number; iso: string } {
+  const safeDay = Math.min(day, daysInUtcMonth(year, month1Based))
+  const utc = Date.UTC(year, month1Based - 1, safeDay)
+  const iso = `${String(year).padStart(4, '0')}-${String(month1Based).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`
+  return { utc, iso }
+}
+
+export function computeHubCountdownSummary(
+  anniversaryIso: string,
+  now: Date = new Date(),
+): HubCountdownSummary {
+  const [startY, startM, startD] = parseIsoDateParts(anniversaryIso || '2023-05-20')
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const sinceUtc = Date.UTC(startY, startM - 1, startD)
+  const daysTogether = Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+
+  const curYear = now.getFullYear()
+  let nextAnniversaryYears = Math.max(1, curYear - startY)
+  let candidate = makeSafeUtcDate(startY + nextAnniversaryYears, startM, startD)
+  if (candidate.utc < todayUtc) {
+    nextAnniversaryYears += 1
+    candidate = makeSafeUtcDate(startY + nextAnniversaryYears, startM, startD)
+  }
+  const daysUntilAnniversary = Math.max(0, Math.round((candidate.utc - todayUtc) / 86_400_000))
+
+  let prevMilestone = 0
+  let nextMilestoneDays = 0
+  for (const m of BASE_MILESTONES) {
+    if (m >= daysTogether) {
+      nextMilestoneDays = m
+      break
+    }
+    prevMilestone = m
+  }
+  if (nextMilestoneDays === 0) {
+    const step = 500
+    nextMilestoneDays = Math.ceil((daysTogether + 1) / step) * step
+    prevMilestone = nextMilestoneDays - step
+  }
+
+  const daysUntilMilestone = Math.max(0, nextMilestoneDays - daysTogether)
+  const span = Math.max(1, nextMilestoneDays - prevMilestone)
+  const rawPct = Math.round(((daysTogether - prevMilestone) / span) * 100)
+  const milestoneProgressPct = Math.min(100, Math.max(0, rawPct))
+
+  return {
+    daysTogether,
+    nextAnniversaryYears,
+    nextAnniversaryDate: candidate.iso,
+    daysUntilAnniversary,
+    nextMilestoneDays,
+    daysUntilMilestone,
+    milestoneProgressPct,
+  }
+}
+
+export type HubMoodKey = 'sunny' | 'cozy' | 'sparkle' | 'calm' | 'miss'
+
+export interface HubMoodOption {
+  key: HubMoodKey
+  icon: string
+  label: string
+}
+
+export const HUB_MOOD_OPTIONS: ReadonlyArray<HubMoodOption> = [
+  { key: 'sunny', icon: '☀', label: '明朗' },
+  { key: 'cozy', icon: '☕', label: '惬意' },
+  { key: 'sparkle', icon: '✦', label: '闪光' },
+  { key: 'calm', icon: '🍃', label: '平静' },
+  { key: 'miss', icon: '♥', label: '想念' },
+]
+
+export interface HubDailyState {
+  date: string
+  mood: HubMoodKey
+  memo: string
+  focusSessions: number
+  focusMinutes: number
+}
+
+const VALID_MOODS = new Set<HubMoodKey>(['sunny', 'cozy', 'sparkle', 'calm', 'miss'])
+
+export function normalizeHubDailyState(raw: unknown, todayKey: string): HubDailyState {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const rawDate = typeof obj.date === 'string' ? obj.date.trim() : ''
+  const isSameDay = rawDate === todayKey
+  const rawMood = typeof obj.mood === 'string' && VALID_MOODS.has(obj.mood as HubMoodKey)
+    ? (obj.mood as HubMoodKey)
+    : 'cozy'
+  const rawMemo = typeof obj.memo === 'string' ? obj.memo.trim().slice(0, 80) : ''
+  const rawSessions = typeof obj.focusSessions === 'number' && Number.isFinite(obj.focusSessions)
+    ? Math.max(0, Math.floor(obj.focusSessions))
+    : 0
+  const rawMinutes = typeof obj.focusMinutes === 'number' && Number.isFinite(obj.focusMinutes)
+    ? Math.max(0, Math.floor(obj.focusMinutes))
+    : 0
+
+  return {
+    date: todayKey,
+    mood: isSameDay ? rawMood : 'cozy',
+    memo: rawMemo,
+    focusSessions: isSameDay ? rawSessions : 0,
+    focusMinutes: isSameDay ? rawMinutes : 0,
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Hub Widgets v3: Ambient Soundscape, Focus Streak Ledger & Couple Capsules  */
+/* -------------------------------------------------------------------------- */
+
+export type HubAmbientSceneKey =
+  | 'off'
+  | 'rain-window'
+  | 'night-hearth'
+  | 'cafe-breeze'
+  | 'starlight-waves'
+
+export interface HubAmbientScene {
+  key: HubAmbientSceneKey
+  label: string
+  icon: string
+  subtitle: string
+  bpm: number
+  accentColor: string
+}
+
+export const HUB_AMBIENT_SCENES: ReadonlyArray<HubAmbientScene> = [
+  {
+    key: 'off',
+    label: '关闭',
+    icon: '◌',
+    subtitle: '静谧留白，不开启背景白噪音',
+    bpm: 0,
+    accentColor: '#94a3b8',
+  },
+  {
+    key: 'rain-window',
+    label: '窗边听雨',
+    icon: '🌧',
+    subtitle: '细雨轻叩玻璃，适合沉浸阅读与写作',
+    bpm: 64,
+    accentColor: '#60a5fa',
+  },
+  {
+    key: 'night-hearth',
+    label: '壁炉夜话',
+    icon: '🔥',
+    subtitle: '温暖柴火噼啪声，放松冬夜紧绷的神经',
+    bpm: 58,
+    accentColor: '#fb923c',
+  },
+  {
+    key: 'cafe-breeze',
+    label: '街角咖啡',
+    icon: '☕',
+    subtitle: '轻柔爵士与杯碟微响，保持轻快专注节奏',
+    bpm: 78,
+    accentColor: '#f472b6',
+  },
+  {
+    key: 'starlight-waves',
+    label: '星海潮声',
+    icon: '🌊',
+    subtitle: '远处潮汐拍岸与微风，适合放空与冥想',
+    bpm: 52,
+    accentColor: '#818cf8',
+  },
+]
+
+export function formatAmbientMixSummary(
+  sceneKey: HubAmbientSceneKey,
+  volumePct = 65,
+): string {
+  const scene = HUB_AMBIENT_SCENES.find((s) => s.key === sceneKey) ?? HUB_AMBIENT_SCENES[0]!
+  const safeVol = Number.isFinite(volumePct) ? Math.min(100, Math.max(0, Math.round(volumePct))) : 65
+  if (scene.key === 'off' || safeVol === 0) {
+    return '氛围白噪音：已关闭'
+  }
+  return `${scene.icon} ${scene.label} · ${scene.bpm} BPM · 音量 ${safeVol}%（${scene.subtitle}）`
+}
+
+export const HUB_HISTORY_STORAGE_KEY = 'tangwz:hub-focus-history-v3'
+export const HUB_CAPSULE_STORAGE_KEY = 'tangwz:hub-couple-capsules-v3'
+
+export interface HubFocusHistoryEntry {
+  date: string
+  focusMinutes: number
+  focusSessions: number
+  mood: HubMoodKey
+  targetMinutes: number
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+export function sanitizeHubFocusHistory(
+  raw: unknown,
+  maxDays = 14,
+): HubFocusHistoryEntry[] {
+  if (!Array.isArray(raw)) return []
+  const byDate = new Map<string, HubFocusHistoryEntry>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const date = typeof rec.date === 'string' ? rec.date.trim() : ''
+    if (!ISO_DATE_RE.test(date)) continue
+    const focusMinutes =
+      typeof rec.focusMinutes === 'number' && Number.isFinite(rec.focusMinutes)
+        ? Math.max(0, Math.floor(rec.focusMinutes))
+        : 0
+    const focusSessions =
+      typeof rec.focusSessions === 'number' && Number.isFinite(rec.focusSessions)
+        ? Math.max(0, Math.floor(rec.focusSessions))
+        : 0
+    const mood =
+      typeof rec.mood === 'string' && VALID_MOODS.has(rec.mood as HubMoodKey)
+        ? (rec.mood as HubMoodKey)
+        : 'cozy'
+    const targetMinutes =
+      typeof rec.targetMinutes === 'number' && Number.isFinite(rec.targetMinutes)
+        ? Math.min(360, Math.max(10, Math.floor(rec.targetMinutes)))
+        : 60
+    byDate.set(date, {
+      date,
+      focusMinutes,
+      focusSessions,
+      mood,
+      targetMinutes,
+    })
+  }
+  const limit = Math.max(1, Math.floor(maxDays))
+  return [...byDate.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-limit)
+}
+
+export function upsertHubFocusHistory(
+  history: readonly HubFocusHistoryEntry[],
+  daily: HubDailyState,
+  targetMinutes = 60,
+  maxDays = 14,
+): HubFocusHistoryEntry[] {
+  const safeTarget = Number.isFinite(targetMinutes)
+    ? Math.min(360, Math.max(10, Math.floor(targetMinutes)))
+    : 60
+  const base = sanitizeHubFocusHistory(history, Math.max(maxDays, 30))
+  const dateKey = ISO_DATE_RE.test(daily.date.trim()) ? daily.date.trim() : '2026-12-12'
+  const entry: HubFocusHistoryEntry = {
+    date: dateKey,
+    focusMinutes: Math.max(0, Math.floor(daily.focusMinutes || 0)),
+    focusSessions: Math.max(0, Math.floor(daily.focusSessions || 0)),
+    mood: VALID_MOODS.has(daily.mood) ? daily.mood : 'cozy',
+    targetMinutes: safeTarget,
+  }
+  const filtered = base.filter((item) => item.date !== dateKey)
+  filtered.push(entry)
+  const limit = Math.max(1, Math.floor(maxDays))
+  return filtered.sort((a, b) => a.date.localeCompare(b.date)).slice(-limit)
+}
+
+function shiftIsoDateDays(iso: string, deltaDays: number): string {
+  const [y, m, d] = parseIsoDateParts(iso)
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
+  const ry = String(dt.getUTCFullYear()).padStart(4, '0')
+  const rm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const rd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${ry}-${rm}-${rd}`
+}
+
+export function computeHubFocusStreak(
+  history: readonly HubFocusHistoryEntry[],
+  todayKey: string,
+): {
+  streakDays: number
+  weeklyMinutes: number
+  weeklySessions: number
+  goalMetToday: boolean
+  goalProgressPct: number
+  last7Days: Array<{ date: string; label: string; minutes: number; metGoal: boolean; mood: HubMoodKey }>
+} {
+  const safeToday = ISO_DATE_RE.test(todayKey.trim()) ? todayKey.trim() : '2026-12-12'
+  const normalized = sanitizeHubFocusHistory(history, 30)
+  const byDate = new Map(normalized.map((item) => [item.date, item]))
+
+  let weeklyMinutes = 0
+  let weeklySessions = 0
+  const last7Days: Array<{
+    date: string
+    label: string
+    minutes: number
+    metGoal: boolean
+    mood: HubMoodKey
+  }> = []
+
+  for (let offset = -6; offset <= 0; offset += 1) {
+    const dKey = shiftIsoDateDays(safeToday, offset)
+    const entry = byDate.get(dKey)
+    const minutes = entry?.focusMinutes ?? 0
+    const sessions = entry?.focusSessions ?? 0
+    const target = entry?.targetMinutes ?? 60
+    const metGoal = minutes >= target && target > 0
+    weeklyMinutes += minutes
+    weeklySessions += sessions
+    last7Days.push({
+      date: dKey,
+      label: dKey.slice(5),
+      minutes,
+      metGoal,
+      mood: entry?.mood ?? 'cozy',
+    })
+  }
+
+  const todayEntry = byDate.get(safeToday)
+  const todayMinutes = todayEntry?.focusMinutes ?? 0
+  const todayTarget = Math.max(10, todayEntry?.targetMinutes ?? 60)
+  const goalMetToday = todayMinutes >= todayTarget
+  const goalProgressPct = Math.min(100, Math.max(0, Math.round((todayMinutes / todayTarget) * 100)))
+
+  const isActive = (entry: HubFocusHistoryEntry | undefined): boolean =>
+    Boolean(entry && (entry.focusMinutes > 0 || entry.focusSessions > 0))
+
+  let streakDays = 0
+  let cursor = isActive(todayEntry) ? safeToday : shiftIsoDateDays(safeToday, -1)
+  for (let i = 0; i < 365; i += 1) {
+    const entry = byDate.get(cursor)
+    if (!isActive(entry)) break
+    streakDays += 1
+    cursor = shiftIsoDateDays(cursor, -1)
+  }
+
+  return {
+    streakDays,
+    weeklyMinutes,
+    weeklySessions,
+    goalMetToday,
+    goalProgressPct,
+    last7Days,
+  }
+}
+
+export interface HubCoupleCapsule {
+  id: string
+  author: 'tangwz' | 'lixq'
+  statusText: string
+  emoji: string
+  updatedAt: number
+}
+
+export function sanitizeHubCoupleCapsules(raw: unknown): HubCoupleCapsule[] {
+  if (!Array.isArray(raw)) return []
+  const list: HubCoupleCapsule[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    const author = rec.author === 'tangwz' || rec.author === 'lixq' ? rec.author : null
+    const statusText = typeof rec.statusText === 'string' ? rec.statusText.trim().slice(0, 60) : ''
+    const emoji = typeof rec.emoji === 'string' && rec.emoji.trim() ? rec.emoji.trim().slice(0, 8) : '✨'
+    const updatedAt =
+      typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? Math.max(0, Math.floor(rec.updatedAt)) : 0
+    if (!id || !author || !statusText) continue
+    list.push({ id, author, statusText, emoji, updatedAt })
+  }
+  return list.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12)
+}
+
+export function upsertHubCoupleCapsule(
+  list: readonly HubCoupleCapsule[],
+  input: { id?: string; author: 'tangwz' | 'lixq'; statusText: string; emoji?: string },
+  nowMs = Date.now(),
+  maxCount = 6,
+): HubCoupleCapsule[] {
+  const base = sanitizeHubCoupleCapsules(list)
+  const trimmedText = input.statusText.trim().slice(0, 60)
+  if (!trimmedText) return base.slice(0, Math.max(1, maxCount))
+
+  const safeNow = Number.isFinite(nowMs) ? Math.max(1, Math.floor(nowMs)) : Date.now()
+  const id = input.id?.trim() || `cap-${input.author}-${safeNow}`
+  const emoji = input.emoji?.trim() ? input.emoji.trim().slice(0, 8) : '✨'
+  const nextItem: HubCoupleCapsule = {
+    id,
+    author: input.author === 'lixq' ? 'lixq' : 'tangwz',
+    statusText: trimmedText,
+    emoji,
+    updatedAt: safeNow,
+  }
+  const rest = base.filter((c) => c.id !== id)
+  return [nextItem, ...rest]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, Math.max(1, Math.floor(maxCount)))
+}
+
+export function removeHubCoupleCapsule(
+  list: readonly HubCoupleCapsule[],
+  id: string,
+): HubCoupleCapsule[] {
+  const target = id.trim()
+  return sanitizeHubCoupleCapsules(list).filter((c) => c.id !== target)
+}
+
+export function formatHubDashboardMarkdown(params: {
+  countdown: HubCountdownSummary
+  daily: HubDailyState
+  streak: ReturnType<typeof computeHubFocusStreak>
+  quote: HubQuoteItem
+  capsules?: readonly HubCoupleCapsule[]
+}): string {
+  const { countdown, daily, streak, quote, capsules = [] } = params
+  const moodOpt = HUB_MOOD_OPTIONS.find((m) => m.key === daily.mood) ?? HUB_MOOD_OPTIONS[1]!
+  const lines: string[] = [
+    '# Hub 今日伴侣工作台简报',
+    '',
+    `- **日期**：${daily.date}`,
+    `- **相伴里程碑**：第 ${countdown.daysTogether} 天 · 距 ${countdown.nextAnniversaryYears} 周年（${countdown.nextAnniversaryDate}）还有 ${countdown.daysUntilAnniversary} 天 · 下一刻度 ${countdown.nextMilestoneDays} 天（${countdown.milestoneProgressPct}%）`,
+    `- **专注与连胜**：今日 ${daily.focusSessions} 次 / ${daily.focusMinutes} 分钟（目标进度 ${streak.goalProgressPct}%）· 连续专注 ${streak.streakDays} 天 · 近 7 日共 ${streak.weeklyMinutes} 分钟`,
+    `- **今日心情与便签**：${moodOpt.icon} ${moodOpt.label}${daily.memo ? ` ——「${daily.memo}」` : '（暂无便签）'}`,
+    `- **今日语录**：「${quote.text}」`,
+  ]
+
+  if (capsules.length > 0) {
+    lines.push('', '## 双人微状态胶囊')
+    for (const cap of capsules) {
+      const name = cap.author === 'tangwz' ? 'Tangwz' : 'Lixq'
+      lines.push(`- ${cap.emoji} **${name}**：${cap.statusText}`)
+    }
+  }
+
+  return lines.join('\n')
+}
+

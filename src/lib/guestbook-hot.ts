@@ -1,0 +1,1753 @@
+import type { GuestbookMessage } from '@/lib/api'
+
+export type HotTimeRange = 'all' | '30d' | '7d'
+export type HotSortDimension = 'comprehensive' | 'reactions' | 'replies' | 'rising'
+
+export interface GuestbookReactionEntry {
+  count: number
+  reacted: boolean
+}
+
+export type GuestbookReactionMap = Record<string, Record<string, GuestbookReactionEntry>>
+export type ReactionSummaryLike = GuestbookReactionMap
+
+export interface GuestbookMessageLike {
+  id: number
+  nickname: string
+  content: string
+  created_at: number
+  parent_id?: number | null
+}
+
+export interface HotGuestbookItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  score: number
+  risingScore: number
+  reactionCount: number
+  replyCount: number
+  isPinned: boolean
+  badge: string
+  topEmojis: { emoji: string; count: number }[]
+}
+
+export interface RankHotGuestbookOptions {
+  reactions?: ReactionSummaryLike
+  pinnedIds?: Iterable<number>
+  repliesByParent?: ReadonlyMap<number, readonly GuestbookMessageLike[]> | Readonly<Record<number, readonly GuestbookMessageLike[]>>
+  timeRange?: HotTimeRange
+  dimension?: HotSortDimension
+  badgeFilter?: string
+  nowMs?: number
+  limit?: number
+}
+
+export type RankHotOptions = RankHotGuestbookOptions
+
+export interface ActiveGuestbookAuthor {
+  nickname: string
+  messageCount: number
+  reactionReceived: number
+  score: number
+}
+
+export interface HotGuestbookTopic {
+  topic: string
+  count: number
+}
+
+export interface EmojiLeaderboardItem {
+  emoji: string
+  count: number
+  messageCount: number
+  sharePct: number
+}
+
+export interface GuestbookPulseSummary {
+  totalMessages: number
+  totalReactions: number
+  totalReplies: number
+  interactionRatePct: number
+  peakPeriodLabel: string
+  avgScore: number
+}
+
+export type GuestbookBadgeTierKey = 'legend' | 'regular' | 'featured' | 'newcomer'
+
+export interface GuestbookAuthorBadgeItem {
+  nickname: string
+  tier: GuestbookBadgeTierKey
+  badgeLabel: string
+  messageCount: number
+  replyCount: number
+  reactionReceived: number
+  score: number
+}
+
+export interface GuestbookThreadTreeAnalysis {
+  rootId: number
+  rootAuthor: string
+  snippet: string
+  totalReplies: number
+  maxDepth: number
+  uniqueRepliers: number
+  heatScore: number
+}
+
+export interface GuestbookWeeklyTrendBucket {
+  weekIndex: number
+  label: string
+  messageCount: number
+  replyCount: number
+  reactionCount: number
+  engagementScore: number
+}
+
+const DAY_MS = 86_400_000
+
+const STICKER_OR_TAG_RE = /(\[(?:抱抱|比心|加油|贴贴|打卡|干杯|摸头|撒花|好运|收到|喝茶|晚安|害羞|期待)\]|#[\p{L}\p{N}_-]{1,20})/gu
+
+function resolveReplyCount(
+  repliesByParent: RankHotGuestbookOptions['repliesByParent'],
+  messageId: number,
+): number {
+  if (!repliesByParent) return 0
+  if (typeof (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get === 'function') {
+    return (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get(messageId)?.length ?? 0
+  }
+  return (repliesByParent as Readonly<Record<number, readonly GuestbookMessageLike[]>>)[messageId]?.length ?? 0
+}
+
+function resolveHotBadge(params: {
+  score: number
+  reactionCount: number
+  replyCount: number
+  isPinned: boolean
+}): string {
+  const { score, reactionCount, replyCount, isPinned } = params
+  if (score >= 50 || (reactionCount >= 3 && replyCount >= 2)) return '🔥 沸腾'
+  if (replyCount >= 2 || reactionCount >= 2 || score >= 28) return '✨ 热议'
+  if (isPinned) return '📌 置顶精选'
+  return '💬 活跃'
+}
+
+export function extractTopMessageEmojis(
+  reactions: ReactionSummaryLike | undefined,
+  messageId: number,
+  limit = 3,
+): { emoji: string; count: number }[] {
+  const entries = reactions?.[String(messageId)]
+  if (!entries || limit <= 0) return []
+  return Object.entries(entries)
+    .filter(([, v]) => v && typeof v.count === 'number' && v.count > 0)
+    .map(([emoji, v]) => ({ emoji, count: v.count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+}
+
+export function countMessageReactions(reactions: ReactionSummaryLike | undefined, messageId: number): number {
+  const entries = reactions?.[String(messageId)]
+  if (!entries) return 0
+  let total = 0
+  for (const entry of Object.values(entries)) {
+    if (entry && typeof entry.count === 'number' && entry.count > 0) {
+      total += entry.count
+    }
+  }
+  return total
+}
+
+export function scoreGuestbookMessage(
+  message: GuestbookMessageLike,
+  options: Omit<RankHotGuestbookOptions, 'limit'> = {},
+): {
+  score: number
+  risingScore: number
+  reactionCount: number
+  replyCount: number
+  isPinned: boolean
+  badge: string
+  topEmojis: { emoji: string; count: number }[]
+} {
+  const reactions = options.reactions
+  const pinnedSet = options.pinnedIds && typeof (options.pinnedIds as Set<number>).has === 'function'
+    ? (options.pinnedIds as Set<number>)
+    : new Set(options.pinnedIds ?? [])
+  const nowMs = options.nowMs ?? Date.now()
+
+  const reactionCount = countMessageReactions(reactions, message.id)
+  const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+  const isPinned = pinnedSet.has(message.id)
+  const contentLength = message.content.trim().length
+  const ageDays = Math.max(0, (nowMs - message.created_at) / DAY_MS)
+
+  const reactionScore = reactionCount * 10
+  const replyBonus = replyCount * 8
+  const pinBonus = isPinned ? 25 : 0
+  const lengthBonus = Math.min(12, Math.floor(contentLength / 20))
+  const recencyBonus = Math.max(0, 8 - Math.floor(ageDays / 7))
+  const score = reactionScore + replyBonus + pinBonus + lengthBonus + recencyBonus
+
+  const engagement = reactionScore + replyBonus + lengthBonus
+  const freshWindowBoost = ageDays <= 14 ? Math.round((14 - ageDays) * 2.5) : 0
+  const velocity = Math.round((engagement * 4 + 12) / Math.pow(ageDays + 1.5, 0.85))
+  const risingScore = velocity + freshWindowBoost + (isPinned ? 6 : 0)
+
+  return {
+    score,
+    risingScore,
+    reactionCount,
+    replyCount,
+    isPinned,
+    badge: resolveHotBadge({ score, reactionCount, replyCount, isPinned }),
+    topEmojis: extractTopMessageEmojis(reactions, message.id, 3),
+  }
+}
+
+export function rankHotGuestbookMessages<T extends GuestbookMessageLike = GuestbookMessage>(
+  messages: readonly T[],
+  options: RankHotGuestbookOptions = {},
+): HotGuestbookItem<T>[] {
+  const pinnedSet = options.pinnedIds && typeof (options.pinnedIds as Set<number>).has === 'function'
+    ? (options.pinnedIds as Set<number>)
+    : new Set(options.pinnedIds ?? [])
+  const nowMs = options.nowMs ?? Date.now()
+  const limit = options.limit ?? 5
+  const timeRange = options.timeRange ?? 'all'
+  const dim = options.dimension ?? 'comprehensive'
+  const badgeFilter = options.badgeFilter?.trim() || ''
+  if (limit <= 0 || !messages.length) return []
+  const cutoff = timeRange === '7d' ? nowMs - 7 * DAY_MS : timeRange === '30d' ? nowMs - 30 * DAY_MS : null
+  const scored = (cutoff === null ? messages : messages.filter((m) => pinnedSet.has(m.id) || m.created_at >= cutoff))
+    .map((message) => ({
+      message,
+      ...scoreGuestbookMessage(message, {
+        reactions: options.reactions,
+        pinnedIds: pinnedSet,
+        repliesByParent: options.repliesByParent,
+        timeRange,
+        nowMs,
+      }),
+    }))
+  const filtered = badgeFilter && badgeFilter !== 'all'
+    ? scored.filter((x) => x.badge === badgeFilter || x.badge.includes(badgeFilter))
+    : scored
+  filtered.sort((a, b) => {
+    const primary = dim === 'reactions'
+      ? b.reactionCount - a.reactionCount
+      : dim === 'replies'
+        ? b.replyCount - a.replyCount
+        : dim === 'rising'
+          ? b.risingScore - a.risingScore
+          : b.score - a.score
+    return (
+      primary ||
+      b.score - a.score ||
+      b.reactionCount - a.reactionCount ||
+      b.replyCount - a.replyCount ||
+      b.message.created_at - a.message.created_at ||
+      b.message.id - a.message.id
+    )
+  })
+  return filtered.slice(0, limit).map((item, i) => ({ ...item, rank: i + 1 }))
+}
+
+export function rankActiveGuestbookAuthors(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  limit = 5,
+): ActiveGuestbookAuthor[] {
+  if (limit <= 0 || messages.length === 0) return []
+
+  const map = new Map<string, { messageCount: number; reactionReceived: number; latestAt: number }>()
+
+  for (const msg of messages) {
+    const nickname = msg.nickname.trim() || '匿名'
+    const rx = countMessageReactions(reactions, msg.id)
+    const cur = map.get(nickname)
+    if (!cur) {
+      map.set(nickname, {
+        messageCount: 1,
+        reactionReceived: rx,
+        latestAt: msg.created_at,
+      })
+    } else {
+      cur.messageCount += 1
+      cur.reactionReceived += rx
+      if (msg.created_at > cur.latestAt) cur.latestAt = msg.created_at
+    }
+  }
+
+  return Array.from(map.entries())
+    .map(([nickname, stats]) => ({
+      nickname,
+      messageCount: stats.messageCount,
+      reactionReceived: stats.reactionReceived,
+      score: stats.messageCount * 10 + stats.reactionReceived * 6,
+      latestAt: stats.latestAt,
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      if (b.reactionReceived !== a.reactionReceived) return b.reactionReceived - a.reactionReceived
+      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount
+      return b.latestAt - a.latestAt
+    })
+    .slice(0, limit)
+    .map(({ nickname, messageCount, reactionReceived, score }) => ({
+      nickname,
+      messageCount,
+      reactionReceived,
+      score,
+    }))
+}
+
+export function extractHotGuestbookTopics(
+  messages: readonly GuestbookMessageLike[],
+  limit = 6,
+): HotGuestbookTopic[] {
+  if (limit <= 0 || messages.length === 0) return []
+
+  const counts = new Map<string, number>()
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches) continue
+    const uniqueInMsg = new Set(matches)
+    for (const token of uniqueInMsg) {
+      counts.set(token, (counts.get(token) ?? 0) + 1)
+    }
+  }
+
+  return Array.from(counts.entries())
+    .map(([topic, count]) => ({ topic, count }))
+    .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic, 'zh-CN'))
+    .slice(0, limit)
+}
+
+export function summarizeReactionLeaderboard(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  limit = 6,
+): EmojiLeaderboardItem[] {
+  if (limit <= 0 || !reactions || messages.length === 0) return []
+
+  const emojiMap = new Map<string, { count: number; messageCount: number }>()
+  let grandTotal = 0
+
+  for (const msg of messages) {
+    const entries = reactions[String(msg.id)]
+    if (!entries) continue
+    for (const [emoji, entry] of Object.entries(entries)) {
+      const c = entry && typeof entry.count === 'number' && entry.count > 0 ? entry.count : 0
+      if (c <= 0) continue
+      grandTotal += c
+      const cur = emojiMap.get(emoji)
+      if (!cur) {
+        emojiMap.set(emoji, { count: c, messageCount: 1 })
+      } else {
+        cur.count += c
+        cur.messageCount += 1
+      }
+    }
+  }
+
+  if (grandTotal <= 0) return []
+
+  return Array.from(emojiMap.entries())
+    .map(([emoji, stats]) => ({
+      emoji,
+      count: stats.count,
+      messageCount: stats.messageCount,
+      sharePct: Math.round((stats.count / grandTotal) * 100),
+    }))
+    .sort((a, b) => b.count - a.count || b.messageCount - a.messageCount)
+    .slice(0, limit)
+}
+
+const PERIOD_BUCKETS: ReadonlyArray<{ label: string; match: (h: number) => boolean }> = [
+  { label: '深夜 (22:00-02:00)', match: (h) => h >= 22 || h < 2 },
+  { label: '凌晨 (02:00-06:00)', match: (h) => h >= 2 && h < 6 },
+  { label: '清晨 (06:00-10:00)', match: (h) => h >= 6 && h < 10 },
+  { label: '午间 (10:00-14:00)', match: (h) => h >= 10 && h < 14 },
+  { label: '午后 (14:00-18:00)', match: (h) => h >= 14 && h < 18 },
+  { label: '晚间 (18:00-22:00)', match: (h) => h >= 18 && h < 22 },
+]
+
+export function computeGuestbookPulse(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent'],
+  nowMs?: number,
+): GuestbookPulseSummary {
+  if (messages.length === 0) {
+    return {
+      totalMessages: 0,
+      totalReactions: 0,
+      totalReplies: 0,
+      interactionRatePct: 0,
+      peakPeriodLabel: '晚间 (18:00-22:00)',
+      avgScore: 0,
+    }
+  }
+
+  const now = nowMs ?? Date.now()
+  const rootMessages = messages.filter((m) => !m.parent_id || m.parent_id <= 0)
+  const effectiveRoots = rootMessages.length > 0 ? rootMessages : messages
+
+  let totalReactions = 0
+  let totalReplies = 0
+  let interactedRoots = 0
+  let scoreSum = 0
+
+  const periodCounts = new Array<number>(PERIOD_BUCKETS.length).fill(0)
+
+  for (const msg of messages) {
+    totalReactions += countMessageReactions(reactions, msg.id)
+    if (msg.parent_id && msg.parent_id > 0) {
+      totalReplies += 1
+    }
+    const hour = new Date(msg.created_at).getHours()
+    const idx = PERIOD_BUCKETS.findIndex((b) => b.match(hour))
+    if (idx >= 0) periodCounts[idx] = (periodCounts[idx] ?? 0) + 1
+  }
+
+  for (const root of effectiveRoots) {
+    const s = scoreGuestbookMessage(root, { reactions, repliesByParent, nowMs: now })
+    scoreSum += s.score
+    if (!repliesByParent && s.replyCount === 0) {
+      const childCount = messages.filter((m) => m.parent_id === root.id).length
+      if (s.reactionCount > 0 || childCount > 0) interactedRoots += 1
+    } else if (s.reactionCount > 0 || s.replyCount > 0) {
+      interactedRoots += 1
+    }
+  }
+
+  if (repliesByParent && totalReplies === 0) {
+    for (const root of effectiveRoots) {
+      totalReplies += resolveReplyCount(repliesByParent, root.id)
+    }
+  }
+
+  let bestIdx = 5
+  let bestCount = -1
+  for (let i = 0; i < periodCounts.length; i++) {
+    if ((periodCounts[i] ?? 0) > bestCount) {
+      bestCount = periodCounts[i] ?? 0
+      bestIdx = i
+    }
+  }
+
+  return {
+    totalMessages: messages.length,
+    totalReactions,
+    totalReplies,
+    interactionRatePct: Math.round((interactedRoots / effectiveRoots.length) * 100),
+    peakPeriodLabel: PERIOD_BUCKETS[bestIdx]?.label ?? '晚间 (18:00-22:00)',
+    avgScore: Math.round(scoreSum / effectiveRoots.length),
+  }
+}
+
+export function formatGuestbookHotReport(
+  hotItems: readonly HotGuestbookItem<GuestbookMessageLike>[],
+  pulse: GuestbookPulseSummary,
+  topics: readonly HotGuestbookTopic[] = [],
+): string {
+  const lines: string[] = [
+    `📊 留言板热榜速报 · 共 ${pulse.totalMessages} 条留言（互动率 ${pulse.interactionRatePct}% · 累计 ${pulse.totalReactions} 次回应 / ${pulse.totalReplies} 条回复 · 活跃时段 ${pulse.peakPeriodLabel}）`,
+  ]
+  if (topics.length > 0) {
+    lines.push(`🏷️ 热门话题：${topics.slice(0, 5).map((t) => `${t.topic}(×${t.count})`).join(' · ')}`)
+  }
+  for (const item of hotItems.slice(0, 5)) {
+    const nick = item.message.nickname.trim() || '匿名'
+    const text = item.message.content.replace(/\s+/g, ' ').trim().slice(0, 38)
+    lines.push(`#${item.rank} [${item.badge}] @${nick}：「${text}」（热度 ${item.score}）`)
+  }
+  return lines.join('\n')
+}
+
+export function computeAuthorHonorBadges(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  pinnedIds?: Iterable<number>,
+  limit = 6,
+): GuestbookAuthorBadgeItem[] {
+  if (limit <= 0 || messages.length === 0) return []
+  const pinnedSet = new Set(pinnedIds ?? [])
+  const stats = new Map<
+    string,
+    { messageCount: number; replyCount: number; reactionReceived: number; hasPinned: boolean; latestAt: number }
+  >()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const rx = countMessageReactions(reactions, msg.id)
+    const isReply = Boolean(msg.parent_id && msg.parent_id > 0)
+    const isPin = pinnedSet.has(msg.id)
+    const cur = stats.get(nick)
+    if (!cur) {
+      stats.set(nick, {
+        messageCount: 1,
+        replyCount: isReply ? 1 : 0,
+        reactionReceived: rx,
+        hasPinned: isPin,
+        latestAt: msg.created_at,
+      })
+    } else {
+      cur.messageCount += 1
+      if (isReply) cur.replyCount += 1
+      cur.reactionReceived += rx
+      if (isPin) cur.hasPinned = true
+      if (msg.created_at > cur.latestAt) cur.latestAt = msg.created_at
+    }
+  }
+
+  return Array.from(stats.entries())
+    .map(([nickname, s]) => {
+      const score = s.messageCount * 10 + s.reactionReceived * 6 + s.replyCount * 5 + (s.hasPinned ? 20 : 0)
+      let tier: GuestbookBadgeTierKey = 'newcomer'
+      let badgeLabel = '🌱 新朋友'
+      if (score >= 45 || (s.messageCount >= 3 && s.reactionReceived >= 4)) {
+        tier = 'legend'
+        badgeLabel = '👑 传奇常客'
+      } else if (s.hasPinned || s.reactionReceived >= 5) {
+        tier = 'featured'
+        badgeLabel = '🌟 精选星友'
+      } else if (s.messageCount >= 2 || s.replyCount >= 2 || score >= 22) {
+        tier = 'regular'
+        badgeLabel = '✨ 热心邻里'
+      }
+      return {
+        nickname,
+        tier,
+        badgeLabel,
+        messageCount: s.messageCount,
+        replyCount: s.replyCount,
+        reactionReceived: s.reactionReceived,
+        score,
+        latestAt: s.latestAt,
+      }
+    })
+    .sort((a, b) => b.score - a.score || b.latestAt - a.latestAt)
+    .slice(0, limit)
+    .map(({ latestAt: _ignore, ...rest }) => rest)
+}
+
+export function analyzeDiscussionThreadTrees(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  limit = 5,
+): GuestbookThreadTreeAnalysis[] {
+  if (limit <= 0 || messages.length === 0) return []
+  const byId = new Map<number, GuestbookMessageLike>()
+  const childrenByParent = new Map<number, GuestbookMessageLike[]>()
+  const roots: GuestbookMessageLike[] = []
+
+  for (const m of messages) {
+    byId.set(m.id, m)
+  }
+  for (const m of messages) {
+    if (m.parent_id && m.parent_id > 0 && byId.has(m.parent_id)) {
+      const list = childrenByParent.get(m.parent_id) ?? []
+      list.push(m)
+      childrenByParent.set(m.parent_id, list)
+    } else {
+      roots.push(m)
+    }
+  }
+
+  const results: GuestbookThreadTreeAnalysis[] = []
+
+  for (const root of roots) {
+    let totalReplies = 0
+    let maxDepth = 0
+    const authors = new Set<string>()
+    let reactionSum = countMessageReactions(reactions, root.id)
+
+    const queue: Array<{ id: number; depth: number }> = [{ id: root.id, depth: 0 }]
+    while (queue.length > 0) {
+      const current = queue.shift()!
+      const kids = childrenByParent.get(current.id) ?? []
+      for (const kid of kids) {
+        totalReplies += 1
+        const nextDepth = current.depth + 1
+        if (nextDepth > maxDepth) maxDepth = nextDepth
+        authors.add(kid.nickname.trim() || '匿名')
+        reactionSum += countMessageReactions(reactions, kid.id)
+        queue.push({ id: kid.id, depth: nextDepth })
+      }
+    }
+
+    if (totalReplies === 0 && reactionSum === 0) continue
+
+    const heatScore = totalReplies * 12 + maxDepth * 8 + authors.size * 6 + reactionSum * 5
+    results.push({
+      rootId: root.id,
+      rootAuthor: root.nickname.trim() || '匿名',
+      snippet: root.content.replace(/\s+/g, ' ').trim().slice(0, 32),
+      totalReplies,
+      maxDepth,
+      uniqueRepliers: authors.size,
+      heatScore,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.heatScore - a.heatScore || b.totalReplies - a.totalReplies || b.rootId - a.rootId)
+    .slice(0, limit)
+}
+
+export function computeGuestbookWeeklyTrend(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  nowMs = Date.now(),
+  weeks = 4,
+): GuestbookWeeklyTrendBucket[] {
+  const safeWeeks = Math.max(1, Math.min(12, Math.floor(weeks || 4)))
+  const weekMs = 7 * DAY_MS
+  const buckets: GuestbookWeeklyTrendBucket[] = Array.from({ length: safeWeeks }, (_, i) => {
+    const revIdx = safeWeeks - 1 - i
+    return {
+      weekIndex: i + 1,
+      label: revIdx === 0 ? '本周' : `${revIdx}周前`,
+      messageCount: 0,
+      replyCount: 0,
+      reactionCount: 0,
+      engagementScore: 0,
+    }
+  })
+
+  for (const msg of messages) {
+    const ageMs = Math.max(0, nowMs - msg.created_at)
+    const weeksAgo = Math.floor(ageMs / weekMs)
+    if (weeksAgo >= safeWeeks) continue
+    const bucketIdx = safeWeeks - 1 - weeksAgo
+    const b = buckets[bucketIdx]
+    if (!b) continue
+    b.messageCount += 1
+    if (msg.parent_id && msg.parent_id > 0) b.replyCount += 1
+    const rx = countMessageReactions(reactions, msg.id)
+    b.reactionCount += rx
+    b.engagementScore = b.messageCount * 5 + b.replyCount * 8 + b.reactionCount * 6
+  }
+
+  return buckets
+}
+
+export function exportGuestbookHotSnapshotJson(
+  hotItems: readonly HotGuestbookItem<GuestbookMessageLike>[],
+  pulse: GuestbookPulseSummary,
+  threads: readonly GuestbookThreadTreeAnalysis[] = [],
+  honorAuthors: readonly GuestbookAuthorBadgeItem[] = [],
+  velocityWindow?: GuestbookVelocityWindow,
+): string {
+  return JSON.stringify(
+    {
+      version: 5,
+      pulse,
+      velocityWindow,
+      hotTop: hotItems.map((it) => ({
+        rank: it.rank,
+        id: it.message.id,
+        author: it.message.nickname,
+        score: it.score,
+        badge: it.badge,
+        reactions: it.reactionCount,
+        replies: it.replyCount,
+      })),
+      hotThreads: threads,
+      honorAuthors,
+    },
+    null,
+    2,
+  )
+}
+
+export interface HotnessBreakdown {
+  totalScore: number
+  risingScore: number
+  reactionScore: number
+  replyBonus: number
+  pinBonus: number
+  lengthBonus: number
+  recencyBonus: number
+  summary: string
+}
+
+export function explainGuestbookHotness(
+  message: GuestbookMessageLike,
+  options: Omit<RankHotGuestbookOptions, 'limit'> = {},
+): HotnessBreakdown {
+  const scored = scoreGuestbookMessage(message, options)
+  const nowMs = options.nowMs ?? Date.now()
+  const ageDays = Math.max(0, (nowMs - message.created_at) / DAY_MS)
+  const reactionScore = scored.reactionCount * 10
+  const replyBonus = scored.replyCount * 8
+  const pinBonus = scored.isPinned ? 25 : 0
+  const lengthBonus = Math.min(12, Math.floor(message.content.trim().length / 20))
+  const recencyBonus = Math.max(0, 8 - Math.floor(ageDays / 7))
+
+  const parts: string[] = []
+  if (reactionScore > 0) parts.push(`回应+${reactionScore}`)
+  if (replyBonus > 0) parts.push(`回复+${replyBonus}`)
+  if (pinBonus > 0) parts.push(`置顶+${pinBonus}`)
+  if (lengthBonus > 0) parts.push(`篇幅+${lengthBonus}`)
+  if (recencyBonus > 0) parts.push(`时效+${recencyBonus}`)
+
+  return {
+    totalScore: scored.score,
+    risingScore: scored.risingScore,
+    reactionScore,
+    replyBonus,
+    pinBonus,
+    lengthBonus,
+    recencyBonus,
+    summary: parts.length > 0 ? `热度 ${scored.score}（${parts.join(' · ')}）` : `热度 ${scored.score}`,
+  }
+}
+
+export interface GuestbookAuthorStreak {
+  nickname: string
+  currentStreakDays: number
+  activeDays: number
+  totalMessages: number
+  streakLabel: string
+}
+
+export function computeAuthorStreaks(
+  messages: readonly GuestbookMessageLike[],
+  nowMs = Date.now(),
+  limit = 10,
+): GuestbookAuthorStreak[] {
+  if (limit <= 0 || messages.length === 0) return []
+  const todayKey = Math.floor(nowMs / DAY_MS)
+  const byAuthor = new Map<string, { days: Set<number>; totalMessages: number }>()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const dayKey = Math.floor(msg.created_at / DAY_MS)
+    const cur = byAuthor.get(nick)
+    if (!cur) {
+      byAuthor.set(nick, { days: new Set([dayKey]), totalMessages: 1 })
+    } else {
+      cur.days.add(dayKey)
+      cur.totalMessages += 1
+    }
+  }
+
+  const results: GuestbookAuthorStreak[] = []
+  for (const [nickname, data] of byAuthor.entries()) {
+    let anchor = data.days.has(todayKey) ? todayKey : data.days.has(todayKey - 1) ? todayKey - 1 : -1
+    let currentStreakDays = 0
+    if (anchor >= 0) {
+      while (data.days.has(anchor)) {
+        currentStreakDays += 1
+        anchor -= 1
+      }
+    }
+    const streakLabel = currentStreakDays >= 2 ? `🔥${currentStreakDays}天连签` : '✨活跃'
+    results.push({
+      nickname,
+      currentStreakDays,
+      activeDays: data.days.size,
+      totalMessages: data.totalMessages,
+      streakLabel,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.currentStreakDays - a.currentStreakDays || b.activeDays - a.activeDays || b.totalMessages - a.totalMessages)
+    .slice(0, limit)
+}
+
+export interface GuestbookVelocityWindow {
+  windowHours: number
+  currentCount: number
+  previousCount: number
+  deltaPct: number
+  trendLabel: string
+}
+
+export function computeGuestbookVelocityWindow(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  nowMs = Date.now(),
+  windowHours = 24,
+): GuestbookVelocityWindow {
+  const safeHours = Math.max(1, Math.min(168, Math.floor(windowHours || 24)))
+  const windowMs = safeHours * 3_600_000
+  const curStart = nowMs - windowMs
+  const prevStart = nowMs - windowMs * 2
+
+  let currentCount = 0
+  let previousCount = 0
+
+  for (const msg of messages) {
+    const weight = 1 + countMessageReactions(reactions, msg.id)
+    if (msg.created_at >= curStart && msg.created_at <= nowMs) {
+      currentCount += weight
+    } else if (msg.created_at >= prevStart && msg.created_at < curStart) {
+      previousCount += weight
+    }
+  }
+
+  let deltaPct = 0
+  if (previousCount > 0) {
+    deltaPct = Math.round(((currentCount - previousCount) / previousCount) * 100)
+  } else if (currentCount > 0) {
+    deltaPct = 100
+  }
+
+  const trendLabel = deltaPct > 0 ? `📈 +${deltaPct}%` : deltaPct < 0 ? `📉 ${deltaPct}%` : '➖ 持平'
+  return {
+    windowHours: safeHours,
+    currentCount,
+    previousCount,
+    deltaPct,
+    trendLabel,
+  }
+}
+
+export interface HotMomentumItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  momentumScore: number
+  velocityPerHour: number
+  recentReplies: number
+  reactionCount: number
+  momentumLabel: string
+}
+
+export interface RankHotMomentumOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  windowHours?: number
+  limit?: number
+}
+
+export function rankHotMomentum<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: RankHotMomentumOptions = {},
+): HotMomentumItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const safeHours = Math.max(1, Math.min(168, Math.floor(options.windowHours ?? 48)))
+  const windowMs = safeHours * 3_600_000
+
+  const scored: Omit<HotMomentumItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const ageMs = Math.max(0, nowMs - msg.created_at)
+    if (ageMs > windowMs) continue
+
+    const ageHours = Math.max(1, ageMs / 3_600_000)
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const recentReplies = resolveReplyCount(options.repliesByParent, msg.id)
+    const rawEngagement = reactionCount * 10 + recentReplies * 12 + 4
+    const velocityPerHour = Math.round((rawEngagement / ageHours) * 10) / 10
+    const decay = Math.max(0.25, 1 - ageMs / (windowMs * 1.2))
+    const momentumScore = Math.round(rawEngagement * decay * 10) / 10
+    const momentumLabel =
+      momentumScore >= 40 ? '🚀 极速飙升' : momentumScore >= 15 ? '📈 稳步攀升' : '✨ 蓄势中'
+
+    scored.push({
+      message: msg,
+      momentumScore,
+      velocityPerHour,
+      recentReplies,
+      reactionCount,
+      momentumLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.momentumScore - a.momentumScore ||
+        b.velocityPerHour - a.velocityPerHour ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export function applyAuthorDiversityCap<T extends GuestbookMessageLike>(
+  items: readonly HotGuestbookItem<T>[],
+  maxPerAuthor = 2,
+  limit = items.length,
+): HotGuestbookItem<T>[] {
+  if (maxPerAuthor <= 0 || limit <= 0 || items.length === 0) return []
+  const counts = new Map<string, number>()
+  const result: HotGuestbookItem<T>[] = []
+
+  for (const item of items) {
+    const author = item.message.nickname.trim() || '匿名'
+    const cur = counts.get(author) ?? 0
+    if (cur >= maxPerAuthor) continue
+    counts.set(author, cur + 1)
+    result.push({ ...item, rank: result.length + 1 })
+    if (result.length >= limit) break
+  }
+
+  return result
+}
+
+export interface GuestbookHotV6Options extends RankHotGuestbookOptions {
+  maxPerAuthor?: number
+  momentumLimit?: number
+  windowHours?: number
+}
+
+export interface GuestbookHotV6Result<T extends GuestbookMessageLike = GuestbookMessage> {
+  hotTop: HotGuestbookItem<T>[]
+  momentumTop: HotMomentumItem<T>[]
+  velocityWindow: GuestbookVelocityWindow
+  pulse: GuestbookPulseSummary
+  uniqueAuthors: number
+  diversityRatioPct: number
+}
+
+export function buildGuestbookHotV6<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV6Options = {},
+): GuestbookHotV6Result<T> {
+  const limit = options.limit ?? 5
+  const maxPerAuthor = options.maxPerAuthor ?? 2
+  const momentumLimit = options.momentumLimit ?? 3
+  const windowHours = options.windowHours ?? 48
+  const nowMs = options.nowMs ?? Date.now()
+
+  const rawRanked = rankHotGuestbookMessages(messages, {
+    ...options,
+    nowMs,
+    limit: Math.max(limit * 3, 20),
+  })
+  const hotTop = applyAuthorDiversityCap(rawRanked, maxPerAuthor, limit)
+  const momentumTop = rankHotMomentum(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    nowMs,
+    windowHours,
+    limit: momentumLimit,
+  })
+  const velocityWindow = computeGuestbookVelocityWindow(messages, options.reactions, nowMs, 24)
+  const pulse = computeGuestbookPulse(messages, options.reactions, options.repliesByParent, nowMs)
+
+  const uniqueAuthorSet = new Set(hotTop.map((it) => it.message.nickname.trim() || '匿名'))
+  const uniqueAuthors = uniqueAuthorSet.size
+  const diversityRatioPct = hotTop.length > 0 ? Math.round((uniqueAuthors / hotTop.length) * 100) : 0
+
+  return {
+    hotTop,
+    momentumTop,
+    velocityWindow,
+    pulse,
+    uniqueAuthors,
+    diversityRatioPct,
+  }
+}
+
+export interface HotResonanceItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  resonanceScore: number
+  uniqueRepliers: number
+  emojiVariety: number
+  replyCount: number
+  reactionCount: number
+  resonanceLabel: string
+}
+
+export interface RankHotResonanceOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  limit?: number
+}
+
+function resolveRepliesList(
+  repliesByParent: RankHotGuestbookOptions['repliesByParent'],
+  messageId: number,
+): readonly GuestbookMessageLike[] {
+  if (!repliesByParent) return []
+  if (typeof (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get === 'function') {
+    return (repliesByParent as ReadonlyMap<number, readonly GuestbookMessageLike[]>).get(messageId) ?? []
+  }
+  return (repliesByParent as Readonly<Record<number, readonly GuestbookMessageLike[]>>)[messageId] ?? []
+}
+
+export function rankHotResonance<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: RankHotResonanceOptions = {},
+): HotResonanceItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const scored: Omit<HotResonanceItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const replies = resolveRepliesList(options.repliesByParent, msg.id)
+    const replyCount = replies.length
+    const uniqueRepliers = new Set(
+      replies.map((r) => r.nickname.trim() || '匿名'),
+    ).size
+    const reactionEntries = options.reactions?.[String(msg.id)]
+    const emojiVariety = reactionEntries
+      ? Object.values(reactionEntries).filter((v) => v && typeof v.count === 'number' && v.count > 0).length
+      : 0
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const resonanceScore =
+      Math.round((uniqueRepliers * 14 + replyCount * 6 + emojiVariety * 8 + reactionCount * 2) * 10) / 10
+
+    if (resonanceScore <= 0) continue
+
+    const resonanceLabel =
+      resonanceScore >= 40 ? '🌊 强共鸣' : resonanceScore >= 16 ? '💫 有回响' : '🌱 初萌芽'
+
+    scored.push({
+      message: msg,
+      resonanceScore,
+      uniqueRepliers,
+      emojiVariety,
+      replyCount,
+      reactionCount,
+      resonanceLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.resonanceScore - a.resonanceScore ||
+        b.uniqueRepliers - a.uniqueRepliers ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export interface QuietGemItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  gemScore: number
+  contentLength: number
+  gemReason: string
+}
+
+export interface DiscoverQuietGemsOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  excludeIds?: Iterable<number>
+  minLength?: number
+  limit?: number
+}
+
+export function discoverQuietGems<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: DiscoverQuietGemsOptions = {},
+): QuietGemItem<T>[] {
+  const limit = options.limit ?? 3
+  if (limit <= 0 || messages.length === 0) return []
+  const minLength = Math.max(1, options.minLength ?? 16)
+  const excluded = new Set(options.excludeIds ?? [])
+
+  const gems: QuietGemItem<T>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    if (excluded.has(msg.id)) continue
+    const cleanLen = msg.content.replace(/\s+/g, ' ').trim().length
+    const reactionCount = countMessageReactions(options.reactions, msg.id)
+    const replyCount = resolveReplyCount(options.repliesByParent, msg.id)
+    if (cleanLen < minLength && reactionCount === 0 && replyCount === 0) continue
+
+    const lengthBonus = Math.min(30, Math.floor(cleanLen / 4))
+    const gemScore = lengthBonus + reactionCount * 5 + replyCount * 7
+    const gemReason =
+      replyCount > 0
+        ? '💬 有深度对话'
+        : reactionCount > 0
+          ? '✨ 有人点赞共鸣'
+          : '📝 走心长留言'
+
+    gems.push({
+      message: msg,
+      gemScore,
+      contentLength: cleanLen,
+      gemReason,
+    })
+  }
+
+  return gems
+    .sort(
+      (a, b) =>
+        b.gemScore - a.gemScore ||
+        b.contentLength - a.contentLength ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+}
+
+export interface GuestbookHotV7Options extends GuestbookHotV6Options {
+  resonanceLimit?: number
+  quietGemLimit?: number
+  minGemLength?: number
+}
+
+export interface GuestbookHotV7Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV6Result<T> {
+  resonanceTop: HotResonanceItem<T>[]
+  quietGems: QuietGemItem<T>[]
+  avgResonanceScore: number
+  communityHealthLabel: string
+}
+
+export function buildGuestbookHotV7<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV7Options = {},
+): GuestbookHotV7Result<T> {
+  const v6 = buildGuestbookHotV6(messages, options)
+  const resonanceLimit = options.resonanceLimit ?? 3
+  const quietGemLimit = options.quietGemLimit ?? 3
+
+  const resonanceTop = rankHotResonance(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    limit: resonanceLimit,
+  })
+
+  const excludeIds = new Set(v6.hotTop.map((it) => it.message.id))
+  const quietGems = discoverQuietGems(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    excludeIds,
+    minLength: options.minGemLength ?? 16,
+    limit: quietGemLimit,
+  })
+
+  const avgResonanceScore =
+    resonanceTop.length > 0
+      ? Math.round(
+          (resonanceTop.reduce((sum, item) => sum + item.resonanceScore, 0) / resonanceTop.length) * 10,
+        ) / 10
+      : 0
+
+  const healthScore = v6.pulse.interactionRatePct * 0.6 + v6.diversityRatioPct * 0.4
+  const communityHealthLabel =
+    messages.length === 0
+      ? '🌙 静谧时刻'
+      : healthScore >= 65
+        ? '🔥 社区沸腾'
+        : healthScore >= 35
+          ? '✨ 互动活跃'
+          : '🌿 温和交流'
+
+  return {
+    ...v6,
+    resonanceTop,
+    quietGems,
+    avgResonanceScore,
+    communityHealthLabel,
+  }
+}
+
+export interface TopicClusterItem {
+  topic: string
+  messageCount: number
+  reactionCount: number
+  replyCount: number
+  uniqueAuthors: number
+  clusterScore: number
+  heatLabel: string
+  sampleMessageId: number
+}
+
+export interface ComputeTopicClustersOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  limit?: number
+}
+
+export function computeTopicClusters(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeTopicClustersOptions = {},
+): TopicClusterItem[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+
+  const clusters = new Map<
+    string,
+    {
+      messageCount: number
+      reactionCount: number
+      replyCount: number
+      authors: Set<string>
+      bestMsgId: number
+      bestMsgScore: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches) continue
+    const uniqueTokens = new Set(matches)
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const msgScore = rx * 10 + rp * 8 + 1
+    const author = msg.nickname.trim() || '匿名'
+
+    for (const topic of uniqueTokens) {
+      const cur = clusters.get(topic)
+      if (!cur) {
+        clusters.set(topic, {
+          messageCount: 1,
+          reactionCount: rx,
+          replyCount: rp,
+          authors: new Set([author]),
+          bestMsgId: msg.id,
+          bestMsgScore: msgScore,
+        })
+      } else {
+        cur.messageCount += 1
+        cur.reactionCount += rx
+        cur.replyCount += rp
+        cur.authors.add(author)
+        if (msgScore > cur.bestMsgScore) {
+          cur.bestMsgScore = msgScore
+          cur.bestMsgId = msg.id
+        }
+      }
+    }
+  }
+
+  return Array.from(clusters.entries())
+    .map(([topic, s]) => {
+      const uniqueAuthors = s.authors.size
+      const clusterScore = s.messageCount * 10 + s.reactionCount * 6 + s.replyCount * 8 + uniqueAuthors * 5
+      const heatLabel =
+        clusterScore >= 40 ? '🔥 热门焦点' : clusterScore >= 18 ? '💬 讨论升温' : '🌱 新兴话题'
+      return {
+        topic,
+        messageCount: s.messageCount,
+        reactionCount: s.reactionCount,
+        replyCount: s.replyCount,
+        uniqueAuthors,
+        clusterScore,
+        heatLabel,
+        sampleMessageId: s.bestMsgId,
+      }
+    })
+    .sort((a, b) => b.clusterScore - a.clusterScore || b.messageCount - a.messageCount || a.topic.localeCompare(b.topic, 'zh-CN'))
+    .slice(0, limit)
+}
+
+export interface DecayHotItem<T extends GuestbookMessageLike = GuestbookMessage> {
+  message: T
+  rank: number
+  rawScore: number
+  decayedScore: number
+  decayFactor: number
+  freshnessLabel: string
+}
+
+export interface ComputeDecayHotOptions {
+  reactions?: ReactionSummaryLike
+  pinnedIds?: Iterable<number>
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  halfLifeHours?: number
+  limit?: number
+}
+
+export function computeDecayAdjustedHotness<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeDecayHotOptions = {},
+): DecayHotItem<T>[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, Math.min(336, options.halfLifeHours ?? 36))
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+
+  const scored: Omit<DecayHotItem<T>, 'rank'>[] = []
+  for (const msg of messages) {
+    if (msg.parent_id && msg.parent_id > 0) continue
+    const ageHours = Math.max(0, (nowMs - msg.created_at) / 3_600_000)
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const lengthBonus = Math.min(12, Math.floor(msg.content.trim().length / 20))
+    const pinBonus = pinnedSet.has(msg.id) ? 12 : 0
+    const rawScore = rx * 10 + rp * 8 + lengthBonus + pinBonus
+    const decayFactor = Math.round(Math.pow(0.5, ageHours / halfLifeHours) * 1000) / 1000
+    const decayedScore = Math.round(rawScore * decayFactor * 10) / 10
+    const freshnessLabel =
+      ageHours <= 6 ? '⚡ 刚刚爆发' : ageHours <= 24 ? '🔥 当下热议' : '🕰️ 经典余温'
+
+    scored.push({
+      message: msg,
+      rawScore,
+      decayedScore,
+      decayFactor,
+      freshnessLabel,
+    })
+  }
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.decayedScore - a.decayedScore ||
+        b.rawScore - a.rawScore ||
+        b.message.created_at - a.message.created_at,
+    )
+    .slice(0, limit)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }))
+}
+
+export interface GuestbookHotV8Options extends GuestbookHotV7Options {
+  topicClusterLimit?: number
+  decayLimit?: number
+  halfLifeHours?: number
+}
+
+export interface GuestbookHotV8Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV7Result<T> {
+  topicClusters: TopicClusterItem[]
+  decayHotTop: DecayHotItem<T>[]
+  dominantMoodLabel: string
+}
+
+export function buildGuestbookHotV8<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV8Options = {},
+): GuestbookHotV8Result<T> {
+  const v7 = buildGuestbookHotV7(messages, options)
+  const topicClusters = computeTopicClusters(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    limit: options.topicClusterLimit ?? 4,
+  })
+  const decayHotTop = computeDecayAdjustedHotness(messages, {
+    reactions: options.reactions,
+    pinnedIds: options.pinnedIds,
+    repliesByParent: options.repliesByParent,
+    nowMs: options.nowMs,
+    halfLifeHours: options.halfLifeHours ?? 36,
+    limit: options.decayLimit ?? 4,
+  })
+  const dominantMoodLabel =
+    topicClusters.length > 0
+      ? `${topicClusters[0]!.topic} · ${topicClusters[0]!.heatLabel}`
+      : v7.communityHealthLabel
+
+  return {
+    ...v7,
+    topicClusters,
+    decayHotTop,
+    dominantMoodLabel,
+  }
+}
+
+export interface RisingStarAuthorItem {
+  nickname: string
+  recentMessages: number
+  recentEngagement: number
+  totalMessages: number
+  isNewcomer: boolean
+  starScore: number
+  starLabel: string
+}
+
+export interface ComputeRisingStarsOptions {
+  reactions?: ReactionSummaryLike
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+  nowMs?: number
+  windowDays?: number
+  limit?: number
+}
+
+export function computeRisingStarAuthors(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeRisingStarsOptions = {},
+): RisingStarAuthorItem[] {
+  const limit = options.limit ?? 4
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.min(30, Math.floor(options.windowDays ?? 7)))
+  const cutoff = nowMs - windowDays * DAY_MS
+
+  const byAuthor = new Map<
+    string,
+    {
+      recentMessages: number
+      recentEngagement: number
+      totalMessages: number
+      hasOlder: boolean
+      latestAt: number
+    }
+  >()
+
+  for (const msg of messages) {
+    const nick = msg.nickname.trim() || '匿名'
+    const rx = countMessageReactions(options.reactions, msg.id)
+    const rp = resolveReplyCount(options.repliesByParent, msg.id)
+    const engagement = 6 + rx * 5 + rp * 6
+    const isRecent = msg.created_at >= cutoff && msg.created_at <= nowMs
+
+    const cur = byAuthor.get(nick)
+    if (!cur) {
+      byAuthor.set(nick, {
+        recentMessages: isRecent ? 1 : 0,
+        recentEngagement: isRecent ? engagement : 0,
+        totalMessages: 1,
+        hasOlder: !isRecent,
+        latestAt: msg.created_at,
+      })
+    } else {
+      cur.totalMessages += 1
+      if (isRecent) {
+        cur.recentMessages += 1
+        cur.recentEngagement += engagement
+      } else {
+        cur.hasOlder = true
+      }
+      if (msg.created_at > cur.latestAt) cur.latestAt = msg.created_at
+    }
+  }
+
+  const results: Array<RisingStarAuthorItem & { latestAt: number }> = []
+  for (const [nickname, s] of byAuthor.entries()) {
+    if (s.recentMessages === 0) continue
+    const isNewcomer = !s.hasOlder
+    const newcomerBonus = isNewcomer ? 10 : 0
+    const starScore = s.recentEngagement + s.recentMessages * 4 + newcomerBonus
+    const starLabel = isNewcomer && starScore >= 24
+      ? '🌟 新星崛起'
+      : s.recentMessages >= 2 || starScore >= 22
+        ? '🚀 近期活跃'
+        : '💫 稳步升温'
+
+    results.push({
+      nickname,
+      recentMessages: s.recentMessages,
+      recentEngagement: s.recentEngagement,
+      totalMessages: s.totalMessages,
+      isNewcomer,
+      starScore,
+      starLabel,
+      latestAt: s.latestAt,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.starScore - a.starScore || b.recentMessages - a.recentMessages || b.latestAt - a.latestAt)
+    .slice(0, limit)
+    .map(({ latestAt: _ignore, ...rest }) => rest)
+}
+
+export interface GuestbookInteractionBalance {
+  rootCount: number
+  replyCount: number
+  reactionCount: number
+  replyToRootRatio: number
+  reactionToRootRatio: number
+  balanceLabel: string
+}
+
+export function computeGuestbookInteractionBalance(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  repliesByParent?: RankHotGuestbookOptions['repliesByParent'],
+): GuestbookInteractionBalance {
+  if (messages.length === 0) {
+    return {
+      rootCount: 0,
+      replyCount: 0,
+      reactionCount: 0,
+      replyToRootRatio: 0,
+      reactionToRootRatio: 0,
+      balanceLabel: '🌱 静待互动',
+    }
+  }
+
+  const roots = messages.filter((m) => !m.parent_id || m.parent_id <= 0)
+  const rootCount = roots.length > 0 ? roots.length : messages.length
+  let replyCount = messages.filter((m) => Boolean(m.parent_id && m.parent_id > 0)).length
+  if (replyCount === 0 && repliesByParent) {
+    for (const r of roots) {
+      replyCount += resolveReplyCount(repliesByParent, r.id)
+    }
+  }
+
+  let reactionCount = 0
+  for (const m of messages) {
+    reactionCount += countMessageReactions(reactions, m.id)
+  }
+
+  const replyToRootRatio = Math.round((replyCount / rootCount) * 100) / 100
+  const reactionToRootRatio = Math.round((reactionCount / rootCount) * 100) / 100
+
+  let balanceLabel = '🌱 静待互动'
+  if (replyCount > 0 || reactionCount > 0) {
+    if (replyCount >= reactionCount * 1.2 && replyCount > 0) {
+      balanceLabel = '💬 深度对话型'
+    } else if (reactionCount >= replyCount * 1.5 && reactionCount > 0) {
+      balanceLabel = '❤️ 表情共鸣型'
+    } else {
+      balanceLabel = '⚖️ 均衡互动型'
+    }
+  }
+
+  return {
+    rootCount,
+    replyCount,
+    reactionCount,
+    replyToRootRatio,
+    reactionToRootRatio,
+    balanceLabel,
+  }
+}
+
+export interface GuestbookHotV9Options extends GuestbookHotV8Options {
+  risingStarLimit?: number
+  risingStarWindowDays?: number
+}
+
+export interface GuestbookHotV9Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV8Result<T> {
+  risingStars: RisingStarAuthorItem[]
+  interactionBalance: GuestbookInteractionBalance
+}
+
+export function buildGuestbookHotV9<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV9Options = {},
+): GuestbookHotV9Result<T> {
+  const v8 = buildGuestbookHotV8(messages, options)
+  const risingStars = computeRisingStarAuthors(messages, {
+    reactions: options.reactions,
+    repliesByParent: options.repliesByParent,
+    nowMs: options.nowMs,
+    windowDays: options.risingStarWindowDays ?? 7,
+    limit: options.risingStarLimit ?? 4,
+  })
+  const interactionBalance = computeGuestbookInteractionBalance(
+    messages,
+    options.reactions,
+    options.repliesByParent,
+  )
+
+  return {
+    ...v8,
+    risingStars,
+    interactionBalance,
+  }
+}
+
+export interface TopicMomentumItem {
+  topic: string
+  recentCount: number
+  olderCount: number
+  totalCount: number
+  momentumScore: number
+  trendLabel: string
+}
+
+export interface ComputeTopicMomentumOptions {
+  reactions?: ReactionSummaryLike
+  nowMs?: number
+  windowDays?: number
+  limit?: number
+}
+
+export function computeTopicMomentum(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeTopicMomentumOptions = {},
+): TopicMomentumItem[] {
+  const limit = options.limit ?? 5
+  if (limit <= 0 || messages.length === 0) return []
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, options.windowDays ?? 7)
+  const cutoff = nowMs - windowDays * DAY_MS
+
+  const byTopic = new Map<
+    string,
+    { recentCount: number; olderCount: number; reactionWeight: number }
+  >()
+
+  for (const msg of messages) {
+    const matches = msg.content.match(STICKER_OR_TAG_RE)
+    if (!matches || matches.length === 0) continue
+    const uniqueTags = new Set(matches)
+    const isRecent = msg.created_at >= cutoff && msg.created_at <= nowMs
+    const rx = countMessageReactions(options.reactions, msg.id)
+
+    for (const topic of uniqueTags) {
+      const cur = byTopic.get(topic) ?? { recentCount: 0, olderCount: 0, reactionWeight: 0 }
+      if (isRecent) {
+        cur.recentCount += 1
+      } else {
+        cur.olderCount += 1
+      }
+      cur.reactionWeight += rx
+      byTopic.set(topic, cur)
+    }
+  }
+
+  const results: TopicMomentumItem[] = []
+  for (const [topic, stat] of byTopic.entries()) {
+    const totalCount = stat.recentCount + stat.olderCount
+    const delta = stat.recentCount - stat.olderCount
+    const momentumScore = stat.recentCount * 10 + Math.max(0, delta) * 6 + stat.reactionWeight * 2 + totalCount
+    const trendLabel =
+      stat.recentCount >= 2 && stat.recentCount > stat.olderCount
+        ? '🚀 飙升'
+        : stat.recentCount > 0 && stat.recentCount >= stat.olderCount
+          ? '📈 升温'
+          : '🔁 延续'
+
+    results.push({
+      topic,
+      recentCount: stat.recentCount,
+      olderCount: stat.olderCount,
+      totalCount,
+      momentumScore,
+      trendLabel,
+    })
+  }
+
+  return results
+    .sort((a, b) => b.momentumScore - a.momentumScore || b.recentCount - a.recentCount || b.totalCount - a.totalCount)
+    .slice(0, limit)
+}
+
+export interface AuthorReciprocityItem {
+  nickname: string
+  repliesGiven: number
+  repliesReceived: number
+  mutualPartners: number
+  reciprocityScore: number
+  reciprocityLabel: string
+}
+
+export interface ComputeAuthorReciprocityOptions {
+  limit?: number
+}
+
+export function computeAuthorReciprocity(
+  messages: readonly GuestbookMessageLike[],
+  options: ComputeAuthorReciprocityOptions = {},
+): AuthorReciprocityItem[] {
+  const limit = options.limit ?? 4
+  if (limit <= 0 || messages.length === 0) return []
+
+  const authorById = new Map<number, string>()
+  for (const msg of messages) {
+    authorById.set(msg.id, msg.nickname.trim() || '匿名')
+  }
+
+  const stats = new Map<
+    string,
+    {
+      repliesGiven: number
+      repliesReceived: number
+      givenTo: Set<string>
+      receivedFrom: Set<string>
+    }
+  >()
+
+  const ensure = (nick: string) => {
+    let cur = stats.get(nick)
+    if (!cur) {
+      cur = { repliesGiven: 0, repliesReceived: 0, givenTo: new Set(), receivedFrom: new Set() }
+      stats.set(nick, cur)
+    }
+    return cur
+  }
+
+  for (const msg of messages) {
+    if (!msg.parent_id || msg.parent_id <= 0) continue
+    const parentAuthor = authorById.get(msg.parent_id)
+    if (!parentAuthor) continue
+    const replyAuthor = msg.nickname.trim() || '匿名'
+    if (replyAuthor === parentAuthor) continue
+
+    const giver = ensure(replyAuthor)
+    giver.repliesGiven += 1
+    giver.givenTo.add(parentAuthor)
+
+    const receiver = ensure(parentAuthor)
+    receiver.repliesReceived += 1
+    receiver.receivedFrom.add(replyAuthor)
+  }
+
+  const results: AuthorReciprocityItem[] = []
+  for (const [nickname, s] of stats.entries()) {
+    const total = s.repliesGiven + s.repliesReceived
+    if (total === 0) continue
+    let mutualPartners = 0
+    for (const partner of s.givenTo) {
+      if (s.receivedFrom.has(partner)) mutualPartners += 1
+    }
+    const reciprocityScore =
+      mutualPartners * 15 + Math.min(s.repliesGiven, s.repliesReceived) * 8 + total * 2
+    const reciprocityLabel =
+      mutualPartners >= 1 && reciprocityScore >= 20
+        ? '🤝 双向奔赴'
+        : total >= 2
+          ? '💬 积极互动'
+          : '🌱 初次搭话'
+
+    results.push({
+      nickname,
+      repliesGiven: s.repliesGiven,
+      repliesReceived: s.repliesReceived,
+      mutualPartners,
+      reciprocityScore,
+      reciprocityLabel,
+    })
+  }
+
+  return results
+    .sort(
+      (a, b) =>
+        b.reciprocityScore - a.reciprocityScore ||
+        b.mutualPartners - a.mutualPartners ||
+        b.repliesGiven + b.repliesReceived - (a.repliesGiven + a.repliesReceived),
+    )
+    .slice(0, limit)
+}
+
+export interface GuestbookHotV10Options extends GuestbookHotV9Options {
+  topicMomentumLimit?: number
+  topicMomentumWindowDays?: number
+  reciprocityLimit?: number
+}
+
+export interface GuestbookHotV10Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV9Result<T> {
+  topicMomentum: TopicMomentumItem[]
+  authorReciprocity: AuthorReciprocityItem[]
+}
+
+export function buildGuestbookHotV10<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV10Options = {},
+): GuestbookHotV10Result<T> {
+  const v9 = buildGuestbookHotV9(messages, options)
+  const topicMomentum = computeTopicMomentum(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    windowDays: options.topicMomentumWindowDays ?? 7,
+    limit: options.topicMomentumLimit ?? 5,
+  })
+  const authorReciprocity = computeAuthorReciprocity(messages, {
+    limit: options.reciprocityLimit ?? 4,
+  })
+
+  return {
+    ...v9,
+    topicMomentum,
+    authorReciprocity,
+  }
+}
+
+
+

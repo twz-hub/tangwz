@@ -132,6 +132,10 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
     'vue-router': { useRoute: () => ({ path: '/guestbook' }) },
     '@/router': {}, '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
+    '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
+    '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
+    '@/lib/guestbook-moderation': { MODERATION_HIDE_WALL_STORAGE_KEY: 'tangwz:guestbook-hide-flagged', MODERATION_STATE_STORAGE_KEY: 'tangwz:guestbook-moderation', filterModeratedMessages: (m) => m },
+    '@/lib/guestbook-stickers': { GUESTBOOK_STICKERS_V2: [], REACTION_PALETTE_V2: ['❤️'], parseGuestbookStickers: () => [], recordRecentSticker: (r) => r },
     '@/lib/api': {
       fetchGuestbook: async () => { calls.push('guestbook'); return [] },
       fetchSiteSettings: () => { calls.push('settings'); return settingsRequest.promise },
@@ -173,6 +177,10 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
   const imports = {
     vue: { ...vue, onMounted() {}, onUnmounted() {} },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
+    '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
+    '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
+    '@/lib/guestbook-moderation': { MODERATION_HIDE_WALL_STORAGE_KEY: 'tangwz:guestbook-hide-flagged', MODERATION_STATE_STORAGE_KEY: 'tangwz:guestbook-moderation', filterModeratedMessages: (m) => m },
+    '@/lib/guestbook-stickers': { GUESTBOOK_STICKERS_V2: [], REACTION_PALETTE_V2: ['❤️'], parseGuestbookStickers: () => [], recordRecentSticker: (r) => r },
     '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/lib/api': { fetchGuestbook: async () => [], postGuestbook: async (_nick, text) => posts.push(text) },
   }

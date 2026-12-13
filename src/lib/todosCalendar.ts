@@ -1,0 +1,1141 @@
+import type { CoupleTodo } from '@/lib/api'
+import type { TodoPriority, TodoReminderConfig } from '@/lib/todoReminders'
+
+export type CalendarEventKind = 'due' | 'created' | 'habit'
+export type CalendarWorkloadLevel = 'idle' | 'light' | 'moderate' | 'heavy' | 'overload'
+
+export interface CalendarTodoItem {
+  id: number
+  content: string
+  author: 'tangwz' | 'lixq'
+  done: boolean
+  dateKey: string
+  timeLabel: string | null
+  source: 'due' | 'created'
+  priority: 'high' | 'medium' | 'normal'
+  isOverdue: boolean
+}
+
+export interface CalendarDayCell {
+  dateKey: string
+  dayOfMonth: number
+  inCurrentMonth: boolean
+  isToday: boolean
+  isWeekend: boolean
+  items: CalendarTodoItem[]
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  highPriorityCount: number
+  habitCheckins: string[]
+  workloadLevel?: CalendarWorkloadLevel
+  workloadScore?: number
+}
+
+export interface CalendarMonthSummary {
+  totalScheduledInMonth: number
+  pendingInMonth: number
+  doneInMonth: number
+  overdueInMonth: number
+  activeDaysCount: number
+  busiestDay: { dateKey: string; count: number } | null
+  habitCheckinTotal: number
+}
+
+export interface CalendarMonthModel {
+  year: number
+  month: number
+  monthLabel: string
+  weeks: CalendarDayCell[][]
+  cells: CalendarDayCell[]
+  summary: CalendarMonthSummary
+}
+
+export interface CalendarWeekModel {
+  startDateKey: string
+  endDateKey: string
+  weekLabel: string
+  days: CalendarDayCell[]
+  totalPending: number
+  totalDone: number
+  totalOverdue: number
+  freeDays: string[]
+}
+
+export interface BuildTodosCalendarMonthOptions {
+  year: number
+  month: number
+  todos: readonly CoupleTodo[]
+  reminders?: Record<string, TodoReminderConfig>
+  habits?: readonly { id: string; name: string; dates: string[] }[]
+  nowMs?: number
+  includeUnscheduledByCreated?: boolean
+  filterAuthor?: 'all' | 'tangwz' | 'lixq'
+  filterStatus?: 'all' | 'pending' | 'done'
+}
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DATETIME_PREFIX_RE = /^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/
+
+function formatDateObjToLocalKey(date: Date): string | null {
+  const time = date.getTime()
+  if (Number.isNaN(time)) return null
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function toLocalDateKey(input: number | string | Date): string | null {
+  if (input instanceof Date) {
+    return formatDateObjToLocalKey(input)
+  }
+  if (typeof input === 'number') {
+    if (!Number.isFinite(input) || input <= 0) return null
+    return formatDateObjToLocalKey(new Date(input))
+  }
+  if (typeof input === 'string') {
+    const trimmed = input.trim()
+    if (!trimmed) return null
+    const dateOnlyMatch = DATE_ONLY_RE.exec(trimmed)
+    if (dateOnlyMatch) {
+      const y = Number(dateOnlyMatch[1])
+      const m = Number(dateOnlyMatch[2])
+      const d = Number(dateOnlyMatch[3])
+      const constructed = new Date(y, m - 1, d)
+      if (
+        constructed.getFullYear() === y &&
+        constructed.getMonth() === m - 1 &&
+        constructed.getDate() === d
+      ) {
+        return trimmed
+      }
+      return null
+    }
+    const dtMatch = DATETIME_PREFIX_RE.exec(trimmed)
+    if (dtMatch && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+      return toLocalDateKey(dtMatch[1]!)
+    }
+    return formatDateObjToLocalKey(new Date(trimmed))
+  }
+  return null
+}
+
+export function extractTimeLabel(dueAt?: string): string | null {
+  if (!dueAt || typeof dueAt !== 'string') return null
+  const trimmed = dueAt.trim()
+  const match = DATETIME_PREFIX_RE.exec(trimmed)
+  if (!match) return null
+  const timePart = match[2]!
+  const [hhStr, mmStr] = timePart.split(':')
+  const hh = Number(hhStr)
+  const mm = Number(mmStr)
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+export function stepYearMonth(
+  year: number,
+  month: number,
+  deltaMonths: number,
+): { year: number; month: number } {
+  const safeYear = Number.isFinite(year) ? Math.trunc(year) : new Date().getFullYear()
+  const safeMonth = Number.isFinite(month) ? Math.trunc(month) : new Date().getMonth() + 1
+  const safeDelta = Number.isFinite(deltaMonths) ? Math.trunc(deltaMonths) : 0
+  const totalMonths = safeYear * 12 + (safeMonth - 1) + safeDelta
+  const nextYear = Math.floor(totalMonths / 12)
+  const nextMonth0 = ((totalMonths % 12) + 12) % 12
+  return {
+    year: nextYear,
+    month: nextMonth0 + 1,
+  }
+}
+
+export function stepDateKey(dateKey: string, deltaDays: number): string {
+  const m = DATE_ONLY_RE.exec((dateKey || '').trim())
+  const base = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : new Date()
+  const target = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + Math.trunc(deltaDays || 0),
+  )
+  return formatDateObjToLocalKey(target) ?? dateKey
+}
+
+export function computeDayWorkload(cell: Pick<CalendarDayCell, 'pendingCount' | 'doneCount' | 'overdueCount' | 'highPriorityCount' | 'habitCheckins'>): {
+  score: number
+  level: CalendarWorkloadLevel
+} {
+  const score =
+    cell.pendingCount * 2 +
+    cell.highPriorityCount * 2 +
+    cell.overdueCount * 3 +
+    cell.doneCount +
+    cell.habitCheckins.length
+  let level: CalendarWorkloadLevel = 'idle'
+  if (score === 0) level = 'idle'
+  else if (score <= 2) level = 'light'
+  else if (score <= 5) level = 'moderate'
+  else if (score <= 8) level = 'heavy'
+  else level = 'overload'
+  return { score, level }
+}
+
+function normalizeAuthor(author: string): 'tangwz' | 'lixq' {
+  return author === 'lixq' ? 'lixq' : 'tangwz'
+}
+
+function normalizePriority(priority?: TodoPriority | string): 'high' | 'medium' | 'normal' {
+  if (priority === 'high' || priority === 'medium') return priority
+  return 'normal'
+}
+
+const PRIORITY_WEIGHT: Record<'high' | 'medium' | 'normal', number> = {
+  high: 3,
+  medium: 2,
+  normal: 1,
+}
+
+function computeIsOverdue(
+  done: boolean,
+  source: 'due' | 'created',
+  dateKey: string,
+  dueAt: string | undefined,
+  nowMs: number,
+  todayKey: string,
+): boolean {
+  if (done || source !== 'due') return false
+  if (dueAt) {
+    const trimmed = dueAt.trim()
+    if (DATETIME_PREFIX_RE.test(trimmed)) {
+      const parsedMs = new Date(trimmed).getTime()
+      if (!Number.isNaN(parsedMs)) {
+        return parsedMs < nowMs
+      }
+    }
+  }
+  return dateKey < todayKey
+}
+
+export function buildTodosCalendarMonth(
+  options: BuildTodosCalendarMonthOptions,
+): CalendarMonthModel {
+  const {
+    year,
+    month,
+    todos,
+    reminders = {},
+    habits = [],
+    nowMs = Date.now(),
+    includeUnscheduledByCreated = true,
+    filterAuthor = 'all',
+    filterStatus = 'all',
+  } = options
+
+  const normalizedYM = stepYearMonth(year, month, 0)
+  const targetYear = normalizedYM.year
+  const targetMonth = normalizedYM.month
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+
+  const firstOfMonth = new Date(targetYear, targetMonth - 1, 1)
+  // 周一作为每周第一天：周日(0) -> 6, 周一(1) -> 0, ..., 周六(6) -> 5
+  const leadingDays = (firstOfMonth.getDay() + 6) % 7
+  const gridStartDate = new Date(targetYear, targetMonth - 1, 1 - leadingDays)
+
+  const itemsByDate = new Map<string, CalendarTodoItem[]>()
+
+  for (const todo of todos) {
+    const author = normalizeAuthor(todo.author)
+    if (filterAuthor !== 'all' && author !== filterAuthor) continue
+    if (filterStatus === 'pending' && todo.done) continue
+    if (filterStatus === 'done' && !todo.done) continue
+
+    const rem = reminders[String(todo.id)]
+    const rawDueAt = rem?.dueAt?.trim()
+    const dueDateKey = rawDueAt ? toLocalDateKey(rawDueAt) : null
+
+    let dateKey: string | null = null
+    let source: 'due' | 'created' = 'due'
+    let timeLabel: string | null = null
+
+    if (dueDateKey) {
+      dateKey = dueDateKey
+      source = 'due'
+      timeLabel = extractTimeLabel(rawDueAt)
+    } else if (includeUnscheduledByCreated) {
+      dateKey = toLocalDateKey(todo.created_at)
+      source = 'created'
+      timeLabel = null
+    }
+
+    if (!dateKey) continue
+
+    const priority = normalizePriority(rem?.priority)
+    const isOverdue = computeIsOverdue(
+      todo.done,
+      source,
+      dateKey,
+      rawDueAt,
+      nowMs,
+      todayKey,
+    )
+
+    const item: CalendarTodoItem = {
+      id: todo.id,
+      content: todo.content,
+      author,
+      done: todo.done,
+      dateKey,
+      timeLabel,
+      source,
+      priority,
+      isOverdue,
+    }
+
+    const bucket = itemsByDate.get(dateKey)
+    if (bucket) {
+      bucket.push(item)
+    } else {
+      itemsByDate.set(dateKey, [item])
+    }
+  }
+
+  for (const list of itemsByDate.values()) {
+    list.sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1
+      if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1
+      const pwDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]
+      if (pwDiff !== 0) return pwDiff
+      if (a.timeLabel && b.timeLabel && a.timeLabel !== b.timeLabel) {
+        return a.timeLabel.localeCompare(b.timeLabel)
+      }
+      if (a.timeLabel && !b.timeLabel) return -1
+      if (!a.timeLabel && b.timeLabel) return 1
+      return a.id - b.id
+    })
+  }
+
+  const habitsByDate = new Map<string, string[]>()
+  for (const habit of habits) {
+    const habitName = habit.name?.trim()
+    if (!habitName || !Array.isArray(habit.dates)) continue
+    for (const rawDate of habit.dates) {
+      const key = toLocalDateKey(rawDate)
+      if (!key) continue
+      const existing = habitsByDate.get(key)
+      if (existing) {
+        if (!existing.includes(habitName)) existing.push(habitName)
+      } else {
+        habitsByDate.set(key, [habitName])
+      }
+    }
+  }
+
+  const cells: CalendarDayCell[] = []
+  let totalScheduledInMonth = 0
+  let pendingInMonth = 0
+  let doneInMonth = 0
+  let overdueInMonth = 0
+  let activeDaysCount = 0
+  let habitCheckinTotal = 0
+  let busiestDay: { dateKey: string; count: number } | null = null
+
+  for (let i = 0; i < 42; i++) {
+    const cellDate = new Date(
+      gridStartDate.getFullYear(),
+      gridStartDate.getMonth(),
+      gridStartDate.getDate() + i,
+    )
+    const dateKey = formatDateObjToLocalKey(cellDate) ?? ''
+    const dayOfMonth = cellDate.getDate()
+    const inCurrentMonth =
+      cellDate.getFullYear() === targetYear && cellDate.getMonth() === targetMonth - 1
+    const dayOfWeek = cellDate.getDay()
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
+    const isToday = dateKey === todayKey
+
+    const dayItems = itemsByDate.get(dateKey) ?? []
+    const habitCheckins = habitsByDate.get(dateKey) ?? []
+
+    let pendingCount = 0
+    let doneCount = 0
+    let overdueCount = 0
+    let highPriorityCount = 0
+
+    for (const item of dayItems) {
+      if (item.done) {
+        doneCount += 1
+      } else {
+        pendingCount += 1
+        if (item.isOverdue) overdueCount += 1
+        if (item.priority === 'high') highPriorityCount += 1
+      }
+    }
+
+    if (inCurrentMonth) {
+      totalScheduledInMonth += dayItems.length
+      pendingInMonth += pendingCount
+      doneInMonth += doneCount
+      overdueInMonth += overdueCount
+      habitCheckinTotal += habitCheckins.length
+      if (dayItems.length > 0 || habitCheckins.length > 0) {
+        activeDaysCount += 1
+      }
+      if (dayItems.length > 0) {
+        if (!busiestDay || dayItems.length > busiestDay.count) {
+          busiestDay = { dateKey, count: dayItems.length }
+        }
+      }
+    }
+
+    const workload = computeDayWorkload({
+      pendingCount,
+      doneCount,
+      overdueCount,
+      highPriorityCount,
+      habitCheckins,
+    })
+
+    cells.push({
+      dateKey,
+      dayOfMonth,
+      inCurrentMonth,
+      isToday,
+      isWeekend,
+      items: dayItems,
+      pendingCount,
+      doneCount,
+      overdueCount,
+      highPriorityCount,
+      habitCheckins,
+      workloadLevel: workload.level,
+      workloadScore: workload.score,
+    })
+  }
+
+  const weeks: CalendarDayCell[][] = []
+  for (let w = 0; w < 6; w++) {
+    weeks.push(cells.slice(w * 7, (w + 1) * 7))
+  }
+
+  return {
+    year: targetYear,
+    month: targetMonth,
+    monthLabel: `${targetYear} 年 ${targetMonth} 月`,
+    weeks,
+    cells,
+    summary: {
+      totalScheduledInMonth,
+      pendingInMonth,
+      doneInMonth,
+      overdueInMonth,
+      activeDaysCount,
+      busiestDay,
+      habitCheckinTotal,
+    },
+  }
+}
+
+export function getDayAgenda(
+  monthModel: CalendarMonthModel,
+  dateKey: string,
+): CalendarDayCell | null {
+  if (!dateKey) return null
+  return monthModel.cells.find((cell) => cell.dateKey === dateKey) ?? null
+}
+
+/**
+ * 二期新增：根据选中日期提取所在周的 7 天周视图模型。
+ */
+export function buildTodosCalendarWeek(
+  monthModel: CalendarMonthModel,
+  anchorDateKey: string,
+): CalendarWeekModel {
+  const matchedWeek =
+    monthModel.weeks.find((week) => week.some((c) => c.dateKey === anchorDateKey)) ??
+    monthModel.weeks[0] ??
+    []
+
+  const startDateKey = matchedWeek[0]?.dateKey ?? anchorDateKey
+  const endDateKey = matchedWeek[matchedWeek.length - 1]?.dateKey ?? anchorDateKey
+
+  let totalPending = 0
+  let totalDone = 0
+  let totalOverdue = 0
+  const freeDays: string[] = []
+
+  for (const d of matchedWeek) {
+    totalPending += d.pendingCount
+    totalDone += d.doneCount
+    totalOverdue += d.overdueCount
+    if (d.pendingCount === 0 && d.overdueCount === 0) {
+      freeDays.push(d.dateKey)
+    }
+  }
+
+  return {
+    startDateKey,
+    endDateKey,
+    weekLabel: `${startDateKey.slice(5)} 至 ${endDateKey.slice(5)}`,
+    days: matchedWeek,
+    totalPending,
+    totalDone,
+    totalOverdue,
+    freeDays,
+  }
+}
+
+/**
+ * 二期新增：计算单条待办顺延 N 天或顺延到下周同日的新 dueAt 字符串，保留原时间。
+ */
+export function computeRescheduledDueAt(
+  currentDateKey: string,
+  timeLabel: string | null | undefined,
+  deltaDays: number,
+): string {
+  const nextDateKey = stepDateKey(currentDateKey, deltaDays)
+  const time = timeLabel && /^\d{2}:\d{2}$/.test(timeLabel) ? timeLabel : '18:00'
+  return `${nextDateKey}T${time}`
+}
+
+/**
+ * 二期新增：生成月度日程与习惯打卡 Markdown 报告。
+ */
+export function exportMonthAgendaMarkdown(
+  monthModel: CalendarMonthModel,
+  authorName: (author: string) => string = (who) => (who === 'lixq' ? 'Lixq' : 'Tangwz'),
+): string {
+  const s = monthModel.summary
+  const lines: string[] = [
+    `# ${monthModel.monthLabel} 待办日程表`,
+    '',
+    `- **本月总事项**：${s.totalScheduledInMonth} 项（待办 ${s.pendingInMonth} · 已完成 ${s.doneInMonth} · 逾期 ${s.overdueInMonth}）`,
+    `- **活跃天数**：${s.activeDaysCount} 天 · **习惯打卡**：${s.habitCheckinTotal} 次`,
+    '',
+  ]
+
+  const activeCells = monthModel.cells.filter(
+    (c) => c.inCurrentMonth && (c.items.length > 0 || c.habitCheckins.length > 0),
+  )
+
+  if (activeCells.length === 0) {
+    lines.push('_本月暂无排期事项_')
+    return lines.join('\n')
+  }
+
+  for (const cell of activeCells) {
+    lines.push(`## ${cell.dateKey}${cell.isToday ? ' (今天)' : ''}`)
+    if (cell.habitCheckins.length > 0) {
+      lines.push(`- ✨ 习惯打卡：${cell.habitCheckins.join('、')}`)
+    }
+    for (const item of cell.items) {
+      const box = item.done ? '[x]' : '[ ]'
+      const time = item.timeLabel ? ` \`${item.timeLabel}\`` : ''
+      const prio = item.priority === 'high' ? ' 🔥' : item.priority === 'medium' ? ' ⭐' : ''
+      lines.push(`- ${box}${time} ${item.content} — *${authorName(item.author)}*${prio}`)
+    }
+    lines.push('')
+  }
+
+  return lines.join('\n').trim()
+}
+
+// --- Todos 日历三期 (Todos Calendar v3) ---
+
+export interface CalendarStreakSummary {
+  longestActiveStreak: number
+  currentActiveStreak: number
+  heatmapIntensityDistribution: Record<CalendarWorkloadLevel, number>
+  totalCompletedActions: number
+}
+
+export interface FocusDaySummary {
+  dateKey: string
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  highPriorityCount: number
+  completionRatePct: number
+  workloadLevel: CalendarWorkloadLevel
+  recommendedAction: string
+}
+
+/**
+ * 三期新增：统计当月连续打卡/完成天数（Streak）与热力强度分布。
+ */
+export function computeCalendarStreakSummary(
+  monthModel: CalendarMonthModel,
+): CalendarStreakSummary {
+  const dist: Record<CalendarWorkloadLevel, number> = {
+    idle: 0,
+    light: 0,
+    moderate: 0,
+    heavy: 0,
+    overload: 0,
+  }
+
+  let longest = 0
+  let running = 0
+  let current = 0
+
+  const monthCells = monthModel.cells.filter((c) => c.inCurrentMonth)
+  for (const cell of monthCells) {
+    const level = cell.workloadLevel ?? computeDayWorkload(cell).level
+    dist[level] += 1
+
+    const isActive = cell.doneCount > 0 || cell.habitCheckins.length > 0
+    if (isActive) {
+      running += 1
+      if (running > longest) longest = running
+      current = running
+    } else {
+      running = 0
+    }
+  }
+
+  return {
+    longestActiveStreak: longest,
+    currentActiveStreak: current,
+    heatmapIntensityDistribution: dist,
+    totalCompletedActions: monthModel.summary.doneInMonth + monthModel.summary.habitCheckinTotal,
+  }
+}
+
+/**
+ * 三期新增：构建聚焦日（选中日期）的完成率、负荷等级与行动建议摘要。
+ */
+export function buildFocusDaySummary(cell: CalendarDayCell | null): FocusDaySummary {
+  if (!cell) {
+    return {
+      dateKey: '',
+      pendingCount: 0,
+      doneCount: 0,
+      overdueCount: 0,
+      highPriorityCount: 0,
+      completionRatePct: 0,
+      workloadLevel: 'idle',
+      recommendedAction: '请选择日期查看日程',
+    }
+  }
+
+  const total = cell.pendingCount + cell.doneCount
+  const completionRatePct = total > 0 ? Math.round((cell.doneCount / total) * 100) : 0
+  const workloadLevel = cell.workloadLevel ?? computeDayWorkload(cell).level
+
+  let recommendedAction = '节奏适中，按序推进即可'
+  if (total === 0 && cell.habitCheckins.length === 0) {
+    recommendedAction = '今日暂无排期，可轻松安排或打卡'
+  } else if (cell.pendingCount === 0 && total > 0) {
+    recommendedAction = '当日待办已全部完成'
+  } else if (cell.overdueCount > 0) {
+    recommendedAction = '存在逾期事项，建议优先处理或顺延'
+  } else if (cell.highPriorityCount > 0 || workloadLevel === 'heavy' || workloadLevel === 'overload') {
+    recommendedAction = '待办较集中，建议优先完成紧急事项'
+  }
+
+  return {
+    dateKey: cell.dateKey,
+    pendingCount: cell.pendingCount,
+    doneCount: cell.doneCount,
+    overdueCount: cell.overdueCount,
+    highPriorityCount: cell.highPriorityCount,
+    completionRatePct,
+    workloadLevel,
+    recommendedAction,
+  }
+}
+
+// --- Todos 日历四期 (Todos Calendar v4) ---
+
+export type CalendarHeatmapLevel = 0 | 1 | 2 | 3 | 4
+
+export interface CalendarHeatmapIntensity {
+  level: CalendarHeatmapLevel
+  completionRatePct: number
+  activityScore: number
+}
+
+export interface CalendarAgendaDay {
+  dateKey: string
+  dayOfMonth: number
+  isToday: boolean
+  isWeekend: boolean
+  pendingCount: number
+  doneCount: number
+  overdueCount: number
+  items: CalendarTodoItem[]
+  habitCheckins: string[]
+  heatmap: CalendarHeatmapIntensity
+}
+
+export interface CalendarSmartGroups {
+  overdue: CalendarTodoItem[]
+  today: CalendarTodoItem[]
+  upcoming: CalendarTodoItem[]
+  later: CalendarTodoItem[]
+}
+
+/**
+ * 四期新增：计算单日完成率与活跃度热力等级（0-4）。
+ */
+export function computeHeatmapIntensity(
+  cell: Pick<CalendarDayCell, 'pendingCount' | 'doneCount' | 'habitCheckins'>,
+): CalendarHeatmapIntensity {
+  const total = cell.pendingCount + cell.doneCount
+  const completionRatePct = total > 0 ? Math.round((cell.doneCount / total) * 100) : 0
+  const activityScore = cell.doneCount * 2 + cell.habitCheckins.length * 2 + cell.pendingCount
+
+  let level: CalendarHeatmapLevel = 0
+  if (activityScore === 0) level = 0
+  else if (activityScore <= 2) level = 1
+  else if (activityScore <= 4) level = 2
+  else if (activityScore <= 7) level = 3
+  else level = 4
+
+  return {
+    level,
+    completionRatePct,
+    activityScore,
+  }
+}
+
+/**
+ * 四期新增：将月历模型投影为按时间顺序排列的活跃日程列表（仅包含有事项或习惯打卡的日期）。
+ */
+export function buildMonthAgendaList(
+  monthModel: CalendarMonthModel,
+  includeOutsideMonth = false,
+): CalendarAgendaDay[] {
+  const result: CalendarAgendaDay[] = []
+  for (const cell of monthModel.cells) {
+    if (!includeOutsideMonth && !cell.inCurrentMonth) continue
+    if (cell.items.length === 0 && cell.habitCheckins.length === 0) continue
+    result.push({
+      dateKey: cell.dateKey,
+      dayOfMonth: cell.dayOfMonth,
+      isToday: cell.isToday,
+      isWeekend: cell.isWeekend,
+      pendingCount: cell.pendingCount,
+      doneCount: cell.doneCount,
+      overdueCount: cell.overdueCount,
+      items: cell.items,
+      habitCheckins: cell.habitCheckins,
+      heatmap: computeHeatmapIntensity(cell),
+    })
+  }
+  return result
+}
+
+/**
+ * 四期新增：按逾期、今日、未来 7 天（即将到来）与更晚对当月未完成待办进行智能分组。
+ */
+export function groupCalendarTodosSmart(
+  monthModel: CalendarMonthModel,
+  nowMs = Date.now(),
+): CalendarSmartGroups {
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+  const upcomingEndKey = todayKey ? stepDateKey(todayKey, 7) : ''
+
+  const overdue: CalendarTodoItem[] = []
+  const today: CalendarTodoItem[] = []
+  const upcoming: CalendarTodoItem[] = []
+  const later: CalendarTodoItem[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.isOverdue || (todayKey && item.dateKey < todayKey)) {
+        overdue.push(item)
+      } else if (todayKey && item.dateKey === todayKey) {
+        today.push(item)
+      } else if (upcomingEndKey && item.dateKey <= upcomingEndKey) {
+        upcoming.push(item)
+      } else {
+        later.push(item)
+      }
+    }
+  }
+
+  return { overdue, today, upcoming, later }
+}
+
+// --- Todos 日历五期 (Todos Calendar v5) ---
+
+export interface CalendarAuthorStats {
+  total: number
+  pending: number
+  done: number
+  overdue: number
+}
+
+export interface CalendarBalanceInsight {
+  tangwz: CalendarAuthorStats
+  lixq: CalendarAuthorStats
+  heavierAuthor: 'tangwz' | 'lixq' | 'balanced'
+}
+
+export interface CalendarIcsOptions {
+  calendarName?: string
+  includeDone?: boolean
+  authorName?: (author: string) => string
+}
+
+/**
+ * 五期新增：统计双人在当月的待办分布与协作均衡度。
+ */
+export function computeAuthorBalanceInsight(
+  monthModel: CalendarMonthModel,
+): CalendarBalanceInsight {
+  const tangwz: CalendarAuthorStats = { total: 0, pending: 0, done: 0, overdue: 0 }
+  const lixq: CalendarAuthorStats = { total: 0, pending: 0, done: 0, overdue: 0 }
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      const target = item.author === 'lixq' ? lixq : tangwz
+      target.total += 1
+      if (item.done) {
+        target.done += 1
+      } else {
+        target.pending += 1
+        if (item.isOverdue) target.overdue += 1
+      }
+    }
+  }
+
+  let heavierAuthor: 'tangwz' | 'lixq' | 'balanced' = 'balanced'
+  if (tangwz.pending > lixq.pending) heavierAuthor = 'tangwz'
+  else if (lixq.pending > tangwz.pending) heavierAuthor = 'lixq'
+
+  return { tangwz, lixq, heavierAuthor }
+}
+
+/**
+ * 五期新增：从指定日期起向后查找当月第一个无待办且无逾期的空闲日。
+ */
+export function findNextFreeDay(
+  monthModel: CalendarMonthModel,
+  fromDateKey: string,
+): string | null {
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    if (cell.dateKey <= fromDateKey) continue
+    if (cell.pendingCount === 0 && cell.overdueCount === 0) {
+      return cell.dateKey
+    }
+  }
+  return null
+}
+
+function escapeIcsText(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+}
+
+/**
+ * 五期新增：将当月日历待办导出为标准 iCalendar (.ics) 文本。
+ */
+export function exportMonthTodosIcs(
+  monthModel: CalendarMonthModel,
+  options: CalendarIcsOptions = {},
+): string {
+  const {
+    calendarName = `${monthModel.monthLabel} 待办日历`,
+    includeDone = true,
+    authorName = (who) => (who === 'lixq' ? 'Lixq' : 'Tangwz'),
+  } = options
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Tangwz//TodosCalendar v5//ZH',
+    `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
+  ]
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (!includeDone && item.done) continue
+      const compactDate = item.dateKey.replace(/-/g, '')
+      const uid = `todo-${item.id}-${compactDate}@tangwz`
+      const summary = escapeIcsText(`${item.done ? '[已完成] ' : ''}${item.content}`)
+      const desc = escapeIcsText(`负责人：${authorName(item.author)}`)
+      const priority = item.priority === 'high' ? 1 : item.priority === 'medium' ? 5 : 9
+
+      lines.push('BEGIN:VEVENT')
+      lines.push(`UID:${uid}`)
+      if (item.timeLabel) {
+        const hhmm = item.timeLabel.replace(':', '')
+        lines.push(`DTSTART:${compactDate}T${hhmm}00`)
+      } else {
+        lines.push(`DTSTART;VALUE=DATE:${compactDate}`)
+      }
+      lines.push(`SUMMARY:${summary}`)
+      lines.push(`DESCRIPTION:${desc}`)
+      lines.push(`PRIORITY:${priority}`)
+      lines.push(`STATUS:${item.done ? 'COMPLETED' : 'NEEDS-ACTION'}`)
+      lines.push('END:VEVENT')
+    }
+  }
+
+  lines.push('END:VCALENDAR')
+  return lines.join('\r\n')
+}
+
+// --- Todos 日历六期 (Todos Calendar v6) ---
+
+/**
+ * 六期新增：计算指定日期相对今天的逾期天数（非逾期或无效日期返回 0）。
+ */
+export function computeOverdueDaysCount(dateKey: string, todayKey: string): number {
+  const m1 = DATE_ONLY_RE.exec((dateKey || '').trim())
+  const m2 = DATE_ONLY_RE.exec((todayKey || '').trim())
+  if (!m1 || !m2) return 0
+  const d1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]))
+  const d2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]))
+  const diffDays = Math.floor((d2 - d1) / 86_400_000)
+  return diffDays > 0 ? diffDays : 0
+}
+
+/**
+ * 六期新增：提取当月所有未完成且已逾期的待办事项，按日期升序、优先级降序排列。
+ */
+export function getOverdueTodosInMonth(monthModel: CalendarMonthModel): CalendarTodoItem[] {
+  const result: CalendarTodoItem[] = []
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (!item.done && item.isOverdue) {
+        result.push(item)
+      }
+    }
+  }
+  result.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey)
+    return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]
+  })
+  return result
+}
+
+// --- Todos 日历七期 (Todos Calendar v7) ---
+
+export interface CalendarUpcomingDayDigest {
+  dateKey: string
+  pendingCount: number
+  highPriorityCount: number
+  topItemContent: string
+}
+
+export interface CalendarUpcomingDigest {
+  windowDays: number
+  totalUpcoming: number
+  highPriorityCount: number
+  byDay: CalendarUpcomingDayDigest[]
+}
+
+/**
+ * 七期新增：汇总从今天起未来 N 天（默认 7 天）内的待办速览，便于快速跳转。
+ */
+export function buildUpcomingWindowDigest(
+  monthModel: CalendarMonthModel,
+  nowMs = Date.now(),
+  windowDays = 7,
+): CalendarUpcomingDigest {
+  const safeDays = Math.max(1, Math.min(31, Math.trunc(windowDays)))
+  const todayKey = toLocalDateKey(nowMs) ?? ''
+  const endKey = todayKey ? stepDateKey(todayKey, safeDays) : ''
+
+  let totalUpcoming = 0
+  let highPriorityCount = 0
+  const byDay: CalendarUpcomingDayDigest[] = []
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    if (todayKey && cell.dateKey < todayKey) continue
+    if (endKey && cell.dateKey > endKey) continue
+
+    const pendingItems = cell.items.filter((item) => !item.done)
+    if (pendingItems.length === 0) continue
+
+    const highCount = pendingItems.filter((item) => item.priority === 'high').length
+    totalUpcoming += pendingItems.length
+    highPriorityCount += highCount
+    byDay.push({
+      dateKey: cell.dateKey,
+      pendingCount: pendingItems.length,
+      highPriorityCount: highCount,
+      topItemContent: pendingItems[0]?.content ?? '',
+    })
+  }
+
+  return {
+    windowDays: safeDays,
+    totalUpcoming,
+    highPriorityCount,
+    byDay,
+  }
+}
+
+/**
+ * 七期新增：按逾期/紧急状态过滤单日日程列表。
+ */
+export function filterCalendarDayItems(
+  items: readonly CalendarTodoItem[],
+  options: { onlyOverdue?: boolean; onlyHighPriority?: boolean } = {},
+): CalendarTodoItem[] {
+  const { onlyOverdue = false, onlyHighPriority = false } = options
+  if (!onlyOverdue && !onlyHighPriority) return [...items]
+  return items.filter((item) => {
+    if (onlyOverdue && !(item.isOverdue && !item.done)) return false
+    if (onlyHighPriority && !(item.priority === 'high' && !item.done)) return false
+    return true
+  })
+}
+
+// --- Todos 日历八期 (Todos Calendar v8) ---
+
+export interface CalendarPriorityBreakdown {
+  high: number
+  medium: number
+  normal: number
+  totalPending: number
+}
+
+export interface CalendarSearchHit {
+  item: CalendarTodoItem
+  dateKey: string
+}
+
+/**
+ * 八期新增：统计当月未完成待办的优先级分布。
+ */
+export function computeMonthPriorityBreakdown(
+  monthModel: CalendarMonthModel,
+): CalendarPriorityBreakdown {
+  let high = 0
+  let medium = 0
+  let normal = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.priority === 'high') high += 1
+      else if (item.priority === 'medium') medium += 1
+      else normal += 1
+    }
+  }
+
+  return {
+    high,
+    medium,
+    normal,
+    totalPending: high + medium + normal,
+  }
+}
+
+/**
+ * 八期新增：在当月日历事项中按关键词检索，返回匹配事项与所在日期（最多 limit 条）。
+ */
+export function searchCalendarMonthTodos(
+  monthModel: CalendarMonthModel,
+  query: string,
+  limit = 12,
+): CalendarSearchHit[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return []
+
+  const hits: CalendarSearchHit[] = []
+  const maxHits = Math.max(1, Math.min(50, Math.trunc(limit)))
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.content.toLowerCase().includes(needle)) {
+        hits.push({ item, dateKey: cell.dateKey })
+        if (hits.length >= maxHits) return hits
+      }
+    }
+  }
+
+  return hits
+}
+
+// --- Todos 日历九期 (Todos Calendar v9) ---
+
+export interface CalendarWeekPaceSummary {
+  weekPending: number
+  weekDone: number
+  weekOverdue: number
+  weekCompletionPct: number
+  busiestDateKey: string | null
+  busiestCount: number
+}
+
+/**
+ * 九期新增：统计当前周视图的完成节奏与最忙日，便于评估周内负荷均衡。
+ */
+export function computeWeekPaceSummary(
+  weekModel: CalendarWeekModel,
+): CalendarWeekPaceSummary {
+  let weekPending = 0
+  let weekDone = 0
+  let weekOverdue = 0
+  let busiestDateKey: string | null = null
+  let busiestCount = 0
+
+  for (const cell of weekModel.days) {
+    weekPending += cell.pendingCount
+    weekDone += cell.doneCount
+    for (const item of cell.items) {
+      if (!item.done && item.isOverdue) {
+        weekOverdue += 1
+      }
+    }
+    const dayTotal = cell.items.length
+    if (dayTotal > busiestCount) {
+      busiestCount = dayTotal
+      busiestDateKey = cell.dateKey
+    }
+  }
+
+  const total = weekPending + weekDone
+  return {
+    weekPending,
+    weekDone,
+    weekOverdue,
+    weekCompletionPct: total > 0 ? Math.round((weekDone / total) * 100) : 0,
+    busiestDateKey,
+    busiestCount,
+  }
+}
+
+/**
+ * 九期新增：将单日负荷等级映射为简洁的中文节奏标签。
+ */
+export function formatDayDensityLabel(cell: CalendarDayCell | null): string {
+  if (!cell || cell.items.length === 0) return '今日空闲'
+  switch (cell.workloadLevel) {
+    case 'overload':
+      return '负荷过载'
+    case 'heavy':
+      return '日程较满'
+    case 'moderate':
+      return '节奏适中'
+    default:
+      return '轻松有序'
+  }
+}
+
+
+
+
+

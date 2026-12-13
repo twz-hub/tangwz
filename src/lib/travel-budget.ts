@@ -1,0 +1,1603 @@
+export const BUDGET_CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他'] as const
+export type BudgetCategory = (typeof BUDGET_CATEGORIES)[number]
+
+export type BudgetCurrencyCode = 'CNY' | 'JPY' | 'USD' | 'HKD' | 'EUR' | 'THB'
+
+export type BudgetPaymentMethod = 'wechat' | 'alipay' | 'card' | 'cash'
+
+export const BUDGET_PAYMENT_METHODS: readonly { code: BudgetPaymentMethod; label: string }[] = [
+  { code: 'wechat', label: '微信支付' },
+  { code: 'alipay', label: '支付宝' },
+  { code: 'card', label: '信用卡/银联' },
+  { code: 'cash', label: '外币/现金' },
+] as const
+
+export interface CurrencyMeta {
+  code: BudgetCurrencyCode
+  symbol: string
+  label: string
+  defaultRateToCny: number
+}
+
+export const BUDGET_CURRENCIES: readonly CurrencyMeta[] = [
+  { code: 'CNY', symbol: '¥', label: '人民币 (CNY)', defaultRateToCny: 1 },
+  { code: 'JPY', symbol: 'JP¥', label: '日元 (JPY)', defaultRateToCny: 0.048 },
+  { code: 'USD', symbol: '$', label: '美元 (USD)', defaultRateToCny: 7.2 },
+  { code: 'HKD', symbol: 'HK$', label: '港币 (HKD)', defaultRateToCny: 0.92 },
+  { code: 'EUR', symbol: '€', label: '欧元 (EUR)', defaultRateToCny: 7.8 },
+  { code: 'THB', symbol: '฿', label: '泰铢 (THB)', defaultRateToCny: 0.21 },
+] as const
+
+export type BudgetPayer = 'tangwz' | 'lixq'
+export type BudgetSplitMode = 'aa' | 'payer_only' | 'custom'
+
+export interface BudgetItem {
+  id: string
+  name: string
+  category: BudgetCategory
+  estimated: number
+  actual: number
+  shared: boolean
+  currency?: BudgetCurrencyCode
+  rateToCny?: number
+  payer?: BudgetPayer
+  splitMode?: BudgetSplitMode
+  tangwzRatio?: number
+  dayIndex?: number
+  paid?: boolean
+  note?: string
+  paymentMethod?: BudgetPaymentMethod
+  refundable?: boolean
+  receiptRef?: string
+}
+
+export interface DailyBurnRateRow {
+  dayIndex: number
+  label: string
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  cumulativeCny: number
+  dailyAllowanceCny: number
+  varianceCny: number
+  isOverDailyCap: boolean
+  itemCount: number
+}
+
+export interface DailyBurnSummary {
+  tripDays: number
+  dailyAllowanceCny: number
+  sharedTripFixedCny: number
+  rows: DailyBurnRateRow[]
+  peakDay: DailyBurnRateRow | null
+  projectedTotalCny: number
+}
+
+export interface PaymentMethodSummaryItem {
+  method: BudgetPaymentMethod
+  label: string
+  amountCny: number
+  count: number
+  pct: number
+  refundableCny: number
+}
+
+export interface BudgetOptimizationSuggestion {
+  category: BudgetCategory | '总预算'
+  severity: 'high' | 'medium' | 'low'
+  excessCny: number
+  title: string
+  suggestion: string
+}
+
+export interface RemainingSafeSpendResult {
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  targetBudgetCny: number
+  activeTotalCny: number
+  remainingBudgetCny: number
+  safeDailySpendCny: number
+  status: 'healthy' | 'caution' | 'over'
+  statusLabel: string
+}
+
+export interface CurrencyExposureItem {
+  currency: BudgetCurrencyCode
+  symbol: string
+  originalTotal: number
+  cnyTotal: number
+  count: number
+}
+
+export interface BudgetState {
+  targetBudget: number
+  peopleCount: number
+  items: BudgetItem[]
+  categoryCaps?: Partial<Record<BudgetCategory, number>>
+}
+
+export interface BudgetCategoryBreakdownItem {
+  category: BudgetCategory
+  estimated: number
+  actual: number
+  value: number
+  pct: number
+  count: number
+  cap: number | null
+  isOverCap: boolean
+}
+
+export interface BudgetSummaryResult {
+  totalEstimated: number
+  totalActual: number
+  activeTotal: number
+  perPersonCost: number
+  budgetDiff: number
+  isOverBudget: boolean
+  budgetUsagePct: number
+  paidTotal: number
+  unpaidTotal: number
+  alertCategories: BudgetCategory[]
+  breakdown: BudgetCategoryBreakdownItem[]
+}
+
+export interface BudgetSettlementResult {
+  tangwzPaid: number
+  lixqPaid: number
+  totalPaid: number
+  tangwzShare: number
+  lixqShare: number
+  netDiff: number
+  from: string | null
+  to: string | null
+  amount: number
+  settlementText: string
+}
+
+export interface BudgetTemplateItem {
+  name: string
+  category: BudgetCategory
+  estimated: number
+  actual?: number
+  currency?: BudgetCurrencyCode
+  payer?: BudgetPayer
+  splitMode?: BudgetSplitMode
+  dayIndex?: number
+  note?: string
+}
+
+export interface BudgetTemplate {
+  key: string
+  name: string
+  description: string
+  recommendedBudget: number
+  items: BudgetTemplateItem[]
+}
+
+export const BUDGET_TEMPLATES: readonly BudgetTemplate[] = [
+  {
+    key: 'weekend_couple',
+    name: '周末双人短途',
+    description: '2 天 1 晚周边高铁轻旅行，含往返交通、民宿与特色餐饮',
+    recommendedBudget: 2000,
+    items: [
+      { name: '双人往返高铁票', category: '交通', estimated: 520, payer: 'tangwz', splitMode: 'aa', dayIndex: 1 },
+      { name: '设计师景观民宿 (1晚)', category: '住宿', estimated: 680, payer: 'lixq', splitMode: 'aa', dayIndex: 1 },
+      { name: '当地老字号正餐 & 夜市', category: '餐饮', estimated: 420, payer: 'tangwz', splitMode: 'aa', dayIndex: 1 },
+      { name: '古镇联票与游船体验', category: '门票', estimated: 220, payer: 'lixq', splitMode: 'aa', dayIndex: 2 },
+      { name: '伴手礼与咖啡甜点', category: '购物', estimated: 160, payer: 'lixq', splitMode: 'aa', dayIndex: 2 },
+    ],
+  },
+  {
+    key: 'island_vacation',
+    name: '海岛慢享度假',
+    description: '4 天 3 晚阳光海滩慢节奏度假，涵盖机票、海景房与出海体验',
+    recommendedBudget: 6800,
+    items: [
+      { name: '双人往返机票及接送机', category: '交通', estimated: 2400, payer: 'tangwz', splitMode: 'aa', dayIndex: 1 },
+      { name: '一线海景度假酒店 (3晚)', category: '住宿', estimated: 2400, payer: 'lixq', splitMode: 'aa', dayIndex: 1 },
+      { name: '海鲜市场大餐与日落酒吧', category: '餐饮', estimated: 1100, payer: 'tangwz', splitMode: 'aa', dayIndex: 2 },
+      { name: '双体帆船出海浮潜一日游', category: '门票', estimated: 680, payer: 'lixq', splitMode: 'aa', dayIndex: 3 },
+      { name: '防晒用品与海岛纪念品', category: '购物', estimated: 220, payer: 'lixq', splitMode: 'aa', dayIndex: 4 },
+    ],
+  },
+  {
+    key: 'cultural_roam',
+    name: '跨城文化漫游',
+    description: '5 天 4 晚名城古迹与美术馆巡礼，深度体验在地人文风物',
+    recommendedBudget: 5200,
+    items: [
+      { name: '城际高铁与市内交通卡', category: '交通', estimated: 1350, payer: 'tangwz', splitMode: 'aa', dayIndex: 1 },
+      { name: '历史街区精品酒店 (4晚)', category: '住宿', estimated: 1960, payer: 'lixq', splitMode: 'aa', dayIndex: 1 },
+      { name: '非遗风味餐厅与探店茶歇', category: '餐饮', estimated: 1050, payer: 'tangwz', splitMode: 'aa', dayIndex: 2 },
+      { name: '博物院特展及古建联票', category: '门票', estimated: 480, payer: 'lixq', splitMode: 'aa', dayIndex: 3 },
+      { name: '文创周边与独立书店淘书', category: '购物', estimated: 360, payer: 'tangwz', splitMode: 'aa', dayIndex: 4 },
+    ],
+  },
+] as const
+
+const CURRENCY_MAP: Record<BudgetCurrencyCode, CurrencyMeta> = {
+  CNY: BUDGET_CURRENCIES[0]!,
+  JPY: BUDGET_CURRENCIES[1]!,
+  USD: BUDGET_CURRENCIES[2]!,
+  HKD: BUDGET_CURRENCIES[3]!,
+  EUR: BUDGET_CURRENCIES[4]!,
+  THB: BUDGET_CURRENCIES[5]!,
+}
+
+export function roundMoney(val: number): number {
+  if (!Number.isFinite(val)) return 0
+  return Math.round(val * 100) / 100
+}
+
+export function getCurrencyMeta(code?: BudgetCurrencyCode): CurrencyMeta {
+  if (code && code in CURRENCY_MAP) return CURRENCY_MAP[code]
+  return CURRENCY_MAP.CNY
+}
+
+export function getBudgetStorageKey(tripId?: number | null): string {
+  return tripId != null ? `tangwz:travel-budget:${tripId}` : 'tangwz:travel-budget:draft'
+}
+
+export function convertToCny(
+  amount: number,
+  currency: BudgetCurrencyCode = 'CNY',
+  customRate?: number,
+): number {
+  if (!Number.isFinite(amount) || amount <= 0) return 0
+  if (currency === 'CNY' && (customRate === undefined || customRate === 1)) {
+    return roundMoney(amount)
+  }
+  const rate =
+    typeof customRate === 'number' && Number.isFinite(customRate) && customRate > 0
+      ? customRate
+      : getCurrencyMeta(currency).defaultRateToCny
+  return roundMoney(amount * rate)
+}
+
+export function getItemEstimatedCny(item: BudgetItem): number {
+  return convertToCny(item.estimated, item.currency ?? 'CNY', item.rateToCny)
+}
+
+export function getItemActualCny(item: BudgetItem): number {
+  return convertToCny(item.actual, item.currency ?? 'CNY', item.rateToCny)
+}
+
+export function getItemActiveCny(item: BudgetItem): number {
+  const actualCny = getItemActualCny(item)
+  return actualCny > 0 ? actualCny : getItemEstimatedCny(item)
+}
+
+export function normalizeBudgetItem(raw: Partial<BudgetItem> & { id: string; name: string }): BudgetItem {
+  const category = BUDGET_CATEGORIES.includes(raw.category as BudgetCategory)
+    ? (raw.category as BudgetCategory)
+    : '其他'
+  const currency =
+    raw.currency && raw.currency in CURRENCY_MAP ? raw.currency : 'CNY'
+  const defaultRate = getCurrencyMeta(currency).defaultRateToCny
+  const rateToCny =
+    typeof raw.rateToCny === 'number' && Number.isFinite(raw.rateToCny) && raw.rateToCny > 0
+      ? raw.rateToCny
+      : defaultRate
+  const payer: BudgetPayer = raw.payer === 'lixq' ? 'lixq' : 'tangwz'
+  const splitMode: BudgetSplitMode =
+    raw.splitMode === 'aa' || raw.splitMode === 'payer_only' || raw.splitMode === 'custom'
+      ? raw.splitMode
+      : raw.shared === false
+        ? 'payer_only'
+        : 'aa'
+  const shared = splitMode !== 'payer_only'
+  let tangwzRatio = 50
+  if (splitMode === 'payer_only') {
+    tangwzRatio = payer === 'tangwz' ? 100 : 0
+  } else if (splitMode === 'custom') {
+    tangwzRatio =
+      typeof raw.tangwzRatio === 'number' && Number.isFinite(raw.tangwzRatio)
+        ? Math.min(100, Math.max(0, Math.round(raw.tangwzRatio)))
+        : 50
+  }
+  const dayIndex =
+    typeof raw.dayIndex === 'number' && Number.isInteger(raw.dayIndex) && raw.dayIndex >= 1 && raw.dayIndex <= 30
+      ? raw.dayIndex
+      : 0
+  const paymentMethod: BudgetPaymentMethod =
+    raw.paymentMethod === 'alipay'
+    || raw.paymentMethod === 'card'
+    || raw.paymentMethod === 'cash'
+    || raw.paymentMethod === 'wechat'
+      ? raw.paymentMethod
+      : 'wechat'
+
+  return {
+    id: raw.id,
+    name: raw.name.trim(),
+    category,
+    estimated: roundMoney(Math.max(0, Number(raw.estimated) || 0)),
+    actual: roundMoney(Math.max(0, Number(raw.actual) || 0)),
+    shared,
+    currency,
+    rateToCny,
+    payer,
+    splitMode,
+    tangwzRatio,
+    dayIndex,
+    paid: Boolean(raw.paid),
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
+    paymentMethod,
+    refundable: Boolean(raw.refundable),
+    receiptRef: typeof raw.receiptRef === 'string' ? raw.receiptRef.trim() : '',
+  }
+}
+
+export function summarizeBudget(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  peopleCount: number,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): BudgetSummaryResult {
+  const safeTarget = roundMoney(Math.max(0, Number(targetBudget) || 0))
+  const count = Math.max(1, Math.floor(Number(peopleCount) || 1))
+
+  const totalEstimated = roundMoney(
+    items.reduce((sum, it) => sum + getItemEstimatedCny(it), 0),
+  )
+  const totalActual = roundMoney(
+    items.reduce((sum, it) => sum + getItemActualCny(it), 0),
+  )
+  const activeTotal = totalActual > 0 ? totalActual : totalEstimated
+
+  const perPersonCost = roundMoney(
+    items.reduce((sum, it) => {
+      const base = getItemActiveCny(it)
+      const isShared = it.splitMode ? it.splitMode !== 'payer_only' : it.shared !== false
+      return sum + (isShared ? base / count : base)
+    }, 0),
+  )
+
+  const budgetDiff = roundMoney(safeTarget - activeTotal)
+  const isOverBudget = safeTarget > 0 && budgetDiff < 0
+  const budgetUsagePct =
+    safeTarget > 0 ? Math.min(100, Math.round((activeTotal / safeTarget) * 100)) : 0
+
+  let paidTotal = 0
+  let unpaidTotal = 0
+  for (const it of items) {
+    const val = getItemActiveCny(it)
+    if (it.paid) paidTotal += val
+    else unpaidTotal += val
+  }
+  paidTotal = roundMoney(paidTotal)
+  unpaidTotal = roundMoney(unpaidTotal)
+
+  const alertCategories: BudgetCategory[] = []
+  const breakdown: BudgetCategoryBreakdownItem[] = BUDGET_CATEGORIES.map((cat) => {
+    const catItems = items.filter((it) => it.category === cat)
+    const estimated = roundMoney(catItems.reduce((s, it) => s + getItemEstimatedCny(it), 0))
+    const actual = roundMoney(catItems.reduce((s, it) => s + getItemActualCny(it), 0))
+    const value = actual > 0 ? actual : estimated
+    const pct = activeTotal > 0 ? Math.round((value / activeTotal) * 100) : 0
+
+    const rawCap = categoryCaps?.[cat]
+    const cap = typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0 ? roundMoney(rawCap) : null
+    const autoThresholdExceeded = safeTarget > 0 ? value > safeTarget * 0.4 : pct > 40 && value > 0
+    const isOverCap = cap !== null ? value > cap : autoThresholdExceeded
+
+    if (isOverCap && value > 0) {
+      alertCategories.push(cat)
+    }
+
+    return {
+      category: cat,
+      estimated,
+      actual,
+      value,
+      pct,
+      count: catItems.length,
+      cap,
+      isOverCap,
+    }
+  })
+
+  return {
+    totalEstimated,
+    totalActual,
+    activeTotal,
+    perPersonCost,
+    budgetDiff,
+    isOverBudget,
+    budgetUsagePct,
+    paidTotal,
+    unpaidTotal,
+    alertCategories,
+    breakdown,
+  }
+}
+
+export function computeBudgetSettlement(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): BudgetSettlementResult {
+  const [name1, name2] = authorNames
+  let tangwzPaid = 0
+  let lixqPaid = 0
+  let tangwzShare = 0
+  let lixqShare = 0
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (amountCny <= 0) continue
+
+    const payer: BudgetPayer = it.payer === 'lixq' ? 'lixq' : 'tangwz'
+    if (payer === 'tangwz') tangwzPaid += amountCny
+    else lixqPaid += amountCny
+
+    const mode: BudgetSplitMode =
+      it.splitMode ?? (it.shared === false ? 'payer_only' : 'aa')
+
+    if (mode === 'aa') {
+      const half = amountCny / 2
+      tangwzShare += half
+      lixqShare += half
+    } else if (mode === 'payer_only') {
+      if (payer === 'tangwz') tangwzShare += amountCny
+      else lixqShare += amountCny
+    } else {
+      const ratio =
+        typeof it.tangwzRatio === 'number' && Number.isFinite(it.tangwzRatio)
+          ? Math.min(100, Math.max(0, it.tangwzRatio))
+          : 50
+      const tPart = (amountCny * ratio) / 100
+      tangwzShare += tPart
+      lixqShare += amountCny - tPart
+    }
+  }
+
+  tangwzPaid = roundMoney(tangwzPaid)
+  lixqPaid = roundMoney(lixqPaid)
+  const totalPaid = roundMoney(tangwzPaid + lixqPaid)
+  tangwzShare = roundMoney(tangwzShare)
+  lixqShare = roundMoney(lixqShare)
+
+  // netDiff > 0 means Tangwz paid more than Tangwz's share, so Lixq owes Tangwz
+  const netDiff = roundMoney(tangwzPaid - tangwzShare)
+  const absAmount = roundMoney(Math.abs(netDiff))
+
+  if (absAmount < 0.01) {
+    return {
+      tangwzPaid,
+      lixqPaid,
+      totalPaid,
+      tangwzShare,
+      lixqShare,
+      netDiff: 0,
+      from: null,
+      to: null,
+      amount: 0,
+      settlementText: '双方账目已平，无需转账',
+    }
+  }
+
+  if (netDiff > 0) {
+    return {
+      tangwzPaid,
+      lixqPaid,
+      totalPaid,
+      tangwzShare,
+      lixqShare,
+      netDiff,
+      from: name2,
+      to: name1,
+      amount: absAmount,
+      settlementText: `${name2} 需转给 ${name1} ¥${absAmount.toFixed(2)}`,
+    }
+  }
+
+  return {
+    tangwzPaid,
+    lixqPaid,
+    totalPaid,
+    tangwzShare,
+    lixqShare,
+    netDiff,
+    from: name1,
+    to: name2,
+    amount: absAmount,
+    settlementText: `${name1} 需转给 ${name2} ¥${absAmount.toFixed(2)}`,
+  }
+}
+
+export function formatBudgetMarkdownReport(
+  title: string,
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  peopleCount: number,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): string {
+  const [name1, name2] = authorNames
+  const heading = title.trim() ? `${title.trim()} · 旅行预算账单` : '旅行预算与结算单'
+  const summary = summarizeBudget(items, targetBudget, peopleCount)
+  const settlement = computeBudgetSettlement(items, authorNames)
+
+  const lines: string[] = [
+    `# ${heading}`,
+    '',
+    `- **目标预算**：¥${summary.totalEstimated > 0 || targetBudget > 0 ? targetBudget.toFixed(2) : '0.00'}`,
+    `- **预估总计**：¥${summary.totalEstimated.toFixed(2)} | **实际支出**：¥${summary.totalActual.toFixed(2)}`,
+    `- **已结清**：¥${summary.paidTotal.toFixed(2)} | **待支付**：¥${summary.unpaidTotal.toFixed(2)}`,
+    `- **预算状态**：${summary.isOverBudget ? `已超支 ¥${Math.abs(summary.budgetDiff).toFixed(2)}` : `结余 ¥${summary.budgetDiff.toFixed(2)}`}（人均 ¥${summary.perPersonCost.toFixed(2)}）`,
+    '',
+    '## 双人 AA 结算单',
+    `- **${name1} 已垫付**：¥${settlement.tangwzPaid.toFixed(2)}（应摊 ¥${settlement.tangwzShare.toFixed(2)}）`,
+    `- **${name2} 已垫付**：¥${settlement.lixqPaid.toFixed(2)}（应摊 ¥${settlement.lixqShare.toFixed(2)}）`,
+    `- **结算结论**：**${settlement.settlementText}**`,
+    '',
+    '## 分类占比汇总',
+    '| 分类 | 笔数 | 折合人民币 (¥) | 占比 | 状态 |',
+    '| :--- | :---: | :---: | :---: | :--- |',
+  ]
+
+  for (const row of summary.breakdown) {
+    if (row.count === 0 && row.value === 0) continue
+    const statusText = row.isOverCap ? '⚠️ 超警戒线' : '正常'
+    lines.push(`| ${row.category} | ${row.count} | ¥${row.value.toFixed(2)} | ${row.pct}% | ${statusText} |`)
+  }
+
+  if (items.length > 0) {
+    lines.push(
+      '',
+      '## 费用明细列表',
+      '| 日程 | 分类 | 项目 | 原币金额 | 折算 (¥) | 付款人 | 分摊 | 状态 |',
+      '| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |',
+    )
+    for (const it of items) {
+      const dayLabel = it.dayIndex && it.dayIndex > 0 ? `Day ${it.dayIndex}` : '全程'
+      const curMeta = getCurrencyMeta(it.currency)
+      const baseRaw = it.actual > 0 ? it.actual : it.estimated
+      const cnyVal = getItemActiveCny(it)
+      const payerLabel = it.payer === 'lixq' ? name2 : name1
+      const mode = it.splitMode ?? (it.shared === false ? 'payer_only' : 'aa')
+      const splitLabel =
+        mode === 'aa' ? 'AA均摊' : mode === 'payer_only' ? '付款人自理' : `${name1} ${it.tangwzRatio ?? 50}%`
+      const paidLabel = it.paid ? '已付' : '未付'
+      lines.push(
+        `| ${dayLabel} | ${it.category} | ${it.name} | ${curMeta.symbol}${baseRaw.toFixed(2)} | ¥${cnyVal.toFixed(2)} | ${payerLabel} | ${splitLabel} | ${paidLabel} |`,
+      )
+    }
+  }
+
+  return lines.join('\n')
+}
+
+export function computeDailyBurnSchedule(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays = 3,
+): {
+  tripDays: number
+  dailyAllowanceCny: number
+  sharedTripFixedCny: number
+  rows: DailyBurnRateRow[]
+  peakDay: DailyBurnRateRow | null
+  projectedTotalCny: number
+} {
+  let maxDayInItems = 0
+  for (const it of items) {
+    if (it.dayIndex && it.dayIndex > maxDayInItems) maxDayInItems = it.dayIndex
+  }
+  const days = Math.max(1, Math.min(30, Math.max(Math.floor(tripDays || 1), maxDayInItems)))
+  const safeTarget = roundMoney(Math.max(0, Number(targetBudget) || 0))
+
+  let sharedTripFixedCny = 0
+  for (const it of items) {
+    if (!it.dayIndex || it.dayIndex <= 0) {
+      sharedTripFixedCny += getItemActiveCny(it)
+    }
+  }
+  sharedTripFixedCny = roundMoney(sharedTripFixedCny)
+
+  const remainingForDays = Math.max(0, safeTarget - sharedTripFixedCny)
+  const dailyAllowanceCny = roundMoney(remainingForDays / days)
+
+  const rows: DailyBurnRateRow[] = []
+  let cumulativeCny = sharedTripFixedCny
+  let peakDay: DailyBurnRateRow | null = null
+  let activeDaysCount = 0
+  let activeDaysSum = 0
+
+  for (let d = 1; d <= days; d++) {
+    const dayItems = items.filter((it) => it.dayIndex === d)
+    const estimatedCny = roundMoney(dayItems.reduce((s, it) => s + getItemEstimatedCny(it), 0))
+    const actualCny = roundMoney(dayItems.reduce((s, it) => s + getItemActualCny(it), 0))
+    const activeCny = roundMoney(dayItems.reduce((s, it) => s + getItemActiveCny(it), 0))
+    cumulativeCny = roundMoney(cumulativeCny + activeCny)
+    const varianceCny = roundMoney(dailyAllowanceCny - activeCny)
+    const isOverDailyCap = dailyAllowanceCny > 0 && activeCny > dailyAllowanceCny
+
+    if (activeCny > 0) {
+      activeDaysCount += 1
+      activeDaysSum += activeCny
+    }
+
+    const row: DailyBurnRateRow = {
+      dayIndex: d,
+      label: `Day ${d}`,
+      estimatedCny,
+      actualCny,
+      activeCny,
+      cumulativeCny,
+      dailyAllowanceCny,
+      varianceCny,
+      isOverDailyCap,
+      itemCount: dayItems.length,
+    }
+    rows.push(row)
+    if (!peakDay || row.activeCny > peakDay.activeCny) {
+      if (row.activeCny > 0) peakDay = row
+    }
+  }
+
+  const avgDailyActive = activeDaysCount > 0 ? activeDaysSum / activeDaysCount : 0
+  const projectedTotalCny = roundMoney(sharedTripFixedCny + avgDailyActive * days)
+
+  return {
+    tripDays: days,
+    dailyAllowanceCny,
+    sharedTripFixedCny,
+    rows,
+    peakDay,
+    projectedTotalCny,
+  }
+}
+
+export function summarizePaymentMethods(items: readonly BudgetItem[]): PaymentMethodSummaryItem[] {
+  const map = new Map<BudgetPaymentMethod, { amountCny: number; count: number; refundableCny: number }>()
+  for (const m of BUDGET_PAYMENT_METHODS) {
+    map.set(m.code, { amountCny: 0, count: 0, refundableCny: 0 })
+  }
+  let total = 0
+  for (const it of items) {
+    const method: BudgetPaymentMethod =
+      it.paymentMethod && map.has(it.paymentMethod) ? it.paymentMethod : 'wechat'
+    const cny = getItemActiveCny(it)
+    if (cny <= 0) continue
+    total += cny
+    const bucket = map.get(method)!
+    bucket.amountCny = roundMoney(bucket.amountCny + cny)
+    bucket.count += 1
+    if (it.refundable) {
+      bucket.refundableCny = roundMoney(bucket.refundableCny + cny)
+    }
+  }
+  return BUDGET_PAYMENT_METHODS.map((m) => {
+    const stat = map.get(m.code)!
+    return {
+      method: m.code,
+      label: m.label,
+      amountCny: stat.amountCny,
+      count: stat.count,
+      pct: total > 0 ? Math.round((stat.amountCny / total) * 100) : 0,
+      refundableCny: stat.refundableCny,
+    }
+  }).filter((row) => row.count > 0 || row.amountCny > 0)
+}
+
+export function generateBudgetOptimizationSuggestions(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  peopleCount: number,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): BudgetOptimizationSuggestion[] {
+  const summary = summarizeBudget(items, targetBudget, peopleCount, categoryCaps)
+  const suggestions: BudgetOptimizationSuggestion[] = []
+
+  if (summary.isOverBudget) {
+    const excess = roundMoney(Math.abs(summary.budgetDiff))
+    suggestions.push({
+      category: '总预算',
+      severity: excess > targetBudget * 0.2 ? 'high' : 'medium',
+      excessCny: excess,
+      title: `总支出超出目标预算 ¥${excess.toFixed(2)}`,
+      suggestion: '建议优先核查未支付的大额可选消费，或启用阶梯压缩方案将弹性项下调 15%。',
+    })
+  }
+
+  for (const row of summary.breakdown) {
+    if (!row.isOverCap || row.value <= 0) continue
+    const capVal = row.cap ?? roundMoney(Math.max(targetBudget, summary.activeTotal) * 0.4)
+    const excess = roundMoney(Math.max(0, row.value - capVal))
+    const tipMap: Record<BudgetCategory, string> = {
+      交通: '可对比早鸟高铁/联程机票或市内交通周游券，减少单次打车支出。',
+      住宿: '可考虑核心商圈地铁沿线 2 站内精品民宿，或混合搭配海景房与舒适房。',
+      餐饮: '建议每日安排 1 顿特色正餐搭配当地小吃/市集，兼顾风味与性价比。',
+      门票: '提前预订城市联票或双人套票，部分博物馆/公园可预约免费场次。',
+      购物: '建议为伴手礼设定单人封顶额度，优先选购轻便纪念品。',
+      其他: '建议合并零散杂项支出，预留 5%~8% 机动应急金即可。',
+    }
+    suggestions.push({
+      category: row.category,
+      severity: row.pct >= 50 ? 'high' : 'medium',
+      excessCny: excess,
+      title: `${row.category}占比达 ${row.pct}%${excess > 0 ? `（超警戒线 ¥${excess.toFixed(2)}）` : ''}`,
+      suggestion: tipMap[row.category],
+    })
+  }
+
+  if (suggestions.length === 0 && summary.activeTotal > 0) {
+    suggestions.push({
+      category: '总预算',
+      severity: 'low',
+      excessCny: 0,
+      title: '当前各项支出结构健康均衡',
+      suggestion: `预算使用率 ${summary.budgetUsagePct}%，建议继续保持按日记录实际开销与可退改标记。`,
+    })
+  }
+
+  return suggestions
+}
+
+export function exportBudgetCsvReport(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): string {
+  const [name1, name2] = authorNames
+  const escapeCsv = (val: string | number): string => {
+    const str = String(val ?? '')
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`
+    }
+    return str
+  }
+
+  const headers = [
+    '日程',
+    '分类',
+    '项目名称',
+    '币种',
+    '预估原币',
+    '实际原币',
+    '折算人民币(¥)',
+    '付款人',
+    '支付渠道',
+    '分摊方式',
+    '状态',
+    '可退改',
+    '备注',
+  ]
+  const rows: string[] = [headers.join(',')]
+
+  for (const it of items) {
+    const dayLabel = it.dayIndex && it.dayIndex > 0 ? `Day ${it.dayIndex}` : '全程'
+    const cur = it.currency ?? 'CNY'
+    const cnyVal = getItemActiveCny(it)
+    const payerLabel = it.payer === 'lixq' ? name2 : name1
+    const methodMeta = BUDGET_PAYMENT_METHODS.find((m) => m.code === it.paymentMethod)
+    const methodLabel = methodMeta ? methodMeta.label : '微信支付'
+    const mode = it.splitMode ?? (it.shared === false ? 'payer_only' : 'aa')
+    const splitLabel =
+      mode === 'aa' ? 'AA均摊' : mode === 'payer_only' ? '自理' : `${name1} ${it.tangwzRatio ?? 50}%`
+    const paidLabel = it.paid ? '已付' : '未付'
+    const refundLabel = it.refundable ? '可退' : '不可退'
+
+    rows.push(
+      [
+        dayLabel,
+        it.category,
+        it.name,
+        cur,
+        it.estimated.toFixed(2),
+        it.actual.toFixed(2),
+        cnyVal.toFixed(2),
+        payerLabel,
+        methodLabel,
+        splitLabel,
+        paidLabel,
+        refundLabel,
+        it.note ?? '',
+      ]
+        .map(escapeCsv)
+        .join(','),
+    )
+  }
+
+  return rows.join('\n')
+}
+
+export function computeRemainingSafeSpend(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): RemainingSafeSpendResult {
+  const safeTripDays = Math.max(1, Math.min(30, Math.floor(tripDays || 1)))
+  const safeElapsed = Math.max(0, Math.min(safeTripDays, Math.floor(elapsedDays || 0)))
+  const remainingDays = Math.max(0, safeTripDays - safeElapsed)
+  const target = roundMoney(Math.max(0, targetBudget || 0))
+
+  let activeTotalCny = 0
+  for (const it of items) {
+    activeTotalCny = roundMoney(activeTotalCny + getItemActiveCny(it))
+  }
+
+  const remainingBudgetCny = roundMoney(target - activeTotalCny)
+  const safeDailySpendCny =
+    remainingDays > 0 ? roundMoney(Math.max(0, remainingBudgetCny) / remainingDays) : 0
+
+  let status: 'healthy' | 'caution' | 'over' = 'healthy'
+  let statusLabel = '预算充裕'
+  if (remainingBudgetCny < 0) {
+    status = 'over'
+    statusLabel = '已超预算'
+  } else if (target > 0 && remainingBudgetCny <= target * 0.15) {
+    status = 'caution'
+    statusLabel = '接近上限'
+  }
+
+  return {
+    tripDays: safeTripDays,
+    elapsedDays: safeElapsed,
+    remainingDays,
+    targetBudgetCny: target,
+    activeTotalCny,
+    remainingBudgetCny,
+    safeDailySpendCny,
+    status,
+    statusLabel,
+  }
+}
+
+export function summarizeCurrencyExposure(items: readonly BudgetItem[]): CurrencyExposureItem[] {
+  const map = new Map<BudgetCurrencyCode, { originalTotal: number; cnyTotal: number; count: number }>()
+
+  for (const it of items) {
+    const code: BudgetCurrencyCode = it.currency && it.currency in CURRENCY_MAP ? it.currency : 'CNY'
+    const orig = it.actual > 0 ? it.actual : it.estimated
+    const cny = getItemActiveCny(it)
+    const prev = map.get(code) ?? { originalTotal: 0, cnyTotal: 0, count: 0 }
+    prev.originalTotal = roundMoney(prev.originalTotal + orig)
+    prev.cnyTotal = roundMoney(prev.cnyTotal + cny)
+    prev.count += 1
+    map.set(code, prev)
+  }
+
+  const result: CurrencyExposureItem[] = []
+  for (const meta of BUDGET_CURRENCIES) {
+    const stat = map.get(meta.code)
+    if (!stat || stat.count === 0) continue
+    result.push({
+      currency: meta.code,
+      symbol: meta.symbol,
+      originalTotal: stat.originalTotal,
+      cnyTotal: stat.cnyTotal,
+      count: stat.count,
+    })
+  }
+  return result
+}
+
+export interface SplitSettlementSummary {
+  tangwzPaidCny: number
+  lixqPaidCny: number
+  tangwzShareCny: number
+  lixqShareCny: number
+  netBalanceCny: number
+  debtor: 'tangwz' | 'lixq' | 'settled'
+  transferCny: number
+  summaryText: string
+}
+
+export interface DailyBudgetForecast extends RemainingSafeSpendResult {
+  dailyAllowanceCny: number
+  dailyVarianceCny: number
+}
+
+export interface TravelBudgetV6Summary {
+  totalCny: number
+  estimatedCny: number
+  actualCny: number
+  varianceCny: number
+  dailyForecast: DailyBudgetForecast
+  settlement: SplitSettlementSummary
+  currencyExposure: CurrencyExposureItem[]
+}
+
+export function computeSplitSettlement(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): SplitSettlementSummary {
+  const base = computeBudgetSettlement(items, authorNames)
+  const netBalanceCny = roundMoney(base.tangwzPaid - base.tangwzShare)
+  const debtor: 'tangwz' | 'lixq' | 'settled' =
+    netBalanceCny > 0 ? 'lixq' : netBalanceCny < 0 ? 'tangwz' : 'settled'
+  const transferCny = roundMoney(Math.abs(netBalanceCny))
+  const summaryText =
+    debtor === 'settled'
+      ? '双方已结清，无需转账'
+      : debtor === 'lixq'
+        ? `${authorNames[1]} 需向 ${authorNames[0]} 结算 ¥${transferCny.toFixed(2)}`
+        : `${authorNames[0]} 需向 ${authorNames[1]} 结算 ¥${transferCny.toFixed(2)}`
+  return {
+    tangwzPaidCny: base.tangwzPaid,
+    lixqPaidCny: base.lixqPaid,
+    tangwzShareCny: base.tangwzShare,
+    lixqShareCny: base.lixqShare,
+    netBalanceCny,
+    debtor,
+    transferCny,
+    summaryText,
+  }
+}
+
+export function forecastRemainingDailyBudget(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): DailyBudgetForecast {
+  const safe = computeRemainingSafeSpend(items, targetBudget, tripDays, elapsedDays)
+  const dailyAllowanceCny = roundMoney(safe.targetBudgetCny / safe.tripDays)
+  const dailyVarianceCny = roundMoney(safe.safeDailySpendCny - dailyAllowanceCny)
+  return {
+    ...safe,
+    dailyAllowanceCny,
+    dailyVarianceCny,
+  }
+}
+
+export function buildTravelBudgetV6Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+): TravelBudgetV6Summary {
+  let estimatedCny = 0
+  let actualCny = 0
+  let totalCny = 0
+  for (const it of items) {
+    estimatedCny = roundMoney(estimatedCny + getItemEstimatedCny(it))
+    actualCny = roundMoney(actualCny + getItemActualCny(it))
+    totalCny = roundMoney(totalCny + getItemActiveCny(it))
+  }
+  const varianceCny = roundMoney(actualCny - estimatedCny)
+  const dailyForecast = forecastRemainingDailyBudget(items, targetBudget, tripDays, elapsedDays)
+  const settlement = computeSplitSettlement(items, authorNames)
+  const currencyExposure = summarizeCurrencyExposure(items)
+
+  return {
+    totalCny,
+    estimatedCny,
+    actualCny,
+    varianceCny,
+    dailyForecast,
+    settlement,
+    currencyExposure,
+  }
+}
+
+export type CategoryRiskLevel = 'ok' | 'warning' | 'over'
+
+export interface CategoryVarianceItem {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  varianceCny: number
+  variancePct: number
+  capCny: number | null
+  capUsagePct: number | null
+  riskLevel: CategoryRiskLevel
+}
+
+export interface BudgetHealthResult {
+  score: number
+  grade: 'A' | 'B' | 'C' | 'D'
+  pacingStatus: 'under' | 'on_track' | 'over'
+  usagePct: number
+  progressPct: number
+  headline: string
+}
+
+export interface TravelBudgetV7Summary {
+  v6: TravelBudgetV6Summary
+  categoryVariance: CategoryVarianceItem[]
+  health: BudgetHealthResult
+  alertCount: number
+}
+
+export function analyzeCategoryVariance(
+  items: readonly BudgetItem[],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): CategoryVarianceItem[] {
+  const map = new Map<BudgetCategory, { est: number; act: number; active: number }>()
+  for (const cat of BUDGET_CATEGORIES) {
+    map.set(cat, { est: 0, act: 0, active: 0 })
+  }
+  for (const it of items) {
+    const bucket = map.get(it.category) ?? map.get('其他')!
+    bucket.est = roundMoney(bucket.est + getItemEstimatedCny(it))
+    bucket.act = roundMoney(bucket.act + getItemActualCny(it))
+    bucket.active = roundMoney(bucket.active + getItemActiveCny(it))
+  }
+
+  const rows: CategoryVarianceItem[] = []
+  for (const cat of BUDGET_CATEGORIES) {
+    const stat = map.get(cat)!
+    if (stat.est === 0 && stat.act === 0 && stat.active === 0) continue
+    const varianceCny = stat.act > 0 ? roundMoney(stat.act - stat.est) : 0
+    const variancePct =
+      stat.est > 0 && stat.act > 0 ? Math.round(((stat.act - stat.est) / stat.est) * 100) : 0
+    const rawCap = categoryCaps?.[cat]
+    const capCny = typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0 ? roundMoney(rawCap) : null
+    const capUsagePct = capCny !== null ? Math.round((stat.active / capCny) * 100) : null
+
+    let riskLevel: CategoryRiskLevel = 'ok'
+    if ((capCny !== null && stat.active > capCny) || (stat.est > 0 && stat.act > stat.est * 1.15)) {
+      riskLevel = 'over'
+    } else if ((capUsagePct !== null && capUsagePct >= 80) || varianceCny > 0) {
+      riskLevel = 'warning'
+    }
+
+    rows.push({
+      category: cat,
+      estimatedCny: stat.est,
+      actualCny: stat.act,
+      activeCny: stat.active,
+      varianceCny,
+      variancePct,
+      capCny,
+      capUsagePct,
+      riskLevel,
+    })
+  }
+  return rows
+}
+
+export function computeBudgetHealthScore(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): BudgetHealthResult {
+  const safeTarget = targetBudget > 0 ? roundMoney(targetBudget) : 0
+  const safeDays = Math.max(1, Math.floor(tripDays || 1))
+  const safeElapsed = Math.min(safeDays, Math.max(0, Math.floor(elapsedDays || 0)))
+  const totalActive = roundMoney(items.reduce((sum, it) => sum + getItemActiveCny(it), 0))
+
+  const usagePct = safeTarget > 0 ? Math.round((totalActive / safeTarget) * 100) : 0
+  const progressPct = Math.round((safeElapsed / safeDays) * 100)
+
+  let score = 100
+  if (safeTarget > 0 && totalActive > safeTarget) {
+    const overPct = ((totalActive - safeTarget) / safeTarget) * 100
+    score -= Math.min(50, Math.round(overPct * 1.2))
+  } else if (safeTarget > 0 && safeElapsed > 0 && usagePct > progressPct + 15) {
+    score -= Math.min(25, Math.round((usagePct - progressPct) * 0.6))
+  }
+
+  const varianceRows = analyzeCategoryVariance(items, categoryCaps)
+  const overCats = varianceRows.filter((r) => r.riskLevel === 'over').length
+  const warnCats = varianceRows.filter((r) => r.riskLevel === 'warning').length
+  score -= overCats * 12 + warnCats * 5
+  score = Math.max(0, Math.min(100, score))
+
+  const grade: 'A' | 'B' | 'C' | 'D' =
+    score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : 'D'
+
+  const pacingStatus: 'under' | 'on_track' | 'over' =
+    safeTarget > 0 && totalActive > safeTarget
+      ? 'over'
+      : safeElapsed > 0 && usagePct > progressPct + 15
+        ? 'over'
+        : safeElapsed > 0 && usagePct + 10 < progressPct
+          ? 'under'
+          : 'on_track'
+
+  const headline =
+    pacingStatus === 'over'
+      ? `预算节奏偏快（已用 ${usagePct}%），建议关注超支分类`
+      : pacingStatus === 'under'
+        ? `预算控制宽松（已用 ${usagePct}%），结余充足`
+        : `预算节奏健康（已用 ${usagePct}%）`
+
+  return {
+    score,
+    grade,
+    pacingStatus,
+    usagePct,
+    progressPct,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV7Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV7Summary {
+  const v6 = buildTravelBudgetV6Summary(items, targetBudget, tripDays, elapsedDays, authorNames)
+  const categoryVariance = analyzeCategoryVariance(items, categoryCaps)
+  const health = computeBudgetHealthScore(items, targetBudget, tripDays, elapsedDays, categoryCaps)
+  const alertCount = categoryVariance.filter((r) => r.riskLevel !== 'ok').length
+
+  return {
+    v6,
+    categoryVariance,
+    health,
+    alertCount,
+  }
+}
+
+export interface BudgetRunwayForecast {
+  tripDays: number
+  elapsedDays: number
+  remainingDays: number
+  targetBudgetCny: number
+  actualSpentCny: number
+  unpaidPlannedCny: number
+  burnRatePerDayCny: number
+  projectedTotalCny: number
+  projectedVarianceCny: number
+  projectedStatus: 'under' | 'on_track' | 'over'
+  recommendedDailyCapCny: number
+}
+
+export interface PendingPaymentItem {
+  id: string
+  name: string
+  category: BudgetCategory
+  amountCny: number
+  refundable: boolean
+}
+
+export interface PendingPaymentsSummary {
+  unpaidCount: number
+  unpaidTotalCny: number
+  refundableCount: number
+  refundableTotalCny: number
+  topPending: PendingPaymentItem[]
+}
+
+export interface TravelBudgetV8Summary {
+  v7: TravelBudgetV7Summary
+  runway: BudgetRunwayForecast
+  pending: PendingPaymentsSummary
+}
+
+export function forecastBudgetRunway(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+): BudgetRunwayForecast {
+  const safeDays = Math.max(1, Math.floor(tripDays || 1))
+  const safeElapsed = Math.min(safeDays, Math.max(0, Math.floor(elapsedDays || 0)))
+  const remainingDays = Math.max(0, safeDays - safeElapsed)
+  const safeTarget = targetBudget > 0 ? roundMoney(targetBudget) : 0
+
+  let actualSpentCny = 0
+  let unpaidPlannedCny = 0
+  let totalActiveCny = 0
+
+  for (const it of items) {
+    const active = getItemActiveCny(it)
+    const actual = getItemActualCny(it)
+    totalActiveCny = roundMoney(totalActiveCny + active)
+    if (it.paid || actual > 0) {
+      actualSpentCny = roundMoney(actualSpentCny + (actual > 0 ? actual : active))
+    } else {
+      unpaidPlannedCny = roundMoney(unpaidPlannedCny + active)
+    }
+  }
+
+  const burnRatePerDayCny =
+    safeElapsed > 0 ? roundMoney(actualSpentCny / safeElapsed) : roundMoney(totalActiveCny / safeDays)
+
+  const projectedTotalCny =
+    safeElapsed > 0
+      ? roundMoney(Math.max(totalActiveCny, actualSpentCny + burnRatePerDayCny * remainingDays))
+      : totalActiveCny
+
+  const projectedVarianceCny = roundMoney(projectedTotalCny - safeTarget)
+  const projectedStatus: 'under' | 'on_track' | 'over' =
+    safeTarget > 0 && projectedTotalCny > safeTarget * 1.05
+      ? 'over'
+      : safeTarget > 0 && projectedTotalCny < safeTarget * 0.9
+        ? 'under'
+        : 'on_track'
+
+  const recommendedDailyCapCny =
+    remainingDays > 0 ? roundMoney(Math.max(0, safeTarget - actualSpentCny) / remainingDays) : 0
+
+  return {
+    tripDays: safeDays,
+    elapsedDays: safeElapsed,
+    remainingDays,
+    targetBudgetCny: safeTarget,
+    actualSpentCny,
+    unpaidPlannedCny,
+    burnRatePerDayCny,
+    projectedTotalCny,
+    projectedVarianceCny,
+    projectedStatus,
+    recommendedDailyCapCny,
+  }
+}
+
+export function summarizePendingPayments(items: readonly BudgetItem[]): PendingPaymentsSummary {
+  let unpaidCount = 0
+  let unpaidTotalCny = 0
+  let refundableCount = 0
+  let refundableTotalCny = 0
+  const pendingList: PendingPaymentItem[] = []
+
+  for (const it of items) {
+    const amountCny = getItemActiveCny(it)
+    if (it.refundable) {
+      refundableCount += 1
+      refundableTotalCny = roundMoney(refundableTotalCny + amountCny)
+    }
+    if (!it.paid) {
+      unpaidCount += 1
+      unpaidTotalCny = roundMoney(unpaidTotalCny + amountCny)
+      pendingList.push({
+        id: it.id,
+        name: it.name,
+        category: it.category,
+        amountCny,
+        refundable: Boolean(it.refundable),
+      })
+    }
+  }
+
+  pendingList.sort((a, b) => b.amountCny - a.amountCny)
+
+  return {
+    unpaidCount,
+    unpaidTotalCny,
+    refundableCount,
+    refundableTotalCny,
+    topPending: pendingList.slice(0, 5),
+  }
+}
+
+export function buildTravelBudgetV8Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV8Summary {
+  const v7 = buildTravelBudgetV7Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const runway = forecastBudgetRunway(items, targetBudget, tripDays, elapsedDays)
+  const pending = summarizePendingPayments(items)
+
+  return {
+    v7,
+    runway,
+    pending,
+  }
+}
+
+export interface CategoryVarianceV9Item {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  varianceCny: number
+  variancePct: number
+  capCny: number | null
+  capUsagePct: number | null
+  status: 'under' | 'on_track' | 'over'
+  itemCount: number
+}
+
+export interface BudgetHealthScoreV9 {
+  score: number
+  grade: 'A' | 'B' | 'C' | 'D'
+  label: '健康' | '可控' | '预警' | '超支'
+  reasons: string[]
+}
+
+export interface TravelBudgetV9Summary {
+  v8: TravelBudgetV8Summary
+  categoryVariances: CategoryVarianceV9Item[]
+  health: BudgetHealthScoreV9
+}
+
+export function analyzeCategoryVariances(
+  items: readonly BudgetItem[],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): CategoryVarianceV9Item[] {
+  const map = new Map<
+    BudgetCategory,
+    { estimatedCny: number; actualCny: number; activeCny: number; itemCount: number }
+  >()
+
+  for (const cat of BUDGET_CATEGORIES) {
+    map.set(cat, { estimatedCny: 0, actualCny: 0, activeCny: 0, itemCount: 0 })
+  }
+
+  for (const it of items) {
+    const bucket = map.get(it.category)
+    if (!bucket) continue
+    bucket.estimatedCny = roundMoney(bucket.estimatedCny + getItemEstimatedCny(it))
+    bucket.actualCny = roundMoney(bucket.actualCny + getItemActualCny(it))
+    bucket.activeCny = roundMoney(bucket.activeCny + getItemActiveCny(it))
+    bucket.itemCount += 1
+  }
+
+  const result: CategoryVarianceV9Item[] = []
+  for (const cat of BUDGET_CATEGORIES) {
+    const bucket = map.get(cat)!
+    const rawCap = categoryCaps?.[cat]
+    const capCny = typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0 ? roundMoney(rawCap) : null
+    if (bucket.itemCount === 0 && capCny === null) continue
+
+    const varianceCny = roundMoney(bucket.activeCny - bucket.estimatedCny)
+    const variancePct =
+      bucket.estimatedCny > 0 ? roundMoney((varianceCny / bucket.estimatedCny) * 100) : 0
+    const capUsagePct =
+      capCny !== null && capCny > 0 ? roundMoney((bucket.activeCny / capCny) * 100) : null
+
+    const isOverCap = capCny !== null && bucket.activeCny > capCny
+    const isOverEst = bucket.estimatedCny > 0 && bucket.activeCny > bucket.estimatedCny * 1.1
+    const isUnderEst = bucket.estimatedCny > 0 && bucket.activeCny < bucket.estimatedCny * 0.9
+
+    const status: 'under' | 'on_track' | 'over' =
+      isOverCap || isOverEst ? 'over' : isUnderEst ? 'under' : 'on_track'
+
+    result.push({
+      category: cat,
+      estimatedCny: bucket.estimatedCny,
+      actualCny: bucket.actualCny,
+      activeCny: bucket.activeCny,
+      varianceCny,
+      variancePct,
+      capCny,
+      capUsagePct,
+      status,
+      itemCount: bucket.itemCount,
+    })
+  }
+
+  result.sort((a, b) => {
+    const diff = Math.abs(b.varianceCny) - Math.abs(a.varianceCny)
+    return diff !== 0 ? diff : b.activeCny - a.activeCny
+  })
+
+  return result
+}
+
+export function computeBudgetHealthScoreV9(
+  v8: TravelBudgetV8Summary,
+  categoryVariances: readonly CategoryVarianceV9Item[],
+): BudgetHealthScoreV9 {
+  let score = 100
+  const reasons: string[] = []
+
+  if (v8.runway.projectedStatus === 'over') {
+    score -= 25
+    reasons.push(`预测总支出超出目标预算 ¥${roundMoney(Math.max(0, v8.runway.projectedVarianceCny))}`)
+  } else if (v8.runway.targetBudgetCny > 0 && v8.runway.projectedVarianceCny > 0) {
+    score -= 10
+    reasons.push('预测总支出略高于目标预算')
+  }
+
+  const overCategories = categoryVariances.filter((c) => c.status === 'over')
+  if (overCategories.length > 0) {
+    const penalty = Math.min(30, overCategories.length * 10)
+    score -= penalty
+    reasons.push(`${overCategories.map((c) => c.category).join('、')} 分类出现超支或超预估`)
+  }
+
+  if (
+    v8.runway.targetBudgetCny > 0 &&
+    v8.pending.unpaidTotalCny > v8.runway.targetBudgetCny * 0.5
+  ) {
+    score -= 10
+    reasons.push('待付款项占总预算比例较高')
+  }
+
+  score = Math.max(0, Math.min(100, score))
+
+  const grade: 'A' | 'B' | 'C' | 'D' =
+    score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : 'D'
+  const label: '健康' | '可控' | '预警' | '超支' =
+    grade === 'A' ? '健康' : grade === 'B' ? '可控' : grade === 'C' ? '预警' : '超支'
+
+  if (reasons.length === 0) {
+    reasons.push('各项支出与预算节奏保持良好')
+  }
+
+  return { score, grade, label, reasons }
+}
+
+export function buildTravelBudgetV9Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): TravelBudgetV9Summary {
+  const v8 = buildTravelBudgetV8Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const categoryVariances = analyzeCategoryVariances(items, categoryCaps)
+  const health = computeBudgetHealthScoreV9(v8, categoryVariances)
+
+  return {
+    v8,
+    categoryVariances,
+    health,
+  }
+}
+
+export interface CurrencyBufferV10Item {
+  currency: BudgetCurrencyCode
+  itemCount: number
+  baseCny: number
+  bufferedCny: number
+  bufferDeltaCny: number
+}
+
+export interface CurrencyBufferV10Summary {
+  bufferPct: number
+  baseCny: number
+  bufferedCny: number
+  totalDeltaCny: number
+  currencies: CurrencyBufferV10Item[]
+}
+
+export interface CategoryReallocationV10Item {
+  fromCategory: BudgetCategory
+  toCategory: BudgetCategory
+  amountCny: number
+  reason: string
+}
+
+export interface TravelBudgetV10Summary {
+  v9: TravelBudgetV9Summary
+  fxBuffer: CurrencyBufferV10Summary
+  reallocations: CategoryReallocationV10Item[]
+}
+
+export function simulateCurrencyBufferV10(
+  items: readonly BudgetItem[],
+  bufferPct = 5,
+): CurrencyBufferV10Summary {
+  const safePct = Number.isFinite(bufferPct) && bufferPct >= 0 ? roundMoney(bufferPct) : 5
+  const factor = 1 + safePct / 100
+  const byCurrency = new Map<BudgetCurrencyCode, { itemCount: number; baseCny: number }>()
+
+  let baseCny = 0
+  let bufferedCny = 0
+
+  for (const it of items) {
+    const cur = it.currency ?? 'CNY'
+    const active = getItemActiveCny(it)
+    baseCny = roundMoney(baseCny + active)
+
+    if (cur === 'CNY') {
+      bufferedCny = roundMoney(bufferedCny + active)
+      continue
+    }
+
+    const bucket = byCurrency.get(cur) ?? { itemCount: 0, baseCny: 0 }
+    bucket.itemCount += 1
+    bucket.baseCny = roundMoney(bucket.baseCny + active)
+    byCurrency.set(cur, bucket)
+    bufferedCny = roundMoney(bufferedCny + active * factor)
+  }
+
+  const currencies: CurrencyBufferV10Item[] = []
+  for (const [currency, bucket] of byCurrency.entries()) {
+    const curBuffered = roundMoney(bucket.baseCny * factor)
+    currencies.push({
+      currency,
+      itemCount: bucket.itemCount,
+      baseCny: bucket.baseCny,
+      bufferedCny: curBuffered,
+      bufferDeltaCny: roundMoney(curBuffered - bucket.baseCny),
+    })
+  }
+
+  currencies.sort((a, b) => b.bufferDeltaCny - a.bufferDeltaCny)
+
+  return {
+    bufferPct: safePct,
+    baseCny,
+    bufferedCny,
+    totalDeltaCny: roundMoney(bufferedCny - baseCny),
+    currencies,
+  }
+}
+
+export function suggestCategoryReallocationsV10(
+  categoryVariances: readonly CategoryVarianceV9Item[],
+): CategoryReallocationV10Item[] {
+  const donors = categoryVariances
+    .filter((c) => c.status === 'under' && c.varianceCny < 0)
+    .map((c) => ({ category: c.category, surplus: roundMoney(-c.varianceCny) }))
+    .filter((d) => d.surplus > 0)
+
+  const receivers = categoryVariances
+    .filter((c) => c.status === 'over')
+    .map((c) => {
+      const capGap = c.capCny !== null ? c.activeCny - c.capCny : 0
+      const need = roundMoney(Math.max(capGap, c.varianceCny, 0))
+      return { category: c.category, need }
+    })
+    .filter((r) => r.need > 0)
+
+  const result: CategoryReallocationV10Item[] = []
+  let dIdx = 0
+  let rIdx = 0
+
+  while (dIdx < donors.length && rIdx < receivers.length) {
+    const donor = donors[dIdx]
+    const receiver = receivers[rIdx]
+    const amountCny = roundMoney(Math.min(donor.surplus, receiver.need))
+
+    if (amountCny > 0) {
+      result.push({
+        fromCategory: donor.category,
+        toCategory: receiver.category,
+        amountCny,
+        reason: `${donor.category}结余 ¥${amountCny} 可调拨至${receiver.category}以缓解超支`,
+      })
+      donor.surplus = roundMoney(donor.surplus - amountCny)
+      receiver.need = roundMoney(receiver.need - amountCny)
+    }
+
+    if (donor.surplus <= 0) dIdx += 1
+    if (receiver.need <= 0) rIdx += 1
+  }
+
+  return result
+}
+
+export function buildTravelBudgetV10Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+): TravelBudgetV10Summary {
+  const v9 = buildTravelBudgetV9Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+  )
+  const fxBuffer = simulateCurrencyBufferV10(items, fxBufferPct)
+  const reallocations = suggestCategoryReallocationsV10(v9.categoryVariances)
+
+  return {
+    v9,
+    fxBuffer,
+    reallocations,
+  }
+}

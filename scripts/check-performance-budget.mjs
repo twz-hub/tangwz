@@ -85,10 +85,73 @@ async function run() {
     routeBudgets[name] = { gzipBytes: { js: measured.js, css: measured.css }, limits, files: measured.files }
   }
 
+  const allManifestFiles = new Set()
+  for (const item of Object.values(manifest)) {
+    if (item.file) allManifestFiles.add(item.file)
+    for (const css of item.css ?? []) allManifestFiles.add(css)
+  }
+  let totalJsGzipBytes = 0
+  let totalCssGzipBytes = 0
+  let jsCount = 0
+  let cssCount = 0
+  let otherCount = 0
+  for (const file of allManifestFiles) {
+    if (file.endsWith('.js')) {
+      jsCount += 1
+      totalJsGzipBytes += gzipSync(await readFile(resolve('site-dist', file))).byteLength
+    } else if (file.endsWith('.css')) {
+      cssCount += 1
+      totalCssGzipBytes += gzipSync(await readFile(resolve('site-dist', file))).byteLength
+    } else {
+      otherCount += 1
+    }
+  }
+
+  const limits = { initialJs: 90_000, initialCss: 16_000, nest: 60_000, three: 200_000 }
+  const gzipBytes = { initialJs: initialJsBytes, initialCss, nest: nestBytes, three: threeBytes }
+  const checks = [
+    ...Object.entries(gzipBytes).map(([name, actual]) => {
+      const limit = limits[name]
+      return {
+        name,
+        category: 'bundle',
+        actual,
+        limit,
+        unit: 'bytes',
+        headroomBytes: limit - actual,
+        utilizationPct: Number(((actual / limit) * 100).toFixed(1)),
+        passed: actual <= limit,
+      }
+    }),
+    ...Object.entries(routeBudgets).flatMap(([route, data]) =>
+      (['js', 'css']).map((type) => {
+        const actual = data.gzipBytes[type]
+        const limit = data.limits[type]
+        return {
+          name: `${route}.${type}`,
+          category: 'route',
+          actual,
+          limit,
+          unit: 'bytes',
+          headroomBytes: limit - actual,
+          utilizationPct: Number(((actual / limit) * 100).toFixed(1)),
+          passed: actual <= limit,
+        }
+      }),
+    ),
+  ]
+
   const result = {
     measuredAt: new Date().toISOString(),
-    gzipBytes: { initialJs: initialJsBytes, initialCss, nest: nestBytes, three: threeBytes },
-    limits: { initialJs: 90_000, initialCss: 16_000, nest: 60_000, three: 200_000 },
+    gzipBytes,
+    limits,
+    summary: {
+      totalJsGzipBytes,
+      totalCssGzipBytes,
+      assetCounts: { total: allManifestFiles.size, js: jsCount, css: cssCount, other: otherCount },
+      passed: checks.every((c) => c.passed),
+      checks,
+    },
     initialFiles,
     routes: routeBudgets,
   }
