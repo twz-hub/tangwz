@@ -138,9 +138,13 @@ function assertSelectedGuideSummary(c, action, state = eligiblePanel) {
   assert.equal(c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-readiness')).text, guide.readiness)
   const compact = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-receipt-summary'))
   const condition = guide.canRequest ? '本面板无阻塞项' : `本面板有 ${guide.blockers.length} 项阻塞`
-  assert.equal(compact.text, `请求条件：${condition}；回执关系：${cards.getCatInteractionReceiptRelation(action, c.props.receipt)}`)
+  const relation = cards.getCatInteractionReceiptRelation(action, c.props.receipt)
+  assert.equal(compact.text, `请求条件：${condition}；回执关系：${relation} 请求路径：选卡后可信点击“${cards.CAT_INTERACTION_CARDS.find(item => item.id === action).performLabel}”发起请求；只有当前有效场景新的真实互动 revision 才确认。`)
   assert.match(compact.text, /回执关系：/)
+  assert.match(compact.text, /请求路径：选卡后可信点击/)
+  assert.match(compact.text, /当前有效场景新的真实互动 revision/)
   assert.ok(!compact.text.includes('场景接受') && !compact.text.includes('完成进度'), 'compact summary does not reinterpret panel eligibility as scene acceptance/completion')
+  assert.ok(!Object.keys(compact.props).some(key => key.startsWith('on')), 'request path is read-only explanatory content')
   const ordered = details.children.find(node => node.type === 'ol')
   assert.deepEqual(ordered.children.filter(node => node.type === 'li').map(node => node.text), guide.steps)
   assert.equal(c.all(details).find(node => Object.hasOwn(node.props, 'data-cat-interaction-explanation')).text,
