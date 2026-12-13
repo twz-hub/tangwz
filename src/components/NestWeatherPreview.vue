@@ -33,16 +33,19 @@ const panelConditions = () => ({
     composing.value && '输入法组合中', documentHidden.value && '页面后台',
   ].filter(Boolean).join('、') || '面板不可用',
 })
+const catalogPanel = computed(panelConditions)
 const catalog = computed(() => offlineWeatherPreviewCatalog(
-  props.selected, panelConditions().available, panelConditions().unavailableReason,
+  props.selected, catalogPanel.value.available, catalogPanel.value.unavailableReason,
 ))
 const catalogOverview = computed(() => {
   const value = catalog.value
   const candidates = value?.options.filter(option => option.changed) ?? []
+  const eligible = candidates.filter(option => option.panelEligible).length
   return {
     current: value?.current.label ?? '未知插画模式',
     changed: candidates.length,
-    eligible: candidates.filter(option => option.panelEligible).length,
+    eligible,
+    guidance: eligible ? '可选择其他插画预演' : `${catalogPanel.value.unavailableReason}，暂不可预演`,
   }
 })
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
@@ -151,7 +154,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       仅为目录资格计数，不创建预演、不确认或应用；真实申请仍须可信选择，再由另一次可信点击确认。
     </p>
     <details data-weather-catalog>
-      <summary>选择前查看四种插画对照{{ catalog ? ` · 当前：${catalog.current.label} · ${catalog.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}` : ' · 当前模式无效' }}（展开仅阅读）</summary>
+      <summary>选择前查看四种插画对照 · {{ catalog ? `当前：${catalogOverview.current} · ${catalogOverview.guidance}` : '当前模式无效' }}（展开仅阅读）</summary>
       <template v-if="catalog">
         <p>当前：{{ catalog.current.label }}。{{ catalog.current.description }}</p>
         <details v-for="option in catalog.options" :key="option.mode" :data-weather-catalog-mode="option.mode"

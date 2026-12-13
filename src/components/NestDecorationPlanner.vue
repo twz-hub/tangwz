@@ -133,8 +133,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     </details>
 
     <details class="current-summary" data-decoration-layout-catalog>
-      <summary>安全布局目录（只读）</summary>
-      <p data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }}</p>
+      <summary data-decoration-layout-catalog-summary>{{ layoutCatalogSummary }} · 展开仅查看</summary>
       <p>满足采用条件只表示候选符合清单；查看或计数不创建预演，也不会采用布局。</p>
       <ul aria-label="现有安全布局">
         <li v-for="option in layoutCatalog" :key="option.id" :data-decoration-layout-option="option.id">

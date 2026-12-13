@@ -316,7 +316,7 @@ test('closed catalog summary derives current mode and preview eligibility withou
     const summary = catalog.children.find(child => child.type === 'summary')
     const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
     assertCatalogOverview(component, selected, eligible, reason)
-    assert.equal(component.text(summary), `选择前查看四种插画对照 · 当前：${model.current.label} · ${model.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : '面板暂不可预演'}（展开仅阅读）`)
+    assert.equal(component.text(summary), `选择前查看四种插画对照 · 当前：${model.current.label} · ${model.options.some(option => option.changed && option.panelEligible) ? '可选择其他插画预演' : `${reason}，暂不可预演`}（展开仅阅读）`)
     assert.ok(disclosedText(catalog).includes(component.text(summary)), 'context is readable while the catalog is closed')
     assert.equal(catalog.props.open, undefined)
     assert.equal(catalog.props.onToggle, undefined)
@@ -357,6 +357,29 @@ test('closed catalog summary derives current mode and preview eligibility withou
   component.update({ visible: true })
   await flush()
   assertSummary('snow', true)
+})
+
+test('closed catalog lists concurrent blockers and clears each reason without reviving the old preview', async t => {
+  const component = panel(t, { selected: 'rain' })
+  const summary = () => disclosedText(component.find('data-weather-catalog'))
+  component.preview('snow')
+  await flush()
+  assert.ok(component.find('data-weather-comparison'))
+  component.update({ disabled: true })
+  await flush()
+  component.hide()
+  await flush()
+  assert.match(summary(), /面板禁用、页面后台，暂不可预演/)
+  component.update({ disabled: false })
+  await flush()
+  assert.match(summary(), /页面后台，暂不可预演/)
+  assert.doesNotMatch(summary(), /面板禁用/)
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  assert.match(summary(), /可选择其他插画预演/)
+  assert.doesNotMatch(summary(), /页面后台|面板禁用/)
+  assertCatalogOverview(component, 'rain', true)
 })
 
 test('catalog summary fails closed for invalid parents and ignores a pending proposal until the parent changes', async t => {

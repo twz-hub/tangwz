@@ -11,6 +11,12 @@ const experiencedConditionCount = computed(() => summary.value.conditions.filter
 const milestones = computed(() => catGrowthMilestones(props.state))
 const experiencedStageCount = computed(() => milestones.value.filter(item => item.unlocked).length)
 const nextStage = computed(() => catGrowthNextStageGuide(props.state))
+const nextStageSummary = computed(() => {
+  const { stage, missingConditions } = nextStage.value
+  if (!stage) return '本次阶段已全部体验'
+  const remaining = missingConditions.map(condition => condition.label).join('、')
+  return `下一阶段：${stage.title} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 还可体验：${remaining}${props.active ? '' : '（恢复场景后可继续）'}`
+})
 const current = computed(() => [...milestones.value].reverse().find(item => item.unlocked)?.title ?? '慢慢认识')
 </script>
 
@@ -38,7 +44,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
       </details>
     </section>
     <details class="play-details" data-cat-growth-next>
-      <summary>{{ nextStage.stage ? `下一阶段：${nextStage.stage.title} · 已满足 ${nextStage.stage.satisfiedConditions.length}/${nextStage.stage.conditions.length} 项条件${active ? '' : '（恢复场景后可继续）'}` : '本次阶段已全部体验' }}</summary>
+      <summary>{{ nextStageSummary }}</summary>
       <template v-if="nextStage.stage">
         <p>已满足 {{ nextStage.stage.satisfiedConditions.length }} 项：{{ nextStage.stage.satisfiedConditions.map(condition => condition.label).join('、') || '暂无' }}；还余 {{ nextStage.missingConditions.length }} 项。</p>
         <p>按去重后的体验条件计算；玩耍任选一种，不要求赢游戏；三选一只计一项，不逐项必做，体验顺序不限。这里只提供指引，不会记录完成，也无需重复已满足的条件。</p>

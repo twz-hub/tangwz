@@ -449,12 +449,13 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
     const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
-    const catalogSummary = allNodes().find(value => value.props['data-decoration-layout-catalog-summary'] !== undefined)
-    assert.ok(catalogSummary)
+    const catalogSummary = catalogNode().children[0]
+    assert.deepEqual(allNodes().filter(value => 'data-decoration-layout-catalog-summary' in value.props), [catalogSummary])
+    assert.equal(nodeText(catalogNode()).match(/采用条件满足 \d+\/\d+ 个候选/g)?.length, 1, 'no duplicate count after expansion')
     const alternatives = expected.filter(option => !option.current)
     const eligible = alternatives.filter(option => option.commitId !== null).length
     assert.equal(catalogSummary.text,
-      `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认）`)
+      `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认） · 展开仅查看`)
     assert.equal(catalogSummary.props.onClick, undefined, 'the count is read-only')
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
     catalogRows().forEach((row, index) => {

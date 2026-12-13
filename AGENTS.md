@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第四十一块 Nest（2026-12-13，本地工程验收通过）
+
+折叠标题直接读取对应面板的状态。成长只列 `catGrowthNextStageGuide` 返回的 `missingConditions`，避免提示访客重复已体验的项目。天气目录的资格计数和禁用原因共用同一份面板条件，实际确认仍要在点击时重新检查。布局概览只在目录的原生 `summary` 显示一次，展开目录不触发预演。验证记录见 `TODO.md`，交付核验见外部 STATUS。
+
 ## 第四十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 
 互动目录收起时的可请求数直接复用 `getCatInteractionRequestGuide(...).canRequest`，固定场景回执独立显示且不证明本次请求完成；节日目录从 `roomFestivalCatalogComparison` 取当前之外的主题标签，目录仍只读；成就可见列表计数带分类名并保持与真实筛选列表一致。三线及相邻回归132/132，最终文档树完整 `npm run check` 退出0（Node1112/1112、Worker/Functions/Vue类型、构建、92项资源/49文件、12条路由及首包预算通过），最终预算JSON为 `2026-12-13T06:33:06.747Z`，Nest闭包gzip JS/CSS为324,956/19,786 B（限额375,000/20,000 B）。本块协调者直接实现、未启动代理；Ego不可用，浏览器/设备待验，未部署或操作生产。

@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十一块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [x] 成长十八期在下一阶段标题显示尚未体验的条件名称。覆盖 32 种访问快照、损坏输入、场景暂停和全部完成状态。
+- [x] 天气十六期在插画目录标题显示预演受限的具体原因。新增禁用与后台同时生效、逐项解除且不恢复旧预演的回归。
+- [x] 装饰十六期将安全布局概览移到原生目录标题，验证展开后计数只出现一次，查看不触发预演或采用。
+- [x] 组件回归 100/100，含相邻集成回归 162/162，失败、取消和跳过均为 0。日志在 `output/nest-fortyfirst-performance/` 下的 `focused-initial.log` 与 `focused-final.log`。
+- [x] 完整 `npm run check` 退出码 0。Node 1113/1113，失败、取消和跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。首包和 12 条路由均符合既有预算。Nest 静态依赖闭包 gzip JS/CSS 为 324,976/19,785 B，上限为 375,000/20,000 B。详见同目录 `check-final.log` 和 `summary-final.json`。
+- 相邻日记测试出现 3 条 Vue `date` 属性类型警告，构建出现 2 条本机 `%VITE_API_BASE%` 未设置提示。本块未使用子代理。Ego 不可用，浏览器、六机位视觉和真机待验。未部署或操作生产环境。
+
 ### 第四十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 互动十八期：原生收起目录标题直接显示 `getCatInteractionRequestGuide(...).canRequest` 派生的可请求种类数；固定场景回执单独列示，仍明确不代表本次请求完成。IME/停用状态由相同资格模型动态反映，可信请求与 session/generation/revision 守卫不变。
 - [x] 节日十六期：折叠目录标题同时显示父级当前主题及当前之外的两项现有候选；来源为既有 `roomFestivalCatalogComparison`，不选择、预览或应用主题，不按日历推荐。
