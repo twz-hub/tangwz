@@ -4,8 +4,12 @@ export async function resolveMetadata(path: string, apiOrigin: string, request: 
   path = normalizedPath(path)
   const article = /^\/blog\/([^/]+)$/.exec(path)
   if (!article) return pageMetadata(path)
-  let slug: string
-  try { slug = encodeURIComponent(decodeURIComponent(article[1]!)) } catch { return errorMetadata(path, 404) }
+  let decodedSlug: string
+  try { decodedSlug = decodeURIComponent(article[1]!) } catch { return errorMetadata(path, 404) }
+  // Dot-only path segments are navigation instructions to URL parsers, not valid
+  // article identifiers. Reject them before a fetch can target a different path.
+  if (decodedSlug === '.' || decodedSlug === '..') return errorMetadata(path, 404)
+  const slug = encodeURIComponent(decodedSlug)
   try {
     const result = await request(`${apiOrigin}/api/posts/${slug}`, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(5000) })
     if (result.status === 404) return errorMetadata(path, 404)

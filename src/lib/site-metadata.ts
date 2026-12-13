@@ -58,6 +58,8 @@ export function canonicalUrl(path: string): string {
   }
   try {
     // A fragment delimiter prevents URL parsing from trimming terminal pathname spaces.
+    // Preserve existing path normalization; metadata resolution separately rejects
+    // encoded dot-only article segments before requesting or publishing them.
     const url = new URL(path + '#', SITE_ORIGIN)
     if (url.origin !== SITE_ORIGIN || url.username || url.password) return `${SITE_ORIGIN}/`
     return `${SITE_ORIGIN}${url.pathname}`

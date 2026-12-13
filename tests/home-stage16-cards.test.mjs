@@ -42,7 +42,7 @@ async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   return renderToString(app)
 }
 
-test('slug fallback labels are sanitized without changing the exact article destination', async () => {
+test('slug fallback labels are sanitized while encoded link destinations stay intact', async () => {
   const html = await renderCards([
     { slug: 'report‮fdp', title: '', summary: '', author: 'lixq', created_at: 1 },
     { slug: '⁠', title: '', summary: '', author: 'tangwz', created_at: 1 },

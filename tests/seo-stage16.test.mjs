@@ -93,6 +93,20 @@ test('canonical URLs preserve trailing article-path spaces instead of naming a d
   assert.equal(canonicalUrl('/blog/chapter ?ref=share#part'), `${SITE_ORIGIN}/blog/chapter%20`)
 })
 
+test('encoded dot-segment articles fail closed without a mismatched origin or metadata fetch', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const slug of ['%2e', '%2E%2E', '.', '..']) {
+    const calls = []
+    const meta = await resolveMetadata(`/blog/${slug}`, 'https://api.test', async url => {
+      calls.push(url)
+      return Response.json({ post: { status: 'published', title: 'Dot segment', summary: 'Summary' } })
+    })
+    assert.deepEqual(calls, [], slug)
+    assert.equal(meta.status, 404, slug)
+    assert.equal(metadataFields(meta).robots, 'noindex, nofollow', slug)
+  }
+})
+
 test('metadata resolution ignores query and fragment before fetching the canonical article slug', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   for (const path of ['/blog/%E9%9B%AA?ref=feed#part', '/blog/%E9%9B%AA/#part', '/blog/%E9%9B%AA/']) {

@@ -573,10 +573,14 @@ const selectedCollectionInfo = computed(() => {
 })
 
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
+function foldSearchText(value: string): string {
+  // Unicode lowercase is context-sensitive: Greek final sigma should match sigma anywhere.
+  return value.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
+}
 const filteredPosts = computed(() => {
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
-  const keyword = search.value.trim().normalize('NFKC').toLowerCase()
+  const keyword = foldSearchText(search.value.trim())
   // Do not let malformed UTF-16 queries match malformed summary text.
   if (/[\ud800-\udfff]/u.test(keyword)) return []
   const tag = activeTag.value
@@ -587,11 +591,11 @@ const filteredPosts = computed(() => {
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
-    const author = authorName(post.author).normalize('NFKC').toLowerCase()
+    const author = foldSearchText(authorName(post.author))
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
       const tags = post.tags.split(',').map((item) => item.trim())
-      entry = { tags, fields: [post.title, post.summary, ...tags].map(field => field.normalize('NFKC').toLowerCase()).concat(author), author }
+      entry = { tags, fields: [post.title, post.summary, ...tags].map(foldSearchText).concat(author), author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
