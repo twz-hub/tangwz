@@ -70,6 +70,19 @@ test('empty anchors never enable Go or displace valid adjacent headings', () => 
   assert.deepEqual(emitted, [['navigate', 'details']])
 })
 
+test('anchor uniqueness filtering scales linearly and excludes every ambiguous destination', () => {
+  let reads = 0
+  const headings = Array.from({ length: 300 }, (_, i) => ({
+    get id() { reads++; return `part-${i}` }, title: `章节 ${i}`, level: 2,
+  }))
+  headings.push({ id: 'part-1', title: '歧义标题', level: 2 })
+  const { setup } = createNavigator(headings)
+  assert.equal(setup.targets.value.length, 299)
+  assert.equal(setup.targets.value.some(item => item.id === 'part-1'), false)
+  assert.ok(reads < headings.length * 12, `expected bounded linear reads, got ${reads}`)
+  assert.equal(setup.nextHeading.value.id, 'part-0')
+})
+
 test('heading navigator is lazy, accessible, and delegates hash navigation to the article', () => {
   assert.match(viewSource, /await import\('\@\/lib\/blog-editing-tools'\)\)\[tool\]/)
   assert.match(readFileSync(new URL('../src/lib/blog-editing-tools.ts', import.meta.url), 'utf8'), /export \{ default as sectionNav \} from '\@\/components\/BlogStage16SectionNavigation\.vue'/)

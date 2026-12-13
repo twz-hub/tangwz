@@ -599,7 +599,9 @@ function selectSearchSuggestion(suggestion: { kind: 'tag' | 'collection'; value:
   clearArchiveFilter()
   activeTag.value = suggestion.kind === 'tag' ? suggestion.value : ''
   selectedCollection.value = suggestion.kind === 'collection' ? suggestion.value : ''
-  finishMobileFilterSelection()
+  if (mobileLayout.value) { finishMobileFilterSelection(); return }
+  // The selected suggestion disappears with the empty state; retain keyboard focus.
+  void nextTick(() => { if (!disposed) searchInput.value?.focus() })
 }
 
 function returnToCollectionIndex(): void {

@@ -53,7 +53,7 @@ export function pageMetadata(path: string): PageMetadata {
 }
 
 export function canonicalUrl(path: string): string {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(path)) {
     return `${SITE_ORIGIN}/`
   }
   try {

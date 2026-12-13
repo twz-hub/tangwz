@@ -52,6 +52,13 @@ test('article metadata preserves supplementary Unicode while normalizing keyword
   assert.doesNotMatch(`${article.articleTitle}${article.description}${article.keywords.join('')}`, /[\ud800-\udfff]/u)
 })
 
+test('canonical URLs reject malformed Unicode instead of advertising replacement-character article paths', () => {
+  for (const path of ['/blog/\ud800', '/blog/bad\udfff#section']) {
+    assert.equal(canonicalUrl(path), `${SITE_ORIGIN}/`)
+  }
+  assert.equal(canonicalUrl('/blog/猫🐈'), `${SITE_ORIGIN}/blog/%E7%8C%AB%F0%9F%90%88`)
+})
+
 test('SEO copy improvements preserve private and error route indexing and canonical behavior', () => {
   for (const path of ['/admin', '/admin/love', '/todos', '/trips', '/memories', '/unknown']) {
     const meta = pageMetadata(path)

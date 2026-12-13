@@ -163,6 +163,19 @@ test('malformed surrogate units are removed without damaging supplementary title
   assert.doesNotMatch(link, /[\ud800-\udfff]/u)
 })
 
+test('C1-only card text falls back while next-line controls preserve readable word boundaries', async () => {
+  const html = await renderCards([
+    { slug: 'control-title', title: '\u009b', summary: '\u009f', author: 'lixq', created_at: 1 },
+    { slug: 'next-line', title: '第一\u0085第二', summary: '音乐\u0085🎼\u009b', author: 'tangwz', created_at: 2 },
+  ])
+  const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(links[0], /aria-label="control-title"/)
+  assert.doesNotMatch(links[0], /article-summary|home-summary-/)
+  assert.match(links[1], /aria-label="第一 第二"/)
+  assert.match(links[1], /class="article-summary">音乐 🎼<\/p>/)
+  assert.doesNotMatch(html, /[\u0080-\u009f]/u)
+})
+
 test('bidi formatting controls are removed from visible and accessible card text', async () => {
   const html = await renderCards([{
     slug: 'direction', title: 'PayPa\u202eexe', summary: 'safe\u2066 hidden\u2069 text', author: 'tangwz', created_at: 1,

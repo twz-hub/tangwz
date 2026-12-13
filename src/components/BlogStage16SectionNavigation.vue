@@ -13,7 +13,11 @@ const helpId = useId()
 // Choosing an option never moves the reader; only the explicit action navigates.
 const selectedHeadingId = ref('')
 // Empty IDs are reserved for the native chooser placeholder.
-const targets = computed(() => props.headings.filter(({ id }) => id.trim() && props.headings.filter((heading) => heading.id === id).length === 1))
+const targets = computed(() => {
+  const counts = new Map<string, number>()
+  for (const { id } of props.headings) counts.set(id, (counts.get(id) ?? 0) + 1)
+  return props.headings.filter(({ id }) => id.trim() && counts.get(id) === 1)
+})
 const selectedHeading = computed(() => targets.value.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
 // In-place edits can change the chosen destination's title or hierarchy.

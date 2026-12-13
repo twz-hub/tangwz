@@ -184,6 +184,49 @@ for (const kind of ['collection', 'tag']) {
   })
 }
 
+test('desktop suggestion selection restores search focus after the suggestion disappears', async () => {
+  for (const kind of ['tag', 'collection']) {
+    const h = harness([row('trip', 'lixq', 'Road,系列:Road')])
+    try {
+      const s = h.state
+      let focused = 0
+      s.searchInput.value = { focus() { focused++; assert.equal(s.searchSuggestions.value.length, 0) } }
+      s.search.value = ' road '
+      s.activeTag.value = 'Missing'
+      await vue.nextTick()
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      assert.ok(suggestion)
+      s.selectSearchSuggestion(suggestion)
+      await vue.nextTick()
+      assert.equal(focused, 1, `${kind} selection must not leave focus on a removed button`)
+      assert.equal(s.search.value, ' road ')
+      assert.equal(s.filteredPosts.value[0].slug, 'trip')
+      assert.equal(s.searchHistory.value.length, 0)
+    } finally { h.close() }
+  }
+})
+
+test('queued suggestion focus does not leave the mobile filter toggle or outlive the search view', async () => {
+  for (const mobile of [false, true]) {
+    const h = harness([row('trip', 'lixq', 'Road')])
+    let inputFocus = 0, toggleFocus = 0
+    const s = h.state
+    s.searchInput.value = { focus() { inputFocus++ } }
+    s.filterToggle.value = { focus() { toggleFocus++ }, closest: () => null }
+    s.mobileLayout.value = mobile
+    s.filtersOpen.value = mobile
+    s.search.value = 'road'
+    s.activeTag.value = 'Missing'
+    await vue.nextTick()
+    s.selectSearchSuggestion(s.searchSuggestions.value[0])
+    h.close()
+    await vue.nextTick()
+    assert.equal(inputFocus, 0)
+    assert.equal(toggleFocus, mobile ? 1 : 0)
+    if (mobile) assert.equal(s.filtersOpen.value, false)
+  }
+})
+
 test('reselecting the current suggestion clears a conflicting archive year', async () => {
   const h = harness([row('trip', 'lixq', 'Road')])
   try {
