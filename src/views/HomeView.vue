@@ -192,7 +192,7 @@ function articleAuthor(author: string): string {
 }
 
 function publicArticleText(value: unknown, fallback = ''): string {
-  return (typeof value === 'string' ? value.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim() : '') || fallback
+  return (typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim() : '') || fallback
 }
 
 function articleDate(timestamp: number): string {

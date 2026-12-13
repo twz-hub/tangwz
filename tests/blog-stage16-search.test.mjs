@@ -84,6 +84,21 @@ test('loaded article search and suggestions treat canonically equivalent Unicode
   } finally { h.close() }
 })
 
+test('suggestions match complete supplementary characters but reject unpaired query surrogates', () => {
+  const tags = [{ name: '😀 notes', count: 2 }, { name: '𐐀 notes', count: 1 }]
+  const collections = tags.map(({ name, count }, index) => ({
+    key: `series-${index}`, name, tag: `系列:${name}`, kindLabel: '系列', count,
+  }))
+  for (const [query, expected] of [['😀', '😀 notes'], ['𐐨', '𐐀 notes']]) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections).map(item => [item.kind, item.value]), [
+      ['tag', expected], ['collection', `系列:${expected}`],
+    ])
+  }
+  for (const query of ['\ud83d', '\ude00', '\ude00 notes', '\ud801', '\udc28', '\udc00 notes', '😀\ud83d', '\ude00\ud83d']) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections), [], `Incomplete query ${JSON.stringify(query)}`)
+  }
+})
+
 test('search matches loaded article author names and highlights author text without requesting more summaries', async () => {
   const h = harness([row('first', 'tangwz'), row('second', 'lixq')])
   try {

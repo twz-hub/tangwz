@@ -14,7 +14,8 @@ export function suggestLoadedBlogFilters(
   limit = 5,
 ): BlogSearchSuggestion[] {
   const needle = query.trim().normalize('NFKC').toLowerCase()
-  if (!needle || hasResults || !Number.isSafeInteger(limit) || limit < 1) return []
+  // Unicode mode treats valid surrogate pairs as one code point, outside this range.
+  if (!needle || hasResults || !Number.isSafeInteger(limit) || limit < 1 || /[\ud800-\udfff]/u.test(needle)) return []
   const buckets = new Map<string, { suggestion: BlogSearchSuggestion; score: number; order: number }[]>()
   const seen = new Set<string>()
   let order = 0

@@ -162,6 +162,13 @@ test('bidi formatting controls are removed from visible and accessible card text
   assert.doesNotMatch(link, /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
 })
 
+test('control-only card fields fall back to a visible title without dangling descriptions', async () => {
+  const html = await renderCards([{ slug: 'legacy-control', title: '\u0001\u007f', summary: '\u0000\u001b', author: 'lixq', created_at: 1 }])
+  assert.match(html, /aria-label="legacy-control"/)
+  assert.match(html, /<h3>legacy-control<\/h3>/)
+  assert.doesNotMatch(html, /home-summary-|article-summary|[\u0000-\u0008\u000e-\u001f\u007f]/u)
+})
+
 test('two card lists for the same profile do not share description IDs', async () => {
   const html = await renderCards([{ slug: 'one', title: '同一篇', summary: '摘要', author: 'lixq', created_at: 1797120000000 }], 'lixq', 2)
   const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])

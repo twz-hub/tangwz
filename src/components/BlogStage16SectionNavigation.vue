@@ -15,8 +15,8 @@ const selectedHeadingId = ref('')
 const selectedHeading = computed(() => props.headings.find(({ id }) => id === selectedHeadingId.value))
 watch([() => props.headings, () => props.activeHeadingId], () => { selectedHeadingId.value = '' }, { flush: 'sync' })
 // In-place edits can change the chosen destination's title or hierarchy.
-watch([selectedHeadingId, () => selectedHeading.value?.title, () => selectedHeading.value?.level], ([id, title], [previousId]) => {
-  if (title === undefined || id === previousId) selectedHeadingId.value = ''
+watch([selectedHeadingId, selectedHeading, () => selectedHeading.value?.title, () => selectedHeading.value?.level], ([id, heading], [previousId]) => {
+  if (!heading || id === previousId) selectedHeadingId.value = ''
 }, { flush: 'sync' })
 function goToSelectedHeading(): void {
   const heading = selectedHeading.value

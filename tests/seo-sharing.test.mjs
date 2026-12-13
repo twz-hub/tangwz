@@ -184,6 +184,18 @@ test('public sharing text removes invisible bidirectional overrides from every s
   assert.doesNotMatch(JSON.stringify(jsonLd(head)), /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
 })
 
+test('C1 controls cannot leak into public sharing text or merge words across NEL', t => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/c1', { title: 'First\u0085Second', summary: 'One\u009bTwo', author: 'A\u0080B', tags: ['tag\u0085one', 'tag one'] })
+  assert.equal(meta.articleTitle, 'First Second')
+  assert.equal(meta.description, 'One Two')
+  assert.equal(meta.author, 'A B')
+  assert.deepEqual(meta.keywords, ['tag one'])
+  applyMetadata(meta)
+  assert.equal(jsonLd(head).headline, 'First Second')
+  assert.doesNotMatch(JSON.stringify(jsonLd(head)), /[\u0080-\u009f]/u)
+})
+
 test('article metadata truncation never leaves half of a supplementary Unicode character', (t) => {
   const head = useFakeDocument(t)
   const post = {

@@ -191,6 +191,20 @@ test('changing the selected heading level invalidates the old destination descri
   assert.deepEqual(h.emitted, ['重复标题-2'])
 })
 
+test('replacing a chosen heading object invalidates intent even when its displayed identity is reused', async t => {
+  const h = harness(t)
+  await h.select('end')
+  h.props.headings.splice(3, 1, { ...h.props.headings[3] })
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('end')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end'])
+})
+
 test('unrelated in-place heading edits preserve a valid pending choice without navigating', async t => {
   const h = harness(t)
   await h.select('end')
