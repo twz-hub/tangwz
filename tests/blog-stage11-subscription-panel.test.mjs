@@ -1010,6 +1010,42 @@ test('keyboard retries preserve focus on a mounted manual fallback when the retr
   }
 })
 
+for (const operation of ['address', 'opml', 'export']) {
+  test(`primary ${operation} action rescues a focused retry removed by pointer activation without moving other focus`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, blobThrows: operation === 'export' }
+    if (operation !== 'export') options.clipboard = { promise: Promise.reject(new Error('denied')) }
+    const h = mount(t, options)
+    if (operation === 'opml') await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const action = operation === 'address' ? '复制订阅地址' : operation === 'opml' ? '复制 OPML 文本' : '导出所选订阅 OPML'
+    const retryLabel = operation === 'address' ? '重试复制地址' : operation === 'opml' ? '重试复制 OPML 文本' : '重试导出 OPML'
+    await h.fire(h.button(action))
+    const retry = h.button(retryLabel)
+    retry.focus()
+    delete options.clipboard
+    options.blobThrows = false
+    const fallback = operation === 'opml' ? h.all('textarea')[0] : h.all('input')[0]
+    // Safari-style pointer activation does not move focus onto the primary button.
+    const completion = h.invoke(h.button(action))
+    assert.ok(h.focused === fallback, 'rescue focus before clearing the failure removes its owner')
+    await completion
+    await h.settle()
+    assert.equal(h.all('button').includes(retry), false)
+    assert.equal(h.focused, fallback)
+    assert.ok(fallback.parent, 'focus stays on a mounted manual fallback')
+    assert.equal(h.calls.save.length, 0)
+    assert.equal(h.calls.copies.length, operation === 'export' ? 0 : 2)
+    assert.equal(h.calls.downloads.length, operation === 'export' ? 1 : 0)
+
+    // A primary pointer action must remain neutral when another field owns focus.
+    if (operation !== 'opml') await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const otherField = operation === 'opml' ? h.all('input')[0] : h.all('textarea')[0]
+    otherField.focus()
+    await h.fire(h.button(action))
+    assert.equal(h.focused, otherField)
+  })
+}
+
 test('retry focus moves before a pending clipboard write and late completion does not steal it back', async t => {
   panelClipboardBusy = false
   const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }

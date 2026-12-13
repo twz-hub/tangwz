@@ -29,6 +29,14 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('series fallback labels clean slug formatting without rewriting article destinations', () => {
+  const [group] = deriveBlogSeries(current('report‮fdp', '', '系列:Notes', 2), [
+    summary('­', '', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(item => item.title)), ['reportfdp', '未命名文章'])
+  assert.deepEqual(plain(group.posts.map(item => item.to.params.slug)), ['report‮fdp', '­'])
+})
+
 test('zero-width-space series titles retain readable words or fall back to their slugs', () => {
   const [group] = deriveBlogSeries(current('current', '​', '系列:Notes', 2), [
     summary('earlier', 'First​Second', '系列:Notes', 1),

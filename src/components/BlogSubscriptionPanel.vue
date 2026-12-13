@@ -32,6 +32,8 @@ const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
 const opmlToggle = shallowRef<HTMLButtonElement | null>(null)
 const opmlRegion = shallowRef<HTMLDivElement | null>(null)
 const opmlRetry = shallowRef<HTMLButtonElement | null>(null)
+const addressRetry = shallowRef<HTMLButtonElement | null>(null)
+const exportRetry = shallowRef<HTMLButtonElement | null>(null)
 const feed = computed(() => visible.value ? createBlogSubscription(pageUrl.value, format.value) : null)
 const opmlPreview = computed(() => {
   if (!visible.value || !opmlOpen.value || !feed.value) return ''
@@ -153,13 +155,13 @@ function saveChoice(): void {
   }
 }
 
-function focusRetryFallback(event: Event | undefined, retry: boolean, field: HTMLElement | null): void {
-  // Move focus before clearing the failure flag removes the focused retry button.
-  // A pointer action that does not own focus must not disturb manual selection.
-  if (retry && event?.currentTarget === document.activeElement) field?.focus({ preventScroll: true })
+function focusRetryFallback(retry: HTMLButtonElement | null, field: HTMLElement | null): void {
+  // Either copy/export entry point clears its retry. Pointer activation need not
+  // focus the clicked button, so rescue the removed owner, not the event target.
+  if (retry && retry === document.activeElement) field?.focus({ preventScroll: true })
 }
 
-async function copyAddress(event?: Event, retry = false): Promise<void> {
+async function copyAddress(): Promise<void> {
   const epoch = generation
   const selected = feed.value
   if (!current(epoch) || !selected || copying.value) return
@@ -169,7 +171,7 @@ async function copyAddress(event?: Event, retry = false): Promise<void> {
     notice.value = '上一次复制仍在处理中，请稍后重试或手动复制上方地址。'
     return
   }
-  focusRetryFallback(event, retry, addressField.value)
+  focusRetryFallback(addressRetry.value, addressField.value)
   copying.value = true
   copyFailed.value = false
   notice.value = '正在复制地址…'
@@ -215,7 +217,7 @@ function selectOpml(event: Event): void {
   field.select()
 }
 
-async function copyOpml(event?: Event, retry = false): Promise<void> {
+async function copyOpml(): Promise<void> {
   const epoch = generation
   const xml = opmlPreview.value
   if (!current(epoch) || !xml || copyingOpml.value) return
@@ -223,7 +225,7 @@ async function copyOpml(event?: Event, retry = false): Promise<void> {
     notice.value = '上一次复制仍在处理中，请稍后重试。也可展开 OPML 文本后手动复制。'
     return
   }
-  focusRetryFallback(event, retry, opmlField.value)
+  focusRetryFallback(opmlRetry.value, opmlField.value)
   copyingOpml.value = true
   copyOpmlFailed.value = false
   notice.value = '正在复制 OPML 文本…'
@@ -241,10 +243,10 @@ async function copyOpml(event?: Event, retry = false): Promise<void> {
   }
 }
 
-async function exportOpml(event?: Event, retry = false): Promise<void> {
+async function exportOpml(): Promise<void> {
   const epoch = generation
   if (!current(epoch) || !feed.value || exporting.value) return
-  focusRetryFallback(event, retry, addressField.value)
+  focusRetryFallback(exportRetry.value, addressField.value)
   exporting.value = true
   exportFailed.value = false
   exportNotice.value = ''
@@ -327,9 +329,9 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
     <p v-if="exportRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
-      <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress($event, true)">重试复制地址</button>
-      <button v-if="canRetryOpmlCopy" ref="opmlRetry" type="button" :disabled="copying || copyingOpml" @click="copyOpml($event, true)">重试复制 OPML 文本</button>
-      <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml($event, true)">重试导出 OPML</button>
+      <button v-if="copyFailed" ref="addressRetry" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
+      <button v-if="canRetryOpmlCopy" ref="opmlRetry" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
+      <button v-if="exportFailed" ref="exportRetry" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
     </div>
   </section>
 </template>

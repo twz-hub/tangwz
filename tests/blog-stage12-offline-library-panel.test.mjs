@@ -173,6 +173,23 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
   } finally { h.stop() }
 })
 
+test('queued cancellation cannot restore toggle focus after a newer clear confirmation opens', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const toggle = h.button('清空本机阅读库')
+    h.storageCalls.length = 0
+    const pending = h.click('取消清空')
+    h.click('清空本机阅读库')
+    await pending; await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'))
+    assert.equal(toggle.focused, 0, 'the superseded cancellation must not focus outside the new confirmation')
+    assert.deepEqual(h.storageCalls, [])
+    await h.click('取消清空')
+    assert.equal(toggle.focused, 1, 'the active cancellation still restores focus')
+  } finally { h.stop() }
+})
+
 test('queued clear cancellation cannot steal focus from a newer reader opening', async () => {
   const h = mountLibrary()
   try {

@@ -91,6 +91,16 @@ test('rejects malformed entries, invalid timestamps, and unsupported authors saf
   assert.deepEqual(Array.from(buildHomeActivityWall(null, undefined)), [])
 })
 
+test('display whitespace is folded before excerpt limits so readable suffixes remain searchable', () => {
+  const [item] = buildHomeActivityWall([post('spaced', 1, {
+    title: 'First' + ' '.repeat(120) + 'Last',
+    summary: 'One' + ' '.repeat(280) + 'Two',
+  })], [])
+  assert.equal(item.title, 'First Last')
+  assert.equal(item.text, 'One Two')
+  assert.equal(filterHomeActivityWall([item], { kind: 'all', author: 'all', query: 'Two' }).length, 1)
+})
+
 test('control whitespace separates excerpt words instead of inventing joined search tokens', () => {
   const items = buildHomeActivityWall([post('lines', 1, { title: 'First\nSecond', summary: 'hello\tworld' })], [moment(1, 2, { content: 'morning\r\nwalk' })])
   const p = items.find(item => item.kind === 'post')

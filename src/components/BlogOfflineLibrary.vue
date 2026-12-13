@@ -167,7 +167,7 @@ async function cancelClear(): Promise<void> {
   const currentReader = reader.value
   confirmation.value = false
   await nextTick()
-  if (!disposed && reader.value === currentReader) clearButton.value?.focus()
+  if (!disposed && !confirmation.value && reader.value === currentReader) clearButton.value?.focus()
 }
 async function clear(): Promise<void> {
   if (disposed || !confirmation.value) return
