@@ -14,7 +14,8 @@ function createNavigator(headings, activeHeadingId = '') {
   const script = compileScript(component.descriptor, { id: 'stage16-section-navigation' })
   const output = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   const module = { exports: {} }
-  vm.runInNewContext(output, { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return vue } })
+  // This setup-only harness has no mounted instance; real useId behavior is covered in stage18.
+  vm.runInNewContext(output, { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return { ...vue, useId: () => 'stage16-section-help' } } })
   const emitted = []
   const props = vue.reactive({ headings, activeHeadingId })
   const setup = module.exports.default.setup(props, { emit: (...args) => emitted.push(args), expose() {} })

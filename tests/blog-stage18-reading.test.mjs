@@ -19,7 +19,7 @@ const headings = () => [
   { id: 'end', title: '<script>不是 HTML</script>', level: 2 },
 ]
 
-function harness(t, initial = {}) {
+function harness(t, initial = {}, instances = 1) {
   const module = { exports: {} }
   const sandbox = { module, exports: module.exports, require(id) { assert.equal(id, 'vue'); return vue } }
   for (const key of ['window', 'document', 'fetch', 'XMLHttpRequest', 'localStorage', 'sessionStorage']) {
@@ -40,7 +40,7 @@ function harness(t, initial = {}) {
     remove, patchProp(node, key, _old, value) { node.props[key] = value },
   })
   const root = new Node('root')
-  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { ...props, onNavigate: id => emitted.push(id) }) })
+  const app = renderer.createApp({ render: () => Array.from({ length: instances }, (_, key) => vue.h(module.exports.default, { ...props, key, onNavigate: id => emitted.push(id) })) })
   app.mount(root)
   t.after(() => app.unmount())
   const all = (type, node = root) => [...(node.type === type ? [node] : []), ...node.children.flatMap(child => all(type, child))]
@@ -68,6 +68,30 @@ test('native chooser is labelled and bounded to existing headings; changing sele
   assert.equal(h.go().props['aria-label'], '前往所选标题：重复标题')
   h.go().props.onClick()
   assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
+})
+
+test('native chooser describes its explicit-action behavior with instance-local instructions', async t => {
+  const h = harness(t, {}, 2)
+  const panels = h.all('nav')
+  const descriptionIds = panels.map(panel => {
+    const select = h.all('select', panel)[0]
+    const descriptionId = select.props['aria-describedby']
+    assert.equal(typeof descriptionId, 'string', 'the chooser must reference its usage instructions')
+    assert.ok(descriptionId.length > 0)
+    const help = h.all('p', panel).find(node => node.props.id === descriptionId)
+    assert.ok(help, 'the description must resolve inside the same navigation panel')
+    assert.match(h.text(help), /选择标题后，点击“前往所选标题”才会跳转/)
+    return descriptionId
+  })
+  assert.equal(new Set(descriptionIds).size, 2, 'two mounted panels must not share instruction IDs')
+  await h.select('end')
+  h.props.activeHeadingId = '开篇'
+  await vue.nextTick()
+  assert.deepEqual(h.all('select').map(node => node.props['aria-describedby']), descriptionIds, 'instruction IDs stay stable across selection and position updates')
+  assert.deepEqual(h.emitted, [])
+  h.props.headings = []
+  await vue.nextTick()
+  assert.equal(h.all('select').length, 0, 'empty panels leave no described chooser behind')
 })
 
 test('native chooser marks only the exact current heading without disabling it or adding controls', t => {

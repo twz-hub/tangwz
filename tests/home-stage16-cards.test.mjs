@@ -63,6 +63,36 @@ test('title-only link names preserve other-author cards and cards without summar
   }
 })
 
+test('card summaries provide optional accessible descriptions without changing link names', async () => {
+  const summary = '预览 <img src=x onerror=alert(1)> & "内容"'
+  const posts = [
+    { slug: 'preview', title: '有摘要的文章', summary, author: 'tangwz', created_at: 1797120000000 },
+    { slug: 'title-only', title: '没有摘要的文章', summary: '', author: 'lixq', created_at: 1797120000000 },
+    { slug: 'other-preview', title: '另一篇文章', summary: '另一段预览', author: 'lixq', created_at: 1797120000000 },
+  ]
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards(posts, profile)
+    const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+    const ids = new Set()
+    for (const [index, post] of posts.entries()) {
+      const opening = links[index].match(/^<a\b[^>]*>/)[0]
+      assert.ok(opening.includes(`aria-label="${post.title}"`))
+      if (!post.summary) {
+        assert.doesNotMatch(opening, /aria-describedby=/, 'no dangling reference for absent summaries')
+        continue
+      }
+      const descriptionId = opening.match(/aria-describedby="([^"]+)"/)?.[1]
+      assert.ok(descriptionId, 'a title-named card also exposes its summary as a description')
+      assert.ok(!ids.has(descriptionId), 'each card references its own summary')
+      ids.add(descriptionId)
+      assert.ok(links[index].includes(`id="${descriptionId}"`))
+      assert.equal((html.match(new RegExp(`id="${descriptionId}"`, 'g')) ?? []).length, 1)
+    }
+    assert.match(links[0], /预览 &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;内容&quot;/)
+    assert.doesNotMatch(html, /<img\b/)
+  }
+})
+
 test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {
   const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-list', scoped: true })
   assert.deepEqual(style.errors, [])

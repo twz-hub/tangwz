@@ -240,7 +240,7 @@ async function removeHistory(text?: string): Promise<void> {
   cancelHistoryFocus()
   if (mobileLayout.value) closeMobileFilters()
   await nextTick()
-  searchInput.value?.focus()
+  if (!disposed) searchInput.value?.focus()
 }
 
 function submitSearch(event: KeyboardEvent): void {

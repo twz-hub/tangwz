@@ -124,6 +124,41 @@ test('article metadata collapses ASCII whitespace before applying public text li
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
 })
 
+test('article metadata truncation never leaves half of a supplementary Unicode character', (t) => {
+  const head = useFakeDocument(t)
+  const post = {
+    title: `${'雪'.repeat(199)}🌙 end`,
+    summary: `${'光'.repeat(299)}🌙 end`,
+    author: `${'A'.repeat(119)}🌙 end`,
+    tags: `${'星'.repeat(79)}🌙 end`,
+    status: 'published',
+  }
+  const meta = articleMetadata('/blog/unicode-limits?ref=share#part', post)
+  assert.equal(meta.articleTitle, '雪'.repeat(199))
+  assert.equal(meta.description, '光'.repeat(299))
+  assert.equal(meta.author, 'A'.repeat(119))
+  assert.deepEqual(meta.keywords, ['星'.repeat(79)])
+  applyMetadata(meta)
+  assert.equal(document.title, `${meta.articleTitle} · Blog`)
+  assert.equal(metaContent(head, 'property', 'og:title'), meta.title)
+  assert.equal(metaContent(head, 'name', 'twitter:description'), meta.description)
+  assert.equal(metaContent(head, 'name', 'keywords'), meta.keywords[0])
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.equal(jsonLd(head).author.name, meta.author)
+  assert.equal(head.children.every((item) => item.content.isWellFormed()), true)
+  assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/unicode-limits`)
+  assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
+
+  const fitting = articleMetadata('/blog/unicode-fits', {
+    title: `${'雪'.repeat(198)}🌙 end`, summary: `${'光'.repeat(298)}🌙 end`,
+    author: `${'A'.repeat(118)}🌙 end`, tags: `${'星'.repeat(78)}🌙 end`,
+  })
+  assert.equal(fitting.articleTitle, `${'雪'.repeat(198)}🌙`)
+  assert.equal(fitting.description, `${'光'.repeat(298)}🌙`)
+  assert.equal(fitting.author, `${'A'.repeat(118)}🌙`)
+  assert.deepEqual(fitting.keywords, [`${'星'.repeat(78)}🌙`])
+})
+
 test('Open Graph uses the shared site identity without replacing page titles or article authors', (t) => {
   const head = useFakeDocument(t)
   const pages = ['/', '/tangwz', '/lixq', '/blog', '/love', '/nest', '/guestbook', '/about']

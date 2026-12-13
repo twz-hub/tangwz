@@ -239,6 +239,22 @@ test('pending history focus is cancelled on unmount without stealing focus', asy
   assert.equal(h.calls.length, 0)
 })
 
+test('removing search history cannot restore focus after the search view unmounts', async () => {
+  for (const text of ['Beta', undefined]) {
+    const h = harness()
+    h.state.search.value = 'keep this'
+    const removal = h.state.removeHistory(text)
+    h.stop()
+    await removal
+    await settle()
+    assert.deepEqual(h.focus, [])
+    assert.equal(h.state.search.value, 'keep this')
+    assert.equal(h.calls.length, 0)
+    if (text) assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Gamma'])
+    else assert.equal(h.storage.has(key), false)
+  }
+})
+
 test('compiled filters keep exact tags and bookmarks with oversized URL queries bounded and history still six by eighty', async () => {
   const h = harness({ history: Array.from({ length: 9 }, (_, index) => `history ${index}`), query: { q: 'x'.repeat(100_000) } })
   try {

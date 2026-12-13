@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 
 interface Heading { id: string; title: string; level: number }
 
@@ -8,6 +8,7 @@ const props = defineProps<{
   activeHeadingId: string
 }>()
 const emit = defineEmits<{ navigate: [id: string] }>()
+const helpId = useId()
 
 // Choosing an option never moves the reader; only the explicit action navigates.
 const selectedHeadingId = ref('')
@@ -38,14 +39,14 @@ const position = computed(() => {
     <div v-if="headings.length" class="form-row section-picker">
       <label class="field">
         <span>选择要前往的标题</span>
-        <select :value="selectedHeadingId" @change="selectedHeadingId = ($event.target as HTMLSelectElement).value">
+        <select :value="selectedHeadingId" :aria-describedby="helpId" @change="selectedHeadingId = ($event.target as HTMLSelectElement).value">
           <option disabled value="">请选择标题</option>
           <option v-for="(heading, index) in headings" :key="heading.id" :value="heading.id">{{ index + 1 }} · {{ heading.level === 3 ? '子标题：' : '' }}{{ heading.title }}{{ heading.id === activeHeadingId ? ' · 正在阅读' : '' }}</option>
         </select>
       </label>
       <button type="button" class="continue-reading" :disabled="!selectedHeading" :aria-label="selectedHeading ? `前往所选标题：${selectedHeading.title}` : '请先选择标题'" @click="goToSelectedHeading">前往所选标题</button>
     </div>
-    <p class="section-help">按文章目录中的二级、三级标题跳转，并更新文章锚点。选择标题后，点击“前往所选标题”才会跳转。</p>
+    <p :id="helpId" class="section-help">按文章目录中的二级、三级标题跳转，并更新文章锚点。选择标题后，点击“前往所选标题”才会跳转。</p>
   </nav>
 </template>
 
