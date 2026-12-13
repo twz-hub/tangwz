@@ -28,6 +28,11 @@ const panelState = computed(() => ({
 const catalog = computed(() => getCatInteractionCatalog(
   props.disabled || !props.visible || documentHidden.value ? null : props.receipt, panelState.value))
 const requestGuide = computed(() => getCatInteractionRequestGuide(selection.value, panelState.value))
+const catalogSummary = computed(() => {
+  const available = catalog.value.filter(card => getCatInteractionRequestGuide(card.id, panelState.value)?.canRequest).length
+  const receipt = isCatInteractionAction(props.receipt) && receiptLabel.value ? receiptLabel.value : '暂无场景回执'
+  return `本面板允许请求 ${available} / ${catalog.value.length} 种 · ${receipt}（不代表本次请求完成）`
+})
 const receiptLabel = computed(() => {
   if (props.disabled || !props.visible || documentHidden.value) return ''
   switch (props.receipt) {
@@ -108,6 +113,7 @@ onBeforeUnmount(() => {
     <p class="note" role="status" data-cat-interaction-receipt aria-live="polite" aria-atomic="true">{{ receiptLabel }}</p>
     <details class="request-guide" data-cat-interaction-catalog>
       <summary>三种互动 · 选择前对照</summary>
+      <p class="note" data-cat-interaction-count-summary>{{ catalogSummary }}</p>
       <p class="note">这里只对照说明，无需选择卡片；展开不会请求互动。三张卡共用面板资格，不表示场景里同样可用；允许请求后仍须先选卡，再可信点击开始。下列“所选”指对应卡片，当前回执不证明下一次请求完成。</p>
       <ol>
         <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">

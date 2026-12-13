@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第三十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十七期：既有目录内复用canonical canRequest与固定回执显示当前可请求种类数，回执不代表本次请求完成；原可信点击/session/generation/真实revision守卫不变，canonical模型未改。代理聚焦含相邻41/41通过；协调者改用canonical布尔资格计数替代显示文案比较，已纳入下列最终132/132聚焦及1110/1110全量验收。
+- [x] 节日十五期：原应用清单summary复用canonical效果清单显示收起/展示/保持类别数，仍需独立可信确认；不把类别数当Mesh数或物件数。
+- [x] 成就十五期：显示当前过滤列表实际条数，复用既有visibleEarnedBadges/visibleGoals，不增加进度或事件；双视图/分类/空态/损坏输入与实际卡片数一致，聚焦21/21通过。
+- [x] 最终三线与相邻合并132/132、0失败/取消/跳过，包含互动canonical布尔资格与成就动态计数补充断言；日志 `output/nest-thirtyeighth-performance/focused-final.log`。此前节日/成就合并67/67、父级相邻28/28亦通过，证据分别为 `achievement-festival-final.log`、`adjacent-final.log`。
+- [x] 最终主工作树唯一一轮 `npm run check` 退出0：Node1110/1110、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有预算通过，仅本机 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyeighth-performance/check-final.log`。Nest闭包gzip JS/CSS324,581/19,788 B，预算375,000/20,000 B；首包67,194/9,041 B，Nest chunk50,054 B，Three155,078 B。未重建精确parent产物不作差值归因，本地gzip非线上/GPU/FPS。
+- 验收边界：严格2个实现代理（互动、节日），成就协调者直接完成，无嵌套或额外审查。CSS、规范模型、父级setter/真实完成规则和预算不改，无新进度/schema/存储/网络/scene资源/路由。Ego不可用，浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿及两条受保护TODO不动。仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS停止等评审。
+
 ### 第三十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
 - [x] 成长十六期：本次体验标题复用canonical去重条件显示已体验/总数；逗猫棒、毛线球与真实翻牌胜局仍任选一种，仅算一项玩耍。
 - [x] 天气十四期：原折叠目录标题显示父级当前插画与面板可否预演，展开仅阅读；无效模式安全降级，请求不冒充父级接受，原可信二次确认不变。

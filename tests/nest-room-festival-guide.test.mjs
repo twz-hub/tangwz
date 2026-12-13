@@ -1045,7 +1045,7 @@ function assertRenderedApplicationChecklist(component, current, proposed = curre
   const proposedLabel = roomFestivalGuide(proposed).label
   const prerequisites = model.conditions.filter(condition => condition.id !== 'confirm')
   assert.equal(textOf(summary).replace(/\s+/g, ' ').trim(),
-    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${current !== proposed && !disabled ? '当前预览可确认' : '当前无可确认预览'}`)
+    `应用效果与条件 · ${currentLabel} → ${proposedLabel} · ${model.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更'} · 效果：收起 ${model.removed.length} 类、展示 ${model.shown.length} 类、保持 ${model.unchanged.length} 类 · 前置条件满足 ${prerequisites.filter(condition => condition.met).length}/${prerequisites.length} · 仍需可信点击确认，不代表已应用 · ${current !== proposed && !disabled ? '当前预览可确认' : '当前无可确认预览'}`)
   const conditions = component.all(details).filter(value => value.props['data-room-festival-condition'] !== undefined)
   assert.deepEqual(conditions.map(value => value.props['data-room-festival-condition']), model.conditions.map(condition => condition.id))
   assert.deepEqual(conditions.map(textOf), model.conditions.map(condition => `${condition.met ? '满足' : '待确认'}：${condition.label}`))
@@ -1188,6 +1188,28 @@ test('application disclosure cannot replay previews invalidated by props, IME, d
       assert.equal(component.listeners.size, 0)
       assert.deepEqual(component.events, ['winter'])
     } finally { component.unmount() }
+  }
+})
+
+test('festival fifteen summary exposes canonical effect-category counts without replacing confirmation', async () => {
+  for (const current of ROOM_FESTIVAL_GUIDE) for (const candidate of ROOM_FESTIVAL_GUIDE) {
+    for (const disabled of [false, true]) {
+      const component = renderedPanel({ selected: current.id, disabled })
+      const summary = () => textOf(component.find('data-room-festival-checklist').children[0]).replace(/\s+/g, ' ').trim()
+      const choose = component.all().find(value => value.props['data-room-festival'] === candidate.id).props.onClick
+      try {
+        const initial = roomFestivalApplicationChecklist(current.id, current.id, disabled)
+        assert.match(summary(), new RegExp(`效果：收起 ${initial.removed.length} 类、展示 ${initial.shown.length} 类、保持 ${initial.unchanged.length} 类`))
+        assert.match(summary(), /当前无可确认预览/)
+        choose(trustedClick())
+        await vue.nextTick()
+        const proposed = disabled ? current.id : candidate.id
+        const checklist = roomFestivalApplicationChecklist(current.id, proposed, disabled)
+        assert.match(summary(), new RegExp(`效果：收起 ${checklist.removed.length} 类、展示 ${checklist.shown.length} 类、保持 ${checklist.unchanged.length} 类`))
+        assert.match(summary(), disabled || current.id === candidate.id ? /当前无可确认预览/ : /当前预览可确认/)
+        assert.deepEqual(component.events, [], 'effect counts remain read-only')
+      } finally { component.unmount() }
+    }
   }
 })
 

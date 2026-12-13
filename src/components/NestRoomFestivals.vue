@@ -170,7 +170,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-checklist aria-label="主题应用效果与条件清单">
-      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ canApplyPreview() ? '当前预览可确认' : '当前无可确认预览' }}</summary>
+      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ canApplyPreview() ? '当前预览可确认' : '当前无可确认预览' }}</summary>
       <p v-if="applicationChecklist()?.changed">
         收起：{{ applicationChecklist()!.removed.length ? applicationChecklist()!.removed.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}；
         展示：{{ applicationChecklist()!.shown.length ? applicationChecklist()!.shown.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}。

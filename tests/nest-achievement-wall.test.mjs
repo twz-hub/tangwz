@@ -156,6 +156,7 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
     assert.equal(wall.findAll('li').length, 6)
     assert.equal(wall.findAll('h3').length, 6)
     assert.match(wall.text(), /只根据现有本机进度生成/)
+    assert.match(wall.text(), /当前显示 6 条待完成建议/)
     assert.doesNotMatch(wall.text(), /未获得/)
   } finally {
     wall.app.unmount()
@@ -194,6 +195,7 @@ test('wall derives earned monochrome cards only from existing achievement badges
     assert.equal(wall.findAll('li').length, badges(all()).filter(badge => badge.unlocked).length)
     assert.equal(wall.findAll('li').length, 6)
     assert.equal(wall.findAll('svg').length, 6)
+    assert.match(wall.text(), /当前显示 6 枚已获得徽章/)
     assert.ok(wall.findAll('svg').every(svg => svg.props['aria-hidden'] === 'true' && svg.props.focusable === 'false' && svg.props.fill === 'currentColor'))
     assert.doesNotMatch(wall.text(), /未获得/)
     assert.match(wall.text(), /初次摸摸/)
@@ -639,6 +641,13 @@ test('filtered progress summary remains visible in both views, including empty a
           assert.equal(paragraphs[0].props['aria-live'], 'polite')
           assert.equal(wall.text(paragraphs[0]).trim(), `${category === 'all' ? '全部分类' : label}：共 ${summary.total} 枚，已获得 ${summary.earned} 枚，待完成 ${summary.pending} 枚。${summary.completionSummary}`)
           assert.equal(paragraphs[0].parent.type, 'section')
+          const count = wall.findAll('p').filter(node => Object.hasOwn(node.props, 'data-achievement-visible-count'))
+          assert.equal(count.length, 1)
+          assert.equal(count[0].props['aria-live'], 'polite')
+          assert.equal(wall.text(count[0]), view === '已获得'
+            ? `当前显示 ${summary.earned} 枚已获得徽章` : `当前显示 ${summary.pending} 条待完成建议`)
+          assert.equal(wall.findAll('li').length, view === '已获得' ? summary.earned : summary.pending)
+          assert.equal(count[0].props.onClick, undefined)
           const exploration = wall.findAll('p').filter(node => node.props['aria-label'] === '探索条件说明')
           assert.equal(exploration.length, summary.explorationSummary ? 1 : 0)
           if (exploration.length) assert.equal(wall.text(exploration[0]), summary.explorationSummary)
@@ -680,6 +689,8 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     wall.click('游戏与拍照')
     await vue.nextTick()
     assert.match(summaryText(), /游戏与拍照：共 3 枚，已获得 0 枚，待完成 3 枚/)
+    const visibleCount = () => wall.text(wall.findAll('p').find(node => Object.hasOwn(node.props, 'data-achievement-visible-count')))
+    assert.equal(visibleCount(), '当前显示 3 条待完成建议')
     state.memoryWon = true
     state.photoCaptured = true
     await vue.nextTick()
@@ -688,6 +699,7 @@ test('summary reacts to in-place and replaced progress while retaining existing 
     await vue.nextTick()
     assert.match(summaryText(), /已获得 3 枚，待完成 0 枚。当前分类徽章已全部获得。分类完成不等于全部徽章完成/)
     assert.equal(wall.findAll('li').length, 0)
+    assert.equal(visibleCount(), '当前显示 0 条待完成建议')
     wall.available.value = false
     await vue.nextTick()
     assert.equal(pressed('游戏与拍照'), true)
