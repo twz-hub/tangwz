@@ -22,6 +22,8 @@ const {
   recommendRescheduleSlots,
   compareWeekWorkloads,
   analyzeHabitStreaks,
+  summarizeOverdueRollover,
+  findFreeTimeSlotsForDay,
 } = module.exports
 
 const sampleTodos = [
@@ -188,3 +190,56 @@ test('compareWeekWorkloads and analyzeHabitStreaks compute week deltas and habit
   assert.equal(streaks[2].totalCheckins, 0)
   assert.equal(streaks[2].lastCheckinDateKey, null)
 })
+
+test('summarizeOverdueRollover aggregates overdue items and suggests lightest rollover day', () => {
+  const overdueTodos = [
+    { id: 1, content: '逾期高优', author: 'tangwz', done: false, created_at: Date.UTC(2026, 11, 5) },
+    { id: 2, content: '逾期普通', author: 'lixq', done: false, created_at: Date.UTC(2026, 11, 6) },
+    { id: 3, content: '已完成不计', author: 'tangwz', done: true, created_at: Date.UTC(2026, 11, 6) },
+    { id: 4, content: '今日正常', author: 'lixq', done: false, created_at: Date.UTC(2026, 11, 10) },
+  ]
+  const overdueReminders = {
+    '1': { dueAt: '2026-12-05T09:00', priority: 'high' },
+    '2': { dueAt: '2026-12-06T14:00', priority: 'normal' },
+    '3': { dueAt: '2026-12-06T10:00', priority: 'high' },
+    '4': { dueAt: '2026-12-10T18:00', priority: 'medium' },
+  }
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: overdueTodos,
+    reminders: overdueReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const rollover = summarizeOverdueRollover(monthModel, '2026-12-10')
+  assert.equal(rollover.totalOverdueCount, 2)
+  assert.deepEqual(JSON.parse(JSON.stringify(rollover.byAuthor)), { tangwz: 1, lixq: 1 })
+  assert.deepEqual(JSON.parse(JSON.stringify(rollover.byPriority)), { high: 1, medium: 0, normal: 1 })
+  assert.equal(rollover.oldestOverdueDateKey, '2026-12-05')
+  assert.equal(rollover.items[0].id, 1)
+  assert.equal(rollover.suggestedRolloverDateKey, '2026-12-11')
+})
+
+test('findFreeTimeSlotsForDay excludes occupied pending times and handles null cell', () => {
+  const emptyResult = findFreeTimeSlotsForDay(null)
+  assert.equal(emptyResult.dateKey, '')
+  assert.deepEqual(JSON.parse(JSON.stringify(emptyResult.freeSlots)), [])
+
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: sampleTodos,
+    reminders: sampleReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+  const dayCell = monthModel.cells.find((c) => c.dateKey === '2026-12-10')
+  const slots = findFreeTimeSlotsForDay(dayCell, { startHour: 17, endHour: 20, slotMinutes: 60 })
+  assert.equal(slots.dateKey, '2026-12-10')
+  assert.deepEqual(JSON.parse(JSON.stringify(slots.occupiedTimes)), ['18:00'])
+  assert.deepEqual(JSON.parse(JSON.stringify(slots.freeSlots)), [
+    { startTime: '17:00', endTime: '18:00' },
+    { startTime: '19:00', endTime: '20:00' },
+  ])
+})
+

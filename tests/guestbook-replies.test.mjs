@@ -213,3 +213,59 @@ test('partitionReadAndUnreadReplies, findFirstUnreadReply, and markThreadReadCur
     lastReadAt: null,
   })
 })
+
+test('paginateFlattenedThread paginates replies and clamps visualDepth', () => {
+  const { paginateFlattenedThread } = module.exports
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'A', content: 'r1', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'B', content: 'r2', created_at: 300, parent_id: 2 },
+    { id: 4, nickname: 'C', content: 'r3', created_at: 400, parent_id: 3 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 1)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest', maxVisualDepth: 5 })
+
+  const page1 = paginateFlattenedThread(flat, { page: 1, pageSize: 2, maxVisualDepth: 2 })
+  assert.equal(page1.totalItems, 3)
+  assert.equal(page1.totalPages, 2)
+  assert.equal(page1.hasPrev, false)
+  assert.equal(page1.hasNext, true)
+  assert.equal(page1.startFloor, 1)
+  assert.equal(page1.endFloor, 2)
+  assert.ok(page1.items.every((item) => item.visualDepth <= 2))
+
+  const page2 = paginateFlattenedThread(flat, { page: 2, pageSize: 2, maxVisualDepth: 2 })
+  assert.equal(page2.items.length, 1)
+  assert.equal(page2.hasPrev, true)
+  assert.equal(page2.hasNext, false)
+  assert.equal(page2.items[0].visualDepth, 2)
+})
+
+test('sortThreadWithModerationAndPins prioritizes pinned and demotes or hides flagged branches', () => {
+  const { sortThreadWithModerationAndPins } = module.exports
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Normal', content: 'r1', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Spam', content: 'r2', created_at: 300, parent_id: 1 },
+    { id: 4, nickname: 'Pinned', content: 'r3', created_at: 400, parent_id: 1 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 1)
+  const sorted = sortThreadWithModerationAndPins(tree, {
+    pinnedIds: [4],
+    demotedIds: [3],
+  })
+  assert.deepEqual(
+    Array.from(sorted.map((n) => n.message.id)),
+    [4, 2, 3],
+  )
+
+  const hidden = sortThreadWithModerationAndPins(tree, {
+    pinnedIds: [4],
+    demotedIds: [3],
+    hideDemoted: true,
+  })
+  assert.deepEqual(
+    Array.from(hidden.map((n) => n.message.id)),
+    [4, 2],
+  )
+})

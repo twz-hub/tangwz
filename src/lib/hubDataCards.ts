@@ -2072,3 +2072,118 @@ export function planHubCardGridLayout(
   }
 }
 
+export interface HubCardPriorityScore {
+  cardId: HubDataMetricCard['id']
+  label: string
+  score: number
+  tier: 'critical' | 'elevated' | 'normal'
+  reasons: string[]
+}
+
+export function scoreHubCardPriority(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    pinnedIds?: readonly string[]
+    weights?: {
+      pinned?: number
+      downTrend?: number
+      upTrend?: number
+      hasBadge?: number
+      sharpDrop?: number
+    }
+  } = {},
+): HubCardPriorityScore[] {
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+  const wPinned = options.weights?.pinned ?? 50
+  const wDown = options.weights?.downTrend ?? 30
+  const wUp = options.weights?.upTrend ?? 10
+  const wBadge = options.weights?.hasBadge ?? 10
+  const wDrop = options.weights?.sharpDrop ?? 15
+
+  const scored = cards.map((card) => {
+    let score = 0
+    const reasons: string[] = []
+
+    if (pinnedSet.has(card.id)) {
+      score += wPinned
+      reasons.push('已置顶')
+    }
+
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'down') {
+      score += wDown
+      reasons.push('趋势下行')
+    } else if (dir === 'up') {
+      score += wUp
+      reasons.push('趋势上行')
+    }
+
+    if (card.badge && card.badge.trim().length > 0) {
+      score += wBadge
+      reasons.push(`徽章:${card.badge}`)
+    }
+
+    const pts = card.sparkline ?? []
+    if (pts.length >= 2) {
+      const first = pts[0] ?? 0
+      const last = pts[pts.length - 1] ?? 0
+      if (first > 0 && last < first * 0.7) {
+        score += wDrop
+        reasons.push('明显回落')
+      }
+    }
+
+    const tier: HubCardPriorityScore['tier'] =
+      score >= 60 ? 'critical' : score >= 30 ? 'elevated' : 'normal'
+
+    return {
+      cardId: card.id,
+      label: card.label,
+      score,
+      tier,
+      reasons,
+    }
+  })
+
+  return scored.sort((a, b) => b.score - a.score || a.cardId.localeCompare(b.cardId))
+}
+
+export interface HubCrossCardDigest {
+  headline: string
+  lines: string[]
+  text: string
+}
+
+export function buildHubCrossCardDigestLines(
+  cards: readonly HubDataMetricCard[],
+  options: { maxItems?: number; includeFlat?: boolean } = {},
+): HubCrossCardDigest {
+  const maxItems = Math.max(1, Math.floor(options.maxItems ?? cards.length))
+  const includeFlat = options.includeFlat ?? true
+
+  let up = 0
+  let down = 0
+  let flat = 0
+  const lines: string[] = []
+
+  for (const card of cards) {
+    const dir = resolveCardTrendDirection(card)
+    if (dir === 'up') up += 1
+    else if (dir === 'down') down += 1
+    else flat += 1
+
+    if (!includeFlat && dir === 'flat') continue
+    if (lines.length >= maxItems) continue
+
+    const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : '→'
+    const deltaPart = card.trendDelta ? `（${card.trendDelta}）` : ''
+    lines.push(`[${arrow}] ${card.label}：${card.value}${deltaPart}`)
+  }
+
+  const headline = `${cards.length} 项指标概况：${up} 项上行，${down} 项下行，${flat} 项持平`
+  const text = lines.length > 0 ? `${headline}\n${lines.join('\n')}` : headline
+
+  return { headline, lines, text }
+}
+
+

@@ -243,3 +243,34 @@ test('selectTravelAlbumCover picks highest-scoring candidate with reasons', () =
   assert.ok(cover.reasons.includes('契合季节'))
   assert.ok(cover.reasons.includes('契合城市'))
 })
+
+test('detectNearDuplicateTravelPhotos identifies identical dataUrl and same-day city+caption duplicates', () => {
+  const empty = lib.detectNearDuplicateTravelPhotos([])
+  assert.equal(empty.totalDuplicates, 0)
+  assert.equal(empty.uniqueCount, 0)
+
+  const items = [
+    ...sampleItems,
+    { ...sampleItems[0], id: 'p1-url-dup', placeId: 199 },
+    { ...sampleItems[2], id: 'p3-meta-dup', dataUrl: 'data:image/png;base64,EEE' },
+  ]
+  const report = lib.detectNearDuplicateTravelPhotos(items)
+  assert.equal(report.groups.length, 2)
+  assert.equal(report.totalDuplicates, 2)
+  assert.equal(report.uniqueCount, 4)
+  assert.equal(report.groups[0].reason, 'identical-data-url')
+  assert.equal(report.groups[1].reason, 'same-day-city-caption')
+})
+
+test('balanceTravelMasonryRows groups photos into rows with width percentages summing to 100', () => {
+  assert.deepEqual(lib.balanceTravelMasonryRows([]), [])
+
+  const rows = lib.balanceTravelMasonryRows(sampleItems, { maxItemsPerRow: 2 })
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].items.length, 2)
+  assert.equal(rows[1].items.length, 2)
+  for (const row of rows) {
+    const sum = row.items.reduce((acc, s) => acc + s.widthPercent, 0)
+    assert.ok(Math.abs(sum - 100) < 0.05)
+  }
+})

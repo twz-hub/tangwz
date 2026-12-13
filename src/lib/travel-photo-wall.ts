@@ -3253,3 +3253,163 @@ export function selectTravelAlbumCover(
 
   return best
 }
+
+export interface TravelPhotoDuplicateGroup {
+  reason: 'identical-data-url' | 'same-day-city-caption'
+  key: string
+  representative: TravelWallPhotoItem
+  duplicates: TravelWallPhotoItem[]
+  count: number
+}
+
+export interface TravelPhotoDuplicateReport {
+  groups: TravelPhotoDuplicateGroup[]
+  totalDuplicates: number
+  uniqueCount: number
+}
+
+export function detectNearDuplicateTravelPhotos(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    checkDataUrl?: boolean
+    checkSameDayCaption?: boolean
+  } = {},
+): TravelPhotoDuplicateReport {
+  if (!items.length) {
+    return { groups: [], totalDuplicates: 0, uniqueCount: 0 }
+  }
+
+  const checkDataUrl = options.checkDataUrl ?? true
+  const checkSameDayCaption = options.checkSameDayCaption ?? true
+  const groups: TravelPhotoDuplicateGroup[] = []
+  const accountedKeys = new Set<string>()
+
+  if (checkDataUrl) {
+    const byUrl = new Map<string, TravelWallPhotoItem[]>()
+    for (const item of items) {
+      const url = (item.dataUrl || '').trim()
+      if (!url) continue
+      const list = byUrl.get(url)
+      if (list) list.push(item)
+      else byUrl.set(url, [item])
+    }
+    for (const [url, list] of byUrl.entries()) {
+      if (list.length < 2) continue
+      const [representative, ...duplicates] = list
+      for (const d of duplicates) accountedKeys.add(makePhotoUniqueKey(d))
+      groups.push({
+        reason: 'identical-data-url',
+        key: url.slice(0, 48),
+        representative: representative!,
+        duplicates,
+        count: list.length,
+      })
+    }
+  }
+
+  if (checkSameDayCaption) {
+    const byMeta = new Map<string, TravelWallPhotoItem[]>()
+    for (const item of items) {
+      if (accountedKeys.has(makePhotoUniqueKey(item))) continue
+      const cap = (item.caption || '').trim().toLowerCase()
+      if (!cap || !item.visitedOn) continue
+      const key = `${item.visitedOn}::${(item.city || '').trim()}::${cap}`
+      const list = byMeta.get(key)
+      if (list) list.push(item)
+      else byMeta.set(key, [item])
+    }
+    for (const [key, list] of byMeta.entries()) {
+      if (list.length < 2) continue
+      const [representative, ...duplicates] = list
+      for (const d of duplicates) accountedKeys.add(makePhotoUniqueKey(d))
+      groups.push({
+        reason: 'same-day-city-caption',
+        key,
+        representative: representative!,
+        duplicates,
+        count: list.length,
+      })
+    }
+  }
+
+  return {
+    groups,
+    totalDuplicates: accountedKeys.size,
+    uniqueCount: items.length - accountedKeys.size,
+  }
+}
+
+export interface TravelMasonryRowSlot {
+  photo: TravelWallPhotoItem
+  aspectRatio: number
+  widthPercent: number
+}
+
+export interface TravelMasonryRow {
+  rowIndex: number
+  items: TravelMasonryRowSlot[]
+  totalAspectRatio: number
+}
+
+export function balanceTravelMasonryRows(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    targetRowAspectRatio?: number
+    maxItemsPerRow?: number
+    getAspectRatio?: (item: TravelWallPhotoItem) => number
+  } = {},
+): TravelMasonryRow[] {
+  if (!items.length) return []
+  const targetRatio = Math.max(1.2, options.targetRowAspectRatio ?? 3.6)
+  const maxPerRow = Math.max(1, Math.floor(options.maxItemsPerRow ?? 3))
+  const getRatio =
+    options.getAspectRatio ??
+    ((item: TravelWallPhotoItem) => (item.caption.trim().length > 12 ? 1.25 : 1.35))
+
+  const rows: TravelMasonryRow[] = []
+  let current: Array<{ photo: TravelWallPhotoItem; aspectRatio: number }> = []
+  let currentRatioSum = 0
+
+  const flushRow = () => {
+    if (!current.length) return
+    const totalAspectRatio = Number(currentRatioSum.toFixed(3))
+    const slots: TravelMasonryRowSlot[] = current.map((entry, idx) => {
+      const rawPct = (entry.aspectRatio / currentRatioSum) * 100
+      const widthPercent =
+        idx === current.length - 1
+          ? Number(
+              (
+                100 -
+                current
+                  .slice(0, -1)
+                  .reduce((acc, e) => acc + Number(((e.aspectRatio / currentRatioSum) * 100).toFixed(2)), 0)
+              ).toFixed(2),
+            )
+          : Number(rawPct.toFixed(2))
+      return {
+        photo: entry.photo,
+        aspectRatio: entry.aspectRatio,
+        widthPercent,
+      }
+    })
+    rows.push({
+      rowIndex: rows.length,
+      items: slots,
+      totalAspectRatio,
+    })
+    current = []
+    currentRatioSum = 0
+  }
+
+  for (const item of items) {
+    const ratio = Math.max(0.4, Math.min(3.5, getRatio(item)))
+    current.push({ photo: item, aspectRatio: ratio })
+    currentRatioSum += ratio
+    if (current.length >= maxPerRow || currentRatioSum >= targetRatio) {
+      flushRow()
+    }
+  }
+  flushRow()
+
+  return rows
+}

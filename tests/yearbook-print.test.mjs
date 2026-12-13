@@ -220,3 +220,39 @@ test('buildYearbookColophonMetadata summarizes year range, authors, locations, a
   assert.equal(colophon.locationCount, 2)
   assert.match(colophon.colophonLine, /双人年鉴（2025–2026）/)
 })
+
+test('estimateYearbookPaperWeightAndInk computes physical weight and ink coverage', () => {
+  const empty = lib.estimateYearbookPaperWeightAndInk([])
+  assert.equal(empty.totalWeightGrams, 0)
+  assert.equal(empty.estimatedInkCoveragePct, 0)
+
+  const heavy = lib.estimateYearbookPaperWeightAndInk(sampleRecords, {
+    paperSize: 'A4',
+    paperStock: 'archival-cotton',
+    colorMode: 'ink-saving',
+    includeCover: true,
+  })
+  assert.equal(heavy.paperStock, 'archival-cotton')
+  assert.equal(heavy.gsm, 160)
+  assert.ok(heavy.paperWeightGrams > 0)
+  assert.ok(heavy.coverWeightGrams > 0)
+  assert.equal(heavy.totalWeightGrams, Number((heavy.paperWeightGrams + heavy.coverWeightGrams).toFixed(1)))
+})
+
+test('buildYearbookPrintCssVariables emits deterministic CSS variables and :root block', () => {
+  const css = lib.buildYearbookPrintCssVariables({
+    paperSize: 'B5',
+    orientation: 'landscape',
+    marginPreset: 'wide',
+    fontScale: 'lg',
+    includeBleedMarks: true,
+    columnLayout: 'two-column',
+  })
+  assert.equal(css.variables['--yb-page-size'], 'B5 landscape')
+  assert.equal(css.variables['--yb-margin'], '24mm')
+  assert.equal(css.variables['--yb-font-size'], '18px')
+  assert.equal(css.variables['--yb-bleed'], '3mm')
+  assert.equal(css.variables['--yb-gutter'], '8mm')
+  assert.match(css.cssText, /:root \{/)
+  assert.match(css.cssText, /--yb-page-size: B5 landscape;/)
+})

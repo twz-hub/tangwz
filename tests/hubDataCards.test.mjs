@@ -11,6 +11,8 @@ import {
   buildCompactHubCardsDigest,
   detectHubCardAnomalies,
   planHubCardGridLayout,
+  scoreHubCardPriority,
+  buildHubCrossCardDigestLines,
 } from '../src/lib/hubDataCards.ts'
 
 const sampleCards = [
@@ -202,3 +204,32 @@ test('planHubCardGridLayout packs pinned and wide cards into responsive rows', (
   assert.equal(emptyPlan.totalRows, 0)
   assert.deepEqual(emptyPlan.items, [])
 })
+
+test('scoreHubCardPriority ranks pinned and declining cards higher', () => {
+  const cards = [
+    { ...sampleCards[0], badge: '活跃' },
+    { ...sampleCards[1], sparkline: [20, 14, 10] },
+    { ...sampleCards[2] },
+  ]
+  const scored = scoreHubCardPriority(cards, { pinnedIds: ['guestbook'] })
+  assert.equal(scored.length, 3)
+  assert.equal(scored[0].cardId, 'guestbook')
+  assert.equal(scored[0].score, 60)
+  assert.equal(scored[0].tier, 'critical')
+  assert.equal(scored[1].cardId, 'todos')
+  assert.equal(scored[1].score, 45)
+  assert.equal(scored[1].tier, 'elevated')
+  assert.equal(scored[2].cardId, 'blog')
+  assert.equal(scored[2].score, 20)
+  assert.equal(scored[2].tier, 'normal')
+})
+
+test('buildHubCrossCardDigestLines formats headline and per-card digest lines', () => {
+  const digest = buildHubCrossCardDigestLines(sampleCards, { maxItems: 2 })
+  assert.equal(digest.headline, '3 项指标概况：2 项上行，1 项下行，0 项持平')
+  assert.equal(digest.lines.length, 2)
+  assert.equal(digest.lines[0], '[↑] 博客文章：42 篇（+7）')
+  assert.equal(digest.lines[1], '[↓] 待办清单：12 项（-8）')
+  assert.ok(digest.text.includes(digest.headline))
+})
+

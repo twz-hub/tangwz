@@ -2254,4 +2254,135 @@ export function analyzeHabitStreaks(
   })
 }
 
+export interface OverdueRolloverSummary {
+  referenceDateKey: string
+  totalOverdueCount: number
+  byAuthor: { tangwz: number; lixq: number }
+  byPriority: { high: number; medium: number; normal: number }
+  oldestOverdueDateKey: string | null
+  suggestedRolloverDateKey: string
+  items: CalendarTodoItem[]
+}
+
+/**
+ * 汇总指定参考日期之前的逾期未完成事项，并给出顺延目标日期建议。
+ */
+export function summarizeOverdueRollover(
+  monthModel: CalendarMonthModel,
+  referenceDateKey: string,
+): OverdueRolloverSummary {
+  const overdueItems: CalendarTodoItem[] = []
+  const byAuthor = { tangwz: 0, lixq: 0 }
+  const byPriority = { high: 0, medium: 0, normal: 0 }
+  let oldestOverdueDateKey: string | null = null
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.isOverdue || (referenceDateKey && item.dateKey < referenceDateKey)) {
+        overdueItems.push(item)
+        byAuthor[item.author] += 1
+        byPriority[item.priority] += 1
+        if (!oldestOverdueDateKey || item.dateKey < oldestOverdueDateKey) {
+          oldestOverdueDateKey = item.dateKey
+        }
+      }
+    }
+  }
+
+  overdueItems.sort((a, b) => {
+    const pwDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]
+    if (pwDiff !== 0) return pwDiff
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey)
+    return a.id - b.id
+  })
+
+  const futureCells = monthModel.cells.filter(
+    (c) => c.inCurrentMonth && (!referenceDateKey || c.dateKey >= referenceDateKey),
+  )
+  let lightestCell: CalendarDayCell | null = null
+  for (const c of futureCells) {
+    if (
+      !lightestCell ||
+      (c.workloadScore ?? 0) < (lightestCell.workloadScore ?? 0)
+    ) {
+      lightestCell = c
+    }
+  }
+
+  const suggestedRolloverDateKey =
+    lightestCell?.dateKey ?? stepDateKey(referenceDateKey || monthModel.cells[0]?.dateKey || '2026-01-01', 1)
+
+  return {
+    referenceDateKey,
+    totalOverdueCount: overdueItems.length,
+    byAuthor,
+    byPriority,
+    oldestOverdueDateKey,
+    suggestedRolloverDateKey,
+    items: overdueItems,
+  }
+}
+
+export interface DayFreeTimeSlot {
+  startTime: string
+  endTime: string
+}
+
+export interface DayFreeTimeSlotsResult {
+  dateKey: string
+  occupiedTimes: string[]
+  freeSlots: DayFreeTimeSlot[]
+}
+
+function formatMinutesToHHMM(totalMinutes: number): string {
+  const hh = Math.floor(totalMinutes / 60)
+  const mm = totalMinutes % 60
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+/**
+ * 检测指定日期单元格内的空闲时间段（默认 09:00 - 21:00，步长 60 分钟）。
+ */
+export function findFreeTimeSlotsForDay(
+  cell: CalendarDayCell | null,
+  options: { startHour?: number; endHour?: number; slotMinutes?: number } = {},
+): DayFreeTimeSlotsResult {
+  const startHour = Math.max(0, Math.min(23, Math.floor(options.startHour ?? 9)))
+  const endHour = Math.max(startHour + 1, Math.min(24, Math.floor(options.endHour ?? 21)))
+  const slotMinutes = Math.max(15, Math.min(240, Math.floor(options.slotMinutes ?? 60)))
+
+  if (!cell) {
+    return { dateKey: '', occupiedTimes: [], freeSlots: [] }
+  }
+
+  const occupiedSet = new Set<string>()
+  for (const item of cell.items) {
+    if (!item.done && item.timeLabel) {
+      occupiedSet.add(item.timeLabel)
+    }
+  }
+  const occupiedTimes = Array.from(occupiedSet).sort()
+
+  const freeSlots: DayFreeTimeSlot[] = []
+  const startMin = startHour * 60
+  const endMin = endHour * 60
+
+  for (let m = startMin; m + slotMinutes <= endMin; m += slotMinutes) {
+    const startTime = formatMinutesToHHMM(m)
+    const endTime = formatMinutesToHHMM(m + slotMinutes)
+    if (!occupiedSet.has(startTime)) {
+      freeSlots.push({ startTime, endTime })
+    }
+  }
+
+  return {
+    dateKey: cell.dateKey,
+    occupiedTimes,
+    freeSlots,
+  }
+}
+
+
 

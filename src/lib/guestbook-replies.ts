@@ -2282,6 +2282,89 @@ export function markThreadReadCursor(
   }
 }
 
+export interface PaginatedThreadResult {
+  items: FlattenedGuestbookReply[]
+  page: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
+  hasPrev: boolean
+  hasNext: boolean
+  startFloor: number | null
+  endFloor: number | null
+}
+
+/**
+ * 对展开后的楼中楼列表进行分页，并支持按 maxVisualDepth 限制视觉缩进深度。
+ */
+export function paginateFlattenedThread(
+  flatReplies: readonly FlattenedGuestbookReply[],
+  options: {
+    page?: number
+    pageSize?: number
+    maxVisualDepth?: number
+  } = {},
+): PaginatedThreadResult {
+  const pageSize = Math.max(1, Math.floor(options.pageSize ?? 20))
+  const totalItems = flatReplies.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+  const page = Math.min(totalPages, Math.max(1, Math.floor(options.page ?? 1)))
+  const start = (page - 1) * pageSize
+  const slice = flatReplies.slice(start, start + pageSize)
+  const items =
+    typeof options.maxVisualDepth === 'number' && options.maxVisualDepth >= 1
+      ? slice.map((item) => ({
+          ...item,
+          visualDepth: Math.min(item.visualDepth, Math.floor(options.maxVisualDepth!)),
+        }))
+      : slice
+
+  return {
+    items,
+    page,
+    pageSize,
+    totalItems,
+    totalPages,
+    hasPrev: page > 1,
+    hasNext: page < totalPages,
+    startFloor: items[0]?.floorNumber ?? null,
+    endFloor: items[items.length - 1]?.floorNumber ?? null,
+  }
+}
+
+/**
+ * 在楼中楼树顶层分支中按置顶与审核降权规则排序（置顶优先，降权沉底或隐藏）。
+ */
+export function sortThreadWithModerationAndPins(
+  tree: readonly GuestbookReplyMeta[],
+  options: {
+    pinnedIds?: ReadonlySet<number> | readonly number[]
+    demotedIds?: ReadonlySet<number> | readonly number[]
+    hideDemoted?: boolean
+  } = {},
+): GuestbookReplyMeta[] {
+  const pinnedSet =
+    options.pinnedIds instanceof Set ? options.pinnedIds : new Set(options.pinnedIds ?? [])
+  const demotedSet =
+    options.demotedIds instanceof Set ? options.demotedIds : new Set(options.demotedIds ?? [])
+
+  const filtered = options.hideDemoted
+    ? tree.filter((node) => !demotedSet.has(node.message.id))
+    : [...tree]
+
+  return filtered.sort((a, b) => {
+    const aPin = pinnedSet.has(a.message.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.message.id) ? 1 : 0
+    if (aPin !== bPin) return bPin - aPin
+
+    const aDemoted = demotedSet.has(a.message.id) ? 1 : 0
+    const bDemoted = demotedSet.has(b.message.id) ? 1 : 0
+    if (aDemoted !== bDemoted) return aDemoted - bDemoted
+
+    return compareChronological(a.message, b.message)
+  })
+}
+
 
 
 

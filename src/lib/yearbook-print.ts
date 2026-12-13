@@ -1990,3 +1990,107 @@ export function buildYearbookColophonMetadata(
     colophonLine,
   }
 }
+
+export interface YearbookPaperWeightAndInkEstimate {
+  paperStock: YearbookPaperStock
+  gsm: number
+  sheetAreaSqm: number
+  duplexSheets: number
+  paperWeightGrams: number
+  coverWeightGrams: number
+  totalWeightGrams: number
+  estimatedInkCoveragePct: number
+  inkTier: 'light' | 'medium' | 'heavy'
+}
+
+const PAPER_SIZE_AREA_SQM: Record<YearbookPaperSize, number> = {
+  A4: 0.21 * 0.297,
+  A5: 0.148 * 0.21,
+  B5: 0.176 * 0.25,
+  Letter: 0.2159 * 0.2794,
+}
+
+const PAPER_STOCK_GSM: Record<YearbookPaperStock, number> = {
+  'uncoated-100g': 100,
+  'matte-120g': 120,
+  'archival-cotton': 160,
+}
+
+export function estimateYearbookPaperWeightAndInk(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPaperWeightAndInkEstimate {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const rawStock = rawConfig?.paperStock ?? cfg.paperStock
+  const stock: YearbookPaperStock =
+    rawStock === 'matte-120g' || rawStock === 'archival-cotton'
+      ? rawStock
+      : 'uncoated-100g'
+  const gsm = PAPER_STOCK_GSM[stock]
+  const sheetAreaSqm = Number(PAPER_SIZE_AREA_SQM[cfg.paperSize].toFixed(4))
+
+  if (!records.length) {
+    return {
+      paperStock: stock,
+      gsm,
+      sheetAreaSqm,
+      duplexSheets: 0,
+      paperWeightGrams: 0,
+      coverWeightGrams: 0,
+      totalWeightGrams: 0,
+      estimatedInkCoveragePct: 0,
+      inkTier: 'light',
+    }
+  }
+
+  const est = estimateYearbookPrintPagination(records, cfg)
+  const paperWeightGrams = Number((est.duplexSheets * sheetAreaSqm * gsm).toFixed(1))
+  const coverWeightGrams = cfg.includeCover ? Number((sheetAreaSqm * 250).toFixed(1)) : 0
+  const totalWeightGrams = Number((paperWeightGrams + coverWeightGrams).toFixed(1))
+
+  const photoFactor = cfg.photoLayout === 'text-only' ? 0 : est.inlinePhotoCount * 3.5
+  const textFactor = Math.min(25, (est.totalChars / Math.max(1, est.estimatedPages)) / 40)
+  const modeMultiplier = cfg.colorMode === 'ink-saving' ? 0.65 : cfg.colorMode === 'high-contrast' ? 1.1 : 1.0
+  const estimatedInkCoveragePct = Math.min(
+    100,
+    Math.round((textFactor + photoFactor / Math.max(1, est.estimatedPages)) * modeMultiplier),
+  )
+  const inkTier: 'light' | 'medium' | 'heavy' =
+    estimatedInkCoveragePct >= 45 ? 'heavy' : estimatedInkCoveragePct >= 20 ? 'medium' : 'light'
+
+  return {
+    paperStock: stock,
+    gsm,
+    sheetAreaSqm,
+    duplexSheets: est.duplexSheets,
+    paperWeightGrams,
+    coverWeightGrams,
+    totalWeightGrams,
+    estimatedInkCoveragePct,
+    inkTier,
+  }
+}
+
+export interface YearbookPrintCssVariables {
+  variables: Record<string, string>
+  cssText: string
+}
+
+export function buildYearbookPrintCssVariables(
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintCssVariables {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const bleedCrop = buildYearbookBleedCropConfig(cfg)
+  const variables: Record<string, string> = {
+    '--yb-page-size': `${cfg.paperSize} ${cfg.orientation}`,
+    '--yb-margin': MARGIN_MM[cfg.marginPreset],
+    '--yb-font-size': `${FONT_PX[cfg.fontScale]}px`,
+    '--yb-bleed': `${bleedCrop.bleedMm}mm`,
+    '--yb-gutter': `${bleedCrop.gutterMm}mm`,
+    '--yb-safe-margin': `${bleedCrop.safeMarginMm}mm`,
+    '--yb-color-mode': cfg.colorMode,
+  }
+  const cssLines = Object.entries(variables).map(([k, v]) => `  ${k}: ${v};`)
+  const cssText = `:root {\n${cssLines.join('\n')}\n}`
+  return { variables, cssText }
+}
