@@ -681,3 +681,31 @@ test('factories never share weather or seasonal GPU resources between scene life
   assert.equal(b.season, 'summer')
   dispose(second.group, b.group)
 })
+
+
+test('autumn glide-settle rhythm varies descent speed while staying downward, seam-safe and absolute', () => {
+  const weather = createRoomWeather(), autumn = sample(9), dt = 0.002
+  autumn.cycle.wind = 0
+  const frame = time => { updateRoomWeather(weather, autumn, time, true); return positions(weather) }
+  for (let i = 0; i < 16; i++) {
+    const depth = ((i * 5) % 7) / 6, rate = 0.045 + depth * 0.045
+    const seed = (0.5 + i * 0.569840291) % 1
+    const speeds = []
+    for (const fall of [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]) {
+      const time = (1 + fall - seed) / rate
+      const before = center(frame(time - dt), i * 4), current = center(frame(time), i * 4), after = center(frame(time + dt), i * 4)
+      const expectedY = (0.5 - fall) * 1.06 + Math.sin(fall * Math.PI * 4) * (0.018 + depth * 0.01)
+      assert.ok(Math.abs(current[1] - expectedY) < 1e-7)
+      const speed = (before[1] - after[1]) / (2 * dt)
+      assert.ok(speed > rate * 0.7 && speed < rate * 1.42, 'bounded slowing never suspends or lifts a leaf')
+      assert.ok(Math.abs(after[1] + before[1] - 2 * current[1]) < 2e-7)
+      speeds.push(speed)
+    }
+    assert.ok(Math.max(...speeds) / Math.min(...speeds) > 1.5, 'each leaf visibly alternates gliding and settling')
+  }
+  const expected = frame(17)
+  frame(1e6)
+  assert.deepEqual(frame(17), expected)
+  assert.equal(weather.precipitation.geometry.getAttribute('position').array.byteLength, 768)
+  dispose(weather.group)
+})

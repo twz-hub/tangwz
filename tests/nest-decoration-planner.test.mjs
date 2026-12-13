@@ -459,6 +459,20 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
         assert.equal(ornament.props.transform, `translate(${18 + ((pose[2] + 2.1) / 2.6) * 112} ${43 - ((pose[1] - 2.1) / .7) * 28})`)
         assert.equal(ornament.props.onClick, undefined)
       })
+      const moves = descendants(frame).filter(value => 'data-layout-move' in value.props)
+      const expectedMoves = index === 0 ? [] : planner.decorationLayoutComparison(state, props.selectedLayout, chosenLayout).items.filter(item => item.changed)
+      assert.deepEqual(moves.map(value => value.props['data-layout-move']), expectedMoves.map(item => item.id))
+      moves.forEach((move, i) => {
+        const item = expectedMoves[i]
+        const from = planner.decorationLayoutPlan(state, props.selectedLayout).placed.find(placed => placed.id === item.id).placement.position
+        const to = expectedPlan.placed.find(placed => placed.id === item.id).placement.position
+        const point = pose => ({ x: 18 + ((pose[2] + 2.1) / 2.6) * 112, y: 43 - ((pose[1] - 2.1) / .7) * 28 })
+        const origin = move.children.find(value => value.type === 'circle')
+        const trail = move.children.find(value => value.type === 'line')
+        assert.deepEqual([origin.props.cx, origin.props.cy, origin.props.r], [point(from).x, point(from).y, '5.5'])
+        assert.deepEqual([trail.props.x1, trail.props.y1, trail.props.x2, trail.props.y2], [point(from).x, point(from).y, point(to).x, point(to).y])
+        assert.ok(descendants(move).every(value => !Object.keys(value.props).some(key => key.startsWith('on'))))
+      })
       assert.equal(descendants(frame).some(value => value.props.class === 'empty-wall'), expectedPlan.placed.length === 0)
       const svg = descendants(frame).find(value => value.type === 'svg')
       assert.equal(svg.props['aria-hidden'], 'true')

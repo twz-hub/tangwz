@@ -355,8 +355,16 @@ onBeforeUnmount(() => {
       <p class="selection-boundary">只是在阅读「{{ selectionFeedback.label }}」卡片。想发起请求，请另点下方“请求”按钮；真实回执独立显示在上方。</p>
     </figure>
     <div v-if="requestedCard" class="request-feedback" :key="requestedCard.id" data-cat-interaction-request-feedback role="status" aria-live="polite" aria-atomic="true">
-      <svg viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path d="M4 14h17m-6-6 6 6-6 6" /></svg>
-      <p>请求已发出：{{ requestedCard.label }}。不代表场景接受或完成，请留意独立场景回执。</p>
+      <svg viewBox="0 0 96 32" aria-hidden="true" focusable="false" :data-cat-request-art="requestedCard.id">
+        <path :d="gestureArt[requestedCard.id]" transform="translate(2 2)" />
+        <path class="request-route" d="M34 16h26m-5-5 5 5-5 5" />
+        <path class="request-open-end" d="M82 4h9v24h-9M74 4h-5v24h5" />
+      </svg>
+      <div class="request-copy">
+        <strong>本面板已发送 · {{ requestedCard.label }}</strong>
+        <p>请求已发出：{{ requestedCard.label }}。不代表场景接受或完成，请留意独立场景回执。</p>
+        <small>空框仅标示结果未在此确认；不会自动改成完成标记。</small>
+      </div>
     </div>
     <p :id="`${id}-description`" class="description" data-cat-interaction-description role="status" aria-live="polite" aria-atomic="true">{{ selectedCard ? selectedCard.description : '选择一张卡片，看看怎样陪麦麦。' }}</p>
     <template v-if="selectedCard && requestGuide">
@@ -417,7 +425,11 @@ summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .pose-trail { stroke-dasharray: 2 3; }
 .selection-boundary { margin: 0; padding-top: 8px; border-top: 1px solid #ffffff26; color: #d3e0d8; font-size: 12px; }
 .request-feedback { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-left: 2px solid #ffffffa0; background: #ffffff09; border-radius: 6px; }
-.request-feedback svg { width: 28px; height: 28px; flex: 0 0 28px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; animation: request-send 500ms ease-out; }
+.request-feedback svg { width: 96px; height: 32px; flex: 0 1 96px; min-width: 72px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; animation: request-send 500ms ease-out; }
+.request-open-end { stroke-dasharray: 3 3; opacity: .7; }
+.request-copy { min-width: 0; flex: 1; }
+.request-copy strong { display: block; margin-bottom: 4px; }
+.request-copy small { display: block; margin-top: 5px; color: #d3e0d8; }
 .request-feedback p { margin: 0; }
 @keyframes gesture-pet { 30% { transform: translateY(3px) rotate(-8deg); } 65% { transform: translateY(1px) rotate(6deg); } }
 @keyframes gesture-wand { 30% { transform: rotate(16deg); } 65% { transform: rotate(-12deg); } }

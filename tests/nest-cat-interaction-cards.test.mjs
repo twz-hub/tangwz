@@ -2398,3 +2398,39 @@ test('paper chase instances keep separate local state and accessible rendered ch
   assert.equal(paperNode(b).props['data-cat-paper-node'], 'shelf')
   assert.doesNotMatch(descriptor.styles[0].content, /\.paper[^{}]*\{[^}]*(?:animation|transition):/)
 })
+
+
+test('request handoff art uses the dispatched gesture but never turns parent receipts into a completion marker', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const paths = new Set()
+  for (let i = 0; i < cards.CAT_INTERACTION_CARDS.length; i++) {
+    const card = cards.CAT_INTERACTION_CARDS[i]
+    await c.select(i)
+    assert.equal(requestFeedback(c), undefined)
+    c.perform().props.onClick(click())
+    await vue.nextTick()
+    const feedback = requestFeedback(c)
+    const art = c.all(feedback).find(node => Object.hasOwn(node.props, 'data-cat-request-art'))
+    assert.equal(art.props['data-cat-request-art'], card.id)
+    assert.equal(art.props['aria-hidden'], 'true')
+    assert.equal(art.props.viewBox, '0 0 96 32')
+    paths.add(art.children[0].props.d)
+    const openEnd = art.children.find(node => node.props.class === 'request-open-end')
+    assert.ok(openEnd.props.d)
+    assert.match(c.all(feedback).map(node => node.text).join(' '), /空框仅标示结果未在此确认/)
+    for (const receipt of [card.id, null, 'yarn', 'invalid']) {
+      c.props.receipt = receipt
+      await vue.nextTick()
+      assert.equal(requestFeedback(c), feedback)
+      assert.equal(art.children.find(node => node.props.class === 'request-open-end'), openEnd)
+      assert.equal(art.children[0].props.d, [...paths].at(-1))
+      assert.equal(c.events.length, i + 1)
+    }
+  }
+  assert.equal(paths.size, 3)
+  await c.visibility(true)
+  await c.visibility(false)
+  assert.equal(requestFeedback(c), undefined)
+  assert.deepEqual(c.sideEffectCalls, [])
+})

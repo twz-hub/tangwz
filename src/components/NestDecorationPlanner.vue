@@ -52,9 +52,20 @@ const previewFrames = computed(() => preview.value ? [
   { side: 'current', label: `当前：${plan.value.layout.label}`, plan: plan.value },
   { side: 'candidate', label: `预演：${preview.value.layout.label}（尚未采用）`, plan: preview.value },
 ] : [])
-function wallPoint(position: readonly [number, number, number]): string {
-  return `translate(${18 + ((position[2] + 2.1) / 2.6) * 112} ${43 - ((position[1] - 2.1) / .7) * 28})`
+function wallCoordinates(position: readonly [number, number, number]) {
+  return { x: 18 + ((position[2] + 2.1) / 2.6) * 112, y: 43 - ((position[1] - 2.1) / .7) * 28 }
 }
+function wallPoint(position: readonly [number, number, number]): string {
+  const { x, y } = wallCoordinates(position)
+  return `translate(${x} ${y})`
+}
+// Only the canonical comparison's moved, placed items get an origin and a trail.
+const previewMoves = computed(() => !preview.value || !comparison.value ? []
+  : comparison.value.items.filter(item => item.changed).map(item => ({
+    id: item.id,
+    from: wallCoordinates(plan.value.placed.find(placed => placed.id === item.id)!.placement.position),
+    to: wallCoordinates(preview.value!.placed.find(placed => placed.id === item.id)!.placement.position),
+  })))
 const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
 const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
 const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
@@ -207,6 +218,12 @@ function guardKeyboard(event: KeyboardEvent): void {
         <svg viewBox="0 0 150 50" aria-hidden="true" focusable="false">
           <path class="layout-wall" d="M12 43V9h126v34" />
           <path class="layout-rail" d="M17 38h116" />
+          <g v-if="frame.side === 'candidate'" class="move-overlay">
+            <g v-for="move in previewMoves" :key="move.id" :data-layout-move="move.id">
+              <circle class="move-origin" :cx="move.from.x" :cy="move.from.y" r="5.5" />
+              <line class="move-trail" :x1="move.from.x" :y1="move.from.y" :x2="move.to.x" :y2="move.to.y" />
+            </g>
+          </g>
           <g v-for="item in frame.plan.placed" :key="item.id" :data-preview-ornament="item.id"
             class="layout-ornament" :transform="wallPoint(item.placement.position)">
             <circle r="5.5" /><path v-if="item.id === 'wall-sprig'" d="M0-3v6m-3-2 3-2 3 2" />
@@ -216,7 +233,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         </svg>
         <p v-if="!frame.plan.placed.length" class="empty-wall">当前没有已摆放墙饰</p>
       </figure>
-      <p class="diptych-note">并排图只画已摆放墙饰；左为当前，右为预演，位置细节见下方清单。收起和未解锁项不补画，预演不会改动场景。</p>
+      <p class="diptych-note">并排图只画已摆放墙饰；左为当前，右为预演，候选图中虚线圆为原位，连线通向实线新位置，位置细节见下方清单。收起和未解锁项不补画，预演不会改动场景。</p>
     </div>
     <section v-if="checklist" class="checklist" aria-label="采用条件与影响清单">
       <h4 :id="`${id}-conditions`">「{{ preview?.layout.label }}」采用条件</h4>
@@ -298,6 +315,9 @@ h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .preview-diptych figure[data-layout-frame='candidate'] { border-style: dashed; }
 .preview-diptych figcaption { min-height: 3.2em; font-weight: 600; }
 .preview-diptych svg { display: block; width: 100%; height: auto; }
+.move-overlay { pointer-events: none; }
+.move-origin, .move-trail { fill: none; stroke: #ffffff80; stroke-width: 1; stroke-dasharray: 2 2; }
+.move-trail { stroke-width: .8; }
 .empty-wall { margin: 4px 0 0; color: #e4e7ec; }
 .diptych-note { grid-column: 1 / -1; margin: 0; color: #e4e7ec; }
 @media (max-width: 360px) { .preview-diptych { grid-template-columns: 1fr; } .preview-diptych figcaption { min-height: 0; } }

@@ -211,7 +211,10 @@ export function updateRoomWeather(
     const fall = (0.5 + i * 0.569840291 + time * rate) % 1
     // A shallow settling arc slows snow between layers, without reversing its
     // fall or moving the wrap seam; wind never alters this vertical phase.
-    const y = (0.5 - fall) * 1.06 + (snow ? Math.sin(fall * Math.PI * 2) * (0.006 + depth * 0.008) : 0)
+    const y = (0.5 - fall) * 1.06 + (snow ? Math.sin(fall * Math.PI * 2) * (0.006 + depth * 0.008)
+      // A leaf glides then settles twice per descent. The bounded derivative
+      // stays downward and the offset vanishes at both wrap edges.
+      : leaves ? Math.sin(fall * Math.PI * 4) * (0.018 + depth * 0.01) : 0)
     const edge = Math.min(1, (0.53 - Math.abs(y)) * 16)
     if (leaves) {
       // Depth-staggered figure-eight flutter, not sixteen rigid falling crosses.
