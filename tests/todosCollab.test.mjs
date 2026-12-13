@@ -9,6 +9,9 @@ import {
   computePartnerWorkloadFairness,
   detectStalledHandoffs,
   summarizeSubtasksAndBlockers,
+  scoreHandoffEscalationRisk,
+  computeCollabCadenceSummary,
+  recommendBatchReassignPlan,
 } from '../src/lib/todosCollab.ts'
 
 test('checkAssigneeCapacity detects over-capacity partner by count or effort points', () => {
@@ -205,4 +208,94 @@ test('summarizeSubtasksAndBlockers aggregates blockers and subtask completion', 
     lixq: 1,
     shared: 1,
   })
+})
+
+test('scoreHandoffEscalationRisk ranks blocked and SLA-breached handoffs highest', () => {
+  const now = 1_000_000_000
+  const hour = 60 * 60 * 1000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Blocked & waiting', done: false },
+    { id: 2, author: 'lixq', content: 'Fresh co-working', done: false },
+    { id: 3, author: 'tangwz', content: 'Done item', done: true },
+  ]
+  const collabMap = {
+    '1': { blocker: 'blocked', handoff: 'waiting-partner', updatedAt: now - 60 * hour },
+    '2': { blocker: 'clear', handoff: 'co-working', updatedAt: now - 4 * hour },
+    '3': { blocker: 'blocked', handoff: 'waiting-partner', updatedAt: now - 100 * hour },
+  }
+
+  const report = scoreHandoffEscalationRisk(todos, { collabMap, nowMs: now, slaHours: 48 })
+  assert.equal(report.items.length, 2)
+  assert.equal(report.items[0].todoId, 1)
+  assert.equal(report.items[0].riskLevel, 'high')
+  assert.equal(report.items[0].breachedSla, true)
+  assert.equal(report.items[1].todoId, 2)
+  assert.equal(report.items[1].riskLevel, 'low')
+  assert.equal(report.highRiskCount, 1)
+  assert.equal(report.breachedCount, 1)
+})
+
+test('computeCollabCadenceSummary measures recent checkins, active days, and partner participation', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_700_000_000_000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'T1', done: false },
+    { id: 2, author: 'lixq', content: 'T2', done: false },
+  ]
+  const collabMap = {
+    '1': {
+      checkins: [
+        { id: 'c1', author: 'tangwz', message: 'a', createdAt: now - 1 * day },
+        { id: 'c2', author: 'tangwz', message: 'b', createdAt: now - 2 * day },
+        { id: 'c3', author: 'lixq', message: 'c', createdAt: now - 3 * day },
+      ],
+    },
+    '2': {
+      checkins: [
+        { id: 'c4', author: 'lixq', message: 'd', createdAt: now - 4 * day },
+        { id: 'c5', author: 'tangwz', message: 'e', createdAt: now - 5 * day },
+        { id: 'c6', author: 'tangwz', message: 'old', createdAt: now - 20 * day },
+      ],
+    },
+  }
+
+  const summary = computeCollabCadenceSummary(todos, { collabMap, nowMs: now, windowDays: 7 })
+  assert.equal(summary.totalCheckins, 5)
+  assert.equal(summary.byAuthor.tangwz, 3)
+  assert.equal(summary.byAuthor.lixq, 2)
+  assert.equal(summary.activeDays, 5)
+  assert.equal(summary.bothPartnersActive, true)
+  assert.equal(summary.cadenceLevel, 'vibrant')
+
+  const quiet = computeCollabCadenceSummary(todos, { collabMap: {}, nowMs: now })
+  assert.equal(quiet.cadenceLevel, 'quiet')
+  assert.equal(quiet.bothPartnersActive, false)
+})
+
+test('recommendBatchReassignPlan selects non-blocked items to reduce workload delta', () => {
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Blocked heavy', done: false },
+    { id: 2, author: 'tangwz', content: 'Light 1', done: false },
+    { id: 3, author: 'tangwz', content: 'Light 2', done: false },
+    { id: 4, author: 'lixq', content: 'Lixq item', done: false },
+  ]
+  const collabMap = {
+    '1': { effortPoints: 5, blocker: 'blocked' },
+    '2': { effortPoints: 2 },
+    '3': { effortPoints: 3 },
+    '4': { effortPoints: 1 },
+  }
+
+  const plan = recommendBatchReassignPlan(todos, { collabMap })
+  assert.equal(plan.shouldReassign, true)
+  assert.equal(plan.fromAssignee, 'tangwz')
+  assert.equal(plan.toAssignee, 'lixq')
+  assert.deepEqual(plan.todoIds, [2, 3])
+  assert.equal(plan.shiftedPoints, 5)
+  assert.equal(plan.beforeDelta, 9)
+  assert.equal(plan.afterDelta, 1)
+
+  const evenPlan = recommendBatchReassignPlan([{ id: 1, author: 'tangwz', content: 'A', done: false }])
+  assert.equal(evenPlan.shouldReassign, false)
+  assert.deepEqual(evenPlan.todoIds, [])
 })

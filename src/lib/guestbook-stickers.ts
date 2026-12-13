@@ -1485,3 +1485,224 @@ export function suggestReplyStickersForMessage(
   )
   return [...fresh, ...fallback].slice(0, limit)
 }
+
+export interface StickerCategoryCompletion {
+  total: number
+  unlocked: number
+  completionPct: number
+  missingTokens: string[]
+}
+
+export interface StickerPackCompletionReport {
+  totalStickersInCatalog: number
+  unlockedCount: number
+  completionPct: number
+  isAllUnlocked: boolean
+  byCategory: Record<StickerCategory, StickerCategoryCompletion>
+}
+
+export function computeStickerPackCompletion(
+  usedTokensOrMessages: ReadonlyArray<string | { content?: string | null }>,
+): StickerPackCompletionReport {
+  const unlockedSet = new Set<string>()
+  for (const entry of usedTokensOrMessages) {
+    if (typeof entry === 'string') {
+      const trimmed = entry.trim()
+      if (STICKER_MAP_V2.has(trimmed)) unlockedSet.add(trimmed)
+      continue
+    }
+    const content = entry?.content
+    if (!content) continue
+    for (const part of parseGuestbookStickers(content)) {
+      if (part.type === 'sticker') {
+        unlockedSet.add(part.sticker.token)
+      }
+    }
+  }
+
+  const byCategory: Record<StickerCategory, StickerCategoryCompletion> = {
+    warm: { total: 0, unlocked: 0, completionPct: 0, missingTokens: [] },
+    celebrate: { total: 0, unlocked: 0, completionPct: 0, missingTokens: [] },
+    daily: { total: 0, unlocked: 0, completionPct: 0, missingTokens: [] },
+    kaomoji: { total: 0, unlocked: 0, completionPct: 0, missingTokens: [] },
+  }
+
+  for (const item of GUESTBOOK_STICKERS_V2) {
+    const bucket = byCategory[item.category]
+    bucket.total += 1
+    if (unlockedSet.has(item.token)) {
+      bucket.unlocked += 1
+    } else {
+      bucket.missingTokens.push(item.token)
+    }
+  }
+
+  for (const cat of ['warm', 'celebrate', 'daily', 'kaomoji'] as const) {
+    const bucket = byCategory[cat]
+    bucket.completionPct = bucket.total > 0 ? Math.round((bucket.unlocked / bucket.total) * 100) : 0
+  }
+
+  const totalStickersInCatalog = GUESTBOOK_STICKERS_V2.length
+  const unlockedCount = unlockedSet.size
+  const completionPct =
+    totalStickersInCatalog > 0 ? Math.round((unlockedCount / totalStickersInCatalog) * 100) : 0
+
+  return {
+    totalStickersInCatalog,
+    unlockedCount,
+    completionPct,
+    isAllUnlocked: totalStickersInCatalog > 0 && unlockedCount === totalStickersInCatalog,
+    byCategory,
+  }
+}
+
+export type StickerSpamRiskLevel = 'normal' | 'elevated' | 'high'
+
+export interface StickerSpamScoreReport {
+  totalStickers: number
+  uniqueStickers: number
+  maxBurstLength: number
+  textLength: number
+  spamScore: number
+  riskLevel: StickerSpamRiskLevel
+  reasons: string[]
+}
+
+export function analyzeStickerSpamScore(
+  content: string,
+  options: { maxStickersPerMessage?: number; maxBurstLength?: number } = {},
+): StickerSpamScoreReport {
+  const maxStickers = Math.max(1, Math.floor(options.maxStickersPerMessage ?? 6))
+  const maxBurst = Math.max(2, Math.floor(options.maxBurstLength ?? 3))
+  const parts = parseGuestbookStickers(content ?? '')
+
+  let totalStickers = 0
+  let textLength = 0
+  const uniqueTokens = new Set<string>()
+  let currentBurstToken = ''
+  let currentBurstLen = 0
+  let maxBurstLength = 0
+
+  for (const part of parts) {
+    if (part.type === 'sticker') {
+      totalStickers += 1
+      uniqueTokens.add(part.sticker.token)
+      if (part.sticker.token === currentBurstToken) {
+        currentBurstLen += 1
+      } else {
+        currentBurstToken = part.sticker.token
+        currentBurstLen = 1
+      }
+      if (currentBurstLen > maxBurstLength) {
+        maxBurstLength = currentBurstLen
+      }
+    } else {
+      textLength += part.value.replace(/\s+/g, '').length
+      if (part.value.trim().length > 0) {
+        currentBurstToken = ''
+        currentBurstLen = 0
+      }
+    }
+  }
+
+  let spamScore = 0
+  const reasons: string[] = []
+
+  if (totalStickers > maxStickers) {
+    spamScore += Math.min(50, (totalStickers - maxStickers) * 15 + 20)
+    reasons.push('excessive-stickers')
+  }
+  if (maxBurstLength >= maxBurst) {
+    spamScore += Math.min(40, (maxBurstLength - maxBurst + 1) * 15 + 15)
+    reasons.push('burst-repeat')
+  }
+  if (totalStickers >= 3 && textLength === 0) {
+    spamScore += 20
+    reasons.push('sticker-only-flood')
+  }
+
+  spamScore = Math.min(100, Math.max(0, spamScore))
+  const riskLevel: StickerSpamRiskLevel =
+    spamScore >= 60 ? 'high' : spamScore >= 30 ? 'elevated' : 'normal'
+
+  return {
+    totalStickers,
+    uniqueStickers: uniqueTokens.size,
+    maxBurstLength,
+    textLength,
+    spamScore,
+    riskLevel,
+    reasons,
+  }
+}
+
+export interface ThreadStickerMoodBalance {
+  totalStickers: number
+  byCategory: Record<StickerCategory, number>
+  dominantCategory: StickerCategory | null
+  underrepresentedCategories: StickerCategory[]
+  recommendedCategory: StickerCategory
+  balanceRatio: number
+}
+
+export function computeThreadStickerMoodBalance(
+  messages: ReadonlyArray<{ content?: string | null }>,
+): ThreadStickerMoodBalance {
+  const categories: StickerCategory[] = ['warm', 'celebrate', 'daily', 'kaomoji']
+  const byCategory: Record<StickerCategory, number> = {
+    warm: 0,
+    celebrate: 0,
+    daily: 0,
+    kaomoji: 0,
+  }
+
+  let totalStickers = 0
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    for (const part of parseGuestbookStickers(msg.content)) {
+      if (part.type === 'sticker') {
+        totalStickers += 1
+        byCategory[part.sticker.category] += 1
+      }
+    }
+  }
+
+  let dominantCategory: StickerCategory | null = null
+  let maxCount = 0
+  let minCount = Infinity
+  for (const cat of categories) {
+    const count = byCategory[cat]
+    if (count > maxCount) {
+      maxCount = count
+      dominantCategory = cat
+    }
+    if (count < minCount) {
+      minCount = count
+    }
+  }
+
+  const underrepresentedCategories = categories.filter((cat) => byCategory[cat] === minCount)
+  const recommendedCategory = underrepresentedCategories[0] ?? 'warm'
+
+  let balanceRatio = 0
+  if (totalStickers > 0) {
+    const activeCounts = categories.map((cat) => byCategory[cat]).filter((c) => c > 0)
+    if (activeCounts.length > 1) {
+      let entropy = 0
+      for (const c of activeCounts) {
+        const p = c / totalStickers
+        entropy -= p * Math.log(p)
+      }
+      balanceRatio = Number((entropy / Math.log(categories.length)).toFixed(4))
+    }
+  }
+
+  return {
+    totalStickers,
+    byCategory,
+    dominantCategory,
+    underrepresentedCategories,
+    recommendedCategory,
+    balanceRatio,
+  }
+}

@@ -984,3 +984,245 @@ export function analyzeAuthorFootprintBalance(
     jointCitiesCount,
   }
 }
+
+export interface SeasonalTravelRhythm {
+  dominantSeason: SeasonKey | null
+  quietestSeason: SeasonKey | null
+  weekendDepartureRate: number
+  averageTripDays: number
+  seasonDiversityCount: number
+  breakdown: SeasonalFootprintBreakdown[]
+}
+
+export function analyzeSeasonalTravelRhythm(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): SeasonalTravelRhythm {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const seasonCounts: Record<SeasonKey, { tripCount: number; placeCount: number }> = {
+    spring: { tripCount: 0, placeCount: 0 },
+    summer: { tripCount: 0, placeCount: 0 },
+    autumn: { tripCount: 0, placeCount: 0 },
+    winter: { tripCount: 0, placeCount: 0 },
+  }
+
+  let validTripDates = 0
+  let weekendDepartures = 0
+  let totalDays = 0
+
+  for (const trip of filteredTrips) {
+    totalDays += computeTripDurationDays(trip.start_date, trip.end_date)
+    const parsed = parseIsoDateUtc(trip.start_date)
+    if (parsed) {
+      validTripDates += 1
+      const dayOfWeek = new Date(parsed.ms).getUTCDay()
+      if (dayOfWeek === 0 || dayOfWeek === 5 || dayOfWeek === 6) {
+        weekendDepartures += 1
+      }
+    }
+    const season = inferSeason(trip.start_date)
+    if (season) seasonCounts[season].tripCount += 1
+  }
+
+  for (const place of filteredPlaces) {
+    const season = inferSeason(place.visited_on)
+    if (season) seasonCounts[season].placeCount += 1
+  }
+
+  const totalEvents = SEASON_ORDER.reduce(
+    (sum, item) => sum + seasonCounts[item.season].tripCount + seasonCounts[item.season].placeCount,
+    0,
+  )
+
+  const breakdown: SeasonalFootprintBreakdown[] = SEASON_ORDER.map(({ season, label }) => {
+    const { tripCount, placeCount } = seasonCounts[season]
+    const total = tripCount + placeCount
+    return {
+      season,
+      label,
+      tripCount,
+      placeCount,
+      total,
+      percentage: totalEvents > 0 ? Math.round((total / totalEvents) * 100) : 0,
+    }
+  })
+
+  let dominantSeason: SeasonKey | null = null
+  let quietestSeason: SeasonKey | null = null
+  if (totalEvents > 0) {
+    let maxEntry = breakdown[0]!
+    let minEntry = breakdown[0]!
+    for (const entry of breakdown) {
+      if (entry.total > maxEntry.total) maxEntry = entry
+      if (entry.total < minEntry.total) minEntry = entry
+    }
+    dominantSeason = maxEntry.season
+    quietestSeason = minEntry.season
+  }
+
+  const seasonDiversityCount = breakdown.filter((b) => b.total > 0).length
+  const weekendDepartureRate =
+    validTripDates > 0 ? Math.round((weekendDepartures / validTripDates) * 100) : 0
+  const averageTripDays =
+    filteredTrips.length > 0 ? Math.round((totalDays / filteredTrips.length) * 10) / 10 : 0
+
+  return {
+    dominantSeason,
+    quietestSeason,
+    weekendDepartureRate,
+    averageTripDays,
+    seasonDiversityCount,
+    breakdown,
+  }
+}
+
+export interface CityTransitionEdge {
+  from: string
+  to: string
+  count: number
+  latestDate: string
+}
+
+export interface CityTransitionSummary {
+  orderedRoute: string[]
+  transitions: CityTransitionEdge[]
+  uniqueCityCount: number
+  totalTransitions: number
+}
+
+export function buildCityTransitionSummary(
+  trips: readonly Trip[],
+  options?: TravelFootprintStatsOptions,
+): CityTransitionSummary {
+  const { filteredTrips } = filterByOptions(trips, [], options)
+  const datedTrips = filteredTrips
+    .map((trip) => ({
+      city: trip.destination.trim(),
+      date: trip.start_date.trim(),
+      parsed: parseIsoDateUtc(trip.start_date),
+      id: trip.id,
+    }))
+    .filter((item) => item.city.length > 0 && item.parsed !== null)
+    .sort((a, b) => a.parsed!.ms - b.parsed!.ms || a.id - b.id)
+
+  const orderedRoute: string[] = []
+  const uniqueCities = new Set<string>()
+  const edgeMap = new Map<string, CityTransitionEdge>()
+  let totalTransitions = 0
+
+  for (const item of datedTrips) {
+    uniqueCities.add(item.city)
+    const prevCity = orderedRoute[orderedRoute.length - 1]
+    if (prevCity !== item.city) {
+      orderedRoute.push(item.city)
+      if (prevCity) {
+        totalTransitions += 1
+        const key = `${prevCity}->${item.city}`
+        const existing = edgeMap.get(key)
+        if (!existing) {
+          edgeMap.set(key, {
+            from: prevCity,
+            to: item.city,
+            count: 1,
+            latestDate: item.date,
+          })
+        } else {
+          existing.count += 1
+          if (item.date > existing.latestDate) existing.latestDate = item.date
+        }
+      }
+    }
+  }
+
+  const transitions = [...edgeMap.values()].sort(
+    (a, b) =>
+      b.count - a.count
+      || b.latestDate.localeCompare(a.latestDate)
+      || a.from.localeCompare(b.from, 'zh-CN')
+      || a.to.localeCompare(b.to, 'zh-CN'),
+  )
+
+  return {
+    orderedRoute,
+    transitions,
+    uniqueCityCount: uniqueCities.size,
+    totalTransitions,
+  }
+}
+
+export interface FootprintBadgeProgress {
+  id: string
+  title: string
+  description: string
+  current: number
+  target: number
+  progressPct: number
+  unlocked: boolean
+}
+
+export function evaluateFootprintBadgeProgress(
+  stats: TravelFootprintStats,
+): FootprintBadgeProgress[] {
+  const specs: Array<{
+    id: string
+    title: string
+    description: string
+    current: number
+    target: number
+  }> = [
+    {
+      id: 'first_trip',
+      title: '初次出发',
+      description: '完成或规划第 1 次旅行',
+      current: stats.totalTrips,
+      target: 1,
+    },
+    {
+      id: 'city_explorer_5',
+      title: '五城漫游',
+      description: '累计点亮 5 座城市',
+      current: stats.totalCities,
+      target: 5,
+    },
+    {
+      id: 'city_explorer_10',
+      title: '十城足迹',
+      description: '累计点亮 10 座城市',
+      current: stats.totalCities,
+      target: 10,
+    },
+    {
+      id: 'region_hopper_3',
+      title: '跨区旅人',
+      description: '足迹覆盖 3 个不同区域',
+      current: stats.totalRegions,
+      target: 3,
+    },
+    {
+      id: 'photo_collector_50',
+      title: '光影收藏家',
+      description: '累计记录 50 张旅途照片',
+      current: stats.totalPhotos,
+      target: 50,
+    },
+    {
+      id: 'trip_days_30',
+      title: '月度远行',
+      description: '累计旅行天数达到 30 天',
+      current: stats.totalTripDays,
+      target: 30,
+    },
+  ]
+
+  return specs.map((spec) => {
+    const safeCurrent = Math.max(0, spec.current)
+    const progressPct = Math.min(100, Math.round((safeCurrent / spec.target) * 100))
+    return {
+      ...spec,
+      current: safeCurrent,
+      progressPct,
+      unlocked: safeCurrent >= spec.target,
+    }
+  })
+}

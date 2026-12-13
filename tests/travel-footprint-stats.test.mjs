@@ -4,11 +4,14 @@ import {
   analyzeAuthorFootprintBalance,
   analyzeCityRevisits,
   analyzeRegionalDistribution,
+  analyzeSeasonalTravelRhythm,
+  buildCityTransitionSummary,
   buildMonthlyFootprintGrid,
   buildTravelFootprintStats,
   compareYearlyFootprintDeltas,
   computeTravelVelocityAndStreak,
   computeTripDurationDays,
+  evaluateFootprintBadgeProgress,
   formatFootprintReportText,
   inferSeason,
 } from '../src/lib/travel-footprint-stats.ts'
@@ -219,4 +222,71 @@ test('analyzeAuthorFootprintBalance computes author shares, dominant author, and
   const empty = analyzeAuthorFootprintBalance([], [])
   assert.equal(empty.dominantAuthor, null)
   assert.equal(empty.totalCombinedEvents, 0)
+})
+
+test('analyzeSeasonalTravelRhythm computes dominant/quietest season, weekend rate, and diversity', () => {
+  const rhythm = analyzeSeasonalTravelRhythm(sampleTrips, samplePlaces)
+  // 2025-05 (spring): 1 trip + 1 place = 2; 2025-06/07 & 2026-07 (summer): 2 trips + 2 places = 4
+  assert.equal(rhythm.dominantSeason, 'summer')
+  assert.equal(rhythm.quietestSeason, 'autumn')
+  assert.equal(rhythm.seasonDiversityCount, 2)
+  assert.equal(rhythm.averageTripDays, 3.3)
+  // 2025-05-01 (Thu), 2025-06-10 (Tue), 2026-07-01 (Wed) -> 0% weekend departures
+  assert.equal(rhythm.weekendDepartureRate, 0)
+
+  const weekendTrips = [
+    { ...sampleTrips[0], start_date: '2025-05-02', end_date: '2025-05-04' }, // Friday
+    { ...sampleTrips[1], start_date: '2025-06-14', end_date: '2025-06-15' }, // Saturday
+  ]
+  const weekendRhythm = analyzeSeasonalTravelRhythm(weekendTrips, [])
+  assert.equal(weekendRhythm.weekendDepartureRate, 100)
+
+  const empty = analyzeSeasonalTravelRhythm([], [])
+  assert.equal(empty.dominantSeason, null)
+  assert.equal(empty.quietestSeason, null)
+  assert.equal(empty.seasonDiversityCount, 0)
+  assert.equal(empty.averageTripDays, 0)
+})
+
+test('buildCityTransitionSummary orders route chronologically and aggregates transitions', () => {
+  const summary = buildCityTransitionSummary(sampleTrips)
+  assert.deepEqual(summary.orderedRoute, ['青岛', '成都', '青岛'])
+  assert.equal(summary.uniqueCityCount, 2)
+  assert.equal(summary.totalTransitions, 2)
+  assert.equal(summary.transitions.length, 2)
+  assert.deepEqual(summary.transitions[0], {
+    from: '成都',
+    to: '青岛',
+    count: 1,
+    latestDate: '2026-07-01',
+  })
+
+  // Consecutive duplicate cities collapse
+  const repeated = buildCityTransitionSummary([
+    sampleTrips[0],
+    { ...sampleTrips[2], start_date: '2025-05-10', end_date: '2025-05-12' },
+  ])
+  assert.deepEqual(repeated.orderedRoute, ['青岛'])
+  assert.equal(repeated.totalTransitions, 0)
+  assert.deepEqual(repeated.transitions, [])
+
+  const empty = buildCityTransitionSummary([])
+  assert.deepEqual(empty.orderedRoute, [])
+  assert.equal(empty.uniqueCityCount, 0)
+})
+
+test('evaluateFootprintBadgeProgress calculates milestone progress and unlock flags', () => {
+  const stats = buildTravelFootprintStats(sampleTrips, samplePlaces)
+  const badges = evaluateFootprintBadgeProgress(stats)
+  assert.equal(badges.length, 6)
+
+  const firstTrip = badges.find((b) => b.id === 'first_trip')
+  assert.equal(firstTrip?.unlocked, true)
+  assert.equal(firstTrip?.progressPct, 100)
+
+  const fiveCities = badges.find((b) => b.id === 'city_explorer_5')
+  assert.equal(fiveCities?.current, 3)
+  assert.equal(fiveCities?.target, 5)
+  assert.equal(fiveCities?.progressPct, 60)
+  assert.equal(fiveCities?.unlocked, false)
 })

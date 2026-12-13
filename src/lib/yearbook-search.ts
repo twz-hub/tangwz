@@ -563,3 +563,107 @@ export function groupYearbookItemsByField<T extends YearbookSearchable>(
 
   return result
 }
+
+export interface YearbookDateWindow {
+  start?: string
+  end?: string
+}
+
+function normalizeWindowBound(raw: string | undefined, edge: 'start' | 'end'): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^\d{4}$/.test(trimmed)) {
+    return edge === 'start' ? `${trimmed}-01-01` : `${trimmed}-12-31`
+  }
+  if (/^\d{4}-\d{2}$/.test(trimmed)) {
+    return edge === 'start' ? `${trimmed}-01` : `${trimmed}-31`
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
+function normalizeItemDate(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim())
+  return match?.[1] ?? null
+}
+
+export function filterYearbookByDateWindow<T extends YearbookSearchable>(
+  items: readonly T[],
+  window: YearbookDateWindow,
+): T[] {
+  const startBound = normalizeWindowBound(window.start, 'start')
+  const endBound = normalizeWindowBound(window.end, 'end')
+  if (!startBound && !endBound) return [...items]
+  if (startBound && endBound && startBound > endBound) return []
+
+  return items.filter((item) => {
+    const itemDate = normalizeItemDate(item.date)
+    if (!itemDate) return false
+    if (startBound && itemDate < startBound) return false
+    if (endBound && itemDate > endBound) return false
+    return true
+  })
+}
+
+export function suggestRelatedYearbookTags(
+  items: readonly YearbookSearchable[],
+  seedTags: readonly string[],
+  limit = 6,
+): YearbookFacetBucket[] {
+  const seedSet = new Set(
+    seedTags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+  )
+  if (seedSet.size === 0) return []
+
+  const cooccurrence = new Map<string, number>()
+  for (const item of items) {
+    const cleanTags = (item.tags || []).map((t) => t.trim()).filter(Boolean)
+    const hasSeed = cleanTags.some((t) => seedSet.has(t.toLowerCase()))
+    if (!hasSeed) continue
+
+    const seenInItem = new Set<string>()
+    for (const tag of cleanTags) {
+      const lower = tag.toLowerCase()
+      if (seedSet.has(lower) || seenInItem.has(lower)) continue
+      seenInItem.add(lower)
+      cooccurrence.set(tag, (cooccurrence.get(tag) ?? 0) + 1)
+    }
+  }
+
+  const sorted = toSortedFacetBuckets(cooccurrence)
+  return limit > 0 ? sorted.slice(0, limit) : sorted
+}
+
+export function diversifyYearbookResults<T extends YearbookSearchable>(
+  items: readonly T[],
+  clusterBy: YearbookGroupByField = 'source',
+  maxPerCluster = 2,
+  limit?: number,
+): T[] {
+  const safeMax = Math.max(1, Math.floor(maxPerCluster))
+  const counts = new Map<string, number>()
+  const result: T[] = []
+
+  for (const item of items) {
+    let key = ''
+    if (clusterBy === 'year') {
+      key = /^(\d{4})/.exec((item.date || '').trim())?.[1] ?? '未知年份'
+    } else if (clusterBy === 'source') {
+      key = (item.sourceLabel || '').trim() || '未分类'
+    } else {
+      key = (item.author || '').trim() || '未知作者'
+    }
+
+    const current = counts.get(key) ?? 0
+    if (current >= safeMax) continue
+    counts.set(key, current + 1)
+    result.push(item)
+    if (limit && limit > 0 && result.length >= limit) break
+  }
+
+  return result
+}

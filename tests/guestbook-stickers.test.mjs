@@ -10,6 +10,9 @@ import {
   analyzeStickerCoOccurrence,
   computeStickerDiversityScore,
   suggestReplyStickersForMessage,
+  computeStickerPackCompletion,
+  analyzeStickerSpamScore,
+  computeThreadStickerMoodBalance,
 } from '../src/lib/guestbook-stickers.ts'
 
 test('parseGuestbookStickers splits text and sticker tokens', () => {
@@ -126,4 +129,64 @@ test('suggestReplyStickersForMessage excludes already-used stickers by default a
   })
   assert.equal(includingUsed.length, 3)
   assert.equal(includingUsed[0].token, '[撒花]')
+})
+
+test('computeStickerPackCompletion tracks unlocked tokens and missing tokens per category', () => {
+  const empty = computeStickerPackCompletion([])
+  assert.equal(empty.unlockedCount, 0)
+  assert.equal(empty.completionPct, 0)
+  assert.equal(empty.isAllUnlocked, false)
+  assert.equal(empty.byCategory.warm.unlocked, 0)
+
+  const partial = computeStickerPackCompletion([
+    '[抱抱]',
+    '[不存在]',
+    { content: '开心 [比心] [撒花] [害羞]' },
+    { content: null },
+  ])
+  assert.equal(partial.totalStickersInCatalog, 14)
+  assert.equal(partial.unlockedCount, 4)
+  assert.equal(partial.byCategory.warm.unlocked, 2)
+  assert.equal(partial.byCategory.warm.completionPct, 50)
+  assert.deepEqual(partial.byCategory.warm.missingTokens, ['[贴贴]', '[摸头]'])
+  assert.equal(partial.byCategory.celebrate.unlocked, 1)
+  assert.equal(partial.byCategory.kaomoji.unlocked, 1)
+})
+
+test('analyzeStickerSpamScore flags excessive stickers, bursts, and sticker-only floods', () => {
+  const normal = analyzeStickerSpamScore('今天天气真好 [比心] [撒花]')
+  assert.equal(normal.riskLevel, 'normal')
+  assert.equal(normal.spamScore, 0)
+  assert.deepEqual(normal.reasons, [])
+
+  const flood = analyzeStickerSpamScore('[抱抱][抱抱][抱抱][抱抱][比心][撒花][打卡]')
+  assert.equal(flood.totalStickers, 7)
+  assert.equal(flood.maxBurstLength, 4)
+  assert.equal(flood.textLength, 0)
+  assert.equal(flood.riskLevel, 'high')
+  assert.equal(flood.reasons.includes('excessive-stickers'), true)
+  assert.equal(flood.reasons.includes('burst-repeat'), true)
+  assert.equal(flood.reasons.includes('sticker-only-flood'), true)
+})
+
+test('computeThreadStickerMoodBalance identifies underrepresented categories and balance ratio', () => {
+  const empty = computeThreadStickerMoodBalance([{ content: '纯文本' }])
+  assert.equal(empty.totalStickers, 0)
+  assert.equal(empty.dominantCategory, null)
+  assert.equal(empty.balanceRatio, 0)
+  assert.equal(empty.recommendedCategory, 'warm')
+
+  const skewed = computeThreadStickerMoodBalance([
+    { content: '[抱抱] [比心] [贴贴]' },
+    { content: '[撒花]' },
+  ])
+  assert.equal(skewed.dominantCategory, 'warm')
+  assert.deepEqual(skewed.underrepresentedCategories, ['daily', 'kaomoji'])
+  assert.equal(skewed.recommendedCategory, 'daily')
+  assert.equal(skewed.balanceRatio > 0 && skewed.balanceRatio < 1, true)
+
+  const balanced = computeThreadStickerMoodBalance([
+    { content: '[抱抱] [撒花] [打卡] [害羞]' },
+  ])
+  assert.equal(balanced.balanceRatio, 1)
 })

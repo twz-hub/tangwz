@@ -1685,5 +1685,256 @@ export function summarizeSubtasksAndBlockers(
   }
 }
 
+export type HandoffRiskLevel = 'low' | 'medium' | 'high'
+
+export interface HandoffEscalationRiskItem {
+  todoId: number
+  content: string
+  assignee: TodoAssignee
+  handoff: CollabHandoffState
+  blocker: TodoBlockerState
+  ageHours: number
+  breachedSla: boolean
+  riskScore: number
+  riskLevel: HandoffRiskLevel
+}
+
+export interface HandoffEscalationRiskReport {
+  slaHours: number
+  highRiskCount: number
+  breachedCount: number
+  items: HandoffEscalationRiskItem[]
+}
+
+export function scoreHandoffEscalationRisk(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    slaHours?: number
+  } = {},
+): HandoffEscalationRiskReport {
+  const nowMs = options.nowMs ?? Date.now()
+  const slaHours = Math.max(1, options.slaHours ?? 48)
+  const items: HandoffEscalationRiskItem[] = []
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const handoff: CollabHandoffState =
+      meta?.handoff && isCollabHandoffState(meta.handoff) ? meta.handoff : 'none'
+    const blocker: TodoBlockerState =
+      meta?.blocker && isTodoBlockerState(meta.blocker) ? meta.blocker : 'clear'
+
+    if (handoff === 'none' && blocker === 'clear') continue
+
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    let latestCheckinAt = 0
+    if (Array.isArray(meta?.checkins)) {
+      for (const chk of meta.checkins) {
+        if (typeof chk.createdAt === 'number' && chk.createdAt > latestCheckinAt) {
+          latestCheckinAt = chk.createdAt
+        }
+      }
+    }
+    const lastActivityAt = Math.max(meta?.updatedAt ?? 0, latestCheckinAt)
+    const ageHours =
+      lastActivityAt > 0 && nowMs > lastActivityAt
+        ? Number(((nowMs - lastActivityAt) / (60 * 60 * 1000)).toFixed(2))
+        : 0
+
+    const breachedSla = ageHours >= slaHours
+    let riskScore = 0
+    if (blocker === 'blocked') riskScore += 45
+    else if (blocker === 'waiting-external') riskScore += 30
+
+    if (handoff === 'waiting-partner' || handoff === 'needs-review') riskScore += 25
+    else if (handoff === 'co-working') riskScore += 10
+
+    if (slaHours > 0) {
+      riskScore += Math.min(35, Math.round((ageHours / slaHours) * 30))
+    }
+    riskScore = Math.min(100, Math.max(0, riskScore))
+
+    const riskLevel: HandoffRiskLevel =
+      riskScore >= 70 ? 'high' : riskScore >= 40 ? 'medium' : 'low'
+
+    items.push({
+      todoId: todo.id,
+      content: todo.content,
+      assignee,
+      handoff,
+      blocker,
+      ageHours,
+      breachedSla,
+      riskScore,
+      riskLevel,
+    })
+  }
+
+  items.sort((a, b) => b.riskScore - a.riskScore || a.todoId - b.todoId)
+
+  return {
+    slaHours,
+    highRiskCount: items.filter((item) => item.riskLevel === 'high').length,
+    breachedCount: items.filter((item) => item.breachedSla).length,
+    items,
+  }
+}
+
+export type CollabCadenceLevel = 'quiet' | 'steady' | 'vibrant'
+
+export interface CollabCadenceSummary {
+  windowDays: number
+  totalCheckins: number
+  byAuthor: Record<TodoAssignee, number>
+  activeDays: number
+  bothPartnersActive: boolean
+  cadenceLevel: CollabCadenceLevel
+}
+
+export function computeCollabCadenceSummary(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    windowDays?: number
+  } = {},
+): CollabCadenceSummary {
+  const nowMs = options.nowMs ?? Date.now()
+  const windowDays = Math.max(1, Math.floor(options.windowDays ?? 7))
+  const cutoffMs = nowMs - windowDays * 24 * 60 * 60 * 1000
+
+  const byAuthor: Record<TodoAssignee, number> = {
+    tangwz: 0,
+    lixq: 0,
+    shared: 0,
+  }
+  const activeDayKeys = new Set<string>()
+  let totalCheckins = 0
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    if (!Array.isArray(meta?.checkins)) continue
+    for (const chk of meta.checkins) {
+      if (typeof chk.createdAt !== 'number' || chk.createdAt < cutoffMs || chk.createdAt > nowMs) {
+        continue
+      }
+      totalCheckins += 1
+      byAuthor[chk.author] += 1
+      const d = new Date(chk.createdAt)
+      if (!Number.isNaN(d.getTime())) {
+        activeDayKeys.add(d.toISOString().slice(0, 10))
+      }
+    }
+  }
+
+  const activeDays = activeDayKeys.size
+  const bothPartnersActive = byAuthor.tangwz > 0 && byAuthor.lixq > 0
+  const cadenceLevel: CollabCadenceLevel =
+    totalCheckins >= 5 && bothPartnersActive
+      ? 'vibrant'
+      : totalCheckins >= 2 || activeDays >= 2
+        ? 'steady'
+        : 'quiet'
+
+  return {
+    windowDays,
+    totalCheckins,
+    byAuthor,
+    activeDays,
+    bothPartnersActive,
+    cadenceLevel,
+  }
+}
+
+export interface BatchReassignPlan {
+  shouldReassign: boolean
+  fromAssignee: 'tangwz' | 'lixq' | null
+  toAssignee: 'tangwz' | 'lixq' | null
+  todoIds: number[]
+  shiftedPoints: number
+  beforeDelta: number
+  afterDelta: number
+}
+
+export function recommendBatchReassignPlan(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    maxShiftCount?: number
+  } = {},
+): BatchReassignPlan {
+  const maxShiftCount = Math.max(1, Math.floor(options.maxShiftCount ?? 3))
+  const partnerItems: Record<'tangwz' | 'lixq', Array<{ id: number; points: number; blocked: boolean }>> = {
+    tangwz: [],
+    lixq: [],
+  }
+  const points: Record<'tangwz' | 'lixq', number> = {
+    tangwz: 0,
+    lixq: 0,
+  }
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    if (assignee !== 'tangwz' && assignee !== 'lixq') continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const pts =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const blocked = meta?.blocker === 'blocked' || meta?.blocker === 'waiting-external'
+    partnerItems[assignee].push({ id: todo.id, points: pts, blocked })
+    points[assignee] += pts
+  }
+
+  const beforeDelta = Math.abs(points.tangwz - points.lixq)
+  if (beforeDelta < 2) {
+    return {
+      shouldReassign: false,
+      fromAssignee: null,
+      toAssignee: null,
+      todoIds: [],
+      shiftedPoints: 0,
+      beforeDelta,
+      afterDelta: beforeDelta,
+    }
+  }
+
+  const fromAssignee: 'tangwz' | 'lixq' = points.tangwz > points.lixq ? 'tangwz' : 'lixq'
+  const toAssignee: 'tangwz' | 'lixq' = fromAssignee === 'tangwz' ? 'lixq' : 'tangwz'
+
+  const candidates = partnerItems[fromAssignee]
+    .filter((item) => !item.blocked)
+    .sort((a, b) => a.points - b.points || a.id - b.id)
+
+  const targetShift = Math.ceil(beforeDelta / 2)
+  const todoIds: number[] = []
+  let shiftedPoints = 0
+
+  for (const item of candidates) {
+    if (todoIds.length >= maxShiftCount) break
+    if (shiftedPoints + item.points > targetShift && todoIds.length > 0) continue
+    todoIds.push(item.id)
+    shiftedPoints += item.points
+    if (shiftedPoints >= targetShift) break
+  }
+
+  const afterDelta = Math.abs(points[fromAssignee] - shiftedPoints - (points[toAssignee] + shiftedPoints))
+
+  return {
+    shouldReassign: todoIds.length > 0,
+    fromAssignee: todoIds.length > 0 ? fromAssignee : null,
+    toAssignee: todoIds.length > 0 ? toAssignee : null,
+    todoIds,
+    shiftedPoints,
+    beforeDelta,
+    afterDelta,
+  }
+}
+
 
 

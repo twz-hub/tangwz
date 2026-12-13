@@ -9,6 +9,8 @@ import {
   recommendHubWidgetPresetByTime,
   aggregateHubWidgetBadges,
   summarizeHubFocusGoalProgress,
+  summarizeHubWeeklyFocusTrend,
+  buildHubDailyBriefing,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -173,5 +175,48 @@ describe('hubWidgets', () => {
     assert.equal(exceeded.status, 'exceeded')
     assert.equal(exceeded.remainingMinutes, 0)
     assert.ok(exceeded.summaryText.includes('15 分钟'))
+  })
+
+  it('summarizes weekly focus trend and best day', () => {
+    const empty = summarizeHubWeeklyFocusTrend([], 60)
+    assert.equal(empty.totalDays, 0)
+    assert.equal(empty.bestDay, null)
+    assert.equal(empty.trend, 'steady')
+
+    const rising = summarizeHubWeeklyFocusTrend(
+      [
+        { date: '2026-12-08', sessions: 1, focusMinutes: 25 },
+        { date: '2026-12-09', sessions: 1, focusMinutes: 30 },
+        { date: '2026-12-10', sessions: 2, focusMinutes: 60 },
+        { date: '2026-12-11', sessions: 3, focusMinutes: 75 },
+      ],
+      60,
+    )
+    assert.equal(rising.totalDays, 4)
+    assert.equal(rising.totalSessions, 7)
+    assert.equal(rising.totalMinutes, 190)
+    assert.equal(rising.goalMetDays, 2)
+    assert.deepEqual(rising.bestDay, { date: '2026-12-11', minutes: 75 })
+    assert.equal(rising.trend, 'up')
+  })
+
+  it('builds daily briefing with greeting, highlights, and action hint', () => {
+    const briefing = buildHubDailyBriefing({
+      countdown: {
+        daysTogether: 360,
+        nextAnniversaryYears: 1,
+        nextAnniversaryDate: '2026-12-18',
+        daysUntilAnniversary: 5,
+        nextMilestoneDays: 365,
+        daysUntilMilestone: 5,
+        milestoneProgressPct: 90,
+      },
+      daily: { date: '2026-12-13', mood: 'sunny', memo: '', focusSessions: 1, focusMinutes: 25 },
+      sync: { status: 'both-fresh', prompt: '' },
+      now: new Date(2026, 11, 13, 9, 30),
+    })
+    assert.ok(briefing.greeting.includes('早安'))
+    assert.equal(briefing.highlights.length, 3)
+    assert.ok(briefing.actionHint.includes('便签'))
   })
 })

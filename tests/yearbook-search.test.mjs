@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import { filterYearbookCandidates, matchesYearbookQuery } from '../src/lib/yearbook.ts'
 import {
   buildYearbookFacetSummary,
+  diversifyYearbookResults,
+  filterYearbookByDateWindow,
   filterYearbookByStructuredQuery,
   groupYearbookItemsByField,
   highlightYearbookSnippet,
   parseStructuredYearbookQuery,
   searchYearbookWeighted,
+  suggestRelatedYearbookTags,
   suggestYearbookQueries,
 } from '../src/lib/yearbook-search.ts'
 
@@ -178,4 +181,69 @@ test('groupYearbookItemsByField groups and sorts by year, source, and author wit
   assert.equal(byAuthor[0].key, 'Tangwz')
   assert.equal(byAuthor[0].count, 2)
   assert.ok(byAuthor.some((g) => g.key === '未知作者' && g.count === 1))
+})
+
+test('filterYearbookByDateWindow supports year, year-month, and full date bounds', () => {
+  assert.equal(filterYearbookByDateWindow(sampleItems, {}).length, 2)
+  assert.deepEqual(
+    filterYearbookByDateWindow(sampleItems, { start: '2026-08', end: '2026-09' }).map((i) => i.key),
+    ['diary:1'],
+  )
+  assert.deepEqual(
+    filterYearbookByDateWindow(sampleItems, { start: '2026-11-01' }).map((i) => i.key),
+    ['moment:2'],
+  )
+  assert.equal(filterYearbookByDateWindow(sampleItems, { start: '2026-12', end: '2026-01' }).length, 0)
+  assert.equal(
+    filterYearbookByDateWindow([{ ...sampleItems[0], date: '' }], { start: '2026' }).length,
+    0,
+  )
+})
+
+test('suggestRelatedYearbookTags ranks co-occurring tags and excludes seed tags', () => {
+  const extra = [
+    ...sampleItems,
+    {
+      key: 'diary:3',
+      title: '三亚看海',
+      excerpt: '',
+      content: '',
+      date: '2026-09-01',
+      author: 'Lixq',
+      location: '三亚',
+      tags: ['海边', '摄影'],
+      sourceLabel: '日记',
+    },
+  ]
+
+  const related = suggestRelatedYearbookTags(extra, ['海边'])
+  assert.deepEqual(
+    related.map((t) => [t.value, t.count]),
+    [
+      ['旅行', 1],
+      ['摄影', 1],
+    ],
+  )
+  assert.deepEqual(suggestRelatedYearbookTags(extra, ['  ']), [])
+})
+
+test('diversifyYearbookResults caps items per cluster while preserving order', () => {
+  const many = [
+    { ...sampleItems[0], key: 'd1', sourceLabel: '日记' },
+    { ...sampleItems[0], key: 'd2', sourceLabel: '日记' },
+    { ...sampleItems[0], key: 'd3', sourceLabel: '日记' },
+    { ...sampleItems[1], key: 'm1', sourceLabel: '动态' },
+  ]
+
+  const diversified = diversifyYearbookResults(many, 'source', 2)
+  assert.deepEqual(
+    diversified.map((i) => i.key),
+    ['d1', 'd2', 'm1'],
+  )
+
+  const limited = diversifyYearbookResults(many, 'source', 2, 2)
+  assert.deepEqual(
+    limited.map((i) => i.key),
+    ['d1', 'd2'],
+  )
 })

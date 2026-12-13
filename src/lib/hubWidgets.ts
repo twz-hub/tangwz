@@ -891,5 +891,124 @@ export function summarizeHubFocusGoalProgress(
   }
 }
 
+export interface HubWeeklyFocusTrend {
+  totalDays: number
+  totalSessions: number
+  totalMinutes: number
+  averageMinutesPerDay: number
+  goalMetDays: number
+  bestDay: { date: string; minutes: number } | null
+  trend: 'up' | 'steady' | 'down'
+}
+
+export function summarizeHubWeeklyFocusTrend(
+  records: readonly HubFocusRecord[],
+  dailyGoalMinutes = 60,
+): HubWeeklyFocusTrend {
+  const goal = Number.isFinite(dailyGoalMinutes) ? Math.max(10, Math.floor(dailyGoalMinutes)) : 60
+  const valid = records
+    .filter((r) => r && typeof r.date === 'string' && r.date.trim().length > 0)
+    .map((r) => ({
+      date: r.date.trim(),
+      sessions: Math.max(0, Math.floor(Number.isFinite(r.sessions) ? r.sessions : 0)),
+      focusMinutes: Math.max(0, Math.floor(Number.isFinite(r.focusMinutes) ? r.focusMinutes : 0)),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-7)
+
+  if (valid.length === 0) {
+    return {
+      totalDays: 0,
+      totalSessions: 0,
+      totalMinutes: 0,
+      averageMinutesPerDay: 0,
+      goalMetDays: 0,
+      bestDay: null,
+      trend: 'steady',
+    }
+  }
+
+  let totalSessions = 0
+  let totalMinutes = 0
+  let goalMetDays = 0
+  let bestDay: { date: string; minutes: number } | null = null
+
+  for (const r of valid) {
+    totalSessions += r.sessions
+    totalMinutes += r.focusMinutes
+    if (r.focusMinutes >= goal) goalMetDays += 1
+    if (!bestDay || r.focusMinutes > bestDay.minutes) {
+      bestDay = { date: r.date, minutes: r.focusMinutes }
+    }
+  }
+
+  let trend: HubWeeklyFocusTrend['trend'] = 'steady'
+  if (valid.length >= 4) {
+    const mid = Math.floor(valid.length / 2)
+    const firstHalf = valid.slice(0, mid)
+    const secondHalf = valid.slice(mid)
+    const firstAvg = firstHalf.reduce((s, r) => s + r.focusMinutes, 0) / firstHalf.length
+    const secondAvg = secondHalf.reduce((s, r) => s + r.focusMinutes, 0) / secondHalf.length
+    if (secondAvg - firstAvg >= 10) trend = 'up'
+    else if (firstAvg - secondAvg >= 10) trend = 'down'
+  }
+
+  return {
+    totalDays: valid.length,
+    totalSessions,
+    totalMinutes,
+    averageMinutesPerDay: Math.round(totalMinutes / valid.length),
+    goalMetDays,
+    bestDay,
+    trend,
+  }
+}
+
+export interface HubDailyBriefing {
+  greeting: string
+  highlights: string[]
+  actionHint: string
+}
+
+export function buildHubDailyBriefing(params: {
+  countdown: HubCountdownSummary
+  daily: HubDailyState
+  sync: { status: string; prompt: string }
+  now?: Date
+}): HubDailyBriefing {
+  const now = params.now ?? new Date()
+  const hour = now.getHours()
+  let greeting = '晚安，今天也辛苦了'
+  if (hour >= 5 && hour < 12) greeting = '早安，愿今天轻盈明朗'
+  else if (hour >= 12 && hour < 18) greeting = '午安，保持节奏慢慢来'
+  else if (hour >= 18 && hour < 23) greeting = '晚上好，留一点时间给自己'
+
+  const highlights: string[] = []
+  if (params.countdown.daysUntilAnniversary <= 7) {
+    highlights.push(`距 ${params.countdown.nextAnniversaryYears} 周年纪念日还有 ${params.countdown.daysUntilAnniversary} 天`)
+  }
+  if (params.countdown.daysUntilMilestone <= 7) {
+    highlights.push(`距 ${params.countdown.nextMilestoneDays} 天里程碑还有 ${params.countdown.daysUntilMilestone} 天`)
+  }
+  if (params.daily.focusMinutes > 0) {
+    highlights.push(`今日已专注 ${params.daily.focusMinutes} 分钟（${params.daily.focusSessions} 轮）`)
+  }
+  if (highlights.length === 0) {
+    highlights.push(`相伴第 ${params.countdown.daysTogether} 天`)
+  }
+
+  let actionHint = '一切就绪，按自己的节奏前进'
+  if (params.daily.focusMinutes === 0) {
+    actionHint = '开启今天第一轮 25 分钟专注'
+  } else if (!params.daily.memo.trim()) {
+    actionHint = '写下一句今日便签记录心情'
+  } else if (params.sync.status === 'empty' || params.sync.status === 'one-sided' || params.sync.status === 'stale') {
+    actionHint = params.sync.prompt
+  }
+
+  return { greeting, highlights, actionHint }
+}
+
+
 
 
