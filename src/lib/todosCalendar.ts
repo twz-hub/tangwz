@@ -1717,6 +1717,60 @@ export function computeMonthPeakDaySummary(
   }
 }
 
+export interface CalendarMonthCompletionStreakSummary {
+  longestDoneStreak: number
+  doneDaysCount: number
+  zeroDonePendingDaysCount: number
+  bestStreakRange: { startDateKey: string; endDateKey: string } | null
+}
+
+/**
+ * 十七期新增：统计当月连续完成天数（最长连击）、完成天数及仅待办未完成天数。
+ */
+export function computeMonthCompletionStreakSummary(
+  monthModel: CalendarMonthModel,
+): CalendarMonthCompletionStreakSummary {
+  let longestDoneStreak = 0
+  let doneDaysCount = 0
+  let zeroDonePendingDaysCount = 0
+  let bestStreakRange: { startDateKey: string; endDateKey: string } | null = null
+
+  let currentRunLength = 0
+  let currentRunStart: string | null = null
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+
+    if (cell.doneCount > 0) {
+      doneDaysCount += 1
+      currentRunLength += 1
+      if (currentRunStart === null) {
+        currentRunStart = cell.dateKey
+      }
+      if (currentRunLength > longestDoneStreak) {
+        longestDoneStreak = currentRunLength
+        bestStreakRange = {
+          startDateKey: currentRunStart,
+          endDateKey: cell.dateKey,
+        }
+      }
+    } else {
+      currentRunLength = 0
+      currentRunStart = null
+      if (cell.pendingCount > 0) {
+        zeroDonePendingDaysCount += 1
+      }
+    }
+  }
+
+  return {
+    longestDoneStreak,
+    doneDaysCount,
+    zeroDonePendingDaysCount,
+    bestStreakRange,
+  }
+}
+
 
 
 

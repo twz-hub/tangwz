@@ -27,6 +27,7 @@ import {
   findMostRecentReplyId,
   flattenThreadReplies,
   formatCollapsedBranchSummary,
+  formatCollapsedOverviewLabel,
   formatQuoteReplySnippet,
   formatRecentRepliesBadge,
   formatReplyChainQuote,
@@ -45,6 +46,7 @@ import {
   resolveThreadAuthorBadge,
   serializeCollapsedBranchIds,
   sortWithPinnedReply,
+  summarizeCollapsedBranchOverview,
   summarizeGuestbookThread,
   summarizeThreadParticipants,
   toggleBranchId,
@@ -214,6 +216,9 @@ const unreadRepliesBadge = computed(() =>
   ),
 )
 const threadDepthSpan = computed(() => computeThreadDepthSpan(flattenedReplies.value))
+const collapsedOverviewLabel = computed(() =>
+  formatCollapsedOverviewLabel(summarizeCollapsedBranchOverview(flattenedReplies.value)),
+)
 
 const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
 
@@ -459,6 +464,9 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         </span>
         <span v-if="threadDepthSpan.maxDepth >= 2" class="gb-stat-pill">
           最深 {{ threadDepthSpan.maxDepth }} 层
+        </span>
+        <span v-if="collapsedOverviewLabel" class="gb-stat-pill">
+          {{ collapsedOverviewLabel }}
         </span>
         <span v-if="collapsedBranchSummary" class="gb-stat-pill">
           {{ collapsedBranchSummary }}

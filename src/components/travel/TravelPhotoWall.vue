@@ -19,6 +19,8 @@ import {
   buildTravelPhotoStorySequence,
   buildTravelSeasonSummary,
   buildTravelSlideshowDeck,
+  buildTravelYearSummary,
+  buildTravelCaptionCoverage,
   buildTravelPhotoActivityCalendar,
   clusterTravelPhotosByProximity,
   computeSlideshowProgress,
@@ -504,6 +506,8 @@ const activeSeasonCount = computed(() =>
   seasonSummary.value.filter((s) => s.count > 0).length,
 )
 const couplePhotoBalance = computed(() => buildTravelCouplePhotoBalance(allWallPhotos.value))
+const yearSummary = computed(() => buildTravelYearSummary(allWallPhotos.value))
+const captionCoverage = computed(() => buildTravelCaptionCoverage(allWallPhotos.value))
 
 function toggleUncaptionedFilter(): void {
   onlyUncaptioned.value = !onlyUncaptioned.value
@@ -832,6 +836,12 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="couplePhotoBalance.total > 0">
           · 双人 {{ couplePhotoBalance.tangwz }}:{{ couplePhotoBalance.lixq }}
+        </template>
+        <template v-if="yearSummary.length > 0">
+          · 年迹 {{ yearSummary.length }} 年
+        </template>
+        <template v-if="captionCoverage.total > 0">
+          · 配文率 {{ captionCoverage.coverageRate }}%
         </template>
         <template v-if="smartCoverPhoto">
           · 封面 {{ smartCoverPhoto.city }}

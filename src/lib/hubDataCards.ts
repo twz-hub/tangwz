@@ -1355,6 +1355,158 @@ export function buildHubSparklineTrendSummary(
   }
 }
 
+export interface HubCardDeltaSummary {
+  delta: number
+  percent: number | null
+  direction: HubCardTrendDirection
+  formatted: string
+}
+
+export function formatHubCardDelta(
+  current: number,
+  previous: number,
+  unit = '',
+): HubCardDeltaSummary {
+  if (!Number.isFinite(current) || !Number.isFinite(previous)) {
+    return {
+      delta: 0,
+      percent: null,
+      direction: 'flat',
+      formatted: '持平',
+    }
+  }
+
+  const delta = current - previous
+  if (delta === 0) {
+    return {
+      delta: 0,
+      percent: 0,
+      direction: 'flat',
+      formatted: '持平',
+    }
+  }
+
+  const direction: HubCardTrendDirection = delta > 0 ? 'up' : 'down'
+  const sign = delta > 0 ? '+' : ''
+  const percent = previous !== 0 ? Math.round((delta / Math.abs(previous)) * 100) : null
+  const pctText = percent !== null ? ` (${percent > 0 ? '+' : ''}${percent}%)` : ''
+
+  return {
+    delta,
+    percent,
+    direction,
+    formatted: `${sign}${delta}${unit}${pctText}`,
+  }
+}
+
+export type HubFreshnessStatus = 'fresh' | 'aging' | 'stale' | 'unknown'
+
+export interface HubCardFreshnessSummary {
+  status: HubFreshnessStatus
+  ageMinutes: number | null
+  label: string
+}
+
+export function buildHubCardFreshnessSummary(
+  updatedAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): HubCardFreshnessSummary {
+  if (
+    updatedAtMs === null ||
+    updatedAtMs === undefined ||
+    !Number.isFinite(updatedAtMs) ||
+    !Number.isFinite(nowMs)
+  ) {
+    return {
+      status: 'unknown',
+      ageMinutes: null,
+      label: '暂无更新',
+    }
+  }
+
+  const ageMinutes = Math.max(0, Math.floor((nowMs - updatedAtMs) / 60_000))
+
+  if (ageMinutes === 0) {
+    return {
+      status: 'fresh',
+      ageMinutes: 0,
+      label: '刚刚更新',
+    }
+  }
+
+  if (ageMinutes <= 15) {
+    return {
+      status: 'fresh',
+      ageMinutes,
+      label: `${ageMinutes}分钟前`,
+    }
+  }
+
+  if (ageMinutes <= 180) {
+    const label = ageMinutes >= 60 ? `${Math.floor(ageMinutes / 60)}小时前` : `${ageMinutes}分钟前`
+    return {
+      status: 'aging',
+      ageMinutes,
+      label,
+    }
+  }
+
+  const label =
+    ageMinutes >= 1440
+      ? `${Math.floor(ageMinutes / 1440)}天前`
+      : `${Math.floor(ageMinutes / 60)}小时前`
+
+  return {
+    status: 'stale',
+    ageMinutes,
+    label,
+  }
+}
+
+export interface HubSpotlightCard {
+  id: HubDataMetricCard['id']
+  label: string
+  value: string
+  badge: string
+  tone: HubDataMetricCard['tone']
+  to: string
+  highlightText: string
+}
+
+export function buildHubSpotlightCard(
+  cards: readonly HubDataMetricCard[],
+  preferredId?: HubDataMetricCard['id'],
+): HubSpotlightCard | null {
+  if (cards.length === 0) {
+    return null
+  }
+
+  let selected = preferredId ? cards.find((c) => c.id === preferredId) : undefined
+
+  if (!selected) {
+    let bestScore = -Infinity
+    for (const card of cards) {
+      const points = (card.sparkline ?? []).filter((n) => Number.isFinite(n))
+      const latest = points.length > 0 ? points[points.length - 1] : 0
+      if (latest > bestScore) {
+        bestScore = latest
+        selected = card
+      }
+    }
+    selected = selected ?? cards[0]
+  }
+
+  return {
+    id: selected.id,
+    label: selected.label,
+    value: selected.value,
+    badge: selected.badge ?? '精选',
+    tone: selected.tone,
+    to: selected.to,
+    highlightText: selected.trendDelta || selected.subtext,
+  }
+}
+
 
 
 

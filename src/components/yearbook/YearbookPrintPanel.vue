@@ -17,6 +17,7 @@ import {
   buildYearbookPrintDispatchSheet,
   buildYearbookPrintIndexSummary,
   buildYearbookPrintJobManifest,
+  buildYearbookPrintLayoutAndTocSummary,
   buildYearbookPrintReadySummary,
   buildYearbookSpinePreview,
   DEFAULT_YEARBOOK_PRINT_CONFIG,
@@ -148,6 +149,10 @@ const printBleedAndChapterSummary = computed(() =>
 
 const printBindingAndExportSummary = computed(() =>
   buildYearbookPrintBindingAndExportSummary(props.records, config.value),
+)
+
+const printLayoutAndTocSummary = computed(() =>
+  buildYearbookPrintLayoutAndTocSummary(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -525,6 +530,8 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       </span>
       <span>·</span>
       <span>{{ paginationPlan.pageBreakSummary }}</span>
+      <span>·</span>
+      <span>{{ printLayoutAndTocSummary.summaryLine }}</span>
     </div>
 
     <div v-if="showBookletSummary" class="ybp-v5-colophon glass-chip" aria-label="版权页与题记预览">

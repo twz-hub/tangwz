@@ -2257,3 +2257,98 @@ export function buildTravelCouplePhotoBalance(
 
   return { tangwz, lixq, other, total, leader }
 }
+
+export interface TravelAlbumYearSummary {
+  year: string
+  count: number
+  cityCount: number
+  cities: string[]
+  captionedCount: number
+  coverDataUrl: string
+}
+
+export function buildTravelYearSummary(
+  items: readonly TravelWallPhotoItem[],
+): TravelAlbumYearSummary[] {
+  const groups = new Map<
+    string,
+    {
+      count: number
+      cities: Set<string>
+      captionedCount: number
+      coverDataUrl: string
+    }
+  >()
+
+  for (const item of items) {
+    const year = (item.year || '').trim() || '未知'
+    let entry = groups.get(year)
+    if (!entry) {
+      entry = {
+        count: 0,
+        cities: new Set<string>(),
+        captionedCount: 0,
+        coverDataUrl: item.dataUrl,
+      }
+      groups.set(year, entry)
+    }
+    entry.count += 1
+    if (item.city) entry.cities.add(item.city)
+    if ((item.caption || '').trim()) entry.captionedCount += 1
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => {
+      if (a === '未知') return 1
+      if (b === '未知') return -1
+      return b.localeCompare(a)
+    })
+    .map(([year, entry]) => ({
+      year,
+      count: entry.count,
+      cityCount: entry.cities.size,
+      cities: Array.from(entry.cities),
+      captionedCount: entry.captionedCount,
+      coverDataUrl: entry.coverDataUrl,
+    }))
+}
+
+export interface TravelCaptionCoverage {
+  total: number
+  captioned: number
+  uncaptioned: number
+  coverageRate: number
+}
+
+export function buildTravelCaptionCoverage(
+  items: readonly TravelWallPhotoItem[],
+): TravelCaptionCoverage {
+  const total = items.length
+  if (total === 0) {
+    return { total: 0, captioned: 0, uncaptioned: 0, coverageRate: 0 }
+  }
+  let captioned = 0
+  for (const item of items) {
+    if ((item.caption || '').trim()) {
+      captioned += 1
+    }
+  }
+  const uncaptioned = total - captioned
+  const coverageRate = Math.round((captioned / total) * 100)
+  return { total, captioned, uncaptioned, coverageRate }
+}
+
+export function filterTravelPhotosByKeyword(
+  items: readonly TravelWallPhotoItem[],
+  keyword: string,
+): TravelWallPhotoItem[] {
+  const q = (keyword || '').trim().toLowerCase()
+  if (!q) return [...items]
+  return items.filter((item) => {
+    if (item.placeName.toLowerCase().includes(q)) return true
+    if (item.city.toLowerCase().includes(q)) return true
+    if (item.caption.toLowerCase().includes(q)) return true
+    if (item.noteExcerpt.toLowerCase().includes(q)) return true
+    return item.tags.some((t) => t.toLowerCase().includes(q))
+  })
+}

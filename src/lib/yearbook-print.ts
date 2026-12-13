@@ -1418,3 +1418,65 @@ export function buildYearbookPrintBindingAndExportSummary(
     summaryLine,
   }
 }
+
+export interface YearbookPrintLayoutAndTocSummary {
+  editionTag: string
+  layoutPresetLabel: string
+  paperSize: YearbookPaperSize
+  orientation: YearbookPrintOrientation
+  columnLayout: YearbookColumnLayout
+  includeToc: boolean
+  tocEntryCount: number
+  tocPageRangeLabel: string
+  includeBleedMarks: boolean
+  pageBreakPerMemory: boolean
+  summaryLine: string
+}
+
+const ORIENTATION_LABELS: Record<YearbookPrintOrientation, string> = {
+  portrait: '纵向',
+  landscape: '横向',
+}
+
+const COLUMN_LAYOUT_LABELS: Record<YearbookColumnLayout, string> = {
+  single: '单栏正文',
+  'two-column': '双栏排版',
+}
+
+export function buildYearbookPrintLayoutAndTocSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintLayoutAndTocSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const indexSummary = buildYearbookPrintIndexSummary(records, cfg)
+
+  const layoutPresetLabel = `${cfg.paperSize} · ${ORIENTATION_LABELS[cfg.orientation]} · ${COLUMN_LAYOUT_LABELS[cfg.columnLayout]}`
+  const tocEntryCount = cfg.includeToc ? indexSummary.totalEntries : 0
+  const tocPageRangeLabel = !cfg.includeToc
+    ? '未启用目录'
+    : tocEntryCount > 0
+      ? `目录 ${tocEntryCount} 篇（p.${indexSummary.startPage}–${indexSummary.endPage}）`
+      : '暂无目录条目'
+
+  const breakLabel = cfg.pageBreakPerMemory ? '逐条分页' : '连续排版'
+  const bleedLabel = cfg.includeBleedMarks ? '含出血裁切线' : '标准边距'
+
+  const summaryLine =
+    records.length > 0
+      ? `${layoutPresetLabel} · ${tocPageRangeLabel} · ${breakLabel} · ${bleedLabel}`
+      : `暂无记忆条目 · ${layoutPresetLabel} · ${tocPageRangeLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V17 · 版式预设与目录清样',
+    layoutPresetLabel,
+    paperSize: cfg.paperSize,
+    orientation: cfg.orientation,
+    columnLayout: cfg.columnLayout,
+    includeToc: cfg.includeToc,
+    tocEntryCount,
+    tocPageRangeLabel,
+    includeBleedMarks: cfg.includeBleedMarks,
+    pageBreakPerMemory: cfg.pageBreakPerMemory,
+    summaryLine,
+  }
+}

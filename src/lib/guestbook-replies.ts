@@ -1729,6 +1729,68 @@ export function computeThreadDepthSpan(
   return { maxDepth, deepBranchCount }
 }
 
+export interface ThreadCollapseOverview {
+  collapsedBranchCount: number
+  totalHiddenReplies: number
+}
+
+/**
+ * 汇总当前扁平回复列表中被折叠的分支数量与隐藏回复总数。
+ */
+export function summarizeCollapsedBranchOverview(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadCollapseOverview {
+  let collapsedBranchCount = 0
+  let totalHiddenReplies = 0
+  for (const item of flattened) {
+    if (!item.isCollapsedBranch) continue
+    collapsedBranchCount += 1
+    totalHiddenReplies += Math.max(0, item.hiddenDescendantCount)
+  }
+  return { collapsedBranchCount, totalHiddenReplies }
+}
+
+/**
+ * 格式化折叠分支概览文案（无折叠分支时返回空字符串）。
+ */
+export function formatCollapsedOverviewLabel(overview: ThreadCollapseOverview): string {
+  if (overview.collapsedBranchCount <= 0 || overview.totalHiddenReplies <= 0) {
+    return ''
+  }
+  return `已折叠 ${overview.collapsedBranchCount} 处分支（共 ${overview.totalHiddenReplies} 条回复）`
+}
+
+/**
+ * 收集楼中楼回复中出现过的被提及昵称（去重并保持首次出现顺序）。
+ */
+export function collectReplyMentions(
+  flattened: readonly FlattenedGuestbookReply[],
+): string[] {
+  const seen = new Set<string>()
+  const mentions: string[] = []
+  for (const item of flattened) {
+    const target = item.replyToNickname?.trim()
+    if (!target || seen.has(target)) continue
+    seen.add(target)
+    mentions.push(target)
+  }
+  return mentions
+}
+
+/**
+ * 按层级深度升序、时间升序、ID 升序返回新的扁平回复数组。
+ */
+export function sortRepliesByDepthAndTime(
+  flattened: readonly FlattenedGuestbookReply[],
+): FlattenedGuestbookReply[] {
+  return [...flattened].sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      a.message.created_at - b.message.created_at ||
+      a.message.id - b.message.id,
+  )
+}
+
 
 
 

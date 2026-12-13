@@ -12,6 +12,7 @@ import {
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
   computeMonthCarryOverForecast,
+  computeMonthCompletionStreakSummary,
   computeMonthDensitySummary,
   computeMonthPeakDaySummary,
   computeMonthPriorityBreakdown,
@@ -183,6 +184,10 @@ const monthDensitySummary = computed(() =>
 
 const monthPeakDaySummary = computed(() =>
   computeMonthPeakDaySummary(monthModel.value),
+)
+
+const monthCompletionStreakSummary = computed(() =>
+  computeMonthCompletionStreakSummary(monthModel.value),
 )
 
 const monthDensityLabel = computed(() => {
@@ -571,6 +576,12 @@ function priorityLabel(p: TodoPriority): string {
         class="cal-stat-chip glass-chip"
       >
         峰值日 <b>{{ monthPeakDaySummary.peakDateKey.slice(5) }}</b> ({{ monthPeakDaySummary.peakTotalCount }}项)
+      </span>
+      <span
+        v-if="monthCompletionStreakSummary.longestDoneStreak > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        最长连击 <b>{{ monthCompletionStreakSummary.longestDoneStreak }}天</b>
       </span>
       <button
         v-if="overdueTodosInMonth.length > 0"
