@@ -57,8 +57,9 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
   if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
   const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
+  class TestNode {}
   const component = evaluate(script.content, imports, {
-    AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
+    AbortController, Date, Node: TestNode, setTimeout: () => 1, clearTimeout: noop,
     document,
     window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
   }).default
@@ -66,7 +67,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
   state.searchInput.value = { focus() { focus.push('input'); document.activeElement = this } }
   state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text); document.activeElement = this } })) }
   for (const fn of mounted) fn()
-  return { state, focus, calls, storage, savedSlugs, route, media, document, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+  return { state, focus, calls, storage, savedSlugs, route, media, document, TestNode, stop() { for (const fn of unmounted) fn(); scope.stop() } }
 }
 function keyEvent(key, extra = {}) {
   return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
@@ -507,6 +508,37 @@ test('mobile layout changes leave focus outside the sidebar or inside its visibl
       assert.deepEqual(h.focus, [])
       assert.equal(h.state.filtersOpen.value, open)
       assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('outside dismissal of mobile search filters rescues hidden history focus without stealing external focus', async () => {
+  for (const focusInside of [true, false]) {
+    const h = harness({ mobile: true })
+    try {
+      const s = h.state
+      const historyButton = new h.TestNode()
+      const outside = new h.TestNode()
+      const toggle = new h.TestNode()
+      toggle.contains = node => node === toggle
+      toggle.focus = () => { h.focus.push('toggle'); h.document.activeElement = toggle }
+      s.filterToggle.value = toggle
+      s.sidebar.value = { contains: node => node === historyButton }
+      s.filtersOpen.value = true
+      s.search.value = 'keep this'
+      h.document.activeElement = focusInside ? historyButton : outside
+      // A history navigation can still be queued when a pointer/focus event dismisses the panel.
+      s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+      s.closeOutside({ target: outside })
+      await settle()
+      assert.equal(s.filtersOpen.value, false)
+      assert.equal(s.focusedHistory.value, '')
+      assert.equal(h.document.activeElement, focusInside ? toggle : outside,
+        'dismissal must not leave focus on a display:none history button or steal it from an outside control')
+      assert.deepEqual(h.focus, focusInside ? ['toggle'] : [])
+      assert.equal(s.search.value, 'keep this')
+      assert.equal(h.calls.length, 0)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
     } finally { h.stop() }
   }
 })

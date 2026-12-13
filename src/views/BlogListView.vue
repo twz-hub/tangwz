@@ -418,7 +418,10 @@ function syncLayout(): void {
 function closeOutside(event: Event): void {
   const node = event.target
   if (mobileLayout.value && filtersOpen.value && node instanceof Node &&
-      !sidebar.value?.contains(node) && !filterToggle.value?.contains(node)) closeMobileFilters()
+      !sidebar.value?.contains(node) && !filterToggle.value?.contains(node)) {
+    // Non-focusable outside clicks can leave keyboard focus inside the hidden panel.
+    closeMobileFilters(Boolean(sidebar.value?.contains(document.activeElement)))
+  }
 }
 
 const now = ref(new Date())

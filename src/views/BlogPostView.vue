@@ -776,12 +776,12 @@ const readMinutes = computed(() => {
 
       <!-- 上一篇 / 下一篇导航 -->
       <nav v-if="prevPost || nextPostNav" class="pn-nav enter" style="--d: 0.16s" aria-label="相邻文章">
-        <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
+        <RouterLink v-if="prevPost" class="pn-link" :to="{ name: 'blog-post', params: { slug: prevPost.slug } }">
           <span class="pn-dir">← 上一篇 · 发布时间较新</span>
           <span class="pn-title">{{ prevPost.title }}</span>
         </RouterLink>
         <span v-else class="pn-spacer" aria-hidden="true"></span>
-        <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="`/blog/${nextPostNav.slug}`">
+        <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="{ name: 'blog-post', params: { slug: nextPostNav.slug } }">
           <span class="pn-dir">下一篇 · 发布时间较旧 →</span>
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
@@ -800,7 +800,7 @@ const readMinutes = computed(() => {
           <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
           <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
           <ul v-else-if="relatedPosts.length" class="related-list">
-            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="`/blog/${related.slug}`" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
+            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
           </ul>
           <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
       </section>
