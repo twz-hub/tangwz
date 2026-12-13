@@ -214,7 +214,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         {{ !preview ? '请先预演布局' : previewLayout === selectedLayout ? `已是「${preview.layout.label}」，无需切换` : `采用布局「${preview.layout.label}」` }}
       </button>
       <button v-if="previewLayout" type="button" class="cancel" data-decoration-plan-cancel :disabled="disabled"
-        @click="clearPreview">取消预演</button>
+        @click="clearPreview">取消布局「{{ preview?.layout.label }}」预演</button>
     </div>
 
     <ul class="decorations" aria-label="已有墙饰">

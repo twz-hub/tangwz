@@ -843,6 +843,8 @@ test('weather buttons distinguish current illustration from a text preview until
       component.preview(candidate)
       await flush()
       verify(current, candidate)
+      const target = weather.offlineWeatherPreviewGuide(candidate)
+      assert.equal(component.text(component.find('data-weather-cancel')).trim(), `取消插画「${target.label}」预演`)
     }
     component.find('data-weather-cancel').props.onClick(click())
     await flush()

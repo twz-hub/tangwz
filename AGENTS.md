@@ -18,6 +18,10 @@
 
 **漏扫报告整改（2026-12-05，Pages 已发布）**：Vite manifest 外露修复已随 `66e5a76` 进入 Pages 部署；构建后清单留在 `output/build/manifest.json`，部署目录拒绝内部元数据/source map，Pages 对清单/map 返回 404/no-store。随后 Pages `7354f400` 还发布了工作区的个人主页返回、邮箱入口和情侣空间标题布局修复。用户另授权清理漏扫产物：已在两库备份及演练后删除博客 guestbook ID 3–17 共 15 条，保留原留言；订阅站两条确证测试账号及两条关联申请亦已清理，未恢复整库。根记录 `D:\博客\codex\REMEDIATION_2026-12-05.md`，清理证据与备份 `D:\博客\backups\scan-remediation-20261205-1600`。含 NUL/非法字节的测试留言补存了 hex 原始值，清理后常规备份恢复校验再次通过。未跟踪错误迁移仍不得执行。
 
+## 第四十九块 Nest（2026-12-13）
+
+成长阶段原生列表用 `aria-label` 描述本次阶段，并通过 `aria-describedby` 指向唯一阶段概览，不更改 canonical 阶段内容。插画和布局取消按钮从当前有效预演直接显示目标名称；预演清除后不留旧目标。DOM/Node 断言不代表屏幕阅读器或浏览器实测。见 `TODO.md` 与外部 STATUS。
+
 ## 第四十八块 Nest（2026-12-13）
 
 互动选卡说明变化可用 polite/atomic status 汇报；节日当前/预览短标签独立播报，避免 live region 包含冗长主题描述；徽章总数用完整 polite/atomic status。DOM 属性和值回归不代表真实屏幕阅读器验收。验收证据见 `TODO.md` 与外部 STATUS。

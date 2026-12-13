@@ -24,7 +24,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
   <section class="cat-growth" :aria-labelledby="headingId" data-cat-growth>
     <h3 :id="headingId">和麦麦慢慢熟悉</h3>
     <p class="growth-status" role="status" aria-live="polite" aria-atomic="true">本次陪伴：{{ current }}{{ experiencedLabels.length ? ` · 已体验${experiencedLabels.join('、')}` : '' }}{{ active ? '' : ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。' }}</p>
-    <p data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
+    <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
     <section class="visit-summary" aria-label="本次访问体验摘要">
       <h4>本次体验 · 已体验 {{ experiencedLabels.length }}/{{ summary.conditions.length }} 项</h4>
@@ -56,7 +56,7 @@ const current = computed(() => [...milestones.value].reverse().find(item => item
       </template>
       <p v-else>本次访问的三个阶段已全部体验，没有待补条件；可以自在相伴，无需重复互动或补玩游戏。</p>
     </details>
-    <ol>
+    <ol aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
       <li v-for="item in milestones" :key="item.id" :data-cat-growth-milestone="item.id">
         <details class="play-details" :data-cat-growth-comparison="item.id">
           <summary>{{ item.title }} · {{ item.unlocked ? '已体验' : '还可体验' }} · 已满足 {{ item.satisfiedConditions.length }}/{{ item.conditions.length }} 项条件 · 逐项对照（体验顺序不限）</summary>

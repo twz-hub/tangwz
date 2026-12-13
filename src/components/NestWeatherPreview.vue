@@ -206,7 +206,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     </div>
     <div v-if="previewMode !== null" class="form-row end">
       <button type="button" data-weather-apply :disabled="!canApplyPreview()" @click="applyPreview($event)">{{ applyLabel }}</button>
-      <button type="button" data-weather-cancel :disabled="props.disabled" @click="cancelPreview($event)">取消预演</button>
+      <button type="button" data-weather-cancel :disabled="props.disabled" @click="cancelPreview($event)">取消插画「{{ offlineWeatherPreviewGuide(previewMode)?.label }}」预演</button>
     </div>
   </section>
 </template>

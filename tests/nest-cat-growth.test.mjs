@@ -601,7 +601,7 @@ test('rendered milestone details retain satisfied and missing unique conditions,
           assert.doesNotMatch(text, /还可体验/)
         }
       })
-      const list = html.match(/<ol>[\s\S]*?<\/ol>/)?.[0]
+      const list = html.match(/<ol\b[^>]*>[\s\S]*?<\/ol>/)?.[0]
       assert.equal((list?.match(/data-cat-growth-remaining=/g) ?? []).length, 3, 'summaries stay in the original milestone list')
       assert.doesNotMatch(list, /<button|<input|<progress|\son\w+=/)
       assert.equal(JSON.stringify(state), before)
@@ -1218,7 +1218,7 @@ test('stage overview counts only canonical unlocked milestones and fails closed 
     const milestones = growth.catGrowthMilestones(state)
     assert.equal(milestones.filter(item => item.unlocked).length, expected)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    const overview = html.match(/<p data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
+    const overview = html.match(/<p[^>]* data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
     assert.equal(overview, `本次阶段概览：已体验 ${expected}/${milestones.length} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
     assert.equal(milestones.length, 3)
     assert.equal(JSON.stringify(state), before, 'overview is a read-only projection of the canonical milestones')
@@ -1279,8 +1279,14 @@ test('mounted stage overview follows parent snapshots and active guidance withou
     assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
-  const assertOverview = count => assert.equal(text(overview()),
-    `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+  const assertOverview = count => {
+    assert.equal(text(overview()), `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+    const list = all(root).find(target => target.type === 'ol')
+    assert.equal(list.props['aria-label'], '本次陪伴阶段')
+    assert.ok(overview().props.id)
+    assert.equal(list.props['aria-describedby'], overview().props.id)
+    assert.equal(all(root).filter(target => target.props.id === list.props['aria-describedby']).length, 1)
+  }
   app.mount(root)
   try {
     assertOverview(0)
@@ -1334,7 +1340,7 @@ test('template compiles with semantic milestones, polite status and honest visit
   assert.deepEqual(result.errors, [])
   assert.match(source, /:aria-labelledby="headingId"/)
   assert.match(source, /role="status" aria-live="polite" aria-atomic="true"/)
-  assert.match(source, /<ol>/)
+  assert.match(source, /<ol aria-label="本次陪伴阶段" :aria-describedby="`\$\{headingId\}-stages`">/)
   assert.match(source, /不写入浏览器存储、不上传、不同步/)
   assert.match(source, /刷新或离页后重置/)
   assert.doesNotMatch(source, /defineEmits|localStorage|sessionStorage|fetch\(|telemetry|v-html|setInterval|setTimeout|<button|<progress/)

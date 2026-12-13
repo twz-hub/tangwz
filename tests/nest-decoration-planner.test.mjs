@@ -474,6 +474,11 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     const target = expected.find(option => option.id === chosen)
     assert.equal(applyButton().text, !target ? '请先预演布局' : target.current
       ? `已是「${target.label}」，无需切换` : `采用布局「${target.label}」`)
+    const cancel = allNodes().find(value => 'data-decoration-plan-cancel' in value.props)
+    if (target) {
+      assert.equal(nodeText(cancel), `取消布局「${target.label}」预演`)
+      assert.equal(cancel.props.disabled, props.disabled)
+    } else assert.equal(cancel, undefined, 'cleared preview has no stale cancellation target')
     buttons.forEach((button, index) => {
       const option = expected[index]
       const preset = editor.FURNITURE_LAYOUTS[index]

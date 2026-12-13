@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十二期：为三阶段原生列表添加明确 accessible name，并关联既有阶段概览；标题仍用本次状态，顺序与只读规则不变。
+- [x] 天气二十期、装饰二十期：取消预演按钮显示具体插画/布局目标，当前预演被取消后消失且不得沿用旧目标；不改变预览及确认逻辑。
+- [x] 三面板及相邻回归 143/143，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortyninth-performance/focused-final.log`。首次 141/143 的两项旧结构断言未接受新增 ol 属性，更新断言定位后同范围通过，初次失败记录保留。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查及生产构建通过（15.50s）。92 项资源引用、49 个文件，缺失/孤儿 0；12 条路由和既有预算通过。
+- 本地预算报告 `2026-12-13T11:05:12.839Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,537/19,824 B（限额 375,000/20,000 B），Nest/Three 单包 51,005/155,078 B。证据 `output/nest-fortyninth-performance/`；gzip 不代表线上传输、GPU、显存或 FPS。
+- 保留 3 条日记测试 Vue `Date` 类型警告、2 条本机 `%VITE_API_BASE%` 提示。本块未用子代理；无 CSS、规范模型、父级 setter、可信操作、真实完成规则、进度、存储、网络、场景资源、路由或预算变化。Ego 不可用，浏览器、六机位、真实 IME、屏幕阅读器及设备待验。未部署或操作生产，受保护 TODO 与错误迁移不动。
+
 ### 第四十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS)
 - [x] 互动二十二期：卡片选择后的说明作为 polite/atomic status 汇报说明变化；请求/回执、可信点击及场景 revision 完成边界不变。
 - [x] 节日二十期：当前/预览主题单独以 polite/atomic status 播报，不重复播报长篇主题介绍；预览仍不代表已应用。
