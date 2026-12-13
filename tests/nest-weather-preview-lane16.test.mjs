@@ -797,6 +797,52 @@ test('compiled Vue renders four modes and requires a distinct trusted second cli
   assert.equal(component.option('auto').props['aria-pressed'], true, 'parent still owns selection')
 })
 
+test('weather buttons distinguish current illustration from a text preview until the parent updates', async t => {
+  const component = panel(t)
+  const verify = (current, preview) => {
+    for (const { mode, label } of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+      const button = component.option(mode)
+      const marker = mode === current ? '（当前）' : mode === preview ? '（预演中）' : ''
+      assert.equal(button.text, label + marker)
+      assert.equal(button.props['aria-pressed'], mode === current)
+    }
+  }
+  for (const current of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+    component.update({ selected: current })
+    verify(current)
+    for (const candidate of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+      component.preview(candidate)
+      await flush()
+      verify(current, candidate)
+    }
+    component.find('data-weather-cancel').props.onClick(click())
+    await flush()
+    verify(current)
+  }
+  assert.deepEqual(component.events, [])
+  component.preview('auto')
+  await flush()
+  verify('snow', 'auto')
+  component.apply()
+  await flush()
+  assert.deepEqual(component.events, ['auto'])
+  verify('snow')
+  component.update({ selected: 'auto' })
+  verify('auto')
+  component.preview('rain')
+  await flush()
+  component.hide()
+  await flush()
+  verify('auto')
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  verify('auto')
+  component.update({ selected: 'storm' })
+  verify(null)
+  assert.deepEqual(component.events, ['auto'])
+})
+
 test('all modes including return to auto use parent-controlled selection and text-only comparison', async t => {
   for (const mode of ['auto', 'rain', 'cloud', 'snow']) {
     const component = panel(t, { selected: mode === 'auto' ? 'snow' : 'auto' })

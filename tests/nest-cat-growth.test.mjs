@@ -1222,6 +1222,43 @@ test('stage overview counts only canonical unlocked milestones and fails closed 
   }
 })
 
+test('live companionship status reflects out-of-order care without counting play routes as separate experiences', async () => {
+  const visit = growth.createCatGrowthVisit()
+  const accept = visit.beginScene()
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root')
+  const render = (state, active = true) => {
+    renderer.render(vue.h(CompiledPanel, { state, active }), root)
+    const status = root.children[0].children.find(child => child.props.role === 'status')
+    assert.equal(status.props['aria-live'], 'polite')
+    assert.equal(status.props['aria-atomic'], 'true')
+    return status.text
+  }
+  try {
+    const initial = '本次陪伴：慢慢认识'
+    assert.equal(render(visit.getState()), initial)
+    accept(completed('feed', 1))
+    assert.equal(render(visit.getState()), `${initial} · 已体验喂食`)
+    accept(completed('yarn', 2))
+    const partial = `${initial} · 已体验一起玩、喂食`
+    assert.equal(render(visit.getState()), partial)
+    accept(completed('wand', 3))
+    visit.recordMemoryWin('memory')
+    assert.equal(render(visit.getState(), false), partial)
+    assert.equal(render(visit.getState()), partial)
+    assert.deepEqual(unlocked(visit.getState()), [])
+    accept(completed('cat', 4))
+    const full = visit.getState()
+    assert.equal(render(full), '本次陪伴：安心相伴 · 已体验摸摸麦麦、一起玩、喂食')
+    assert.equal(render({ ...full, care: ['cat', 'cat'] }), initial)
+    assert.equal(visit.getState(), full)
+    visit.dispose()
+    assert.equal(render(visit.getState()), initial)
+  } finally {
+    renderer.render(null, root)
+  }
+})
+
 test('mounted stage overview follows parent snapshots and active guidance without emitting or recording progress', async () => {
   const { node, renderer } = createGrowthRenderer()
   const props = vue.shallowReactive({ state: fresh(), active: true })

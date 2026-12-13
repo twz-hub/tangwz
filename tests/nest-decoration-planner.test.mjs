@@ -458,6 +458,20 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认） · 展开仅查看`)
     assert.equal(catalogSummary.props.onClick, undefined, 'the count is read-only')
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
+    const buttons = allNodes().filter(value => 'data-decoration-plan-preview' in value.props)
+    assert.equal(buttons.length, expected.length)
+    buttons.forEach((button, index) => {
+      const option = expected[index]
+      const preset = editor.FURNITURE_LAYOUTS[index]
+      const moved = option.items.filter(item => item.effect === 'moved').length
+      const impact = moved ? ` · 采用后移动 ${moved} 件墙饰` : ' · 墙饰位置不变'
+      const marker = option.current ? '（当前）' : button.props['aria-pressed'] ? '（预演中）' : ''
+      const label = preset.label + marker
+      const description = preset.description + (option.current ? '' : impact)
+      assert.equal(button.props['data-decoration-plan-preview'], option.id)
+      assert.equal(nodeText(button), `${label} ${description}`)
+      assert.equal(button.props['aria-label'], `${label}：${description}`)
+    })
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
       assert.equal(row.children[0].text, `${expected[index].label}${expected[index].current ? ' · 当前布局' : ''}`)

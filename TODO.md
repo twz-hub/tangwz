@@ -6,6 +6,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第四十三块 Nest（2026-12-13，本地验证中，尚未交付）
+- [x] 成长十九期：原 polite/atomic 陪伴状态复用 canonical 去重条件列出本次已体验项目；先喂食或玩耍也即时显示，多个玩耍途径仍合算一项，阶段数与体验项目数保持独立。
+- [x] 天气十七期：原插画预演按钮以可见文字区分父级当前项和临时预演项；当前标记优先，`aria-pressed` 仍只表示父级已应用值，可信二步确认和隐藏清理不变。
+- [x] 装饰十七期：原布局预演按钮及无障碍名称从 canonical 目录显示当前/预演中、采用后移动的墙饰数或位置不变；零移动不表示已采用，原预演、确认和解锁守卫不变。
+- [x] 三线与相邻聚焦回归 212/212，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortythird-performance/focused.log`；六个实现及测试文件哈希核验一致，三组件 CSS、规范模型、父级 setter 和真实完成规则不变。无新进度、schema、存储、网络、场景资源、路由或预算放宽。
+- [x] 首轮完整检查退出 143，不计通过，证据保留于 `check-final.log`/`check-final.exit`；之后无并发检查时重跑 `npm run check` 退出码 0。Node 1118/1118，失败/取消/跳过/todo 均为 0；Worker、Functions、Vue 类型检查和生产构建通过；资源检查引用 92 项/扫描 49 个文件、缺失/孤儿 0；12 条懒加载路由、首包及 Nest/Three 预算均通过。预算 `measuredAt=2026-12-13T09:02:08.970Z`：首包 gzip JS/CSS 67,202/9,041 B，Nest 静态依赖闭包 325,315/19,822 B（限额 375,000/20,000 B），Nest 单包 50,779 B，Three 155,078 B。日志 `check-retry.log`，报告 `summary-final.json`。本地 Node gzip 非线上传输/GPU/显存/FPS；无精确 parent 重建产物，不作差值归因。
+- 本块未使用子代理。相邻日记回归保留 3 条 Vue `Date` 属性类型警告，构建保留 2 条本机 `%VITE_API_BASE%` 未设置提示。Ego 不可用，浏览器、六机位视觉和实体设备待验；未部署或操作 Worker、D1、生产数据及 Cloudflare。流程偏差：排查并发时误向 `tangwz-c` 的测试进程 PID 169601 发送 SIGTERM，已披露；未改该工作树文件，之后未再向其他工作树进程发信号。不得把其他工作树被中断的测试计作本块验收。
+
 ### 第四十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 互动十九期：三卡原生收起目录标题从三张卡各自的 canonical 请求资格汇总显示可请求数及去重后的当前阻塞原因；固定场景回执仍独立显示，不表示本次请求完成。选择、可信点击、session/generation/revision 守卫不变。
 - [x] 节日十七期：主题应用清单 summary 解释面板停用、输入法组合和页面隐藏时当前不可确认；页面隐藏清除旧预览，恢复不重放，真实应用仍直接复核 `document.hidden` 并要求可信点击。父级主题、两步确认和既有装饰显隐模型不变。

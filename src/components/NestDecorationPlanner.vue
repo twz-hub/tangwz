@@ -41,6 +41,12 @@ const comparison = computed(() => previewLayout.value
 const checklist = computed(() => previewLayout.value
   ? decorationLayoutChecklist(props.state, props.selectedLayout, previewLayout.value, props.disabled)
   : null)
+const layoutButtons = computed(() => layoutCatalog.value.map(({ id, label, current, changedCount }) => {
+  const { description } = FURNITURE_LAYOUTS.find(layout => layout.id === id)!
+  const marker = current ? '（当前）' : previewLayout.value === id ? '（预演中）' : ''
+  const impact = current ? '' : changedCount ? ` · 采用后移动 ${changedCount} 件墙饰` : ' · 墙饰位置不变'
+  return { id, label: label + marker, description: description + impact }
+}))
 const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
 const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
 const layoutCatalogSummary = computed(() => `安全布局 ${layoutCatalog.value.length} 种 · 当前：${plan.value.layout.label} · 采用条件满足 ${eligibleLayoutCount.value}/${alternateLayouts.value.length} 个候选（仍需有效预演与确认）`)
@@ -165,7 +171,7 @@ function guardKeyboard(event: KeyboardEvent): void {
     </details>
 
     <div class="layouts" role="group" aria-label="预演墙饰布局">
-      <button v-for="option in FURNITURE_LAYOUTS" :key="option.id" type="button"
+      <button v-for="option in layoutButtons" :key="option.id" type="button"
         :data-decoration-plan-preview="option.id" :disabled="disabled"
         :aria-pressed="previewLayout === option.id" :aria-label="`${option.label}：${option.description}`"
         @click="selectPreview($event, option.id)">
