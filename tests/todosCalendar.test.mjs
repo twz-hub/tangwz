@@ -19,6 +19,9 @@ const {
   projectRecurringTodoDates,
   computePeriodCompletionStats,
   findLightestAvailableDay,
+  recommendRescheduleSlots,
+  compareWeekWorkloads,
+  analyzeHabitStreaks,
 } = module.exports
 
 const sampleTodos = [
@@ -115,4 +118,73 @@ test('computePeriodCompletionStats and findLightestAvailableDay summarize period
     excludeWeekends: true,
   })
   assert.equal(lightestWeekday?.dateKey, '2026-12-11')
+})
+
+test('recommendRescheduleSlots balances overloaded days and overdue todos', () => {
+  const heavyTodos = [
+    { id: 1, content: '任务A', author: 'tangwz', done: false, created_at: Date.UTC(2026, 11, 8) },
+    { id: 2, content: '任务B', author: 'lixq', done: false, created_at: Date.UTC(2026, 11, 8) },
+    { id: 3, content: '任务C', author: 'tangwz', done: false, created_at: Date.UTC(2026, 11, 10) },
+  ]
+  const heavyReminders = {
+    '1': { dueAt: '2026-12-08T09:00', priority: 'high' },
+    '2': { dueAt: '2026-12-08T10:00', priority: 'high' },
+    '3': { dueAt: '2026-12-10T11:00', priority: 'normal' },
+  }
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: heavyTodos,
+    reminders: heavyReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const suggestions = recommendRescheduleSlots(monthModel, {
+    fromDateKey: '2026-12-10',
+    excludeWeekends: true,
+    maxSuggestions: 2,
+  })
+
+  assert.equal(suggestions.length, 2)
+  assert.equal(suggestions[0].reason, 'overdue')
+  assert.notEqual(suggestions[0].suggestedDateKey, suggestions[1].suggestedDateKey)
+})
+
+test('compareWeekWorkloads and analyzeHabitStreaks compute week deltas and habit streaks', () => {
+  const monthModel = buildTodosCalendarMonth({
+    year: 2026,
+    month: 12,
+    todos: sampleTodos,
+    reminders: sampleReminders,
+    nowMs: new Date(2026, 11, 10, 12, 0).getTime(),
+  })
+
+  const prevWeek = buildTodosCalendarWeek(monthModel, '2026-12-03')
+  const currWeek = buildTodosCalendarWeek(monthModel, '2026-12-10')
+  const comparison = compareWeekWorkloads(currWeek.days, prevWeek.days)
+  assert.equal(comparison.pendingDelta, 2)
+  assert.equal(comparison.doneDelta, 1)
+  assert.equal(comparison.trend, 'heavier')
+
+  const streaks = analyzeHabitStreaks(
+    [
+      { id: 'h1', name: '早睡', dates: ['2026-12-08', '2026-12-09', '2026-12-09', '2026-12-10'] },
+      { id: 'h2', name: '喝水', dates: ['2026-12-01', '2026-12-02', '2026-12-05'] },
+      { id: 'h3', name: '空习惯', dates: [] },
+    ],
+    '2026-12-10',
+  )
+
+  assert.deepEqual(JSON.parse(JSON.stringify(streaks[0])), {
+    habitId: 'h1',
+    habitName: '早睡',
+    totalCheckins: 3,
+    currentStreak: 3,
+    longestStreak: 3,
+    lastCheckinDateKey: '2026-12-10',
+  })
+  assert.equal(streaks[1].currentStreak, 0)
+  assert.equal(streaks[1].longestStreak, 2)
+  assert.equal(streaks[2].totalCheckins, 0)
+  assert.equal(streaks[2].lastCheckinDateKey, null)
 })

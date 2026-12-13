@@ -22,6 +22,10 @@ const {
   findThreadReplyAnchor,
   buildThreadNotificationTargets,
   summarizeThreadActivityBuckets,
+  partitionReadAndUnreadReplies,
+  findFirstUnreadReply,
+  computeThreadReadingProgress,
+  markThreadReadCursor,
 } = module.exports
 
 test('groupGuestbookReplies separates top-level messages and sorts replies chronologically', () => {
@@ -143,4 +147,69 @@ test('summarizeThreadActivityBuckets groups replies into chronological time buck
   assert.equal(buckets[1].bucketStart, 5000)
   assert.equal(buckets[1].count, 1)
   assert.deepEqual(Array.from(buckets[1].authors), ['Alice'])
+})
+
+test('computeThreadReadingProgress tracks unread replies by lastReadAt and lastReadId', () => {
+  const messages = [
+    { id: 1, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 2, nickname: 'Alice', content: 'r1', created_at: 200, parent_id: 1 },
+    { id: 3, nickname: 'Bob', content: 'r2', created_at: 300, parent_id: 2 },
+    { id: 4, nickname: 'Carol', content: 'r3', created_at: 400, parent_id: 1 },
+  ]
+
+  const allUnread = computeThreadReadingProgress(messages, 1)
+  assert.equal(allUnread.totalReplies, 3)
+  assert.equal(allUnread.readCount, 0)
+  assert.equal(allUnread.unreadCount, 3)
+  assert.equal(allUnread.progressPct, 0)
+  assert.equal(allUnread.firstUnreadId, 2)
+  assert.equal(allUnread.latestReplyId, 4)
+  assert.equal(allUnread.hasUnread, true)
+
+  const byTime = computeThreadReadingProgress(messages, 1, { lastReadAt: 200 })
+  assert.equal(byTime.readCount, 1)
+  assert.equal(byTime.unreadCount, 2)
+  assert.equal(byTime.progressPct, 33)
+  assert.equal(byTime.firstUnreadId, 3)
+
+  const byId = computeThreadReadingProgress(messages, 1, { lastReadId: 3 })
+  assert.equal(byId.readCount, 2)
+  assert.equal(byId.unreadCount, 1)
+  assert.equal(byId.progressPct, 67)
+  assert.equal(byId.firstUnreadId, 4)
+
+  const allRead = computeThreadReadingProgress(messages, 1, { lastReadAt: 400 })
+  assert.equal(allRead.unreadCount, 0)
+  assert.equal(allRead.progressPct, 100)
+  assert.equal(allRead.firstUnreadId, null)
+  assert.equal(allRead.hasUnread, false)
+})
+
+test('partitionReadAndUnreadReplies, findFirstUnreadReply, and markThreadReadCursor handle edge cases', () => {
+  const messages = [
+    { id: 10, nickname: 'OP', content: '主楼', created_at: 100 },
+    { id: 11, nickname: 'Alice', content: 'r1', created_at: 200, parent_id: 10 },
+    { id: 12, nickname: 'Bob', content: 'r2', created_at: 300, parent_id: 10 },
+  ]
+  const tree = buildGuestbookThreadTree(messages, 10)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+
+  const unknownId = partitionReadAndUnreadReplies(flat, { lastReadId: 999 })
+  assert.equal(unknownId.read.length, 0)
+  assert.equal(unknownId.unread.length, 2)
+  assert.equal(findFirstUnreadReply(flat, { lastReadAt: 200 })?.message.id, 12)
+  assert.equal(findFirstUnreadReply(flat, { lastReadAt: 300 }), null)
+
+  const cursor = markThreadReadCursor(messages, 10)
+  assert.deepEqual({ ...cursor }, { rootId: 10, lastReadId: 12, lastReadAt: 300 })
+
+  const emptyProgress = computeThreadReadingProgress([{ id: 99, nickname: 'OP', content: 'empty', created_at: 1 }], 99)
+  assert.equal(emptyProgress.totalReplies, 0)
+  assert.equal(emptyProgress.progressPct, 100)
+  assert.equal(emptyProgress.hasUnread, false)
+  assert.deepEqual({ ...markThreadReadCursor([{ id: 99, nickname: 'OP', content: 'empty', created_at: 1 }], 99) }, {
+    rootId: 99,
+    lastReadId: null,
+    lastReadAt: null,
+  })
 })

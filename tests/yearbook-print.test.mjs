@@ -152,3 +152,71 @@ test('buildYearbookPrintMarginProfile accounts for binding gutter and printable 
   assert.equal(a5Wide.printableWidthMm, 100)
   assert.equal(a5Wide.twoColumnComfortable, false)
 })
+
+test('buildYearbookCoverWrapSpec computes spine width, full cover wrap, and binding recommendation', () => {
+  const zeroPages = lib.buildYearbookCoverWrapSpec(0, { bindingStyle: 'perfect-bound' })
+  assert.equal(zeroPages.spineWidthMm, 0)
+  assert.equal(zeroPages.spineTextSafe, false)
+
+  const perfect = lib.buildYearbookCoverWrapSpec(80, {
+    paperSize: 'A4',
+    orientation: 'portrait',
+    bindingStyle: 'perfect-bound',
+    includeBleedMarks: true,
+  }, 100)
+  assert.equal(perfect.duplexSheets, 40)
+  assert.equal(perfect.caliperMmPerSheet, 0.12)
+  assert.equal(perfect.spineWidthMm, 5.2)
+  assert.equal(perfect.spineTextSafe, true)
+  assert.equal(perfect.fullCoverWidthMm, 431.2)
+  assert.equal(perfect.fullCoverHeightMm, 303)
+
+  const thickSaddle = lib.buildYearbookCoverWrapSpec(72, { bindingStyle: 'saddle-stitch' })
+  assert.equal(thickSaddle.spineWidthMm, 0)
+  assert.equal(thickSaddle.recommendedBinding, 'perfect-bound')
+})
+
+test('estimateYearbookPrintCost computes paper, ink, binding costs and photo density', () => {
+  const emptyCost = lib.estimateYearbookPrintCost([])
+  assert.equal(emptyCost.totalPages, 0)
+  assert.equal(emptyCost.totalCostCny, 0)
+  assert.equal(emptyCost.densityLevel, 'light')
+
+  const photoRecords = [
+    { ...sampleRecords[0], photos: [{ dataUrl: 'a.jpg' }, { dataUrl: 'b.jpg' }, { dataUrl: 'c.jpg' }] },
+    { ...sampleRecords[1], photos: [] },
+  ]
+  const cost = lib.estimateYearbookPrintCost(photoRecords, {
+    includeCover: true,
+    includeToc: true,
+    bindingStyle: 'perfect-bound',
+  }, { copies: 2 })
+  assert.equal(cost.copies, 2)
+  assert.equal(cost.photoCount, 3)
+  assert.ok(cost.colorPages >= 1)
+  assert.equal(cost.bindingCostCny, 16)
+  assert.equal(cost.totalCostCny, Number((cost.costPerCopyCny * 2).toFixed(2)))
+})
+
+test('buildYearbookColophonMetadata summarizes year range, authors, locations, and spec', () => {
+  const emptyColophon = lib.buildYearbookColophonMetadata([], {}, { printedAtIso: '2026-12-13T00:00:00.000Z' })
+  assert.equal(emptyColophon.yearRange, '—')
+  assert.equal(emptyColophon.memoryCount, 0)
+  assert.deepEqual(emptyColophon.authorNames, [])
+
+  const multiYearRecords = [
+    { ...sampleRecords[0], date: '2025-05-01' },
+    { ...sampleRecords[1], date: '2026-08-12' },
+  ]
+  const colophon = lib.buildYearbookColophonMetadata(multiYearRecords, {
+    paperSize: 'A4',
+    orientation: 'portrait',
+    bindingStyle: 'perfect-bound',
+  }, { editionTitle: '双人年鉴', printedAtIso: '2026-12-13T00:00:00.000Z' })
+  assert.equal(colophon.editionTitle, '双人年鉴')
+  assert.equal(colophon.yearRange, '2025–2026')
+  assert.equal(colophon.memoryCount, 2)
+  assert.deepEqual(colophon.authorNames, ['lixq', 'tangwz'])
+  assert.equal(colophon.locationCount, 2)
+  assert.match(colophon.colophonLine, /双人年鉴（2025–2026）/)
+})

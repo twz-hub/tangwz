@@ -1790,3 +1790,203 @@ export function buildYearbookPrintMarginProfile(
     twoColumnComfortable: printableWidthMm >= 130,
   }
 }
+
+export interface YearbookCoverWrapSpec {
+  paperSize: YearbookPaperSize
+  bindingStyle: YearbookBindingStyle
+  totalPages: number
+  duplexSheets: number
+  paperWeightGsm: number
+  caliperMmPerSheet: number
+  spineWidthMm: number
+  bleedMm: number
+  fullCoverWidthMm: number
+  fullCoverHeightMm: number
+  spineTextSafe: boolean
+  recommendedBinding: YearbookBindingStyle
+}
+
+export function buildYearbookCoverWrapSpec(
+  totalPages: number,
+  rawConfig?: Partial<YearbookPrintConfig>,
+  paperWeightGsm = 100,
+): YearbookCoverWrapSpec {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const spec = buildYearbookBleedAndMarginSpec(cfg)
+  const safePages = Math.max(0, Math.floor(totalPages))
+  const duplexSheets = Math.ceil(safePages / 2)
+  const safeGsm = Math.min(200, Math.max(60, Math.round(paperWeightGsm)))
+  const caliperMmPerSheet = Number((0.04 + safeGsm * 0.0008).toFixed(3))
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const spineWidthMm =
+    bindingStyle === 'perfect-bound' && duplexSheets > 0
+      ? Number((duplexSheets * caliperMmPerSheet + 0.4).toFixed(2))
+      : 0
+  const fullCoverWidthMm = Number(
+    (spec.trimWidthMm * 2 + spineWidthMm + spec.bleedMm * 2).toFixed(2),
+  )
+  const fullCoverHeightMm = Number((spec.trimHeightMm + spec.bleedMm * 2).toFixed(2))
+  const recommendedBinding: YearbookBindingStyle =
+    safePages > 64 && bindingStyle === 'saddle-stitch' ? 'perfect-bound' : bindingStyle
+
+  return {
+    paperSize: cfg.paperSize,
+    bindingStyle,
+    totalPages: safePages,
+    duplexSheets,
+    paperWeightGsm: safeGsm,
+    caliperMmPerSheet,
+    spineWidthMm,
+    bleedMm: spec.bleedMm,
+    fullCoverWidthMm,
+    fullCoverHeightMm,
+    spineTextSafe: spineWidthMm >= 4.5,
+    recommendedBinding,
+  }
+}
+
+export type YearbookPageDensityLevel = 'light' | 'balanced' | 'dense'
+
+export interface YearbookPrintCostOptions {
+  copies?: number
+  paperCostPerSheetCny?: number
+  bwPageInkCostCny?: number
+  colorPageInkCostCny?: number
+}
+
+export interface YearbookPrintCostEstimate {
+  copies: number
+  totalPages: number
+  duplexSheets: number
+  colorPages: number
+  bwPages: number
+  photoCount: number
+  averagePhotosPerPage: number
+  densityLevel: YearbookPageDensityLevel
+  paperCostCny: number
+  inkCostCny: number
+  bindingCostCny: number
+  totalCostCny: number
+  costPerCopyCny: number
+}
+
+export function estimateYearbookPrintCost(
+  records: YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+  options: YearbookPrintCostOptions = {},
+): YearbookPrintCostEstimate {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const copies = Math.max(1, Math.floor(options.copies ?? 1))
+  const paperPerSheet = Math.max(0, options.paperCostPerSheetCny ?? 0.12)
+  const bwInk = Math.max(0, options.bwPageInkCostCny ?? 0.08)
+  const colorInk = Math.max(0, options.colorPageInkCostCny ?? 0.45)
+
+  const plan = buildYearbookPrintPageBreaks(records, cfg)
+  const totalPages = plan.totalPages
+  const duplexSheets = Math.ceil(totalPages / 2)
+  const photoCount = records.reduce((sum, r) => sum + (Array.isArray(r.photos) ? r.photos.length : 0), 0)
+  const colorContentPages = plan.spans.reduce((sum, span, idx) => {
+    const rec = records[idx]
+    const hasPhotos = Array.isArray(rec?.photos) && rec.photos.length > 0
+    const spanPages = Math.max(1, span.endPage - span.startPage + 1)
+    return sum + (hasPhotos ? spanPages : 0)
+  }, 0)
+  const coverColorPages = cfg.includeCover && totalPages > 0 ? 1 : 0
+  const colorPages = Math.min(totalPages, colorContentPages + coverColorPages)
+  const bwPages = Math.max(0, totalPages - colorPages)
+
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingUnitCny =
+    totalPages === 0
+      ? 0
+      : bindingStyle === 'perfect-bound'
+        ? 8
+        : bindingStyle === 'saddle-stitch'
+          ? 3
+          : 5
+
+  const paperCostPerCopy = duplexSheets * paperPerSheet
+  const inkCostPerCopy = bwPages * bwInk + colorPages * colorInk
+  const costPerCopyCny = Number((paperCostPerCopy + inkCostPerCopy + bindingUnitCny).toFixed(2))
+  const paperCostCny = Number((paperCostPerCopy * copies).toFixed(2))
+  const inkCostCny = Number((inkCostPerCopy * copies).toFixed(2))
+  const bindingCostCny = Number((bindingUnitCny * copies).toFixed(2))
+  const totalCostCny = Number((costPerCopyCny * copies).toFixed(2))
+
+  const averagePhotosPerPage =
+    totalPages > 0 ? Number((photoCount / totalPages).toFixed(2)) : 0
+  const densityLevel: YearbookPageDensityLevel =
+    averagePhotosPerPage >= 1.5 ? 'dense' : averagePhotosPerPage >= 0.5 ? 'balanced' : 'light'
+
+  return {
+    copies,
+    totalPages,
+    duplexSheets,
+    colorPages,
+    bwPages,
+    photoCount,
+    averagePhotosPerPage,
+    densityLevel,
+    paperCostCny,
+    inkCostCny,
+    bindingCostCny,
+    totalCostCny,
+    costPerCopyCny,
+  }
+}
+
+export interface YearbookColophonMetadata {
+  editionTitle: string
+  yearRange: string
+  memoryCount: number
+  photoCount: number
+  authorNames: string[]
+  locationCount: number
+  paperSpecLabel: string
+  printedAtIso: string
+  colophonLine: string
+}
+
+export function buildYearbookColophonMetadata(
+  records: Array<YearbookRecord & { location?: string }>,
+  rawConfig?: Partial<YearbookPrintConfig>,
+  options: { editionTitle?: string; printedAtIso?: string } = {},
+): YearbookColophonMetadata {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const editionTitle = (options.editionTitle ?? '年度回忆录').trim() || '年度回忆录'
+  const printedAtIso = options.printedAtIso ?? new Date().toISOString()
+
+  const years = records
+    .map((r) => String(r.date ?? '').slice(0, 4))
+    .filter((y) => /^\d{4}$/.test(y))
+    .sort()
+  const yearRange =
+    years.length === 0
+      ? '—'
+      : years[0] === years[years.length - 1]
+        ? years[0]
+        : `${years[0]}–${years[years.length - 1]}`
+
+  const photoCount = records.reduce((sum, r) => sum + (Array.isArray(r.photos) ? r.photos.length : 0), 0)
+  const authorNames = Array.from(
+    new Set(records.map((r) => (r.author ?? '').trim()).filter(Boolean)),
+  ).sort()
+  const locationCount = new Set(
+    records.map((r) => (r.location ?? '').trim()).filter(Boolean),
+  ).size
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const paperSpecLabel = `${cfg.paperSize} · ${cfg.orientation} · ${bindingStyle}`
+  const colophonLine = `${editionTitle}（${yearRange}）· 共 ${records.length} 篇回忆 / ${photoCount} 张照片 · ${paperSpecLabel}`
+
+  return {
+    editionTitle,
+    yearRange,
+    memoryCount: records.length,
+    photoCount,
+    authorNames,
+    locationCount,
+    paperSpecLabel,
+    printedAtIso,
+    colophonLine,
+  }
+}

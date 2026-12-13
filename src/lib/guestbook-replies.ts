@@ -2137,6 +2137,152 @@ export function summarizeThreadActivityBuckets(
     }))
 }
 
+// --- 楼中楼阅读进度与未读回复追踪 (Reading Progress & Unread Tracking) ---
+
+export interface ThreadReadCursorInput {
+  lastReadAt?: number | null
+  lastReadId?: number | null
+}
+
+export interface ThreadReadCursor {
+  rootId: number
+  lastReadId: number | null
+  lastReadAt: number | null
+}
+
+export interface ThreadReadingProgress {
+  rootId: number
+  totalReplies: number
+  readCount: number
+  unreadCount: number
+  progressPct: number
+  firstUnreadId: number | null
+  latestReplyId: number | null
+  latestReplyAt: number | null
+  hasUnread: boolean
+}
+
+export interface PartitionedThreadReplies {
+  read: FlattenedGuestbookReply[]
+  unread: FlattenedGuestbookReply[]
+}
+
+/**
+ * 将扁平化的楼中楼回复列表按已读游标（优先 lastReadAt，其次 lastReadId）拆分为已读与未读两部分。
+ */
+export function partitionReadAndUnreadReplies(
+  flattened: readonly FlattenedGuestbookReply[],
+  cursor: ThreadReadCursorInput = {},
+): PartitionedThreadReplies {
+  if (flattened.length === 0) {
+    return { read: [], unread: [] }
+  }
+
+  const { lastReadAt, lastReadId } = cursor
+  if (typeof lastReadAt === 'number' && Number.isFinite(lastReadAt)) {
+    const read: FlattenedGuestbookReply[] = []
+    const unread: FlattenedGuestbookReply[] = []
+    for (const item of flattened) {
+      if (item.message.created_at <= lastReadAt) {
+        read.push(item)
+      } else {
+        unread.push(item)
+      }
+    }
+    return { read, unread }
+  }
+
+  if (typeof lastReadId === 'number' && Number.isFinite(lastReadId)) {
+    const idx = flattened.findIndex((item) => item.message.id === lastReadId)
+    if (idx === -1) {
+      return { read: [], unread: [...flattened] }
+    }
+    return {
+      read: flattened.slice(0, idx + 1),
+      unread: flattened.slice(idx + 1),
+    }
+  }
+
+  return { read: [], unread: [...flattened] }
+}
+
+/**
+ * 在扁平化回复列表中查找第一条未读回复节点。
+ */
+export function findFirstUnreadReply(
+  flattened: readonly FlattenedGuestbookReply[],
+  cursor: ThreadReadCursorInput = {},
+): FlattenedGuestbookReply | null {
+  const { unread } = partitionReadAndUnreadReplies(flattened, cursor)
+  return unread[0] ?? null
+}
+
+/**
+ * 计算指定楼中楼主题的阅读进度与未读统计。
+ */
+export function computeThreadReadingProgress(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+  cursor: ThreadReadCursorInput = {},
+): ThreadReadingProgress {
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  const totalReplies = flat.length
+
+  if (totalReplies === 0) {
+    return {
+      rootId,
+      totalReplies: 0,
+      readCount: 0,
+      unreadCount: 0,
+      progressPct: 100,
+      firstUnreadId: null,
+      latestReplyId: null,
+      latestReplyAt: null,
+      hasUnread: false,
+    }
+  }
+
+  const { read, unread } = partitionReadAndUnreadReplies(flat, cursor)
+  const latest = flat[flat.length - 1]!
+  const readCount = read.length
+  const unreadCount = unread.length
+  const progressPct = Math.round((readCount / totalReplies) * 100)
+
+  return {
+    rootId,
+    totalReplies,
+    readCount,
+    unreadCount,
+    progressPct,
+    firstUnreadId: unread[0]?.message.id ?? null,
+    latestReplyId: latest.message.id,
+    latestReplyAt: latest.message.created_at,
+    hasUnread: unreadCount > 0,
+  }
+}
+
+/**
+ * 生成用于持久化当前楼中楼最新已读位置的游标。
+ */
+export function markThreadReadCursor(
+  messages: readonly GuestbookMessage[],
+  rootId: number,
+): ThreadReadCursor {
+  const tree = buildGuestbookThreadTree(messages, rootId)
+  const flat = flattenThreadReplies(tree, { sort: 'oldest' })
+  if (flat.length === 0) {
+    return { rootId, lastReadId: null, lastReadAt: null }
+  }
+  const latest = flat[flat.length - 1]!
+  return {
+    rootId,
+    lastReadId: latest.message.id,
+    lastReadAt: latest.message.created_at,
+  }
+}
+
+
 
 
 

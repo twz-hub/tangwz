@@ -1897,8 +1897,178 @@ export function buildCompactHubCardsDigest(
   }
 }
 
+export type HubCardAnomalyKind =
+  | 'missing-sparkline'
+  | 'flat-series'
+  | 'sharp-drop'
+  | 'empty-value'
 
+export interface HubCardAnomalyItem {
+  cardId: HubDataMetricCard['id']
+  label: string
+  kind: HubCardAnomalyKind
+  severity: 'warning' | 'info'
+  detail: string
+}
 
+export interface HubCardAnomalyReport {
+  totalCards: number
+  anomalies: HubCardAnomalyItem[]
+  affectedCardIds: HubDataMetricCard['id'][]
+  healthyCount: number
+  summaryText: string
+}
 
+export function detectHubCardAnomalies(
+  cards: readonly HubDataMetricCard[],
+  options: { dropThresholdPct?: number } = {},
+): HubCardAnomalyReport {
+  const dropThresholdPct = Math.max(1, Math.min(100, options.dropThresholdPct ?? 30))
+  const anomalies: HubCardAnomalyItem[] = []
+  const affectedSet = new Set<HubDataMetricCard['id']>()
 
+  for (const card of cards) {
+    const cleanValue = card.value.trim()
+    if (!cleanValue || cleanValue === '-' || cleanValue === '--' || cleanValue === '暂无') {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'empty-value',
+        severity: 'warning',
+        detail: `${card.label} 数值为空或待同步`,
+      })
+      affectedSet.add(card.id)
+    }
+
+    const pts = (card.sparkline ?? []).filter((v) => Number.isFinite(v))
+    if (pts.length < 2) {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'missing-sparkline',
+        severity: 'info',
+        detail: `${card.label} 缺少有效趋势序列`,
+      })
+      affectedSet.add(card.id)
+      continue
+    }
+
+    const min = Math.min(...pts)
+    const max = Math.max(...pts)
+    if (min === max) {
+      anomalies.push({
+        cardId: card.id,
+        label: card.label,
+        kind: 'flat-series',
+        severity: 'info',
+        detail: `${card.label} 趋势序列无波动`,
+      })
+      affectedSet.add(card.id)
+      continue
+    }
+
+    const prev = pts[pts.length - 2] ?? 0
+    const latest = pts[pts.length - 1] ?? 0
+    if (prev > 0 && latest < prev) {
+      const dropPct = Math.round(((prev - latest) / prev) * 100)
+      if (dropPct >= dropThresholdPct) {
+        anomalies.push({
+          cardId: card.id,
+          label: card.label,
+          kind: 'sharp-drop',
+          severity: 'warning',
+          detail: `${card.label} 最新值较前值下降 ${dropPct}%`,
+        })
+        affectedSet.add(card.id)
+      }
+    }
+  }
+
+  const affectedCardIds = Array.from(affectedSet)
+  const healthyCount = Math.max(0, cards.length - affectedCardIds.length)
+  const summaryText =
+    anomalies.length === 0
+      ? `全部 ${cards.length} 张卡片数据正常`
+      : `发现 ${anomalies.length} 处异常，涉及 ${affectedCardIds.length} 张卡片`
+
+  return {
+    totalCards: cards.length,
+    anomalies,
+    affectedCardIds,
+    healthyCount,
+    summaryText,
+  }
+}
+
+export interface HubCardGridPlanItem {
+  card: HubDataMetricCard
+  pinned: boolean
+  colSpan: number
+  rowIndex: number
+  colStart: number
+}
+
+export interface HubCardGridPlan {
+  columns: number
+  totalRows: number
+  items: HubCardGridPlanItem[]
+}
+
+export function planHubCardGridLayout(
+  cards: readonly HubDataMetricCard[],
+  options: {
+    columns?: number
+    pinnedIds?: readonly string[]
+    compact?: boolean
+    wideCardIds?: readonly string[]
+  } = {},
+): HubCardGridPlan {
+  const columns = Math.max(1, Math.floor(options.columns ?? 3))
+  const pinnedSet = new Set(options.pinnedIds ?? [])
+  const wideSet = new Set(options.wideCardIds ?? [])
+  const compact = Boolean(options.compact)
+
+  const ordered = [...cards].sort((a, b) => {
+    const aPin = pinnedSet.has(a.id) ? 1 : 0
+    const bPin = pinnedSet.has(b.id) ? 1 : 0
+    return bPin - aPin
+  })
+
+  const items: HubCardGridPlanItem[] = []
+  let rowIndex = 0
+  let colCursor = 0
+
+  for (const card of ordered) {
+    const pinned = pinnedSet.has(card.id)
+    const wantsWide = !compact && columns >= 2 && (pinned || wideSet.has(card.id))
+    const colSpan = wantsWide ? Math.min(2, columns) : 1
+
+    if (colCursor + colSpan > columns) {
+      rowIndex += 1
+      colCursor = 0
+    }
+
+    items.push({
+      card,
+      pinned,
+      colSpan,
+      rowIndex,
+      colStart: colCursor + 1,
+    })
+
+    colCursor += colSpan
+    if (colCursor >= columns) {
+      rowIndex += 1
+      colCursor = 0
+    }
+  }
+
+  const totalRows = items.length === 0 ? 0 : (colCursor > 0 ? rowIndex + 1 : rowIndex)
+
+  return {
+    columns,
+    totalRows,
+    items,
+  }
+}
 

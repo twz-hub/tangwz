@@ -175,3 +175,71 @@ test('buildTravelAlbumExportManifest builds ordered entries with sanitized filen
   assert.equal(manifest.entries[0].filename, '001-2026-04-02-杭州-西湖断桥.png')
   assert.equal(manifest.entries[3].filename, '004-2026-10-20-北京-香山红叶.png')
 })
+
+test('auditTravelPhotoCompleteness detects missing captions, tags, dates, and duplicate dataUrls', () => {
+  const empty = lib.auditTravelPhotoCompleteness([])
+  assert.equal(empty.totalPhotos, 0)
+  assert.equal(empty.completenessPercent, 0)
+  assert.deepEqual(empty.itemsNeedingAttention, [])
+
+  const dupItem = {
+    ...sampleItems[0],
+    id: 'p1-dup',
+    placeId: 109,
+    caption: '短',
+    tags: [],
+    visitedOn: '',
+  }
+  const audit = lib.auditTravelPhotoCompleteness([...sampleItems, dupItem], {
+    minCaptionLength: 4,
+  })
+  assert.equal(audit.totalPhotos, 5)
+  assert.equal(audit.missingCaptionCount, 1)
+  assert.equal(audit.missingTagsCount, 5)
+  assert.equal(audit.duplicateDataUrlCount, 2)
+  assert.ok(audit.itemsNeedingAttention.length >= 2)
+  assert.equal(audit.itemsNeedingAttention[0].photoKey, '109:p1-dup')
+  assert.ok(audit.itemsNeedingAttention[0].issues.includes('short-caption'))
+  assert.ok(audit.itemsNeedingAttention[0].issues.includes('missing-tags'))
+  assert.ok(audit.itemsNeedingAttention[0].issues.includes('missing-date'))
+  assert.ok(audit.itemsNeedingAttention[0].issues.includes('duplicate-data-url'))
+})
+
+test('groupTravelPhotoBursts groups same-place same-day photos and picks representative', () => {
+  assert.deepEqual(lib.groupTravelPhotoBursts([]), [])
+
+  const burstItem = {
+    ...sampleItems[0],
+    id: 'p1-burst',
+    photoIndex: 1,
+  }
+  const itemsWithBurst = [...sampleItems, burstItem]
+
+  const groups = lib.groupTravelPhotoBursts(itemsWithBurst, {
+    favoritedIds: ['101:p1-burst'],
+  })
+  assert.equal(groups.length, 4)
+  const burstGroup = groups.find((g) => g.placeId === 101 && g.visitedOn === '2026-04-02')
+  assert.ok(burstGroup)
+  assert.equal(burstGroup.count, 2)
+  assert.equal(burstGroup.representative.id, 'p1-burst')
+
+  const burstsOnly = lib.groupTravelPhotoBursts(itemsWithBurst, { minGroupSize: 2 })
+  assert.equal(burstsOnly.length, 1)
+  assert.equal(burstsOnly[0].placeId, 101)
+})
+
+test('selectTravelAlbumCover picks highest-scoring candidate with reasons', () => {
+  assert.equal(lib.selectTravelAlbumCover([]), null)
+
+  const cover = lib.selectTravelAlbumCover(sampleItems, {
+    favoritedIds: ['101:p2'],
+    preferredSeason: 'spring',
+    preferredCity: '杭州',
+  })
+  assert.ok(cover)
+  assert.equal(cover.photo.id, 'p2')
+  assert.ok(cover.reasons.includes('星标珍藏'))
+  assert.ok(cover.reasons.includes('契合季节'))
+  assert.ok(cover.reasons.includes('契合城市'))
+})

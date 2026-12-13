@@ -2032,3 +2032,226 @@ export function findLightestAvailableDay(
   return best
 }
 
+export interface CalendarRescheduleSuggestion {
+  todoId: number
+  content: string
+  fromDateKey: string
+  suggestedDateKey: string
+  fromWorkloadScore: number
+  targetWorkloadScore: number
+  reason: string
+}
+
+export interface RecommendRescheduleOptions {
+  fromDateKey?: string
+  maxSuggestions?: number
+  excludeWeekends?: boolean
+  overloadThreshold?: number
+  includeOverdueOnly?: boolean
+}
+
+/**
+ * 为高负荷日或已逾期但未完成的待办推荐更均衡的顺延日期，并模拟分配后的负荷避免扎堆。
+ */
+export function recommendRescheduleSlots(
+  monthModel: CalendarMonthModel,
+  options: RecommendRescheduleOptions = {},
+): CalendarRescheduleSuggestion[] {
+  const {
+    fromDateKey,
+    maxSuggestions = 5,
+    excludeWeekends = false,
+    overloadThreshold = 6,
+    includeOverdueOnly = false,
+  } = options
+
+  if (maxSuggestions <= 0) return []
+
+  const simulatedScores = new Map<string, number>()
+  for (const cell of monthModel.cells) {
+    simulatedScores.set(cell.dateKey, cell.workloadScore ?? computeDayWorkload(cell).score)
+  }
+
+  const candidateTargets = monthModel.cells.filter((cell) => {
+    if (fromDateKey && cell.dateKey <= fromDateKey) return false
+    if (excludeWeekends && cell.isWeekend) return false
+    return true
+  })
+
+  if (candidateTargets.length === 0) return []
+
+  const suggestions: CalendarRescheduleSuggestion[] = []
+
+  for (const cell of monthModel.cells) {
+    if (suggestions.length >= maxSuggestions) break
+    const sourceScore = simulatedScores.get(cell.dateKey) ?? 0
+    const isOverloaded = sourceScore >= overloadThreshold
+
+    for (const item of cell.items) {
+      if (suggestions.length >= maxSuggestions) break
+      if (item.done) continue
+      if (includeOverdueOnly && !item.isOverdue) continue
+      if (!includeOverdueOnly && !item.isOverdue && !isOverloaded) continue
+
+      let bestTarget: CalendarDayCell | null = null
+      let bestTargetScore = Infinity
+
+      for (const target of candidateTargets) {
+        if (target.dateKey === cell.dateKey) continue
+        const targetScore = simulatedScores.get(target.dateKey) ?? 0
+        if (targetScore < bestTargetScore) {
+          bestTargetScore = targetScore
+          bestTarget = target
+        }
+      }
+
+      if (!bestTarget) continue
+      if (!item.isOverdue && bestTargetScore >= sourceScore) continue
+
+      const itemWeight = item.priority === 'high' ? 3 : item.priority === 'medium' ? 2 : 1
+      simulatedScores.set(cell.dateKey, Math.max(0, sourceScore - itemWeight))
+      simulatedScores.set(bestTarget.dateKey, bestTargetScore + itemWeight)
+
+      suggestions.push({
+        todoId: item.id,
+        content: item.content,
+        fromDateKey: cell.dateKey,
+        suggestedDateKey: bestTarget.dateKey,
+        fromWorkloadScore: sourceScore,
+        targetWorkloadScore: bestTargetScore,
+        reason: item.isOverdue ? 'overdue' : 'overload',
+      })
+    }
+  }
+
+  return suggestions
+}
+
+export interface CalendarWeekComparison {
+  currentWeek: CalendarPeriodCompletionStats
+  previousWeek: CalendarPeriodCompletionStats
+  pendingDelta: number
+  doneDelta: number
+  completionRateDeltaPct: number
+  workloadScoreDelta: number
+  trend: 'lighter' | 'heavier' | 'steady'
+}
+
+/**
+ * 对比相邻两周的待办完成情况与平均负荷变化趋势。
+ */
+export function compareWeekWorkloads(
+  currentWeekDays: readonly CalendarDayCell[],
+  previousWeekDays: readonly CalendarDayCell[],
+): CalendarWeekComparison {
+  const currentWeek = computePeriodCompletionStats(currentWeekDays)
+  const previousWeek = computePeriodCompletionStats(previousWeekDays)
+
+  const pendingDelta = currentWeek.pendingTodos - previousWeek.pendingTodos
+  const doneDelta = currentWeek.doneTodos - previousWeek.doneTodos
+  const completionRateDeltaPct = currentWeek.completionRatePct - previousWeek.completionRatePct
+  const workloadScoreDelta =
+    Math.round((currentWeek.averageWorkloadScore - previousWeek.averageWorkloadScore) * 10) / 10
+
+  const trend: CalendarWeekComparison['trend'] =
+    workloadScoreDelta <= -1 ? 'lighter' : workloadScoreDelta >= 1 ? 'heavier' : 'steady'
+
+  return {
+    currentWeek,
+    previousWeek,
+    pendingDelta,
+    doneDelta,
+    completionRateDeltaPct,
+    workloadScoreDelta,
+    trend,
+  }
+}
+
+export interface CalendarHabitStreakSummary {
+  habitId: string
+  habitName: string
+  totalCheckins: number
+  currentStreak: number
+  longestStreak: number
+  lastCheckinDateKey: string | null
+}
+
+function parseDateKeyToUtcDayIndex(dateKey: string): number | null {
+  const match = DATE_ONLY_RE.exec(dateKey)
+  if (!match) return null
+  const y = Number(match[1])
+  const m = Number(match[2])
+  const d = Number(match[3])
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000)
+}
+
+/**
+ * 统计每个习惯的总打卡次数、当前连续天数与历史最长连续天数。
+ */
+export function analyzeHabitStreaks(
+  habits: readonly { id: string; name: string; dates: readonly string[] }[],
+  referenceDateKey?: string,
+): CalendarHabitStreakSummary[] {
+  const refDayIndex = referenceDateKey ? parseDateKeyToUtcDayIndex(referenceDateKey) : null
+
+  return habits.map((habit) => {
+    const uniqueDayIndices = Array.from(
+      new Set(
+        habit.dates
+          .map((d) => toLocalDateKey(d))
+          .filter((d): d is string => d !== null)
+          .map((d) => parseDateKeyToUtcDayIndex(d))
+          .filter((idx): idx is number => idx !== null),
+      ),
+    ).sort((a, b) => a - b)
+
+    if (uniqueDayIndices.length === 0) {
+      return {
+        habitId: habit.id,
+        habitName: habit.name,
+        totalCheckins: 0,
+        currentStreak: 0,
+        longestStreak: 0,
+        lastCheckinDateKey: null,
+      }
+    }
+
+    let longestStreak = 1
+    let run = 1
+    for (let i = 1; i < uniqueDayIndices.length; i++) {
+      if (uniqueDayIndices[i]! === uniqueDayIndices[i - 1]! + 1) {
+        run += 1
+        if (run > longestStreak) longestStreak = run
+      } else {
+        run = 1
+      }
+    }
+
+    const lastIdx = uniqueDayIndices[uniqueDayIndices.length - 1]!
+    const lastDate = new Date(lastIdx * 86_400_000)
+    const lastCheckinDateKey = `${lastDate.getUTCFullYear()}-${String(lastDate.getUTCMonth() + 1).padStart(2, '0')}-${String(lastDate.getUTCDate()).padStart(2, '0')}`
+
+    let currentStreak = 0
+    if (refDayIndex === null || lastIdx === refDayIndex || lastIdx === refDayIndex - 1) {
+      currentStreak = 1
+      for (let i = uniqueDayIndices.length - 2; i >= 0; i--) {
+        if (uniqueDayIndices[i]! === uniqueDayIndices[i + 1]! - 1) {
+          currentStreak += 1
+        } else {
+          break
+        }
+      }
+    }
+
+    return {
+      habitId: habit.id,
+      habitName: habit.name,
+      totalCheckins: uniqueDayIndices.length,
+      currentStreak,
+      longestStreak,
+      lastCheckinDateKey,
+    }
+  })
+}
+
+

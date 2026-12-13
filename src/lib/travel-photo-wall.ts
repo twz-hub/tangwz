@@ -2976,3 +2976,280 @@ export function buildTravelAlbumExportManifest(
     entries,
   }
 }
+
+export type TravelPhotoAuditIssueKind =
+  | 'missing-caption'
+  | 'short-caption'
+  | 'missing-tags'
+  | 'missing-date'
+  | 'duplicate-data-url'
+
+export interface TravelPhotoAuditItem {
+  photoKey: string
+  placeId: number
+  placeName: string
+  city: string
+  visitedOn: string
+  issues: TravelPhotoAuditIssueKind[]
+  score: number
+}
+
+export interface TravelPhotoCompletenessAudit {
+  totalPhotos: number
+  completeCount: number
+  completenessPercent: number
+  missingCaptionCount: number
+  missingTagsCount: number
+  duplicateDataUrlCount: number
+  itemsNeedingAttention: TravelPhotoAuditItem[]
+}
+
+/**
+ * 审计旅行照片墙的元数据完整度（图说、标签、日期与重复图片），
+ * 便于在整理相册时快速定位待补充或待去重的照片。
+ */
+export function auditTravelPhotoCompleteness(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    minCaptionLength?: number
+  } = {},
+): TravelPhotoCompletenessAudit {
+  if (!items.length) {
+    return {
+      totalPhotos: 0,
+      completeCount: 0,
+      completenessPercent: 0,
+      missingCaptionCount: 0,
+      missingTagsCount: 0,
+      duplicateDataUrlCount: 0,
+      itemsNeedingAttention: [],
+    }
+  }
+
+  const minCaptionLength = Math.max(1, options.minCaptionLength ?? 4)
+  const dataUrlCounts = new Map<string, number>()
+  for (const item of items) {
+    const url = (item.dataUrl || '').trim()
+    if (url) {
+      dataUrlCounts.set(url, (dataUrlCounts.get(url) ?? 0) + 1)
+    }
+  }
+
+  let completeCount = 0
+  let missingCaptionCount = 0
+  let missingTagsCount = 0
+  let duplicateDataUrlCount = 0
+  const itemsNeedingAttention: TravelPhotoAuditItem[] = []
+
+  for (const item of items) {
+    const issues: TravelPhotoAuditIssueKind[] = []
+    const caption = (item.caption || '').trim()
+    const tags = item.tags ?? []
+    const visitedOn = (item.visitedOn || '').trim()
+    const url = (item.dataUrl || '').trim()
+
+    if (!caption) {
+      issues.push('missing-caption')
+      missingCaptionCount += 1
+    } else if (caption.length < minCaptionLength) {
+      issues.push('short-caption')
+    }
+
+    if (tags.length === 0) {
+      issues.push('missing-tags')
+      missingTagsCount += 1
+    }
+
+    if (!visitedOn) {
+      issues.push('missing-date')
+    }
+
+    if (url && (dataUrlCounts.get(url) ?? 0) > 1) {
+      issues.push('duplicate-data-url')
+      duplicateDataUrlCount += 1
+    }
+
+    if (issues.length === 0) {
+      completeCount += 1
+    } else {
+      const score = Math.max(0, 100 - issues.length * 25)
+      itemsNeedingAttention.push({
+        photoKey: makePhotoUniqueKey(item),
+        placeId: item.placeId,
+        placeName: item.placeName,
+        city: item.city,
+        visitedOn: item.visitedOn,
+        issues,
+        score,
+      })
+    }
+  }
+
+  itemsNeedingAttention.sort(
+    (a, b) =>
+      a.score - b.score ||
+      b.issues.length - a.issues.length ||
+      (b.visitedOn || '').localeCompare(a.visitedOn || ''),
+  )
+
+  return {
+    totalPhotos: items.length,
+    completeCount,
+    completenessPercent: Math.round((completeCount / items.length) * 100),
+    missingCaptionCount,
+    missingTagsCount,
+    duplicateDataUrlCount,
+    itemsNeedingAttention,
+  }
+}
+
+export interface TravelPhotoBurstGroup {
+  id: string
+  placeId: number
+  placeName: string
+  city: string
+  visitedOn: string
+  count: number
+  representative: TravelWallPhotoItem
+  photos: TravelWallPhotoItem[]
+}
+
+/**
+ * 将同一足迹、同一天拍摄的照片聚合成连拍/同游分组，
+ * 并为每组挑选一张最具代表性的照片（优先星标、有图说、有标签）。
+ */
+export function groupTravelPhotoBursts(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+    minGroupSize?: number
+  } = {},
+): TravelPhotoBurstGroup[] {
+  if (!items.length) return []
+
+  const minGroupSize = Math.max(1, options.minGroupSize ?? 1)
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+
+  const buckets = new Map<string, TravelWallPhotoItem[]>()
+  for (const item of items) {
+    const key = `${item.placeId}::${item.visitedOn || 'undated'}`
+    const list = buckets.get(key)
+    if (list) {
+      list.push(item)
+    } else {
+      buckets.set(key, [item])
+    }
+  }
+
+  const groups: TravelPhotoBurstGroup[] = []
+  for (const [key, groupPhotos] of buckets.entries()) {
+    if (groupPhotos.length < minGroupSize) continue
+    const ordered = [...groupPhotos].sort((a, b) => a.photoIndex - b.photoIndex)
+    const representative =
+      ordered.find((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id)) ??
+      ordered.find((p) => Boolean(p.caption.trim())) ??
+      ordered.find((p) => (p.tags?.length ?? 0) > 0) ??
+      ordered[0]!
+
+    groups.push({
+      id: `burst:${key}`,
+      placeId: representative.placeId,
+      placeName: representative.placeName,
+      city: representative.city,
+      visitedOn: representative.visitedOn,
+      count: ordered.length,
+      representative,
+      photos: ordered,
+    })
+  }
+
+  return groups.sort(
+    (a, b) =>
+      (b.visitedOn || '').localeCompare(a.visitedOn || '') ||
+      b.count - a.count ||
+      a.placeId - b.placeId,
+  )
+}
+
+export interface TravelAlbumCoverCandidate {
+  photo: TravelWallPhotoItem
+  score: number
+  reasons: string[]
+}
+
+/**
+ * 为旅行相册智能挑选最佳封面照片，综合考量星标珍藏、图说完整度、
+ * 标签丰富度以及可选的偏好季节/城市。
+ */
+export function selectTravelAlbumCover(
+  items: readonly TravelWallPhotoItem[],
+  options: {
+    favoritedIds?: ReadonlySet<string> | readonly string[]
+    preferredSeason?: TravelSeasonKey
+    preferredCity?: string
+  } = {},
+): TravelAlbumCoverCandidate | null {
+  if (!items.length) return null
+
+  const favSet =
+    options.favoritedIds instanceof Set
+      ? options.favoritedIds
+      : new Set(options.favoritedIds ?? [])
+  const preferredCity = (options.preferredCity || '').trim()
+
+  let best: TravelAlbumCoverCandidate | null = null
+
+  for (const photo of items) {
+    let score = 0
+    const reasons: string[] = []
+
+    if (favSet.has(makePhotoUniqueKey(photo)) || favSet.has(photo.id)) {
+      score += 40
+      reasons.push('星标珍藏')
+    }
+
+    const captionLen = (photo.caption || '').trim().length
+    if (captionLen >= 8) {
+      score += 25
+      reasons.push('完整图说')
+    } else if (captionLen > 0) {
+      score += 12
+      reasons.push('附有图说')
+    }
+
+    if ((photo.tags?.length ?? 0) >= 2) {
+      score += 15
+      reasons.push('标签丰富')
+    } else if ((photo.tags?.length ?? 0) === 1) {
+      score += 8
+    }
+
+    if (options.preferredSeason && photo.season === options.preferredSeason) {
+      score += 12
+      reasons.push('契合季节')
+    }
+
+    if (preferredCity && photo.city === preferredCity) {
+      score += 12
+      reasons.push('契合城市')
+    }
+
+    if ((photo.dataUrl || '').trim()) {
+      score += 5
+    }
+
+    if (
+      !best ||
+      score > best.score ||
+      (score === best.score &&
+        (photo.visitedOn || '').localeCompare(best.photo.visitedOn || '') > 0)
+    ) {
+      best = { photo, score, reasons }
+    }
+  }
+
+  return best
+}
