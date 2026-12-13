@@ -1771,6 +1771,68 @@ export function computeMonthCompletionStreakSummary(
   }
 }
 
+export interface CalendarMonthPendingPrioritySummary {
+  totalPendingCount: number
+  highPendingCount: number
+  normalPendingCount: number
+  lowPendingCount: number
+  overduePendingCount: number
+  highPriorityDaysCount: number
+  highPrioritySharePct: number
+}
+
+/**
+ * 十八期新增：统计当月待办事项的优先级分布、逾期数量及高优待办占比。
+ */
+export function computeMonthPendingPrioritySummary(
+  monthModel: CalendarMonthModel,
+): CalendarMonthPendingPrioritySummary {
+  let totalPendingCount = 0
+  let highPendingCount = 0
+  let normalPendingCount = 0
+  let lowPendingCount = 0
+  let overduePendingCount = 0
+  let highPriorityDaysCount = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+
+    let dayHasHighPending = false
+    for (const item of cell.items) {
+      if (item.done) continue
+      totalPendingCount += 1
+      if (item.isOverdue) {
+        overduePendingCount += 1
+      }
+      if (item.priority === 'high') {
+        highPendingCount += 1
+        dayHasHighPending = true
+      } else if ((item.priority as string) === 'low') {
+        lowPendingCount += 1
+      } else {
+        normalPendingCount += 1
+      }
+    }
+
+    if (dayHasHighPending) {
+      highPriorityDaysCount += 1
+    }
+  }
+
+  const highPrioritySharePct =
+    totalPendingCount > 0 ? Math.round((highPendingCount / totalPendingCount) * 100) : 0
+
+  return {
+    totalPendingCount,
+    highPendingCount,
+    normalPendingCount,
+    lowPendingCount,
+    overduePendingCount,
+    highPriorityDaysCount,
+    highPrioritySharePct,
+  }
+}
+
 
 
 

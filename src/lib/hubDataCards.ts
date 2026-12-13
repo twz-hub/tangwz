@@ -1507,6 +1507,100 @@ export function buildHubSpotlightCard(
   }
 }
 
+export type HubDeltaDirection = 'up' | 'down' | 'flat'
+
+export interface HubCardSparklineStats {
+  count: number
+  min: number | null
+  max: number | null
+  average: number | null
+  latest: number | null
+  deltaFromStart: number
+  trend: HubDeltaDirection
+}
+
+export function buildHubCardSparklineStats(
+  sparkline: readonly number[] | null | undefined,
+): HubCardSparklineStats {
+  const points = (sparkline ?? []).filter((n) => Number.isFinite(n))
+  if (points.length === 0) {
+    return {
+      count: 0,
+      min: null,
+      max: null,
+      average: null,
+      latest: null,
+      deltaFromStart: 0,
+      trend: 'flat',
+    }
+  }
+
+  let min = points[0]
+  let max = points[0]
+  let sum = 0
+  for (const p of points) {
+    if (p < min) min = p
+    if (p > max) max = p
+    sum += p
+  }
+
+  const first = points[0]
+  const latest = points[points.length - 1]
+  const deltaFromStart = latest - first
+  const trend: HubDeltaDirection =
+    deltaFromStart > 0 ? 'up' : deltaFromStart < 0 ? 'down' : 'flat'
+
+  return {
+    count: points.length,
+    min,
+    max,
+    average: Number((sum / points.length).toFixed(2)),
+    latest,
+    deltaFromStart,
+    trend,
+  }
+}
+
+export function filterHubDataCardsByTone(
+  cards: readonly HubDataMetricCard[],
+  tones: readonly HubDataMetricCard['tone'][],
+): HubDataMetricCard[] {
+  if (tones.length === 0) {
+    return [...cards]
+  }
+  const allowed = new Set(tones)
+  return cards.filter((card) => allowed.has(card.tone))
+}
+
+export interface HubDataCardDigest {
+  totalCards: number
+  tones: HubDataMetricCard['tone'][]
+  freshness: HubCardFreshnessSummary
+  spotlight: HubSpotlightCard | null
+}
+
+export function buildHubDataCardDigest(
+  cards: readonly HubDataMetricCard[],
+  updatedAtMs?: number | null,
+  nowMs = Date.now(),
+): HubDataCardDigest {
+  const tones: HubDataMetricCard['tone'][] = []
+  const seen = new Set<HubDataMetricCard['tone']>()
+  for (const card of cards) {
+    if (!seen.has(card.tone)) {
+      seen.add(card.tone)
+      tones.push(card.tone)
+    }
+  }
+
+  return {
+    totalCards: cards.length,
+    tones,
+    freshness: buildHubCardFreshnessSummary(updatedAtMs, nowMs),
+    spotlight: buildHubSpotlightCard(cards),
+  }
+}
+
 
 
 

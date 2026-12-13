@@ -2352,3 +2352,197 @@ export function filterTravelPhotosByKeyword(
     return item.tags.some((t) => t.toLowerCase().includes(q))
   })
 }
+
+export interface TravelCityComparison {
+  city: string
+  photoCount: number
+  placeCount: number
+  captionedCount: number
+  tangwzCount: number
+  lixqCount: number
+  latestDate: string
+  coverDataUrl: string
+}
+
+export function buildTravelCityComparison(
+  items: readonly TravelWallPhotoItem[],
+  limit?: number,
+): TravelCityComparison[] {
+  const map = new Map<
+    string,
+    {
+      photoCount: number
+      placeIds: Set<number>
+      captionedCount: number
+      tangwzCount: number
+      lixqCount: number
+      latestDate: string
+      coverDataUrl: string
+    }
+  >()
+
+  for (const item of items) {
+    const city = (item.city || '').trim() || '未知城市'
+    let entry = map.get(city)
+    if (!entry) {
+      entry = {
+        photoCount: 0,
+        placeIds: new Set<number>(),
+        captionedCount: 0,
+        tangwzCount: 0,
+        lixqCount: 0,
+        latestDate: item.visitedOn || '',
+        coverDataUrl: item.dataUrl,
+      }
+      map.set(city, entry)
+    }
+    entry.photoCount += 1
+    entry.placeIds.add(item.placeId)
+    if ((item.caption || '').trim()) entry.captionedCount += 1
+    const author = (item.author || '').trim().toLowerCase()
+    if (author === 'tangwz') entry.tangwzCount += 1
+    else if (author === 'lixq') entry.lixqCount += 1
+    if ((item.visitedOn || '').localeCompare(entry.latestDate) > 0) {
+      entry.latestDate = item.visitedOn
+      entry.coverDataUrl = item.dataUrl
+    }
+  }
+
+  const sorted = Array.from(map.entries())
+    .map(([city, entry]) => ({
+      city,
+      photoCount: entry.photoCount,
+      placeCount: entry.placeIds.size,
+      captionedCount: entry.captionedCount,
+      tangwzCount: entry.tangwzCount,
+      lixqCount: entry.lixqCount,
+      latestDate: entry.latestDate,
+      coverDataUrl: entry.coverDataUrl,
+    }))
+    .sort(
+      (a, b) =>
+        b.photoCount - a.photoCount ||
+        b.latestDate.localeCompare(a.latestDate) ||
+        a.city.localeCompare(b.city),
+    )
+
+  if (typeof limit === 'number' && limit > 0) {
+    return sorted.slice(0, Math.floor(limit))
+  }
+  return sorted
+}
+
+export interface TravelStorylineStop {
+  placeId: number
+  placeName: string
+  city: string
+  visitedOn: string
+  season: TravelSeasonKey
+  photoCount: number
+  leadPhotoDataUrl: string
+  leadCaption: string
+}
+
+export interface TravelStorylineArc {
+  totalPhotos: number
+  totalCities: number
+  dateRange: { start: string; end: string }
+  stops: TravelStorylineStop[]
+}
+
+export function buildTravelStorylineArc(
+  items: readonly TravelWallPhotoItem[],
+  maxStops?: number,
+): TravelStorylineArc {
+  if (items.length === 0) {
+    return {
+      totalPhotos: 0,
+      totalCities: 0,
+      dateRange: { start: '', end: '' },
+      stops: [],
+    }
+  }
+
+  const placeMap = new Map<number, TravelStorylineStop>()
+  const cities = new Set<string>()
+  let minDate = ''
+  let maxDate = ''
+
+  for (const item of items) {
+    if (item.city) cities.add(item.city)
+    if (item.visitedOn) {
+      if (!minDate || item.visitedOn.localeCompare(minDate) < 0) minDate = item.visitedOn
+      if (!maxDate || item.visitedOn.localeCompare(maxDate) > 0) maxDate = item.visitedOn
+    }
+
+    let stop = placeMap.get(item.placeId)
+    if (!stop) {
+      stop = {
+        placeId: item.placeId,
+        placeName: item.placeName,
+        city: item.city,
+        visitedOn: item.visitedOn,
+        season: item.season,
+        photoCount: 0,
+        leadPhotoDataUrl: item.dataUrl,
+        leadCaption: item.caption,
+      }
+      placeMap.set(item.placeId, stop)
+    }
+    stop.photoCount += 1
+    if (!stop.leadCaption && item.caption) {
+      stop.leadCaption = item.caption
+      stop.leadPhotoDataUrl = item.dataUrl
+    }
+  }
+
+  const orderedStops = Array.from(placeMap.values()).sort(
+    (a, b) => a.visitedOn.localeCompare(b.visitedOn) || a.placeId - b.placeId,
+  )
+
+  const stops =
+    typeof maxStops === 'number' && maxStops > 0
+      ? orderedStops.slice(0, Math.floor(maxStops))
+      : orderedStops
+
+  return {
+    totalPhotos: items.length,
+    totalCities: cities.size,
+    dateRange: { start: minDate, end: maxDate },
+    stops,
+  }
+}
+
+export function formatTravelAlbumComparisonMarkdown(
+  items: readonly TravelWallPhotoItem[],
+  title = '旅行相册城市对比与故事线',
+): string {
+  const cities = buildTravelCityComparison(items)
+  const arc = buildTravelStorylineArc(items)
+  const lines: string[] = [`# ${title}`, '']
+
+  if (items.length === 0) {
+    lines.push('暂无照片记录。')
+    return lines.join('\n')
+  }
+
+  lines.push(
+    `- 总照片：${arc.totalPhotos} 张 · 覆盖城市：${arc.totalCities} 座 · 时间跨度：${arc.dateRange.start || '未知'} ~ ${arc.dateRange.end || '未知'}`,
+    '',
+    '## 城市对比',
+  )
+
+  for (const c of cities) {
+    lines.push(
+      `- **${c.city}**：${c.photoCount} 张（${c.placeCount} 处足迹，配文 ${c.captionedCount} 张，Tangwz ${c.tangwzCount} / Lixq ${c.lixqCount}）`,
+    )
+  }
+
+  lines.push('', '## 故事线')
+  for (const s of arc.stops) {
+    const captionSuffix = s.leadCaption ? ` — “${s.leadCaption}”` : ''
+    lines.push(`- ${s.visitedOn || '未知日期'} · ${s.city} · ${s.placeName}（${s.photoCount} 张）${captionSuffix}`)
+  }
+
+  return lines.join('\n')
+}

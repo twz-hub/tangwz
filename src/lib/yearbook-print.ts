@@ -1480,3 +1480,63 @@ export function buildYearbookPrintLayoutAndTocSummary(
     summaryLine,
   }
 }
+
+export interface YearbookPrintCoverAndSpineSummary {
+  editionTag: string
+  coverStyle: YearbookCoverStyle
+  coverStyleLabel: string
+  colorMode: YearbookColorMode
+  colorModeLabel: string
+  hasDedication: boolean
+  dedicationPreview: string
+  recommendedSpineMm: number
+  spineLabel: string
+  summaryLine: string
+}
+
+const COVER_STYLE_LABELS: Record<YearbookCoverStyle, string> = {
+  minimal: '极简留白',
+  editorial: '画报编排',
+  'classic-frame': '典藏边框',
+}
+
+const COLOR_MODE_LABELS: Record<YearbookColorMode, string> = {
+  warm: '暖色手账',
+  'ink-saving': '省墨打印',
+  'high-contrast': '高对比黑白',
+}
+
+export function buildYearbookPrintCoverAndSpineSummary(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookPrintCoverAndSpineSummary {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const paginationPlan = buildYearbookPaginationPlan(records, cfg)
+
+  const coverStyleLabel = COVER_STYLE_LABELS[cfg.coverStyle]
+  const colorModeLabel = COLOR_MODE_LABELS[cfg.colorMode]
+  const trimmedDedication = (cfg.headerFooterNote ?? '').trim()
+  const hasDedication = trimmedDedication.length > 0
+  const dedicationPreview = hasDedication ? trimmedDedication : '未填写扉页题记'
+  const recommendedSpineMm = records.length > 0 ? paginationPlan.recommendedSpineMm : 0
+  const spineLabel =
+    recommendedSpineMm > 0 ? `书脊约 ${recommendedSpineMm}mm` : '无需书脊补偿'
+
+  const summaryLine =
+    records.length > 0
+      ? `${coverStyleLabel} · ${colorModeLabel} · ${spineLabel} · ${hasDedication ? '含扉页题记' : '无扉页题记'}`
+      : `暂无记忆条目 · ${coverStyleLabel} · ${colorModeLabel} · ${spineLabel}`
+
+  return {
+    editionTag: 'PRINT STUDIO V18 · 封面题记与书脊校样',
+    coverStyle: cfg.coverStyle,
+    coverStyleLabel,
+    colorMode: cfg.colorMode,
+    colorModeLabel,
+    hasDedication,
+    dedicationPreview,
+    recommendedSpineMm,
+    spineLabel,
+    summaryLine,
+  }
+}

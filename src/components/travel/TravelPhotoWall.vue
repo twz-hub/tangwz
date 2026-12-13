@@ -21,6 +21,8 @@ import {
   buildTravelSlideshowDeck,
   buildTravelYearSummary,
   buildTravelCaptionCoverage,
+  buildTravelCityComparison,
+  buildTravelStorylineArc,
   buildTravelPhotoActivityCalendar,
   clusterTravelPhotosByProximity,
   computeSlideshowProgress,
@@ -508,6 +510,8 @@ const activeSeasonCount = computed(() =>
 const couplePhotoBalance = computed(() => buildTravelCouplePhotoBalance(allWallPhotos.value))
 const yearSummary = computed(() => buildTravelYearSummary(allWallPhotos.value))
 const captionCoverage = computed(() => buildTravelCaptionCoverage(allWallPhotos.value))
+const cityComparison = computed(() => buildTravelCityComparison(allWallPhotos.value))
+const storylineArc = computed(() => buildTravelStorylineArc(allWallPhotos.value))
 
 function toggleUncaptionedFilter(): void {
   onlyUncaptioned.value = !onlyUncaptioned.value
@@ -842,6 +846,12 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="captionCoverage.total > 0">
           · 配文率 {{ captionCoverage.coverageRate }}%
+        </template>
+        <template v-if="storylineArc.stops.length > 0">
+          · 故事线 {{ storylineArc.stops.length }} 站
+        </template>
+        <template v-if="cityComparison.length > 0">
+          · 城市对比 {{ cityComparison.length }} 城
         </template>
         <template v-if="smartCoverPhoto">
           · 封面 {{ smartCoverPhoto.city }}

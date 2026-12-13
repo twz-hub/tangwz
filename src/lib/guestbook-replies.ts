@@ -1791,6 +1791,103 @@ export function sortRepliesByDepthAndTime(
   )
 }
 
+export interface ThreadMentionStat {
+  target: string
+  count: number
+}
+
+/**
+ * 统计楼中楼中被回复对象的提及次数（按次数降序、首次出现顺序）。
+ */
+export function summarizeReplyMentionStats(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadMentionStat[] {
+  const counts = new Map<string, number>()
+  const order: string[] = []
+  for (const item of flattened) {
+    const target = item.replyToNickname?.trim()
+    if (!target) continue
+    if (!counts.has(target)) {
+      order.push(target)
+      counts.set(target, 1)
+    } else {
+      counts.set(target, (counts.get(target) ?? 0) + 1)
+    }
+  }
+  return order
+    .map((target) => ({ target, count: counts.get(target) ?? 0 }))
+    .sort((a, b) => b.count - a.count)
+}
+
+/**
+ * 格式化高频被回复对象摘要文案（无数据时返回空字符串）。
+ */
+export function formatReplyMentionStatsLabel(
+  stats: readonly ThreadMentionStat[],
+  maxItems = 3,
+): string {
+  if (stats.length === 0 || maxItems <= 0) return ''
+  const top = stats.slice(0, maxItems)
+  return `常被回复：${top.map((item) => `${item.target} (${item.count})`).join('、')}`
+}
+
+export interface ThreadReplyDensity {
+  totalReplies: number
+  uniqueAuthors: number
+  earliestAt: number | null
+  latestAt: number | null
+  spanSeconds: number
+}
+
+/**
+ * 计算楼中楼回复密度与时间跨度指标。
+ */
+export function computeThreadReplyDensity(
+  flattened: readonly FlattenedGuestbookReply[],
+): ThreadReplyDensity {
+  if (flattened.length === 0) {
+    return {
+      totalReplies: 0,
+      uniqueAuthors: 0,
+      earliestAt: null,
+      latestAt: null,
+      spanSeconds: 0,
+    }
+  }
+  const authors = new Set<string>()
+  let earliestAt = Number.POSITIVE_INFINITY
+  let latestAt = Number.NEGATIVE_INFINITY
+  for (const item of flattened) {
+    const nick = item.message.nickname.trim()
+    if (nick) authors.add(nick)
+    if (item.message.created_at < earliestAt) earliestAt = item.message.created_at
+    if (item.message.created_at > latestAt) latestAt = item.message.created_at
+  }
+  return {
+    totalReplies: flattened.length,
+    uniqueAuthors: authors.size,
+    earliestAt,
+    latestAt,
+    spanSeconds: Math.max(0, latestAt - earliestAt),
+  }
+}
+
+/**
+ * 按参与者昵称（作者或被回复对象，忽略大小写）筛选扁平回复列表。
+ */
+export function filterFlattenedRepliesByParticipant(
+  flattened: readonly FlattenedGuestbookReply[],
+  nickname: string,
+): FlattenedGuestbookReply[] {
+  const query = nickname.trim().toLowerCase()
+  if (!query) return [...flattened]
+  return flattened.filter((item) => {
+    const author = item.message.nickname.trim().toLowerCase()
+    const target = item.replyToNickname?.trim().toLowerCase() ?? ''
+    return author === query || target === query
+  })
+}
+
 
 
 
