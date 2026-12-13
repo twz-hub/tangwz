@@ -3813,6 +3813,109 @@ export function aggregateGuestbookTopicHeat(
     .slice(0, limit)
 }
 
+export interface EngagementVelocityResult {
+  messageId: number
+  engagementTotal: number
+  ageHours: number
+  decayFactor: number
+  velocityScore: number
+  tier: 'surging' | 'steady' | 'cooling'
+}
+
+export function scoreEngagementVelocity(
+  message: GuestbookMessageLike,
+  options: {
+    reactions?: ReactionSummaryLike
+    repliesByParent?: RankHotGuestbookOptions['repliesByParent']
+    nowMs?: number
+    halfLifeHours?: number
+  } = {},
+): EngagementVelocityResult {
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeHours = Math.max(1, options.halfLifeHours ?? 48)
+  const ageHours = Math.max(0, Math.round(((nowMs - message.created_at) / 3_600_000) * 10) / 10)
+  const reactionCount = countMessageReactions(options.reactions, message.id)
+  const replyCount = resolveReplyCount(options.repliesByParent, message.id)
+  const engagementTotal = reactionCount * 2 + replyCount * 3
+
+  const decayFactor = Math.round(Math.pow(0.5, ageHours / halfLifeHours) * 1000) / 1000
+  const velocityScore = Math.round((engagementTotal + 1) * decayFactor * 100) / 100
+
+  const tier: EngagementVelocityResult['tier'] =
+    velocityScore >= 8 ? 'surging' : velocityScore >= 2.5 ? 'steady' : 'cooling'
+
+  return {
+    messageId: message.id,
+    engagementTotal,
+    ageHours,
+    decayFactor,
+    velocityScore,
+    tier,
+  }
+}
+
+export interface ThreadMomentumItem {
+  rootId: number
+  rootAuthor: string
+  replyCount: number
+  uniqueRepliers: number
+  reactionCount: number
+  momentumScore: number
+  momentumLabel: string
+}
+
+export function rankThreadMomentum(
+  messages: readonly GuestbookMessageLike[],
+  reactions?: ReactionSummaryLike,
+  nowMs = Date.now(),
+  limit = 5,
+): ThreadMomentumItem[] {
+  if (limit <= 0 || messages.length === 0) return []
+
+  const roots = messages.filter((m) => !m.parent_id || m.parent_id <= 0)
+  const repliesByRoot = new Map<number, GuestbookMessageLike[]>()
+  for (const m of messages) {
+    if (m.parent_id && m.parent_id > 0) {
+      const list = repliesByRoot.get(m.parent_id) ?? []
+      list.push(m)
+      repliesByRoot.set(m.parent_id, list)
+    }
+  }
+
+  const items: ThreadMomentumItem[] = []
+  for (const root of roots) {
+    const replies = repliesByRoot.get(root.id) ?? []
+    const uniqueRepliers = new Set(replies.map((r) => r.nickname.trim() || '匿名')).size
+    let reactionCount = countMessageReactions(reactions, root.id)
+    let latestAt = root.created_at
+    for (const r of replies) {
+      reactionCount += countMessageReactions(reactions, r.id)
+      if (r.created_at > latestAt) latestAt = r.created_at
+    }
+
+    const ageDays = Math.max(0, (nowMs - latestAt) / DAY_MS)
+    const recencyFactor = Math.max(0.2, 1 - ageDays / 30)
+    const rawScore = replies.length * 10 + uniqueRepliers * 6 + reactionCount * 4
+    const momentumScore = Math.round(rawScore * recencyFactor * 10) / 10
+    const momentumLabel =
+      momentumScore >= 25 ? '🔥 高能讨论' : momentumScore >= 10 ? '✨ 持续升温' : '💬 轻度互动'
+
+    items.push({
+      rootId: root.id,
+      rootAuthor: root.nickname.trim() || '匿名',
+      replyCount: replies.length,
+      uniqueRepliers,
+      reactionCount,
+      momentumScore,
+      momentumLabel,
+    })
+  }
+
+  return items
+    .sort((a, b) => b.momentumScore - a.momentumScore || b.replyCount - a.replyCount || b.rootId - a.rootId)
+    .slice(0, limit)
+}
+
 
 
 

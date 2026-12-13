@@ -3009,3 +3009,149 @@ export function computeBudgetVarianceSummary(
     topOverspendCategory,
   }
 }
+
+export interface CategoryVarianceForecastItem {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  projectedCny: number
+  capCny: number | null
+  varianceCny: number
+  risk: 'safe' | 'watch' | 'over'
+}
+
+export function forecastCategoryVariance(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): CategoryVarianceForecastItem[] {
+  const safeTarget = roundMoney(Math.max(0, Number(targetBudget) || 0))
+  const results: CategoryVarianceForecastItem[] = []
+
+  for (const category of BUDGET_CATEGORIES) {
+    const catItems = items.filter((it) => it.category === category)
+    if (catItems.length === 0) continue
+
+    let estimatedCny = 0
+    let actualCny = 0
+    let projectedCny = 0
+
+    for (const item of catItems) {
+      const norm = normalizeBudgetItemToCny(item, customRates)
+      estimatedCny += norm.estimatedCny
+      actualCny += norm.actualCny
+      projectedCny += norm.activeCny
+    }
+
+    estimatedCny = roundMoney(estimatedCny)
+    actualCny = roundMoney(actualCny)
+    projectedCny = roundMoney(projectedCny)
+
+    const rawCap = categoryCaps?.[category]
+    const capCny =
+      typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0
+        ? roundMoney(rawCap)
+        : safeTarget > 0
+          ? roundMoney(safeTarget * 0.4)
+          : null
+
+    const varianceCny = capCny !== null ? roundMoney(projectedCny - capCny) : roundMoney(projectedCny - estimatedCny)
+    let risk: CategoryVarianceForecastItem['risk'] = 'safe'
+    if (capCny !== null) {
+      if (projectedCny > capCny) risk = 'over'
+      else if (projectedCny >= capCny * 0.85) risk = 'watch'
+    } else if (estimatedCny > 0 && projectedCny > estimatedCny * 1.1) {
+      risk = 'over'
+    }
+
+    results.push({
+      category,
+      estimatedCny,
+      actualCny,
+      projectedCny,
+      capCny,
+      varianceCny,
+      risk,
+    })
+  }
+
+  return results.sort((a, b) => b.projectedCny - a.projectedCny)
+}
+
+export interface SplitSettlementTransfer {
+  from: string
+  to: string
+  amountCny: number
+}
+
+export interface OptimizedSplitSettlement {
+  totalCny: number
+  paidByPerson: Record<string, number>
+  shareByPerson: Record<string, number>
+  transfers: SplitSettlementTransfer[]
+  isBalanced: boolean
+}
+
+export function optimizeSplitSettlement(
+  items: readonly BudgetItem[],
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  customRates?: Partial<Record<BudgetCurrencyCode, number>>,
+): OptimizedSplitSettlement {
+  const [name1, name2] = authorNames
+  let paid1 = 0
+  let paid2 = 0
+  let share1 = 0
+  let share2 = 0
+
+  for (const item of items) {
+    const amountCny = normalizeBudgetItemToCny(item, customRates).activeCny
+    if (amountCny <= 0) continue
+
+    const payer: BudgetPayer = item.payer === 'lixq' ? 'lixq' : 'tangwz'
+    if (payer === 'tangwz') paid1 += amountCny
+    else paid2 += amountCny
+
+    const mode: BudgetSplitMode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
+    if (mode === 'aa') {
+      share1 += amountCny / 2
+      share2 += amountCny / 2
+    } else if (mode === 'payer_only') {
+      if (payer === 'tangwz') share1 += amountCny
+      else share2 += amountCny
+    } else {
+      const ratio =
+        typeof item.tangwzRatio === 'number' && Number.isFinite(item.tangwzRatio)
+          ? Math.min(100, Math.max(0, item.tangwzRatio))
+          : 50
+      const part1 = (amountCny * ratio) / 100
+      share1 += part1
+      share2 += amountCny - part1
+    }
+  }
+
+  paid1 = roundMoney(paid1)
+  paid2 = roundMoney(paid2)
+  share1 = roundMoney(share1)
+  share2 = roundMoney(share2)
+  const totalCny = roundMoney(paid1 + paid2)
+
+  const net1 = roundMoney(paid1 - share1)
+  const transferAmount = roundMoney(Math.abs(net1))
+  const transfers: SplitSettlementTransfer[] = []
+  if (transferAmount >= 0.01) {
+    if (net1 > 0) {
+      transfers.push({ from: name2, to: name1, amountCny: transferAmount })
+    } else {
+      transfers.push({ from: name1, to: name2, amountCny: transferAmount })
+    }
+  }
+
+  return {
+    totalCny,
+    paidByPerson: { [name1]: paid1, [name2]: paid2 },
+    shareByPerson: { [name1]: share1, [name2]: share2 },
+    transfers,
+    isBalanced: transfers.length === 0,
+  }
+}

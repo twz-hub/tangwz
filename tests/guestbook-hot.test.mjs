@@ -20,6 +20,8 @@ const {
   buildGuestbookRisingHighlights,
   diversifyHotGuestbookList,
   aggregateGuestbookTopicHeat,
+  scoreEngagementVelocity,
+  rankThreadMomentum,
 } = module.exports
 
 const NOW = 1_700_000_000_000
@@ -203,4 +205,47 @@ test('aggregateGuestbookTopicHeat ranks topics by total reactions and replies', 
       { topic: '#美食', messageCount: 1, totalEngagement: 1, avgEngagement: 1 },
     ]),
   )
+})
+
+test('scoreEngagementVelocity applies exponential time decay to engagement', () => {
+  const freshMsg = { id: 301, nickname: 'Alice', content: 'Fresh post', created_at: NOW - 2 * 3_600_000 }
+  const oldMsg = { id: 302, nickname: 'Bob', content: 'Old post', created_at: NOW - 96 * 3_600_000 }
+  const reactions = {
+    '301': { '❤️': { count: 4, reacted: true } },
+    '302': { '❤️': { count: 4, reacted: true } },
+  }
+  const repliesByParent = new Map([[301, [{ id: 303, nickname: 'C', content: 'hi', created_at: NOW }]]])
+
+  const fresh = scoreEngagementVelocity(freshMsg, { reactions, repliesByParent, nowMs: NOW, halfLifeHours: 48 })
+  const old = scoreEngagementVelocity(oldMsg, { reactions, nowMs: NOW, halfLifeHours: 48 })
+
+  assert.equal(fresh.engagementTotal, 11)
+  assert.equal(fresh.tier, 'surging')
+  assert.ok(fresh.velocityScore > old.velocityScore)
+  assert.equal(old.decayFactor, 0.25)
+  assert.equal(old.tier, 'cooling')
+})
+
+test('rankThreadMomentum ranks root threads by replies, unique repliers, reactions, and recency', () => {
+  const messages = [
+    { id: 401, nickname: 'Alice', content: 'Root 1', created_at: NOW - 2 * 86_400_000 },
+    { id: 402, nickname: 'Bob', content: 'Reply 1a', created_at: NOW - 86_400_000, parent_id: 401 },
+    { id: 403, nickname: 'Carol', content: 'Reply 1b', created_at: NOW - 3_600_000, parent_id: 401 },
+    { id: 404, nickname: 'Dave', content: 'Root 2', created_at: NOW - 20 * 86_400_000 },
+    { id: 405, nickname: 'Eve', content: 'Reply 2a', created_at: NOW - 19 * 86_400_000, parent_id: 404 },
+  ]
+  const reactions = {
+    '401': { '❤️': { count: 2, reacted: true } },
+    '403': { '👍': { count: 1, reacted: false } },
+  }
+
+  const ranked = rankThreadMomentum(messages, reactions, NOW, 5)
+  assert.equal(ranked.length, 2)
+  assert.equal(ranked[0].rootId, 401)
+  assert.equal(ranked[0].replyCount, 2)
+  assert.equal(ranked[0].uniqueRepliers, 2)
+  assert.equal(ranked[0].reactionCount, 3)
+  assert.equal(ranked[0].momentumLabel, '🔥 高能讨论')
+  assert.equal(ranked[1].rootId, 404)
+  assert.ok(ranked[0].momentumScore > ranked[1].momentumScore)
 })

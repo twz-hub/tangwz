@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeBudgetVarianceSummary, normalizeBudgetItemToCny } from '../src/lib/travel-budget.ts'
+import {
+  computeBudgetVarianceSummary,
+  forecastCategoryVariance,
+  normalizeBudgetItemToCny,
+  optimizeSplitSettlement,
+} from '../src/lib/travel-budget.ts'
 
 const CATEGORIES = ['交通', '住宿', '餐饮', '门票', '购物', '其他']
 
@@ -218,4 +223,43 @@ test('computeBudgetVarianceSummary reports overall variance and top overspend ca
   assert.equal(summary.variancePct, 17.5)
   assert.equal(summary.status, 'over')
   assert.equal(summary.topOverspendCategory, '交通')
+})
+
+test('forecastCategoryVariance projects category spend, caps, and risk levels', () => {
+  const items = [
+    { id: '1', name: '机票', category: '交通', estimated: 1000, actual: 1200, shared: true },
+    { id: '2', name: '酒店', category: '住宿', estimated: 1000, actual: 900, shared: true },
+    { id: '3', name: '门票', category: '门票', estimated: 300, actual: 0, shared: true },
+  ]
+  const forecast = forecastCategoryVariance(items, 3000, { 交通: 1000, 住宿: 1000, 门票: 1000 })
+  assert.equal(forecast.length, 3)
+  assert.equal(forecast[0].category, '交通')
+  assert.equal(forecast[0].risk, 'over')
+  assert.equal(forecast[0].varianceCny, 200)
+  assert.equal(forecast[1].category, '住宿')
+  assert.equal(forecast[1].risk, 'watch')
+  assert.equal(forecast[2].category, '门票')
+  assert.equal(forecast[2].risk, 'safe')
+})
+
+test('optimizeSplitSettlement computes minimal transfers across split modes and currencies', () => {
+  const items = [
+    { id: '1', name: '高铁', category: '交通', estimated: 400, actual: 400, shared: true, payer: 'tangwz', splitMode: 'aa' },
+    { id: '2', name: '拉面', category: '餐饮', estimated: 2000, actual: 2000, shared: true, currency: 'JPY', payer: 'lixq', splitMode: 'custom', tangwzRatio: 60 },
+    { id: '3', name: '纪念品', category: '购物', estimated: 50, actual: 50, shared: false, payer: 'lixq', splitMode: 'payer_only' },
+  ]
+  const result = optimizeSplitSettlement(items, ['Tangwz', 'Lixq'], { JPY: 0.05 })
+  assert.equal(result.totalCny, 550)
+  assert.equal(result.paidByPerson.Tangwz, 400)
+  assert.equal(result.paidByPerson.Lixq, 150)
+  assert.equal(result.shareByPerson.Tangwz, 260)
+  assert.equal(result.shareByPerson.Lixq, 290)
+  assert.equal(result.isBalanced, false)
+  assert.deepEqual(result.transfers, [{ from: 'Lixq', to: 'Tangwz', amountCny: 140 }])
+
+  const balanced = optimizeSplitSettlement([
+    { id: '4', name: '咖啡', category: '餐饮', estimated: 100, actual: 100, shared: false, payer: 'tangwz', splitMode: 'payer_only' },
+  ])
+  assert.equal(balanced.isBalanced, true)
+  assert.deepEqual(balanced.transfers, [])
 })

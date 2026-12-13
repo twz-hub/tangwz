@@ -3224,3 +3224,101 @@ export function computeFuzzyMatchScore(query: string, target: string): number {
   const density = q.length / (q.length + gaps)
   return Number(Math.max(0.1, Math.min(0.7, density * 0.7)).toFixed(4))
 }
+
+export interface ExpandedHubSearchQuery {
+  originalQuery: string
+  expandedTerms: string[]
+  macroMatched: HubCommandMacro | null
+}
+
+export function expandHubSearchQuerySynonyms(
+  rawQuery: string,
+  maxExpansions = 6,
+): ExpandedHubSearchQuery {
+  const trimmed = rawQuery.trim()
+  const cap = Math.max(1, Math.floor(maxExpansions))
+  const macroMatched =
+    HUB_COMMAND_MACROS.find((m) => m.trigger.toLowerCase() === trimmed.toLowerCase()) ?? null
+  const parsed = parseHubSearchQuery(trimmed)
+
+  const seen = new Set<string>()
+  const expandedTerms: string[] = []
+  const pushTerm = (term: string) => {
+    const clean = term.trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    expandedTerms.push(clean)
+  }
+
+  for (const token of parsed.tokens) {
+    pushTerm(token)
+    const aliases = TERM_ALIAS_EXPANSIONS[token.toLowerCase()] ?? []
+    for (const alias of aliases) {
+      if (expandedTerms.length >= cap) break
+      pushTerm(alias)
+    }
+    if (expandedTerms.length >= cap) break
+  }
+
+  return {
+    originalQuery: trimmed,
+    expandedTerms: expandedTerms.slice(0, cap),
+    macroMatched,
+  }
+}
+
+export interface HubSearchFacetCounts {
+  total: number
+  byKind: Record<HubSearchKind, number>
+  byCategory: Record<HubSearchCategory, number>
+  topTags: Array<{ tag: string; count: number }>
+}
+
+export function buildHubSearchFacetCounts(
+  entries: readonly HubSearchEntry[],
+  tagLimit = 8,
+): HubSearchFacetCounts {
+  const byKind: Record<HubSearchKind, number> = { route: 0, post: 0, action: 0 }
+  const byCategory: Record<HubSearchCategory, number> = {
+    core: 0,
+    life: 0,
+    content: 0,
+    action: 0,
+  }
+  const tagMap = new Map<string, { display: string; count: number }>()
+
+  for (const entry of entries) {
+    byKind[entry.kind] += 1
+    if (entry.category) {
+      byCategory[entry.category] += 1
+    }
+    const seenTags = new Set<string>()
+    for (const rawTag of entry.tags ?? []) {
+      const tag = rawTag.trim()
+      if (!tag) continue
+      const key = tag.toLowerCase()
+      if (seenTags.has(key)) continue
+      seenTags.add(key)
+      const prev = tagMap.get(key)
+      if (prev) {
+        prev.count += 1
+      } else {
+        tagMap.set(key, { display: tag, count: 1 })
+      }
+    }
+  }
+
+  const topTags = Array.from(tagMap.values())
+    .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+    .slice(0, Math.max(1, Math.floor(tagLimit)))
+    .map((item) => ({ tag: item.display, count: item.count }))
+
+  return {
+    total: entries.length,
+    byKind,
+    byCategory,
+    topTags,
+  }
+}

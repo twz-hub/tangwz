@@ -4,9 +4,11 @@ import assert from 'node:assert/strict'
 import {
   analyzeHubSearchIntent,
   buildHubSearchDeepResults,
+  buildHubSearchFacetCounts,
   buildHubSearchShortcuts,
   buildRouteEntries,
   computeFuzzyMatchScore,
+  expandHubSearchQuerySynonyms,
   highlightHubSearchSnippet,
   postsToSearchEntries,
   rankHubSearch,
@@ -169,4 +171,56 @@ test('computeFuzzyMatchScore scores exact, substring, subsequence, and non-match
   const subseq = computeFuzzyMatchScore('nst', 'nest')
   assert.equal(subseq > 0 && subseq <= 0.7, true)
   assert.equal(computeFuzzyMatchScore('xyz', 'nest'), 0)
+})
+
+test('expandHubSearchQuerySynonyms expands aliases and command macros with deduplication', () => {
+  const expanded = expandHubSearchQuerySynonyms('ql', 4)
+  assert.equal(expanded.originalQuery, 'ql')
+  assert.equal(expanded.macroMatched, null)
+  assert.equal(expanded.expandedTerms.includes('ql'), true)
+  assert.equal(expanded.expandedTerms.includes('情侣'), true)
+  assert.equal(expanded.expandedTerms.length <= 4, true)
+
+  const macroExpanded = expandHubSearchQuerySynonyms('macro:trip', 6)
+  assert.equal(macroExpanded.macroMatched?.id, 'macro:trip-prep')
+  assert.equal(macroExpanded.expandedTerms.includes('旅行'), true)
+  assert.equal(macroExpanded.expandedTerms.includes('清单'), true)
+})
+
+test('buildHubSearchFacetCounts aggregates kind, category, and top tags', () => {
+  const entries = [
+    ...buildRouteEntries('Tangwz', 'Lixq'),
+    ...postsToSearchEntries([
+      {
+        slug: 'vue-tips',
+        title: 'Vue Tips',
+        summary: 'notes',
+        tags: 'vue, typescript',
+        author: 'tangwz',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        slug: 'cf-workers',
+        title: 'Cloudflare Workers',
+        summary: 'notes',
+        tags: 'cloudflare, vue',
+        author: 'lixq',
+        created_at: 2,
+        updated_at: 2,
+      },
+    ]),
+  ]
+
+  const facets = buildHubSearchFacetCounts(entries, 3)
+  assert.equal(facets.total, entries.length)
+  assert.equal(facets.byKind.route, 10)
+  assert.equal(facets.byKind.post, 2)
+  assert.equal(facets.byKind.action, 0)
+  assert.equal(facets.byCategory.core, 4)
+  assert.equal(facets.byCategory.life, 4)
+  assert.equal(facets.byCategory.content, 4)
+  assert.equal(facets.topTags[0].tag, 'vue')
+  assert.equal(facets.topTags[0].count, 2)
+  assert.equal(facets.topTags.length <= 3, true)
 })

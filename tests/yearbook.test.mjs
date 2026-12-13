@@ -5,7 +5,10 @@ import {
   buildMultiYearTrend,
   buildYearbookCompareInsights,
   buildYearbookCompareReport,
+  compareSeasonalRhythm,
   compareYearbookMilestones,
+  diffYearbookHighlights,
+  summarizeSingleYear,
 } from '../src/lib/yearbook-compare.ts'
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1cAAAAASUVORK5CYII='
@@ -126,4 +129,39 @@ test('compareYearbookMilestones summarizes differences between two year stats', 
   assert.equal(diff.activeMonthsDiff, 1)
   assert.equal(diff.busiestMonthChanged, true)
   assert.match(diff.summary, /2026 年较 2025 年记录增加 1 条，照片增加 5 张/)
+})
+
+test('diffYearbookHighlights compares active months and top memories', () => {
+  const items = [
+    { date: '2025-03-10', source: 'diary', photoCount: 2, author: 'Tangwz', title: '春游' },
+    { date: '2025-07-20', source: 'album', photoCount: 4, author: 'Lixq', title: '夏日海边' },
+    { date: '2026-03-15', source: 'diary', photoCount: 6, author: 'Tangwz', title: '樱花季' },
+    { date: '2026-10-01', source: 'moment', photoCount: 3, author: 'Lixq', title: '秋日漫步' },
+  ]
+  const stats2026 = summarizeSingleYear(items, 2026)
+  const stats2025 = summarizeSingleYear(items, 2025)
+  const diff = diffYearbookHighlights(stats2026, stats2025)
+  assert.deepEqual(diff.sharedActiveMonths, [3])
+  assert.deepEqual(diff.onlyInAMonths, [10])
+  assert.deepEqual(diff.onlyInBMonths, [7])
+  assert.equal(diff.topPhotoDelta, 2)
+  assert.equal(diff.topMemoryA?.title, '樱花季')
+  assert.equal(diff.topMemoryB?.title, '夏日海边')
+})
+
+test('compareSeasonalRhythm detects peak season shifts', () => {
+  const itemsA = [
+    { date: '2026-09-10', source: 'diary', photoCount: 3, author: 'Tangwz' },
+    { date: '2026-10-05', source: 'album', photoCount: 5, author: 'Lixq' },
+  ]
+  const itemsB = [
+    { date: '2025-04-01', source: 'diary', photoCount: 2, author: 'Tangwz' },
+    { date: '2025-05-12', source: 'daily', photoCount: 1, author: 'Lixq' },
+  ]
+  const rhythm = compareSeasonalRhythm(itemsA, itemsB)
+  assert.equal(rhythm.peakSeasonA, 'autumn')
+  assert.equal(rhythm.peakSeasonB, 'spring')
+  assert.equal(rhythm.isPeakShifted, true)
+  assert.equal(rhythm.biggestShiftSeason, 'spring')
+  assert.equal(rhythm.biggestShiftDelta, -2)
 })

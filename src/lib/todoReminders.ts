@@ -3594,3 +3594,97 @@ export function filterRemindersForQuietHours(
   }
   return { inQuietHours: true, deliverable, deferred }
 }
+
+export interface SnoozePolicyEvaluation {
+  id: number
+  canSnooze: boolean
+  remainingSnoozes: number
+  shouldEscalate: boolean
+  recommendedPreset: '1h' | '3h' | 'tomorrow9' | null
+  reason: string
+}
+
+export function evaluateSnoozeEscalationPolicy(
+  item: Pick<EnrichedTodoReminderItem, 'id' | 'priority' | 'snoozeCount' | 'escalationTier'>,
+  maxSnoozes = 3,
+): SnoozePolicyEvaluation {
+  const safeMax = Math.max(1, Math.floor(maxSnoozes))
+  const used = Math.max(0, Math.floor(item.snoozeCount))
+  const remainingSnoozes = Math.max(0, safeMax - used)
+
+  if (item.escalationTier === 'critical' || remainingSnoozes === 0) {
+    return {
+      id: item.id,
+      canSnooze: false,
+      remainingSnoozes: 0,
+      shouldEscalate: true,
+      recommendedPreset: null,
+      reason:
+        item.escalationTier === 'critical'
+          ? '已达到严重逾期升级阈值，建议立即处理或拆解任务'
+          : `已达最大顺延次数（${safeMax} 次），请优先完成或重新排期`,
+    }
+  }
+
+  const recommendedPreset: '1h' | '3h' | 'tomorrow9' =
+    item.priority === 'high' ? '1h' : item.priority === 'medium' ? '3h' : 'tomorrow9'
+
+  return {
+    id: item.id,
+    canSnooze: true,
+    remainingSnoozes,
+    shouldEscalate: item.escalationTier === 'warn',
+    recommendedPreset,
+    reason:
+      item.escalationTier === 'warn'
+        ? `还可顺延 ${remainingSnoozes} 次（已重点催办，建议短时顺延）`
+        : `还可顺延 ${remainingSnoozes} 次`,
+  }
+}
+
+export interface ReminderDigestBucketGroup {
+  bucket: ReminderBucket
+  count: number
+  highPriorityCount: number
+  items: EnrichedTodoReminderItem[]
+}
+
+export interface BatchReminderDigest {
+  totalActionable: number
+  groups: Record<ReminderBucket, ReminderDigestBucketGroup>
+}
+
+export function groupRemindersByDigestBucket(
+  items: readonly EnrichedTodoReminderItem[],
+): BatchReminderDigest {
+  const makeGroup = (bucket: ReminderBucket): ReminderDigestBucketGroup => ({
+    bucket,
+    count: 0,
+    highPriorityCount: 0,
+    items: [],
+  })
+
+  const groups: Record<ReminderBucket, ReminderDigestBucketGroup> = {
+    overdue: makeGroup('overdue'),
+    today: makeGroup('today'),
+    upcoming: makeGroup('upcoming'),
+    snoozed: makeGroup('snoozed'),
+    unscheduled: makeGroup('unscheduled'),
+  }
+
+  let totalActionable = 0
+  for (const item of items) {
+    if (item.done) continue
+    const group = groups[item.bucket]
+    group.items.push(item)
+    group.count += 1
+    if (item.priority === 'high') {
+      group.highPriorityCount += 1
+    }
+    if (item.bucket === 'overdue' || item.bucket === 'today') {
+      totalActionable += 1
+    }
+  }
+
+  return { totalActionable, groups }
+}

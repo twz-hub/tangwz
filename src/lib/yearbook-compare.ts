@@ -3184,3 +3184,100 @@ export function compareYearbookMilestones(
     summary: `${statsA.year} 年较 ${statsB.year} 年${entriesText}，${photosText}`,
   }
 }
+
+export interface YearbookHighlightDiff {
+  topMemoryA: YearbookCompareInputItem | null
+  topMemoryB: YearbookCompareInputItem | null
+  topPhotoDelta: number
+  sharedActiveMonths: number[]
+  onlyInAMonths: number[]
+  onlyInBMonths: number[]
+  summary: string
+}
+
+export function diffYearbookHighlights(
+  statsA: YearbookYearStats,
+  statsB: YearbookYearStats,
+): YearbookHighlightDiff {
+  const sharedActiveMonths: number[] = []
+  const onlyInAMonths: number[] = []
+  const onlyInBMonths: number[] = []
+
+  for (let i = 0; i < 12; i += 1) {
+    const aActive = (statsA.monthlyCounts[i] ?? 0) > 0
+    const bActive = (statsB.monthlyCounts[i] ?? 0) > 0
+    const month = i + 1
+    if (aActive && bActive) sharedActiveMonths.push(month)
+    else if (aActive) onlyInAMonths.push(month)
+    else if (bActive) onlyInBMonths.push(month)
+  }
+
+  const photosA = statsA.topMemory?.photoCount ?? 0
+  const photosB = statsB.topMemory?.photoCount ?? 0
+  const topPhotoDelta = photosA - photosB
+
+  const summary = `共同活跃 ${sharedActiveMonths.length} 个月，${statsA.year} 年新增活跃 ${onlyInAMonths.length} 个月`
+
+  return {
+    topMemoryA: statsA.topMemory,
+    topMemoryB: statsB.topMemory,
+    topPhotoDelta,
+    sharedActiveMonths,
+    onlyInAMonths,
+    onlyInBMonths,
+    summary,
+  }
+}
+
+export interface SeasonalRhythmComparison {
+  peakSeasonA: SeasonKey | null
+  peakSeasonB: SeasonKey | null
+  biggestShiftSeason: SeasonKey | null
+  biggestShiftDelta: number
+  isPeakShifted: boolean
+  summary: string
+}
+
+export function compareSeasonalRhythm(
+  itemsA: readonly YearbookComparableItem[],
+  itemsB: readonly YearbookComparableItem[],
+): SeasonalRhythmComparison {
+  const seasonal = buildSeasonalComparison(itemsA, itemsB)
+  let peakSeasonA: SeasonKey | null = null
+  let peakCountA = 0
+  let peakSeasonB: SeasonKey | null = null
+  let peakCountB = 0
+  let biggestShiftSeason: SeasonKey | null = null
+  let biggestShiftDelta = 0
+
+  for (const row of seasonal) {
+    if (row.countA > peakCountA) {
+      peakCountA = row.countA
+      peakSeasonA = row.season
+    }
+    if (row.countB > peakCountB) {
+      peakCountB = row.countB
+      peakSeasonB = row.season
+    }
+    if (Math.abs(row.delta) > Math.abs(biggestShiftDelta)) {
+      biggestShiftDelta = row.delta
+      biggestShiftSeason = row.season
+    }
+  }
+
+  const isPeakShifted = peakSeasonA !== null && peakSeasonB !== null && peakSeasonA !== peakSeasonB
+  const summary = isPeakShifted
+    ? `高峰季节由 ${peakSeasonB} 转向 ${peakSeasonA}`
+    : peakSeasonA
+      ? `高峰季节保持在 ${peakSeasonA}`
+      : '暂无足够季节数据'
+
+  return {
+    peakSeasonA,
+    peakSeasonB,
+    biggestShiftSeason,
+    biggestShiftDelta,
+    isPeakShifted,
+    summary,
+  }
+}
