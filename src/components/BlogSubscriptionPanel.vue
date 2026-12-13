@@ -290,7 +290,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
-      <button type="button" :aria-expanded="opmlOpen" :aria-controls="`${id}-opml-preview`" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
+      <button type="button" :aria-expanded="opmlOpen" :aria-controls="opmlOpen ? `${id}-opml-preview` : undefined" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
       <div v-if="opmlOpen" :id="`${id}-opml-preview`" class="blog-subscription-panel__opml">
         <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
         <template v-if="opmlPreview">

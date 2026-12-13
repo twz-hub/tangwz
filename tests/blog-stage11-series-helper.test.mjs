@@ -87,11 +87,13 @@ test('uses newest-first date order, stable slug ties, and invalid dates last', (
   const groups = deriveBlogSeries(current('current', 'Current', '系列:Timeline', 100), [
     summary('tie-b', 'Tie B', '系列:Timeline', 200),
     summary('tie-a', 'Tie A', '系列:Timeline', 200),
+    summary('fractional', 'Fractional', '系列:Timeline', 300.5),
+    summary('unsafe', 'Unsafe', '系列:Timeline', Number.MAX_SAFE_INTEGER + 1),
     summary('invalid-z', 'Invalid Z', '系列:Timeline', Number.NaN),
     summary('invalid-a', 'Invalid A', '系列:Timeline', Number.POSITIVE_INFINITY),
   ])
   assert.deepEqual(plain(groups[0].posts.map(({ slug, createdAt }) => [slug, createdAt])), [
-    ['tie-a', 200], ['tie-b', 200], ['current', 100], ['invalid-a', null], ['invalid-z', null],
+    ['tie-a', 200], ['tie-b', 200], ['current', 100], ['fractional', null], ['invalid-a', null], ['invalid-z', null], ['unsafe', null],
   ])
 })
 

@@ -130,15 +130,17 @@ function searchText(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/[\s\u0085]+/gu, ' ').trim()
 }
 
-function monthKey(timestamp: number): string {
+function monthKey(timestamp: number): string | null {
   const date = new Date(timestamp)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+  return Number.isFinite(date.getTime())
+    ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+    : null
 }
 
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)
-    ? [...new Set(items.map(item => monthKey(item.createdAt)))].sort((a, b) => b.localeCompare(a))
+    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => b.localeCompare(a))
     : []
 }
 

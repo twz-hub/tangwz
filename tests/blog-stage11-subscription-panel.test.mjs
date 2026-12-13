@@ -500,6 +500,21 @@ test('invalid address and download capability failures keep manual fallback and 
   }
 })
 
+test('the OPML disclosure only references a preview while it is mounted', async t => {
+  const h = mount(t, { open: true })
+  const toggle = h.button('查看 / 手动保存 OPML 文本')
+  assert.equal(toggle.props['aria-controls'], undefined, 'collapsed preview has no target')
+  assert.equal(h.calls.opml.length, 0)
+  await h.fire(toggle)
+  const target = toggle.props['aria-controls']
+  assert.ok(target)
+  assert.equal(h.all('textarea')[0].parent.props.id, target)
+  await h.fire(toggle)
+  assert.equal(toggle.props['aria-controls'], undefined, 'collapse removes the reference')
+  assert.equal(h.all('div').some(node => node.props.id === target), false)
+  assert.equal(h.calls.opml.length, 1)
+})
+
 test('OPML text is generated only on explicit expansion, with labelled read-only manual selection', async t => {
   const h = mount(t, { open: true, realHelper: true })
   const toggle = h.button('查看 / 手动保存 OPML 文本')
