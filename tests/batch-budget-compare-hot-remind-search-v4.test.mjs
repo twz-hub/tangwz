@@ -309,4 +309,7 @@ test('Hub Search v4 supports exclusion/category/author filters, command macros, 
   const cmdVue = read('src/components/HubCommandBar.vue')
   assert.match(cmdVue, /HUB_COMMAND_MACROS/)
   assert.match(cmdVue, /recordEntryUsage/)
+  assert.match(cmdVue, /scopeCountMap\[tab\.key\]/)
+  assert.match(cmdVue, /hub-search-footer/)
+  assert.match(cmdVue, /正在加载文章索引/)
 })

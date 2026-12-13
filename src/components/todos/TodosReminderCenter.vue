@@ -128,6 +128,28 @@ const bucketFilters: Array<{ key: 'all' | ReminderBucket; label: string }> = [
   { key: 'unscheduled', label: '未设提醒' },
 ]
 
+function bucketCount(key: 'all' | ReminderBucket): number {
+  const s = centerModel.value.summary
+  if (key === 'all') return s.totalScheduled
+  if (key === 'overdue') return s.overdueCount
+  if (key === 'today') return s.todayCount
+  if (key === 'upcoming') return s.upcomingCount
+  return s.unscheduledCount
+}
+
+const hasActiveFilters = computed(
+  () =>
+    selectedBucket.value !== 'all' ||
+    selectedPriority.value !== 'all' ||
+    searchKeyword.value.trim() !== '',
+)
+
+function resetFilters(): void {
+  selectedBucket.value = 'all'
+  selectedPriority.value = 'all'
+  searchKeyword.value = ''
+}
+
 const priorityFilters: Array<{ key: 'all' | TodoPriority; label: string }> = [
   { key: 'all', label: '全部优先级' },
   { key: 'high', label: '紧急' },
@@ -644,7 +666,7 @@ async function copyV9BatchPlan(): Promise<void> {
           :aria-pressed="selectedBucket === tab.key"
           @click="selectedBucket = tab.key"
         >
-          {{ tab.label }}
+          {{ tab.label }} ({{ bucketCount(tab.key) }})
         </button>
       </div>
       <div class="rc-pill-group" role="group" aria-label="优先级筛选">
@@ -662,7 +684,15 @@ async function copyV9BatchPlan(): Promise<void> {
     </div>
 
     <div v-if="centerModel.items.length === 0" class="rc-empty">
-      当前筛选下暂无提醒事项，可切换到「未设提醒」为待办配置到期时间与周期
+      <p>当前筛选下暂无提醒事项，可切换到「未设提醒」为待办配置到期时间与周期</p>
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="rc-pill rc-empty-reset"
+        @click="resetFilters"
+      >
+        重置筛选
+      </button>
     </div>
 
     <ul v-else class="rc-list">
@@ -715,6 +745,13 @@ async function copyV9BatchPlan(): Promise<void> {
             <p v-if="item.note" class="rc-item-note">📌 {{ item.note }}</p>
 
             <div class="rc-item-actions">
+              <button
+                type="button"
+                class="rc-snooze is-complete"
+                @click="emit('toggleTodo', item.id)"
+              >
+                快速完成
+              </button>
               <button type="button" class="rc-snooze" @click="snoozeItem(item, '1h')">延后 1h</button>
               <button type="button" class="rc-snooze" @click="snoozeItem(item, '3h')">延后 3h</button>
               <button type="button" class="rc-snooze" @click="snoozeItem(item, 'tomorrow9')">明早 9:00</button>
@@ -851,7 +888,9 @@ async function copyV9BatchPlan(): Promise<void> {
 }
 .rc-snooze:hover, .rc-pill:hover, .rc-btn:hover { background: rgba(255, 255, 255, 0.1); }
 .rc-snooze.is-clear { color: var(--danger); border-color: rgba(252, 165, 165, 0.28); }
-.rc-empty { padding: 22px 12px; text-align: center; font-size: 13px; color: rgba(255, 255, 255, 0.65); }
+.rc-snooze.is-complete { color: var(--success, #86efac); border-color: rgba(134, 239, 172, 0.35); }
+.rc-empty { padding: 22px 12px; text-align: center; font-size: 13px; color: rgba(255, 255, 255, 0.65); display: grid; justify-items: center; gap: 10px; }
+.rc-empty p { margin: 0; }
 .rc-list { list-style: none; display: grid; gap: 10px; }
 .rc-item {
   padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.08);

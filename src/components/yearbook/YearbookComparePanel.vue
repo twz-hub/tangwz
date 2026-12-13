@@ -30,6 +30,7 @@ const emit = defineEmits<{
 }>()
 
 const swapped = ref(false)
+const onlyChangedSources = ref(false)
 const activeSubTab = ref<'overview' | 'seasonal' | 'synergy' | 'echoes'>('overview')
 const copyFeedback = ref('')
 
@@ -58,6 +59,31 @@ const v12Summary = computed(() => buildYearbookCompareV12(report.value))
 const v13Summary = computed(() => buildYearbookCompareV13(report.value))
 
 const sourceKeys: readonly YearbookSource[] = ['diary', 'daily', 'album', 'moment']
+
+const visibleSourceKeys = computed(() =>
+  onlyChangedSources.value
+    ? sourceKeys.filter((key) => report.value.bySource[key].delta !== 0)
+    : sourceKeys,
+)
+
+const shiftSpotlight = computed(() => {
+  let biggestGain: { label: string; delta: number } | null = null
+  let biggestDrop: { label: string; delta: number } | null = null
+  let changedCount = 0
+
+  for (const key of sourceKeys) {
+    const entry = report.value.bySource[key]
+    if (entry.delta !== 0) changedCount += 1
+    if (entry.delta > 0 && (!biggestGain || entry.delta > biggestGain.delta)) {
+      biggestGain = { label: entry.label, delta: entry.delta }
+    }
+    if (entry.delta < 0 && (!biggestDrop || entry.delta < biggestDrop.delta)) {
+      biggestDrop = { label: entry.label, delta: entry.delta }
+    }
+  }
+
+  return { biggestGain, biggestDrop, changedCount }
+})
 
 const maxSourceCount = computed(() => {
   let max = 1
@@ -280,6 +306,31 @@ async function copyCompareJson(): Promise<void> {
       </article>
     </div>
 
+    <div class="yb-cmp-spotlight" role="region" aria-label="关键变化焦点">
+      <span class="yb-cmp-spotlight-label">变化焦点</span>
+      <span
+        v-if="shiftSpotlight.biggestGain"
+        class="yb-cmp-spotlight-pill up"
+      >
+        最大增幅：{{ shiftSpotlight.biggestGain.label }} {{ formatCompareDeltaBadge(shiftSpotlight.biggestGain.delta) }}
+      </span>
+      <span
+        v-if="shiftSpotlight.biggestDrop"
+        class="yb-cmp-spotlight-pill down"
+      >
+        最大回落：{{ shiftSpotlight.biggestDrop.label }} {{ formatCompareDeltaBadge(shiftSpotlight.biggestDrop.delta) }}
+      </span>
+      <span
+        v-if="!shiftSpotlight.biggestGain && !shiftSpotlight.biggestDrop"
+        class="yb-cmp-spotlight-pill same"
+      >
+        各来源记录数与对比年份持平
+      </span>
+      <span class="yb-cmp-spotlight-count">
+        有变化来源 {{ shiftSpotlight.changedCount }}/{{ sourceKeys.length }}
+      </span>
+    </div>
+
     <div class="yb-cmp-v5-strip" role="region" aria-label="节奏与里程碑摘要">
       <div class="yb-cmp-v5-pill">
         <span class="yb-cmp-v5-k">创作节奏</span>
@@ -394,13 +445,27 @@ async function copyCompareJson(): Promise<void> {
       <div class="yb-cmp-sources" role="region" aria-label="来源分布对比">
         <div class="yb-cmp-sec-head">
           <h4>来源分布对照</h4>
-          <div class="yb-cmp-legend">
-            <span class="yb-cmp-dot is-a">{{ effectiveYearA }}年</span>
-            <span class="yb-cmp-dot is-b">{{ effectiveYearB }}年</span>
+          <div class="yb-cmp-sec-tools">
+            <button
+              type="button"
+              class="yb-cmp-filter-btn"
+              :class="{ 'is-active': onlyChangedSources }"
+              :aria-pressed="onlyChangedSources"
+              @click="onlyChangedSources = !onlyChangedSources"
+            >
+              仅看有变化 ({{ shiftSpotlight.changedCount }})
+            </button>
+            <div class="yb-cmp-legend">
+              <span class="yb-cmp-dot is-a">{{ effectiveYearA }}年</span>
+              <span class="yb-cmp-dot is-b">{{ effectiveYearB }}年</span>
+            </div>
           </div>
         </div>
-        <ul class="yb-cmp-source-list">
-          <li v-for="key in sourceKeys" :key="key" class="yb-cmp-source-row">
+        <p v-if="visibleSourceKeys.length === 0" class="yb-cmp-empty-filter">
+          当前对比年份间各来源记录数均无变化
+        </p>
+        <ul v-else class="yb-cmp-source-list">
+          <li v-for="key in visibleSourceKeys" :key="key" class="yb-cmp-source-row">
             <div class="yb-cmp-source-meta">
               <span class="yb-cmp-source-name">{{ report.bySource[key].label }}</span>
               <span class="yb-cmp-source-nums">
@@ -903,6 +968,88 @@ async function copyCompareJson(): Promise<void> {
   margin: 0;
   font-size: 0.74rem;
   opacity: 0.72;
+}
+
+.yb-cmp-spotlight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.52rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 0.75rem;
+}
+
+.yb-cmp-spotlight-label {
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.yb-cmp-spotlight-pill {
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.yb-cmp-spotlight-pill.up {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+.yb-cmp-spotlight-pill.down {
+  background: rgba(251, 113, 133, 0.16);
+  color: #fda4af;
+}
+
+.yb-cmp-spotlight-pill.same {
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.82;
+}
+
+.yb-cmp-spotlight-count {
+  margin-left: auto;
+  opacity: 0.68;
+  font-variant-numeric: tabular-nums;
+}
+
+.yb-cmp-sec-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.yb-cmp-filter-btn {
+  padding: 0.16rem 0.52rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.yb-cmp-filter-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.yb-cmp-filter-btn.is-active {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.65);
+}
+
+.yb-cmp-empty-filter {
+  margin: 0.35rem 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.76rem;
+  opacity: 0.72;
+  text-align: center;
 }
 
 .yb-cmp-body {

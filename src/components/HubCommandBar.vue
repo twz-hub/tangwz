@@ -551,7 +551,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
           :aria-selected="activeScope === tab.key"
           @click="activeScope = tab.key"
         >
-          {{ tab.label }}<template v-if="effectiveSearchInput && tab.key === 'all'"> ({{ scopeCountMap.all }})</template>
+          {{ tab.label }}<template v-if="effectiveSearchInput"> ({{ scopeCountMap[tab.key] }})</template>
         </button>
       </div>
 
@@ -583,6 +583,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
             {{ isCurrentQueryPinned ? '★ 已收藏搜索' : '☆ 收藏搜索' }}
           </button>
         </template>
+        <span v-if="postsLoading" class="hub-shortcuts-hint" role="status">
+          正在加载文章索引…
+        </span>
+        <span v-else-if="postsLoaded && postEntries.length > 0 && !effectiveSearchInput" class="hub-shortcuts-hint">
+          已索引 {{ postEntries.length }} 篇文章
+        </span>
         <span v-if="effectiveSearchInput" class="hub-shortcuts-hint">
           匹配 {{ filteredEntries.length }} 项
         </span>
@@ -712,6 +718,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
           <div class="hub-search-copy">
             <span class="hub-search-title">
               <span class="hub-search-kind" :data-kind="navItem.entry.kind">{{ kindBadgeLabel(navItem.entry.kind) }}</span>
+              <span v-if="isRecent(navItem.entry.to)" class="hub-shortcut-recent">最近</span>
               <span>
                 <template v-for="(seg, sIdx) in highlightSearchMatch(navItem.entry.title, searchQuery)" :key="sIdx">
                   <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
@@ -726,9 +733,16 @@ function onSearchKeydown(event: KeyboardEvent): void {
               </template>
             </span>
           </div>
-          <span class="hub-search-go" aria-hidden="true">{{ navItem.entry.shortcutHint || '→' }}</span>
+          <kbd v-if="navItem.flatIndex === activeIndex" class="hub-search-kbd" aria-hidden="true">↵</kbd>
+          <span v-else class="hub-search-go" aria-hidden="true">{{ navItem.entry.shortcutHint || '→' }}</span>
         </button>
       </template>
+      <div v-if="filteredEntries.length > 0" class="hub-search-footer" aria-label="键盘操作提示">
+        <span class="hub-shortcuts-hint">第 {{ activeIndex + 1 }} / {{ filteredEntries.length }} 项</span>
+        <span class="hub-shortcuts-hint">
+          <kbd class="hub-search-kbd">↑↓</kbd> 切换 · <kbd class="hub-search-kbd">Enter</kbd> 打开 · <kbd class="hub-search-kbd">Esc</kbd> 收起
+        </span>
+      </div>
       <div v-if="filteredEntries.length === 0 && !instantAnswer" class="hub-search-empty-wrap">
         <p class="hub-search-empty">没有找到匹配的入口或文章</p>
         <div v-if="searchV10State.refineHints.length > 0" class="hub-assist-row">
@@ -1018,6 +1032,15 @@ function onSearchKeydown(event: KeyboardEvent): void {
   margin-top: 10px;
   display: grid;
   gap: 8px;
+}
+.hub-search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 4px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 .hub-shortcuts-grid {
   grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
