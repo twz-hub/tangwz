@@ -1078,3 +1078,70 @@ export function buildYearbookPrintJobManifest(
     readyBadge: preflight.readyToPrint ? '可交付印制' : '建议先处理提醒',
   }
 }
+
+export interface YearbookDuplexProductionPlan {
+  editionTag: string
+  innerMarginMm: number
+  outerMarginMm: number
+  topMarginMm: number
+  bottomMarginMm: number
+  duplexMirrorEnabled: boolean
+  estimatedPages: number
+  paddedPages: number
+  blankPaddingPages: number
+  duplexSheetCount: number
+  signatureCount: number
+  estimatedPrintMinutes: number
+  summaryLine: string
+}
+
+const BINDING_INNER_ALLOWANCE_MM: Record<YearbookBindingStyle, number> = {
+  'saddle-stitch': 2,
+  'perfect-bound': 6,
+  'loose-leaf': 8,
+}
+
+export function buildYearbookDuplexProductionPlan(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookDuplexProductionPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const estimate = estimateYearbookPrintPagination(records, cfg)
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const baseMarginMm = MARGIN_NUMBER_MM[cfg.marginPreset]
+  const innerMarginMm = baseMarginMm + BINDING_INNER_ALLOWANCE_MM[bindingStyle]
+  const outerMarginMm = baseMarginMm
+  const topMarginMm = baseMarginMm
+  const bottomMarginMm = baseMarginMm
+
+  const padMultiple = bindingStyle === 'saddle-stitch' ? 4 : 2
+  const paddedPages = Math.max(
+    padMultiple,
+    Math.ceil(estimate.estimatedPages / padMultiple) * padMultiple,
+  )
+  const blankPaddingPages = Math.max(0, paddedPages - estimate.estimatedPages)
+  const duplexSheetCount = Math.ceil(paddedPages / 2)
+  const signatureCount = Math.max(1, Math.ceil(paddedPages / 16))
+  const duplexMirrorEnabled = estimate.estimatedPages > 1
+  const perSheetMinutes =
+    cfg.photoLayout !== 'text-only' && estimate.inlinePhotoCount > 0 ? 0.6 : 0.25
+  const estimatedPrintMinutes = Math.max(1, Math.ceil(duplexSheetCount * perSheetMinutes))
+
+  const summaryLine = `含补白共 ${paddedPages} 页（补白 ${blankPaddingPages} 页）· 内距 ${innerMarginMm}mm / 外距 ${outerMarginMm}mm · 约 ${estimatedPrintMinutes} 分钟`
+
+  return {
+    editionTag: 'PRINT STUDIO V11 · 双面装帧与印前估算',
+    innerMarginMm,
+    outerMarginMm,
+    topMarginMm,
+    bottomMarginMm,
+    duplexMirrorEnabled,
+    estimatedPages: estimate.estimatedPages,
+    paddedPages,
+    blankPaddingPages,
+    duplexSheetCount,
+    signatureCount,
+    estimatedPrintMinutes,
+    summaryLine,
+  }
+}

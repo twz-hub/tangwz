@@ -1135,6 +1135,138 @@ export function formatDayDensityLabel(cell: CalendarDayCell | null): string {
   }
 }
 
+// --- Todos 日历十一期 (Todos Calendar v11) ---
+
+export interface CalendarOverdueClusterSummary {
+  totalOverdue: number
+  overdueDaysCount: number
+  oldestOverdueDateKey: string | null
+  maxOverdueAgeDays: number
+  highPriorityOverdueCount: number
+  heaviestOverdueDateKey: string | null
+  heaviestOverdueCount: number
+}
+
+export interface CalendarMonthlyWorkloadBalance {
+  weekdayPending: number
+  weekendPending: number
+  heavyOrOverloadDays: number
+  idleDays: number
+  averageDailyLoadScore: number
+  balanceHint: string
+}
+
+/**
+ * 十一期新增：汇总当月逾期事项的聚集天数、最久逾期天数与最重逾期日。
+ */
+export function computeOverdueClusterSummary(
+  monthModel: CalendarMonthModel,
+  todayKey = '',
+): CalendarOverdueClusterSummary {
+  let totalOverdue = 0
+  let overdueDaysCount = 0
+  let oldestOverdueDateKey: string | null = null
+  let highPriorityOverdueCount = 0
+  let heaviestOverdueDateKey: string | null = null
+  let heaviestOverdueCount = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    const overdueItems = cell.items.filter((item) => !item.done && item.isOverdue)
+    if (overdueItems.length === 0) continue
+
+    overdueDaysCount += 1
+    totalOverdue += overdueItems.length
+    if (!oldestOverdueDateKey || cell.dateKey < oldestOverdueDateKey) {
+      oldestOverdueDateKey = cell.dateKey
+    }
+    for (const item of overdueItems) {
+      if (item.priority === 'high') highPriorityOverdueCount += 1
+    }
+    if (
+      overdueItems.length > heaviestOverdueCount ||
+      (overdueItems.length === heaviestOverdueCount &&
+        heaviestOverdueDateKey !== null &&
+        cell.dateKey < heaviestOverdueDateKey)
+    ) {
+      heaviestOverdueCount = overdueItems.length
+      heaviestOverdueDateKey = cell.dateKey
+    }
+  }
+
+  const maxOverdueAgeDays =
+    oldestOverdueDateKey && todayKey
+      ? computeOverdueDaysCount(oldestOverdueDateKey, todayKey)
+      : 0
+
+  return {
+    totalOverdue,
+    overdueDaysCount,
+    oldestOverdueDateKey,
+    maxOverdueAgeDays,
+    highPriorityOverdueCount,
+    heaviestOverdueDateKey,
+    heaviestOverdueCount,
+  }
+}
+
+/**
+ * 十一期新增：评估当月工作日/周末待办分布与高负荷日集中度。
+ */
+export function computeMonthlyWorkloadBalance(
+  monthModel: CalendarMonthModel,
+): CalendarMonthlyWorkloadBalance {
+  let weekdayPending = 0
+  let weekendPending = 0
+  let heavyOrOverloadDays = 0
+  let idleDays = 0
+  let scoreSum = 0
+  let monthDays = 0
+  let totalItems = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    monthDays += 1
+    totalItems += cell.items.length
+    if (cell.isWeekend) {
+      weekendPending += cell.pendingCount
+    } else {
+      weekdayPending += cell.pendingCount
+    }
+    const workload =
+      cell.workloadLevel !== undefined && cell.workloadScore !== undefined
+        ? { level: cell.workloadLevel, score: cell.workloadScore }
+        : computeDayWorkload(cell)
+    scoreSum += workload.score
+    if (workload.level === 'heavy' || workload.level === 'overload') {
+      heavyOrOverloadDays += 1
+    } else if (workload.level === 'idle') {
+      idleDays += 1
+    }
+  }
+
+  const averageDailyLoadScore =
+    monthDays > 0 ? Math.round((scoreSum / monthDays) * 10) / 10 : 0
+
+  let balanceHint = '月度节奏均衡'
+  if (totalItems === 0) {
+    balanceHint = '本月暂无排期'
+  } else if (weekendPending > weekdayPending && weekendPending >= 3) {
+    balanceHint = '周末待办偏多，注意留白'
+  } else if (heavyOrOverloadDays >= 3) {
+    balanceHint = '高负荷日较集中，建议分散顺延'
+  }
+
+  return {
+    weekdayPending,
+    weekendPending,
+    heavyOrOverloadDays,
+    idleDays,
+    averageDailyLoadScore,
+    balanceHint,
+  }
+}
+
 
 
 

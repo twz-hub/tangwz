@@ -1247,6 +1247,74 @@ export function formatThreadDepthSummary(
   return depths.map((d) => `L${d}: ${dist[d]}`).join(' · ')
 }
 
+// --- 留言楼中楼十一期 (Guestbook Nested v11) ---
+
+export interface CollapsedBranchSummary {
+  collapsedBranchCount: number
+  hiddenReplyCount: number
+  hiddenAuthors: string[]
+}
+
+/**
+ * 统计当前展开列表中已折叠分支的数量、隐藏回复总数及分支发起者列表。
+ */
+export function summarizeCollapsedBranches(
+  flattened: readonly FlattenedGuestbookReply[],
+): CollapsedBranchSummary {
+  let collapsedBranchCount = 0
+  let hiddenReplyCount = 0
+  const seenAuthors = new Set<string>()
+  const hiddenAuthors: string[] = []
+
+  for (const item of flattened) {
+    if (!item.isCollapsedBranch) continue
+    collapsedBranchCount += 1
+    hiddenReplyCount += Math.max(0, item.hiddenDescendantCount)
+    const author = normalizeNickname(item.message.nickname)
+    if (!seenAuthors.has(author)) {
+      seenAuthors.add(author)
+      hiddenAuthors.push(author)
+    }
+  }
+
+  return {
+    collapsedBranchCount,
+    hiddenReplyCount,
+    hiddenAuthors,
+  }
+}
+
+/**
+ * 格式化已折叠分支的紧凑摘要（如 `已折叠 2 个分支 · 隐藏 5 条回复`）。
+ */
+export function formatCollapsedBranchSummary(
+  flattened: readonly FlattenedGuestbookReply[],
+): string {
+  const { collapsedBranchCount, hiddenReplyCount } = summarizeCollapsedBranches(flattened)
+  if (collapsedBranchCount === 0 || hiddenReplyCount === 0) return ''
+  return `已折叠 ${collapsedBranchCount} 个分支 · 隐藏 ${hiddenReplyCount} 条回复`
+}
+
+/**
+ * 生成当前展开列表的参与者回复链摘要（按回复数降序取前 N 位，如 `活跃回复：张三(3) · 李四(2)`）。
+ */
+export function buildParticipantReplyChainDigest(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxParticipants = 3,
+): string {
+  if (flattened.length === 0 || maxParticipants <= 0) return ''
+  const counts = new Map<string, number>()
+  for (const item of flattened) {
+    const author = normalizeNickname(item.message.nickname)
+    counts.set(author, (counts.get(author) ?? 0) + 1)
+  }
+  const ranked = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxParticipants)
+  if (ranked.length === 0) return ''
+  return `活跃回复：${ranked.map(([name, count]) => `${name}(${count})`).join(' · ')}`
+}
+
 
 
 

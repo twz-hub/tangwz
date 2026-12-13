@@ -12,6 +12,8 @@ import {
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
   computeMonthPriorityBreakdown,
+  computeMonthlyWorkloadBalance,
+  computeOverdueClusterSummary,
   computeOverdueDaysCount,
   computeRescheduledDueAt,
   computeWeekPaceSummary,
@@ -128,6 +130,14 @@ const todayKey = computed(() => toLocalDateKey(effectiveNowMs.value) ?? '')
 
 const overdueTodosInMonth = computed(() =>
   getOverdueTodosInMonth(monthModel.value),
+)
+
+const overdueClusterSummary = computed(() =>
+  computeOverdueClusterSummary(monthModel.value, todayKey.value),
+)
+
+const monthlyWorkloadBalance = computed(() =>
+  computeMonthlyWorkloadBalance(monthModel.value),
 )
 
 const nextFreeDateKey = computed(() => {
@@ -569,6 +579,21 @@ function priorityLabel(p: TodoPriority): string {
       </span>
       <span class="cal-stat-chip glass-chip">
         选中日负荷 <b>{{ selectedDayDensityLabel }}</b>
+      </span>
+      <span
+        v-if="overdueClusterSummary.totalOverdue > 0"
+        class="cal-stat-chip glass-chip is-overdue"
+      >
+        逾期集中 <b>{{ overdueClusterSummary.overdueDaysCount }}</b> 天
+        <template v-if="overdueClusterSummary.maxOverdueAgeDays > 0">
+          · 最久 <b>{{ overdueClusterSummary.maxOverdueAgeDays }}</b> 天
+        </template>
+      </span>
+      <span class="cal-stat-chip glass-chip">
+        月度节奏 <b>{{ monthlyWorkloadBalance.balanceHint }}</b>
+        <template v-if="monthlyWorkloadBalance.heavyOrOverloadDays > 0">
+          · 高负荷 <b>{{ monthlyWorkloadBalance.heavyOrOverloadDays }}</b> 天
+        </template>
       </span>
       <span
         v-if="calendarMode === 'week' && (weekPaceSummary.weekPending > 0 || weekPaceSummary.weekDone > 0)"

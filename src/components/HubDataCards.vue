@@ -15,6 +15,7 @@ import {
   buildHubActionPrompts,
   buildHubComparisonDigest,
   buildHubDataSummary,
+  buildHubPinnedSummary,
   buildHubSnapshotExportBundle,
   computeCrossCardTrendDelta,
   computeHubMilestones,
@@ -189,6 +190,7 @@ const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards)
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
 const cardThresholds = computed(() => evaluateHubCardThresholds(report.value))
 const thresholdSummary = computed(() => countHubThresholdSummary(cardThresholds.value))
+const pinnedSummary = computed(() => buildHubPinnedSummary(report.value.cards, pinnedIds.value))
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -333,6 +335,13 @@ async function copyPulseJson() {
         </span>
         <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
+        </span>
+        <span
+          v-if="pinnedSummary.hasPinned"
+          class="hub-health-pill"
+          data-pinned-summary="true"
+        >
+          {{ pinnedSummary.summaryLabel }}
         </span>
         <span
           class="hub-freshness-pill"

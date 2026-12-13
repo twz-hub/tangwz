@@ -7,6 +7,7 @@ import {
   buildCollapsedBranchStorageKey,
   buildCollapsedThreadPreview,
   buildGuestbookThreadTree,
+  buildParticipantReplyChainDigest,
   buildReplyMentionPreview,
   buildSmartThreadDigest,
   buildThreadLastReadStorageKey,
@@ -21,6 +22,7 @@ import {
   findFirstUnreadReplyId,
   findMostRecentReplyId,
   flattenThreadReplies,
+  formatCollapsedBranchSummary,
   formatQuoteReplySnippet,
   formatReplyChainQuote,
   formatReplyPermalinkHash,
@@ -166,6 +168,8 @@ const flattenedReplies = computed(() =>
 )
 
 const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
+const collapsedBranchSummary = computed(() => formatCollapsedBranchSummary(flattenedReplies.value))
+const participantChainDigest = computed(() => buildParticipantReplyChainDigest(flattenedReplies.value))
 
 const latestReplyId = computed(() => findMostRecentReplyId(flattenedReplies.value))
 
@@ -396,8 +400,11 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-badge" :class="`is-heat-${activityBadge.level}`" :title="smartDigest">
           {{ activityBadge.label }}
         </span>
-        <span class="gb-stat-pill">
+        <span class="gb-stat-pill" :title="participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
+        </span>
+        <span v-if="collapsedBranchSummary" class="gb-stat-pill">
+          {{ collapsedBranchSummary }}
         </span>
         <span v-if="threadSummary.hasSubThreads" class="gb-stat-badge" :title="depthSummary">
           含多级楼中楼 (L{{ threadSummary.maxDepth }})

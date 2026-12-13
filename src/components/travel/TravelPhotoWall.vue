@@ -5,6 +5,7 @@ import { safeStorage } from '@/utils'
 import {
   applyBatchTagsToPhotos,
   applyTravelPhotoCaptionTemplate,
+  auditTravelPhotoWallCaptions,
   buildTravelPhotoCollections,
   buildTravelPhotoComparison,
   buildTravelAlbumHighlights,
@@ -447,6 +448,10 @@ const storyProgress = computed(() =>
 const albumHighlights = computed(() =>
   buildTravelAlbumHighlights(filteredPhotos.value, favoritedIds.value),
 )
+
+const captionAudit = computed(() =>
+  auditTravelPhotoWallCaptions(filteredPhotos.value),
+)
 const v10Copied = ref(false)
 let v10CopyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -717,6 +722,9 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="albumHighlights.topTags.length > 0">
           · #{{ albumHighlights.topTags.join(' #') }}
+        </template>
+        <template v-if="captionAudit.total > 0">
+          · 图注 {{ captionAudit.coveragePercent }}%
         </template>
       </span>
       <button type="button" class="tpw-pill" @click="copyAlbumMarkdown">

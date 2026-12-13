@@ -8,6 +8,7 @@ import {
   buildYearbookBookletImposition,
   buildYearbookChapterSummaries,
   buildYearbookColophonInfo,
+  buildYearbookDuplexProductionPlan,
   buildYearbookPaginationPlan,
   buildYearbookPreflightReport,
   buildYearbookPrintIndexSummary,
@@ -118,6 +119,10 @@ const printJobManifest = computed(() =>
     },
     config.value,
   ),
+)
+
+const duplexProductionPlan = computed(() =>
+  buildYearbookDuplexProductionPlan(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -544,6 +549,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
         <span>·</span>
         <span>{{ printJobManifest.duplexOrderHint }}</span>
       </div>
+      <div class="ybp-v11-duplex" aria-label="双面装帧与印前估算">
+        <span class="ybp-v11-badge">{{ duplexProductionPlan.editionTag }}</span>
+        <span>{{ duplexProductionPlan.summaryLine }}</span>
+      </div>
     </div>
 
     <footer class="ybp-foot">
@@ -680,6 +689,21 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
   font-size: 0.68rem;
   background: rgba(99, 102, 241, 0.22);
   color: #c7d2fe;
+}
+.ybp-v11-duplex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: rgba(226, 232, 240, 0.84);
+}
+.ybp-v11-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  background: rgba(236, 72, 153, 0.18);
+  color: #fbcfe8;
 }
 .ybp-metric span { color: var(--text-dim); }
 .ybp-metric strong { color: var(--text-strong); font-size: 0.86rem; font-variant-numeric: tabular-nums; }

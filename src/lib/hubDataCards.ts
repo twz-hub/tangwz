@@ -1000,6 +1000,58 @@ export function evaluateHubDataFreshness(
   }
 }
 
+export interface HubPinnedSummaryItem {
+  id: HubDataMetricCard['id']
+  label: string
+  value: string
+  to: string
+  tone: HubDataMetricCard['tone']
+}
+
+export interface HubPinnedSummary {
+  count: number
+  items: HubPinnedSummaryItem[]
+  summaryLabel: string
+  hasPinned: boolean
+}
+
+export function buildHubPinnedSummary(
+  cards: HubDataMetricCard[],
+  pinnedIds: string[],
+): HubPinnedSummary {
+  const seen = new Set<string>()
+  const items: HubPinnedSummaryItem[] = []
+  const byId = new Map(cards.map((c) => [c.id, c]))
+
+  for (const id of pinnedIds) {
+    if (seen.has(id)) continue
+    const card = byId.get(id as HubDataMetricCard['id'])
+    if (card) {
+      seen.add(id)
+      items.push({
+        id: card.id,
+        label: card.label,
+        value: card.value,
+        to: card.to,
+        tone: card.tone,
+      })
+    }
+  }
+
+  const count = items.length
+  const summaryLabel =
+    count === 0
+      ? '未置顶指标'
+      : `已置顶 ${count} 项 · ${items.map((item) => `${item.label} ${item.value}`).join(' / ')}`
+
+  return {
+    count,
+    items,
+    summaryLabel,
+    hasPinned: count > 0,
+  }
+}
+
 
 
 
