@@ -112,6 +112,10 @@ function pushToHistory(q: string): void {
 
 const parsed = computed(() => parseYearbookSearchQuery(props.modelValue))
 const hasQuery = computed(() => props.modelValue.trim().length > 0)
+const matchRatePct = computed(() => {
+  if (!props.totalCount) return 0
+  return Math.min(100, Math.round((props.matchedCount / props.totalCount) * 100))
+})
 const activeFilterChips = computed(() =>
   hasQuery.value ? extractYearbookActiveFilters(props.modelValue) : [],
 )
@@ -429,8 +433,15 @@ const activeFilterPills = computed(() => {
           @input="handleInput"
           @change="handleInputCommit"
         />
-        <span class="yb-sb-count" role="status" aria-live="polite">
-          <template v-if="hasQuery">匹配 {{ matchedCount }} / {{ totalCount }} 条</template>
+        <span
+          class="yb-sb-count"
+          :class="{ 'is-empty': hasQuery && matchedCount === 0 }"
+          role="status"
+          aria-live="polite"
+        >
+          <template v-if="hasQuery">
+            匹配 {{ matchedCount }} / {{ totalCount }} 条（{{ matchRatePct }}%）
+          </template>
           <template v-else>共 {{ totalCount }} 条</template>
         </span>
         <button
@@ -697,15 +708,29 @@ const activeFilterPills = computed(() => {
     </div>
 
     <div v-if="showSyntaxHelp" class="yb-sb-syntax-help" role="region" aria-label="搜索语法说明">
-      <span class="yb-sb-syntax-item"><code>#旅行</code> 或 <code>tag:旅行</code> 按标签</span>
-      <span class="yb-sb-syntax-item"><code>-加班</code> 或 <code>-#焦虑</code> 排除词/标签</span>
-      <span class="yb-sb-syntax-item"><code>season:春|夏|秋|冬</code> 按季节</span>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('#旅行')">
+        <code>#旅行</code> 或 <code>tag:旅行</code> 按标签
+      </button>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('-加班')">
+        <code>-加班</code> 或 <code>-#焦虑</code> 排除词/标签
+      </button>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('season:spring')">
+        <code>season:春|夏|秋|冬</code> 按季节
+      </button>
       <span class="yb-sb-syntax-item"><code>from:YYYY-MM-DD</code> <code>to:YYYY-MM-DD</code> 日期区间</span>
-      <span class="yb-sb-syntax-item"><code>photos:>=3</code> 最少照片数</span>
-      <span class="yb-sb-syntax-item"><code>author:tangwz</code> 按作者</span>
-      <span class="yb-sb-syntax-item"><code>source:diary|daily|album|moment</code> 按来源</span>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('photos:>=3')">
+        <code>photos:>=3</code> 最少照片数
+      </button>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('author:tangwz')">
+        <code>author:tangwz</code> 按作者
+      </button>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('source:diary')">
+        <code>source:diary|daily|album|moment</code> 按来源
+      </button>
       <span class="yb-sb-syntax-item"><code>"精确短语"</code> 完整短语匹配</span>
-      <span class="yb-sb-syntax-item"><code>month:08</code> 按月份 · <code>has:photo</code> 含图</span>
+      <button type="button" class="yb-sb-syntax-item yb-sb-syntax-btn" @click="toggleSyntaxToken('has:photo')">
+        <code>month:08</code> 按月份 · <code>has:photo</code> 含图
+      </button>
     </div>
   </section>
 </template>
@@ -775,6 +800,27 @@ const activeFilterPills = computed(() => {
   font-size: 0.75rem;
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
+}
+
+.yb-sb-count.is-empty {
+  color: #fca5a5;
+  opacity: 0.95;
+}
+
+.yb-sb-syntax-btn {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  border-radius: 8px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.yb-sb-syntax-btn:hover {
+  background: rgba(129, 140, 248, 0.16);
+  border-color: rgba(129, 140, 248, 0.45);
 }
 
 .yb-sb-clear,

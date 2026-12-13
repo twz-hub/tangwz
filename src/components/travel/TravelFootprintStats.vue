@@ -179,6 +179,15 @@ onBeforeUnmount(() => {
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
           </span>
+          <button
+            v-if="activeCity && activeCity !== 'all'"
+            type="button"
+            class="tfs-filter-badge tfs-filter-badge-btn"
+            :title="`清除城市筛选：${activeCity}`"
+            @click="emit('filter-city', 'all')"
+          >
+            {{ activeCity }} ×
+          </button>
         </div>
         <p class="tfs-subtitle">
           聚合行程天数、四季节律、城市频次与双人足迹里程碑
@@ -300,6 +309,9 @@ onBeforeUnmount(() => {
           <p class="tfs-kpi-meta">
             已完成 {{ stats.completedTrips }} · 规划中 {{ stats.planningTrips }}（{{ completionRate }}%）
           </p>
+          <div class="tfs-kpi-progress" aria-hidden="true">
+            <div class="tfs-kpi-progress-fill" :style="{ width: `${completionRate}%` }" />
+          </div>
         </article>
 
         <article class="tfs-kpi-card glass-chip">
@@ -345,6 +357,10 @@ onBeforeUnmount(() => {
         <section class="tfs-subcard glass-chip" aria-label="年度旅行趋势">
           <div class="tfs-subhead">
             <h4>年度旅行趋势</h4>
+            <div class="tfs-legend" aria-hidden="true">
+              <span class="tfs-legend-item"><i class="tfs-legend-dot is-trip" />行程</span>
+              <span class="tfs-legend-item"><i class="tfs-legend-dot is-place" />足迹</span>
+            </div>
             <span class="tfs-submeta">点击年份可快速筛选</span>
           </div>
           <div v-if="stats.yearlyTrend.length === 0" class="tfs-mini-empty">
@@ -686,6 +702,60 @@ onBeforeUnmount(() => {
   background: rgba(129, 140, 248, 0.2);
   border: 1px solid rgba(129, 140, 248, 0.45);
   color: var(--accent-soft);
+}
+
+.tfs-filter-badge-btn {
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.tfs-filter-badge-btn:hover {
+  background: rgba(244, 114, 182, 0.24);
+  border-color: rgba(244, 114, 182, 0.55);
+}
+
+.tfs-kpi-progress {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tfs-kpi-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.85), rgba(244, 114, 182, 0.85));
+  transition: width 0.28s ease;
+}
+
+.tfs-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+.tfs-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tfs-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.tfs-legend-dot.is-trip {
+  background: rgba(129, 140, 248, 0.9);
+}
+
+.tfs-legend-dot.is-place {
+  background: rgba(244, 114, 182, 0.9);
 }
 
 .tfs-subtitle {

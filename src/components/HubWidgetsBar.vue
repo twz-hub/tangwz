@@ -204,6 +204,11 @@ const currentMoodOption = computed(
   () => HUB_MOOD_OPTIONS.find((m) => m.key === dailyState.value.mood) ?? HUB_MOOD_OPTIONS[1]!,
 )
 
+const focusGoalPct = computed(() => {
+  const target = Math.max(1, targetMinutes.value)
+  return Math.min(100, Math.round((dailyState.value.focusMinutes / target) * 100))
+})
+
 const todayLabel = computed(() => {
   const now = new Date()
   const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()] ?? ''
@@ -398,7 +403,10 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="hub-widget glass-chip">
+      <div
+        class="hub-widget hub-pomo-widget glass-chip"
+        :title="`今日专注 ${dailyState.focusMinutes}/${targetMinutes} 分钟 (${focusGoalPct}%)`"
+      >
         <button
           type="button"
           class="hub-pomo-btn"
@@ -422,6 +430,16 @@ onBeforeUnmount(() => {
           :title="`今日已完成 ${dailyState.focusSessions} 次专注，共 ${dailyState.focusMinutes} 分钟`"
         >
           ×{{ dailyState.focusSessions }}
+        </span>
+        <span
+          class="hub-pomo-goal-bar"
+          role="progressbar"
+          :aria-valuenow="focusGoalPct"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-label="今日专注目标进度"
+        >
+          <span class="hub-pomo-goal-fill" :style="{ width: `${focusGoalPct}%` }"></span>
         </span>
       </div>
 
@@ -464,6 +482,10 @@ onBeforeUnmount(() => {
           <div class="hub-progress-bar" role="progressbar" :aria-valuenow="countdown.milestoneProgressPct" aria-valuemin="0" aria-valuemax="100">
             <span class="hub-progress-fill" :style="{ width: `${countdown.milestoneProgressPct}%` }"></span>
           </div>
+          <p class="hub-drawer-line hub-drawer-status-line">
+            <span>今日状态</span>
+            <span>{{ currentMoodOption.icon }} {{ currentMoodOption.label }} · {{ currentAmbient.icon }} {{ currentAmbient.label }}</span>
+          </p>
         </div>
 
         <div class="hub-drawer-card glass-chip">
@@ -849,5 +871,34 @@ onBeforeUnmount(() => {
   font-size: 9.5px;
   color: rgba(255, 255, 255, 0.56);
   font-variant-numeric: tabular-nums;
+}
+
+.hub-pomo-widget {
+  position: relative;
+  overflow: hidden;
+  padding-bottom: 6px;
+}
+
+.hub-pomo-goal-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.hub-pomo-goal-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #34d399, #818cf8);
+  transition: width 0.3s ease;
+}
+
+.hub-drawer-status-line {
+  margin-top: 6px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
 }
 </style>

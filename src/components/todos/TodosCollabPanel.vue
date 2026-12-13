@@ -93,6 +93,20 @@ const workloadSummary = computed(() =>
   }),
 )
 
+const workloadSegments = computed(() => {
+  const p = workloadSummary.value.partners
+  const total = p.tangwz.pendingPoints + p.shared.pendingPoints + p.lixq.pendingPoints
+  if (total <= 0) {
+    return { tangwz: 34, shared: 32, lixq: 34, empty: true }
+  }
+  return {
+    tangwz: Math.round((p.tangwz.pendingPoints / total) * 100),
+    shared: Math.round((p.shared.pendingPoints / total) * 100),
+    lixq: Math.max(0, 100 - Math.round((p.tangwz.pendingPoints / total) * 100) - Math.round((p.shared.pendingPoints / total) * 100)),
+    empty: false,
+  }
+})
+
 const nudges = computed(() =>
   collectHandoffNudges(props.todos, {
     assignees: props.assignees,
@@ -304,7 +318,7 @@ async function copyBoardJson(): Promise<void> {
         <span class="cp-score glass-chip">
           能量点 <strong>{{ velocity.completedEffortPoints }}/{{ velocity.totalEffortPoints }}</strong> ({{ velocity.effortCompletionPct }}%)
         </span>
-        <span class="cp-score glass-chip">
+        <span class="cp-score glass-chip" :class="{ 'is-alert': velocity.blockedCount > 0 }">
           阻塞项 <strong>{{ velocity.blockedCount }}</strong>
         </span>
         <span class="cp-score glass-chip">
@@ -324,6 +338,26 @@ async function copyBoardJson(): Promise<void> {
       <span>{{ authorName('tangwz') }} 待办 {{ workloadSummary.partners.tangwz.pendingCount }} 项 ({{ workloadSummary.partners.tangwz.pendingPoints }}pt)</span>
       <span>共同 {{ workloadSummary.partners.shared.pendingCount }} 项 ({{ workloadSummary.partners.shared.pendingPoints }}pt)</span>
       <span>{{ authorName('lixq') }} 待办 {{ workloadSummary.partners.lixq.pendingCount }} 项 ({{ workloadSummary.partners.lixq.pendingPoints }}pt)</span>
+      <span
+        class="cp-workload-meter"
+        :class="{ 'is-empty': workloadSegments.empty }"
+        role="img"
+        :aria-label="`负载分布：${authorName('tangwz')} ${workloadSegments.tangwz}%、共同 ${workloadSegments.shared}%、${authorName('lixq')} ${workloadSegments.lixq}%`"
+        :title="`${authorName('tangwz')} ${workloadSegments.tangwz}% · 共同 ${workloadSegments.shared}% · ${authorName('lixq')} ${workloadSegments.lixq}%`"
+      >
+        <span class="cp-wm-seg is-tangwz" :style="{ width: `${workloadSegments.tangwz}%` }"></span>
+        <span class="cp-wm-seg is-shared" :style="{ width: `${workloadSegments.shared}%` }"></span>
+        <span class="cp-wm-seg is-lixq" :style="{ width: `${workloadSegments.lixq}%` }"></span>
+      </span>
+      <button
+        v-if="recommendation.candidateTodoIds.length > 0"
+        type="button"
+        class="cp-mini-btn cp-rebalance-btn"
+        :title="`将 ${recommendation.candidateTodoIds.length} 项待办转为共同协作以均衡负载`"
+        @click="runAutoRebalance"
+      >
+        智能均衡 ({{ recommendation.candidateTodoIds.length }})
+      </button>
       <button type="button" class="cp-mini-btn" @click="showActivityFeed = !showActivityFeed">
         {{ showActivityFeed ? '收起动态流' : `协作动态 (${activityFeed.length})` }}
       </button>
@@ -630,4 +664,12 @@ async function copyBoardJson(): Promise<void> {
 .cp-nudge-text em{font-style:normal;color:#fde68a}
 .cp-feed-search{width:170px;height:26px;font-size:12px;padding:3px 8px}
 @media (max-width:860px){.cp-lanes{grid-template-columns:1fr}}
+.cp-score.is-alert { border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8; }
+.cp-workload-meter { display: inline-flex; width: 5.5rem; height: 6px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.08); vertical-align: middle; }
+.cp-workload-meter.is-empty { opacity: 0.45; }
+.cp-wm-seg { height: 100%; transition: width 0.25s ease; }
+.cp-wm-seg.is-tangwz { background: rgba(96, 165, 250, 0.85); }
+.cp-wm-seg.is-shared { background: rgba(167, 139, 250, 0.85); }
+.cp-wm-seg.is-lixq { background: rgba(244, 114, 182, 0.85); }
+.cp-rebalance-btn { border-color: rgba(167, 139, 250, 0.45); color: #e9d5ff; }
 </style>

@@ -314,6 +314,15 @@ function importWorkshopPack(): void {
           placeholder="搜索表情（/ 聚焦，1-9 快插）…"
           aria-label="搜索表情或颜文字"
         />
+        <button
+          v-if="searchQuery.trim()"
+          type="button"
+          class="gb-sp-tab"
+          aria-label="清空表情搜索"
+          @click="searchQuery = ''"
+        >
+          清空
+        </button>
         <div class="gb-sp-burst" role="group" aria-label="连发倍数">
           <button
             v-for="count in ([1, 2, 3] as const)"
@@ -416,7 +425,7 @@ function importWorkshopPack(): void {
       </div>
 
       <div v-if="filteredStickers.length > 0" class="gb-sp-grid" role="group" aria-label="表情与颜文字列表">
-        <div v-for="item in filteredStickers" :key="item.token" class="gb-sp-card">
+        <div v-for="(item, idx) in filteredStickers" :key="item.token" class="gb-sp-card">
           <div class="gb-sp-card-top">
             <button
               type="button"
@@ -425,6 +434,7 @@ function importWorkshopPack(): void {
               :aria-label="`插入${item.key}表情包`"
               @click="emitStickerWithBurst(item.token)"
             >
+              <span v-if="idx < 9" class="gb-sp-kbd" aria-hidden="true">{{ idx + 1 }}</span>
               <span class="gb-sp-icon" aria-hidden="true">{{ item.icon }}</span>
               <span class="gb-sp-name">{{ item.key }}</span>
             </button>
@@ -518,6 +528,10 @@ function importWorkshopPack(): void {
         />
         <button type="button" class="gb-sp-tab is-active" @click="saveCustomCombo">保存组合</button>
       </div>
+      <div v-if="customComboTokens.length > 0" class="gb-sp-recent" role="status" aria-label="当前组合预览">
+        <span class="gb-sp-sub">已选 {{ customComboTokens.length }}/4：{{ customComboTokens.join(' ') }} {{ customComboKaomoji }}</span>
+        <button type="button" class="gb-sp-tab" @click="customComboTokens = []">清空已选</button>
+      </div>
       <div class="gb-sp-recent" role="group" aria-label="选择组合表情">
         <button
           v-for="item in GUESTBOOK_STICKERS_V2"
@@ -591,11 +605,30 @@ function importWorkshopPack(): void {
     </div>
 
     <div v-else-if="activeSection === 'matrix'" class="gb-sp-matrix" role="group" aria-label="情绪矩阵与复制简报">
+      <div class="gb-sp-matrix-bars">
+        <div
+          v-for="row in ([
+            { label: '暖心', count: moodMatrix.byCategory.warm },
+            { label: '庆祝', count: moodMatrix.byCategory.celebrate },
+            { label: '日常', count: moodMatrix.byCategory.daily },
+            { label: '颜文字', count: moodMatrix.byCategory.kaomoji },
+          ] as const)"
+          :key="row.label"
+          class="gb-sp-matrix-row"
+        >
+          <span class="gb-sp-matrix-label">{{ row.label }}</span>
+          <div class="gb-sp-matrix-track" aria-hidden="true">
+            <div
+              class="gb-sp-matrix-fill"
+              :style="{
+                width: `${Math.min(100, Math.round((row.count / Math.max(1, moodMatrix.byCategory.warm + moodMatrix.byCategory.celebrate + moodMatrix.byCategory.daily + moodMatrix.byCategory.kaomoji)) * 100))}%`,
+              }"
+            />
+          </div>
+          <span class="gb-sp-matrix-val">{{ row.count }}</span>
+        </div>
+      </div>
       <div class="gb-sp-recent">
-        <span class="gb-sp-chip">暖心 {{ moodMatrix.byCategory.warm }}</span>
-        <span class="gb-sp-chip">庆祝 {{ moodMatrix.byCategory.celebrate }}</span>
-        <span class="gb-sp-chip">日常 {{ moodMatrix.byCategory.daily }}</span>
-        <span class="gb-sp-chip">颜文字 {{ moodMatrix.byCategory.kaomoji }}</span>
         <span class="gb-sp-sub">
           覆盖率 {{ moodMatrix.stickerDensityPct }}% · 活跃访客 {{ moodMatrix.activeStickerAuthors }} 人
         </span>
@@ -703,5 +736,51 @@ function importWorkshopPack(): void {
 }
 .gb-sp-main:hover, .gb-sp-kao:hover, .gb-sp-chip:hover, .gb-sp-combo-card:hover {
   background: rgba(255, 255, 255, 0.09);
+}
+.gb-sp-kbd {
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+}
+.gb-sp-matrix {
+  display: grid;
+  gap: 8px;
+}
+.gb-sp-matrix-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 6px 10px;
+}
+.gb-sp-matrix-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.gb-sp-matrix-label {
+  width: 38px;
+  color: rgba(255, 255, 255, 0.78);
+}
+.gb-sp-matrix-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.gb-sp-matrix-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.85), rgba(244, 114, 182, 0.85));
+}
+.gb-sp-matrix-val {
+  width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.85);
 }
 </style>
