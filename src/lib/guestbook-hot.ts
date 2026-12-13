@@ -3406,6 +3406,241 @@ export function buildGuestbookHotV17<T extends GuestbookMessageLike>(
   }
 }
 
+export interface GuestbookReplyLatencyStats {
+  replyCount: number
+  averageLatencyMs: number
+  medianLatencyMs: number
+  fastestLatencyMs: number | null
+  slowestLatencyMs: number | null
+  withinOneHourCount: number
+  withinOneHourRate: number
+}
+
+export interface ComputeReplyLatencyOptions {
+  nowMs?: number
+  windowHours?: number
+}
+
+export function computeReplyLatencyStats<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: ComputeReplyLatencyOptions = {},
+): GuestbookReplyLatencyStats {
+  if (messages.length === 0) {
+    return {
+      replyCount: 0,
+      averageLatencyMs: 0,
+      medianLatencyMs: 0,
+      fastestLatencyMs: null,
+      slowestLatencyMs: null,
+      withinOneHourCount: 0,
+      withinOneHourRate: 0,
+    }
+  }
+
+  const nowMs = options.nowMs ?? Date.now()
+  const windowStart =
+    options.windowHours !== undefined && options.windowHours > 0
+      ? nowMs - options.windowHours * 3_600_000
+      : null
+
+  const byId = new Map<number, T>()
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+  }
+
+  const latencies: number[] = []
+  let withinOneHourCount = 0
+
+  for (const msg of messages) {
+    if (!msg.parent_id || msg.parent_id <= 0) continue
+    if (windowStart !== null && (msg.created_at < windowStart || msg.created_at > nowMs)) {
+      continue
+    }
+    const parent = byId.get(msg.parent_id)
+    if (!parent) continue
+    const latency = msg.created_at - parent.created_at
+    if (latency < 0) continue
+    latencies.push(latency)
+    if (latency <= 3_600_000) {
+      withinOneHourCount += 1
+    }
+  }
+
+  if (latencies.length === 0) {
+    return {
+      replyCount: 0,
+      averageLatencyMs: 0,
+      medianLatencyMs: 0,
+      fastestLatencyMs: null,
+      slowestLatencyMs: null,
+      withinOneHourCount: 0,
+      withinOneHourRate: 0,
+    }
+  }
+
+  latencies.sort((a, b) => a - b)
+  const replyCount = latencies.length
+  const total = latencies.reduce((sum, v) => sum + v, 0)
+  const averageLatencyMs = Math.round(total / replyCount)
+  const mid = Math.floor(replyCount / 2)
+  const medianLatencyMs =
+    replyCount % 2 === 1
+      ? latencies[mid]
+      : Math.round((latencies[mid - 1] + latencies[mid]) / 2)
+
+  return {
+    replyCount,
+    averageLatencyMs,
+    medianLatencyMs,
+    fastestLatencyMs: latencies[0],
+    slowestLatencyMs: latencies[replyCount - 1],
+    withinOneHourCount,
+    withinOneHourRate: Math.round((withinOneHourCount / replyCount) * 10_000) / 10_000,
+  }
+}
+
+export interface GuestbookThreadDepthBucket {
+  depth: number
+  count: number
+}
+
+export interface GuestbookThreadDepthDistribution {
+  maxDepth: number
+  averageDepth: number
+  rootCount: number
+  nestedReplyCount: number
+  byDepth: GuestbookThreadDepthBucket[]
+}
+
+export function computeThreadDepthDistribution<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+): GuestbookThreadDepthDistribution {
+  if (messages.length === 0) {
+    return {
+      maxDepth: 0,
+      averageDepth: 0,
+      rootCount: 0,
+      nestedReplyCount: 0,
+      byDepth: [],
+    }
+  }
+
+  const byId = new Map<number, T>()
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+  }
+
+  const depthCache = new Map<number, number>()
+  const getDepth = (id: number): number => {
+    const cached = depthCache.get(id)
+    if (cached !== undefined) return cached
+
+    const visited = new Set<number>()
+    const chain: number[] = []
+    let currId: number | undefined = id
+    let baseDepth = 0
+
+    while (currId !== undefined) {
+      const cachedCurr = depthCache.get(currId)
+      if (cachedCurr !== undefined) {
+        baseDepth = cachedCurr
+        break
+      }
+      if (visited.has(currId)) {
+        baseDepth = 0
+        break
+      }
+      visited.add(currId)
+      const currMsg = byId.get(currId)
+      if (!currMsg) {
+        baseDepth = 0
+        break
+      }
+      chain.push(currId)
+      if (!currMsg.parent_id || currMsg.parent_id <= 0 || !byId.has(currMsg.parent_id)) {
+        baseDepth = 0
+        break
+      }
+      currId = currMsg.parent_id
+    }
+
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      baseDepth += 1
+      depthCache.set(chain[i], baseDepth)
+    }
+
+    return depthCache.get(id) ?? 1
+  }
+
+  const counts = new Map<number, number>()
+  let maxDepth = 0
+  let totalDepth = 0
+  let rootCount = 0
+  let nestedReplyCount = 0
+
+  for (const msg of messages) {
+    const depth = getDepth(msg.id)
+    counts.set(depth, (counts.get(depth) ?? 0) + 1)
+    if (depth > maxDepth) maxDepth = depth
+    totalDepth += depth
+    if (depth === 1) rootCount += 1
+    else nestedReplyCount += 1
+  }
+
+  const byDepth = Array.from(counts.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([depth, count]) => ({ depth, count }))
+
+  return {
+    maxDepth,
+    averageDepth: Math.round((totalDepth / messages.length) * 100) / 100,
+    rootCount,
+    nestedReplyCount,
+    byDepth,
+  }
+}
+
+export interface GuestbookHotV18Options<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV17Options<T> {
+  latencyWindowHours?: number
+}
+
+export interface GuestbookHotV18Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV17Result<T> {
+  replyLatency: GuestbookReplyLatencyStats
+  threadDepth: GuestbookThreadDepthDistribution
+  v18Summary: {
+    replyCount: number
+    medianReplyLatencyMs: number
+    withinOneHourRate: number
+    maxThreadDepth: number
+  }
+}
+
+export function buildGuestbookHotV18<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV18Options<T> = {},
+): GuestbookHotV18Result<T> {
+  const v17 = buildGuestbookHotV17(messages, options)
+  const replyLatency = computeReplyLatencyStats(messages, {
+    nowMs: options.nowMs,
+    windowHours: options.latencyWindowHours,
+  })
+  const threadDepth = computeThreadDepthDistribution(messages)
+
+  return {
+    ...v17,
+    replyLatency,
+    threadDepth,
+    v18Summary: {
+      replyCount: replyLatency.replyCount,
+      medianReplyLatencyMs: replyLatency.medianLatencyMs,
+      withinOneHourRate: replyLatency.withinOneHourRate,
+      maxThreadDepth: threadDepth.maxDepth,
+    },
+  }
+}
+
 
 
 

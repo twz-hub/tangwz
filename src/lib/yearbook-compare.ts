@@ -2826,3 +2826,157 @@ export function buildYearbookCompareV17(report: YearbookCompareReport): Yearbook
     v17Headline,
   }
 }
+
+export type SourceShareTrend = 'expanding' | 'shrinking' | 'stable' | 'empty'
+
+export interface CompareSourceMixRow {
+  source: string
+  countA: number
+  countB: number
+  delta: number
+  shareA: number
+  shareB: number
+  shareDelta: number
+  trend: SourceShareTrend
+}
+
+export interface CompareSourceMixV18Summary {
+  rows: CompareSourceMixRow[]
+  dominantSourceA: string | null
+  dominantSourceB: string | null
+  shiftedDominant: boolean
+  mixVerdict: string
+}
+
+export interface YearbookCompareV18Summary {
+  sourceMix: CompareSourceMixV18Summary
+  markdownReport: string
+  v18Headline: string
+}
+
+export function computeSourceMixComparison(
+  report: YearbookCompareReport,
+): CompareSourceMixV18Summary {
+  const totalA = report.statsA.entries
+  const totalB = report.statsB.entries
+  const hasData = totalA > 0 || totalB > 0
+
+  if (!hasData) {
+    return {
+      rows: [],
+      dominantSourceA: null,
+      dominantSourceB: null,
+      shiftedDominant: false,
+      mixVerdict: '暂无内容来源分布对比数据',
+    }
+  }
+
+  const sourceKeys = Array.from(
+    new Set([
+      ...Object.keys(report.statsA.bySource ?? {}),
+      ...Object.keys(report.statsB.bySource ?? {}),
+    ]),
+  ).sort()
+
+  const rows: CompareSourceMixRow[] = sourceKeys.map((source) => {
+    const countA = (report.statsA.bySource as Record<string, number>)?.[source] ?? 0
+    const countB = (report.statsB.bySource as Record<string, number>)?.[source] ?? 0
+    const delta = countA - countB
+    const shareA = totalA > 0 ? Number(((countA / totalA) * 100).toFixed(1)) : 0
+    const shareB = totalB > 0 ? Number(((countB / totalB) * 100).toFixed(1)) : 0
+    const shareDelta = Number((shareA - shareB).toFixed(1))
+
+    let trend: SourceShareTrend = 'stable'
+    if (countA === 0 && countB === 0) {
+      trend = 'empty'
+    } else if (shareDelta >= 5) {
+      trend = 'expanding'
+    } else if (shareDelta <= -5) {
+      trend = 'shrinking'
+    }
+
+    return {
+      source,
+      countA,
+      countB,
+      delta,
+      shareA,
+      shareB,
+      shareDelta,
+      trend,
+    }
+  })
+
+  const dominantRowA = rows.reduce<CompareSourceMixRow | null>(
+    (best, row) => (row.countA > 0 && (!best || row.countA > best.countA) ? row : best),
+    null,
+  )
+  const dominantRowB = rows.reduce<CompareSourceMixRow | null>(
+    (best, row) => (row.countB > 0 && (!best || row.countB > best.countB) ? row : best),
+    null,
+  )
+
+  const dominantSourceA = dominantRowA?.source ?? null
+  const dominantSourceB = dominantRowB?.source ?? null
+  const shiftedDominant = Boolean(dominantSourceA && dominantSourceB && dominantSourceA !== dominantSourceB)
+
+  let mixVerdict = '内容来源结构保持稳定'
+  if (shiftedDominant && dominantSourceA && dominantSourceB) {
+    mixVerdict = `主力来源由 ${dominantSourceB} 转向 ${dominantSourceA}`
+  } else if (dominantSourceA && dominantRowA) {
+    mixVerdict = `主力来源为 ${dominantSourceA} (${dominantRowA.shareA}%)`
+  }
+
+  return {
+    rows,
+    dominantSourceA,
+    dominantSourceB,
+    shiftedDominant,
+    mixVerdict,
+  }
+}
+
+export function formatYearbookCompareV18Markdown(report: YearbookCompareReport): string {
+  const v17 = buildYearbookCompareV17(report)
+  const sourceMix = computeSourceMixComparison(report)
+
+  const entriesDelta = report.statsA.entries - report.statsB.entries
+  const photosDelta = report.statsA.photos - report.statsB.photos
+
+  const lines = [
+    `# ${report.yearA} vs ${report.yearB} 年鉴对比报告`,
+    '',
+    `- 记录条数：${report.statsA.entries} vs ${report.statsB.entries} (${entriesDelta >= 0 ? '+' : ''}${entriesDelta})`,
+    `- 影像数量：${report.statsA.photos} vs ${report.statsB.photos} (${photosDelta >= 0 ? '+' : ''}${photosDelta})`,
+    `- 影像密度：${v17.photoDensity.densityVerdict}`,
+    `- 双人协同：${v17.balanceMomentum.momentumVerdict}`,
+    `- 来源结构：${sourceMix.mixVerdict}`,
+  ]
+
+  if (sourceMix.rows.length > 0) {
+    lines.push('', '## 来源分布')
+    for (const row of sourceMix.rows) {
+      lines.push(
+        `- ${row.source}: ${row.countA} (${row.shareA}%) vs ${row.countB} (${row.shareB}%) [${row.delta >= 0 ? '+' : ''}${row.delta}]`,
+      )
+    }
+  }
+
+  return lines.join('\n')
+}
+
+export function buildYearbookCompareV18(report: YearbookCompareReport): YearbookCompareV18Summary {
+  const sourceMix = computeSourceMixComparison(report)
+  const markdownReport = formatYearbookCompareV18Markdown(report)
+  const hasData = report.statsA.entries > 0 || report.statsB.entries > 0
+
+  const v18Headline = hasData
+    ? `${sourceMix.mixVerdict} · ${report.yearA} vs ${report.yearB}`
+    : '暂无来源结构与对比报告数据'
+
+  return {
+    sourceMix,
+    markdownReport,
+    v18Headline,
+  }
+}

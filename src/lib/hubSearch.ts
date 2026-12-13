@@ -2664,3 +2664,185 @@ export function buildHubSearchV17(
     quickStats,
   }
 }
+
+export interface HubSearchResultHighlight {
+  id: string
+  title: string
+  matchedTerms: string[]
+  titleHasMatch: boolean
+  subtitleHasMatch: boolean
+  tagMatches: string[]
+}
+
+export interface HubSearchRelatedQuery {
+  query: string
+  label: string
+  reason: 'tag' | 'scope' | 'category'
+}
+
+export interface HubSearchKeyboardHint {
+  key: string
+  label: string
+}
+
+export interface HubSearchV18Options extends HubSearchV17Options {
+  relatedLimit?: number
+}
+
+export interface HubSearchV18Result extends HubSearchV17Result {
+  highlights: HubSearchResultHighlight[]
+  relatedQueries: HubSearchRelatedQuery[]
+  keyboardHints: HubSearchKeyboardHint[]
+}
+
+export function buildHubSearchResultHighlights(
+  results: readonly HubSearchEntry[],
+  rawQuery: string,
+): HubSearchResultHighlight[] {
+  const parsed = parseHubSearchQuery(rawQuery)
+  const terms = parsed.cleanQuery
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  const tagFilterLower = parsed.tagFilter?.toLowerCase() ?? ''
+
+  return results.map((entry) => {
+    const titleLower = entry.title.toLowerCase()
+    const subtitleLower = (entry.subtitle ?? '').toLowerCase()
+    const matchedTerms = terms.filter(
+      (term) =>
+        titleLower.includes(term) ||
+        subtitleLower.includes(term) ||
+        (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(term)),
+    )
+
+    const titleHasMatch = terms.some((term) => titleLower.includes(term))
+    const subtitleHasMatch = terms.some((term) => subtitleLower.includes(term))
+    const tagMatches = (entry.tags ?? []).filter((tag) => {
+      const tagLower = tag.toLowerCase()
+      return (
+        (tagFilterLower.length > 0 && tagLower === tagFilterLower) ||
+        terms.some((term) => tagLower.includes(term))
+      )
+    })
+
+    return {
+      id: entry.id,
+      title: entry.title,
+      matchedTerms,
+      titleHasMatch,
+      subtitleHasMatch,
+      tagMatches,
+    }
+  })
+}
+
+export function buildHubSearchRelatedQueries(
+  _entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  result: Pick<HubSearchV17Result, 'facets' | 'querySummary'>,
+  limit = 4,
+): HubSearchRelatedQuery[] {
+  const cap = Math.max(0, limit)
+  if (cap === 0) return []
+
+  const trimmed = rawQuery.trim()
+  const parsed = parseHubSearchQuery(trimmed)
+  const suggestions: HubSearchRelatedQuery[] = []
+  const seen = new Set<string>()
+
+  const pushUnique = (item: HubSearchRelatedQuery) => {
+    const key = item.query.trim().toLowerCase()
+    if (!key || seen.has(key) || key === trimmed.toLowerCase()) return
+    seen.add(key)
+    suggestions.push(item)
+  }
+
+  for (const tagItem of result.facets.topTags) {
+    if (suggestions.length >= cap) break
+    if (parsed.tagFilter?.toLowerCase() === tagItem.tag.toLowerCase()) continue
+    const nextQuery = trimmed ? `${trimmed} #${tagItem.tag}` : `#${tagItem.tag}`
+    pushUnique({
+      query: nextQuery,
+      label: `加上 #${tagItem.tag}`,
+      reason: 'tag',
+    })
+  }
+
+  if (suggestions.length < cap && !parsed.scope) {
+    if (result.facets.byKind.post > 0) {
+      pushUnique({
+        query: trimmed ? `post: ${trimmed}` : 'post:',
+        label: '仅看文章',
+        reason: 'scope',
+      })
+    }
+    if (suggestions.length < cap && result.facets.byKind.route > 0) {
+      pushUnique({
+        query: trimmed ? `route: ${trimmed}` : 'route:',
+        label: '仅看页面',
+        reason: 'scope',
+      })
+    }
+  }
+
+  if (suggestions.length < cap && !parsed.categoryFilter) {
+    const categories: Array<[HubSearchCategory, number]> = [
+      ['core', result.facets.byCategory.core],
+      ['life', result.facets.byCategory.life],
+      ['content', result.facets.byCategory.content],
+      ['action', result.facets.byCategory.action],
+    ]
+    categories.sort((a, b) => b[1] - a[1])
+    for (const [cat, count] of categories) {
+      if (suggestions.length >= cap) break
+      if (count <= 0) continue
+      pushUnique({
+        query: trimmed ? `${trimmed} cat:${cat}` : `cat:${cat}`,
+        label: `分类:${CATEGORY_LABELS[cat]}`,
+        reason: 'category',
+      })
+    }
+  }
+
+  return suggestions.slice(0, cap)
+}
+
+export function buildHubSearchKeyboardHints(
+  result: Pick<HubSearchV17Result, 'results' | 'breadcrumbs'>,
+): HubSearchKeyboardHint[] {
+  const hints: HubSearchKeyboardHint[] = []
+  if (result.results.length > 0) {
+    hints.push({ key: '↑↓', label: '选择' })
+    hints.push({ key: 'Enter', label: '打开' })
+  }
+  if (result.breadcrumbs.length > 1) {
+    hints.push({ key: 'Backspace', label: '移除筛选' })
+  }
+  hints.push({ key: 'Esc', label: result.breadcrumbs.length > 1 ? '清空' : '关闭' })
+  return hints
+}
+
+export function buildHubSearchV18(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV18Options = {},
+): HubSearchV18Result {
+  const v17 = buildHubSearchV17(entries, rawQuery, options)
+  const highlights = buildHubSearchResultHighlights(v17.results, rawQuery)
+  const relatedQueries = buildHubSearchRelatedQueries(
+    entries,
+    rawQuery,
+    v17,
+    options.relatedLimit ?? 4,
+  )
+  const keyboardHints = buildHubSearchKeyboardHints(v17)
+
+  return {
+    ...v17,
+    highlights,
+    relatedQueries,
+    keyboardHints,
+  }
+}

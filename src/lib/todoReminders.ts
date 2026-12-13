@@ -3132,3 +3132,260 @@ export function planTodoReminderV17FocusBatch(
     items: selected,
   }
 }
+
+export interface TodoReminderV18DailyLoadDay {
+  dateKey: string
+  dayLabel: string
+  totalCount: number
+  highPriorityCount: number
+  recurringCount: number
+  itemIds: number[]
+}
+
+export interface TodoReminderV18DailyLoadForecast {
+  overdueCount: number
+  unscheduledCount: number
+  totalInWindow: number
+  peakDateKey: string | null
+  days: TodoReminderV18DailyLoadDay[]
+}
+
+function formatLocalDateKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function buildTodoReminderV18DailyLoadForecast(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+  options: { days?: number } = {},
+): TodoReminderV18DailyLoadForecast {
+  const horizonDays = Math.max(1, Math.floor(options.days ?? 7))
+  const nowDate = new Date(nowMs)
+  const startOfToday = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime()
+
+  const days: TodoReminderV18DailyLoadDay[] = []
+  const dayMap = new Map<string, TodoReminderV18DailyLoadDay>()
+
+  for (let i = 0; i < horizonDays; i++) {
+    const d = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + i)
+    const dateKey = formatLocalDateKey(d)
+    const dayLabel =
+      i === 0
+        ? '今天'
+        : i === 1
+          ? '明天'
+          : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+    const entry: TodoReminderV18DailyLoadDay = {
+      dateKey,
+      dayLabel,
+      totalCount: 0,
+      highPriorityCount: 0,
+      recurringCount: 0,
+      itemIds: [],
+    }
+    days.push(entry)
+    dayMap.set(dateKey, entry)
+  }
+
+  let overdueCount = 0
+  let unscheduledCount = 0
+  let totalInWindow = 0
+
+  for (const item of model.items) {
+    if (item.done) continue
+    if (item.dueMs === null) {
+      unscheduledCount += 1
+      continue
+    }
+    if (item.dueMs < startOfToday) {
+      overdueCount += 1
+      continue
+    }
+    const key = formatLocalDateKey(new Date(item.dueMs))
+    const bucket = dayMap.get(key)
+    if (!bucket) continue
+    bucket.totalCount += 1
+    if (item.priority === 'high') bucket.highPriorityCount += 1
+    if (item.repeat !== 'none') bucket.recurringCount += 1
+    bucket.itemIds.push(item.id)
+    totalInWindow += 1
+  }
+
+  let peakDateKey: string | null = null
+  let peakTotal = 0
+  let peakHigh = -1
+  for (const day of days) {
+    if (day.totalCount === 0) continue
+    if (
+      day.totalCount > peakTotal ||
+      (day.totalCount === peakTotal && day.highPriorityCount > peakHigh)
+    ) {
+      peakTotal = day.totalCount
+      peakHigh = day.highPriorityCount
+      peakDateKey = day.dateKey
+    }
+  }
+
+  return {
+    overdueCount,
+    unscheduledCount,
+    totalInWindow,
+    peakDateKey,
+    days,
+  }
+}
+
+export type TodoReminderV18StaleReason = 'snoozed' | 'overdue' | 'both'
+
+export interface TodoReminderV18StaleItem {
+  id: number
+  content: string
+  author: string
+  snoozeCount: number
+  overdueHours: number
+  reason: TodoReminderV18StaleReason
+  escalationTier: EscalationTier
+  suggestedAction: string
+}
+
+export interface TodoReminderV18StaleReport {
+  totalStale: number
+  items: TodoReminderV18StaleItem[]
+}
+
+export function detectTodoReminderV18StaleItems(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+  options: { minSnoozeCount?: number; minOverdueHours?: number } = {},
+): TodoReminderV18StaleReport {
+  const minSnoozeCount = Math.max(1, options.minSnoozeCount ?? 2)
+  const minOverdueHours = Math.max(1, options.minOverdueHours ?? 24)
+
+  const staleItems: TodoReminderV18StaleItem[] = []
+  for (const item of model.items) {
+    if (item.done) continue
+    const overdueHours =
+      item.dueMs !== null && item.dueMs < nowMs
+        ? Math.max(1, Math.round((nowMs - item.dueMs) / 3_600_000))
+        : 0
+    const isSnoozedStale = item.snoozeCount >= minSnoozeCount
+    const isOverdueStale = overdueHours >= minOverdueHours
+
+    if (!isSnoozedStale && !isOverdueStale) continue
+
+    const reason: TodoReminderV18StaleReason =
+      isSnoozedStale && isOverdueStale ? 'both' : isSnoozedStale ? 'snoozed' : 'overdue'
+    const suggestedAction =
+      reason === 'both'
+        ? '多次顺延且已久未处理，建议拆分为更小步骤或重新约定时间'
+        : reason === 'snoozed'
+          ? '已多次顺延，建议确认是否仍需执行或直接清理'
+          : '已逾期较久，建议今日优先收尾或重新排期'
+
+    staleItems.push({
+      id: item.id,
+      content: item.content,
+      author: item.author,
+      snoozeCount: item.snoozeCount,
+      overdueHours,
+      reason,
+      escalationTier: item.escalationTier,
+      suggestedAction,
+    })
+  }
+
+  staleItems.sort(
+    (a, b) =>
+      b.snoozeCount - a.snoozeCount ||
+      b.overdueHours - a.overdueHours ||
+      a.id - b.id,
+  )
+
+  return {
+    totalStale: staleItems.length,
+    items: staleItems,
+  }
+}
+
+export interface TodoReminderV18AuthorLoad {
+  pendingCount: number
+  overdueCount: number
+  highPriorityCount: number
+  totalUrgencyScore: number
+}
+
+export interface TodoReminderV18CoupleBalanceReport {
+  tangwz: TodoReminderV18AuthorLoad
+  lixq: TodoReminderV18AuthorLoad
+  otherCount: number
+  heavierAuthor: 'tangwz' | 'lixq' | 'balanced'
+  gapCount: number
+  summaryLabel: string
+}
+
+export function summarizeTodoReminderV18CoupleBalance(
+  model: ReminderCenterModel,
+): TodoReminderV18CoupleBalanceReport {
+  const tangwz: TodoReminderV18AuthorLoad = {
+    pendingCount: 0,
+    overdueCount: 0,
+    highPriorityCount: 0,
+    totalUrgencyScore: 0,
+  }
+  const lixq: TodoReminderV18AuthorLoad = {
+    pendingCount: 0,
+    overdueCount: 0,
+    highPriorityCount: 0,
+    totalUrgencyScore: 0,
+  }
+  let otherCount = 0
+
+  for (const item of model.items) {
+    if (item.done) continue
+    const target =
+      item.author === 'tangwz' ? tangwz : item.author === 'lixq' ? lixq : null
+    if (!target) {
+      otherCount += 1
+      continue
+    }
+    target.pendingCount += 1
+    if (item.bucket === 'overdue') target.overdueCount += 1
+    if (item.priority === 'high') target.highPriorityCount += 1
+    target.totalUrgencyScore += item.urgencyScore
+  }
+
+  const gapCount = Math.abs(tangwz.pendingCount - lixq.pendingCount)
+  let heavierAuthor: 'tangwz' | 'lixq' | 'balanced' = 'balanced'
+  if (tangwz.pendingCount > lixq.pendingCount) {
+    heavierAuthor = 'tangwz'
+  } else if (lixq.pendingCount > tangwz.pendingCount) {
+    heavierAuthor = 'lixq'
+  } else if (tangwz.totalUrgencyScore > lixq.totalUrgencyScore) {
+    heavierAuthor = 'tangwz'
+  } else if (lixq.totalUrgencyScore > tangwz.totalUrgencyScore) {
+    heavierAuthor = 'lixq'
+  }
+
+  const summaryLabel =
+    heavierAuthor === 'balanced'
+      ? '双方待办均衡'
+      : gapCount === 0
+        ? `${heavierAuthor === 'tangwz' ? 'Tangwz' : 'Lixq'} 紧急度更高`
+        : `${heavierAuthor === 'tangwz' ? 'Tangwz' : 'Lixq'} 待办多 ${gapCount} 项`
+
+  return {
+    tangwz,
+    lixq,
+    otherCount,
+    heavierAuthor,
+    gapCount,
+    summaryLabel,
+  }
+}

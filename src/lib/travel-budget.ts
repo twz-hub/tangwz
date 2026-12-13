@@ -2590,3 +2590,184 @@ export function buildTravelBudgetV17Summary(
     burnForecast,
   }
 }
+
+export type CategoryVarianceStatusV18 = 'ok' | 'near_cap' | 'over_cap' | 'no_cap'
+
+export interface CategoryVarianceItemV18 {
+  category: BudgetCategory
+  estimatedCny: number
+  actualCny: number
+  activeCny: number
+  varianceCny: number
+  variancePct: number
+  capCny: number | null
+  capUtilizationPct: number
+  status: CategoryVarianceStatusV18
+  itemCount: number
+}
+
+export interface CategoryVarianceReportV18 {
+  categories: CategoryVarianceItemV18[]
+  totalEstimatedCny: number
+  totalActualCny: number
+  totalActiveCny: number
+  overCapCategories: BudgetCategory[]
+  nearCapCategories: BudgetCategory[]
+  topSpendCategory: BudgetCategory | null
+  headline: string
+}
+
+export interface TravelBudgetV18Summary {
+  v17: TravelBudgetV17Summary
+  categoryVariance: CategoryVarianceReportV18
+}
+
+function getItemRateToCnyV18(item: BudgetItem): number {
+  if (typeof item.rateToCny === 'number' && Number.isFinite(item.rateToCny) && item.rateToCny > 0) {
+    return item.rateToCny
+  }
+  const code = item.currency ?? 'CNY'
+  const meta = BUDGET_CURRENCIES.find((c) => c.code === code)
+  return meta ? meta.defaultRateToCny : 1
+}
+
+export function analyzeCategoryVarianceV18(
+  items: readonly BudgetItem[],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): CategoryVarianceReportV18 {
+  const buckets = new Map<
+    BudgetCategory,
+    { estimatedCny: number; actualCny: number; activeCny: number; itemCount: number }
+  >()
+
+  for (const cat of BUDGET_CATEGORIES) {
+    buckets.set(cat, { estimatedCny: 0, actualCny: 0, activeCny: 0, itemCount: 0 })
+  }
+
+  for (const it of items) {
+    const bucket = buckets.get(it.category)
+    if (!bucket) continue
+    const rate = getItemRateToCnyV18(it)
+    const est =
+      typeof it.estimated === 'number' && Number.isFinite(it.estimated) && it.estimated > 0
+        ? roundMoney(it.estimated * rate)
+        : 0
+    const act =
+      typeof it.actual === 'number' && Number.isFinite(it.actual) && it.actual > 0
+        ? roundMoney(it.actual * rate)
+        : 0
+    const active = getItemActiveCny(it)
+
+    bucket.estimatedCny = roundMoney(bucket.estimatedCny + est)
+    bucket.actualCny = roundMoney(bucket.actualCny + act)
+    bucket.activeCny = roundMoney(bucket.activeCny + active)
+    bucket.itemCount += 1
+  }
+
+  const categories: CategoryVarianceItemV18[] = []
+  let totalEstimatedCny = 0
+  let totalActualCny = 0
+  let totalActiveCny = 0
+  const overCapCategories: BudgetCategory[] = []
+  const nearCapCategories: BudgetCategory[] = []
+
+  for (const cat of BUDGET_CATEGORIES) {
+    const bucket = buckets.get(cat)!
+    const rawCap = categoryCaps?.[cat]
+    const capCny =
+      typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0
+        ? roundMoney(rawCap)
+        : null
+
+    if (bucket.itemCount === 0 && capCny === null) continue
+
+    totalEstimatedCny = roundMoney(totalEstimatedCny + bucket.estimatedCny)
+    totalActualCny = roundMoney(totalActualCny + bucket.actualCny)
+    totalActiveCny = roundMoney(totalActiveCny + bucket.activeCny)
+
+    const varianceCny = roundMoney(bucket.activeCny - bucket.estimatedCny)
+    const variancePct =
+      bucket.estimatedCny > 0 ? roundMoney((varianceCny / bucket.estimatedCny) * 100) : 0
+    const capUtilizationPct =
+      capCny !== null && capCny > 0 ? roundMoney((bucket.activeCny / capCny) * 100) : 0
+
+    let status: CategoryVarianceStatusV18 = 'no_cap'
+    if (capCny !== null) {
+      if (bucket.activeCny > capCny) {
+        status = 'over_cap'
+        overCapCategories.push(cat)
+      } else if (capUtilizationPct >= 80) {
+        status = 'near_cap'
+        nearCapCategories.push(cat)
+      } else {
+        status = 'ok'
+      }
+    }
+
+    categories.push({
+      category: cat,
+      estimatedCny: bucket.estimatedCny,
+      actualCny: bucket.actualCny,
+      activeCny: bucket.activeCny,
+      varianceCny,
+      variancePct,
+      capCny,
+      capUtilizationPct,
+      status,
+      itemCount: bucket.itemCount,
+    })
+  }
+
+  categories.sort((a, b) => b.activeCny - a.activeCny)
+
+  const topSpendCategory =
+    categories.length > 0 && categories[0].activeCny > 0 ? categories[0].category : null
+
+  const headline =
+    categories.length === 0 || totalActiveCny === 0
+      ? '暂无分类支出数据'
+      : overCapCategories.length > 0
+        ? `${overCapCategories.join('、')}超出分类上限`
+        : nearCapCategories.length > 0
+          ? `${nearCapCategories.join('、')}接近分类上限`
+          : `各分类支出可控，最高占比为${topSpendCategory}`
+
+  return {
+    categories,
+    totalEstimatedCny,
+    totalActualCny,
+    totalActiveCny,
+    overCapCategories,
+    nearCapCategories,
+    topSpendCategory,
+    headline,
+  }
+}
+
+export function buildTravelBudgetV18Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+  peopleCount = 2,
+): TravelBudgetV18Summary {
+  const v17 = buildTravelBudgetV17Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+    peopleCount,
+  )
+  const categoryVariance = analyzeCategoryVarianceV18(items, categoryCaps)
+
+  return {
+    v17,
+    categoryVariance,
+  }
+}
