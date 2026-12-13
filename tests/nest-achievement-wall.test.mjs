@@ -669,6 +669,12 @@ test('filtered progress summary remains visible in both views, including empty a
           const size = view === '已获得' ? summary.earned : summary.pending
           assert.equal(lists.length, size ? 1 : 0)
           if (size) assert.equal(lists[0].props['aria-describedby'], count[0].props.id)
+          else {
+            const emptyStatus = wall.findAll('p').find(node => node.props.class === 'empty')
+            assert.equal(emptyStatus.props.role, 'status')
+            assert.equal(emptyStatus.props['aria-describedby'], count[0].props.id, 'empty views retain the same current classification and zero count')
+            assert.equal(wall.findAll('p').filter(node => node.props.id === emptyStatus.props['aria-describedby']).length, 1)
+          }
           const categoryName = category === 'all' ? '全部分类' : label
           const visible = view === '已获得' ? `${summary.earned} 枚已获得徽章` : `${summary.pending} 条待完成建议`
           assert.equal(wall.text(count[0]), `${categoryName} · 当前显示 ${visible}`)

@@ -1145,6 +1145,12 @@ test('application disclosure is collapsed and read-only across all nine actual p
       }
       const apply = component.find('data-room-festival-apply')
       assert.equal(apply.props.disabled, current.id === candidate.id)
+      const descriptionId = apply.props['aria-describedby']
+      assert.ok(descriptionId)
+      const descriptions = component.all().filter(node => node.props.id === descriptionId)
+      assert.equal(descriptions.length, 1, 'application links to exactly one current preview summary')
+      assert.equal(descriptions[0], details.children[0])
+      assert.match(textOf(descriptions[0]), new RegExp(`${current.label} → ${candidate.label}`))
       apply.props.onClick(new TestMouseEvent())
       assert.deepEqual(component.events, [])
       apply.props.onClick(trustedClick())

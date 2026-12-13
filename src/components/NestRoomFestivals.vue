@@ -186,7 +186,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-checklist aria-label="主题应用效果与条件清单">
-      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ confirmationStatus }}</summary>
+      <summary :id="`${id}-festival-confirmation`">应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ confirmationStatus }}</summary>
       <p v-if="applicationChecklist()?.changed">
         收起：{{ applicationChecklist()!.removed.length ? applicationChecklist()!.removed.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}；
         展示：{{ applicationChecklist()!.shown.length ? applicationChecklist()!.shown.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}。
@@ -199,7 +199,7 @@ function guardKeyboard(event: KeyboardEvent): void {
       </ul>
     </details>
     <div v-if="preview()" class="festival-actions">
-      <button type="button" class="festival-apply" data-room-festival-apply :disabled="!canApplyPreview()"
+      <button type="button" class="festival-apply" data-room-festival-apply :aria-describedby="`${id}-festival-confirmation`" :disabled="!canApplyPreview()"
         @click="applyPreview($event)">{{ comparison()?.changed ? `应用主题「${comparison()!.proposed.label}」` : '主题未改变' }}</button>
       <button type="button" class="festival-cancel" data-room-festival-cancel :disabled="props.disabled"
         @click="cancelPreview($event)">取消「{{ displayedGuide().label }}」预览</button>

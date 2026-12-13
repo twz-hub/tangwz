@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
     </p>
     <p v-if="categorySummary.explorationSummary" class="local-note" aria-label="探索条件说明">{{ categorySummary.explorationSummary }}</p>
 
-    <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status">{{ noEarnedMessage }}</p>
+    <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noEarnedMessage }}</p>
     <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章" :aria-describedby="`${id}-visible-count`">
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
       </li>
     </ul>
     <template v-else>
-      <p v-if="!visibleGoals.length" class="empty" role="status">{{ noGoalsMessage }}</p>
+      <p v-if="!visibleGoals.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noGoalsMessage }}</p>
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3>{{ goal.title }}</h3>

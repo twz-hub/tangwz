@@ -668,7 +668,9 @@ test('preselection readiness reacts to composition, focus recovery and receipts 
   const details = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-catalog'))
   assertCatalogReadiness(c, eligiblePanel)
   assert.match(c.text(), /三张卡共用面板资格，不表示场景里同样可用/)
-  assert.match(c.text(), /允许请求后仍须先选卡，再可信点击开始/)
+  assert.match(c.text(), /允许请求后仍须先选卡，再可信点击“请求”按钮/)
+  assert.match(c.text(), /先选卡片阅读说明，再点击“请求”按钮/)
+  assert.doesNotMatch(c.text(), /再点击开始|再可信点击开始/)
   for (const recover of ['onCompositionend', 'onFocusout']) {
     c.section().props.onCompositionstart(keyEvent(''))
     await vue.nextTick()
