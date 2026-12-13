@@ -102,6 +102,21 @@ test('a late OPML copy failure guides users back to the collapsed preview and al
   assert.equal(h.calls.urls.length, 0)
 })
 
+test('a successful address copy does not hide recovery for a failed OPML copy', async t => {
+  clipboardBusy = false
+  let rejectOpml = true
+  const h = mount(t, { clipboard: () => rejectOpml ? Promise.reject(new Error('denied')) : Promise.resolve() })
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  await h.fire(h.button('复制 OPML 文本'))
+  assert.ok(h.button('重试复制 OPML 文本'))
+  rejectOpml = false
+  await h.fire(h.button('复制订阅地址'))
+  const status = h.all('p').filter(node => node.props.role === 'status').map(h.text).join('\\n')
+  assert.match(status, /地址已复制/)
+  assert.match(status, /OPML 未成功.*点选.*手动复制/)
+  assert.ok(h.button('重试复制 OPML 文本'))
+})
+
 test('clipboard failure leaves the labelled manual fallback and retry available without stealing focus', async t => {
   clipboardBusy = false
   const h = mount(t, { clipboard: () => Promise.reject(new Error('denied')) })

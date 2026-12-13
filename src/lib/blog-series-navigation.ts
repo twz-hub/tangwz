@@ -79,7 +79,7 @@ export function deriveBlogSeries(
   const currentCreatedAt = 'created_at' in current ? current.created_at : current.createdAt
   const currentPost = {
     slug: current.slug,
-    title: safeTitle(current.title),
+    title: safeTitle(current.title) || current.slug,
     tags: current.tags,
     createdAt: postDate(currentCreatedAt),
     isCurrent: true,
@@ -94,7 +94,7 @@ export function deriveBlogSeries(
     seenSlugs.add(candidate.slug)
     candidates.push({
       slug: candidate.slug,
-      title: safeTitle(candidate.title),
+      title: safeTitle(candidate.title) || candidate.slug,
       tags: candidate.tags,
       createdAt: postDate(candidate.created_at),
       isCurrent: false,

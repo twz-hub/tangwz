@@ -55,6 +55,10 @@ test('control whitespace separates excerpt words instead of inventing joined sea
   assert.equal(find('helloworld').length, 0)
   assert.equal(find('hello world').length, 1)
   assert.equal(find('morning walk').length, 1)
+  const unicodeSpace = buildHomeActivityWall([post('unicode-space', 3, { title: 'hello\u0085world', summary: 'morning\u0085walk' })], [])
+  assert.equal(unicodeSpace[0].title, 'hello world')
+  assert.equal(unicodeSpace[0].text, 'morning walk')
+  assert.equal(filterHomeActivityWall(unicodeSpace, { kind: 'all', author: 'all', query: 'morning walk' }).length, 1)
 })
 
 test('retains a published post with an empty summary and displays a truthful fallback', () => {

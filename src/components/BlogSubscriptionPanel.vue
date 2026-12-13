@@ -36,8 +36,8 @@ const opmlPreview = computed(() => {
   catch { return '' }
 })
 const canRetryOpmlCopy = computed(() => copyOpmlFailed.value && !!opmlPreview.value)
-const copyNotice = computed(() => {
-  if (notice.value || !copyOpmlFailed.value) return notice.value
+const opmlRecoveryNotice = computed(() => {
+  if (!copyOpmlFailed.value) return ''
   if (!opmlOpen.value) return '自动复制 OPML 未成功，请展开 OPML 文本后手动复制或重试。'
   if (!opmlPreview.value) return '自动复制 OPML 未成功，文本暂时无法生成，请收起后重新展开。'
   return '自动复制 OPML 未成功，请点选上方只读文本手动复制，或重试。'
@@ -293,7 +293,8 @@ onBeforeUnmount(() => { disposed = true; reset() })
       </div>
     </template>
     <p v-else>当前页面没有可用的 HTTP(S) 地址，请在网站页面中重新打开订阅面板。</p>
-    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ copyNotice }}</p>
+    <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ notice }}</p>
+    <p v-if="opmlRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>

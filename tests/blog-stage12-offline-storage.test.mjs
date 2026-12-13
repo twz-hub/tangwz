@@ -112,6 +112,12 @@ test('quota, unavailable and malformed storage fail honestly without destroying 
   const corrupt = storage('{')
   code(() => listBlogOfflineArticles(corrupt, origin, now), 'corrupt')
   code(() => listBlogOfflineArticles(s, 'https://other.example', now), 'corrupt')
+  const outOfRangeRevision = storage()
+  saveBlogOfflineArticle(outOfRangeRevision, origin, article('bad-revision'), now)
+  const malformedEnvelope = JSON.parse(outOfRangeRevision.value)
+  malformedEnvelope.entries[0].revision = -1
+  outOfRangeRevision.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(malformedEnvelope))
+  code(() => listBlogOfflineArticles(outOfRangeRevision, origin, now), 'corrupt')
   const oversized = storage('x'.repeat(BLOG_OFFLINE_STORAGE_LIMIT / 2 + 1))
   code(() => listBlogOfflineArticles(oversized, origin, now), 'corrupt')
 })

@@ -57,7 +57,7 @@ function read(storage: StoragePort, origin: string, now: number): { data: Envelo
     const slugs = new Set<string>()
     for (const entry of data.entries) {
       if (!entry || !isArticle(entry.article) || !Number.isSafeInteger(entry.savedAt) || entry.savedAt < 0 ||
-        (entry.revision !== undefined && !Number.isSafeInteger(entry.revision)) ||
+        (entry.revision !== undefined && (!Number.isSafeInteger(entry.revision) || entry.revision < 0 || entry.revision > 0xffff_ffff)) ||
         entry.savedAt > now || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt > MAX_DATE ||
         entry.expiresAt !== entry.savedAt + BLOG_OFFLINE_STORAGE_TTL || slugs.has(entry.article.slug)) return fail('corrupt')
       slugs.add(entry.article.slug)

@@ -101,6 +101,15 @@ test('series links omit unencodable slugs and tags while retaining valid supplem
   assert.equal(deriveBlogSeries(current('now', 'title', '系列:坏\ud800', 1), []).length, 0)
 })
 
+test('blank legacy titles fall back to safe article slugs in both navigation labels', () => {
+  const [group] = deriveBlogSeries(current('current', '  ', '系列:Notes', 2), [
+    summary('other', '\u0001\t', '系列:Notes', 1),
+  ])
+  assert.deepEqual(plain(group.posts.map(({ slug, title }) => [slug, title])), [
+    ['current', 'current'], ['other', 'other'],
+  ])
+})
+
 test('handles missing current summary membership and rejects malformed/oversized inputs safely', () => {
   const groups = deriveBlogSeries(current('current', 'Current', '系列:Present,系列:bad\u0001tag', 10), [
     summary('x'.repeat(201), 'Invalid slug', '系列:Present', 20),
