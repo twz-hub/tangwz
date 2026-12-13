@@ -118,6 +118,20 @@ function handleCityClick(city: string): void {
   emit('filter-city', next)
 }
 
+const hasActiveFilter = computed(
+  () => selectedYear.value !== 'all' || selectedAuthor.value !== 'all' || props.activeCity !== 'all',
+)
+
+function resetAllFilters(): void {
+  if (selectedYear.value !== 'all') {
+    selectYear('all')
+  }
+  selectedAuthor.value = 'all'
+  if (props.activeCity !== 'all') {
+    emit('filter-city', 'all')
+  }
+}
+
 const rhythmSummary = computed(() => {
   const totalTrips = stats.value.totalTrips
   const completed = stats.value.completedTrips
@@ -273,6 +287,17 @@ onBeforeUnmount(() => {
             {{ resolveAuthorName('lixq') }}
           </button>
         </div>
+
+        <!-- 重置筛选按钮 -->
+        <button
+          v-if="hasActiveFilter"
+          type="button"
+          class="tfs-copy-btn glass-chip"
+          title="重置年份、作者与城市筛选"
+          @click="resetAllFilters"
+        >
+          重置筛选
+        </button>
 
         <!-- 复制报告按钮 -->
         <button

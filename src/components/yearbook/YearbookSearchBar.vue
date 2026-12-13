@@ -55,7 +55,9 @@ const searchSummary = computed(() => {
       ? '最早优先'
       : props.sortMode === 'photos-desc'
         ? '照片最多'
-        : '最新优先'
+        : props.sortMode === 'relevance'
+          ? '相关度'
+          : '最新优先'
   return {
     hasQuery,
     hitRate,
@@ -479,6 +481,16 @@ const activeFilterPills = computed(() => {
         <span v-if="hasQuery && matchedCount === 0" class="yb-sb-count" title="当前搜索无匹配">
           无匹配结果
         </span>
+        <button
+          type="button"
+          class="yb-sb-clear"
+          :class="{ 'is-active': isTokenActive('has:photo') }"
+          :aria-pressed="isTokenActive('has:photo')"
+          title="快速筛选包含照片的回忆"
+          @click="toggleSyntaxToken('has:photo')"
+        >
+          📷 含图
+        </button>
         <button
           v-if="hasQuery"
           type="button"

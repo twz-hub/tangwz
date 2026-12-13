@@ -514,6 +514,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
     <div class="hub-search-status-strip" aria-label="搜索状态与快捷键提示">
       <span>范围：<strong>{{ activeScope === 'all' ? '全站' : activeScope }}</strong></span>
       <span>已索引文章：<strong>{{ postEntries.length }} 篇</strong></span>
+      <span>已钉选：<strong>{{ pinnedIds.length }} 项</strong></span>
       <span>快捷键：<strong>↑↓ 选择 · Enter 直达</strong></span>
     </div>
 

@@ -324,6 +324,16 @@ async function copyBoardJson(): Promise<void> {
         <span class="cp-score glass-chip">
           协作打卡 <strong>{{ velocity.checkinCount }}</strong>
         </span>
+        <button
+          v-if="velocity.blockedCount > 0"
+          type="button"
+          class="cp-btn glass-chip"
+          :class="{ 'is-active': handoffFilter === 'blocked' }"
+          :aria-pressed="handoffFilter === 'blocked'"
+          @click="handoffFilter = handoffFilter === 'blocked' ? 'all' : 'blocked'"
+        >
+          {{ handoffFilter === 'blocked' ? '显示全部' : `仅看阻塞 (${velocity.blockedCount})` }}
+        </button>
         <button type="button" class="cp-btn glass-chip" @click="copySummary">
           {{ copied ? '已复制简报' : '复制协作简报' }}
         </button>

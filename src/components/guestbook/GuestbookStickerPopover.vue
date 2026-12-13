@@ -258,6 +258,14 @@ function importWorkshopPack(): void {
   safeStorage.set(CUSTOM_COMBOS_STORAGE_KEY, JSON.stringify(customCombos.value))
   packStatus.value = '导入合并成功'
 }
+
+function pickRandomSticker(): void {
+  if (GUESTBOOK_STICKERS_V2.length === 0) return
+  const idx = Math.floor(Math.random() * GUESTBOOK_STICKERS_V2.length)
+  const item = GUESTBOOK_STICKERS_V2[idx]
+  if (!item) return
+  emit('select-sticker', buildStickerBurstText(item.token, burstCount.value))
+}
 </script>
 
 <template>
@@ -337,6 +345,14 @@ function importWorkshopPack(): void {
             ×{{ count }}
           </button>
         </div>
+        <button
+          type="button"
+          class="gb-sp-tab"
+          title="随机插入一个表情"
+          @click="pickRandomSticker"
+        >
+          🎲 随机
+        </button>
       </div>
     </div>
 
@@ -545,6 +561,14 @@ function importWorkshopPack(): void {
           <span aria-hidden="true">{{ item.icon }}</span>
           <span>{{ item.key }}</span>
         </button>
+        <button
+          type="button"
+          class="gb-sp-tab"
+          title="随机插入一个表情"
+          @click="pickRandomSticker"
+        >
+          🎲 随机
+        </button>
       </div>
     </div>
 
@@ -634,6 +658,14 @@ function importWorkshopPack(): void {
         </span>
         <button type="button" class="gb-sp-tab is-active" @click="copyMoodMarkdown">
           {{ copiedMatrix ? '已复制简报' : '复制情绪简报' }}
+        </button>
+        <button
+          type="button"
+          class="gb-sp-tab"
+          title="随机插入一个表情"
+          @click="pickRandomSticker"
+        >
+          🎲 随机
         </button>
       </div>
     </div>
