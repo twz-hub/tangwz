@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import MarkdownIt from 'markdown-it/browser'
+import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
 import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
@@ -174,7 +174,11 @@ let disposed = false
 let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+// Error/404 article routes need no parser. Load it only after a valid post arrives.
+const markdownParser = shallowRef<MarkdownItType>()
+async function prepareMarkdown(): Promise<MarkdownItType> {
+  const { default: MarkdownIt } = await import('markdown-it/browser')
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
 // Built-in reference links ([label][source] + [source]: URL) and blockquotes only.
 // No footnote syntax/plugin: unresolved [^notes] remain ordinary Markdown text.
@@ -195,9 +199,11 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const caption = (token.content || '').trim()
   return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
 }
+  return md
+}
 
 // Match visible inline text, not Markdown destinations, titles or embedded image bytes.
-function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
+function inlineText(children: ReturnType<MarkdownItType['parse']>[number][]): string {
   return children.map(child => {
     if (child.type === 'image') return inlineText(child.children ?? [])
     if (child.type === 'text' || child.type === 'code_inline') return child.content
@@ -206,7 +212,8 @@ function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
 }
 
 const renderedArticle = computed(() => {
-  if (!post.value) return {
+  const md = markdownParser.value
+  if (!post.value || !md) return {
     html: '',
     headings: [] as Array<{ id: string; title: string; level: number }>,
     stats: { hanCharacters: 0, latinWords: 0 },
@@ -301,6 +308,9 @@ async function loadPost(slug: string): Promise<void> {
   try {
     const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
+    const parser = markdownParser.value ?? await prepareMarkdown()
+    if (id !== loadId || disposed) return
+    markdownParser.value = parser
     post.value = result.post
     const memory = readReadingMemory(result.post.slug)
     rememberedReading.value = memory.record

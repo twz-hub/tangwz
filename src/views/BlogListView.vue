@@ -201,7 +201,7 @@ function validHistory(value: unknown): string[] {
     const text = item.trim()
     if (!text || text.length > HISTORY_TEXT_LIMIT || /[\u0000-\u001f\u007f]/.test(text)) continue
     // Match search's equivalence rules without changing the displayed spelling.
-    const key = text.normalize('NFKC').toLowerCase()
+    const key = foldSearchText(text)
     if (seen.has(key)) continue
     seen.add(key)
     result.push(text)

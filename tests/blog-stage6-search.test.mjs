@@ -196,6 +196,29 @@ test('search history restores six distinct NFKC-equivalent terms without rewriti
   } finally { h.stop() }
 })
 
+test('search history treats Greek final sigma variants as equivalent while retaining display spelling', async () => {
+  const stored = ['ΟΣ', 'οσ', 'Other']
+  const restored = harness({ history: stored })
+  try {
+    assert.deepEqual(Array.from(restored.state.searchHistory.value), ['ΟΣ', 'Other'])
+    assert.deepEqual(JSON.parse(restored.storage.get(key)), stored, 'restoring history must not rewrite stored spelling')
+  } finally { restored.stop() }
+
+  const submitted = harness({ history: ['Other', 'ΟΣ', 'Notes'] })
+  try {
+    submitted.state.hasMore.value = false
+    submitted.state.search.value = 'οσ'
+    submitted.state.submitSearch(keyEvent('Enter'))
+    await settle()
+    const expected = ['οσ', 'Other', 'Notes']
+    assert.deepEqual(Array.from(submitted.state.searchHistory.value), expected)
+    assert.deepEqual(JSON.parse(submitted.storage.get(key)), expected)
+    assert.equal(submitted.state.search.value, 'οσ', 'folding must not rewrite the active query')
+    assert.equal(submitted.route.query.q, 'οσ')
+    assert.equal(submitted.calls.length, 0)
+  } finally { submitted.stop() }
+})
+
 test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
   for (const [previous, query] of [['Café', '  Café  '], ['Ａｌｐｈａ', 'alpha'], ['①', '1']]) {
     const h = harness({ history: ['Other', previous, '中文', '😀'] })
