@@ -121,6 +121,23 @@ test('article receipt time renders when its valid Unix timestamp is zero', () =>
   } finally { h.unmount() }
 })
 
+test('invalid receipt timestamps cannot break the wall and a valid receipt can recover', async () => {
+  const h = mount()
+  try {
+    for (const postsReadAt of [NaN, Infinity, -Infinity, 8_640_000_000_000_001]) {
+      await h.update({ postsReadAt })
+      assert.equal(h.nodes().filter(item => item.tag === 'time').length, 2, 'invalid receipt metadata is omitted without losing publication times')
+      assert.equal(h.cards().length, 2)
+      assert.doesNotMatch(text(h.root), /文章摘要接收于|Invalid Date/)
+    }
+    await h.update({ postsReadAt: 0 })
+    assert.equal(h.nodes().filter(item => item.tag === 'time').length, 3)
+    assert.match(text(h.root), /文章摘要接收于/)
+    await h.update({ postsReadAt: undefined })
+    assert.equal(h.nodes().filter(item => item.tag === 'time').length, 2)
+  } finally { h.unmount() }
+})
+
 test('markerless activity list retains explicit list semantics through local filtering and restoration', async () => {
   const h = mount({
     posts: [post('first'), post('second', 'lixq'), post('third'), post('outside')],

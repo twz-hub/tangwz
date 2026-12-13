@@ -237,7 +237,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
 </script>
 
 <template>
-  <section v-if="open && visible" class="blog-subscription-panel" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-scope`">
+  <section v-if="open && visible" class="blog-subscription-panel" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-scope`" @keydown.esc.stop.prevent="close">
     <header class="blog-subscription-panel__header">
       <h2 :id="`${id}-title`">订阅文章</h2>
       <button type="button" @click="close">关闭订阅面板</button>

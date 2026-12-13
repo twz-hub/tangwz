@@ -54,7 +54,7 @@ function selectSeries(event: Event): void {
     <details class="series-disclosure" open>
       <summary class="series-summary">
         <span :id="titleId">系列目录</span>
-        <span class="series-summary-hint">明确展开 · 已加载范围</span>
+        <span class="series-summary-hint">已加载范围</span>
       </summary>
       <div class="series-content">
         <p v-if="loading" class="series-state" role="status">正在整理已加载的近期文章摘要；不会额外请求。</p>

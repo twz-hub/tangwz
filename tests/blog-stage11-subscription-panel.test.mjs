@@ -628,6 +628,43 @@ for (const failed of [false, true]) {
   })
 }
 
+test('Escape closes the subscription session while other keys leave its pending copy intact', async t => {
+  panelClipboardBusy = false
+  const pending = deferred()
+  const h = mount(t, { open: true, clipboard: pending })
+  try {
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    h.invoke(h.button('复制 OPML 文本'))
+    await vue.nextTick()
+    const [panel] = h.all('section')
+    assert.equal(typeof panel.props.onKeydown, 'function', 'panel supports keyboard dismissal')
+    let prevented = 0, stopped = 0
+    const event = key => ({ key, preventDefault() { prevented++ }, stopPropagation() { stopped++ } })
+    panel.props.onKeydown(event('Enter'))
+    await vue.nextTick()
+    assert.equal(h.calls.close, 0)
+    assert.equal(h.all('textarea').length, 1)
+    assert.equal(prevented + stopped, 0)
+    panel.props.onKeydown(event('Escape'))
+    await vue.nextTick()
+    assert.equal(h.calls.close, 1)
+    assert.equal(h.all('section').length, 0)
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1, 'Escape does not dismiss an enclosing control as well')
+    pending.resolve()
+    await h.settle()
+    assert.equal(h.status(), '', 'late clipboard completion cannot revive the closed session')
+    assert.equal(h.focused, null, 'focus restoration remains owned by the existing parent close handler')
+    assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+    await h.open(false); await h.open()
+    assert.equal(h.all('textarea').length, 0)
+    assert.equal(h.all('select')[0].props.disabled, false)
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+})
+
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {
   const feeds = readFileSync(new URL('../src/components/BlogFeedLinks.vue', import.meta.url), 'utf8')
   assert.match(feeds, /await import\('@\/components\/BlogSubscriptionPanel\.vue'\)/)

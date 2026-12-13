@@ -231,6 +231,25 @@ test('validity summary disappears on invalid storage rather than presenting zero
   } finally { h.stop() }
 })
 
+test('refresh and local inventory actions invalidate pending clear before an old click can delete copies', async () => {
+  const h = mountLibrary()
+  try {
+    await vue.nextTick()
+    for (const action of ['保存当前文章到本机', '刷新本机列表', 'focus', '更新本机文章副本', '清理过期副本', '移除副本']) {
+      h.click('清空本机阅读库'); await vue.nextTick()
+      const staleClick = h.button('确认清空全部副本').props.onClick
+      if (action === 'focus') h.listeners.get('focus')()
+      else await h.click(action)
+      await vue.nextTick()
+      assert.equal(h.button('清空本机阅读库').props['aria-expanded'], false, action)
+      h.storageCalls.length = 0
+      await staleClick()
+      assert.deepEqual(h.storageCalls, [], action)
+      assert.equal(h.nodes('li').length, action === '移除副本' ? 0 : 1, action)
+    }
+  } finally { h.stop() }
+})
+
 test('external storage changes dismiss stale clear confirmation before refreshing the library', async () => {
   const h = mountLibrary()
   try {

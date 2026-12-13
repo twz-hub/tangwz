@@ -71,6 +71,8 @@ test('mounted directory is immediately visible; each series shows bounded loaded
   ] })
   const details = h.all('details')[0]
   assert.equal(details.props.open, '', 'the explicit article tool opens the directory')
+  assert.match(h.text(h.all('summary')[0]), /系列目录.*已加载范围/)
+  assert.doesNotMatch(h.text(h.all('summary')[0]), /明确展开/, 'the hint must not claim the native disclosure is always expanded')
   assert.equal(h.all('select').length, 1)
   assert.equal(h.all('option').length, 2)
   const links = h.all('a', h.all('ol')[0]).concat(h.all('a').filter(link => link.props.to?.query))
