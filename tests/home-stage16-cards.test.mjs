@@ -110,6 +110,24 @@ test('title-named card links also describe their visible author and publication 
   }
 })
 
+test('blank card titles fall back to the article slug and whitespace summaries add no description', async () => {
+  for (const profile of ['tangwz', 'lixq']) {
+    const html = await renderCards(['', ' \t　'].map((title, i) => ({
+      slug: `legacy-${i}`, title, summary: ' \n　', author: profile, created_at: 1797120000000,
+    })), profile)
+    const links = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0])
+    assert.equal(links.length, 2)
+    for (const [i, link] of links.entries()) {
+      assert.ok(link.includes(`href="/blog/legacy-${i}"`))
+      assert.ok(link.includes(`aria-label="legacy-${i}"`))
+      assert.ok(link.includes(`<h3>legacy-${i}</h3>`))
+      assert.doesNotMatch(link, /article-summary|home-summary-/)
+      const id = link.match(/aria-describedby="([^" ]+)"/)[1]
+      assert.ok(link.includes(`id="${id}" class="article-meta"`))
+    }
+  }
+})
+
 test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {
   const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-list', scoped: true })
   assert.deepEqual(style.errors, [])

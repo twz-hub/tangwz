@@ -341,13 +341,13 @@ onUnmounted(() => {
               <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
               <ol v-else class="latest-list" role="list">
                 <li v-for="(post, index) in recommendedPosts" :key="post.slug">
-                  <RouterLink class="latest-article" :aria-label="post.title"
-                    :aria-describedby="(post.summary ? `home-summary-${profileKey}-${index} ` : '') + `home-meta-${profileKey}-${index}`"
+                  <RouterLink class="latest-article" :aria-label="post.title?.trim() || post.slug"
+                    :aria-describedby="(post.summary?.trim() ? `home-summary-${profileKey}-${index} ` : '') + `home-meta-${profileKey}-${index}`"
                     :to="{ name: 'blog-post', params: { slug: post.slug } }">
                     <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
                     <div class="article-copy">
-                      <h3>{{ post.title }}</h3>
-                      <p v-if="post.summary" :id="`home-summary-${profileKey}-${index}`" class="article-summary">{{ post.summary }}</p>
+                      <h3>{{ post.title?.trim() || post.slug }}</h3>
+                      <p v-if="post.summary?.trim()" :id="`home-summary-${profileKey}-${index}`" class="article-summary">{{ post.summary }}</p>
                       <p :id="`home-meta-${profileKey}-${index}`" class="article-meta">
                         <span>{{ articleAuthor(post.author) }}</span>
                         <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>

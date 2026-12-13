@@ -554,7 +554,8 @@ const filteredPosts = computed(() => {
     const author = authorName(post.author).toLowerCase()
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
-      entry = { tags: post.tags.split(',').map((item) => item.trim()), fields: [post.title.toLowerCase(), post.summary.toLowerCase(), post.tags.toLowerCase(), author], author }
+      const tags = post.tags.split(',').map((item) => item.trim())
+      entry = { tags, fields: [post.title.toLowerCase(), post.summary.toLowerCase(), ...tags.map(item => item.toLowerCase()), author], author }
       searchIndex.set(post, entry)
     }
     const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)

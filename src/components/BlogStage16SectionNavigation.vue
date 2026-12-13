@@ -22,6 +22,12 @@ function goToSelectedHeading(): void {
   emit('navigate', heading.id)
 }
 
+function goToAdjacentHeading(heading: Heading | null): void {
+  if (!heading) return
+  selectedHeadingId.value = ''
+  emit('navigate', heading.id)
+}
+
 const activeIndex = computed(() => props.headings.findIndex(({ id }) => id === props.activeHeadingId))
 const previousHeading = computed(() => activeIndex.value > 0 ? props.headings[activeIndex.value - 1] : null)
 const nextHeading = computed(() => activeIndex.value < 0 ? props.headings[0] ?? null : props.headings[activeIndex.value + 1] ?? null)
@@ -36,8 +42,8 @@ const position = computed(() => {
   <nav class="section-navigation" aria-label="文章标题导航">
     <p class="section-position">{{ position }}<span v-if="activeIndex >= 0"> · {{ headings[activeIndex]?.title }}</span></p>
     <div class="section-actions">
-      <button type="button" class="continue-reading" :disabled="!previousHeading" :aria-label="previousHeading ? `上一个标题：${previousHeading.title}` : '没有上一个标题'" @click="previousHeading && emit('navigate', previousHeading.id)">上一个标题</button>
-      <button type="button" class="continue-reading" :disabled="!nextHeading" :aria-label="nextHeading ? `前往下一个标题：${nextHeading.title}` : '没有下一个标题'" @click="nextHeading && emit('navigate', nextHeading.id)">下一个标题</button>
+      <button type="button" class="continue-reading" :disabled="!previousHeading" :aria-label="previousHeading ? `上一个标题：${previousHeading.title}` : '没有上一个标题'" @click="goToAdjacentHeading(previousHeading)">上一个标题</button>
+      <button type="button" class="continue-reading" :disabled="!nextHeading" :aria-label="nextHeading ? `前往下一个标题：${nextHeading.title}` : '没有下一个标题'" @click="goToAdjacentHeading(nextHeading)">下一个标题</button>
     </div>
     <div v-if="headings.length" class="form-row section-picker">
       <label class="field">

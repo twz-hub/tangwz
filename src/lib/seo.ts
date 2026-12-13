@@ -87,10 +87,8 @@ function structuredData(meta: PageMetadata): SchemaObject | null {
 }
 
 function serializeStructuredData(value: SchemaObject): string {
-  return JSON.stringify(value).replace(/[<>&]/g, character =>
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, character =>
     `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
-    .replaceAll(String.fromCharCode(0x2028), '\\u2028')
-    .replaceAll(String.fromCharCode(0x2029), '\\u2029')
 }
 
 function structuredDataScripts(): HTMLScriptElement[] {

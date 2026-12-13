@@ -178,6 +178,24 @@ test('article sharing omits lone surrogates anywhere without changing valid Unic
   assert.equal(invalid.status, 503)
 })
 
+test('discarded surrogate units do not consume the sharing text budget or split whitespace runs', (t) => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/recovered', {
+    title: '\ud800'.repeat(200) + '保留标题', summary: '前 \udc00\t后',
+    author: '\udfff'.repeat(120) + 'Lixq', tags: ['\ud800'.repeat(80) + '🌙', '🌙'],
+  })
+  assert.equal(meta.status, 200)
+  assert.equal(meta.articleTitle, '保留标题')
+  assert.equal(meta.description, '前 后')
+  assert.equal(meta.author, 'Lixq')
+  assert.deepEqual(meta.keywords, ['🌙'])
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'og:title'), '保留标题 · Blog')
+  assert.equal(metaContent(head, 'name', 'twitter:description'), '前 后')
+  assert.equal(jsonLd(head).headline, meta.articleTitle)
+  assert.deepEqual(jsonLd(head).keywords, meta.keywords)
+})
+
 test('article metadata trims whitespace exposed by truncation in every public text field', (t) => {
   const head = useFakeDocument(t)
   const meta = articleMetadata('/blog/trimmed-limits?ref=share#part', {

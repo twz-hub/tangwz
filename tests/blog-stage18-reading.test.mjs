@@ -230,6 +230,21 @@ test('repeated explicit Go discards its choice without waiting for the active he
   assert.deepEqual(h.emitted, ['end', 'end'], 'a fresh explicit selection can retry the same target')
 })
 
+test('adjacent navigation cancels a pending Go before the active heading catches up', async t => {
+  const h = harness(t, { activeHeadingId: '重复标题' })
+  for (const [index, target] of ['开篇', '重复标题-2'].entries()) {
+    await h.select('end')
+    const pendingGo = h.go().props.onClick
+    h.all('button')[index].props.onClick()
+    pendingGo()
+    await vue.nextTick()
+    assert.equal(h.emitted.length, index + 1, 'the superseded choice cannot replay even in the same tick')
+    assert.equal(h.emitted[index], target)
+    assert.equal(h.all('select')[0].props.value, '')
+    assert.equal(h.go().props.disabled, true)
+  }
+})
+
 test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {
   const h = harness(t, { activeHeadingId: '开篇' })
   assert.equal(h.all('button')[0].props.disabled, true)
