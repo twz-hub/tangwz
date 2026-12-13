@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
 import {
   analyzeDiscussionThreadTrees,
-  buildGuestbookHotV10,
+  buildGuestbookHotV11,
   computeAuthorHonorBadges,
   computeAuthorStreaks,
   computeGuestbookPulse,
@@ -164,8 +164,8 @@ const velocityWindow = computed(() =>
   computeGuestbookVelocityWindow(props.messages, props.reactions, props.nowMs, 24),
 )
 
-const hotV10 = computed(() =>
-  buildGuestbookHotV10(props.messages, {
+const hotV11 = computed(() =>
+  buildGuestbookHotV11(props.messages, {
     reactions: props.reactions,
     pinnedIds: props.pinnedIds,
     repliesByParent: derivedRepliesByParent.value,
@@ -185,12 +185,14 @@ const hotV10 = computed(() =>
     topicMomentumLimit: 5,
     topicMomentumWindowDays: 7,
     reciprocityLimit: 4,
+    densityWindowDays: 7,
   }),
 )
 
-const hotV9 = hotV10
-const hotV8 = hotV10
-const hotV7 = hotV10
+const hotV10 = hotV11
+const hotV9 = hotV11
+const hotV8 = hotV11
+const hotV7 = hotV11
 
 const authorStreakMap = computed(() => {
   const map = new Map<string, { currentStreakDays: number; streakLabel: string }>()
@@ -628,6 +630,32 @@ onUnmounted(() => {
             <span>{{ item.reciprocityLabel }} · @{{ item.nickname }}</span>
             <span class="gb-topic-count">{{ item.repliesGiven }}/{{ item.repliesReceived }}</span>
           </button>
+        </div>
+      </div>
+      <div class="gb-hot-block">
+        <span class="gb-hot-label">十一期风向标与互动密度</span>
+        <div class="gb-hot-chips" role="group" aria-label="十一期风向标与互动密度">
+          <span
+            class="gb-hot-topic"
+            :title="hotV11.windvane.summaryText"
+          >
+            <span>{{ hotV11.windvane.summaryText }}</span>
+          </span>
+          <span
+            class="gb-hot-topic"
+            :title="`近${hotV11.interactionDensity.windowDays}天：主贴 ${hotV11.interactionDensity.totalPosts} · 回复 ${hotV11.interactionDensity.totalReplies} · 回应 ${hotV11.interactionDensity.totalReactions}`"
+          >
+            <span>{{ hotV11.interactionDensity.densityLabel }}</span>
+            <span class="gb-topic-count">{{ hotV11.interactionDensity.averageDensity }}</span>
+          </span>
+          <span
+            v-if="hotV11.interactionDensity.peakDay"
+            class="gb-hot-topic"
+            :title="`峰值日 ${hotV11.interactionDensity.peakDay.date}：主贴 ${hotV11.interactionDensity.peakDay.posts} · 回复 ${hotV11.interactionDensity.peakDay.replies} · 回应 ${hotV11.interactionDensity.peakDay.reactions}`"
+          >
+            <span>峰值 {{ hotV11.interactionDensity.peakDay.date.slice(5) }}</span>
+            <span class="gb-topic-count">{{ hotV11.interactionDensity.peakDay.density }}</span>
+          </span>
         </div>
       </div>
     </div>

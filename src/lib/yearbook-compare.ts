@@ -1606,3 +1606,171 @@ export function buildYearbookCompareV10(report: YearbookCompareReport): Yearbook
     v10Headline: `${peakPart} · ${echoPart} · ${quietPart}`,
   }
 }
+
+export type CompareTrendDirection = 'up' | 'down' | 'flat'
+export type CompareOverallMomentum = 'growing' | 'cooling' | 'balanced' | 'empty'
+
+export interface CompareMetricTrendItem {
+  key: 'entries' | 'photos' | 'avgPhotos' | 'activeMonths'
+  label: string
+  valueA: number
+  valueB: number
+  delta: number
+  pctDelta: number | null
+  trend: CompareTrendDirection
+}
+
+export interface CompareTrendHighlightsSummary {
+  metrics: CompareMetricTrendItem[]
+  strongestGain: CompareMetricTrendItem | null
+  biggestDrop: CompareMetricTrendItem | null
+  overallMomentum: CompareOverallMomentum
+}
+
+export interface CompareSnapshotSummary {
+  yearPairLabel: string
+  entriesDeltaText: string
+  photosDeltaText: string
+  snapshotLine: string
+}
+
+export interface YearbookCompareV11Summary {
+  trendHighlights: CompareTrendHighlightsSummary
+  snapshot: CompareSnapshotSummary
+  v11Headline: string
+}
+
+function formatSignedMetricDelta(delta: number, unit: string): string {
+  if (delta > 0) return `+${delta} ${unit}`
+  if (delta < 0) return `${delta} ${unit}`
+  return `持平`
+}
+
+export function computeMetricTrendHighlights(
+  report: YearbookCompareReport,
+): CompareTrendHighlightsSummary {
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const defs: Array<{
+    key: CompareMetricTrendItem['key']
+    label: string
+    valueA: number
+    valueB: number
+  }> = [
+    { key: 'entries', label: '篇数', valueA: report.statsA.entries, valueB: report.statsB.entries },
+    { key: 'photos', label: '照片', valueA: report.statsA.photos, valueB: report.statsB.photos },
+    {
+      key: 'avgPhotos',
+      label: '篇均照片',
+      valueA:
+        report.statsA.entries > 0 ? round1(report.statsA.photos / report.statsA.entries) : 0,
+      valueB:
+        report.statsB.entries > 0 ? round1(report.statsB.photos / report.statsB.entries) : 0,
+    },
+    {
+      key: 'activeMonths',
+      label: '活跃月数',
+      valueA: report.statsA.activeMonths,
+      valueB: report.statsB.activeMonths,
+    },
+  ]
+
+  const metrics: CompareMetricTrendItem[] = defs.map((d) => {
+    const delta = d.valueA - d.valueB
+    const pctDelta = d.valueB > 0 ? round1((delta / d.valueB) * 100) : null
+    const trend: CompareTrendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+    return {
+      key: d.key,
+      label: d.label,
+      valueA: d.valueA,
+      valueB: d.valueB,
+      delta,
+      pctDelta,
+      trend,
+    }
+  })
+
+  const gains = metrics.filter((m) => m.delta > 0)
+  const drops = metrics.filter((m) => m.delta < 0)
+
+  const strongestGain =
+    gains.length > 0
+      ? gains.reduce((best, cur) => {
+          const bestScore = best.pctDelta ?? best.delta * 100
+          const curScore = cur.pctDelta ?? cur.delta * 100
+          return curScore > bestScore ? cur : best
+        })
+      : null
+
+  const biggestDrop =
+    drops.length > 0
+      ? drops.reduce((worst, cur) => {
+          const worstScore = worst.pctDelta ?? worst.delta * 100
+          const curScore = cur.pctDelta ?? cur.delta * 100
+          return curScore < worstScore ? cur : worst
+        })
+      : null
+
+  let overallMomentum: CompareOverallMomentum = 'balanced'
+  if (
+    report.statsA.entries === 0 &&
+    report.statsB.entries === 0 &&
+    report.statsA.photos === 0 &&
+    report.statsB.photos === 0
+  ) {
+    overallMomentum = 'empty'
+  } else if (gains.length > drops.length) {
+    overallMomentum = 'growing'
+  } else if (drops.length > gains.length) {
+    overallMomentum = 'cooling'
+  }
+
+  return {
+    metrics,
+    strongestGain,
+    biggestDrop,
+    overallMomentum,
+  }
+}
+
+export function computeCompareSnapshotSummary(
+  report: YearbookCompareReport,
+): CompareSnapshotSummary {
+  const yearPairLabel = `${report.yearA} vs ${report.yearB}`
+  const entriesDelta = report.statsA.entries - report.statsB.entries
+  const photosDelta = report.statsA.photos - report.statsB.photos
+  const entriesDeltaText = formatSignedMetricDelta(entriesDelta, '篇')
+  const photosDeltaText = formatSignedMetricDelta(photosDelta, '张')
+  const snapshotLine = `${yearPairLabel} · 篇数 ${entriesDeltaText} · 照片 ${photosDeltaText}`
+
+  return {
+    yearPairLabel,
+    entriesDeltaText,
+    photosDeltaText,
+    snapshotLine,
+  }
+}
+
+export function buildYearbookCompareV11(report: YearbookCompareReport): YearbookCompareV11Summary {
+  const trendHighlights = computeMetricTrendHighlights(report)
+  const snapshot = computeCompareSnapshotSummary(report)
+
+  const momentumText =
+    trendHighlights.overallMomentum === 'growing'
+      ? '整体升温'
+      : trendHighlights.overallMomentum === 'cooling'
+        ? '整体放缓'
+        : trendHighlights.overallMomentum === 'balanced'
+          ? '整体持平'
+          : '暂无对比趋势'
+
+  const v11Headline =
+    trendHighlights.overallMomentum === 'empty'
+      ? '暂无对比趋势'
+      : `篇数 ${snapshot.entriesDeltaText} · 照片 ${snapshot.photosDeltaText} · ${momentumText}`
+
+  return {
+    trendHighlights,
+    snapshot,
+    v11Headline,
+  }
+}

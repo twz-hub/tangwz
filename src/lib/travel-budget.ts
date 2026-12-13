@@ -1601,3 +1601,133 @@ export function buildTravelBudgetV10Summary(
     reallocations,
   }
 }
+
+export type BudgetOverrunTierV11 = 'safe' | 'warning' | 'danger' | 'critical'
+
+export interface CategoryShareAlertV11Item {
+  category: BudgetCategory
+  activeCny: number
+  sharePct: number
+  estimatedCny: number
+  overrunPct: number
+  tier: BudgetOverrunTierV11
+  reason: string
+}
+
+export interface OverrunTierSummaryV11 {
+  overallTier: BudgetOverrunTierV11
+  usagePct: number
+  remainingCny: number
+  headline: string
+  categoryShares: CategoryShareAlertV11Item[]
+}
+
+export interface TravelBudgetV11Summary {
+  v10: TravelBudgetV10Summary
+  overrunAlert: OverrunTierSummaryV11
+}
+
+function resolveOverrunTierV11(ratioPct: number): BudgetOverrunTierV11 {
+  if (ratioPct >= 115) return 'critical'
+  if (ratioPct >= 100) return 'danger'
+  if (ratioPct >= 85) return 'warning'
+  return 'safe'
+}
+
+export function analyzeBudgetOverrunV11(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+): OverrunTierSummaryV11 {
+  const safeTarget = Number.isFinite(targetBudget) && targetBudget > 0 ? roundMoney(targetBudget) : 0
+  const byCategory = new Map<BudgetCategory, { activeCny: number; estimatedCny: number }>()
+
+  let totalActive = 0
+  for (const it of items) {
+    const active = getItemActiveCny(it)
+    const estimated = getItemEstimatedCny(it)
+    totalActive = roundMoney(totalActive + active)
+    const prev = byCategory.get(it.category) ?? { activeCny: 0, estimatedCny: 0 }
+    prev.activeCny = roundMoney(prev.activeCny + active)
+    prev.estimatedCny = roundMoney(prev.estimatedCny + estimated)
+    byCategory.set(it.category, prev)
+  }
+
+  const usagePct = safeTarget > 0 ? roundMoney((totalActive / safeTarget) * 100) : 0
+  const remainingCny = roundMoney(safeTarget - totalActive)
+
+  let overallTier: BudgetOverrunTierV11 = 'safe'
+  if (safeTarget > 0) {
+    if (usagePct >= 100) overallTier = 'critical'
+    else if (usagePct >= 95) overallTier = 'danger'
+    else if (usagePct >= 80) overallTier = 'warning'
+  }
+
+  const headlineMap: Record<BudgetOverrunTierV11, string> = {
+    safe: `预算健康（已用 ${usagePct}%，余 ¥${Math.max(0, remainingCny)}）`,
+    warning: `接近上限（已用 ${usagePct}%，余 ¥${Math.max(0, remainingCny)}）`,
+    danger: `高风险预警（已用 ${usagePct}%，仅余 ¥${Math.max(0, remainingCny)}）`,
+    critical: `预算已超支（已用 ${usagePct}%，超出 ¥${Math.abs(remainingCny)}）`,
+  }
+
+  const categoryShares: CategoryShareAlertV11Item[] = []
+  for (const [category, bucket] of byCategory.entries()) {
+    const sharePct = totalActive > 0 ? roundMoney((bucket.activeCny / totalActive) * 100) : 0
+    const cap = categoryCaps?.[category]
+    const hasCap = typeof cap === 'number' && Number.isFinite(cap) && cap > 0
+    const baseline = hasCap ? cap : bucket.estimatedCny
+    const ratioPct = baseline > 0 ? (bucket.activeCny / baseline) * 100 : bucket.activeCny > 0 ? 100 : 0
+    const overrunPct = baseline > 0 && bucket.activeCny > baseline ? roundMoney(((bucket.activeCny - baseline) / baseline) * 100) : 0
+    const tier = resolveOverrunTierV11(ratioPct)
+    const reason =
+      overrunPct > 0
+        ? `${category}占比 ${sharePct}%，超出${hasCap ? '上限' : '预估'} ${overrunPct}%`
+        : `${category}占比 ${sharePct}%，支出可控`
+
+    categoryShares.push({
+      category,
+      activeCny: bucket.activeCny,
+      sharePct,
+      estimatedCny: bucket.estimatedCny,
+      overrunPct,
+      tier,
+      reason,
+    })
+  }
+
+  categoryShares.sort((a, b) => b.activeCny - a.activeCny)
+
+  return {
+    overallTier,
+    usagePct,
+    remainingCny,
+    headline: headlineMap[overallTier],
+    categoryShares,
+  }
+}
+
+export function buildTravelBudgetV11Summary(
+  items: readonly BudgetItem[],
+  targetBudget: number,
+  tripDays: number,
+  elapsedDays = 0,
+  authorNames: [string, string] = ['Tangwz', 'Lixq'],
+  categoryCaps?: Partial<Record<BudgetCategory, number>>,
+  fxBufferPct = 5,
+): TravelBudgetV11Summary {
+  const v10 = buildTravelBudgetV10Summary(
+    items,
+    targetBudget,
+    tripDays,
+    elapsedDays,
+    authorNames,
+    categoryCaps,
+    fxBufferPct,
+  )
+  const overrunAlert = analyzeBudgetOverrunV11(items, targetBudget, categoryCaps)
+
+  return {
+    v10,
+    overrunAlert,
+  }
+}

@@ -1789,3 +1789,85 @@ export function buildHubSearchV10(
     groupedNav,
   }
 }
+
+export type HubSearchIntentKind = 'command' | 'filter' | 'question' | 'navigation' | 'browse'
+
+export interface HubSearchQueryIntent {
+  kind: HubSearchIntentKind
+  label: string
+  hint: string
+}
+
+export interface HubSearchEmptyRecovery {
+  reason: string
+  suggestedEntries: HubSearchEntry[]
+  suggestedQueries: string[]
+}
+
+export interface HubSearchV11Result extends HubSearchV10Result {
+  queryIntent: HubSearchQueryIntent
+  emptyRecovery: HubSearchEmptyRecovery | null
+}
+
+export function classifyHubSearchIntent(rawQuery: string): HubSearchQueryIntent {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) {
+    return { kind: 'browse', label: '浏览模式', hint: '输入关键词、#标签 或 /指令' }
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('macro:') || trimmed.startsWith('>')) {
+    return { kind: 'command', label: '快捷指令', hint: '按 Enter 立即执行或跳转' }
+  }
+  if (/(?:^|\s)(?:in:|tag:|author:|cat:|-)[^\s]+/i.test(trimmed)) {
+    return { kind: 'filter', label: '组合筛选', hint: '支持多条件与 -排除词精确过滤' }
+  }
+  if (/[？?]$/.test(trimmed) || /^(?:怎么|如何|什么|在哪|为什么|多少)/.test(trimmed)) {
+    return { kind: 'question', label: '意图问答', hint: '已尝试匹配自然语言动作与相关页面' }
+  }
+  return { kind: 'navigation', label: '直达检索', hint: '支持路由、文章标题与拼音首字母' }
+}
+
+export function buildHubSearchEmptyRecovery(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  recentRoutes: readonly string[] = [],
+): HubSearchEmptyRecovery {
+  const trimmed = rawQuery.trim()
+  const recentSet = new Set(recentRoutes)
+  const prioritized = [...entries]
+    .sort((a, b) => {
+      const aRecent = recentSet.has(a.to) ? 1 : 0
+      const bRecent = recentSet.has(b.to) ? 1 : 0
+      if (aRecent !== bRecent) return bRecent - aRecent
+      if (a.kind !== b.kind) {
+        const order: Record<HubSearchKind, number> = { route: 0, action: 1, post: 2 }
+        return order[a.kind] - order[b.kind]
+      }
+      return a.title.localeCompare(b.title, 'zh-CN')
+    })
+    .slice(0, 4)
+
+  const suggestedQueries = ['in:post', 'in:route', 'macro:trip', 'macro:love']
+  return {
+    reason: trimmed ? `未找到与“${trimmed}”完全匹配的内容` : '当前暂无可展示结果',
+    suggestedEntries: prioritized,
+    suggestedQueries,
+  }
+}
+
+export function buildHubSearchV11(
+  entries: readonly HubSearchEntry[],
+  rawQuery: string,
+  options: HubSearchV9Options = {},
+): HubSearchV11Result {
+  const v10 = buildHubSearchV10(entries, rawQuery, options)
+  const queryIntent = classifyHubSearchIntent(rawQuery)
+  const emptyRecovery = v10.isEmpty
+    ? buildHubSearchEmptyRecovery(entries, rawQuery, options.recentRoutes)
+    : null
+
+  return {
+    ...v10,
+    queryIntent,
+    emptyRecovery,
+  }
+}

@@ -1749,5 +1749,193 @@ export function buildGuestbookHotV10<T extends GuestbookMessageLike>(
   }
 }
 
+// ============================================================================
+// Guestbook Hotlist v11: Interaction Density & Windvane Summary
+// ============================================================================
+
+export interface InteractionDensityDay {
+  date: string
+  posts: number
+  replies: number
+  reactions: number
+  density: number
+}
+
+export interface InteractionDensityResult {
+  windowDays: number
+  totalPosts: number
+  totalReplies: number
+  totalReactions: number
+  averageDensity: number
+  densityLabel: '🔥 高密度热聊' | '💬 稳步互动' | '🌱 轻度冒泡'
+  peakDay: InteractionDensityDay | null
+  days: InteractionDensityDay[]
+}
+
+export function computeInteractionDensity<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: {
+    reactions?: GuestbookReactionMap
+    nowMs?: number
+    windowDays?: number
+  } = {},
+): InteractionDensityResult {
+  const windowDays = Math.max(1, Math.floor(options.windowDays ?? 7))
+  const nowMs = options.nowMs ?? Date.now()
+  const dayMs = 86_400_000
+  const todayStartMs = Math.floor(nowMs / dayMs) * dayMs
+  const windowStartMs = todayStartMs - (windowDays - 1) * dayMs
+
+  const buckets = new Map<string, { posts: number; replies: number; reactions: number }>()
+  for (let i = 0; i < windowDays; i++) {
+    const d = new Date(windowStartMs + i * dayMs).toISOString().slice(0, 10)
+    buckets.set(d, { posts: 0, replies: 0, reactions: 0 })
+  }
+
+  let totalPosts = 0
+  let totalReplies = 0
+  let totalReactions = 0
+
+  for (const msg of messages) {
+    const ts = typeof msg.created_at === 'number' ? msg.created_at : (msg.created_at ? Date.parse(msg.created_at) : NaN)
+    if (!Number.isFinite(ts) || ts < windowStartMs || ts > nowMs + dayMs) continue
+    const dateKey = new Date(ts).toISOString().slice(0, 10)
+    const bucket = buckets.get(dateKey)
+    if (!bucket) continue
+
+    const isReply = Boolean(msg.parent_id && msg.parent_id > 0)
+    const reactCount = countMessageReactions(options.reactions, msg.id)
+    if (isReply) {
+      bucket.replies += 1
+      totalReplies += 1
+    } else {
+      bucket.posts += 1
+      totalPosts += 1
+    }
+    bucket.reactions += reactCount
+    totalReactions += reactCount
+  }
+
+  const days: InteractionDensityDay[] = []
+  let peakDay: InteractionDensityDay | null = null
+
+  for (const [date, b] of buckets.entries()) {
+    const interactions = b.replies + b.reactions
+    const density =
+      b.posts > 0
+        ? Math.round((interactions / b.posts) * 100) / 100
+        : interactions > 0
+          ? interactions
+          : 0
+    const item: InteractionDensityDay = {
+      date,
+      posts: b.posts,
+      replies: b.replies,
+      reactions: b.reactions,
+      density,
+    }
+    days.push(item)
+    if (
+      b.posts + interactions > 0 &&
+      (!peakDay ||
+        item.density > peakDay.density ||
+        (item.density === peakDay.density &&
+          item.replies + item.reactions > peakDay.replies + peakDay.reactions))
+    ) {
+      peakDay = item
+    }
+  }
+
+  const totalInteractions = totalReplies + totalReactions
+  const averageDensity =
+    totalPosts > 0
+      ? Math.round((totalInteractions / totalPosts) * 100) / 100
+      : totalInteractions > 0
+        ? totalInteractions
+        : 0
+
+  const densityLabel: InteractionDensityResult['densityLabel'] =
+    averageDensity >= 2.5
+      ? '🔥 高密度热聊'
+      : averageDensity >= 1
+        ? '💬 稳步互动'
+        : '🌱 轻度冒泡'
+
+  return {
+    windowDays,
+    totalPosts,
+    totalReplies,
+    totalReactions,
+    averageDensity,
+    densityLabel,
+    peakDay,
+    days,
+  }
+}
+
+export interface HotlistWindvaneResult {
+  tone: '🔥 沸腾讨论' | '✨ 话题聚焦' | '🌿 温和交流'
+  leadTopic: string | null
+  leadAuthor: string | null
+  summaryText: string
+}
+
+export function computeHotlistWindvane<T extends GuestbookMessageLike>(
+  v10: GuestbookHotV10Result<T>,
+  density: InteractionDensityResult,
+): HotlistWindvaneResult {
+  const leadTopic = v10.topicMomentum?.[0]?.topic ?? null
+  const leadAuthor =
+    v10.authorReciprocity?.[0]?.nickname ?? null
+
+  const tone: HotlistWindvaneResult['tone'] =
+    density.averageDensity >= 2.5 || (v10.topicMomentum?.[0]?.momentumScore ?? 0) >= 20
+      ? '🔥 沸腾讨论'
+      : leadTopic || (v10.hotTop?.length ?? 0) >= 3
+        ? '✨ 话题聚焦'
+        : '🌿 温和交流'
+
+  const parts: string[] = [tone]
+  if (leadTopic) parts.push(`焦点 ${leadTopic}`)
+  if (leadAuthor) parts.push(`活跃 @${leadAuthor}`)
+  parts.push(`近${density.windowDays}天互动密度 ${density.averageDensity}`)
+
+  return {
+    tone,
+    leadTopic,
+    leadAuthor,
+    summaryText: parts.join(' · '),
+  }
+}
+
+export interface GuestbookHotV11Options extends GuestbookHotV10Options {
+  densityWindowDays?: number
+}
+
+export interface GuestbookHotV11Result<T extends GuestbookMessageLike = GuestbookMessage>
+  extends GuestbookHotV10Result<T> {
+  interactionDensity: InteractionDensityResult
+  windvane: HotlistWindvaneResult
+}
+
+export function buildGuestbookHotV11<T extends GuestbookMessageLike>(
+  messages: readonly T[],
+  options: GuestbookHotV11Options = {},
+): GuestbookHotV11Result<T> {
+  const v10 = buildGuestbookHotV10(messages, options)
+  const interactionDensity = computeInteractionDensity(messages, {
+    reactions: options.reactions,
+    nowMs: options.nowMs,
+    windowDays: options.densityWindowDays ?? 7,
+  })
+  const windvane = computeHotlistWindvane(v10, interactionDensity)
+
+  return {
+    ...v10,
+    interactionDensity,
+    windvane,
+  }
+}
+
 
 

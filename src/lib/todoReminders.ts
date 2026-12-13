@@ -1721,3 +1721,175 @@ export function evaluateV9NotificationGate(
     holdUntilAt: formatLocalDateTimeInput(new Date(holdUntilMs)),
   }
 }
+
+export type V11EscalationTier = 'critical' | 'warning' | 'watch' | 'normal'
+
+export interface V11EscalationItem {
+  item: EnrichedTodoReminderItem
+  tier: V11EscalationTier
+  reason: string
+}
+
+export interface TodoReminderV11EscalationReport {
+  totalEvaluated: number
+  counts: Record<V11EscalationTier, number>
+  hasCritical: boolean
+  items: V11EscalationItem[]
+  topActionable: V11EscalationItem[]
+  summaryText: string
+}
+
+export function classifyV11EscalationTier(
+  item: EnrichedTodoReminderItem,
+  nowMs: number = Date.now(),
+): { tier: V11EscalationTier; reason: string } {
+  if (item.dueMs == null) {
+    return { tier: 'normal', reason: '未排期' }
+  }
+  const diffMs = item.dueMs - nowMs
+  const oneHourMs = 60 * 60 * 1000
+  const twoHoursMs = 2 * oneHourMs
+  const twentyFourHoursMs = 24 * oneHourMs
+
+  if (diffMs < 0) {
+    const overdueMs = -diffMs
+    if (overdueMs >= twentyFourHoursMs || item.priority === 'high') {
+      return {
+        tier: 'critical',
+        reason: item.priority === 'high' ? '高优先级已逾期' : '逾期超过 24 小时',
+      }
+    }
+    return { tier: 'warning', reason: '已逾期' }
+  }
+
+  if (diffMs <= oneHourMs && item.priority === 'high') {
+    return { tier: 'critical', reason: '高优先级 1 小时内到期' }
+  }
+  if (diffMs <= twoHoursMs) {
+    return { tier: 'warning', reason: '2 小时内到期' }
+  }
+  if (diffMs <= twentyFourHoursMs) {
+    return { tier: 'watch', reason: '24 小时内到期' }
+  }
+  return { tier: 'normal', reason: '常规排期' }
+}
+
+export function buildTodoReminderV11EscalationReport(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+  topLimit: number = 3,
+): TodoReminderV11EscalationReport {
+  const scheduled = model.items.filter((it) => !it.done && it.bucket !== 'unscheduled' && it.dueMs !== null)
+  const counts: Record<V11EscalationTier, number> = {
+    critical: 0,
+    warning: 0,
+    watch: 0,
+    normal: 0,
+  }
+
+  const tierWeight: Record<V11EscalationTier, number> = {
+    critical: 4,
+    warning: 3,
+    watch: 2,
+    normal: 1,
+  }
+
+  const items: V11EscalationItem[] = scheduled.map((item) => {
+    const { tier, reason } = classifyV11EscalationTier(item, nowMs)
+    counts[tier] += 1
+    return { item, tier, reason }
+  })
+
+  items.sort(
+    (a, b) =>
+      tierWeight[b.tier] - tierWeight[a.tier] ||
+      b.item.urgencyScore - a.item.urgencyScore ||
+      (a.item.dueMs ?? 0) - (b.item.dueMs ?? 0),
+  )
+
+  const topActionable = items
+    .filter((entry) => entry.tier === 'critical' || entry.tier === 'warning')
+    .slice(0, Math.max(0, topLimit))
+
+  const parts: string[] = []
+  if (counts.critical > 0) parts.push(`严重预警 ${counts.critical} 项`)
+  if (counts.warning > 0) parts.push(`临近警告 ${counts.warning} 项`)
+  if (counts.watch > 0) parts.push(`近期关注 ${counts.watch} 项`)
+  if (counts.normal > 0) parts.push(`常规 ${counts.normal} 项`)
+
+  return {
+    totalEvaluated: scheduled.length,
+    counts,
+    hasCritical: counts.critical > 0,
+    items,
+    topActionable,
+    summaryText: parts.length > 0 ? parts.join(' · ') : '暂无已排期待办',
+  }
+}
+
+export interface TodoReminderV11Digest {
+  totalPending: number
+  scheduledCount: number
+  unscheduledCount: number
+  byPriority: Record<TodoPriority, number>
+  byAuthor: Record<string, number>
+  nextDueItem: EnrichedTodoReminderItem | null
+}
+
+export function buildTodoReminderV11Digest(
+  model: ReminderCenterModel,
+  nowMs: number = Date.now(),
+): TodoReminderV11Digest {
+  const byPriority: Record<TodoPriority, number> = {
+    high: 0,
+    medium: 0,
+    normal: 0,
+  }
+  const byAuthor: Record<string, number> = {}
+  let scheduledCount = 0
+  let unscheduledCount = 0
+  let nextDueItem: EnrichedTodoReminderItem | null = null
+
+  const allPending = model.items.filter((it) => !it.done)
+  for (const item of allPending) {
+    byPriority[item.priority] = (byPriority[item.priority] ?? 0) + 1
+    const authorKey = item.author || 'unknown'
+    byAuthor[authorKey] = (byAuthor[authorKey] ?? 0) + 1
+
+    if (item.dueMs !== null) {
+      scheduledCount += 1
+      if (item.dueMs >= nowMs && (!nextDueItem || item.dueMs < (nextDueItem.dueMs ?? Infinity))) {
+        nextDueItem = item
+      }
+    } else {
+      unscheduledCount += 1
+    }
+  }
+
+  return {
+    totalPending: allPending.length,
+    scheduledCount,
+    unscheduledCount,
+    byPriority,
+    byAuthor,
+    nextDueItem,
+  }
+}
+
+export function formatV11DigestPlainText(
+  digest: TodoReminderV11Digest,
+  escalation: TodoReminderV11EscalationReport,
+): string {
+  if (digest.totalPending === 0) {
+    return '【提醒摘要 v11】当前暂无待办事项'
+  }
+  const lines = [
+    `【提醒摘要 v11】共 ${digest.totalPending} 项待办（已排期 ${digest.scheduledCount} / 未排期 ${digest.unscheduledCount}）`,
+    `优先级分布：高 ${digest.byPriority.high} · 中 ${digest.byPriority.medium} · 普通 ${digest.byPriority.normal}`,
+    `预警分级：${escalation.summaryText}`,
+  ]
+  if (digest.nextDueItem) {
+    lines.push(`下一到期：${digest.nextDueItem.content}（${digest.nextDueItem.dueAt}）`)
+  }
+  return lines.join('\n')
+}
