@@ -184,6 +184,45 @@ test('hot-path sampling/updates reuse all resources, avoid constructors and boun
   resources.dispose()
 })
 
+test('rain and snow keep the 768-byte upload budget and frozen-time pause/resume semantics', () => {
+  const weather = createRoomWeather()
+  const attribute = weather.precipitation.geometry.getAttribute('position')
+  assert.equal(attribute.array.byteLength, 768)
+  for (const month of [1, 3]) {
+    const sample = sampleRoomWeather(at(12, 0, 0, 0, month))
+    updateRoomWeather(weather, sample, 9, true)
+    let version = attribute.version
+    for (let frame = 1; frame <= 180; frame++) {
+      const elapsed = 9 + frame / 60
+      assert.equal(updateRoomWeather(weather, sample, elapsed, true), true)
+      assert.equal(attribute.version, ++version, 'exactly one existing buffer upload per animated call')
+      assert.equal(updateRoomWeather(weather, sample, elapsed, true), false)
+      assert.equal(attribute.version, version, 'duplicate frozen-time call does not upload')
+    }
+    const paused = pose(weather), cloud = weather.clouds.position.clone()
+    for (let i = 0; i < 10; i++) {
+      assert.equal(updateRoomWeather(weather, sample, 12, true), false)
+      assert.deepEqual(pose(weather), paused)
+      assert.ok(weather.clouds.position.equals(cloud))
+    }
+    assert.equal(attribute.version, version)
+    updateRoomWeather(weather, sample, 12 + 1 / 60, true)
+    assert.notDeepEqual(pose(weather), paused)
+    assert.equal(attribute.version, version + 1)
+    // Switching wind bends the same fall clock, even after a long scene lifetime.
+    updateRoomWeather(weather, sample, 1_000_000, true)
+    const before = pose(weather)
+    sample.cycle.wind = 0
+    updateRoomWeather(weather, sample, 1_000_000, true)
+    const after = pose(weather)
+    for (let j = 0; j < 64; j += month === 1 ? 4 : 2) {
+      assert.ok(Math.abs((before[j * 3 + 1] + before[(j + 1) * 3 + 1]) / 2
+        - (after[j * 3 + 1] + after[(j + 1) * 3 + 1]) / 2) < 1e-7)
+    }
+  }
+  dispose(weather)
+})
+
 test('legacy month-only samples remain supported and mutated cycle outputs are fully reset without shared state', () => {
   const weather = createRoomWeather()
   const legacy = { season: 'spring', kind: 'rain', label: ROOM_WEATHER_LABEL }

@@ -10,7 +10,7 @@ import {
   decorationPlanToggleId,
   decorationThemeLabel,
 } from '@/nest/decoration-planner'
-import { FURNITURE_LAYOUTS, isFurnitureLayoutId, type FurnitureLayoutId } from '@/nest/furniture-editor'
+import { FURNITURE_LAYOUTS, isFurnitureLayoutId, sampleFurnitureLayout, type FurnitureLayoutId } from '@/nest/furniture-editor'
 import type { RoomFestival } from '@/nest/room-festivals'
 import type { RoomGrowthDecorationId, RoomGrowthState } from '@/nest/room-growth'
 
@@ -45,7 +45,7 @@ const layoutButtons = computed(() => layoutCatalog.value.map(({ id, label, curre
   const { description } = FURNITURE_LAYOUTS.find(layout => layout.id === id)!
   const marker = current ? '（当前）' : previewLayout.value === id ? '（预演中）' : ''
   const impact = current ? '' : changedCount ? ` · 采用后移动 ${changedCount} 件墙饰` : ' · 墙饰位置不变'
-  return { id, label: label + marker, description: description + impact }
+  return { id, label: label + marker, description: description + impact, placements: sampleFurnitureLayout(id) }
 }))
 const alternateLayouts = computed(() => layoutCatalog.value.filter(option => !option.current))
 const eligibleLayoutCount = computed(() => alternateLayouts.value.filter(option => option.commitId !== null).length)
@@ -172,13 +172,24 @@ function guardKeyboard(event: KeyboardEvent): void {
 
     <div class="layouts" role="group" aria-label="预演墙饰布局" :aria-describedby="`${id}-hint`">
       <button v-for="option in layoutButtons" :key="option.id" type="button"
-        :data-decoration-plan-preview="option.id" :disabled="disabled"
+        :data-decoration-plan-preview="option.id" :data-layout-choice="option.id" :disabled="disabled"
         :aria-pressed="previewLayout === option.id" :aria-label="`${option.label}：${option.description}`"
         @click="selectPreview($event, option.id)">
-        <span>{{ option.label }}</span>
-        <small>{{ option.description }}</small>
+        <span class="layout-choice-copy"><strong>{{ option.label }}</strong><small>{{ option.description }}</small></span>
+        <svg class="layout-miniature" viewBox="0 0 150 50" aria-hidden="true" focusable="false">
+          <path class="layout-wall" d="M12 43V9h126v34" />
+          <path class="layout-rail" d="M17 38h116" />
+          <g v-for="item in option.placements" :key="item.id" class="layout-ornament"
+            :class="[`ornament-${item.id}`, { 'is-stored': !plan.items.find(current => current.id === item.id)?.selected }]"
+            :transform="`translate(${18 + ((item.position[2] + 2.1) / 2.6) * 112} ${43 - ((item.position[1] - 2.1) / .7) * 28})`">
+            <circle r="5.5" /><path v-if="item.id === 'wall-sprig'" d="M0-3v6m-3-2 3-2 3 2" />
+            <path v-else-if="item.id === 'keepsake-shelf'" d="M-4 2h8M-3 1l1-3h4l1 3" />
+            <path v-else d="M0-3v5m-3-3h6" />
+          </g>
+        </svg>
       </button>
     </div>
+    <p class="layout-legend">左墙位置示意：亮色为已摆放墙饰；淡色仅示意收起或未解锁的位置，不代表已摆放。采用不移动地面家具。</p>
     <p class="preview" aria-live="polite" aria-atomic="true">
       {{ preview ? `当前：${plan.layout.label}；预演：${preview.layout.label}。${comparison?.changedCount ? `${comparison.changedCount} 件已摆放墙饰将移动。` : '已摆放墙饰的位置不变。'}` : `当前布局：${plan.layout.label}。选择一个布局查看位置对比。` }}
     </p>
@@ -245,8 +256,19 @@ h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .theme, .preview { color: #fff; }
 .layouts { display: grid; gap: 5px; margin-top: 10px; }
 .layouts button, .apply, .decorations button { display: flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; color: #fff; background: transparent; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
-.layouts button { width: 100%; justify-content: space-between; }
-.layouts small { color: #d5d9e0; }
+.layouts button { position: relative; width: 100%; justify-content: space-between; gap: 10px; overflow: hidden; border-color: #ffffff20; background: linear-gradient(115deg, #ffffff0b, #ffffff03 65%, #ffffff09); }
+.layouts button[aria-pressed='true'] { border-color: #d6c6a5a8; background: linear-gradient(115deg, #d6c6a526, #ffffff08); box-shadow: inset 0 0 0 1px #d6c6a51c, 0 0 18px #d6c6a512; }
+.layout-legend { margin: 6px 0 0; color: #e4e7ec; font-size: 11px; }
+.layout-choice-copy { display: grid; gap: 2px; min-width: 120px; text-align: left; }
+.layout-choice-copy strong { font-weight: 650; }
+.layouts small { color: #e4e7ec; }
+.layout-miniature { width: min(36%, 150px); min-width: 94px; height: 44px; overflow: visible; }
+.layout-wall, .layout-rail { fill: none; stroke: #ffffff55; stroke-width: 1.2; }
+.layout-rail { stroke: #ffffff86; stroke-width: 2; }
+.layout-ornament circle { fill: #ffffff1c; stroke: #fff; stroke-width: 1.6; }
+.layout-ornament path { fill: none; stroke: #fff; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.layout-ornament.is-stored { opacity: .3; }
+@media (max-width: 420px) { .layout-miniature { width: 90px; min-width: 90px; } .layout-choice-copy { min-width: 0; } }
 button[aria-pressed='true'] { border-color: #ffffff40; background: #ffffff10; }
 button:hover:not(:disabled) { background: #ffffff12; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

@@ -502,6 +502,18 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(button.props['data-decoration-plan-preview'], option.id)
       assert.equal(nodeText(button), `${label} ${description}`)
       assert.equal(button.props['aria-label'], `${label}：${description}`)
+      const miniature = descendants(button).find(child => child.type === 'svg')
+      assert.equal(miniature.props['aria-hidden'], 'true')
+      assert.equal(miniature.props.viewBox, '0 0 150 50')
+      const ornaments = descendants(miniature).filter(child => child.type === 'g')
+      assert.equal(ornaments.length, 3)
+      editor.sampleFurnitureLayout(option.id).forEach((pose, poseIndex) => {
+        const ornament = ornaments[poseIndex]
+        assert.equal(ornament.props.transform, `translate(${18 + ((pose.position[2] + 2.1) / 2.6) * 112} ${43 - ((pose.position[1] - 2.1) / .7) * 28})`)
+        assert.ok(ornament.props.class.includes(`ornament-${pose.id}`))
+        assert.equal(ornament.props.class.includes('is-stored'), !items.find(item => item.id === pose.id).selected)
+        assert.equal(ornament.props.onClick, undefined, 'miniature cannot apply coordinates or unlock decorations')
+      })
     })
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
@@ -866,6 +878,9 @@ test('template and model stay static, visit-local and resource-free', () => {
   assert.match(source, /不购买、不上传、不新增保存/)
   assert.match(source, /关闭或离开后预演清空/)
   assert.match(source, /aria-pressed/)
+  assert.match(source, /layout-miniature/)
+  assert.match(source, /sampleFurnitureLayout\(id\)/)
+  assert.match(descriptor.styles[0].content, /\.layout-ornament/)
   assert.match(source, /选择布局仅建立预演，采用仍需另一次可信点击确认/)
   assert.match(source, /@compositionstart\.stop/)
   assert.match(source, /watch\(\(\) => \[props\.state, props\.selectedLayout, props\.theme, props\.disabled, props\.visible\], clearPreview\)/)

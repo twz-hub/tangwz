@@ -15,6 +15,10 @@ const atMonth = (month) => new Date(2026, month - 1, 15, 12)
 const sample = (month) => sampleRoomWeather(atMonth(month))
 const positions = (weather) => [...weather.precipitation.geometry.getAttribute('position').array]
 const pose = (weather) => ({ positions: positions(weather), cloudX: weather.clouds.position.x })
+const center = (array, vertex) => [
+  (array[vertex * 3] + array[(vertex + 1) * 3]) / 2,
+  (array[vertex * 3 + 1] + array[(vertex + 1) * 3 + 1]) / 2,
+]
 const dispose = (...groups) => {
   const resources = new TrackedResources()
   groups.forEach((group) => resources.track(group))
@@ -125,6 +129,136 @@ test('reduced/low motion resets rain and snow to a stable pose and repeated upda
     }
     dispose(weather.group)
   }
+})
+
+test('rain uses independent slanted streaks with a coherent gust and continuous fall paths', () => {
+  const weather = createRoomWeather()
+  const attribute = weather.precipitation.geometry.getAttribute('position')
+  const rainSample = sample(3)
+  const strokeAngles = (time) => {
+    updateRoomWeather(weather, rainSample, time, true)
+    return Array.from({ length: 32 }, (_, i) => {
+      const j = i * 2
+      const dx = attribute.getX(j + 1) - attribute.getX(j)
+      const dy = attribute.getY(j + 1) - attribute.getY(j)
+      assert.ok(dy <= 0, 'rain falls downward')
+      if (Math.abs(dy) < 0.003) return NaN // smoothly hidden at a pane edge
+      assert.ok(Math.abs(dx / dy) > 0.08, 'visible rain streak is slanted')
+      return dx / dy
+    }).filter(Number.isFinite)
+  }
+  const first = strokeAngles(12), gust = strokeAngles(13), repeat = strokeAngles(12)
+  assert.deepEqual(repeat, first, 'absolute gust returns to the identical pose')
+  assert.notDeepEqual(gust, first)
+  assert.ok(first.length > 20, 'most drops remain visible through the pane')
+  assert.ok(Math.max(...first) - Math.min(...first) < 0.025, 'drops share one coherent gust slope')
+  for (let i = 0; i < 32; i++) {
+    const j = i * 2
+    const midpoint = [(attribute.getX(j) + attribute.getX(j + 1)) / 2, (attribute.getY(j) + attribute.getY(j + 1)) / 2]
+    assert.ok(Math.abs(midpoint[0]) < 0.435 && Math.abs(midpoint[1]) < 0.53)
+  }
+  const before = positions(weather)
+  const dt = 0.0001
+  updateRoomWeather(weather, rainSample, 12 + dt, true)
+  const after = positions(weather)
+  for (let i = 0; i < 32; i++) {
+    const j = i * 2, a = center(before, j), b = center(after, j)
+    const dy = b[1] - a[1]
+    if (Math.abs(before[j * 3 + 1] - before[(j + 1) * 3 + 1]) < 0.003) continue
+    assert.ok(dy < 0 && Math.abs(dy) < 0.001, 'visible drop falls without a frame jump')
+    const tangent = (before[(j + 1) * 3] - before[j * 3]) / (before[(j + 1) * 3 + 1] - before[j * 3 + 1])
+    assert.ok(Math.abs((b[0] - a[0]) / dy - tangent) < 0.003, 'rain stroke follows the path tangent')
+  }
+  assert.equal(attribute.count, 64)
+  dispose(weather.group)
+})
+
+test('snowflakes fall in dispersed lanes, tumble out of phase and stay inside the pane', () => {
+  const weather = createRoomWeather(), snowSample = sample(1)
+  const attribute = weather.precipitation.geometry.getAttribute('position')
+  const frame = (time) => {
+    updateRoomWeather(weather, snowSample, time, true)
+    return Array.from(attribute.array)
+  }
+  const first = frame(7), later = frame(7.5), repeat = frame(7)
+  assert.deepEqual(repeat, first, 'snow uses an absolute pose')
+  assert.notDeepEqual(later, first)
+  const centers = []
+  for (let i = 0; i < 16; i++) {
+    const j = i * 4
+    const x = (attribute.getX(j) + attribute.getX(j + 1)) / 2
+    const y = (attribute.getY(j) + attribute.getY(j + 1)) / 2
+    centers.push([x, y])
+    assert.ok(Math.abs(x) < 0.485 && Math.abs(y) < 0.62)
+    assert.ok(Math.abs(attribute.getX(j + 1) - attribute.getX(j)) + Math.abs(attribute.getY(j + 1) - attribute.getY(j)) > 0.01)
+  }
+  assert.ok(new Set(centers.map(([x]) => Math.round(x * 100))).size > 10, 'flakes are not arranged in a diagonal row')
+  const drifts = [], falls = [], turns = []
+  for (let i = 0; i < 16; i++) {
+    const j = i * 4, a = center(first, j), b = center(later, j)
+    drifts.push(b[0] - a[0])
+    const fall = a[1] - b[1]
+    if (fall > 0) falls.push(fall)
+    const offset = j * 3
+    turns.push((later[offset + 4] - later[offset + 1]) * (first[offset + 3] - first[offset])
+      - (later[offset + 3] - later[offset]) * (first[offset + 4] - first[offset + 1]))
+  }
+  assert.ok(Math.max(...drifts) > 0.001 && Math.min(...drifts) < -0.001, 'flakes sway in different phases')
+  assert.ok(Math.max(...falls) - Math.min(...falls) > 0.02, 'foreground and background fall at different rates')
+  assert.ok(Math.max(...turns) > 0.00001 && Math.min(...turns) < -0.00001, 'flakes tumble in both directions')
+  dispose(weather.group)
+})
+
+test('rain and snow shrink at vertical wrap boundaries instead of teleporting a full stroke', () => {
+  const weather = createRoomWeather()
+  for (const [month, rate] of [[1, 0.052], [3, 0.48]]) {
+    const weatherSample = sample(month)
+    // Particle zero begins half way through its fall; its first wrap is at this time.
+    const wrap = 0.5 / rate
+    for (const time of [wrap - 0.0001, wrap, wrap + 0.0001]) {
+      updateRoomWeather(weather, weatherSample, time, true)
+      const a = positions(weather)
+      const length = Math.hypot(a[3] - a[0], a[4] - a[1])
+      assert.ok(length < 1e-6, 'stroke disappears on both sides of the wrap')
+    }
+    updateRoomWeather(weather, weatherSample, wrap + 0.25 / rate, true)
+    const a = positions(weather)
+    assert.ok(Math.hypot(a[3] - a[0], a[4] - a[1]) > 0.01, 'stroke returns smoothly away from the border')
+  }
+  dispose(weather.group)
+})
+
+test('manual autumn rain and snow take precedence over seasonal leaves and reset on switching', () => {
+  const weather = createRoomWeather(), autumn = sample(9)
+  const attribute = weather.precipitation.geometry.getAttribute('position')
+  autumn.kind = 'rain'
+  updateRoomWeather(weather, autumn, 3, true)
+  const rain = positions(weather)
+  assert.equal(weather.precipitation.visible, true)
+  for (let j = 0; j < 64; j += 2) {
+    assert.ok(attribute.getY(j) >= attribute.getY(j + 1), 'manual rain is not tumbling leaf veins')
+  }
+  autumn.kind = 'snow'
+  updateRoomWeather(weather, autumn, 3, true)
+  const snow = positions(weather)
+  assert.notDeepEqual(snow, rain)
+  const color = weather.precipitation.material.color.clone()
+  const opacity = weather.precipitation.material.opacity
+  updateRoomWeather(weather, { ...autumn, season: 'winter' }, 3, true)
+  assert.deepEqual(positions(weather), snow, 'manual autumn snow has the same flake geometry as winter')
+  assert.ok(weather.precipitation.material.color.equals(color))
+  assert.equal(weather.precipitation.material.opacity, opacity)
+  autumn.kind = 'cloud'
+  updateRoomWeather(weather, autumn, 3, true)
+  assert.notDeepEqual(positions(weather), snow)
+  updateRoomWeather(weather, autumn, 0, false)
+  const quiet = positions(weather)
+  updateRoomWeather(weather, autumn, 18, true)
+  assert.notDeepEqual(positions(weather), quiet)
+  updateRoomWeather(weather, autumn, 0, false)
+  assert.deepEqual(positions(weather), quiet)
+  assert.equal(attribute.count, 64)
+  dispose(weather.group)
 })
 
 test('absolute weather poses do not accumulate and switching season removes old precipitation', () => {
