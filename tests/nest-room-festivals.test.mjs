@@ -146,6 +146,33 @@ test('festival motifs are bounded, hidden by default, unlit, noninteractive and 
   resources.dispose()
 })
 
+test('spring blossom and winter snow crystal keep distinct measured silhouettes', () => {
+  const decor = createRoomFestivals()
+  const spring = decor.group.children.find(theme => theme.name.endsWith('spring'))
+  const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
+  const springSize = new THREE.Box3().setFromBufferAttribute(spring.children[0].geometry.getAttribute('position')).getSize(new THREE.Vector3())
+  const winterSize = new THREE.Box3().setFromBufferAttribute(winter.children[0].geometry.getAttribute('position')).getSize(new THREE.Vector3())
+  assert.ok(springSize.x > 0.34 && springSize.x < 0.37, `spring blossom width ${springSize.x}`)
+  assert.ok(springSize.y > 0.51 && springSize.y < 0.55, `spring sprig height ${springSize.y}`)
+  const projectedWidth = 0.42 * Math.sin(Math.PI / 3) + 0.022 * Math.cos(Math.PI / 3)
+  assert.ok(Math.abs(winterSize.x - projectedWidth) < 1e-6, `winter crystal width ${winterSize.x}`)
+  assert.ok(Math.abs(winterSize.y - 0.42) < 1e-6, `winter crystal height ${winterSize.y}`)
+  const springPositions = spring.children[0].geometry.getAttribute('position')
+  const points = Array.from({ length: springPositions.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(springPositions, i))
+  for (let index = 0; index < 6; index++) {
+    const angle = index * Math.PI / 3
+    const tip = new THREE.Vector3(-Math.sin(angle) * 0.2, 0.039 + Math.cos(angle) * 0.2, 0)
+    assert.ok(points.some(point => point.distanceTo(tip) < 1e-6), 'six petals reach outwards from the raised center')
+  }
+  assert.ok(points.some(point => point.z > 0.045 && Math.hypot(point.x, point.y - 0.039) < 0.03))
+  assert.ok(points.some(point => point.x < -0.13 && point.y < -0.1), 'left leaf')
+  assert.ok(points.some(point => point.x > 0.1 && point.y < -0.18), 'lower right leaf')
+
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  resources.dispose()
+})
+
 test('winter branches are balanced across all six snowflake rays', () => {
   const decor = createRoomFestivals()
   const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
@@ -169,7 +196,7 @@ test('winter branches are balanced across all six snowflake rays', () => {
   }
   for (let ray = 0; ray < 6; ray++) {
     const angle = ray * Math.PI / 3
-    const expected = new THREE.Vector3(-Math.sin(angle) * 0.105, Math.cos(angle) * 0.105, 0.004)
+    const expected = new THREE.Vector3(-Math.sin(angle) * 0.13, Math.cos(angle) * 0.13, 0.004)
     assert.equal(centers.filter(center => center.distanceTo(expected) < 1e-6).length, 2, 'both branches meet the actual rotated arm')
   }
   const resources = new TrackedResources()

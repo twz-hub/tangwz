@@ -6,6 +6,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第六十二块 Nest（2026-12-14，工程验收通过，交付状态见外部 STATUS）
+- [x] 节日墙饰改为春季六瓣花枝、冬季六向分枝雪花；每主题仍为单次合批，默认隐藏，无灯光/贴图/拾取，保留现有主题选择、资源释放和边界。不增加渲染对象或资源。
+- [x] 成就墙已获得与待完成视图展示一致的六种白色徽章图案；待完成建议可按图鉴顺序或所需剩余条件数排序，同数保持图鉴顺序，建议、分类筛选与原本机 v1 条件相符。枚举 256 种状态及三分类测试。只读本机状态，不增加进度/奖励/网络/存储。
+- [x] 包体：继续用原 Pacifico OFL Latin WOFF2 并保留首屏预载，移除未使用 WOFF fallback。`45d671b` 精确隔离构建到最终 `site-dist` 的 manifest gzip 总量由 668,041 降为 641,267 B，减少 26,774 B；移除 WOFF 原始 27,100 B。初始 JS/CSS gzip 从 67,225/9,041 变为 67,220/9,032 B；这不是访客实际下载量统一少 26 KB，现代 WOFF2 浏览器此前本来也只取 WOFF2，旧环境回退系统 cursive。Nest 静态闭包 JS/CSS gzip 从 282,131/16,311 变为 282,436/16,302 B（JS +305、CSS -9）；计入闭包里的字体资产后 gzip 汇总为 357,861→331,046 B。CSS 的 @font-face 仍引用同一 WOFF2，实际加载取决于字体使用。
+- [x] 字体打包专项 1/1；三线最终聚焦 113/113。最终统一 `npm run check` 退出 0：Node 1139/1139，失败/取消/跳过/todo 均 0；Worker/Functions 与 Vue 类型、生产构建、资源和现有预算通过。资源扫描 50 个文件/92 项引用，缺失/孤儿 0。Vite 构建仅提示本机 `%VITE_API_BASE%` 未设置。
+- 最终预算报告时间 `2026-12-13T17:08:54.041Z` UTC；首包 gzip JS/CSS 67,220/9,032 B，Nest/Three 单包 52,390/159,441 B，Nest 路由 gzip JS/CSS 闭包约 331,046/16,302 B（同一字体 URL 在估算不同闭包中重复列入；全 manifest 去重总量下降 26,774 B）。运行时仍在原首包 90,000/16,000、Nest 60,000、Three 200,000 预算内。证据 `output/nest-sixtysecond-performance/`。
+- 首轮统一 `npm run check` 达到后台时限，Node 报 6 文件 cancelled（1080/1074 pass），未算通过；后续无并发单独 Node 全套 1139/1139 和最终统一 `npm run check` 均退出 0。首次节日新增断言错将 0.37473 宽度预期为 >0.42，失败日志保留，按实测修正后聚焦及最终全套通过。
+- Ego 不可用；真实节日场景、徽章窄屏视觉及浏览器/设备效果待视觉验收。未部署或操作生产。实际使用 2 个实现子代理。
+
 ### 第六十一块 Nest（2026-12-14，本地工程验收通过，交付核验见外部 STATUS）
 - [x] 动效视觉优化：在现有确定性绝对采样中为摸猫加入停留式蹭头和错相位爪/耳/尾跟随，眨眼采用快闭、短停、慢开。覆盖相位、边界速度、reduced-motion、落地和不累积约束。
 - [x] 包体瘦身：Vite 精确匹配 `three` 公共 barrel 到当前安装版本的 Three 源模块，让渲染器和 shader 导出可 tree-shake；addons 继续共享同一 Three 类图。基线 `7f91c34` 独立重建后，Nest 懒加载静态闭包 gzip JS/CSS 从 326,154/19,818 B 降为 282,128/16,311 B，合计减少 47,533 B；全 manifest gzip JS/CSS 合计反而增加 5,082 B（JS +5,065、CSS +17），没有声称全站资源合计减少。Nest 上限 375,000/20,000 B 未放宽。

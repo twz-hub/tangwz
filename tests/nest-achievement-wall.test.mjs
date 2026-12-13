@@ -202,6 +202,75 @@ test('wall renders earned-only empty state and lets a new visitor view all sugge
   }
 })
 
+test('pending and earned headings share the same six visible badge designs outside the disclosures', async t => {
+  const wall = mountWall()
+  t.after(() => wall.app.unmount())
+  function designs() {
+    return wall.findAll('li').map(card => {
+      const heading = wall.findAll('h3', card)[0]
+      const icons = wall.findAll('svg', card)
+      assert.equal(icons.length, 1)
+      const icon = icons[0]
+      assert.equal(icon.parent, heading.parent)
+      assert.equal(wall.findAll('svg', wall.findAll('details', card)[0]).length, 0)
+      assert.equal(icon.props['aria-hidden'], 'true')
+      assert.equal(icon.props.focusable, 'false')
+      assert.equal(icon.props.fill, 'currentColor')
+      assert.ok(Number(icon.props.width) >= 32 && icon.props.height === icon.props.width)
+      const path = wall.findAll('path', icon)[0].props.d
+      assert.ok(path)
+      return [wall.text(heading), path]
+    })
+  }
+  wall.click('待完成建议')
+  await vue.nextTick()
+  const pending = designs()
+  assert.equal(new Set(pending.map(([, path]) => path)).size, 6)
+  wall.state.value = all()
+  await vue.nextTick()
+  wall.click('已获得')
+  await vue.nextTick()
+  assert.deepEqual(designs(), pending)
+})
+
+test('goal order follows filters and next suggestion without changing earned order or writing progress', async t => {
+  const state = Object.freeze({ ...empty(), interactions: Object.freeze(['cat', 'tea']), memoryWon: true })
+  const wall = mountWall(state, false)
+  t.after(() => wall.app.unmount())
+  const titles = () => wall.findAll('h3').map(node => wall.text(node))
+  const click = async label => { wall.click(label); await vue.nextTick() }
+  const catalog = ['小窝探访者', '留住一帧', '小窝六景', '一趟满载而归']
+  const closest = ['留住一帧', '一趟满载而归', '小窝探访者', '小窝六景']
+  await click('待完成建议')
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], true)
+  assert.deepEqual(titles(), catalog)
+  const explorer = wall.findAll('details')[0]
+  await click('剩余条件少的优先')
+  assert.deepEqual(titles(), closest)
+  assert.equal(wall.findAll('details')[2], explorer, 'sorting keeps the original disclosure with its badge')
+  assert.equal(categoryButton(wall, '剩余条件少的优先').props['aria-pressed'], true)
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], false)
+  await click('游戏与拍照')
+  assert.deepEqual(titles(), closest.slice(0, 2))
+  await click('已获得')
+  assert.deepEqual(titles(), ['初次摸摸', '记忆搭档'])
+  assert.match(wall.text(), /下一步建议：留住一帧/)
+  await click('待完成建议')
+  assert.deepEqual(titles(), closest)
+  await click('图鉴顺序')
+  assert.deepEqual(titles(), catalog)
+  assert.equal(wall.state.value, state)
+  await click('剩余条件少的优先')
+  wall.state.value = { ...state, interactions: ['cat', 'tea', 'art', 'unknown', 'tea'] }
+  await vue.nextTick()
+  assert.deepEqual(titles(), ['小窝探访者', '留住一帧', '一趟满载而归', '小窝六景'])
+  wall.state.value = empty()
+  await vue.nextTick()
+  await click('待完成建议')
+  assert.equal(categoryButton(wall, '图鉴顺序').props['aria-pressed'], true)
+  assert.deepEqual(forbiddenCalls, [])
+})
+
 test('pending-goal disclosures show read-only completion for each relevant v1 condition', async () => {
   const state = [interact('cat'), interact('tea'), { type: 'game-won', game: 'memory' }].reduce(apply, empty())
   const before = structuredClone(state)
@@ -934,7 +1003,9 @@ test('both filter groups describe the current read-only view across categories a
           wall.click(category)
           await vue.nextTick()
           const groups = wall.findAll('div').filter(node => node.props.role === 'group')
-          assert.equal(groups.length, 2)
+          const canSort = view === '待完成建议' && wall.findAll('li').length > 1
+          assert.equal(groups.length, canSort ? 3 : 2)
+          assert.equal(groups.some(group => group.props['aria-label'] === '建议排序'), canSort)
           const boundary = wall.findAll('p').find(node => node.props['data-achievement-view-boundary'] !== undefined)
           assert.ok(boundary.props.id)
           assert.equal(wall.findAll('p').filter(node => node.props.id === boundary.props.id).length, 1)

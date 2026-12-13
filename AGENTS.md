@@ -22,6 +22,10 @@
 
 猫的确定性绝对采样在摸猫时加入停留蹭头和错相位肢体跟随，眨眼改为快闭、短停、慢开；无新增状态或持续运动。互动选择器按访客偏好筛选安静/玩耍并循环给出本地建议，建议不发请求、不记进度。Vite 精确 alias `three` 到 `three/src/Three.js`，addons 仍由同版本共享类图；几何回归验证实例归属。基线重建下 Nest 静态闭包 gzip JS/CSS 减少 47,533 B，现有预算未放宽；全 manifest 总量不是下降。回归 69/69、完整检查 Node 1134/1134 通过。真实浏览器动效、GPU 与实体设备待验，见 `TODO.md` 和 `output/nest-sixtyfirst-performance/`。
 
+## 第六十二块 Nest（2026-12-14）
+
+节日场景春季主题用六瓣花枝、冬季用六向分枝雪花；保持每主题单合批、无贴图/灯/拾取、默认隐藏和已有资源释放。成就建议可按所需剩余条件排序，同数保持图鉴序，六种徽章图案在已获与建议视图保持一致且可见。Pacifico 保留 OFL WOFF2 和首屏预载，移除未使用的 WOFF fallback；精确 `45d671b` 基线和当前 manifest gzip 总量 668,041→641,267 B（减 26,774 B），其中 WOFF 原始资源 27,100 B。首包 JS/CSS gzip 约少 14 B，而非访客普遍实际少 26 KB；现代支持 WOFF2 浏览器原先也只加载 WOFF2。旧环境回退系统 cursive。最终 `npm run check` 1139/1139 通过；首次全量轮取消 6 个文件并超时，单独重跑与随后最终统一轮均成功。见 `TODO.md` 和 `output/nest-sixtysecond-performance/`。
+
 ## 第六十块 Nest（2026-12-13）
 
 互动选择按钮通过 `aria-describedby` 引用本卡的目录介绍。节日目录对照列表依次引用展开行为和类别计数说明。成就建议的尚需条件引用徽章标题和 `remainingSummary`，探索可选物件数与仍需完成的种数分开。聚焦 110/110、完整检查 1127/1127 通过。折叠目录内说明的实际读屏效果待验，见 `TODO.md` 和 `output/nest-sixtieth-performance/`。
@@ -182,7 +186,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - 网络请求统一走 `src/utils.ts` 的 `fetchJson`（带超时），第三方接口失败必须静默降级（天气失败显示"天气查询失败"，一言失败回退固定标语）。
 - 布局是双栏（`App.vue` 的 grid）：左列 HeroCard + DevicePanel，右列 TimePanel + SiteList。**两列拉伸到同高、四边严格对齐（顶/底边坐标一致），列内 flex + space-between，高度差全部落进中缝（"中间可空，四边对齐"）**；卡片本身保持内容自然大小，不在卡内拉伸。正常桌面高度无滚动条，窄屏（<1024px）回退单列自然滚动，极简模式收成居中单列。新增卡片时把新卡放进高度较短的那一列，维持两列平衡。
 - 图标体系：全站一律**白色单色 SVG 图标**（品牌类用 simple-icons、通用类用 Material Design path），每个组件有自己的 iconMap 注册表（SocialLinks / SiteList / DevicePanel），配置里的 icon 字段只是 key——**别用 emoji 当图标**。
-- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（main.ts 引入 latin.css，仅打包实际使用的 Latin 子集）——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性。保留站名下方 SVG 签名飘线，改站名长度时注意宽度。
+- 站名用手写连笔字体 **Pacifico**，经 `@fontsource/pacifico` npm 包自托管（`style.css` 显式声明 Latin WOFF2，保留原始 OFL 字节及 `swap`；不再引入同时携带 WOFF fallback 的 `latin.css`）。`index.html` 显式预载同一 WOFF2。WOFF2-only 不支持的旧浏览器使用系统 cursive 回退；移除 WOFF 是产物瘦身，不意味着支持 WOFF2 的浏览器原先会下载 WOFF。——**不走 Google Fonts CDN**（国内不通），换字体也走 fontsource 自托管路线。script 字体 letter-spacing 必须为 0（连笔），倾斜用独立 `rotate` 属性。保留站名下方 SVG 签名飘线，改站名长度时注意宽度。
 - 入场动画体系（style.css 的 `.enter` / `.enter-blur` + `--d` 变量控制错峰）：rise-in 用于卡片/容器（不带 blur，避免和 backdrop-filter 叠加出渲染问题），rise-in-blur 用于文字（模糊消散）。**有 hover transform 的元素（磁贴、社交钮）必须动画包裹层（.cell），不能动画本体**，否则 fill-mode 会锁死 hover 位移；多动画元素（站名）要在一条 animation 声明里合并。时序：视频 0.1s 淡入 → 头像 0.15 → 站名 0.28 → 标语 0.34 → 社交 0.54 → 两卡 0.62 → 磁贴 0.72 起每 0.06s 一个 → 页脚 0.85 → 极简按钮 0.95。
 - **SiteList 是无外壳的独立磁贴**：仿壁纸引擎样式——磨砂白玻璃方块、白色单色品牌图标在上、站名在下，`aspect-ratio: 1`；没有"网站列表"标题也没有卡片边框。别把它包回卡片、别用彩色字母块。
 - **表单行全站统一用 `.form-row`（style.css 全局基类）**：一行内排输入框/开关/按钮，子项自动等高对齐——`.field` 自动 flex:1、`.field.is-compact` 定宽（日期）、`.check-chip` 是勾选开关（隐藏原生框，`:class="{ on: model }"` 点亮品牌色圆点）、`.form-row.end` 右对齐。别再在组件里自写 row-form 之类的行布局。
@@ -236,7 +240,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - router 在 DOM/数据及过渡完成后恢复滚动，同路径 query 同步不能取消正在等待的位置恢复。文章 hash 在首次加载时优先于旧刷新位置，普通前后退优先 savedPosition；文章等待锚点前图片，标题 id 重复加数字后缀。
 - Lightbox 支持触屏横滑，纵滑不切图，滑动后的合成 click 不关闭；背景 #app 临时 inert，关闭还原焦点/滚动。图片失败可重试，旧图片回包不更新新图状态。
 - `v-reveal` 在 `src/directives/reveal.ts` 中共用 IO、双帧队列和单个兜底 timer，focus 与 reduced-motion 立即显现，卸载清理。公开懒加载页面仅按链接意图预取代码，省流/慢速网络跳过；后台和数据不预取。
-- `index.html` 预载自托管 Latin woff2，由 Vite 重写为构建资源 URL；替换字体时保持与 main.ts 的字体导入一致。
+- `index.html` 预载自托管 Latin WOFF2，由 Vite 重写为构建资源 URL；替换字体时保持与 `style.css` 的 `@font-face` 源一致。
 
 ## 2026-11-01 视觉精修
 

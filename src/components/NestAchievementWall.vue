@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { createVisitorAchievementState, visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
-import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
+import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots, type VisitorAchievementGoalOrder } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
@@ -20,7 +20,7 @@ const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.
   ...snapshot,
   description: badgeCatalog.find(badge => badge.id === snapshot.id)!.description,
 })))
-const goals = computed(() => visitorAchievementGoals(props.state))
+const goalOrder = ref<VisitorAchievementGoalOrder>('catalog')
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
 const categories = ['all', ...new Set(badgeCatalog.map(badge => badge.category))] as const
 const categoryFilters = computed(() => categories.map(category => {
@@ -31,11 +31,11 @@ const categoryFilters = computed(() => categories.map(category => {
   const ariaLabel = earnedView ? `${label}，已获得 ${count} 枚` : `${label}，待完成 ${count} 条建议`
   return { category, label, count, ariaLabel }
 }))
-const visibleGoals = computed(() => selectedCategory.value === 'all' ? goals.value : visitorAchievementGoals(props.state, selectedCategory.value))
+const visibleGoals = computed(() => visitorAchievementGoals(props.state, selectedCategory.value, goalOrder.value))
 const visibleCountLabel = computed(() => selectedView.value === 'earned'
   ? `当前显示 ${visibleEarnedBadges.value.length} 枚已获得徽章`
   : `当前显示 ${visibleGoals.value.length} 条待完成建议`)
-const noGoalsMessage = computed(() => !goals.value.length
+const noGoalsMessage = computed(() => !summaries.value.all.pending
   ? '当前没有待完成建议；本机徽章已全部获得。'
   : '当前分类没有待完成建议；该分类徽章已全部获得，其他分类仍有待完成建议。')
 const noEarnedMessage = computed(() => selectedCategory.value === 'all'
@@ -45,7 +45,10 @@ watch(
   () => snapshots.value.flatMap(snapshot => snapshot.conditions.map(condition => Number(condition.completed))).join(''),
   (current, previous) => {
     selectedCategory.value = 'all'
-    if (!current.includes('1') && previous !== current) selectedView.value = 'earned'
+    if (!current.includes('1') && previous !== current) {
+      selectedView.value = 'earned'
+      goalOrder.value = 'catalog'
+    }
   },
 )
 
@@ -104,6 +107,10 @@ onBeforeUnmount(() => {
         @click="selectedCategory = filter.category"
       >{{ filter.label }} <span class="filter-count" aria-hidden="true">{{ filter.count }}</span></button>
     </div>
+    <div v-if="selectedView === 'goals' && visibleGoals.length > 1" class="filters" role="group" aria-label="建议排序" :aria-describedby="`${id}-view-boundary`">
+      <button type="button" :aria-pressed="goalOrder === 'catalog'" @click="goalOrder = 'catalog'">图鉴顺序</button>
+      <button type="button" :aria-pressed="goalOrder === 'closest'" @click="goalOrder = 'closest'">剩余条件少的优先</button>
+    </div>
     <p :id="`${id}-view-boundary`" class="local-note" data-achievement-view-boundary>
       {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
     </p>
@@ -117,9 +124,11 @@ onBeforeUnmount(() => {
     <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noEarnedMessage }}</p>
     <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章" :aria-describedby="`${id}-visible-count`">
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
-          <h3 :id="`${id}-earned-${badge.id}`">{{ badge.title }}</h3>
+          <div class="badge-heading">
+            <svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
+            <h3 :id="`${id}-earned-${badge.id}`">{{ badge.title }}</h3>
+          </div>
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }} {{ badge.unlocked ? '徽章已获得' : badge.remainingSummary }}</span></summary>
             <p>{{ badge.description }}</p>
@@ -145,7 +154,10 @@ onBeforeUnmount(() => {
       <p v-if="!visibleGoals.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noGoalsMessage }}</p>
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
-          <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
+          <div class="badge-heading">
+            <svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path :d="icons[goal.id]" /></svg>
+            <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
+          </div>
           <details class="conditions">
             <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} <span :id="`${id}-goal-${goal.id}-remaining`">{{ goal.remainingSummary }}</span></span></summary>
             <p>{{ goal.guidance }}</p>
@@ -180,14 +192,16 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .filters .filter-count { color: #d3e0d8; font-size: 12px; font-variant-numeric: tabular-nums; }
 .badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
 .badge, .goal { min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
-.badge { display: flex; align-items: flex-start; gap: 12px; }
-.badge svg { flex: 0 0 28px; margin-top: 2px; color: #fff; }
-.badge-copy, .goal { min-width: 0; }
-h3 { margin: 0; font-size: 15px; font-weight: 550; }
+.badge-heading { display: flex; align-items: center; gap: 10px; }
+.badge-heading svg { flex: none; box-sizing: border-box; padding: 5px; color: #fff; border: 1px solid #ffffffad; border-radius: 50%; }
+.badge svg { background: #ffffff18; box-shadow: 0 0 0 2px #ffffff24; }
+.goal svg { border-style: dashed; }
+h3 { min-width: 0; margin: 0; font-size: 15px; font-weight: 550; }
 .badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
-.condition-summary { font-size: 13px; }
+.condition-summary { display: block; margin-top: 4px; font-size: 13px; color: #e0e8df; }
 .conditions { margin-top: 8px; }
-.conditions summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.conditions summary { min-height: 44px; cursor: pointer; }
+.conditions summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .conditions > p { margin: 4px 0; color: #e0e8df; font-size: 13px; }
 .conditions dl { display: grid; gap: 4px; margin: 6px 0 0; }
 .condition { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; border-bottom: 1px solid #ffffff20; }
