@@ -71,6 +71,19 @@ test('home discovery requests only three public summaries and labels authors ind
   } finally { page.unmount() }
 })
 
+test('recent cards skip unusable and duplicate slugs without pulling in a fourth result', async () => {
+  for (const invalid of [null, post(''), post('.'), post('..'), post('bad\ud800'), post(' a'), post('x'.repeat(201)), post('夜🌙')]) {
+    const page = mount()
+    try {
+      page.calls[0].resolve({ posts: [post('夜🌙'), invalid, post('third'), post('extra')] })
+      await flush()
+      assert.deepEqual(Array.from(page.state.recommendedPosts.value, item => item?.slug), ['夜🌙', 'third'])
+      assert.equal(page.state.latestStatus.value, 'ready')
+      assert.equal(page.calls.length, 1)
+    } finally { page.unmount() }
+  }
+})
+
 test('empty discovery and a failed request remain distinct and do not invent articles', async () => {
   const empty = mount()
   empty.calls[0].resolve({ posts: [], hasMore: false })

@@ -52,6 +52,18 @@ test('article metadata preserves supplementary Unicode while normalizing keyword
   assert.doesNotMatch(`${article.articleTitle}${article.description}${article.keywords.join('')}`, /[\ud800-\udfff]/u)
 })
 
+test('zero-width space cannot stand in for a public title or consume the sharing text limit', () => {
+  const empty = articleMetadata('/blog/blank', { title: '​ ​' })
+  assert.equal(empty.status, 503)
+  assert.equal(empty.noindex, true)
+  const meta = articleMetadata('/blog/visible', {
+    title: '​'.repeat(200) + '猫 🐈‍⬛', summary: 'first​second', tags: ['first second', 'first​second', '​'],
+  })
+  assert.equal(meta.articleTitle, '猫 🐈‍⬛')
+  assert.equal(meta.description, 'first second')
+  assert.deepEqual(meta.keywords, ['first second'])
+})
+
 test('keyword whitespace normalization precedes the text cap so equivalent labels retain the same suffix', () => {
   const keyword = 'prefix' + '　'.repeat(75) + 'tail 🐈'
   const meta = articleMetadata('/blog/keywords', { title: 'Keywords', tags: [keyword, 'prefix tail 🐈'] })

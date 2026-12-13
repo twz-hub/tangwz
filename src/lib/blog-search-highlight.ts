@@ -25,29 +25,29 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
   const last = prefix.charCodeAt(prefix.length - 1)
   const next = text.charCodeAt(prefix.length)
   if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) prefix = prefix.slice(0, -1)
-  // Normalization and case folding can change UTF-16 length and combine code
-  // points (e.g. Cafe + combining acute → Café). Map each grapheme's folded
-  // offsets back to its original source span so highlights never slice by a
-  // transformed-string offset.
-  const normalizedParts: { text: string; start: number; end: number }[] = []
   if (typeof Intl.Segmenter !== 'function') return plain()
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  for (const { segment, index } of segmenter.segment(prefix)) {
-    normalizedParts.push({ text: segment.normalize('NFKC'), start: index, end: index + segment.length })
-  }
-  const normalized = normalizedParts.map(part => part.text).join('')
+  const normalized = prefix.normalize('NFKC')
   const folded = normalized.toLowerCase()
+  if (!folded.includes(needle)) return plain()
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const starts: number[] = []
   const ends: number[] = []
-  for (const part of normalizedParts) {
-    // Whole-string lowercasing determines actual folded text; per-grapheme
-    // lengths map it back without repeated prefix work (e.g. contextual sigma
-    // changes a character but not the folded UTF-16 length).
-    const foldedLength = part.text.toLowerCase().length
+  let sourceStart = 0
+  let offset = 0
+  for (const { segment, index } of segmenter.segment(prefix)) {
+    // NFKC can join separate graphemes (ㄱ + ㅏ → 가). Keep the source span
+    // open until its normalized text agrees with the whole prefix.
+    const end = index + segment.length
+    const part = prefix.slice(sourceStart, end).normalize('NFKC')
+    if (!normalized.startsWith(part, offset)) continue
+    offset += part.length
+    // Contextual sigma can change the letter but preserves its folded length.
+    const foldedLength = part.toLowerCase().length
     for (let i = 0; i < foldedLength; i++) {
-      starts.push(part.start)
-      ends.push(part.end)
+      starts.push(sourceStart)
+      ends.push(end)
     }
+    sourceStart = end
   }
   if (starts.length !== folded.length) return plain()
   const parts: SearchTextPart[] = []

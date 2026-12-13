@@ -128,5 +128,5 @@ test('heading navigator is lazy, accessible, and delegates hash navigation to th
   assert.match(componentSource, /<nav[^>]+aria-label="文章标题导航"/)
   assert.match(componentSource, /:disabled="!previousHeading"/)
   assert.match(componentSource, /:disabled="!nextHeading"/)
-  assert.match(componentSource, /:aria-label="nextHeading \? `前往下一个标题：\$\{nextHeading\.title\}` : '没有下一个标题'"/)
+  assert.match(componentSource, /:aria-label="nextHeading \? `前往下一个标题：\$\{headingLabel\(nextHeading\)\}` : '没有下一个标题'"/)
 })
