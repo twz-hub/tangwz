@@ -147,10 +147,10 @@ onBeforeUnmount(() => {
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
           <details class="conditions">
-            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} {{ goal.remainingSummary }}</span></summary>
+            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} <span :id="`${id}-goal-${goal.id}-remaining`">{{ goal.remainingSummary }}</span></span></summary>
             <p>{{ goal.guidance }}</p>
             <p :id="`${id}-goal-${goal.id}-requirement`">{{ goal.requirement }}</p>
-            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-goal-${goal.id}`">
+            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-goal-${goal.id} ${id}-goal-${goal.id}-remaining`">
               <div v-for="condition in goal.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ goal.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>

@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
         <li v-for="card in catalog" :key="card.id" :data-cat-interaction-catalog-entry="card.id">
           <details class="request-guide" :data-cat-interaction-catalog-details="card.id">
             <summary :data-cat-interaction-catalog-summary="card.id">{{ card.label }} · {{ card.readinessLabel }} · 查看条件与回执说明</summary>
-            <p class="description">{{ card.description }}</p>
+            <p :id="`${id}-intro-${card.id}`" class="description">{{ card.description }}</p>
             <p class="readiness" :data-cat-interaction-catalog-readiness="card.id">{{ card.readiness }}</p>
             <p class="explanation">{{ card.requestExplanation }}</p>
             <p class="receipt-relation">{{ card.receiptRelation }}</p>
@@ -134,7 +134,8 @@ onBeforeUnmount(() => {
     </details>
     <ul class="cards" role="list" aria-label="选择猫咪互动" :aria-describedby="`${id}-note`">
       <li v-for="card in CAT_INTERACTION_CARDS" :key="card.id">
-        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id" @click="select($event, card.id)">
+        <button type="button" :data-cat-interaction-card="card.id" :disabled="disabled" :aria-pressed="selection === card.id"
+          :aria-describedby="`${id}-intro-${card.id}`" @click="select($event, card.id)">
           {{ card.label }}{{ selection === card.id ? '（已选）' : '' }}
         </button>
       </li>

@@ -668,7 +668,12 @@ function assertCatalogReadiness(c, state) {
     const summary = details.children.find(node => node.type === 'summary')
     const label = guide.canRequest ? '本面板允许请求 · 场景仍须复核' : '本面板暂不允许请求'
     assert.equal(summary.text, `${card.label} · ${label} · 查看条件与回执说明`)
-    assert.equal(details.children.find(node => node.props.class === 'description').text, card.description)
+    const intro = details.children.find(node => node.props.class === 'description')
+    const choice = c.choices().find(node => node.props['data-cat-interaction-card'] === action)
+    assert.equal(intro.text, card.description)
+    assert.ok(intro.props.id)
+    assert.equal(choice.props['aria-describedby'], intro.props.id)
+    assert.equal(c.all().filter(node => node.props.id === intro.props.id).length, 1)
     assert.equal(entry.children.some(node => node.type === 'p'), false, 'long descriptions stay inside details after state changes')
   }
   assert.deepEqual(c.sideEffectCalls, [])
