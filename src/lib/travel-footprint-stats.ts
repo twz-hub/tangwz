@@ -1488,3 +1488,130 @@ export function buildFootprintHighlightTimeline(
   }
   return mapped
 }
+
+export type TripDurationTierKey = 'weekend' | 'short' | 'medium' | 'long'
+
+export interface TripDurationTierBucket {
+  tier: TripDurationTierKey
+  label: string
+  count: number
+  percentage: number
+  totalDays: number
+}
+
+export interface TripDurationTiersSummary {
+  totalTrips: number
+  averageDays: number
+  dominantTier: TripDurationTierKey | null
+  tiers: TripDurationTierBucket[]
+}
+
+export function computeTripDurationTiers(
+  trips: readonly Trip[],
+  options?: TravelFootprintStatsOptions,
+): TripDurationTiersSummary {
+  const { filteredTrips } = filterByOptions(trips, [], options)
+  const buckets: Record<TripDurationTierKey, { label: string; count: number; totalDays: number }> = {
+    weekend: { label: '短途周末 (1-3天)', count: 0, totalDays: 0 },
+    short: { label: '小长假 (4-7天)', count: 0, totalDays: 0 },
+    medium: { label: '中长途 (8-14天)', count: 0, totalDays: 0 },
+    long: { label: '深度远行 (15天+)', count: 0, totalDays: 0 },
+  }
+
+  let totalDaysAll = 0
+  for (const trip of filteredTrips) {
+    const days = computeTripDurationDays(trip.start_date, trip.end_date)
+    totalDaysAll += days
+    const key: TripDurationTierKey =
+      days <= 3 ? 'weekend' : days <= 7 ? 'short' : days <= 14 ? 'medium' : 'long'
+    buckets[key].count += 1
+    buckets[key].totalDays += days
+  }
+
+  const totalTrips = filteredTrips.length
+  const order: TripDurationTierKey[] = ['weekend', 'short', 'medium', 'long']
+  const tiers: TripDurationTierBucket[] = order.map((tier) => ({
+    tier,
+    label: buckets[tier].label,
+    count: buckets[tier].count,
+    percentage: totalTrips > 0 ? Math.round((buckets[tier].count / totalTrips) * 100) : 0,
+    totalDays: buckets[tier].totalDays,
+  }))
+
+  let dominantTier: TripDurationTierKey | null = null
+  let maxCount = 0
+  for (const item of tiers) {
+    if (item.count > maxCount) {
+      maxCount = item.count
+      dominantTier = item.tier
+    }
+  }
+
+  return {
+    totalTrips,
+    averageDays: totalTrips > 0 ? Math.round((totalDaysAll / totalTrips) * 10) / 10 : 0,
+    dominantTier,
+    tiers,
+  }
+}
+
+export interface RegionClusterDensityEntry {
+  region: string
+  cityCount: number
+  totalEvents: number
+  eventsPerCity: number
+  topCity: string | null
+}
+
+export function buildCityClusterDensity(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): RegionClusterDensityEntry[] {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const regionMap = new Map<string, Map<string, number>>()
+
+  const record = (rawCity: string) => {
+    const city = rawCity.trim()
+    if (!city) return
+    const region = inferRegion(city)
+    let cityCounts = regionMap.get(region)
+    if (!cityCounts) {
+      cityCounts = new Map<string, number>()
+      regionMap.set(region, cityCounts)
+    }
+    cityCounts.set(city, (cityCounts.get(city) ?? 0) + 1)
+  }
+
+  for (const trip of filteredTrips) record(trip.destination)
+  for (const place of filteredPlaces) record(place.city)
+
+  const result: RegionClusterDensityEntry[] = []
+  for (const [region, cityCounts] of regionMap.entries()) {
+    let totalEvents = 0
+    let topCity: string | null = null
+    let topCount = 0
+    for (const [city, count] of cityCounts.entries()) {
+      totalEvents += count
+      if (count > topCount || (count === topCount && topCity && city.localeCompare(topCity, 'zh-CN') < 0)) {
+        topCount = count
+        topCity = city
+      }
+    }
+    const cityCount = cityCounts.size
+    result.push({
+      region,
+      cityCount,
+      totalEvents,
+      eventsPerCity: cityCount > 0 ? Math.round((totalEvents / cityCount) * 100) / 100 : 0,
+      topCity,
+    })
+  }
+
+  return result.sort(
+    (a, b) =>
+      b.eventsPerCity - a.eventsPerCity
+      || b.totalEvents - a.totalEvents
+      || a.region.localeCompare(b.region, 'zh-CN'),
+  )
+}

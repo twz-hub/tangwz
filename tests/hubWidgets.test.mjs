@@ -14,6 +14,9 @@ import {
   computeWidgetInteractionHeatmap,
   planWidgetRefreshSchedule,
   buildHubFocusStreakSummary,
+  filterVisibleHubWidgetsByContext,
+  packHubWidgetSlots,
+  formatHubCompactDigest,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -281,5 +284,69 @@ describe('hubWidgets', () => {
     assert.equal(summary.totalActiveDays, 5)
     assert.equal(summary.consistencyPct, 50)
     assert.deepEqual(summary.bestDay, { date: '2026-12-10', minutes: 75 })
+  })
+
+  it('filters visible hub widgets by viewport, compact mode, and day period', () => {
+    const widgets = [
+      { id: 'desktop-only', title: 'Desktop', minViewport: 'desktop', priority: 'high' },
+      { id: 'pomo', title: 'Pomo', priority: 'medium', preferredPeriods: ['morning'] },
+      { id: 'quote', title: 'Quote', priority: 'low', compactAllowed: false },
+      { id: 'pinned', title: 'Pinned', pinned: true, priority: 'low' },
+    ]
+
+    const mobile = filterVisibleHubWidgetsByContext(widgets, {
+      viewport: 'mobile',
+      dayPeriod: 'morning',
+      compactMode: true,
+    })
+    assert.deepEqual(
+      mobile.visible.map((w) => w.id),
+      ['pinned', 'pomo'],
+    )
+    assert.deepEqual(mobile.boostedIds, ['pomo'])
+    assert.deepEqual(mobile.hiddenIds, ['desktop-only', 'quote'])
+  })
+
+  it('packs widget slots into responsive rows and computes utilization', () => {
+    const plan = packHubWidgetSlots(
+      [
+        { id: 'w1', colSpan: 2 },
+        { id: 'w2', colSpan: 2 },
+        { id: 'w3', colSpan: 1 },
+      ],
+      3,
+    )
+    assert.equal(plan.totalRows, 2)
+    assert.equal(plan.rows[0].items.length, 1)
+    assert.equal(plan.rows[0].remainingCols, 1)
+    assert.equal(plan.rows[1].items.length, 2)
+    assert.equal(plan.rows[1].usedCols, 3)
+    assert.equal(plan.utilizationPct, 83)
+  })
+
+  it('formats compact hub digest string', () => {
+    const digest = formatHubCompactDigest({
+      daily: { date: '2026-12-13', mood: 'sunny', memo: '冲刺', focusSessions: 2, focusMinutes: 50 },
+      countdown: {
+        daysTogether: 365,
+        nextAnniversaryYears: 1,
+        nextAnniversaryDate: '2026-12-13',
+        daysUntilAnniversary: 0,
+        nextMilestoneDays: 500,
+        daysUntilMilestone: 135,
+        milestoneProgressPct: 50,
+      },
+      sync: {
+        status: 'both-fresh',
+        latestByAuthor: { tangwz: null, lixq: null },
+        gapMinutes: 5,
+        prompt: '',
+      },
+    })
+    assert.ok(digest.includes('2026-12-13'))
+    assert.ok(digest.includes('「冲刺」'))
+    assert.ok(digest.includes('专注2次/50m'))
+    assert.ok(digest.includes('相伴第365天'))
+    assert.ok(digest.includes('双人已同步'))
   })
 })

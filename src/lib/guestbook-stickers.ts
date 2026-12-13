@@ -1898,3 +1898,103 @@ export function rankStickerCombosForThread(
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
     .slice(0, limit)
 }
+
+export interface TrendingStickerScore {
+  token: string
+  key: string
+  icon: string
+  count: number
+  score: number
+  lastUsedAt: number
+}
+
+export function rankStickersByRecencyAndFrequency(
+  messages: ReadonlyArray<{ content?: string | null; createdAt?: number | string | null }>,
+  options: { nowMs?: number; halfLifeMs?: number; topN?: number } = {},
+): TrendingStickerScore[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const halfLifeMs = Math.max(60_000, options.halfLifeMs ?? 7 * 24 * 3_600_000)
+  const limit = Math.max(1, Math.floor(options.topN ?? 6))
+
+  const stats = new Map<string, { item: GuestbookStickerItem; count: number; score: number; lastUsedAt: number }>()
+
+  for (const msg of messages) {
+    if (!msg?.content) continue
+    let ts = nowMs
+    if (typeof msg.createdAt === 'number' && Number.isFinite(msg.createdAt)) {
+      ts = msg.createdAt
+    } else if (typeof msg.createdAt === 'string' && msg.createdAt.trim()) {
+      const parsed = Date.parse(msg.createdAt)
+      if (Number.isFinite(parsed)) ts = parsed
+    }
+
+    const ageMs = Math.max(0, nowMs - ts)
+    const weight = Math.pow(0.5, ageMs / halfLifeMs)
+
+    for (const part of parseGuestbookStickers(msg.content)) {
+      if (part.type !== 'sticker') continue
+      const existing = stats.get(part.sticker.token)
+      if (existing) {
+        existing.count += 1
+        existing.score += weight
+        if (ts > existing.lastUsedAt) existing.lastUsedAt = ts
+      } else {
+        stats.set(part.sticker.token, {
+          item: part.sticker,
+          count: 1,
+          score: weight,
+          lastUsedAt: ts,
+        })
+      }
+    }
+  }
+
+  return [...stats.values()]
+    .map((entry) => ({
+      token: entry.item.token,
+      key: entry.item.key,
+      icon: entry.item.icon,
+      count: entry.count,
+      score: Math.round(entry.score * 1000) / 1000,
+      lastUsedAt: entry.lastUsedAt,
+    }))
+    .sort((a, b) => b.score - a.score || b.count - a.count || b.lastUsedAt - a.lastUsedAt)
+    .slice(0, limit)
+}
+
+export interface StickerPackAvailability {
+  id: string
+  title: string
+  mood: StickerCategory
+  totalTokens: number
+  unlockedTokens: string[]
+  missingTokens: string[]
+  isReady: boolean
+  readinessPct: number
+}
+
+export function computeStickerPackAvailability(
+  unlockedTokens: readonly string[],
+): StickerPackAvailability[] {
+  const unlockedSet = new Set(unlockedTokens.map((t) => t.trim()).filter((t) => STICKER_MAP_V2.has(t)))
+
+  return GUESTBOOK_STICKER_COMBOS_V3.map((pack) => {
+    const unlocked: string[] = []
+    const missing: string[] = []
+    for (const token of pack.tokens) {
+      if (unlockedSet.has(token)) unlocked.push(token)
+      else missing.push(token)
+    }
+    const totalTokens = pack.tokens.length
+    return {
+      id: pack.id,
+      title: pack.title,
+      mood: pack.mood,
+      totalTokens,
+      unlockedTokens: unlocked,
+      missingTokens: missing,
+      isReady: missing.length === 0 && totalTokens > 0,
+      readinessPct: totalTokens > 0 ? Math.round((unlocked.length / totalTokens) * 100) : 0,
+    }
+  })
+}

@@ -16,6 +16,8 @@ import {
   buildStickerUsageTimeline,
   detectStickerEchoChamber,
   rankStickerCombosForThread,
+  rankStickersByRecencyAndFrequency,
+  computeStickerPackAvailability,
 } from '../src/lib/guestbook-stickers.ts'
 
 test('parseGuestbookStickers splits text and sticker tokens', () => {
@@ -251,4 +253,33 @@ test('rankStickerCombosForThread ranks recurring multi-sticker combos', () => {
   assert.deepEqual(combos[0].tokens, ['[抱抱]', '[比心]'])
   assert.equal(combos[0].count, 2)
   assert.equal(combos[1].count, 1)
+})
+
+test('rankStickersByRecencyAndFrequency weights recent stickers higher than stale ones', () => {
+  const now = 1_700_000_000_000
+  const halfLifeMs = 1_000_000
+  const ranked = rankStickersByRecencyAndFrequency(
+    [
+      { content: '[抱抱] [抱抱]', createdAt: now - 10 * halfLifeMs },
+      { content: '[比心]', createdAt: now - 1_000 },
+    ],
+    { nowMs: now, halfLifeMs, topN: 3 },
+  )
+  assert.equal(ranked.length, 2)
+  assert.equal(ranked[0].token, '[比心]')
+  assert.ok(ranked[0].score > ranked[1].score)
+})
+
+test('computeStickerPackAvailability reports unlocked, missing, and readiness percentage', () => {
+  const availability = computeStickerPackAvailability(['[抱抱]', '[比心]', '[贴贴]'])
+  assert.equal(availability.length, 4)
+  const warm = availability.find((p) => p.id === 'warm-trio')
+  assert.equal(warm?.isReady, true)
+  assert.equal(warm?.readinessPct, 100)
+  assert.deepEqual(warm?.missingTokens, [])
+
+  const celebrate = availability.find((p) => p.id === 'celebrate-cheers')
+  assert.equal(celebrate?.isReady, false)
+  assert.equal(celebrate?.readinessPct, 0)
+  assert.equal(celebrate?.missingTokens.length, 3)
 })

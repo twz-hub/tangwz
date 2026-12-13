@@ -7,7 +7,9 @@ import {
   computeYearbookCoverageMetrics,
   diversifyYearbookResults,
   filterYearbookByDateWindow,
+  filterYearbookByMultiFacet,
   filterYearbookByStructuredQuery,
+  groupSearchResultsByRelevanceTier,
   groupYearbookItemsByField,
   highlightYearbookSnippet,
   parseStructuredYearbookQuery,
@@ -298,4 +300,42 @@ test('computeYearbookCoverageMetrics computes metadata completeness and average 
   assert.equal(empty.totalItems, 0)
   assert.equal(empty.withDatePct, 0)
   assert.equal(empty.averageTagsPerItem, 0)
+})
+
+test('filterYearbookByMultiFacet filters by years, tags (any/all), authors, sources, and dateWindow', () => {
+  const byAllTags = filterYearbookByMultiFacet(sampleItems, {
+    years: ['2026'],
+    tags: ['旅行', '海边'],
+    tagMatchMode: 'all',
+    authors: ['tangwz'],
+  })
+  assert.deepEqual(byAllTags.map((i) => i.key), ['diary:1'])
+
+  const byAnyTag = filterYearbookByMultiFacet(sampleItems, {
+    tags: ['美食', '不存在'],
+    tagMatchMode: 'any',
+    sources: ['动态'],
+  })
+  assert.deepEqual(byAnyTag.map((i) => i.key), ['moment:2'])
+
+  const byWindow = filterYearbookByMultiFacet(sampleItems, {
+    dateWindow: { start: '2026-10-01', end: '2026-12-31' },
+  })
+  assert.deepEqual(byWindow.map((i) => i.key), ['moment:2'])
+})
+
+test('groupSearchResultsByRelevanceTier groups weighted results into high, medium, and low tiers', () => {
+  const weighted = [
+    { item: sampleItems[0], score: 12, matchedFields: ['title', 'tags'] },
+    { item: sampleItems[1], score: 5, matchedFields: ['tags'] },
+    { item: sampleItems[1], score: 1.5, matchedFields: ['content'] },
+  ]
+  const grouped = groupSearchResultsByRelevanceTier(weighted)
+  assert.equal(grouped.length, 3)
+  assert.equal(grouped[0].tier, 'high')
+  assert.equal(grouped[0].count, 1)
+  assert.equal(grouped[1].tier, 'medium')
+  assert.equal(grouped[1].count, 1)
+  assert.equal(grouped[2].tier, 'low')
+  assert.equal(grouped[2].count, 1)
 })

@@ -2194,5 +2194,200 @@ export function planCollabDailyStandup(
   }
 }
 
+export interface TodoDateConflict {
+  targetDate: string
+  assignee: TodoAssignee
+  todoIds: number[]
+  totalPoints: number
+  reason: string
+}
+
+export interface TodoDateConflictReport {
+  conflicts: TodoDateConflict[]
+  totalConflictDays: number
+  affectedTodoIds: number[]
+}
+
+export function detectTodoTargetDateConflicts(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    maxItemsPerDay?: number
+    maxPointsPerDay?: number
+  } = {},
+): TodoDateConflictReport {
+  const maxItems = Math.max(1, Math.floor(options.maxItemsPerDay ?? 2))
+  const maxPoints = Math.max(1, Math.floor(options.maxPointsPerDay ?? 8))
+  const buckets = new Map<string, { targetDate: string; assignee: TodoAssignee; todoIds: number[]; totalPoints: number }>()
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const targetDate = typeof meta?.targetDate === 'string' ? meta.targetDate.trim() : ''
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) continue
+
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const pts =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+    const key = `${targetDate}::${assignee}`
+    const existing = buckets.get(key)
+    if (existing) {
+      existing.todoIds.push(todo.id)
+      existing.totalPoints += pts
+    } else {
+      buckets.set(key, {
+        targetDate,
+        assignee,
+        todoIds: [todo.id],
+        totalPoints: pts,
+      })
+    }
+  }
+
+  const conflicts: TodoDateConflict[] = []
+  const affectedSet = new Set<number>()
+  const conflictDays = new Set<string>()
+
+  for (const bucket of buckets.values()) {
+    const overItems = bucket.todoIds.length > maxItems
+    const overPoints = bucket.totalPoints > maxPoints
+    if (!overItems && !overPoints) continue
+
+    const reasons: string[] = []
+    if (overItems) reasons.push(`同日待办 ${bucket.todoIds.length} 项（上限 ${maxItems}）`)
+    if (overPoints) reasons.push(`同日能量点 ${bucket.totalPoints} pt（上限 ${maxPoints}）`)
+
+    conflicts.push({
+      targetDate: bucket.targetDate,
+      assignee: bucket.assignee,
+      todoIds: [...bucket.todoIds].sort((a, b) => a - b),
+      totalPoints: bucket.totalPoints,
+      reason: reasons.join('，'),
+    })
+    conflictDays.add(bucket.targetDate)
+    for (const id of bucket.todoIds) affectedSet.add(id)
+  }
+
+  conflicts.sort((a, b) => a.targetDate.localeCompare(b.targetDate) || a.assignee.localeCompare(b.assignee))
+
+  return {
+    conflicts,
+    totalConflictDays: conflictDays.size,
+    affectedTodoIds: [...affectedSet].sort((a, b) => a - b),
+  }
+}
+
+export interface BatchHandoffTransitionResult {
+  collabMap: TodoCollabMap
+  updatedIds: number[]
+  skipped: Array<{ todoId: number; reason: string }>
+}
+
+export function batchTransitionTodoHandoff(
+  collabMap: TodoCollabMap,
+  todoIds: readonly number[],
+  targetHandoff: CollabHandoffState,
+  nowMs = Date.now(),
+): BatchHandoffTransitionResult {
+  if (!isCollabHandoffState(targetHandoff)) {
+    return {
+      collabMap: { ...collabMap },
+      updatedIds: [],
+      skipped: todoIds.map((todoId) => ({ todoId, reason: '无效的交接状态' })),
+    }
+  }
+
+  const next: TodoCollabMap = { ...collabMap }
+  const updatedIds: number[] = []
+  const skipped: Array<{ todoId: number; reason: string }> = []
+  const seen = new Set<number>()
+
+  for (const todoId of todoIds) {
+    if (typeof todoId !== 'number' || !Number.isFinite(todoId) || seen.has(todoId)) continue
+    seen.add(todoId)
+    const key = String(todoId)
+    const prev = next[key]
+    const currentHandoff: CollabHandoffState =
+      prev?.handoff && isCollabHandoffState(prev.handoff) ? prev.handoff : 'none'
+
+    if (currentHandoff === targetHandoff) {
+      skipped.push({ todoId, reason: '已处于目标交接状态' })
+      continue
+    }
+
+    const check = validateHandoffTransition(currentHandoff, targetHandoff)
+    if (!check.valid) {
+      skipped.push({ todoId, reason: check.reason || '不允许的状态流转' })
+      continue
+    }
+
+    next[key] = {
+      ...prev,
+      handoff: targetHandoff,
+      updatedAt: nowMs,
+    }
+    updatedIds.push(todoId)
+  }
+
+  return { collabMap: next, updatedIds, skipped }
+}
+
+export interface StaleTodoNudge {
+  todoId: number
+  assignee: TodoAssignee
+  idleDays: number
+  urgency: 'high' | 'medium'
+  reason: string
+}
+
+export function detectStaleTodoNudges(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    staleDays?: number
+  } = {},
+): StaleTodoNudge[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const staleDays = Math.max(1, Math.floor(options.staleDays ?? 5))
+  const dayMs = 24 * 60 * 60 * 1000
+  const nudges: StaleTodoNudge[] = []
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const meta = options.collabMap?.[String(todo.id)]
+    const assignee = getEffectiveAssignee(todo, options.assignees, options.collabMap)
+    const latestCheckin = Array.isArray(meta?.checkins)
+      ? meta.checkins.reduce((max, c) => Math.max(max, c.createdAt), 0)
+      : 0
+    const lastTouched = Math.max(meta?.updatedAt ?? 0, latestCheckin)
+    if (lastTouched <= 0) continue
+
+    const idleDays = Math.floor((nowMs - lastTouched) / dayMs)
+    if (idleDays < staleDays) continue
+
+    const isBlocked = meta?.blocker === 'blocked' || meta?.blocker === 'waiting-external'
+    const urgency: 'high' | 'medium' = isBlocked || idleDays >= staleDays * 2 ? 'high' : 'medium'
+    nudges.push({
+      todoId: todo.id,
+      assignee,
+      idleDays,
+      urgency,
+      reason: isBlocked
+        ? `已停滞 ${idleDays} 天且存在阻塞，建议优先疏通`
+        : `已 ${idleDays} 天未更新协作动态，可同步一次进度`,
+    })
+  }
+
+  return nudges.sort((a, b) => {
+    if (a.urgency !== b.urgency) return a.urgency === 'high' ? -1 : 1
+    return b.idleDays - a.idleDays || a.todoId - b.todoId
+  })
+}
+
 
 

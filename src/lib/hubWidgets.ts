@@ -1207,6 +1207,157 @@ export function buildHubFocusStreakSummary(
   }
 }
 
+export type HubViewportSize = 'mobile' | 'tablet' | 'desktop'
+
+export interface HubContextualWidget {
+  id: string
+  title: string
+  priority?: HubBadgePriority
+  pinned?: boolean
+  hidden?: boolean
+  minViewport?: HubViewportSize
+  preferredPeriods?: readonly HubDayPeriod[]
+  compactAllowed?: boolean
+}
+
+export interface HubContextualWidgetResult {
+  visible: HubContextualWidget[]
+  hiddenIds: string[]
+  boostedIds: string[]
+}
+
+const VIEWPORT_RANK: Record<HubViewportSize, number> = {
+  mobile: 0,
+  tablet: 1,
+  desktop: 2,
+}
+
+export function filterVisibleHubWidgetsByContext(
+  widgets: readonly HubContextualWidget[],
+  context: {
+    viewport: HubViewportSize
+    dayPeriod?: HubDayPeriod
+    compactMode?: boolean
+    maxWidgets?: number
+  },
+): HubContextualWidgetResult {
+  const currentRank = VIEWPORT_RANK[context.viewport] ?? 2
+  const hiddenIds: string[] = []
+  const boostedIds: string[] = []
+  const candidates: Array<{ widget: HubContextualWidget; score: number }> = []
+
+  for (const w of widgets) {
+    const minRank = w.minViewport ? VIEWPORT_RANK[w.minViewport] : 0
+    if (w.hidden || currentRank < minRank || (context.compactMode && w.compactAllowed === false)) {
+      hiddenIds.push(w.id)
+      continue
+    }
+
+    const basePriority = w.priority ?? 'medium'
+    let score = basePriority === 'high' ? 30 : basePriority === 'medium' ? 20 : 10
+    if (w.pinned) score += 100
+    if (context.dayPeriod && w.preferredPeriods?.includes(context.dayPeriod)) {
+      score += 15
+      boostedIds.push(w.id)
+    }
+    candidates.push({ widget: w, score })
+  }
+
+  candidates.sort((a, b) => b.score - a.score)
+  const limit =
+    typeof context.maxWidgets === 'number' && Number.isFinite(context.maxWidgets) && context.maxWidgets > 0
+      ? Math.floor(context.maxWidgets)
+      : candidates.length
+
+  const visible = candidates.slice(0, limit).map((c) => c.widget)
+  for (const overflow of candidates.slice(limit)) {
+    hiddenIds.push(overflow.widget.id)
+  }
+
+  return { visible, hiddenIds, boostedIds }
+}
+
+export interface HubSlotWidget {
+  id: string
+  colSpan?: number
+}
+
+export interface HubPackedSlotRow {
+  rowIndex: number
+  items: Array<{ id: string; colSpan: number; startCol: number }>
+  usedCols: number
+  remainingCols: number
+}
+
+export interface HubSlotPackingPlan {
+  maxColumns: number
+  rows: HubPackedSlotRow[]
+  totalRows: number
+  utilizationPct: number
+}
+
+export function packHubWidgetSlots(
+  widgets: readonly HubSlotWidget[],
+  maxColumns = 3,
+): HubSlotPackingPlan {
+  const cols = Math.max(1, Math.min(6, Math.floor(maxColumns)))
+  const rows: HubPackedSlotRow[] = []
+  let currentItems: Array<{ id: string; colSpan: number; startCol: number }> = []
+  let usedCols = 0
+
+  const flushRow = () => {
+    if (currentItems.length === 0) return
+    rows.push({
+      rowIndex: rows.length,
+      items: currentItems,
+      usedCols,
+      remainingCols: cols - usedCols,
+    })
+    currentItems = []
+    usedCols = 0
+  }
+
+  for (const w of widgets) {
+    const span = Math.max(1, Math.min(cols, Math.round(w.colSpan ?? 1)))
+    if (usedCols + span > cols) {
+      flushRow()
+    }
+    currentItems.push({ id: w.id, colSpan: span, startCol: usedCols })
+    usedCols += span
+  }
+  flushRow()
+
+  const totalCapacity = rows.length * cols
+  const totalUsed = rows.reduce((sum, r) => sum + r.usedCols, 0)
+  const utilizationPct = totalCapacity > 0 ? Math.round((totalUsed / totalCapacity) * 100) : 0
+
+  return {
+    maxColumns: cols,
+    rows,
+    totalRows: rows.length,
+    utilizationPct,
+  }
+}
+
+export function formatHubCompactDigest(params: {
+  daily: HubDailyState
+  countdown: HubCountdownSummary
+  sync: HubCoupleSyncSummary
+}): string {
+  const { daily, countdown, sync } = params
+  const moodOpt = HUB_MOOD_OPTIONS.find((m) => m.key === daily.mood) ?? HUB_MOOD_OPTIONS[1]!
+  const syncLabel =
+    sync.status === 'both-fresh'
+      ? '双人已同步'
+      : sync.status === 'one-sided'
+        ? '单方待回应'
+        : sync.status === 'stale'
+          ? '双人同步待更新'
+          : '暂无胶囊'
+  const memoPart = daily.memo ? `「${daily.memo}」` : '无便签'
+  return `${daily.date} · ${moodOpt.icon}${moodOpt.label}(${memoPart}) · 专注${daily.focusSessions}次/${daily.focusMinutes}m · 相伴第${countdown.daysTogether}天 · ${syncLabel}`
+}
+
 
 
 

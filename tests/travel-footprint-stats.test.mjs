@@ -5,6 +5,7 @@ import {
   analyzeCityRevisits,
   analyzeRegionalDistribution,
   analyzeSeasonalTravelRhythm,
+  buildCityClusterDensity,
   buildCityTransitionSummary,
   buildFootprintHighlightTimeline,
   buildMonthlyFootprintGrid,
@@ -13,6 +14,7 @@ import {
   computeFootprintDensityByQuarter,
   computeTravelVelocityAndStreak,
   computeTripDurationDays,
+  computeTripDurationTiers,
   evaluateFootprintBadgeProgress,
   formatFootprintReportText,
   inferSeason,
@@ -358,4 +360,33 @@ test('buildFootprintHighlightTimeline orders events chronologically and respects
     [{ ...samplePlaces[0], visited_on: '' }],
   )
   assert.deepEqual(invalid, [])
+})
+
+test('computeTripDurationTiers categorizes trips into duration tiers and computes averages', () => {
+  const tiers = computeTripDurationTiers(sampleTrips)
+  assert.equal(tiers.totalTrips, 3)
+  assert.equal(tiers.averageDays, 3.3)
+  assert.equal(tiers.dominantTier, 'weekend')
+  assert.equal(tiers.tiers.find((t) => t.tier === 'weekend')?.count, 2)
+  assert.equal(tiers.tiers.find((t) => t.tier === 'short')?.count, 1)
+
+  const empty = computeTripDurationTiers([])
+  assert.equal(empty.totalTrips, 0)
+  assert.equal(empty.dominantTier, null)
+  assert.equal(empty.averageDays, 0)
+})
+
+test('buildCityClusterDensity computes events-per-city density and top city per region', () => {
+  const density = buildCityClusterDensity(sampleTrips, samplePlaces)
+  assert.equal(density.length, 2)
+  assert.equal(density[0].region, '华东')
+  assert.equal(density[0].cityCount, 2)
+  assert.equal(density[0].totalEvents, 4)
+  assert.equal(density[0].eventsPerCity, 2)
+  assert.equal(density[0].topCity, '青岛')
+
+  assert.equal(density[1].region, '西南')
+  assert.equal(density[1].topCity, '成都')
+
+  assert.deepEqual(buildCityClusterDensity([], []), [])
 })

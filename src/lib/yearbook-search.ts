@@ -883,3 +883,94 @@ export function computeYearbookCoverageMetrics(
     averageTagsPerItem: Number((totalTags / totalItems).toFixed(2)),
   }
 }
+
+export interface YearbookMultiFacetFilter {
+  years?: readonly string[]
+  tags?: readonly string[]
+  tagMatchMode?: 'any' | 'all'
+  authors?: readonly string[]
+  sources?: readonly string[]
+  dateWindow?: YearbookDateWindow
+}
+
+export function filterYearbookByMultiFacet<T extends YearbookSearchable>(
+  items: readonly T[],
+  facets: YearbookMultiFacetFilter,
+): T[] {
+  const yearSet = new Set((facets.years || []).map((y) => y.trim()).filter(Boolean))
+  const tagList = (facets.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean)
+  const tagMode = facets.tagMatchMode ?? 'all'
+  const authorSet = new Set((facets.authors || []).map((a) => a.trim().toLowerCase()).filter(Boolean))
+  const sourceSet = new Set((facets.sources || []).map((s) => s.trim().toLowerCase()).filter(Boolean))
+
+  let candidates = facets.dateWindow
+    ? filterYearbookByDateWindow(items, facets.dateWindow)
+    : [...items]
+
+  if (
+    yearSet.size === 0
+    && tagList.length === 0
+    && authorSet.size === 0
+    && sourceSet.size === 0
+  ) {
+    return candidates
+  }
+
+  return candidates.filter((item) => {
+    if (yearSet.size > 0) {
+      const y = /^(\d{4})/.exec((item.date || '').trim())?.[1] ?? ''
+      if (!yearSet.has(y)) return false
+    }
+    if (authorSet.size > 0) {
+      const author = (item.author || '').trim().toLowerCase()
+      if (!authorSet.has(author)) return false
+    }
+    if (sourceSet.size > 0) {
+      const source = (item.sourceLabel || '').trim().toLowerCase()
+      if (!sourceSet.has(source)) return false
+    }
+    if (tagList.length > 0) {
+      const itemTags = new Set((item.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean))
+      if (tagMode === 'any') {
+        if (!tagList.some((t) => itemTags.has(t))) return false
+      } else {
+        if (!tagList.every((t) => itemTags.has(t))) return false
+      }
+    }
+    return true
+  })
+}
+
+export type YearbookRelevanceTier = 'high' | 'medium' | 'low'
+
+export interface YearbookRelevanceTierGroup<T extends YearbookSearchable = YearbookSearchable> {
+  tier: YearbookRelevanceTier
+  count: number
+  items: YearbookWeightedSearchResult<T>[]
+}
+
+export function groupSearchResultsByRelevanceTier<T extends YearbookSearchable>(
+  results: readonly YearbookWeightedSearchResult<T>[],
+  thresholds: { highMin?: number; mediumMin?: number } = {},
+): YearbookRelevanceTierGroup<T>[] {
+  const highMin = thresholds.highMin ?? 8
+  const mediumMin = thresholds.mediumMin ?? 4
+
+  const groups: Record<YearbookRelevanceTier, YearbookWeightedSearchResult<T>[]> = {
+    high: [],
+    medium: [],
+    low: [],
+  }
+
+  for (const res of results) {
+    if (res.score >= highMin) groups.high.push(res)
+    else if (res.score >= mediumMin) groups.medium.push(res)
+    else groups.low.push(res)
+  }
+
+  return (['high', 'medium', 'low'] as const).map((tier) => ({
+    tier,
+    count: groups[tier].length,
+    items: groups[tier],
+  }))
+}

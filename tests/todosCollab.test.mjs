@@ -15,6 +15,9 @@ import {
   buildHandoffBottleneckReport,
   computePartnerResponseLatency,
   planCollabDailyStandup,
+  detectTodoTargetDateConflicts,
+  batchTransitionTodoHandoff,
+  detectStaleTodoNudges,
 } from '../src/lib/todosCollab.ts'
 
 test('checkAssigneeCapacity detects over-capacity partner by count or effort points', () => {
@@ -383,4 +386,73 @@ test('planCollabDailyStandup prioritizes overdue/blocked items and builds unbloc
   assert.equal(plan.unblockQueue[0].todoId, 1)
   assert.equal(plan.focusItemsByPartner.tangwz[0].todoId, 1)
   assert.ok(plan.standupHeadline.includes('3 项待办'))
+})
+
+test('detectTodoTargetDateConflicts flags same-day item and effort point overloads', () => {
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Task 1', done: false },
+    { id: 2, author: 'tangwz', content: 'Task 2', done: false },
+    { id: 3, author: 'tangwz', content: 'Task 3', done: false },
+    { id: 4, author: 'lixq', content: 'Heavy task', done: false },
+    { id: 5, author: 'tangwz', content: 'Done task', done: false },
+  ]
+  todos[4].done = true
+  const collabMap = {
+    '1': { targetDate: '2026-12-15', effortPoints: 3 },
+    '2': { targetDate: '2026-12-15', effortPoints: 2 },
+    '3': { targetDate: '2026-12-15', effortPoints: 2 },
+    '4': { targetDate: '2026-12-16', effortPoints: 10 },
+    '5': { targetDate: '2026-12-15', effortPoints: 8 },
+  }
+
+  const report = detectTodoTargetDateConflicts(todos, {
+    collabMap,
+    maxItemsPerDay: 2,
+    maxPointsPerDay: 8,
+  })
+  assert.equal(report.totalConflictDays, 2)
+  assert.deepEqual(report.affectedTodoIds, [1, 2, 3, 4])
+  assert.equal(report.conflicts[0].targetDate, '2026-12-15')
+  assert.equal(report.conflicts[0].assignee, 'tangwz')
+  assert.equal(report.conflicts[1].targetDate, '2026-12-16')
+  assert.equal(report.conflicts[1].totalPoints, 10)
+})
+
+test('batchTransitionTodoHandoff validates transitions and skips invalid or unchanged items', () => {
+  const collabMap = {
+    '1': { handoff: 'none' },
+    '2': { handoff: 'needs-review' },
+    '3': { handoff: 'waiting-partner' },
+  }
+
+  const res = batchTransitionTodoHandoff(collabMap, [1, 2, 3, 1], 'waiting-partner', 9999)
+  assert.deepEqual(res.updatedIds, [1])
+  assert.equal(res.collabMap['1'].handoff, 'waiting-partner')
+  assert.equal(res.collabMap['1'].updatedAt, 9999)
+  assert.equal(res.collabMap['2'].handoff, 'needs-review')
+  assert.equal(res.skipped.length, 2)
+})
+
+test('detectStaleTodoNudges ranks blocked and long-idle tasks by urgency', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_700_000_000_000
+  const todos = [
+    { id: 1, author: 'tangwz', content: 'Fresh', done: false },
+    { id: 2, author: 'lixq', content: 'Medium stale', done: false },
+    { id: 3, author: 'tangwz', content: 'Blocked stale', done: false },
+    { id: 4, author: 'lixq', content: 'Done stale', done: true },
+  ]
+  const collabMap = {
+    '1': { updatedAt: now - 2 * day },
+    '2': { updatedAt: now - 6 * day },
+    '3': { blocker: 'blocked', updatedAt: now - 5 * day },
+    '4': { updatedAt: now - 20 * day },
+  }
+
+  const nudges = detectStaleTodoNudges(todos, { collabMap, nowMs: now, staleDays: 5 })
+  assert.equal(nudges.length, 2)
+  assert.equal(nudges[0].todoId, 3)
+  assert.equal(nudges[0].urgency, 'high')
+  assert.equal(nudges[1].todoId, 2)
+  assert.equal(nudges[1].urgency, 'medium')
 })
