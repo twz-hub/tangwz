@@ -11,6 +11,7 @@ import {
   computeAuthorBalanceInsight,
   computeCalendarStreakSummary,
   computeHeatmapIntensity,
+  computeMonthCarryOverForecast,
   computeMonthPriorityBreakdown,
   computeMonthlyWorkloadBalance,
   computeOverdueClusterSummary,
@@ -138,6 +139,10 @@ const overdueClusterSummary = computed(() =>
 
 const monthlyWorkloadBalance = computed(() =>
   computeMonthlyWorkloadBalance(monthModel.value),
+)
+
+const monthCarryOverForecast = computed(() =>
+  computeMonthCarryOverForecast(monthModel.value, todayKey.value),
 )
 
 const nextFreeDateKey = computed(() => {
@@ -593,6 +598,15 @@ function priorityLabel(p: TodoPriority): string {
         月度节奏 <b>{{ monthlyWorkloadBalance.balanceHint }}</b>
         <template v-if="monthlyWorkloadBalance.heavyOrOverloadDays > 0">
           · 高负荷 <b>{{ monthlyWorkloadBalance.heavyOrOverloadDays }}</b> 天
+        </template>
+      </span>
+      <span
+        v-if="monthCarryOverForecast.overdueCarryOverCount > 0 || monthCarryOverForecast.activeCompletionStreakDays > 0"
+        class="cal-stat-chip glass-chip"
+      >
+        连续完成 <b>{{ monthCarryOverForecast.activeCompletionStreakDays }}</b> 天
+        <template v-if="monthCarryOverForecast.overdueCarryOverCount > 0">
+          · 待结转 <b>{{ monthCarryOverForecast.overdueCarryOverCount }}</b> 项
         </template>
       </span>
       <span

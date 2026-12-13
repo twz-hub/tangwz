@@ -1649,3 +1649,153 @@ export function applyBatchCaptionPrefix(
     }
   })
 }
+
+export interface TravelCityPassport {
+  city: string
+  visitCount: number
+  photoCount: number
+  favoritedCount: number
+  firstVisit: string
+  lastVisit: string
+  seasons: TravelSeasonKey[]
+  coverDataUrl: string
+  topTags: string[]
+}
+
+export function buildTravelCityPassports(
+  items: readonly TravelWallPhotoItem[],
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelCityPassport[] {
+  if (!items.length) return []
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+
+  const byCity = new Map<string, TravelWallPhotoItem[]>()
+  for (const item of items) {
+    const city = (item.city || '').trim() || '未知城市'
+    const list = byCity.get(city)
+    if (list) list.push(item)
+    else byCity.set(city, [item])
+  }
+
+  const passports: TravelCityPassport[] = []
+  for (const [city, list] of byCity.entries()) {
+    const sorted = [...list].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const placeIds = new Set(sorted.map((p) => p.placeId))
+    const dates = sorted.map((p) => p.visitedOn).filter(Boolean).sort()
+    const seasonsSet = new Set<TravelSeasonKey>()
+    const tagCount = new Map<string, { tag: string; count: number }>()
+    let favoritedCount = 0
+
+    for (const p of sorted) {
+      if (favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id)) {
+        favoritedCount += 1
+      }
+      seasonsSet.add(p.season ?? inferPhotoSeason(p.visitedOn))
+      for (const t of p.tags ?? []) {
+        const lower = t.toLowerCase()
+        const prev = tagCount.get(lower)
+        tagCount.set(lower, { tag: prev?.tag ?? t, count: (prev?.count ?? 0) + 1 })
+      }
+    }
+
+    const cover = sorted.find((p) => Boolean(p.caption.trim())) ?? sorted[0]!
+    const topTags = [...tagCount.values()]
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'))
+      .slice(0, 3)
+      .map((t) => t.tag)
+
+    passports.push({
+      city,
+      visitCount: placeIds.size,
+      photoCount: sorted.length,
+      favoritedCount,
+      firstVisit: dates[0] ?? '',
+      lastVisit: dates[dates.length - 1] ?? '',
+      seasons: [...seasonsSet],
+      coverDataUrl: cover.dataUrl,
+      topTags,
+    })
+  }
+
+  return passports.sort(
+    (a, b) =>
+      b.photoCount - a.photoCount ||
+      b.lastVisit.localeCompare(a.lastVisit) ||
+      a.city.localeCompare(b.city, 'zh-CN'),
+  )
+}
+
+export interface TravelMemoryFlashback {
+  yearsAgo: number
+  year: string
+  label: string
+  matchMode: 'exact-day' | 'same-month'
+  cities: string[]
+  photos: TravelWallPhotoItem[]
+}
+
+export function buildTravelMemoryFlashbacks(
+  items: readonly TravelWallPhotoItem[],
+  referenceDate: string = new Date().toISOString().slice(0, 10),
+): TravelMemoryFlashback[] {
+  if (!items.length) return []
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(referenceDate.trim())
+  if (!m) return []
+  const refYear = Number(m[1])
+  const refMonth = m[2]!
+  const refDay = m[3]!
+
+  const byYear = new Map<number, { exact: TravelWallPhotoItem[]; month: TravelWallPhotoItem[] }>()
+  for (const item of items) {
+    const pm = /^(\d{4})-(\d{2})-(\d{2})/.exec((item.visitedOn || '').trim())
+    if (!pm) continue
+    const pYear = Number(pm[1])
+    if (pYear >= refYear) continue
+    if (pm[2] !== refMonth) continue
+
+    const bucket = byYear.get(pYear) ?? { exact: [], month: [] }
+    if (pm[3] === refDay) bucket.exact.push(item)
+    bucket.month.push(item)
+    byYear.set(pYear, bucket)
+  }
+
+  const flashbacks: TravelMemoryFlashback[] = []
+  for (const [yearNum, bucket] of [...byYear.entries()].sort((a, b) => b[0] - a[0])) {
+    const yearsAgo = refYear - yearNum
+    const useExact = bucket.exact.length > 0
+    const photos = [...(useExact ? bucket.exact : bucket.month)].sort(
+      (a, b) => b.visitedOn.localeCompare(a.visitedOn) || a.photoIndex - b.photoIndex,
+    )
+    const cities = [...new Set(photos.map((p) => p.city).filter(Boolean))]
+    flashbacks.push({
+      yearsAgo,
+      year: String(yearNum),
+      label: useExact ? `${yearsAgo} 年前今日` : `${yearsAgo} 年前同月`,
+      matchMode: useExact ? 'exact-day' : 'same-month',
+      cities,
+      photos,
+    })
+  }
+
+  return flashbacks
+}
+
+export type TravelPhotoQuickPreset = 'all' | 'favorited' | 'uncaptioned' | 'captioned'
+
+export function filterTravelPhotosByQuickPreset(
+  items: readonly TravelWallPhotoItem[],
+  preset: TravelPhotoQuickPreset,
+  favoritedIds: ReadonlySet<string> | readonly string[] = [],
+): TravelWallPhotoItem[] {
+  if (preset === 'all') return [...items]
+  if (preset === 'uncaptioned') {
+    return items.filter((p) => !(p.caption || '').trim())
+  }
+  if (preset === 'captioned') {
+    return items.filter((p) => Boolean((p.caption || '').trim()))
+  }
+  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
+  return items.filter((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id))
+}

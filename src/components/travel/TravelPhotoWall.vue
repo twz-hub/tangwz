@@ -9,6 +9,8 @@ import {
   buildTravelPhotoCollections,
   buildTravelPhotoComparison,
   buildTravelAlbumHighlights,
+  buildTravelCityPassports,
+  buildTravelMemoryFlashbacks,
   buildTravelPhotoExportManifest,
   buildTravelPhotoShareBundle,
   buildTravelPhotoStoryChapters,
@@ -452,6 +454,12 @@ const albumHighlights = computed(() =>
 const captionAudit = computed(() =>
   auditTravelPhotoWallCaptions(filteredPhotos.value),
 )
+const cityPassports = computed(() =>
+  buildTravelCityPassports(filteredPhotos.value, favoritedSet.value),
+)
+const memoryFlashbacks = computed(() =>
+  buildTravelMemoryFlashbacks(allWallPhotos.value),
+)
 const v10Copied = ref(false)
 let v10CopyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -725,6 +733,12 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="captionAudit.total > 0">
           · 图注 {{ captionAudit.coveragePercent }}%
+        </template>
+        <template v-if="cityPassports.length > 0">
+          · 印章 {{ cityPassports.length }} 城
+        </template>
+        <template v-if="memoryFlashbacks.length > 0">
+          · 回忆 {{ memoryFlashbacks[0]!.label }} ({{ memoryFlashbacks[0]!.photos.length }})
         </template>
       </span>
       <button type="button" class="tpw-pill" @click="copyAlbumMarkdown">

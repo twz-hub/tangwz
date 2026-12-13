@@ -1145,3 +1145,80 @@ export function buildYearbookDuplexProductionPlan(
     summaryLine,
   }
 }
+
+export interface YearbookBindingAndTrimPlan {
+  editionTag: string
+  bindingStyle: YearbookBindingStyle
+  bindingLabel: string
+  recommendedMaxPages: number
+  volumeCount: number
+  needsSplitVolumes: boolean
+  trimBoxMm: { width: number; height: number }
+  bleedBoxMm: { width: number; height: number }
+  duplexFlipEdge: 'short-edge' | 'long-edge'
+  summaryLine: string
+}
+
+const PAPER_TRIM_MM: Record<YearbookPaperSize, { width: number; height: number }> = {
+  A4: { width: 210, height: 297 },
+  A5: { width: 148, height: 210 },
+  B5: { width: 176, height: 250 },
+  Letter: { width: 216, height: 279 },
+}
+
+const BINDING_MAX_PAGES: Record<YearbookBindingStyle, number> = {
+  'saddle-stitch': 64,
+  'perfect-bound': 240,
+  'loose-leaf': 160,
+}
+
+const V12_BINDING_LABELS: Record<YearbookBindingStyle, string> = {
+  'saddle-stitch': '骑马钉小册',
+  'perfect-bound': '胶装平脊书',
+  'loose-leaf': '活页打孔装',
+}
+
+export function buildYearbookBindingAndTrimPlan(
+  records: readonly YearbookRecord[],
+  rawConfig?: Partial<YearbookPrintConfig>,
+): YearbookBindingAndTrimPlan {
+  const cfg = normalizeYearbookPrintConfig(rawConfig)
+  const duplexPlan = buildYearbookDuplexProductionPlan(records, cfg)
+  const bindingStyle = cfg.bindingStyle ?? 'saddle-stitch'
+  const bindingLabel = V12_BINDING_LABELS[bindingStyle]
+  const recommendedMaxPages = BINDING_MAX_PAGES[bindingStyle]
+  const volumeCount = Math.max(1, Math.ceil(duplexPlan.paddedPages / recommendedMaxPages))
+  const needsSplitVolumes = duplexPlan.paddedPages > recommendedMaxPages
+
+  const baseTrim = PAPER_TRIM_MM[cfg.paperSize]
+  const trimBoxMm =
+    cfg.orientation === 'landscape'
+      ? { width: baseTrim.height, height: baseTrim.width }
+      : { width: baseTrim.width, height: baseTrim.height }
+
+  const bleedMm = cfg.includeBleedMarks ? 3 : 0
+  const bleedBoxMm = {
+    width: trimBoxMm.width + bleedMm * 2,
+    height: trimBoxMm.height + bleedMm * 2,
+  }
+
+  const duplexFlipEdge: 'short-edge' | 'long-edge' =
+    bindingStyle === 'saddle-stitch' ? 'short-edge' : 'long-edge'
+
+  const volumeHint = needsSplitVolumes ? `建议分 ${volumeCount} 册装订` : '单册即可装订'
+  const flipHint = duplexFlipEdge === 'short-edge' ? '短边翻转' : '长边翻转'
+  const summaryLine = `${bindingLabel} · 成品 ${trimBoxMm.width}×${trimBoxMm.height}mm · ${volumeHint} · ${flipHint}`
+
+  return {
+    editionTag: 'PRINT STUDIO V12 · 装帧裁切与分册装订建议',
+    bindingStyle,
+    bindingLabel,
+    recommendedMaxPages,
+    volumeCount,
+    needsSplitVolumes,
+    trimBoxMm,
+    bleedBoxMm,
+    duplexFlipEdge,
+    summaryLine,
+  }
+}

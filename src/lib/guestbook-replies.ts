@@ -1315,6 +1315,100 @@ export function buildParticipantReplyChainDigest(
   return `活跃回复：${ranked.map(([name, count]) => `${name}(${count})`).join(' · ')}`
 }
 
+// --- 留言楼中楼十二期 (Guestbook Nested v12) ---
+
+export interface ThreadMentionSummary {
+  nickname: string
+  mentionCount: number
+}
+
+/**
+ * 构建从主楼到目标回复的昵称面包屑（如 `楼主 → Alice → Bob`），超长时保留首尾并折叠中间节点。
+ */
+export function buildReplyChainBreadcrumb(
+  messages: readonly GuestbookMessage[],
+  targetId: number,
+  maxSteps = 4,
+): string {
+  if (maxSteps <= 0 || messages.length === 0) return ''
+  const byId = new Map<number, GuestbookMessage>()
+  for (const msg of messages) {
+    byId.set(msg.id, msg)
+  }
+  const target = byId.get(targetId)
+  if (!target) return ''
+
+  const chain: string[] = []
+  const visited = new Set<number>()
+  let current: GuestbookMessage | undefined = target
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    chain.push(normalizeNickname(current.nickname))
+    if (typeof current.parent_id !== 'number' || current.parent_id <= 0 || current.parent_id === current.id) {
+      break
+    }
+    current = byId.get(current.parent_id)
+  }
+  chain.reverse()
+
+  if (chain.length <= maxSteps) {
+    return chain.join(' → ')
+  }
+  if (maxSteps === 1) {
+    return chain[chain.length - 1]
+  }
+  const tailCount = maxSteps - 1
+  return [chain[0], '…', ...chain.slice(-tailCount)].join(' → ')
+}
+
+const MENTION_TOKEN_RE = /@([^\s@:：,，.。!！?？()（）[\]【】]{1,24})/g
+
+/**
+ * 统计当前展开列表中被 `@提及` 或直接回复的目标昵称频次，按次数降序返回前 N 位。
+ */
+export function summarizeThreadMentions(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxMentions = 5,
+): ThreadMentionSummary[] {
+  if (flattened.length === 0 || maxMentions <= 0) return []
+  const counts = new Map<string, number>()
+
+  for (const item of flattened) {
+    const seenInItem = new Set<string>()
+    if (item.replyToNickname) {
+      const target = normalizeNickname(item.replyToNickname)
+      seenInItem.add(target)
+    }
+    const content = item.message.content ?? ''
+    for (const match of content.matchAll(MENTION_TOKEN_RE)) {
+      const name = match[1]?.trim()
+      if (name) {
+        seenInItem.add(name)
+      }
+    }
+    for (const name of seenInItem) {
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, maxMentions)
+    .map(([nickname, mentionCount]) => ({ nickname, mentionCount }))
+}
+
+/**
+ * 格式化当前展开列表的被提及/回复热点摘要（如 `常被提及：@Alice(3) · @Bob(2)`）。
+ */
+export function formatThreadMentionSummary(
+  flattened: readonly FlattenedGuestbookReply[],
+  maxMentions = 3,
+): string {
+  const top = summarizeThreadMentions(flattened, maxMentions)
+  if (top.length === 0) return ''
+  return `常被提及：${top.map((item) => `@${item.nickname}(${item.mentionCount})`).join(' · ')}`
+}
+
 
 
 

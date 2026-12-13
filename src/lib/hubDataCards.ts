@@ -1052,6 +1052,76 @@ export function buildHubPinnedSummary(
   }
 }
 
+export interface HubCategoryBreakdownItem {
+  category: Exclude<HubCardCategory, 'all'>
+  label: string
+  count: number
+}
+
+export interface HubCategoryBreakdown {
+  visibleCount: number
+  totalCount: number
+  items: HubCategoryBreakdownItem[]
+  dominantCategory: Exclude<HubCardCategory, 'all'> | null
+  summaryLabel: string
+}
+
+const HUB_CATEGORY_LABELS: Record<Exclude<HubCardCategory, 'all'>, string> = {
+  love: '恋爱',
+  content: '内容',
+  system: '系统',
+}
+
+export function buildHubCategoryBreakdown(
+  visibleCards: HubDataMetricCard[],
+  totalCount = visibleCards.length,
+): HubCategoryBreakdown {
+  const counts: Record<Exclude<HubCardCategory, 'all'>, number> = {
+    love: 0,
+    content: 0,
+    system: 0,
+  }
+
+  for (const card of visibleCards) {
+    if (card.category && card.category in counts) {
+      counts[card.category] += 1
+    }
+  }
+
+  const order: Array<Exclude<HubCardCategory, 'all'>> = ['love', 'content', 'system']
+  const items: HubCategoryBreakdownItem[] = order.map((category) => ({
+    category,
+    label: HUB_CATEGORY_LABELS[category],
+    count: counts[category],
+  }))
+
+  let dominantCategory: Exclude<HubCardCategory, 'all'> | null = null
+  let maxCount = 0
+  for (const item of items) {
+    if (item.count > maxCount) {
+      maxCount = item.count
+      dominantCategory = item.category
+    }
+  }
+
+  const visibleCount = visibleCards.length
+  const nonZeroParts = items
+    .filter((item) => item.count > 0)
+    .map((item) => `${item.label} ${item.count}`)
+  const summaryLabel =
+    visibleCount === 0
+      ? `显示 0/${totalCount} 项`
+      : `显示 ${visibleCount}/${totalCount} 项 · ${nonZeroParts.join(' · ')}`
+
+  return {
+    visibleCount,
+    totalCount,
+    items,
+    dominantCategory,
+    summaryLabel,
+  }
+}
+
 
 
 

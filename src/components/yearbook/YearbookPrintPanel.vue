@@ -4,6 +4,7 @@ import type { YearbookRecord } from '@/lib/yearbook'
 import {
   auditYearbookPrintReadiness,
   buildPrintableYearbookHtml,
+  buildYearbookBindingAndTrimPlan,
   buildYearbookBleedCropConfig,
   buildYearbookBookletImposition,
   buildYearbookChapterSummaries,
@@ -123,6 +124,10 @@ const printJobManifest = computed(() =>
 
 const duplexProductionPlan = computed(() =>
   buildYearbookDuplexProductionPlan(props.records, config.value),
+)
+
+const bindingAndTrimPlan = computed(() =>
+  buildYearbookBindingAndTrimPlan(props.records, config.value),
 )
 
 function applyThemePreset(id: YearbookPrintThemePresetId): void {
@@ -552,6 +557,10 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <div class="ybp-v11-duplex" aria-label="双面装帧与印前估算">
         <span class="ybp-v11-badge">{{ duplexProductionPlan.editionTag }}</span>
         <span>{{ duplexProductionPlan.summaryLine }}</span>
+      </div>
+      <div class="ybp-v12-binding" aria-label="装帧裁切与分册装订建议">
+        <span class="ybp-v12-badge">{{ bindingAndTrimPlan.editionTag }}</span>
+        <span>{{ bindingAndTrimPlan.summaryLine }}</span>
       </div>
     </div>
 

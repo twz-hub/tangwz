@@ -13,6 +13,7 @@ import {
   buildCardComparisonDeltaMap,
   buildCardSparklinePoints,
   buildHubActionPrompts,
+  buildHubCategoryBreakdown,
   buildHubComparisonDigest,
   buildHubDataSummary,
   buildHubPinnedSummary,
@@ -191,6 +192,9 @@ const healthOverview = computed(() => evaluateHubCardHealth(report.value))
 const cardThresholds = computed(() => evaluateHubCardThresholds(report.value))
 const thresholdSummary = computed(() => countHubThresholdSummary(cardThresholds.value))
 const pinnedSummary = computed(() => buildHubPinnedSummary(report.value.cards, pinnedIds.value))
+const categoryBreakdown = computed(() =>
+  buildHubCategoryBreakdown(visibleCards.value, report.value.cards.length),
+)
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -342,6 +346,12 @@ async function copyPulseJson() {
           data-pinned-summary="true"
         >
           {{ pinnedSummary.summaryLabel }}
+        </span>
+        <span
+          class="hub-health-pill"
+          data-category-breakdown="true"
+        >
+          {{ categoryBreakdown.summaryLabel }}
         </span>
         <span
           class="hub-freshness-pill"

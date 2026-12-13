@@ -1267,6 +1267,151 @@ export function computeMonthlyWorkloadBalance(
   }
 }
 
+export interface CalendarQuickReschedulePlan {
+  fromDateKey: string
+  targetDateKey: string | null
+  movableCount: number
+  suggestedItemIds: number[]
+  suggestedDueAtById: Record<number, string>
+  reason: string
+}
+
+export interface CalendarMonthCarryOverForecast {
+  overdueCarryOverCount: number
+  upcomingPendingCount: number
+  activeCompletionStreakDays: number
+  projectedMonthCompletionPct: number
+  carryOverRisk: 'low' | 'medium' | 'high'
+}
+
+/**
+ * 十二期新增：为指定日期的待办生成一键顺延/改期建议，优先保留原时间并落到下一个空闲日。
+ */
+export function computeQuickReschedulePlan(
+  monthModel: CalendarMonthModel,
+  fromDateKey: string,
+  targetDateKey?: string | null,
+  options?: { onlyOverdue?: boolean; maxItems?: number },
+): CalendarQuickReschedulePlan {
+  const sourceCell = monthModel.cells.find((c) => c.dateKey === fromDateKey)
+  if (!sourceCell) {
+    return {
+      fromDateKey,
+      targetDateKey: null,
+      movableCount: 0,
+      suggestedItemIds: [],
+      suggestedDueAtById: {},
+      reason: '未找到指定日期',
+    }
+  }
+
+  const onlyOverdue = options?.onlyOverdue ?? false
+  const maxItems = Math.max(1, options?.maxItems ?? 5)
+  const candidates = sourceCell.items
+    .filter((item) => !item.done && (!onlyOverdue || item.isOverdue))
+    .slice(0, maxItems)
+
+  if (candidates.length === 0) {
+    return {
+      fromDateKey,
+      targetDateKey: null,
+      movableCount: 0,
+      suggestedItemIds: [],
+      suggestedDueAtById: {},
+      reason: '无待改期事项',
+    }
+  }
+
+  const resolvedTarget =
+    targetDateKey && targetDateKey !== fromDateKey
+      ? targetDateKey
+      : findNextFreeDay(monthModel, fromDateKey)
+
+  if (!resolvedTarget) {
+    return {
+      fromDateKey,
+      targetDateKey: null,
+      movableCount: 0,
+      suggestedItemIds: [],
+      suggestedDueAtById: {},
+      reason: '未找到合适空闲日',
+    }
+  }
+
+  const suggestedItemIds: number[] = []
+  const suggestedDueAtById: Record<number, string> = {}
+  for (const item of candidates) {
+    suggestedItemIds.push(item.id)
+    suggestedDueAtById[item.id] = computeRescheduledDueAt(
+      resolvedTarget,
+      item.timeLabel ?? '18:00',
+      0,
+    )
+  }
+
+  return {
+    fromDateKey,
+    targetDateKey: resolvedTarget,
+    movableCount: suggestedItemIds.length,
+    suggestedItemIds,
+    suggestedDueAtById,
+    reason: `建议顺延 ${suggestedItemIds.length} 项至 ${resolvedTarget.slice(5)}`,
+  }
+}
+
+/**
+ * 十二期新增：汇总当月逾期结转压力、连续完成天数与结转风险等级。
+ */
+export function computeMonthCarryOverForecast(
+  monthModel: CalendarMonthModel,
+  todayKey = '',
+): CalendarMonthCarryOverForecast {
+  let overdueCarryOverCount = 0
+  let upcomingPendingCount = 0
+  let currentStreak = 0
+  let activeCompletionStreakDays = 0
+
+  for (const cell of monthModel.cells) {
+    if (!cell.inCurrentMonth) continue
+    if (cell.doneCount > 0) {
+      currentStreak += 1
+      if (currentStreak > activeCompletionStreakDays) {
+        activeCompletionStreakDays = currentStreak
+      }
+    } else {
+      currentStreak = 0
+    }
+
+    for (const item of cell.items) {
+      if (item.done) continue
+      if (item.isOverdue) {
+        overdueCarryOverCount += 1
+      } else if (!todayKey || cell.dateKey >= todayKey) {
+        upcomingPendingCount += 1
+      }
+    }
+  }
+
+  const total = monthModel.summary.doneInMonth + monthModel.summary.pendingInMonth
+  const projectedMonthCompletionPct =
+    total > 0 ? Math.round((monthModel.summary.doneInMonth / total) * 100) : 0
+
+  const carryOverRisk: 'low' | 'medium' | 'high' =
+    overdueCarryOverCount >= 4
+      ? 'high'
+      : overdueCarryOverCount >= 1
+        ? 'medium'
+        : 'low'
+
+  return {
+    overdueCarryOverCount,
+    upcomingPendingCount,
+    activeCompletionStreakDays,
+    projectedMonthCompletionPct,
+    carryOverRisk,
+  }
+}
+
 
 
 
