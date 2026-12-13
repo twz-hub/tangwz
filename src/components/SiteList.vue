@@ -45,7 +45,8 @@ const iconMap: Record<string, string> = {
       >
         <span class="tile-icon-frame" aria-hidden="true">
           <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
-            <path :d="iconMap[site.icon] ?? ''" />
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
           </svg>
         </span>
         <span class="site-name">{{ site.name }}</span>
@@ -65,7 +66,8 @@ const iconMap: Record<string, string> = {
       >
         <span class="tile-icon-frame" aria-hidden="true">
           <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
-            <path :d="iconMap[site.icon] ?? ''" />
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
           </svg>
         </span>
         <span class="site-name">{{ site.name }}</span>
@@ -83,7 +85,8 @@ const iconMap: Record<string, string> = {
       >
         <span class="tile-icon-frame" aria-hidden="true">
           <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
-            <path :d="iconMap[site.icon] ?? ''" />
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
           </svg>
         </span>
         <span class="site-name">{{ site.name }}</span>

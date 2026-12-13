@@ -29,6 +29,9 @@ const pageUrl = ref('')
 const addressField = shallowRef<HTMLInputElement | null>(null)
 const opmlOpen = ref(false)
 const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
+const opmlToggle = shallowRef<HTMLButtonElement | null>(null)
+const opmlRegion = shallowRef<HTMLDivElement | null>(null)
+const opmlRetry = shallowRef<HTMLButtonElement | null>(null)
 const feed = computed(() => visible.value ? createBlogSubscription(pageUrl.value, format.value) : null)
 const opmlPreview = computed(() => {
   if (!visible.value || !opmlOpen.value || !feed.value) return ''
@@ -194,6 +197,13 @@ function selectAddress(event: Event): void {
 
 function toggleOpml(): void {
   if (!current(generation) || !feed.value) return
+  // A pointer activation need not focus the disclosure. Rescue focus only when
+  // collapsing would remove its owner, including the conditional retry below.
+  const focused = document.activeElement
+  if (opmlOpen.value && focused &&
+      (opmlRegion.value?.contains(focused) || focused === opmlRetry.value)) {
+    opmlToggle.value?.focus({ preventScroll: true })
+  }
   opmlOpen.value = !opmlOpen.value
 }
 
@@ -299,8 +309,8 @@ onBeforeUnmount(() => { disposed = true; reset() })
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
-      <button type="button" :aria-expanded="opmlOpen" :aria-controls="opmlOpen ? `${id}-opml-preview` : undefined" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
-      <div v-if="opmlOpen" :id="`${id}-opml-preview`" class="blog-subscription-panel__opml">
+      <button ref="opmlToggle" type="button" :aria-expanded="opmlOpen" :aria-controls="opmlOpen ? `${id}-opml-preview` : undefined" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
+      <div v-if="opmlOpen" :id="`${id}-opml-preview`" ref="opmlRegion" class="blog-subscription-panel__opml">
         <p :id="`${id}-opml-help`">此文本随上方所选格式更新。若下载被阻止，可全选后复制到纯文本编辑器，以 UTF-8 编码保存为 .opml 文件，再在阅读器中导入。复制或保存文本不代表订阅已添加。</p>
         <template v-if="opmlPreview">
           <button type="button" :disabled="copying || copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
@@ -318,7 +328,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p v-if="exportRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
       <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress($event, true)">重试复制地址</button>
-      <button v-if="canRetryOpmlCopy" type="button" :disabled="copying || copyingOpml" @click="copyOpml($event, true)">重试复制 OPML 文本</button>
+      <button v-if="canRetryOpmlCopy" ref="opmlRetry" type="button" :disabled="copying || copyingOpml" @click="copyOpml($event, true)">重试复制 OPML 文本</button>
       <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml($event, true)">重试导出 OPML</button>
     </div>
   </section>

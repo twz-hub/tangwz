@@ -41,6 +41,19 @@ test('zero-width spaces cannot create blank activity titles or hide placeholder 
   assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
 })
 
+test('word joiners cannot create invisible activity cards or phantom searchable excerpts', () => {
+  const items = buildHomeActivityWall([
+    post('blank', 1, { title: '⁠' }),
+    post('visible', 2, { title: 'First⁠Second', summary: '⁠' }),
+  ], [moment(1, 3, { content: '⁠' })])
+  assert.equal(items.some(item => item.key === 'post:blank'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'First Second')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '⁠' }).length, 0)
+})
+
 test('soft hyphens cannot create invisible activity titles or searchable phantom excerpts', () => {
   const items = buildHomeActivityWall([
     post('invisible', 1, { title: '­' }),

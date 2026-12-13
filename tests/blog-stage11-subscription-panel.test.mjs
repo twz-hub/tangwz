@@ -99,6 +99,7 @@ function mount(t, options = {}) {
     constructor(type, text = '') { this.type = type; this.text = text; this.parent = null; this.children = []; this.props = {}; this.value = '' }
     focus() { focused = this }
     select() { selections++ }
+    contains(node) { return node === this || this.children.some(child => child.contains(node)) }
   }
   function remove(node) {
     const siblings = node.parent?.children
@@ -515,6 +516,89 @@ test('the OPML disclosure only references a preview while it is mounted', async 
   assert.equal(h.all('div').some(node => node.props.id === target), false)
   assert.equal(h.calls.opml.length, 1)
 })
+
+test('collapsing OPML restores focus only from controls that the collapse removes', async t => {
+  panelClipboardBusy = false
+  for (const format of ['rss', 'atom']) {
+    for (const owner of ['text', 'copy', 'retry']) {
+      const options = { open: true }
+      const h = mount(t, options)
+      if (format === 'atom') await h.choose(format)
+      await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+      if (owner === 'retry') {
+        options.clipboard = { promise: Promise.reject(new Error('denied')) }
+        await h.fire(h.button('复制 OPML 文本'))
+      }
+      const target = owner === 'text' ? h.all('textarea')[0]
+        : h.button(owner === 'copy' ? '复制 OPML 文本' : '重试复制 OPML 文本')
+      target.focus()
+      const toggle = h.button('收起 OPML 文本')
+      const before = { copies: h.calls.copies.length, opml: h.calls.opml.length, selections: h.selections }
+      h.invoke(toggle)
+      assert.equal(h.focused, toggle, `${format}/${owner}: focus moves before removal`)
+      await h.settle()
+      assert.equal(h.all('textarea').length, 0)
+      assert.equal(h.all('button').includes(target), false)
+      assert.equal(h.all('button').includes(toggle), true)
+      assert.equal(toggle.props['aria-expanded'], false)
+      assert.equal(toggle.props['aria-controls'], undefined)
+      assert.equal(h.button('重试复制 OPML 文本'), undefined)
+      assert.equal(h.calls.copies.length, before.copies, 'collapse does not copy or retry')
+      assert.equal(h.calls.opml.length, before.opml, 'collapse does not generate OPML')
+      assert.equal(h.selections, before.selections, 'focus restoration does not select manual text')
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+      await h.fire(toggle)
+      assert.equal(h.focused, toggle, 'expanding remains focus-neutral')
+      assert.equal(h.all('textarea').length, 1)
+      if (owner === 'retry') assert.ok(h.button('重试复制 OPML 文本'), 'collapse preserves recovery state')
+    }
+  }
+})
+
+test('OPML collapse does not move focus from controls that remain mounted', async t => {
+  const h = mount(t, { open: true })
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const toggle = h.button('收起 OPML 文本')
+  const [address] = h.all('input')
+  await h.fire(address, 'onFocus')
+  await h.fire(toggle)
+  assert.equal(h.focused, address, 'pointer collapse preserves manual address selection')
+  assert.equal(h.selections, 1)
+  await h.fire(toggle)
+  toggle.focus()
+  await h.fire(toggle)
+  assert.equal(h.focused, toggle, 'keyboard activation retains disclosure focus')
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
+for (const failed of [false, true]) {
+  test(`OPML collapse rescues preview focus during a pending copy and its late ${failed ? 'failure' : 'success'} stays focus-neutral`, async t => {
+    panelClipboardBusy = false
+    const pending = deferred()
+    const h = mount(t, { open: true, clipboard: pending })
+    try {
+      await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+      h.invoke(h.button('复制 OPML 文本'))
+      await vue.nextTick()
+      await h.fire(h.all('textarea')[0], 'onFocus')
+      const toggle = h.button('收起 OPML 文本')
+      await h.fire(toggle)
+      assert.equal(h.focused, toggle)
+      const [address] = h.all('input')
+      await h.fire(address, 'onFocus')
+      failed ? pending.reject(new Error('denied')) : pending.resolve()
+      await h.settle()
+      assert.equal(h.focused, address, 'completion never steals the user’s newer focus')
+      assert.equal(h.all('textarea').length, 0)
+      assert.equal(h.calls.copies.length, 1)
+      assert.match(h.status(), failed ? /自动复制 OPML 未成功.*展开/ : /OPML 文本已复制/)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
 
 test('OPML text is generated only on explicit expansion, with labelled read-only manual selection', async t => {
   const h = mount(t, { open: true, realHelper: true })
