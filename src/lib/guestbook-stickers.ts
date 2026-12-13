@@ -1347,3 +1347,141 @@ export function checkAuthorStickerRateLimit(
     resetInMs,
   }
 }
+
+export interface StickerCoOccurrencePair {
+  pair: [string, string]
+  keys: [string, string]
+  count: number
+}
+
+export function analyzeStickerCoOccurrence(
+  messages: ReadonlyArray<{ content?: string | null }>,
+  options: { topN?: number; minCount?: number } = {},
+): StickerCoOccurrencePair[] {
+  const topN = Math.max(1, Math.floor(options.topN ?? 5))
+  const minCount = Math.max(1, Math.floor(options.minCount ?? 1))
+  const pairCounts = new Map<string, number>()
+
+  for (const msg of messages) {
+    const content = msg?.content
+    if (!content) continue
+    const uniqueTokens = Array.from(
+      new Set(
+        parseGuestbookStickers(content)
+          .filter((part): part is { type: 'sticker'; sticker: GuestbookStickerItem } => part.type === 'sticker')
+          .map((part) => part.sticker.token),
+      ),
+    ).sort()
+
+    for (let i = 0; i < uniqueTokens.length; i += 1) {
+      for (let j = i + 1; j < uniqueTokens.length; j += 1) {
+        const key = `${uniqueTokens[i]}|${uniqueTokens[j]}`
+        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1)
+      }
+    }
+  }
+
+  const results: StickerCoOccurrencePair[] = []
+  for (const [compoundKey, count] of pairCounts.entries()) {
+    if (count < minCount) continue
+    const [a, b] = compoundKey.split('|') as [string, string]
+    const stickerA = STICKER_MAP_V2.get(a)
+    const stickerB = STICKER_MAP_V2.get(b)
+    if (!stickerA || !stickerB) continue
+    results.push({
+      pair: [a, b],
+      keys: [stickerA.key, stickerB.key],
+      count,
+    })
+  }
+
+  results.sort((x, y) => {
+    if (y.count !== x.count) return y.count - x.count
+    if (x.pair[0] !== y.pair[0]) return x.pair[0].localeCompare(y.pair[0])
+    return x.pair[1].localeCompare(y.pair[1])
+  })
+
+  return results.slice(0, topN)
+}
+
+export interface StickerDiversityReport {
+  totalStickers: number
+  uniqueStickers: number
+  activeCategories: number
+  diversityScore: number
+  byCategory: Record<StickerCategory, number>
+}
+
+export function computeStickerDiversityScore(
+  messages: ReadonlyArray<{ content?: string | null }>,
+): StickerDiversityReport {
+  const byCategory: Record<StickerCategory, number> = {
+    warm: 0,
+    celebrate: 0,
+    daily: 0,
+    kaomoji: 0,
+  }
+  const uniqueTokens = new Set<string>()
+  let totalStickers = 0
+
+  for (const msg of messages) {
+    const content = msg?.content
+    if (!content) continue
+    for (const part of parseGuestbookStickers(content)) {
+      if (part.type === 'sticker') {
+        totalStickers += 1
+        uniqueTokens.add(part.sticker.token)
+        byCategory[part.sticker.category] += 1
+      }
+    }
+  }
+
+  const counts = Object.values(byCategory).filter((c) => c > 0)
+  const activeCategories = counts.length
+
+  let diversityScore = 0
+  if (totalStickers > 0 && activeCategories > 1) {
+    let entropy = 0
+    for (const count of counts) {
+      const p = count / totalStickers
+      entropy -= p * Math.log(p)
+    }
+    diversityScore = Math.min(100, Math.max(0, Math.round((entropy / Math.log(4)) * 100)))
+  }
+
+  return {
+    totalStickers,
+    uniqueStickers: uniqueTokens.size,
+    activeCategories,
+    diversityScore,
+    byCategory,
+  }
+}
+
+export function suggestReplyStickersForMessage(
+  messageContent: string,
+  options: { limit?: number; excludeUsed?: boolean } = {},
+): GuestbookStickerItem[] {
+  const limit = Math.max(1, Math.floor(options.limit ?? 3))
+  const excludeUsed = options.excludeUsed ?? true
+  const usedTokens = new Set(
+    parseGuestbookStickers(messageContent ?? '')
+      .filter((part): part is { type: 'sticker'; sticker: GuestbookStickerItem } => part.type === 'sticker')
+      .map((part) => part.sticker.token),
+  )
+
+  const candidates = recommendStickersForDraft(messageContent ?? '', limit + usedTokens.size + 4)
+  if (!excludeUsed || usedTokens.size === 0) {
+    return candidates.slice(0, limit)
+  }
+
+  const fresh = candidates.filter((item) => !usedTokens.has(item.token))
+  if (fresh.length >= limit) {
+    return fresh.slice(0, limit)
+  }
+
+  const fallback = GUESTBOOK_STICKERS_V2.filter(
+    (item) => !usedTokens.has(item.token) && !fresh.some((f) => f.token === item.token),
+  )
+  return [...fresh, ...fallback].slice(0, limit)
+}

@@ -759,3 +759,228 @@ export function analyzeCityRevisits(
     revisitRate,
   }
 }
+
+export interface RegionalFootprintEntry {
+  region: string
+  tripCount: number
+  placeCount: number
+  cityCount: number
+  photoCount: number
+  totalEvents: number
+  percentage: number
+}
+
+export interface RegionalDistributionSummary {
+  regions: RegionalFootprintEntry[]
+  topRegion: string | null
+  totalRegions: number
+}
+
+export function analyzeRegionalDistribution(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): RegionalDistributionSummary {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const regionMap = new Map<
+    string,
+    {
+      region: string
+      tripCount: number
+      placeCount: number
+      cities: Set<string>
+      photoCount: number
+      totalEvents: number
+    }
+  >()
+
+  const ensureRegion = (rawCity: string) => {
+    const cleanCity = rawCity.trim()
+    if (!cleanCity) return null
+    const region = inferRegion(cleanCity)
+    let bucket = regionMap.get(region)
+    if (!bucket) {
+      bucket = {
+        region,
+        tripCount: 0,
+        placeCount: 0,
+        cities: new Set<string>(),
+        photoCount: 0,
+        totalEvents: 0,
+      }
+      regionMap.set(region, bucket)
+    }
+    bucket.cities.add(cleanCity)
+    return bucket
+  }
+
+  for (const trip of filteredTrips) {
+    const bucket = ensureRegion(trip.destination)
+    if (!bucket) continue
+    bucket.tripCount += 1
+    bucket.totalEvents += 1
+  }
+
+  for (const place of filteredPlaces) {
+    const bucket = ensureRegion(place.city)
+    if (!bucket) continue
+    bucket.placeCount += 1
+    bucket.photoCount += Math.max(0, place.photo_count || 0)
+    bucket.totalEvents += 1
+  }
+
+  const totalEventsAll = [...regionMap.values()].reduce((sum, b) => sum + b.totalEvents, 0)
+
+  const regions: RegionalFootprintEntry[] = [...regionMap.values()]
+    .map((b) => ({
+      region: b.region,
+      tripCount: b.tripCount,
+      placeCount: b.placeCount,
+      cityCount: b.cities.size,
+      photoCount: b.photoCount,
+      totalEvents: b.totalEvents,
+      percentage: totalEventsAll > 0 ? Math.round((b.totalEvents / totalEventsAll) * 100) : 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.totalEvents - a.totalEvents
+        || b.photoCount - a.photoCount
+        || b.cityCount - a.cityCount
+        || a.region.localeCompare(b.region, 'zh-CN'),
+    )
+
+  return {
+    regions,
+    topRegion: regions[0]?.region ?? null,
+    totalRegions: regions.length,
+  }
+}
+
+export interface YearlyFootprintDelta {
+  year: string
+  previousYear: string | null
+  tripDelta: number
+  placeDelta: number
+  cityDelta: number
+  photoDelta: number
+  daysDelta: number
+  tripGrowthPct: number | null
+}
+
+export function compareYearlyFootprintDeltas(
+  yearlyTrend: readonly YearlyFootprintTrend[],
+): YearlyFootprintDelta[] {
+  if (yearlyTrend.length === 0) return []
+  const sorted = [...yearlyTrend].sort((a, b) => a.year.localeCompare(b.year))
+  return sorted.map((current, idx) => {
+    const prev = idx > 0 ? sorted[idx - 1] : undefined
+    if (!prev) {
+      return {
+        year: current.year,
+        previousYear: null,
+        tripDelta: 0,
+        placeDelta: 0,
+        cityDelta: 0,
+        photoDelta: 0,
+        daysDelta: 0,
+        tripGrowthPct: null,
+      }
+    }
+    const tripDelta = current.tripCount - prev.tripCount
+    const tripGrowthPct =
+      prev.tripCount > 0 ? Math.round((tripDelta / prev.tripCount) * 100) : null
+    return {
+      year: current.year,
+      previousYear: prev.year,
+      tripDelta,
+      placeDelta: current.placeCount - prev.placeCount,
+      cityDelta: current.cityCount - prev.cityCount,
+      photoDelta: current.photoCount - prev.photoCount,
+      daysDelta: current.totalDays - prev.totalDays,
+      tripGrowthPct,
+    }
+  })
+}
+
+export interface AuthorShareMetric {
+  trips: number
+  places: number
+  photos: number
+  totalEvents: number
+  eventSharePct: number
+}
+
+export interface AuthorFootprintBalance {
+  tangwz: AuthorShareMetric
+  lixq: AuthorShareMetric
+  totalCombinedEvents: number
+  dominantAuthor: 'tangwz' | 'lixq' | 'balanced' | null
+  jointCitiesCount: number
+}
+
+export function analyzeAuthorFootprintBalance(
+  trips: readonly Trip[],
+  places: readonly PlaceSummary[],
+  options?: TravelFootprintStatsOptions,
+): AuthorFootprintBalance {
+  const { filteredTrips, filteredPlaces } = filterByOptions(trips, places, options)
+  const counts = {
+    tangwz: { trips: 0, places: 0, photos: 0, cities: new Set<string>() },
+    lixq: { trips: 0, places: 0, photos: 0, cities: new Set<string>() },
+  }
+
+  for (const trip of filteredTrips) {
+    if (trip.author === 'tangwz' || trip.author === 'lixq') {
+      counts[trip.author].trips += 1
+      const dest = trip.destination.trim()
+      if (dest) counts[trip.author].cities.add(dest)
+    }
+  }
+
+  for (const place of filteredPlaces) {
+    if (place.author === 'tangwz' || place.author === 'lixq') {
+      counts[place.author].places += 1
+      counts[place.author].photos += Math.max(0, place.photo_count || 0)
+      const city = place.city.trim()
+      if (city) counts[place.author].cities.add(city)
+    }
+  }
+
+  const tangwzEvents = counts.tangwz.trips + counts.tangwz.places
+  const lixqEvents = counts.lixq.trips + counts.lixq.places
+  const totalCombinedEvents = tangwzEvents + lixqEvents
+
+  let jointCitiesCount = 0
+  for (const city of counts.tangwz.cities) {
+    if (counts.lixq.cities.has(city)) jointCitiesCount += 1
+  }
+
+  let dominantAuthor: 'tangwz' | 'lixq' | 'balanced' | null = null
+  if (totalCombinedEvents > 0) {
+    if (tangwzEvents > lixqEvents) dominantAuthor = 'tangwz'
+    else if (lixqEvents > tangwzEvents) dominantAuthor = 'lixq'
+    else dominantAuthor = 'balanced'
+  }
+
+  return {
+    tangwz: {
+      trips: counts.tangwz.trips,
+      places: counts.tangwz.places,
+      photos: counts.tangwz.photos,
+      totalEvents: tangwzEvents,
+      eventSharePct:
+        totalCombinedEvents > 0 ? Math.round((tangwzEvents / totalCombinedEvents) * 100) : 0,
+    },
+    lixq: {
+      trips: counts.lixq.trips,
+      places: counts.lixq.places,
+      photos: counts.lixq.photos,
+      totalEvents: lixqEvents,
+      eventSharePct:
+        totalCombinedEvents > 0 ? Math.round((lixqEvents / totalCombinedEvents) * 100) : 0,
+    },
+    totalCombinedEvents,
+    dominantAuthor,
+    jointCitiesCount,
+  }
+}

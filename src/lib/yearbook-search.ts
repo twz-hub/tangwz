@@ -376,3 +376,190 @@ export function suggestYearbookQueries(
 
   return limit > 0 ? suggestions.slice(0, limit) : suggestions
 }
+
+export interface YearbookStructuredQuery {
+  terms: string[]
+  excludedTerms: string[]
+  tags: string[]
+  excludedTags: string[]
+  years: string[]
+  excludedYears: string[]
+  authors: string[]
+  excludedAuthors: string[]
+  sources: string[]
+  excludedSources: string[]
+  locations: string[]
+  excludedLocations: string[]
+}
+
+export type YearbookGroupByField = 'year' | 'source' | 'author'
+
+export interface YearbookGroupedBucket<T extends YearbookSearchable = YearbookSearchable> {
+  key: string
+  count: number
+  items: T[]
+}
+
+function tokenizeStructuredQuery(rawQuery: string): string[] {
+  const tokens: string[] = []
+  const pattern = /(-?(?:tag|year|author|source|location):"[^"]*"|"[^"]+"|\S+)/gi
+  for (const match of rawQuery.trim().matchAll(pattern)) {
+    const token = match[0]?.trim()
+    if (token) tokens.push(token)
+  }
+  return tokens
+}
+
+function stripOuterQuotes(value: string): string {
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    return value.slice(1, -1).trim()
+  }
+  return value.trim()
+}
+
+export function parseStructuredYearbookQuery(rawQuery: string): YearbookStructuredQuery {
+  const result: YearbookStructuredQuery = {
+    terms: [],
+    excludedTerms: [],
+    tags: [],
+    excludedTags: [],
+    years: [],
+    excludedYears: [],
+    authors: [],
+    excludedAuthors: [],
+    sources: [],
+    excludedSources: [],
+    locations: [],
+    excludedLocations: [],
+  }
+
+  for (const rawToken of tokenizeStructuredQuery(rawQuery)) {
+    const isNegated = rawToken.startsWith('-') && rawToken.length > 1
+    const token = isNegated ? rawToken.slice(1) : rawToken
+    const opMatch = /^(tag|year|author|source|location):(.*)$/i.exec(token)
+
+    if (opMatch) {
+      const op = opMatch[1].toLowerCase()
+      const val = stripOuterQuotes(opMatch[2])
+      if (!val) continue
+      if (op === 'tag') (isNegated ? result.excludedTags : result.tags).push(val)
+      else if (op === 'year') (isNegated ? result.excludedYears : result.years).push(val)
+      else if (op === 'author') (isNegated ? result.excludedAuthors : result.authors).push(val)
+      else if (op === 'source') (isNegated ? result.excludedSources : result.sources).push(val)
+      else if (op === 'location') (isNegated ? result.excludedLocations : result.locations).push(val)
+      continue
+    }
+
+    const term = stripOuterQuotes(token)
+    if (term) {
+      (isNegated ? result.excludedTerms : result.terms).push(term)
+    }
+  }
+
+  return result
+}
+
+function itemMatchesFreeTerm(item: YearbookSearchable, term: string): boolean {
+  const needle = term.toLowerCase()
+  const haystacks = [
+    item.title || '',
+    item.excerpt || '',
+    item.content || '',
+    item.location || '',
+    item.author || '',
+    item.date || '',
+    item.sourceLabel || '',
+    ...(item.tags || []),
+  ]
+  return haystacks.some((h) => h.toLowerCase().includes(needle))
+}
+
+export function filterYearbookByStructuredQuery<T extends YearbookSearchable>(
+  items: readonly T[],
+  rawQuery: string,
+): T[] {
+  const q = parseStructuredYearbookQuery(rawQuery)
+  const hasAnyFilter =
+    q.terms.length > 0
+    || q.excludedTerms.length > 0
+    || q.tags.length > 0
+    || q.excludedTags.length > 0
+    || q.years.length > 0
+    || q.excludedYears.length > 0
+    || q.authors.length > 0
+    || q.excludedAuthors.length > 0
+    || q.sources.length > 0
+    || q.excludedSources.length > 0
+    || q.locations.length > 0
+    || q.excludedLocations.length > 0
+
+  if (!hasAnyFilter) return [...items]
+
+  return items.filter((item) => {
+    const tagsLower = (item.tags || []).map((t) => t.trim().toLowerCase())
+    const year = (/^(\d{4})/.exec((item.date || '').trim())?.[1] ?? '').toLowerCase()
+    const author = (item.author || '').trim().toLowerCase()
+    const source = (item.sourceLabel || '').trim().toLowerCase()
+    const location = (item.location || '').trim().toLowerCase()
+
+    if (!q.tags.every((t) => tagsLower.includes(t.toLowerCase()))) return false
+    if (q.excludedTags.some((t) => tagsLower.includes(t.toLowerCase()))) return false
+
+    if (!q.years.every((y) => year === y.toLowerCase())) return false
+    if (q.excludedYears.some((y) => year === y.toLowerCase())) return false
+
+    if (!q.authors.every((a) => author === a.toLowerCase())) return false
+    if (q.excludedAuthors.some((a) => author === a.toLowerCase())) return false
+
+    if (!q.sources.every((s) => source === s.toLowerCase())) return false
+    if (q.excludedSources.some((s) => source === s.toLowerCase())) return false
+
+    if (!q.locations.every((l) => location.includes(l.toLowerCase()))) return false
+    if (q.excludedLocations.some((l) => location.includes(l.toLowerCase()))) return false
+
+    if (!q.terms.every((t) => itemMatchesFreeTerm(item, t))) return false
+    if (q.excludedTerms.some((t) => itemMatchesFreeTerm(item, t))) return false
+
+    return true
+  })
+}
+
+export function groupYearbookItemsByField<T extends YearbookSearchable>(
+  items: readonly T[],
+  groupBy: YearbookGroupByField,
+): YearbookGroupedBucket<T>[] {
+  const buckets = new Map<string, T[]>()
+
+  for (const item of items) {
+    let key = ''
+    if (groupBy === 'year') {
+      key = /^(\d{4})/.exec((item.date || '').trim())?.[1] ?? '未知年份'
+    } else if (groupBy === 'source') {
+      key = (item.sourceLabel || '').trim() || '未分类'
+    } else {
+      key = (item.author || '').trim() || '未知作者'
+    }
+
+    const list = buckets.get(key)
+    if (list) list.push(item)
+    else buckets.set(key, [item])
+  }
+
+  const result: YearbookGroupedBucket<T>[] = [...buckets.entries()].map(([key, groupedItems]) => ({
+    key,
+    count: groupedItems.length,
+    items: groupedItems,
+  }))
+
+  if (groupBy === 'year') {
+    result.sort((a, b) => {
+      if (a.key === '未知年份') return 1
+      if (b.key === '未知年份') return -1
+      return b.key.localeCompare(a.key)
+    })
+  } else {
+    result.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key, 'zh-CN'))
+  }
+
+  return result
+}

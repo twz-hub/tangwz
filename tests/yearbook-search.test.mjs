@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { filterYearbookCandidates, matchesYearbookQuery } from '../src/lib/yearbook.ts'
 import {
   buildYearbookFacetSummary,
+  filterYearbookByStructuredQuery,
+  groupYearbookItemsByField,
   highlightYearbookSnippet,
+  parseStructuredYearbookQuery,
   searchYearbookWeighted,
   suggestYearbookQueries,
 } from '../src/lib/yearbook-search.ts'
@@ -96,4 +99,83 @@ test('suggestYearbookQueries deduplicates recent queries and appends top tags an
   assert.equal(suggestions.filter((s) => s.query === '海边').length, 1)
   assert.ok(suggestions.some((s) => s.kind === 'tag' && s.query === '旅行'))
   assert.ok(suggestions.some((s) => s.kind === 'location' && s.query === '青岛'))
+})
+
+test('parseStructuredYearbookQuery extracts operators, negations, quoted phrases, and free terms', () => {
+  const parsed = parseStructuredYearbookQuery(
+    'tag:旅行 -tag:美食 year:2026 author:Tangwz source:"日记" location:青岛 "海边 日落" -火锅',
+  )
+  assert.deepEqual(parsed.tags, ['旅行'])
+  assert.deepEqual(parsed.excludedTags, ['美食'])
+  assert.deepEqual(parsed.years, ['2026'])
+  assert.deepEqual(parsed.authors, ['Tangwz'])
+  assert.deepEqual(parsed.sources, ['日记'])
+  assert.deepEqual(parsed.locations, ['青岛'])
+  assert.deepEqual(parsed.terms, ['海边 日落'])
+  assert.deepEqual(parsed.excludedTerms, ['火锅'])
+})
+
+test('filterYearbookByStructuredQuery filters by operators, exclusions, and free-text terms', () => {
+  assert.equal(filterYearbookByStructuredQuery(sampleItems, '   ').length, 2)
+  assert.deepEqual(
+    filterYearbookByStructuredQuery(sampleItems, 'tag:旅行 author:tangwz').map((i) => i.key),
+    ['diary:1'],
+  )
+  assert.deepEqual(
+    filterYearbookByStructuredQuery(sampleItems, 'year:2026 -source:日记').map((i) => i.key),
+    ['moment:2'],
+  )
+  assert.deepEqual(
+    filterYearbookByStructuredQuery(sampleItems, 'location:青岛 温柔').map((i) => i.key),
+    ['diary:1'],
+  )
+  assert.equal(filterYearbookByStructuredQuery(sampleItems, 'year:2025').length, 0)
+})
+
+test('groupYearbookItemsByField groups and sorts by year, source, and author with fallbacks', () => {
+  const extraItems = [
+    ...sampleItems,
+    {
+      key: 'note:3',
+      title: '旧日随笔',
+      excerpt: '',
+      content: '',
+      date: '2024-05-01',
+      author: 'Tangwz',
+      location: '',
+      tags: [],
+      sourceLabel: '日记',
+    },
+    {
+      key: 'note:4',
+      title: '无元数据条目',
+      excerpt: '',
+      content: '',
+      date: '',
+      author: '',
+      location: '',
+      tags: [],
+      sourceLabel: '',
+    },
+  ]
+
+  const byYear = groupYearbookItemsByField(extraItems, 'year')
+  assert.deepEqual(
+    byYear.map((g) => [g.key, g.count]),
+    [
+      ['2026', 2],
+      ['2024', 1],
+      ['未知年份', 1],
+    ],
+  )
+
+  const bySource = groupYearbookItemsByField(extraItems, 'source')
+  assert.equal(bySource[0].key, '日记')
+  assert.equal(bySource[0].count, 2)
+  assert.ok(bySource.some((g) => g.key === '未分类' && g.count === 1))
+
+  const byAuthor = groupYearbookItemsByField(extraItems, 'author')
+  assert.equal(byAuthor[0].key, 'Tangwz')
+  assert.equal(byAuthor[0].count, 2)
+  assert.ok(byAuthor.some((g) => g.key === '未知作者' && g.count === 1))
 })

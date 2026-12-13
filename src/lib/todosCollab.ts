@@ -1463,4 +1463,227 @@ export function buildCollabActivityDigest(
   }
 }
 
+export interface PartnerWorkloadFairness {
+  tangwzCount: number
+  lixqCount: number
+  sharedCount: number
+  tangwzPoints: number
+  lixqPoints: number
+  sharedPoints: number
+  pointsDelta: number
+  countDelta: number
+  heavierPartner: 'tangwz' | 'lixq' | 'even'
+  fairnessIndex: number
+}
+
+export function computePartnerWorkloadFairness(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+  } = {},
+): PartnerWorkloadFairness {
+  let tangwzCount = 0
+  let lixqCount = 0
+  let sharedCount = 0
+  let tangwzPoints = 0
+  let lixqPoints = 0
+  let sharedPoints = 0
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const key = String(todo.id)
+    const meta = options.collabMap?.[key]
+    const assignee: TodoAssignee =
+      meta?.assignee ??
+      options.assignees?.[key] ??
+      (isTodoAssignee(todo.author) ? todo.author : 'shared')
+    const points =
+      typeof meta?.effortPoints === 'number' && Number.isFinite(meta.effortPoints)
+        ? Math.max(1, Math.min(13, Math.round(meta.effortPoints)))
+        : 1
+
+    if (assignee === 'tangwz') {
+      tangwzCount += 1
+      tangwzPoints += points
+    } else if (assignee === 'lixq') {
+      lixqCount += 1
+      lixqPoints += points
+    } else {
+      sharedCount += 1
+      sharedPoints += points
+    }
+  }
+
+  const pointsDelta = Math.abs(tangwzPoints - lixqPoints)
+  const countDelta = Math.abs(tangwzCount - lixqCount)
+  const totalPartnerPoints = tangwzPoints + lixqPoints
+  const fairnessIndex =
+    totalPartnerPoints === 0
+      ? 1
+      : Number((1 - pointsDelta / totalPartnerPoints).toFixed(4))
+
+  const heavierPartner: 'tangwz' | 'lixq' | 'even' =
+    tangwzPoints > lixqPoints ? 'tangwz' : lixqPoints > tangwzPoints ? 'lixq' : 'even'
+
+  return {
+    tangwzCount,
+    lixqCount,
+    sharedCount,
+    tangwzPoints,
+    lixqPoints,
+    sharedPoints,
+    pointsDelta,
+    countDelta,
+    heavierPartner,
+    fairnessIndex,
+  }
+}
+
+export interface StalledHandoffItem {
+  todoId: number
+  content: string
+  handoff: CollabHandoffState
+  assignee: TodoAssignee
+  lastActivityAt: number
+  ageMs: number
+}
+
+export interface StalledHandoffReport {
+  thresholdMs: number
+  stalledCount: number
+  items: StalledHandoffItem[]
+}
+
+export function detectStalledHandoffs(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    assignees?: Record<string, TodoAssignee>
+    collabMap?: TodoCollabMap
+    nowMs?: number
+    thresholdMs?: number
+    includeCoWorking?: boolean
+  } = {},
+): StalledHandoffReport {
+  const nowMs = options.nowMs ?? Date.now()
+  const thresholdMs = Math.max(1000, options.thresholdMs ?? 48 * 60 * 60 * 1000)
+  const items: StalledHandoffItem[] = []
+
+  for (const todo of todos) {
+    if (todo.done) continue
+    const key = String(todo.id)
+    const meta = options.collabMap?.[key]
+    const handoff = meta?.handoff ?? 'none'
+    const isTrackedHandoff =
+      handoff === 'needs-review' ||
+      handoff === 'waiting-partner' ||
+      (Boolean(options.includeCoWorking) && handoff === 'co-working')
+    if (!isTrackedHandoff) continue
+
+    let lastActivityAt =
+      typeof meta?.updatedAt === 'number' && Number.isFinite(meta.updatedAt) ? meta.updatedAt : 0
+    if (Array.isArray(meta?.checkins)) {
+      for (const chk of meta.checkins) {
+        if (typeof chk.createdAt === 'number' && Number.isFinite(chk.createdAt)) {
+          lastActivityAt = Math.max(lastActivityAt, chk.createdAt)
+        }
+      }
+    }
+    if (lastActivityAt <= 0 || lastActivityAt > nowMs) continue
+
+    const ageMs = nowMs - lastActivityAt
+    if (ageMs >= thresholdMs) {
+      const assignee: TodoAssignee =
+        meta?.assignee ??
+        options.assignees?.[key] ??
+        (isTodoAssignee(todo.author) ? todo.author : 'shared')
+      items.push({
+        todoId: todo.id,
+        content: todo.content,
+        handoff,
+        assignee,
+        lastActivityAt,
+        ageMs,
+      })
+    }
+  }
+
+  items.sort((a, b) => b.ageMs - a.ageMs)
+
+  return {
+    thresholdMs,
+    stalledCount: items.length,
+    items,
+  }
+}
+
+export interface SubtaskAndBlockerSummary {
+  pendingTodoCount: number
+  blockedCount: number
+  waitingExternalCount: number
+  blockedTodoIds: number[]
+  totalSubtasks: number
+  completedSubtasks: number
+  completionRate: number
+  pendingByAssignee: Record<TodoAssignee, number>
+}
+
+export function summarizeSubtasksAndBlockers(
+  todos: ReadonlyArray<{ id: number; author: string; content: string; done: boolean }>,
+  options: {
+    collabMap?: TodoCollabMap
+  } = {},
+): SubtaskAndBlockerSummary {
+  let pendingTodoCount = 0
+  let blockedCount = 0
+  let waitingExternalCount = 0
+  const blockedTodoIds: number[] = []
+  let totalSubtasks = 0
+  let completedSubtasks = 0
+  const pendingByAssignee: Record<TodoAssignee, number> = {
+    tangwz: 0,
+    lixq: 0,
+    shared: 0,
+  }
+
+  for (const todo of todos) {
+    const meta = options.collabMap?.[String(todo.id)]
+    if (!todo.done) {
+      pendingTodoCount += 1
+      if (meta?.blocker === 'blocked') {
+        blockedCount += 1
+        blockedTodoIds.push(todo.id)
+      } else if (meta?.blocker === 'waiting-external') {
+        waitingExternalCount += 1
+      }
+    }
+
+    if (Array.isArray(meta?.subtasks)) {
+      for (const sub of meta.subtasks) {
+        totalSubtasks += 1
+        if (sub.done) {
+          completedSubtasks += 1
+        } else {
+          pendingByAssignee[sub.assignee] += 1
+        }
+      }
+    }
+  }
+
+  const completionRate =
+    totalSubtasks === 0 ? 1 : Number((completedSubtasks / totalSubtasks).toFixed(4))
+
+  return {
+    pendingTodoCount,
+    blockedCount,
+    waitingExternalCount,
+    blockedTodoIds,
+    totalSubtasks,
+    completedSubtasks,
+    completionRate,
+    pendingByAssignee,
+  }
+}
+
+
 

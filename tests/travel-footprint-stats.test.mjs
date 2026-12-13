@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  analyzeAuthorFootprintBalance,
   analyzeCityRevisits,
+  analyzeRegionalDistribution,
   buildMonthlyFootprintGrid,
   buildTravelFootprintStats,
+  compareYearlyFootprintDeltas,
   computeTravelVelocityAndStreak,
   computeTripDurationDays,
   formatFootprintReportText,
@@ -146,4 +149,74 @@ test('analyzeCityRevisits identifies revisited cities, span days, and revisit ra
   assert.equal(qingdao.firstDate, '2025-05-01')
   assert.equal(qingdao.latestDate, '2026-07-01')
   assert.ok(qingdao.spanDays > 400)
+})
+
+test('analyzeRegionalDistribution aggregates visits, cities, photos, and percentages by region', () => {
+  const regional = analyzeRegionalDistribution(sampleTrips, samplePlaces)
+  assert.equal(regional.totalRegions, 2)
+  assert.equal(regional.topRegion, '华东')
+
+  const eastChina = regional.regions[0]
+  assert.equal(eastChina.region, '华东')
+  assert.equal(eastChina.tripCount, 2)
+  assert.equal(eastChina.placeCount, 2)
+  assert.equal(eastChina.cityCount, 2)
+  assert.equal(eastChina.photoCount, 17)
+  assert.equal(eastChina.totalEvents, 4)
+  assert.equal(eastChina.percentage, 67)
+
+  const southwest = regional.regions[1]
+  assert.equal(southwest.region, '西南')
+  assert.equal(southwest.totalEvents, 2)
+  assert.equal(southwest.percentage, 33)
+
+  const empty = analyzeRegionalDistribution([], [])
+  assert.equal(empty.totalRegions, 0)
+  assert.equal(empty.topRegion, null)
+  assert.deepEqual(empty.regions, [])
+})
+
+test('compareYearlyFootprintDeltas computes year-over-year deltas and growth percentages', () => {
+  const stats = buildTravelFootprintStats(sampleTrips, samplePlaces)
+  const deltas = compareYearlyFootprintDeltas(stats.yearlyTrend)
+
+  assert.equal(deltas.length, 2)
+  assert.equal(deltas[0].year, '2025')
+  assert.equal(deltas[0].previousYear, null)
+  assert.equal(deltas[0].tripDelta, 0)
+  assert.equal(deltas[0].tripGrowthPct, null)
+
+  assert.equal(deltas[1].year, '2026')
+  assert.equal(deltas[1].previousYear, '2025')
+  assert.equal(deltas[1].tripDelta, -1)
+  assert.equal(deltas[1].placeDelta, -3)
+  assert.equal(deltas[1].cityDelta, -2)
+  assert.equal(deltas[1].photoDelta, -25)
+  assert.equal(deltas[1].daysDelta, -4)
+  assert.equal(deltas[1].tripGrowthPct, -50)
+
+  assert.deepEqual(compareYearlyFootprintDeltas([]), [])
+})
+
+test('analyzeAuthorFootprintBalance computes author shares, dominant author, and joint cities', () => {
+  const balance = analyzeAuthorFootprintBalance(sampleTrips, samplePlaces)
+  assert.equal(balance.totalCombinedEvents, 6)
+  assert.equal(balance.dominantAuthor, 'tangwz')
+  assert.equal(balance.jointCitiesCount, 0)
+
+  assert.equal(balance.tangwz.trips, 2)
+  assert.equal(balance.tangwz.places, 2)
+  assert.equal(balance.tangwz.photos, 17)
+  assert.equal(balance.tangwz.totalEvents, 4)
+  assert.equal(balance.tangwz.eventSharePct, 67)
+
+  assert.equal(balance.lixq.trips, 1)
+  assert.equal(balance.lixq.places, 1)
+  assert.equal(balance.lixq.photos, 8)
+  assert.equal(balance.lixq.totalEvents, 2)
+  assert.equal(balance.lixq.eventSharePct, 33)
+
+  const empty = analyzeAuthorFootprintBalance([], [])
+  assert.equal(empty.dominantAuthor, null)
+  assert.equal(empty.totalCombinedEvents, 0)
 })

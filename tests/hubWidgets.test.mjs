@@ -6,6 +6,9 @@ import {
   computeHubWidgetHealthScore,
   planHubWidgetLayout,
   summarizeHubCoupleSync,
+  recommendHubWidgetPresetByTime,
+  aggregateHubWidgetBadges,
+  summarizeHubFocusGoalProgress,
 } from '../src/lib/hubWidgets.ts'
 
 describe('hubWidgets', () => {
@@ -73,5 +76,102 @@ describe('hubWidgets', () => {
     )
     assert.equal(fresh.status, 'both-fresh')
     assert.equal(fresh.gapMinutes, 2)
+  })
+
+  it('recommends widget presets by time of day', () => {
+    const morning = recommendHubWidgetPresetByTime(new Date(2026, 11, 13, 9, 0))
+    assert.equal(morning.period, 'morning')
+    assert.equal(morning.pomoPreset, 'focus-25')
+    assert.equal(morning.ambientScene, 'cafe-breeze')
+
+    const afternoon = recommendHubWidgetPresetByTime(new Date(2026, 11, 13, 15, 0))
+    assert.equal(afternoon.period, 'afternoon')
+    assert.equal(afternoon.pomoPreset, 'deep-45')
+    assert.equal(afternoon.ambientScene, 'rain-window')
+
+    const evening = recommendHubWidgetPresetByTime(new Date(2026, 11, 13, 20, 0))
+    assert.equal(evening.period, 'evening')
+    assert.equal(evening.ambientScene, 'night-hearth')
+
+    const lateNight = recommendHubWidgetPresetByTime(new Date(2026, 11, 13, 1, 30))
+    assert.equal(lateNight.period, 'late-night')
+    assert.equal(lateNight.pomoPreset, 'short-break-5')
+    assert.equal(lateNight.ambientScene, 'starlight-waves')
+  })
+
+  it('aggregates widget badges sorted by priority', () => {
+    const summary = aggregateHubWidgetBadges({
+      countdown: {
+        daysTogether: 360,
+        nextAnniversaryYears: 1,
+        nextAnniversaryDate: '2026-12-18',
+        daysUntilAnniversary: 5,
+        nextMilestoneDays: 365,
+        daysUntilMilestone: 5,
+        milestoneProgressPct: 90,
+      },
+      streak: {
+        streakDays: 3,
+        weeklyMinutes: 150,
+        weeklySessions: 6,
+        goalMetToday: false,
+        goalProgressPct: 40,
+        last7Days: [],
+      },
+      sync: {
+        status: 'empty',
+        latestByAuthor: { tangwz: null, lixq: null },
+        gapMinutes: null,
+        prompt: '还没有双人微状态，发一条打个招呼吧',
+      },
+      daily: {
+        date: '2026-12-13',
+        mood: 'cozy',
+        memo: '',
+        focusSessions: 1,
+        focusMinutes: 25,
+      },
+    })
+
+    assert.equal(summary.totalCount, 4)
+    assert.equal(summary.highPriorityCount, 2)
+    assert.equal(summary.badges[0].priority, 'high')
+    assert.equal(summary.badges[summary.badges.length - 1].priority, 'low')
+    assert.ok(summary.headline.includes('1 周年'))
+  })
+
+  it('summarizes daily focus goal progress across states', () => {
+    const notStarted = summarizeHubFocusGoalProgress(
+      { date: '2026-12-13', mood: 'cozy', memo: '', focusSessions: 0, focusMinutes: 0 },
+      60,
+    )
+    assert.equal(notStarted.status, 'not-started')
+    assert.equal(notStarted.remainingMinutes, 60)
+    assert.equal(notStarted.estimatedPomosRemaining, 3)
+
+    const inProgress = summarizeHubFocusGoalProgress(
+      { date: '2026-12-13', mood: 'calm', memo: 'hi', focusSessions: 1, focusMinutes: 25 },
+      60,
+    )
+    assert.equal(inProgress.status, 'in-progress')
+    assert.equal(inProgress.remainingMinutes, 35)
+    assert.equal(inProgress.estimatedPomosRemaining, 2)
+
+    const met = summarizeHubFocusGoalProgress(
+      { date: '2026-12-13', mood: 'sunny', memo: 'hi', focusSessions: 2, focusMinutes: 60 },
+      60,
+      4,
+    )
+    assert.equal(met.status, 'goal-met')
+    assert.equal(met.progressPct, 100)
+    assert.ok(met.summaryText.includes('连续 4 天'))
+
+    const exceeded = summarizeHubFocusGoalProgress(
+      { date: '2026-12-13', mood: 'sparkle', memo: 'hi', focusSessions: 3, focusMinutes: 75 },
+      60,
+    )
+    assert.equal(exceeded.status, 'exceeded')
+    assert.equal(exceeded.remainingMinutes, 0)
+    assert.ok(exceeded.summaryText.includes('15 分钟'))
   })
 })

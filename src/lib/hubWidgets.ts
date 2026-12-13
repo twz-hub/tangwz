@@ -696,4 +696,200 @@ export function summarizeHubCoupleSync(
   }
 }
 
+export type HubDayPeriod = 'morning' | 'afternoon' | 'evening' | 'late-night'
+
+export interface HubTimePresetRecommendation {
+  period: HubDayPeriod
+  greeting: string
+  pomoPreset: HubPomoPresetKey
+  ambientScene: HubAmbientSceneKey
+  suggestedMood: HubMoodKey
+  rationale: string
+}
+
+export function recommendHubWidgetPresetByTime(
+  now: Date = new Date(),
+): HubTimePresetRecommendation {
+  const hour = Number.isFinite(now.getHours()) ? now.getHours() : 12
+  if (hour >= 5 && hour < 12) {
+    return {
+      period: 'morning',
+      greeting: '早安，开启清醒高效的一天',
+      pomoPreset: 'focus-25',
+      ambientScene: 'cafe-breeze',
+      suggestedMood: 'sunny',
+      rationale: '上午适合用 25 分钟轻快节奏进入状态',
+    }
+  }
+  if (hour >= 12 && hour < 18) {
+    return {
+      period: 'afternoon',
+      greeting: '午后时光，保持专注与松弛感',
+      pomoPreset: 'deep-45',
+      ambientScene: 'rain-window',
+      suggestedMood: 'calm',
+      rationale: '下午适合 45 分钟深度专注搭配窗边雨声',
+    }
+  }
+  if (hour >= 18 && hour < 23) {
+    return {
+      period: 'evening',
+      greeting: '傍晚好，把节奏慢慢放柔和',
+      pomoPreset: 'focus-25',
+      ambientScene: 'night-hearth',
+      suggestedMood: 'cozy',
+      rationale: '晚间适合温和专注或记录今日心情',
+    }
+  }
+  return {
+    period: 'late-night',
+    greeting: '夜深了，注意休息与留白',
+    pomoPreset: 'short-break-5',
+    ambientScene: 'starlight-waves',
+    suggestedMood: 'miss',
+    rationale: '深夜建议短休放松，伴随星海潮声准备入眠',
+  }
+}
+
+export type HubBadgePriority = 'high' | 'medium' | 'low'
+
+export interface HubWidgetBadgeItem {
+  id: string
+  widget: 'countdown' | 'focus' | 'couple' | 'daily'
+  priority: HubBadgePriority
+  label: string
+}
+
+export interface HubWidgetBadgeSummary {
+  badges: HubWidgetBadgeItem[]
+  totalCount: number
+  highPriorityCount: number
+  headline: string
+}
+
+const BADGE_PRIORITY_RANK: Record<HubBadgePriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+}
+
+export function aggregateHubWidgetBadges(params: {
+  countdown: HubCountdownSummary
+  streak: ReturnType<typeof computeHubFocusStreak>
+  sync: HubCoupleSyncSummary
+  daily: HubDailyState
+}): HubWidgetBadgeSummary {
+  const { countdown, streak, sync, daily } = params
+  const badges: HubWidgetBadgeItem[] = []
+
+  if (countdown.daysUntilAnniversary <= 7) {
+    badges.push({
+      id: 'anniversary-soon',
+      widget: 'countdown',
+      priority: 'high',
+      label:
+        countdown.daysUntilAnniversary === 0
+          ? `今天是 ${countdown.nextAnniversaryYears} 周年纪念日`
+          : `距 ${countdown.nextAnniversaryYears} 周年还有 ${countdown.daysUntilAnniversary} 天`,
+    })
+  } else if (countdown.daysUntilMilestone <= 7) {
+    badges.push({
+      id: 'milestone-soon',
+      widget: 'countdown',
+      priority: 'medium',
+      label: `距 ${countdown.nextMilestoneDays} 天里程碑还有 ${countdown.daysUntilMilestone} 天`,
+    })
+  }
+
+  if (!streak.goalMetToday) {
+    badges.push({
+      id: 'focus-goal-pending',
+      widget: 'focus',
+      priority: streak.streakDays > 0 ? 'high' : 'medium',
+      label:
+        streak.streakDays > 0
+          ? `今日专注进度 ${streak.goalProgressPct}%（待续 ${streak.streakDays} 天连胜）`
+          : `今日专注进度 ${streak.goalProgressPct}%`,
+    })
+  }
+
+  if (sync.status === 'empty' || sync.status === 'one-sided' || sync.status === 'stale') {
+    badges.push({
+      id: 'couple-sync-needed',
+      widget: 'couple',
+      priority: sync.status === 'empty' ? 'medium' : 'low',
+      label: sync.prompt,
+    })
+  }
+
+  if (!daily.memo.trim()) {
+    badges.push({
+      id: 'daily-memo-empty',
+      widget: 'daily',
+      priority: 'low',
+      label: '今天还没有写下便签',
+    })
+  }
+
+  badges.sort((a, b) => BADGE_PRIORITY_RANK[a.priority] - BADGE_PRIORITY_RANK[b.priority])
+  const highPriorityCount = badges.filter((b) => b.priority === 'high').length
+  const headline = badges[0]?.label ?? '今日各项状态均已就绪'
+
+  return {
+    badges,
+    totalCount: badges.length,
+    highPriorityCount,
+    headline,
+  }
+}
+
+export interface HubFocusGoalProgress {
+  completedMinutes: number
+  goalMinutes: number
+  remainingMinutes: number
+  estimatedPomosRemaining: number
+  progressPct: number
+  status: 'not-started' | 'in-progress' | 'goal-met' | 'exceeded'
+  summaryText: string
+}
+
+export function summarizeHubFocusGoalProgress(
+  daily: HubDailyState,
+  dailyGoalMinutes = 60,
+  streakDays = 0,
+): HubFocusGoalProgress {
+  const goalMinutes = Number.isFinite(dailyGoalMinutes)
+    ? Math.min(360, Math.max(10, Math.floor(dailyGoalMinutes)))
+    : 60
+  const completedMinutes = Math.max(0, Math.floor(daily.focusMinutes || 0))
+  const remainingMinutes = Math.max(0, goalMinutes - completedMinutes)
+  const estimatedPomosRemaining = remainingMinutes > 0 ? Math.ceil(remainingMinutes / 25) : 0
+  const progressPct = Math.min(100, Math.max(0, Math.round((completedMinutes / goalMinutes) * 100)))
+
+  let status: HubFocusGoalProgress['status'] = 'not-started'
+  if (completedMinutes > goalMinutes) status = 'exceeded'
+  else if (completedMinutes === goalMinutes) status = 'goal-met'
+  else if (completedMinutes > 0) status = 'in-progress'
+
+  let summaryText = `距离今日 ${goalMinutes} 分钟目标还差 ${remainingMinutes} 分钟（约 ${estimatedPomosRemaining} 个番茄）`
+  if (status === 'not-started') {
+    summaryText = `今日尚未开始专注，目标 ${goalMinutes} 分钟`
+  } else if (status === 'goal-met') {
+    summaryText = streakDays > 1 ? `已达成今日 ${goalMinutes} 分钟目标，连续 ${streakDays} 天` : `已达成今日 ${goalMinutes} 分钟目标`
+  } else if (status === 'exceeded') {
+    summaryText = `已超额完成今日目标 ${completedMinutes - goalMinutes} 分钟`
+  }
+
+  return {
+    completedMinutes,
+    goalMinutes,
+    remainingMinutes,
+    estimatedPomosRemaining,
+    progressPct,
+    status,
+    summaryText,
+  }
+}
+
+
 

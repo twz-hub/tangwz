@@ -7,6 +7,9 @@ import {
   computeAuthorStickerAffinity,
   computeTrendingStickerWindow,
   checkAuthorStickerRateLimit,
+  analyzeStickerCoOccurrence,
+  computeStickerDiversityScore,
+  suggestReplyStickersForMessage,
 } from '../src/lib/guestbook-stickers.ts'
 
 test('parseGuestbookStickers splits text and sticker tokens', () => {
@@ -75,4 +78,52 @@ test('checkAuthorStickerRateLimit enforces sliding window limits', () => {
   assert.equal(atLimit.allowed, false)
   assert.equal(atLimit.remaining, 0)
   assert.equal(atLimit.resetInMs, 10_000)
+})
+
+test('analyzeStickerCoOccurrence counts unique sticker pairs per message and respects minCount/topN', () => {
+  const messages = [
+    { content: '[抱抱] [抱抱] [比心]' },
+    { content: '[抱抱] [比心] [贴贴]' },
+    { content: '[撒花] [干杯]' },
+    { content: '纯文本没有表情' },
+  ]
+  const pairs = analyzeStickerCoOccurrence(messages, { minCount: 2, topN: 3 })
+  assert.equal(pairs.length, 1)
+  assert.deepEqual(pairs[0].pair, ['[抱抱]', '[比心]'])
+  assert.equal(pairs[0].count, 2)
+
+  const allPairs = analyzeStickerCoOccurrence(messages, { minCount: 1, topN: 10 })
+  assert.equal(allPairs.length, 4)
+})
+
+test('computeStickerDiversityScore scores balanced categories higher than single-category usage', () => {
+  const empty = computeStickerDiversityScore([{ content: 'hello' }])
+  assert.equal(empty.totalStickers, 0)
+  assert.equal(empty.diversityScore, 0)
+
+  const singleCat = computeStickerDiversityScore([{ content: '[抱抱] [比心] [贴贴]' }])
+  assert.equal(singleCat.activeCategories, 1)
+  assert.equal(singleCat.diversityScore, 0)
+
+  const balanced = computeStickerDiversityScore([
+    { content: '[抱抱] [撒花]' },
+    { content: '[打卡] [害羞]' },
+  ])
+  assert.equal(balanced.totalStickers, 4)
+  assert.equal(balanced.uniqueStickers, 4)
+  assert.equal(balanced.activeCategories, 4)
+  assert.equal(balanced.diversityScore, 100)
+})
+
+test('suggestReplyStickersForMessage excludes already-used stickers by default and respects mood', () => {
+  const suggestions = suggestReplyStickersForMessage('祝你们周年快乐 [撒花]', { limit: 3 })
+  assert.equal(suggestions.length, 3)
+  assert.equal(suggestions.some((s) => s.token === '[撒花]'), false)
+
+  const includingUsed = suggestReplyStickersForMessage('祝你们周年快乐 [撒花]', {
+    limit: 3,
+    excludeUsed: false,
+  })
+  assert.equal(includingUsed.length, 3)
+  assert.equal(includingUsed[0].token, '[撒花]')
 })
