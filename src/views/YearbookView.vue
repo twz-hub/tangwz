@@ -1,14 +1,29 @@
+
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageNav from '@/components/PageNav.vue'
+import Lightbox from '@/components/Lightbox.vue'
+
+const YearbookSlideshow = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSlideshow))
+const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookComparePanel))
+const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookMapPanel))
+const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSearchBar))
+const YearbookPrintPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookPrintPanel))
+
+
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
 import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSummary } from '@/lib/nest-journal'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords, YEARBOOK_SELECTION_LIMIT,
-  yearbookSourceLabels, type YearbookRecord, type YearbookSource,
+  buildYearbookHtml, extractYearbookSearchSuggestions, isInlineYearbookPhoto, searchYearbookCandidates,
+  sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, yearbookSourceLabels,
+  type YearbookRecord, type YearbookSortMode, type YearbookSource,
 } from '@/lib/yearbook'
+import {
+  computeDaysTogether, computeMonthlyDistribution, downloadYearbookPoster, POSTER_THEMES,
+  type YearbookPosterTheme,
+} from '@/utils/yearbookExport'
 
 interface BookState { entries: JournalSummary[]; offset: number; hasMore: boolean; loaded: boolean; loading: boolean; error: string; retryMore: boolean }
 interface Candidate {
@@ -35,6 +50,7 @@ const paths = {
   book: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   print: 'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z',
+  share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13',
   close: 'M6 6l12 12M18 6 6 18',
   refresh: 'M20 7v5h-5M4 17v-5h5M5.3 7a8 8 0 0 1 13.2-2L20 7M4 17l1.5 2A8 8 0 0 0 18.7 17',
 }
@@ -54,6 +70,12 @@ const authenticating = ref(false)
 const authError = ref('')
 const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
+const sourceFilter = ref<'all' | YearbookSource>('all')
+const monthFilter = ref<'all' | string>('all')
+const searchQuery = ref('')
+const searchSortMode = ref<YearbookSortMode>('date-desc')
+const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
 const previewHtml = ref('')
@@ -63,6 +85,11 @@ const notice = ref('')
 const printFrame = ref<HTMLIFrameElement>()
 const printDocument = ref('')
 const printing = ref(false)
+const exportingPoster = ref(false)
+const posterTheme = ref<YearbookPosterTheme>('midnight')
+const posterThemeList = Object.values(POSTER_THEMES)
+const slideshowOpen = ref(false)
+const showPrintStudio = ref(false)
 let alive = true
 let session = 0
 let dataRevision = 0
@@ -71,9 +98,54 @@ let previewController: AbortController | undefined
 let downloadUrl: string | undefined
 let downloadTimer: ReturnType<typeof setTimeout> | undefined
 const controllers = new Set<AbortController>()
+const currentYear = new Date().getFullYear()
+const filterTabs: Array<{ key: 'all' | YearbookSource; label: string }> = [
+  { key: 'all', label: '全部' },
+  ...(['diary', 'daily', 'album', 'moment'] as const).map((key) => ({ key, label: yearbookSourceLabels[key] })),
+]
 const yearValid = computed(() => Number.isInteger(year.value) && year.value >= 1900 && year.value <= 2199)
 const loading = computed(() => momentsLoading.value || books.some((book) => bookStates.value[book].loading))
 const directoryLoaded = computed(() => books.some((book) => bookStates.value[book].loaded))
+const anyLoaded = computed(() => directoryLoaded.value || momentsLoaded.value)
+const currentStep = computed(() => previewRecords.value.length ? 3 : anyLoaded.value ? 2 : 1)
+const showCompare = ref(false)
+const compareYear = ref(currentYear - 1)
+
+const allCompareItems = computed(() => [
+  ...books.flatMap((book) =>
+    bookStates.value[book].entries.map((entry) => ({
+      source: book,
+      date: entry.entry_date,
+      photoCount: entry.photo_count || 0,
+      author: entry.author,
+      title: entry.title,
+      excerpt: entry.excerpt,
+    })),
+  ),
+  ...moments.value.map((moment) => ({
+    source: 'moment' as const,
+    date: localDate(moment.created_at),
+    photoCount: moment.images.length,
+    author: moment.author,
+    title: moment.content.trim().split('\n')[0]?.slice(0, 60) || '一起留下的照片',
+    excerpt: moment.content.slice(0, 160),
+  })),
+])
+
+const discoveredYears = computed(() => {
+  const set = new Set<number>([currentYear])
+  for (const book of books) {
+    for (const entry of bookStates.value[book].entries) {
+      const y = Number(entry.entry_date.slice(0, 4))
+      if (Number.isInteger(y) && y >= 1900 && y <= 2199) set.add(y)
+    }
+  }
+  for (const item of moments.value) {
+    const y = Number(localDate(item.created_at).slice(0, 4))
+    if (Number.isInteger(y) && y >= 1900 && y <= 2199) set.add(y)
+  }
+  return [...set].sort((a, b) => b - a)
+})
 const candidates = computed<Candidate[]>(() => [
   ...books.flatMap((book) => bookStates.value[book].entries.map((entry) => ({
     key: `${book}:${entry.id}`, id: entry.id, source: book, date: entry.entry_date,
@@ -86,6 +158,153 @@ const candidates = computed<Candidate[]>(() => [
   })),
 ].filter((entry) => entry.date.startsWith(`${year.value}-`))
   .sort((a, b) => b.date.localeCompare(a.date) || a.key.localeCompare(b.key)))
+const sourceCounts = computed<Record<'all' | YearbookSource, number>>(() => {
+  const counts: Record<'all' | YearbookSource, number> = { all: candidates.value.length, diary: 0, daily: 0, album: 0, moment: 0 }
+  for (const entry of candidates.value) counts[entry.source]++
+  return counts
+})
+const monthTimeline = computed(() => {
+  const map = new Map<string, number>()
+  const base = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
+  for (const entry of base) {
+    const m = entry.date.slice(5, 7)
+    if (m) map.set(m, (map.get(m) ?? 0) + 1)
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([month, count]) => ({ month, label: `${Number(month)}月`, count }))
+})
+const searchSuggestions = computed(() => extractYearbookSearchSuggestions(candidates.value))
+const filteredCandidates = computed(() => {
+  const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
+  const byMonth = monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+  return searchYearbookCandidates(
+    byMonth.map((entry) => ({
+      ...entry,
+      content: entry.moment?.content ?? entry.excerpt,
+      sourceLabel: yearbookSourceLabels[entry.source],
+    })),
+    searchQuery.value,
+    { sort: searchSortMode.value },
+  )
+})
+
+interface AlbumPhoto {
+  id: string
+  src: string
+  caption: string
+  title: string
+  date: string
+  author: string
+  sourceLabel: string
+}
+
+const albumPhotos = computed<AlbumPhoto[]>(() => {
+  const items: AlbumPhoto[] = []
+  const previewByKey = new Map(previewRecords.value.map((r) => [r.key, r]))
+  for (const entry of filteredCandidates.value) {
+    const previewRecord = previewByKey.get(entry.key)
+    if (previewRecord) {
+      previewRecord.photos.forEach((photo, idx) => {
+        if (!photo.dataUrl) return
+        items.push({
+          id: `${entry.key}#${idx}`,
+          src: photo.dataUrl,
+          caption: photo.caption || entry.title,
+          title: entry.title,
+          date: entry.date,
+          author: authorName(entry.author),
+          sourceLabel: yearbookSourceLabels[entry.source],
+        })
+      })
+    } else if (entry.moment?.images.length) {
+      entry.moment.images.forEach((src, idx) => {
+        if (!src) return
+        items.push({
+          id: `${entry.key}#${idx}`,
+          src,
+          caption: entry.title,
+          title: entry.title,
+          date: entry.date,
+          author: authorName(entry.author),
+          sourceLabel: yearbookSourceLabels[entry.source],
+        })
+      })
+    }
+  }
+  return items
+})
+
+function openAlbumLightbox(index: number): void {
+  const images = albumPhotos.value.map((p) => p.src)
+  if (!images.length) return
+  lightbox.value = { images, index }
+}
+
+const annualReport = computed(() => {
+  const list = candidates.value
+  const totalEntries = list.length
+  let totalPhotos = 0
+  const monthCounts = new Map<string, number>()
+  const sourceCountsMap: Record<YearbookSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+  const tagCounts = new Map<string, number>()
+
+  for (const entry of list) {
+    totalPhotos += entry.photoCount
+    sourceCountsMap[entry.source] += 1
+    const m = entry.date.slice(5, 7)
+    if (m) monthCounts.set(m, (monthCounts.get(m) ?? 0) + 1)
+    const text = `${entry.title} ${entry.excerpt} ${entry.moment?.content ?? ''}`
+    for (const match of text.matchAll(/#([^\s#.,!?，。！？]+)/g)) {
+      const tag = match[1]?.trim()
+      if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+    }
+  }
+
+  let busiestMonth: { label: string; count: number } | null = null
+  for (const [m, count] of monthCounts.entries()) {
+    if (!busiestMonth || count > busiestMonth.count) {
+      busiestMonth = { label: `${Number(m)}月`, count }
+    }
+  }
+
+  const chronological = [...list].sort((a, b) => a.date.localeCompare(b.date))
+  const firstMemory = chronological[0] ?? null
+  const lastMemory = chronological.length ? chronological[chronological.length - 1]! : null
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([tag, count]) => ({ tag, count }))
+
+  return {
+    totalEntries,
+    totalPhotos,
+    activeMonths: monthCounts.size,
+    busiestMonth,
+    sourceCounts: sourceCountsMap,
+    firstMemory,
+    lastMemory,
+    topTags,
+  }
+})
+
+async function copyReportSummary(): Promise<void> {
+  const r = annualReport.value
+  const lines = [
+    `${year.value} 年度报告 · ${names.value[0]} & ${names.value[1]}`,
+    `共记录 ${r.totalEntries} 条回忆，珍藏 ${r.totalPhotos} 张照片，活跃 ${r.activeMonths} 个月`,
+    r.busiestMonth ? `最忙碌月份：${r.busiestMonth.label}（${r.busiestMonth.count} 条）` : '',
+    r.firstMemory ? `年度第一条：${r.firstMemory.date}《${r.firstMemory.title}》` : '',
+    r.lastMemory ? `年度最近一条：${r.lastMemory.date}《${r.lastMemory.title}》` : '',
+    r.topTags.length ? `热门标签：${r.topTags.map((t) => `#${t.tag}(${t.count})`).join(' ')}` : '',
+  ].filter(Boolean)
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    if (alive) notice.value = '已复制年度报告摘要'
+  } catch {
+    if (alive) error.value = '复制失败，请手动选择文本。'
+  }
+}
 const preview = computed(() => previewRecords.value.map((record) => {
   const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
   return { ...record, inlinePhotos, omittedPhotos: record.photos.length - inlinePhotos.length }
@@ -127,6 +346,7 @@ function clearData(): void {
   for (const controller of controllers) controller.abort()
   controllers.clear()
   clearSelection()
+  sourceFilter.value = 'all'
   bookStates.value = emptyBooks()
   moments.value = []
   momentsLoaded.value = false
@@ -212,6 +432,12 @@ async function loadDirectory(): Promise<void> {
   await Promise.all(books.map((book) => loadBook(book)))
 }
 
+async function loadAllSources(): Promise<void> {
+  if (!author.value || loading.value || previewLoading.value) return
+  clearSelection()
+  await Promise.all([...books.map((book) => loadBook(book)), loadMoments()])
+}
+
 async function loadMoments(more = false): Promise<void> {
   if (!author.value || momentsLoading.value || previewLoading.value) return
   if (!more) clearSelection()
@@ -260,6 +486,39 @@ function select(entry: Candidate, event: Event): void {
   clearPreview()
   error.value = ''
   notice.value = ''
+}
+
+function toggleSelectKey(key: string): void {
+  if (previewLoading.value || loading.value) return
+  const next = new Set(selection.value)
+  if (next.has(key)) next.delete(key)
+  else if (next.size >= YEARBOOK_SELECTION_LIMIT) {
+    error.value = `一本回忆册最多选 ${YEARBOOK_SELECTION_LIMIT} 条，可以按月份分册保存。`
+    return
+  } else next.add(key)
+  selection.value = next
+  clearPreview()
+  error.value = ''
+  notice.value = ''
+}
+
+function selectVisible(): void {
+  if (previewLoading.value || loading.value) return
+  const next = new Set(selection.value)
+  let added = 0
+  let capped = false
+  for (const entry of filteredCandidates.value) {
+    if (next.has(entry.key)) continue
+    if (next.size >= YEARBOOK_SELECTION_LIMIT) { capped = true; break }
+    next.add(entry.key)
+    added++
+  }
+  if (added) {
+    selection.value = next
+    clearPreview()
+  }
+  notice.value = ''
+  error.value = capped ? `一本回忆册最多选 ${YEARBOOK_SELECTION_LIMIT} 条，已选满上限。` : ''
 }
 
 async function generatePreview(): Promise<void> {
@@ -327,6 +586,9 @@ function download(): void {
   downloadTimer = setTimeout(disposeDownload, 1000)
 }
 
+function printYearbook(): void {
+  window.print()
+}
 async function print(): Promise<void> {
   if (!previewHtml.value || printing.value) return
   const revision = previewRevision
@@ -334,6 +596,29 @@ async function print(): Promise<void> {
   printDocument.value = ''
   await nextTick()
   if (alive && revision === previewRevision) printDocument.value = previewHtml.value
+}
+
+async function share(): Promise<void> {
+  if (!previewRecords.value.length) return
+  const heading = title.value.trim() || `${year.value} 年度回忆册`
+  const summary = `${heading} · 收录 ${previewRecords.value.length} 段回忆（${names.value[0]} & ${names.value[1]}）`
+  const shareUrl = window.location.href
+  try {
+    if (typeof navigator.share === 'function') {
+      await navigator.share({ title: heading, text: summary, url: shareUrl })
+      notice.value = '已调用系统分享'
+      return
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(`${summary}\n${shareUrl}`)
+      notice.value = '已复制回忆册分享文案'
+      return
+    }
+    error.value = '当前浏览器不支持直接分享，请使用下载或打印'
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') return
+    error.value = '分享失败，请使用下载或打印'
+  }
 }
 
 async function printReady(): Promise<void> {
@@ -351,6 +636,66 @@ async function printReady(): Promise<void> {
   } finally { if (revision === previewRevision) printing.value = false }
 }
 
+async function exportPoster() {
+  if (exportingPoster.value || !yearValid.value) return
+  exportingPoster.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const prefix = `${year.value}-`
+    const counts = { diary: 0, daily: 0, album: 0, moment: 0 }
+    let totalPhotos = 0
+    const months = new Set<string>()
+    for (const book of books) {
+      for (const entry of bookStates.value[book].entries) {
+        if (!entry.entry_date.startsWith(prefix)) continue
+        counts[book] += 1
+        totalPhotos += entry.photo_count || 0
+        months.add(entry.entry_date.slice(0, 7))
+      }
+    }
+    for (const item of moments.value) {
+      const d = localDate(item.created_at)
+      if (!d.startsWith(prefix)) continue
+      counts.moment += 1
+      totalPhotos += item.images.length
+      months.add(d.slice(0, 7))
+    }
+    const yearCandidates = candidates.value.filter((c) => c.date.startsWith(prefix))
+    const monthlyCounts = computeMonthlyDistribution(yearCandidates.map((c) => c.date), year.value)
+    const firstRecord = previewRecords.value[0]
+    const firstCandidate = yearCandidates[0]
+    const highlight = firstRecord
+      ? { title: firstRecord.title, date: firstRecord.date, excerpt: firstRecord.content }
+      : firstCandidate
+        ? { title: firstCandidate.title, date: firstCandidate.date, excerpt: firstCandidate.excerpt }
+        : null
+
+    await downloadYearbookPoster({
+      year: year.value,
+      title: title.value.trim() || `${year.value} 年度回忆册`,
+      names: [names.value[0]!, names.value[1]!],
+      daysTogether: computeDaysTogether(profile.value?.anniversary),
+      stats: {
+        ...counts,
+        totalEntries: counts.diary + counts.daily + counts.album + counts.moment,
+        totalPhotos,
+        activeMonths: months.size,
+      },
+      highlight,
+      quote: profile.value?.quotes || undefined,
+      theme: posterTheme.value,
+      monthlyCounts,
+      topTags: annualReport.value.topTags,
+    })
+    if (alive) notice.value = `已导出 PNG（tangwz-yearbook-${year.value}.png）`
+  } catch (err) {
+    if (alive) error.value = err instanceof Error ? err.message : '导出年鉴海报失败，请稍后重试。'
+  } finally {
+    if (alive) exportingPoster.value = false
+  }
+}
+
 watch(year, () => { clearSelection(); title.value = `${year.value || ''} 年度回忆册` })
 watch(title, () => { clearPreview(); notice.value = '' })
 onMounted(() => { if (token.value) void login(token.value) })
@@ -364,6 +709,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="yearbook-page" data-private-surface>
     <main class="yearbook-container">
+      <YearbookPreviewStyles v-if="currentStep === 3" />
       <PageNav back-to="/love" back-label="返回情侣空间" />
       <header class="yearbook-header">
         <div><p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p><h1>年度回忆册</h1></div>
@@ -378,25 +724,44 @@ onBeforeUnmount(() => {
       </form>
 
       <template v-else>
+        <ol class="yb-steps" aria-label="制作进度">
+          <li :class="{ active: currentStep === 1, done: currentStep > 1 }" :aria-current="currentStep === 1 ? 'step' : undefined"><span>01</span>设定年册</li>
+          <li :class="{ active: currentStep === 2, done: currentStep > 2 }" :aria-current="currentStep === 2 ? 'step' : undefined"><span>02</span>挑选回忆</li>
+          <li :class="{ active: currentStep === 3 }" :aria-current="currentStep === 3 ? 'step' : undefined"><span>03</span>预览珍藏</li>
+        </ol>
+
         <section class="yearbook-setup" aria-label="回忆册设置">
           <div class="form-row yearbook-fields">
             <label class="yb-input-label year-input" for="yearbook-year">年份<input id="yearbook-year" v-model.number="year" class="yb-field" type="number" min="1900" max="2199" step="1" :disabled="previewLoading" /></label>
             <label class="yb-input-label title-input" for="yearbook-title">册名<input id="yearbook-title" v-model="title" class="yb-field" maxlength="120" :disabled="previewLoading" /></label>
           </div>
+          <div v-if="discoveredYears.length" class="yb-chips yb-year-row" role="group" aria-label="快速切换年份">
+            <button v-for="y in discoveredYears" :key="y" type="button" class="yb-chip" :class="{ active: year === y }" :aria-pressed="year === y" :disabled="previewLoading" @click="year = y">{{ y }} 年</button>
+            <button v-if="anyLoaded" type="button" class="yb-chip" :class="{ active: showCompare }" :aria-pressed="showCompare" @click="showCompare = !showCompare">年度对比</button>
+          </div>
+          <YearbookComparePanel
+            v-if="showCompare && anyLoaded"
+            v-model:compare-year="compareYear"
+            :items="allCompareItems"
+            :primary-year="year"
+            :available-years="discoveredYears"
+            :author-name="authorName"
+          />
           <p v-if="!yearValid" class="yb-error" role="alert">年份应在 1900 至 2199 之间。</p>
           <div class="yearbook-load-actions">
+            <button class="yb-button primary" type="button" :disabled="loading || previewLoading" @click="loadAllSources"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.refresh" /></svg>全部读取</button>
             <button class="yb-button" type="button" :disabled="loading || previewLoading" @click="loadDirectory"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="directoryLoaded ? paths.refresh : paths.book" /></svg>{{ directoryLoaded ? '重新读取三册目录' : '读取三册目录' }}</button>
             <button class="yb-button" type="button" :disabled="momentsLoading || previewLoading" @click="loadMoments()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.refresh" /></svg>{{ momentsLoaded ? '重新读取动态' : '读取动态' }}</button>
           </div>
           <p class="yearbook-boundary">每册与动态每次读取最近 20 条。以下只显示已读取范围内的 {{ year || '所选年份' }} 年记录。</p>
           <ul class="yearbook-sources" aria-label="回忆来源">
             <li v-for="book in books" :key="book" :data-source="book">
-              <div><strong>{{ yearbookSourceLabels[book] }}</strong><span>{{ bookStates[book].loading ? '读取中…' : bookStates[book].loaded ? `已读取 ${bookStates[book].entries.length} 条` : '尚未读取' }}</span></div>
+              <div><strong>{{ yearbookSourceLabels[book] }}</strong><span class="yb-status" :class="{ ok: bookStates[book].loaded && !bookStates[book].error, busy: bookStates[book].loading, err: !!bookStates[book].error }">{{ bookStates[book].loading ? '读取中…' : bookStates[book].error ? '读取失败' : bookStates[book].loaded ? `已读取 ${bookStates[book].entries.length} 条` : '尚未读取' }}</span></div>
               <button v-if="bookStates[book].error || bookStates[book].hasMore" class="yb-text-button" type="button" :disabled="bookStates[book].loading || previewLoading" @click="loadBook(book, bookStates[book].error ? bookStates[book].retryMore : true)">{{ bookStates[book].error ? '重试' : '更早的记录' }}</button>
               <p v-if="bookStates[book].error" class="yb-error" role="alert">{{ bookStates[book].error }}</p>
             </li>
             <li data-source="moment">
-              <div><strong>我们的动态</strong><span>{{ momentsLoading ? '读取中…' : momentsLoaded ? `已读取 ${moments.length} 条` : '尚未读取' }}</span></div>
+              <div><strong>我们的动态</strong><span class="yb-status" :class="{ ok: momentsLoaded && !momentsError, busy: momentsLoading, err: !!momentsError }">{{ momentsLoading ? '读取中…' : momentsError ? '读取失败' : momentsLoaded ? `已读取 ${moments.length} 条` : '尚未读取' }}</span></div>
               <button v-if="momentsError || momentsHasMore" class="yb-text-button" type="button" :disabled="momentsLoading || previewLoading" @click="loadMoments(momentsError ? momentsRetryMore : true)">{{ momentsError ? '重试' : '更早的动态' }}</button>
               <p v-if="momentsError" class="yb-error" role="alert">{{ momentsError }}</p>
             </li>
@@ -404,112 +769,336 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="yearbook-picking" aria-labelledby="yearbook-picking-heading">
-          <header class="yearbook-section-header"><h2 id="yearbook-picking-heading">留在这一册</h2><span>{{ selection.size }} / {{ YEARBOOK_SELECTION_LIMIT }}</span><button class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></header>
+          <header class="yearbook-section-header">
+            <h2 id="yearbook-picking-heading">留在这一册</h2>
+            <span>{{ viewMode === 'album' ? `${albumPhotos.length} 张照片` : viewMode === 'report' || viewMode === 'map' ? `${annualReport.totalEntries} 条回忆` : `${selection.size} / ${YEARBOOK_SELECTION_LIMIT}` }}</span>
+            <div v-if="anyLoaded" class="yb-mode-toggle glass" role="group" aria-label="视图模式">
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'timeline' }" :aria-pressed="viewMode === 'timeline'" @click="viewMode = 'timeline'">时间轴</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'album' }" :aria-pressed="viewMode === 'album'" @click="viewMode = 'album'">相册模式</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'report' }" :aria-pressed="viewMode === 'report'" @click="viewMode = 'report'">年度报告</button>
+              <button type="button" class="glass-chip yb-mode-btn" :class="{ active: viewMode === 'map' }" :aria-pressed="viewMode === 'map'" @click="viewMode = 'map'">年鉴地图</button>
+              <button type="button" class="glass-chip yb-mode-btn yb-print-btn" @click="printYearbook">打印年鉴</button>
+            </div>
+            <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          </header>
+          <div v-if="anyLoaded" class="yb-filter-bar">
+            <YearbookSearchBar
+              v-model="searchQuery"
+              v-model:sort-mode="searchSortMode"
+              :total-count="candidates.length"
+              :matched-count="filteredCandidates.length"
+              :suggestions="searchSuggestions"
+            />
+            <div class="yb-chips" role="group" aria-label="按来源筛选">
+              <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
+            </div>
+            <div v-if="monthTimeline.length > 1" class="yb-chips" role="group" aria-label="月份时间线">
+              <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份</button>
+              <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
+            </div>
+            <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
+          </div>
           <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
-          <p v-else-if="!directoryLoaded && !momentsLoaded" class="yb-state">目录还没有翻开。</p>
+          <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
           <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
-          <ul v-else class="yearbook-candidates">
-            <li v-for="entry in candidates" :key="entry.key" class="yearbook-candidate" :data-memory-key="entry.key">
-              <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span>{{ yearbookSourceLabels[entry.source] }} · {{ authorName(entry.author) }}<template v-if="entry.photoCount"> · {{ entry.photoCount }} 张照片</template></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
+          <p v-else-if="!filteredCandidates.length" class="yb-state">{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+          <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">
+            <li v-for="entry in filteredCandidates" :key="entry.key" class="yearbook-candidate" :class="{ 'is-selected': selection.has(entry.key) }" :data-memory-key="entry.key">
+              <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
             </li>
           </ul>
+          <section v-else-if="viewMode === 'report'" class="yb-report glass" aria-label="年度报告">
+            <header class="yb-report-head">
+              <div>
+                <p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p>
+                <h3>{{ year }} 年度报告</h3>
+              </div>
+              <div class="yb-report-actions">
+                <div class="yb-chips" role="group" aria-label="海报主题">
+                  <button
+                    v-for="t in posterThemeList"
+                    :key="t.key"
+                    type="button"
+                    class="yb-chip"
+                    :class="{ active: posterTheme === t.key }"
+                    :aria-pressed="posterTheme === t.key"
+                    @click="posterTheme = t.key"
+                  >
+                    {{ t.label }}
+                  </button>
+                </div>
+                <button type="button" class="yb-button" @click="copyReportSummary">复制摘要</button>
+                <button type="button" class="yb-button primary" :disabled="exportingPoster" @click="exportPoster">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>
+                  {{ exportingPoster ? '正在导出…' : '导出报告' }}
+                </button>
+              </div>
+            </header>
+            <div class="yb-report-grid">
+              <div class="yb-report-stat"><span>回忆总数</span><strong>{{ annualReport.totalEntries }}</strong></div>
+              <div class="yb-report-stat"><span>珍藏照片</span><strong>{{ annualReport.totalPhotos }}</strong></div>
+              <div class="yb-report-stat"><span>最忙碌月份</span><strong>{{ annualReport.busiestMonth ? `${annualReport.busiestMonth.label} · ${annualReport.busiestMonth.count} 条` : '—' }}</strong></div>
+              <div class="yb-report-stat"><span>活跃月份</span><strong>{{ annualReport.activeMonths }} 个月</strong></div>
+            </div>
+            <div class="yb-report-sources">
+              <span v-for="src in (['diary', 'daily', 'album', 'moment'] as const)" :key="src" class="yb-pill">
+                {{ yearbookSourceLabels[src] }} {{ annualReport.sourceCounts[src] }}
+              </span>
+            </div>
+            <div v-if="annualReport.firstMemory || annualReport.lastMemory" class="yb-report-milestones">
+              <div v-if="annualReport.firstMemory" class="yb-report-milestone">
+                <span>年度第一条</span>
+                <strong>{{ annualReport.firstMemory.title }}</strong>
+                <small>{{ annualReport.firstMemory.date }} · {{ yearbookSourceLabels[annualReport.firstMemory.source] }}</small>
+              </div>
+              <div v-if="annualReport.lastMemory" class="yb-report-milestone">
+                <span>年度最近一条</span>
+                <strong>{{ annualReport.lastMemory.title }}</strong>
+                <small>{{ annualReport.lastMemory.date }} · {{ yearbookSourceLabels[annualReport.lastMemory.source] }}</small>
+              </div>
+            </div>
+            <div v-if="annualReport.topTags.length" class="yb-report-tags">
+              <span>热门标签</span>
+              <div class="yb-chips">
+                <span v-for="item in annualReport.topTags" :key="item.tag" class="yb-pill">#{{ item.tag }} ({{ item.count }})</span>
+              </div>
+            </div>
+          </section>
+          <YearbookMapPanel
+            v-else-if="viewMode === 'map'"
+            :items="filteredCandidates"
+            :year="year"
+            :selected-keys="selection"
+            :author-name="authorName"
+            @toggle-select="toggleSelectKey"
+            @filter-keyword="searchQuery = $event; viewMode = 'timeline'"
+          />
+          <template v-else>
+            <p v-if="!albumPhotos.length" class="yb-state glass" role="status">当前筛选下还没有包含照片的回忆。</p>
+            <div v-else class="yb-album-grid" role="list" aria-label="回忆相册">
+              <button
+                v-for="(photo, idx) in albumPhotos"
+                :key="photo.id"
+                type="button"
+                class="yb-album-card glass"
+                role="listitem"
+                :aria-label="`查看大图：${photo.caption || photo.title}（${photo.date}）`"
+                @click="openAlbumLightbox(idx)"
+              >
+                <div class="yb-album-thumb">
+                  <img :src="photo.src" :alt="photo.caption || photo.title" loading="lazy" />
+                </div>
+                <div class="yb-album-meta">
+                  <span class="yb-album-caption">{{ photo.caption }}</span>
+                  <span class="yb-album-sub">
+                    <time>{{ photo.date }}</time>
+                    <span class="yb-pill">{{ photo.sourceLabel }}</span>
+                  </span>
+                </div>
+              </button>
+            </div>
+          </template>
           <div class="yearbook-generate"><span>{{ selection.size ? `已选 ${selection.size} 条回忆` : '还未选择记录' }}</span><button class="yb-button primary" type="button" :disabled="!selection.size || !yearValid || previewLoading || loading" @click="generatePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.book" /></svg>{{ previewLoading ? '正在整理…' : '生成预览' }}</button></div>
           <p v-if="error" class="yb-error" role="alert">{{ error }}</p>
           <p v-if="notice" class="yb-notice" role="status">{{ notice }}</p>
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <YearbookPrintPanel v-if="showPrintStudio" :year="year" :title="title" :names="names" :records="previewRecords" :printing="printing" @update-html="previewHtml = $event" @trigger-download="previewHtml = $event; download()" @trigger-print="previewHtml = $event; print()" />
           <div class="yearbook-paper">
-            <header class="yearbook-cover"><p>{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p>{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
-            <article v-for="entry in preview" :key="entry.key" class="yearbook-memory">
-              <p class="yearbook-memory-meta"><time>{{ entry.date }}</time><span>{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
+            <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
+            <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>
+            <article v-for="(entry, index) in preview" :id="`yb-mem-${index + 1}`" :key="entry.key" class="yearbook-memory">
+              <p class="yearbook-memory-meta"><span class="yb-mem-idx">{{ String(index + 1).padStart(2, '0') }}</span><time>{{ entry.date }}</time><span class="yb-mem-src">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
               <h3>{{ entry.title }}</h3><p v-if="entry.content" class="yearbook-memory-content">{{ entry.content }}</p>
-              <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos"><figure v-for="(photo, index) in entry.inlinePhotos" :key="index"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>
+              <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos" :class="{ single: entry.inlinePhotos.length === 1 }"><figure v-for="(photo, pIdx) in entry.inlinePhotos" :key="pIdx"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>
               <p v-if="entry.omittedPhotos" class="yearbook-omitted">{{ entry.omittedPhotos }} 张远程或不可嵌入的照片未纳入离线册。</p>
             </article>
+            <footer class="yb-paper-footer">私密回忆册 · 仅包含手动选中的记录与可离线保存的照片 · {{ names[0] }} &amp; {{ names[1] }}</footer>
           </div>
         </section>
         <iframe v-if="printDocument" ref="printFrame" class="yearbook-print-frame" title="打印回忆册" :srcdoc="printDocument" sandbox="allow-same-origin allow-modals" tabindex="-1" aria-hidden="true" @load="printReady" />
       </template>
     </main>
+    <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
+    <YearbookSlideshow
+      v-if="slideshowOpen && preview.length"
+      :entries="preview.map((item) => ({ id: item.key, title: item.title, date: item.date, authorLabel: item.author, summary: item.content, source: item.source, images: item.inlinePhotos.map((p) => p.dataUrl) }))"
+      @close="slideshowOpen = false"
+    />
   </div>
 </template>
 
 <style scoped>
-.yearbook-page { position: relative; z-index: 1; min-height: 100dvh; padding: 28px 24px 80px; }
-.yearbook-container { width: min(100%, 1040px); margin: 0 auto; }
-.yearbook-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px 24px; padding: 35px 0 26px; }
-.yearbook-eyebrow { margin: 0 0 6px; color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
-h1, h2, h3, p { letter-spacing: 0; }
-h1 { margin: 0; color: var(--text-strong); font-size: 30px; line-height: 1.45; font-weight: 600; }
-.yearbook-page svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 18px; }
-.yb-button, .yb-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 14px; border: 1px solid rgb(255 255 255 / .18); border-radius: 6px; color: var(--text-normal); background: rgb(255 255 255 / .05); font: inherit; font-size: 12px; cursor: pointer; }
-.yb-button:hover:not(:disabled), .yb-icon-button:hover:not(:disabled) { background: rgb(255 255 255 / .12); }
-.yb-button.primary { border-color: #71b9a883; color: #e4fff5; background: #315f55a1; }
-.yb-button:disabled, .yb-icon-button:disabled, .yb-text-button:disabled { opacity: .45; cursor: default; }
-.yb-button:focus-visible, .yb-icon-button:focus-visible, .yb-text-button:focus-visible, .yb-field:focus-visible { outline: 2px solid #85cfbc; outline-offset: 3px; }
-.yb-icon-button { width: 44px; padding: 0; flex: 0 0 44px; }
-.yb-text-button { border: 0; padding: 8px 0 8px 10px; min-height: 40px; background: transparent; color: #b9e2d4; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
-.yearbook-unlock { max-width: 470px; margin: 30px auto 60px; padding: 28px; border-radius: 8px; }
-.yearbook-unlock h2 { margin: 0 0 25px; font-size: 20px; }
-.yearbook-unlock > label { display: block; margin-bottom: 8px; font-size: 13px; color: var(--text-dim); }
-.yearbook-unlock .form-row { align-items: stretch; flex-wrap: wrap; }
-.yearbook-unlock input { flex: 1; width: 100%; min-width: 130px; }
-.yb-field { min-width: 0; width: 100%; min-height: 44px; border: 1px solid rgb(255 255 255 / .18); border-radius: 6px; padding: 10px 12px; color: var(--text-strong); background: rgb(8 20 16 / .25); font: inherit; font-size: 14px; }
-.yearbook-setup, .yearbook-picking, .yearbook-preview { border-top: 1px solid rgb(255 255 255 / .16); padding: 25px 0 0; }
-.yearbook-fields { gap: 20px; align-items: flex-end; flex-wrap: wrap; }
-.yb-input-label { display: flex; flex-direction: column; gap: 8px; color: var(--text-dim); font-size: 12px; }
-.year-input { flex: 0 1 145px; }
-.title-input { flex: 1 1 220px; }
-.yearbook-load-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.yearbook-boundary { margin: 14px 0 18px; color: var(--text-dim); font-size: 12px; line-height: 1.8; }
-.yearbook-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); list-style: none; gap: 0 32px; padding: 0; margin: 0 0 30px; }
-.yearbook-sources li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 15px; min-height: 63px; padding: 8px 0; border-top: 1px solid rgb(255 255 255 / .1); }
-.yearbook-sources li > div { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; }
-.yearbook-sources strong { font-weight: 500; color: var(--text-normal); font-size: 13px; }
-.yearbook-sources span { color: var(--text-dim); font-size: 11px; }
-.yearbook-sources p { flex-basis: 100%; margin: 0; }
-.yearbook-section-header { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 15px; }
-.yearbook-section-header h2 { flex: 1; margin: 0; font-size: 18px; font-weight: 500; color: var(--text-strong); }
-.yearbook-section-header > span { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
-.yb-state { color: var(--text-dim); padding: 16px 0; margin: 0; line-height: 1.8; font-size: 13px; }
-.yearbook-candidates { list-style: none; padding: 0; margin: 0; }
-.yearbook-candidate { border-top: 1px solid rgb(255 255 255 / .1); }
-.yearbook-candidate label { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 14px; width: 100%; padding: 17px 0; cursor: pointer; }
-.yearbook-candidate input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: #72bba5; cursor: pointer; }
-.candidate-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.candidate-copy strong { color: var(--text-strong); font-size: 15px; font-weight: 500; line-height: 1.55; overflow-wrap: anywhere; }
-.candidate-copy > span, .yearbook-candidate time { color: var(--text-dim); font-size: 11px; line-height: 1.7; }
-.candidate-copy small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-normal); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.yearbook-candidate time { padding-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.yearbook-generate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 0; border-top: 1px solid rgb(255 255 255 / .16); }
-.yearbook-generate > span { color: var(--text-dim); font-size: 12px; }
-.yb-error { margin: 12px 0; color: #ffb6bd; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
-.yb-notice { margin: 10px 0 20px; color: #b7e2c8; font-size: 12px; }
-.yearbook-preview { margin-top: 25px; outline: none; }
-.preview-actions { flex-wrap: wrap; gap: 10px 20px; }
-.preview-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.preview-actions h2 { flex: 1 1 200px; }
-.yearbook-paper { max-width: 860px; margin: 25px auto 0; padding: 45px 55px; background: #fbfdfb; color: #294137; }
-.yearbook-cover { padding: 38px 0 45px; border-bottom: 2px solid #60887b; }
-.yearbook-cover p { margin: 0 0 15px; color: #526c5c; font-size: 14px; }
-.yearbook-cover h3 { margin: 0 0 25px; font: 30px/1.7 Georgia, 'Songti SC', SimSun, serif; overflow-wrap: anywhere; }
-.yearbook-cover small { color: #5b705f; font-size: 11px; }
-.yearbook-memory { padding: 30px 0; border-bottom: 1px solid #d3ddd6; }
-.yearbook-memory:last-child { border-bottom: 0; }
-.yearbook-memory-meta { display: flex; flex-wrap: wrap; gap: 6px 13px; margin: 0 0 13px; font-size: 11px; color: #536e57; }
-.yearbook-memory h3 { margin: 0 0 15px; color: #2e4738; font: 23px/1.65 Georgia, 'Songti SC', SimSun, serif; overflow-wrap: anywhere; }
-.yearbook-memory-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #3b4e3f; font: 15px/2 Georgia, 'Songti SC', SimSun, serif; }
-.yearbook-memory-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 22px 16px; margin: 24px 0 0; }
-.yearbook-memory-photos figure { margin: 0; min-width: 0; }
-.yearbook-memory-photos img { display: block; width: 100%; height: auto; max-height: 400px; object-fit: contain; }
-.yearbook-memory-photos figcaption { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: #64765e; font-size: 12px; line-height: 1.8; }
-.yearbook-omitted { margin: 15px 0 0; color: #7b6c57; font-size: 11px; line-height: 1.75; }
-.yearbook-print-frame { position: fixed; width: 1px; height: 1px; inset: -10000px auto auto -10000px; visibility: hidden; border: 0; }
-@media (max-width: 620px) {
-  .yearbook-page { padding: 18px 16px 50px; }.yearbook-header { padding: 26px 0 22px; align-items: flex-start; }h1 { font-size: 25px; }.yearbook-header .yb-button { min-height: 40px; padding-inline: 10px; font-size: 11px; }
-  .yearbook-unlock { margin-top: 10px; padding: 22px 18px; }.yearbook-fields { gap: 15px; }.year-input { flex-basis: 115px; }.title-input { flex-basis: 145px; }.yearbook-sources { grid-template-columns: minmax(0, 1fr); }.yearbook-candidate label { grid-template-columns: 18px minmax(0, 1fr); gap: 7px 12px; }.yearbook-candidate time { grid-column: 2; grid-row: 1; padding: 0; }.candidate-copy { grid-column: 2; grid-row: 2; }.yearbook-candidate input { grid-row: 1 / 3; }.yearbook-paper { padding: 25px 23px; }.yearbook-cover { padding-top: 15px; }.yearbook-cover h3 { font-size: 25px; }.yearbook-memory h3 { font-size: 21px; }.yearbook-memory-photos { grid-template-columns: minmax(0, 1fr); }
+.yb-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
 }
-@media (prefers-reduced-motion: reduce) { .yearbook-page * { scroll-behavior: auto !important; transition: none !important; } }
+
+.yb-mode-btn {
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.yb-mode-btn.active {
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 600;
+}
+
+.yb-mode-btn:focus-visible,
+.yb-album-card:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 2px;
+}
+
+.yb-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.yb-album-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.yb-album-card:hover {
+  transform: translateY(-2px);
+}
+
+.yb-album-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.yb-album-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.3s ease;
+}
+
+.yb-album-card:hover .yb-album-thumb img {
+  transform: scale(1.04);
+}
+
+.yb-album-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.85rem;
+}
+
+.yb-album-caption {
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.yb-album-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  opacity: 0.8;
+}
+
+.yb-report {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border-radius: 1rem;
+}
+
+.yb-report-head,
+.yb-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.yb-report-head h3 {
+  margin: 0.15rem 0 0;
+  font-size: 1.25rem;
+}
+
+.yb-report-grid,
+.yb-report-milestones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.yb-report-stat,
+.yb-report-milestone {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.yb-report-stat span,
+.yb-report-milestone span,
+.yb-report-tags > span {
+  font-size: 0.78rem;
+  opacity: 0.75;
+}
+
+.yb-report-stat strong {
+  font-size: 1.1rem;
+}
+
+.yb-report-sources,
+.yb-report-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media print {
+  .yb-mode-toggle,
+  .yb-report-actions,
+  .yb-button,
+  .yb-icon-button,
+  .yearbook-print-frame {
+    display: none !important;
+  }
+  .yb-report,
+  .yb-album-card {
+    background: #fff !important;
+    color: #1f2937 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}
 </style>
+
+

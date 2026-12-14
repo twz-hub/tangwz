@@ -1,0 +1,152 @@
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+
+export type RoomFestival = 'none' | 'spring' | 'winter'
+
+export interface RoomFestivals {
+  group: THREE.Group
+  setSelected(selected: RoomFestival): boolean
+}
+
+const THEMES = ['spring', 'winter'] as const satisfies readonly RoomFestival[]
+type DecorationTheme = typeof THEMES[number]
+
+/** Small, unlit wall motifs only; attach before scene resource tracking. */
+export function createRoomFestivals(): RoomFestivals {
+  const group = new THREE.Group()
+  group.name = 'nest-room-festivals'
+  group.userData.dynamic = true
+
+  const themes = new Map<DecorationTheme, THREE.Group>()
+  for (const [name, color, accentColor, centerColor] of [
+    ['spring', 0xee887c, 0x578868, 0xffd477],
+    ['winter', 0x609ec8, 0xa0dafa, 0xf5fbff],
+  ] as const) {
+    const theme = new THREE.Group()
+    theme.name = `nest-room-festival-${name}`
+    theme.position.set(1.42, 2.56, -2.89)
+    theme.userData.dynamic = true
+    theme.visible = false
+    group.add(theme)
+    themes.set(name, theme)
+
+    const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+    const accent = new THREE.MeshBasicMaterial({ color: accentColor, side: THREE.DoubleSide })
+    const center = new THREE.MeshBasicMaterial({ color: centerColor, side: THREE.DoubleSide })
+    const bar = new THREE.BoxGeometry(1, 1, 1)
+    const petal = new THREE.SphereGeometry(1, 6, 5)
+    const bead = name === 'spring'
+      ? new THREE.SphereGeometry(1, 6, 4)
+      : new THREE.SphereGeometry(1, 6, 2).rotateX(Math.PI / 2).rotateZ(Math.PI / 6)
+
+    const sourceMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] = []
+    const mesh = (
+      geometry: THREE.BufferGeometry,
+      meshMaterial: THREE.Material,
+      position: [number, number, number],
+      scale: [number, number, number],
+      rotation = 0,
+    ) => {
+      const item = new THREE.Mesh(geometry, meshMaterial)
+      item.position.set(...position)
+      item.scale.set(...scale)
+      item.rotation.z = rotation
+      item.userData.dynamic = true
+      item.raycast = () => {}
+      sourceMeshes.push(item)
+    }
+
+    const stem = (from: [number, number], to: [number, number], width: number, depth: number, color: THREE.Material) => {
+      const dx = to[0] - from[0], dy = to[1] - from[1]
+      mesh(bar, color, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, depth], [width, Math.hypot(dx, dy), 0.012], -Math.atan2(dx, dy))
+    }
+
+    if (name === 'spring') {
+      const blossom = (x: number, y: number, size: number) => {
+        // Local +Y is the long axis. Each flower has its own raised pollen dome.
+        for (let index = 0; index < 6; index++) {
+          const angle = index * Math.PI / 3
+          mesh(petal, material, [x - Math.sin(angle) * 0.092 * size, y + Math.cos(angle) * 0.092 * size, 0], [0.061 * size, 0.108 * size, 0.022 * size], angle)
+        }
+        mesh(bead, center, [x, y, 0.026 * size], [0.052 * size, 0.052 * size, 0.025 * size])
+      }
+      blossom(0, 0.039, 1)
+      mesh(bar, accent, [-0.012, -0.162, -0.012], [0.018, 0.258, 0.018], -0.08)
+      mesh(petal, accent, [-0.073, -0.17, 0], [0.034, 0.078, 0.018], 1.02)
+      mesh(petal, accent, [0.044, -0.233, 0], [0.034, 0.078, 0.018], -1.02)
+      // Smaller, staggered blooms turn the single flower into an asymmetric sprig.
+      // Their stems stay behind the petals, inside the original wall footprint.
+      stem([-0.018, -0.218], [-0.108, -0.075], 0.011, -0.018, accent)
+      stem([-0.014, -0.259], [0.098, -0.137], 0.01, -0.018, accent)
+      blossom(-0.108, -0.075, 0.34)
+      blossom(0.098, -0.137, 0.3)
+    } else {
+      // Three crossed arms form six rays; paired swept branches make each ray
+      // read as a crisp snow crystal rather than a plain asterisk.
+      for (let arm = 0; arm < 3; arm++) {
+        const angle = (arm * Math.PI) / 3
+        mesh(bar, material, [0, 0, 0], [0.022, 0.42, 0.02], angle)
+        for (const end of [-1, 1]) {
+          for (const side of [-1, 1]) {
+            const branchAngle = angle + side * 0.72
+            mesh(bar, accent, [-Math.sin(angle) * 0.13 * end, Math.cos(angle) * 0.13 * end, 0.004], [0.016, 0.112, 0.016], branchAngle)
+          }
+        }
+      }
+      // A raised hexagonal collar and pointed end facets give the flat rays a
+      // cut-paper/crystal structure without adding a light, texture or new draw.
+      for (let ray = 0; ray < 6; ray++) {
+        const angle = ray * Math.PI / 3
+        const nextAngle = (ray + 1) * Math.PI / 3
+        stem(
+          [-Math.sin(angle) * 0.071, Math.cos(angle) * 0.071],
+          [-Math.sin(nextAngle) * 0.071, Math.cos(nextAngle) * 0.071],
+          0.009, 0.018, center,
+        )
+        mesh(bead, center, [-Math.sin(angle) * 0.185, Math.cos(angle) * 0.185, 0.008], [0.018, 0.025, 0.01], angle)
+      }
+      mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
+    }
+
+    // Bake the three flat colors into vertices so each theme needs one draw.
+    const transformed = sourceMeshes.map(item => {
+      item.updateMatrix()
+      const geometry = item.geometry.clone().applyMatrix4(item.matrix)
+      const color = (item.material as THREE.MeshBasicMaterial).color
+      const colors = new Float32Array(geometry.getAttribute('position').count * 3)
+      for (let offset = 0; offset < colors.length; offset += 3) {
+        colors[offset] = color.r
+        colors[offset + 1] = color.g
+        colors[offset + 2] = color.b
+      }
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return geometry
+    })
+    const geometry = mergeGeometries(transformed, false)
+    for (const temporary of transformed) temporary.dispose()
+    material.dispose()
+    accent.dispose()
+    center.dispose()
+    if (!geometry) throw new Error('Festival motif geometries must remain compatible')
+    const merged = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+    merged.userData.dynamic = true
+    merged.raycast = () => {}
+    theme.add(merged)
+    // Construction-only shapes are not part of the tracked scene resources.
+    bar.dispose()
+    petal.dispose()
+    bead.dispose()
+  }
+
+  let selected: RoomFestival = 'none'
+  return {
+    group,
+    setSelected(value: RoomFestival): boolean {
+      const next: RoomFestival = value === 'spring' || value === 'winter' ? value : 'none'
+      if (selected === next) return false
+      selected = next
+      for (const theme of THEMES) themes.get(theme)!.visible = theme === next
+      return true
+    },
+  }
+}

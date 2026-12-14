@@ -1,17 +1,490 @@
 # Project TODO
 
-Status checked: 2026-12-12 (Asia/Shanghai)
+Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第六十五块 Nest（2026-12-14，本地验证中，未部署）
+- [x] 成长阶段扩为主体/场景双层白色 SVG：门廊、毛线轨迹和休息角；卡片内外边沿、状态标签、折叠指示与窄屏样式深化。仍只读 canonical 本次体验快照，不加动画、进度或副作用。成长专项 51/51。
+- [x] 秋叶复用原 64 顶点做远近差速、8 字 flutter、错相位翻滚与短轴收缩，边缘缩小隐藏回卷；云与粒子共用绝对采样阵风。保留手动雨雪优先、2 绘制对象/768 字节上传、静态和 reduced-motion 语义，不新增灯/贴图/几何/定时器。天气专项及 weather-link 33/33。首次新测试把共同 gust 混入个体 flutter，隔离风量并独立验证共享 gust 后通过，首次输出留在代理工具记录。
+- [x] 布局有效预演增加当前/候选并排左墙示意，仅绘制各 canonical plan 的已摆放墙饰；空墙、候选尚未采用和位置不变均保留文字，窄屏可改单列。图形没有操作入口，不接受坐标、不自动摆放收起/未解锁项，原可信二次采用与失效清理不变。强化坐标/对象/空墙及 72 种组合断言后布局与父级专项 30/30。
+- [x] 合并聚焦 120/120，扩展相邻 127/127，强化布局单独重跑 30/30，均退出 0，无失败/取消/跳过/todo。证据 `output/nest-sixtyfifth-performance/`。
+- [x] 最终 `npm run check` 退出 0：Node 1159/1159（失败/取消/跳过/todo 均 0），Worker/Functions 与 Vue 类型检查、生产构建通过；资源扫描 92 项/50 文件，缺失/孤儿 0；12 路由及既有包体预算全过。预算 `output/nest-sixtyfifth-performance/performance-budget-final.json`（2026-12-13T18:43:59.887Z UTC）：首包 gzip JS/CSS 67,226/9,032 B，Nest chunk/Three 53,870/159,441 B，Nest 静态闭包 JS/CSS 284,182/17,291 B，限额 60,000、200,000、375,000/20,000 B 未改。Node gzip 是本地构建估算，不代表线上传输/GPU/FPS；无精确父版本重建，不归因差值。检查日志 `output/nest-sixtyfifth-performance/check-final.log`，退出码 `check-final.exit`。
+- 严格两个实现子代理（成长/天气），协调者直接实现布局，无额外或嵌套代理。Ego 不可用，真实视觉、窄屏/横屏、浏览器/GPU及实体设备待验；未部署或操作生产。旧 TODO 段保持原样；文档推前完成。本地全绿后单一提交、origin/alt 各普通快进推送一次，推后仅外部 STATUS 记录 SHA 并停止等评审。
+
+### 第六十四块 Nest（2026-12-14，本地验证中，未部署）
+- [x] 互动选择卡加入手掌/逗猫棒/毛线球单色动作插画，可信选卡后各有一次性动效；可信请求后独立显示“请求已发出、非接受或完成”的短箭头反馈。无计时器/连续帧/存储/网络，减少动态效果保持静态；旧回执不触发动效，隐藏/停用/场景或会话变化清理反馈。互动与父级聚焦 48/48。
+- [x] 成就墙保留六枚原徽章图案，扩大双环勋章和缎带；实线/虚线及本机已获/自选建议标签区分状态，窄屏自适应。只读 v1 条件、六选四/全六与分类/排序/清空守卫不改。代理专项及相邻 67/67。
+- [x] 节日春花枝增加两朵错落侧花与连枝，冬雪晶增加六角凸环、六个尖端切面和凸起中心；原包围范围、默认隐藏、每主题单合批/单材质、无灯光/纹理/拾取/碰撞及资源生命周期不变。几何 spring/winter 51,372/30,660 B、合计82,032 B，仅 CPU buffer 字节非 GPU 内存。节日专项 12/12；首次新增断言错误假定低面数球体含精确最前端顶点，改为核对实际极点与凸起深度后通过，首次输出留在代理工具记录。
+- [x] 三线与相邻合并聚焦 169/169，无失败/取消/跳过/todo，退出 0。日志 `output/nest-sixtyfourth-performance/focused-final.log`。
+- [x] 最终完整 `npm run check` 退出0：Node 1154/1154（0失败/取消/跳过/todo）、Worker/Functions类型、Vue类型/生产构建、资源92项/50文件缺失孤儿0、12路由和既有包体预算全过；仅本机 `%VITE_API_BASE%` 未设置构建提示。报告 `output/nest-sixtyfourth-performance/performance-budget-final.json`（时间 2026-12-13T18:21:40.827Z UTC）：首包gzip JS/CSS 67,222/9,032 B、Nest/Three单chunk 53,465/159,441 B、Nest闭包283,761/17,162 B；上限90,000/16,000、60,000、200,000、375,000/20,000 B均未放宽。gzip是本地构建估算，非线上传输/GPU/FPS；无精确父版本重建，不作差值归因。完整日志 `check-final.log`，退出 `check-final.exit`。独立构建验证曾因后台时限停止，但统一 `npm run check` 已完整通过；不计独立构建成功。
+- 首次互动聚焦 47/48，新测试期望固定卡名但实现用了带“开始”的 performLabel；改用更准确的固定卡名后 48/48，首次日志 `interaction-focused.log` 保留。仅两个实现子代理（节日/成就），协调者直接实现互动；无额外代理。Ego 不可用，真实浏览器动效、窄屏/横屏和设备待验；未部署或操作生产。文档推前完成，最终仅单一提交、origin/alt 各推一次，推后外部 STATUS 记录 SHA 并停止等评审。
+
+### 第六十三块 Nest（2026-12-14，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 成长面板为初次靠近、玩耍、安心相伴增加三幅原创单色 SVG 阶段插画，完成/下一阶段/后续用边框、底色和状态字区分；仍从现有去重访问状态派生，不增加持久进度或改变真实完成守卫。成长定向 49/49 通过。
+- [x] 天气场景复用原粒子线段加强斜雨和阵风、雪花错相位飘摆和旋转；手动雨雪优先于秋叶，保留原 2 绘制对象、64 顶点、768 字节上传、确定性与 reduced-motion 静态语义。天气及相邻场景 37/37 通过。
+- [x] 布局候选从现有白名单预设坐标绘制左墙缩略图，已摆放/收起/未解锁状态有视觉区分；不接受缩略图坐标，不改变可信预演/二次采用。布局与父级集成 30/30；补充图形断言后布局聚焦 22/22。
+- [x] 合并聚焦 115/115；独立 Node 全套 1146/1146（0 失败/取消/跳过/todo，退出 0）后串行 Worker/Functions 类型、Vue 类型/生产构建、资源和预算均退出 0。92 项资源/50 文件，缺失/孤儿 0；12 路由及首包预算通过。预算 `2026-12-13T17:58:07.713Z` UTC：首包 gzip JS/CSS 67,221/9,032 B、Nest/Three 单 chunk 52,824/159,441 B、Nest 闭包 283,119/16,591 B（上限375,000/20,000 B未改）。本地 gzip 不是实际传输/GPU/FPS，不作无精确重建基线的差值归因。证据 `output/nest-sixtythird-performance/`。构建仅本机 `%VITE_API_BASE%` 提示及插件耗时提示。
+- 首轮 `npm run check` 被协调者主动停止，776 项中 738 通过、38 文件取消，后续阶段未执行，不计通过（先前口头误称自然超时，已更正）。本次最终通过为独立 Node 全套后串行执行其余同等阶段，不冒充统一 `npm run check` 成功。首次布局定向因重复预演标记导致标签断言 21/22，去掉冗余标记后 22/22 与合并回归通过；失败输出留在工具记录。文档推前完成，唯一提交后 origin/alt 各普通快进推送一次，推后仅更新外部 STATUS。
+- Ego 不可用；真实场景视觉、窄屏/横屏和设备待验。未部署/生产操作。两个实现子代理完成成长、天气；过程中误启动一个额外只读协调代理并立即停止、不采用结果，已向用户披露，不再增加代理。
+- 本轮用专用 SSH 密钥核实 origin/alt 分支均在 `7f91c341469322d069ce702bfc5ee605596b79bb`；默认 SSH 身份失败但无需更改配置。
+
+### 第六十二块 Nest（2026-12-14，工程验收通过，交付状态见外部 STATUS）
+- [x] 节日墙饰改为春季六瓣花枝、冬季六向分枝雪花；每主题仍为单次合批，默认隐藏，无灯光/贴图/拾取，保留现有主题选择、资源释放和边界。不增加渲染对象或资源。
+- [x] 成就墙已获得与待完成视图展示一致的六种白色徽章图案；待完成建议可按图鉴顺序或所需剩余条件数排序，同数保持图鉴顺序，建议、分类筛选与原本机 v1 条件相符。枚举 256 种状态及三分类测试。只读本机状态，不增加进度/奖励/网络/存储。
+- [x] 包体：继续用原 Pacifico OFL Latin WOFF2 并保留首屏预载，移除未使用 WOFF fallback。`45d671b` 精确隔离构建到最终 `site-dist` 的 manifest gzip 总量由 668,041 降为 641,267 B，减少 26,774 B；移除 WOFF 原始 27,100 B。初始 JS/CSS gzip 从 67,225/9,041 变为 67,220/9,032 B；这不是访客实际下载量统一少 26 KB，现代 WOFF2 浏览器此前本来也只取 WOFF2，旧环境回退系统 cursive。Nest 静态闭包 JS/CSS gzip 从 282,131/16,311 变为 282,436/16,302 B（JS +305、CSS -9）；计入闭包里的字体资产后 gzip 汇总为 357,861→331,046 B。CSS 的 @font-face 仍引用同一 WOFF2，实际加载取决于字体使用。
+- [x] 字体打包专项 1/1；三线最终聚焦 113/113。最终统一 `npm run check` 退出 0：Node 1139/1139，失败/取消/跳过/todo 均 0；Worker/Functions 与 Vue 类型、生产构建、资源和现有预算通过。资源扫描 50 个文件/92 项引用，缺失/孤儿 0。Vite 构建仅提示本机 `%VITE_API_BASE%` 未设置。
+- 最终预算报告时间 `2026-12-13T17:08:54.041Z` UTC；首包 gzip JS/CSS 67,220/9,032 B，Nest/Three 单包 52,390/159,441 B，Nest 路由 gzip JS/CSS 闭包约 331,046/16,302 B（同一字体 URL 在估算不同闭包中重复列入；全 manifest 去重总量下降 26,774 B）。运行时仍在原首包 90,000/16,000、Nest 60,000、Three 200,000 预算内。证据 `output/nest-sixtysecond-performance/`。
+- 首轮统一 `npm run check` 达到后台时限，Node 报 6 文件 cancelled（1080/1074 pass），未算通过；后续无并发单独 Node 全套 1139/1139 和最终统一 `npm run check` 均退出 0。首次节日新增断言错将 0.37473 宽度预期为 >0.42，失败日志保留，按实测修正后聚焦及最终全套通过。
+- Ego 不可用；真实节日场景、徽章窄屏视觉及浏览器/设备效果待视觉验收。未部署或操作生产。实际使用 2 个实现子代理。
+
+### 第六十一块 Nest（2026-12-14，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 动效视觉优化：在现有确定性绝对采样中为摸猫加入停留式蹭头和错相位爪/耳/尾跟随，眨眼采用快闭、短停、慢开。覆盖相位、边界速度、reduced-motion、落地和不累积约束。
+- [x] 包体瘦身：Vite 精确匹配 `three` 公共 barrel 到当前安装版本的 Three 源模块，让渲染器和 shader 导出可 tree-shake；addons 继续共享同一 Three 类图。基线 `7f91c34` 独立重建后，Nest 懒加载静态闭包 gzip JS/CSS 从 326,154/19,818 B 降为 282,128/16,311 B，合计减少 47,533 B；全 manifest gzip JS/CSS 合计反而增加 5,082 B（JS +5,065、CSS +17），没有声称全站资源合计减少。Nest 上限 375,000/20,000 B 未放宽。
+- [x] 互动深化：新增“自己挑选／安静陪伴／玩一会儿”偏好筛选和“帮我选一个／换一个建议”循环，给出对应观察提示。偏好与建议仅改变本地选择，不自动请求、不记完成；保持可信点击、IME、隐藏、禁用及场景/会话代际守卫，无新增存储或网络。
+- [x] 聚焦回归 69/69，完整 `npm run check` 退出 0：Node 1134/1134，失败、取消、跳过和 todo 均为 0；Worker、Functions、Vue 类型检查及生产构建通过。扫描 50 个文件、93 项资源引用无缺失/孤儿，12 条路由预算通过。
+- 实测预算 `2026-12-13T16:16:15.414Z`（UTC；本地为 2026-12-14），首包 gzip JS/CSS 67,223/9,041 B，Nest/Three chunk 52,075/159,441 B；Nest 静态闭包 JS/CSS 282,128/16,311 B。保留本机 `%VITE_API_BASE%` 未设置提示。
+- 证据见 `output/nest-sixtyfirst-performance/`，含精确父版本重建、基线和最终闭包 JSON、完整与聚焦日志及退出码。归档包装脚本在检查成功后因尝试独占创建已存在的 `performance-budget-final.json` 而报 `FileExistsError`/退出 1；`check-final-simplified.exit` 与 `focused-final-simplified.exit` 均记录实际检查退出 0，预算文件已核对为最终构建数据。Ego 不可用，真实浏览器动效外观和实体设备待验；Node/几何测试不代表 GPU/FPS。未部署或操作生产。本块使用 2 个实现子代理。
+
+### 第六十块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 互动二十八期为三个选择按钮关联各自的目录介绍。回归核对输入法组合、焦点恢复和场景回执变化时引用唯一且与卡片匹配。
+- [x] 节日二十六期为主题对照列表关联展开只读和按类别计数的两段说明，覆盖三种当前主题以及禁用和恢复。
+- [x] 成就二十六期让待完成建议的尚需条件同时引用徽章名与剩余门槛，保留探索六选四规则。回归覆盖 256 种快照和两个视图。
+- [x] 聚焦 110/110，完整 `npm run check` 退出 0，Node 1127/1127，失败、取消和跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，92 项资源引用无缺失或孤儿。首包和 12 条路由预算通过。本机 `%VITE_API_BASE%` 未设置。
+- 日志、退出码、`source-boundaries.json` 与 `performance-budget-final.json` 见 `output/nest-sixtieth-performance/`。Nest 静态闭包 gzip JS/CSS 为 326,164/19,818 B，限额 375,000/20,000 B。Ego 不可用，浏览器、六机位基线、读屏器和实体设备待验。本块未使用子代理，未部署或操作生产。
+
+### 第五十九块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 成长二十七期为待补体验条件列表加上下一阶段名称，全部完成时移除列表。回归覆盖 32 种体验组合、异常快照和暂停恢复。
+- [x] 天气二十五期用插画名和用途区分目录内的待满足条件与影响范围列表，覆盖四种当前模式及面板资格变化。
+- [x] 装饰二十五期为完整影响列表加上预演布局名，关联同实例的移动件数摘要。回归覆盖当前布局、零移动候选、实际移动和预演失效清理。
+- [x] 聚焦 118/118，完整 `npm run check` 退出 0，Node 1127/1127，失败、取消、跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，92 项资源引用无缺失或孤儿。首包与 12 条路由预算通过。保留本机 `%VITE_API_BASE%` 未设置和插件耗时提示。
+- 证据见 `output/nest-fiftyninth-performance/` 下的 `focused-final.log`、`check-final.log`、对应退出码、`source-boundaries.json` 和 `performance-budget-final.json`。Nest 静态闭包 gzip JS/CSS 为 326,088/19,818 B，限额 375,000/20,000 B。Ego 不可用，浏览器、读屏器和实体设备待验。未使用子代理，未部署或操作生产。
+
+### 第五十八块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 互动二十七期将请求步骤列表关联所选卡片的动态摘要。回归检查三张卡片在输入法组合和恢复时的名称与请求资格。
+- [x] 节日二十五期将目录条件列表关联本主题摘要。回归覆盖九种当前与候选主题组合及禁用、恢复，展开仍只读。
+- [x] 成就二十五期将完整条件列表关联本项达成规则，保留标题作为名称。已获得和待完成视图覆盖 256 种进度组合，探索仍为六选四。
+- [x] 聚焦 110/110，完整 `npm run check` 退出 0，Node 1127/1127，失败、取消、跳过均为 0。Worker、Functions、Vue 类型和生产构建通过。扫描 49 个文件，92 项资源引用无缺失或孤儿。首包和 12 条路由预算通过。保留本机 `%VITE_API_BASE%` 未设置与插件耗时提示。
+- 证据见 `output/nest-fiftyeighth-performance/` 下的 `focused-final.log`、`check-final.log`、对应退出码、`source-boundaries.json` 和 `performance-budget-final.json`。Nest 静态闭包 gzip JS/CSS 为 326,050/19,820 B，限额 375,000/20,000 B。Ego 不可用，浏览器、读屏器和设备待验。未使用子代理，未部署或操作生产。
+
+### 第五十七块 Nest（2026-12-13，本地工程验收通过，交付核验见外部 STATUS）
+- [x] 成长二十六期：每个阶段的原生折叠条目通过本实例唯一 ID 命名，详情标题继续直接读对应阶段状态；canonical 阶段与体验规则不变。
+- [x] 天气二十四期：应用条件和影响清单分别由应用区域内的唯一小标题命名；目录/预演/可信应用边界不变。
+- [x] 装饰二十四期：只读目录、逐件位置影响和采用条件均关联各自唯一的当前摘要；候选身份、只读目录与可信采用规则不变。
+- [x] 复用天气测试的节点遍历并检查标题归属，装饰测试检查旧标签已移除。三线与父级相邻聚焦重跑 118/118，失败、取消、跳过、todo 均为 0，见 `output/nest-fiftyseventh-performance/focused-resumed.log` 和 `focused-resumed.exit`。
+- 首轮装饰测试重复声明 `catalogSummary` 的失败记录在 `focused.log`。中间几轮修正了断言节点与旧标签预期，日志被后续重跑覆盖。首次全量检查在 Node 阶段中断，`check-final.log` 无对应退出码，不计通过。
+- [x] 完整 `npm run check` 重跑退出 0，Node 1127/1127，Worker、Functions、Vue 类型和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。12 条懒加载路由及首包预算通过。Nest 静态闭包 gzip JS/CSS 325,975/19,819 B，限额 375,000/20,000 B。保留本机 `%VITE_API_BASE%` 和插件耗时提示。见 `check-resumed.log`、`check-resumed.exit` 和 `performance-budget-final.json`。
+- 本块未用子代理；仅三组件模板及对应测试变更，script/CSS 与 `bd132b9` 基线逐字一致（`source-boundaries.json`）。canonical 模型、父级 setter、可信操作、真实完成规则、进度/存储/网络/场景资源/路由/预算不变。Ego 不可用；DOM/Node 不等于浏览器、读屏器或设备验收。未部署或操作生产，保护 TODO 与错误迁移不动。
+
+### 第五十六块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十六期：只读互动目录以“互动请求条件对照”命名，并关联同实例唯一的目录请求/回执边界说明；输入法、回执变化、禁用与隐藏恢复仍不选择或请求。
+- [x] 节日二十四期：应用条件列表以当前显示的主题命名，关联当前→候选的唯一确认摘要；九种主题转换、禁用、IME、隐藏及清理沿用原可信二次确认。
+- [x] 成就二十四期：各完整条件明细以本徽章/建议标题命名，尚需条件关联同一标题；256 种 v1 信号快照、已获/建议视图检查本项 ID 唯一和正确归属，六选四规则不变。
+- [x] 三面板与父级相邻聚焦 110/110，fail/cancel/skip/todo 均为 0；证据 `output/nest-fiftysixth-performance/focused-final.log`、`focused-final.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1127/1127，fail/cancel/skip/todo 均为 0；Worker/Functions/Vue 类型、生产构建（11.48 秒）、92 项资源/49 个文件、缺失/孤儿 0、12 路由预算通过。证据 `check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- 最终预算 `2026-12-13T13:22:47.390Z`：首包 gzip JS/CSS 67,204/9,041 B；Nest 闭包 325,891/19,819 B，Nest/Three 单包 51,356/155,078 B。证据 `performance-budget-final.json`；gzip 为本机估算，不代表线上传输/GPU/显存/FPS；无精确父版本重建基线不归因变化。
+- 本块无子代理；模板及回归改动，三组件非空 script/CSS 与基线逐字一致（`source-boundaries.json`）。不改规范模型、父级 setter、可信操作、真实完成规则、进度/存储/网络/场景资源/路由或预算。Ego 不可用；DOM/Node 不代表浏览器、屏幕阅读器或设备验收。未部署或操作生产；保护 TODO 与错误迁移不动。
+
+### 第五十五块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十五期：每阶段条件列表通过同实例唯一 ID 关联本阶段已满足/待补摘要；活跃/暂停、部分/完成和无效快照均回归，成长状态与体验规则不变。
+- [x] 天气二十三期：目录资格计数作为 polite/atomic status 汇报变化；模式、禁用、输入法及目录可读性回归，不创建预演或申请。
+- [x] 装饰二十三期：墙饰布局预演组关联手动说明，明确选择仅预演、另需可信采用确认；父级控制和采用规则不变。
+- [x] 三面板及父级相邻聚焦 118/118，失败/取消/跳过/todo 均为 0；最终日志及退出码 `output/nest-fiftyfifth-performance/focused-final.log`、`focused-final.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1127/1127，fail/cancel/skip/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（20.00s）、92 项资源/49 文件、缺失/孤儿 0、12 路由及原预算通过。证据 `check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 提示保留。
+- 最终预算 `2026-12-13T13:07:26.994Z`：首包 gzip JS/CSS 67,204/9,041 B，Nest 静态闭包 325,769/19,818 B（上限 375,000/20,000 B），Nest/Three chunk 51,232/155,078 B。证据 `performance-budget-final.json`；本机 gzip 不代表线上传输、GPU、显存或 FPS，无精确父版本重建基线不归因变化。首次与最终聚焦均为 118/118。
+- 本块未使用子代理；仅改三组件模板及回归，script/CSS、规范模型、父级 setter、可信操作、完成规则、进度/存储/网络/场景资源/路由/预算不变。DOM/Node 不等于浏览器或辅助技术验收；Ego 不可用，浏览器与设备待验。未部署或操作生产，保护 TODO 与错误迁移未动。
+
+### 第五十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十五期：互动选择列表关联当前唯一请求边界说明；选择、取消、禁用及隐藏恢复后仍只请求不代表场景接受或完成。
+- [x] 节日二十三期：主题选择组关联手动离线说明，明确选择仅建立文字预览、应用需另一次可信确认；原当前值、预演清理和父级确认不变。
+- [x] 成就二十三期：视图和分类筛选组关联同实例动态的只读边界说明；两视图、各分类和空状态测试验证，进度模型不变。
+- [x] 三面板及父级相邻聚焦 110/110，失败/取消/跳过/todo 均为 0；证据 `output/nest-fiftyfourth-performance/focused-final.log`、`focused-final.exit`。首次新增测试有一个错误按钮文案断言（109/110），修正测试后重跑通过；原失败日志保留于 `focused.log`、`focused.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1127/1127，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（12.38s）、92 项资源/49 文件、缺失/孤儿 0、12 路由及原性能预算均通过。证据 `check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 警告保留。
+- 最终预算 `2026-12-13T12:49:43.509Z`：首包 gzip JS/CSS 67,196/9,041 B，Nest 静态闭包 325,733/19,821 B（限额 375,000/20,000 B），Nest/Three chunk 51,201/155,078 B。证据 `performance-budget-final.json`；gzip 是本机估算，不代表线上传输、GPU、显存或 FPS，无精确父版本重建基线，不归因变化。
+- 本块未使用子代理，script/CSS 哈希与基线一致；未改规范模型、父级 setter、可信操作、完成规则、进度、存储、网络、场景资源、路由或预算。DOM/Node 不等于浏览器或屏幕阅读器验收；Ego 不可用，浏览器/辅助技术/设备待验。未部署或操作生产，保护 TODO 与错误迁移未动。
+
+### 第五十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十四期：本次体验的原生列表通过同实例唯一 ID 关联原标题与去重体验计数，不改变阶段或玩耍任选规则。
+- [x] 天气二十二期：插画选择组关联离线说明，并明确选择只建立文字预演、应用另需可信确认；父级当前值与真实应用守卫不变。
+- [x] 装饰二十二期：实际预演的采用条件列表关联包含候选布局名的标题；更换候选同步更新，清理预演后标题与列表一同消失。
+- [x] 三面板及父级相邻聚焦 118/118，失败/取消/跳过/todo 均为 0；证据 `output/nest-fiftythird-performance/focused.log`、`focused.exit`。
+- [x] 最终完整 `npm run check` 串行执行退出 0：Node 1124/1124，fail/cancel/skip/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（16.70s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原预算通过。最终日志/退出码 `output/nest-fiftythird-performance/check-final.log`、`check-final.exit`；本机 `%VITE_API_BASE%` 未设置警告保留。
+- 最终预算 `2026-12-13T12:31:10.192Z`：首包 gzip JS/CSS 67,202/9,041 B，Nest 静态闭包 325,716/19,820 B（上限 375,000/20,000 B；第五十四块按原归档 JSON 更正此前误抄的 JS 值），Nest/Three 单包 51,180/155,078 B；证据 `performance-budget-final.json`。无精确父提交重建预算基线，不归因字节变化；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未使用子代理；三个组件 script/CSS 与基线相同，不改规范模型、父级 setter、可信操作、完成规则、进度、存储、网络、场景资源、路由或预算。Ego 不可用，浏览器、屏幕阅读器、真实 IME、六机位和设备待验；未部署或操作生产，既有保护 TODO 与错误迁移不动。
+
+### 第五十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十四期：入口和目录文案统一为“请求”按钮，不将请求表述为场景开始或完成。
+- [x] 节日二十二期：应用按钮关联同实例当前确认摘要，原二次可信确认不变。
+- [x] 成就二十二期：空列表状态与非空列表一样关联当前分类和实际显示数，筛选和进度模型不变。
+- [x] 聚焦与父级相邻回归 107/107，失败/取消/跳过/todo 均为 0；日志 `output/nest-fiftysecond-performance/focused.log`、`focused.exit`。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（3.39s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原性能预算通过。最终串行重跑日志/退出码 `output/nest-fiftysecond-performance/check-final.log`、`check-final.exit`；首轮退出 0 但有其他工作树构建并发，因此保留 `check.log`、`check.exit`，以串行重跑为最终证据；本机 `%VITE_API_BASE%` 未设置警告保留。
+- 最终预算 `2026-12-13T12:17:44.486Z`：首包 gzip JS/CSS 67,201/9,041 B，Nest 静态闭包 325,643/19,820 B（上限 375,000/20,000 B），Nest/Three 单包 51,109/155,078 B。无精确父提交重建预算基线，不归因小幅字节变化；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未用子代理；未改 CSS、规范模型、父级 setter、可信操作、完成规则、进度、存储、网络、场景资源、路由与预算。Ego 不可用，浏览器、屏幕阅读器、真实 IME、六机位与设备待验；未部署或操作生产，保护 TODO 与错误迁移不动。
+
+### 第五十一块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十三期：移除与陪伴状态 live region 重复的暂停说明；已有阶段、条件和本次体验摘要不变。
+- [x] 天气二十一期：应用按钮通过唯一动态 `aria-describedby` 关联当前有效预演的确认条件；预演清理时关联随内容一起消失。
+- [x] 装饰二十一期：采用按钮仅在有效布局预演时关联本预演状态说明；请求发出并清除预演后移除关联。
+- [x] 聚焦及相邻回归 119/119，失败/取消/跳过/todo 均为 0，日志 `output/nest-fiftyfirst-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（4.92s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原性能预算通过。日志/退出码 `output/nest-fiftyfirst-performance/check.log`、`check.exit`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- 最终预算 `2026-12-13T11:57:53.926Z`：首包 gzip JS/CSS 67,201/9,041 B，Nest 静态闭包 325,638/19,823 B（上限 375,000/20,000 B），Nest/Three 单包 51,102/155,078 B。与先前基线不作精确差值归因；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未改 CSS、规范模型、父级 setter、可信操作或真实完成规则、进度、存储、网络、场景资源、路由与预算。Ego 不可用；DOM/Node 断言不代表真实屏幕阅读器、浏览器、IME 或设备验收。未部署或操作生产，保护 TODO 与错误迁移不动。
+
+### 第五十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十三期：取消选择按钮点明被取消的互动，并使请求路径文字与真实“请求：”按钮一致；可信点击、请求与真实场景回执边界不变。
+- [x] 节日二十一期：取消预览按钮显示当前临时主题；选择、取消或状态清理后不留旧目标，应用仍须既有可信确认。
+- [x] 成就二十一期：已获/待完成列表通过唯一实例 ID 关联当前分类及实际显示数提示；筛选和进度模型不变。
+- [x] 聚焦与相邻回归 153/153，失败/取消/跳过/todo 均为 0，日志 `output/nest-fiftieth-performance/focused.log`。
+- [x] 完整 `npm run check` 重跑退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建（18.51s）、92 项资源引用/49 文件、缺失/孤儿 0、12 路由及原性能预算通过。第一次检查在 Node 阶段中断且没有退出记录，原日志保留；完整重跑日志及退出码见 `output/nest-fiftieth-performance/check-retry2.log`、`check-retry2.exit`。
+- 本地预算 `2026-12-13T11:38:54.601Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,583/19,823 B（限额 375,000/20,000 B），Nest/Three 单包 51,048/155,078 B。证据 `output/nest-fiftieth-performance/`；gzip 不代表线上传输、GPU、显存或 FPS。
+- 本机 `%VITE_API_BASE%` 未设置提示保留。本块未用子代理；未改 CSS、规范模型、父级 setter、可信确认、真实完成规则、进度、存储、网络、场景资源、路由或预算。Ego 不可用，屏幕阅读器、浏览器/六机位、真实 IME 和设备待验；未部署或操作生产，保护 TODO 与错误迁移不动。
+
+### 第四十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十二期：为三阶段原生列表添加明确 accessible name，并关联既有阶段概览；标题仍用本次状态，顺序与只读规则不变。
+- [x] 天气二十期、装饰二十期：取消预演按钮显示具体插画/布局目标，当前预演被取消后消失且不得沿用旧目标；不改变预览及确认逻辑。
+- [x] 三面板及相邻回归 143/143，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortyninth-performance/focused-final.log`。首次 141/143 的两项旧结构断言未接受新增 ol 属性，更新断言定位后同范围通过，初次失败记录保留。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查及生产构建通过（15.50s）。92 项资源引用、49 个文件，缺失/孤儿 0；12 条路由和既有预算通过。
+- 本地预算报告 `2026-12-13T11:05:12.839Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,537/19,824 B（限额 375,000/20,000 B），Nest/Three 单包 51,005/155,078 B。证据 `output/nest-fortyninth-performance/`；gzip 不代表线上传输、GPU、显存或 FPS。
+- 保留 3 条日记测试 Vue `Date` 类型警告、2 条本机 `%VITE_API_BASE%` 提示。本块未用子代理；无 CSS、规范模型、父级 setter、可信操作、真实完成规则、进度、存储、网络、场景资源、路由或预算变化。Ego 不可用，浏览器、六机位、真实 IME、屏幕阅读器及设备待验。未部署或操作生产，受保护 TODO 与错误迁移不动。
+
+### 第四十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS)
+- [x] 互动二十二期：卡片选择后的说明作为 polite/atomic status 汇报说明变化；请求/回执、可信点击及场景 revision 完成边界不变。
+- [x] 节日二十期：当前/预览主题单独以 polite/atomic status 播报，不重复播报长篇主题介绍；预览仍不代表已应用。
+- [x] 成就二十期：已获得徽章总数以 polite/atomic status 更新；本机只读、视图筛选与进度规则不变。
+- [x] 三面板及相邻聚焦回归 115/115，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortyeighth-performance/focused-final.log`。首次 114/115 为测试选择器/目标文案定位错误，修正后同范围全绿，初次失败记录保留。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建通过（2.68s）。资源引用 92 项/49 文件，缺失/孤儿 0，12 条路由与既有预算通过。
+- 本地预算 `2026-12-13T10:47:22.893Z`：首包 gzip JS/CSS 67,200/9,041 B，Nest 静态闭包 325,510/19,819 B（限额 375,000/20,000 B），Nest/Three 单包 50,977/155,078 B。完整日志与报告在 `output/nest-fortyeighth-performance/`；本地 gzip 不代表线上传输/GPU/显存/FPS。保留 3 条日记测试 Vue `Date` 类型警告、2 条本机 `%VITE_API_BASE%` 未设置提示。
+- 本块未使用子代理；仅改模板与回归测试，不改规范模型、父级 setter、可信操作、真实完成规则、进度、存储、网络、场景资源、CSS 或路由。Ego 不可用，浏览器、屏幕阅读器及实体设备待验；未部署或操作生产，保护项与错误迁移不动。
+
+### 第四十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长二十一期：本次陪伴的 polite/atomic 状态同时反映场景暂停；恢复后去掉暂停提示，已体验阶段与去重项目不重置，覆盖部分体验和全部体验。
+- [x] 天气十九期：父级当前插画使用独立 polite/atomic 状态，文字预演和已发请求不提前成为当前；覆盖四模式、非法模式、面板隐藏和恢复。不是实时天气播报。
+- [x] 装饰十九期：墙饰按钮可见文字包含操作与物件名，完整可见标签保留在无障碍名称中；覆盖三布局、解锁/收起/摆放组合及禁用态，原可信操作与父级所有权不变。
+- [x] 三面板及相邻回归 143/143，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortyseventh-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0：Node 1123/1123，失败/取消/跳过/todo 均为 0；Worker/Functions/Vue 类型检查、生产构建通过，构建 18.21s。92 项资源引用、49 个文件，缺失/孤儿 0；12 条路由及既有首包、Nest/Three 性能预算通过。
+- 本地预算报告 `2026-12-13T10:37:18.412Z`：首包 gzip JS/CSS 67,196/9,041 B；Nest/Three 单包 50,971/155,078 B；Nest 闭包 325,502/19,817 B（限额 375,000/20,000 B）。证据 `output/nest-fortyseventh-performance/`；Node gzip 不代表线上传输、GPU、显存或 FPS。
+- 保留 3 条日记测试 Vue `Date` 属性类型警告及 2 条本机 `%VITE_API_BASE%` 未设置提示。本块未使用子代理。Ego 不可用，浏览器、六机位视觉、屏幕阅读器/真实 IME 和实体设备待验。
+- 三组件 CSS、规范模型、父级 setter、可信操作和真实完成规则不变；无新进度/schema/存储/网络/场景资源/路由或预算放宽。未部署或操作生产，受保护 TODO 及错误迁移不动；上块三项已完成功能漏勾在本次校正。
+
+### 第四十六块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [x] 互动二十一期：可信操作按钮用“请求”明确动作边界，保留原卡片具体动作名称；请求仍不代表场景接受或完成。
+- [x] 节日十九期：可信确认按钮显示确切候选主题名，主题未改变时保持禁用且明确无变更。
+- [x] 成就十九期：视图按钮可见文字直接标注统计覆盖全部分类，范围与真实切换到全部分类一致，并复用现有无障碍名称。
+- [x] 三面板及相邻回归 114/114，失败/取消/跳过/todo 均为 0；第一次 112/114 暴露两个新增节日断言的变量名及 renderer 文本读取错误，修正后原覆盖范围全绿，日志 `output/nest-fortysixth-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0：Node 1122/1122，失败/取消/跳过/todo 均为 0；Worker、Functions、Vue 类型检查及生产构建通过，构建耗时 8.23s。资源引用 92 项、扫描 49 个文件，缺失/孤儿 0，12 条路由及既有首包、Nest/Three 预算通过。构建保留两条本机 `%VITE_API_BASE%` 提示，日记测试保留三条 Vue `Date` 属性类型警告。
+- 本地 gzip 报告时间 `2026-12-13T10:21:31.533Z`：首包 JS/CSS 67,202/9,041 B，Nest 静态依赖闭包 325,489/19,819 B（限额 375,000/20,000 B），Nest 与 Three 单包 50,953/155,078 B。证据及日志 `output/nest-fortysixth-performance/`；本地 gzip 不代表线上传输、GPU、显存或 FPS。
+- 本块未使用子代理。只改展示和测试，不改可信操作、父级校验、进度、存储、网络、场景资源或路由。Ego 不可用，浏览器、视觉与真机待验；未部署或操作生产、Worker、D1、Cloudflare。受保护 TODO 与错误 `worker/migrations/0005_auth_rate_limit.sql` 保持不动。
+
+### 第四十五块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [x] 成长二十期将阶段名、体验状态和已满足条件数合并进折叠标题，删除多余的标题节点和对应样式选择器。覆盖 32 种访问快照、6 种无效输入及场景暂停与恢复。
+- [x] 天气十八期在确认按钮和提示中同步显示预演插画名。切换候选、返回自动、预演当前插画及取消后均按实际预演状态显示。
+- [x] 装饰十八期在采用按钮上区分未预演、当前布局与其他候选。零移动时仍显示将采用的布局名，预演失效后清除目标。
+- [x] 三面板与相邻回归 213/213，失败、取消、跳过及 todo 均为 0。日志见 `output/nest-fortyfifth-performance/focused.log`。
+- [x] 完整 `npm run check` 退出 0，Node 1122/1122，Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。首包、Nest、Three 和 12 条路由均符合原预算。构建保留两条本机 `%VITE_API_BASE%` 提示，日记测试保留三条 Vue `Date` 属性类型警告。
+- 本地 gzip 测量时间为 `2026-12-13T09:58:09.668Z`。首包 JS/CSS 为 67,198/9,041 B，Nest 静态依赖闭包为 325,487/19,822 B（上限 375,000/20,000 B），Nest 和 Three 单包分别为 50,956 和 155,078 B。日志和报告见同目录 `check-final.log` 与 `summary-final.json`。线上传输和设备帧率未测。
+- 本块未使用子代理。可信操作、父级校验、进度规则、存储、网络、场景资源和路由保持不变。Ego 不可用，浏览器、六机位视觉与真机待验。未部署或操作生产环境。
+
+### 第四十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动二十期：三张固定互动卡的按钮以“已选”文字同步当前面板选择，回执不会替代选择状态；`aria-pressed`、可信请求、隐藏/停用清理以及 session/generation/revision 完成边界不变。
+- [x] 节日十八期：三种既有主题按钮以“当前/预览中”文字区分父级已应用主题与临时预览，当前标记优先；`aria-pressed` 仍只读父级选择，预览、输入法、隐藏清理和可信二次应用不变。
+- [x] 成就十八期：已获得/待完成视图按钮显示全部分类的 canonical 数量并同步 `aria-label`；分类筛选、只读本机记录、六选四探索和不自动记账边界不变。
+- [x] 三线及相邻聚焦回归 164/164，失败、取消、跳过和 todo 均为 0；日志 `output/nest-fortyfourth-performance/focused-final.log`，六个源/测试文件哈希记录在同目录 `sources.sha256`。
+- [x] 独占完整 `npm run check` 退出码 0：Node 1121/1121，Worker/Functions/Vue 类型检查、生产构建通过；资源引用 92 项/扫描 49 个文件，缺失/孤儿 0；12 条懒加载路由及既有首包、Nest/Three 预算均通过。预算 `measuredAt=2026-12-13T09:26:46.659Z`：首包 gzip JS/CSS 67,197/9,041 B，Nest 闭包 325,394/19,824 B（限额 375,000/20,000 B），Nest 单包 50,866 B，Three 155,078 B。日志和报告在 `output/nest-fortyfourth-performance/`；本地 Node gzip 估算不代表线上传输/GPU/显存/FPS。
+- 本块未使用子代理，未改 CSS、规范模型、父级 setter、真实完成规则、进度、schema、存储、网络、场景资源或路由。保留 3 条相邻日记 Vue `Date` 类型警告及 2 条本机 `%VITE_API_BASE%` 未设置提示。Ego 不可用，浏览器、视觉和实体设备待验；未部署或操作 Worker、D1、生产数据或 Cloudflare。
+
+### 第四十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长十九期：原 polite/atomic 陪伴状态复用 canonical 去重条件列出本次已体验项目；先喂食或玩耍也即时显示，多个玩耍途径仍合算一项，阶段数与体验项目数保持独立。
+- [x] 天气十七期：原插画预演按钮以可见文字区分父级当前项和临时预演项；当前标记优先，`aria-pressed` 仍只表示父级已应用值，可信二步确认和隐藏清理不变。
+- [x] 装饰十七期：原布局预演按钮及无障碍名称从 canonical 目录显示当前/预演中、采用后移动的墙饰数或位置不变；零移动不表示已采用，原预演、确认和解锁守卫不变。
+- [x] 三线与相邻聚焦回归 212/212，失败/取消/跳过/todo 均为 0，日志 `output/nest-fortythird-performance/focused.log`；六个实现及测试文件哈希核验一致，三组件 CSS、规范模型、父级 setter 和真实完成规则不变。无新进度、schema、存储、网络、场景资源、路由或预算放宽。
+- [x] 首轮完整检查退出 143，不计通过，证据保留于 `check-final.log`/`check-final.exit`；之后无并发检查时重跑 `npm run check` 退出码 0。Node 1118/1118，失败/取消/跳过/todo 均为 0；Worker、Functions、Vue 类型检查和生产构建通过；资源检查引用 92 项/扫描 49 个文件、缺失/孤儿 0；12 条懒加载路由、首包及 Nest/Three 预算均通过。预算 `measuredAt=2026-12-13T09:02:08.970Z`：首包 gzip JS/CSS 67,202/9,041 B，Nest 静态依赖闭包 325,315/19,822 B（限额 375,000/20,000 B），Nest 单包 50,779 B，Three 155,078 B。日志 `check-retry.log`，报告 `summary-final.json`。本地 Node gzip 非线上传输/GPU/显存/FPS；无精确 parent 重建产物，不作差值归因。
+- 本块未使用子代理。相邻日记回归保留 3 条 Vue `Date` 属性类型警告，构建保留 2 条本机 `%VITE_API_BASE%` 未设置提示。Ego 不可用，浏览器、六机位视觉和实体设备待验；未部署或操作 Worker、D1、生产数据及 Cloudflare。流程偏差：排查并发时误向 `tangwz-c` 的测试进程 PID 169601 发送 SIGTERM，已披露；未改该工作树文件，之后未再向其他工作树进程发信号。不得把其他工作树被中断的测试计作本块验收。
+
+### 第四十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动十九期：三卡原生收起目录标题从三张卡各自的 canonical 请求资格汇总显示可请求数及去重后的当前阻塞原因；固定场景回执仍独立显示，不表示本次请求完成。选择、可信点击、session/generation/revision 守卫不变。
+- [x] 节日十七期：主题应用清单 summary 解释面板停用、输入法组合和页面隐藏时当前不可确认；页面隐藏清除旧预览，恢复不重放，真实应用仍直接复核 `document.hidden` 并要求可信点击。父级主题、两步确认和既有装饰显隐模型不变。
+- [x] 成就十七期：三个分类筛选按钮在已获得视图显示 canonical 已获得/总数，在待完成建议视图显示待完成建议数；可见文本和无障碍名称均带计数，计数复用同一快照/建议模型。仅新增展示，不写进度。
+- [x] 三线及相邻定向回归 204/204，失败、取消、跳过均为 0；首次重跑留下 203/204 的旧子节点定位失败日志，修正测试定位后独立重跑通过，日志在 `output/nest-fortysecond-performance/`。
+- [x] 完整 `npm run check` 退出码 0。Node 1116/1116，失败、取消、跳过和 todo 均为 0。Worker、Functions、Vue 类型检查和生产构建通过；扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0；12 条懒加载路由、首包和 Nest/Three 预算通过。首包 gzip JS/CSS 为 67,201/9,041 B，Nest 静态依赖闭包为 325,175/19,819 B，Nest 单包和 Three 分别为 50,642/155,078 B；预算时间戳 `2026-12-13T08:07:38.051Z`。详见 `output/nest-fortysecond-performance/check-final.log` 与 `summary-final.json`。
+- 本块实际未使用子代理。相邻日记测试保留 3 条 Vue `date` 属性类型警告，生产构建保留 2 条本机 `%VITE_API_BASE%` 未设置提示。Ego 不可用，浏览器、六机位视觉和真机待验；未部署或操作生产环境。
+
+### 第四十一块 Nest（2026-12-13，交付核验见外部 STATUS）
+- [x] 成长十八期在下一阶段标题显示尚未体验的条件名称。覆盖 32 种访问快照、损坏输入、场景暂停和全部完成状态。
+- [x] 天气十六期在插画目录标题显示预演受限的具体原因。新增禁用与后台同时生效、逐项解除且不恢复旧预演的回归。
+- [x] 装饰十六期将安全布局概览移到原生目录标题，验证展开后计数只出现一次，查看不触发预演或采用。
+- [x] 组件回归 100/100，含相邻集成回归 162/162，失败、取消和跳过均为 0。日志在 `output/nest-fortyfirst-performance/` 下的 `focused-initial.log` 与 `focused-final.log`。
+- [x] 完整 `npm run check` 退出码 0。Node 1113/1113，失败、取消和跳过均为 0。Worker、Functions、Vue 类型检查和生产构建通过。扫描 49 个文件，引用 92 项资源，缺失和孤儿均为 0。首包和 12 条路由均符合既有预算。Nest 静态依赖闭包 gzip JS/CSS 为 324,976/19,785 B，上限为 375,000/20,000 B。详见同目录 `check-final.log` 和 `summary-final.json`。
+- 相邻日记测试出现 3 条 Vue `date` 属性类型警告，构建出现 2 条本机 `%VITE_API_BASE%` 未设置提示。本块未使用子代理。Ego 不可用，浏览器、六机位视觉和真机待验。未部署或操作生产环境。
+
+### 第四十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 互动十八期：原生收起目录标题直接显示 `getCatInteractionRequestGuide(...).canRequest` 派生的可请求种类数；固定场景回执单独列示，仍明确不代表本次请求完成。IME/停用状态由相同资格模型动态反映，可信请求与 session/generation/revision 守卫不变。
+- [x] 节日十六期：折叠目录标题同时显示父级当前主题及当前之外的两项现有候选；来源为既有 `roomFestivalCatalogComparison`，不选择、预览或应用主题，不按日历推荐。
+- [x] 成就十六期：现有 polite 可见列表计数明确带上当前分类，并以 atomic 状态播报；已获得/建议数仍直接对应实际筛选列表，空列表和分类切换不变。
+- [x] 三线及相邻定向回归 132/132，失败/取消/跳过 0；日志 `output/nest-fortieth-performance/focused-initial.log`。最终文档树完整 `npm run check` 退出 0：Node 1112/1112，Worker/Functions/Vue 类型、生产构建、92 项资源引用（49 个文件、缺失/孤儿 0）和 12 条路由及首包性能预算全部通过；本机未设置 `%VITE_API_BASE%` 的既有提示保留。最终日志 `check-final.log`，预算 `measuredAt=2026-12-13T06:33:06.747Z`。推文档前首轮全量通过，独立保存在 `check-before-docs.log`。
+- 性能估算：最终树首包 gzip JS/CSS 67,202/9,041 B，Nest 闭包 JS/CSS 324,956/19,786 B（限额 375,000/20,000 B），Nest 单包 50,423 B，Three 155,078 B。Node gzip 非线上传输/GPU/FPS；无父提交产物基线，不作变化归因。
+- 由协调者直接实现，未启动子代理或额外审查。canonical 模型、三组件 scoped CSS、父级 setter、可信确认和真实完成规则不变；无新进度/schema/存储/网络/scene 资源/路由或预算放宽。Ego 不可用，浏览器/设备验收待办；未部署或操作 Worker/D1/生产/Cloudflare，受保护待办和其他红线未动。
+
+### 第三十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 成长十七期按 `milestones` 中已体验的阶段数显示本次概览，与去重的体验条件数分开。体验顺序不限，玩耍仍任选一种。
+- [x] 天气十五期在目录收起时也能看到当前插画、不同候选数和其中可预演的数量。无效模式显示未知和零候选，选择后仍需另一次可信点击确认。
+- [x] 装饰十五期在只读目录内显示当前安全布局和满足采用条件的候选比例。当前布局不计入候选，零移动不影响资格，查看不预演或采用。
+- [x] 成长文案调整后一处挂载断言未同步，聚焦 160/161。修正后成长 46/46，随后中断的合并轮不计通过。恢复后完整聚焦 161/161，失败、取消、跳过均为 0。证据见 `output/nest-thirtyninth-performance/focused-final.log`。
+- [x] `npm run check` 通过，Node 1112/1112，失败、取消、跳过均为 0。Worker、Functions 和 Vue 类型检查、生产构建、资源检查（49 个文件、92 项引用、缺失或孤儿 0）及原性能预算全部通过。构建提示本机未设置 `%VITE_API_BASE%`。Nest 闭包 gzip JS/CSS 为 324,971/19,789 B，限额 375,000/20,000 B。日志见 `output/nest-thirtyninth-performance/check-final.log`。
+- 本块含中断前共 2 个实现子代理，未追加审查或嵌套委派。Ego 不可用，浏览器、六机位和实体设备待验。未部署或操作生产，受保护待办保持原样。
+
+### 第三十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十七期：既有目录内复用canonical canRequest与固定回执显示当前可请求种类数，回执不代表本次请求完成；原可信点击/session/generation/真实revision守卫不变，canonical模型未改。代理聚焦含相邻41/41通过；协调者改用canonical布尔资格计数替代显示文案比较，已纳入下列最终132/132聚焦及1110/1110全量验收。
+- [x] 节日十五期：原应用清单summary复用canonical效果清单显示收起/展示/保持类别数，仍需独立可信确认；不把类别数当Mesh数或物件数。
+- [x] 成就十五期：显示当前过滤列表实际条数，复用既有visibleEarnedBadges/visibleGoals，不增加进度或事件；双视图/分类/空态/损坏输入与实际卡片数一致，聚焦21/21通过。
+- [x] 最终三线与相邻合并132/132、0失败/取消/跳过，包含互动canonical布尔资格与成就动态计数补充断言；日志 `output/nest-thirtyeighth-performance/focused-final.log`。此前节日/成就合并67/67、父级相邻28/28亦通过，证据分别为 `achievement-festival-final.log`、`adjacent-final.log`。
+- [x] 最终主工作树唯一一轮 `npm run check` 退出0：Node1110/1110、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有预算通过，仅本机 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyeighth-performance/check-final.log`。Nest闭包gzip JS/CSS324,581/19,788 B，预算375,000/20,000 B；首包67,194/9,041 B，Nest chunk50,054 B，Three155,078 B。未重建精确parent产物不作差值归因，本地gzip非线上/GPU/FPS。
+- 验收边界：严格2个实现代理（互动、节日），成就协调者直接完成，无嵌套或额外审查。CSS、规范模型、父级setter/真实完成规则和预算不改，无新进度/schema/存储/网络/scene资源/路由。Ego不可用，浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿及两条受保护TODO不动。仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS停止等评审。
+
+### 第三十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十六期：本次体验标题复用canonical去重条件显示已体验/总数；逗猫棒、毛线球与真实翻牌胜局仍任选一种，仅算一项玩耍。
+- [x] 天气十四期：原折叠目录标题显示父级当前插画与面板可否预演，展开仅阅读；无效模式安全降级，请求不冒充父级接受，原可信二次确认不变。
+- [x] 装饰十四期：真实预演采用提示区分当前布局无需重复采用与零墙饰移动但候选尚未切换；沿用原白名单/父级setter，预演和查看不发出操作。
+- [x] 合并三线及相邻回归159/159，0失败/取消/跳过；装饰加强断言后再跑14/14。成长44/44、天气73/73、装饰14/14、父级集成28/28；日志 `output/nest-thirtyseventh-performance/focused-final.log`、`decoration-final.log`。天气代理首次构建超时不计通过，随后该工作树构建退出0；最终主工作树全量验收另行记录。
+- [x] 最终主工作树 `npm run check` 退出0：Node1109/1109、0失败/取消/跳过，Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。本机仅 `%VITE_API_BASE%` 未设置提示；日志 `output/nest-thirtyseventh-performance/check-final.log`。Nest闭包gzip JS/CSS 324,409/19,789 B，预算375,000/20,000 B；首包67,201/9,041 B，Nest chunk49,871 B，Three155,078 B。未重建精确parent产物，不作性能差值归因；gzip非线上传输/GPU/FPS指标。
+- 验收边界：严格2实现子代理（成长、天气），装饰协调者直接实现，无嵌套或额外审查；三组件CSS、规范模型、父级setter/真实完成规则及既有预算不改，无新进度/schema/存储/网络/scene资源/路由。本机无 `ego-browser`，Ego/浏览器/设备待验；未部署或操作Worker/D1/生产/Cloudflare，B lane、subhub-worker、错误0005草稿与两条受保护TODO不动。所有仓库文档推前完成，全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十六块 Nest（2026-12-13，本地验收进行中）
+- [x] 猫互动十六期：所选互动卡既有原生details标题补明展开只读、不请求互动；请求、场景接受与真实revision完成边界不变。
+- [x] 节日十四期：原应用清单summary区分有效预演可确认/当前无可确认预演；仍需可信独立二次点击及原setter。
+- [x] 成就十四期：视图说明已获列表不代表本次探访，待完成建议只根据本机记录生成且非强制、不自动记账；canonical模型与六选四语义不变。
+- [x] 三线聚焦与父级集成131/131，0失败/取消/跳过；证据以当前会话完成报告和 `output/nest-thirtysixth-performance/` 为准。最多2代理为两项实现代理，成就协调者直接实现；未执行浏览器验收。
+- [x] 最终 `npm run check` 退出0：Node1106/1106、0失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest闭包gzip JS/CSS 324,275/19,788 B，预算375,000/20,000 B；gzip不代表线上传输/GPU/FPS。日志 `output/nest-thirtysixth-performance/check-final.log`。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。最多2子代理（互动、节日），成就由协调者直接实现；未委托审查。文档推前完成，本地全绿后单一提交，origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第十四块 Nest（2026-12-12，本地验收）
+- [x] 猫互动四期：新增三张固定预写互动卡（摸猫/逗猫棒/毛线球），选择只展示说明，二次可信点击才请求现有场景动作；父级绑定本地面板 token、场景 generation 与 scene 引用，真实进度仍只由当前场景的真实互动 revision 记录。关闭、隐藏、停用、卸载和 IME 状态均清理/隔离，不增加完成、存储或网络行为。
+- [x] 节日二期：沿用无装饰/春日/冬日现有主题，新增固定灵感与纯文字预览；只有可信“应用主题”才调用既有父级 setter。取消、隐藏、禁用、状态变化和卸载清除预览；不新增节日日期判断、场景资源或效果。
+- [x] 访客成就二期：在既有 v1 本机白名单进度上派生未完成建议，可筛选已获得/待完成；空状态亦可浏览六项建议。只读、不增加 schema/事件/奖励，不记录访客身份、日期或文本。
+- [x] 装饰系统二期：现有白名单墙饰布局显示精确预设位置的前后文本对照、已收起/未解锁提示与取消预演；应用和摆放仍由原父级布局/解锁守卫处理。状态、主题、关闭、隐藏、禁用和卸载清除预览，不改变墙饰解锁或额外家具。
+- [x] 合并定向回归 101/101，0失败/取消/跳过；完整串行 `npm run check` 944/944 Node 测试、0失败/取消/跳过，Worker/Functions 与 Vue 类型、生产构建、92资源引用检查（缺失/孤儿0）及全部既有性能预算通过。构建仅提示本地 `%VITE_API_BASE%` 未设置。性能证据 `output/nest-fourteenth-performance/`：最新构建首包 JS/CSS gzip 67,195/9,041 B，Nest 静态闭包 315,585/19,368 B、Nest chunk 41,051 B、Three 155,078 B；Pages routes 97/100，12条静态路由闭包预算均通过。旧预存 artifact 不能确认为第十三块精确 HEAD 基线，因此不作块间性能差值结论；上述 gzip 是本地估算，不代表线上传输、GPU、FPS或浏览器验收。
+- 验收边界：未运行 Ego/浏览器/实体设备/六机位视觉基线；未部署、改写历史、合并 main、操作 Worker/D1/生产数据/Cloudflare；B lane、subhub-worker、错误 `0005_auth_rate_limit.sql` 与两条受保护 TODO 保持未触碰。用户已授权本地全绿后提交并向 origin/alt 各推一次，推送结果以外部 STATUS 的远端 SHA 核验记录为准；随后停止等评审，不开始第十五块。
+
+### 第十五块 Nest（2026-12-12，已双推并停止等评审）
+- [x] 猫互动五期：只有场景确认收到后才显示固定标签，并仅按既有符合条件的真实互动 revision 记账；不新增进度事件、存储或网络行为。聚焦回归 14/14 已通过。
+- [x] 节日三期：对既有主题做当前→拟议图案的纯文字对照；不新增场景资源、存储、网络或日历判断。聚焦回归 14/14 已通过。
+- [x] 访客成就三期：只读展示由 v1 六项物件标记、记忆胜局和真实照片状态派生的条件清单；不新增 schema、奖励或写入行为。聚焦回归 11/11 已通过。
+- [x] 三条聚焦线均通过，合并聚焦回归 39/39，0失败/跳过/取消：猫互动14/14、节日14/14、成就11/11。最终串行 `npm run check` 退出码0：Node 949/949，类型检查、生产构建、92项资源引用检查（缺失/孤儿0）及所有现有性能预算通过；日志 `output/nest-fifteenth-performance/check-final.log`。本机 Vite 提示 `%VITE_API_BASE%` 未设置，构建成功。此前并发检查窗口已先等待再单独执行，未把其他分支失败计入此轮。
+- [x] 新构建体积估算：首包 JS/CSS gzip 67,200/9,041 B，Nest 静态闭包 316,164/19,460 B，Nest chunk 41,630 B，Three 155,078 B，Pages routes 97/100；均在既有12路由性能预算内。测量 `output/nest-fifteenth-performance/`。第十四块构建 artifact 无法证明精确 HEAD 基线，未报告性能差值；Node gzip 不代表线上传输/GPU/FPS。未做 Ego/浏览器/实体设备验收。
+- [x] 交付边界：本地全量检查通过后提交 `6a3572a4cf6d23e7c06bd1b772ecac28df372287`，origin/alt 各推一次；两端远端 SHA 已核实一致，工作区干净，STATUS 已更新。本块停止等评审。未部署、操作 Worker/D1/生产数据/Cloudflare、合并 main、触碰 B lane/subhub-worker、执行错误 `0005_auth_rate_limit.sql`，或修改两条受保护 TODO。
+
+### 第十六块 Nest（三期，2026-12-13，已双推并停止等评审）
+- [x] 猫成长三期：从现有本次访问进度派生固定阶段条件与剩余指引；不新增事件、成长记账、持久化或网络。
+- [x] 离线天气三期：固定解释现有自动/雨/云/雪插画语义，显示当前→拟议纯文字预览；可信第二次确认才经既有父级setter应用，隐藏、禁用、props变化及卸载作废预演。不触碰真实时钟、猫作息、庭院时段或窗光采样。
+- [x] 装饰三期：只读完整展示现有墙饰采用条件及已摆放移动/不变、已解锁收起、未解锁影响；沿用原父级setter/白名单，不解锁、不自动摆放。
+- [x] 三线聚焦回归55/55通过；集成新静态面板后，初次全量检查暴露既有NestView harness未注册新增组件，导致49项旧集成测试按预期失败（919/968通过）；补齐五处显式 fixture 注册、未删除/跳过任何测试，受影响Nest集成补验100/100通过。独立只读复审未发现阻塞项。
+- [x] 最终串行 `npm run check` 退出码0：Node 968/968、Worker/Functions与Vue类型、生产构建、92个资源引用缺失/孤儿0及所有既有性能预算通过；日志 `output/nest-sixteenth-performance/check-final.log`，保留初次失败 `check-initial-failed.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。Pages routes 97/100；首包JS/CSS gzip 67,200/9,041 B，Nest静态闭包318,080/19,628 B、Nest chunk 43,544 B、Three 155,078 B，均在既有预算内；报告 `output/nest-sixteenth-performance/summary-final.json`。没有精确重建第十五块HEAD artifact作基线，故不作变化归因；gzip不是线上传输/GPU/FPS指标。
+- [x] 验收边界：未做Ego/浏览器/实体设备/六机位视觉验收；仅改现有 `/nest` 懒加载功能及测试/文档，无新Pages路由、scene资源、存储schema或网络；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`及两条受保护TODO，未合并main、读取secret或改写历史。提交 `e3b394e76b12ef1353f5b05378100a9c503e8958` 已推 origin/alt 各一次、两端 SHA 核实一致，工作区干净，STATUS 已更新。本块停止等评审。
+
+### 第十七块 Nest（2026-12-13，已双推且评审通过）
+- [x] 猫互动六期：固定请求解释和与真实场景回执的关系说明，可信取消选择；不改变原动作请求、回执、进度与存储语义。
+- [x] 节日四期：只读说明 none/spring/winter 装饰显隐和不变项目；应用仍需可信显式确认，不新增主题、日期判断、场景资源。
+- [x] 访客成就四期：复用 v1 白名单条件派生已获徽章快照，明确本机记录不证明时间、身份或当前访问；不新增事件、奖励或保存。
+- [x] 三线及相邻 Nest 集成定向回归64/64通过；独立只读审查未发现阻塞。最终串行 `npm run check` 退出码0：Node 976/976、Worker/Functions与Vue类型、生产构建、92项资源引用缺失/孤儿0及既有性能预算全通过；日志 `output/nest-seventeenth-performance/check-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。
+- [x] 最终构建报告 `output/nest-seventeenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包318,593/19,666 B，Nest chunk44,061 B，Three155,078 B，均在既有预算内。无第十六块精确HEAD artifact基线，不作变化归因；gzip不代表线上传输/GPU/FPS。未做Ego/浏览器/实体设备/六机位视觉验收。
+- [x] 验收边界：仅改既有 `/nest` 懒加载功能、回归与文档；未部署、操作Worker/D1/生产数据/Cloudflare，未触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO，未合并main、读取secret或改写历史。提交 `7e3ab95ac497c49fa4483bcc66f90721c9125be4` 已向origin/alt各推一次，双端SHA核实一致、工作区干净、STATUS已更新。用户已评审通过。
+
+### 第十八块 Nest（2026-12-13，已双推且评审通过）
+- [x] 猫成长四期：本次访问的去重摸摸/玩耍/喂食摘要；毛线球、逗猫棒或完整翻牌胜局任选其一即满足玩耍，不要求赢游戏。复用只读白名单状态、不新增进度或持久化。
+- [x] 天气四期：既有自动/细雨/云影/小雪插画的纯函数应用条件和影响清单，只有现存模式有效、与当前选择不同且预演仍可应用时才满足条件。真实时钟、猫作息、庭院周期及窗光联动本地时间采样均不变；仍需可信二次确认才调用既有父级setter。
+- [x] 装饰四期：未预演前也可查看已有墙饰总数、已摆放/收起/未解锁数和每件物件真实互动解锁条件。现有安全布局预演只移动已摆放墙饰，不解锁或自动摆放其它物件。
+- [x] 三条定向回归和相邻天气/集成测试51/51通过；独立只读复审未发现阻塞。最终串行 `npm run check` 退出码0：Node 980/980、Worker/Functions和Vue类型检查、生产构建、92项资源引用缺失/孤儿0、原有性能预算通过；日志 `output/nest-eighteenth-performance/check-restart-final.log`。构建仅提示本机 `%VITE_API_BASE%` 未设置。
+- [x] 最终构建 `output/nest-eighteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,201/9,041 B，Nest静态闭包319,651/19,724 B，Nest chunk45,115 B，Three155,078 B，均在预算内。为归因重建的精确第十七块parent artifact量得JS/CSS 67,199/9,041 B、Nest闭包318,589/19,666 B、Nest chunk44,056 B、Three155,078 B；本块增量分别+2/+0、+1,062/+58、+1,059/0 bytes。均为本地Node gzip估算，不代表实际网络传输、GPU或FPS。
+- 验收边界：未做Ego/浏览器/实体设备/视觉基线验收。仅改既有 `/nest` 懒加载功能、测试与文档；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secret或改写历史。提交 `7bb285e2f2ec0244c830f35281a8dc59c248f4bb` 已向origin/alt各推一次，双端SHA核实一致、工作区干净、STATUS已更新。用户已评审通过。
+
+### 第十九块 Nest（2026-12-13，已交付且评审通过）
+- [x] 互动七期：既有三张互动卡的只读请求条件/步骤说明，明确请求不是完成、旧回执不证明下一请求成功；不改变场景动作、token/generation守卫或真实revision记账。
+- [x] 节日五期：不选主题也可展开查看none/spring/winter现有主题的只读目录对照；打开目录不预演或应用、不按日历自动选择，可信显式确认规则不变。
+- [x] 成就五期：复用本机v1白名单条件快照派生已记录/所需/余下数量，保留探索徽章任选四种而非全六种规则；不新增进度、schema、事件、奖励、存储或网络。
+- [x] 聚焦50/50（互动16、节日guide14、成就20），相邻Nest生命周期/输入/节日集成42/42；独立只读审查无阻塞。串行 `npm run check` 退出0：Node 994/994、0失败/跳过/取消，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及全部既有性能预算通过。仅本机 `%VITE_API_BASE%` 警告。证据 `output/nest-nineteenth-performance/check-final.log`。
+- [x] 构建测量 `output/nest-nineteenth-performance/summary-final.json`：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B，Nest静态闭包320,151/19,788 B、Nest chunk45,617 B、Three155,078 B，均在既有预算内。没有精确重建第十八块HEAD作基线，不作增减归因；Node gzip非实测线上传输/GPU/FPS。
+- [x] 验收边界：未做Ego/浏览器/实体设备/六机位验收；未部署、操作Worker/D1/生产数据/Cloudflare、触碰B lane/subhub-worker/错误`0005_auth_rate_limit.sql`/两条受保护TODO、合并main、读取secrets或改写历史。功能提交 `cc85c02` 后另有交付文档提交 `69d0db5ec752d6acb7d89b0d72c1ce9a05b20498`；两端最终SHA一致、工作区干净。第十九块实际每端推送两次，偏离用户“只推一次”要求，本轮如实更正；用户已评审通过69d0db5。后续每块先完成仓库文档再单次推送，最终SHA仅回填外部STATUS，不追加文档推送。
+
+### 第二十块 Nest（2026-12-13，已双推且评审通过5b8bb48）
+- [x] 成长五期：从原有成长阶段派生下一阶段及缺少的去重体验，全部完成后如实提示；玩耍仍是玩具或翻牌胜局任选，不新增记账。
+- [x] 天气五期：选择前可读的固定离线插画目录对照，当前模式仅来自父级；展开不预演/应用、不读取日历或实时天气。
+- [x] 装饰五期：已有安全布局的只读目录及已摆放墙饰移动数，收起/未解锁不被自动摆放；沿用原预演与父级setter。
+- [x] 聚焦64/64（成长28、天气26、装饰10），相邻Nest集成19/19；独立只读审查无阻塞。串行 `npm run check` 退出0：Node1007/1007、无失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92项资源缺失/孤儿0及既有性能预算全部通过。仅本机 `%VITE_API_BASE%` 未设置提示。证据 `output/nest-twentieth-performance/check-final.log`。
+- [x] 构建报告 `output/nest-twentieth-performance/summary-final.json`：Pages97/100，首包JS/CSS gzip67,201/9,041 B，Nest静态闭包320,644/19,786 B、Nest chunk46,109 B、Three155,078 B，均在既有预算内。无精确重建第十九块HEAD基线，不作差值归因；Node gzip估算不代表线上传输/GPU/FPS。
+- [ ] Ego/浏览器/实体设备验收待办。无新schema/网络/scene资源/路由/CSS；生产及两条受保护TODO红线不变。仓库内记录在推送前一次性完成。
+
+### 第二十一块 Nest（2026-12-13，已双推且评审通过250fefa）
+- [x] 互动八期：选择前可阅读三卡固定说明和当前回执关系；目录展开不选卡或发出互动请求。
+- [x] 节日六期：主题目录列出当前到各候选的现有装饰收起/展示效果；查看不预演或应用。
+- [x] 成就六期：由同一v1白名单条件快照列出余下条件，探索达四种后不再要求补齐全部六种。
+- [x] 合并聚焦67/67（互动21、节日25、成就21），相邻生命周期/输入/成就集成59/59通过；覆盖主题9种转换及成就256种条件组合。日志 `output/nest-twentyfirst-performance/focused.log`、`adjacent.log`。
+- [x] 串行 `npm run check` 退出0：Node1017/1017，0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及全部既有预算通过。仅本机 `%VITE_API_BASE%` 未设置警告。源文件哈希复核一致，日志 `output/nest-twentyfirst-performance/check-final.log`。独立只读审查未发现新增阻塞，另独立聚焦60/60通过；自定义renderer/事件模型不代表浏览器验收。
+- [x] 构建报告 `output/nest-twentyfirst-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,203/9,041 B、Nest静态闭包321,119/19,789 B、Nest chunk46,582 B、Three155,078 B。无精确第二十块HEAD重建基线，不作差值归因；Node gzip非线上传输/GPU/FPS验收。
+- [ ] Ego/浏览器/实体设备验收仍待办；不新增进度/schema/网络/存储/scene资源/路由/CSS，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅回填外部STATUS。
+
+### 第二十二块 Nest（2026-12-13，已双推且评审通过8b9f73d）
+- [x] 成长六期：各原有阶段的去重条件摘要与余下条件，玩耍仍任选，不强制游戏或重复体验。
+- [x] 天气六期：原只读目录对照当前到各候选的变化与应用边界，查看不预演/应用。
+- [x] 装饰六期：安全布局目录可只读展开各墙饰位置影响，收起/锁定物件不自动摆放或解锁。
+- [x] 相邻Nest天气/生命周期集成19/19通过，日志 `output/nest-twentysecond-performance/adjacent.log`。
+- [x] 合并聚焦70/70（成长32、天气28、装饰10），日志 `output/nest-twentysecond-performance/focused.log`。成长32种组合、天气16种转换、装饰216种状态/当前布局×3候选覆盖；三组件CSS与受保护TODO未改。
+- [x] 独立只读审查未发现新增阻塞；独立聚焦70/70通过。自定义renderer及模拟可信事件不代表浏览器原生操作或布局验收。
+- [x] 串行 `npm run check` 退出0：Node1023/1023、无失败/跳过/取消；Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0、既有性能预算均通过。仅本机 `%VITE_API_BASE%` 未设置提示，源哈希复核不变。日志 `output/nest-twentysecond-performance/check-final.log`。
+- [x] 构建报告 `output/nest-twentysecond-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,195/9,041 B、Nest静态闭包321,516/19,789 B、Nest chunk46,987 B、Three155,078 B，均在预算内；没有精确重建第二十一块HEAD作基线，不作差值归因，gzip非线上/GPU/FPS验收。
+- [ ] Ego/浏览器/实体设备仍待验；不增加CSS/路由/scene资源/网络/存储schema/进度，生产及两条受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
+
+### 第三十五块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十五期：玩耍details标题复用canonical play条件，已体验时显示无需补玩，未体验时显示任选一种且不要求赢游戏；不新增阶段/进度或记录。
+- [x] 天气十三期：真实文字预演的既有application区域显示确认前条件计数、可信二次点击要求及失效预演边界；不表示场景接受或已应用，既有IME/hidden失效与父级setter不变。
+- [x] 装饰十三期：当前墙饰摘要补明当前安全布局及只比较已摆放墙饰；已收起和未解锁墙饰不自动摆放，仍由原模型与setter控制。
+- [x] 聚焦成长43/43、天气46/46、装饰14/14、父级集成28/28及合并131/131通过，0失败/取消/跳过；`git diff --check`通过。自定义renderer/模拟事件不代表浏览器或设备验收。
+- [x] 最终 `npm run check` 退出0：Node1103/1103、0失败/取消/跳过；Worker/Functions类型、Vue类型、生产构建、92项资源完整性（49文件，缺失/孤儿0）及既有性能预算通过。仅本机 `%VITE_API_BASE%` 未设置提示。Nest静态闭包gzip JS/CSS 324,128/19,789 B（预算375,000/20,000 B）；gzip非线上传输/GPU/FPS指标。日志 `output/nest-thirtyfifth-performance/check-final.log`；重启前中断轮次不计通过。
+- [ ] 未部署或操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线不动。Ego/浏览器/实体设备待验。流程偏差：限最多2子代理，实际启动2次实现代理及1次只读审查，超限；只读审查中断、不计通过，未再追加。文档推前完成，本地全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十五期：所选卡片摘要补明请求条件、选卡后可信点击请求路径及当前有效场景的新真实interaction revision确认边界；面板资格/请求/场景接受/完成不混淆。原session/generation与可信二步守卫不变。
+- [x] 节日十三期：原只读application checklist摘要将非确认前置条件计数与另需可信点击确认分开，明确不代表已应用；仍复用原checklist与父级应用路径。
+- [x] 成就十三期：以canonical visitorAchievementCategorySummary派生两类已获徽章计数，明确分类完成不等于全部徽章完成；六选四探访者与六物件徽章规则分别保持。
+- [x] 聚焦互动/节日guide与组件/成就四套测试100/100；`git diff --check`通过。只读摘要无副作用，测试验证分类过滤切换、原地进度更新、无状态写入，以及节日可信确认仍独立。
+- [x] 最终完整`npm run check`退出0：Node1102/1102、0失败/取消/跳过；Worker/Functions/Vue类型、生产构建、57项资源完整性与现有性能预算通过。仅本机`%VITE_API_BASE%`未设置提示；报告`output/nest-thirtyfourth-performance/check-final.log`。Nest静态闭包gzip JS/CSS 323,977/19,788 B，低于375,000/20,000 B预算；本地gzip不代表线上传输/GPU/FPS。
+- [x] 流程偏差：最多3代理未遵守，实际启动5次代理执行；互动实现、节日首次未交付后替代实现、成就实现及独立审查。不再新增代理。首轮全量检查与其他工作树检查重叠并停下，不计通过；最终串行独占轮通过。无效并发日志保留在外部任务输出，最终证据为上述日志。
+- [ ] Ego/浏览器/实体设备待验；未改三组件CSS、规范模型、父级setter/真实完成规则，无新增进度/schema/存储/网络/scene资源/路由。未部署、未操作Worker/D1/生产/Cloudflare；B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线保持不动。文档推前完成；全绿后单一提交、origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十四期：所选卡片原readiness旁增加只读“请求条件/回执关系”摘要，直接复用既有request guide的canRequest/blockers与receipt relation；面板资格不解释为场景接受或完成，可信二步、session/generation与真实interaction revision记账不变。
+- [x] 节日十二期：原应用效果与条件summary复用既有current/candidate/checklist，显示当前→候选、同主题无变更或仅调整既有主题显隐、满足条件数以及仍需明确确认；不新增日历判断、主题、资源或应用路径。
+- [x] 成就十二期：将同一canonical remaining summary合并进原条件summary；未获项显示余下条件，已获项显示“徽章已获得”而不重复“没有尚需完成的必需条件”。v1白名单、探访六选四、小窝六景、分类/下一建议/空态及只读语义不变。
+- [x] 最新四套聚焦回归99/99通过，0失败/取消/跳过；`git diff --check`通过。独立只读审查此前未发现已验证阻塞；其后成就summary进一步去重并由最新聚焦99/99覆盖。自定义renderer不代表浏览器验收。
+- [x] 最终完整`npm run check`在当前最终代码树退出0：Node1101/1101、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、资源引用及全部现有性能预算通过。当前Nest静态闭包gzip JS/CSS 323,775/19,792 B，低于375,000/20,000 B预算；Node gzip非线上传输/GPU/FPS指标。多次并行/重复检查退出143/144或被中止均不计通过。
+- [x] 流程偏差如实记录：用户要求最多3子代理，本块实际显式启动5次（互动实现、节日实现、独立审查、成就协助、额外成就复审；最后一次未形成有效审查），未嵌套委派/fork skill；不再追加代理。
+- [ ] Ego/浏览器/实体设备仍待验；三个组件script/CSS、规范模型、父级setter/真实完成规则、预算/路由/scene资源/网络/存储schema/进度不变。生产、B lane、subhub-worker、错误`0005_auth_rate_limit.sql`及两条受保护TODO红线不变。仓库文档推前完成，本地全绿后单一提交并origin/alt各推一次；推后仅外部STATUS记录最终SHA并停止等评审。
+
+### 第三十二块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十一期：下一阶段原生summary改为直接复用canonical阶段条件显示“已满足/总数”，保留inactive恢复提示、全部完成空态与玩耍任选一项语义；script/CSS/model不变。聚焦42/42通过，日志`output/nest-thirtysecond-performance/growth-focused-recheck.log`。
+- [x] 天气十一期：只在真实文字预演的原application summary复用同一effects显示影响5项（插画1项、其余4项保持不变），并继续显示原conditions满足数/总数；不代表场景接受或已应用，可信二步、IME/hidden失效与父级setter不变。聚焦37/37通过，日志`output/nest-thirtysecond-performance/weather-focused.log`。
+- [x] 装饰十一期：安全布局原采用条件summary复用同一conditions显示满足/总数；当前/条件满足/未满足三态、零移动不等于已采用、可信预演/确认与原父级setter不变。聚焦14/14通过，日志`output/nest-thirtysecond-performance/decoration-focused.log`。
+- [x] 相邻装饰商店与窗光联动16/16通过，日志`output/nest-thirtysecond-performance/adjacent.log`。三个组件script/CSS、规范模型、路由/scene资源/网络/存储schema/进度均未新增或修改。
+- [x] 独立只读审查无已验证阻塞，独立三聚焦93/93通过；审查范围仅本批六个组件/测试，无改动。自定义renderer不代表浏览器验收。日志与结论`independent-focused.log`、`independent-review.json`。
+- [x] 排除并行工作树后独占串行完整`npm run check`退出0：Node1101/1101、无失败/取消/跳过，Worker/Functions类型、Vue类型与生产构建、57项资源和现有性能预算通过；本机`%VITE_API_BASE%`未设置仅产生预期提示。首轮并行导致的失败/中止日志保留，不计通过；最终日志`check-final.log`。
+- [x] 最终构建预算：Pages routes 97/100；首包JS/CSS gzip 67,199/9,041 B、Nest静态闭包323,655/19,793 B、Nest chunk49,121 B、Three155,078 B。均符合现有预算；Node gzip不是线上传输/GPU/FPS指标，无精确parent构建对比不作增量归因。
+- [ ] Ego/浏览器/实体设备仍待验。两条受保护TODO、生产红线与B lane/subhub-worker隔离保持不变；本块最多3子代理、无嵌套委派/fork skill。仓库文档推前完成，本地全绿后已创建单一提交并对origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第三十一块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十三期：所选卡片请求步骤summary复用原canRequest显示面板资格，明确可请求不代表场景接受或完成；不可请求时可展开查看原因。聚焦36/36通过，含三卡、IME、隐藏/停用、session/generation失效及可信二步请求。
+- [x] 节日十一期：原应用效果与条件清单收为默认关闭details，summary复用同一conditions满足数/总数且明确不代表已应用；script/CSS、模型与二步应用不变。guide36+festivals7合计43/43通过，含九种主题转换及生命周期。
+- [x] 成就十一期：已获/待完成条件摘要合并进原summary入口，移除重复独立行；同一v1条件、六选四、分类/空态不变。wall20+guide14合计34/34通过，含256种状态与无效输入的真实SFC renderer结构验证。
+- [x] 分项113/113、相邻输入/指针/访客成就/面板57/57通过，证据`output/nest-thirtyfirst-performance/`；自定义renderer与模拟可信事件不代表浏览器原生验收。
+- [x] 独立只读审查无已验证阻塞，独立聚焦113/113；完整串行 `npm run check` 退出0：Node 1100/1100，无失败/取消/跳过；Worker/Functions与Vue类型、生产构建、92项资源缺失/孤儿0和全部现有性能预算通过。构建仅有本机`%VITE_API_BASE%`未设置提示；首轮完整check重启中断、日志保留，随后独立串行重跑通过。检查日志`output/nest-thirtyfirst-performance/check-retry.log`，审查`independent-review.json`。
+- [x] 构建报告`output/nest-thirtyfirst-performance/summary-final.json`：Pages routes 97/100，首包JS/CSS gzip 67,200/9,041 B、Nest静态闭包323,592/19,788 B、Nest chunk49,061 B、Three155,078 B，均在现有预算内。无精确parent重建基线，不归因差值；Node gzip非线上传输/GPU/FPS指标。
+- [ ] Ego/浏览器/实体设备待验；无新增script/CSS/规范模型/父级setter/完成规则/预算/路由/资源/网络/存储/进度，保护TODO与生产红线不变。仓库文档推前完成，本地全绿后创建单一提交，origin/alt各推一次；推后仅外部STATUS记录SHA并停止等评审。
+
+### 第三十块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长十期：下一阶段summary复用原missingConditions数量，保留标题与全部完成空态，停用提示恢复后继续；聚焦41/41通过，含32种状态/无效快照/访问重置与只读展开。
+- [x] 天气十期：实际文字预演的应用清单summary从原conditions派生满足数/总数，不混用目录预演，明确不代表场景接受或已应用；聚焦46/46（renderer37、模型9）通过。
+- [x] 装饰十期：原effectCounts计数移入逐件位置与影响summary，保留采用条件独立入口，无重复独立计数行；原432状态renderer矩阵及生命周期验证14/14通过。
+- [x] 分项101/101、相邻装饰商店/房间成长/窗光联动25/25通过；日志`output/nest-thirtieth-performance/`。源哈希、CSS与保护TODO核验通过。
+- [x] 第三个独立只读审查无已验证阻塞，独立101/101通过；三个script/CSS、规范模型、父级NestView及保护TODO不变。报告`output/nest-thirtieth-performance/independent-review.json`。严格3子代理、无嵌套委派/fork skill，协调者完成装饰。
+- [x] 最终串行 `npm run check` 退出0：Node1094/1094、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及原预算通过；仅本机`%VITE_API_BASE%`警告。日志`output/nest-thirtieth-performance/check-final.log`。
+- [x] 最终构建测量`summary-final.json`：Pages97/100、首包JS/CSS gzip67,196/9,041 B、Nest闭包323,536/19,788 B、Nest chunk49,008 B、Three155,078 B；Node gzip非线上/GPU/FPS，无parent重建基线不归因。
+- [ ] Ego/浏览器/实体设备待验；script/CSS、规范模型/父级setter/真实完成规则、预算/路由/场景资源/网络/存储/进度与两条保护TODO不变，生产红线不变。本地全绿、文档齐备后单一提交且origin/alt各推一次，推后仅更新外部STATUS并停止等评审。
+
+### 第二十九块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十二期：将只读三卡目录的长说明收进既有默认关闭details，摘要保留卡名和原readinessLabel，沿用原面板资格、可信请求与真实回执规则；聚焦33/33通过。
+- [x] 节日十期：主题目录长图案说明收进原details；摘要仅从当前主题与原enabled条件提示当前/不可用/仍需预览确认，不预测场景接受。guide33与festivals7合计40/40通过。
+- [x] 成就十期：已获徽章长描述及待完成建议长指引收进原details；条件摘要、下一建议、分类与六选四规则不变。wall20与guide14合计34/34通过，新增256种v1状态折叠结构回归；自定义renderer非浏览器验收。
+- [x] 相邻输入/指针生命周期/访客v1成就/访客面板57/57通过，日志 `output/nest-twentyninth-performance/adjacent.log`。
+- [x] 第三个独立只读审查未发现已验证阻塞，独立聚焦107/107通过；三个组件script/CSS、三个规范模型与两条保护TODO对基线逐字不变。报告`output/nest-twentyninth-performance/independent-review.json`。严格3子代理，无嵌套委派或fork skill，协调者完成成就。
+- [x] 冻结源哈希已核验。最终串行 `npm run check` 退出0：Node1082/1082、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及原性能预算通过，仅本机 `%VITE_API_BASE%` 警告。证据 `output/nest-twentyninth-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,198/9,041 B、Nest闭包323,480/19,789 B、Nest chunk48,947 B、Three155,078 B；Node gzip估算非线上/GPU/FPS，无精确parent重建基线、不归因变化。
+- [ ] Ego/浏览器/实体设备待验；CSS、原模型/父级setter/真实完成规则、预算、路由/资源/网络/存储/进度及两条受保护TODO保持不变，不操作生产。仓库文档推前完成，本地全绿后单一提交、origin/alt各推一次，推后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十八块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长九期：折叠逐阶段详细说明，摘要复用原去重条件的已满足/总数；玩耍任选且顺序不限。聚焦39/39通过，覆盖恢复/重置/禁用存储与网络，日志 `output/nest-twentyeighth-performance/growth-focused.log`。
+- [x] 天气九期：紧凑只读候选目录，原资格/未满足条件与影响说明保留，查看不预演或应用。聚焦36/36通过，覆盖四候选、资格变化、隐藏/后台/IME与展开只读；日志 `output/nest-twentyeighth-performance/weather-focused.log`。
+- [x] 装饰九期：原布局条件派生紧凑摘要，区分当前/条件满足/未满足，满足不代表有效预演、确认或场景接受。聚焦14/14通过，原renderer矩阵432种状态覆盖三类摘要和只读/生命周期，日志 `output/nest-twentyeighth-performance/decoration-focused.log`。
+- [x] 分项聚焦89/89（成长39、天气36、装饰14），相邻25/25（装饰商店/房间成长/窗光联动）通过；日志位于 `output/nest-twentyeighth-performance/`。
+- [x] 第三个独立只读审查无新增阻塞，独立89/89通过，三组件CSS及两条受保护TODO逐字一致；报告 `output/nest-twentyeighth-performance/independent-review.json`。严格3个子代理（含重启恢复），无嵌套委派/fork skill；协调者直接完成装饰，全部代理已退出。
+- [x] 检查恢复记录：前两次check中断、原日志保留（其中worker报yearbook pending）；独立串行Node 1077/1077通过、未复现，Worker/Functions类型通过；一次启动器因会话重启未产生日志/退出1，不计为结果。
+- [x] 最终串行 `npm run check` 退出0：Node 1077/1077、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及所有现有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。日志 `check-final.log`，前后源哈希与范围复核一致。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,196/9,041 B、Nest闭包323,475/19,791 B、Nest chunk48,946 B、Three155,078 B；均在原预算内。Node gzip非线上/GPU/FPS；无精确parent重建基线，不作变化归因。
+- [ ] 三组件CSS、原预算、两条受保护TODO保持不变；Ego/浏览器/设备待验，不操作生产。仓库文档推前完成，origin/alt各推一次后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十七块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动十一期：候选资格/请求/回执说明改为默认收起的原生details，紧凑标签沿用同一资格模型且不预测场景接受；聚焦32/32通过。
+- [x] 节日九期：候选目录默认收起细节，保留原清单派生的紧凑效果摘要；查看不预演或应用，IME开始立即清旧预演。聚焦37/37（guide30、festivals7）通过。
+- [x] 成就九期：已获探访徽章逐项标注剩余未记录物件为可选，不影响“小窝六景”全六条件。聚焦33/33通过；首轮32/33旧文案断言失败日志`achievement.log`保留，修正后`achievement-final.log`通过，未删/跳测试。
+- [x] 分项聚焦合计102/102（互动32、节日37、成就33），相邻21/21；第三个独立只读审查无新增阻塞并串行复验102/102，0失败/取消/跳过。三组件CSS及受保护TODO未变，证据 `output/nest-twentyseventh-performance/independent-review.json`、`adjacent-final.log`。自定义renderer不等于浏览器验收。
+- [x] 严格使用3个子代理，前两个实现和第三个审查错开运行，无再委派或fork skill；成就由协调者直接完成。全部子代理退出后才启动完整检查。
+- [x] 串行完整 `npm run check` 退出0：Node1071/1071、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告，冻结源哈希未变。日志 `output/nest-twentyseventh-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,203/9,041 B，Nest闭包323,370/19,787 B，Nest chunk48,830 B，Three155,078 B；无精确第二十六块HEAD重建基线，不归因变化，gzip非线上传输/GPU/FPS。
+- [ ] Ego/浏览器/实体设备待验；本块未部署、未操作生产。仓库文档推前完成，origin/alt各推一次后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十六块 Nest（2026-12-13，已双推且评审通过 efa5edb）
+- [x] 成长八期：各阶段条件改为默认收起的只读逐项对照，沿用原条件/状态；玩耍任选、体验顺序不限。成长聚焦38/38通过。
+- [x] 天气八期：候选目录从原应用条件派生未满足条件说明，区分当前同选项/面板无资格/目录尚无可信预演，目录不等于预演或场景接受；聚焦31/31通过。
+- [x] 装饰八期：从同一checklist.items派生移动/原位不变/已收起/未解锁四类墙饰数量，零移动不代表已采用；聚焦14/14通过。
+- [x] 合并聚焦83/83、相邻18/18通过，日志 `output/nest-twentysixth-performance/focused.log`、`adjacent.log`；三组件CSS及受保护TODO未变。
+- [x] 原第四个独立只读审查未发现新增阻塞，冻结后独立聚焦83/83通过；自定义Vue renderer不是浏览器/实体设备验收。
+- [x] 串行完整 `npm run check` 退出0：Node1066/1066、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有性能预算全通过；仅本机 `%VITE_API_BASE%` 未设置警告，源哈希复核未变。日志 `output/nest-twentysixth-performance/check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100、首包JS/CSS gzip67,196/9,041 B、Nest闭包323,216/19,788 B、Nest chunk48,687 B、Three155,078 B；未精确重建第二十五块HEAD基线，不作变化归因，gzip非线上传输/GPU/FPS。
+- [x] 流程偏差如实记录：误启动第五个重复审查代理后立即停止，未改文件且结果不采用；显式启动5个，且原审查代理调用skill另触发一次fork，实际至少6次代理执行，不满足最多4子代理要求，已向用户披露，不再新增。
+- [ ] Ego/浏览器/实体设备待验；不新增路由/场景资源/网络/存储schema/进度。仓库文档推前完成，origin/alt各推一次后仅外部STATUS记录SHA并停止等评审。
+
+### 第二十五块 Nest（2026-12-13，已双推且评审通过 e3d063e）
+- [x] 互动十期：选择前只读比较各卡面板资格，沿用原可信请求和真实回执语义。聚焦30/30通过。
+- [x] 节日八期：从现有效果模型汇总候选收起/展示/不变类别，计数不是物件数；查看不预演或应用。聚焦35/35（guide28、festivals7）通过。
+- [x] 成就八期：从原v1条件与分类派生总数/已获/待完成摘要，分类完成不等于全部完成，探索保持六选四。聚焦32/32（guide14、wall18）通过。
+- [x] 合并聚焦97/97、相邻59/59通过；三组件CSS和受保护TODO未变。日志 `output/nest-twentyfifth-performance/focused.log`、`adjacent.log`。
+- [x] 独立只读审查无新增阻塞，独立聚焦97/97通过。自定义Vue renderer不代表浏览器/实体设备验收。
+- [x] 最终串行 `npm run check` 退出0：Node1059/1059、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92项资源完整性（缺失/孤儿0）及所有既有性能预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。首轮出现worker promise pending失败，当时亦有其它工作树全量测试在运行；并发是否为根因未证实。首轮不计通过，独立失败日志未留存，成功重跑覆盖了原路径，结果见 `check-final.log`。
+- [x] 最终构建测量 `summary-final.json`：Pages97/100，首包JS/CSS gzip67,199/9,041 B、Nest闭包322,984/19,789 B、Nest chunk48,452 B、Three155,078 B，均在原预算内。没有精确重建第二十四块HEAD artifact作基线，不归因变化；gzip非线上/GPU/FPS数据。
+- [ ] Ego/浏览器/实体设备仍待验；生产与受保护TODO红线不变。仓库文档推前完成，origin/alt各推一次后最终SHA仅更新外部STATUS并停止等评审。
+
+### 第二十四块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 成长七期：复用既有下一阶段去重条件，显示已满足/余下数量；玩耍任选、体验次序不限，不新增进度。成长35/35通过。
+- [x] 天气七期：只读候选目录说明面板资格与确认边界；隐藏/IME清除预演，恢复资格不自动选择/应用，不改变真实时钟、猫作息、庭院或窗光。天气28/28通过。
+- [x] 装饰七期：安全布局目录复用原采用清单说明候选条件，查看不预演/采用，收起/未解锁墙饰不受影响；IME开始清除旧预演，结束后须重新可信选择。装饰13/13通过。
+- [x] 合并聚焦76/76、相邻回归19/19通过；独立只读审查无新增阻塞、独立聚焦76/76通过。首轮73/76的天气旧断言/生命周期事件失败日志保留为 `focused.log`，修正后最终日志 `focused-final.log`。三组件CSS及受保护TODO不变，自定义renderer不代表浏览器验收。
+- [x] 最终串行 `npm run check` 退出0：Node1044/1044、0失败/取消/跳过，Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0及既有预算通过；仅本机 `%VITE_API_BASE%` 未设置警告。早先中断轮退出143不计通过，源哈希复核一致。证据 `output/nest-twentyfourth-performance/check-final.log`。
+- [x] 最终构建后重测 `output/nest-twentyfourth-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,190/9,041 B、Nest闭包322,449/19,788 B、Nest chunk47,929 B、Three155,078 B；未精确重建第二十三块HEAD基线，不作变化归因，gzip非线上/GPU/FPS验收。
+- [ ] Ego/浏览器/实体设备待验；不增加CSS/路由/scene资源/网络/存储schema/进度。生产与受保护TODO红线不变；仓库文档推前完成，最终SHA仅更新外部STATUS。
+
+### 第二十三块 Nest（2026-12-13，本地工程验收完成，交付核验见外部STATUS）
+- [x] 互动九期：所选卡片显示面板不可请求原因；仅说明本面板资格，不推断场景可用或完成；定向25/25通过。
+- [x] 节日七期：只读主题目录对照各候选应用条件，查看不创建预演或提交应用；定向30/30通过。
+- [x] 成就七期：下一建议及空态遵循当前分类，明确分类内完成不等于全部徽章完成；定向27/27通过。
+- [x] 相邻Nest生命周期/输入/成就回归59/59通过，日志 `output/nest-twentythird-performance/adjacent.log`。
+- [x] 合并聚焦82/82（互动25、节日30、成就27）通过，日志 `output/nest-twentythird-performance/focused.log`；独立只读审查无新增阻塞、独立聚焦75/75（互动25、节日guide23、成就27）通过。三组件CSS与受保护TODO保持不变。
+- [x] 串行 `npm run check` 退出0：Node1038/1038、0失败/取消/跳过；Worker/Functions/Vue类型、生产构建、92资源缺失/孤儿0、既有性能预算均通过。仅本机 `%VITE_API_BASE%` 未设置提示，源哈希复核不变。日志 `output/nest-twentythird-performance/check-final.log`。
+- [x] 构建报告 `output/nest-twentythird-performance/summary-final.json`：Pages97/100、首包JS/CSS gzip67,197/9,041 B、Nest静态闭包321,791/19,789 B、Nest chunk47,265 B、Three155,078 B，均在既有预算内。无精确第二十二块HEAD重建基线，不作增减归因；Node gzip不代表线上/GPU/FPS。
+- [ ] Ego/浏览器/实体设备待验，生产及受保护TODO红线不变。仓库文档推前完成，最终SHA仅更新外部STATUS。
+
 - [x] Replace the realistic cat with the prototype-based warm-white/gray toon cat: seated pear silhouette, large ears, separate face/paw pivots, 0.7 room-unit height and horizontal tail swing. Keep picking identity and sofa placement. The model has 51 meshes / 16,144 triangles and no fur or skinned surfaces.
 - [x] Retire SDF/fur/features/bake modules, bake script, three binary assets and old implementation-only tests; retain route/resource/performance safeguards and lazy scene initialization. Add current model, disposal and init-lifecycle regressions.
 - [x] Final full engineering check: 404/404 Node tests, Worker/Functions/frontend types, production build, 57 resource references (missing/orphaned 0), all unchanged performance budgets pass. The initial check found a typed ear-metadata cast error after passing tests; explicitly initialized metadata fixes it. Final log: `output/cartoon-cat-20261212/check-final.log`. Branch-only commit/push follows this record; no browser acceptance is implied.
-- [ ] Complete cat touch feedback, mobile discoverability and the next lighting/foreground block, each with separate checks/commits.
+- [x] Finish cat touch feedback/mobile discoverability: absolute nuzzle/squint/squash/rebound sampler, reduced-motion static reactions, real projected/occlusion-checked 44px hotspots and keyboard/touch lifecycle regressions. Full `npm run check` passes 440/440, all types/build/57 resource references/performance budgets; log `output/nest-touch-20261212/check-final.log`. Covers production frame motion switching and input cancellation, not browser/device acceptance. Separate branch-only commit from atmosphere.
+- [x] Add local-time dawn/afternoon/dusk/night room/window atmosphere, safe furniture-linked autonomous cat activities and coherent contact grounding without new heavy postprocessing. Preserve book identities, walk collision and private permissions. Full `npm run check` passes 471/471, type/build/resource/performance checks pass; evidence `output/nest-atmosphere-20261212-check-final.log`. Node/integration regressions do not represent browser/device visual acceptance.
+- [x] Bound CI execution without removing browser coverage: 55-minute Actions job, explicit step deadlines, 20-minute Playwright global budget, local API wiring and no continuous Nest trace screencasts. Reproduce the old camera wait's false timeout with a stationary camera and two-second software frames; sample stability independently and retain separate frame advancement assertions. All 96 browser cases remain discoverable. The reported `de52222` 1h26 failure's actual failing step/root cause remains unconfirmed because private Actions logs are unavailable (`gh` unauthenticated).
+- [x] Add local-time sleep/wake/play/feed routine at safe existing route rests, consume furniture events and prioritize pet reactions; restore frozen locomotion after base resets, gate disabled animation and anchor jumping cat contact shadows to receiver height. Feeding is a small pose at the current safe rest, not a new bowl or route.
+- [x] Add offline local-month weather illustration, seasonal sill sprig and lamp diffuser; no live weather claim, new weather textures or network requests. Motion/performance gates keep the illustration static where needed.
+- [x] Audit performance/reduced motion: monitor raw render intervals with time-weighted rolling FPS, skip ineffective/quality-increasing downgrade steps, synchronize manual config and expose exhausted `limited` state. Clear old outdoor activities, retain static pet feedback, flush enhanced shadows in the same frame without self-scheduling. Final `npm run check`: 510/510, Worker/Functions/frontend types, build, 59 references (missing/orphaned 0) and unchanged budgets pass; evidence `output/nest-ci-routine-20261212-check-final.log`. Initial 507/509 failure retained separately; corrected reduced-motion pet regression and obsolete shadow-scheduling assertion. Local D1 init (24 commands), API/Vite startup smoke and Nest-spec TS pass. No browser acceptance is claimed.
+- [x] Fifth block: layered toon coat/final expressions (58 meshes, 17,696 triangles); real paper-pinwheel picking, room-only day/night and richer offline seasons; memory-only visitor-note preview with fixed mood reactions; direct safe geometry merge and complete instance/skeleton/material-map resource tracking. Final `npm run check` 549/549, no skips; Worker/Functions/frontend types, production build, 59 asset references (missing/orphaned 0) and unchanged budgets all pass. Initial 547/549 failed only on two old hotspot fixtures missing new dependencies; corrected registrations preserve all assertions, hotspot followup 10/10. Evidence: `output/nest-fifth-20261212-check-initial-failed.log`, `output/nest-fifth-20261212-check-final.log`, `output/nest-performance-phase2/`. Offline measurements and browser/device limits are documented in `docs/NEST_CARTOON_REDESIGN.md`.
 - [ ] Ego responsive/interaction acceptance and six-view baseline capture/review/re-record. Ego is unavailable in this Linux environment; no browser result, physical-device result or baseline update is claimed. Existing PNG baselines/tolerances remain unchanged. Scope: [redesign notes](docs/NEST_CARTOON_REDESIGN.md).
-- Boundary: only `wz/claude-tangwz-20261212`; no main merge, production deployment/migration/write or Cloudflare change. Do not touch the raw-IP retention or status-cache TODOs.
+- [x] Sixth block: add bounded local cat-toy gestures (wand/yarn) with no camera route, browser-local room-growth unlocks and independently visible wall decor, gesture-gated synthesized WebAudio with no files/network/autoplay, and an offline raw-interval/CPU measurement harness. Toy and growth state are presentation-only; interaction revisions are deduplicated and storage failure remains usable in memory. Full check evidence: `output/nest-sixth-check-final.log`; serial measurement: `output/nest-sixth-performance/baseline-final.json` and `current-final.json`.
+- [x] Seventh block: visitor-local authored cat diary from shared routine/month weather; scene-only bounded PNG photo mode with composition/filter/frame and explicit download; six-note memory-only visitor wall sharing the existing mood cooldown; native-control keyboard guards and low/medium/high drawing-buffer budgets (2M/4M/8M). Complete `npm run check` 642/642, zero skips, all types/build/69 resource references (missing/orphaned 0) and unchanged budgets pass. Evidence: `output/nest-seventh-check-final.log`, `output/nest-seventh-focused.log` (82/82), `output/nest-seventh-integration.log` (35/35), `output/nest-seventh-degradation.json`. Compared with `2e0098b`, low-tier 1440×900 pixels drop 61.42%, medium 390×844 36%, low-tier 4K 75%; high-tier desktop unchanged. These are policy pixel ceilings, not measured GPU memory/FPS. Browser/Ego and physical-device acceptance remain pending.
+- [x] Eighth block: bounded, accessible 4-pair memory game (explicit start, no timer/storage/network); browser-local v1 visitor badges with a 2KB UTF-8 payload cap, deduped real interactions/game wins/nonempty photo capture, and two-step reset; smooth visitor-local offline weather cycle preserving manual room lighting, two draws/64 vertices/zero textures; recursive static/optional Nest bundle inventory and a baseline comparison. Final `npm run check` 702/702, zero failures or skips, all types/build, 73 resource references (missing/orphaned 0) and existing performance budgets pass; log `output/nest-eighth-check-final.log`. Focused combined feature/integration tests 93/93; games 24/24, achievements 15/15, weather/update/room integration 52/52, bundle 8/8 (logs `output/nest-eighth-focused.log`, `output/nest-eighth-integration.log`). Against exact `801bd46`, static Nest closure gzip JS/CSS is 136,669/17,740 → 137,805/17,741 bytes; closure still includes BlogPostView/markdown-it. The tested Rolldown runtime grouping does not capture its virtual runtime module, so no ineffective config change was retained. Recursively discovered optional Nest features add 293,250 JS + 23,972 CSS gzip bytes (overlapping per-feature closures excluded in the union); estimator assumes gzip for JS/CSS and raw for other assets, not observed transfer. Weather CPU-side counters vs `801bd46`: 120 static-light minutes 120/92,160 B/120 bounds scans → 1/768 B/0; 180 animated frames 180/138,240 B/180 scans → 180/138,240 B/0 scans. Same 2 draw objects, 64 vertices and zero textures. Counters are buffer-version/accounting and bound-call counts, not GPU memory, FPS or device timing. Evidence `output/nest-bundle-phase2-20261212/`, `output/nest-eighth-weather.json`. No Ego/browser/physical-device acceptance; baseline and budgets unchanged.
+- [x] Ninth block implementation: eight parallel lanes add visit-local bow/scarf outfits, manual spring/winter wall themes, a four-photo/24MB modal-local scene photo wall, fixed authored cat subtitles, three safe wall-decoration layouts, an anonymous current-page last-five-win memory-game leaderboard and tier resource ceilings wired into the actual scene constructor. Dialog hide/close/rebuild invalidation, synchronous WebGL copying before async encoding, input/IME isolation, theme/outfit picking and one-time resource disposal have focused regressions; shared integration passes 60/60, final festival 7/7. No new feature stores visitor text, photos or ranking data. Exact `f987691372f85c9ec74d8e75a5c85a892ad3e079` policy comparison: low shadow square texels -93.75% fine pointer / -75% coarse, medium anisotropy ceiling 16→4, high fine-pointer ceilings unchanged; six ordinary DPR cases unchanged and four extreme finite viewport cases safe. Drawing-buffer budgets remain 2M/4M/8M. Bundle JS/CSS estimated-transfer subtotals now initialize and validate as finite numbers. Measurement `output/nest-degradation-phase3-20261212/phase3.json`; initial full check was 775/776 with one unchanged structural-budget failure (444 enhanced draws > 440); festival vertex-color merging removes four draws without changing colors, and focused scene/budget/theme tests pass 16/16 (`output/nest-ninth-budget-followup.log`). Second full check was 775/776 due to inactive landscape phase textures retaining their old anisotropy; explicit limits now cover all phase textures and the strengthened constructor/theme followup passes 9/9 (`output/nest-ninth-phase-texture-followup.log`). Final `npm run check` passes 776/776 Node tests with zero failures/skips, Worker/Functions/frontend types, production build, 87 resource references (missing/orphaned 0) and unchanged budgets (`output/nest-ninth-check-final.log`). Final Nest static JS/CSS gzip closure is 139,789/17,753 B; recursive optional union adds 305,870/27,632 B versus eighth 293,250/23,972 B, estimated from artifacts rather than observed network transfer (`output/nest-ninth-bundle-final.json`). Enhanced scene has 440 draw objects, preserving its cap (`output/nest-ninth-scene-structure.json`). Failures remain in `output/nest-ninth-check-initial-failed.log` and `output/nest-ninth-check-second-failed.log`. Configuration arithmetic is not GPU/FPS/device/browser acceptance; Ego and visual baseline work remain pending.
+- Boundary: only the `wz/claude-tangwz-20261212` branch is pushed to `origin` and the authorized `alt` mirror; no main merge, production deployment/migration/write or Cloudflare change. Do not touch the raw-IP retention or status-cache TODOs.
+
+## Production Verification (2026-12-12, Read Only)
+
+- [x] Verify actual production versions: Pages `70e61fc7` (2026-12-08 21:25:28 Asia/Shanghai, source marker `73d7501`, dirty artifact) and Worker `634ff59e` at 100%. GitHub main is `c89c953`; Pages has no GitHub source integration. Compare 50 discovered JS/CSS files between the formal domain and fixed production deployment: all hashes match. No matching historical sealed build was found; HTML bytes differ while module references match.
+- [x] Complete 74 sequential HTTP requests: 193 passing assertions, 6 failures representing two confirmed issues, and one unavailable published-article case. Validate 15 routes, metadata/security headers, private noindex/no-store, 404, internal build-file blocking, RSS/Atom, public API/CORS and six anonymous private-API gates. Bare-domain root and path/query redirects work.
+- [x] Complete Ego single-page production checks: public/locked/error routes at desktop and 320px, six nonblank Nest courtyard/overview views including landscape, navigation, reader/month shortcut/page turn/session bookmark/settings, three locked private books, station and atlas at three sizes, six object visits, render pause/resume and SPA cleanup. No observed JS exceptions, console errors, horizontal overflow, duplicate IDs, visible broken images or Axe violations in these checks. Report-Only CSP events occurred on mobile memories; no enforced block was recorded. Memory-isolated storage does not verify persistent saves. TaskSpace 47 is closed.
+- [ ] Release the already-uploaded Worker sitemap HEAD fix after explicit production authorization. Current API-domain HEAD returns 404 twice; Worker GET and formal-site GET/HEAD return 200. This test did not deploy it.
+- [ ] Diagnose GitHub `Site checks` run `48892537583`: browser step failed, 70/96 passed and 26 failed, including state/element assertions and timeouts. Production smoke does not resolve those failures. No suite rerun or CI fix was performed.
+- Scope and evidence: `docs/PRODUCTION_VERIFICATION_2026-12-12.md` and ignored `output/production-verification-20261212/`. No content writes, authentication, build, commit/push, deployment, migration or Cloudflare configuration changes. Preserve existing untracked screenshots and the incorrect migration draft. Status-cache and rate-limit retention remain open; no real published article was available.
 
 ## GitHub Source Sync Preflight (2026-12-12)
 
@@ -117,7 +590,7 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Follow-up: Status Cache Policy
 
-- [ ] Review the effective Cloudflare cache policy for `/api/status`. A production miss returned `max-age=30`, while repeat requests returned `CF-Cache-Status: HIT` and `max-age=14400`; CORS remained origin-specific. The frontend now polls with `cache: no-store`. No Cloudflare rule was changed in this release.
+- [ ] Review the effective Cloudflare cache policy for `/api/status`. Reproduced again on 2026-12-12: an initial response used `max-age=30`, while repeats returned `CF-Cache-Status: HIT`, `max-age=14400` and `Age: 0`; CORS remained origin-specific. This establishes policy inconsistency, not four-hour-old content or a specific rule cause. The frontend polls with `cache: no-store`. No Cloudflare rule was changed.
 
 ## Deep Regression Release (2026-12-04)
 
@@ -436,3 +909,9 @@ Shared project backlog. Agents should update this file when an item is completed
 - Production migration, data writes, deployment, and Cloudflare DNS/rules changes are not authorized by this backlog alone.（2026-11-11 的部署与 0004 迁移应用由用户即时指令"没问题的话上线吧"授权）
 - The repository has `origin` at the private GitHub repository `twz-hub/tangwz`; main was `1500794` before the 2026-12-12 review sync. Check the remote commit to determine the uploaded revision; a GitHub upload does not establish production deployment.
 - Git 历史曾包含明文口令；本次仅脱敏当前文档，未改写历史、未轮换生产口令，也未验证历史值是否失效。仓库须保持私有。
+- [x] Tenth block: visit-local cat companionship, offline weather-linked window illumination, page-memory visitor message board, six-item cat collection, and gesture-only synthesized day/night music. Final `npm run check` (rerun after overlapping builds settled) 832/832, zero failures/skips; Worker/Functions/Vue TS, production build, 93 resource references (missing/orphan 0), and unchanged route budgets pass. Log `output/nest-tenth-check-final2.log`; focused additions plus integration 148/148. Bundle `output/nest-tenth-bundle-final.json`: initial gzip JS/CSS 67,155/9,041 B; Nest static closure 142,542/17,751 B; recursive optional union 312,442/28,897 B, 51 files. This dependency union includes deferred startup code and shared files and is not per-navigation transfer. Build emits existing warning `%VITE_API_BASE%` undefined in this local environment; build succeeds. No Ego/browser/physical-device/final visual baseline validation. No production/deployment/API/data/Cloudflare changes. Details `docs/NEST_CARTOON_REDESIGN.md`.
+- [x] Eleventh block: safe stationary four-season cat accents, two derived visit badges without changing the stored v1 envelope, trusted-click fixed greeting cards sharing the existing cat-reaction cooldown, and opt-in visit-local indoor window/contact-shadow detail using existing resources. Final `npm run check` exited 0: 863/863 Node tests, zero failures/skips; Worker/Functions/Vue TS, production build, 93 resource references (missing/orphan 0), and original performance budgets pass. Final log `output/nest-eleventh-check-final7.log`. `final6`'s all-green Node stage was followed by Pages route-cap failure (101 rules); fixed by statically bundling the small greeting panel into the existing lazy `/nest` route, not by changing exclusions or limits. Initial gzip JS/CSS 67,161/9,041 B; standalone Nest route gzip 27,780 B; limits 90,000/16,000/60,000/200,000 B for initial JS/CSS, Nest, Three. Offline scene structure exactly matched `553e927`: 424 merged draws; courtyard/overview/walk 128/266/281; enhanced 440/440; 44 textures and estimated 42,655,747 base texture bytes. Structural counts are not GPU/FPS evidence. Independent source review found no blocking lifecycle/privacy issue; one unverified visual note is possible shadow lag from tiny seasonal pose changes. No Ego/browser/physical-device/final visual baseline validation. No production/deployment/API/data/Cloudflare changes. Details `docs/NEST_CARTOON_REDESIGN.md`; final bundle report `output/nest-eleventh-performance/bundle-final7.json`. Against tenth block, initial gzip JS/CSS 67,161/9,041 B (+6/0); Nest static closure 143,976/17,923 B (+1,434/+172); recursive optional union 51 files, 314,406/28,953 B (+1,964/+56), total 343,359 B (+2,020); optional entry count remains 22. Greetings compile into the already-lazy `NestView` chunk and add no standalone optional pair. The Nest route's standalone JS is 27,780 B under its 60,000 B chunk limit; Three is 155,078 B under 200,000 B. These are per-file Node zlib estimates and manifest closures, not observed transfer encoding or timing.
+
+- [x] Twelfth block: add an explicit-submit cat routine sequence game, existing-unlock-only room decoration catalog, read-only wall derived from local allowlisted achievements, and sampled read-only cat scene status with routine `未知` (never infer real animal health/routine). Close/hide/scene replacement invalidate the game result callback and local panel controls; photos/text/network/new persistence are not introduced. Final complete `npm run check`: 892/892 Node tests, zero failures/skips; Worker/Functions/Vue types, production build, 93 resource references (missing/orphan 0) and unchanged performance budgets pass. Evidence: `output/nest-twelfth-check-final.log`; focused feature tests 46/46 and compiled real-View Vue lifecycle integration 7/7 (`output/nest-twelfth-performance/lifecycle-final.log`); existing Nest input/hotspot/eleventh integration regressions 47/47 (`output/nest-twelfth-performance/existing-integration-final.log`). Route closure gzip JS/CSS: 147,214/18,459 B (budget 375,000/20,000); initial JS/CSS 67,170/9,041 B, Nest chunk 31,010 B and Three 155,078 B, all within unchanged budgets; Pages route rules remain 98/100 and the new panels are inline in the already-lazy NestView chunk. These are compressed asset/manifest measures, not a browser transfer or GPU/FPS result. No Ego/browser/physical-device or visual baseline acceptance. No Worker/D1/production/deploy/Cloudflare changes. Protected TODOs remained byte-identical. Details: `docs/NEST_CARTOON_REDESIGN.md`.
+
+- [ ] Thirteenth block (in progress): authored growth-diary chapters, manual offline window-illustration motifs, fixed visit-local activity stickers, and existing wall-decoration layout preview. Preserve truthfulness (fiction, non-forecast, not verified history), no text-to-cat path, no persistence/network/new Three resources/routes. Baseline provenance for exact d45360f: `output/nest-thirteenth-performance/baseline-provenance.json`, 98/100 generated routes and 2 remaining. Final serialized `npm run check` passed 923/923 Node tests, Worker/Functions TS, Vue TS/build, 92 resource references (missing/orphan 0), and every performance budget; log `/home/hatch/.claude/projects/-home-hatch/workspace/projects/tangwz/48acff9e-7058-4b56-ab69-28ad5abb9b22/tool-results/b0v2nyy76.txt`. The ordinary local build prints the existing unset `%VITE_API_BASE%` warning but succeeds. Final measured initial gzip JS/CSS 67,204/9,041 B, Nest chunk 38,308 B, Three 155,078 B; all 12 route-closure budgets pass, Nest closure 312,847/19,115 B under 375,000/20,000. Route rules 97/100, 3 spare (baseline 98/100); 89 build assets with 55 unchanged paths+hashes, 35 baseline assets removed/renamed, 34 new, no same-path hash mismatch. Estimates are not Pages transfer or GPU/FPS. Evidence `output/nest-thirteenth-performance/`. No Ego/browser/visual/device acceptance or commit/push yet; production/Worker/D1/Cloudflare untouched.

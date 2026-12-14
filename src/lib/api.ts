@@ -157,6 +157,7 @@ export interface GuestbookMessage {
   nickname: string
   content: string
   created_at: number
+  parent_id?: number | null
 }
 
 export async function fetchGuestbook(): Promise<GuestbookMessage[]> {
@@ -167,8 +168,16 @@ export async function fetchGuestbook(): Promise<GuestbookMessage[]> {
   return data.messages
 }
 
-export async function postGuestbook(nickname: string, content: string): Promise<void> {
-  await requestJson('/api/guestbook', { method: 'POST', body: { nickname, content } })
+export async function postGuestbook(
+  nickname: string,
+  content: string,
+  parentId?: number | null,
+): Promise<void> {
+  const body: Record<string, unknown> = { nickname, content }
+  if (typeof parentId === 'number' && Number.isFinite(parentId) && parentId > 0) {
+    body.parent_id = parentId
+  }
+  await requestJson('/api/guestbook', { method: 'POST', body })
 }
 
 export async function adminDeleteGuestbook(token: string, id: number): Promise<void> {

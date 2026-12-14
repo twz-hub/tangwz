@@ -43,6 +43,16 @@ function fixture(api = {}) {
         remove: key => storage.delete(key),
       },
     },
+    '@/utils/yearbookExport': {
+      computeDaysTogether: () => 0,
+      computeMonthlyDistribution: () => Array.from({ length: 12 }, () => 0),
+      downloadYearbookPoster: async () => {},
+      POSTER_THEMES: {
+        midnight: { key: 'midnight', label: '深夜星空' },
+        aurora: { key: 'aurora', label: '极光青翠' },
+        'warm-paper': { key: 'warm-paper', label: '暖暮典藏' },
+      },
+    },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, URL, URLSearchParams, Blob, Date,

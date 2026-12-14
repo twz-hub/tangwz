@@ -9,6 +9,11 @@ import {
 } from './device-detection.ts'
 import { haloTexture, shadowBlobTexture } from './helpers.ts'
 import type { CatFactory, RoomCore } from './build-room.ts'
+import { CatNavigationController, type CatNavigationSample } from './cat-navigation.ts'
+import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
+import { applyCatExpression } from './cat-expression.ts'
+import { sampleCatRoutine, type CatRoutineSample } from './cat-routine.ts'
+import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
@@ -16,6 +21,18 @@ import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
 
 // 每帧标记更新的临时向量，避免为每个锚点 new 一个 Vector3
 const markerWorld = new THREE.Vector3()
+const catShadowWorld = new THREE.Vector3()
+const catNavigationWorld = new THREE.Vector3()
+const catNavigationLocal = new THREE.Vector3()
+
+export function updateCatContactShadow(room: RoomCore, shadow: THREE.Mesh, sample: CatNavigationSample, intensity = 1): void {
+  room.cat.getWorldPosition(catShadowWorld)
+  const local = room.group.worldToLocal(catShadowWorld)
+  const height = Math.max(0, local.y - sample.supportY)
+  shadow.position.set(local.x, sample.supportY + 0.002, local.z)
+  shadow.scale.set(0.66 + height * 0.16, 0.48 + height * 0.12, 1)
+  ;(shadow.material as THREE.MeshBasicMaterial).opacity = 0.3 * Math.max(0, intensity) / (1 + height * 3)
+}
 
 /** 增强系统的可选启动参数。 */
 export interface EnhancedOptions {
@@ -32,6 +49,7 @@ export interface EnhancedPerformanceStats {
   fps: number
   avgFps: number
   minFps: number
+  limited: boolean
   preset: 'low' | 'medium' | 'high'
 }
 
@@ -99,11 +117,19 @@ export class EnhancedNestScene {
   private dust: THREE.Points | null = null
   private dustPositions: Float32Array | null = null
   private readonly contactShadows: THREE.Mesh[] = []
+  private catContactShadow: THREE.Mesh | null = null
   private catBehavior: CatBehavior = 'idle'
   private catMood: CatMood = 'calm'
   private catTimer = 0
   private catBlend = 0
+  private catReactionRemaining = 0
+  private catToyReactionActive = false
+  private catRoutine?: CatRoutineSample
+  private catSeasonalActivity: CatSeasonalActivity | null = null
   private elapsed = 0
+  private readonly catNavigation = new CatNavigationController(20261212)
+  private catNavigationSample: CatNavigationSample = this.catNavigation.getSample()
+  private catNavigationPrevious = { x: NaN, y: NaN, z: NaN, yaw: NaN, pose: '', blend: NaN }
   private disposed = false
 
   constructor(
@@ -152,6 +178,7 @@ export class EnhancedNestScene {
   start(): void { this.nest.start() }
   stop(): void { this.nest.stop() }
   isRunning(): boolean { return this.nest.isRunning() }
+  capturePhoto(): Promise<Blob> { return this.nest.capturePhoto() }
 
   // 以下方法直接透传给内部 NestScene，方便调用方只依赖增强版类型。
   enterNest(): void { this.nest.enterNest() }
@@ -161,7 +188,26 @@ export class EnhancedNestScene {
   visit(spot: NestSpot): void { this.nest.visit(spot) }
   setMovement(forward: number, sideways: number): void { this.nest.setMovement(forward, sideways) }
   stopMoving(): void { this.nest.stopMoving() }
-  activate(kind: NestInteraction): void { this.nest.activate(kind) }
+  activate(kind: NestInteraction, fromAtlas = false): void { this.nest.activate(kind, fromAtlas) }
+  playCatToy(kind: 'wand' | 'yarn'): boolean {
+    this.syncCatToyAvailability()
+    return this.nest.playCatToy(kind)
+  }
+  setRoomGrowth(ids: readonly string[]): void { this.nest.setRoomGrowth(ids) }
+  setFurnitureLayout(layout: 'original' | 'airy' | 'compact'): void { this.nest.setFurnitureLayout(layout) }
+  setCatOutfit(outfit: 'none' | 'bow' | 'scarf'): void { this.nest.setCatOutfit(outfit) }
+  setRoomFestival(festival: 'none' | 'spring' | 'winter'): void { this.nest.setRoomFestival(festival) }
+
+  private syncCatToyAvailability(): void {
+    const pose = this.catNavigationSample?.pose
+    this.nest.setCatToyAvailability?.(pose !== 'jump' && pose !== 'walk',
+      this.config.enhancedCatAnimation && this.presetName !== 'low')
+  }
+  reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
+  setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
+  setRoomWeatherLink(enabled: boolean): void { this.nest.setRoomWeatherLink(enabled) }
+  setRoomWeatherPreview(mode: 'auto' | 'rain' | 'cloud' | 'snow'): void { this.nest.setRoomWeatherPreview(mode) }
+  setRoomLightDetail(enabled: boolean): void { this.nest.setRoomLightDetail(enabled) }
   selectShelfBook(id: ShelfBookId): void { this.nest.selectShelfBook(id) }
   rotate(horizontal: number, vertical = 0): void { this.nest.rotate(horizontal, vertical) }
   zoom(closer: boolean): void { this.nest.zoom(closer) }
@@ -176,15 +222,67 @@ export class EnhancedNestScene {
   update(deltaTime: number): void {
     if (this.disposed) return
     const dt = Number.isFinite(deltaTime) && deltaTime > 0 ? deltaTime : 0
-    this.monitor.update(dt)
-    if (this.options.adaptivePerformance) {
-      this.governor.update(this.monitor.fps)
-      this.presetName = this.governor.currentPreset.name
+    const motion = !this.nest.isReducedMotion()
+    const interval = this.nest.getFrameInterval?.() ?? dt
+    if (!motion || this.nest.isReadingPaused?.() || interval <= 0) {
+      this.monitor.reset?.()
+      this.governor?.reset()
+    } else {
+      this.monitor.update(interval)
+      if (this.options.adaptivePerformance) {
+        this.governor.update(this.monitor.fps)
+        this.presetName = this.governor.currentPreset.name
+      }
     }
-    this.elapsed += dt
-    this.updateCat(dt)
-    this.updateDust(dt)
-    this.updateMarkers(dt)
+    if (motion) this.elapsed += dt
+    const interactionMood = this.nest.consumeCatInteractionMood()
+    const furniture = this.nest.consumeCatFurnitureInteraction?.() ?? null
+    if (this.catToyReactionActive && this.nest.isCatToyPlaying?.() === false) {
+      this.catReactionRemaining = 0
+      this.catTimer = 0
+      this.catToyReactionActive = false
+    }
+    if (furniture === 'wand' || furniture === 'yarn') this.catToyReactionActive = true
+    if (interactionMood && interactionMood !== 'playful') this.catToyReactionActive = false
+    if (!motion || !this.config.enhancedCatAnimation) this.catReactionRemaining = 0
+    else if (interactionMood || furniture) this.catReactionRemaining = 2.4
+    else this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
+    const navigationActive = typeof this.nest.canAnimateCat === 'function' && this.nest.canAnimateCat()
+    const date = this.nest.getFrameDate?.() ?? new Date()
+    this.catRoutine = sampleCatRoutine(date)
+    if (this.catNavigation) {
+      this.catNavigationSample = this.catNavigation.update(dt, {
+        active: navigationActive && this.config.enhancedCatAnimation,
+        reducedMotion: !motion,
+        lowPerformance: this.presetName === 'low',
+        reaction: this.catReactionRemaining > 0,
+        routine: this.catRoutine,
+      })
+      // The base sampler resets channels every frame; restore the frozen rig too.
+      this.applyCatNavigation()
+      if (this.config.enhancedCatAnimation && !(this.catReactionRemaining > 0)) {
+        applyCatRoutinePose(this.nest.getRoom(), this.catRoutine, this.catNavigationSample, this.elapsed, motion && this.presetName !== 'low')
+      }
+    }
+    const furnitureMood: CatInteractionMood | null = furniture
+      ? furniture === 'yarn' || furniture === 'wand' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
+      : null
+    this.updateCat(motion ? dt : 0, interactionMood ?? furnitureMood)
+    if (typeof this.nest.canShowCatExpression === 'function') {
+      applyCatExpression(this.nest.getRoom(), this.catMood, this.catBehavior, this.elapsed,
+        motion && this.presetName !== 'low', {
+          active: this.config.enhancedCatAnimation && this.nest.canShowCatExpression(),
+          reaction: this.catReactionRemaining > 0,
+        })
+    }
+    this.applySeasonalActivity(date, navigationActive && motion)
+    this.syncCatToyAvailability()
+    if (this.catContactShadow) {
+      const scale = this.nest.getRoomContactShadowScale?.() ?? 1
+      updateCatContactShadow(this.nest.getRoom(), this.catContactShadow, this.catNavigationSample, this.config.aoIntensity * scale)
+    }
+    this.updateDust(motion ? dt : 0)
+    this.updateMarkers(motion ? dt : 0)
   }
 
   getPerformanceStats(): EnhancedPerformanceStats {
@@ -192,6 +290,7 @@ export class EnhancedNestScene {
       fps: this.monitor.fps,
       avgFps: this.monitor.avgFps,
       minFps: this.monitor.minFps,
+      limited: this.governor.limited,
       preset: this.presetName,
     }
   }
@@ -199,12 +298,36 @@ export class EnhancedNestScene {
   /** 当前猫咪情绪，供 UI 展示。 */
   getCatMood(): CatMood { return this.catMood }
 
+  private applySeasonalActivity(date: Date, navigationActive: boolean): void {
+    this.catSeasonalActivity = null
+    if (navigationActive && this.presetName !== 'low' && this.config.enhancedCatAnimation
+      && this.catReactionRemaining <= 0 && this.catRoutine?.activity === 'wake'
+      && (this.catBehavior === 'idle' || this.catBehavior === 'lookAround')
+      && this.catNavigation.isStationarySit() && this.catNavigationSample.pose === 'sit'
+      && !this.catNavigationSample.routineActivity && !this.nest.isCatReacting?.()) {
+      this.catSeasonalActivity = sampleCatSeasonalActivity(date)
+    }
+    this.nest.setCatSeasonalActivity?.(this.catSeasonalActivity)
+    if (!this.catSeasonalActivity) return
+
+    const activity = this.catSeasonalActivity
+    const room = this.nest.getRoom()
+    // Base motion and final expression are resampled first on every frame, so
+    // these small local accents never accumulate or alter navigation/limbs.
+    room.catHead.rotation.z += activity.headTilt
+    room.catTail.rotation.y += activity.tailSway
+    for (let index = 0; index < room.catEars.length; index++) {
+      room.catEars[index]!.rotation.z += index % 2 === 0 ? activity.earTilt : -activity.earTilt
+    }
+  }
+
   /** 当前猫咪行为，供 UI 展示。 */
   getCatBehavior(): CatBehavior { return this.catBehavior }
 
   /** 手动覆盖配置，替代自动档位。 */
   applyConfig(config: Partial<EnhancedSceneConfig>): void {
     this.config = { ...this.config, ...config }
+    this.governor.currentPreset = { name: this.presetName, config: this.config }
     this.refreshEffects()
   }
 
@@ -215,11 +338,31 @@ export class EnhancedNestScene {
     this.markers.length = 0
     this.contactShadows.forEach((shadow) => shadow.removeFromParent())
     this.contactShadows.length = 0
+    this.catContactShadow = null
     this.dust?.removeFromParent()
     this.dust = null
     this.dustPositions = null
     this.resources.dispose()
     this.nest.dispose()
+  }
+
+  private applyCatNavigation(): void {
+    const room = this.nest.getRoom()
+    const sample = this.catNavigationSample
+    room.group.localToWorld(catNavigationWorld.set(sample.position.x, sample.position.y, sample.position.z))
+    room.cat.parent?.worldToLocal(catNavigationLocal.copy(catNavigationWorld))
+    room.cat.position.copy(catNavigationLocal)
+    room.cat.rotation.y = sample.yaw - (room.cat.parent?.rotation.y ?? 0)
+    applyCatLocomotion(room, sample)
+    const changed = sample.position.x !== this.catNavigationPrevious.x
+      || sample.position.y !== this.catNavigationPrevious.y
+      || sample.position.z !== this.catNavigationPrevious.z
+      || sample.yaw !== this.catNavigationPrevious.yaw || sample.pose !== this.catNavigationPrevious.pose
+      || Math.abs(sample.poseBlend - this.catNavigationPrevious.blend) > 0.03
+    if (changed) {
+      this.catNavigationPrevious = { x: sample.position.x, y: sample.position.y, z: sample.position.z, yaw: sample.yaw, pose: sample.pose, blend: sample.poseBlend }
+      this.nest.invalidateCatShadow()
+    }
   }
 
   // ---- 配置应用 -------------------------------------------------------
@@ -238,35 +381,28 @@ export class EnhancedNestScene {
 
   // ---- 接触阴影 -------------------------------------------------------
 
-  /** 在主要家具下方铺设柔和径向渐变，增强落地感。 */
+  /** Furniture already has base contact blobs; only the moving cat needs an accent. */
   private buildContactShadows(): void {
     const room = this.nest.getRoom()
     const texture = shadowBlobTexture()
     this.resources.trackTexture(texture)
-    const geometry = new THREE.PlaneGeometry(1, 1)
     const material = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
+      map: texture, color: 0x534c47, transparent: true, opacity: 0.3,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
     })
     this.resources.trackMaterial(material)
-
-    const spots: Array<[THREE.Object3D, number, number]> = [
-      [room.sofa, 2.9, 1.5],
-    ]
-    for (const [anchor, width, depth] of spots) {
-      const shadow = new THREE.Mesh(geometry, material)
-      shadow.rotation.x = -Math.PI / 2
-      shadow.position.copy(anchor.position)
-      shadow.position.y = 0.035
-      shadow.scale.set(width, depth, 1)
-      shadow.renderOrder = 1
-      shadow.userData.dynamic = true
-      anchor.parent?.add(shadow)
-      this.contactShadows.push(shadow)
-      this.resources.track(shadow)
-    }
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
+    shadow.name = 'nest-cat-contact-shadow'
+    shadow.rotation.x = -Math.PI / 2
+    shadow.scale.set(0.66, 0.48, 1)
+    shadow.renderOrder = 1
+    shadow.userData.dynamic = true
+    shadow.raycast = () => {}
+    room.group.add(shadow)
+    updateCatContactShadow(room, shadow, this.catNavigationSample, this.config.aoIntensity)
+    this.contactShadows.push(shadow)
+    this.catContactShadow = shadow
+    this.resources.track(shadow)
   }
 
   // ---- 尘埃粒子 -------------------------------------------------------
@@ -311,7 +447,7 @@ export class EnhancedNestScene {
   }
 
   private updateDust(dt: number): void {
-    if (!this.dust || !this.dustPositions || !this.config.postEffects) return
+    if (!this.dust || !this.dustPositions || !this.config.postEffects || dt <= 0) return
     const positions = this.dustPositions
     const count = positions.length / 3
     for (let i = 0; i < count; i++) {
@@ -405,8 +541,8 @@ export class EnhancedNestScene {
       const target = distance < 3.4 ? 1 : 0
       const material = marker.sprite.material as THREE.SpriteMaterial
       const speed = target > material.opacity ? 6 : 2.4
-      material.opacity = THREE.MathUtils.damp(material.opacity, target, speed, dt)
-      const pulse = 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
+      material.opacity = this.nest.isReducedMotion() ? target : THREE.MathUtils.damp(material.opacity, target, speed, dt)
+      const pulse = this.nest.isReducedMotion() ? 1 : 1 + Math.sin(this.elapsed * 3 + marker.phase) * 0.16
       marker.sprite.scale.setScalar(marker.size * pulse)
       marker.sprite.position.copy(world)
       marker.sprite.visible = material.opacity > 0.02
@@ -416,11 +552,19 @@ export class EnhancedNestScene {
   // ---- 猫咪状态机 -----------------------------------------------------
 
   /** 按状态机切换猫的行为，并用叠加偏移驱动局部骨骼。 */
-  private updateCat(dt: number): void {
+  private updateCat(dt: number, pendingMood?: CatInteractionMood | null): void {
     // 互动情绪必须无条件消费：增强动画被配置关掉时，主循环写入的 mood 若不清空，
     // 重新开启的瞬间会把陈旧情绪一次性回放出来
-    const interactionMood = this.nest.consumeCatInteractionMood()
-    if (!this.config.enhancedCatAnimation) return
+    const interactionMood = pendingMood === undefined ? this.nest.consumeCatInteractionMood() : pendingMood
+    if (!this.config.enhancedCatAnimation || this.nest.isReducedMotion() || this.presetName === 'low') {
+      // The base sampler resets owned channels before this overlay runs.
+      // Consume the event but never select/replay a random pose in static mode.
+      this.catBehavior = 'idle'
+      this.catMood = interactionMood ?? 'calm'
+      this.catTimer = 0
+      this.catBlend = 0
+      return
+    }
     const room = this.nest.getRoom()
     if (interactionMood) {
       this.catBehavior = CAT_INTERACTION_BEHAVIORS[interactionMood]
@@ -430,8 +574,26 @@ export class EnhancedNestScene {
     } else {
       this.catTimer -= dt
     }
+    if (!interactionMood && this.catNavigationSample && ['walk', 'jump'].includes(this.catNavigationSample.pose)
+      && !(this.catReactionRemaining > 0)) {
+      this.catBehavior = 'idle'
+      this.catMood = 'curious'
+      this.catTimer = 0
+      this.catBlend = 0
+      return
+    }
+    if (!interactionMood && !(this.catReactionRemaining > 0) && this.catRoutine?.hold) {
+      const settled = this.catNavigationSample?.routineActivity === this.catRoutine.activity
+      this.catBehavior = settled ? this.catRoutine.behavior : 'idle'
+      this.catMood = settled && this.catRoutine.activity === 'sleep' ? 'sleepy' : 'calm'
+      this.catTimer = 0
+      this.catBlend = 0
+      return
+    }
     if (!interactionMood && this.catTimer <= 0) {
-      const action = CAT_ACTIONS[Math.floor(Math.random() * CAT_ACTIONS.length)]!
+      const action = this.catRoutine
+        ? { behavior: this.catRoutine.behavior, mood: this.catRoutine.activity === 'play' ? 'playful' as const : 'curious' as const, duration: 3.2 }
+        : CAT_ACTIONS[Math.floor(Math.random() * CAT_ACTIONS.length)]!
       this.catBehavior = action.behavior
       this.catMood = action.mood
       this.catTimer = action.duration
@@ -445,15 +607,16 @@ export class EnhancedNestScene {
 /**
  * 把某个行为对应的姿态写到猫身上。
  *
- * 主循环每帧重算猫的呼吸、注意力与甩尾，但它不碰 rotation.y/x，
- * 所以这里对 rotation 用赋值、对主循环也写的量用叠加，避免逐帧累积。
+ * applyCatMotion 必须先在每帧采样基础姿态：它会重写 root scale XYZ、
+ * head position Y/rotation XYZ、tail rotation XYZ、eye scale Y、
+ * paw rotation X/Z 与 ear rotation X/Z，包括增强层使用的通道。
+ * 因此本层对伸展、睡眠、玩耍使用叠加/乘法，不可脱离基础采样逐帧调用。
  *
- * 关键：rotation.y/x 这类"主循环不管、只有行为状态机管"的通道，
- * 每个行为都必须显式写全——否则切换行为时会残留上一段的姿势
- * （例如从 lookAround 切到 sleep，猫会歪着头睡觉）。
+ * head rotation X/Y 与 ear rotation X 在基础采样中为零，本层直接赋值；
+ * 每个行为仍显式写全，便于行为切换时清除上一段转头或压耳的姿势。
+ * 关闭增强层/减少动态效果时，由基础采样恢复这些通道，而非保留旧姿态。
  *
- * 眼睛除外：主循环每帧都会按眨眼和注意力重算 eye.scale.y，
- * 这里绝不能覆写，否则猫就永远不眨眼了。
+ * eye scale Y 保留基础采样的眨眼和注意力，睡眠只能继续收窄，不能重新撑开。
  */
 export function applyCatPose(
   room: RoomCore,
@@ -493,7 +656,7 @@ export function applyCatPose(
       head.rotation.x = 0
       room.catEars.forEach((ear) => { ear.rotation.x = 0 })
       // 在主循环算出的眼睛尺度上继续收窄，睡着时几乎完全闭眼。
-      room.catEyes.forEach((eye) => { eye.scale.y = Math.max(0.06, eye.scale.y * (1 - 0.95 * blend)) })
+      room.catEyes.forEach((eye) => { eye.scale.y *= 1 - 0.95 * blend })
       break
     }
     case 'play': {

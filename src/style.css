@@ -1,3 +1,12 @@
+/* Same Fontsource/OFL Latin font bytes; modern WOFF2 only, no duplicate WOFF asset. */
+@font-face {
+  font-family: 'Pacifico';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/pacifico/files/pacifico-latin-400-normal.woff2') format('woff2');
+}
+
 :root {
   color-scheme: dark;
   --surface-0: #080b18;

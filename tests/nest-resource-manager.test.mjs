@@ -98,3 +98,83 @@ test('tracking a points cloud records its geometry and material', () => {
   assert.equal(stats.geometries, 1)
   assert.equal(stats.materials, 1)
 })
+
+test('tracking an InstancedMesh disposes its instance buffers and morphTexture once', () => {
+  const resources = new TrackedResources()
+  const instanced = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 4)
+  instanced.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(12), 3)
+  const morphTex = new THREE.DataTexture(new Uint8Array(16), 2, 2)
+  instanced.morphTexture = morphTex
+  resources.track(instanced)
+  resources.trackTexture(morphTex)
+
+  let matrixDisposed = 0
+  let colorDisposed = 0
+  let morphDisposed = 0
+  instanced.instanceMatrix.addEventListener('dispose', () => { matrixDisposed += 1 })
+  instanced.instanceColor.addEventListener('dispose', () => { colorDisposed += 1 })
+  morphTex.addEventListener('dispose', () => { morphDisposed += 1 })
+
+  resources.dispose()
+  assert.equal(matrixDisposed, 1)
+  assert.equal(colorDisposed, 1)
+  assert.equal(morphDisposed, 1)
+  assert.deepEqual(resources.getStats(), { geometries: 0, materials: 0, textures: 0 })
+})
+
+test('tracking SkinnedMesh disposes shared skeleton and boneTexture exactly once even if manually tracked', () => {
+  const resources = new TrackedResources()
+  const bone = new THREE.Bone()
+  const skeleton = new THREE.Skeleton([bone])
+  const boneTexture = new THREE.DataTexture(new Float32Array(16), 4, 1, THREE.RGBAFormat, THREE.FloatType)
+  const prevTexture = new THREE.DataTexture(new Float32Array(16), 4, 1, THREE.RGBAFormat, THREE.FloatType)
+  skeleton.boneTexture = boneTexture
+  skeleton.previousBoneTexture = prevTexture
+
+  const mat = new THREE.MeshStandardMaterial()
+  const meshA = new THREE.SkinnedMesh(new THREE.BoxGeometry(1, 1, 1), mat)
+  meshA.bind(skeleton)
+  const meshB = new THREE.SkinnedMesh(new THREE.BoxGeometry(1, 1, 1), mat)
+  meshB.bind(skeleton)
+
+  let boneDisposed = 0
+  let prevDisposed = 0
+  boneTexture.addEventListener('dispose', () => { boneDisposed += 1 })
+  prevTexture.addEventListener('dispose', () => { prevDisposed += 1 })
+
+  resources.track(meshA)
+  resources.track(meshB)
+  resources.trackTexture(boneTexture)
+  resources.dispose()
+
+  assert.equal(boneDisposed, 1)
+  assert.equal(prevDisposed, 1)
+  assert.equal(skeleton.boneTexture, null)
+  assert.equal(skeleton.previousBoneTexture, null)
+  assert.deepEqual(resources.getStats(), { geometries: 0, materials: 0, textures: 0 })
+})
+
+test('re-tracking a material after replacing its map collects and disposes the new texture', () => {
+  const resources = new TrackedResources()
+  const firstMap = new THREE.Texture()
+  const secondMap = new THREE.Texture()
+  const material = new THREE.MeshStandardMaterial({ map: firstMap })
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material)
+
+  let firstDisposed = 0
+  let secondDisposed = 0
+  firstMap.addEventListener('dispose', () => { firstDisposed += 1 })
+  secondMap.addEventListener('dispose', () => { secondDisposed += 1 })
+
+  resources.track(mesh)
+  assert.equal(resources.getStats().textures, 1)
+
+  material.map = secondMap
+  resources.track(mesh)
+  assert.equal(resources.getStats().textures, 2)
+  assert.equal(resources.getStats().materials, 1)
+
+  resources.dispose()
+  assert.equal(firstDisposed, 1)
+  assert.equal(secondDisposed, 1)
+})

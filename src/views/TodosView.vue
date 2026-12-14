@@ -1,10 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { safeStorage } from '@/utils'
 
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
+
+const TodosGanttChart = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosGanttChart))
+const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosReminderCenter))
+const TodosCalendarView = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCalendarView))
+const TodosStatsPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosStatsPanel))
+const TodosCollabPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCollabPanel))
+import { type TodoCollabMap } from '@/lib/todosCollab'
+import {
+  QUADRANT_META,
+  classifyTodoQuadrant,
+  groupTodosByQuadrant,
+  isTodoQuadrantKey,
+  type TodoQuadrantKey,
+} from '@/lib/todoQuadrants'
+import {
+  buildWeeklyReport,
+  formatWeeklyReportMarkdown,
+} from '@/lib/todosWeeklyReport'
 import {
   coupleCheckAuth,
   coupleCreateTodo,
@@ -17,6 +35,177 @@ import {
 
 const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
+const ORDER_KEY = 'tangwz:todos-order'
+const REMINDERS_KEY = 'tangwz:todo-reminders'
+const QUADRANTS_KEY = 'tangwz:todo-quadrants'
+const VIEW_MODE_KEY = 'tangwz:todos-view-mode'
+const HABITS_KEY = 'tangwz:habit-checkins'
+
+interface HabitItem {
+  id: string
+  name: string
+  dates: string[]
+}
+
+const DEFAULT_HABITS: string[] = ['早睡', '喝水', '运动', '阅读']
+
+function formatLocalDateKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function loadHabits(): HabitItem[] {
+  try {
+    const raw = safeStorage.get(HABITS_KEY)
+    if (raw === null) {
+      return DEFAULT_HABITS.map((name, idx) => ({
+        id: `starter-${idx + 1}`,
+        name,
+        dates: [],
+      }))
+    }
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is HabitItem =>
+        Boolean(item)
+        && typeof item === 'object'
+        && typeof item.id === 'string'
+        && typeof item.name === 'string'
+        && Array.isArray(item.dates),
+      )
+      .map((item) => ({
+        id: item.id,
+        name: item.name.trim().slice(0, 20),
+        dates: Array.from(new Set(item.dates.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort(),
+      }))
+      .filter((item) => item.name.length > 0)
+  } catch {
+    return DEFAULT_HABITS.map((name, idx) => ({
+      id: `starter-${idx + 1}`,
+      name,
+      dates: [],
+    }))
+  }
+}
+
+const habits = ref<HabitItem[]>(loadHabits())
+const newHabitName = ref('')
+
+function saveHabits(): void {
+  safeStorage.set(HABITS_KEY, JSON.stringify(habits.value))
+}
+
+const todayDateKey = computed(() => formatLocalDateKey(new Date(nowMs.value)))
+
+const habitLast7Days = computed(() => {
+  const base = new Date(nowMs.value)
+  const days: Array<{ key: string; label: string; isToday: boolean }> = []
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset)
+    const key = formatLocalDateKey(d)
+    days.push({
+      key,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      isToday: offset === 0,
+    })
+  }
+  return days
+})
+
+const habitDoneToday = computed(() =>
+  habits.value.filter((h) => h.dates.includes(todayDateKey.value)).length,
+)
+
+function isHabitCheckedToday(habit: HabitItem): boolean {
+  return habit.dates.includes(todayDateKey.value)
+}
+
+function getHabitStreak(habit: HabitItem): number {
+  if (!habit.dates.length) return 0
+  const dateSet = new Set(habit.dates)
+  const base = new Date(nowMs.value)
+  let cursor = new Date(base.getFullYear(), base.getMonth(), base.getDate())
+  if (!dateSet.has(formatLocalDateKey(cursor))) {
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1)
+    if (!dateSet.has(formatLocalDateKey(cursor))) return 0
+  }
+  let streak = 0
+  while (dateSet.has(formatLocalDateKey(cursor))) {
+    streak++
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1)
+  }
+  return streak
+}
+
+function toggleHabitToday(id: string): void {
+  const today = todayDateKey.value
+  habits.value = habits.value.map((habit) => {
+    if (habit.id !== id) return habit
+    const exists = habit.dates.includes(today)
+    const dates = exists
+      ? habit.dates.filter((d) => d !== today)
+      : [...habit.dates, today].sort()
+    return { ...habit, dates }
+  })
+  saveHabits()
+}
+
+function addHabit(): void {
+  const name = newHabitName.value.trim().slice(0, 20)
+  if (!name) return
+  habits.value = [
+    ...habits.value,
+    {
+      id: `habit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      dates: [],
+    },
+  ]
+  newHabitName.value = ''
+  saveHabits()
+}
+
+function onHabitEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  addHabit()
+}
+
+function removeHabit(id: string): void {
+  habits.value = habits.value.filter((h) => h.id !== id)
+  saveHabits()
+}
+
+import {
+  type TodoPriority,
+  type TodoReminderConfig as TodoReminder,
+} from '@/lib/todoReminders'
+
+function loadReminders(): Record<string, TodoReminder> {
+  try {
+    const raw = safeStorage.get(REMINDERS_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function loadOrder(): number[] {
+  try {
+    const raw = safeStorage.get(ORDER_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+const customOrder = ref<number[]>(loadOrder())
+const draggingId = ref<number | null>(null)
+const dragOverId = ref<number | null>(null)
 
 const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
 const author = ref<CoupleAuthor | null>(
@@ -35,11 +224,491 @@ const adding = ref(false)
 /** 正在翻转的待办 id：防连点翻转两次 */
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
+const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
+const ASSIGNEES_KEY = 'tangwz:todo-assignees'
+type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
+
+function loadTodoAssignees(): Record<string, TodoAssignee> {
+  try {
+    const raw = safeStorage.get(ASSIGNEES_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, TodoAssignee> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === 'tangwz' || v === 'lixq' || v === 'shared') out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+const todoAssignees = ref<Record<string, TodoAssignee>>(loadTodoAssignees())
+const COLLAB_KEY = 'tangwz:todo-collab-v2'
+const collabMap = ref<TodoCollabMap>((() => {
+  try {
+    const p = JSON.parse(safeStorage.get(COLLAB_KEY) ?? '{}')
+    return p && typeof p === 'object' && !Array.isArray(p) ? (p as TodoCollabMap) : {}
+  } catch { return {} }
+})())
+function updateAssignees(next: Record<string, TodoAssignee>): void {
+  todoAssignees.value = next
+  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(next))
+}
+function updateCollabMap(next: TodoCollabMap): void {
+  collabMap.value = next
+  safeStorage.set(COLLAB_KEY, JSON.stringify(next))
+}
+
+function getTodoAssignee(todo: Pick<CoupleTodo, 'id' | 'author'>): TodoAssignee {
+  return collabMap.value[String(todo.id)]?.assignee ?? todoAssignees.value[String(todo.id)] ?? todo.author
+}
+
+function assigneeLabel(assignee: TodoAssignee): string {
+  if (assignee === 'shared') return '共同'
+  return assignee === 'tangwz' ? 'Tangwz' : 'Lixq'
+}
+
+function cycleAssignee(todo: CoupleTodo): void {
+  const order: TodoAssignee[] = ['tangwz', 'lixq', 'shared']
+  const current = getTodoAssignee(todo)
+  const next = order[(order.indexOf(current) + 1) % order.length]!
+  todoAssignees.value = {
+    ...todoAssignees.value,
+    [String(todo.id)]: next,
+  }
+  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+}
+const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
+type TodosViewMode = 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats' | 'collab'
+const viewMode = ref<TodosViewMode>(
+  savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' || savedViewMode === 'calendar' || savedViewMode === 'stats' || savedViewMode === 'collab' ? savedViewMode : 'list',
+)
+function setViewMode(mode: TodosViewMode): void {
+  viewMode.value = mode
+  safeStorage.set(VIEW_MODE_KEY, mode)
+}
+
+const showWeeklyReport = ref(false)
+const weeklyOffset = ref(0)
+const weeklyCopied = ref(false)
+let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
+
+const weeklyReport = computed(() =>
+  buildWeeklyReport(todos.value, {
+    referenceDate: nowMs.value,
+    weekOffset: weeklyOffset.value,
+    getTags: getTodoTags,
+  }),
+)
+
+const weeklyTitle = computed(() => {
+  if (weeklyOffset.value === 0) return '本周周报'
+  if (weeklyOffset.value === -1) return '上周周报'
+  if (weeklyOffset.value === 1) return '下周周报'
+  return '周报'
+})
+
+async function copyWeeklyMarkdown(): Promise<void> {
+  const md = formatWeeklyReportMarkdown(weeklyReport.value, authorName)
+  try {
+    await navigator.clipboard.writeText(md)
+    weeklyCopied.value = true
+    if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
+    weeklyCopyTimer = setTimeout(() => {
+      weeklyCopied.value = false
+    }, 2000)
+  } catch {
+    weeklyCopied.value = false
+  }
+}
+
+function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
+  try {
+    const raw = safeStorage.get(QUADRANTS_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, TodoQuadrantKey> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (isTodoQuadrantKey(v)) out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+const quadrantMap = ref<Record<string, TodoQuadrantKey>>(loadQuadrantMap())
+const quadrantDraggingId = ref<number | null>(null)
+const quadrantDragOverKey = ref<TodoQuadrantKey | null>(null)
+
+function getTodoQuadrant(todo: CoupleTodo): TodoQuadrantKey {
+  return classifyTodoQuadrant(todo, {
+    quadrantMap: quadrantMap.value,
+    reminders: reminders.value,
+    nowMs: nowMs.value,
+  })
+}
+
+function setTodoQuadrant(id: number, quadrant: TodoQuadrantKey): void {
+  quadrantMap.value = {
+    ...quadrantMap.value,
+    [String(id)]: quadrant,
+  }
+  safeStorage.set(QUADRANTS_KEY, JSON.stringify(quadrantMap.value))
+}
+
+function onQuadrantSelectChange(id: number, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (isTodoQuadrantKey(value)) {
+    setTodoQuadrant(id, value)
+  }
+}
+
+function onQuadrantDragStart(id: number): void {
+  quadrantDraggingId.value = id
+}
+
+function onQuadrantDragOver(key: TodoQuadrantKey): void {
+  if (quadrantDraggingId.value !== null) {
+    quadrantDragOverKey.value = key
+  }
+}
+
+function onQuadrantDrop(key: TodoQuadrantKey): void {
+  const id = quadrantDraggingId.value
+  quadrantDraggingId.value = null
+  quadrantDragOverKey.value = null
+  if (id !== null) {
+    setTodoQuadrant(id, key)
+  }
+}
+
+function onQuadrantDragEnd(): void {
+  quadrantDraggingId.value = null
+  quadrantDragOverKey.value = null
+}
 let refreshId = 0
 let listRevision = 0
 
-const pending = computed(() => todos.value.filter((t) => !t.done))
+const filterOptions = [
+  { key: 'all', label: '全部' },
+  { key: 'tangwz', label: 'Tangwz' },
+  { key: 'lixq', label: 'Lixq' },
+  { key: 'shared', label: '共同' },
+] as const
+
+const selectedTag = ref<string>('all')
+const TAGS_KEY = 'tangwz:todo-tags'
+
+function loadTodoTags(): Record<string, string[]> {
+  try {
+    const raw = safeStorage.get(TAGS_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, string[]> = {}
+    for (const [key, val] of Object.entries(parsed)) {
+      if (Array.isArray(val)) {
+        const cleaned = Array.from(
+          new Set(
+            val
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim().replace(/^#+/, '').slice(0, 16))
+              .filter(Boolean),
+          ),
+        )
+        if (cleaned.length) result[key] = cleaned
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+const todoTags = ref<Record<string, string[]>>(loadTodoTags())
+const editingTagId = ref<number | null>(null)
+const draftTag = ref('')
+
+function saveTodoTags(): void {
+  safeStorage.set(TAGS_KEY, JSON.stringify(todoTags.value))
+}
+
+function getTodoTags(todo: Pick<CoupleTodo, 'id' | 'content'>): string[] {
+  const inline = [...todo.content.matchAll(/#([^\s#]+)/g)]
+    .map((m) => m[1]?.trim().slice(0, 16) ?? '')
+    .filter(Boolean)
+  const stored = todoTags.value[String(todo.id)] ?? []
+  return [...new Set([...inline, ...stored])]
+}
+
+function getStoredTodoTags(todoId: number): string[] {
+  return todoTags.value[String(todoId)] ?? []
+}
+
+function openTagEditor(todoId: number): void {
+  if (editingTagId.value === todoId) {
+    editingTagId.value = null
+    draftTag.value = ''
+    return
+  }
+  editingTagId.value = todoId
+  draftTag.value = ''
+}
+
+function addTodoTag(todoId: number): void {
+  const cleaned = draftTag.value.trim().replace(/^#+/, '').slice(0, 16)
+  if (!cleaned) return
+  const key = String(todoId)
+  const current = todoTags.value[key] ?? []
+  if (!current.includes(cleaned)) {
+    todoTags.value = {
+      ...todoTags.value,
+      [key]: [...current, cleaned],
+    }
+    saveTodoTags()
+  }
+  draftTag.value = ''
+}
+
+function removeTodoTag(todoId: number, tag: string): void {
+  const key = String(todoId)
+  const current = todoTags.value[key] ?? []
+  const next = current.filter((t) => t !== tag)
+  const copy = { ...todoTags.value }
+  if (next.length) {
+    copy[key] = next
+  } else {
+    delete copy[key]
+  }
+  todoTags.value = copy
+  saveTodoTags()
+  if (selectedTag.value === tag && !allTodoTags.value.some((item) => item.tag === tag)) {
+    selectedTag.value = 'all'
+  }
+}
+
+const allTodoTags = computed(() => {
+  const counts = new Map<string, number>()
+  for (const todo of todos.value) {
+    for (const tag of getTodoTags(todo)) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    }
+  }
+  return [...counts.entries()].map(([tag, count]) => ({ tag, count }))
+})
+
 const done = computed(() => todos.value.filter((t) => t.done))
+const filteredTodos = computed(() => {
+  const byAuthor = filterAuthor.value === 'all'
+    ? todos.value
+    : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
+  if (selectedTag.value === 'all') return byAuthor
+  return byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+})
+const visiblePending = computed(() => {
+  const list = filteredTodos.value.filter((t) => !t.done)
+  if (!customOrder.value.length) return list
+  const rank = new Map(customOrder.value.map((id, idx) => [id, idx]))
+  return [...list].sort((a, b) => {
+    const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER
+    const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER
+    return ra - rb
+  })
+})
+
+function onDragStart(id: number): void {
+  draggingId.value = id
+}
+function onDragOver(id: number): void {
+  if (draggingId.value !== null && draggingId.value !== id) dragOverId.value = id
+}
+function onDrop(targetId: number): void {
+  const fromId = draggingId.value
+  draggingId.value = null
+  dragOverId.value = null
+  if (fromId === null || fromId === targetId) return
+  const ids = visiblePending.value.map((t) => t.id)
+  const fromIdx = ids.indexOf(fromId)
+  const toIdx = ids.indexOf(targetId)
+  if (fromIdx === -1 || toIdx === -1) return
+  ids.splice(fromIdx, 1)
+  ids.splice(toIdx, 0, fromId)
+  customOrder.value = ids
+  safeStorage.set(ORDER_KEY, JSON.stringify(ids))
+}
+function onDragEnd(): void {
+  draggingId.value = null
+  dragOverId.value = null
+}
+const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
+const quadrantGroups = computed(() =>
+  groupTodosByQuadrant(filteredTodos.value, {
+    quadrantMap: quadrantMap.value,
+    reminders: reminders.value,
+    nowMs: nowMs.value,
+  }),
+)
+const pendingCount = computed(() => todos.value.length - done.value.length)
+const progressPct = computed(() => todos.value.length ? Math.round((done.value.length / todos.value.length) * 100) : 0)
+
+const authorStats = computed(() => {
+  const tangwzAll = todos.value.filter((t) => t.author === 'tangwz')
+  const lixqAll = todos.value.filter((t) => t.author === 'lixq')
+  return {
+    tangwz: { total: tangwzAll.length, done: tangwzAll.filter((t) => t.done).length },
+    lixq: { total: lixqAll.length, done: lixqAll.filter((t) => t.done).length },
+  }
+})
+
+const reminders = ref<Record<string, TodoReminder>>(loadReminders())
+const editingReminderId = ref<number | null>(null)
+const draftDueAt = ref('')
+const draftPriority = ref<TodoPriority>('normal')
+const nowMs = ref(Date.now())
+const notificationSupported = typeof window !== 'undefined' && 'Notification' in window
+const notificationPermission = ref<NotificationPermission>(
+  notificationSupported ? Notification.permission : 'denied',
+)
+let reminderTimer: number | undefined
+
+function saveReminders(): void {
+  safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
+}
+
+function getReminder(id: number): TodoReminder | undefined {
+  return reminders.value[String(id)]
+}
+
+function openReminderEditor(id: number): void {
+  if (editingReminderId.value === id) {
+    editingReminderId.value = null
+    return
+  }
+  const existing = getReminder(id)
+  draftDueAt.value = existing?.dueAt ?? ''
+  draftPriority.value = existing?.priority ?? 'normal'
+  editingReminderId.value = id
+}
+
+function saveReminderFor(id: number): void {
+  const key = String(id)
+  const dueAt = draftDueAt.value.trim()
+  const priority = draftPriority.value
+  if (!dueAt && priority === 'normal') {
+    const next = { ...reminders.value }
+    delete next[key]
+    reminders.value = next
+  } else {
+    reminders.value = {
+      ...reminders.value,
+      [key]: {
+        ...(dueAt ? { dueAt } : {}),
+        ...(priority !== 'normal' ? { priority } : {}),
+        notified: false,
+      },
+    }
+  }
+  saveReminders()
+  editingReminderId.value = null
+  checkDueNotifications()
+}
+
+function clearReminderFor(id: number): void {
+  const next = { ...reminders.value }
+  delete next[String(id)]
+  reminders.value = next
+  saveReminders()
+  editingReminderId.value = null
+}
+
+function updateReminderConfig(id: number, config: TodoReminder | null): void {
+  const key = String(id)
+  if (!config) {
+    const next = { ...reminders.value }
+    delete next[key]
+    reminders.value = next
+  } else {
+    reminders.value = {
+      ...reminders.value,
+      [key]: config,
+    }
+  }
+  saveReminders()
+  checkDueNotifications()
+}
+
+function getDueBadge(todo: CoupleTodo): { label: string; tone: 'overdue' | 'today' | 'soon' | 'scheduled' } | null {
+  if (todo.done) return null
+  const rem = getReminder(todo.id)
+  if (!rem?.dueAt) return null
+  const dueMs = new Date(rem.dueAt).getTime()
+  if (Number.isNaN(dueMs)) return null
+  const now = nowMs.value
+  if (dueMs < now) return { label: '已逾期', tone: 'overdue' }
+  const dueDate = new Date(dueMs)
+  const today = new Date(now)
+  const isSameDay =
+    dueDate.getFullYear() === today.getFullYear() &&
+    dueDate.getMonth() === today.getMonth() &&
+    dueDate.getDate() === today.getDate()
+  if (isSameDay) return { label: '今日到期', tone: 'today' }
+  if (dueMs - now <= 48 * 60 * 60 * 1000) return { label: '即将到期', tone: 'soon' }
+  const mm = String(dueDate.getMonth() + 1).padStart(2, '0')
+  const dd = String(dueDate.getDate()).padStart(2, '0')
+  return { label: `${mm}/${dd}`, tone: 'scheduled' }
+}
+
+const dueSummary = computed(() => {
+  let overdue = 0
+  let today = 0
+  for (const todo of todos.value) {
+    const badge = getDueBadge(todo)
+    if (badge?.tone === 'overdue') overdue++
+    else if (badge?.tone === 'today') today++
+  }
+  return { overdue, today }
+})
+
+async function requestNotificationPermission(): Promise<void> {
+  if (!notificationSupported) return
+  try {
+    const result = await Notification.requestPermission()
+    notificationPermission.value = result
+    if (result === 'granted') checkDueNotifications()
+  } catch {
+    notificationPermission.value = Notification.permission
+  }
+}
+
+function checkDueNotifications(): void {
+  nowMs.value = Date.now()
+  if (!notificationSupported || notificationPermission.value !== 'granted' || !loggedIn.value) return
+  let changed = false
+  const next = { ...reminders.value }
+  for (const todo of todos.value) {
+    if (todo.done) continue
+    const key = String(todo.id)
+    const rem = next[key]
+    if (!rem?.dueAt || rem.notified) continue
+    const dueMs = new Date(rem.dueAt).getTime()
+    if (!Number.isNaN(dueMs) && dueMs <= nowMs.value) {
+      try {
+        new Notification('想做的事 · 到期提醒', { body: todo.content })
+      } catch {
+        // 忽略受限环境下的通知异常
+      }
+      next[key] = { ...rem, notified: true }
+      changed = true
+    }
+  }
+  if (changed) {
+    reminders.value = next
+    saveReminders()
+  }
+}
 
 const payerNames = computed(() => ({
   tangwz: 'Tangwz',
@@ -47,9 +716,57 @@ const payerNames = computed(() => ({
 }))
 
 onMounted(async () => {
+  reminderTimer = window.setInterval(() => {
+    checkDueNotifications()
+  }, 30_000)
   if (token.value) await login(token.value)
 })
-onUnmounted(() => { sessionId++ })
+onUnmounted(() => {
+  sessionId++
+  if (reminderTimer !== undefined) window.clearInterval(reminderTimer)
+  if (pomoTimer !== undefined) window.clearInterval(pomoTimer)
+})
+
+const pomoMode = ref<'focus' | 'break'>('focus')
+const pomoSeconds = ref(25 * 60)
+const pomoRunning = ref(false)
+const pomoTargetId = ref<number | ''>('')
+let pomoTimer: number | undefined
+
+const pomoDisplay = computed(() => {
+  const m = Math.floor(pomoSeconds.value / 60).toString().padStart(2, '0')
+  const s = (pomoSeconds.value % 60).toString().padStart(2, '0')
+  return `${m}:${s}`
+})
+
+function setPomoMode(mode: 'focus' | 'break'): void {
+  pomoRunning.value = false
+  if (pomoTimer !== undefined) {
+    window.clearInterval(pomoTimer)
+    pomoTimer = undefined
+  }
+  pomoMode.value = mode
+  pomoSeconds.value = mode === 'focus' ? 25 * 60 : 5 * 60
+}
+
+function togglePomo(): void {
+  if (pomoRunning.value) {
+    pomoRunning.value = false
+    if (pomoTimer !== undefined) {
+      window.clearInterval(pomoTimer)
+      pomoTimer = undefined
+    }
+    return
+  }
+  pomoRunning.value = true
+  pomoTimer = window.setInterval(() => {
+    if (pomoSeconds.value > 0) {
+      pomoSeconds.value -= 1
+    } else {
+      setPomoMode(pomoMode.value === 'focus' ? 'break' : 'focus')
+    }
+  }, 1000)
+}
 
 async function login(preset?: string): Promise<void> {
   if (authenticating.value) return
@@ -82,6 +799,7 @@ async function login(preset?: string): Promise<void> {
     loggedIn.value = true
     tokenInput.value = ''
     authError.value = ''
+    checkDueNotifications()
   } catch {
     if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
   } finally {
@@ -105,7 +823,10 @@ function lock(): void {
   tokenInput.value = ''
   content.value = ''
   composerError.value = ''
+  selectedTag.value = 'all'
+  editingTagId.value = null
   actionError.value = ''
+  filterAuthor.value = 'all'
 }
 
 async function refreshTodos(currentSession: number): Promise<void> {
@@ -186,6 +907,15 @@ async function remove(id: number): Promise<void> {
     if (currentSession !== sessionId) return
     ++listRevision
     todos.value = todos.value.filter((todo) => todo.id !== id)
+    if (todoTags.value[id]) {
+      const next = { ...todoTags.value }
+      delete next[id]
+      todoTags.value = next
+      saveTodoTags()
+    }
+    if (selectedTag.value !== 'all' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
+      selectedTag.value = 'all'
+    }
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
   } finally {
@@ -227,10 +957,257 @@ function authorName(key: string): string {
         <header class="page-header enter" style="--d: 0.1s">
           <div>
             <h1 class="page-title">想做的事</h1>
-            <p class="page-sub">两个人一起，一件一件去实现 · 已完成 {{ done.length }}</p>
+            <p class="page-sub">两个人一起，一件一件去实现</p>
           </div>
-          <button class="btn ghost" type="button" @click="lock">上锁</button>
+          <div class="header-actions">
+            <span v-if="author" class="identity-badge" :data-author="author">
+              当前：{{ authorName(author) }}
+            </span>
+            <button class="btn ghost" type="button" @click="lock">上锁</button>
+          </div>
         </header>
+
+        <!-- 进度总览 & 统计 & 作者筛选 -->
+        <section class="summary glass enter" style="--d: 0.13s">
+          <div class="progress-head">
+            <span>愿望进度</span>
+            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · {{ progressPct }}%</span>
+          </div>
+          <div
+            class="progress-track"
+            role="progressbar"
+            :aria-valuenow="progressPct"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-label="愿望完成率"
+          >
+            <div class="progress-fill" :style="{ width: `${progressPct}%` }"></div>
+          </div>
+          <div class="stats-grid">
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">总计</span>
+              <strong class="stat-val">{{ todos.length }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">待完成</span>
+              <strong class="stat-val">{{ pendingCount }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">已完成</span>
+              <strong class="stat-val">{{ done.length }}</strong>
+            </div>
+            <div class="stat-chip glass-chip">
+              <span class="stat-label">完成率</span>
+              <strong class="stat-val">{{ progressPct }}%</strong>
+            </div>
+          </div>
+          <div class="pomo-bar glass-chip" aria-label="番茄钟">
+            <div class="pomo-main">
+              <span class="pomo-mode">{{ pomoMode === 'focus' ? '专注' : '休息' }}</span>
+              <strong class="pomo-clock">{{ pomoDisplay }}</strong>
+              <select v-if="pendingCount" v-model="pomoTargetId" class="pomo-target" aria-label="专注事项">
+                <option value="">自由专注</option>
+                <option v-for="item in todos.filter((t) => !t.done)" :key="item.id" :value="item.id">{{ item.content.slice(0, 24) }}</option>
+              </select>
+            </div>
+            <div class="pomo-actions">
+              <button type="button" class="pomo-btn" @click="togglePomo">{{ pomoRunning ? '暂停' : '开始' }}</button>
+              <button type="button" class="pomo-btn" @click="setPomoMode(pomoMode)">重置</button>
+              <button type="button" class="pomo-btn" @click="setPomoMode(pomoMode === 'focus' ? 'break' : 'focus')">
+                切{{ pomoMode === 'focus' ? '休息' : '专注' }}
+              </button>
+            </div>
+          </div>
+          <div class="summary-meta">
+            <div class="author-breakdown">
+              <span class="breakdown-chip" data-author="tangwz">
+                Tangwz {{ authorStats.tangwz.done }}/{{ authorStats.tangwz.total }}
+              </span>
+              <span class="breakdown-chip" data-author="lixq">
+                Lixq {{ authorStats.lixq.done }}/{{ authorStats.lixq.total }}
+              </span>
+              <span v-if="dueSummary.overdue > 0" class="due-badge is-overdue">
+                已逾期 {{ dueSummary.overdue }}
+              </span>
+              <span v-if="dueSummary.today > 0" class="due-badge is-today">
+                今日到期 {{ dueSummary.today }}
+              </span>
+            </div>
+            <button
+              v-if="notificationSupported && notificationPermission === 'default'"
+              class="notify-btn"
+              type="button"
+              @click="requestNotificationPermission"
+            >
+              开启到期通知
+            </button>
+            <span v-else-if="notificationSupported && notificationPermission === 'granted'" class="notify-state">
+              通知已开启
+            </span>
+          </div>
+          <div class="summary-controls">
+            <div class="filter-pills" role="group" aria-label="按作者筛选">
+              <button
+                v-for="opt in filterOptions"
+                :key="opt.key"
+                class="filter-pill"
+                type="button"
+                :aria-pressed="filterAuthor === opt.key"
+                @click="filterAuthor = opt.key"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <div v-if="allTodoTags.length" class="filter-pills" role="group" aria-label="按标签筛选">
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="selectedTag === 'all'"
+                @click="selectedTag = 'all'"
+              >
+                全部标签
+              </button>
+              <button
+                v-for="item in allTodoTags"
+                :key="item.tag"
+                class="filter-pill"
+                type="button"
+                :aria-pressed="selectedTag === item.tag"
+                @click="selectedTag = selectedTag === item.tag ? 'all' : item.tag"
+              >
+                #{{ item.tag }} ({{ item.count }})
+              </button>
+            </div>
+            <div class="filter-pills view-toggle" role="group" aria-label="视图切换">
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'list'"
+                @click="setViewMode('list')"
+              >
+                列表视图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'quadrant'"
+                @click="setViewMode('quadrant')"
+              >
+                四象限
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'gantt'"
+                @click="setViewMode('gantt')"
+              >
+                甘特图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'reminders'"
+                @click="setViewMode('reminders')"
+              >
+                提醒中心
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'calendar'"
+                @click="setViewMode('calendar')"
+              >
+                日历视图
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'stats'"
+                @click="setViewMode('stats')"
+              >
+                统计面板
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="viewMode === 'collab'"
+                @click="setViewMode('collab')"
+              >
+                协作看板
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="showWeeklyReport"
+                @click="showWeeklyReport = !showWeeklyReport"
+              >
+                周报
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 周报 -->
+        <section v-if="showWeeklyReport" class="weekly-report glass enter" style="--d: 0.14s" aria-label="待办周报">
+          <div class="weekly-head">
+            <div class="weekly-title-group">
+              <strong class="weekly-title">{{ weeklyTitle }}</strong>
+              <span class="weekly-range">{{ weeklyReport.label }}</span>
+            </div>
+            <div class="weekly-actions">
+              <button class="filter-pill" type="button" @click="weeklyOffset -= 1">上周</button>
+              <button
+                class="filter-pill"
+                type="button"
+                :disabled="weeklyOffset === 0"
+                @click="weeklyOffset = 0"
+              >
+                本周
+              </button>
+              <button class="filter-pill" type="button" @click="weeklyOffset += 1">下周</button>
+              <button class="filter-pill weekly-copy" type="button" @click="copyWeeklyMarkdown">
+                {{ weeklyCopied ? '已复制' : '复制周报 Markdown' }}
+              </button>
+            </div>
+          </div>
+          <div class="weekly-stats">
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.addedCount }}</span>
+              <span class="weekly-stat-label">新增</span>
+            </div>
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.completedCount }}</span>
+              <span class="weekly-stat-label">已完成</span>
+            </div>
+            <div class="weekly-stat">
+              <span class="weekly-stat-num">{{ weeklyReport.completionRate }}%</span>
+              <span class="weekly-stat-label">完成率</span>
+            </div>
+          </div>
+          <div v-if="weeklyReport.byAuthor.length || weeklyReport.byTag.length" class="weekly-breakdowns">
+            <div v-if="weeklyReport.byAuthor.length" class="weekly-chips">
+              <span class="weekly-sub">成员</span>
+              <span v-for="item in weeklyReport.byAuthor" :key="item.author" class="todo-tag">
+                {{ authorName(item.author) }} {{ item.completed }}/{{ item.total }}
+              </span>
+            </div>
+            <div v-if="weeklyReport.byTag.length" class="weekly-chips">
+              <span class="weekly-sub">标签</span>
+              <span v-for="item in weeklyReport.byTag" :key="item.tag" class="todo-tag">
+                #{{ item.tag }} {{ item.completed }}/{{ item.total }}
+              </span>
+            </div>
+          </div>
+          <div class="weekly-highlights">
+            <span class="weekly-sub">完成亮点</span>
+            <ul v-if="weeklyReport.highlights.length" class="weekly-list">
+              <li v-for="item in weeklyReport.highlights" :key="item.id">
+                {{ item.content }} · {{ authorName(item.author) }}
+              </li>
+            </ul>
+            <p v-else class="weekly-empty">本周暂无已完成事项</p>
+          </div>
+        </section>
 
         <!-- 添加 -->
         <section class="composer glass enter" style="--d: 0.16s">
@@ -239,6 +1216,7 @@ function authorName(key: string): string {
               v-model="content"
               class="field"
               maxlength="100"
+              aria-label="想做的事"
               placeholder="想去做什么？比如：一起去看一次极光"
               @keydown.enter="onComposerEnter"
             />
@@ -248,34 +1226,170 @@ function authorName(key: string): string {
         <p v-if="composerError" class="error enter" role="alert">{{ composerError }}</p>
         <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
-        <!-- 待完成 -->
-        <section class="group glass enter" style="--d: 0.22s">
-          <h2 class="group-title">还没做的（{{ pending.length }}）</h2>
-          <EmptyState v-if="pending.length === 0" text="都做完啦，再想点新花样" />
-          <ul class="todo-list">
-            <li v-for="todo in pending" :key="todo.id" class="todo-item">
-              <button
-                v-if="isMine(todo)"
-                class="check"
-                type="button"
-                :disabled="toggling.has(todo.id)"
-                :aria-label="'标记完成：' + todo.content"
-                @click="toggle(todo.id)"
-              ></button>
-              <span class="todo-content">{{ todo.content }}</span>
-              <span class="todo-author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
-                删除
-              </button>
+        <template v-if="viewMode === 'list'">
+          <!-- 待完成 -->
+          <section class="group glass enter" style="--d: 0.22s">
+          <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
+          <EmptyState
+            v-if="visiblePending.length === 0"
+            :text="selectedTag !== 'all'
+              ? `暂无 #${selectedTag} 标签的待完成项`
+              : (filterAuthor === 'all' ? '都做完啦，再想点新花样' : `${authorName(filterAuthor)} 暂无待完成项`)"
+          />
+          <ul v-else class="todo-list">
+            <li
+              v-for="todo in visiblePending"
+              :key="todo.id"
+              class="todo-item-wrap"
+            >
+              <div
+                class="todo-item"
+                :class="{ 'is-dragging': draggingId === todo.id, 'is-drag-over': dragOverId === todo.id }"
+                draggable="true"
+                @dragstart="onDragStart(todo.id)"
+                @dragover.prevent="onDragOver(todo.id)"
+                @drop.prevent="onDrop(todo.id)"
+                @dragend="onDragEnd"
+              >
+                <button
+                  v-if="isMine(todo)"
+                  class="check"
+                  type="button"
+                  :disabled="toggling.has(todo.id)"
+                  :aria-label="'标记完成：' + todo.content"
+                  @click="toggle(todo.id)"
+                >
+                  <span class="check-dot"></span>
+                </button>
+                <span v-else class="check-slot" aria-hidden="true">
+                  <span class="check-dot is-readonly"></span>
+                </span>
+                <span class="todo-content">{{ todo.content }}</span>
+                <span v-if="getTodoTags(todo).length" class="todo-tags">
+                  <span
+                    v-for="tag in getTodoTags(todo)"
+                    :key="tag"
+                    class="todo-tag"
+                    :class="{ 'is-active': selectedTag === tag }"
+                  >
+                    <button
+                      type="button"
+                      class="todo-tag-btn"
+                      :aria-pressed="selectedTag === tag"
+                      @click="selectedTag = selectedTag === tag ? 'all' : tag"
+                    >
+                      #{{ tag }}
+                    </button>
+                    <button
+                      v-if="getStoredTodoTags(todo.id).includes(tag)"
+                      type="button"
+                      class="todo-tag-remove"
+                      :aria-label="`移除标签 #${tag}`"
+                      @click="removeTodoTag(todo.id, tag)"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </span>
+                <span
+                  v-if="getReminder(todo.id)?.priority && getReminder(todo.id)?.priority !== 'normal'"
+                  class="priority-badge"
+                  :data-priority="getReminder(todo.id)?.priority"
+                >
+                  {{ getReminder(todo.id)?.priority === 'high' ? '紧急' : '重要' }}
+                </span>
+                <span
+                  v-if="getDueBadge(todo)"
+                  class="due-badge"
+                  :class="`is-${getDueBadge(todo)!.tone}`"
+                >
+                  {{ getDueBadge(todo)!.label }}
+                </span>
+                <button
+                  type="button"
+                  class="todo-assignee-btn"
+                  :data-assignee="getTodoAssignee(todo)"
+                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
+                  @click="cycleAssignee(todo)"
+                >
+                  {{ assigneeLabel(getTodoAssignee(todo)) }}
+                </button>
+                <button
+                  class="mini"
+                  type="button"
+                  :aria-expanded="editingTagId === todo.id"
+                  :aria-label="`管理标签：${todo.content}`"
+                  @click="openTagEditor(todo.id)"
+                >
+                  {{ editingTagId === todo.id ? '收起' : '标签' }}
+                </button>
+                <button
+                  class="mini"
+                  type="button"
+                  :aria-expanded="editingReminderId === todo.id"
+                  :aria-label="`设置提醒与优先级：${todo.content}`"
+                  @click="openReminderEditor(todo.id)"
+                >
+                  {{ editingReminderId === todo.id ? '收起' : '提醒' }}
+                </button>
+                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+                  删除
+                </button>
+              </div>
+              <form
+                v-if="editingTagId === todo.id"
+                class="tag-editor form-row"
+                @submit.prevent="addTodoTag(todo.id)"
+              >
+                <input
+                  v-model="draftTag"
+                  class="field is-compact"
+                  maxlength="16"
+                  placeholder="输入标签，如：旅行"
+                  :aria-label="`添加标签：${todo.content}`"
+                />
+                <button class="btn primary" type="submit">添加标签</button>
+              </form>
+              <form
+                v-if="editingReminderId === todo.id"
+                class="reminder-editor form-row"
+                @submit.prevent="saveReminderFor(todo.id)"
+              >
+                <input
+                  v-model="draftDueAt"
+                  class="field is-compact"
+                  type="datetime-local"
+                  :aria-label="`提醒时间：${todo.content}`"
+                />
+                <select
+                  v-model="draftPriority"
+                  class="field is-compact"
+                  :aria-label="`优先级：${todo.content}`"
+                >
+                  <option value="normal">普通</option>
+                  <option value="medium">重要</option>
+                  <option value="high">紧急</option>
+                </select>
+                <button class="btn primary" type="submit">保存</button>
+                <button
+                  v-if="getReminder(todo.id)"
+                  class="btn ghost"
+                  type="button"
+                  @click="clearReminderFor(todo.id)"
+                >
+                  清除
+                </button>
+              </form>
             </li>
           </ul>
         </section>
 
         <!-- 已完成 -->
-        <section v-if="done.length > 0" class="group glass done-group enter" style="--d: 0.28s">
-          <h2 class="group-title">已经做了的（{{ done.length }}）</h2>
+        <section v-if="visibleDone.length > 0" class="group glass done-group enter" style="--d: 0.28s">
+          <h2 class="group-title">已经做了的（{{ visibleDone.length }}）</h2>
           <ul class="todo-list">
-            <li v-for="todo in done" :key="todo.id" class="todo-item is-done">
+            <li v-for="todo in visibleDone" :key="todo.id" class="todo-item is-done">
               <button
                 v-if="isMine(todo)"
                 class="check checked"
@@ -284,11 +1398,257 @@ function authorName(key: string): string {
                 aria-label="恢复未完成"
                 @click="toggle(todo.id)"
               >
-                ✓
+                <span class="check-dot checked">✓</span>
               </button>
+              <span v-else class="check-slot" aria-hidden="true">
+                <span class="check-dot checked is-readonly">✓</span>
+              </span>
               <span class="todo-content">{{ todo.content }}</span>
-              <span class="todo-author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+              <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
+              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+                删除
+              </button>
+            </li>
+            </ul>
+          </section>
+        </template>
+
+        <!-- 甘特图视图 -->
+        <TodosGanttChart
+          v-else-if="viewMode === 'gantt'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :assignees="todoAssignees"
+          :now-ms="nowMs"
+          :current-author="author"
+          @toggle="toggle"
+        />
+
+        <!-- 提醒中心视图 -->
+        <TodosReminderCenter
+          v-else-if="viewMode === 'reminders'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :now-ms="nowMs"
+          :notification-supported="notificationSupported"
+          :notification-permission="notificationPermission"
+          :author-name="authorName"
+          @update-reminder="updateReminderConfig"
+          @request-permission="requestNotificationPermission"
+          @toggle-todo="toggle"
+        />
+
+        <!-- 日历视图 -->
+        <TodosCalendarView
+          v-else-if="viewMode === 'calendar'"
+          class="enter"
+          style="--d: 0.22s"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :habits="habits"
+          :now-ms="nowMs"
+          :author-name="authorName"
+          @toggle="toggle"
+          @update-due="(id, dueAt, priority) => updateReminderConfig(id, dueAt || priority !== 'normal' ? { ...(dueAt ? { dueAt } : {}), ...(priority !== 'normal' ? { priority } : {}), notified: false } : null)"
+          @quick-add="(text) => { content = text; add() }"
+        />
+
+        <!-- 统计面板视图 -->
+        <TodosStatsPanel
+          v-else-if="viewMode === 'stats'"
+          :todos="filteredTodos"
+          :reminders="reminders"
+          :assignees="todoAssignees"
+          :habits="habits"
+          :get-tags="getTodoTags"
+          :author-name="authorName"
+          :now-ms="nowMs"
+        />
+
+        <!-- 双人协作看板视图 -->
+        <TodosCollabPanel
+          v-else-if="viewMode === 'collab'"
+          :todos="filteredTodos"
+          :assignees="todoAssignees"
+          :collab-map="collabMap"
+          :author-name="authorName"
+          @update:assignees="updateAssignees"
+          @update:collab-map="updateCollabMap"
+          @toggle-todo="toggle"
+        />
+
+        <!-- 四象限视图 -->
+        <section v-else class="quadrant-grid enter" style="--d: 0.22s" aria-label="四象限视图">
+          <div
+            v-for="quad in QUADRANT_META"
+            :key="quad.key"
+            class="quadrant-card glass"
+            :class="[`is-${quad.key}`, { 'is-drag-over': quadrantDragOverKey === quad.key }]"
+            @dragover.prevent="onQuadrantDragOver(quad.key)"
+            @drop.prevent="onQuadrantDrop(quad.key)"
+          >
+            <div class="quadrant-head">
+              <div>
+                <h2 class="quadrant-title">{{ quad.label }}</h2>
+                <p class="quadrant-hint">{{ quad.hint }}</p>
+              </div>
+              <span class="quadrant-count glass-chip">{{ quadrantGroups[quad.key].length }}</span>
+            </div>
+            <p v-if="quadrantGroups[quad.key].length === 0" class="quadrant-empty">暂无事项</p>
+            <ul v-else class="quadrant-list">
+              <li
+                v-for="todo in quadrantGroups[quad.key]"
+                :key="todo.id"
+                class="quadrant-item"
+                :class="{ 'is-done': todo.done, 'is-dragging': quadrantDraggingId === todo.id }"
+                draggable="true"
+                @dragstart="onQuadrantDragStart(todo.id)"
+                @dragend="onQuadrantDragEnd"
+              >
+                <div class="quadrant-item-main">
+                  <button
+                    v-if="isMine(todo)"
+                    class="check"
+                    :class="{ checked: todo.done }"
+                    type="button"
+                    :disabled="toggling.has(todo.id)"
+                    :aria-label="(todo.done ? '恢复未完成：' : '标记完成：') + todo.content"
+                    @click="toggle(todo.id)"
+                  >
+                    <span class="check-dot" :class="{ checked: todo.done }">{{ todo.done ? '✓' : '' }}</span>
+                  </button>
+                  <span v-else class="check-slot" aria-hidden="true">
+                    <span class="check-dot is-readonly" :class="{ checked: todo.done }">{{ todo.done ? '✓' : '' }}</span>
+                  </span>
+                  <span class="todo-content">{{ todo.content }}</span>
+                <span v-if="getTodoTags(todo).length" class="todo-tags">
+                  <span
+                    v-for="tag in getTodoTags(todo)"
+                    :key="tag"
+                    class="todo-tag"
+                    :class="{ 'is-active': selectedTag === tag }"
+                  >
+                    <button
+                      type="button"
+                      class="todo-tag-btn"
+                      :aria-pressed="selectedTag === tag"
+                      @click="selectedTag = selectedTag === tag ? 'all' : tag"
+                    >
+                      #{{ tag }}
+                    </button>
+                    <button
+                      v-if="getStoredTodoTags(todo.id).includes(tag)"
+                      type="button"
+                      class="todo-tag-remove"
+                      :aria-label="`移除标签 #${tag}`"
+                      @click="removeTodoTag(todo.id, tag)"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </span>
+                </div>
+                <div class="quadrant-item-meta">
+                  <span
+                    v-if="getDueBadge(todo)"
+                    class="due-badge"
+                    :class="`is-${getDueBadge(todo)!.tone}`"
+                  >
+                    {{ getDueBadge(todo)!.label }}
+                  </span>
+                  <button
+                  type="button"
+                  class="todo-assignee-btn"
+                  :data-assignee="getTodoAssignee(todo)"
+                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
+                  @click="cycleAssignee(todo)"
+                >
+                  {{ assigneeLabel(getTodoAssignee(todo)) }}
+                </button>
+                  <select
+                    class="quadrant-select"
+                    :value="getTodoQuadrant(todo)"
+                    :aria-label="`调整象限：${todo.content}`"
+                    @change="onQuadrantSelectChange(todo.id, $event)"
+                  >
+                    <option v-for="opt in QUADRANT_META" :key="opt.key" :value="opt.key">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- 习惯打卡 -->
+        <section class="group glass enter habit-panel" style="--d: 0.31s" aria-label="习惯打卡">
+          <div class="group-head">
+            <h2 class="group-title">习惯打卡</h2>
+            <span class="habit-progress-badge glass-chip">{{ habitDoneToday }} / {{ habits.length }} 已打卡</span>
+          </div>
+          <div class="form-row habit-composer">
+            <input
+              v-model="newHabitName"
+              class="field"
+              maxlength="20"
+              aria-label="新增每日习惯"
+              placeholder="新增每日习惯，如：冥想、背单词"
+              @keydown.enter="onHabitEnter"
+            />
+            <button class="btn primary" type="button" :disabled="!newHabitName.trim()" @click="addHabit">添加</button>
+          </div>
+          <EmptyState v-if="!habits.length" text="还没有习惯，添加一个开始每日打卡吧" />
+          <ul v-else class="habit-list">
+            <li
+              v-for="habit in habits"
+              :key="habit.id"
+              class="habit-item"
+              :class="{ 'is-checked': isHabitCheckedToday(habit) }"
+            >
+              <button
+                class="check-btn"
+                type="button"
+                :aria-label="isHabitCheckedToday(habit) ? `取消今日打卡：${habit.name}` : `今日打卡：${habit.name}`"
+                :aria-pressed="isHabitCheckedToday(habit)"
+                @click="toggleHabitToday(habit.id)"
+              >
+                <span class="check-dot" :class="{ checked: isHabitCheckedToday(habit) }">
+                  {{ isHabitCheckedToday(habit) ? '✓' : '' }}
+                </span>
+              </button>
+              <div class="habit-main">
+                <div class="habit-title-row">
+                  <span class="habit-name">{{ habit.name }}</span>
+                  <div class="habit-metrics">
+                    <span class="habit-metric">连续 {{ getHabitStreak(habit) }} 天</span>
+                    <span class="habit-metric">累计 {{ habit.dates.length }} 次</span>
+                  </div>
+                </div>
+                <div class="habit-dots" :aria-label="`${habit.name} 最近7天打卡记录`">
+                  <span
+                    v-for="day in habitLast7Days"
+                    :key="day.key"
+                    class="habit-day-dot"
+                    :class="{
+                      'is-done': habit.dates.includes(day.key),
+                      'is-today': day.isToday,
+                    }"
+                    :title="`${day.label} ${habit.dates.includes(day.key) ? '已打卡' : '未打卡'}`"
+                  />
+                </div>
+              </div>
+              <button
+                class="mini danger"
+                type="button"
+                :aria-label="`删除习惯：${habit.name}`"
+                @click="removeHabit(habit.id)"
+              >
                 删除
               </button>
             </li>
@@ -302,298 +1662,96 @@ function authorName(key: string): string {
 </template>
 
 <style scoped>
-.todos-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 4vh 16px calc(12px + env(safe-area-inset-bottom, 0px));
-}
-
-.container {
-  width: min(680px, 100%);
-  margin: 0 auto;
-  flex: 1;
-  display: grid;
-  gap: 20px;
-  align-content: start;
-}
-
-.back {
-  justify-self: start;
-  font-size: 13.5px;
-  color: var(--text-dim);
-  transition: color 0.2s;
-}
-
-.back:hover {
-  color: var(--text-strong);
-}
-
-.login {
-  width: min(420px, 100%);
-  margin: 8vh auto 0;
-  padding: 36px 32px;
-  display: grid;
-  gap: 14px;
-  text-align: center;
-}
-
-.login-title {
-  font-size: 24px;
-  color: var(--text-strong);
-}
-
-.login-sub {
-  font-size: 13.5px;
-  color: var(--text-dim);
-  margin-bottom: 6px;
-}
-
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.page-title {
-  font-size: 30px;
-  font-weight: 700;
-  background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.page-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-.composer {
-  padding: 18px 20px;
-}
-
-.field {
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(2, 6, 23, 0.25);
-  box-shadow:
-    inset 0 2px 5px rgba(2, 6, 23, 0.35),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
-  color: var(--text-strong);
-}
-
-.field::placeholder {
-  color: var(--text-dim);
-}
-
-.field:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow:
-    inset 0 2px 5px rgba(2, 6, 23, 0.35),
-    0 0 0 3px rgba(129, 140, 248, 0.25);
-}
-
-.btn {
-  padding: 9px 18px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
-  color: var(--text-strong);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background 0.2s,
-    transform 0.25s var(--ease-spring);
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--glass-hover);
-  transform: translateY(-1px);
-}
-
-.btn.primary {
-  background: linear-gradient(145deg, #818cf8, #6366f1 55%, #d946ef);
-  border-color: rgba(255, 255, 255, 0.25);
-  color: #fff;
-  font-weight: 600;
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.4),
-    0 6px 18px rgba(99, 102, 241, 0.4);
-}
-
-.btn.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.btn.ghost {
-  font-size: 13px;
-  padding: 8px 14px;
-}
-
-.error {
-  color: #fca5a5;
-  font-size: 13px;
-}
-
-.group {
-  padding: 22px 26px;
-  display: grid;
-  gap: 12px;
-  align-content: start;
-}
-
-.group-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.06em;
-}
-
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
-.todo-list {
-  list-style: none;
-  display: grid;
-  gap: 8px;
-}
-
-.todo-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.todo-item.is-done {
-  opacity: 0.6;
-}
-
-.todo-item.is-done .todo-content {
-  text-decoration: line-through;
-}
-
-/* 圆形勾选按钮：点击切换完成状态 */
-.check {
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  background: none;
-  color: #fff;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition:
-    border-color 0.2s,
-    background 0.2s;
-}
-
-.check:hover {
-  border-color: #f472b6;
-}
-
-.check:active {
-  transform: scale(0.88);
-}
-
-.check.checked {
-  background: linear-gradient(145deg, #818cf8, #ec4899);
-  border-color: transparent;
-  animation: check-pop 0.35s var(--ease-spring);
-}
-
-@keyframes check-pop {
-  0% {
-    transform: scale(0.7);
-  }
-  60% {
-    transform: scale(1.22);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.todo-content {
-  flex: 1;
-  min-width: 0;
-  font-size: 14.5px;
-  color: var(--text-normal);
-  line-height: 1.6;
-}
-
-.todo-author {
-  font-size: 12px;
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.mini {
-  border: none;
-  background: none;
-  font-size: 12px;
-  color: var(--text-dim);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.mini:hover {
-  color: var(--text-strong);
-}
-
-.mini.danger:hover {
-  color: #fca5a5;
-}
-
-@media (max-width: 560px) {
-  .login {
-    padding: 28px 20px;
-  }
-
-  .page-header {
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .page-title {
-    font-size: 27px;
-  }
-
-  .composer,
-  .group {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-
-  .todo-item {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-  }
-
-  .todo-content {
-    flex-basis: calc(100% - 34px);
-  }
-
-  .todo-author {
-    margin-left: 32px;
-  }
-}
+.todos-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px calc(12px + env(safe-area-inset-bottom,0px))}
+.container,.login,.summary,.stat-chip,.todo-item-wrap,.group,.habit-main,.weekly-report,.weekly-breakdowns,.weekly-list,.todo-list,.habit-list,.quadrant-list,.stats-grid,.quadrant-grid,.weekly-stats,.weekly-stat{display:grid}
+.container{width:min(680px,100%);margin:0 auto;flex:1;gap:18px;align-content:start}
+.login{width:min(420px,100%);margin:8vh auto 0;padding:36px 32px;gap:14px;text-align:center}
+.login-title{font-size:24px;color:var(--text-strong)}
+.login-sub,.page-sub,.stat-label,.notify-state,.habit-metrics,.weekly-range,.weekly-sub,.weekly-empty,.weekly-stat-label{font-size:12.5px;color:rgba(255,255,255,.68)}
+.login-sub{margin-bottom:6px}
+.page-sub{margin-top:4px}
+.page-header,.header-actions,.summary-meta,.author-breakdown,.todo-item,.habit-item,.habit-title-row,.habit-metrics,.habit-dots,.summary-controls,.quadrant-item-main,.quadrant-item-meta,.weekly-head,.weekly-actions,.weekly-chips,.weekly-title-group,.group-head,.pomo-bar,.pomo-main,.pomo-actions,.filter-pills,.todo-tags{display:flex;align-items:center}
+.page-header,.summary-meta,.habit-title-row,.summary-controls,.weekly-head,.group-head,.pomo-bar{justify-content:space-between;flex-wrap:wrap;gap:8px}
+.page-title{font-size:30px;font-weight:700;background:linear-gradient(120deg,#a5b4fc,#e879f9 60%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.header-actions,.pomo-main,.pomo-actions,.habit-metrics{gap:8px}
+.identity-badge,.todo-author,.breakdown-chip,.priority-badge,.due-badge,.habit-progress-badge,.quadrant-count,.todo-tag,.todo-assignee-btn,.filter-pill,.notify-btn,.pomo-btn{border-radius:999px}
+.identity-badge,.todo-author,.breakdown-chip,.priority-badge,.due-badge,.habit-progress-badge{font-weight:600}
+.identity-badge,.todo-author,.priority-badge,.due-badge,.btn,.mini{flex-shrink:0}
+.identity-badge,.todo-author,.breakdown-chip,.notify-btn{background:rgba(129,140,248,.15);color:#c7d2fe;border:1px solid rgba(129,140,248,.28);padding:2px 9px;font-size:12px}
+.identity-badge[data-author='lixq'],.todo-author[data-author='lixq'],.breakdown-chip[data-author='lixq']{background:rgba(244,114,182,.15);color:#fbcfe8;border-color:rgba(244,114,182,.28)}
+.summary,.weekly-report{padding:16px 20px;gap:10px}
+.progress-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--text-strong);font-weight:600}
+.progress-stats,.stat-val,.pomo-clock,.breakdown-chip{font-variant-numeric:tabular-nums}
+.progress-stats{font-size:12.5px;font-weight:500;color:var(--text-normal)}
+.progress-track{height:7px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.progress-fill{height:100%;border-radius:inherit;background:linear-gradient(90deg,#818cf8,#e879f9 60%,#f472b6);transition:width .45s var(--ease-soft)}
+.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.stat-chip,.weekly-stat{padding:9px 10px;border-radius:12px;gap:2px;text-align:center}
+.stat-val,.weekly-stat-num{font-size:16px;font-weight:700;color:var(--text-strong)}
+.pomo-bar{padding:8px 12px;border-radius:12px;font-size:12.5px}
+.pomo-target,.quadrant-select{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;color:inherit;font-size:12px;padding:3px 8px}
+.author-breakdown,.filter-pills,.weekly-actions,.weekly-chips,.todo-tags{flex-wrap:wrap;gap:6px}
+.notify-btn,.pomo-btn{min-height:30px;padding:0 10px;cursor:pointer}
+.pomo-btn,.todo-assignee-btn,.todo-tag{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:var(--text-normal);font-size:12px;padding:2px 8px}
+.priority-badge,.due-badge{padding:2px 8px;font-size:11.5px}
+.priority-badge[data-priority='medium'],.due-badge.is-today{background:rgba(251,191,36,.16);color:#fde68a;border:1px solid rgba(251,191,36,.3)}
+.priority-badge[data-priority='high'],.due-badge.is-overdue{background:rgba(244,63,94,.18);color:#fecdd3;border:1px solid rgba(244,63,94,.35)}
+.due-badge.is-soon{background:rgba(56,189,248,.15);color:#bae6fd;border:1px solid rgba(56,189,248,.3)}
+.due-badge.is-scheduled{background:rgba(255,255,255,.08);color:rgba(255,255,255,.8);border:1px solid rgba(255,255,255,.16)}
+.todo-item-wrap{gap:6px}
+.reminder-editor{padding:10px 12px;border-radius:var(--radius-chip);background:rgba(2,6,23,.28);border:1px solid rgba(255,255,255,.1)}
+.reminder-editor .field.is-compact{min-width:0;flex:1 1 160px}
+.filter-pill{min-height:34px;padding:0 12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
+.filter-pill[aria-pressed='true'],.todo-tag.is-active{background:rgba(244,114,182,.18);border-color:rgba(244,114,182,.5);color:#fff;font-weight:600}
+.composer{padding:18px 20px}
+.composer .form-row .field{min-width:0}
+.field,.btn{min-height:44px;border-radius:12px;color:var(--text-strong)}
+.field{padding:10px 14px;border:1px solid rgba(255,255,255,.12);background:rgba(2,6,23,.25)}
+.field::placeholder{color:rgba(255,255,255,.56)}
+.field:focus-visible{outline:2px solid var(--accent);border-color:var(--accent)}
+.btn{padding:9px 18px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);cursor:pointer}
+.btn.primary{background:linear-gradient(145deg,#818cf8,#6366f1 55%,#d946ef);border-color:rgba(255,255,255,.25);color:#fff;font-weight:600}
+.btn.ghost{font-size:13px;padding:8px 14px}
+.error{color:#fca5a5;font-size:13px}
+.group{padding:20px 24px;gap:12px;align-content:start}
+.group-title{font-size:13.5px;font-weight:600;color:rgba(255,255,255,.72)}
+.todo-list,.habit-list,.quadrant-list{list-style:none;margin:0;padding:0;gap:8px}
+.todo-item,.habit-item,.quadrant-item{gap:8px;padding:9px 12px;border-radius:var(--radius-chip);background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.todo-item.is-done .todo-content,.quadrant-item.is-done .todo-content{color:rgba(255,255,255,.6);text-decoration:line-through}
+.check,.check-slot,.check-btn,.check-dot{display:grid;place-items:center}
+.check,.check-slot,.check-btn{width:44px;height:44px;margin:-6px 0 -6px -8px;flex-shrink:0;padding:0;border:0;background:none;cursor:pointer}
+.check-dot{width:22px;height:22px;border-radius:50%;border:2px solid rgba(255,255,255,.34);color:#fff;font-size:12px}
+.check-dot.checked{background:linear-gradient(145deg,#818cf8,#ec4899);border-color:transparent}
+.check-dot.is-readonly{border-style:dashed;opacity:.5}
+.todo-content,.habit-name{flex:1;min-width:0;font-size:14.5px;color:var(--text-strong);overflow-wrap:anywhere}
+.mini{min-width:44px;min-height:44px;padding:0 8px;margin:-6px -6px -6px 0;border:0;background:none;font-size:12.5px;color:rgba(255,255,255,.68);cursor:pointer}
+.mini:hover{color:var(--text-strong)}
+.mini.danger:hover{color:#fca5a5}
+.todo-item[draggable='true'],.quadrant-item{cursor:grab}
+.todo-item.is-dragging{opacity:.45}
+.todo-item.is-drag-over,.quadrant-card.is-drag-over{outline:1px dashed rgba(244,114,182,.6)}
+.habit-progress-badge,.quadrant-count{padding:3px 9px;font-size:12px}
+.habit-item.is-checked{background:rgba(99,102,241,.1);border-color:rgba(165,180,252,.24)}
+.habit-main{flex:1;min-width:0;gap:6px}
+.habit-dots{gap:5px}
+.habit-day-dot{width:8px;height:8px;border-radius:999px;background:rgba(255,255,255,.14)}
+.habit-day-dot.is-done{background:linear-gradient(135deg,#a5b4fc,#f472b6)}
+.habit-day-dot.is-today{box-shadow:0 0 0 2px rgba(255,255,255,.28)}
+.quadrant-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.quadrant-card{padding:16px;display:flex;flex-direction:column;gap:10px;min-height:180px}
+.quadrant-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.quadrant-title{margin:0;font-size:15px}
+.quadrant-hint,.quadrant-empty{margin:4px 0 0;font-size:12px;opacity:.65}
+.quadrant-item{flex-direction:column;align-items:stretch}
+.quadrant-item-main,.quadrant-item-meta{gap:8px;min-width:0}
+.quadrant-item-meta{justify-content:flex-end;flex-wrap:wrap}
+.todo-tag{display:inline-flex;align-items:center;gap:4px}
+.todo-tag-btn,.todo-tag-remove{background:none;border:0;color:inherit;font:inherit;padding:0;cursor:pointer}
+.tag-editor{padding:6px 0 4px 28px}
+.weekly-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.weekly-stat{background:rgba(255,255,255,.04)}
+.weekly-list{margin:4px 0 0;padding-left:18px;font-size:13px;gap:4px}
+.todo-assignee-btn{cursor:pointer}
+.todo-assignee-btn[data-assignee='shared'],.weekly-copy{border-color:rgba(236,72,153,.42);background:rgba(236,72,153,.14)}
+@media (max-width:640px){.login{padding:28px 20px}.summary,.composer,.group{padding-inline:16px}.stats-grid,.quadrant-grid{grid-template-columns:minmax(0,1fr)}.todo-item{flex-wrap:wrap}.todo-content{flex-basis:calc(100% - 44px)}.mini{margin-left:auto}}
 </style>

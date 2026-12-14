@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { createBedsideLandscape } from './bedside-landscape.ts'
-import type { CatModel, CatQuality } from './build-cat.ts'
+import type { CatLocomotionRig, CatModel, CatQuality } from './build-cat.ts'
 import {
   box,
   fabricTexture,
@@ -22,12 +22,17 @@ export interface RoomCore {
   group: THREE.Group
   enclosure: THREE.Group
   obstacles: THREE.Box3[]
+  /** One shared indoor blob material; updated without rebuilding room geometry. */
+  contactMaterial: THREE.MeshBasicMaterial
   cat: THREE.Group
+  catModel: CatModel
   catHead: CatModel['head']
   catTail: THREE.Group
   catEyes: THREE.Group[]
   catPaw: THREE.Group
   catEars: CatModel['ears']
+  catRig?: CatLocomotionRig
+  bedsideLandscape: ReturnType<typeof createBedsideLandscape>
   teaGroup: THREE.Group
   teaSteam: THREE.Points
   bookCover: THREE.Group
@@ -39,12 +44,18 @@ export interface RoomCore {
 export function buildRoom(catFactory: CatFactory, catQuality: CatQuality = 'high'): RoomCore {
   const g = new THREE.Group()
   const fabric = fabricTexture()
-  const fab = (color: number) => new THREE.MeshStandardMaterial({
-    color, roughness: 0.96, map: fabric,
-  })
+  const fabrics = new Map<number, THREE.MeshStandardMaterial>()
+  const fab = (color: number) => {
+    let material = fabrics.get(color)
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({ color, roughness: 0.96, map: fabric })
+      fabrics.set(color, material)
+    }
+    return material
+  }
   const floor = new THREE.Mesh(
     new THREE.BoxGeometry(8.12, 0.24, 6.12),
-    new THREE.MeshStandardMaterial({ map: woodTexture('#c2aa88', '#968266'), roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture('#c6b397', '#ad987d'), roughness: 0.94 }),
   )
   floor.position.y = -0.12
   floor.receiveShadow = true
@@ -155,24 +166,27 @@ enclosure.traverse((object) => {
   })
   g.add(enclosure)
 
-  const shadow = shadowBlobTexture()
-  const contact = (w: number, d: number, x: number, z: number, y = 0.012) => {
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, d),
-      new THREE.MeshBasicMaterial({ map: shadow, transparent: true, depthWrite: false, opacity: 0.65 }),
-    )
+  // Base grounding stays available without enhanced effects or shadow maps.
+  // A single modest layer per furnishing avoids stacking dark sofa blobs.
+  const contactMaterial = new THREE.MeshBasicMaterial({
+    map: shadowBlobTexture(), transparent: true, depthWrite: false, opacity: 0.42,
+  })
+  const contact = (name: string, w: number, d: number, x: number, z: number, y = 0.012) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), contactMaterial)
+    mesh.name = `nest-contact-${name}`
     mesh.rotation.x = -Math.PI / 2
     mesh.position.set(x, y, z)
+    mesh.raycast = () => {}
     g.add(mesh)
   }
-  contact(3.2, 1.4, -0.86, 1.55, 0.05)
-  contact(1.9, 1.3, -0.86, -0.18, 0.05)
-  contact(1.9, 2.8, 3, -1.7)
-  contact(0.7, 1.8, -3.55, 1.6)
-  contact(0.7, 0.7, -2.75, 2)
-  contact(1.9, 0.9, -3.1, -2.72)
-  contact(0.7, 0.7, 3.7, -2.55)
-  contact(2.0, 0.9, -0.9, -2.72)
+  contact('sofa', 3.2, 1.4, -0.86, 1.55, 0.05)
+  contact('table', 1.9, 1.3, -0.86, -0.18, 0.05)
+  contact('bed', 1.9, 2.8, 3, -1.7)
+  contact('shelf', 0.7, 1.8, -3.55, 1.6)
+  contact('lamp', 0.7, 0.7, -2.75, 2)
+  contact('fireplace', 1.9, 0.9, -3.1, -2.72)
+  contact('nightstand', 0.7, 0.7, 3.7, -2.55)
+  contact('tv-stand', 2.0, 0.9, -0.9, -2.72)
 
   const rugMap = makeCanvasTexture((ctx, w, h) => {
     ctx.fillStyle = '#d6dcd3'
@@ -198,19 +212,19 @@ enclosure.traverse((object) => {
 
   const sofa = new THREE.Group()
   sofa.name = 'nest-sofa'
-  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.28, 1.0, 3, 0.07), fab(0x739a8d))
+  const sofaBase = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.28, 1.0, 3, 0.07), fab(0x819b8f))
   sofaBase.position.y = 0.28
-  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.64, 0.26, 3, 0.08), fab(0x87ac9e))
+  const sofaBack = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.64, 0.26, 3, 0.08), fab(0x91aa9d))
   sofaBack.position.set(0, 0.67, -0.4)
-  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.5, 1.0, 3, 0.075), fab(0x85aa9c))
+  const armL = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.5, 1.0, 3, 0.075), fab(0x91aa9d))
   armL.position.set(-1.30, 0.42, 0)
   const armR = armL.clone()
   armR.position.x = 1.30
-  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.07, 0.16, 0.84, 3, 0.06), fab(0x9cbbac))
+  const cushL = new THREE.Mesh(new RoundedBoxGeometry(1.07, 0.16, 0.84, 3, 0.06), fab(0xadc2af))
   cushL.position.set(-0.55, 0.50, 0.06)
   const cushR = cushL.clone()
   cushR.position.x = 0.55
-  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.37, 0.15, 3, 0.055), fab(0xd9a18e))
+  const pillowA = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.37, 0.15, 3, 0.055), fab(0xd4afa0))
   pillowA.position.set(-0.78, 0.76, -0.18)
   pillowA.rotation.z = 0.14
   const pillowB = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.35, 0.15, 3, 0.05), fab(0xe7e9df))
@@ -279,7 +293,8 @@ enclosure.traverse((object) => {
   sofa.rotation.y = Math.PI
   g.add(sofa)
 
-  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars } = catFactory(catQuality)
+  const catModel = catFactory(catQuality)
+  const { group: cat, head: catHead, tail, eyes: catEyes, paw: catPaw, ears: catEars, rig: catRig } = catModel
   cat.position.set(-0.3, 0.59, 0.06)
   sofa.add(cat)
 
@@ -588,6 +603,7 @@ enclosure.traverse((object) => {
   const landscape = createBedsideLandscape()
   g.userData.bedsideMountainTexture = landscape.day
   g.userData.bedsideMountainNightTexture = landscape.night
+  g.userData.bedsideMountainPhases = landscape.phases
 
   const nightstand = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.48, 0.5, 2, 0.025), mat(0xb7a38d))
   nightstand.position.set(3.7, 0.24, -2.55)
@@ -621,7 +637,7 @@ enclosure.traverse((object) => {
   const obstacles = [sofaBounds, new THREE.Box3().setFromObject(tableTop),
     new THREE.Box3().setFromObject(bed), new THREE.Box3().setFromObject(nightstand)]
   return {
-    group: g, enclosure, obstacles, cat, catHead, catTail: tail,
-    catEyes, catPaw, catEars, teaGroup, teaSteam, bookCover, yarn, sofa,
+    group: g, enclosure, obstacles, cat, catModel, catHead, catTail: tail,
+    catEyes, catPaw, catEars, catRig, bedsideLandscape: landscape, teaGroup, teaSteam, bookCover, yarn, sofa, contactMaterial,
   }
 }
