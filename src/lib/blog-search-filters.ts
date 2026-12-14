@@ -15,7 +15,7 @@ export interface BlogFilters {
   sort: keyof typeof orderLabels
   where: SearchClause[]
 }
-export interface SearchPreset extends BlogFilters { name: string }
+export interface SearchPreset extends BlogFilters { name: string; default?: true }
 export const presetKey = 'tangwz:blog-search-presets'
 export const presetLimit = 5
 export const searchKey = (text: string) => text.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
@@ -66,18 +66,21 @@ export function readPresets(raw: string | null, decode: (value: string) => Searc
   if (!raw || raw.length > 16_000) return []
   const rows: unknown = JSON.parse(raw)
   if (!Array.isArray(rows)) return []
+  if (rows.filter(item => item && typeof item === 'object' && (item as { default?: unknown }).default === true).length > 1) return []
   const result: SearchPreset[] = []
   for (const item of rows.slice(0, presetLimit)) {
     if (!item || !text(item.name, 32) || !item.name.trim() || !text(item.q, 80) || !text(item.tag, 120)
       || !text(item.collection, 160) || (item.collection && !parseBlogCollectionTag(item.collection))
       || typeof item.saved !== 'boolean' || typeof item.match !== 'string' || !Object.hasOwn(matchLabels, item.match)
       || typeof item.in !== 'string' || !Object.hasOwn(scopeLabels, item.in)
-      || typeof item.sort !== 'string' || !Object.hasOwn(orderLabels, item.sort) || !Array.isArray(item.where)) continue
-    const name = item.name.trim()
+      || typeof item.sort !== 'string' || !Object.hasOwn(orderLabels, item.sort) || !Array.isArray(item.where)
+      || (item.default !== undefined && typeof item.default !== 'boolean')) continue
+    const name = item.name.trim().normalize('NFC')
     const where = decode(JSON.stringify(item.where))
     if (where.length !== item.where.length || result.some(other => searchKey(other.name) === searchKey(name))) continue
     const { q, tag, collection, saved, match, in: scope, sort } = item
-    result.push({ name, q, tag, collection, saved, match, in: scope, sort, where })
+    if (item.default === true && result.some(row => row.default)) continue
+    result.push({ name, q, tag, collection, saved, match, in: scope, sort, where, ...(item.default === true ? { default: true as const } : {}) })
   }
   return result
 }

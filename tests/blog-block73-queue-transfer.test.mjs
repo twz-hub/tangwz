@@ -101,8 +101,25 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
   }
   const read = raw => choose({ size: Buffer.byteLength(raw), text: async () => raw })
   const load = items => read(queue.encodeQueue(items))
-  const editor = () => all(list('阅读顺序'), 'input')[0]
+  const editor = () => all(list('阅读顺序'), 'input').find(node => node.props.maxlength === '240' || node.props.maxlength === 240)
   const group = () => all(root, 'select')[0]
+  const batchInput = () => all(root, 'input').find(node => Number(node.props.maxlength) === 120)
+  async function filterTag(key, checked) {
+    const node = all(root, 'input').find(input => input.props['aria-label'] === `筛选清单标签：${key}`)
+    assert.ok(node, `Expected filter checkbox ${key}`)
+    node.props.onChange({ target: { checked } })
+    await vue.nextTick()
+  }
+  async function selectBatch(slug, checked) {
+    const node = all(root, 'input').find(input => input.props['aria-label'] === `批量选择：${slug}`)
+    assert.ok(node, `Expected batch checkbox ${slug}`)
+    node.props.onChange({ target: { checked } })
+    await vue.nextTick()
+  }
+  async function typeBatch(value) {
+    batchInput().props.onInput({ target: { value } })
+    await vue.nextTick()
+  }
   async function browse(value) {
     assert.ok(all(group(), 'option').some(node => node.props.value === value))
     group().props.onChange({ target: { value } })
@@ -113,7 +130,8 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     await vue.nextTick()
   }
   return { input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
-    editor, group, browse, typeTags, choose, read, load, unmount, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
+    editor, group, browse, typeTags, filterTag, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
+    text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
 }
 
 test('queue labels round-trip v1, normalize and deduplicate, and reject malformed tag fields atomically', async t => {
@@ -473,4 +491,101 @@ test('queue transfer keeps confirmed imports in memory and reports denied reads 
     assert.deepEqual(h.exported().items, denied === 'write' ? [article('persisted'), article('new')] : [article('new')])
     assert.deepEqual(h.writes, denied === 'write' ? [queue.queueKey] : [])
   }
+})
+
+test('multi-tag filters support any/all, counts, reset and preserve global queue positions', async t => {
+  const initial = [
+    { ...article('a'), tags: ['甲', '乙'] },
+    { ...article('b'), tags: ['甲'] },
+    { ...article('c'), tags: ['乙'] },
+    article('d'),
+  ]
+  const h = mount(t, initial)
+  assert.deepEqual(queue.filterQueueItems(initial, ['#甲', '#乙'], 'any').map(row => row.slug), ['a', 'b', 'c'])
+  assert.deepEqual(queue.filterQueueItems(initial, ['#甲', '#乙'], 'all').map(row => row.slug), ['a'])
+  assert.deepEqual(queue.filterQueueItems(initial, ['未标记'], 'any').map(row => row.slug), ['d'])
+  assert.match(h.text(), /#甲（2）/)
+  assert.match(h.text(), /#乙（2）/)
+  await h.filterTag('#甲', true)
+  await h.filterTag('#乙', true)
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a', 'b', 'c'])
+  assert.match(h.text(), /命中任一项 · 当前 3 \/ 4 篇/)
+  await h.click('全部标签')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a'])
+  await h.click('重置多标签')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(h.writes, [])
+})
+
+test('batch labels preview and atomically add/remove only selected visible rows', async t => {
+  const initial = [
+    { ...article('a'), tags: ['甲', '乙'] },
+    { ...article('b'), tags: ['甲'] },
+    { ...article('c'), tags: ['乙'] },
+  ]
+  const h = mount(t, initial)
+  await h.filterTag('#甲', true)
+  await h.click('选择筛选结果（2 篇）')
+  await h.typeBatch('新标签')
+  assert.match(h.text(), /2 篇已选，2 篇将更改，0 篇无需更改/)
+  await h.click('保存批量标签')
+  assert.deepEqual(h.stored(), [
+    { ...article('a'), tags: ['甲', '乙', '新标签'] },
+    { ...article('b'), tags: ['甲', '新标签'] },
+    initial[2],
+  ])
+  assert.deepEqual(h.exported().items, h.stored(), 'batch edits use the existing v1 export format')
+  assert.deepEqual(h.writes, [queue.queueKey])
+
+  await h.selectBatch('a', true)
+  await h.selectBatch('b', true)
+  await h.typeBatch('甲')
+  await h.click('移除输入标签')
+  assert.match(h.text(), /2 篇已选，2 篇将更改/)
+  await h.click('保存批量标签')
+  assert.deepEqual(h.stored(), [
+    { ...article('a'), tags: ['乙', '新标签'] },
+    { ...article('b'), tags: ['新标签'] },
+    initial[2],
+  ])
+  assert.deepEqual(h.writes, [queue.queueKey, queue.queueKey])
+})
+
+test('batch labels reject invalid, unchanged and per-article over-limit previews without writes', async t => {
+  const full = { ...article('full'), tags: ['一', '二', '三', '四', '五'] }
+  const partial = { ...article('partial'), tags: ['一', '二', '三', '四'] }
+  const h = mount(t, [full, partial, article('untagged')])
+  await h.selectBatch('full', true)
+  await h.selectBatch('partial', true)
+  await h.typeBatch('新')
+  assert.match(h.text(), /1 篇会超过每篇 5 个标签上限/)
+  assert.equal(h.button('保存批量标签').props.disabled, true)
+  await h.typeBatch('非法,标签,,空')
+  assert.match(h.text(), /请填写最多 5 个非空合法标签/)
+  assert.equal(h.button('保存批量标签').props.disabled, true)
+  await h.typeBatch('一')
+  assert.match(h.text(), /没有可保存的变化/)
+  assert.equal(h.button('保存批量标签').props.disabled, true)
+  assert.deepEqual(h.writes, [])
+  assert.deepEqual(h.stored(), [full, partial, article('untagged')])
+})
+
+test('changing multi-tag filters clears batch selection and prevents edits to hidden rows', async t => {
+  const initial = [
+    { ...article('甲文'), tags: ['甲'] },
+    { ...article('乙文'), tags: ['乙'] },
+  ]
+  const h = mount(t, initial)
+  await h.filterTag('#甲', true)
+  await h.selectBatch('甲文', true)
+  await h.typeBatch('不应写入')
+  await h.filterTag('#乙', true)
+  await h.click('全部标签')
+  assert.deepEqual(h.links().map(link => link.params.slug), [])
+  assert.match(h.text(), /当前选中 0 \/ 2 篇/)
+  assert.equal(h.button('保存批量标签').props.disabled, true)
+  await h.filterTag('#甲', false)
+  assert.deepEqual(h.links().map(link => link.params.slug), ['乙文'])
+  assert.deepEqual(h.stored(), initial)
+  assert.deepEqual(h.writes, [])
 })

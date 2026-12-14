@@ -51,6 +51,9 @@ function isArticle(value: unknown): value is BlogOfflineArticle {
 function snapshot(a: BlogOfflineArticle): BlogOfflineArticle {
   return { slug: a.slug, title: a.title, author: a.author, content_md: a.content_md, created_at: a.created_at }
 }
+function currentRaw(storage: Pick<Storage, 'getItem'>): string | null {
+  try { return storage.getItem(BLOG_OFFLINE_STORAGE_KEY) } catch { return fail('unavailable') }
+}
 function read(storage: Pick<Storage, 'getItem'>, origin: string, now: number): { data: Envelope; bytes: number } {
   checkContext(origin, now)
   let raw: string | null
@@ -101,15 +104,24 @@ export function listBlogOfflineArticles(storage: StoragePort, origin: string, no
 }
 /** Explicit cleanup only: re-read at activation and keep every still-valid snapshot.
  * A no-op never writes; one atomic write preserves the library if storage rejects it. */
-export function cleanupExpiredBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory & { removedCount: number } {
-  const { data, bytes } = read(storage, origin, now)
+export function cleanupExpiredBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory & { removedCount: number; receipt?: BlogOfflineCleanupReceipt } {
+  const base = currentRaw(storage)
+  const { data, bytes } = read({ getItem: () => base }, origin, now)
+  const removed = data.entries.filter(entry => entry.expiresAt <= now)
   const entries = data.entries.filter(entry => entry.expiresAt > now)
   const removedCount = data.entries.length - entries.length
   if (!removedCount) return { ...inventory(data, bytes, now), removedCount }
   const next: Envelope = { version: 1, origin, entries }
   const raw = JSON.stringify(next)
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
-  return { ...inventory(next, raw.length * 2, now), removedCount }
+  try {
+    if (currentRaw(storage) !== base) return { ...inventory(data, bytes, now), removedCount: 0 }
+    storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw)
+  } catch (error) { writeFailure(error) }
+  const receipt: BlogOfflineCleanupReceipt = { at: now, undoUntil: Math.min(MAX_DATE, now + BLOG_OFFLINE_UNDO_TTL),
+    removed: removed.map(entry => ({ slug: entry.article.slug, title: entry.article.title })), retained: [],
+    estimatedFreedBytes: bytes - raw.length * 2 }
+  if (removedCount) cleanupUndo.set(receipt, { origin, at: now, entries: removed })
+  return { ...inventory(next, raw.length * 2, now), removedCount, receipt }
 }
 /** Read-only, local comparison: “different” is not proof of a newer server version.
  * The byte bound uses the longest possible revision; browser quota remains unknown. */
@@ -184,18 +196,91 @@ export function planBlogOfflineRemoval(storage: StoragePort, origin: string,
 export function applyBlogOfflineRemoval(storage: StoragePort, origin: string, plan: BlogOfflineRemovalPlan, now = Date.now()) {
   if (!plan || !Array.isArray(plan.targets) || plan.targets.length > BLOG_OFFLINE_STORAGE_COUNT ||
     plan.targets.some(target => !target || typeof target.snapshot !== 'string' || typeof target.slug !== 'string') ||
+    new Set(plan.targets.map(target => target.slug)).size !== plan.targets.length ||
     plan.targets.reduce((size, target) => size + target.snapshot.length * 2, 0) > BLOG_OFFLINE_STORAGE_LIMIT) return fail('invalid')
   const eligible = plan.policy === undefined ? undefined : eligibleAt(plan.policy, now)
-  const { data, bytes } = read(storage, origin, now)
-  const entries = data.entries.filter(entry => (eligible && !eligible(entry)) ||
-    !plan.targets.some(target => target.slug === entry.article.slug && target.snapshot === JSON.stringify(entry)))
-  const removedCount = data.entries.length - entries.length
-  if (!removedCount) return { ...inventory(data, bytes, now), removedCount, retainedCount: plan.targets.length }
+  const base = currentRaw(storage)
+  const { data, bytes } = read({ getItem: () => base }, origin, now)
+  const removed: SavedArticle[] = []
+  const targets = new Set(plan.targets.map(target => target.slug))
+  if (plan.targets.some(target => {
+    try {
+      const parsed = JSON.parse(target.snapshot)
+      if (parsed?.article?.slug !== target.slug) return true
+      const wrapper = JSON.stringify({ version: 1, origin, entries: [parsed] })
+      if (wrapper.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return true
+      read({ getItem: () => wrapper }, origin, now)
+      return target.snapshot !== JSON.stringify(parsed)
+    } catch { return true }
+  })) return fail('invalid')
+  if (plan.policy && plan.targets.some(target => plan.policy!.slugs !== null && !plan.policy!.slugs.includes(target.slug))) return fail('invalid')
+  const entries = data.entries.filter(entry => {
+    if ((eligible && !eligible(entry)) || !targets.has(entry.article.slug) || !plan.targets.some(target => target.slug === entry.article.slug && target.snapshot === JSON.stringify(entry))) return true
+    removed.push(entry)
+    return false
+  })
+  const removedCount = removed.length
+  const retainedCount = plan.targets.length - removedCount
   const next = { ...data, entries }
-  const raw = JSON.stringify(next)
-  if (raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
-  return { ...inventory(next, raw.length * 2, now), removedCount, retainedCount: plan.targets.length - removedCount }
+  const raw = removedCount ? JSON.stringify(next) : base
+  if (raw !== null && raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
+  if (removedCount) {
+    try {
+      if (currentRaw(storage) !== base) return fail('unavailable')
+      storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw!)
+    } catch (error) { writeFailure(error) }
+  }
+  const receipt: BlogOfflineCleanupReceipt = {
+    at: now, undoUntil: Math.min(MAX_DATE, now + BLOG_OFFLINE_UNDO_TTL),
+    removed: removed.map(entry => ({ slug: entry.article.slug, title: entry.article.title })),
+    retained: plan.targets.filter(target => !removed.some(entry => entry.article.slug === target.slug))
+      .map(target => ({ slug: target.slug, title: target.title })),
+    estimatedFreedBytes: bytes - (raw?.length ?? 0) * 2,
+  }
+  if (removedCount) cleanupUndo.set(receipt, { origin, at: now, entries: removed })
+  return { ...inventory(next, (raw?.length ?? 0) * 2, now), removedCount, retainedCount, receipt }
+}
+
+// One bounded deletion batch, owned by a panel, never serialized into storage or exports.
+export const BLOG_OFFLINE_UNDO_TTL = 10 * 60_000
+export interface BlogOfflineCleanupReceipt {
+  at: number
+  undoUntil: number
+  removed: { slug: string; title: string }[]
+  retained: { slug: string; title: string }[]
+  estimatedFreedBytes: number
+}
+const cleanupUndo = new WeakMap<BlogOfflineCleanupReceipt, { origin: string; at: number; entries: SavedArticle[] }>()
+export function forgetBlogOfflineCleanup(receipt: BlogOfflineCleanupReceipt | null | undefined): void {
+  if (receipt) cleanupUndo.delete(receipt)
+}
+
+/** Restore missing slugs only. Original savedAt/expiry/revision survive; expired copies stay expired.
+ * Capacity rejection keeps the ticket for retry. A successful (even no-op) undo consumes it. */
+export function undoBlogOfflineCleanup(storage: StoragePort, origin: string, receipt: BlogOfflineCleanupReceipt, now = Date.now()) {
+  checkContext(origin, now)
+  const undo = cleanupUndo.get(receipt)
+  if (!undo || undo.origin !== origin) return fail('invalid')
+  if (now < undo.at || now > undo.at + BLOG_OFFLINE_UNDO_TTL) {
+    cleanupUndo.delete(receipt)
+    return fail('expired')
+  }
+  const base = currentRaw(storage)
+  const { data, bytes } = read({ getItem: () => base }, origin, now)
+  if (new Set(undo.entries.map(entry => entry.article.slug)).size !== undo.entries.length) return fail('invalid')
+  const additions = undo.entries.filter(entry => !data.entries.some(current => current.article.slug === entry.article.slug))
+  const next = { ...data, entries: [...data.entries, ...additions] }
+  const raw = additions.length ? JSON.stringify(next) : base
+  if (next.entries.length > BLOG_OFFLINE_STORAGE_COUNT || (raw?.length ?? 0) * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
+  if (additions.length) {
+    try {
+      if (currentRaw(storage) !== base) return fail('unavailable')
+      storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw!)
+    } catch (error) { writeFailure(error) }
+  }
+  cleanupUndo.delete(receipt)
+  return { ...inventory(next, raw === base ? bytes : (raw?.length ?? 0) * 2, now),
+    restoredCount: additions.length, skippedCount: undo.entries.length - additions.length }
 }
 
 // A separate, small key keeps opt-in local to this browser and out of v1 exports.
@@ -296,6 +381,7 @@ export function runDueBlogOfflineCleanup(storage: StoragePort, origin: string, n
   if (!claim) return null
   const claimed = JSON.stringify(claim)
   let inventory: BlogOfflineInventory | undefined
+  let receipt: BlogOfflineCleanupReceipt | undefined
   let last: CleanupReport
   try {
     const plan = planBlogOfflineRemoval(storage, origin, { minExpiredDays, slugs: null }, now)
@@ -304,11 +390,12 @@ export function runDueBlogOfflineCleanup(storage: StoragePort, origin: string, n
     const result = applyBlogOfflineRemoval({
       getItem: () => base, removeItem: () => fail('invalid'),
       setItem(key, raw) {
-        if (storage.getItem(key) !== base || storage.getItem(BLOG_OFFLINE_CLEANUP_KEY) !== claimed) fail('unavailable')
+        if (currentRaw(storage) !== base || storage.getItem(BLOG_OFFLINE_CLEANUP_KEY) !== claimed) fail('unavailable')
         storage.setItem(key, raw)
       },
     }, origin, plan, now)
     inventory = result
+    receipt = result.receipt
     last = { at: now, minExpiredDays, outcome: 'ok', removedCount: result.removedCount, retainedCount: result.retainedCount }
   } catch {
     last = { at: now, minExpiredDays, outcome: 'failed', removedCount: 0, retainedCount: 0 }
@@ -316,10 +403,13 @@ export function runDueBlogOfflineCleanup(storage: StoragePort, origin: string, n
   // A separate report write can fail after a successful deletion. Keep the actual result for this panel.
   const schedule = { ...claim, last }
   try {
-    if (storage.getItem(BLOG_OFFLINE_CLEANUP_KEY) !== claimed) return null
+    if (storage.getItem(BLOG_OFFLINE_CLEANUP_KEY) !== claimed) {
+      if (!receipt?.removed.length) return null
+      return { schedule, inventory, receipt, stored: readBlogOfflineCleanup(storage, origin, now), reportSaved: false }
+    }
     storage.setItem(BLOG_OFFLINE_CLEANUP_KEY, JSON.stringify(schedule))
-  } catch { return { schedule, inventory, stored: claim, reportSaved: false } }
-  return { schedule, inventory, stored: schedule, reportSaved: true }
+  } catch { return { schedule, inventory, receipt, stored: claim, reportSaved: false } }
+  return { schedule, inventory, receipt, stored: schedule, reportSaved: true }
 }
 
 /** Explicit writes only. Expired entries are evicted on a successful save, never live entries.

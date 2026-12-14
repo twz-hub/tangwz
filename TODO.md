@@ -4,7 +4,20 @@ Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## B lane Block74 — 搜索方案分享、清单标签、主页合并与离线计划（2026-12-15，本地全绿，待提交与双推核验）
+## B lane Block75 — 搜索方案、阅读队列、主页视图与离线撤销（2026-12-15，本地全量验收通过，交付核验记录于外部 STATUS）
+
+- [x] 搜索方案可单独设置／取消本机默认，默认不自动应用；显式应用时只传筛选字段。改名保留默认状态；删除先预览条件与影响、再确认，支持显式撤销且不改当前筛选。读入多重默认等畸形数据时拒绝整组，跨标签页编辑／删除确认重读冲突不覆盖新值。
+- [x] 阅读清单支持本机标签任一／全部组合筛选、未标记分组与计数；可选择当前筛选结果或逐项选择，批量添加／移除标签先预览影响，单项标签数或 v1 序列化大小超限时整批不写。筛选改变清空批量选择，隐藏项不能被旧选择修改；继续区分公开文章标签和本机阅读位置。
+- [x] 主页视图文件导入逐项对照 ID／规范化名称冲突及本机条件，展示另存／替换后的确切名称、筛选、默认状态和名额；含糊冲突及冲突组合保留逐项提案但整体禁止确认。文件默认标记仍忽略，替换保留本机默认，不自动应用筛选或读取动态。
+- [x] 离线库手动／计划清理均提供受限报告（移除／保留名称及预估释放量）和十分钟当前面板内存撤销；只恢复仍缺失的 slug，保留原快照有效期且不覆盖同名新版本。容量失败保留原期限内重试资格；刷新不作实际变更，存储事件、其他真实写入、后续清理及卸载使撤销失效。报告不存正文，也不跨标签页或随导出传递。
+- [x] 已基于评审通过的 Block74 `feb34bf`；以两端专用 SSH key 再次 fetch 后核实 `origin/main` 已合入且 `alt/main` 是祖先，无需合并。两个实现子代理按序负责阅读队列、主页导入预览；搜索／离线与整合由主会话完成。流程偏差：之后误启动额外只读审查 Workflow，随即停止、无结果采用，超过本块两代理上限；不再新增代理。
+- [x] 串行聚焦回归 **127/127**（搜索 24/24、队列 18/18、主页 19/19、离线面板 66/66）；另单独复验离线撤销边界 **3/3**。额外捕获清理前的真实组件删除回调，清理后执行 missing／updated 两种陈旧操作，验证不写库、保留有效报告及撤销，随后实际撤销保留新版和原有效期。早期一次搜索 UI 测试因自定义 renderer 未正确分离移动节点而 OOM 中止，不计通过；修复 renderer 后串行全套搜索通过。原跨标签页搜索断言最初写入值与基线相同，已改为确有不同的新版本并恢复拒绝覆盖断言。
+- [x] 单 CPU、1.5 GB 堆的 fresh `npm run check` 退出 0：Node **2,721 项／2,714 通过／0 失败／0 取消／7 个明确 build-gated skip／0 todo**；Worker／Functions／Vue 类型、生产构建、`check-site-dist` 资源完整性（**191 个引用、106 个文件，缺失／孤儿 0**）及普通性能预算均通过。384 MB 堆轮的 Vue OOM（退出 134）保留记录，不计通过。构建保留既有 `INEFFECTIVE_DYNAMIC_IMPORT` 与 `PLUGIN_TIMINGS` 警告，未声称消除。
+- [x] 同一 fresh `site-dist` 串行补跑 7 个构建门控文件，合计 **24/24**、0 fail／skip／todo：Stage4 3/3、Stage5 6/6、Stage6 5/5、Stage10 BlogList 3/3、Stage10 article 4/4、Home Stage10 3/3；七个原先 skip 的测试名均已覆盖，Stage6 报告覆盖 13 条普通路由的隔离与冷包边界。BlogList 冷静态闭包 gzip JS／CSS **74,253／7,056 B**，JS 距 74,500 B 余 **247 B**；初始 **54,224／3,793 B**、Home **74,742／10,645 B**、文章 **69,147／6,396 B**，未放宽任何预算。
+- [ ] 创建单一署名提交并向 origin／alt 各推一次，核对两端 SHA；完成后更新外部 STATUS，工作树干净并停等评审。不合 main、不部署。
+- 源码实现相对当前 HEAD 净增约 **440 行**；四项功能只使用现有本机存储与分享边界。Ego／浏览器／真机／Axe 未验；不调整冷包预算／依赖／路由，不触碰保护路径、两条生产 TODO 或错误 `0005_auth_rate_limit.sql`；不操作生产／Worker／D1／Cloudflare。
+
+## B lane Block74 — 搜索方案分享、清单标签、主页合并与离线计划（2026-12-15，已双推并核对，停等评审）
 
 - [x] 已保存搜索方案可生成并复制当前来源的 `/blog` 分享链接，只投影筛选白名单，不带方案名称、搜索历史、本机收藏内容或额外 URL 参数；查询词对接收方可见，收藏开关使用接收方本机数据。复制失败可手动选择只读地址，筛选／方案变化清除旧链接与回执，异步复制不覆盖新状态。
 - [x] 阅读清单沿用 v1 与 30 篇上限，每篇可编辑／清除最多 5 个私人标签（每项最多 20 个 Unicode 码点、NFC 去重），按标签或未标记分组仍保留全局序号；仅全部视图可调整原顺序。标签与公开文章标签、阅读进度、收藏和导出勾选独立，重复导入保留本机标题及标签。
@@ -14,7 +27,7 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 合并后四轨聚焦 **293/293**；fresh 完整 `VITE_API_BASE=https://srv.tangwz.cn npm run check` 退出 **0**：Node **2,708 项／2,701 通过／0 失败／0 取消／7 个构建门控 skip／0 todo**，Worker／Functions／Vue 类型、生产构建、191 项资源／106 文件缺失孤儿 0、常规性能预算通过。同一构建七项逐名补验，全部 Stage4/5/6/10 与 Home 严格门控 **34/34、0 skip**。
 - [x] BlogList 冷静态闭包 gzip JS／CSS **74,264／7,056 B**，JS 距 74,500 B 上限余 **236 B**；初始 **54,225／3,793 B**、Home **74,751／10,645 B**、文章 **69,150／6,396 B**。无预算变更。相同 fresh 构建 manifest SHA-256 `543006324180e39103606a1466a72956de66e8403a47473f7aed8ff0789b49bd`、188 项构建产物指纹通过复核。
 - [x] 相对合并基线 16 条路径、源净增 **604 行**、192 项保护指纹不变、Pages 规则 **100/100**；实现／测试冻结哈希、两条受保护 TODO 原文及 `git diff --check`均通过。日志见 `output/home-redesign-20261216/`。构建保留既有 `INEFFECTIVE_DYNAMIC_IMPORT`、`PLUGIN_TIMINGS` 警告，未声称消除。
-- [ ] fresh 检查与文档完成后只创建一个署名提交；origin／alt 各推一次并用对应 SSH key 及 `UserKnownHostsFile=/home/hatch/workspace/agent-runs/github-known-hosts` 做认证 `ls-remote` 核实。提交和双推后更新外部 STATUS，检查干净工作树后停止等评审；未获全绿不得推送。
+- [x] fresh 检查与文档完成后创建一个署名提交；origin／alt 各推一次并用对应 SSH key 及 `UserKnownHostsFile=/home/hatch/workspace/agent-runs/github-known-hosts` 做认证 `ls-remote` 核实。提交和双推后更新外部 STATUS，干净工作树后停止等评审。
 - 不改预算、依赖、路由、受保护实现或两条生产 TODO；错误 `0005_auth_rate_limit.sql` 不动、不执行。不部署、不操作 Worker／D1／生产数据／Cloudflare。Ego／浏览器／真机／Axe、真实下载及跨设备文件交接未验。
 
 ## B lane Block73 — 搜索与本机交接深化（2026-12-15，本地验收通过，交付核验见外部 STATUS）

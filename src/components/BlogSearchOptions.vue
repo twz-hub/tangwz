@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   blogSearchPresetShareUrl, describeFilters, matchLabels, orderLabels, popularTitleWords, presetKey, presetLimit, readPresets, scopeLabels, searchKey, titleSampleLimit,
   type BlogFilters, type SearchClause, type SearchPreset, type SearchScope,
@@ -52,7 +52,51 @@ const editing = ref<SearchPreset>()
 const draftName = ref('')
 const replaceFilters = ref(false)
 const share = ref<{ name: string; link: string; message: string; copying: boolean }>()
+const defaultPreset = computed(() => presets.value.find(row => row.default))
+const deletion = shallowRef<{ name: string; isDefault: boolean; filters: string; confirm: () => void }>()
+const undoDeletion = shallowRef<{ before: SearchPreset[]; after: string }>()
 let lastRead: string | null = null
+let disposed = false
+onBeforeUnmount(() => { disposed = true; undoDeletion.value = undefined; deletion.value = undefined })
+
+function setDefault(preset: SearchPreset): void {
+  const next = presets.value.map(row => {
+    const { default: _default, ...rest } = row
+    return row.name === preset.name && !preset.default ? { ...rest, default: true as const } : rest
+  })
+  persist(next)
+}
+function previewDelete(preset: SearchPreset): void {
+  editing.value = undefined
+  clearShare()
+  const plan: { name: string; isDefault: boolean; filters: string; confirm: () => void } = {
+    name: preset.name, isDefault: !!preset.default, filters: describeFilters(preset), confirm: () => {
+    if (disposed || deletion.value !== plan || !presets.value.includes(preset)) return
+    const before = presets.value
+    if (persist(before.filter(row => row !== preset))) {
+      undoDeletion.value = { before, after: lastRead! }
+      message.value = `已删除「${preset.name}」${preset.default ? '并取消默认标记' : ''}；未改变当前筛选。`
+    }
+  } }
+  deletion.value = plan
+}
+function undoDelete(): void {
+  const pending = undoDeletion.value
+  if (disposed || !pending) return
+  // persist rechecks the exact stored revision; never overwrite another tab's changes.
+  try {
+    if (window.localStorage.getItem(presetKey) !== pending.after) {
+      undoDeletion.value = undefined
+      loadPresets()
+      message.value = '方案已在其他页面更改，撤销已取消；请重新核对。'
+      return
+    }
+  } catch {
+    message.value = '无法核对方案存储，本次撤销未写入。'
+    return
+  }
+  if (persist(pending.before)) message.value = '已恢复删除前的方案与默认标记；当前筛选不变。'
+}
 
 function clearShare(): void {
   share.value = undefined
@@ -76,6 +120,7 @@ async function copyShareLink(): Promise<void> {
 }
 
 function editPreset(preset: SearchPreset): void {
+  deletion.value = undefined
   editing.value = preset
   draftName.value = preset.name
   replaceFilters.value = false
@@ -84,12 +129,15 @@ function editPreset(preset: SearchPreset): void {
 function confirmEdit(): void {
   const original = editing.value
   if (!original || !draftName.value.trim() || !presets.value.includes(original)) return
-  const next = { ...(replaceFilters.value ? props.filters : original), name: draftName.value.trim() }
+  const next = { ...(replaceFilters.value ? props.filters : original), name: draftName.value.trim(),
+    ...(original.default ? { default: true as const } : {}) }
   if (persist(presets.value.map(row => row === original ? next : row))) editing.value = undefined
 }
 function loadPresets(): void {
   clearShare()
   editing.value = undefined
+  deletion.value = undefined
+  undoDeletion.value = undefined
   try {
     lastRead = window.localStorage.getItem(presetKey)
     presets.value = readPresets(lastRead, props.decode)
@@ -124,6 +172,7 @@ function onEnter(event: KeyboardEvent, action: () => void): void {
   action()
 }
 function persist(next: SearchPreset[]): boolean {
+  if (disposed) return false
   try {
     const raw = JSON.stringify(next)
     const rows = readPresets(raw, props.decode)
@@ -132,15 +181,19 @@ function persist(next: SearchPreset[]): boolean {
       return false
     }
     if (window.localStorage.getItem(presetKey) !== lastRead) {
+      undoDeletion.value = undefined
       loadPresets()
       message.value = '其他页面已更新方案，请核对后重试。'
       return false
     }
-    window.localStorage.setItem(presetKey, raw)
-    lastRead = raw
+    const canonical = JSON.stringify(rows)
+    window.localStorage.setItem(presetKey, canonical)
+    lastRead = canonical
     presets.value = rows
     clearShare()
     editing.value = undefined
+    deletion.value = undefined
+    undoDeletion.value = undefined
     message.value = '本机方案已更新。'
     return true
   } catch {
@@ -153,7 +206,9 @@ function save(): void {
   if (persist([...presets.value, { ...props.filters, name: name.value.trim() }])) name.value = ''
 }
 function applyPreset(preset: SearchPreset): void {
-  emit('apply', { ...preset, where: preset.where.map(row => ({ ...row })) }, true)
+  if (disposed) return
+  const { name: _, default: __, ...filters } = preset
+  emit('apply', { ...filters, where: preset.where.map(row => ({ ...row })) }, true)
   term.value = ''
   message.value = `已应用「${preset.name}」，仅筛选已加载摘要。`
 }
@@ -240,6 +295,21 @@ function applyPreset(preset: SearchPreset): void {
       </label>
       <button type="button" :disabled="!name.trim() || presets.length >= presetLimit" @click="save">保存当前筛选</button>
     </div>
+    <p>名称最多 32 字，同名（含全半角和大小写差异）不能重复。默认只是本机快捷入口，打开面板不自动应用，不覆盖地址栏或当前筛选；更换默认也不会发起搜索。</p>
+    <div v-if="defaultPreset" class="row" aria-label="默认搜索方案">
+      <span>默认方案：{{ defaultPreset.name }}</span>
+      <button type="button" @click="applyPreset(defaultPreset)">应用默认方案</button>
+      <button type="button" @click="setDefault(defaultPreset)">取消默认方案</button>
+    </div>
+    <section v-if="deletion" aria-label="删除方案预览" class="share-preset">
+      <p>即将删除「{{ deletion.name }}」{{ deletion.isDefault ? '，同时取消默认标记' : '' }}。只删除此本机方案，不清空历史、收藏或当前筛选。</p>
+      <p>{{ deletion.filters }}</p>
+      <div class="row">
+        <button type="button" v-bind="{ onClick: deletion.confirm }">确认删除方案</button>
+        <button type="button" @click="deletion = undefined">取消删除方案</button>
+      </div>
+    </section>
+    <button v-if="undoDeletion" type="button" @click="undoDelete">撤销删除方案</button>
     <ul v-if="presets.length" aria-label="已保存方案">
       <li v-for="preset in presets" :key="preset.name" class="preset">
         <div class="row">
@@ -247,7 +317,8 @@ function applyPreset(preset: SearchPreset): void {
           <button type="button" :aria-label="`编辑方案：${preset.name}`" @click="editPreset(preset)">编辑</button>
           <button type="button" :aria-label="`分享方案：${preset.name}`" :aria-expanded="share?.name === preset.name"
             @click="sharePreset(preset)">分享链接</button>
-          <button type="button" :aria-label="`删除方案：${preset.name}`" @click="persist(presets.filter(row => row.name !== preset.name))">删除</button>
+          <button type="button" :aria-label="`设为默认方案：${preset.name}`" :aria-pressed="!!preset.default" @click="setDefault(preset)">{{ preset.default ? '默认 · 取消' : '设为默认' }}</button>
+          <button type="button" :aria-label="`删除方案：${preset.name}`" @click="previewDelete(preset)">删除</button>
         </div>
         <div v-if="share && share.name === preset.name" class="share-preset">
           <p>接收方能看到链接中的关键词和筛选条件。链接不含方案名称、本机收藏数据或搜索历史。收藏结果取决于接收方的本机记录。</p>

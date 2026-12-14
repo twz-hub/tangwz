@@ -4,7 +4,8 @@ import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
   decodeQueue, encodeQueue, planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
-  queueTagLength, queueTagLimit, queueTags, type QueueItem, type QueueMergePolicy,
+  filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags,
+  type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
@@ -43,6 +44,49 @@ const groups = computed(() => {
 const visible = computed(() => groups.value.get(group.value) ?? progress.value)
 watch(groups, () => { if (!groups.value.has(group.value)) group.value = '' })
 
+const selectedTags = ref<string[]>([])
+const tagMatch = ref<QueueTagMatch>('any')
+const tagFilters = computed(() => {
+  const counts = new Map<string, number>()
+  for (const item of progress.value) {
+    const keys = item.tags?.length ? item.tags.map(queueTagFilterKey) : ['未标记']
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return [...counts].map(([key, count]) => ({ key, count }))
+})
+const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value))
+watch(tagFilters, filters => {
+  const present = new Set(filters.map(row => row.key))
+  selectedTags.value = selectedTags.value.filter(key => present.has(key))
+})
+const batchSelection = ref(new Set<string>())
+watch([group, selectedTags, tagMatch], () => clearBatch())
+watch(queue, () => clearBatch())
+const batchText = ref('')
+const batchAction = ref<'add' | 'remove'>('add')
+const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
+const effectiveBatchSelection = computed(() => new Set([...batchSelection.value].filter(slug => batchSelectedVisible.value.has(slug))))
+const batchPlan = computed(() => planQueueTagBatch(queue.value, effectiveBatchSelection.value, batchText.value, batchAction.value))
+function toggleTag(key: string, checked: boolean): void {
+  selectedTags.value = checked ? [...selectedTags.value, key] : selectedTags.value.filter(item => item !== key)
+}
+function toggleBatch(slug: string, checked: boolean): void {
+  const next = new Set(batchSelection.value)
+  if (checked) next.add(slug)
+  else next.delete(slug)
+  batchSelection.value = next
+}
+function selectFiltered(): void { batchSelection.value = new Set(filtered.value.map(item => item.slug)) }
+function clearBatch(): void { batchSelection.value = new Set() }
+function applyBatch(): void {
+  const plan = batchPlan.value
+  if (!plan.canApply || !effectiveBatchSelection.value.size) return
+  if (commit(plan.items, true)) {
+    clearBatch()
+    batchText.value = ''
+  }
+}
+
 const tagDraft = ref<{ slug: string; text: string; error: string }>()
 function editTags(item: QueueItem): void {
   tagDraft.value = { slug: item.slug, text: item.tags?.join('、') ?? '', error: '' }
@@ -57,6 +101,12 @@ function tagKey(event: KeyboardEvent): void {
   if (event.key === 'Escape') tagDraft.value = undefined
   if (event.key === 'Enter') { event.preventDefault(); saveTags.value() }
 }
+function updateBatchText(event: Event): void { batchText.value = (event.target as HTMLInputElement).value }
+function batchKey(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter') { event.preventDefault(); applyBatch() }
+}
+
 const saveTags = computed(() => {
   const draft = tagDraft.value
   return () => {
@@ -114,7 +164,7 @@ function cancelImport(): void {
   incomingSelection.value.clear()
   policy.value = 'append'
 }
-function commit(next: QueueItem[]): void {
+function commit(next: QueueItem[], batchTagSave = false): boolean {
   cancelImport()
   try {
     const result = queueStore.write(next)
@@ -123,9 +173,12 @@ function commit(next: QueueItem[]): void {
     queue.value = result.items
     status.value = result.conflict ? '其他页面已更改清单，已重新读取，请核对后重试。'
       : `${result.sessionOnly ? '仅本次会话' : '本机'}清单已更新，共 ${result.items.length} 篇。`
+    return !result.conflict
   } catch {
-    if (tagDraft.value) tagDraft.value.error = '清单过大或条目不符合要求，未保存。请精简标签后重试。'
+    if (batchTagSave) status.value = '清单过大或标签不符合要求，批量标记未保存。请精简标签后重试。'
+    else if (tagDraft.value) tagDraft.value.error = '清单过大或条目不符合要求，未保存。请精简标签后重试。'
     else status.value = '清单条目不符合要求，未保存。'
+    return false
   }
 }
 function append(rows: PostSummary[]): void {
@@ -297,18 +350,61 @@ onBeforeUnmount(() => {
           <option v-for="[label, rows] in groups" :key="label" :value="label">{{ label }}（{{ rows.length }} 篇）</option>
         </select>
       </label>
+      <fieldset v-if="tagFilters.length" class="tag-filters">
+        <legend>多标签筛选</legend>
+        <div class="actions">
+          <label v-for="filter in tagFilters" :key="filter.key" class="choice">
+            <input type="checkbox" :checked="selectedTags.includes(filter.key)" :aria-label="`筛选清单标签：${filter.key}`"
+              @change="toggleTag(filter.key, ($event.target as HTMLInputElement).checked)" />
+            {{ filter.key }}（{{ filter.count }}）
+          </label>
+        </div>
+        <div class="actions">
+          <button type="button" :aria-pressed="tagMatch === 'any'" @click="tagMatch = 'any'">任一标签</button>
+          <button type="button" :aria-pressed="tagMatch === 'all'" @click="tagMatch = 'all'">全部标签</button>
+          <button type="button" :disabled="!selectedTags.length" @click="selectedTags = []">重置多标签</button>
+        </div>
+        <p role="status">{{ selectedTags.length ? `已选 ${selectedTags.length} 个标签，${tagMatch === 'any' ? '命中任一项' : '必须全部符合'}` : '未启用多标签筛选' }} · 当前 {{ filtered.length }} / {{ visible.length }} 篇</p>
+      </fieldset>
       <p v-if="group" role="status">{{ group }} · {{ visible.length }} 篇，序号为清单原位。切回「全部」可调整顺序。导出范围单独选择。</p>
+      <fieldset v-if="queue.length" class="tag-batch">
+        <legend>批量打标（只作用于当前可见篇目）</legend>
+        <div class="actions">
+          <button type="button" @click="selectFiltered" :disabled="!filtered.length">选择筛选结果（{{ filtered.length }} 篇）</button>
+          <button type="button" @click="clearBatch" :disabled="!batchSelection.size">清空选择</button>
+          <span>当前选中 {{ effectiveBatchSelection.size }} / {{ queue.length }} 篇</span>
+        </div>
+        <label>批量标签（逗号或顿号分隔，最多 {{ queueTagLimit }} 个，每个 {{ queueTagLength }} 字）
+          <input type="text" maxlength="120" autocomplete="off" :value="batchText"
+            :aria-invalid="batchPlan.invalid || batchPlan.overLimitCount > 0 || batchPlan.tooLarge"
+            @input="updateBatchText" @keydown="batchKey" />
+        </label>
+        <div class="actions" role="group" aria-label="批量标签操作">
+          <button type="button" :aria-pressed="batchAction === 'add'" @click="batchAction = 'add'">添加标签</button>
+          <button type="button" :aria-pressed="batchAction === 'remove'" @click="batchAction = 'remove'">移除输入标签</button>
+        </div>
+        <p role="status" aria-atomic="true">
+          预览：{{ batchPlan.selectedCount }} 篇已选，{{ batchPlan.changedCount }} 篇将更改，{{ batchPlan.unchangedCount }} 篇无需更改。
+          <template v-if="batchPlan.invalid">请填写最多 {{ queueTagLimit }} 个非空合法标签；每个不超过 {{ queueTagLength }} 字。</template>
+          <template v-else-if="batchPlan.overLimitCount">{{ batchPlan.overLimitCount }} 篇会超过每篇 {{ queueTagLimit }} 个标签上限，请减少标签或缩小选择。</template>
+          <template v-else-if="batchPlan.tooLarge">合并后清单超出存储上限，请精简标签。</template>
+          <template v-else-if="!batchPlan.changed">没有可保存的变化。</template>
+        </p>
+        <button type="button" :disabled="!batchPlan.canApply" @click="applyBatch">保存批量标签</button>
+      </fieldset>
       <ol aria-label="阅读顺序">
-        <li v-for="(item, i) in visible" :key="item.slug" :value="item.position">
+        <li v-for="(item, i) in filtered" :key="item.slug" :value="item.position">
           <RouterLink :to="target(item.slug)">{{ item.title }}</RouterLink>
           <span>{{ item.record ? `上次约 ${Math.round(item.record.ratio * 100)}%` : '暂无位置' }}</span>
           <p>{{ item.tags?.map(tag => `#${tag}`).join(' · ') ?? '未标记' }}</p>
           <div class="actions">
-            <template v-if="!group">
+            <template v-if="!group && !selectedTags.length">
               <button type="button" :disabled="i === 0" :aria-label="`置顶：${item.title}`" @click="move(i, 0)">置顶</button>
               <button type="button" :disabled="i === 0" :aria-label="`上移：${item.title}`" @click="move(i, i - 1)">上移</button>
               <button type="button" :disabled="i === queue.length - 1" :aria-label="`下移：${item.title}`" @click="move(i, i + 1)">下移</button>
             </template>
+            <label class="choice batch-choice"><input type="checkbox" :checked="batchSelection.has(item.slug)"
+              :aria-label="`批量选择：${item.title}`" @change="toggleBatch(item.slug, ($event.target as HTMLInputElement).checked)" />批量选择</label>
             <button type="button" :aria-label="`编辑标签：${item.title}`" :aria-expanded="tagDraft?.slug === item.slug"
               @click="tagDraft?.slug === item.slug ? tagDraft = undefined : editTags(item)">编辑标签</button>
             <button type="button" :aria-label="`移除：${item.title}`" @click="commit(queue.filter(row => row.slug !== item.slug))">移除</button>
@@ -453,6 +549,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .reading-tools { display: grid; min-width: 0; padding: 0 14px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; background: rgb(10 20 42 / 65%); border-radius: 14px; color: var(--blog-ink-strong); }
 section { min-width: 0; padding-block: 14px; }
+fieldset { min-width: 0; margin-block: 12px; padding: 12px; border: 1px solid var(--blog-line); border-radius: 10px; }
+legend { padding-inline: 6px; font-weight: 600; }
+.tag-filters .choice, .batch-choice { display: inline-flex; align-items: center; min-height: 44px; gap: 8px; cursor: pointer; }
+.tag-filters input[type=checkbox], .batch-choice input[type=checkbox] { flex: none; width: 18px; min-height: 18px; padding: 0; }
+.tag-batch > label { display: block; margin-block: 8px; }
 section + section, li + li { border-top: 1px solid var(--blog-line); }
 h2 { font-size: 16px; }
 ol, ul { padding-inline-start: 22px; }

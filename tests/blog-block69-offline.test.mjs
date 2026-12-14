@@ -82,7 +82,7 @@ test('selected cleanup previews then commits one atomic write and preserves unse
   assert.deepEqual(s.calls, ['read'])
   s.calls.length = 0
   const result = applyBlogOfflineRemoval(s, origin, plan, now)
-  assert.deepEqual(s.calls, ['read', 'write'])
+  assert.deepEqual(s.calls, ['read', 'read', 'write'], 'confirmation rechecks the raw snapshot immediately before its single write')
   assert.equal(result.removedCount, 2)
   assert.equal(result.retainedCount, 0)
   assert.deepEqual(JSON.parse(raw(s)).entries, [kept])

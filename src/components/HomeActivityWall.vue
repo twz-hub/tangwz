@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import {
   activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
-  filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
+  filterHomeActivityWall, HOME_ACTIVITY_VIEW_LIMIT, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
   planActivityViewImport, readActivityViews, readSharedActivityView, serializeHomeActivityExport,
   type ActivityView, type ActivityViewImportAction, type SavedActivityView,
 } from '@/lib/home-activity-wall'
@@ -38,12 +38,11 @@ let lastRead: string | null = null
 const importOpen = ref(false)
 const importReading = ref(false)
 const incomingViews = ref<SavedActivityView[]>([])
-const importActions = ref<Record<string, ActivityViewImportAction>>({})
+const importActions = shallowRef<Record<string, ActivityViewImportAction>>({})
 const importNotice = ref('')
-const importRows = computed(() => incomingViews.value.map(view => ({
-  view, conflicts: activityViewConflicts(savedViews.value, view),
-})))
 const importPlan = computed(() => planActivityViewImport(savedViews.value, incomingViews.value, importActions.value))
+const canConfirmImport = computed(() => !importPlan.value.error && importPlan.value.added + importPlan.value.replaced > 0)
+const mergedDefault = computed(() => importPlan.value.views.find(view => view.isDefault))
 const viewExportHref = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(encodeActivityViews(activeProfileKey.value, savedViews.value))}`)
 let importGeneration = 0
 let importBaseline: string | null = null
@@ -98,7 +97,7 @@ function chooseViewAction(id: string, event: Event): void {
   if (value === 'skip' || value === 'copy' || value === 'replace') importActions.value = { ...importActions.value, [id]: value }
 }
 function confirmViewImport(): void {
-  if (!incomingViews.value.length || importPlan.value.error || !importPlan.value.added && !importPlan.value.replaced) return
+  if (!canConfirmImport.value) return
   if (importBaseline !== safeStorage.get(savedViewsKey.value) || importMemory !== JSON.stringify(savedViews.value)) {
     loadSavedViews()
     importNotice.value = '预览后其他页面已更新视图，合并已取消。请重新选择文件核对。'
@@ -172,7 +171,7 @@ async function copyShare(): Promise<void> {
 }
 function saveCurrentView(): void {
   const name = viewName.value.trim().slice(0, 32)
-  if (!name || savedViews.value.length >= 8) return
+  if (!name || savedViews.value.length >= HOME_ACTIVITY_VIEW_LIMIT) return
   const view: SavedActivityView = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     name, kind: kind.value, author: author.value, order: order.value,
@@ -376,8 +375,8 @@ function dateLabel(timestamp: number): string {
         <label :for="`${id}-view-name`">为当前组合命名
           <input :id="`${id}-view-name`" :value="viewName" maxlength="32" autocomplete="off" placeholder="例如：只看冬天的文章" @input="viewName = ($event.target as HTMLInputElement).value.slice(0, 32)">
         </label>
-        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= 8">保存当前筛选</button>
-        <span>{{ savedViews.length }} / 8 个本机视图</span>
+        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= HOME_ACTIVITY_VIEW_LIMIT">保存当前筛选</button>
+        <span>{{ savedViews.length }} / {{ HOME_ACTIVITY_VIEW_LIMIT }} 个本机视图</span>
       </form>
       <ul v-if="savedViews.length" class="activity-view-list" aria-label="已保存视图">
         <li v-for="view in savedViews" :key="view.id">
@@ -400,29 +399,44 @@ function dateLabel(timestamp: number): string {
         <a v-if="savedViews.length" class="activity-export" :href="viewExportHref" :download="`tangwz-${activeProfileKey}-views.json`">导出当前主页视图 JSON</a>
         <button type="button" :aria-expanded="importOpen" :aria-controls="importOpen ? `${id}-view-import` : undefined" @click="toggleViewImport">{{ importOpen ? '收起视图导入' : '导入与合并视图' }}</button>
         <section v-if="importOpen" :id="`${id}-view-import`" class="view-share" aria-label="主页视图导入预览">
-          <p class="activity-scope">文件明文包含视图名称与搜索词，仅在本机处理，不上传。只接受当前主页的导出文件，不含活动内容或照片；最多合计 8 个。默认视图不自动导入，替换会保留目标原有的默认标记。</p>
+          <p class="activity-scope">仅在本机读取当前主页的 v1 视图文件。文件含明文名称与搜索词，不上传。名称比较忽略大小写、全半角和多余空格。文件的默认标记不会导入，替换会保留本机目标的 ID 和默认状态。</p>
           <label>选择当前主页视图文件<input type="file" accept=".json,application/json" :disabled="importReading" @change="chooseViewFile" /></label>
           <p v-if="importReading" role="status">正在读取文件，尚未更改视图…</p>
           <template v-if="incomingViews.length">
+            <p class="activity-scope">按文件顺序预览。只有另存占用新名额。确认合并只保存视图，当前筛选保持不变，也不会读取动态。</p>
             <ul class="view-import-list" aria-label="待合并的视图">
-              <li v-for="{ view, conflicts } in importRows" :key="view.id">
-                <strong>{{ view.name }}</strong>
-                <p class="activity-scope">{{ describeView(view) }}{{ view.isDefault ? ' · 文件内默认（不会自动设为默认）' : '' }}</p>
-                <p v-if="conflicts.length > 1" class="activity-scope">标识或名称与多个本机视图冲突，只能跳过或另存。</p>
-                <p v-else class="activity-scope">{{ conflicts.length ? '与本机视图的标识或名称冲突' : '本机没有同名或同标识视图' }}</p>
-                <p v-for="target in conflicts" :key="target.id" class="activity-scope">本机目标「{{ target.name }}」：{{ describeView(target) }}{{ target.isDefault ? ' · 默认' : '' }}</p>
+              <li v-for="({ view, action, conflicts, result }, index) in importPlan.rows" :key="view.id">
+                <div :id="`${id}-view-match-${index}`">
+                  <strong>文件第 {{ index + 1 }} 项「{{ view.name }}」</strong>
+                  <p class="activity-scope">{{ describeView(view) }}{{ view.isDefault ? ' · 文件内默认（忽略此标记）' : '' }}</p>
+                  <p v-if="conflicts.length > 1" class="activity-scope">与多个本机视图冲突，只能跳过或另存。</p>
+                  <p v-else-if="!conflicts.length" class="activity-scope">本机没有同名或同 ID 视图。</p>
+                  <p v-for="{ target, byId, byName } in conflicts" :key="target.id" class="activity-scope"><strong>{{ byId ? (byName ? 'ID 和名称均相同' : '仅 ID 相同') : '仅名称相同' }}</strong> · 本机目标「{{ target.name }}」{{ target.isDefault ? '（本机默认）' : '' }} · {{ describeView(target) }}</p>
+                </div>
                 <label>处理「{{ view.name }}」
-                  <select :value="importActions[view.id]" :aria-label="`合并方式：${view.name}`" @change="chooseViewAction(view.id, $event)">
-                    <option value="skip">跳过，保留本机</option>
-                    <option value="copy">另存，冲突时自动加导入后缀</option>
-                    <option v-if="activityViewConflicts(savedViews, view).length === 1" value="replace">替换冲突目标的名称与条件</option>
+                  <select :value="action" :aria-label="`合并方式：${view.name}`" :aria-describedby="`${id}-view-match-${index} ${id}-view-result-${index}`" @change="chooseViewAction(view.id, $event)">
+                    <option value="skip">跳过此项</option>
+                    <option value="copy">另存，重名时自动加后缀</option>
+                    <option v-if="conflicts.length === 1" value="replace">替换冲突目标的名称与条件</option>
                   </select>
                 </label>
+                <p :id="`${id}-view-result-${index}`" class="activity-state">
+                  <template v-if="action === 'skip'">将跳过此项。</template>
+                  <template v-else-if="result">
+                    <strong>{{ action === 'copy' ? '另存为' : `替换「${conflicts[0]?.target.name}」为` }}「{{ result.name }}」</strong>{{ result.isDefault ? '（保留本机默认）' : '（非默认）' }} · {{ describeView(result) }}
+                    <template v-if="action === 'copy' && result.id !== view.id"> · 原 ID 已占用，将分配新 ID</template>
+                  </template>
+                  <template v-else>当前组合无法合并，请查看下方提示。</template>
+                </p>
               </li>
             </ul>
-            <p class="activity-state">预计另存 {{ importPlan.added }} 个、替换 {{ importPlan.replaced }} 个、跳过 {{ importPlan.skipped }} 个；合并后 {{ importPlan.views.length }} / 8 个。</p>
-            <p v-if="importPlan.error" role="status">{{ importPlan.error }}</p>
-            <button type="button" :disabled="!!importPlan.error || !importPlan.added && !importPlan.replaced" @click="confirmViewImport">确认合并视图</button>
+            <div :id="`${id}-view-summary`" class="activity-state" role="status" aria-atomic="true">
+              <p>预计另存 {{ importPlan.added }} 个、替换 {{ importPlan.replaced }} 个、跳过 {{ importPlan.skipped }} 个。当前 {{ savedViews.length }} 个，按此选择需 {{ savedViews.length + importPlan.added }} / {{ HOME_ACTIVITY_VIEW_LIMIT }} 个名额，{{ importPlan.remaining < 0 ? `超出 ${-importPlan.remaining} 个` : `还可另存 ${importPlan.remaining} 个` }}。</p>
+              <p v-if="importPlan.error">无法合并。{{ importPlan.error }}</p>
+              <p v-else-if="!canConfirmImport">全部跳过，没有需要写入的视图。</p>
+              <p v-else>{{ mergedDefault ? `合并后本机默认视图为「${mergedDefault.name}」。` : '合并后仍未设置本机默认视图。' }}</p>
+            </div>
+            <button type="button" :disabled="!canConfirmImport" :aria-describedby="`${id}-view-summary`" @click="confirmViewImport">确认合并视图</button>
           </template>
           <button v-if="importReading || incomingViews.length" type="button" @click="cancelViewImport">取消本次导入</button>
           <p v-if="importNotice" class="activity-state" role="status">{{ importNotice }}</p>
@@ -509,6 +523,8 @@ select { width: 100%; color-scheme: dark; }
 .activity-view-transfer { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
 .view-import-list { display: grid; gap: var(--home-space-3); margin: 0; padding-inline-start: var(--home-space-5); }
 .view-import-list li { min-width: 0; border-bottom: 1px solid var(--home-ink-line); padding-bottom: var(--home-space-3); }
+.view-import-list :is(strong,p) { white-space: pre-wrap; }
+.view-import-list strong { color: var(--home-ink-strong); }
 .activity-view-list li { flex-wrap: wrap; min-width: 0; }
 .view-share { display: grid; flex: 1 1 100%; gap: var(--home-space-2); min-width: min(100%, 420px); padding: var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; }
 .view-share label { display: grid; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }

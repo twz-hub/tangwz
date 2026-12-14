@@ -204,15 +204,28 @@ function testRenderer() {
   })
   const renderer = vue.createRenderer({
     createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
-    setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
+    setText(node, text) { node.text = text }, setElementText(node, text) {
+      for (const child of node.children) child.parent = null
+      node.text = text; node.children = []
+    },
     parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
     patchProp(node, key, _old, value) { node.props[key] = value },
     insert(node, parent, anchor = null) {
-      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+      if (node.parent) {
+        const oldIndex = node.parent.children.indexOf(node)
+        if (oldIndex >= 0) node.parent.children.splice(oldIndex, 1)
+      }
+      node.parent = null
       const index = anchor ? parent.children.indexOf(anchor) : -1
       parent.children.splice(index < 0 ? parent.children.length : index, 0, node); node.parent = parent
     },
-    remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null },
+    remove(node) {
+      if (node.parent) {
+        const index = node.parent.children.indexOf(node)
+        if (index >= 0) node.parent.children.splice(index, 1)
+      }
+      node.parent = null
+    },
   })
   return { renderer, make }
 }
@@ -381,6 +394,16 @@ test('Block74 preset share URLs include allowlisted filters only and reject unsa
   assert.equal(extra.href.includes('private'), false)
 })
 
+test('saved search presets enforce one valid default and keep malformed duplicate defaults out', () => {
+  const filters = { q: '', tag: '', collection: '', saved: false, match: 'phrase', in: 'all', sort: 'loaded', where: [] }
+  const decode = raw => { try { const value = JSON.parse(raw); return Array.isArray(value) && value.length <= 8 ? value : [] } catch { return [] } }
+  const valid = name => ({ ...filters, name })
+  assert.deepEqual(searchFilters.readPresets(JSON.stringify([valid('one'), { ...valid('two'), default: true }]), decode)
+    .map(row => [row.name, row.default]), [['one', undefined], ['two', true]])
+  assert.deepEqual(searchFilters.readPresets(JSON.stringify([{ ...valid('one'), default: true }, { ...valid('two'), default: true }]), decode), [])
+  assert.deepEqual(searchFilters.readPresets(JSON.stringify([{ ...valid('one'), default: 'yes' }]), decode), [])
+})
+
 test('lazy search options add bounded clauses and persist a saved compound preset', async t => {
   const originalWindow = globalThis.window
   const values = new Map()
@@ -394,6 +417,7 @@ test('lazy search options add bounded clauses and persist a saved compound prese
   globalThis.window = { location: { origin: 'https://example.test' }, localStorage: {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
   } }
   try {
     const source = readFileSync(new URL('../src/components/BlogSearchOptions.vue', import.meta.url), 'utf8')
@@ -545,15 +569,57 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         assert.equal(stored().in, 'title')
         assert.equal(stored().name, 'Renamed')
       })
-      await t.test('Block73 a competing storage revision invalidates the preset editor without a write', async () => {
+      await t.test('Block75 default is explicit, non-applying, unique and survives rename', async () => {
+        const before = applied.length
+        await click(labelled('设为默认方案：Renamed'))
+        assert.equal(stored().default, true)
+        assert.equal(applied.length, before, 'default selection does not apply filters')
+        assert.match(textOf(root), /默认方案：Renamed/)
         await click(labelled('编辑方案：Renamed'))
-        const other = JSON.stringify([{ ...stored(), name: 'Other tab' }])
+        const editor = () => walk(labelled('已保存方案')).filter(n => n.type === 'input' && !Object.hasOwn(n.props, 'readonly'))
+        editor()[0].props.onInput({ target: { value: 'Default view' } })
+        await click(button('确认更新方案'))
+        assert.equal(stored().name, 'Default view')
+        assert.equal(stored().default, true)
+        assert.ok(button('应用默认方案'), 'renaming keeps an explicit default action available')
+        assert.equal(applied.length, before, 'renaming never applies automatically')
+        await click(button('应用默认方案'))
+        assert.equal(applied.length, before + 1)
+        assert.equal(applied.at(-1).next.q, 'Winter')
+        assert.equal(applied.at(-1).next.default, undefined)
+      })
+      await t.test('Block75 deletion previews exact local data and explicit undo restores default without applying', async () => {
+        const beforeApplied = applied.length
+        await click(labelled('删除方案：Default view'))
+        assert.match(textOf(root), /即将删除「Default view」，同时取消默认标记/)
+        assert.equal(stored().name, 'Default view', 'preview performs no write')
+        await click(button('确认删除方案'))
+        assert.deepEqual(JSON.parse(values.get(searchFilters.presetKey)), [])
+        assert.equal(applied.length, beforeApplied)
+        await click(button('撤销删除方案'))
+        assert.equal(stored().name, 'Default view')
+        assert.equal(stored().default, true)
+        assert.equal(applied.length, beforeApplied)
+      })
+      await t.test('Block75 stale deletion preview is invalidated by storage conflict', async () => {
+        await click(labelled('删除方案：Default view'))
+        const other = JSON.stringify([{ ...stored(), name: 'Other tab', default: true }])
+        values.set(searchFilters.presetKey, other)
+        await click(button('确认删除方案'))
+        assert.equal(values.get(searchFilters.presetKey), other)
+        assert.ok(button('Other tab'))
+        assert.equal(button('确认删除方案'), undefined)
+      })
+      await t.test('Block73 a competing storage revision invalidates the preset editor without a write', async () => {
+        await click(labelled('编辑方案：Other tab'))
+        const other = JSON.stringify([{ ...stored(), name: 'Newer tab', q: 'a newer search' }])
+        assert.notEqual(values.get(searchFilters.presetKey), other, 'the competing revision must differ from the editor baseline')
         values.set(searchFilters.presetKey, other)
         await click(button('确认更新方案'))
         assert.equal(values.get(searchFilters.presetKey), other)
-        assert.ok(button('Other tab'))
+        assert.ok(button('Newer tab'))
         assert.equal(button('确认更新方案'), undefined)
-        assert.match(textOf(root), /其他页面已更新方案/)
+        assert.match(textOf(root), /其他页面已更新方案，请核对后重试/)
       })
     } finally { app.unmount() }
   } finally {

@@ -33,6 +33,7 @@ export interface HomeActivityWallFilter {
 
 export const HOME_ACTIVITY_POST_LIMIT = 3
 export const HOME_ACTIVITY_MOMENT_LIMIT = 2
+export const HOME_ACTIVITY_VIEW_LIMIT = 8
 
 /** Export only the already-filtered public preview fields; never include source payloads. */
 export function serializeHomeActivityExport(items: readonly HomeActivityItem[]): string {
@@ -190,7 +191,7 @@ export function readActivityViews(raw: string | null): SavedActivityView[] {
   try { list = JSON.parse(raw) } catch { return [] }
   if (!Array.isArray(list)) return []
   const views: SavedActivityView[] = []
-  for (const item of list.slice(0, 8)) {
+  for (const item of list.slice(0, HOME_ACTIVITY_VIEW_LIMIT)) {
     if (!item || typeof item.id !== 'string' || !item.id || item.id.length > 80
       || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 32
       || [item.id, item.name].some(value => /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value))
@@ -210,7 +211,7 @@ export type ActivityViewImportAction = 'skip' | 'copy' | 'replace'
 /** Separate from result exports and share links: only eight named local controls. */
 export function encodeActivityViews(profile: 'tangwz' | 'lixq', views: readonly SavedActivityView[]): string {
   const rows = readActivityViews(JSON.stringify(views))
-  if (views.length > 8 || rows.length !== views.length) throw new Error('invalid views')
+  if (views.length > HOME_ACTIVITY_VIEW_LIMIT || rows.length !== views.length) throw new Error('invalid views')
   return JSON.stringify({ format: activityViewsFormat, version: 1, profile, views: rows }, null, 2)
 }
 
@@ -218,62 +219,93 @@ export function decodeActivityViews(raw: string, profile: 'tangwz' | 'lixq'): Sa
   if (raw.length > 16_000 || /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u.test(raw)) throw new Error('file too large')
   const data = JSON.parse(raw)
   if (!data || data.format !== activityViewsFormat || data.version !== 1 || data.profile !== profile
-    || !Array.isArray(data.views) || data.views.length > 8) throw new Error('invalid view file')
+    || !Array.isArray(data.views) || data.views.length > HOME_ACTIVITY_VIEW_LIMIT) throw new Error('invalid view file')
   const views = readActivityViews(JSON.stringify(data.views))
   if (views.length !== data.views.length
     || data.views.filter((row: SavedActivityView) => row?.isDefault === true).length > 1) throw new Error('invalid views')
   return views
 }
 
-/** ID or normalized name collisions must be resolved explicitly, not by last-write wins. */
+function activityViewMatches(current: readonly SavedActivityView[], incoming: SavedActivityView) {
+  const name = searchText(incoming.name)
+  return current.map(target => ({ target, byId: target.id === incoming.id, byName: searchText(target.name) === name }))
+    .filter(match => match.byId || match.byName)
+}
+
 export function activityViewConflicts(current: readonly SavedActivityView[], incoming: SavedActivityView): SavedActivityView[] {
-  return current.filter(view => view.id === incoming.id || searchText(view.name) === searchText(incoming.name))
+  return activityViewMatches(current, incoming).map(match => match.target)
+}
+
+interface ActivityViewImportRow {
+  view: SavedActivityView
+  action: ActivityViewImportAction
+  conflicts: ReturnType<typeof activityViewMatches>
+  result?: SavedActivityView
 }
 
 export function planActivityViewImport(
   current: readonly SavedActivityView[], incoming: readonly SavedActivityView[],
   actions: Readonly<Record<string, ActivityViewImportAction>>,
-): { views: SavedActivityView[]; added: number; replaced: number; skipped: number; error: string } {
-  let views = readActivityViews(JSON.stringify(current))
-  const result = { views, added: 0, replaced: 0, skipped: 0, error: '' }
-  if (views.length !== current.length || incoming.length > 8
-    || readActivityViews(JSON.stringify(incoming)).length !== incoming.length) {
-    return { ...result, error: '视图数据无效，请重新预览。' }
+) {
+  const original = readActivityViews(JSON.stringify(current))
+  const sources = readActivityViews(JSON.stringify(incoming))
+  // Count all choices, even if an early row prevents the combination from being saved.
+  const rows: ActivityViewImportRow[] = sources.map(view => ({
+    view, action: Object.hasOwn(actions, view.id) ? actions[view.id] : 'skip',
+    conflicts: activityViewMatches(original, view),
+  }))
+  const added = rows.filter(row => row.action === 'copy').length
+  const plan = {
+    rows, views: original, added, replaced: rows.filter(row => row.action === 'replace').length,
+    skipped: rows.filter(row => row.action === 'skip').length,
+    remaining: HOME_ACTIVITY_VIEW_LIMIT - original.length - added, error: '',
   }
-  const original = [...views]
+  if (original.length !== current.length || sources.length !== incoming.length) {
+    return { ...plan, error: '视图数据无效，请重新预览。' }
+  }
+
+  // Match only the original snapshot. Allocate copy names in file order against the working set.
+  const views = [...original]
   const replacedTargets = new Set<string>()
-  for (const source of incoming) {
-    const action = actions[source.id] ?? 'skip'
-    if (action === 'skip') { result.skipped++; continue }
-    const controls = activityView(source)
-    if (!controls) return { ...result, error: '筛选条件无效。' }
+  const errors: string[] = []
+  for (const row of rows) {
+    const { view, action, conflicts } = row
+    if (action === 'skip') continue
+    const next = { ...view }
+    delete next.isDefault
     if (action === 'replace') {
-      // Resolve against the local snapshot shown in the preview, never an earlier import row.
-      const conflicts = activityViewConflicts(original, source)
-      if (conflicts.length !== 1) return { ...result, error: '替换目标不唯一或已不存在，请另存或跳过。' }
-      const target = conflicts[0]!
-      if (replacedTargets.has(target.id)) return { ...result, error: '多条导入项指向同一本机视图，请只保留一条替换，其余另存或跳过。' }
-      if (views.some(view => view.id !== target.id && searchText(view.name) === searchText(source.name))) {
-        return { ...result, error: '替换后的名称与本次另存项冲突，请另存或跳过。' }
+      if (conflicts.length !== 1) {
+        errors.push(`「${view.name}」没有唯一的本机替换目标，请另存或跳过。`)
+        continue
+      }
+      const { target } = conflicts[0]!
+      next.id = target.id
+      if (target.isDefault) next.isDefault = true
+      row.result = next // Show the proposed output even if another row makes the combination invalid.
+      if (replacedTargets.has(target.id)) {
+        errors.push(`多项同时替换本机视图「${target.name}」，请只保留一项替换，其余另存或跳过。`)
+        continue
+      }
+      if (views.some(item => item.id !== target.id && searchText(item.name) === searchText(view.name))) {
+        errors.push(`替换后的名称「${view.name}」与其他合并项冲突，请另存或跳过。`)
+        continue
       }
       replacedTargets.add(target.id)
-      views = views.map(view => view.id === target.id
-        ? { ...controls, id: target.id, name: source.name, ...(target.isDefault ? { isDefault: true as const } : {}) } : view)
-      result.replaced++
+      views[original.indexOf(target)] = next
     } else if (action === 'copy') {
-      let id = source.id
-      let name = source.name
-      for (let suffix = 1; views.some(view => view.id === id); suffix++) id = `${source.id.slice(0, 65).replace(/[\ud800-\udbff]$/u, '')}-import-${suffix}`
-      for (let suffix = 1; views.some(view => searchText(view.name) === searchText(name)); suffix++) {
-        const ending = `（导入 ${suffix}）`
-        name = source.name.slice(0, 32 - ending.length).replace(/[\ud800-\udbff]$/u, '') + ending
+      for (let suffix = 1; views.some(item => item.id === next.id); suffix++) {
+        next.id = `${view.id.slice(0, 65).replace(/[\ud800-\udbff]$/u, '')}-import-${suffix}`
       }
-      // A file's default is descriptive only. Existing defaults stay exactly as they were.
-      views.push({ ...controls, id, name })
-      result.added++
-    } else return { ...result, error: '请选择有效的合并方式。' }
+      for (let suffix = 1; views.some(item => searchText(item.name) === searchText(next.name)); suffix++) {
+        const ending = `（导入 ${suffix}）`
+        next.name = view.name.slice(0, 32 - ending.length).replace(/[\ud800-\udbff]$/u, '') + ending
+      }
+      row.result = next
+      views.push(next)
+    } else errors.push('请选择有效的合并方式。')
   }
-  return { ...result, views, error: views.length > 8 ? '合并后超过 8 个视图，请减少另存项；不会自动删除已有视图。' : '' }
+  if (plan.remaining < 0) errors.push('合并后超过 8 个视图，请减少另存项；不会自动删除已有视图。')
+  return { ...plan, views, error: errors[0] ?? '' }
 }
 
 const activityViewPrefix = '#wall-v1='
