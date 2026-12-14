@@ -81,6 +81,79 @@ function insertSticker(token: string): void {
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
 const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
+const SEARCH_HISTORY_KEY = 'tangwz:guestbook-search-history'
+const MAX_SEARCH_HISTORY = 6
+
+function loadSearchHistory(): string[] {
+  try {
+    const raw = safeStorage.get(SEARCH_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, MAX_SEARCH_HISTORY)
+      : []
+  } catch {
+    return []
+  }
+}
+
+const searchHistory = ref<string[]>(loadSearchHistory())
+const activeMatchIndex = ref(0)
+
+function saveSearchHistory(items: string[]): void {
+  safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY)))
+}
+
+function recordSearchHistory(term: string): void {
+  const clean = term.trim()
+  if (!clean) return
+  const next = [clean, ...searchHistory.value.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, MAX_SEARCH_HISTORY)
+  searchHistory.value = next
+  saveSearchHistory(next)
+}
+
+function removeSearchHistoryItem(term: string): void {
+  const next = searchHistory.value.filter((x) => x !== term)
+  searchHistory.value = next
+  saveSearchHistory(next)
+}
+
+function clearSearchHistory(): void {
+  searchHistory.value = []
+  saveSearchHistory([])
+}
+
+function splitSearchHighlight(text: string, query: string): Array<{ text: string; hit: boolean }> {
+  const q = query.trim()
+  if (!q || !text) return [{ text, hit: false }]
+  const lowerText = text.toLowerCase()
+  const lowerQ = q.toLowerCase()
+  const parts: Array<{ text: string; hit: boolean }> = []
+  let cursor = 0
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerQ, cursor)
+    if (idx === -1) {
+      parts.push({ text: text.slice(cursor), hit: false })
+      break
+    }
+    if (idx > cursor) parts.push({ text: text.slice(cursor, idx), hit: false })
+    parts.push({ text: text.slice(idx, idx + q.length), hit: true })
+    cursor = idx + q.length
+  }
+  return parts
+}
+
+function jumpToNextMatch(): void {
+  if (!filteredMessages.value.length) return
+  const idx = activeMatchIndex.value % filteredMessages.value.length
+  const target = filteredMessages.value[idx]
+  activeMatchIndex.value = (idx + 1) % filteredMessages.value.length
+  if (!target || typeof document === 'undefined') return
+  const el = document.querySelector(`[data-message-id="${target.id}"]`)
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
 
 function loadExpandedThreadIds(): number[] {
   try {
@@ -693,11 +766,38 @@ function timeAgo(ts: number): string {
             aria-label="搜索留言"
             placeholder="搜索留言、昵称或回复…"
             title="支持按留言正文、昵称与回复内容实时搜索"
+            @keydown.enter="recordSearchHistory(filterQuery)"
+            @blur="recordSearchHistory(filterQuery)"
           />
           <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
             {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} / ${messages.length} 条` : '无匹配留言' }}
           </span>
+          <button
+            v-if="filterQuery.trim() && filteredMessages.length > 0"
+            class="sort-btn search-jump-btn"
+            type="button"
+            @click="jumpToNextMatch"
+          >
+            下一条匹配
+          </button>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
+        </div>
+        <div v-if="!loading && messages.length > 0 && searchHistory.length > 0" class="wall-search-history" aria-label="最近搜索">
+          <span class="search-history-label">最近搜索：</span>
+          <span v-for="item in searchHistory" :key="item" class="search-history-chip">
+            <button type="button" class="search-history-btn" @click="filterQuery = item; activeMatchIndex = 0">
+              {{ item }}
+            </button>
+            <button
+              type="button"
+              class="search-history-remove"
+              :aria-label="`删除搜索记录 ${item}`"
+              @click="removeSearchHistoryItem(item)"
+            >
+              ×
+            </button>
+          </span>
+          <button type="button" class="clear-btn search-history-clear" @click="clearSearchHistory">清空历史</button>
         </div>
         <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
           <div v-for="n in 3" :key="n" class="sk-card">
@@ -741,6 +841,7 @@ function timeAgo(ts: number): string {
             <li
               v-for="(message, i) in pinnedMessages"
               :key="`pinned-${message.id}`"
+              :data-message-id="message.id"
               v-reveal
               class="message spotlight is-pinned"
               :class="{ 'is-fresh': message.id === freshId }"
@@ -751,7 +852,12 @@ function timeAgo(ts: number): string {
                   <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
                     {{ avatarInitial(message.nickname) }}
                   </span>
-                  <span class="message-name">{{ message.nickname }}</span>
+                  <span class="message-name">
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(message.nickname, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </span>
                   <span class="pin-badge">置顶</span>
                 </div>
                 <div class="message-meta">
@@ -781,7 +887,12 @@ function timeAgo(ts: number): string {
                     <span aria-hidden="true">{{ part.sticker.icon }}</span>
                     <span>{{ part.sticker.key }}</span>
                   </span>
-                  <template v-else>{{ part.value }}</template>
+                  <template v-else>
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(part.value, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </template>
                 </template>
               </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
@@ -819,6 +930,7 @@ function timeAgo(ts: number): string {
           <li
             v-for="(message, i) in unpinnedMessages"
             :key="message.id"
+            :data-message-id="message.id"
             v-reveal
             class="message spotlight"
             :class="{ 'is-fresh': message.id === freshId }"
@@ -829,7 +941,12 @@ function timeAgo(ts: number): string {
                 <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
                   {{ avatarInitial(message.nickname) }}
                 </span>
-                <span class="message-name">{{ message.nickname }}</span>
+                <span class="message-name">
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(message.nickname, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </span>
               </div>
               <div class="message-meta">
                 <span class="message-time">{{ timeAgo(message.created_at) }}</span>
@@ -858,7 +975,12 @@ function timeAgo(ts: number): string {
                   <span aria-hidden="true">{{ part.sticker.icon }}</span>
                   <span>{{ part.sticker.key }}</span>
                 </span>
-                <template v-else>{{ part.value }}</template>
+                <template v-else>
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(part.value, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </template>
               </template>
             </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
@@ -929,12 +1051,12 @@ function timeAgo(ts: number): string {
 .field::placeholder{color:rgba(255,255,255,.54)}
 .field:focus-visible{outline:2px solid var(--accent);border-color:var(--accent)}
 textarea.field{resize:vertical;line-height:1.7}
-.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:10px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
+.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:8px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
 .count,.reaction-count,.wall-count,.message-time{font-size:12px;color:rgba(255,255,255,.68);font-variant-numeric:tabular-nums}
 .count.is-warn{color:var(--accent-pink);font-weight:600}
 .btn{padding:9px 20px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:linear-gradient(145deg,#818cf8,#6366f1 55%,#d946ef);color:#fff;font-weight:600;cursor:pointer}
 .btn:disabled{opacity:.55;cursor:wait}
-.icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
+.icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
 .spinning{animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .wall-search,.avatar-wall-grid{display:flex;flex-wrap:wrap;gap:8px}
@@ -961,15 +1083,22 @@ textarea.field{resize:vertical;line-height:1.7}
 .message.is-pinned{border-color:rgba(244,114,182,.28)}
 .message-reactions{margin-top:10px;gap:6px}
 .reaction-btn.is-reacted,.wall-tab.is-active,.sort-btn.active{border-color:rgba(129,140,248,.55);background:rgba(99,102,241,.28);color:#fff}
-.avatar-wall-item{position:relative;padding:3px;border-radius:15px;border:1px solid transparent;background:none;cursor:pointer}
+.avatar-wall-item{position:relative;padding:3px;border-radius:12px;border:1px solid transparent;background:none;cursor:pointer}
 .avatar-wall-item.is-active{border-color:rgba(244,114,182,.7)}
 .wall-squircle{width:40px;height:40px;border-radius:12px;font-size:16px}
-.wall-count{position:absolute;top:-3px;right:-3px;padding:0 5px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid rgba(255,255,255,.24);font-size:10.5px}
+.wall-count{position:absolute;top:-3px;right:-3px;padding:0 5px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid rgba(255,255,255,.24);font-size:11px}
 .wall-tooltip{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border-radius:8px;background:rgba(15,23,42,.92);font-size:11px;white-space:nowrap;display:grid;pointer-events:none;opacity:0;z-index:10}
 .avatar-wall-item:hover .wall-tooltip,.avatar-wall-item:focus-visible .wall-tooltip{opacity:1}
 .wall-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.05)}
 .wall-tab{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
-.reply-banner{padding:6px 10px;border-radius:10px;background:rgba(99,102,241,.14);font-size:12px}
+.reply-banner{padding:6px 10px;border-radius:8px;background:rgba(99,102,241,.14);font-size:12px}
 .reply-banner-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:560px){.composer,.avatar-wall,.wall{padding-inline:16px}.form-row{gap:8px}}
+.wall-search-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.search-history-label{font-size:.8rem;color:var(--text-muted,rgba(255,255,255,.65))}
+.search-history-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)}
+.search-history-btn,.search-history-remove{background:none;border:0;color:inherit;cursor:pointer;font-size:.82rem;padding:2px 4px}
+.search-history-remove{opacity:.7}
+.search-history-remove:hover{opacity:1}
+mark.search-hit{background:rgba(251,191,36,.32);color:inherit;padding:0 2px;border-radius:4px}
 </style>

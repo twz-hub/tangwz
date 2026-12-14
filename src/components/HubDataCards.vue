@@ -716,7 +716,7 @@ async function copyPulseJson() {
 }
 
 .metric-threshold-tag {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 6px;
   border-radius: 999px;
   letter-spacing: 0.02em;
@@ -951,7 +951,7 @@ async function copyPulseJson() {
   justify-content: center;
   gap: 10px;
   padding: 14px 12px;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px dashed rgba(255, 255, 255, 0.14);
   color: var(--text-muted);
   font-size: 0.76rem;

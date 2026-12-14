@@ -2,12 +2,14 @@
 import { lixqName, tangwzName } from '@/config/site-names'
 
 const entrances = [
-  { name: '主页', url: '/' },
+  { name: 'Home 主页', url: '/' },
+  { name: 'Blog 博客', url: '/blog' },
+  { name: 'Hub 关于', url: '/about' },
+  { name: 'Guestbook 留言板', url: '/guestbook' },
   { name: `${tangwzName} 的主页`, url: '/tangwz' },
   { name: `${lixqName} 的主页`, url: '/lixq' },
   { name: '情侣空间', url: '/love' },
   { name: '我们的小窝', url: '/nest' },
-  { name: 'Blog', url: '/blog' },
 ]
 
 function goBack(): void {
@@ -15,11 +17,15 @@ function goBack(): void {
   if (window.history.length > 1) window.history.back()
   else window.location.assign('/')
 }
+
+function goHome(): void {
+  window.location.assign('/')
+}
 </script>
 
 <template>
   <div class="notfound-page">
-    <main class="card glass enter">
+    <main class="card glass liquid-glass enter">
       <div class="code-wrap enter-blur" style="--d: 0.1s">
         <svg class="orbit" viewBox="0 0 240 120" fill="none" aria-hidden="true">
           <ellipse cx="120" cy="60" rx="108" ry="34" transform="rotate(-11 120 60)" stroke="rgba(165,180,252,0.28)" stroke-width="1.2" stroke-dasharray="4 5" />
@@ -32,10 +38,15 @@ function goBack(): void {
       </div>
       <p class="line enter-blur" style="--d: 0.22s">这一页飘去了别的星空</p>
       <p class="sub enter-blur" style="--d: 0.3s">地址可能敲错了，或者页面还在路上</p>
-      <nav class="links enter" style="--d: 0.4s" aria-label="快捷导航">
+      <div class="recovery-actions enter" style="--d: 0.36s" aria-label="恢复建议">
         <button class="link back-btn" type="button" aria-label="返回上一页" @click="goBack">
           <span aria-hidden="true">←</span> 返回上一页
         </button>
+        <button class="link home-btn" type="button" aria-label="回到首页" @click="goHome">
+          回到首页
+        </button>
+      </div>
+      <nav class="links enter" style="--d: 0.4s" aria-label="快捷导航">
         <RouterLink v-for="item in entrances" :key="item.url" class="link" :to="item.url">
           {{ item.name }}
         </RouterLink>
@@ -62,6 +73,23 @@ function goBack(): void {
   justify-items: center;
   gap: 8px;
   text-align: center;
+}
+
+.liquid-glass {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 22, 36, 0.54);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+
+.recovery-actions {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
 }
 
 .code-wrap {

@@ -1001,7 +1001,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   padding: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   text-align: left;
   color: inherit;
@@ -1062,7 +1062,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 1rem;
   padding: 1.25rem;
-  border-radius: 1rem;
+  border-radius: 12px;
 }
 
 .yb-report-head,
@@ -1091,7 +1091,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0.25rem;
   padding: 0.75rem;
-  border-radius: 0.75rem;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
 }
 

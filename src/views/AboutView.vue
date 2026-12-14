@@ -11,6 +11,19 @@ const AboutSkillGraph = defineAsyncComponent(() => import('@/components/about/as
 const AboutGuestbookHighlights = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutGuestbookHighlights))
 const AboutTimelineSection = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutTimelineSection))
 
+const quickEntries = [
+  { label: 'Hub 主页', to: '/', desc: '回到双人主站入口' },
+  { label: 'Couple 空间', to: '/love', desc: '纪念日、心愿与动态' },
+  { label: 'Guestbook 留言板', to: '/guestbook', desc: '留下路过的足迹' },
+  { label: 'Blog 博客', to: '/blog', desc: '阅读随笔与技术记录' },
+]
+
+const recentUpdates = [
+  { title: '情侣空间百日周期与纪念日联动', tag: 'Couple', to: '/love', date: '近期更新' },
+  { title: '博客文章与慢图排版优化', tag: 'Blog', to: '/blog', date: '近期更新' },
+  { title: '我们的小窝 3D 庭院互动', tag: 'Nest', to: '/nest', date: '持续打磨' },
+]
+
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Three.js', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
 
 const principles = [
@@ -116,8 +129,24 @@ onMounted(() => {
         </div>
       </header>
 
+      <!-- 快捷入口 -->
+      <section class="card glass liquid-glass enter" style="--d: 0.14s" aria-label="快捷入口">
+        <h2 class="card-title">快捷入口</h2>
+        <nav class="quick-entry-grid" aria-label="快捷导航">
+          <RouterLink
+            v-for="entry in quickEntries"
+            :key="entry.to"
+            class="quick-entry-link liquid-glass spotlight"
+            :to="entry.to"
+          >
+            <span class="quick-entry-label">{{ entry.label }}</span>
+            <span class="quick-entry-desc">{{ entry.desc }}</span>
+          </RouterLink>
+        </nav>
+      </section>
+
       <!-- 我们 -->
-      <section class="card glass enter" style="--d: 0.16s">
+      <section class="card glass liquid-glass enter" style="--d: 0.16s">
         <h2 class="card-title">我们</h2>
         <div class="us-grid">
           <RouterLink
@@ -210,8 +239,22 @@ onMounted(() => {
       <!-- 站点时间线 -->
       <AboutTimelineSection />
 
+      <!-- 近期更新联动 -->
+      <section class="card glass liquid-glass enter" style="--d: 0.305s" aria-label="近期更新联动">
+        <h2 class="card-title">近期更新联动</h2>
+        <ul class="recent-updates-list">
+          <li v-for="upd in recentUpdates" :key="upd.title" class="recent-update-item glass-chip">
+            <RouterLink :to="upd.to" class="recent-update-link">
+              <span class="recent-update-tag">{{ upd.tag }}</span>
+              <span class="recent-update-title">{{ upd.title }}</span>
+              <span class="recent-update-date">{{ upd.date }} →</span>
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
+
       <!-- 设计原则 -->
-      <section class="card glass enter" style="--d: 0.31s">
+      <section class="card glass liquid-glass enter" style="--d: 0.31s">
         <h2 class="card-title">设计原则</h2>
         <div class="principles-grid">
           <div v-for="p in principles" :key="p.title" class="principle-item glass-chip">
@@ -244,6 +287,18 @@ onMounted(() => {
 .status-pill,.stack-chip{border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);font-size:12px;padding:4px 10px;color:var(--text-normal);display:inline-flex;align-items:center;gap:6px}
 .status-dot{width:7px;height:7px;border-radius:50%;background:var(--success)}
 .card{padding:22px 24px;gap:14px}
+.liquid-glass{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:20px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,36,.52)}
+.quick-entry-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.quick-entry-link{display:grid;gap:3px;padding:12px 14px;border-radius:14px;text-decoration:none;transition:border-color .2s,transform .2s var(--ease-spring)}
+.quick-entry-link:hover,.quick-entry-link:focus-visible{border-color:rgba(255,255,255,.26);transform:translateY(-2px)}
+.quick-entry-label{font-size:13.5px;font-weight:600;color:var(--text-strong)}
+.quick-entry-desc{font-size:12px;color:var(--text-dim)}
+.recent-updates-list{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.recent-update-item{border-radius:12px}
+.recent-update-link{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;text-decoration:none;color:var(--text-normal)}
+.recent-update-tag{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(129,140,248,.18);color:var(--accent-soft);font-weight:600}
+.recent-update-title{flex:1;font-size:13px;color:var(--text-strong)}
+.recent-update-date{font-size:12px;color:var(--text-muted)}
 .card-title{font-size:14px;font-weight:600;color:var(--text-muted);letter-spacing:.06em}
 .us-card,.dir-item{transition:border-color .2s,transform .2s var(--ease-spring)}
 .us-card{justify-items:center;gap:8px;padding:18px 14px;text-align:center}
