@@ -2,7 +2,7 @@
 import { computed, useId } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
-import type { RoutineReminderAction, RoutineReminderState } from '@/nest/routine-reminder'
+import { ROUTINE_REMINDER_ADVANCE_OPTIONS, type RoutineReminderAction, type RoutineReminderState } from '@/nest/routine-reminder'
 
 export type { CatStatusSnapshot } from '@/nest/cat-status'
 
@@ -67,6 +67,12 @@ function reminderHandler(action: RoutineReminderAction) {
       <button type="button" :disabled="!reminderSlot || props.reminder.muted" :onClick="reminderHandler(props.reminder.snoozed ? 'resume' : 'snooze')">
         {{ props.reminder.snoozed ? '取消暂缓' : '暂缓至下个时段' }}
       </button>
+      <div class="reminder-advance" role="group" aria-label="提前提醒量">
+        <span>提前提醒</span>
+        <button v-for="minutes in ROUTINE_REMINDER_ADVANCE_OPTIONS" :key="minutes" type="button" :aria-pressed="props.reminder.advanceMinutes === minutes" :disabled="!reminderSlot" :onClick="reminderHandler(minutes)">
+          {{ minutes === 0 ? '准点' : `提前 ${minutes} 分钟` }}
+        </button>
+      </div>
     </div>
     <details class="routine" data-cat-routine-schedule>
       <summary>查看麦麦的一周作息</summary>
@@ -118,6 +124,10 @@ dd { margin: 0; text-align: end; }
 .reminder button { flex: 1 1 auto; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
 .reminder button:disabled { opacity: .6; cursor: default; }
 .reminder button:focus-visible { outline: 2px solid #fff1cf; outline-offset: 2px; }
+.reminder-advance { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px; }
+.reminder-advance span { color: #d5d9e0; font-size: 12px; }
+.reminder-advance button { min-height: 30px; }
+.reminder button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; }
 .routine { margin: 12px 0; }
 .routine summary { cursor: pointer; }
 .routine p { margin-top: 8px; color: #d5d9e0; font-size: 12px; }

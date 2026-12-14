@@ -9,7 +9,7 @@ const NestCatInteractionCards = defineAsyncComponent({ loader: () => import('@/c
 import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
 import NestDecorationShop from '@/components/NestDecorationShop.vue'
 const NestAchievementWall = defineAsyncComponent({ loader: () => import('@/components/NestAchievementWall.vue'), errorComponent: { render: () => '徽章墙暂时无法打开，请关闭后重试' } })
-import NestCatStatus from '@/components/NestCatStatus.vue'
+const NestCatStatus = defineAsyncComponent({ loader: () => import('@/components/NestCatStatus.vue'), errorComponent: { render: () => '麦麦的状态暂时无法打开，请关闭后重试' } })
 import NestCatDiaryLane13 from '@/components/NestCatDiaryLane13.vue'
 import NestDecorationPlanner from '@/components/NestDecorationPlanner.vue'
 import NestVisitorActivity from '@/components/NestVisitorActivity.vue'
@@ -32,10 +32,10 @@ import {
 } from '@/nest/room-ambience-favorites'
 import {
   createRoomAmbienceRotationState, pauseRoomAmbienceRotation, resumeRoomAmbienceRotation,
-  ROOM_AMBIENCE_ROTATION_MINUTES, sampleRoomAmbienceRotation,
+  changeRotationChoice, ROTATION_DIRECTIONS, ROTATION_INTERVALS, sampleRoomAmbienceRotation, type RotationChoice,
 } from '@/nest/room-ambience-rotation'
 import {
-  changeRoutineReminder, createRoutineReminderState, sampleRoutineReminder,
+  changeRoutineReminder, createRoutineReminderState, routineReminderText, sampleRoutineReminder,
   type RoutineReminderAction, type RoutineReminderState,
 } from '@/nest/routine-reminder'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
@@ -448,9 +448,11 @@ function clearBoard(): void {
 function clearLocalPanel(clearActivity = true): void {
   panelToken++
   actionsSession++
-  ambienceRotation.value = pauseRoomAmbienceRotation()
+  ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   routineNotice.value = ''
-  routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
+  // A normal menu close keeps the live baseline so the very next minute can
+  // trigger an alert. Closing the scene or hiding the page clears it separately.
+  if (actionsOpen.value || !featureAvailable()) routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
   catInteractionSessionToken = -1
   catInteractionSceneGeneration = -1
   catInteractionScene = null
@@ -472,7 +474,7 @@ function clearRoomFrame(): void {
   actionsSession++
   catPresentation.value = null
   roomAmbienceSuggestion.value = null
-  ambienceRotation.value = pauseRoomAmbienceRotation()
+  ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   routineNotice.value = ''
   routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
 }
@@ -971,10 +973,12 @@ function createReminderHandler(
 ): ReminderEventHandler {
   return (event, action, sample) => {
     if (!owner || disposed || scene !== owner || generation !== sceneGeneration || token !== panelToken
-      || localPanel.value !== 'status' || !acceptsActionClick(event) || sample !== routineReminder.value
-      || !sample.slot || owner.getCatPresentation?.()?.available !== true
-      || sampleRoutineReminder(sample, owner.getFrameDate?.(), true) !== sample) return
-    routineReminder.value = changeRoutineReminder(sample, action)
+      || localPanel.value !== 'status' || !acceptsActionClick(event) || event.type !== 'click' || sample !== routineReminder.value
+      || !sample.slot || owner.getCatPresentation?.()?.available !== true) return
+    const date = owner.getFrameDate?.()
+    if (sampleRoutineReminder(sample, date, true) !== sample) return
+    // Consume the current window silently, even when a longer lead includes it.
+    routineReminder.value = sampleRoutineReminder(changeRoutineReminder(sample, action), date, true)
     routineNotice.value = ''
   }
 }
@@ -1050,18 +1054,17 @@ function rotationFrame(date?: Date) {
   return { date, favorites: roomAmbienceFavorites.value, current: roomAmbience.value, available: featureAvailable() }
 }
 
-function rotationHandler() {
+function rotationHandler(choice?: RotationChoice) {
   const session = actionsSession, owner = scene, generation = sceneGeneration
   const rotation = ambienceRotation.value, favorites = roomAmbienceFavorites.value
   return (event: MouseEvent) => {
     if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
-      || rotation !== ambienceRotation.value || favorites !== roomAmbienceFavorites.value || !acceptsActionClick(event)) return
-    if (!rotation.paused) {
-      ambienceRotation.value = pauseRoomAmbienceRotation()
-    } else if (owner.getCatPresentation?.()?.available) {
-      ambienceRotation.value = resumeRoomAmbienceRotation(rotationFrame(owner.getFrameDate?.()))
-    }
-    actionsSession++
+      || rotation !== ambienceRotation.value || favorites !== roomAmbienceFavorites.value
+      || !acceptsActionClick(event) || event.type !== 'click' || !owner.getCatPresentation?.()?.available) return
+    if (choice !== undefined) ambienceRotation.value = changeRotationChoice(rotation, choice)
+    else ambienceRotation.value = rotation.paused
+      ? resumeRoomAmbienceRotation(rotationFrame(owner.getFrameDate?.()), rotation)
+      : pauseRoomAmbienceRotation(rotation)
   }
 }
 
@@ -1069,14 +1072,11 @@ function sampleRoomFrame(owner: EnhancedNestSceneType, date: Date | undefined): 
   const previous = routineReminder.value
   const next = sampleRoutineReminder(previous, date, !!date)
   routineReminder.value = next
-  // Announce only a live transition after the first visible baseline. Night
-  // rest is intentionally quiet; the status panel still exposes the slot.
-  if (!previous.slot || !next.slot) routineNotice.value = ''
-  else if (previous.slotKey !== next.slotKey) {
-    const quiet = next.slot.startMinute >= 1320 || next.slot.startMinute < 360
-    routineNotice.value = !quiet && !next.muted && !next.snoozed && !actionsOpen.value
-      ? `${next.slot.timeLabel} · ${next.slot.label}` : ''
-  }
+  // Only the first frame in a lead window announces it. Quiet hours and
+  // recovery baselines are represented by the pure model, not a UI timer.
+  const notice = routineReminderText(previous, next)
+  if (notice && !actionsOpen.value) routineNotice.value = notice
+  else if (!next.slot || previous.slotKey !== next.slotKey || previous.notifiedKey !== next.notifiedKey) routineNotice.value = ''
   if (ambienceRotation.value.paused) return
   const step = sampleRoomAmbienceRotation(ambienceRotation.value, rotationFrame(date))
   // A successful setter can publish another state in the same call stack.
@@ -1088,7 +1088,7 @@ function sampleRoomFrame(owner: EnhancedNestSceneType, date: Date | undefined): 
 function changeRoomAmbience(value: RoomAmbienceId, event: MouseEvent): void {
   if (!acceptsActionClick(event) || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
   if (scene.setRoomAmbience(value)) {
-    ambienceRotation.value = pauseRoomAmbienceRotation()
+    ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
     roomAmbience.value = value
   }
 }
@@ -1097,7 +1097,7 @@ function toggleRoomAmbienceFavorite(value: unknown, event: MouseEvent): void {
   if (!acceptsActionClick(event)) return
   const next = toggleFavorite(roomAmbienceFavorites.value, value)
   if (!next) return
-  ambienceRotation.value = pauseRoomAmbienceRotation()
+  ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   roomAmbienceFavorites.value = next
   roomAmbienceFavoriteNotice.value = safeStorage.set(ROOM_AMBIENCE_FAVORITES_KEY, serializeRoomAmbienceFavorites(next))
     ? '' : '浏览器未能保存；收藏仍暂存在本次页面。'
@@ -1667,7 +1667,11 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div v-if="roomAmbienceFavoriteOptions.length > 1" class="room-ambience-rotation" role="group" aria-label="收藏光影自动轮换">
-                <span>收藏光影 · 每 {{ ROOM_AMBIENCE_ROTATION_MINUTES }} 分钟尝试切换，不追赶错过的时段</span>
+                <span>收藏光影 · 每 {{ ambienceRotation.intervalMinutes }} 分钟尝试切换 · {{ ambienceRotation.direction === 'forward' ? '正序' : '逆序' }} · 不追赶错过的时段</span>
+                <div class="rotation-options" role="group" aria-label="轮换节奏和顺序">
+                  <button v-for="minutes in ROTATION_INTERVALS" :key="minutes" type="button" :aria-pressed="ambienceRotation.intervalMinutes === minutes" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(minutes)">{{ minutes }} 分钟</button>
+                  <button v-for="direction in ROTATION_DIRECTIONS" :key="direction" type="button" :aria-pressed="ambienceRotation.direction === direction" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(direction)">{{ direction === 'forward' ? '正序' : '逆序' }}</button>
+                </div>
                 <button type="button" :disabled="!visitorReactionAvailable" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
                   {{ ambienceRotation.paused ? '开始自动轮换' : '暂停自动轮换' }}
                 </button>
@@ -2229,6 +2233,8 @@ onBeforeUnmount(() => {
 .favorite-apply-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .favorite-apply-list span { flex-basis: 100%; }
 .favorite-apply-list button { flex: 1 1 60px; width: auto; }
+.rotation-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.rotation-options button { flex: 1 1 52px; width: auto; }
 .favorite-notice { margin: 0; color: #ffe1b0; font-size: 12px; line-height: 1.4; }
 .room-ambience-suggestion { display: grid; gap: 3px; padding-top: 5px; border-top: 1px solid #ffffff1c; }
 .room-ambience-suggestion button { color: #fff1cf; background: #c99a4b2e; }

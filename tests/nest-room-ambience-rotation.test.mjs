@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import {
+  changeRotationChoice as change,
   createRoomAmbienceRotationState as create,
+  ROTATION_DIRECTIONS,
+  ROTATION_INTERVALS,
   pauseRoomAmbienceRotation as pause,
   resumeRoomAmbienceRotation as resume,
   ROOM_AMBIENCE_ROTATION_MINUTES as interval,
@@ -116,6 +119,69 @@ test('favorites are bounded by their validated indices even with a caller-define
   assert.deepEqual(state.order, ['cinema', 'reading'])
   assert.equal(sample(state, frame(interval, 'home', favorites)).candidate, 'cinema')
   assert.equal(state.order[Symbol.iterator], Array.prototype[Symbol.iterator])
+})
+
+test('cadence and order choices are allowlisted, immutable, and require a new explicit start', () => {
+  assert.deepEqual(ROTATION_INTERVALS, [5, 10, 15])
+  assert.deepEqual(ROTATION_DIRECTIONS, ['forward', 'reverse'])
+  assert.ok(Object.isFrozen(ROTATION_INTERVALS))
+  assert.ok(Object.isFrozen(ROTATION_DIRECTIONS))
+  for (const minutes of ROTATION_INTERVALS) {
+    for (const direction of ROTATION_DIRECTIONS) {
+      const preferences = change(change(create(), minutes), direction)
+      assert.equal(preferences.paused, true)
+      assert.equal(preferences.lastMinute, null)
+      assert.equal(preferences.order.length, 0)
+      assert.equal(preferences.intervalMinutes, minutes)
+      assert.equal(preferences.direction, direction)
+      assert.ok(Object.isFrozen(preferences))
+      assert.equal(sample(preferences, frame(800)).candidate, null)
+      const running = resume(frame(800), preferences)
+      assert.equal(running.intervalMinutes, minutes)
+      assert.equal(running.direction, direction)
+      assert.equal(sample(running, frame(800 + minutes - 1)).candidate, null)
+      const next = sample(running, frame(800 + minutes))
+      assert.equal(next.candidate, direction === 'forward' ? 'cinema' : 'reading')
+      assert.equal(sample(next.state, frame(800 + 2 * minutes)).candidate, next.candidate,
+        'the rejected actual preset must retry the same candidate in either direction')
+      assert.equal(sample(next.state, frame(9000)).candidate, next.candidate, 'no catch-up')
+      assert.equal(pause(running).intervalMinutes, minutes)
+      assert.equal(pause(running).direction, direction)
+      assert.equal(pause(running).lastMinute, null)
+    }
+  }
+  const running = resume(frame(0))
+  for (const choice of [undefined, null, false, 0, 4, 20, '5', NaN, 'random', '__proto__', ['reverse'], { valueOf: () => 10 }]) {
+    assert.equal(change(running, choice), running)
+  }
+  assert.equal(change(running, 5), running, 're-selecting the same choice has no side effects')
+  for (const choice of [10, 15, 'reverse']) {
+    const paused = change(running, choice)
+    assert.equal(paused.paused, true)
+    assert.equal(paused.lastMinute, null)
+    assert.deepEqual(paused.order, [])
+    assert.equal(sample(paused, frame(9000)).candidate, null)
+  }
+})
+
+test('reverse traversal wraps favorites and starts from the last favorite when the active preset is absent', () => {
+  let state = resume(frame(0), change(create(), 'reverse'))
+  let minute = 0
+  for (const [current, expected] of [['home', 'reading'], ['reading', 'cinema'], ['cinema', 'home']]) {
+    minute += 5
+    const step = sample(state, frame(minute, current))
+    assert.equal(step.candidate, expected)
+    state = step.state
+  }
+  const favorites = ['reading', 'cinema']
+  const running = resume(frame(0, 'home', favorites), change(create(), 'reverse'))
+  assert.equal(sample(running, frame(5, 'home', favorites)).candidate, 'cinema')
+  const changed = sample(running, { ...frame(5, 'home', favorites), hidden: true }).state
+  assert.equal(changed.paused, true)
+  assert.equal(changed.direction, 'reverse')
+  const recovered = resume(frame(700, 'home', favorites), changed)
+  assert.equal(sample(recovered, frame(704, 'home', favorites)).candidate, null)
+  assert.equal(sample(recovered, frame(705, 'home', favorites)).candidate, 'cinema')
 })
 
 test('real cross-realm scene Dates work and caller mutation cannot rewrite the bounded snapshot', () => {

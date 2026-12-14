@@ -11,7 +11,8 @@ import {
   createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type DailyLightsRound,
   createSlidingRound, moveSlidingTile, SLIDING_MAX_MOVES, type SlidingRound,
   createMazeRound, moveMazeCat, MAZE_SIZE, MAZE_MAX_MOVES, MAZE_WALLS, type MazeRound,
-  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore, deriveGameAchievementWall,
+  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore,
+  deriveGameAchievementWall, gameBadgeProgress, litCellCount,
 } from '@/nest/cat-games'
 import { safeStorage } from '@/utils'
 import { createGameRecord, type GameRecord } from '@/nest/game-record'
@@ -90,6 +91,17 @@ const challenge = ref<MemoryChallengeRound | null>(null)
 const challengeBestStreak = computed(() => challenge.value?.bestStreak ?? 0)
 const challengeReward = computed(() => challengeBestStreak.value >= 4 ? '四连彩带' : challengeBestStreak.value >= 3 ? '三连花签' : challengeBestStreak.value >= 2 ? '双叶纸饰' : '')
 const sequence = ref<SequenceRound | null>(null)
+const currentRound = computed(() => round.value ?? challenge.value ?? daily.value ?? sliding.value ?? maze.value ?? yarnSort.value ?? sequence.value)
+const badgeProgress = computed(() => {
+  const { rows } = wall.value
+  const next = rows.find(row => row.id === gameId.value && !row.earned) ?? rows.find(row => !row.earned)
+  if (!next) return '已获得全部游戏徽章。'
+  const { label, badge } = catalog[next.id]
+  const hint = next.id === gameId.value && currentRound.value
+    ? gameBadgeProgress(currentRound.value, priorLevels.length, dailyDay.value)
+    : `尚未开始本局；目标是${next.goal}`
+  return `下一枚徽章「${badge}」 · ${label} · ${hint}。`
+})
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
@@ -112,7 +124,7 @@ const status = computed(() => {
     const game = daily.value
     if (!game) return '准备好后点击“开始每日熄灯”。'
     if (game.phase === 'expired') return '本地日期已变化，这一题已失效；点击重新开始读取今天的题目。'
-    const progress = `还亮着 ${game.lights.toString(2).split('1').length - 1} 格，已走 ${game.moves} / ${DAILY_LIGHTS_MAX_MOVES} 步。`
+    const progress = `还亮着 ${litCellCount(game)} 格，已走 ${game.moves} / ${DAILY_LIGHTS_MAX_MOVES} 步。`
     if (game.phase === 'won') return `今日熄灯完成！${progress}${dailyBest.value?.day === game.day ? ` 本页最佳 ${dailyBest.value.moves} 步。` : ''}`
     if (game.phase === 'exhausted') return `步数已用完，请重新开始今天的题目。${progress}`
     return `${game.moves ? '继续点按相邻灯格。' : '把九格灯全部熄灭。'}${progress}`
@@ -474,6 +486,7 @@ onBeforeUnmount(() => {
         </div>
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
+          <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <ul :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in wall.rows" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
@@ -497,7 +510,7 @@ onBeforeUnmount(() => {
         <p v-if="unsaved.size" class="score-note" data-puzzle-fallback>保存失败，标有「本弹窗」的成绩只保留到关闭。</p>
         <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关。重开只重算本关。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次配对尝试，不限时间。错牌需手动确认盖回。连对纸饰只在本轮生效。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成，120 步封顶，无倒计时。' : gameId === 'maze' ? '在 5×5 小屋地图里用方向键寻三个毛线球，避开家具。24 步封顶，不计时。' : gameId === 'yarn-sort' ? yarnRules : dailyRules }}</p>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (round || challenge || daily || sliding || maze || yarnSort || sequence) ? '重新开始（清空本轮）' : catalog[gameId].start }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ currentRound ? '重新开始（清空本轮）' : catalog[gameId].start }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
         <section v-if="gameId === 'daily-lights' || gameId === 'sliding'" data-play-garden>

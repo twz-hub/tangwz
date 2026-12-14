@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
-  createVisitorWallEntry, isVisitorWallFeaturedCard, nextVisitorWallFeature, toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText,
-  VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
-  type VisitorWallEntry, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
+  createVisitorWallEntry, isVisitorWallFeaturedCard, manageVisitorWallFavorite, nextVisitorWallFeature,
+  toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
+  type VisitorWallEntry, type VisitorWallFavoriteAction, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
 } from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
@@ -62,8 +62,13 @@ function close(): void {
   emit('close')
 }
 
+function composing(event: Event): boolean {
+  const key = event as KeyboardEvent
+  return key.isComposing || key.keyCode === 229
+}
+
 function usable(event: MouseEvent): boolean {
-  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click' && event.isTrusted === true
+  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click' && event.isTrusted === true && !composing(event)
 }
 
 function select(event: MouseEvent, card: typeof VISITOR_WALL_TEMPLATES[number]): void {
@@ -88,6 +93,32 @@ function favoritePreviewClick(card: VisitorWallFeaturedCard) {
   return (event: MouseEvent) => {
     if (!usable(event) || previewRevision !== revision || !isVisitorWallFeaturedCard(card) || !favorites.value.includes(card)) return
     showPreview(card)
+  }
+}
+
+const favoriteActions = { up: '上移', down: '下移', remove: '移除' } as const
+
+function manageFavoriteClick(card: VisitorWallFeaturedCard, action: VisitorWallFavoriteAction) {
+  const revision = previewRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || previewRevision !== revision) return
+    const next = manageVisitorWallFavorite(favorites.value, card, action)
+    if (!next) return
+    const removing = action === 'remove'
+    const position = (removing ? favorites.value : next).indexOf(card)
+    favorites.value = next
+    // Retire the old post and greeting handlers even when the preview stays visible.
+    showPreview(removing && selected.value?.card === card ? undefined : selected.value?.card)
+    status.value = removing ? `已从收藏中移除「${card.label}」。` : `「${card.label}」已移至第 ${position + 1} 位。`
+
+    // A keyed row can move, disappear, or leave the active button disabled.
+    const button = event.currentTarget as HTMLButtonElement | null
+    if (button && button === document.activeElement) void nextTick(() => {
+      if (!usable(event) || previewRevision !== revision + 1) return
+      if (button.isConnected && !button.disabled) return button.focus()
+      const target = next[position] ?? next.at(-1)
+      panel.value?.querySelector<HTMLButtonElement>(target ? `[data-favorite="${target.id}"]` : '.featured')?.focus()
+    })
   }
 }
 
@@ -125,7 +156,7 @@ function remove(event: MouseEvent, noteId: number): void {
 
 function keydown(event: KeyboardEvent): void {
   event.stopPropagation()
-  if (event.isComposing || event.keyCode === 229) {
+  if (composing(event)) {
     // Never turn an IME confirmation keystroke into an implicit dialog action.
     if (event.key === 'Enter' || event.key === 'Escape') event.preventDefault()
     return
@@ -135,8 +166,7 @@ function keydown(event: KeyboardEvent): void {
 
 function cancel(event: Event): void {
   event.preventDefault()
-  const key = event as Event & { isComposing?: boolean; keyCode?: number }
-  if (!key.isComposing && key.keyCode !== 229) close()
+  if (!composing(event)) close()
 }
 
 function visibilityChanged(): void {
@@ -185,7 +215,7 @@ onBeforeUnmount(() => {
           <legend>{{ feature.holiday ? '节日' : '日常' }}纸条精选</legend>
           <small>打开时按本地日期推荐，节日纸条全年可选。预览后可以收藏，不占纸条墙的位置。</small>
           <div class="form-row">
-            <button type="button" :aria-pressed="selected?.card === feature.card" :onClick="featureClick(feature, 'preview')">
+            <button type="button" class="featured" :aria-pressed="selected?.card === feature.card" :onClick="featureClick(feature, 'preview')">
               <span aria-live="polite" aria-atomic="true">预览「{{ feature.card.label }}」</span>
             </button>
             <button type="button" :onClick="featureClick(feature, 'next')">换一张</button>
@@ -194,9 +224,19 @@ onBeforeUnmount(() => {
         </fieldset>
         <fieldset v-if="favorites.length">
           <legend>本次收藏 · {{ favorites.length }} 张</legend>
-          <div class="templates">
-            <button v-for="card in favorites" :key="card.id" type="button" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
-          </div>
+          <ol class="favorites" aria-label="收藏顺序">
+            <li v-for="(card, index) in favorites" :key="card.id">
+              <div class="form-row">
+                <button type="button" :data-favorite="card.id" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
+                <div class="templates">
+                  <button v-for="(label, action) in favoriteActions" :key="action" type="button"
+                    :aria-label="`${label}收藏「${card.label}」`"
+                    :disabled="(action === 'up' && index === 0) || (action === 'down' && index === favorites.length - 1)"
+                    :onClick="manageFavoriteClick(card, action)">{{ label }}</button>
+                </div>
+              </div>
+            </li>
+          </ol>
         </fieldset>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
@@ -247,6 +287,8 @@ button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: 
 .message { margin: 6px 0; overflow-wrap: anywhere; font: 500 16px/1.6 'Songti SC', SimSun, serif; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.favorites { margin: 0; padding-inline-start: 1.5em; }
+.favorites .form-row > * { flex: 1 1 12em; min-width: 0; }
 button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
 .preview { border-left: 2px solid #dec48b; padding-left: 12px; }
 .preview small { margin-top: 8px; }

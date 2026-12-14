@@ -362,6 +362,7 @@ test('per-game score keys and parsers reject malformed, unsafe and out-of-range 
 
 const wall = c => c.find(node => node.props['data-game-achievement-wall'] !== undefined)
 const wallSummary = c => wall(c).children.find(node => node.type === 'summary')
+const badgeHint = c => { const node = c.find(value => value.props['data-game-badge-progress'] !== undefined); return node ? nodeText(node) : undefined }
 const wallRow = (c, game) => c.find(node => node.props['data-game-achievement'] === game)
 const rowText = (c, game) => nodeText(wallRow(c, game))
 const achievement = (c, game) => c.find(node => node.props['data-game-achievement-detail'] === game)
@@ -377,6 +378,36 @@ const wallGames = [
   ['maze', '毛线球迷宫', '寻宝向导', '24 步内找齐三个毛线球', 14, '步'],
   ['yarn-sort', '毛线归筐', '收纳能手', '从第一关连续完成三关归筐，中途不重开', 38, '步'],
 ]
+
+test('badge progress counts real board objectives without turning attempts into completion', () => {
+  const memory = games.createMemoryRound(1)
+  assert.equal(games.gameBadgeProgress(memory, 0, null), '本局配对 0 / 4，还差 4 对')
+  const partial = games.flipMemoryCard(memory, memory.cards.findIndex(card => card.pair === memory.cards[0].pair))
+  assert.equal(games.gameBadgeProgress(partial, 0, null), '本局配对 0 / 4，还差 4 对')
+  const maze = games.createMazeRound(1)
+  assert.equal(games.gameBadgeProgress({ ...maze, collected: [maze.treats[0]] }, 0, null), '已找到 1 个毛线球，还差 2 个')
+  const sliding = games.createSlidingRound(1)
+  assert.match(games.gameBadgeProgress(sliding, 0, null), /^当前有 \d+ 个格子未归位$/)
+  const daily = games.createDailyLightsRound(new Date(2026, 11, 14))
+  assert.equal(games.litCellCount(daily), 3)
+  assert.equal(games.gameBadgeProgress(daily, 0, '2026-12-14'), '本局还有 3 格灯亮着')
+  assert.equal(games.gameBadgeProgress(daily, 0, '2026-12-15'), '题目已过期，请重新开始')
+  const sequence = games.createSequenceRound(0)
+  assert.equal(games.gameBadgeProgress(sequence, 0, null), '连续过关 0 / 3，还差 3 关')
+  assert.equal(games.gameBadgeProgress({ ...sequence, phase: 'exhausted' }, 0, null), '本关已结束，请重新开始本关')
+  const yarn = games.createYarnSortRound(0)
+  assert.equal(games.gameBadgeProgress(yarn, 0, null), '连续过关 0 / 3，还差 3 关')
+})
+
+test('badge progress distinguishes earned, unearned and complete states without mutating rounds', () => {
+  const round = games.createMemoryRound(2)
+  const before = structuredClone(round)
+  assert.equal(games.gameBadgeProgress({ ...round, phase: 'won' }, 0, null), '本局已完成，徽章尚未记录')
+  assert.equal(games.gameBadgeProgress(round, 3, null), '本局配对 0 / 4，还差 4 对')
+  assert.equal(games.gameBadgeProgress({ ...games.createSequenceRound(2), phase: 'won' }, 2, null), '本局已完成，徽章尚未记录')
+  assert.equal(games.gameBadgeProgress({ ...games.createYarnSortRound(2), phase: 'won' }, 2, null), '本局已完成，徽章尚未记录')
+  assert.deepEqual(round, before)
+})
 
 test('wall derives frozen rows from validated records and independent badge flags, with no storage or round dependency', () => {
   const owner = { record: { version: 1, memoryBestMoves: 5, extra: 1 }, memoryWon: 'true', recordStorageAvailable: true }
@@ -476,6 +507,48 @@ test('all seven scores use their own units and fixed badges, each backed by a di
   }
   assert.deepEqual(c.writes, [])
   assert.deepEqual(c.events, [])
+  assert.equal(badgeHint(c), '已获得全部游戏徽章。')
+  c.unmount()
+})
+
+test('next badge follows earned rows and exposes only the active board progress', async () => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 4), memoryWon: true }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('memory-challenge'), '6']]) })
+  assert.match(badgeHint(c), /下一枚徽章「日常编排师」 · 日常排序 · 尚未开始本局；目标是从第一关连续排对三关/)
+  await c.selectGame('sequence')
+  await c.start()
+  assert.match(badgeHint(c), /连续过关 0 \/ 3，还差 3 关/)
+  await order(c, games.SEQUENCE_LEVELS[0].target)
+  await c.click(control(c, 'submit'))
+  assert.match(badgeHint(c), /连续过关 1 \/ 3，还差 2 关/)
+  await c.click(control(c, 'next'))
+  const stale = c.find(value => value.props['data-game-start'] !== undefined).props.onClick
+  await c.start()
+  stale({})
+  await vue.nextTick()
+  assert.match(badgeHint(c), /本次不能连闯三关，请切换游戏后从第一关重试/)
+  c.unmount()
+})
+
+test('reading progress and reset or stale callbacks never mutate achievement state', async () => {
+  const c = component()
+  await c.start()
+  const group = pairs(games.createMemoryRound(1))[0]
+  await c.flip(group[0])
+  const before = { hint: badgeHint(c), reads: [...c.reads], writes: [...c.writes], events: [...c.events], card: c.cards()[group[0]] }
+  await c.click(wallSummary(c))
+  await c.click(achievementSummary(c, 'memory'))
+  assert.equal(badgeHint(c), before.hint)
+  assert.deepEqual(c.reads, before.reads)
+  assert.deepEqual(c.writes, before.writes)
+  assert.deepEqual(c.events, before.events)
+  assert.equal(c.cards()[group[0]], before.card)
+  const stale = c.cards()[group[1]].props.onClick
+  await c.start()
+  stale({})
+  await vue.nextTick()
+  assert.match(badgeHint(c), /本局配对 0 \/ 4，还差 4 对/)
+  assert.equal(c.cards().filter(card => card.props['aria-pressed']).length, 0)
   c.unmount()
 })
 

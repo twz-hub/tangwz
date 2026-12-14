@@ -1,0 +1,80 @@
+{
+  "parent": "3776714145ab7b2451e71a8bf6ec2dc9858f3f59",
+  "originMain": "3776714145ab7b2451e71a8bf6ec2dc9858f3f59",
+  "scopePaths": [
+    "src/components/NestCatGames.vue",
+    "src/components/NestCatStatus.vue",
+    "src/components/NestVisitorWall.vue",
+    "src/nest/cat-games.ts",
+    "src/nest/room-ambience-rotation.ts",
+    "src/nest/routine-reminder.ts",
+    "src/nest/visitor-wall.ts",
+    "src/views/NestView.vue",
+    "tests/nest-cat-games.test.mjs",
+    "tests/nest-cat-status.test.mjs",
+    "tests/nest-hotspots.test.mjs",
+    "tests/nest-room-ambience-rotation.test.mjs",
+    "tests/nest-routine-reminder.test.mjs",
+    "tests/nest-twelfth-integration.test.mjs",
+    "tests/nest-visitor-wall.test.mjs",
+    "TODO.md",
+    "output/nest-eightyfourth-summary.json",
+    "output/nest-eightyfourth-performance-budget.json",
+    "output/nest-eightyfourth-delivery-source.sha256",
+    "output/nest-eightyfourth-delivery-scope.json"
+  ],
+  "nestImplementationPaths": 15,
+  "validatedIndividualFingerprints": true,
+  "sharedFilesUnchanged": true,
+  "budgetsUnchanged": true,
+  "previousTodoByteIdentical": true,
+  "previousTodoSha256": "a3ae664edb32ae8bbba7916bf7dfa7d1dfbf61a56700eb713cb204eceadeaadb",
+  "diffCheckPassed": true,
+  "resources": {
+    "references": 194,
+    "files": 108,
+    "missing": 0,
+    "orphans": 0
+  },
+  "gzipBytes": {
+    "initialJs": 54240,
+    "initialCss": 3793,
+    "nestChunk": 54142,
+    "threeChunk": 159441,
+    "nestStaticJs": 274469,
+    "nestStaticCss": 11254,
+    "nestChunkUserCeiling": 57000,
+    "nestChunkUserHeadroom": 2858,
+    "configuredNestBudget": 60000
+  },
+  "fullCheck": {
+    "tests": 2701,
+    "pass": 2694,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 7,
+    "todo": 0,
+    "exitCode": 0
+  },
+  "buildGates": {
+    "tests": 24,
+    "pass": 24,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "coveredPrebuildSkips": 7,
+    "exitCode": 0
+  },
+  "focused": {
+    "tests": 229,
+    "pass": 229,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "exitCode": 0
+  },
+  "productionOperations": [],
+  "mergeToMain": false
+}

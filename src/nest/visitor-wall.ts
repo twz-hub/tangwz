@@ -44,15 +44,44 @@ export function isVisitorWallFeaturedCard(card: unknown): card is VisitorWallFea
 }
 
 /** Only the eight original cards may be bookmarked in this dialog. No caller text or IDs. */
-export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
-  if (!isVisitorWallFeaturedCard(card) || !Array.isArray(favorites) || favorites.length > featured.length) return null
-  const next = new Set<VisitorWallFeaturedCard>()
-  for (const existing of favorites) {
-    if (!isVisitorWallFeaturedCard(existing) || next.has(existing)) return null
-    next.add(existing)
+function copyFavorites(favorites: readonly VisitorWallFeaturedCard[]) {
+  if (!Array.isArray(favorites) || favorites.length > featured.length) return null
+  const next: VisitorWallFeaturedCard[] = []
+  for (let i = 0; i < favorites.length; i++) {
+    const card = favorites[i]
+    if (!isVisitorWallFeaturedCard(card) || next.includes(card)) return null
+    next.push(card)
   }
-  if (!next.delete(card)) next.add(card)
-  return Object.freeze([...next])
+  return next
+}
+
+export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
+  const next = copyFavorites(favorites)
+  if (!next || !isVisitorWallFeaturedCard(card)) return null
+  const index = next.indexOf(card)
+  if (index < 0) next.push(card)
+  else next.splice(index, 1)
+  return Object.freeze(next)
+}
+
+export type VisitorWallFavoriteAction = 'up' | 'down' | 'remove'
+
+/** List actions never add a missing card or wrap around at either end. */
+export function manageVisitorWallFavorite(
+  favorites: readonly VisitorWallFeaturedCard[], card: unknown, action: VisitorWallFavoriteAction,
+): readonly VisitorWallFeaturedCard[] | null {
+  const next = copyFavorites(favorites)
+  if (!next || !isVisitorWallFeaturedCard(card)) return null
+  const index = next.indexOf(card)
+  if (index < 0) return null
+  if (action === 'remove') next.splice(index, 1)
+  else {
+    const target = action === 'up' ? index - 1 : action === 'down' ? index + 1 : -1
+    if (target < 0 || target >= next.length) return null
+    next[index] = next[target]!
+    next[target] = card
+  }
+  return Object.freeze(next)
 }
 
 export function visitorWallFeature(date: Date): VisitorWallFeature {

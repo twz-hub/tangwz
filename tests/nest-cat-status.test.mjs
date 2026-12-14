@@ -57,6 +57,7 @@ function component(snapshot, reminder) {
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-routine') return routine
+      if (id === '@/nest/routine-reminder') return { ROUTINE_REMINDER_ADVANCE_OPTIONS: Object.freeze([0, 5, 10]) }
       if (id === '@/nest/cat-status') return { CAT_ROUTINE_WEEKDAYS }
       throw new Error(`Unexpected dependency: ${id}`)
     },
@@ -206,8 +207,10 @@ test('reminder controls only request changes to the matching sampled slot and pr
   assert.match(mounted.text(), /作息提醒.*07:00–07:20.*早餐姿态/)
   assert.match(mounted.text(), /日常节律\s*未知/, 'the timetable does not prove that the pose has begun')
   assert.equal(mounted.all().filter(value => value.props['aria-current'] === 'time').length, 1)
-  assert.equal(buttons().length, 2)
-  const [mute, snooze] = buttons().map(value => value.props.onClick)
+  assert.equal(buttons().length, 5)
+  const button = label => buttons().find(value => value.text === label)
+  const mute = button('静音作息提醒').props.onClick
+  const snooze = button('暂缓至下个时段').props.onClick
   for (const event of [new Click(false), new Click(true, 'keydown'), { isTrusted: true, type: 'click' }]) mute(event)
   mounted.document.hidden = true
   snooze(new Click())
@@ -223,15 +226,48 @@ test('reminder controls only request changes to the matching sampled slot and pr
   mute(new Click())
   snooze(new Click())
   assert.equal(mounted.events.length, 1, 'detached controls cannot override a newer sample')
-  buttons()[1].props.onClick(event)
-  buttons()[0].props.onClick(event)
+  button('取消暂缓').props.onClick(event)
+  button('静音作息提醒').props.onClick(event)
   assert.deepEqual(mounted.events.slice(1), [[event, 'resume', snoozed], [event, 'mute', snoozed]])
   const muted = changeRoutineReminder(snoozed, 'mute')
   await mounted.update(status, muted)
   assert.match(mounted.text(), /作息提醒已静音/)
-  assert.ok(buttons()[1].props.disabled)
-  buttons()[0].props.onClick(event)
+  assert.ok(button('暂缓至下个时段').props.disabled)
+  button('取消静音').props.onClick(event)
   assert.deepEqual(mounted.events.at(-1), [event, 'unmute', muted])
+})
+
+test('advance choices are explicit, independent from mute, and detached controls cannot alter a newer preference', async t => {
+  const date = new Date(2026, 11, 15, 9, 40)
+  const status = sampleCatStatus({ available: true, routineDate: date })
+  let reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
+  const mounted = component(status, reminder)
+  t.after(() => mounted.app.unmount())
+  const choices = () => mounted.all().filter(value => value.type === 'button' && 'aria-pressed' in value.props)
+  const buttons = choices()
+  const stale = buttons[2].props.onClick
+  assert.deepEqual(buttons.map(button => button.text), ['准点', '提前 5 分钟', '提前 10 分钟'])
+  assert.deepEqual(buttons.map(button => button.props['aria-pressed']), [true, false, false])
+  for (const event of [new Click(false), new Click(true, 'keydown'), { isTrusted: true, type: 'click' }]) buttons[1].props.onClick(event)
+  mounted.document.hidden = true
+  buttons[1].props.onClick(new Click())
+  mounted.document.hidden = false
+  assert.deepEqual(mounted.events, [])
+  const event = new Click()
+  buttons[1].props.onClick(event)
+  assert.deepEqual(mounted.events, [[event, 5, reminder]])
+  reminder = changeRoutineReminder(reminder, 5)
+  await mounted.update(status, reminder)
+  assert.deepEqual(choices().map(button => button.props['aria-pressed']), [false, true, false])
+  stale(event)
+  assert.equal(mounted.events.length, 1)
+  reminder = changeRoutineReminder(reminder, 'mute')
+  await mounted.update(status, reminder)
+  assert.ok(choices().every(button => !button.props.disabled))
+  choices()[2].props.onClick(event)
+  assert.deepEqual(mounted.events.at(-1), [event, 10, reminder])
+  assert.equal(reminder.muted, true, 'the child only requests a preference and never unmutes it')
+  assert.equal(reminder.advanceMinutes, 5)
 })
 
 test('an unavailable, late or mismatched reminder cannot show an old label or submit an action', async t => {

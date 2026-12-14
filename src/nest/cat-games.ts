@@ -215,6 +215,9 @@ export interface DailyLightsRound {
   readonly moves: number
   readonly phase: 'playing' | 'won' | 'exhausted' | 'expired'
 }
+export function litCellCount(round: DailyLightsRound): number {
+  return round.lights.toString(2).split('1').length - 1
+}
 /** Browser-local calendar day, not UTC or a server-verified date. No implicit clock read. */
 export function dailyGameDay(date: Date): string {
   const year = date.getFullYear()
@@ -371,4 +374,33 @@ export function deriveGameAchievementWall(
     bestCount: rows.filter(row => row.best !== null).length,
     earnedCount: rows.filter(row => row.earned).length,
   })
+}
+
+/** A hint for an unearned badge, never evidence for awarding it. Count board
+ * objectives, not attempts, and only credit levels still eligible for scoring. */
+export function gameBadgeProgress(
+  game: MemoryRound | SequenceRound | DailyLightsRound | SlidingRound | MazeRound | YarnSortRound,
+  priorLevels: number,
+  day: string | null,
+): string {
+  const unrecorded = '本局已完成，徽章尚未记录'
+  if ('level' in game) {
+    const total = 'order' in game ? SEQUENCE_LEVELS.length : YARN_SORT_LEVELS.length
+    if (game.level !== priorLevels) return '本次不能连闯三关，请切换游戏后从第一关重试'
+    if (game.phase === 'exhausted') return priorLevels === 0
+      ? '本关已结束，请重新开始本关' : '本关已结束，请切换游戏后从第一关重试'
+    const done = priorLevels + Number(game.phase === 'won')
+    return done === total ? unrecorded : `连续过关 ${done} / ${total}，还差 ${total - done} 关`
+  }
+  if ('lights' in game && (game.phase === 'expired' || game.day !== day)) return '题目已过期，请重新开始'
+  if (game.phase === 'won') return unrecorded
+  if (game.phase === 'exhausted') return '本局已结束，请重新开始'
+  if ('matched' in game) {
+    const done = game.matched.length / 2, total = game.cards.length / 2
+    return `本局配对 ${done} / ${total}，还差 ${total - done} 对`
+  }
+  if ('collected' in game) return `已找到 ${game.collected.length} 个毛线球，还差 ${game.treats.length - game.collected.length} 个`
+  if ('lights' in game) return `本局还有 ${litCellCount(game)} 格灯亮着`
+  const misplaced = game.tiles.filter((tile, index) => tile !== (index + 1) % 9).length
+  return `当前有 ${misplaced} 个格子未归位`
 }
