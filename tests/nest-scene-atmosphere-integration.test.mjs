@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildCat } from '../src/nest/build-cat.ts'
 import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
+import { sampleRoomAmbience } from '../src/nest/room-ambience.ts'
 import { sampleRoomWeather, updateRoomWeather } from '../src/nest/room-weather.ts'
 import { sampleRoomWeatherLink } from '../src/nest/room-weather-link.ts'
 import { sampleRoomLightDetail } from '../src/nest/room-light-detail.ts'
@@ -101,6 +102,24 @@ test('entry and frame use identical phase targets with no first-frame flash at e
   }
 })
 
+test('room ambience adjusts only existing lights and restores home/outdoor targets', async t => {
+  const { scene, expected } = await fixture(t)
+  const base=expected(), count=scene.scene.children.length
+  for(const id of ['reading','cinema','home']) {
+    assert.equal(scene.setRoomAmbience(id),true)
+    const preset=sampleRoomAmbience(id)
+    near(scene.hemi.intensity,base.hemiIntensity*preset.domesticScale+base.hemiWindowIntensity)
+    near(scene.indoorTop.intensity,base.topIntensity*preset.topScale)
+    assert.equal(scene.indoorTop.color.getHex(),preset.topColor)
+    assert.equal(scene.scene.children.length,count)
+  }
+  assert.equal(scene.getRoomAmbience(),'home')
+  assert.equal(scene.setRoomAmbience('__proto__'),false)
+  scene.setRoomAmbience('cinema'); scene.applyView('far')
+  near(scene.decor.roomWarm.intensity,base.warmIntensity)
+  assert.equal(scene.indoorTop.color.getHex(),sampleRoomAmbience('home').topColor)
+})
+
 test('optional offline weather linkage scales only the window contribution and manual lighting stays neutral', async t => {
   const { scene, setHour, expected } = await fixture(t)
   setHour(12)
@@ -152,6 +171,36 @@ test('optional indoor light detail scales only existing window and contact-shado
   assert.equal(scene.decor.moonPatch.material.color.equals(manual.patchColor), true)
   scene.applyView('far')
   near(scene.room.contactMaterial.opacity, 0.42)
+})
+
+test('routine/aftercare cue accents only indoor window transmission and restores neutral targets', async t => {
+  const { scene, expected } = await fixture(t, true, 17)
+  scene.applyView('inside')
+  scene.setRoomLightDetail(true)
+  const detail = sampleRoomLightDetail(expected(), true, 'auto')
+  const beforeDomestic = [scene.indoorTop.intensity, scene.decor.roomWarm.intensity]
+  scene.setCatPresentationCue('rest')
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 0.76)
+  assert.deepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], beforeDomestic)
+  scene.curtainsOpen = false
+  scene.frame(1000)
+  assert.equal(scene.curtainProgress, 1)
+  near(scene.key.intensity, expected().keyIntensity)
+  scene.curtainsOpen = true
+  scene.frame(1050)
+  scene.setCatPresentationCue(null)
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale)
+  scene.setCatPresentationCue('after-play')
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 1.1)
+  const daylightKey = scene.key.color.clone()
+  scene.setCatPresentationCue('rest')
+  assert.ok(scene.key.color.r < daylightKey.r || scene.key.color.g < daylightKey.g || scene.key.color.b < daylightKey.b,
+    'rest shifts existing window light toward a quieter warm tone')
+  scene.setCatPresentationCue(null)
+  scene.setRoomTimeMode('night')
+  const manual = sampleRoomAtmosphere(new Date(2026, 11, 12, 23))
+  const manualDetail = sampleRoomLightDetail(manual, true, 'night')
+  near(scene.key.intensity, manual.keyIntensity + manual.keyWindowIntensity * manualDetail.windowScale)
 })
 
 test('closed curtains remove only window contributions and retain domestic light', async t => {

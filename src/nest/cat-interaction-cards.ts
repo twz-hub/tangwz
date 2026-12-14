@@ -1,6 +1,76 @@
 export type CatInteractionAction = 'pet' | 'wand' | 'yarn'
 export type CatInteractionGoal = 'all' | 'quiet' | 'play'
 
+export type CatPaperChaseNodeId = 'start' | 'window' | 'shelf' | 'porch' | 'basket' | 'cushion' | 'yarn'
+
+export interface CatPaperChaseChoice {
+  readonly id: string
+  readonly label: string
+  readonly next: CatPaperChaseNodeId
+}
+
+export interface CatPaperChaseNode {
+  readonly id: CatPaperChaseNodeId
+  readonly title: string
+  readonly story: string
+  readonly choices: readonly CatPaperChaseChoice[]
+  readonly outcome: 'found' | 'empty' | null
+}
+
+const paperChaseNode = (node: CatPaperChaseNode): CatPaperChaseNode => Object.freeze({
+  ...node,
+  choices: Object.freeze(node.choices.map(choice => Object.freeze({ ...choice }))),
+})
+
+/** A small, authored branching paper chase. This graph is panel-only, not a scene interaction. */
+export const CAT_PAPER_CHASE_START: CatPaperChaseNodeId = 'start'
+export const CAT_PAPER_CHASE: Readonly<Record<CatPaperChaseNodeId, CatPaperChaseNode>> = Object.freeze({
+  start: paperChaseNode({
+    id: 'start', title: '桌边的第一张纸条',
+    story: '纸条画着一颗歪歪的星星，旁边有两道轻轻的猫爪印。你想先从哪里找下一张纸条？',
+    choices: [{ id: 'window', label: '看看窗边', next: 'window' }, { id: 'shelf', label: '看看书架旁', next: 'shelf' }], outcome: null,
+  }),
+  window: paperChaseNode({
+    id: 'window', title: '窗边的蓝线',
+    story: '窗台上留着一小段蓝线，纸条写着：“不在装东西的地方，在迎着风的地方。”风把纸角吹向门廊。',
+    choices: [{ id: 'porch', label: '跟着风去门廊', next: 'porch' }, { id: 'basket', label: '检查窗边的篮子', next: 'basket' }], outcome: null,
+  }),
+  shelf: paperChaseNode({
+    id: 'shelf', title: '书架旁的纸角',
+    story: '书页间夹着一枚小纸角，上面写着：“找一个能让脑袋休息的地方，不必追会滚动的东西。”地上也有一团松松的线。',
+    choices: [{ id: 'cushion', label: '看看靠垫下面', next: 'cushion' }, { id: 'yarn', label: '沿着毛线找', next: 'yarn' }], outcome: null,
+  }),
+  porch: paperChaseNode({
+    id: 'porch', title: '门廊里的收尾纸条',
+    story: '你在门廊找到最后一张纸条：麦麦把星星画在了纸背面，还留下一句“谢谢你认真找呀”。',
+    choices: [], outcome: 'found',
+  }),
+  basket: paperChaseNode({
+    id: 'basket', title: '篮子里的空线索',
+    story: '篮子里只有一颗滚远的毛线球，没有下一张纸条。这条路暂时走不通，可以从头再找。',
+    choices: [], outcome: 'empty',
+  }),
+  cushion: paperChaseNode({
+    id: 'cushion', title: '靠垫下的收尾纸条',
+    story: '靠垫下藏着最后一张纸条：麦麦把星星画在了纸背面，还留下一句“谢谢你认真找呀”。',
+    choices: [], outcome: 'found',
+  }),
+  yarn: paperChaseNode({
+    id: 'yarn', title: '毛线旁的空线索',
+    story: '毛线一直滚到了纸盒边，里面没有下一张纸条。这条路暂时走不通，可以从头再找。',
+    choices: [], outcome: 'empty',
+  }),
+})
+
+export function getCatPaperChaseNode(value: unknown): CatPaperChaseNode | null {
+  if (typeof value !== 'string' || !Object.hasOwn(CAT_PAPER_CHASE, value)) return null
+  return CAT_PAPER_CHASE[value as CatPaperChaseNodeId]
+}
+
+export function getCatPaperChaseChoice(nodeId: unknown, choiceId: unknown): CatPaperChaseChoice | null {
+  return getCatPaperChaseNode(nodeId)?.choices.find(choice => choice.id === choiceId) ?? null
+}
+
 export const CAT_INTERACTION_GOALS = Object.freeze([
   Object.freeze({ id: 'all', label: '自己挑选' }),
   Object.freeze({ id: 'quiet', label: '安静陪伴' }),

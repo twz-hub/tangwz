@@ -37,6 +37,31 @@ test('linked daytime light follows the four authored season motifs rather than a
   }
 })
 
+test('combined twilight haze eases existing window contrast by season and chosen weather', () => {
+  const response = (season, kind, detail = 0.8) => sampleRoomWeatherLink({
+    season, kind, label: authored.label,
+    cycle: { ...authored.cycle, daylight: 0.5, cloudCover: detail, precipitation: detail },
+  }, true, 'auto')
+  // With the same daylight and cover, autumn's warmer cloud haze is stronger.
+  near(response('autumn', 'cloud'), 1 - 0.1 * 0.5 * 0.8 * (1 - 0.8 * 0.2))
+  near(response('summer', 'cloud'), 1 - 0.1 * 0.5 * 0.8 * (1 - 0.8 * 0.1))
+  assert.ok(response('autumn', 'cloud') > response('summer', 'cloud'))
+  assert.ok(response('summer', 'cloud') > 1 - 0.1 * 0.5 * 0.8, 'haze softens the old overcast contrast')
+  for (const [kind, coefficient, warmth] of [['rain', -0.28, 0.06], ['snow', 0.12, 0.04]]) {
+    near(response('autumn', kind), 1 + coefficient * 0.5 * 0.8 * (1 - 0.8 * warmth))
+    assert.equal(response('autumn', kind), response('winter', kind), 'chosen rain/snow takes precedence over autumn clouds')
+  }
+  for (const kind of ['rain', 'cloud', 'snow']) assert.equal(response('autumn', kind, 0), 1)
+  // Real visitor-local samples, not just synthetic cycle values, reach the effect.
+  const summer = sampleRoomWeather(at(6, 17)), autumn = sampleRoomWeather(at(9, 17))
+  assert.deepEqual(summer.cycle, autumn.cycle)
+  assert.ok(sampleRoomWeatherLink(autumn, true, 'auto') > sampleRoomWeatherLink(summer, true, 'auto'))
+  for (const sample of [summer, autumn]) {
+    for (const mode of ['day', 'night']) assert.equal(sampleRoomWeatherLink(sample, true, mode), 1)
+    assert.equal(sampleRoomWeatherLink(sample, false, 'auto'), 1)
+  }
+})
+
 test('opt-out and both manual modes are neutral even when the real illustration would change the room', () => {
   for (const month of [1, 3, 6, 9]) {
     const realDate = at(month)

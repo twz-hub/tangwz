@@ -15,7 +15,7 @@ function withCat(run) {
   try { run(cat, room) } finally { resources.dispose() }
 }
 function snapshot(cat) {
-  return [...cat.expression.eyes.map(eye => eye.scale.y),
+  return [...cat.expression.eyes.flatMap(eye => [...eye.scale.toArray(), eye.rotation.z]),
     ...cat.expression.lids.map(lid => lid.visible), cat.expression.mouth.visible,
     ...cat.expression.mouth.scale.toArray(), ...cat.expression.smiles.map(smile => smile.visible),
     ...cat.ears.flatMap(ear => [ear.rotation.x, ear.rotation.z])]
@@ -86,6 +86,21 @@ test('deterministic full blink and sleepy yawn reopen cleanly and visitor reacti
   })
 })
 
+test('curiosity and play animate eye direction while motion is enabled and freeze without drift', () => {
+  withCat((cat, room) => {
+    applyCatExpression(room, 'curious', 'lookAround', 0.9, true)
+    const glance = snapshot(cat)
+    assert.notEqual(cat.expression.eyes[0].rotation.z, 0)
+    applyCatExpression(room, 'playful', 'play', 0.9, true)
+    assert.notDeepEqual(snapshot(cat), glance)
+    applyCatExpression(room, 'curious', 'lookAround', 0.9, false)
+    const frozen = snapshot(cat)
+    applyCatExpression(room, 'curious', 'lookAround', 10.9, false)
+    assert.deepEqual(snapshot(cat), frozen)
+    assert.ok(cat.expression.eyes.every(eye => eye.scale.x === 1))
+  })
+})
+
 test('reduced motion and low-performance motion gate keep static mood at any timestamp', () => {
   withCat((cat, room) => {
     for (const mood of moods) for (const behavior of behaviors) {
@@ -98,6 +113,25 @@ test('reduced motion and low-performance motion gate keep static mood at any tim
         assert.equal(cat.expression.mouth.visible, false)
       }
     }
+  })
+})
+
+test('revision-scoped care accents distinguish pet, feed and play then expire deterministically', () => {
+  withCat((cat, room) => {
+    applyCatExpression(room, 'calm', 'idle', 0.7, true, { careKind: 'cat', careAge: 0.2 })
+    const pet = snapshot(cat)
+    applyCatExpression(room, 'calm', 'idle', 0.7, true, { careKind: 'feed', careAge: 0.2 })
+    const feed = snapshot(cat)
+    assert.notDeepEqual(pet, feed)
+    assert.equal(cat.expression.mouth.visible, true)
+    applyCatExpression(room, 'calm', 'idle', 0.7, true, { careKind: 'wand', careAge: 0.2 })
+    assert.notDeepEqual(snapshot(cat), feed)
+    applyCatExpression(room, 'playful', 'play', 0.7, true, { careKind: 'wand', careAge: 2.4 })
+    const expired = snapshot(cat)
+    applyCatExpression(room, 'playful', 'play', 0.7, true, { careKind: null, careAge: 10 })
+    assert.deepEqual(snapshot(cat), expired)
+    applyCatExpression(room, 'calm', 'idle', 0.7, false, { careKind: 'feed', careAge: 0.2 })
+    assert.equal(cat.expression.mouth.visible, false)
   })
 })
 

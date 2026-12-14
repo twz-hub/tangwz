@@ -22,6 +22,9 @@ import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as gameRecord from '../src/nest/game-record.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -33,6 +36,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const loads = []
   const frames = []
   const document = { hidden: documentHidden }
+  const sceneStats = { fps: 59, avgFps: 58, minFps: 50, limited: false, preset: 'medium' }
   let now = 10000
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
@@ -54,6 +58,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestVisitorJourney.vue': { default: { name: 'NestVisitorJourney' } },
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
@@ -67,10 +72,14 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/room-growth': growth,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
+    '@/nest/game-record': gameRecord,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
@@ -79,9 +88,10 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestVisitorPhotos.vue': { default: {} },
     '@/components/NestCatGames.vue': { default: {} },
   }
+  class TestMouseEvent {}
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
-    document, performance: { now: () => now },
+    document, MouseEvent: TestMouseEvent, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
     cancelAnimationFrame() {},
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
@@ -89,14 +99,14 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
   const captures = []
-  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {} }
+  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {}, isRunning: () => true, getPerformanceStats: () => sceneStats }
   state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
   state.joystickRef.value = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 104, height: 104 }) }
   function down(pointerId, clientX, clientY, isPrimary = true) {
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames, document, advance: ms => { now += ms } }
+  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, MouseEvent: TestMouseEvent, advance: ms => { now += ms } }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -115,6 +125,10 @@ test('scene initialization defers both implementations and retains replacement, 
         calls.push('construct')
       }
       resize(width, height) { calls.push(['resize', width, height]) }
+      setRoomFestival() {}
+      setSeasonalRoomFestivals() {}
+      setFurnitureLayout() {}
+      setCatOutfit() {}
       start() { calls.push('start') }
     },
   } })
@@ -126,7 +140,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/cat-status'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -145,6 +159,10 @@ test('scene replacement retains chosen room light mode across synchronous constr
       callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
     }
     setRoomTimeMode(mode) { calls.push(mode); onState({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: mode }) }
+    setRoomFestival() {}
+    setSeasonalRoomFestivals() {}
+    setFurnitureLayout() {}
+    setCatOutfit() {}
     resize() {}
     start() {}
   } } })
@@ -167,6 +185,10 @@ test('scene replacement restores the visit-local indoor light detail toggle afte
       callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
     }
     setRoomLightDetail(enabled) { calls.push(enabled) }
+    setRoomFestival() {}
+    setSeasonalRoomFestivals() {}
+    setFurnitureLayout() {}
+    setCatOutfit() {}
     resize() {}
     start() {}
   } } })
@@ -213,6 +235,23 @@ test('unmounting while deferred scene modules load does not construct or start a
   assert.equal(state.ready.value, false)
   assert.equal(state.error.value, false)
   assert.equal(frames.length, 0)
+})
+
+test('mobile joystick pace filters jitter, lowers speed on precise mode, and frame snapshot samples on demand', () => {
+  const { state, moves, sceneStats, document } = view()
+  state.ready.value = true; state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
+  state.setTouchPace()
+  assert.equal(state.touchPace.value, 'precise')
+  state.joystickDown({ pointerId: 5, button: 0, clientX: 52, clientY: 32,
+    currentTarget: { setPointerCapture() {} }, preventDefault() {} })
+  const movement = moves.find(Array.isArray)
+  assert.ok(movement[0] > 0 && movement[0] < 0.5)
+  state.joystickUp({ pointerId: 5 })
+  state.sampleTouchFrames()
+  assert.deepEqual(state.touchFrames.value, { fps: 59, avgFps: 58, minFps: 50, limited: false, preset: 'medium' })
+  document.hidden = true
+  state.sampleTouchFrames()
+  assert.equal(state.touchFrames.value, null)
 })
 
 test('a second joystick touch cannot replace the first pointer or stop its movement on release', () => {
@@ -433,6 +472,19 @@ test('visitor modal excludes station, reading, atlas, camera, joystick and page 
   assert.deepEqual(moves, [])
 })
 
+test('trusted room ambience selection forwards allowlisted mode without persistent writes', () => {
+  const { state, writes, MouseEvent } = view()
+  const modes=[]
+  state.ready.value=true; state.settledInside.value=true; state.actionsOpen.value=true
+  state.scene={ setRoomAmbience(value) { modes.push(value); return true } }
+  const trusted = value => Object.assign(new MouseEvent(), { isTrusted:value })
+  for(const value of ['reading','cinema','home']) state.changeRoomAmbience(value,trusted(true))
+  state.changeRoomAmbience('reading',trusted(false))
+  state.scene={ setRoomAmbience() { return false } }; state.changeRoomAmbience('cinema',trusted(true))
+  assert.deepEqual(modes,['reading','cinema','home'])
+  assert.deepEqual(writes,[])
+})
+
 test('room light preference forwards one mode and remains visit-local', () => {
   const { state, writes } = view()
   const modes = []
@@ -536,7 +588,7 @@ test('game intent load pauses scene, blocks movement and awards only completed v
   state.ready.value = true; state.settledInside.value = true
   state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
     stop: () => calls.push('stop'), start: () => calls.push('start') }
-  state.completeGame('memory')
+  state.completeGame('memory', 4)
   assert.equal(writes.length, 0)
   assert.ok(!loads.includes('@/components/NestCatGames.vue'))
   await state.openFeature('game')
@@ -545,13 +597,13 @@ test('game intent load pauses scene, blocks movement and awards only completed v
   state.onKey({ key: 'w', code: 'KeyW' }); down(1, 52, 20)
   await state.openFeature('photo'); state.openVisitorNote()
   assert.deepEqual(moves, []); assert.equal(state.photoOpen.value, false); assert.equal(state.visitorOpen.value, false)
-  state.completeGame('other'); assert.equal(writes.length, 0)
-  state.completeGame('memory'); state.completeGame('memory')
-  assert.equal(writes.length, 1); assert.equal(state.achievements.value.memoryWon, true)
+  state.completeGame('other', 4); assert.equal(writes.length, 0)
+  state.completeGame('memory', 4); state.completeGame('memory', 4)
+  assert.equal(writes.length, 2); assert.equal(state.achievements.value.memoryWon, true)
   assert.equal(state.achievementsStored.value, false)
   document.hidden = true; state.visibilityChanged()
   assert.equal(state.gameOpen.value, false); assert.deepEqual(calls, ['stop', 'start'])
-  state.completeGame('memory'); assert.equal(writes.length, 1)
+  state.completeGame('memory', 4); assert.equal(writes.length, 2)
 })
 
 test('achievements use fresh deduped interactions, preserve progress after write failure and reset explicitly', () => {
@@ -647,6 +699,7 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   const { state, writes } = view({ enhancedModule: { EnhancedNestScene: class {
     setCatOutfit(value) { rebuilt.push(['outfit', value]) }
     setRoomFestival(value) { rebuilt.push(['festival', value]) }
+    setSeasonalRoomFestivals(value) { rebuilt.push(['seasonal', value]) }
     resize() {}
     start() {}
   } } })
@@ -655,6 +708,7 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   state.scene = {
     setCatOutfit: value => calls.push(['outfit', value]),
     setRoomFestival: value => calls.push(['festival', value]),
+    setSeasonalRoomFestivals: value => calls.push(['seasonal', value]),
   }
   state.selectCatOutfit('bow')
   state.selectRoomFestival('winter')
@@ -665,9 +719,68 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   state.scene = null
   state.canvasRef.value = {}
   await state.initialize()
-  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter']])
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.setSeasonalRoomFestivals(true)
+  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter'], ['seasonal', true]])
+  assert.equal(state.roomFestivalSeasonal.value, true)
+  assert.deepEqual(calls, [['outfit', 'bow'], ['festival', 'winter']])
+  assert.deepEqual(writes, [], 'automatic selection remains visit-local and never persists')
 })
 
+
+test('journey retains real scene completions across menu closure without replaying hidden facts', async () => {
+  const { state, document, writes } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  assert.ok(state.NestVisitorJourneyComponent.value)
+  state.actionsOpen.value = false
+  state.recordInteraction({ kind: 'feed', revision: 2 })
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet', 'feed'])
+  document.hidden = true
+  state.pageHidden()
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  document.hidden = false
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  assert.equal(state.visitorJourney.value.categories.length, 0)
+  state.recordInteraction({ kind: 'tea', revision: 4 })
+  assert.deepEqual([...state.visitorJourney.value.objects], ['tea'])
+  assert.ok(!writes.some(([key]) => /journey/.test(key)))
+})
+
+test('opening a journey synchronizes its session before lazy imports can race a genuine completion', async () => {
+  const { state } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  assert.equal(state.visitorJourney.value.categories.length, 1)
+})
+
+test('challenge wins update only visit-local challenge best, not the original memory record or badge', async () => {
+  const { state, writes } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() {} }
+  await state.openFeature('game')
+  state.completeGame('memory-challenge', 12)
+  state.completeGame('memory-challenge', 9)
+  state.completeGame('memory-challenge', 5)
+  assert.equal(state.challengeBestMoves.value, 9)
+  assert.equal(state.achievements.value.memoryWon, false)
+  assert.equal(state.gameRecord.value.memoryBestMoves, null)
+  assert.equal(state.leaderboard.value.entries.length, 0)
+  assert.equal(writes.length, 0)
+})
 
 test('fresh completed interactions create only fixed bubble subtitles and winning rounds create session rankings', async () => {
   const { state, writes } = view()
@@ -682,7 +795,10 @@ test('fresh completed interactions create only fixed bubble subtitles and winnin
   assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['toy'])
   state.completeGame('memory', 4)
   assert.equal(state.leaderboard.value.entries.length, 0)
-  state.ready.value = true; state.gameOpen.value = true
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() {} }
+  await state.openFeature('game')
+  assert.equal(state.gameOpen.value, true)
   state.completeGame('memory', 8)
   state.completeGame('memory', 4)
   state.completeGame('memory', NaN)
