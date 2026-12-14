@@ -1,4 +1,13 @@
 export type BlogSubscriptionFormat = 'rss' | 'atom'
+export type BlogSubscriptionReader = 'feedly' | 'inoreader'
+
+export interface BlogSubscriptionHandoff {
+  readonly reader: BlogSubscriptionReader
+  readonly name: string
+  readonly host: string
+  readonly url: string
+  readonly feedUrl: string
+}
 
 export interface BlogSubscription {
   readonly format: BlogSubscriptionFormat
@@ -66,6 +75,25 @@ export function createBlogSubscription(
     htmlUrl: `${origin}/blog`,
     scope: 'recent40-summary',
   }
+}
+
+/** Build a handoff, never a request: only the fixed public feed leaves this site. */
+export function createBlogSubscriptionHandoff(
+  pageUrl: string,
+  format: BlogSubscriptionFormat,
+  reader: BlogSubscriptionReader,
+): BlogSubscriptionHandoff | null {
+  const feed = createBlogSubscription(pageUrl, format)
+  if (!feed) return null
+  if (reader === 'feedly') return {
+    reader, name: 'Feedly', host: 'feedly.com', feedUrl: feed.url,
+    url: `https://feedly.com/i/subscription/feed%2F${encodeURIComponent(feed.url)}`,
+  }
+  if (reader === 'inoreader') return {
+    reader, name: 'Inoreader', host: 'www.inoreader.com', feedUrl: feed.url,
+    url: `https://www.inoreader.com/?add_feed=${encodeURIComponent(feed.url)}`,
+  }
+  return null
 }
 
 function escapeXml(value: string): string {

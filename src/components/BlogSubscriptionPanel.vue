@@ -3,11 +3,13 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } fr
 import {
   acquireBlogSubscriptionClipboard,
   createBlogSubscription,
+  createBlogSubscriptionHandoff,
   createBlogSubscriptionOpml,
   loadBlogSubscriptionPreference,
   releaseBlogSubscriptionClipboard,
   saveBlogSubscriptionPreference,
   type BlogSubscriptionFormat,
+  type BlogSubscriptionReader,
 } from '@/lib/blog-subscription'
 
 const props = defineProps<{ open: boolean }>()
@@ -21,11 +23,18 @@ const preferenceNotice = ref('')
 const savedFormat = ref<BlogSubscriptionFormat | null>(null)
 const copying = ref(false)
 const copyingOpml = ref(false)
+const copyingHandoff = ref(false)
 const exporting = ref(false)
 const copyFailed = ref(false)
 const copyOpmlFailed = ref(false)
 const exportFailed = ref(false)
 const pageUrl = ref('')
+const reader = ref<BlogSubscriptionReader | null>(null)
+const handoffNotice = ref('')
+const handoffField = shallowRef<HTMLInputElement | null>(null)
+const handoff = computed(() => visible.value && reader.value
+  ? createBlogSubscriptionHandoff(pageUrl.value, format.value, reader.value)
+  : null)
 const addressField = shallowRef<HTMLInputElement | null>(null)
 const opmlOpen = ref(false)
 const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
@@ -84,6 +93,9 @@ function reset(): void {
   generation++
   visible.value = false
   pageUrl.value = ''
+  reader.value = null
+  handoffNotice.value = ''
+  copyingHandoff.value = false
   notice.value = ''
   exportNotice.value = ''
   preferenceNotice.value = ''
@@ -136,7 +148,7 @@ function dismiss(event: KeyboardEvent): void {
 }
 
 function chooseFormat(event: Event): void {
-  if (!current(generation) || copying.value || copyingOpml.value || exporting.value) return
+  if (!current(generation) || copying.value || copyingOpml.value || copyingHandoff.value || exporting.value) return
   const field = event.currentTarget as HTMLSelectElement
   const value = field.value
   if (value !== 'rss' && value !== 'atom') return
@@ -145,6 +157,7 @@ function chooseFormat(event: Event): void {
     focusRetryFallback(retry, field)
   }
   format.value = value
+  handoffNotice.value = ''
   notice.value = ''
   exportNotice.value = ''
   preferenceNotice.value = value === savedFormat.value
@@ -154,6 +167,41 @@ function chooseFormat(event: Event): void {
   copyOpmlFailed.value = false
   exportFailed.value = false
   releaseDownload()
+}
+
+function chooseReader(value: BlogSubscriptionReader | null): void {
+  if (!current(generation) || !feed.value || copyingHandoff.value) return
+  reader.value = value
+  handoffNotice.value = ''
+}
+
+async function copyHandoffUrl(): Promise<void> {
+  const epoch = generation
+  const selected = handoff.value
+  if (!current(epoch) || !selected || copyingHandoff.value) return
+  if (!acquireBlogSubscriptionClipboard()) {
+    handoffNotice.value = '上一次复制仍在处理中，请稍后重试或手动复制下方链接。'
+    return
+  }
+  copyingHandoff.value = true
+  handoffNotice.value = '正在复制阅读器链接…'
+  try {
+    await navigator.clipboard.writeText(selected.url)
+    if (current(epoch)) handoffNotice.value = '阅读器链接已复制；只有打开链接才会向该阅读器提供公开订阅地址，本站无法确认是否订阅成功。'
+  } catch {
+    if (current(epoch)) handoffNotice.value = '自动复制阅读器链接未成功，请点选下方只读链接手动复制，或重试。'
+  } finally {
+    releaseBlogSubscriptionClipboard()
+    if (current(epoch)) copyingHandoff.value = false
+  }
+}
+
+function selectHandoffUrl(event: Event): void {
+  if (!current(generation) || !handoff.value) return
+  const field = event.currentTarget as HTMLInputElement
+  if (field !== handoffField.value) return
+  field.focus({ preventScroll: true })
+  field.select()
 }
 
 function saveChoice(): void {
@@ -307,7 +355,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p>复制地址到阅读器添加订阅，或导出 OPML 后自行导入。本站不收集邮箱、不发送邮件，也无法确认阅读器是否添加成功。</p>
     <label class="blog-subscription-panel__format" :for="`${id}-format`">
       订阅格式
-      <select :id="`${id}-format`" :aria-describedby="`${id}-preference`" :value="format" :disabled="copying || copyingOpml || exporting" @change="chooseFormat">
+      <select :id="`${id}-format`" :aria-describedby="`${id}-preference`" :value="format" :disabled="copying || copyingOpml || copyingHandoff || exporting" @change="chooseFormat">
         <option value="rss">RSS</option>
         <option value="atom">Atom</option>
       </select>
@@ -324,6 +372,23 @@ onBeforeUnmount(() => { disposed = true; reset() })
         <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" :aria-describedby="addressDescription" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
+      <fieldset class="blog-subscription-panel__readers" :aria-describedby="`${id}-reader-help`">
+        <legend>用在线阅读器添加</legend>
+        <p :id="`${id}-reader-help`">先选阅读器，再检查下方地址并前往。只有点击“前往”才会向第三方提供本站公开订阅地址；可能需要登录，是否添加成功请在阅读器内确认。其他阅读器仍可使用上方复制或 OPML。</p>
+        <div class="blog-subscription-panel__actions">
+          <button type="button" :disabled="copyingHandoff" :aria-pressed="reader === 'feedly'" @click="chooseReader('feedly')">选择 Feedly</button>
+          <button type="button" :disabled="copyingHandoff" :aria-pressed="reader === 'inoreader'" @click="chooseReader('inoreader')">选择 Inoreader</button>
+          <button v-if="reader" type="button" :disabled="copyingHandoff" @click="chooseReader(null)">取消阅读器选择</button>
+        </div>
+        <div v-if="handoff" class="blog-subscription-panel__handoff">
+          <p :id="`${id}-handoff-summary`">{{ format === 'rss' ? 'RSS' : 'Atom' }} → {{ handoff.name }}（{{ handoff.host }}）<br />将传递的公开源：{{ handoff.feedUrl }}</p>
+          <a :href="handoff.url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" :aria-describedby="`${id}-handoff-summary`">前往 {{ handoff.name }} 添加（新标签页）</a>
+          <button type="button" :disabled="copyingHandoff" @click="copyHandoffUrl">{{ copyingHandoff ? '正在复制阅读器链接…' : '复制阅读器链接' }}</button>
+          <label class="blog-subscription-panel__handoff-address" :for="`${id}-handoff-address`">阅读器链接（只读，聚焦或点击全选后可手动复制）</label>
+          <input :id="`${id}-handoff-address`" ref="handoffField" type="text" :value="handoff.url" readonly spellcheck="false" autocomplete="off" @focus="selectHandoffUrl" @click="selectHandoffUrl" />
+          <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ handoffNotice }}</p>
+        </div>
+      </fieldset>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
       <button ref="opmlToggle" type="button" :aria-expanded="opmlOpen" :aria-controls="opmlOpen ? `${id}-opml-preview` : undefined" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
       <div v-if="opmlOpen" :id="`${id}-opml-preview`" ref="opmlRegion" class="blog-subscription-panel__opml">
@@ -365,6 +430,10 @@ onBeforeUnmount(() => { disposed = true; reset() })
 .blog-subscription-panel__address { display: block; font-size: 13px; line-height: 1.8; }
 .blog-subscription-panel input, .blog-subscription-panel textarea { display: block; width: 100%; }
 .blog-subscription-panel__opml { min-width: 0; }
+.blog-subscription-panel__readers { min-width: 0; margin: 12px 0; padding: 10px; border: 1px solid var(--blog-line); border-radius: 6px; }
+.blog-subscription-panel__readers legend { padding-inline: 4px; font-size: 13px; }
+.blog-subscription-panel__readers button[aria-pressed="true"] { border-color: var(--blog-accent-soft); color: var(--blog-ink-strong); }
+.blog-subscription-panel__handoff { min-width: 0; }
 .blog-subscription-panel__opml label { display: block; margin-block: var(--blog-space-2, 8px); font-size: 13px; line-height: 1.8; }
 .blog-subscription-panel textarea { resize: vertical; overflow-wrap: anywhere; white-space: pre-wrap; }
 .blog-subscription-panel a { display: inline-flex; min-height: 44px; align-items: center; color: inherit; overflow-wrap: anywhere; }

@@ -16,10 +16,23 @@ const notice = ref('')
 const loaded = ref(false)
 const inspection = shallowRef<ReturnType<typeof inspectBlogOfflineSave> | null>(null)
 const selected = ref<string[]>([])
+const inventoryView = ref<'all' | 'valid' | 'expired'>('all')
+const visibleEntries = computed(() => entries.value.filter(entry => inventoryView.value === 'all'
+  || (inventoryView.value === 'expired' ? entry.expired : !entry.expired)))
 const removalPlan = shallowRef<(BlogOfflineRemovalPlan & { confirm: () => void }) | null>(null)
 const currentArticle = () => ({ slug: props.slug, title: props.title, content_md: props.content, author: props.author, created_at: props.createdAt })
 const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(3)
 function invalidatePlan(): void { removalPlan.value = null }
+function selectVisible(): void {
+  invalidatePlan()
+  selected.value = [...new Set([...selected.value, ...visibleEntries.value.map(entry => entry.slug)])]
+}
+function clearSelection(): void { invalidatePlan(); selected.value = [] }
+function deselectVisible(): void {
+  invalidatePlan()
+  const visibleSlugs = new Set(visibleEntries.value.map(entry => entry.slug))
+  selected.value = selected.value.filter(slug => !visibleSlugs.has(slug))
+}
 function selectCopy(slug: string, checked: boolean): void {
   invalidatePlan()
   selected.value = checked ? [...new Set([...selected.value, slug])] : selected.value.filter(value => value !== slug)
@@ -330,8 +343,17 @@ onBeforeUnmount(() => {
     </section>
     <p role="status" aria-live="polite">{{ notice }}</p>
     <p v-if="loaded && !entries.length">本机阅读库为空。</p>
-    <ul v-if="entries.length" class="library-list">
-      <li v-for="entry in entries" :key="entry.slug">
+    <div v-if="loaded" class="library-actions" role="group" aria-label="按有效期浏览本机副本">
+      <button v-for="choice in (['all', 'valid', 'expired'] as const)" :key="choice" type="button" :aria-pressed="inventoryView === choice" @click="inventoryView = choice">{{ choice === 'all' ? '全部副本' : choice === 'valid' ? '有效副本' : '过期副本' }}</button>
+    </div>
+    <div v-if="loaded" class="library-actions">
+      <button type="button" :disabled="!visibleEntries.length" @click="selectVisible">选择当前显示副本</button>
+      <button type="button" :disabled="!visibleEntries.some(entry => selected.includes(entry.slug))" @click="deselectVisible">取消选择当前显示副本</button>
+      <button type="button" :disabled="!selected.length" @click="clearSelection">清除全部清理选择</button>
+    </div>
+    <p v-if="loaded" role="status">当前显示 {{ visibleEntries.length }} / {{ entries.length }} 篇；筛选依据最近读取的有效期，不自动刷新。清理选择跨筛选保留，预览会列出所有所选副本。</p>
+    <ul v-if="visibleEntries.length" class="library-list">
+      <li v-for="entry in visibleEntries" :key="entry.slug">
         <label class="library-selection"><input type="checkbox" :checked="selected.includes(entry.slug)" :aria-label="`选择清理副本：${entry.title}`" @change="selectCopy(entry.slug, ($event.target as HTMLInputElement).checked)" /> 选择清理</label>
         <strong>{{ entry.title }}</strong>
         <p>作者：{{ entry.author || '未署名' }} · 发布：<time :datetime="new Date(entry.createdAt).toISOString()">{{ publishedDate(entry.createdAt) }}</time></p>

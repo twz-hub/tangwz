@@ -33,6 +33,14 @@ export interface HomeActivityWallFilter {
 
 export const HOME_ACTIVITY_POST_LIMIT = 3
 export const HOME_ACTIVITY_MOMENT_LIMIT = 2
+
+/** Export only the already-filtered public preview fields; never include source payloads. */
+export function serializeHomeActivityExport(items: readonly HomeActivityItem[]): string {
+  return JSON.stringify(items.map(({ kind, author, createdAt, title, text, href }) => ({
+    kind, author, createdAt: new Date(createdAt).toISOString(), title, text, href,
+  })), null, 2)
+}
+
 const TITLE_LIMIT = 120
 const TEXT_LIMIT = 280
 const SLUG_LIMIT = 200

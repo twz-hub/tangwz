@@ -244,6 +244,21 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block71：可执行行为深化（2026-12-14，本地全绿，交付核验见外部 STATUS）
+
+- 在已评审 `cdc4e5b` 上继续；严格一个订阅实现子代理，无额外或嵌套代理。订阅面板可复制所选 Feedly／Inoreader 的固定 HTTPS 阅读器链接，剪贴板失败可用只读字段手动复制；保留互斥、关闭／重开代际守卫，复制期间格式和阅读器选择锁定。不自动导航、不声称订阅完成。
+- 活动墙新增真实 JSON 下载动作，内容严格为当前筛选／排序后的已加载公开片段投影（kind、author、ISO createdAt、title、截断 text、href），不包含原始载荷、正文或图片；数据 URL 不产生网络请求和持久化。系列位置列表每个标题均可路由打开原文章，不额外读取记录；离线库可只取消当前可见行的清理选择，保留跨筛选选择并作废旧预演，删除仍需重读和二次确认。
+- 最终改动套件 **141/141**；最终完整 `npm run check` 退出 0：Node **2325／2318 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo**，API／Functions／Vue 类型、构建、资源与普通预算通过。fresh build 严格 Stage4/5/6/10 与 Home 门控 **24/24、0 skip**。BlogList 冷静态闭包 gzip JS／CSS **73,970／7,222 B**，JS 目标 74,500 B 剩 530 B；原 76,500 B 和其他全部预算未放宽。54 个累计路径范围、132 项保护指纹、冻结实现哈希、Pages 规则 100/100 及 diff 检查通过。
+- 前两次完整检查因旧 wall-month／wall-panel 把所有 anchor 当文章导航而失败，区分新增下载动作后全量重跑；只将最终退出 0 轮计为绿色。证据 `output/home-redesign-20261214/{check-block71-final3.log,block71-focused-final.log,block71-build-gates-final.log,block71-postdocs-scope.log}`。未做浏览器／实际下载／第三方服务／真机验收，不将 Node 或 gzip 视为端到端体验结论；未合并 main、部署、操作生产／Cloudflare、改保护路径／依赖／两条保护 TODO 或错误迁移。仓库文档推前完成，最终 SHA 与双端推送记录仅写外部 STATUS，停止等评审。
+
+## Block70：订阅、活动墙、系列与离线深化（2026-12-14，已双推，用户评审通过 cdc4e5b）
+
+- 订阅按需面板新增 Feedly／Inoreader 显式选择、传出地址预览和独立前往链接；仅固定 HTTPS 服务及当前选择格式的本站公开 RSS/Atom 地址可构造，切换格式实时更新。无自动请求、无自动跳转、无“已订阅”记账，关闭面板丢弃会话选择；新标签 `noopener noreferrer` 并设置 no-referrer。定向订阅 67 项通过，外部服务实际接收行为待验。
+- 活动墙结果为空时，按单项移除当前筛选展示恢复选项及放宽后的本地匹配数；点击只移除该项，保留其余查询约束，零结果不自动纠错或扩展数据窗口。
+- 系列本机位置可按全部、有记录、无记录、暂不可读筛选，来源仍限显式目录至多 13 项。筛选不再次读存储；异常读取独立归类，不推断未读。
+- 离线阅读库可按最近刷新的有效期视图过滤，并把当前可见行并入清理选择。选择跨筛选保留；显式清空选择可取消，预览与确认继续由原安全逻辑重读并保留变化副本。不引入自动配额检测或隐式清理。
+- 集成聚焦回归 **124/124**；全量 `npm run check` 退出 0：Node **2322 项／2315 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo**，Worker／Functions／Vue 类型、生产构建、资源与普通性能预算通过。前一全量轮有 1 项离线确认区旧断言失败；该项独立复现及完整离线套件 38/38 通过，只有随后最终冻结源码全量轮计为绿色。fresh build 上 Stage4/5/6/10 与 Home 门控 **24/24**，BlogList 冷 JS gzip **73,957 B**（≤74,500 B；既有 76,500 B 上限未改）；Pages 规则 100 条，范围脚本核实 53 个路径、132 项保护指纹、冻结实现哈希通过。证据 `output/home-redesign-20261214/{check-block70-final3.log,block70-build-gates-final.log,block70-postcheck-scope.log}`。仍未提交／推送，外部 Feedly／Inoreader 与真实浏览器／设备行为待验。
+
 ## Block69：系列、离线、动态与分享（2026-12-14，本地完整检查待跑）
 
 - 基线为已评审通过的 `d642ea7`。已 fetch 并核对 `origin/main` 最新 `695fb4f` 已是当前 HEAD 的祖先，merge 为 Already up to date；alt 独立 CI 提交 `ffa951f` 已包含。不向 main 合并，不部署。

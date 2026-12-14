@@ -74,7 +74,47 @@ const moment = (id, month, author = 'lixq') => ({ id, author, content: 'walking 
 const wallProps = () => ({ posts: [post('feb', 2), post('jan', 1, 'lixq')], moments: [moment(1, 1)], postsStatus: 'ready' })
 const select = (h, index) => h.nodes().filter(n => n.tag === 'select')[index]
 const button = (h, label) => h.nodes().find(n => n.tag === 'button' && text(n).startsWith(label))
-const links = h => h.nodes().filter(n => n.tag === 'a').map(n => n.props.href)
+const links = h => h.nodes().filter(n => n.tag === 'a' && n.props.download !== 'tangwz-home-activity.json').map(n => n.props.href)
+
+test('Block70 empty-result recovery previews each single relaxation and preserves other selected conditions', async () => {
+  const h = mount(Wall, wallProps())
+  try {
+    button(h, '只看动态').props.onClick(); await vue.nextTick()
+    button(h, '2026-02').props.onClick(); await vue.nextTick()
+    const choices = () => h.nodes().filter(n => n.props['data-recover-filter'])
+    assert.deepEqual(choices().map(n => [n.props['data-recover-filter'], text(n)]), [
+      ['kind', '仅移除类型：动态，显示 1 条'], ['month', '仅移除月份：2026-02，显示 1 条'],
+    ])
+    choices().find(n => n.props['data-recover-filter'] === 'month').props.onClick(); await vue.nextTick()
+    assert.equal(select(h, 0).props.value, 'moments')
+    assert.deepEqual(links(h), ['/love'])
+    assert.equal(choices().length, 0)
+    h.nodes().find(n => n.props.type === 'search').props.onInput({ target: { value: 'missing' } }); await vue.nextTick()
+    assert.deepEqual(choices().map(n => n.props['data-recover-filter']), ['query'])
+    choices()[0].props.onClick(); await vue.nextTick()
+    assert.equal(select(h, 0).props.value, 'moments')
+    assert.deepEqual(links(h), ['/love'])
+  } finally { h.unmount() }
+})
+
+test('activity export downloads only the currently filtered public projection without request side effects', async () => {
+  const h = mount(Wall, wallProps())
+  try {
+    const getExport = () => h.nodes().find(n => n.tag === 'a' && n.props.download === 'tangwz-home-activity.json')
+    let link = getExport()
+    assert.ok(link)
+    let payload = JSON.parse(decodeURIComponent(link.props.href.split(',')[1]))
+    assert.equal(payload.length, 3)
+    assert.deepEqual(Object.keys(payload[0]).sort(), ['author', 'createdAt', 'href', 'kind', 'text', 'title'])
+    assert.equal(payload.some(item => 'content' in item || 'images' in item || 'summary' in item), false)
+    button(h, '只看动态').props.onClick(); await vue.nextTick()
+    link = getExport()
+    payload = JSON.parse(decodeURIComponent(link.props.href.split(',')[1]))
+    assert.deepEqual(payload.map(item => item.href), ['/love'])
+    assert.equal(payload[0].kind, 'moment')
+    assert.equal(payload[0].createdAt, new Date(date(1)).toISOString())
+  } finally { h.unmount() }
+})
 
 test('real wall type cards, native controls, month index and month-grouped results cross-filter together', async () => {
   const h = mount(Wall, wallProps())

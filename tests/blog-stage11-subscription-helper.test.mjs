@@ -94,6 +94,42 @@ for (const format of ['rss', 'atom']) {
   })
 }
 
+test('reader handoffs encode only the selected fixed public feed and reject arbitrary destinations', () => {
+  const { api, unexpected } = load()
+  for (const format of ['rss', 'atom']) {
+    const feed = `https://preview.example:8443/${format === 'rss' ? 'feed' : 'atom'}.xml`
+    for (const reader of ['feedly', 'inoreader']) {
+      const result = api.createBlogSubscriptionHandoff('https://preview.example:8443/blog?token=secret#private', format, reader)
+      assert.equal(result.feedUrl, feed)
+      assert.equal(result.reader, reader)
+      const target = new URL(result.url)
+      assert.equal(target.protocol, 'https:')
+      assert.equal(target.hostname, result.host)
+      if (reader === 'feedly') {
+        assert.equal(target.origin, 'https://feedly.com')
+        assert.equal(decodeURIComponent(target.pathname), `/i/subscription/feed/${feed}`)
+        assert.equal(target.search, '')
+      } else {
+        assert.equal(target.origin, 'https://www.inoreader.com')
+        assert.equal(target.searchParams.get('add_feed'), feed)
+        assert.equal(target.searchParams.size, 1)
+      }
+      assert.equal(target.hash, '')
+      assert.doesNotMatch(result.url, /token|secret|private|www\.tangwz\.cn/)
+    }
+  }
+  for (const page of ['/blog', 'data:text/plain,x', 'file:///blog', 'https://user:pass@example.test/blog']) {
+    assert.equal(api.createBlogSubscriptionHandoff(page, 'rss', 'feedly'), null)
+  }
+  assert.equal(api.createBlogSubscriptionHandoff('https://example.test', 'json', 'feedly'), null)
+  for (const reader of ['https://evil.test', '__proto__', '', null]) {
+    assert.equal(api.createBlogSubscriptionHandoff('https://example.test', 'rss', reader), null)
+  }
+  const unicode = api.createBlogSubscriptionHandoff('https://例子.test/blog', 'atom', 'inoreader')
+  assert.equal(new URL(unicode.url).searchParams.get('add_feed'), 'https://xn--fsqu00a.test/atom.xml')
+  assert.deepEqual(unexpected, [], 'constructing destinations never navigates or fetches')
+})
+
 test('serializes clipboard reservations across panel instances', () => {
   const { api } = load()
   assert.equal(api.acquireBlogSubscriptionClipboard(), true)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, useId, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { readReadingMemory } from '@/lib/blog-reading-memory'
 import { deriveBlogSeriesProgress } from '@/lib/blog-series-progress'
@@ -8,6 +8,13 @@ const props = defineProps<{ posts: readonly { slug: string; title: string; isCur
 const titleId = useId()
 const scopeId = useId()
 const progress = shallowRef<ReturnType<typeof deriveBlogSeriesProgress>>()
+const view = ref('all')
+const visibleItems = computed(() => progress.value?.items.filter(item => view.value === 'all'
+  || (view.value === 'saved' ? item.record !== null : view.value === 'absent' ? !item.record && !item.unavailable : item.unavailable)) ?? [])
+function changeView(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (['all', 'saved', 'absent', 'unavailable'].includes(value)) view.value = value
+}
 function refresh(): void {
   progress.value = deriveBlogSeriesProgress(props.posts, readReadingMemory)
 }
@@ -25,9 +32,16 @@ const target = (slug: string) => ({ name: 'blog-post', params: { slug } })
       <RouterLink v-if="progress.resume" :to="target(progress.resume.slug)">继续上次保留位置：{{ progress.resume.title || progress.resume.slug }}</RouterLink>
       <RouterLink v-if="progress.explore" :to="target(progress.explore.slug)">浏览无本机记录的一篇：{{ progress.explore.title || progress.explore.slug }}</RouterLink>
     </nav>
+    <label :for="`${titleId}-view`">按本机记录状态浏览
+      <select :id="`${titleId}-view`" :value="view" @change="changeView">
+        <option value="all">全部目录项</option><option value="saved">有位置记录</option>
+        <option value="absent">无位置记录</option><option value="unavailable">暂不可读取</option>
+      </select>
+    </label>
+    <p role="status">当前显示 {{ visibleItems.length }} / {{ progress.total }} 项；筛选只改变列表，不会重新读取或写入记录。</p>
     <ul class="progress-list" role="list" aria-label="系列目录本机位置记录">
-      <li v-for="item in progress.items" :key="item.slug">
-        <span>{{ item.title || item.slug }}{{ item.isCurrent ? '（当前文章）' : '' }}</span>
+      <li v-for="item in visibleItems" :key="item.slug">
+        <RouterLink :to="target(item.slug)">{{ item.title || item.slug }}{{ item.isCurrent ? '（当前文章）' : '' }}</RouterLink>
         <span>{{ item.unavailable ? '位置暂不可读取' : item.percent === null ? '无本机位置记录' : `位置 ${item.percent}%` }}</span>
       </li>
     </ul>
