@@ -18,7 +18,7 @@ function FakeHTMLElement() {}
 const click = { type: 'click', isTrusted: true }
 const cards = wall.VISITOR_WALL_TEMPLATES
 
-function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15) } = {}) {
+function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15), storageAccess = [] } = {}) {
   const module = { exports: {} }
   const calls = [], events = [], listeners = new Map()
   let mount, unmount
@@ -37,6 +37,8 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, document: doc, HTMLElement: FakeHTMLElement,
     Date: class extends Date { constructor() { super(date.getTime()) } },
+    get localStorage() { storageAccess.push('local'); throw Error('disabled') },
+    get sessionStorage() { storageAccess.push('session'); throw Error('disabled') },
     require(id) { assert.ok(id in imports, `Unexpected visitor dependency: ${id}`); return imports[id] },
   })
   const props = { available, react: (...args) => { calls.push(args); return result } }
@@ -129,6 +131,40 @@ test('both decks cycle through frozen canonical entries and reject lookalikes in
   assert.equal(ids.size, 14)
   assert.equal(wall.nextVisitorWallFeature(null), null)
   assert.equal(wall.nextVisitorWallFeature(first, 'switch'), null)
+})
+
+test('only the eight immutable featured cards can be favorited, with bounded independent snapshots', () => {
+  const featured = []
+  let pick = wall.visitorWallFeature(new Date(2026, 3, 15))
+  for (let deck = 0; deck < 2; deck++) {
+    for (let i = 0; i < 4; i++) {
+      featured.push(pick.card)
+      pick = wall.nextVisitorWallFeature(pick)
+    }
+    pick = wall.nextVisitorWallFeature(pick, true)
+  }
+  const first = featured[0]
+  for (const invalid of [null, 0, true, first.id, first.text, '__proto__', [first.id], ...cards, { ...first }, { ...first, text: 'fake' }]) {
+    assert.equal(wall.isVisitorWallFeaturedCard(invalid), false)
+    assert.equal(wall.toggleVisitorWallFavorite([], invalid), null)
+    assert.equal(wall.toggleVisitorWallFavorite([invalid], first), null)
+  }
+  for (const invalid of [null, first, {}, [first, first], [...featured, first], Array(8)]) {
+    assert.equal(wall.toggleVisitorWallFavorite(invalid, first), null)
+  }
+  let saved = []
+  for (const [index, card] of featured.entries()) {
+    const prior = saved
+    saved = wall.toggleVisitorWallFavorite(prior, card)
+    assert.deepEqual(prior, featured.slice(0, index))
+    assert.deepEqual(saved, featured.slice(0, index + 1))
+    assert.ok(Object.isFrozen(saved) && Object.isFrozen(saved[index]))
+    assert.equal(saved[index], card)
+  }
+  assert.throws(() => { saved[0].text = 'tampered' }, TypeError)
+  assert.throws(() => saved.pop(), TypeError)
+  assert.deepEqual(wall.toggleVisitorWallFavorite(saved, first), featured.slice(1))
+  assert.equal(saved.length, 8)
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
@@ -248,6 +284,111 @@ test('rendered picks start at a title, switch and cycle manually, and retire cap
   assert.deepEqual(calls, [])
 })
 
+test('daily and holiday favorites preview on demand, independently of six notes, storage and greetings', () => {
+  const storageAccess = []
+  const { state, calls, render, choose } = component({ storageAccess })
+  const press = label => render().buttons.get(label).onClick(click)
+  const first = state.feature.value.card
+  assert.ok(!render().buttons.has(`收藏「${first.label}」`))
+  for (const card of cards) {
+    const post = choose(card)
+    assert.ok(!render().buttons.has(`收藏「${card.label}」`))
+    state.favoriteClick(state.selected.value)(click)
+    post(click)
+  }
+  assert.equal(state.full.value, true)
+  assert.equal(state.favorites.value.length, 0)
+  press(`预览「${first.label}」`)
+  assert.equal(render().buttons.get(`收藏「${first.label}」`)['aria-pressed'], false)
+  press(`收藏「${first.label}」`)
+  assert.equal(render().buttons.get(`取消收藏「${first.label}」`)['aria-pressed'], true)
+  press('看节日纸条')
+  const holiday = state.feature.value.card
+  press(`预览「${holiday.label}」`)
+  press(`收藏「${holiday.label}」`)
+  assert.deepEqual([...state.favorites.value], [first, holiday])
+  assert.equal(state.notes.value.length, 6)
+  press(`预览收藏「${first.label}」`)
+  assert.equal(state.feature.value.card, holiday, 'opening a favorite does not change either deck position')
+  assert.equal(state.selected.value.card, first)
+  assert.ok(render().text.includes(first.text))
+  assert.equal(render().buttons.get('只贴纸条').disabled, true)
+  press(`贴上并招呼麦麦 · ${state.greeting.value}`)
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 6)
+  press('清空纸条')
+  assert.equal(state.notes.value.length, 0)
+  assert.equal(state.selected.value, undefined)
+  assert.match(render().text, /本次收藏 · 2 张/)
+  press(`预览收藏「${holiday.label}」`)
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 0)
+  press('只贴纸条')
+  assert.equal(state.notes.value[0].template, holiday)
+  assert.equal(state.notes.value[0].reaction, null)
+  press(`预览收藏「${first.label}」`)
+  press(`取消收藏「${first.label}」`)
+  assert.deepEqual([...state.favorites.value], [holiday])
+  assert.equal(state.notes.value.length, 1)
+  assert.deepEqual(calls, [])
+  const greet = render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick
+  greet(click); greet(click)
+  assert.deepEqual(calls, [[first.mood]])
+  assert.equal(state.notes.value[0].template, first)
+  assert.deepEqual(storageAccess, [])
+})
+
+test('favorite controls reject forged cards, stale previews, repeat callbacks, synthetic clicks and hidden input', () => {
+  const { state, doc, render, calls } = component({ available: false })
+  const first = state.feature.value.card
+  const button = label => render().buttons.get(label).onClick
+  const preview = () => button(`预览「${first.label}」`)(click)
+  function blocked(action) {
+    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 'true' }]) action(event)
+    doc.hidden = true; action(click); doc.hidden = false
+  }
+  preview()
+  const old = state.selected.value
+  assert.ok(Object.isFrozen(old))
+  assert.throws(() => { old.card = cards[0] }, TypeError)
+  const save = button(`收藏「${first.label}」`)
+  blocked(save)
+  state.favoriteClick({ card: first })(click)
+  state.favoriteClick({ card: { ...first, text: 'forged' } })(click)
+  preview(); save(click)
+  assert.equal(state.favorites.value.length, 0)
+  const stalePost = button('只贴纸条')
+  const freshSave = button(`收藏「${first.label}」`)
+  freshSave(click); freshSave(click); stalePost(click)
+  assert.deepEqual([...state.favorites.value], [first])
+  const favorite = () => button(`预览收藏「${first.label}」`)
+  const oldFavorite = favorite()
+  const remove = button(`取消收藏「${first.label}」`)
+  button('换一张')(click)
+  oldFavorite(click); remove(click); blocked(favorite())
+  for (const bad of [first.id, { ...first }, cards[1], state.feature.value.card]) state.favoritePreviewClick(bad)(click)
+  assert.equal(state.selected.value, undefined)
+  assert.deepEqual([...state.favorites.value], [first])
+  const reopen = favorite()
+  reopen(click)
+  const current = state.selected.value
+  assert.equal(current.card, first)
+  reopen(click)
+  assert.equal(state.selected.value, current)
+  const retired = favorite()
+  button(`取消收藏「${first.label}」`)(click)
+  assert.ok(!render().buttons.has(`预览收藏「${first.label}」`))
+  button(`收藏「${first.label}」`)(click)
+  state.reset(); retired(click)
+  assert.equal(state.selected.value, undefined)
+  favorite()(click)
+  const greet = render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`)
+  assert.equal(greet.disabled, true)
+  greet.onClick(click)
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 0)
+})
+
 test('holiday greeting stays explicit, forwards one mood on cooldown and shares the six spaces', () => {
   const { state, calls, render, choose } = component({ date: new Date(2026, 11, 25), result: 'cooldown' })
   const preview = render().buttons.get('预览「圣诞节」').onClick
@@ -319,11 +460,17 @@ test('close, hiding and unmount clear notes and selection, restore scroll and fo
     const actions = render().buttons
     const preview = actions.get('预览「元旦」').onClick
     preview(click)
+    render().buttons.get('收藏「元旦」').onClick(click)
+    const favorite = render().buttons.get('预览收藏「元旦」').onClick
+    const toggle = render().buttons.get('取消收藏「元旦」').onClick
+    assert.equal(state.favorites.value.length, 1)
     const greet = render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick
     if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
     else if (reason === 'unmount') unmount()
     else state.close()
-    stale(click); preview(click); greet(click)
+    stale(click); preview(click); greet(click); favorite(click); toggle(click)
+    assert.equal(state.favorites.value.length, 0)
+    assert.equal(component().state.favorites.value.length, 0)
     actions.get('换一张').onClick(click); actions.get('看日常纸条').onClick(click)
     state.close()
     assert.equal(state.feature.value, undefined)

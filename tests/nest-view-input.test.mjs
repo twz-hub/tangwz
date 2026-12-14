@@ -26,6 +26,8 @@ import * as gameRecord from '../src/nest/game-record.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
 import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
+import * as routineReminder from '../src/nest/routine-reminder.ts'
+import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -36,11 +38,12 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const writes = []
   const loads = []
   const frames = []
+  const unmounted = []
   const document = { hidden: documentHidden }
   const sceneStats = { fps: 59, avgFps: 58, minFps: 50, limited: false, preset: 'medium' }
   let now = 10000
   const imports = {
-    vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    vue: { ...vue, onMounted() {}, onBeforeUnmount: fn => unmounted.push(fn) },
     '@/nest/cat-growth': { createCatGrowthVisit },
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
     '@/nest/visitor-greetings': { isVisitorGreetingMood: value => ['calm', 'curious', 'affectionate', 'playful'].includes(value) },
@@ -75,6 +78,8 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/room-growth': growth,
     '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/room-ambience-favorites': ambienceFavorites,
+    '@/nest/routine-reminder': routineReminder,
+    '@/nest/room-ambience-rotation': ambienceRotation,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
@@ -92,8 +97,8 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   }
   class TestMouseEvent {}
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
-    window: { matchMedia: () => ({ matches: true }) },
-    document, MouseEvent: TestMouseEvent, performance: { now: () => now },
+    window: { matchMedia: () => ({ matches: true }), removeEventListener() {} },
+    document: Object.assign(document, { removeEventListener() {} }), MouseEvent: TestMouseEvent, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
     cancelAnimationFrame() {},
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
@@ -108,7 +113,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, MouseEvent: TestMouseEvent, advance: ms => { now += ms } }
+  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, MouseEvent: TestMouseEvent, advance: ms => { now += ms }, unmount: () => unmounted.forEach(fn => fn()) }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -142,7 +147,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience', '@/nest/room-ambience-favorites'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience', '@/nest/room-ambience-favorites', '@/nest/routine-reminder', '@/nest/room-ambience-rotation'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -500,6 +505,7 @@ test('ambience favorites persist only after a trusted explicit toggle and never 
   assert.deepEqual(writes, [])
   state.toggleRoomAmbienceFavorite('cinema', trusted(true))
   assert.deepEqual([...state.roomAmbienceFavorites.value], ['reading', 'cinema'])
+  assert.deepEqual([...state.roomAmbienceFavoriteOptions.value].map(option => option.id), ['reading', 'cinema'], 'favorite switch controls follow saved order, not catalog order')
   assert.deepEqual(writes, [[ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY, JSON.stringify({ version: 1, ids: ['reading', 'cinema'] })]])
   assert.deepEqual(modes, [])
   document.hidden = true

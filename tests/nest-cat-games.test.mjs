@@ -229,9 +229,9 @@ function component(settings = {}) {
     constructor(...args) { super(...(args.length ? args : [settings.today ?? '2026-12-14T12:00:00'])) }
   }
   const localValues = settings.localValues ?? new Map()
-  const writes = []
+  const reads = [], writes = []
   const safeStorage = {
-    get(key) { return settings.readFails ? null : localValues.get(key) ?? null },
+    get(key) { reads.push(key); return settings.readFails ? null : localValues.get(key) ?? null },
     set(key, value) {
       writes.push([key, value])
       if (settings.storageFails) return false
@@ -310,8 +310,16 @@ function component(settings = {}) {
   async function click(value) {
     assert.ok(value)
     value.props.onClick?.({})
-    // The renderer has no browser defaults. Model native details disclosure only.
-    if (value.type === 'summary' && value.parent.type === 'details') value.parent.open = !value.parent.open
+    // Model native summary defaults, including mutually exclusive named disclosures.
+    if (value.type === 'summary' && value.parent.type === 'details') {
+      const details = value.parent
+      details.open = !details.open
+      if (details.open && details.props.name && all().includes(details)) {
+        for (const other of all()) {
+          if (other !== details && other.type === 'details' && other.props.name === details.props.name) other.open = false
+        }
+      }
+    }
     await vue.nextTick()
   }
   const start = () => click(find(value => value.props['data-game-start'] !== undefined))
@@ -319,7 +327,7 @@ function component(settings = {}) {
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
   const best = game => find(node => node.props['data-game-best'] === game)?.text
-  return { localValues, writes, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
+  return { localValues, reads, writes, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
     setCurrentGame(value) { currentGame = value },
     unmount() { renderer.render(null, root) } }
 }
@@ -356,6 +364,8 @@ const wall = c => c.find(node => node.props['data-game-achievement-wall'] !== un
 const wallSummary = c => wall(c).children.find(node => node.type === 'summary')
 const wallRow = (c, game) => c.find(node => node.props['data-game-achievement'] === game)
 const rowText = (c, game) => nodeText(wallRow(c, game))
+const achievement = (c, game) => c.find(node => node.props['data-game-achievement-detail'] === game)
+const achievementSummary = (c, game) => achievement(c, game).children.find(node => node.type === 'summary')
 
 // Expectations are independent of the generated wall. Scores use the existing units.
 const wallGames = [
@@ -388,6 +398,34 @@ test('wall derives frozen rows from validated records and independent badge flag
   assert.equal(mixed.rows.find(row => row.id === 'yarn-sort').scope, '本机')
   assert.deepEqual([...temp], ['sequence', 'maze'])
   assert.equal(empty.memory.earned, false, 'older snapshots remain unchanged')
+})
+
+test('achievement conditions are fixed immutable copies and ignore forged IDs, scores and labels', () => {
+  for (const game of [['maze'], { toString() { throw Error('unexpected coercion') } }, new String('sequence'), 'memory', 'constructor']) {
+    assert.equal(games.isPuzzleScore(game, 6), false)
+    assert.equal(games.parsePuzzleBest(game, '6'), null)
+  }
+  const scores = Object.assign(Object.create({ maze: 10 }), {
+    memory: 4, unknown: 9, rule: 'forged', 'memory-challenge': { value: 6, earned: true }, sequence: 7,
+  })
+  Object.defineProperty(scores, 'daily-lights', { get() { throw Error('score getter') } })
+  const owner = { record: { version: 1, memoryBestMoves: 4 }, memoryWon: 1, recordStorageAvailable: 'yes', goal: 'forged' }
+  const temporary = new Set(['sequence'])
+  const view = games.deriveGameAchievementWall(owner, scores, temporary)
+  scores.sequence = 20
+  temporary.clear()
+  owner.record.memoryBestMoves = 12
+  assert.equal(view.rows.length, 7)
+  assert.equal(view.memory.earned, false)
+  assert.equal(view.memory.best, 4)
+  assert.equal(view.memory.scope, '本页（保存未确认）')
+  assert.deepEqual(view.rows.filter(row => row.earned).map(row => [row.id, row.best, row.scope]), [['sequence', 7, '本弹窗']])
+  for (const [index, row] of view.rows.entries()) {
+    assert.equal(row.goal, wallGames[index][3])
+    assert.ok(row.rule && !row.rule.includes('forged'))
+    assert.throws(() => { row.rule = 'forged' }, TypeError)
+    assert.throws(() => { row.goal = 'forged' }, TypeError)
+  }
 })
 
 test('empty wall places seven named goals in one labelled read-only list and rejects corrupt or unrelated history', () => {
@@ -432,7 +470,8 @@ test('all seven scores use their own units and fixed badges, each backed by a di
     assert.equal(c.best(id), `最佳 ${score} ${unit}`)
     const text = rowText(c, id)
     for (const expected of [name, badge, '已获得', `本机 ${score} ${unit}`]) assert.ok(text.includes(expected), `${id}: ${expected}`)
-    assert.ok(!text.includes(goal))
+    assert.ok(!nodeText(achievementSummary(c, id)).includes(goal), 'earned goals stay out of the compact summary')
+    assert.ok(text.includes(goal), 'earned goals remain available in the details')
     assert.ok(wallRow(c, id).children.find(node => node.type === 'svg').children.some(child => child.type === 'path'))
   }
   assert.deepEqual(c.writes, [])
@@ -493,13 +532,77 @@ test('viewing the native wall leaves the same unfinished board, generation, sele
   c.unmount()
 })
 
+test('one native achievement disclosure at a time, without board, selection, reset, event or storage effects', async () => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 6), memoryWon: false }
+  const c = component({ props, readFails: true, storageFails: true })
+  await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  await c.click(gameControl(c, 'reset'))
+  const confirm = gameControl(c, 'confirm')
+  const match = c.cards()[second].props.onClick
+  const reads = [...c.reads]
+  await c.click(wallSummary(c))
+  const rules = ['不限次数', '连对次数不影响徽章', '每关最多提交 20 次', '跨日期比较', '每移动一个相邻数字算一步', '撞墙不计步', '每关最多 40 步']
+  for (const [index, [id, name, badge, goal]] of wallGames.entries()) {
+    const details = achievement(c, id), summary = achievementSummary(c, id)
+    assert.equal(details.type, 'details')
+    assert.equal(details.parent, wallRow(c, id))
+    assert.equal(details.props.name, `${wallSummary(c).props.id.slice(0, -'-wall'.length)}-achievement`)
+    assert.equal(details.props.open, undefined)
+    assert.ok(!details.open)
+    for (const label of [name, badge, goal]) assert.ok(nodeText(summary).includes(label))
+    assert.ok(!nodeText(summary).includes(rules[index]))
+    await c.click(summary)
+    assert.deepEqual(wallGames.filter(([game]) => achievement(c, game).open).map(([game]) => game), [id])
+    assert.ok(nodeText(details).includes(rules[index]))
+    assert.equal(c.cards()[first].props['aria-pressed'], true)
+    assert.equal(gameControl(c, 'confirm'), confirm)
+    assert.equal(c.find(node => node.props['data-game-select'] === 'memory').props['aria-pressed'], true)
+  }
+  await c.click(achievementSummary(c, 'yarn-sort'))
+  assert.ok(wallGames.every(([game]) => !achievement(c, game).open))
+  match({}); await vue.nextTick()
+  assert.match(c.text(), /已配对 1 \/ 4，尝试 1 次/)
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.writes, [])
+  assert.deepEqual(c.reads, reads)
+  c.unmount()
+})
+
+test('expanded memory conditions track only the independent owner badge and record; close retires disclosures', async () => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 6), memoryWon: false }
+  const c = component({ props })
+  await vue.nextTick()
+  await c.click(wallSummary(c))
+  const stale = achievementSummary(c, 'memory')
+  await c.click(stale)
+  assert.match(rowText(c, 'memory'), /本页（保存未确认） 6 次尝试.*访客徽章尚未记录四对胜局/)
+  props.record = records.clearGameRecord(props.record)
+  props.memoryWon = true
+  c.render(); await vue.nextTick()
+  assert.equal(achievement(c, 'memory').open, true)
+  assert.match(rowText(c, 'memory'), /暂无纪录.*已获得.*一局找齐四对卡片.*访客徽章已记录四对胜局/)
+  assert.deepEqual(c.events, [])
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  await vue.nextTick()
+  assert.notEqual(achievementSummary(c, 'memory'), stale)
+  assert.ok(!wall(c).open && !achievement(c, 'memory').open)
+  await c.click(stale)
+  assert.ok(!achievement(c, 'memory').open)
+  assert.deepEqual(c.events, [['close']])
+  assert.deepEqual(c.writes, [])
+  c.unmount()
+})
+
 test('temporary badge follows a failed write only for this dialog, survives a game switch and retires on hide', async () => {
   const settings = { storageFails: true, localValues: new Map() }
   const c = component(settings)
   await c.selectGame('memory-challenge'); await c.start()
   await winChallenge(c, 1)
   assert.match(wallSummary(c).text, /有纪录 1 \/ 7 · 已获徽章 1 \/ 7（含本弹窗成绩）/)
-  assert.match(rowText(c, 'memory-challenge'), /本弹窗 6 次尝试.*已获得/)
+  await c.click(wallSummary(c)); await c.click(achievementSummary(c, 'memory-challenge'))
+  assert.match(rowText(c, 'memory-challenge'), /本弹窗 6 次尝试.*已获得.*依据本弹窗最佳成绩/)
   assert.match(rowText(c, 'memory'), /暂无纪录.*尚未获得/)
   const stale = c.challengeCards()[0].props.onClick
   await c.selectGame('daily-lights')

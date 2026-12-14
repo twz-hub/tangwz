@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
 import * as routine from '../src/nest/cat-routine.ts'
+import { changeRoutineReminder, createRoutineReminderState, sampleRoutineReminder } from '../src/nest/routine-reminder.ts'
 
 const componentFile = new URL('../src/components/NestCatStatus.vue', import.meta.url)
 const componentSource = readFileSync(componentFile, 'utf8')
@@ -17,7 +18,11 @@ const compiled = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText
 
-function component(snapshot) {
+class Click {
+  constructor(isTrusted = true, type = 'click') { this.isTrusted = isTrusted; this.type = type }
+}
+
+function component(snapshot, reminder) {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
   const root = node('root')
   const renderer = vue.createRenderer({
@@ -45,8 +50,9 @@ function component(snapshot) {
     },
   })
   const module = { exports: {} }
+  const document = { hidden: false }
   vm.runInNewContext(compiled, {
-    module,
+    module, document, MouseEvent: Click,
     exports: module.exports,
     require(id) {
       if (id === 'vue') return vue
@@ -56,11 +62,15 @@ function component(snapshot) {
     },
   })
   const current = vue.shallowRef(snapshot)
-  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { snapshot: current.value }) })
+  const preference = vue.shallowRef(reminder)
+  const events = []
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
+    snapshot: current.value, reminder: preference.value, onReminder: (...args) => events.push(args),
+  }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
-  return { app, all, text: () => all().map(value => value.text).join(' '),
-    update(next) { current.value = next; return vue.nextTick() } }
+  return { app, all, document, events, text: () => all().map(value => value.text).join(' '),
+    update(next, model = preference.value) { current.value = next; preference.value = model; return vue.nextTick() } }
 }
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {
@@ -179,6 +189,79 @@ test('weekly overview highlights only the current local day and routine slot', (
   assert.match(mounted.text(), /周概览/)
   assert.match(mounted.text(), /14:05\s*·\s*10:00–16:00\s*·\s*午间小睡/)
   mounted.app.unmount()
+})
+
+test('reminder controls only request changes to the matching sampled slot and preserve calendar accessibility', async t => {
+  const date = new Date(2026, 11, 15, 7, 19)
+  const status = sampleCatStatus({ available: true, routineDate: date })
+  const reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
+  const mounted = component(status, reminder)
+  t.after(() => mounted.app.unmount())
+  const buttons = () => mounted.all().filter(value => value.type === 'button')
+  const region = mounted.all().find(value => value.props.role === 'status')
+  const group = mounted.all().find(value => value.props.role === 'group')
+  assert.equal(group.props['aria-describedby'], region.props.id)
+  assert.equal(region.props['aria-live'], 'polite')
+  assert.equal(region.props['aria-atomic'], 'true')
+  assert.match(mounted.text(), /作息提醒.*07:00–07:20.*早餐姿态/)
+  assert.match(mounted.text(), /日常节律\s*未知/, 'the timetable does not prove that the pose has begun')
+  assert.equal(mounted.all().filter(value => value.props['aria-current'] === 'time').length, 1)
+  assert.equal(buttons().length, 2)
+  const [mute, snooze] = buttons().map(value => value.props.onClick)
+  for (const event of [new Click(false), new Click(true, 'keydown'), { isTrusted: true, type: 'click' }]) mute(event)
+  mounted.document.hidden = true
+  snooze(new Click())
+  mounted.document.hidden = false
+  assert.deepEqual(mounted.events, [])
+  const event = new Click()
+  snooze(event)
+  assert.deepEqual(mounted.events, [[event, 'snooze', reminder]])
+  assert.equal(reminder.snoozed, false, 'the parent owns reminder state')
+  const snoozed = changeRoutineReminder(reminder, 'snooze')
+  await mounted.update(status, snoozed)
+  assert.match(mounted.text(), /作息提醒已暂缓至下个时段/)
+  mute(new Click())
+  snooze(new Click())
+  assert.equal(mounted.events.length, 1, 'detached controls cannot override a newer sample')
+  buttons()[1].props.onClick(event)
+  buttons()[0].props.onClick(event)
+  assert.deepEqual(mounted.events.slice(1), [[event, 'resume', snoozed], [event, 'mute', snoozed]])
+  const muted = changeRoutineReminder(snoozed, 'mute')
+  await mounted.update(status, muted)
+  assert.match(mounted.text(), /作息提醒已静音/)
+  assert.ok(buttons()[1].props.disabled)
+  buttons()[0].props.onClick(event)
+  assert.deepEqual(mounted.events.at(-1), [event, 'unmute', muted])
+})
+
+test('an unavailable, late or mismatched reminder cannot show an old label or submit an action', async t => {
+  const date = new Date(2026, 11, 15, 7, 20)
+  const status = sampleCatStatus({ available: true, routineDate: date })
+  const reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
+  const mounted = component(status, reminder)
+  t.after(() => mounted.app.unmount())
+  const regionText = () => mounted.all(mounted.all().find(value => value.props.role === 'status')).map(value => value.text).join(' ')
+  const captured = mounted.all().find(value => value.type === 'button').props.onClick
+  for (const [snapshot, model] of [
+    [sampleCatStatus({ available: false, routineDate: date }), reminder],
+    [sampleCatStatus({ available: true }), reminder],
+    [sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 15, 7, 19) }), reminder],
+    [sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 7, 20) }), reminder],
+    [status, sampleRoutineReminder(reminder, date, false)],
+    [status, { ...reminder, slot: { ...reminder.slot, label: 'private-value' } }],
+  ]) {
+    await mounted.update(snapshot, model)
+    assert.match(regionText(), /等待有效场景帧/)
+    assert.doesNotMatch(regionText(), /晨间玩耍|private-value/)
+    for (const button of mounted.all().filter(value => value.type === 'button')) {
+      assert.ok(button.props.disabled)
+      button.props.onClick(new Click())
+    }
+    captured(new Click())
+  }
+  assert.deepEqual(mounted.events, [])
+  await mounted.update(status, reminder)
+  assert.match(regionText(), /晨间玩耍/)
 })
 
 test('component renders a read-only text panel and never renders caller strings as markup', () => {

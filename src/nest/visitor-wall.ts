@@ -28,13 +28,31 @@ const holidays = stationery([
   { id: 'children', day: 601, label: '儿童节', mood: 'playful', text: '今天一起当小朋友，把纸箱搭成一座城堡。' },
   { id: 'christmas', day: 1225, label: '圣诞节', mood: 'curious', text: '挂在床头的小袜子里，藏着哪颗铃铛？' },
 ])
-const catalog = [...VISITOR_WALL_TEMPLATES, ...daily, ...holidays]
+const featured = Object.freeze([...daily, ...holidays])
+const catalog = [...VISITOR_WALL_TEMPLATES, ...featured]
 export type VisitorWallTemplate = typeof catalog[number]
+export type VisitorWallFeaturedCard = typeof featured[number]
 
 export interface VisitorWallFeature {
   readonly holiday: boolean
-  readonly card: VisitorWallTemplate
-  readonly other: VisitorWallTemplate
+  readonly card: VisitorWallFeaturedCard
+  readonly other: VisitorWallFeaturedCard
+}
+
+export function isVisitorWallFeaturedCard(card: unknown): card is VisitorWallFeaturedCard {
+  return featured.some(item => item === card)
+}
+
+/** Only the eight original cards may be bookmarked in this dialog. No caller text or IDs. */
+export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
+  if (!isVisitorWallFeaturedCard(card) || !Array.isArray(favorites) || favorites.length > featured.length) return null
+  const next = new Set<VisitorWallFeaturedCard>()
+  for (const existing of favorites) {
+    if (!isVisitorWallFeaturedCard(existing) || next.has(existing)) return null
+    next.add(existing)
+  }
+  if (!next.delete(card)) next.add(card)
+  return Object.freeze([...next])
 }
 
 export function visitorWallFeature(date: Date): VisitorWallFeature {
@@ -48,7 +66,7 @@ export function visitorWallFeature(date: Date): VisitorWallFeature {
 
 export function nextVisitorWallFeature(pick: VisitorWallFeature, switchGroup = false): VisitorWallFeature | null {
   if (typeof pick?.holiday !== 'boolean' || typeof switchGroup !== 'boolean') return null
-  const deck: readonly VisitorWallTemplate[] = pick.holiday ? holidays : daily
+  const deck: readonly VisitorWallFeaturedCard[] = pick.holiday ? holidays : daily
   const index = deck.indexOf(pick.card)
   if (index < 0 || !(pick.holiday ? daily : holidays).some(card => card === pick.other)) return null
   // Remember both positions for this dialog. Returning to the same card still creates a fresh pick.

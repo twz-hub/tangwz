@@ -30,6 +30,14 @@ import {
   isRoomAmbienceFavorite, parseRoomAmbienceFavorites, ROOM_AMBIENCE_FAVORITES_KEY, sampleRoomAmbienceSuggestion,
   serializeRoomAmbienceFavorites, toggleRoomAmbienceFavorite as toggleFavorite,
 } from '@/nest/room-ambience-favorites'
+import {
+  createRoomAmbienceRotationState, pauseRoomAmbienceRotation, resumeRoomAmbienceRotation,
+  ROOM_AMBIENCE_ROTATION_MINUTES, sampleRoomAmbienceRotation,
+} from '@/nest/room-ambience-rotation'
+import {
+  changeRoutineReminder, createRoutineReminderState, sampleRoutineReminder,
+  type RoutineReminderAction, type RoutineReminderState,
+} from '@/nest/routine-reminder'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
@@ -76,8 +84,11 @@ const catGrowthVisit = createCatGrowthVisit()
 const catGrowth = shallowRef(catGrowthVisit.getState())
 const catStatus = shallowRef<CatStatusSnapshot>(sampleCatStatus({ available: false }))
 const catPresentation = shallowRef<import('@/nest/cat-routine').CatPresentationSnapshot | null>(null)
+const routineReminder = shallowRef(createRoutineReminderState())
+const routineNotice = ref('')
 const dismissedCatCue = ref<string | null>(null)
 const catCueText = computed(() => {
+  if (routineNotice.value) return routineNotice.value
   const cue = catPresentation.value?.cue
   if (!catPresentation.value?.available || !cue || dismissedCatCue.value === cue) return ''
   return ({ rest: '眯一会儿，尾巴也要休息。', observe: '醒啦，看看窗外有什么。', play: '尾巴准备好了，想轻轻玩一会儿。', feed: '到我的安静饭点了。', pet: '刚才的摸摸，我记在这会儿的好心情里。', 'after-feed': '吃过啦，慢慢梳一梳毛。', 'after-play': '玩够一小会儿，抬头等你再来。' })[cue]
@@ -182,12 +193,14 @@ const roomTimeMode = ref<RoomTimeMode>('auto')
 const roomAmbience = ref<RoomAmbienceId>('home')
 const roomAmbienceFavorites = shallowRef(parseRoomAmbienceFavorites(safeStorage.get(ROOM_AMBIENCE_FAVORITES_KEY)))
 const roomAmbienceFavoriteNotice = ref('')
+const ambienceRotation = shallowRef(createRoomAmbienceRotationState())
+let actionsSession = 0
 const roomAmbienceSuggestion = shallowRef<ReturnType<typeof sampleRoomAmbienceSuggestion>>(null)
 const roomAmbienceSuggestionOption = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbienceSuggestion.value?.ambience))
 const roomAmbienceOptions = computed(() => ROOM_AMBIENCES.map(({ id, label }) => ({
   id, label, favorite: isRoomAmbienceFavorite(roomAmbienceFavorites.value, id),
 })))
-const roomAmbienceFavoriteOptions = computed(() => roomAmbienceOptions.value.filter(option => option.favorite))
+const roomAmbienceFavoriteOptions = computed(() => roomAmbienceFavorites.value.map(id => roomAmbienceOptions.value.find(option => option.id === id)!))
 const weatherLinked = ref(false)
 const weatherPreview = createOfflineWeatherPreviewController()
 const weatherPreviewMode = ref<OfflineWeatherPreviewMode>('auto')
@@ -210,8 +223,7 @@ const visitorReactionAvailable = computed(() => ready.value && inside.value && !
 const catPresentationVisible = computed(() => visitorReactionAvailable.value && !inputOverlayBlocked.value && !visitorOpen.value)
 watch(catPresentationVisible, visible => {
   if (!visible) {
-    catPresentation.value = null
-    roomAmbienceSuggestion.value = null
+    clearRoomFrame()
     scene?.clearCatPresentation?.()
   }
 }, { flush: 'sync' })
@@ -220,6 +232,8 @@ const audioPaused = computed(() => !ready.value || !inside.value || error.value 
   || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || inputOverlayBlocked.value)
 watch(audioPaused, paused => { if (paused) audioControls.value?.stopMusic() })
 watch(actionsOpen, open => {
+  actionsSession++
+  routineNotice.value = ''
   if (open) updateRoomAmbienceSuggestion()
   else { clearLocalPanel(); roomAmbienceSuggestion.value = null }
 }, { flush: 'sync' })
@@ -433,6 +447,10 @@ function clearBoard(): void {
 
 function clearLocalPanel(clearActivity = true): void {
   panelToken++
+  actionsSession++
+  ambienceRotation.value = pauseRoomAmbienceRotation()
+  routineNotice.value = ''
+  routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
   catInteractionSessionToken = -1
   catInteractionSceneGeneration = -1
   catInteractionScene = null
@@ -447,11 +465,21 @@ function clearLocalPanel(clearActivity = true): void {
   diaryLane13Open.value = false
   decorationPlannerOpen.value = false
   clearBoard()
+  reminderHandler = () => {}
+}
+
+function clearRoomFrame(): void {
+  actionsSession++
+  catPresentation.value = null
+  roomAmbienceSuggestion.value = null
+  ambienceRotation.value = pauseRoomAmbienceRotation()
+  routineNotice.value = ''
+  routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
 }
 
 function pageHidden(): void {
   touchFrames.value = null
-  catPresentation.value = null
+  clearRoomFrame()
   scene?.clearCatPresentation?.()
   catInteractionReceipt.value = null
   actionsOpen.value = false
@@ -928,16 +956,42 @@ function toggleRoomLightDetail(): void {
   scene.setRoomLightDetail(roomLightDetailEnabled.value)
 }
 
+type ReminderEventHandler = (
+  event: MouseEvent,
+  action: RoutineReminderAction,
+  sample: RoutineReminderState,
+) => void
+
+let reminderHandler: ReminderEventHandler = () => {}
+
+function createReminderHandler(
+  token: number,
+  owner: EnhancedNestSceneType | null,
+  generation: number,
+): ReminderEventHandler {
+  return (event, action, sample) => {
+    if (!owner || disposed || scene !== owner || generation !== sceneGeneration || token !== panelToken
+      || localPanel.value !== 'status' || !acceptsActionClick(event) || sample !== routineReminder.value
+      || !sample.slot || owner.getCatPresentation?.()?.available !== true
+      || sampleRoutineReminder(sample, owner.getFrameDate?.(), true) !== sample) return
+    routineReminder.value = changeRoutineReminder(sample, action)
+    routineNotice.value = ''
+  }
+}
+
 function sampleCatStatusSnapshot(next: NestState = state.value): void {
   const currentScene = scene
   const presentation = currentScene?.getCatPresentation?.()
+  const routineDate = presentation?.available && featureAvailable() ? currentScene?.getFrameDate?.() : undefined
+  // Opening the panel can precede the first visible minute callback. Seed it silently.
+  if (!routineReminder.value.slot) routineReminder.value = sampleRoutineReminder(routineReminder.value, routineDate, !!routineDate)
   catStatus.value = sampleCatStatus({
     available: !!currentScene && !disposed && !error.value && next.phase === 'inside' && !next.bookOpen,
     behavior: currentScene?.getCatBehavior?.(),
     mood: currentScene?.getCatMood?.(),
     // Clearing the presentation retains the previous routine until the next frame.
     routine: presentation?.available ? presentation.routine : undefined,
-    routineDate: presentation?.available ? currentScene?.getFrameDate?.() : undefined,
+    routineDate,
     seasonalTitle: next.catSeasonalActivity?.title,
     care: catGrowth.value.care,
   })
@@ -950,6 +1004,9 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     clearLocalPanel()
     const token = panelToken
     localPanel.value = panel
+    reminderHandler = panel === 'status'
+      ? createReminderHandler(token, scene, sceneGeneration)
+      : () => {}
     if (panel === 'visitor-journey') { visitorJourneyOpen.value = true; void loadJourneyPanel(token) }
     if (panel === 'cat-interactions') {
       catInteractionSessionToken = token
@@ -985,19 +1042,62 @@ function resetCatCollection(): void {
   if (actionsOpen.value && localPanel.value === 'collection' && featureAvailable()) catCollection.value = createCatCollectionState()
 }
 
-function acceptsAmbienceClick(event: MouseEvent): boolean {
+function acceptsActionClick(event: MouseEvent): boolean {
   return actionsOpen.value && featureAvailable() && event instanceof MouseEvent && event.isTrusted
 }
 
+function rotationFrame(date?: Date) {
+  return { date, favorites: roomAmbienceFavorites.value, current: roomAmbience.value, available: featureAvailable() }
+}
+
+function rotationHandler() {
+  const session = actionsSession, owner = scene, generation = sceneGeneration
+  const rotation = ambienceRotation.value, favorites = roomAmbienceFavorites.value
+  return (event: MouseEvent) => {
+    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
+      || rotation !== ambienceRotation.value || favorites !== roomAmbienceFavorites.value || !acceptsActionClick(event)) return
+    if (!rotation.paused) {
+      ambienceRotation.value = pauseRoomAmbienceRotation()
+    } else if (owner.getCatPresentation?.()?.available) {
+      ambienceRotation.value = resumeRoomAmbienceRotation(rotationFrame(owner.getFrameDate?.()))
+    }
+    actionsSession++
+  }
+}
+
+function sampleRoomFrame(owner: EnhancedNestSceneType, date: Date | undefined): void {
+  const previous = routineReminder.value
+  const next = sampleRoutineReminder(previous, date, !!date)
+  routineReminder.value = next
+  // Announce only a live transition after the first visible baseline. Night
+  // rest is intentionally quiet; the status panel still exposes the slot.
+  if (!previous.slot || !next.slot) routineNotice.value = ''
+  else if (previous.slotKey !== next.slotKey) {
+    const quiet = next.slot.startMinute >= 1320 || next.slot.startMinute < 360
+    routineNotice.value = !quiet && !next.muted && !next.snoozed && !actionsOpen.value
+      ? `${next.slot.timeLabel} · ${next.slot.label}` : ''
+  }
+  if (ambienceRotation.value.paused) return
+  const step = sampleRoomAmbienceRotation(ambienceRotation.value, rotationFrame(date))
+  // A successful setter can publish another state in the same call stack.
+  ambienceRotation.value = step.state
+  if (step.candidate && owner.setRoomAmbience(step.candidate) && scene === owner
+    && ambienceRotation.value === step.state && featureAvailable()) roomAmbience.value = step.candidate
+}
+
 function changeRoomAmbience(value: RoomAmbienceId, event: MouseEvent): void {
-  if (!acceptsAmbienceClick(event) || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
-  if (scene.setRoomAmbience(value)) roomAmbience.value = value
+  if (!acceptsActionClick(event) || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
+  if (scene.setRoomAmbience(value)) {
+    ambienceRotation.value = pauseRoomAmbienceRotation()
+    roomAmbience.value = value
+  }
 }
 
 function toggleRoomAmbienceFavorite(value: unknown, event: MouseEvent): void {
-  if (!acceptsAmbienceClick(event)) return
+  if (!acceptsActionClick(event)) return
   const next = toggleFavorite(roomAmbienceFavorites.value, value)
   if (!next) return
+  ambienceRotation.value = pauseRoomAmbienceRotation()
   roomAmbienceFavorites.value = next
   roomAmbienceFavoriteNotice.value = safeStorage.set(ROOM_AMBIENCE_FAVORITES_KEY, serializeRoomAmbienceFavorites(next))
     ? '' : '浏览器未能保存；收藏仍暂存在本次页面。'
@@ -1095,7 +1195,7 @@ function invalidateFeatures(): void {
 }
 
 async function initialize(): Promise<void> {
-  catPresentation.value = null
+  clearRoomFrame()
   catInteractionReceipt.value = null
   const generation = ++sceneGeneration
   visitorJourneyOpen.value = false
@@ -1132,7 +1232,8 @@ async function initialize(): Promise<void> {
     const desiredSeasonal = roomFestivalSeasonal.value
     const desiredRoomLightDetail = roomLightDetailEnabled.value
     const desiredWeatherPreview = weatherPreviewMode.value
-    scene = new enhancedModule.EnhancedNestScene(
+    let owner: EnhancedNestSceneType | null = null
+    owner = new enhancedModule.EnhancedNestScene(
       canvasRef.value,
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       catModule.buildCat,
@@ -1169,12 +1270,15 @@ async function initialize(): Promise<void> {
       },
       { autoConfig: true, adaptivePerformance: true },
       snapshot => {
-        if (disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
+        if (!owner || scene !== owner || disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
         catPresentation.value = snapshot
+        const date = snapshot.available ? owner.getFrameDate?.() : undefined
+        sampleRoomFrame(owner, date)
         if (actionsOpen.value) updateRoomAmbienceSuggestion()
         if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot()
       },
     )
+    scene = owner
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
     if (desiredAmbience !== 'home') scene.setRoomAmbience?.(desiredAmbience)
     if (desiredWeatherPreview !== 'auto') scene.setRoomWeatherPreview?.(desiredWeatherPreview)
@@ -1308,6 +1412,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  clearRoomFrame()
   catInteractionReceipt.value = null
   visitorActivityLog.dispose()
   catGrowthVisit.dispose()
@@ -1391,8 +1496,8 @@ onBeforeUnmount(() => {
       <NestHotspots v-if="hotspotsAvailable" :enabled="hotspotsVisible" :sample="sampleHotspots" @activate="activateHotspot" />
       <aside v-if="catPresentationVisible && catCueText && !actionsOpen" class="cat-rhythm-bubble" data-cat-rhythm-bubble>
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 11 3 4l6 3h6l6-3-2 7v5c-2 5-12 5-14 0v-5Zm3 2h1m6 0h1m-6 4h4" /></svg>
-        <span><small>麦麦的小心情 · 本次场景创作</small>{{ catCueText }}</span>
-        <button type="button" aria-label="收起麦麦这句心情" @click="dismissedCatCue = catPresentation?.cue ?? null">×</button>
+        <span><small>{{ routineNotice ? '作息时段提醒 · 本次访问' : '麦麦的小心情 · 本次场景创作' }}</small>{{ catCueText }}</span>
+        <button type="button" :aria-label="routineNotice ? '收起作息时段提醒' : '收起麦麦这句心情'" @click="routineNotice ? routineNotice = '' : dismissedCatCue = catPresentation?.cue ?? null">×</button>
       </aside>
       <button v-if="hotspotsAvailable" class="hotspots-toggle" type="button" :aria-pressed="hotspotsEnabled" aria-label="物件热点" @click="hotspotsEnabled = !hotspotsEnabled">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v8M8 12h8" /></svg>
@@ -1561,6 +1666,12 @@ onBeforeUnmount(() => {
                   {{ roomAmbience === roomAmbienceSuggestionOption.id ? '正在使用' : '试试' }}{{ roomAmbienceSuggestionOption.label }}
                 </button>
               </div>
+              <div v-if="roomAmbienceFavoriteOptions.length > 1" class="room-ambience-rotation" role="group" aria-label="收藏光影自动轮换">
+                <span>收藏光影 · 每 {{ ROOM_AMBIENCE_ROTATION_MINUTES }} 分钟尝试切换，不追赶错过的时段</span>
+                <button type="button" :disabled="!visitorReactionAvailable" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
+                  {{ ambienceRotation.paused ? '开始自动轮换' : '暂停自动轮换' }}
+                </button>
+              </div>
             </div>
             <button type="button" :aria-pressed="weatherLinked && roomTimeMode === 'auto'" :disabled="roomTimeMode !== 'auto'" @click="toggleWeatherLink">季节窗光联动 · 非实时天气</button>
             <NestWeatherPreview class="room-local-feature" :selected="weatherPreviewMode"
@@ -1622,7 +1733,7 @@ onBeforeUnmount(() => {
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'achievement-wall'" aria-controls="nest-achievement-wall" @click="toggleLocalPanel('achievement-wall')">本机探访徽章</button>
             <div v-if="actionsOpen && localPanel === 'achievement-wall'" id="nest-achievement-wall" class="room-diary"><NestAchievementWall :state="achievements" :storage-available="achievementsStored" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'status'" aria-controls="nest-cat-status" @click="toggleLocalPanel('status')">麦麦现在的状态</button>
-            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" /></div>
+            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" :reminder="routineReminder" @reminder="reminderHandler" /></div>
             <button type="button" :aria-expanded="localPanel === 'visitor-journey'" aria-controls="nest-visitor-journey" @click="toggleVisitorJourney">本次相伴小径</button>
             <div v-if="actionsOpen && localPanel === 'visitor-journey' && NestVisitorJourneyComponent" id="nest-visitor-journey" class="room-diary">
               <component :is="NestVisitorJourneyComponent" :state="visitorJourney" :session-token="journeySessionToken" :scene-generation="sceneGeneration" :visible="actionsOpen && visitorReactionAvailable" :disabled="!visitorReactionAvailable" @react="requestJourneyReaction" />

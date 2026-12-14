@@ -1,0 +1,68 @@
+{
+  "block": 83,
+  "base": "ca559ea6b52e7a993413f7929b230f8557f397cb",
+  "originMain": "ca559ea6b52e7a993413f7929b230f8557f397cb",
+  "featureBeforeCommit": "c09e25aabf0b4decd7321ac9cfe7cb145d91fce3",
+  "mergeOriginMain": "Already up to date; main is an ancestor of the feature branch",
+  "implementationAgents": { "total": 2, "additionalAgentsDuringResumption": 0 },
+  "features": {
+    "routineReminder": "Canonical scene-frame slot transitions only, silent initial/recovery baseline, 22:00-06:00 quiet hours, visit-local mute and single-slot snooze, stale-control and scene-generation guards; no new clocks or timers",
+    "ambienceRotation": "Trusted explicit start/resume and pause, saved favorite order, at most one attempt per five real scene minutes, no catch-up; state consumed before reentrant setter calls, rejected candidates are not skipped; invalidation pauses",
+    "achievementDetails": "Seven native read-only detail disclosures using fixed conditions and existing validated best scores/badges; four-pair record and visitor badge stay independent",
+    "noteFavorites": "Only eight original authored featured cards may be favorited and previewed; visit-local dialog list, independent posting/greeting, unchanged six-note capacity and lifecycle cleanup"
+  },
+  "validation": {
+    "sourceAndTestsGitDiffBinarySha256": "e8e7ddc79612337e9577eab25dedb435b20d204050c28fdce6bb16295a8e57fd",
+    "focused": { "tests": 209, "passed": 209, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "exitCode": 0 },
+    "parentLifecycle": { "tests": 4, "passed": 4, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "exitCode": 0 },
+    "fullCheck": { "nodeTests": 2628, "passed": 2621, "failed": 0, "cancelled": 0, "skipped": 7, "todo": 0, "exitCode": 0 },
+    "freshBuildGates": { "tests": 24, "passed": 24, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "coveredPrebuildSkips": 7, "exitCode": 0 },
+    "apiFunctionsTypes": { "exitCode": 0 },
+    "frontendTypesAndBuild": { "exitCode": 0 },
+    "resources": { "references": 182, "files": 101, "missing": 0, "orphans": 0 },
+    "budget": { "measuredAt": "2026-12-14T19:12:15.738Z", "routes": 12, "checks": 28, "passed": true, "pagesRules": 100, "pagesRuleLimit": 100 },
+    "gzipBytes": { "initialJs": 54226, "initialCss": 3793, "nestChunk": 55046, "threeChunk": 159441, "nestStaticJs": 275174, "nestStaticCss": 11714, "nestChunkUserCeiling": 57000, "nestChunkUserHeadroom": 1954, "configuredNestBudget": 60000 },
+    "scope": { "nestSourceAndTestPaths": 19, "previousTodoByteIdentical": true, "sharedFilesAndBudgetsUnchanged": true, "diffCheckPassed": true }
+  },
+  "scope": [
+    "src/components/NestCatGames.vue",
+    "src/components/NestCatStatus.vue",
+    "src/components/NestVisitorWall.vue",
+    "src/nest/cat-games.ts",
+    "src/nest/room-ambience-rotation.ts",
+    "src/nest/routine-reminder.ts",
+    "src/nest/visitor-wall.ts",
+    "src/views/NestView.vue",
+    "tests/nest-cat-games.test.mjs",
+    "tests/nest-cat-status.test.mjs",
+    "tests/nest-eleventh-visitor-integration.test.mjs",
+    "tests/nest-fourteenth-integration.test.mjs",
+    "tests/nest-hotspots.test.mjs",
+    "tests/nest-room-ambience-rotation.test.mjs",
+    "tests/nest-routine-reminder.test.mjs",
+    "tests/nest-thirteenth-integration.test.mjs",
+    "tests/nest-twelfth-integration.test.mjs",
+    "tests/nest-view-input.test.mjs",
+    "tests/nest-visitor-wall.test.mjs",
+    "TODO.md",
+    "output/nest-eightythird-summary.json"
+  ],
+  "limitations": [
+    "Earlier focused failures in event fixtures, parent reminder wiring, recovery baselines and detached controls were fixed and excluded; interrupted runs were not counted as passes. Intermediate logs remain local.",
+    "Synchronous scene construction callbacks and setter reentrancy are covered by parent regressions, not a real browser run.",
+    "Ego was unavailable. Browser layouts, desktop/narrow/landscape views, WebGL output, Axe, device behavior and GPU/FPS remain unverified.",
+    "Node zlib gzip measurements are local build estimates, not actual network transfer or device performance; no exact parent rebuild was performed for difference attribution.",
+    "The local build reported an unset VITE_API_BASE, the existing visitor-journey mixed dynamic/static import warning, and Vite plugin timing diagnostics; none changed the exit code.",
+    "No deployment, production data write, migration, Cloudflare change, main-branch push or merge to main. No Worker/Functions, B lane, shared budget/configuration or protected historical TODO changes."
+  ],
+  "evidence": [
+    "output/nest-eightythird-focused.log",
+    "output/nest-eightythird-parent-green14.log",
+    "output/nest-eightythird-npm-check.log",
+    "output/nest-eightythird-build-gates.log",
+    "output/nest-eightythird-performance-budget.json",
+    "output/nest-eightythird-delivery-source.sha256",
+    "output/nest-eightythird-delivery-scope.json",
+    "output/nest-eightythird-verify-delivery.mjs"
+  ]
+}

@@ -27,6 +27,8 @@ import * as furniture from '../src/nest/furniture-editor.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
 import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
+import * as routineReminder from '../src/nest/routine-reminder.ts'
+import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
 
 const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
 const viewSource = readFileSync(viewFilename, 'utf8')
@@ -98,6 +100,8 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/nest/room-growth': growth,
     '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/room-ambience-favorites': ambienceFavorites,
+    '@/nest/routine-reminder': routineReminder,
+    '@/nest/room-ambience-rotation': ambienceRotation,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/visitor-achievement-guide': achievementGuide,

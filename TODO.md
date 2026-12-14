@@ -44,6 +44,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第八十三块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
+- 基于已评审 `c09e25a`，本块及重启续验已 fetch/merge `origin/main`，`ca559ea` 已包含且 merge 为 Already up to date；未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本节 TODO 和交付摘要，未改共享配置、预算、Worker/Functions、B lane、生产 TODO 或错误 `0005_auth_rate_limit.sql`。
+- [x] 作息时段提醒复用原十段 canonical 日程，只消费真实场景帧；首次有效帧和隐藏/失效后的恢复帧仅建立静默基线，真实时段切换才提示，22:00–06:00 静默。本次访问可可信静音/取消静音、暂缓至下个时段/取消暂缓；面板、场景和页面代际守卫拒绝旧按钮/旧回调，无新时钟、轮询、计时器或存储。
+- [x] 光影自动轮换按现有收藏保存顺序运行，需显式可信开始/恢复并可暂停；每五个真实场景分钟最多尝试一步，隐藏、面板失效、收藏变化、场景替换/不可用和卸载均暂停，不追赶遗漏时段。沿用原 setter，先消费轮换采样再调用 setter 以防同步回调重入，拒绝切换不跳过候选；加载、建议、预览不自动换灯。
+- [x] 七项游戏成就各有只读原生折叠详情，达成说明仅来自固定规则和既有有效最佳/徽章，四对记忆最佳与访客徽章仍独立；不改牌局、奖励、完成事件或持久化 schema。八张精选纸条可显式收藏/取消并在本弹窗收藏列表重新预览；只接受原 authored 对象，收藏、预览、贴纸与招呼独立，六张纸条容量不变，关闭/隐藏/离页清空。
+- [x] 最终本块及相邻 Nest 聚焦 209/209，父级生命周期专项 4/4；fresh `npm run check` 退出 0：Node 2,628 项，2,621 pass、0 fail/cancelled/todo、7 项既有构建门控 skip；Worker/Functions 与 Vue 类型、生产构建通过。fresh build 上显式构建门控 24/24、0 跳过，覆盖全部 7 项；182 项资源引用/101 文件、缺失/孤儿 0，12 路由及 28 项原预算全过，Pages 规则 100/100。
+- [x] 同次产物 Node gzip 复算：首包 JS/CSS 54,226/3,793 B、Nest 主 chunk **55,046 B**、Three 159,441 B、Nest 静态闭包 JS/CSS 275,174/11,714 B。用户 57,000 B 上限余 **1,954 B**，原 60,000 B 配置未改；gzip 非线上传输/GPU/FPS。`git diff --check`、19 个 Nest 源/测试路径范围与冻结指纹通过，旧 TODO 内容逐字保留。证据 `output/nest-eightythird-summary.json` 及所列日志/预算/校验文件。
+- 前序聚焦失败涉及 VM 可信事件夹具、提醒事件接线、恢复基线及旧控件代际，已修复并新增父级回归；中断或失败轮不计绿色，原日志保留。构造函数同步回调和 setter 重入均有回归。保留本机 `%VITE_API_BASE%` 未设置、既有 `visitor-journey` 动静态导入与 Vite timing 提示。Ego 不可用，桌面/窄屏/横屏、WebGL、Axe、实体设备和 GPU/FPS 未验；未部署、迁移、写生产或改 Cloudflare。仓库文档推前完成，单一提交、origin/alt 各推一次并核对完整 SHA 后仅更新外部 STATUS，停止等评审。
+
 ### 第八十二块 Nest（2026-12-15，本地工程验收完成，待交付核验）
 - 从已评审 `a53a138` 恢复脏工作区，重新 fetch/merge `origin/main` 后仍为 `ca559ea` 基线；总子代理两名且已用完，本轮协调者未新增代理。改动仅限 Nest 专属源码、回归及本块摘要；未改共享文件、预算配置、Worker/Functions、生产 TODO、错误 `0005_auth_rate_limit.sql` 或 B lane。
 - [x] 作息日历复用同一份十段固定作息表，显示周日到周六概览、真实场景帧的本地星期/分钟和当前时段；不从行为猜作息。静态/减少动态效果沿用已有场景帧，分钟跨日更新；隐藏、弹层或场景失效清除时钟，恢复后等待新帧。手动室内昼夜仍不改变作息。

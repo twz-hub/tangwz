@@ -23,14 +23,14 @@ const props = withDefaults(defineProps<{ available?: boolean; isCurrentGame: () 
 const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
 type PanelGameId = 'memory' | PuzzleGameId
 const catalog = {
-  memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试', badge: '记忆搭档', goal: '一局找齐四对卡片' },
-  'memory-challenge': { label: '六对挑战', start: '开始挑战', unit: '次尝试', badge: '六对巧手', goal: `${MEMORY_CHALLENGE_MAX_MOVES} 次尝试内找齐六对` },
-  sequence: { label: '日常排序', start: '开始排序', unit: '次尝试', badge: '日常编排师', goal: '从第一关连续排对三关，中途不重开' },
-  'daily-lights': { label: '每日熄灯', start: '开始每日熄灯', unit: '步', badge: '晚安小屋', goal: `${DAILY_LIGHTS_MAX_MOVES} 步内熄灭所有灯` },
-  sliding: { label: '数字滑块', start: '开始滑块', unit: '步', badge: '拼图巧匠', goal: `${SLIDING_MAX_MOVES} 步内排好 1–8，空格在末尾` },
-  maze: { label: '毛线球迷宫', start: '开始寻宝', unit: '步', badge: '寻宝向导', goal: `${MAZE_MAX_MOVES} 步内找齐三个毛线球` },
-  'yarn-sort': { label: '毛线归筐', start: '开始归筐', unit: '步', badge: '收纳能手', goal: '从第一关连续完成三关归筐，中途不重开' },
-} satisfies Record<PanelGameId, { label: string; start: string; unit: string; badge: string; goal: string }>
+  memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试', badge: '记忆搭档' },
+  'memory-challenge': { label: '六对挑战', start: '开始挑战', unit: '次尝试', badge: '六对巧手' },
+  sequence: { label: '日常排序', start: '开始排序', unit: '次尝试', badge: '日常编排师' },
+  'daily-lights': { label: '每日熄灯', start: '开始每日熄灯', unit: '步', badge: '晚安小屋' },
+  sliding: { label: '数字滑块', start: '开始滑块', unit: '步', badge: '拼图巧匠' },
+  maze: { label: '毛线球迷宫', start: '开始寻宝', unit: '步', badge: '寻宝向导' },
+  'yarn-sort': { label: '毛线归筐', start: '开始归筐', unit: '步', badge: '收纳能手' },
+} satisfies Record<PanelGameId, { label: string; start: string; unit: string; badge: string }>
 const puzzleBests = ref<Partial<Record<PuzzleGameId, number>>>({})
 const unsaved = ref(new Set<PuzzleGameId>())
 function readBest(game: PuzzleGameId) {
@@ -472,7 +472,7 @@ onBeforeUnmount(() => {
             <small :data-game-best="row.id">{{ bestLabel(row) }}</small>
           </button>
         </div>
-        <details class="game-wall" data-game-achievement-wall>
+        <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <ul :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
@@ -481,8 +481,15 @@ onBeforeUnmount(() => {
                 <circle cx="12" cy="9" r="7" :stroke-dasharray="row.earned ? undefined : '2 2'" />
                 <path v-if="row.earned" d="m9 9 2 2 4-4M8 15l-2 7 6-3 6 3-2-7" />
               </svg>
-              <span><strong>{{ catalog[row.id].label }}</strong><small>{{ bestLabel(row, true) }}</small></span>
-              <span>{{ catalog[row.id].badge }}<small>{{ row.earned ? '已获得' : `尚未获得 · ${catalog[row.id].goal}` }}</small></span>
+              <details :name="`${id}-achievement`" :data-game-achievement-detail="row.id">
+                <summary>
+                  <strong>{{ catalog[row.id].label }} · {{ catalog[row.id].badge }}</strong>
+                  <small>{{ bestLabel(row, true) }} · {{ row.earned ? '已获得' : `尚未获得 · ${row.goal}` }}</small>
+                </summary>
+                <p>{{ row.earned ? `${row.goal}。` : '' }}{{ row.rule }}</p>
+                <p v-if="row.id === 'memory'">访客徽章{{ row.earned ? '已记录四对胜局' : '尚未记录四对胜局' }}。清空历史最佳不影响徽章。</p>
+                <p v-else>{{ row.earned ? `依据${row.scope}最佳成绩显示，取最低分。` : '完成后按有效最佳成绩显示徽章。' }}</p>
+              </details>
             </li>
           </ul>
         </details>
@@ -660,7 +667,9 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-wall summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
 .game-wall summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .game-wall ul { margin: 0; padding: 0; list-style: none; }
-.game-wall li { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.25fr); gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid #ffffff26; }
+.game-wall li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; border-top: 1px solid #ffffff26; }
+.game-wall li svg { margin-top: 11px; }
+.game-wall li small { font-weight: 400; }
 .game-wall p, .game-wall small { display: block; color: #d3dfd6; font-size: 12px; }
 .game-wall p { margin-bottom: 8px; }
 .game-wall .earned svg { border-radius: 50%; background: #385445; color: #fff; }

@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
-  createVisitorWallEntry, nextVisitorWallFeature, visitorWallFeature, visitorWallReactionText,
+  createVisitorWallEntry, isVisitorWallFeaturedCard, nextVisitorWallFeature, toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText,
   VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
-  type VisitorWallEntry, type VisitorWallFeature, type VisitorWallTemplate,
+  type VisitorWallEntry, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
 } from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
@@ -12,7 +12,10 @@ const emit = defineEmits<{ close: [] }>()
 const id = useId()
 const panel = ref<HTMLDialogElement>()
 const feature = shallowRef<VisitorWallFeature | undefined>(visitorWallFeature(new Date()))
-const selected = shallowRef<{ card: VisitorWallTemplate }>()
+type Preview = Readonly<{ card: VisitorWallTemplate }>
+const selected = shallowRef<Preview>()
+const favorites = shallowRef<readonly VisitorWallFeaturedCard[]>(Object.freeze([]))
+const favorited = computed(() => favorites.value.some(card => card === selected.value?.card))
 const status = ref('')
 const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
 const full = computed(() => notes.value.length >= VISITOR_WALL_CAPACITY)
@@ -25,13 +28,22 @@ let background: HTMLElement | null = null
 let previousInert = false
 let previousOverflow = ''
 
-function reset(): void {
-  selected.value = undefined
-  notes.value = []
+let previewRevision = 0
+function showPreview(card?: VisitorWallTemplate): void {
+  // A cleared preview can return to the same card or to no selection at all.
+  previewRevision++
+  selected.value = card ? Object.freeze({ card }) : undefined
   status.value = ''
 }
 
+function reset(): void {
+  showPreview()
+  notes.value = []
+}
+
 function release(): void {
+  // Clearing posted notes is independent of the dialog's private bookmarks.
+  favorites.value = Object.freeze([])
   feature.value = undefined
   document.removeEventListener('visibilitychange', visibilityChanged)
   if (panel.value?.open) panel.value.close()
@@ -51,35 +63,53 @@ function close(): void {
 }
 
 function usable(event: MouseEvent): boolean {
-  return locked && !closed && !!panel.value?.open && !document.hidden && event.type === 'click' && event.isTrusted
+  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click' && event.isTrusted === true
 }
 
 function select(event: MouseEvent, card: typeof VISITOR_WALL_TEMPLATES[number]): void {
   if (!usable(event) || !VISITOR_WALL_TEMPLATES.includes(card)) return
-  selected.value = { card }
-  status.value = ''
+  showPreview(card)
+}
+
+function favoriteClick(preview: Preview) {
+  return (event: MouseEvent) => {
+    if (!usable(event) || !preview || selected.value !== preview) return
+    const next = toggleVisitorWallFavorite(favorites.value, preview.card)
+    if (!next) return
+    favorites.value = next
+    // Keep showing the same card while retiring every action from the old preview.
+    showPreview(preview.card)
+    status.value = `已${favorited.value ? '收藏' : '取消收藏'}「${preview.card.label}」。`
+  }
+}
+
+function favoritePreviewClick(card: VisitorWallFeaturedCard) {
+  const revision = previewRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || previewRevision !== revision || !isVisitorWallFeaturedCard(card) || !favorites.value.includes(card)) return
+    showPreview(card)
+  }
 }
 
 function featureClick(pick: VisitorWallFeature, action: 'preview' | 'next' | 'switch') {
   return (event: MouseEvent) => {
     if (!usable(event) || !pick || feature.value !== pick) return
     if (action === 'preview') {
-      selected.value = { card: pick.card }
-    } else {
+      showPreview(pick.card)
+    } else if (action === 'next' || action === 'switch') {
       const next = nextVisitorWallFeature(pick, action === 'switch')
       if (!next) return
       // Even a full cycle must retire the old preview and its captured actions.
       feature.value = next
-      selected.value = undefined
+      showPreview()
     }
-    status.value = ''
   }
 }
 
-function postClick(preview: { card: VisitorWallTemplate }, greet = false) {
+function postClick(preview: Preview, greet = false) {
   return (event: MouseEvent) => {
     if (!usable(event) || !preview || full.value || selected.value !== preview || (greet && !props.available)) return
-    selected.value = undefined
+    showPreview()
     const entry = createVisitorWallEntry(preview.card.id, greet ? props.react : undefined)
     if (!entry || closed || document.hidden) return
     notes.value.unshift({ ...entry, id: nextId++ })
@@ -144,7 +174,7 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="wall-content">
-        <p :id="`${id}-privacy`" class="privacy">纸条仅在当前弹窗可见，不会上传、发送给站主或共享给其他访客。关闭、切到后台或离开即清空。</p>
+        <p :id="`${id}-privacy`" class="privacy">纸条和收藏仅在当前弹窗可见，不会上传、发送给站主或共享给其他访客。关闭、切到后台或离开即清空。</p>
         <fieldset>
           <legend>选一张写好的纸条</legend>
           <div class="templates">
@@ -153,7 +183,7 @@ onBeforeUnmount(() => {
         </fieldset>
         <fieldset v-if="feature">
           <legend>{{ feature.holiday ? '节日' : '日常' }}纸条精选</legend>
-          <small>打开时按本地日期推荐，节日纸条全年可选。</small>
+          <small>打开时按本地日期推荐，节日纸条全年可选。预览后可以收藏，不占纸条墙的位置。</small>
           <div class="form-row">
             <button type="button" :aria-pressed="selected?.card === feature.card" :onClick="featureClick(feature, 'preview')">
               <span aria-live="polite" aria-atomic="true">预览「{{ feature.card.label }}」</span>
@@ -162,8 +192,15 @@ onBeforeUnmount(() => {
             <button type="button" :onClick="featureClick(feature, 'switch')">{{ feature.holiday ? '看日常纸条' : '看节日纸条' }}</button>
           </div>
         </fieldset>
+        <fieldset v-if="favorites.length">
+          <legend>本次收藏 · {{ favorites.length }} 张</legend>
+          <div class="templates">
+            <button v-for="card in favorites" :key="card.id" type="button" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
+          </div>
+        </fieldset>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
+          <button v-if="isVisitorWallFeaturedCard(selected.card)" type="button" :aria-pressed="favorited" :onClick="favoriteClick(selected)">{{ favorited ? '取消收藏' : '收藏' }}「{{ selected.card.label }}」</button>
           <div class="form-row end">
             <button type="button" class="add" :disabled="full" :onClick="postClick(selected)">只贴纸条</button>
             <button type="button" :disabled="full || !available" :onClick="postClick(selected, true)">贴上并招呼麦麦 · {{ greeting }}</button>

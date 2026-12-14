@@ -322,7 +322,7 @@ export function puzzleBestKey(game: PuzzleGameId): string {
   return `tangwz:nest-puzzle-best:v1:${game}`
 }
 export function isPuzzleScore(game: PuzzleGameId, score: unknown): score is number {
-  if (!Object.hasOwn(bestLimits, game) || typeof score !== 'number' || !Number.isSafeInteger(score)) return false
+  if (typeof game !== 'string' || !Object.hasOwn(bestLimits, game) || typeof score !== 'number' || !Number.isSafeInteger(score)) return false
   const [min, max] = bestLimits[game]
   return score >= min && score <= max
 }
@@ -332,6 +332,16 @@ export function parsePuzzleBest(game: PuzzleGameId, raw: string | null): number 
   return String(score) === raw && isPuzzleScore(game, score) ? score : null
 }
 
+/** The score is the only evidence for a puzzle badge. Never reconstruct a board or individual level results. */
+const puzzleConditions = {
+  'memory-challenge': { goal: `${MEMORY_CHALLENGE_MAX_MOVES} 次尝试内找齐六对`, rule: '每翻两张算一次，连对次数不影响徽章。' },
+  sequence: { goal: '从第一关连续排对三关，中途不重开', rule: `每关最多提交 ${SEQUENCE_MAX_ATTEMPTS} 次，按三关提交总次数计分。` },
+  'daily-lights': { goal: `${DAILY_LIGHTS_MAX_MOVES} 步内熄灭所有灯`, rule: '须在题目当天完成，最佳成绩跨日期比较。' },
+  sliding: { goal: `${SLIDING_MAX_MOVES} 步内排好 1–8，空格在末尾`, rule: '每移动一个相邻数字算一步。' },
+  maze: { goal: `${MAZE_MAX_MOVES} 步内找齐三个毛线球`, rule: '同一个球只收集一次，撞墙不计步。' },
+  'yarn-sort': { goal: '从第一关连续完成三关归筐，中途不重开', rule: `每关最多 ${YARN_SORT_MAX_MOVES} 步，按三关移动总步数计分。` },
+} satisfies Record<PuzzleGameId, { goal: string; rule: string }>
+
 /** Four-pair best and visitor badge can be cleared independently. The six
  * puzzle badges are views of existing best scores, with no separate progress. */
 export function deriveGameAchievementWall(
@@ -339,18 +349,22 @@ export function deriveGameAchievementWall(
   puzzleBests: Readonly<Partial<Record<PuzzleGameId, unknown>>>,
   unsaved: ReadonlySet<PuzzleGameId>,
 ) {
-  const memoryBest = isGameRecord(owner.record) ? owner.record.memoryBestMoves : null
+  const record = owner.record
+  const memoryBest = isGameRecord(record) ? record.memoryBestMoves : null
   const memory = Object.freeze({
     id: 'memory' as const,
     best: memoryBest,
     earned: owner.memoryWon === true,
-    scope: memoryBest === null ? null : owner.recordStorageAvailable ? '本机' : '本页（保存未确认）',
+    goal: '一局找齐四对卡片',
+    rule: '每翻两张算一次尝试，不限次数。六对挑战单独计分。',
+    scope: memoryBest === null ? null : owner.recordStorageAvailable === true ? '本机' : '本页（保存未确认）',
   })
   const rows = Object.freeze([memory, ...PUZZLE_GAMES.map(id => {
-    const score = puzzleBests[id]
+    // Track key changes on the reactive score map without accepting inherited or accessor values.
+    const score = id in puzzleBests ? Object.getOwnPropertyDescriptor(puzzleBests, id)?.value : undefined
     const best = isPuzzleScore(id, score) ? score : null
     const scope = best === null ? null : unsaved.has(id) ? '本弹窗' : '本机'
-    return Object.freeze({ id, best, earned: best !== null, scope })
+    return Object.freeze({ id, best, earned: best !== null, scope, ...puzzleConditions[id] })
   })])
   return Object.freeze({
     memory, rows,
