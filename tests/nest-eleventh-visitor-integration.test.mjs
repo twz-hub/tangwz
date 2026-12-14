@@ -95,6 +95,7 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/visitor-greetings': greetings,
     '@/nest/room-growth': growth,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/visitor-achievement-guide': achievementGuide,

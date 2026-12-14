@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type CatGameId, type MemoryRound, type MemoryChallengeRound, type DailyLightsRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
+import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, createSlidingRound, moveSlidingTile, type SlidingRound, type CatGameId, type MemoryRound, type MemoryChallengeRound, type DailyLightsRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
 
 // Caller owns modal lifecycle and authoritative session-guarded record/achievement writes.
@@ -14,8 +14,11 @@ let resetGeneration = 0
 function cancelRecordReset(): void { confirmingRecordReset.value = false; resetGeneration++ }
 const id = useId()
 const panel = ref<HTMLDialogElement>()
-type PanelGameId = CatGameId | 'daily-lights'
+type PanelGameId = CatGameId | 'daily-lights' | 'sliding'
 const gameId = ref<PanelGameId>('memory')
+const sliding = ref<SlidingRound | null>(null)
+const slidingScores = ref<number[]>([])
+const playGarden = computed(() => Math.min(3, dailyScores.value.length + slidingScores.value.length))
 const daily = ref<DailyLightsRound | null>(null)
 const dailyScores = ref<number[]>([])
 const dailyDay = ref<string | null>(null)
@@ -35,6 +38,7 @@ const composing = ref(false)
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
 const status = computed(() => {
+  if (gameId.value === 'sliding') return sliding.value ? `已移动 ${sliding.value.moves} / 120 步 · ${sliding.value.phase === 'won' ? '拼图完成' : sliding.value.phase === 'exhausted' ? '请重新开始' : '把数字按 1–8 排好，空格在最后'}` : '点击开始，移动空格旁的数字。'
   if (gameId.value === 'daily-lights') {
     const game = daily.value
     if (!game) return '准备好后点击“开始每日熄灯”。'
@@ -69,7 +73,7 @@ const status = computed(() => {
   if (game.phase === 'mismatch') return `这两张不同，记住它们后点击“盖回两张，继续”。${progress}`
   return `${game.revealed.length ? '再翻一张，找相同的图案。' : '请选择两张卡片。'}${progress}`
 })
-const privacy = computed(() => gameId.value === 'daily-lights'
+const privacy = computed(() => gameId.value === 'sliding' ? '滑块榜和纸景仅本弹窗内存；胜局使纸景成长，不记原记忆徽章或陪伴完成，关闭或隐藏清空。' : gameId.value === 'daily-lights'
   ? '仅本弹窗临时保留最多五条匿名步数，不上传、不落盘或跨设备。清空需二次确认；关闭或后台即清除。与记忆徽章、四对历史最佳及排序成绩完全独立。'
   : gameId.value === 'sequence'
   ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
@@ -91,6 +95,7 @@ function invalidateRound(): void {
   sequence.value = null
   challenge.value = null
   daily.value = null
+  sliding.value = null
   keepsakeOpen.value = false
   completed = false
 }
@@ -103,6 +108,7 @@ function start(expectedGeneration = roundGeneration.value): void {
   if (!usable() || expectedGeneration !== roundGeneration.value) return
   const level = sequence.value?.level ?? 0
   invalidateRound()
+  if (gameId.value === 'sliding') { sliding.value = createSlidingRound(seed++); return }
   if (gameId.value === 'daily-lights') daily.value = createDailyLightsRound(dailyDate())
   else if (gameId.value === 'sequence') sequence.value = createSequenceRound(level)
   else if (gameId.value === 'memory-challenge') {
@@ -141,6 +147,15 @@ function dailyClick(index: number, generation: number): () => void {
     daily.value = after
     if (after !== before && after.phase === 'won') dailyScores.value = [...dailyScores.value, after.moves].sort((a, b) => a - b).slice(0, 5)
     // Deliberately no completed event: owner memory/sequence bookkeeping is unrelated.
+  }
+}
+function slideClick(index: number, generation: number): () => void {
+  return () => {
+    if (!usable() || gameId.value !== 'sliding' || generation !== roundGeneration.value || !sliding.value) return
+    const before = sliding.value
+    const after = moveSlidingTile(before, index)
+    sliding.value = after
+    if (after !== before && after.phase === 'won') slidingScores.value = [...slidingScores.value, after.moves].sort((a,b) => a-b).slice(0,5)
   }
 }
 function flipChallenge(index: number, expectedGeneration = roundGeneration.value): void {
@@ -249,6 +264,7 @@ function release(): void {
   opener = null
 }
 function clear(): void {
+  slidingScores.value = []
   ready.value = false
   composing.value = false
   invalidateRound()
@@ -306,23 +322,34 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <dialog ref="panel" class="cat-games" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-rules`" @close="close" @cancel="cancel" @keydown="keydown" @keyup.stop @pointerdown.stop @pointerup.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
       <header>
-        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : gameId === 'memory-challenge' ? '六对挑战' : '每日熄灯' }}</h2>
+        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : gameId === 'memory-challenge' ? '六对挑战' : gameId === 'sliding' ? '数字滑块' : '每日熄灯' }}</h2>
         <button type="button" class="close" autofocus aria-label="关闭游戏并清空本轮" @click="close">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' : dailyRules }}</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成；120 步封顶，无倒计时。' : dailyRules }}</p>
         <div class="game-picker" role="group" aria-label="选择游戏">
           <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
           <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
           <button type="button" data-game-select="memory-challenge" :aria-pressed="gameId === 'memory-challenge'" :disabled="!ready || !available || composing" @click="selectGame('memory-challenge')">六对挑战</button>
           <button type="button" data-game-select="daily-lights" :aria-pressed="gameId === 'daily-lights'" :disabled="!ready || !available || composing" @click="selectGame('daily-lights')">每日熄灯</button>
+          <button type="button" data-game-select="sliding" :aria-pressed="gameId === 'sliding'" :disabled="!ready || !available || composing" @click="selectGame('sliding')">数字滑块</button>
         </div>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : gameId === 'daily-lights' ? daily : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : gameId === 'daily-lights' ? '开始每日熄灯' : '开始挑战') }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : gameId === 'daily-lights' ? daily : gameId === 'sliding' ? sliding : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : gameId === 'daily-lights' ? '开始每日熄灯' : gameId === 'sliding' ? '开始滑块' : '开始挑战') }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <section v-if="gameId === 'daily-lights' || gameId === 'sliding'" data-play-garden>
+          <svg viewBox="0 0 90 40" width="120" height="54" fill="none" stroke="currentColor" aria-hidden="true"><path d="M5 36h80M20 36V20m-7 5 7 5 7-5"/><path v-if="playGarden >= 1" d="M45 36V12m-8 7 8 6 8-6"/><path v-if="playGarden >= 2" d="M70 36V8m-8 7 8 6 8-6"/><path v-if="playGarden >= 3" d="m45 3 4 5-4 5-4-5Z"/></svg>
+          <p>游戏纸景 {{ playGarden }} / 3 · 每个真实滑块或每日胜局长一枝，仅本弹窗装饰。</p>
+        </section>
+        <section v-if="gameId === 'sliding'">
+          <p>本弹窗匿名榜：{{ slidingScores.length ? slidingScores.join(' / ') + ' 步' : '暂无胜局' }}</p>
+          <div v-if="sliding" class="daily-board" role="group" aria-label="数字滑块棋盘">
+            <button v-for="(tile, index) in sliding.tiles" :key="index" type="button" class="daily-cell" :data-sliding-cell="index" :disabled="!ready || !available || composing || !tile || sliding.phase !== 'playing'" :aria-label="tile ? `移动 ${tile}` : '空格'" :onClick="slideClick(index, roundGeneration)">{{ tile || '空' }}</button>
+          </div>
+        </section>
         <section v-if="gameId === 'daily-lights'" class="daily-game" data-daily-record>
           <p>今日本机匿名榜：<strong>{{ dailyScores.length ? dailyScores.map((score, index) => `${index + 1}. ${score} 步`).join(' · ') : '暂无胜局' }}</strong></p>
           <small>仅本弹窗临时保留最多五条成绩，不上传或写入本机存储。按浏览器本地日期出题；重玩同题。</small>

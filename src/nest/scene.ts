@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
+import { isRoomAmbienceId, sampleRoomAmbience, type RoomAmbienceId } from './room-ambience.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherKind, type RoomWeatherSample } from './room-weather.ts'
 import { sampleRoomWeatherLink } from './room-weather-link.ts'
 import { sampleRoomLightDetail, type RoomLightDetailOut } from './room-light-detail.ts'
@@ -54,6 +55,8 @@ export interface NestState {
   interaction?: { kind: NestInteraction; revision: number }
   /** Per scene lifetime; never changes visitor-local clocks or the courtyard. */
   roomTimeMode?: RoomTimeMode
+  /** Session-only indoor light presentation, independent of lamp/TV state. */
+  roomAmbience?: RoomAmbienceId
   roomFestival?: RoomFestival
   roomFestivalSeasonal?: boolean
   /** Actual visitor-local daylight; independent of manual room light. */
@@ -77,6 +80,8 @@ const WINDOW_CUE_COLOR = new THREE.Color()
 const WINDOW_AMBIENT_COLOR = new THREE.Color()
 const WINDOW_KEY_COLOR = new THREE.Color()
 const WINDOW_FILL_COLOR = new THREE.Color()
+const ROOM_AMBIENCE_TOP_COLOR = new THREE.Color()
+const ROOM_AMBIENCE_WARM_COLOR = new THREE.Color()
 /** 点一下秋千后摆动的时长（秒），振幅在这段时间里衰减到零。 */
 const SWING_DURATION = 4.5
 
@@ -122,6 +127,7 @@ export class NestScene {
   private roomAtmosphere: RoomAtmosphere | undefined
   private roomWeather: RoomWeatherSample | undefined
   private roomTimeMode: RoomTimeMode = 'auto'
+  private roomAmbience: RoomAmbienceId = 'home'
   private weatherLinked = false
   /** Visit-local illustration override; manual choices never drive window light. */
   private weatherPreviewMode: 'auto' | RoomWeatherKind = 'auto'
@@ -409,7 +415,7 @@ export class NestScene {
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
-      roomTimeMode: this.roomTimeMode, roomFestival: this.roomFestival, roomFestivalSeasonal: this.roomFestivalMode === 'seasonal', musicPhase: this.emittedMusicPhase,
+      roomTimeMode: this.roomTimeMode, roomAmbience: this.roomAmbience, roomFestival: this.roomFestival, roomFestivalSeasonal: this.roomFestivalMode === 'seasonal', musicPhase: this.emittedMusicPhase,
       catSeasonalActivity: this.catSeasonalActivity,
     })
   }
@@ -471,12 +477,15 @@ export class NestScene {
       ? catPresentationWindowScale(this.catPresentationCue) : 1
     const transmission = (1 - this.curtainProgress)
       * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale * presentationScale
+    const ambience = sampleRoomAmbience(this.roomAmbience, this.view === 'inside')
+    if (this.indoorTop?.color) color(this.indoorTop.color, ROOM_AMBIENCE_TOP_COLOR.setHex(ambience.topColor))
+    if (this.decor.roomWarm?.color) color(this.decor.roomWarm.color, ROOM_AMBIENCE_WARM_COLOR.setHex(ambience.warmColor))
     if (this.view === 'inside') {
-      intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
-      intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
-      intensity(this.fill, atmosphere.fillIntensity + atmosphere.fillWindowIntensity * transmission)
-      intensity(this.indoorTop, atmosphere.topIntensity)
-      intensity(this.decor.roomWarm, atmosphere.warmIntensity)
+      intensity(this.hemi, atmosphere.hemiIntensity * ambience.domesticScale + atmosphere.hemiWindowIntensity * transmission)
+      intensity(this.key, atmosphere.keyIntensity * ambience.domesticScale + atmosphere.keyWindowIntensity * transmission)
+      intensity(this.fill, atmosphere.fillIntensity * ambience.domesticScale + atmosphere.fillWindowIntensity * transmission)
+      intensity(this.indoorTop, atmosphere.topIntensity * ambience.topScale)
+      intensity(this.decor.roomWarm, atmosphere.warmIntensity * ambience.warmScale)
       const cueTint = cue && cue !== 'observe' ? transmission : 0
       WINDOW_AMBIENT_COLOR.copy(atmosphere.ambientColor).lerp(WINDOW_CUE_COLOR, 0.025 * cueTint)
       WINDOW_KEY_COLOR.copy(atmosphere.keyColor).lerp(WINDOW_CUE_COLOR, 0.08 * cueTint)
@@ -490,6 +499,7 @@ export class NestScene {
       intensity(this.key, 0.8 + day * 1.8)
       intensity(this.fill, 0.5 + day * 0.5)
       intensity(this.indoorTop, 0)
+      intensity(this.decor.roomWarm, atmosphere.warmIntensity)
       // Restore courtyard colors after leaving a timed indoor atmosphere.
       this.hemi.color.setHex(0xd9e6e5)
       this.fill.color.setHex(0xbfdce5)
@@ -945,6 +955,20 @@ export class NestScene {
     this.emitState()
     if (changed) this.requestRender()
   }
+
+  /** Trusted local UI chooses only finite existing-light presentation presets. */
+  setRoomAmbience(value: unknown): boolean {
+    if (!isRoomAmbienceId(value) || value === this.roomAmbience || !this.running || this.disposed
+      || document.hidden || this.view !== 'inside' || this.phase !== 'inside' || this.transition || this.bookOpen) return false
+    this.roomAmbience = value
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.shadowsDirty = true
+    this.emitState()
+    this.requestRender()
+    return true
+  }
+
+  getRoomAmbience(): RoomAmbienceId { return this.roomAmbience }
 
   setSeasonalRoomFestivals(enabled: boolean): void {
     if (this.disposed || typeof enabled !== 'boolean') return

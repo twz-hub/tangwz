@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
-import { sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale } from '../src/nest/cat-routine.ts'
+import { sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale, sampleCatDailyBehavior } from '../src/nest/cat-routine.ts'
 import { CatNavigationController } from '../src/nest/cat-navigation.ts'
 import { applyCatLocomotion, applyCatMotion, applyCatRoutinePose } from '../src/nest/cat-motion.ts'
 import { buildCat } from '../src/nest/build-cat.ts'
@@ -82,6 +82,39 @@ test('sampler uses supplied local hours, is deterministic and has no mutable out
   }
   assert.equal(sampleCatRoutine(new LocalMorning(0)), feed)
   assert.equal(sampleCatRoutine(new Date(NaN)), wake)
+})
+
+test('daily behavior alternates absolute wake/play bouts and honors aftercare only in waking routines', () => {
+  const date = at(6)
+  const before = date.getTime()
+  date.setSeconds(2)
+  assert.equal(sampleCatDailyBehavior(date, wake, null, 10).behavior, 'lookAround')
+  date.setSeconds(6)
+  assert.equal(sampleCatDailyBehavior(date, wake, null, 10).behavior, 'groom')
+  date.setSeconds(10)
+  assert.equal(sampleCatDailyBehavior(date, wake, null, 10).behavior, 'idle')
+  date.setSeconds(14)
+  assert.equal(sampleCatDailyBehavior(date, wake, null, 10).behavior, 'stretch')
+  date.setSeconds(2)
+  assert.equal(sampleCatDailyBehavior(date, play, null, 10).behavior, 'play')
+  date.setSeconds(6)
+  assert.equal(sampleCatDailyBehavior(date, play, null, 10).behavior, 'lookAround')
+  date.setSeconds(10)
+  assert.equal(sampleCatDailyBehavior(date, play, null, 10).behavior, 'idle')
+  date.setSeconds(14)
+  assert.equal(sampleCatDailyBehavior(date, play, null, 10).behavior, 'groom')
+  assert.ok(sampleCatDailyBehavior(date, wake, 'cat', 12).blend > 0)
+  assert.equal(sampleCatDailyBehavior(date, feed, 'feed', 12).behavior, 'idle')
+  assert.equal(sampleCatDailyBehavior(date, sleep, 'wand', 12).behavior, 'sleep')
+  date.setTime(before)
+  const reference = sampleCatDailyBehavior(date, wake, null, 1)
+  assert.deepEqual(sampleCatDailyBehavior(date, wake, null, 100000), reference)
+  assert.equal(date.getTime(), before, 'sampling must not mutate supplied local Date')
+  for (let ms = 0; ms < 16000; ms += 25) {
+    date.setTime(before + ms)
+    const sample = sampleCatDailyBehavior(date, play, null, 0)
+    assert.ok(Number.isFinite(sample.blend) && sample.blend >= 0 && sample.blend <= 0.75)
+  }
 })
 
 test('sleep/feed wait for the authored jump and stride chains to reach supported rest', () => {

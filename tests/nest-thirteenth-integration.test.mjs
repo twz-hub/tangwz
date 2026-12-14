@@ -163,6 +163,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/nest/cat-growth': { createCatGrowthVisit: care.createCatGrowthVisit },
     '@/nest/cat-collection': collection,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/visitor-greetings': greetings,
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/visitor-activity': activity,

@@ -72,6 +72,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestAudioControls.vue': { default: { name: 'NestAudioControls' } },
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/room-growth': growth,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
@@ -87,9 +88,10 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestVisitorPhotos.vue': { default: {} },
     '@/components/NestCatGames.vue': { default: {} },
   }
+  class TestMouseEvent {}
   vm.runInNewContext(compiled, { module, exports: module.exports, console,
     window: { matchMedia: () => ({ matches: true }) },
-    document, performance: { now: () => now },
+    document, MouseEvent: TestMouseEvent, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
     cancelAnimationFrame() {},
     require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
@@ -104,7 +106,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, advance: ms => { now += ms } }
+  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, MouseEvent: TestMouseEvent, advance: ms => { now += ms } }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -138,7 +140,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -468,6 +470,19 @@ test('visitor modal excludes station, reading, atlas, camera, joystick and page 
   assert.equal(state.atlasOpen.value, false)
   assert.equal(state.state.value.bookOpen, false)
   assert.deepEqual(moves, [])
+})
+
+test('trusted room ambience selection forwards allowlisted mode without persistent writes', () => {
+  const { state, writes, MouseEvent } = view()
+  const modes=[]
+  state.ready.value=true; state.settledInside.value=true; state.actionsOpen.value=true
+  state.scene={ setRoomAmbience(value) { modes.push(value); return true } }
+  const trusted = value => Object.assign(new MouseEvent(), { isTrusted:value })
+  for(const value of ['reading','cinema','home']) state.changeRoomAmbience(value,trusted(true))
+  state.changeRoomAmbience('reading',trusted(false))
+  state.scene={ setRoomAmbience() { return false } }; state.changeRoomAmbience('cinema',trusted(true))
+  assert.deepEqual(modes,['reading','cinema','home'])
+  assert.deepEqual(writes,[])
 })
 
 test('room light preference forwards one mode and remains visit-local', () => {

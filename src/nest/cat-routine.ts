@@ -71,3 +71,38 @@ export function sampleCatRoutine(date: Date): CatRoutineSample {
   if ((minute >= 440 && minute < 600) || (minute >= 1100 && minute < 1260)) return ROUTINES.play
   return ROUTINES.wake
 }
+
+export interface CatDailyBehaviorSample {
+  readonly behavior: CatBehavior
+  readonly mood: CatMood
+  readonly blend: number
+}
+
+const smooth = (value: number): number => value * value * (3 - 2 * value)
+function envelope(progress: number): number {
+  return smooth(Math.max(0, Math.min(1, progress * 5, (1 - progress) * 5)))
+}
+
+/** Absolute daily vignette at existing supported rests. Wake hours alternate
+ * surveying, grooming, quiet rest and stretching; play hours have short bouts
+ * with pauses. Existing current-session aftercare influences the next vignette,
+ * without extending the immediate reaction, progress or presentation light cue.
+ * Date and care age are supplied by the owning frame; no clock or RNG is read.
+ */
+export function sampleCatDailyBehavior(
+  date: Date, routine: CatRoutineSample, careKind: CatCareKind | null, careAge: number,
+): CatDailyBehaviorSample {
+  if (routine.hold) return { behavior: routine.behavior, mood: routine.activity === 'sleep' ? 'sleepy' : 'calm', blend: 0 }
+  if (careKind && Number.isFinite(careAge) && careAge >= 10 && careAge < 18) {
+    const progress = (careAge - 10) / 8
+    const behavior = careKind === 'cat' ? 'groom' : careKind === 'feed' ? 'stretch' : 'groom'
+    return { behavior, mood: 'calm', blend: envelope(progress) * 0.65 }
+  }
+  const seconds = date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000
+  const phase = Number.isFinite(seconds) ? ((seconds % 16) + 16) % 16 : 8
+  const play = routine.activity === 'play'
+  const behavior: CatBehavior = phase < 4 ? play ? 'play' : 'lookAround'
+    : phase < 8 ? play ? 'lookAround' : 'groom' : phase < 12 ? 'idle' : play ? 'groom' : 'stretch'
+  return { behavior, mood: behavior === 'play' ? 'playful' : behavior === 'lookAround' ? 'curious' : 'calm',
+    blend: envelope((phase % 4) / 4) * (play ? 0.75 : 0.55) }
+}

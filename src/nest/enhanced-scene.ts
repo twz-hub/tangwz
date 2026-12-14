@@ -12,9 +12,10 @@ import type { CatFactory, RoomCore } from './build-room.ts'
 import { CatNavigationController, type CatNavigationSample } from './cat-navigation.ts'
 import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
 import { applyCatExpression } from './cat-expression.ts'
-import { sampleCatRoutine, sampleCatAftercare, type CatCareKind, type CatPresentationSnapshot, type CatPresentationCue, type CatRoutineSample } from './cat-routine.ts'
+import { sampleCatRoutine, sampleCatAftercare, sampleCatDailyBehavior, type CatCareKind, type CatPresentationSnapshot, type CatPresentationCue, type CatRoutineSample } from './cat-routine.ts'
 import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
+import type { RoomAmbienceId } from './room-ambience.ts'
 import type { FurnitureLayoutId } from './furniture-editor.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
@@ -143,6 +144,8 @@ export class EnhancedNestScene {
   private catReactionRemaining = 0
   private catToyReactionActive = false
   private catRoutine?: CatRoutineSample
+  private catFrameDate?: Date
+  private catDailyBehaviorEnabled = false
   private catSeasonalActivity: CatSeasonalActivity | null = null
   private elapsed = 0
   private readonly catNavigation = new CatNavigationController(20261212)
@@ -233,6 +236,8 @@ export class EnhancedNestScene {
   }
   reactToVisitor(mood: CatInteractionMood): boolean { return this.nest.reactToVisitor(mood) }
   setRoomTimeMode(mode: 'auto' | 'day' | 'night'): void { this.nest.setRoomTimeMode(mode) }
+  setRoomAmbience(value: unknown): boolean { return this.nest.setRoomAmbience(value) }
+  getRoomAmbience(): RoomAmbienceId { return this.nest.getRoomAmbience() }
   setRoomWeatherLink(enabled: boolean): void { this.nest.setRoomWeatherLink(enabled) }
   setRoomWeatherPreview(mode: 'auto' | 'rain' | 'cloud' | 'snow'): void { this.nest.setRoomWeatherPreview(mode) }
   setRoomLightDetail(enabled: boolean): void { this.nest.setRoomLightDetail(enabled) }
@@ -285,9 +290,16 @@ export class EnhancedNestScene {
       this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
     }
     const date = this.nest.getFrameDate?.() ?? new Date()
+    this.catDailyBehaviorEnabled = typeof this.nest.getFrameDate === 'function'
+    this.catFrameDate = date
     this.catRoutine = sampleCatRoutine(date)
-    if (!animate) { this.careKind = null; this.careAge = 10 }
-    else this.careAge = Math.min(10, (this.careAge ?? 10) + dt)
+    if (!animate || this.catRoutine.activity === 'sleep') { this.careKind = null; this.careAge = 10 }
+    else if (interactionMood || furniture) {
+      const kind = furniture === 'wand' || furniture === 'yarn' ? furniture
+        : interactionMood ? 'cat' : furniture === 'cat' || furniture === 'feed' ? furniture : null
+      this.careKind = kind
+      this.careAge = kind ? 0 : 10
+    }
     const aftercare = sampleCatAftercare(this.careKind, this.careAge)
     if (this.catNavigation) {
       this.catNavigationSample = this.catNavigation.update(dt, {
@@ -306,11 +318,7 @@ export class EnhancedNestScene {
     const furnitureMood: CatInteractionMood | null = furniture
       ? furniture === 'yarn' || furniture === 'wand' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
       : null
-    if ((interactionMood || furnitureMood) && (this.careAge ?? 10) > 0.1) {
-      // A newer unrelated scene reaction must not resurrect an older aftercare.
-      this.careKind = null
-      this.careAge = 10
-    }
+    if (!interactionMood && !(this.catReactionRemaining > 0)) this.careAge = Math.min(18, this.careAge + dt)
     this.updateCat(dt, interactionMood ?? furnitureMood, animate)
     if (typeof this.nest.canShowCatExpression === 'function') {
       applyCatExpression(this.nest.getRoom(), this.catMood, this.catBehavior, this.elapsed,
@@ -701,6 +709,17 @@ export class EnhancedNestScene {
         room.catHead.rotation.z += Math.sin(this.elapsed * 0.7) * 0.045
         room.catTail.rotation.y *= 0.35
       }
+      return
+    }
+    if (!interactionMood && !(this.catReactionRemaining > 0) && this.catDailyBehaviorEnabled && this.catRoutine && !this.catRoutine.hold
+      && ['sit', 'window-look'].includes(this.catNavigationSample?.pose ?? 'walk')) {
+      const daily = sampleCatDailyBehavior(this.catFrameDate ?? new Date(), this.catRoutine,
+        this.careKind ?? null, this.careAge ?? 10)
+      this.catBehavior = daily.behavior
+      this.catMood = daily.mood
+      this.catTimer = 0
+      this.catBlend = daily.blend
+      applyCatPose(room, this.catBehavior, this.catBlend, this.elapsed, this.catNavigationSample)
       return
     }
     if (!interactionMood && !(this.catReactionRemaining > 0) && this.catRoutine?.hold) {

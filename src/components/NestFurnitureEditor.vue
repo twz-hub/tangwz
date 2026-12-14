@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   FURNITURE_LAYOUTS, FURNITURE_SHARE_MAX_LENGTH, createFurnitureShareCode, furnitureShareCommitId,
-  isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, previewFurnitureLocal, commitFurnitureLocal,
+  isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, previewFurnitureLocal, commitFurnitureLocal, readFurnitureFavorites, updateFurnitureFavorite,
   type FurnitureLayoutId, type FurnitureSharePreview, type FurnitureLocalPreview, type FurnitureLocalAction, type FurnitureStorage,
 } from '@/nest/furniture-editor'
 
@@ -16,6 +16,29 @@ function sketchPoint(position: readonly [number, number, number]): string {
   return `translate(${18 + (position[2] + 2.1) / 2.6 * 112} ${43 - (position[1] - 2.1) / .7 * 28})`
 }
 
+const favorites = ref<readonly FurnitureLayoutId[] | null>(null)
+const favoriteNotice = ref('')
+const favoriteRemoval = ref<FurnitureLayoutId | null>(null)
+function loadFavorites(event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  favorites.value = readFurnitureFavorites(storage())
+  favoriteRemoval.value = null
+  favoriteNotice.value = favorites.value ? '已读取；选择收藏只预演，不自动采用。' : '收藏损坏或存储不可用，未覆盖。'
+}
+function changeFavorite(event: MouseEvent, remove?: FurnitureLayoutId): void {
+  if (!trustedShareClick(event) || !favorites.value) return
+  if (remove && favoriteRemoval.value !== remove) { favoriteRemoval.value = remove; return }
+  const ok = updateFurnitureFavorite(storage(), favorites.value, remove ?? props.selected, !!remove)
+  favoriteRemoval.value = null
+  favoriteNotice.value = ok ? '收藏已更新；不会自动摆放。' : '收藏变化或保存失败，请重新读取。'
+  if (ok) favorites.value = readFurnitureFavorites(storage())
+}
+function previewFavorite(value: FurnitureLayoutId, event: MouseEvent): void {
+  if (!trustedShareClick(event) || !favorites.value?.includes(value)) return
+  clearShare()
+  shareInput.value = createFurnitureShareCode(value)!
+  sharePreview.value = previewFurnitureShare(shareInput.value, props.selected)
+}
 const localPreview = ref<FurnitureLocalPreview | null>(null)
 const localNotice = ref('')
 const localActions = [
@@ -72,6 +95,7 @@ function clearLocal(): void {
   localNotice.value = ''
 }
 function clearShare(): void {
+  favoriteRemoval.value = null
   clearLocal()
   shareInput.value = ''
   sharePreview.value = null
@@ -102,7 +126,7 @@ function applyShare(event: MouseEvent): void {
 function visibilityChanged(): void {
   if (document.hidden) clearShare()
 }
-watch(() => [props.selected, props.disabled], clearShare, { flush: 'sync' })
+watch(() => [props.selected, props.disabled], () => { clearShare(); favoriteRemoval.value = null }, { flush: 'sync' })
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
   visibilityChanged()
@@ -176,6 +200,18 @@ function reset(): void {
       <button v-if="localPreview?.status === 'ready'" type="button" data-local-layout-confirm :disabled="disabled"
         @click="applyLocal">确认{{ localPreview.action === 'save' ? '记住' : localPreview.action === 'forget' ? '删除' : '采用' }}</button>
       <button v-if="localPreview" type="button" data-local-layout-cancel @click="clearLocal">取消本机操作</button>
+      <section data-furniture-favorites>
+        <button type="button" :disabled="disabled" @click="loadFavorites">读取本机收藏夹</button>
+        <template v-if="favorites">
+          <button type="button" :disabled="disabled || favorites.includes(selected) || favorites.length >= 4" @click="event => changeFavorite(event)">收藏当前安全布局</button>
+          <div v-for="favorite in favorites" :key="favorite" class="local-layouts">
+            <button type="button" :disabled="disabled" :data-favorite-preview="favorite" @click="event => previewFavorite(favorite, event)">预演「{{ layoutLabel(favorite) }}」</button>
+            <button type="button" :disabled="disabled" :data-favorite-remove="favorite" @click="event => changeFavorite(event, favorite)">{{ favoriteRemoval === favorite ? '确认移除收藏' : '移除收藏…' }}</button>
+          </div>
+          <button v-if="favoriteRemoval" type="button" @click="favoriteRemoval = null">取消移除</button>
+        </template>
+        <p role="status" class="hint">{{ favoriteNotice }}</p>
+      </section>
       <label :for="`${id}-export`">当前布局分享码</label>
       <input :id="`${id}-export`" class="field" data-furniture-share-export :value="shareCode" readonly aria-label="当前布局分享码（手动复制）" />
       <label :for="`${id}-import`">粘贴布局分享码</label>

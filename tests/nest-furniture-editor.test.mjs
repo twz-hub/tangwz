@@ -572,3 +572,36 @@ test('preset sketches use exact canonical coordinates and have no independent pl
   }
   assert.deepEqual(events, [])
 })
+
+test('favorites accept only bounded unique allowlisted IDs and detect stale writes', () => {
+  const values=new Map(), storage={ getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k) }
+  assert.deepEqual(editor.readFurnitureFavorites(storage),[])
+  assert.equal(editor.updateFurnitureFavorite(storage,[], 'arch'),true)
+  assert.deepEqual(editor.readFurnitureFavorites(storage),['arch'])
+  assert.equal(editor.updateFurnitureFavorite(storage,[], 'airy'),false)
+  assert.equal(editor.updateFurnitureFavorite(storage,['arch'], '__proto__'),false)
+  assert.equal(editor.updateFurnitureFavorite(storage,['arch'], 'arch',true),true)
+  for(const raw of ['x',JSON.stringify({version:1,ids:['arch','arch']}),JSON.stringify({version:1,ids:['evil']}),JSON.stringify({version:1,ids:[],coordinates:[]}), 'x'.repeat(201)]) {
+    values.set(editor.FURNITURE_FAVORITES_KEY,raw)
+    assert.equal(editor.readFurnitureFavorites(storage),null)
+    assert.equal(editor.updateFurnitureFavorite(storage,[], 'original'),false)
+  }
+})
+test('favorites component reads explicitly, previews without adopting and confirms removal', () => {
+  const c=component()
+  assert.equal(c.state.favorites.value,null)
+  c.state.loadFavorites(new TestMouseEvent('click',false)); assert.equal(c.state.favorites.value,null)
+  c.state.loadFavorites(click()); c.state.changeFavorite(click())
+  assert.deepEqual([...c.state.favorites.value],['original'])
+  c.props.selected='airy'
+  c.state.previewFavorite('original',click())
+  assert.equal(c.events.length,0)
+  assert.equal(c.state.sharePreview.value.status,'conflict')
+  c.state.applyShare(click()); assert.deepEqual(c.events,[['select','original']])
+  c.state.changeFavorite(click(),'original'); assert.equal(c.state.favorites.value.length,1)
+  c.document.hidden=true
+  c.state.changeFavorite(click(),'original'); assert.equal(c.state.favorites.value.length,1)
+  c.document.hidden=false
+  c.state.changeFavorite(click(),'original'); assert.equal(c.state.favorites.value.length,0)
+  c.dispose()
+})

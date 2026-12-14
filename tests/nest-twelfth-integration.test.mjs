@@ -95,6 +95,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
     '@/lib/nest-object-discoveries': discoveries,
     '@/nest/bookshelf-catalog': { getShelfBook() {} },

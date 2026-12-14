@@ -29,7 +29,9 @@ function withEnhancedCat(run) {
   const enhanced = Object.create(EnhancedNestScene.prototype)
   Object.assign(enhanced, {
     config: { enhancedCatAnimation: true }, catBehavior: 'idle', catMood: 'calm',
-    catTimer: 5, catBlend: 0, elapsed: 0.8, catNavigationSample: { pose: 'sit' },
+    catTimer: 5, catBlend: 0, elapsed: 0.8, catNavigationSample: { pose: 'sit' }, careKind: null, careAge: 10, catFrameDate: null,
+    catRoutine: undefined,
+    nestFrameDate: null, catDailyBehaviorEnabled: false,
     nest: {
       isReducedMotion: () => reduced,
       consumeCatInteractionMood: () => { const mood = pending; pending = null; return mood },
@@ -274,6 +276,7 @@ test('deterministic fallback never invents sleep, and settled routines stay auth
       const expected = ['idle', 'lookAround', 'groom', 'stretch', 'play', 'idle']
       for (let phase = 0; phase < 24; phase += 4) {
         enhanced.elapsed = phase
+        enhanced.catFrameDate = undefined
         enhanced.catTimer = 0
         enhanced.updateCat(0, null, true)
         assert.equal(enhanced.getCatBehavior(), expected[phase / 4])
@@ -305,7 +308,7 @@ function withEnhancedFrames(run) {
     const nav = new CatNavigationController(42)
     const consumeMood = enhanced.nest.consumeCatInteractionMood
     Object.assign(enhanced, {
-      disposed: false, elapsed: 0, presetName: 'high', catReactionRemaining: 0,
+      disposed: false, elapsed: 0, presetName: 'high', catReactionRemaining: 0, catDailyBehaviorEnabled: false, catRoutine: undefined,
       options: { adaptivePerformance: false }, monitor: { update() {}, reset() {} },
       catNavigation: nav, catNavigationSample: nav.getSample(),
       catNavigationPrevious: { x: NaN, y: NaN, z: NaN, yaw: NaN, pose: '', blend: NaN },
@@ -469,7 +472,7 @@ test('a disposed scene cannot sample, consume or move a replacement scene model'
     withEnhancedFrames(next => {
       next.frame()
       assert.equal(next.enhanced.catReactionRemaining, 0)
-      assert.equal(next.enhanced.getCatBehavior(), 'idle')
+      assert.equal(next.enhanced.getCatBehavior(), 'lookAround')
       assert.notEqual(next.enhanced.getCatMood(), 'playful', 'the disposed visitor reaction cannot leak into a new generation')
     })
   })

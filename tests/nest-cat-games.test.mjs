@@ -1090,3 +1090,51 @@ test('template compiles with named native controls, live feedback, reduced motio
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
 })
+
+function solveSliding(tiles) {
+  const key = tiles.join(''), goal = '123456780'
+  const queue = [[tiles, []]], seen = new Set([key])
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const [board, path] = queue[cursor]
+    if (board.join('') === goal) return path
+    const blank = board.indexOf(0)
+    for (let i = 0; i < 9; i++) {
+      if (Math.abs(i%3-blank%3)+Math.abs(Math.floor(i/3)-Math.floor(blank/3)) !== 1) continue
+      const next = [...board]; next[blank]=next[i]; next[i]=0
+      const key = next.join('')
+      if (!seen.has(key)) { seen.add(key); queue.push([next, [...path,i]]) }
+    }
+  }
+  assert.fail('unsolvable board')
+}
+test('sliding puzzle is deterministic, solvable, immutable and bounded without row wrapping', () => {
+  for (const seed of [0,1,42]) {
+    let round = games.createSlidingRound(seed)
+    assert.deepEqual(round, games.createSlidingRound(seed))
+    assert.equal(round.phase, 'playing')
+    assert.ok(Object.isFrozen(round.tiles))
+    for (const invalid of [-1,9,NaN,1.5]) assert.equal(games.moveSlidingTile(round, invalid), round)
+    for (const index of solveSliding(round.tiles)) round=games.moveSlidingTile(round,index)
+    assert.equal(round.phase,'won')
+    assert.equal(games.moveSlidingTile(round,7),round)
+  }
+  const edge={ tiles:[1,2,0,3,4,5,6,7,8], moves:0, phase:'playing' }
+  assert.equal(games.moveSlidingTile(edge,3),edge)
+  assert.equal(games.moveSlidingTile({...edge,moves:119},1).phase,'exhausted')
+})
+test('actual sliding UI grows local paper garden only after win and rejects stale callbacks', async () => {
+  const c=component(); await c.selectGame('sliding'); await c.start()
+  const board=()=>c.find(n=>n.props['data-sliding-cell']===0)?.parent.children.filter(n=>n.type==='button')
+  const cells=()=>Array.from({length:9},(_,i)=>c.find(n=>n.props['data-sliding-cell']===i))
+  const tiles=cells().map(n=>Number(n.text)||0)
+  const stale=cells()[0].props.onClick
+  for(const index of solveSliding(tiles)) await c.click(cells()[index])
+  assert.match(c.text(),/拼图完成/)
+  assert.match(c.text(),/游戏纸景 1 \/ 3/)
+  assert.equal(c.events.filter(e=>e[0]==='completed').length,0)
+  await c.start(); stale(); await vue.nextTick()
+  assert.match(c.text(),/已移动 0 \/ 120/)
+  c.document.hidden=true; c.listeners.get('visibilitychange')(); await vue.nextTick()
+  assert.equal(c.events.filter(e=>e[0]==='completed').length,0)
+  c.unmount()
+})

@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildCat } from '../src/nest/build-cat.ts'
 import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
+import { sampleRoomAmbience } from '../src/nest/room-ambience.ts'
 import { sampleRoomWeather, updateRoomWeather } from '../src/nest/room-weather.ts'
 import { sampleRoomWeatherLink } from '../src/nest/room-weather-link.ts'
 import { sampleRoomLightDetail } from '../src/nest/room-light-detail.ts'
@@ -99,6 +100,24 @@ test('entry and frame use identical phase targets with no first-frame flash at e
     assertTargets(scene, expected())
     assert.deepEqual(scene.key.position.toArray(), keyPosition)
   }
+})
+
+test('room ambience adjusts only existing lights and restores home/outdoor targets', async t => {
+  const { scene, expected } = await fixture(t)
+  const base=expected(), count=scene.scene.children.length
+  for(const id of ['reading','cinema','home']) {
+    assert.equal(scene.setRoomAmbience(id),true)
+    const preset=sampleRoomAmbience(id)
+    near(scene.hemi.intensity,base.hemiIntensity*preset.domesticScale+base.hemiWindowIntensity)
+    near(scene.indoorTop.intensity,base.topIntensity*preset.topScale)
+    assert.equal(scene.indoorTop.color.getHex(),preset.topColor)
+    assert.equal(scene.scene.children.length,count)
+  }
+  assert.equal(scene.getRoomAmbience(),'home')
+  assert.equal(scene.setRoomAmbience('__proto__'),false)
+  scene.setRoomAmbience('cinema'); scene.applyView('far')
+  near(scene.decor.roomWarm.intensity,base.warmIntensity)
+  assert.equal(scene.indoorTop.color.getHex(),sampleRoomAmbience('home').topColor)
 })
 
 test('optional offline weather linkage scales only the window contribution and manual lighting stays neutral', async t => {

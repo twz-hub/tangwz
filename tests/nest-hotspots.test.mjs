@@ -88,6 +88,8 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity() {} },
     '@/nest/touch-controls': touchControls,
     '@/nest/visitor-journey': visitorJourney,
     '@/components/NestVisitorJourney.vue': { __esModule: true, default: { name: 'NestVisitorJourney' } },

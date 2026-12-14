@@ -146,6 +146,29 @@ export function commitFurnitureLocal(storage: FurnitureStorage | null, preview: 
   } catch { return { status: 'unavailable' } }
 }
 
+/** Bounded collection: at most four allowlisted IDs; explicit read/write only. */
+export const FURNITURE_FAVORITES_KEY = 'tangwz:nest-furniture-favorites'
+export function readFurnitureFavorites(storage: FurnitureStorage | null): readonly FurnitureLayoutId[] | null {
+  try {
+    if (!storage) return null
+    const raw = storage.getItem(FURNITURE_FAVORITES_KEY)
+    if (raw === null) return Object.freeze([])
+    if (raw.length > 200) return null
+    const value = JSON.parse(raw)
+    if (!value || value.version !== 1 || Object.keys(value).sort().join(',') !== 'ids,version'
+      || !Array.isArray(value.ids) || value.ids.length > 4 || !value.ids.every(isFurnitureLayoutId)
+      || new Set(value.ids).size !== value.ids.length) return null
+    return Object.freeze([...value.ids])
+  } catch { return null }
+}
+export function updateFurnitureFavorite(storage: FurnitureStorage | null, baseline: readonly FurnitureLayoutId[], id: unknown, remove = false): boolean {
+  if (!storage || !isFurnitureLayoutId(id)) return false
+  const fresh = readFurnitureFavorites(storage)
+  if (!fresh || fresh.join(',') !== baseline.join(',')) return false
+  const ids = remove ? fresh.filter(value => value !== id) : [...new Set([...fresh, id])]
+  try { storage.setItem(FURNITURE_FAVORITES_KEY, JSON.stringify({ version: 1, ids })); return true } catch { return false }
+}
+
 /** Session selection still accepts only an allowlisted ID, never a share code. */
 export function selectFurnitureLayout(state: FurnitureEditorState, id: unknown): FurnitureEditorState {
   if (!isFurnitureLayoutId(id) || state.selected === id) return state

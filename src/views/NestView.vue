@@ -25,6 +25,7 @@ import { createVisitorBoard } from '@/nest/visitor-board'
 import { createVisitorActivityLog, type VisitorActivityLog } from '@/nest/visitor-activity'
 import { createOfflineWeatherPreviewController, type OfflineWeatherPreviewMode } from '@/nest/offline-weather-preview'
 import type { FurnitureLayoutId } from '@/nest/furniture-editor'
+import { ROOM_AMBIENCES, type RoomAmbienceId } from '@/nest/room-ambience'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
@@ -172,6 +173,7 @@ const growthStored = ref(true)
 const toyUnavailable = ref(false)
 const visitorOpen = ref(false)
 const roomTimeMode = ref<RoomTimeMode>('auto')
+const roomAmbience = ref<RoomAmbienceId>('home')
 const weatherLinked = ref(false)
 const weatherPreview = createOfflineWeatherPreviewController()
 const weatherPreviewMode = ref<OfflineWeatherPreviewMode>('auto')
@@ -951,6 +953,12 @@ function resetCatCollection(): void {
   if (actionsOpen.value && localPanel.value === 'collection' && featureAvailable()) catCollection.value = createCatCollectionState()
 }
 
+function changeRoomAmbience(value: RoomAmbienceId, event: MouseEvent): void {
+  if (!visitorReactionAvailable.value || !actionsOpen.value || inputOverlayBlocked.value || document.hidden
+    || !(event instanceof MouseEvent) || !event.isTrusted || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
+  if (scene.setRoomAmbience(value)) roomAmbience.value = value
+}
+
 function changeRoomTime(mode: RoomTimeMode): void {
   if (disposed || !ready.value || busy.value || state.value.bookOpen || inputOverlayBlocked.value || atlasOpen.value || stationOpen.value) return
   stopMoving()
@@ -1065,6 +1073,7 @@ async function initialize(): Promise<void> {
     if (disposed || generation !== sceneGeneration || !canvasRef.value) return
     const recordCare = catGrowthVisit.beginScene()
     const desiredRoomMode = roomTimeMode.value
+    const desiredAmbience = roomAmbience.value
     const desiredFestival = roomFestival.value
     const desiredSeasonal = roomFestivalSeasonal.value
     const desiredRoomLightDetail = roomLightDetailEnabled.value
@@ -1094,6 +1103,7 @@ async function initialize(): Promise<void> {
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
         if (next.roomTimeMode) roomTimeMode.value = next.roomTimeMode
+        if (next.roomAmbience) roomAmbience.value = next.roomAmbience
         if (next.roomFestival !== undefined) roomFestival.value = next.roomFestival
         if (next.roomFestivalSeasonal !== undefined) roomFestivalSeasonal.value = next.roomFestivalSeasonal
         // Seed the new scene's sticky revision before routing real callbacks.
@@ -1109,6 +1119,7 @@ async function initialize(): Promise<void> {
       },
     )
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
+    if (desiredAmbience !== 'home') scene.setRoomAmbience?.(desiredAmbience)
     if (desiredWeatherPreview !== 'auto') scene.setRoomWeatherPreview?.(desiredWeatherPreview)
     if (weatherLinked.value) scene.setRoomWeatherLink(weatherLinked.value)
     if (desiredRoomLightDetail) scene.setRoomLightDetail(true)
@@ -1468,6 +1479,10 @@ onBeforeUnmount(() => {
             <div class="room-time-options" role="group" aria-label="房间光线（仅本次访问，不改变庭院时段）">
               <span>房间光线 · 仅本次</span>
               <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'day', label: '日光' }, { value: 'night', label: '夜灯' }] as const)" :key="option.value" type="button" :aria-pressed="roomTimeMode === option.value" @click="changeRoomTime(option.value)">{{ option.label }}</button>
+            </div>
+            <div class="room-time-options" role="group" aria-label="室内氛围（只改变现有灯光）">
+              <span>灯光氛围 · 本次访问</span>
+              <button v-for="option in ROOM_AMBIENCES" :key="option.id" type="button" :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable" @click="event => changeRoomAmbience(option.id, event)">{{ option.label }}</button>
             </div>
             <button type="button" :aria-pressed="weatherLinked && roomTimeMode === 'auto'" :disabled="roomTimeMode !== 'auto'" @click="toggleWeatherLink">季节窗光联动 · 非实时天气</button>
             <NestWeatherPreview class="room-local-feature" :selected="weatherPreviewMode"

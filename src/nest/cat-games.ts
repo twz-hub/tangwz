@@ -95,6 +95,37 @@ export function concealMemoryChallengeMismatch(round: MemoryChallengeRound): Mem
   return next === round ? round : challengeSnapshot({ ...next, maxMoves: round.maxMoves })
 }
 
+export interface SlidingRound {
+  readonly tiles: readonly number[]
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted'
+}
+function slidingSnapshot(tiles: number[], moves: number): SlidingRound {
+  return Object.freeze({ tiles: Object.freeze(tiles), moves,
+    phase: tiles.every((tile, index) => tile === (index + 1) % 9) ? 'won' : moves >= 120 ? 'exhausted' : 'playing' })
+}
+/** Shuffle using legal moves only; no unsolvable permutations or random dependency. */
+export function createSlidingRound(seed = 1): SlidingRound {
+  const tiles = [1, 2, 3, 4, 5, 6, 7, 8, 0]
+  let blank = 8, previous = -1, state = seed >>> 0
+  for (let step = 0; step < 24; step++) {
+    const neighbors = [0,1,2,3,4,5,6,7,8].filter(i => i !== previous && Math.abs(i % 3 - blank % 3) + Math.abs(Math.floor(i / 3) - Math.floor(blank / 3)) === 1)
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const next = neighbors[state % neighbors.length]!
+    tiles[blank] = tiles[next]!; tiles[next] = 0; previous = blank; blank = next
+  }
+  if (tiles.every((tile, index) => tile === (index + 1) % 9)) { tiles[8] = 8; tiles[7] = 0 }
+  return slidingSnapshot(tiles, 0)
+}
+export function moveSlidingTile(round: SlidingRound, index: number): SlidingRound {
+  if (round.phase !== 'playing' || !Number.isInteger(index) || index < 0 || index > 8) return round
+  const blank = round.tiles.indexOf(0)
+  if (Math.abs(index % 3 - blank % 3) + Math.abs(Math.floor(index / 3) - Math.floor(blank / 3)) !== 1) return round
+  const tiles = [...round.tiles]
+  tiles[blank] = tiles[index]!; tiles[index] = 0
+  return slidingSnapshot(tiles, round.moves + 1)
+}
+
 export const DAILY_LIGHTS_MAX_MOVES = 27
 export interface DailyLightsRound {
   readonly day: string
