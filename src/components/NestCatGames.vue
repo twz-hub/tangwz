@@ -1,20 +1,72 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, createYarnSortRound, moveYarnBall, nextYarnSortLevel, YARN_SORT_LEVELS, YARN_SORT_MAX_MOVES, type YarnSortRound, type YarnSortPattern, createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, createSlidingRound, moveSlidingTile, createMazeRound, moveMazeCat, MAZE_SIZE, MAZE_MAX_MOVES, MAZE_WALLS, type MazeRound, type SlidingRound, type CatGameId, type MemoryRound, type MemoryChallengeRound, type DailyLightsRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
+import {
+  MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES,
+  concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, flipMemoryCard,
+  flipMemoryChallengeCard, concealMemoryChallengeMismatch, type MemoryRound, type MemoryChallengeRound,
+  SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel,
+  checkSequenceOrder, chooseSequenceStep, createSequenceRound, retrySequenceRound, undoSequenceStep,
+  type SequenceRound, type SequenceStepId, createYarnSortRound, moveYarnBall, nextYarnSortLevel,
+  YARN_SORT_LEVELS, YARN_SORT_MAX_MOVES, type YarnSortRound, type YarnSortPattern,
+  createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type DailyLightsRound,
+  createSlidingRound, moveSlidingTile, SLIDING_MAX_MOVES, type SlidingRound,
+  createMazeRound, moveMazeCat, MAZE_SIZE, MAZE_MAX_MOVES, MAZE_WALLS, type MazeRound,
+  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore,
+} from '@/nest/cat-games'
+import { safeStorage } from '@/utils'
 import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
 
-// Caller owns modal lifecycle and authoritative session-guarded record/achievement writes.
-const props = withDefaults(defineProps<{ available?: boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
+// The owner guards the scene session and owns four-pair history and achievements.
+const props = withDefaults(defineProps<{ available?: boolean; isCurrentGame: () => boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
   available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false, challengeBestMoves: null,
 })
 const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
 const bestMoves = computed(() => isGameRecord(props.record) ? props.record.memoryBestMoves : null)
+type PanelGameId = 'memory' | PuzzleGameId
+const catalog = {
+  memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试' },
+  'memory-challenge': { label: '六对挑战', start: '开始挑战', unit: '次尝试' },
+  sequence: { label: '日常排序', start: '开始排序', unit: '次尝试' },
+  'daily-lights': { label: '每日熄灯', start: '开始每日熄灯', unit: '步' },
+  sliding: { label: '数字滑块', start: '开始滑块', unit: '步' },
+  maze: { label: '毛线球迷宫', start: '开始寻宝', unit: '步' },
+  'yarn-sort': { label: '毛线归筐', start: '开始归筐', unit: '步' },
+} satisfies Record<PanelGameId, { label: string; start: string; unit: string }>
+const puzzleBests = ref<Partial<Record<PuzzleGameId, number>>>({})
+const unsaved = ref(new Set<PuzzleGameId>())
+function readBest(game: PuzzleGameId) {
+  return parsePuzzleBest(game, safeStorage.get(puzzleBestKey(game)))
+}
+for (const game of PUZZLE_GAMES) {
+  const score = readBest(game)
+  if (score !== null) puzzleBests.value[game] = score
+}
+function bestLabel(game: PanelGameId): string {
+  const score = game === 'memory' ? bestMoves.value : puzzleBests.value[game]
+  if (score == null) return '暂无纪录'
+  const temporary = game !== 'memory' && unsaved.value.has(game)
+  return `${temporary ? '本弹窗' : '最佳'} ${score} ${catalog[game].unit}`
+}
+function recordPuzzleBest(game: PuzzleGameId, score: number): void {
+  if (!usable() || !props.isCurrentGame() || gameId.value !== game || !isPuzzleScore(game, score)) return
+  // Another tab may have improved this game since the dialog opened.
+  const stored = readBest(game)
+  const best = Math.min(score, puzzleBests.value[game] ?? Infinity, stored ?? Infinity)
+  puzzleBests.value[game] = best
+  if (stored === best || safeStorage.set(puzzleBestKey(game), String(best))) unsaved.value.delete(game)
+  else unsaved.value.add(game)
+}
 const confirmingRecordReset = ref(false)
 let resetGeneration = 0
 function cancelRecordReset(): void { confirmingRecordReset.value = false; resetGeneration++ }
 const id = useId()
 const panel = ref<HTMLDialogElement>()
-type PanelGameId = CatGameId | 'daily-lights' | 'sliding' | 'maze' | 'yarn-sort'
+// Only explicit advancement keeps an actually won level. Restart retains the
+// current board's level but discards its series score, never blocking later play.
+let priorLevels: number[] = []
+function seriesScore(level: number, score: number): number | null {
+  return priorLevels.length === level ? priorLevels.reduce((sum, value) => sum + value, score) : null
+}
 const gameId = ref<PanelGameId>('memory')
 const yarnSort = ref<YarnSortRound | null>(null)
 const yarnSource = ref<number | null>(null)
@@ -55,7 +107,7 @@ const status = computed(() => {
     return `${progress}${yarnNotice.value || (yarnSource.value === null ? '请选择有球的来源筐。' : `已选第 ${yarnSource.value + 1} 筐，请选择目标筐；再点来源可取消。`)}`
   }
   if (gameId.value === 'maze') return maze.value ? `已收集 ${maze.value.collected.length} / 3 个毛线球 · ${maze.value.moves} / ${MAZE_MAX_MOVES} 步${maze.value.phase === 'won' ? ' · 找齐毛线球了！' : maze.value.phase === 'exhausted' ? ' · 步数已用完' : ' · 帮麦麦在小屋里寻宝'}` : '开始后用方向键帮麦麦寻找三个毛线球。'
-  if (gameId.value === 'sliding') return sliding.value ? `已移动 ${sliding.value.moves} / 120 步 · ${sliding.value.phase === 'won' ? '拼图完成' : sliding.value.phase === 'exhausted' ? '请重新开始' : '把数字按 1–8 排好，空格在最后'}` : '点击开始，移动空格旁的数字。'
+  if (gameId.value === 'sliding') return sliding.value ? `已移动 ${sliding.value.moves} / ${SLIDING_MAX_MOVES} 步 · ${sliding.value.phase === 'won' ? '拼图完成' : sliding.value.phase === 'exhausted' ? '请重新开始' : '把数字按 1–8 排好，空格在最后'}` : '点击开始，移动空格旁的数字。'
   if (gameId.value === 'daily-lights') {
     const game = daily.value
     if (!game) return '准备好后点击“开始每日熄灯”。'
@@ -90,13 +142,9 @@ const status = computed(() => {
   if (game.phase === 'mismatch') return `这两张不同，记住它们后点击“盖回两张，继续”。${progress}`
   return `${game.revealed.length ? '再翻一张，找相同的图案。' : '请选择两张卡片。'}${progress}`
 })
-const privacy = computed(() => gameId.value === 'yarn-sort' ? '归筐仅本弹窗内游玩；换游戏、关闭、后台或离页清空。不保存、不上传，不产生徽章、排行、陪伴进度或场景动作。' : gameId.value === 'maze' ? '迷宫仅本弹窗内游玩，步数和收集状态不保存、不上传；不产生徽章、记忆成绩或陪伴进度。关闭或后台即清空。' : gameId.value === 'sliding' ? '滑块榜和纸景仅本弹窗内存；胜局使纸景成长，不记原记忆徽章或陪伴完成，关闭或隐藏清空。' : gameId.value === 'daily-lights'
-  ? '仅本弹窗临时保留最多五条匿名步数，不上传、不落盘或跨设备。清空需二次确认；关闭或后台即清除。与记忆徽章、四对历史最佳及排序成绩完全独立。'
-  : gameId.value === 'sequence'
-  ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
-  : gameId.value === 'memory-challenge'
-    ? '仅本弹窗游玩，不上传。六对挑战及连对纸饰仅本轮展示，不记录记忆徽章、历史最佳或排行榜；重开、换游戏、关闭、后台或离页即清空。'
-    : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。本机历史最佳仅保存一个最低尝试次数，可独立清空；不跨设备同步。连对纸饰仅本轮展示，不是徽章或物品。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
+const privacy = computed(() => gameId.value === 'memory'
+  ? '完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数。刷新或离页清空排行，不保存牌局。四对历史最佳可单独清空。关闭、切到后台或离开即清空本轮牌局。'
+  : '每种游戏只在本机保存一个最低分数，不上传。换游戏清空本轮，关闭或切到后台清空临时榜和纸饰。不会获得四对记忆徽章或增加陪伴进度。')
 let seed = 1
 let completed = false
 let closed = false
@@ -104,7 +152,9 @@ let locked = false
 let opener: HTMLElement | null = null
 let previousOverflow = ''
 
-function usable(): boolean { return ready.value && !closed && props.available && !composing.value && !document.hidden }
+function usable(): boolean {
+  return ready.value && !closed && !!panel.value?.open && props.available && !composing.value && !document.hidden
+}
 function invalidateRound(): void {
   cancelRecordReset()
   roundGeneration.value += 1
@@ -122,6 +172,7 @@ function invalidateRound(): void {
 }
 function selectGame(next: PanelGameId): void {
   if (!usable() || gameId.value === next) return
+  priorLevels = []
   gameId.value = next
   invalidateRound()
 }
@@ -129,6 +180,7 @@ function start(expectedGeneration = roundGeneration.value): void {
   if (!usable() || expectedGeneration !== roundGeneration.value) return
   const level = sequence.value?.level ?? 0
   const yarnLevel = yarnSort.value?.level ?? 0
+  priorLevels = []
   invalidateRound()
   if (gameId.value === 'yarn-sort') { yarnSort.value = createYarnSortRound(yarnLevel); return }
   if (gameId.value === 'sliding') { sliding.value = createSlidingRound(seed++); return }
@@ -169,7 +221,10 @@ function dailyClick(index: number, generation: number): () => void {
     const before = daily.value
     const after = pressDailyLight(before, index, dailyDate())
     daily.value = after
-    if (after !== before && after.phase === 'won') dailyScores.value = [...dailyScores.value, after.moves].sort((a, b) => a - b).slice(0, 5)
+    if (after !== before && after.phase === 'won') {
+      dailyScores.value = [...dailyScores.value, after.moves].sort((a, b) => a - b).slice(0, 5)
+      recordPuzzleBest('daily-lights', after.moves)
+    }
     // Deliberately no completed event: owner memory/sequence bookkeeping is unrelated.
   }
 }
@@ -191,7 +246,10 @@ function yarnClick(index: number, generation: number): () => void {
     if (next === game) { yarnNotice.value = '不能放入：目标筐需有空位，且为空筐或顶球图案相同。来源保持选中。'; return }
     yarnSort.value = next
     yarnSource.value = null
-    // No completion event: this puzzle never writes owner progress or drives the scene.
+    if (next.phase === 'won' && next.level + 1 === YARN_SORT_LEVELS.length) {
+      const score = seriesScore(next.level, next.moves)
+      if (score !== null) recordPuzzleBest('yarn-sort', score)
+    }
   }
 }
 function yarnNextClick(generation: number): () => void {
@@ -199,6 +257,7 @@ function yarnNextClick(generation: number): () => void {
     if (!usable() || gameId.value !== 'yarn-sort' || generation !== roundGeneration.value || !yarnSort.value) return
     const next = nextYarnSortLevel(yarnSort.value)
     if (next === yarnSort.value) return
+    if (priorLevels.length === yarnSort.value.level) priorLevels.push(yarnSort.value.moves)
     invalidateRound()
     yarnSort.value = next
   }
@@ -206,8 +265,10 @@ function yarnNextClick(generation: number): () => void {
 function mazeClick(direction: 'up' | 'right' | 'down' | 'left', generation: number): () => void {
   return () => {
     if (!usable() || gameId.value !== 'maze' || generation !== roundGeneration.value || !maze.value) return
-    maze.value = moveMazeCat(maze.value, direction)
-    // Maze is a new local play mode; it never emits the canonical game completion event.
+    const before = maze.value
+    const after = moveMazeCat(before, direction)
+    maze.value = after
+    if (after !== before && after.phase === 'won') recordPuzzleBest('maze', after.moves)
   }
 }
 function slideClick(index: number, generation: number): () => void {
@@ -216,7 +277,10 @@ function slideClick(index: number, generation: number): () => void {
     const before = sliding.value
     const after = moveSlidingTile(before, index)
     sliding.value = after
-    if (after !== before && after.phase === 'won') slidingScores.value = [...slidingScores.value, after.moves].sort((a,b) => a-b).slice(0,5)
+    if (after !== before && after.phase === 'won') {
+      slidingScores.value = [...slidingScores.value, after.moves].sort((a, b) => a - b).slice(0, 5)
+      recordPuzzleBest('sliding', after.moves)
+    }
   }
 }
 function flipChallenge(index: number, expectedGeneration = roundGeneration.value): void {
@@ -226,7 +290,8 @@ function flipChallenge(index: number, expectedGeneration = roundGeneration.value
   challenge.value = after
   if (after !== before && after.phase === 'won' && !completed) {
     completed = true
-    emit('completed', 'memory-challenge', after.moves)
+    recordPuzzleBest('memory-challenge', after.moves)
+    if (props.isCurrentGame()) emit('completed', 'memory-challenge', after.moves)
   }
 }
 function continueChallenge(expectedGeneration = roundGeneration.value): void {
@@ -239,7 +304,7 @@ function flip(index: number, expectedGeneration = roundGeneration.value): void {
   round.value = after
   if (after !== before && after.phase === 'won' && !completed) {
     completed = true // Set before synchronous parent listeners can run.
-    emit('completed', 'memory', after.moves)
+    if (props.isCurrentGame()) emit('completed', 'memory', after.moves)
   }
 }
 function continueRound(expectedGeneration = roundGeneration.value): void {
@@ -256,7 +321,11 @@ function submitSequence(expectedGeneration = roundGeneration.value): void {
   sequence.value = after
   if (after !== before && after.phase === 'won' && !completed) {
     completed = true
-    emit('completed', 'sequence', after.attempts)
+    if (after.level + 1 === SEQUENCE_LEVELS.length) {
+      const score = seriesScore(after.level, after.attempts)
+      if (score !== null) recordPuzzleBest('sequence', score)
+    }
+    if (props.isCurrentGame()) emit('completed', 'sequence', after.attempts)
   }
 }
 function undoSequence(expectedGeneration = roundGeneration.value): void {
@@ -272,6 +341,7 @@ function nextLevel(generation: number): void {
   if (!usable() || gameId.value !== 'sequence' || generation !== roundGeneration.value || !sequence.value) return
   const next = nextSequenceLevel(sequence.value)
   if (next === sequence.value) return
+  if (priorLevels.length === sequence.value.level) priorLevels.push(sequence.value.attempts)
   invalidateRound()
   sequence.value = next
 }
@@ -296,6 +366,8 @@ function confirmRecordReset(generation: number): () => void {
 watch(() => props.record, cancelRecordReset, { flush: 'sync' })
 function startClick(generation: number): () => void { return () => start(generation) }
 function nextLevelClick(generation: number): () => void { return () => nextLevel(generation) }
+function challengeClick(index: number, generation: number): () => void { return () => flipChallenge(index, generation) }
+function challengeContinueClick(generation: number): () => void { return () => continueChallenge(generation) }
 function memoryClick(index: number, generation: number): () => void { return () => flip(index, generation) }
 function sequenceStepClick(step: SequenceStepId, generation: number): () => void { return () => chooseSequence(step, generation) }
 function sequenceSubmitClick(generation: number): () => void { return () => submitSequence(generation) }
@@ -325,6 +397,9 @@ function release(): void {
   opener = null
 }
 function clear(): void {
+  priorLevels = []
+  puzzleBests.value = {}
+  unsaved.value.clear()
   slidingScores.value = []
   ready.value = false
   composing.value = false
@@ -352,7 +427,8 @@ function keydown(event: KeyboardEvent): void {
 }
 function cancel(event: Event): void {
   event.preventDefault()
-  if (!composing.value) close()
+  if (!composing.value && !(event as Event & { isComposing?: boolean; keyCode?: number }).isComposing
+    && (event as Event & { keyCode?: number }).keyCode !== 229) close()
 }
 function visibilityChanged(): void { if (document.hidden) close() }
 watch(() => props.available, available => { if (!available) close() }, { flush: 'sync' })
@@ -383,24 +459,24 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <dialog ref="panel" class="cat-games" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-rules`" @close="close" @cancel="cancel" @keydown="keydown" @keyup.stop @pointerdown.stop @pointerup.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
       <header>
-        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : gameId === 'memory-challenge' ? '六对挑战' : gameId === 'sliding' ? '数字滑块' : gameId === 'maze' ? '毛线球迷宫' : gameId === 'yarn-sort' ? '毛线归筐' : '每日熄灯' }}</h2>
+        <h2 :id="`${id}-title`">麦麦小游戏合集 · {{ catalog[gameId].label }}</h2>
         <button type="button" class="close" autofocus aria-label="关闭游戏并清空本轮" @click="close">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成；120 步封顶，无倒计时。' : gameId === 'maze' ? '在 5×5 小屋地图里用方向键寻三个毛线球，避开家具。24步封顶，不计时；胜局不算原记忆或陪伴进度。' : gameId === 'yarn-sort' ? yarnRules : dailyRules }}</p>
-        <div class="game-picker" role="group" aria-label="选择游戏">
-          <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
-          <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
-          <button type="button" data-game-select="memory-challenge" :aria-pressed="gameId === 'memory-challenge'" :disabled="!ready || !available || composing" @click="selectGame('memory-challenge')">六对挑战</button>
-          <button type="button" data-game-select="daily-lights" :aria-pressed="gameId === 'daily-lights'" :disabled="!ready || !available || composing" @click="selectGame('daily-lights')">每日熄灯</button>
-          <button type="button" data-game-select="sliding" :aria-pressed="gameId === 'sliding'" :disabled="!ready || !available || composing" @click="selectGame('sliding')">数字滑块</button>
-          <button type="button" data-game-select="maze" :aria-pressed="gameId === 'maze'" :disabled="!ready || !available || composing" @click="selectGame('maze')">毛线球迷宫</button>
-          <button type="button" data-game-select="yarn-sort" :aria-pressed="gameId === 'yarn-sort'" :disabled="!ready || !available || composing" @click="selectGame('yarn-sort')">毛线归筐</button>
+        <div class="game-picker" role="group" aria-label="选择游戏" data-game-library>
+          <button v-for="(game, key) in catalog" :key="key" type="button" :data-game-select="key"
+            :aria-pressed="gameId === key" :disabled="!ready || !available || composing" @click="selectGame(key)">
+            <strong>{{ game.label }}</strong>
+            <small :data-game-best="key">{{ bestLabel(key) }}</small>
+          </button>
         </div>
+        <p class="score-note">本机最佳取最低分。排序和归筐按连续三关合计；重开本关会作废本次合计，可切换游戏后从第一关重试。每日熄灯跨日期比较。切换游戏会清空当前棋局。</p>
+        <p v-if="unsaved.size" class="score-note" data-puzzle-fallback>保存失败，标有「本弹窗」的成绩只保留到关闭。</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关。重开只重算本关。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次配对尝试，不限时间。错牌需手动确认盖回。连对纸饰只在本轮生效。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成，120 步封顶，无倒计时。' : gameId === 'maze' ? '在 5×5 小屋地图里用方向键寻三个毛线球，避开家具。24 步封顶，不计时。' : gameId === 'yarn-sort' ? yarnRules : dailyRules }}</p>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : gameId === 'daily-lights' ? daily : gameId === 'sliding' ? sliding : gameId === 'maze' ? maze : gameId === 'yarn-sort' ? yarnSort : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : gameId === 'daily-lights' ? '开始每日熄灯' : gameId === 'sliding' ? '开始滑块' : gameId === 'maze' ? '开始寻宝' : gameId === 'yarn-sort' ? '开始归筐' : '开始挑战') }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (round || challenge || daily || sliding || maze || yarnSort || sequence) ? '重新开始（清空本轮）' : catalog[gameId].start }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
         <section v-if="gameId === 'daily-lights' || gameId === 'sliding'" data-play-garden>
@@ -447,7 +523,7 @@ onBeforeUnmount(() => {
         </section>
         <section v-if="gameId === 'daily-lights'" class="daily-game" data-daily-record>
           <p>今日本机匿名榜：<strong>{{ dailyScores.length ? dailyScores.map((score, index) => `${index + 1}. ${score} 步`).join(' · ') : '暂无胜局' }}</strong></p>
-          <small>仅本弹窗临时保留最多五条成绩，不上传或写入本机存储。按浏览器本地日期出题；重玩同题。</small>
+          <small>今日榜仅在弹窗内临时保留五条。清空今日榜不影响跨日期的本机最佳。</small>
           <div v-if="confirmingDailyReset" class="form-row" role="group" aria-label="确认清空每日熄灯本页榜">
             <span>清空今日最多五条成绩？</span>
             <button type="button" data-daily-reset-cancel :disabled="!ready || !available || composing" @click="confirmingDailyReset = false">取消</button>
@@ -460,7 +536,7 @@ onBeforeUnmount(() => {
         </section>
         <section v-if="gameId === 'memory-challenge'" class="game-record" data-challenge-record>
           <p>本页六对挑战最佳：<strong>{{ challengeBestMoves === null ? '尚无完整胜局' : `${challengeBestMoves} 次尝试` }}</strong></p>
-          <small>只在当前页面内保留，不计入四对记忆徽章或历史最佳。</small>
+          <small>本页成绩随页面关闭清空。合集另存六对最佳，和四对记忆分开。</small>
         </section>
         <section v-if="gameId === 'memory'" class="game-record" data-game-record>
           <p>本机历史最佳：<strong>{{ bestMoves === null ? '暂无完整胜局' : `${bestMoves} 次尝试` }}</strong></p>
@@ -507,15 +583,15 @@ onBeforeUnmount(() => {
         <div v-if="gameId === 'memory-challenge' && challenge" class="challenge-board">
           <ol class="cards challenge-cards" aria-label="六对挑战卡片" :aria-describedby="`${id}-status`">
             <li v-for="(card, index) in challenge.cards" :key="card.id">
-              <button type="button" class="card" :class="{ revealed: visible(index, challenge), matched: challenge.matched.includes(index) }" :data-challenge-card="index" :aria-label="cardLabel(index, challenge, MEMORY_CHALLENGE_PAIRS)" :aria-pressed="visible(index, challenge)" :aria-disabled="!ready || !available || visible(index, challenge) || challenge.phase !== 'playing'" :onClick="() => flipChallenge(index, roundGeneration)">
+              <button type="button" class="card" :class="{ revealed: visible(index, challenge), matched: challenge.matched.includes(index) }" :data-challenge-card="index" :aria-label="cardLabel(index, challenge, MEMORY_CHALLENGE_PAIRS)" :aria-pressed="visible(index, challenge)" :aria-disabled="!ready || !available || visible(index, challenge) || challenge.phase !== 'playing'" :onClick="challengeClick(index, roundGeneration)">
                 <template v-if="visible(index, challenge)"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="MEMORY_CHALLENGE_PAIRS.find(pair => pair.id === card.pair)?.path" /></svg><span>{{ MEMORY_CHALLENGE_PAIRS.find(pair => pair.id === card.pair)?.label }}</span><small v-if="challenge.matched.includes(index)">已配对</small></template>
                 <template v-else><span class="card-back" aria-hidden="true">?</span><span>第 {{ index + 1 }} 张</span></template>
               </button>
             </li>
           </ol>
-          <button v-if="challenge.phase === 'mismatch'" type="button" data-challenge-continue :disabled="!ready || !available || composing" :onClick="() => continueChallenge(roundGeneration)">盖回两张，继续</button>
+          <button v-if="challenge.phase === 'mismatch'" type="button" data-challenge-continue :disabled="!ready || !available || composing" :onClick="challengeContinueClick(roundGeneration)">盖回两张，继续</button>
           <p v-else-if="challenge.phase === 'exhausted'" class="status">挑战已结束；重新开始可再试一轮。</p>
-          <p v-if="challenge.phase === 'won'" class="status">本轮完成！分数只在当前弹窗显示。</p>
+          <p v-if="challenge.phase === 'won'" class="status">本轮完成！</p>
         </div>
         <div v-if="gameId === 'sequence' && sequence" class="sequence-board" :aria-describedby="`${id}-status ${id}-hint`">
           <p :id="`${id}-hint`" data-sequence-level>第 {{ sequence.level + 1 }} / {{ SEQUENCE_LEVELS.length }} 关 · {{ SEQUENCE_LEVELS[sequence.level]!.name }}<br>{{ SEQUENCE_LEVELS[sequence.level]!.hint }}</p>
@@ -561,8 +637,10 @@ button:disabled { opacity: .55; cursor: default; }
 .game-content { padding: 16px 20px; font-size: 14px; line-height: 1.65; }
 p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .form-row { flex-wrap: wrap; }
-.game-picker, .sequence-steps, .sequence-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.game-picker { margin-bottom: 12px; }
+.sequence-steps, .sequence-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.game-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); gap: 8px; margin-bottom: 8px; }
+.game-picker button { flex-direction: column; align-items: start; text-align: start; padding: 8px 10px; overflow-wrap: anywhere; }
+.game-picker small, .score-note { font-size: 12px; color: #d3dfd6; }
 .game-picker button[aria-pressed="true"] { background: #385445; border-style: dashed; }
 .status { margin-top: 14px; }
 .game-record { padding: 12px; margin-bottom: 14px; border: 1px dashed #ffffff55; border-radius: 6px; }

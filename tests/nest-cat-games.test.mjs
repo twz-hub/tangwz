@@ -124,12 +124,14 @@ test('daily Vue game keeps same-date best in the panel only, resets on date boun
   }
   for (const index of winningMoves) await c.click(cells()[index])
   assert.match(c.text(), /今日熄灯完成/)
+  assert.equal(c.best('daily-lights'), `最佳 ${winningMoves.length} 步`)
   assert.match(c.text(), new RegExp(`本页最佳 ${winningMoves.length} 步`))
   assert.deepEqual(c.events, [], 'daily challenge is isolated from canonical completion events')
   for (let run = 1; run < 7; run++) {
     await c.start()
     for (const index of winningMoves) await c.click(cells()[index])
   }
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('daily-lights'), String(winningMoves.length)]])
   assert.equal((c.text().match(/\d+\. \d+ 步/g) ?? []).length, 5, 'only five local scores are kept')
   await c.start()
   assert.equal(cells().filter(cell => cell.props['aria-pressed'] === true).length, initial.lights.toString(2).split('1').length - 1, 'restart repeats the daily seed')
@@ -214,7 +216,7 @@ const script = compileScript(descriptor, { id: 'cat-games-test', inlineTemplate:
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
 // Mount the actual compiled SFC with real Vue reactivity/lifecycles and native-dialog stand-ins.
-// No browser, fake timers, network, storage or scene runtime is involved.
+// The host uses a controllable in-memory safeStorage stand-in.
 function component(settings = {}) {
   const calls = [], events = [], listeners = new Map()
   class HTMLElement {
@@ -225,8 +227,17 @@ function component(settings = {}) {
   class TestDate extends Date {
     constructor(...args) { super(...(args.length ? args : [settings.today ?? '2026-12-14T12:00:00'])) }
   }
-  const localValues = new Map()
-  const localStorage = { getItem(key) { return localValues.get(key) ?? null }, setItem(key, value) { if (settings.storageFails) throw new Error('blocked'); localValues.set(key, String(value)) } }
+  const localValues = settings.localValues ?? new Map()
+  const writes = []
+  const safeStorage = {
+    get(key) { return settings.readFails ? null : localValues.get(key) ?? null },
+    set(key, value) {
+      writes.push([key, value])
+      if (settings.storageFails) return false
+      localValues.set(key, value)
+      return true
+    },
+  }
   const document = {
     activeElement: opener, hidden: settings.hidden ?? false,
     body: { style: { overflow: settings.overflow ?? 'auto' } },
@@ -265,9 +276,10 @@ function component(settings = {}) {
   })
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, document, HTMLElement, Date: TestDate, localStorage,
+    module, exports: module.exports, document, HTMLElement, Date: TestDate,
     require(id) {
       if (id === 'vue') return vue
+      if (id === '@/utils') return { safeStorage }
       if (id === '@/nest/cat-games') return games
       if (id === '@/nest/game-record') return records
       throw new Error(`Unexpected game dependency: ${id}`)
@@ -275,9 +287,10 @@ function component(settings = {}) {
   })
   const Component = module.exports.default
   let available = settings.available ?? true
+  let currentGame = settings.currentGame !== false
   function render(value = available) {
     available = value
-    renderer.render(vue.h(Component, { available, ...settings.props, onResetRecord: () => events.push(['resetRecord']), onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
+    renderer.render(vue.h(Component, { available, isCurrentGame: () => currentGame, ...settings.props, onResetRecord: () => events.push(['resetRecord']), onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
   }
   function all() {
     const result = []
@@ -298,7 +311,9 @@ function component(settings = {}) {
   const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
+  const best = game => find(node => node.props['data-game-best'] === game)?.text
+  return { localValues, writes, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
+    setCurrentGame(value) { currentGame = value },
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {
@@ -308,6 +323,82 @@ function key(key, extra = {}) {
 async function win(c, seed = 1) {
   for (const pair of pairs(games.createMemoryRound(seed))) for (const index of pair) await c.flip(index)
 }
+
+test('per-game score keys and parsers reject malformed, unsafe and out-of-range local values', () => {
+  const limits = {
+    'memory-challenge': [6, games.MEMORY_CHALLENGE_MAX_MOVES],
+    sequence: [3, games.SEQUENCE_LEVELS.length * games.SEQUENCE_MAX_ATTEMPTS],
+    'daily-lights': [1, games.DAILY_LIGHTS_MAX_MOVES], sliding: [1, games.SLIDING_MAX_MOVES],
+    maze: [3, games.MAZE_MAX_MOVES], 'yarn-sort': [20, games.YARN_SORT_LEVELS.length * games.YARN_SORT_MAX_MOVES],
+  }
+  assert.deepEqual([...games.PUZZLE_GAMES].sort(), Object.keys(limits).sort())
+  for (const [game, [min, max]] of Object.entries(limits)) {
+    assert.equal(games.puzzleBestKey(game), `tangwz:nest-puzzle-best:v1:${game}`)
+    for (const score of [min, max]) {
+      assert.equal(games.isPuzzleScore(game, score), true)
+      assert.equal(games.parsePuzzleBest(game, String(score)), score)
+    }
+    for (const score of [min - 1, max + 1, 1.5, NaN, Infinity, '3', null]) assert.equal(games.isPuzzleScore(game, score), false)
+    for (const raw of ['', ' ', '+3', '03', '3.0', '1e1', 'NaN', 'Infinity', '-1', '9999', '1'.repeat(80)]) assert.equal(games.parsePuzzleBest(game, raw), null)
+  }
+  assert.equal(games.isPuzzleScore('__proto__', 1), false)
+  assert.equal(games.parsePuzzleBest('__proto__', '1'), null)
+})
+
+test('score library ignores malformed values, preserves another tab improvement and labels failed storage locally', async () => {
+  const corrupt = new Map([[games.puzzleBestKey('sequence'), '03'], [games.puzzleBestKey('maze'), '9999']])
+  const invalid = component({ localValues: corrupt })
+  assert.equal(invalid.best('sequence'), '暂无纪录')
+  assert.equal(invalid.best('maze'), '暂无纪录')
+  invalid.unmount()
+
+  const shared = new Map([[games.puzzleBestKey('memory-challenge'), '8']])
+  const betterFromAnotherTab = component({ localValues: shared })
+  await betterFromAnotherTab.selectGame('memory-challenge'); await betterFromAnotherTab.start()
+  shared.set(games.puzzleBestKey('memory-challenge'), '6') // Another tab wins after this panel read 8.
+  await winChallenge(betterFromAnotherTab, 1)
+  assert.equal(betterFromAnotherTab.best('memory-challenge'), '最佳 6 次尝试')
+  assert.deepEqual(betterFromAnotherTab.writes, [], 'a concurrent better score is not overwritten')
+  betterFromAnotherTab.unmount()
+
+  const failed = component({ storageFails: true })
+  await failed.selectGame('memory-challenge'); await failed.start()
+  await winChallenge(failed, 1)
+  assert.deepEqual(failed.events, [['completed', 'memory-challenge', 6]])
+  assert.deepEqual(failed.writes, [[games.puzzleBestKey('memory-challenge'), '6']])
+  assert.equal(failed.best('memory-challenge'), '本弹窗 6 次尝试', 'component keeps the newly earned score only for this panel when persistence fails')
+  assert.equal(failed.find(node => node.props['data-game-best'] === 'memory-challenge').props['data-game-best'], 'memory-challenge')
+  assert.match(failed.text(), /本弹窗 6 次尝试/)
+  assert.match(failed.text(), /保存失败/)
+  failed.unmount()
+})
+
+async function winChallenge(c, seed) {
+  let round = games.createMemoryChallengeRound(seed)
+  for (const pair of pairs(round)) for (const index of pair) {
+    const card = c.challengeCards()[index]
+    await c.click(card)
+    round = games.flipMemoryChallengeCard(round, index)
+  }
+}
+
+test('score writes require the parent-confirmed current scene/session, not just a visible board', async () => {
+  const c = component({ currentGame: false })
+  await c.selectGame('memory-challenge')
+  await c.start()
+  await winChallenge(c, 1)
+  assert.deepEqual(c.writes, [])
+  assert.equal(c.best('memory-challenge'), '暂无纪录')
+  c.setCurrentGame(true)
+  await c.start()
+  await winChallenge(c, 2)
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('memory-challenge'), '6']])
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]], 'current parent session alone receives canonical completion')
+  c.setCurrentGame(false)
+  await c.selectGame('memory'); await c.start(); await win(c, 3)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]], 'four-pair canonical completion also rejects an invalid parent session')
+  c.unmount()
+})
 
 test('Vue six-pair mode completes within capped attempts, awards round-only streak decor and rejects stale callbacks', async () => {
   const c = component()
@@ -322,12 +413,14 @@ test('Vue six-pair mode completes within capped attempts, awards round-only stre
   assert.deepEqual(c.events, [], 'matching a partial board does not emit completion')
   for (const pair of groups.slice(2)) for (const index of pair) await c.click(c.challengeCards()[index])
   assert.match(c.text(), /六对全部找到/)
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('memory-challenge'), '6']])
   assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
   const stale = c.challengeCards()[0].props.onClick
   await c.start()
   stale({}); await vue.nextTick()
   assert.match(c.text(), /已配对 0 \/ 6/)
   assert.equal(c.challengeCards().length, 12)
+  assert.equal(c.challengeCards()[0].props['aria-pressed'], false)
   assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
   await c.selectGame('memory')
   assert.equal(c.challengeCards().length, 0)
@@ -627,6 +720,7 @@ test('actual Vue plays all three levels with visible hints, explicit next and su
     await order(c, games.SEQUENCE_LEVELS[level].target)
     assert.equal(c.events.length, level, 'four choices alone never complete a level')
     await c.click(control(c, 'submit'))
+    assert.deepEqual(c.writes, level < 2 ? [] : [[games.puzzleBestKey('sequence'), '3']])
     assert.deepEqual(c.events, Array.from({ length: level + 1 }, () => ['completed', 'sequence', 1]))
     assert.match(c.text(), /顺序正确/)
     assert.match(c.text(), /已排好 4 \/ 4/)
@@ -640,11 +734,9 @@ test('actual Vue plays all three levels with visible hints, explicit next and su
       const staleStep = c.sequenceSteps()[0].props.onClick
       const staleSubmit = control(c, 'submit').props.onClick
       await c.click(control(c, 'next'))
-      await c.click(c.sequenceSteps()[0])
       for (const callback of [staleNext, staleStart, staleStep, staleSubmit]) callback({})
       await vue.nextTick()
-      assert.match(c.text(), /已排好 1 \/ 4/, 'old callbacks must not restart or fill the new level')
-      await c.start()
+      assert.match(c.text(), /已排好 0 \/ 4/, 'every detached callback must be rejected after next level')
     }
   }
   assert.match(c.text(), /本次三关已完成/)
@@ -653,6 +745,12 @@ test('actual Vue plays all three levels with visible hints, explicit next and su
   assert.match(c.text(), /第 3 \/ 3 关/)
   assert.match(c.text(), /已排好 0 \/ 4/)
   assert.equal(c.events.length, 3)
+  assert.equal(c.best('sequence'), '最佳 3 次尝试', 'all three levels contribute only after the explicit full series')
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('sequence'), '3']])
+
+  await solve(c, 2)
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('sequence'), '3']], 'replaying only the last level cannot change the full-series record')
+
   await c.selectGame('memory')
   assert.equal(c.sequenceSteps().length, 0)
   await c.start()
@@ -664,6 +762,31 @@ test('actual Vue plays all three levels with visible hints, explicit next and su
   await c.start()
   assert.match(c.text(), /第 1 \/ 3 关/)
   c.unmount()
+})
+
+test('sequence restart invalidates the series score without blocking manual advancement or saving a partial result', async () => {
+  for (const restartLevel of [1, 2]) {
+    const c = component()
+    await c.selectGame('sequence'); await c.start()
+    for (let level = 0; level < games.SEQUENCE_LEVELS.length; level++) {
+      if (level === restartLevel) await c.start()
+      assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`))
+      await solve(c, level)
+      if (level < 2) await c.click(control(c, 'next'))
+    }
+    assert.match(c.text(), /本次三关已完成/)
+    assert.equal(c.best('sequence'), '暂无纪录')
+    assert.deepEqual(c.writes, [], 'every earlier contribution was retired at restart')
+    assert.deepEqual(c.events, Array.from({ length: 3 }, () => ['completed', 'sequence', 1]))
+    await c.selectGame('memory'); await c.selectGame('sequence'); await c.start()
+    for (let level = 0; level < games.SEQUENCE_LEVELS.length; level++) {
+      await solve(c, level)
+      if (level < 2) await c.click(control(c, 'next'))
+    }
+    assert.equal(c.best('sequence'), '最佳 3 次尝试')
+    assert.deepEqual(c.writes, [[games.puzzleBestKey('sequence'), '3']])
+    c.unmount()
+  }
 })
 
 test('actual Vue later-level retry and exhaustion preserve level, attempts and manual controls', async () => {
@@ -1250,6 +1373,36 @@ test('actual Vue yarn sorting requires two basket selections, keeps wins local a
   c.unmount()
 })
 
+test('yarn series records the independently solved three-level total, never a restarted partial series', async () => {
+  for (const restartLevel of [null, 1, 2]) {
+    const c = component()
+    await c.selectGame('yarn-sort'); await c.start()
+    let total = 0
+    for (let level = 0; level < games.YARN_SORT_LEVELS.length; level++) {
+      if (level === restartLevel) await c.start()
+      assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`))
+      const path = solveYarnSort(games.createYarnSortRound(level).baskets)
+      assert.equal(path.length, [3, 8, 9][level], 'the independent solver supplies the minimum, not a guessed score')
+      total += path.length
+      for (const [from, to] of path) {
+        await c.click(c.yarnBaskets()[from]); await c.click(c.yarnBaskets()[to])
+      }
+      if (level < 2) {
+        assert.deepEqual(c.writes, [], 'a won single level never persists a series score')
+        const next = c.find(node => node.props['data-yarn-next'] !== undefined)
+        const stale = next.props.onClick
+        await c.click(next); stale({}); await vue.nextTick()
+      }
+    }
+    assert.match(c.text(), /三关归筐完成/)
+    assert.equal(total, 20)
+    assert.deepEqual(c.writes, restartLevel === null ? [[games.puzzleBestKey('yarn-sort'), '20']] : [])
+    assert.equal(c.best('yarn-sort'), restartLevel === null ? '最佳 20 步' : '暂无纪录')
+    assert.deepEqual(c.events, [], 'even a complete series does not generate canonical progress')
+    c.unmount()
+  }
+})
+
 test('actual maze UI collects visit-local treats, rejects stale moves and avoids canonical progress', async () => {
   const c = component()
   await c.selectGame('maze'); await c.start()
@@ -1277,6 +1430,7 @@ test('actual maze UI collects visit-local treats, rejects stale moves and avoids
     await c.click(button)
   }
   assert.match(c.text(), /找齐毛线球了/)
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('maze'), String(current.moves)]])
   assert.equal(c.events.filter(event => event[0] === 'completed').length, 0)
   await c.start(); stale(); await vue.nextTick()
   assert.match(c.text(), /已收集 0 \/ 3 个毛线球/)
@@ -1294,6 +1448,7 @@ test('actual sliding UI grows local paper garden only after win and rejects stal
   const stale=cells()[0].props.onClick
   for(const index of solveSliding(tiles)) await c.click(cells()[index])
   assert.match(c.text(),/拼图完成/)
+  assert.deepEqual(c.writes, [[games.puzzleBestKey('sliding'), String(solveSliding(tiles).length)]])
   assert.match(c.text(),/游戏纸景 1 \/ 3/)
   assert.equal(c.events.filter(e=>e[0]==='completed').length,0)
   await c.start(); stale(); await vue.nextTick()

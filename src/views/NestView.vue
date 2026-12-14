@@ -120,6 +120,8 @@ const featureLoading = ref(false)
 const featureError = ref('')
 let featureGeneration = 0
 let gameSessionToken = 0
+const noActiveGame = () => false
+let isCurrentGame = noActiveGame
 let gameCompletionHandler: (game: unknown, moves?: unknown) => void = () => {}
 const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
@@ -450,6 +452,7 @@ function visibilityChanged(): void {
     visitorPhotosOpen.value = false
     gameOpen.value = false
     gameSessionToken++
+    isCurrentGame = noActiveGame
     gameCompletionHandler = () => {}
     gameRecordResetHandler = () => {}
     resumeAfterPhoto = false
@@ -785,11 +788,14 @@ async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<
       if (kind === 'game') {
         const token = ++gameSessionToken
         const gameScene = scene
+        const current = () => scene === gameScene && token === gameSessionToken && gameOpen.value
+          && !disposed && ready.value && !error.value && !document.hidden
+        isCurrentGame = current
         gameCompletionHandler = (game, moves) => {
-          if (scene === gameScene) completeGame(game, moves, token)
+          if (current()) completeGame(game, moves, token)
         }
         gameRecordResetHandler = () => {
-          if (!gameRecordModule || scene !== gameScene || token !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+          if (!gameRecordModule || !current()) return
           gameRecord.value = gameRecordModule.clearGameRecord(gameRecord.value)
           gameRecordStored.value = safeStorage.set(gameRecordModule.GAME_RECORD_KEY, gameRecordModule.serializeGameRecord(gameRecord.value))
         }
@@ -807,6 +813,7 @@ async function closeFeature(): Promise<void> {
   const previousScene = scene
   const generation = featureGeneration
   gameSessionToken++
+  isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
   gameRecordResetHandler = () => {}
   photoOpen.value = false
@@ -900,12 +907,13 @@ function toggleRoomLightDetail(): void {
 
 function sampleCatStatusSnapshot(next: NestState = state.value): void {
   const currentScene = scene
+  const presentation = currentScene?.getCatPresentation?.()
   catStatus.value = sampleCatStatus({
     available: !!currentScene && !disposed && !error.value && next.phase === 'inside' && !next.bookOpen,
     behavior: currentScene?.getCatBehavior?.(),
     mood: currentScene?.getCatMood?.(),
-    // The scene deliberately exposes no routine getter; do not infer one.
-    routine: undefined,
+    // Clearing the presentation retains the previous routine until the next frame.
+    routine: presentation?.available ? presentation.routine : undefined,
     seasonalTitle: next.catSeasonalActivity?.title,
     care: catGrowth.value.care,
   })
@@ -1030,6 +1038,7 @@ function resize(): void {
 function invalidateFeatures(): void {
   featureGeneration++
   gameSessionToken++
+  isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
   gameRecordResetHandler = () => {}
   featureLoading.value = false
@@ -1116,6 +1125,7 @@ async function initialize(): Promise<void> {
       snapshot => {
         if (disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
         catPresentation.value = snapshot
+        if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot()
       },
     )
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
@@ -1525,7 +1535,7 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('game')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-              <span>麦麦记忆配对</span>
+              <span>麦麦小游戏合集</span>
             </button>
             <button type="button" :aria-expanded="achievementsOpen" aria-controls="nest-achievements" @click="achievementsOpen = !achievementsOpen">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3h8v7a4 4 0 0 1-8 0V3zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 0h8"/></svg>
@@ -1573,7 +1583,7 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('wall')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 3h18v15H8l-5 3V3zM7 7h10M7 11h7"/></svg>
-              <span>本机留言墙</span>
+              <span>本机纸条墙</span>
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('photos')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m4 17 5-4 3 2 3-4 5 5"/></svg>
@@ -1610,7 +1620,7 @@ onBeforeUnmount(() => {
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
     <NestVisitorPhotos v-if="visitorPhotosOpen && NestVisitorPhotos" :capture="captureVisitorPhoto" :available="ready && !error" @close="closeFeature" />
-    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :is-current-game="isCurrentGame" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>

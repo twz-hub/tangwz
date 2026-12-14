@@ -109,7 +109,7 @@ export interface MazeRound {
 function mazeSnapshot(round: MazeRound): MazeRound {
   return Object.freeze({ ...round, treats: Object.freeze([...round.treats]), collected: Object.freeze([...round.collected]) })
 }
-/** Three deterministic targets in the existing room grid; no random source or stored record. */
+/** Three deterministic targets in the existing room grid. The board is never stored. */
 export function createMazeRound(seed = 1): MazeRound {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Maze seed must be a uint32')
   const candidates = Array.from({ length: MAZE_SIZE * MAZE_SIZE }, (_, index) => index)
@@ -133,6 +133,7 @@ export function moveMazeCat(round: MazeRound, direction: 'up' | 'right' | 'down'
     phase: collected.length === round.treats.length ? 'won' : moves >= MAZE_MAX_MOVES ? 'exhausted' : 'playing' })
 }
 
+export const SLIDING_MAX_MOVES = 120
 export interface SlidingRound {
   readonly tiles: readonly number[]
   readonly moves: number
@@ -140,7 +141,7 @@ export interface SlidingRound {
 }
 function slidingSnapshot(tiles: number[], moves: number): SlidingRound {
   return Object.freeze({ tiles: Object.freeze(tiles), moves,
-    phase: tiles.every((tile, index) => tile === (index + 1) % 9) ? 'won' : moves >= 120 ? 'exhausted' : 'playing' })
+    phase: tiles.every((tile, index) => tile === (index + 1) % 9) ? 'won' : moves >= SLIDING_MAX_MOVES ? 'exhausted' : 'playing' })
 }
 /** Shuffle using legal moves only; no unsolvable permutations or random dependency. */
 export function createSlidingRound(seed = 1): SlidingRound {
@@ -300,4 +301,31 @@ export function nextSequenceLevel(round: SequenceRound): SequenceRound {
 /** A wrong answer remains visible until the player explicitly chooses to try again. */
 export function retrySequenceRound(round: SequenceRound): SequenceRound {
   return round.phase === 'incorrect' ? sequenceSnapshot({ ...round, order: [], phase: 'playing' }) : round
+}
+
+// Four-pair history stays with the owner. Each other game stores only its lowest
+// completed-round integer; no board, visit, calendar day, per-level progress or ranking.
+const bestLimits = {
+  'memory-challenge': [MEMORY_CHALLENGE_PAIRS.length, MEMORY_CHALLENGE_MAX_MOVES],
+  sequence: [SEQUENCE_LEVELS.length, SEQUENCE_LEVELS.length * SEQUENCE_MAX_ATTEMPTS],
+  'daily-lights': [1, DAILY_LIGHTS_MAX_MOVES],
+  sliding: [1, SLIDING_MAX_MOVES],
+  maze: [3, MAZE_MAX_MOVES],
+  // Shortest paths for these three boards, checked independently by the solver tests.
+  'yarn-sort': [3 + 8 + 9, YARN_SORT_LEVELS.length * YARN_SORT_MAX_MOVES],
+} as const
+export type PuzzleGameId = keyof typeof bestLimits
+export const PUZZLE_GAMES = Object.freeze(Object.keys(bestLimits) as PuzzleGameId[])
+export function puzzleBestKey(game: PuzzleGameId): string {
+  return `tangwz:nest-puzzle-best:v1:${game}`
+}
+export function isPuzzleScore(game: PuzzleGameId, score: unknown): score is number {
+  if (!Object.hasOwn(bestLimits, game) || typeof score !== 'number' || !Number.isSafeInteger(score)) return false
+  const [min, max] = bestLimits[game]
+  return score >= min && score <= max
+}
+export function parsePuzzleBest(game: PuzzleGameId, raw: string | null): number | null {
+  if (typeof raw !== 'string' || raw.length > 3) return null
+  const score = Number(raw)
+  return String(score) === raw && isPuzzleScore(game, score) ? score : null
 }

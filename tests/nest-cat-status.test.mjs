@@ -6,6 +6,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
+import * as routine from '../src/nest/cat-routine.ts'
 
 const componentFile = new URL('../src/components/NestCatStatus.vue', import.meta.url)
 const componentSource = readFileSync(componentFile, 'utf8')
@@ -49,6 +50,7 @@ function component(snapshot) {
     exports: module.exports,
     require(id) {
       if (id === 'vue') return vue
+      if (id === '@/nest/cat-routine') return routine
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
@@ -63,7 +65,7 @@ test('samples only fixed labels, preserves state honesty and does not infer a mi
     available: true,
     behavior: 'sleep',
     mood: 'sleepy',
-    // EnhancedNestScene exposes behavior and mood, but no routine getter.
+    // Missing scene snapshots must stay unknown even if behavior suggests sleep.
     seasonalTitle: '给尾巴暖一暖',
     care: ['cat', 'feed', 'wand', 'yarn'],
   })
@@ -78,6 +80,14 @@ test('samples only fixed labels, preserves state honesty and does not infer a mi
   })
   assert.ok(Object.isFrozen(snapshot))
   assert.ok(Object.isFrozen(snapshot.careLabels))
+})
+
+test('status renders an actual allowlisted sampled routine but never derives it from behavior', () => {
+  const status = sampleCatStatus({ available: true, behavior: 'sleep', mood: 'sleepy', routine: 'feed' })
+  assert.equal(status.behaviorLabel, '睡觉')
+  assert.equal(status.moodLabel, '困倦')
+  assert.equal(status.routineLabel, '进食姿态')
+  assert.match(component(status).text(), /日常节律 进食姿态/)
 })
 
 test('unknown values and untrusted text fail closed without leaking into labels', () => {
@@ -115,11 +125,21 @@ test('component renders a read-only text panel and never renders caller strings 
   const mounted = component(snapshot)
   const text = mounted.text()
   assert.match(text, /麦麦现在的状态/)
+  assert.match(text, /日常节律\s*未知/)
   assert.match(text, /场景状态，不是真实动物健康监测。/)
   assert.match(text, /安静待着/)
   assert.match(text, /平静/)
   assert.match(text, /未知/)
   assert.doesNotMatch(text, /private caller text/)
+  const slots = mounted.all().filter(value => value.props['data-routine-start'] !== undefined)
+  assert.equal(slots.length, routine.CAT_ROUTINE_SCHEDULE.length)
+  assert.deepEqual(slots.map(value => value.props['data-routine-start']), routine.CAT_ROUTINE_SCHEDULE.map(slot => slot.startMinute))
+  for (const slot of routine.CAT_ROUTINE_SCHEDULE) {
+    assert.ok(text.includes(slot.timeLabel) && text.includes(slot.label))
+  }
+  assert.equal(Object.hasOwn(mounted.all().find(value => value.type === 'details').props, 'open'), false)
+  assert.match(text, /进食只是姿态/)
+  assert.match(text, /不打断走动、跳跃或当前互动/)
   assert.equal(mounted.all().filter(value => value.type === 'button').length, 0)
   assert.equal(mounted.all().filter(value => value.type === 'input' || value.type === 'textarea').length, 0)
   assert.doesNotMatch(componentSource, /v-html|fetch\s*\(|localStorage|sessionStorage|setTimeout|setInterval|requestAnimationFrame|<progress\b/)

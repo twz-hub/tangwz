@@ -59,6 +59,29 @@ const ROUTINES: Readonly<Record<CatRoutineActivity, CatRoutineSample>> = Object.
   feed: Object.freeze({ activity: 'feed', behavior: 'idle', hold: true }),
 })
 
+export interface CatRoutineSlot {
+  readonly startMinute: number
+  readonly endMinute: number
+  readonly timeLabel: string
+  readonly label: string
+  readonly activity: CatRoutineActivity
+}
+
+// One immutable table for the frame sampler and the read-only routine panel.
+// Diary slots retain these authored boundaries plus the shared 19:00 daylight edge.
+export const CAT_ROUTINE_SCHEDULE: readonly CatRoutineSlot[] = Object.freeze([
+  { startMinute: 0, endMinute: 360, timeLabel: '00:00–06:00', label: '夜间休息', activity: 'sleep' },
+  { startMinute: 360, endMinute: 420, timeLabel: '06:00–07:00', label: '醒来巡视', activity: 'wake' },
+  { startMinute: 420, endMinute: 440, timeLabel: '07:00–07:20', label: '早餐姿态', activity: 'feed' },
+  { startMinute: 440, endMinute: 600, timeLabel: '07:20–10:00', label: '晨间玩耍', activity: 'play' },
+  { startMinute: 600, endMinute: 960, timeLabel: '10:00–16:00', label: '午间小睡', activity: 'sleep' },
+  { startMinute: 960, endMinute: 1080, timeLabel: '16:00–18:00', label: '醒来整理', activity: 'wake' },
+  { startMinute: 1080, endMinute: 1100, timeLabel: '18:00–18:20', label: '晚餐姿态', activity: 'feed' },
+  { startMinute: 1100, endMinute: 1260, timeLabel: '18:20–21:00', label: '晚间玩耍', activity: 'play' },
+  { startMinute: 1260, endMinute: 1320, timeLabel: '21:00–22:00', label: '睡前巡视', activity: 'wake' },
+  { startMinute: 1320, endMinute: 1440, timeLabel: '22:00–24:00', label: '夜间休息', activity: 'sleep' },
+].map(slot => Object.freeze(slot as CatRoutineSlot)))
+
 /** A modest daily rhythm in the visitor's local time, not a simulated hunger meter.
  * The caller supplies its frame Date (constructed with new Date()); this pure
  * sampler never reads the clock, random state, timers or storage itself.
@@ -66,10 +89,12 @@ const ROUTINES: Readonly<Record<CatRoutineActivity, CatRoutineSample>> = Object.
  */
 export function sampleCatRoutine(date: Date): CatRoutineSample {
   const minute = date.getHours() * 60 + date.getMinutes()
-  if (!Number.isFinite(minute)) return ROUTINES.wake
-  if (minute < 360 || minute >= 1320 || (minute >= 600 && minute < 960)) return ROUTINES.sleep
-  if ((minute >= 420 && minute < 440) || (minute >= 1080 && minute < 1100)) return ROUTINES.feed
-  if ((minute >= 440 && minute < 600) || (minute >= 1100 && minute < 1260)) return ROUTINES.play
+  if (Number.isFinite(minute)) {
+    const localMinute = Math.max(0, Math.min(1439, Math.floor(minute)))
+    for (const slot of CAT_ROUTINE_SCHEDULE) {
+      if (localMinute >= slot.startMinute && localMinute < slot.endMinute) return ROUTINES[slot.activity]
+    }
+  }
   return ROUTINES.wake
 }
 

@@ -1,0 +1,49 @@
+{
+  "block": 81,
+  "base": "ca559ea6b52e7a993413f7929b230f8557f397cb",
+  "originMain": "ca559ea6b52e7a993413f7929b230f8557f397cb",
+  "featureBeforeFastForward": "b5e9f6fcc540f1f7989838f2ea04a8a7383746bd",
+  "validation": {
+    "sourceAndTestsGitDiffBinarySha256": "1caf2edc4c2e4668085f643b21ceda51d96c035894abc1edb139815d8517e35e",
+    "focused": { "tests": 171, "passed": 171, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "exitCode": 0 },
+    "fullCheck": { "nodeTests": 2578, "passed": 2571, "failed": 0, "cancelled": 0, "skipped": 7, "todo": 0, "exitCode": 0 },
+    "freshBuildGates": { "tests": 24, "passed": 24, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "coveredPrebuildSkips": 7, "exitCode": 0 },
+    "apiFunctionsTypes": { "exitCode": 0 },
+    "frontendTypesAndBuild": { "exitCode": 0 },
+    "resources": { "references": 182, "files": 101, "missing": 0, "orphans": 0 },
+    "budget": { "measuredAt": "2026-12-14T15:17:58.109Z", "routes": 12, "checks": 28, "passed": true },
+    "gzipBytes": { "initialJs": 54231, "initialCss": 3793, "nestChunk": 51271, "threeChunk": 159441, "nestStaticJs": 271407, "nestStaticCss": 11296, "nestChunkUserCeiling": 57000, "configuredNestBudget": 60000 }
+  },
+  "scope": [
+    "src/components/NestCatGames.vue",
+    "src/components/NestCatStatus.vue",
+    "src/components/NestVisitorWall.vue",
+    "src/nest/cat-games.ts",
+    "src/nest/cat-routine.ts",
+    "src/nest/cat-status.ts",
+    "src/nest/room-atmosphere.ts",
+    "src/nest/visitor-wall.ts",
+    "src/views/NestView.vue",
+    "tests/nest-cat-games.test.mjs",
+    "tests/nest-cat-routine.test.mjs",
+    "tests/nest-cat-status.test.mjs",
+    "tests/nest-room-atmosphere.test.mjs",
+    "tests/nest-scene-atmosphere-integration.test.mjs",
+    "tests/nest-twelfth-integration.test.mjs",
+    "tests/nest-visitor-wall.test.mjs",
+    "TODO.md"
+  ],
+  "limitations": [
+    "The interrupted run was excluded. The final runs include the fix for stale routine display on visibility restoration.",
+    "Ego was unavailable. Browser layouts, WebGL output and device performance remain unverified.",
+    "The local build reported an unset VITE_API_BASE, overlapping imports of visitor-journey and Vite plugin timing diagnostics.",
+    "No deployment, production data write, migration, Cloudflare change or merge to main."
+  ],
+  "evidence": [
+    "output/nest-eightyfirst-focused-delivery.log",
+    "output/nest-eightyfirst-npm-check-delivery.log",
+    "output/nest-eightyfirst-build-gates-delivery.log",
+    "output/nest-eightyfirst-performance-budget-delivery.json",
+    "output/nest-eightyfirst-delivery-source.sha256"
+  ]
+}

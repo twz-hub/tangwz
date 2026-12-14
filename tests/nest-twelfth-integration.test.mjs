@@ -23,6 +23,7 @@ import * as games from '../src/nest/cat-games.ts'
 import * as gameRecord from '../src/nest/game-record.ts'
 import * as shop from '../src/nest/decoration-shop.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
+import * as catRoutine from '../src/nest/cat-routine.ts'
 import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
@@ -76,6 +77,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/cat-games': games,
     '@/nest/game-record': gameRecord,
     '@/nest/cat-status': catStatus,
+    '@/nest/cat-routine': catRoutine,
     '@/nest/room-growth': growth,
     '@/nest/visitor-achievements': achievements,
     '@/nest/visitor-achievement-guide': achievementGuide,
@@ -414,13 +416,23 @@ test('game close, hide and unmount clear rounds, native modality and old child h
 })
 
 test('status panel updates from real scene callbacks with only allowlisted labels and no polling or awards', async t => {
-  let callback
+  let callback, presentationCallback
   let behavior = 'idle'
   let mood = 'curious'
+  let routine = 'feed'
+  let available = true
   const f = fixture(t, { enhancedModule: { EnhancedNestScene: class {
-    constructor(_canvas, _reduced, _builder, onState) { callback = onState }
+    constructor(_canvas, _reduced, _builder, onState, _options, onPresentation) {
+      callback = onState; presentationCallback = onPresentation
+    }
     getCatBehavior() { return behavior }
     getCatMood() { return mood }
+    getCatPresentation() { return { available, routine } }
+    clearCatPresentation() {
+      // Like the scene, retain the last sampled routine until the next frame.
+      available = false
+      presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: null })
+    }
     resize() {}
     start() {}
     stopMoving() {}
@@ -441,7 +453,7 @@ test('status panel updates from real scene callbacks with only allowlisted label
   assert.match(f.text(), /安静待着/)
   assert.match(f.text(), /好奇/)
   assert.match(f.text(), /听一听花开/)
-  assert.match(f.text(), /未知/, 'routine is not inferred without a getter')
+  assert.match(f.text(), /日常节律\s*进食姿态/, 'the view reads the actual routine snapshot rather than guessing from behavior')
   behavior = 'stretch'
   mood = 'affectionate'
   callback({ ...sample, catSeasonalActivity: { title: '给尾巴暖一暖' } })
@@ -449,6 +461,29 @@ test('status panel updates from real scene callbacks with only allowlisted label
   assert.match(f.text(), /伸展身体/)
   assert.match(f.text(), /亲昵/)
   assert.match(f.text(), /给尾巴暖一暖/)
+  routine = 'sleep'
+  presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: 'rest' })
+  await f.sync('NestCatStatus')
+  assert.match(f.text(), /日常节律\s*休息时段/, 'a presentation-only callback refreshes the still-open panel')
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  await f.sync('NestCatStatus')
+  assert.equal(f.childVNode('NestCatStatus'), undefined)
+  assert.equal(available, false)
+  f.document.hidden = false
+  f.state.visibilityChanged()
+  f.state.actionsOpen.value = true
+  await f.panel('status', 'NestCatStatus')
+  assert.match(f.text(), /日常节律\s*未知/, 'reopening before the first visible frame must not replay the old sleep slot')
+  available = true
+  routine = 'play'
+  presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: 'play' })
+  await f.sync('NestCatStatus')
+  assert.match(f.text(), /日常节律\s*玩耍时段/, 'a fresh sample restores the routine without reopening')
+  routine = undefined
+  presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: null })
+  await f.sync('NestCatStatus')
+  assert.match(f.text(), /日常节律\s*未知/, 'missing presentation does not infer a routine from behavior or time')
   behavior = 'untrusted-health-diagnosis'
   mood = 'untrusted-mood'
   callback({ ...sample, catSeasonalActivity: { title: 'untrusted-weather' } })

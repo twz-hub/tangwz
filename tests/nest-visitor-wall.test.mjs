@@ -14,134 +14,167 @@ const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'visitor-wall-test' })
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 function FakeHTMLElement() {}
+const click = { type: 'click', isTrusted: true }
+const cards = wall.VISITOR_WALL_TEMPLATES
 
-function component({ available = true, result = 'accepted' } = {}) {
+function component({ available = true, result = 'accepted', silentFailure = false } = {}) {
   const module = { exports: {} }
-  const calls = []
-  const events = []
-  const cleanup = []
-  const mounted = []
+  const calls = [], events = [], listeners = new Map()
+  let mount, unmount
   const app = { inert: false }
+  const opener = Object.assign(new FakeHTMLElement(), { isConnected: true, focus() { this.focused = true } })
   const doc = {
-    body: { style: { overflow: '' } }, hidden: false,
-    activeElement: null,
+    body: { style: { overflow: 'scroll' } }, hidden: false, activeElement: opener,
     getElementById: () => app,
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(name, fn) { listeners.set(name, fn) },
+    removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) },
   }
   const imports = {
-    vue: { ...vue, useId: () => 'wall-test', onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback) },
+    vue: { ...vue, useId: () => 'wall-test', onMounted: callback => { mount = callback }, onBeforeUnmount: callback => { unmount = callback } },
     '@/nest/visitor-reaction': visitor,
     '@/nest/visitor-wall': wall,
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, document: doc, HTMLElement: FakeHTMLElement,
     require(id) { assert.ok(id in imports, `Unexpected visitor dependency: ${id}`); return imports[id] },
   })
-  const state = module.exports.default.setup({ available, react: mood => { calls.push(mood); return result } }, {
+  const state = module.exports.default.setup({ available, react: (...args) => { calls.push(args); return result } }, {
     expose() {}, emit: (...args) => events.push(args),
   })
-  return { state, calls, events, cleanup, mounted, app, doc }
+  state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
+  mount()
+  function choose(card, greet = false) {
+    state.select(click, card)
+    return state.postClick(state.selected.value, greet)
+  }
+  return { state, calls, events, unmount, app, doc, opener, choose, listeners }
 }
 
-function event(value, extra = {}) {
-  return { target: { value }, key: '', isComposing: false, keyCode: 0, stopped: false, prevented: false,
-    stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...extra }
-}
-
-test('wall model accepts fixed moods, bounds Unicode, and never returns raw HTML', () => {
-  assert.equal(wall.isVisitorWallMood('playful'), true)
-  assert.equal(wall.isVisitorWallMood('surprised'), false)
-  assert.equal(Array.from(wall.visitorWallText('𠮷'.repeat(130))).length, 120)
-  assert.equal(wall.visitorWallText('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>')
-  assert.equal(wall.createVisitorWallEntry('  hi  ', 'calm', () => 'accepted').text, 'hi')
-  assert.equal(wall.createVisitorWallEntry('hi', 'invalid', () => 'accepted'), null)
-  assert.equal(wall.createVisitorWallEntry(' ', 'calm', () => 'accepted'), null)
+test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
+  assert.equal(cards.length, 6)
+  assert.equal(new Set(cards.map(card => card.id)).size, 6)
+  assert.ok(Object.isFrozen(cards))
+  for (const card of cards) {
+    assert.ok(Object.isFrozen(card))
+    assert.ok(visitor.visitorMoods.some(mood => mood.value === card.mood))
+    assert.deepEqual(wall.createVisitorWallEntry(card.id), { template: card, reaction: null })
+  }
+  const calls = []
+  for (const value of ['<img>', '🌙', ' sun ', 'constructor', null, { ...cards[0] }, ['sun'], 1]) {
+    assert.equal(wall.createVisitorWallEntry(value, mood => calls.push(mood)), null)
+  }
+  assert.deepEqual(calls, [])
+  assert.equal(wall.createVisitorWallEntry('sun', () => { throw Error('scene lost') }).reaction, 'unavailable')
+  assert.equal(wall.createVisitorWallEntry('sun', () => 'other').reaction, 'unavailable')
 })
 
-test('adding a wall entry passes mood only, retains text, and truthfully records gate results', () => {
+test('local posting works without the scene and never implicitly greets or auto-retries', () => {
+  const { state, choose, calls } = component({ available: false })
+  choose(cards[2], true)(click)
+  assert.equal(state.notes.value.length, 0)
+  state.postClick(state.selected.value)(click)
+  assert.equal(state.notes.value[0].template, cards[2])
+  assert.equal(state.notes.value[0].reaction, null)
+  assert.equal(state.selected.value, undefined)
+  assert.deepEqual(calls, [])
+})
+
+test('explicit greeting forwards just the authored mood once, preserving the note on cooldown and failure', () => {
   for (const result of ['accepted', 'cooldown', 'unavailable']) {
-    const { state, calls } = component({ result })
-    state.text.value = 'literal <b>message</b>'
-    state.mood.value = 'curious'
-    state.add()
-    assert.deepEqual(calls, ['curious'])
+    const { state, calls, choose } = component({ result })
+    const post = choose(cards[2], true)
+    assert.equal(state.greeting.value, visitor.visitorMoods.find(m => m.value === cards[2].mood).label)
+    assert.deepEqual(calls, [])
+    post(click); post(click)
+    assert.deepEqual(calls, [['curious']])
     assert.equal(state.notes.value.length, 1)
-    assert.equal(state.notes.value[0].text, 'literal <b>message</b>')
     assert.equal(state.notes.value[0].reaction, result)
-    assert.match(state.status.value, result === 'accepted' ? /已触发/ : result === 'cooldown' ? /没有触发/ : /未发送/)
+    assert.match(state.status.value, result === 'accepted' ? /已触发/ : result === 'cooldown' ? /没有触发/ : /暂时无法/)
   }
 })
 
-test('cooldown and unavailable preserve local text without retrying or pretending reaction', () => {
-  const unavailable = component({ available: false })
-  unavailable.state.text.value = 'still local'
-  unavailable.state.add()
-  assert.equal(unavailable.calls.length, 0)
-  assert.equal(unavailable.state.notes.value[0].reaction, 'unavailable')
-  assert.equal(unavailable.state.text.value, '')
-  const cooldown = component({ result: 'cooldown' })
-  cooldown.state.text.value = 'keep it'
-  cooldown.state.add()
-  assert.equal(cooldown.state.notes.value[0].reaction, 'cooldown')
-  assert.match(cooldown.state.notes.value[0].text, /keep it/)
+test('selection, posting and removal reject synthetic events, stale previews and hidden pages', () => {
+  const { state, calls, choose, doc } = component()
+  const fake = { ...click, isTrusted: false }
+  state.select(fake, cards[0]); state.select(click, { ...cards[0], text: 'forged' })
+  assert.equal(state.selected.value, undefined)
+  const previous = choose(cards[1], true)
+  const post = choose(cards[1], true)
+  previous(click); post(fake); post({ ...click, type: 'keydown' })
+  doc.hidden = true; post(click); doc.hidden = false
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 0)
+  post(click)
+  state.remove(fake, state.notes.value[0].id)
+  assert.equal(state.notes.value.length, 1)
+  assert.deepEqual(calls, [[cards[1].mood]])
 })
 
-test('input bounds pasted values, preserves IME composition, and Escape is guarded', () => {
-  const { state, events } = component()
-  const long = '𠮷'.repeat(130)
-  state.input(event(long))
-  assert.equal(Array.from(state.text.value).length, 120)
-  state.composing.value = true
-  state.input(event('正在输入'))
-  assert.equal(state.text.value, '正在输入')
-  state.keydown(event('', { key: 'Escape', isComposing: true }))
-  assert.equal(events.length, 0)
-  state.composing.value = false
-  state.keydown(event('', { key: 'Escape' }))
+test('capacity is six even for greetings; remove by ID and reset invalidate the right notes', () => {
+  const { state, choose, calls } = component()
+  for (const card of cards) choose(card)(click)
+  assert.equal(state.full.value, true)
+  assert.deepEqual(Array.from(state.notes.value, note => note.template.id), cards.map(card => card.id).reverse())
+  choose(cards[0], true)(click)
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 6)
+  const old = state.notes.value[1].id
+  state.remove(click, old)
+  assert.equal(state.full.value, false)
+  choose(cards[0])(click); state.remove(click, old)
+  assert.equal(state.notes.value.length, 6)
+  const stale = choose(cards[2], true)
+  state.reset(); stale(click)
+  assert.deepEqual(calls, [])
+  assert.equal(state.notes.value.length, 0)
+  assert.equal(state.selected.value, undefined)
+})
+
+test('Escape stays inside the dialog and closes it without any composition or implicit action', () => {
+  const { state, events, calls, choose } = component()
+  choose(cards[2], true)
+  const escape = { key: 'Escape', stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true } }
+  state.keydown(escape); state.cancel(escape)
+  assert.ok(escape.stopped && escape.prevented)
+  assert.deepEqual(calls, [])
   assert.deepEqual(events, [['close']])
+  assert.doesNotMatch(source, /compositionstart|compositionend|contenteditable|textarea|<input/i)
 })
 
-test('wall caps six entries, removes entries, and clears all private memory', () => {
-  const { state } = component()
-  for (let i = 0; i < 6; i++) { state.text.value = `note ${i}`; state.add() }
-  assert.equal(state.notes.value.length, 6)
-  state.text.value = 'seventh'
-  state.add()
-  assert.equal(state.notes.value.length, 6)
-  state.remove(state.notes.value[0].id)
-  assert.equal(state.notes.value.length, 5)
-  state.text.value = 'draft'
-  state.clear()
-  assert.equal(state.notes.value.length, 0)
-  assert.equal(state.text.value, '')
+test('close, hiding and unmount clear notes and selection, restore scroll and focus, and retire detached actions', () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const { state, app, doc, opener, choose, unmount, listeners, calls, events } = component()
+    assert.equal(app.inert, true)
+    assert.equal(doc.body.style.overflow, 'hidden')
+    choose(cards[0])(click)
+    const stale = choose(cards[2], true)
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    stale(click); state.close()
+    assert.equal(listeners.size, 0)
+    assert.equal(doc.body.style.overflow, 'scroll')
+    assert.equal(app.inert, false)
+    assert.equal(opener.focused, true)
+    assert.equal(state.notes.value.length, 0)
+    assert.equal(state.selected.value, undefined)
+    assert.equal(state.status.value, '')
+    assert.deepEqual(calls, [])
+    assert.deepEqual(events, reason === 'unmount' ? [] : [['close']])
+  }
+  const failed = component({ silentFailure: true })
+  assert.equal(failed.app.inert, false)
+  assert.equal(failed.listeners.size, 0)
+  assert.deepEqual(failed.events, [['close']])
 })
 
-test('native dialog lifecycle restores inert, scroll and focus, while unmount clears state', () => {
-  const focus = Object.assign(new FakeHTMLElement(), { isConnected: true, focus() { this.focused = true } })
-  const { state, mounted, cleanup, app, doc } = component()
-  const calls = []
-  doc.body.style.overflow = 'scroll'
-  doc.activeElement = focus
-  globalThis.document = doc
-  state.panel.value = { showModal() { calls.push('open') }, close() { calls.push('close') } }
-  state.text.value = 'temporary'
-  mounted[0]()
-  assert.equal(calls[0], 'open')
-  assert.equal(app.inert, true)
-  cleanup[0]()
-  assert.deepEqual(calls, ['open', 'close'])
-  assert.equal(doc.body.style.overflow, 'scroll')
-  assert.equal(app.inert, false)
-  assert.equal(focus.focused, true)
-  assert.equal(state.text.value, '')
-  assert.equal(state.notes.value.length, 0)
-})
-
-test('template compiles with escaped interpolation and no persistence or network APIs', () => {
+test('wall compiles with fixed stationery, no text entry, persistence or network APIs', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'visitor-wall-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(descriptor.template.content, /本次访问的本机留言墙/)
   assert.match(descriptor.template.content, /不会上传、发送给站主或共享给其他访客/)
-  assert.match(descriptor.template.content, /\{\{ note\.text \}\}/)
-  assert.doesNotMatch(source, /v-html|localStorage|sessionStorage|fetch\(|sendBeacon|navigator\.sendBeacon/)
+  assert.match(descriptor.template.content, /\{\{ note\.template\.text \}\}/)
+  assert.match(descriptor.template.content, /只贴纸条/)
+  assert.match(descriptor.template.content, /贴上并招呼麦麦/)
+  assert.doesNotMatch(source + readFileSync(new URL('../src/nest/visitor-wall.ts', import.meta.url), 'utf8'), /<input|textarea|contenteditable|v-html|v-model|localStorage|sessionStorage|fetch\(|sendBeacon|setInterval|setTimeout/i)
   assert.match(descriptor.styles[0].content, /max-height: calc\(100dvh - 24px\)/)
 })

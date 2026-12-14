@@ -51,9 +51,8 @@ const MOOD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   affectionate: '亲昵',
 })
 
-// Routine is intentionally not inferred from behavior or mood. The current
-// enhanced scene has no routine getter, so callers should omit it until one is
-// explicitly exposed by the scene.
+// Routine is never inferred from behavior or mood. The owner may supply the
+// real sampled routine from getCatPresentation(); absent values remain unknown.
 const ROUTINE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   sleep: '休息时段',
   wake: '清醒时段',

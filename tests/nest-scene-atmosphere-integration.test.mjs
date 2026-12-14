@@ -87,18 +87,46 @@ function assertTargets(scene, target, transmission = 1, weather = 1) {
   near(scene.decor.moonPatch.material.opacity, Math.min(1, target.patchOpacity * transmission * weather))
 }
 
-test('entry and frame use identical phase targets with no first-frame flash at every phase boundary', async t => {
+test('entry and frame use identical changing baseline/window targets without a first-frame flash', async t => {
   const { scene, setHour, expected } = await fixture(t)
   const keyPosition = scene.key.position.toArray()
-  for (const hour of [6.999, 7, 7.5, 8, 9, 10, 16, 17, 18, 18.5, 19, 23]) {
+  const domesticTargets = []
+  for (const hour of [6.999, 7, 7.5, 8, 9, 10, 12, 16, 17, 18, 18.5, 19, 23]) {
     setHour(hour)
     scene.applyView('inside')
     assertTargets(scene, expected())
+    const target = expected()
+    domesticTargets.push([target.hemiIntensity, target.keyIntensity, target.fillIntensity, target.topIntensity, target.warmIntensity].join(','))
     const before = [scene.key.intensity, ...scene.key.color.toArray()]
     scene.frame(1000 + hour)
     assert.deepEqual([scene.key.intensity, ...scene.key.color.toArray()], before)
     assertTargets(scene, expected())
     assert.deepEqual(scene.key.position.toArray(), keyPosition)
+  }
+  assert.ok(new Set(domesticTargets).size >= 4, 'dawn, day, dusk and night domestic light intensity are distinct')
+  assert.notDeepEqual(sampleRoomAtmosphere(new Date(2026, 11, 12, 8)).keyColor.toArray(), sampleRoomAtmosphere(new Date(2026, 11, 12, 23)).keyColor.toArray())
+})
+
+test('existing lamp toggle still controls its light, emissive shade and glow across time phases', async t => {
+  const { scene, setHour } = await fixture(t)
+  const count = scene.scene.children.length
+  for (const hour of [8, 12, 18, 23]) {
+    setHour(hour)
+    scene.applyView('inside')
+    scene.lightsOn = true
+    scene.frame(1000 + hour)
+    near(scene.decor.lampLight.intensity, 1.8)
+    near(scene.decor.lampShade.material.emissiveIntensity, 0.38)
+    near(scene.decor.lampGlow.material.opacity, 0.55)
+    scene.activate('lamp')
+    scene.frame(1000 + hour)
+    near(scene.decor.lampLight.intensity, 0)
+    near(scene.decor.lampShade.material.emissiveIntensity, 0)
+    near(scene.decor.lampGlow.material.opacity, 0)
+    scene.activate('lamp')
+    scene.frame(1000 + hour)
+    near(scene.decor.lampLight.intensity, 1.8)
+    assert.equal(scene.scene.children.length, count)
   }
 })
 
@@ -134,9 +162,11 @@ test('optional offline weather linkage scales only the window contribution and m
   const roomWarm = scene.decor.roomWarm.intensity
   scene.setRoomTimeMode('night')
   assertTargets(scene, sampleRoomAtmosphere(new Date(2026, 11, 12, 23)), 1, 1)
-  assert.equal(scene.indoorTop.intensity, indoorTop)
-  assert.equal(scene.decor.roomWarm.intensity, roomWarm)
-  assert.deepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], domestic)
+  assert.notEqual(scene.indoorTop.intensity, indoorTop, 'manual night samples a different indoor top-light baseline')
+  assert.notEqual(scene.decor.roomWarm.intensity, roomWarm, 'manual night samples a different warm-light baseline')
+  near(scene.indoorTop.intensity, 1.55)
+  near(scene.decor.roomWarm.intensity, 2.25)
+  assert.notDeepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], domestic)
   scene.setRoomTimeMode('auto')
   assertTargets(scene, expected(), 1, factor)
   scene.setRoomWeatherLink(false)

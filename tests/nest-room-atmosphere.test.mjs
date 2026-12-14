@@ -61,17 +61,32 @@ test('sampler reuses the supplied object and all color instances without sharing
   assert.equal(sampleRoomAtmosphere(at(12)).keyColor.getHex(), independent.keyColor.getHex())
 })
 
-test('curtain formulas retain domestic illumination independently of window contribution', () => {
-  const night = sampleRoomAtmosphere(at(22)), day = sampleRoomAtmosphere(at(12))
-  for (const key of ['hemiIntensity', 'keyIntensity', 'fillIntensity', 'topIntensity', 'warmIntensity']) {
-    assert.ok(day[key] > 0)
-    assert.equal(day[key], night[key], key)
-  }
-  for (const key of ['hemiWindowIntensity', 'keyWindowIntensity', 'fillWindowIntensity']) {
-    assert.ok(day[key] > night[key])
-  }
+test('domestic baseline color/intensity follows the four phases independently of curtain transmission', () => {
+  const dawn = sampleRoomAtmosphere(at(8)), day = sampleRoomAtmosphere(at(12))
+  const dusk = sampleRoomAtmosphere(at(18)), night = sampleRoomAtmosphere(at(22))
+  const domestic = sample => ['hemiIntensity', 'keyIntensity', 'fillIntensity', 'topIntensity', 'warmIntensity'].map(key => sample[key])
+  assert.deepEqual(domestic(dawn), [0.76, 0.39, 0.36, 1.72, 2.12])
+  assert.deepEqual(domestic(day), [0.95, 0.45, 0.42, 2.6, 1.95])
+  assert.deepEqual(domestic(dusk), [0.8, 0.38, 0.36, 2.05, 2.18])
+  assert.deepEqual(domestic(night), [0.68, 0.32, 0.3, 1.55, 2.25])
+  assert.notDeepEqual(day.keyColor.toArray(), night.keyColor.toArray())
+  assert.notDeepEqual(dawn.ambientColor.toArray(), dusk.ambientColor.toArray())
+  for (const sample of [dawn, day, dusk, night]) for (const key of ['hemiIntensity', 'keyIntensity', 'fillIntensity', 'topIntensity', 'warmIntensity']) assert.ok(sample[key] > 0)
+  for (const key of ['hemiWindowIntensity', 'keyWindowIntensity', 'fillWindowIntensity']) assert.ok(day[key] > night[key])
   assert.equal(day.windowStrength, 1)
   assert.equal(night.windowStrength, 0)
+  const sample = sampleRoomAtmosphere(at(8))
+  const domesticBaseline = [sample.hemiIntensity, sample.keyIntensity, sample.fillIntensity, sample.topIntensity, sample.warmIntensity]
+  for (const transmission of [0, 0.25, 0.6, 1]) {
+    const effective = [
+      sample.hemiIntensity + sample.hemiWindowIntensity * transmission,
+      sample.keyIntensity + sample.keyWindowIntensity * transmission,
+      sample.fillIntensity + sample.fillWindowIntensity * transmission,
+      sample.topIntensity, sample.warmIntensity,
+    ]
+    assert.deepEqual(effective.slice(3), domesticBaseline.slice(3), 'curtain transmission never changes domestic top/warm baselines')
+    assert.ok(effective[0] >= domesticBaseline[0] && effective[1] >= domesticBaseline[1] && effective[2] >= domesticBaseline[2])
+  }
 })
 
 test('sampling respects local clock fields including seconds and invalid-date fallback', () => {
