@@ -12,10 +12,50 @@ const code = ts.transpileModule(source, {
 const module = { exports: {} }
 vm.runInNewContext(code, { module, exports: module.exports, TextEncoder, TextDecoder, btoa, atob })
 const {
-  activityViewPath, buildHomeActivityWall, filterHomeActivityWall, homeActivityWallFacets,
-  homeActivityWallDay, readActivityViews, readSharedActivityView,
+  activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
+  filterHomeActivityWall, homeActivityWallFacets, homeActivityWallDay, planActivityViewImport,
+  readActivityViews, readSharedActivityView,
 } = module.exports
 const view = (patch = {}) => ({ kind: 'all', author: 'all', order: 'newest', month: 'all', day: 'all', query: '', ...patch })
+
+test('Block74 home-view files validate profile ownership and import collisions only by explicit choice', () => {
+  const local = [
+    { ...view(), id: 'same-id', name: 'Winter', query: 'local', isDefault: true },
+    { ...view(), id: 'second', name: 'Summer' },
+  ]
+  const incoming = [
+    { ...view({ kind: 'posts' }), id: 'same-id', name: 'Winter', query: 'incoming', isDefault: true, secret: 'excluded' },
+    { ...view({ kind: 'moments' }), id: 'new-id', name: 'Summer' },
+    { ...view({ author: 'lixq' }), id: 'fresh', name: 'Fresh' },
+  ]
+  const encoded = encodeActivityViews('tangwz', incoming)
+  assert.equal(Object.hasOwn(JSON.parse(encoded).views[0], 'secret'), false)
+  assert.equal(JSON.parse(encoded).views[0].isDefault, true)
+  assert.deepEqual(Array.from(decodeActivityViews(encoded, 'tangwz'), row => row.id), incoming.map(row => row.id))
+  assert.throws(() => decodeActivityViews(encoded, 'lixq'))
+  assert.throws(() => decodeActivityViews(JSON.stringify({ ...JSON.parse(encoded), version: 2 }), 'tangwz'))
+  assert.throws(() => decodeActivityViews('x'.repeat(16_001), 'tangwz'))
+  assert.deepEqual(activityViewConflicts(local, incoming[0]).map(row => row.name), ['Winter'])
+
+  const skipped = planActivityViewImport(local, incoming, {})
+  assert.equal(skipped.added, 0)
+  assert.equal(skipped.replaced, 0)
+  assert.deepEqual(JSON.parse(JSON.stringify(skipped.views)), local)
+  const overflowViews = Array.from({ length: 8 }, (_, index) => ({ ...view(), id: `incoming-${index}`, name: `Incoming ${index}` }))
+  const overflow = planActivityViewImport(local, overflowViews, Object.fromEntries(overflowViews.map(row => [row.id, 'copy'])))
+  assert.equal(overflow.error, '合并后超过 8 个视图，请减少另存项；不会自动删除已有视图。')
+  const bounded = planActivityViewImport(local, incoming.slice(0, 1), { 'same-id': 'copy' })
+  assert.equal(bounded.error, '')
+  assert.equal(bounded.views.length, 3)
+  assert.deepEqual(Array.from(bounded.views.slice(0, 2), row => row.name), ['Winter', 'Summer'])
+  assert.equal(bounded.views[2].id, 'same-id-import-1')
+  assert.equal(bounded.views[2].name, 'Winter（导入 1）')
+  assert.equal(bounded.views[0].isDefault, true, 'the local default survives copying')
+  const replaced = planActivityViewImport(local, incoming, { 'same-id': 'replace', 'new-id': 'skip', fresh: 'skip' })
+  assert.equal(replaced.error, '')
+  assert.deepEqual(JSON.parse(JSON.stringify(replaced.views[0])), { ...local[0], kind: 'posts', query: 'incoming' })
+  assert.deepEqual(JSON.parse(JSON.stringify(replaced.views[1])), local[1])
+})
 
 test('Block73 view links round-trip literal reserved sequences through the real Vue Router', () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [

@@ -101,9 +101,181 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
   }
   const read = raw => choose({ size: Buffer.byteLength(raw), text: async () => raw })
   const load = items => read(queue.encodeQueue(items))
+  const editor = () => all(list('阅读顺序'), 'input')[0]
+  const group = () => all(root, 'select')[0]
+  async function browse(value) {
+    assert.ok(all(group(), 'option').some(node => node.props.value === value))
+    group().props.onChange({ target: { value } })
+    await vue.nextTick()
+  }
+  async function typeTags(value) {
+    editor().props.onInput({ target: { value } })
+    await vue.nextTick()
+  }
   return { input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
-    choose, read, load, unmount, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
+    editor, group, browse, typeTags, choose, read, load, unmount, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
 }
+
+test('queue labels round-trip v1, normalize and deduplicate, and reject malformed tag fields atomically', async t => {
+  const h = mount(t, [article('kept')])
+  const raw = tags => JSON.stringify({ format: 'tangwz-reading-queue', version: 1,
+    items: [article('legacy'), { ...article('other'), tags, ignored: 'extra' }] })
+  for (const tags of [null, true, 'news', {}, [1], [''], [' '], ['a,b'], ['a、b'], ['a，b'], ['\u0000'],
+    ['\ud800'], ['a\nb'], ['x'.repeat(21)], ['1', '2', '3', '4', '5', '6']]) {
+    await h.read(raw(tags))
+    assert.match(h.text(), /无法读取清单/)
+    assert.equal(h.list('文件中的文章'), undefined)
+  }
+  assert.deepEqual(h.writes, [])
+  const long = '𠮷'.repeat(20)
+  await h.read(raw([' 随笔 ', '随笔', 'é', 'é', long]))
+  await h.click('确认追加 2 篇')
+  assert.deepEqual(h.exported().items, [article('kept'), article('legacy'), { ...article('other'), tags: ['随笔', 'é', long] }])
+  assert.deepEqual(queue.decodeQueue(raw([])), [article('legacy'), article('other')])
+})
+
+test('personal queue labels support IME, validation, cancellation and clearing independently of public post tags', async t => {
+  const h = mount(t, [], { results: [{ ...article('a'), tags: '公开,标签' }] })
+  await h.click('加入 · a')
+  assert.deepEqual(h.stored(), [article('a')])
+  await h.click('编辑标签：a')
+  await h.typeTags('学习、待查，学习, 资料')
+  const key = h.editor().props.onKeydown
+  key({ key: 'Enter', isComposing: true })
+  key({ key: 'Enter', keyCode: 229 })
+  assert.deepEqual(h.writes, [queue.queueKey])
+  key({ key: 'Enter', preventDefault() {} })
+  await vue.nextTick()
+  const tagged = [{ ...article('a'), tags: ['学习', '待查', '资料'] }]
+  assert.deepEqual(h.stored(), tagged)
+  assert.deepEqual(h.exported().items, tagged)
+  assert.match(h.rows('阅读顺序')[0], /上次约 40%.*#学习 · #待查 · #资料/)
+  await h.click('编辑标签：a')
+  assert.equal(h.editor().props.value, '学习、待查、资料')
+  for (const draft of ['1,2,3,4,5,6', '标签,,重复', '长'.repeat(21)]) {
+    await h.typeTags(draft)
+    await h.click('保存标签')
+    assert.match(h.text(), /最多 5 个非空标签/)
+    assert.equal(h.editor().props.value, draft)
+  }
+  h.editor().props.onKeydown({ key: 'Escape' })
+  await vue.nextTick()
+  assert.equal(h.editor(), undefined)
+  assert.deepEqual(h.stored(), tagged)
+  assert.deepEqual(h.writes, [queue.queueKey, queue.queueKey])
+  await h.click('编辑标签：a')
+  await h.typeTags('')
+  await h.click('保存标签')
+  assert.deepEqual(h.stored(), [article('a')])
+})
+
+test('oversize tag edits leave v1 storage and the draft intact for a shorter retry', async t => {
+  const items = Array.from({ length: 27 }, (_, i) => article(String(i), '\u0001'.repeat(240)))
+  items.push(article('target'), article('padding', 'x'))
+  items.at(-1).title = '\u0001'.repeat(Math.floor((39_965 - queue.encodeQueue(items).length) / 6))
+  const h = mount(t, items)
+  const draft = '一'.repeat(20) + '、' + '二'.repeat(20)
+  await h.click('编辑标签：target')
+  await h.typeTags(draft)
+  await h.click('保存标签')
+  assert.match(h.text(), /清单过大/)
+  assert.deepEqual(h.writes, [])
+  assert.equal(h.editor().props.value, draft)
+  assert.deepEqual(h.stored(), items)
+  await h.typeTags('短')
+  await h.click('保存标签')
+  assert.deepEqual(h.stored().at(-2).tags, ['短'])
+})
+
+test('queue groups follow global positions and never replace the export selection or move hidden articles', async t => {
+  const a = { ...article('a'), tags: ['未标记', '甲'] }
+  const b = article('b')
+  const c = { ...article('c'), tags: ['乙', '甲'] }
+  const h = mount(t, [a, b, c])
+  assert.deepEqual(all(h.group(), 'option').map(text), ['全部（3 篇）', '#未标记（1 篇）', '#甲（2 篇）', '未标记（1 篇）', '#乙（1 篇）'])
+  await h.browse('#甲')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a', 'c'])
+  assert.deepEqual(all(h.list('阅读顺序'), 'li').map(node => node.props.value), [1, 3])
+  assert.equal(h.button('上移：c'), undefined)
+  await h.browse('未标记')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['b'])
+  await h.browse('#未标记')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a'])
+  assert.deepEqual(h.writes, [])
+  await h.toggle('选择导出文章与顺序', true)
+  await h.select('选择导出文章', 1, false)
+  await h.click('导出上移：c')
+  await h.click('编辑标签：a')
+  await h.typeTags('甲')
+  await h.click('保存标签')
+  assert.equal(h.group().props.value, '', 'last member left the active group')
+  const edited = { ...article('a'), tags: ['甲'] }
+  assert.deepEqual(h.stored(), [edited, b, c])
+  assert.deepEqual(h.exported().items, [c, edited])
+  await h.click('置顶：c')
+  await h.browse('#甲')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['c', 'a'])
+  await h.click('移除：a')
+  assert.deepEqual(h.stored(), [c, b])
+  assert.deepEqual(h.exported().items, [c])
+})
+
+test('queue imports carry new tags while duplicate priority merges preserve local titles and tags', async t => {
+  const local = { ...article('b', '本机'), tags: ['本机组'] }
+  const incoming = [{ ...article('b', '文件'), tags: ['文件组'] }, { ...article('c'), tags: ['本机组', '新组'] }]
+  const h = mount(t, [article('a'), local])
+  await h.load(incoming)
+  assert.match(h.rows('文件中的文章')[0], /文件组/)
+  assert.match(h.rows('合并后的阅读顺序')[1], /本机组/)
+  await h.click('所选优先')
+  await h.click('全选可导入文章')
+  assert.match(h.rows('合并后的阅读顺序')[0], /本机组/)
+  assert.deepEqual(h.writes, [])
+  await h.click('确认优先合并 2 篇')
+  assert.deepEqual(h.stored(), [local, incoming[1], article('a')])
+  await h.browse('#本机组')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['b', 'c'])
+  assert.deepEqual(h.writes, [queue.queueKey])
+})
+
+test('editing tags invalidates pending merges, refuses stale saves, and uses session fallback on write errors', async t => {
+  const h = mount(t, [article('a')])
+  await h.load([article('other')])
+  const confirm = h.button('确认追加 1 篇').props.onClick
+  await h.click('编辑标签：a')
+  await h.typeTags('本机')
+  await h.click('保存标签')
+  confirm()
+  assert.equal(h.list('文件中的文章'), undefined)
+  await h.click('编辑标签：a')
+  await h.typeTags('冲突')
+  const external = { ...article('a'), tags: ['外部'] }
+  h.values.set(queue.queueKey, queue.encodeQueue([external]))
+  await h.click('保存标签')
+  assert.match(h.text(), /其他页面已更改清单/)
+  assert.deepEqual(h.exported().items, [external])
+  await h.click('编辑标签：a')
+  const stale = h.button('保存标签').props.onClick
+  h.listeners.get('storage')({ key: queue.queueKey })
+  await vue.nextTick()
+  assert.match(h.text(), /已取消标签编辑/)
+  await h.click('编辑标签：a')
+  await h.typeTags('新草稿')
+  stale()
+  const afterLeaving = h.button('保存标签').props.onClick
+  h.unmount()
+  afterLeaving()
+  assert.deepEqual(h.writes, [queue.queueKey])
+  assert.deepEqual(h.stored(), [external])
+
+  const denied = mount(t, [article('b')], { denied: 'write' })
+  await denied.click('编辑标签：b')
+  await denied.typeTags('临时')
+  await denied.click('保存标签')
+  assert.match(denied.text(), /仅本次会话清单已更新/)
+  assert.deepEqual(denied.stored(), [article('b')])
+  assert.deepEqual(denied.exported().items, [{ ...article('b'), tags: ['临时'] }])
+})
 
 test('queue transfer downloads a separately ordered subset and restores exact named article routes on another device', async t => {
   const posts = ['next?draft=1', 'older#part', 'keep-local', '目录/chapter%20'].map((slug, i) => ({

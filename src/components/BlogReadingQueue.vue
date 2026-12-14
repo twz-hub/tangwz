@@ -4,7 +4,7 @@ import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
   decodeQueue, encodeQueue, planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
-  type QueueItem, type QueueMergePolicy,
+  queueTagLength, queueTagLimit, queueTags, type QueueItem, type QueueMergePolicy,
 } from '@/lib/blog-reading-queue'
 
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
@@ -22,10 +22,55 @@ watch([() => props.results, savedOnly], () => { limit.value = 8 })
 const progressRevision = ref(0)
 const progress = computed(() => {
   progressRevision.value
-  return queue.value.map(row => ({ ...row, ...readReadingMemory(row.slug) }))
+  return queue.value.map((row, index) => ({ ...row, position: index + 1, ...readReadingMemory(row.slug) }))
 })
 function refreshProgress(): void { progressRevision.value++ }
 const target = (slug: string) => ({ name: 'blog-post', params: { slug } })
+
+// Prefix user labels so even a tag named 未标记 has a group of its own.
+const group = ref('')
+const groups = computed(() => {
+  const result = new Map<string, typeof progress.value>()
+  for (const item of progress.value) {
+    for (const label of item.tags?.map(tag => `#${tag}`) ?? ['未标记']) {
+      const rows = result.get(label) ?? []
+      rows.push(item)
+      result.set(label, rows)
+    }
+  }
+  return result
+})
+const visible = computed(() => groups.value.get(group.value) ?? progress.value)
+watch(groups, () => { if (!groups.value.has(group.value)) group.value = '' })
+
+const tagDraft = ref<{ slug: string; text: string; error: string }>()
+function editTags(item: QueueItem): void {
+  tagDraft.value = { slug: item.slug, text: item.tags?.join('、') ?? '', error: '' }
+}
+function updateTags(event: Event): void {
+  if (!tagDraft.value) return
+  tagDraft.value.text = (event.target as HTMLInputElement).value
+  tagDraft.value.error = ''
+}
+function tagKey(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') tagDraft.value = undefined
+  if (event.key === 'Enter') { event.preventDefault(); saveTags.value() }
+}
+const saveTags = computed(() => {
+  const draft = tagDraft.value
+  return () => {
+    if (!draft || draft !== tagDraft.value || !queued.value.has(draft.slug)) return
+    let tags: string[]
+    try {
+      tags = queueTags(draft.text.trim() ? draft.text.split(/[,，、]/u) : [])
+    } catch {
+      draft.error = `请填写最多 ${queueTagLimit} 个非空标签，每个不超过 ${queueTagLength} 个字，不能含控制字符。`
+      return
+    }
+    commit(queue.value.map(row => row.slug === draft.slug ? { ...row, tags } : row))
+  }
+})
 
 // Export a separate draft. A custom selection never picks up newly added articles implicitly.
 const editingExport = ref(false)
@@ -73,20 +118,25 @@ function commit(next: QueueItem[]): void {
   cancelImport()
   try {
     const result = queueStore.write(next)
+    tagDraft.value = undefined
     temporary.value = result.sessionOnly
     queue.value = result.items
     status.value = result.conflict ? '其他页面已更改清单，已重新读取，请核对后重试。'
       : `${result.sessionOnly ? '仅本次会话' : '本机'}清单已更新，共 ${result.items.length} 篇。`
-  } catch { status.value = '清单条目不符合要求，未保存。' }
+  } catch {
+    if (tagDraft.value) tagDraft.value.error = '清单过大或条目不符合要求，未保存。请精简标签后重试。'
+    else status.value = '清单条目不符合要求，未保存。'
+  }
 }
-function append(rows: QueueItem[]): void {
+function append(rows: PostSummary[]): void {
   const seen = new Set(queued.value.keys())
   const next = queue.value.slice()
   for (const row of rows) {
     if (seen.has(row.slug)) continue
     if (next.length === queueLimit) { status.value = '清单最多 30 篇，请先移除部分条目。'; return }
     seen.add(row.slug)
-    next.push(queueItem(row))
+    // Article summaries have public tags of their own. Queue labels are personal.
+    next.push(queueItem({ slug: row.slug, title: row.title }))
   }
   if (next.length !== queue.value.length) commit(next)
 }
@@ -208,7 +258,9 @@ function storageChanged(event: StorageEvent): void {
   }
   if (event.key === null || event.key === reminderKey) readCheckpoint()
   if (event.key === null || event.key === queueKey) {
-    status.value = readingFile.value || pending.value.length ? '清单有变化，已取消导入，请重新选择文件。' : ''
+    status.value = readingFile.value || pending.value.length ? '清单有变化，已取消导入，请重新选择文件。'
+      : tagDraft.value ? '清单有变化，已取消标签编辑，请核对后重试。' : ''
+    tagDraft.value = undefined
     cancelImport()
     const result = queueStore.read()
     queue.value = result.items
@@ -224,6 +276,7 @@ onMounted(() => {
   window.addEventListener('focus', checkExpiry)
 })
 onBeforeUnmount(() => {
+  tagDraft.value = undefined
   cancelImport()
   discardIndex()
   window.removeEventListener('storage', storageChanged)
@@ -238,16 +291,39 @@ onBeforeUnmount(() => {
       <p>点标题打开文章，有记录时可在文章页选择「继续上次阅读」。移除只影响清单，保留收藏、阅读进度与离线副本。</p>
       <p v-if="temporary" role="status">存储受限或数据异常，清单修改仅在本次页面会话中保留。</p>
       <p v-if="progress.some(item => item.sessionOnly)">阅读位置仅保留在当前会话。</p>
+      <label v-if="queue.length">按清单标签浏览
+        <select :value="group" @change="group = ($event.target as HTMLSelectElement).value">
+          <option value="">全部（{{ queue.length }} 篇）</option>
+          <option v-for="[label, rows] in groups" :key="label" :value="label">{{ label }}（{{ rows.length }} 篇）</option>
+        </select>
+      </label>
+      <p v-if="group" role="status">{{ group }} · {{ visible.length }} 篇，序号为清单原位。切回「全部」可调整顺序。导出范围单独选择。</p>
       <ol aria-label="阅读顺序">
-        <li v-for="(item, i) in progress" :key="item.slug">
+        <li v-for="(item, i) in visible" :key="item.slug" :value="item.position">
           <RouterLink :to="target(item.slug)">{{ item.title }}</RouterLink>
           <span>{{ item.record ? `上次约 ${Math.round(item.record.ratio * 100)}%` : '暂无位置' }}</span>
+          <p>{{ item.tags?.map(tag => `#${tag}`).join(' · ') ?? '未标记' }}</p>
           <div class="actions">
-            <button type="button" :disabled="i === 0" :aria-label="`置顶：${item.title}`" @click="move(i, 0)">置顶</button>
-            <button type="button" :disabled="i === 0" :aria-label="`上移：${item.title}`" @click="move(i, i - 1)">上移</button>
-            <button type="button" :disabled="i === queue.length - 1" :aria-label="`下移：${item.title}`" @click="move(i, i + 1)">下移</button>
+            <template v-if="!group">
+              <button type="button" :disabled="i === 0" :aria-label="`置顶：${item.title}`" @click="move(i, 0)">置顶</button>
+              <button type="button" :disabled="i === 0" :aria-label="`上移：${item.title}`" @click="move(i, i - 1)">上移</button>
+              <button type="button" :disabled="i === queue.length - 1" :aria-label="`下移：${item.title}`" @click="move(i, i + 1)">下移</button>
+            </template>
+            <button type="button" :aria-label="`编辑标签：${item.title}`" :aria-expanded="tagDraft?.slug === item.slug"
+              @click="tagDraft?.slug === item.slug ? tagDraft = undefined : editTags(item)">编辑标签</button>
             <button type="button" :aria-label="`移除：${item.title}`" @click="commit(queue.filter(row => row.slug !== item.slug))">移除</button>
           </div>
+          <template v-if="tagDraft && tagDraft.slug === item.slug">
+            <label>清单标签（用逗号或顿号分隔，最多 {{ queueTagLimit }} 个，每个 {{ queueTagLength }} 字以内，留空清除）
+              <input type="text" autocomplete="off" maxlength="240" :value="tagDraft.text" :aria-invalid="!!tagDraft.error"
+                @input="updateTags" @keydown="tagKey" />
+            </label>
+            <p role="alert">{{ tagDraft.error }}</p>
+            <div class="actions">
+              <button type="button" v-bind="{ onClick: saveTags }">保存标签</button>
+              <button type="button" @click="tagDraft = undefined">取消编辑</button>
+            </div>
+          </template>
         </li>
       </ol>
       <p role="status">{{ status }}</p>
@@ -264,7 +340,7 @@ onBeforeUnmount(() => {
       </details>
       <details class="transfer" @toggle="!($event.currentTarget as HTMLDetailsElement).open && cancelImport()">
         <summary>迁移清单</summary>
-        <p>JSON 明文只含标题、文章标识和顺序。请自行传到另一台设备后导入。文件不上传，进度、收藏与正文不随清单迁移。</p>
+        <p>JSON 明文含标题、文章标识、顺序和清单标签，请核对标签后再传到另一台设备。文件不上传，进度、收藏与正文不随清单迁移。</p>
         <details v-if="queue.length" @toggle="editingExport = ($event.currentTarget as HTMLDetailsElement).open">
           <summary>选择导出文章与顺序（{{ outgoing.length }} / {{ queue.length }} 篇）</summary>
           <template v-if="editingExport">
@@ -278,7 +354,7 @@ onBeforeUnmount(() => {
                 <label class="choice">
                   <input type="checkbox" :checked="exportSlugs.includes(item.slug)" :aria-label="`导出：${item.title}（${item.slug}）`"
                     @change="selectExport(item.slug, ($event.target as HTMLInputElement).checked)" />
-                  {{ item.title }}（{{ item.slug }}）
+                  {{ item.title }}（{{ item.slug }}）{{ item.tags?.join('、') }}
                 </label>
               </li>
             </ul>
@@ -296,7 +372,7 @@ onBeforeUnmount(() => {
         </details>
         <a v-if="outgoing.length" :href="download" download="tangwz-reading-queue.json">导出清单 JSON（{{ outgoing.length }} 篇）</a>
         <p v-else>{{ queue.length ? '请至少选择一篇导出。' : '本机清单为空，可从文件导入。' }}</p>
-        <p>只导入可信文件。确认合并前不会修改清单。已有文章按标识去重，保留本机标题。</p>
+        <p>只导入可信文件。确认合并前不会修改清单。已有文章按标识去重，保留本机标题和清单标签。旧文件中的新文章默认为未标记。</p>
         <div class="actions">
           <label>导入清单 JSON<input type="file" accept=".json,application/json" @change="readFile" @cancel="cancelImport" /></label>
           <button v-if="readingFile || pending.length" type="button" @click="cancelImport">取消导入</button>
@@ -318,7 +394,7 @@ onBeforeUnmount(() => {
               <label class="choice">
                 <input type="checkbox" :checked="item.checked" :disabled="!item.selectable"
                   @change="selectIncoming(item.slug, ($event.target as HTMLInputElement).checked)" />
-                {{ item.duplicate ? '本机已有' : '新文章' }} · {{ item.title }}（{{ item.slug }}）
+                {{ item.duplicate ? '本机已有' : '新文章' }} · {{ item.title }}（{{ item.slug }}）{{ item.tags?.join('、') }}
               </label>
             </li>
           </ol>
@@ -330,7 +406,7 @@ onBeforeUnmount(() => {
           </p>
           <details v-if="preview.canApply">
             <summary>预览合并顺序（{{ preview.items.length }} 篇）</summary>
-            <ol aria-label="合并后的阅读顺序"><li v-for="item in preview.items" :key="item.slug">{{ item.title }}（{{ item.slug }}）</li></ol>
+            <ol aria-label="合并后的阅读顺序"><li v-for="item in preview.items" :key="item.slug">{{ item.title }}（{{ item.slug }}）{{ item.tags?.join('、') }}</li></ol>
           </details>
           <button type="button" :disabled="!preview.canApply" v-bind="{ onClick: confirmImport }">
             {{ policy === 'append' ? '确认追加' : '确认优先合并' }} {{ preview.selectedCount }} 篇
@@ -387,8 +463,9 @@ li span { margin-inline-start: 10px; }
 .transfer input[type=checkbox] { flex: none; width: 18px; min-height: 18px; padding: 0; }
 .transfer input[type=file] { display: block; box-sizing: border-box; }
 .transfer > a { display: inline-flex; align-items: center; min-height: 44px; }
-button, input, label, a { max-width: 100%; min-width: 0; font: inherit; color: inherit; }
-button, input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 10px; background: #182339; }
+button, input, select, label, a { max-width: 100%; min-width: 0; font: inherit; color: inherit; }
+button, input, select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 10px; background: #182339; }
+select, input[type=text] { display: block; width: 100%; box-sizing: border-box; margin-block: 6px; }
 button, summary { cursor: pointer; overflow-wrap: anywhere; }
 button:disabled { cursor: default; opacity: .65; }
 button[aria-pressed=true], button:hover:enabled { background: #354369; }

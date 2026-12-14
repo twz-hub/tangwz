@@ -46,11 +46,11 @@ test('library is loaded only after explicit user activation and storage is not t
   assert.doesNotMatch(html, /<iframe/)
 })
 
-function mountLibrary(initial = undefined, allowDownload = false) {
+function mountLibrary(initial = undefined, allowDownload = false, options = {}) {
   const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
-  const values = new Map(initial === undefined ? [] : [[offline.BLOG_OFFLINE_STORAGE_KEY, initial]])
-  const calls = [], storageCalls = [], listeners = new Map()
-  let failWrite = false, clock = now, stopped = false
+  const values = options.values ?? new Map(initial === undefined ? [] : [[offline.BLOG_OFFLINE_STORAGE_KEY, initial]])
+  const calls = [], storageCalls = [], listeners = new Map(), timers = new Map()
+  let failWrite = false, clock = options.clock ?? now, stopped = false, timerId = 0
   const storage = {
     getItem(key) { storageCalls.push('getItem'); return values.get(key) ?? null },
     setItem(key, value) { storageCalls.push('setItem'); if (failWrite) throw new Error('private failure'); values.set(key, value) },
@@ -61,7 +61,9 @@ function mountLibrary(initial = undefined, allowDownload = false) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
   const downloads = [], revoked = [], blobs = []
-  const document = { activeElement: null, body: { appendChild() {} }, createElement(type) {
+  const document = { activeElement: null, hidden: options.hidden ?? false,
+    addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type),
+    body: { appendChild() {} }, createElement(type) {
     if (!allowDownload) throw new Error('cleanup must not download')
     assert.equal(type, 'a')
     return { click() { downloads.push({ href: this.href, name: this.download, blob: blobs.at(-1) }) }, remove() {} }
@@ -74,7 +76,11 @@ function mountLibrary(initial = undefined, allowDownload = false) {
     URL: allowDownload ? { createObjectURL(blob) { blobs.push(blob); return `blob:${blobs.length}` }, revokeObjectURL(url) { revoked.push(url) } }
       : { revokeObjectURL() { throw new Error('no download URL should exist') } },
     document, Blob, crypto, Date: class extends Date { static now() { return clock } },
-    setTimeout() { if (!allowDownload) throw new Error('cleanup must not schedule work'); return 1 }, clearTimeout() {},
+    setTimeout(fn, ms) {
+      if (!allowDownload && !options.timers) throw new Error('cleanup must not schedule work')
+      timers.set(++timerId, { fn, ms })
+      return timerId
+    }, clearTimeout(id) { timers.delete(id) },
   })
   const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0,
     focus() { this.focused++; document.activeElement = this },
@@ -101,6 +107,20 @@ function mountLibrary(initial = undefined, allowDownload = false) {
   const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
   const button = label => all(root).find(node => node.type === 'button' && text(node) === label)
   return { origin, now, storage, calls, storageCalls, listeners, downloads, revoked, text: () => text(root), button,
+    values, timers,
+    async tick(time) {
+      clock = time
+      assert.equal(timers.size, 1)
+      const [{ fn, ms }] = timers.values()
+      assert.equal(ms, 60_000)
+      fn()
+      await vue.nextTick()
+    },
+    async visibility(hidden) {
+      document.hidden = hidden
+      listeners.get('visibilitychange')()
+      await vue.nextTick()
+    },
     async loadFile(data, options = {}) {
       const raw = typeof data === 'string' ? data : JSON.stringify(data)
       const target = { value: 'chosen', files: [{ name: 'snapshots.json', size: Buffer.byteLength(raw), text: async () => raw, ...options }] }
@@ -1318,6 +1338,360 @@ test('Block73 selected export accounts for missing copies and clears stale selec
     assert.equal(h.downloads.length, 0)
     assert.deepEqual(h.storageCalls, ['getItem'])
   } finally { h.stop() }
+})
+
+const scheduleKey = offline.BLOG_OFFLINE_CLEANUP_KEY
+
+test('Block74 schedules are opt-in, bounded, origin-scoped and reject stale policy updates', () => {
+  const values = new Map()
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
+  const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
+  assert.equal(offline.readBlogOfflineCleanup(storage, origin, now), null)
+  assert.equal(values.size, 0)
+  const first = offline.scheduleBlogOfflineCleanup(storage, origin, null, { minExpiredDays: 3, intervalDays: 1 }, now)
+  assert.equal(first.dueAt, now + day)
+  assert.equal(first.last, null)
+  assert.equal(offline.scheduleBlogOfflineCleanup(storage, origin, null, { minExpiredDays: 7, intervalDays: 7 }, now), null,
+    'stale enable cannot overwrite the schedule created after its read')
+  assert.deepEqual(offline.readBlogOfflineCleanup(storage, origin, now), first)
+  const second = offline.scheduleBlogOfflineCleanup(storage, origin, first, { minExpiredDays: 0, intervalDays: 1 }, now + 5)
+  assert.equal(offline.scheduleBlogOfflineCleanup(storage, origin, first, { minExpiredDays: 7, intervalDays: 7 }, now + 10), null,
+    'a second tab changing the policy invalidates this editor snapshot')
+  assert.equal(offline.disableBlogOfflineCleanup(storage, origin, first, now + 10), false)
+  assert.deepEqual(offline.readBlogOfflineCleanup(storage, origin, now + 10), second)
+  assert.throws(() => offline.readBlogOfflineCleanup(storage, 'https://other.example', now), { code: 'corrupt' })
+  storage.setItem(scheduleKey, '{')
+  assert.throws(() => offline.readBlogOfflineCleanup(storage, origin, now), { code: 'corrupt' })
+})
+
+test('Block74 disable rereads the exact plan before removing a key changed during validation', () => {
+  const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
+  const values = new Map()
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
+  const first = offline.scheduleBlogOfflineCleanup(storage, origin, null, { minExpiredDays: 3, intervalDays: 1 }, now)
+  const competing = new Map([[scheduleKey, JSON.stringify(first)]])
+  const newer = offline.scheduleBlogOfflineCleanup({
+    getItem: key => competing.get(key) ?? null, setItem: (key, value) => competing.set(key, value), removeItem: key => competing.delete(key),
+  }, origin, first, { minExpiredDays: 7, intervalDays: 7 }, now + 5)
+  const newerRaw = competing.get(scheduleKey)
+  values.set(scheduleKey, JSON.stringify(first))
+  let reads = 0
+  const racing = { getItem(key) {
+    if (++reads === 3) values.set(key, newerRaw)
+    return values.get(key) ?? null
+  }, removeItem: key => values.delete(key), setItem: storage.setItem }
+  assert.equal(offline.disableBlogOfflineCleanup(racing, origin, first, now + 10), false)
+  assert.deepEqual(offline.readBlogOfflineCleanup(storage, origin, now + 10), newer)
+})
+
+test('Block74 scheduled cleanup reports article-write failure and does not claim an unsaved report', () => {
+  const values = new Map(), origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
+  const storage = { getItem: key => values.get(key) ?? null, setItem(key, value) {
+    if (key === keyOfArticle && failArticle) throw new Error('quota')
+    if (key === scheduleKey && failReport && JSON.parse(values.get(key) ?? 'null')?.last?.outcome === 'unknown') throw new Error('report unavailable')
+    values.set(key, value)
+  }, removeItem: key => values.delete(key) }
+  const keyOfArticle = offline.BLOG_OFFLINE_STORAGE_KEY
+  let failArticle = false, failReport = false
+  const expired = [snapshotAt({ now }, 'expired', now)]
+  values.set(keyOfArticle, JSON.stringify({ version: 1, origin, entries: expired }))
+  let schedule = offline.scheduleBlogOfflineCleanup(storage, origin, null, { minExpiredDays: 0, intervalDays: 1 }, now)
+  failArticle = true
+  let result = offline.runDueBlogOfflineCleanup(storage, origin, schedule.dueAt)
+  assert.equal(result.schedule.last.outcome, 'failed')
+  assert.equal(result.schedule.last.removedCount, 0)
+  assert.equal(offline.readBlogOfflineCleanup(storage, origin, schedule.dueAt).last.outcome, 'failed')
+  assert.equal(JSON.parse(values.get(keyOfArticle)).entries.length, 1)
+
+  failArticle = false
+  schedule = offline.scheduleBlogOfflineCleanup(storage, origin, result.schedule,
+    { minExpiredDays: 0, intervalDays: 1 }, result.schedule.dueAt)
+  failReport = true
+  result = offline.runDueBlogOfflineCleanup(storage, origin, schedule.dueAt)
+  assert.equal(result.reportSaved, false)
+  assert.equal(result.schedule.last.outcome, 'ok', 'this panel knows the actual deletion result')
+  assert.equal(JSON.parse(values.get(keyOfArticle)).entries.length, 0)
+  assert.equal(offline.readBlogOfflineCleanup(storage, origin, schedule.dueAt).last.outcome, 'unknown',
+    'a reopened panel must not infer success from an incomplete report write')
+})
+
+const scheduledPanel = options => mountLibrary(undefined, false, { timers: true, ...options })
+const scheduled = h => JSON.parse(h.values.get(scheduleKey))
+const disable = '关闭自动清理并清除计划和报告'
+
+test('Block74 automatic cleanup requires explicit opt-in, waits a full cycle and respects exact whole-library thresholds', async () => {
+  for (const days of [0, 3, 7]) {
+    const h = scheduledPanel()
+    try {
+      const due = h.now + day, cutoff = due - days * day
+      const kept = [snapshotAt(h, 'young', cutoff + 1), snapshotAt(h, 'live', due + day)]
+      const raw = putSnapshots(h, [snapshotAt(h, 'boundary', cutoff), ...kept])
+      await h.click('刷新本机列表')
+      await h.click('有效副本')
+      await h.click(days ? `自动清理 · 过期满 ${days} 天` : '自动清理 · 已过期（不限天数）')
+      assert.match(h.text(), /自动清理已关闭/)
+      assert.equal(h.timers.size, 0)
+      assert.equal(h.values.has(scheduleKey), false)
+      assert.equal(h.button('已过期（不限天数）').props['aria-pressed'], true, 'manual settings stay independent')
+      await h.click('开启自动清理')
+      assert.equal(scheduled(h).enabled, true)
+      assert.equal(scheduled(h).dueAt, due)
+      assert.equal(scheduled(h).minExpiredDays, days)
+      assert.equal(scheduled(h).last, null)
+      h.storageCalls.length = 0
+      await h.tick(due - 1)
+      assert.deepEqual(h.storageCalls, ['getItem'], 'only poll the small policy key before it is due')
+      assert.equal(h.values.get(key), raw)
+      await h.tick(due)
+      assert.deepEqual(JSON.parse(h.values.get(key)).entries, kept)
+      assert.deepEqual(scheduled(h).last, { at: due, minExpiredDays: days, outcome: 'ok', removedCount: 1, retainedCount: 0 })
+      assert.equal(scheduled(h).dueAt, due + day)
+      assert.doesNotMatch(h.values.get(scheduleKey), /boundary|young|live|正文/)
+      assert.match(h.text(), /清理 1 篇，跳过 0 篇/)
+      assert.match(h.text(), /已存 2 \/ 10 篇/)
+      assert.equal(h.timers.size, 1)
+      assert.equal(h.downloads.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('Block74 hidden and detached panels stop polling, resuming and reopening catch up once and preserve the last report', async () => {
+  const h = scheduledPanel()
+  try {
+    const raw = putSnapshots(h, [snapshotAt(h, 'expired', h.now)])
+    await h.click('开启自动清理')
+    const [{ fn }] = h.timers.values()
+    await h.visibility(true)
+    assert.equal(h.timers.size, 0)
+    h.clock = h.now + 14 * day
+    h.storageCalls.length = 0
+    fn()
+    assert.deepEqual(h.storageCalls, [])
+    assert.equal(h.values.get(key), raw)
+    await h.visibility(false)
+    assert.equal(scheduled(h).dueAt, h.now + 15 * day)
+    assert.equal(scheduled(h).last.removedCount, 1)
+    const [{ fn: detached }] = h.timers.values()
+    const staleSave = h.button('保存计划更改').props.onClick
+    h.stop()
+    h.storageCalls.length = 0
+    detached(); staleSave()
+    assert.deepEqual(h.storageCalls, [])
+    assert.equal(h.timers.size, 0)
+    assert.equal(h.listeners.size, 0)
+    const next = scheduledPanel({ values: h.values, clock: h.now + 14 * day })
+    try {
+      await vue.nextTick()
+      assert.match(next.text(), /清理 1 篇，跳过 0 篇/)
+      assert.ok(next.storageCalls.every(call => call === 'getItem'))
+    } finally { next.stop() }
+    const empty = h.values.get(key)
+    const late = scheduledPanel({ values: h.values, clock: h.now + 40 * day })
+    try {
+      await vue.nextTick()
+      assert.match(late.text(), /清理 0 篇，跳过 0 篇/)
+      assert.equal(scheduled(late).dueAt, h.now + 41 * day)
+      assert.equal(h.values.get(key), empty, 'empty library is untouched')
+      assert.equal(late.storageCalls.filter(call => call === 'setItem').length, 2, 'one claim and one report')
+    } finally { late.stop() }
+  } finally { h.stop() }
+})
+
+test('Block74 changes take effect only when saved and disabling cancels queued work without deleting articles', async () => {
+  const h = scheduledPanel()
+  try {
+    const raw = putSnapshots(h, [snapshotAt(h, 'expired', h.now - 7 * day)])
+    await h.click('开启自动清理')
+    const before = h.values.get(scheduleKey)
+    await h.click('每 7 天')
+    await h.click('自动清理 · 过期满 3 天')
+    await h.tick(h.now + day)
+    assert.equal(h.values.get(key), raw)
+    assert.equal(h.values.get(scheduleKey), before)
+    assert.match(h.text(), /暂缓执行/)
+    await h.click('保存计划更改')
+    assert.equal(scheduled(h).intervalDays, 7)
+    assert.equal(scheduled(h).minExpiredDays, 3)
+    assert.equal(scheduled(h).dueAt, h.now + 8 * day)
+    const [{ fn }] = h.timers.values()
+    await h.click(disable)
+    assert.equal(h.timers.size, 0)
+    assert.equal(h.values.has(scheduleKey), false)
+    h.clock = h.now + 9 * day
+    h.storageCalls.length = 0
+    fn()
+    assert.deepEqual(h.storageCalls, [])
+    assert.equal(h.values.get(key), raw)
+    assert.match(h.text(), /自动清理已关闭/)
+  } finally { h.stop() }
+})
+
+test('Block74 pending previews, active reading, selection and pending file reads postpone the due run without losing the action', async () => {
+  for (const action of ['清理过期副本', '清空本机阅读库', '阅读副本', '选择当前显示副本', '比较当前内容与保存容量', 'file']) {
+    const h = scheduledPanel()
+    try {
+      const raw = putSnapshots(h, [snapshotAt(h, 'old', h.now - 7 * day), snapshotAt(h, 'live', h.now + 10 * day)])
+      await h.click('刷新本机列表')
+      await h.click('开启自动清理')
+      const { promise, resolve } = Promise.withResolvers()
+      let read
+      if (action === 'file') read = h.loadFile(transfer(h, 'new'), { text: () => promise })
+      else await h.click(action)
+      await vue.nextTick()
+      await h.tick(h.now + day)
+      assert.equal(h.values.get(key), raw, action)
+      assert.equal(scheduled(h).last, null, action)
+      assert.match(h.text(), /暂缓执行/)
+      if (action === 'file') {
+        resolve(JSON.stringify(transfer(h, 'new')))
+        await read
+        await h.click('预览新增合并（1）')
+        await h.tick(h.now + day)
+        assert.ok(h.button('确认导入新增副本'))
+        assert.equal(h.values.get(key), raw)
+        await h.click('取消当前导入')
+      } else if (action === '清理过期副本') await h.click('取消过期清理')
+      else if (action === '清空本机阅读库') await h.click('取消清空')
+      else if (action === '阅读副本') await h.click('关闭副本阅读')
+      else if (action === '选择当前显示副本') await h.click('清除全部清理选择')
+      else await h.click('刷新本机列表')
+      await h.tick(h.now + day + 60_000)
+      assert.equal(scheduled(h).last.removedCount, 1, action)
+    } finally { h.stop() }
+  }
+})
+
+test('Block74 an unsaved cleanup report survives polling without blocking an edit, disabling or the next cycle', async () => {
+  for (const action of ['edit', 'disable', 'next']) {
+    const h = scheduledPanel()
+    try {
+      putSnapshots(h, [snapshotAt(h, 'old', h.now - 7 * day)])
+      await h.click('开启自动清理')
+      const write = h.storage.setItem
+      h.storage.setItem = (key, value) => {
+        if (key === scheduleKey && JSON.parse(value).last?.outcome === 'ok') throw new Error('report quota')
+        write(key, value)
+      }
+      await h.tick(h.now + day)
+      h.storage.setItem = write
+      await h.tick(h.now + day + 60_000)
+      await h.click('刷新本机列表')
+      assert.match(h.text(), /报告未能保存，仅本面板可见/)
+      assert.match(h.text(), /清理 1 篇，跳过 0 篇/)
+      assert.equal(scheduled(h).last.outcome, 'unknown')
+      const reopened = scheduledPanel({ values: h.values, clock: h.now + day + 60_000 })
+      try {
+        await vue.nextTick()
+        assert.match(reopened.text(), /清理数量未知/)
+        assert.doesNotMatch(reopened.text(), /清理 1 篇/)
+      } finally { reopened.stop() }
+      if (action === 'edit') {
+        await h.click('每 7 天')
+        await h.click('保存计划更改')
+        assert.equal(scheduled(h).intervalDays, 7)
+        assert.doesNotMatch(h.text(), /其他页面已更改计划/)
+      } else if (action === 'disable') {
+        await h.click(disable)
+        assert.equal(h.values.has(scheduleKey), false)
+        assert.equal(h.timers.size, 0)
+        assert.doesNotMatch(h.text(), /上次执行|报告未能保存/)
+      } else {
+        await h.tick(h.now + 2 * day)
+        assert.match(h.text(), /清理 0 篇，跳过 0 篇/)
+        assert.doesNotMatch(h.text(), /报告未能保存/)
+      }
+    } finally { h.stop() }
+  }
+})
+
+test('Block74 stale disable and save keep the other tab’s policy and a reload discards a local draft', async () => {
+  for (const action of [disable, '保存计划更改']) {
+    const h = scheduledPanel()
+    try {
+      await h.click('开启自动清理')
+      const first = scheduled(h)
+      await h.click('每 7 天')
+      await h.click('重新读取计划')
+      assert.equal(h.button('每 1 天').props['aria-pressed'], true)
+      assert.equal(h.button('保存计划更改').props.disabled, true)
+      await h.click('每 7 天')
+      const other = offline.scheduleBlogOfflineCleanup(h.storage, h.origin, first, { intervalDays: 1, minExpiredDays: 3 }, h.now + 5)
+      await h.click(action)
+      assert.deepEqual(scheduled(h), other)
+      assert.match(h.text(), /其他页面已更改计划/)
+      assert.equal(h.button('自动清理 · 过期满 3 天').props['aria-pressed'], true)
+      h.values.delete(scheduleKey)
+      await h.listeners.get('storage')({ storageArea: h.storage, key: scheduleKey })
+      await vue.nextTick()
+      assert.match(h.text(), /自动清理已关闭/)
+      assert.equal(h.timers.size, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('Block74 invalid or unreadable plans pause work and explicit recovery never clears a repaired schedule', async () => {
+  const h = scheduledPanel({ values: new Map([[scheduleKey, '{bad']]) })
+  try {
+    await vue.nextTick()
+    assert.match(h.text(), /格式或来源无效/)
+    assert.equal(h.timers.size, 0)
+    await h.click(disable)
+    assert.equal(h.values.has(scheduleKey), false)
+    await h.click('开启自动清理')
+    const due = scheduled(h).dueAt
+    const raw = putSnapshots(h, [snapshotAt(h, 'expired', h.now - 7 * day)])
+    h.failWrite = true
+    await h.tick(due)
+    assert.equal(h.values.get(key), raw, 'failed claim leaves articles intact')
+    assert.equal(h.timers.size, 0)
+    assert.match(h.text(), /计划读写失败/)
+    h.failWrite = false
+    const newer = offline.scheduleBlogOfflineCleanup(h.storage, h.origin, scheduled(h), { minExpiredDays: 0, intervalDays: 7 }, due)
+    await h.click(disable)
+    assert.deepEqual(scheduled(h), newer)
+    assert.equal(h.values.get(key), raw)
+    const read = h.storage.getItem
+    h.storage.getItem = () => { throw new Error('denied') }
+    await h.click(disable)
+    assert.deepEqual(scheduled(h), newer, 'read failure is not permission to clear the key')
+    h.storage.getItem = read
+    await h.click('重新读取计划')
+    assert.equal(h.timers.size, 1)
+    await h.click(disable)
+    assert.equal(h.values.has(scheduleKey), false)
+  } finally { h.stop() }
+})
+
+test('Block74 cleanup rechecks both keys before deleting and retains a replaced snapshot', () => {
+  for (const change of ['replaced', 'newer-library', 'disabled']) {
+    const h = scheduledPanel()
+    try {
+      const old = snapshotAt(h, 'old', h.now - day)
+      const raw = putSnapshots(h, [old])
+      const replacement = JSON.stringify({ version: 1, origin: h.origin, entries: [{ ...old, revision: 42 }] })
+      const plan = offline.scheduleBlogOfflineCleanup(h.storage, h.origin, null, { minExpiredDays: 0, intervalDays: 1 }, h.now)
+      const read = h.storage.getItem
+      let reads = 0
+      h.storage.getItem = name => {
+        if (name === key) {
+          reads++
+          if (reads === 2 && change === 'replaced' || reads === 3 && change === 'newer-library') h.values.set(key, replacement)
+          if (reads === 3 && change === 'disabled') h.values.delete(scheduleKey)
+        }
+        return read(name)
+      }
+      const result = offline.runDueBlogOfflineCleanup(h.storage, h.origin, plan.dueAt)
+      assert.equal(h.values.get(key), change === 'disabled' ? raw : replacement)
+      if (change === 'disabled') {
+        assert.equal(result, null)
+        assert.equal(h.values.has(scheduleKey), false)
+      } else {
+        assert.equal(result.schedule.last.removedCount, 0)
+        assert.equal(result.schedule.last.outcome, change === 'replaced' ? 'ok' : 'failed')
+        if (change === 'replaced') assert.equal(result.schedule.last.retainedCount, 1)
+      }
+    } finally { h.stop() }
+  }
 })
 
 test('all library controls retain 44px targets, visible keyboard focus, labels and restoration hooks', () => {

@@ -4,12 +4,28 @@ export const queueKey = 'tangwz:blog-reading-queue:v1'
 export const reminderKey = 'tangwz:blog-update-checkpoint:v1'
 export const queueLimit = 30
 const characterLimit = 40_000
-export interface QueueItem { slug: string; title: string }
+export const queueTagLimit = 5
+export const queueTagLength = 20
+export interface QueueItem { slug: string; title: string; tags?: string[] }
 export type QueueMergePolicy = 'append' | 'prioritize'
+
+/** A tag must round-trip through both v1 JSON and the comma-separated editor. */
+export function queueTags(values: unknown): string[] {
+  if (!Array.isArray(values) || values.length > queueTagLimit) throw new Error('tags')
+  const tags = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string' || /[,，、\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) throw new Error('tag')
+    const tag = value.trim().normalize('NFC')
+    if (!tag || [...tag].length > queueTagLength) throw new Error('tag')
+    tags.add(tag)
+  }
+  return [...tags]
+}
 
 export function queueItem(post: QueueItem): QueueItem {
   const title = post.title.trim().slice(0, 240).replace(/[\ud800-\udbff]$/, '')
-  return { slug: post.slug, title: title || post.slug }
+  const tags = post.tags === undefined ? [] : queueTags(post.tags)
+  return { slug: post.slug, title: title || post.slug, ...(tags.length ? { tags } : {}) }
 }
 export function encodeQueue(items: readonly QueueItem[]): string {
   return JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items: items.map(queueItem) })
@@ -32,7 +48,7 @@ export function decodeQueue(raw: string): QueueItem[] {
   })
 }
 
-/** Preview and commit share the same order. A duplicate can move, never overwrite its local title. */
+/** A chosen duplicate can move but keeps its local title and tags, including an empty tag list. */
 export function planQueueImport(
   current: readonly QueueItem[], incoming: readonly QueueItem[], selected: ReadonlySet<string>, policy: QueueMergePolicy,
 ) {

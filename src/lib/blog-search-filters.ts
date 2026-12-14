@@ -81,3 +81,37 @@ export function readPresets(raw: string | null, decode: (value: string) => Searc
   }
   return result
 }
+
+/** Share only the allowlisted filters; never include the local preset name or local data. */
+export function blogSearchPresetShareUrl(filters: BlogFilters, origin: string): string {
+  try {
+    const base = new URL(origin)
+    if ((base.protocol !== 'https:' && base.protocol !== 'http:') || base.origin !== origin
+      || !filters || typeof filters !== 'object' || !text(filters.q, 80) || !text(filters.tag, 120)
+      || !text(filters.collection, 160) || (filters.collection && !parseBlogCollectionTag(filters.collection))
+      || typeof filters.saved !== 'boolean' || typeof filters.match !== 'string' || !Object.hasOwn(matchLabels, filters.match)
+      || typeof filters.in !== 'string' || !Object.hasOwn(scopeLabels, filters.in)
+      || typeof filters.sort !== 'string' || !Object.hasOwn(orderLabels, filters.sort)
+      || !Array.isArray(filters.where) || filters.where.length > 8) return ''
+    const where: SearchClause[] = []
+    for (const row of filters.where) {
+      if (!row || !text(row.value, 80) || !row.value.trim() || typeof row.field !== 'string'
+        || !Object.hasOwn(scopeLabels, row.field) || typeof row.excluded !== 'boolean') return ''
+      where.push({ value: row.value, field: row.field, excluded: row.excluded })
+    }
+    const clauses = JSON.stringify(where)
+    if (clauses.length > 1200) return ''
+    const url = new URL('/blog', base.origin)
+    const params = new URLSearchParams()
+    if (filters.q) params.set('q', filters.q)
+    if (filters.tag) params.set('tag', filters.tag)
+    if (filters.saved) params.set('saved', '1')
+    if (filters.collection) params.set('collection', filters.collection)
+    if (filters.match !== 'phrase') params.set('match', filters.match)
+    if (filters.in !== 'all') params.set('in', filters.in)
+    if (filters.sort !== 'loaded') params.set('sort', filters.sort)
+    if (where.length) params.set('where', clauses)
+    url.search = params.toString()
+    return url.href.length <= 6_000 ? url.href : ''
+  } catch { return '' }
+}

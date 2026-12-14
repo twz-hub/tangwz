@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  describeFilters, matchLabels, orderLabels, popularTitleWords, presetKey, presetLimit, readPresets, scopeLabels, searchKey, titleSampleLimit,
+  blogSearchPresetShareUrl, describeFilters, matchLabels, orderLabels, popularTitleWords, presetKey, presetLimit, readPresets, scopeLabels, searchKey, titleSampleLimit,
   type BlogFilters, type SearchClause, type SearchPreset, type SearchScope,
 } from '@/lib/blog-search-filters'
 
@@ -27,6 +27,7 @@ const matchingHistory = computed(() => {
   return props.history?.filter(entry => searchKey(entry).includes(needle)) ?? []
 })
 watch(() => props.history, () => { selected.value = [] })
+watch(() => props.filters, clearShare, { deep: true })
 function toggleTerm(entry: string): void {
   selected.value = selected.value.includes(entry)
     ? selected.value.filter(item => item !== entry) : [...selected.value, entry]
@@ -50,7 +51,29 @@ const presets = ref<SearchPreset[]>([])
 const editing = ref<SearchPreset>()
 const draftName = ref('')
 const replaceFilters = ref(false)
+const share = ref<{ name: string; link: string; message: string; copying: boolean }>()
 let lastRead: string | null = null
+
+function clearShare(): void {
+  share.value = undefined
+}
+function sharePreset(preset: SearchPreset): void {
+  if (share.value?.name === preset.name) return clearShare()
+  const link = blogSearchPresetShareUrl(preset, window.location.origin)
+  share.value = { name: preset.name, link, copying: false, message: link ? '' : '无法生成分享链接，请检查方案内容或缩短筛选条件。' }
+}
+async function copyShareLink(): Promise<void> {
+  const current = share.value
+  if (!current?.link || current.copying) return
+  current.copying = true
+  current.message = ''
+  try {
+    await navigator.clipboard.writeText(current.link)
+    current.message = '已复制筛选链接，链接不包含方案名称。'
+  } catch {
+    current.message = '无法自动复制，请从只读地址栏手动复制。'
+  } finally { current.copying = false }
+}
 
 function editPreset(preset: SearchPreset): void {
   editing.value = preset
@@ -65,6 +88,7 @@ function confirmEdit(): void {
   if (persist(presets.value.map(row => row === original ? next : row))) editing.value = undefined
 }
 function loadPresets(): void {
+  clearShare()
   editing.value = undefined
   try {
     lastRead = window.localStorage.getItem(presetKey)
@@ -115,6 +139,7 @@ function persist(next: SearchPreset[]): boolean {
     window.localStorage.setItem(presetKey, raw)
     lastRead = raw
     presets.value = rows
+    clearShare()
     editing.value = undefined
     message.value = '本机方案已更新。'
     return true
@@ -220,7 +245,15 @@ function applyPreset(preset: SearchPreset): void {
         <div class="row">
           <button type="button" @click="applyPreset(preset)">{{ preset.name }}</button>
           <button type="button" :aria-label="`编辑方案：${preset.name}`" @click="editPreset(preset)">编辑</button>
+          <button type="button" :aria-label="`分享方案：${preset.name}`" :aria-expanded="share?.name === preset.name"
+            @click="sharePreset(preset)">分享链接</button>
           <button type="button" :aria-label="`删除方案：${preset.name}`" @click="persist(presets.filter(row => row.name !== preset.name))">删除</button>
+        </div>
+        <div v-if="share && share.name === preset.name" class="share-preset">
+          <p>接收方能看到链接中的关键词和筛选条件。链接不含方案名称、本机收藏数据或搜索历史。收藏结果取决于接收方的本机记录。</p>
+          <label>筛选分享链接 <input readonly :value="share.link" @focus="($event.target as HTMLInputElement).select()" /></label>
+          <button type="button" :disabled="!share.link || share.copying" @click="copyShareLink">{{ share.copying ? '正在复制…' : '复制链接' }}</button>
+          <p v-if="share.message" role="status">{{ share.message }}</p>
         </div>
         <p>{{ describeFilters(preset) }}</p>
         <fieldset v-if="editing === preset">
@@ -249,6 +282,8 @@ function applyPreset(preset: SearchPreset): void {
 .pick { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
 .preset { display: grid; gap: 6px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--blog-line); }
 .preset p { font-size: 13px; }
+.share-preset { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--blog-line); border-radius: 10px; }
+.share-preset label { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row + .row { margin-top: 6px; }
 p { line-height: 1.65; }

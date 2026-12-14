@@ -5,6 +5,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import vm from 'node:vm'
 import * as vue from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import {
   createQueueStore, decodeQueue, encodeQueue, queueKey, queueLimit,
 } from '../src/lib/blog-reading-queue.ts'
@@ -343,10 +344,54 @@ test('Block73 loaded-title popularity counts unique articles, folds case, and li
   assert.deepEqual(words([{ slug: 'a', title: '旅行 旅行' }, { slug: 'b', title: '旅行' }]), [{ word: '旅行', count: 2 }])
 })
 
+test('Block74 preset share URLs include allowlisted filters only and reject unsafe or oversized inputs', () => {
+  const filters = { q: '中文 %20 🐈', tag: '系列:冬季', collection: '专栏:随笔', saved: true,
+    match: 'advanced', in: 'title', sort: 'relevance', where: [{ value: '雪景', field: 'tags', excluded: true }] }
+  const url = new URL(searchFilters.blogSearchPresetShareUrl(filters, 'https://www.tangwz.cn'))
+  assert.equal(url.origin, 'https://www.tangwz.cn')
+  assert.equal(url.pathname, '/blog')
+  assert.deepEqual([...url.searchParams.keys()], ['q', 'tag', 'saved', 'collection', 'match', 'in', 'sort', 'where'])
+  assert.equal(url.searchParams.get('q'), filters.q)
+  assert.equal(url.searchParams.get('where'), JSON.stringify(filters.where))
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/blog', component: {} }] })
+  const q = '中文 %20 + # & = ?'
+  const where = [{ ...filters.where[0], value: q }]
+  const special = new URL(searchFilters.blogSearchPresetShareUrl({ ...filters, q, where }, origin))
+  const resolved = router.resolve(special.pathname + special.search)
+  assert.equal(resolved.query.q, q)
+  assert.equal(resolved.query.saved, '1')
+  assert.deepEqual(JSON.parse(resolved.query.where), where)
+  assert.equal(resolved.hash, '')
+  assert.equal(url.searchParams.has('name'), false)
+  assert.equal(new URL(searchFilters.blogSearchPresetShareUrl(filters, 'http://localhost:5173')).origin, 'http://localhost:5173')
+  for (const origin of ['javascript:alert(1)', 'https://www.tangwz.cn/evil', 'https://user@www.tangwz.cn', 'https://www.tangwz.cn?secret=1']) {
+    assert.equal(searchFilters.blogSearchPresetShareUrl(filters, origin), '')
+  }
+  assert.equal(searchFilters.blogSearchPresetShareUrl({ ...filters, where: Array.from({ length: 9 }, () => filters.where[0]) }, 'https://www.tangwz.cn'), '')
+  assert.equal(searchFilters.blogSearchPresetShareUrl({ ...filters, q: '\ud800' }, 'https://www.tangwz.cn'), '')
+  for (const invalid of [{ match: ['phrase'] }, { in: ['title'] }, { sort: ['loaded'] },
+    { where: [{ ...filters.where[0], field: ['title'] }] }, { where: Array(1) }]) {
+    assert.equal(searchFilters.blogSearchPresetShareUrl({ ...filters, ...invalid }, 'https://example.test'), '')
+  }
+  assert.equal(searchFilters.blogSearchPresetShareUrl({ ...filters, q: 'x'.repeat(80) }, 'https://www.tangwz.cn').length > 0, true)
+  assert.equal(searchFilters.blogSearchPresetShareUrl({ ...filters, q: '雪'.repeat(80), where: Array.from({ length: 8 }, () => ({ value: '雪'.repeat(80), field: 'tags', excluded: true })) }, 'https://www.tangwz.cn'), '')
+  const extra = new URL(searchFilters.blogSearchPresetShareUrl({ ...filters, name: 'private name', secret: 'private',
+    where: [{ ...filters.where[0], content: 'must not travel' }] }, 'https://example.test'))
+  assert.deepEqual(JSON.parse(extra.searchParams.get('where')), filters.where)
+  assert.equal(extra.href.includes('private'), false)
+})
+
 test('lazy search options add bounded clauses and persist a saved compound preset', async t => {
   const originalWindow = globalThis.window
   const values = new Map()
-  globalThis.window = { localStorage: {
+  const clipboard = []
+  const delayed = Promise.withResolvers()
+  const writeText = async value => {
+    clipboard.push(value)
+    if (clipboard.length === 2) return delayed.promise
+    if (clipboard.length > 2) throw new Error('copy unavailable')
+  }
+  globalThis.window = { location: { origin: 'https://example.test' }, localStorage: {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
   } }
@@ -372,6 +417,7 @@ test('lazy search options add bounded clauses and persist a saved compound prese
       return vnode
     } }
     vm.runInNewContext(output, { module, exports: module.exports, window: globalThis.window,
+      navigator: { clipboard: { writeText } },
       require: name => name === 'vue' ? quietVue : name === '@/lib/blog-search-filters' ? searchFilters : assert.fail(`Unexpected import: ${name}`) })
     const component = module.exports.default
     const { renderer, make } = testRenderer()
@@ -402,7 +448,7 @@ test('lazy search options add bounded clauses and persist a saved compound prese
       await vue.nextTick()
       assert.equal(JSON.parse(values.get(searchFilters.presetKey))[0].name, 'Autumn set')
       const button = label => nodes().find(node => node.type === 'button' && textOf(node).trim() === label)
-      const click = async node => { assert.ok(node); node.props.onClick(); await vue.nextTick() }
+      const click = async node => { assert.ok(node); await node.props.onClick(); await vue.nextTick() }
       const labelled = label => nodes().find(node => node.props['aria-label'] === label)
       await t.test('Block73 history selection survives filtering and emits only selected terms', async () => {
         const input = nodes().find(node => node.props.placeholder === '在最近搜索中查找')
@@ -432,10 +478,56 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         assert.equal(removed.length, 1)
         assert.deepEqual([...values.keys()], [searchFilters.presetKey])
       })
+      await t.test('Block74 preset sharing contains only allowlisted filters and copies a usable route', async () => {
+        await click(labelled('分享方案：Autumn set'))
+        const input = () => nodes().find(node => Object.hasOwn(node.props, 'readonly'))
+        assert.ok(input())
+        const url = new URL(input().props.value)
+        assert.equal(url.origin, 'https://example.test')
+        assert.equal(url.pathname, '/blog')
+        assert.equal(url.searchParams.get('q'), 'rain')
+        assert.deepEqual(JSON.parse(url.searchParams.get('where')), [{ value: '秋叶', field: 'tags', excluded: false }])
+        assert.equal(url.searchParams.has('name'), false)
+        assert.deepEqual(clipboard, [])
+        await click(button('复制链接'))
+        assert.deepEqual(clipboard, [url.href])
+        assert.match(textOf(root), /已复制筛选链接/)
+      })
+      await t.test('Block74 pending copies are scoped to one disclosure and denied clipboard access permits manual copy', async () => {
+        const send = button('复制链接').props.onClick
+        const pending = send()
+        send()
+        await vue.nextTick()
+        assert.equal(clipboard.length, 2, 'overlapping clicks issue only one additional copy')
+        assert.equal(button('正在复制…').props.disabled, true)
+        await click(labelled('分享方案：Autumn set'))
+        await click(labelled('分享方案：Autumn set'))
+        await click(button('复制链接'))
+        assert.match(textOf(root), /请从只读地址栏手动复制/)
+        assert.equal(nodes().find(n => Object.hasOwn(n.props, 'readonly')).props.value, clipboard[0])
+        delayed.resolve()
+        await pending
+        await vue.nextTick()
+        assert.match(textOf(root), /请从只读地址栏手动复制/)
+        assert.doesNotMatch(textOf(root), /已复制筛选链接/)
+      })
+      await t.test('Block74 changed filters revoke an old share URL and clipboard receipt, including nested clauses', async () => {
+        filters.where[0].value = 'changed condition'
+        await vue.nextTick()
+        assert.equal(button('复制链接'), undefined)
+        assert.doesNotMatch(textOf(root), /已复制筛选链接/)
+        await click(labelled('分享方案：Autumn set'))
+        const sharedInput = nodes().find(node => Object.hasOwn(node.props, 'readonly'))
+        assert.equal(JSON.parse(new URL(sharedInput.props.value).searchParams.get('where'))[0].value, '秋叶',
+          'sharing still reads the stored preset, not current unsaved edits')
+        filters.where[0].value = '秋叶'
+        await vue.nextTick()
+        assert.equal(button('复制链接'), undefined)
+      })
       await t.test('Block73 editing only renames unless the replacement preview is explicitly selected', async () => {
         const original = stored()
         await click(labelled('编辑方案：Autumn set'))
-        const editor = () => walk(labelled('已保存方案')).filter(n => n.type === 'input')
+        const editor = () => walk(labelled('已保存方案')).filter(n => n.type === 'input' && !Object.hasOwn(n.props, 'readonly'))
         editor()[0].props.onInput({ target: { value: 'Renamed' } })
         await click(button('确认更新方案'))
         assert.deepEqual(stored(), { ...original, name: 'Renamed' })
@@ -443,7 +535,12 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         editor()[1].props.onChange({ target: { checked: true } }); await vue.nextTick()
         assert.match(textOf(root), /即将保存的条件.*关键词「Winter」.*包含标签「秋叶」/)
         assert.equal(stored().q, 'rain')
+        await click(labelled('分享方案：Renamed'))
+        assert.equal(new URL(nodes().find(node => Object.hasOwn(node.props, 'readonly')).props.value).searchParams.get('q'), 'rain')
         await click(button('确认更新方案'))
+        assert.equal(button('复制链接'), undefined, 'updating a preset revokes its old filter URL')
+        await click(labelled('分享方案：Renamed'))
+        assert.equal(new URL(nodes().find(node => Object.hasOwn(node.props, 'readonly')).props.value).searchParams.get('q'), 'Winter')
         assert.equal(stored().q, 'Winter')
         assert.equal(stored().in, 'title')
         assert.equal(stored().name, 'Renamed')
