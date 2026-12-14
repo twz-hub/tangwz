@@ -302,6 +302,7 @@ const adding = ref(false)
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
+const onlyOverdue = ref(false)
 const ASSIGNEES_KEY = 'tangwz:todo-assignees'
 type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
 
@@ -582,8 +583,11 @@ const filteredTodos = computed(() => {
   const byAuthor = filterAuthor.value === 'all'
     ? todos.value
     : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
-  if (selectedTag.value === 'all') return byAuthor
-  return byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+  const byTag = selectedTag.value === 'all'
+    ? byAuthor
+    : byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+  if (!onlyOverdue.value) return byTag
+  return byTag.filter((t) => getDueBadge(t)?.tone === 'overdue')
 })
 const visiblePending = computed(() => {
   const list = filteredTodos.value.filter((t) => !t.done)
@@ -1146,6 +1150,19 @@ function authorName(key: string): string {
               通知已开启
             </span>
           </div>
+          <div v-if="dueSummary.overdue > 0" class="overdue-banner" role="alert">
+            <span class="overdue-banner-text">
+              有 {{ dueSummary.overdue }} 项待办已逾期，建议优先处理
+            </span>
+            <button
+              class="filter-pill"
+              type="button"
+              :aria-pressed="onlyOverdue"
+              @click="onlyOverdue = !onlyOverdue"
+            >
+              {{ onlyOverdue ? '显示全部' : '仅看逾期' }}
+            </button>
+          </div>
           <div class="summary-controls">
             <div class="filter-pills" role="group" aria-label="按作者筛选">
               <button
@@ -1157,6 +1174,14 @@ function authorName(key: string): string {
                 @click="filterAuthor = opt.key"
               >
                 {{ opt.label }}
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="onlyOverdue"
+                @click="onlyOverdue = !onlyOverdue"
+              >
+                仅看逾期 ({{ dueSummary.overdue }})
               </button>
             </div>
             <div v-if="allTodoTags.length" class="filter-pills" role="group" aria-label="按标签筛选">
@@ -1890,5 +1915,7 @@ function authorName(key: string): string {
 .weekly-list{margin:4px 0 0;padding-left:18px;font-size:13px;gap:4px}
 .todo-assignee-btn{cursor:pointer}
 .todo-assignee-btn[data-assignee='shared'],.weekly-copy{border-color:rgba(236,72,153,.42);background:rgba(236,72,153,.14)}
+.overdue-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid rgba(244,63,94,.42);background:rgba(244,63,94,.14);color:#fecdd3;font-size:13px;flex-wrap:wrap}
+.overdue-banner-text{font-weight:500}
 @media (max-width:640px){.login{padding:28px 20px}.summary,.composer,.group{padding-inline:16px}.stats-grid,.quadrant-grid{grid-template-columns:minmax(0,1fr)}.todo-item{flex-wrap:wrap}.todo-content{flex-basis:calc(100% - 44px)}.mini{margin-left:auto}}
 </style>

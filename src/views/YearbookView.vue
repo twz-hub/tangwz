@@ -551,6 +551,39 @@ function selectVisible(): void {
   error.value = capped ? `一本回忆册最多选 ${YEARBOOK_SELECTION_LIMIT} 条，已选满上限。` : ''
 }
 
+function autoSelectHighlights(): void {
+  if (previewLoading.value || loading.value || !candidates.value.length) return
+  const pool = [...candidates.value].sort((a, b) => {
+    if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount
+    return b.date.localeCompare(a.date)
+  })
+  const next = new Set<string>()
+  const bySource = new Map<string, Candidate[]>()
+  for (const item of pool) {
+    const list = bySource.get(item.source) ?? []
+    list.push(item)
+    bySource.set(item.source, list)
+  }
+  let round = 0
+  while (next.size < YEARBOOK_SELECTION_LIMIT) {
+    let pickedInRound = false
+    for (const list of bySource.values()) {
+      const item = list[round]
+      if (item && !next.has(item.key)) {
+        next.add(item.key)
+        pickedInRound = true
+        if (next.size >= YEARBOOK_SELECTION_LIMIT) break
+      }
+    }
+    if (!pickedInRound) break
+    round++
+  }
+  selection.value = next
+  clearPreview()
+  error.value = ''
+  notice.value = `已自动精选 ${next.size} 条年度亮点`
+}
+
 async function generatePreview(): Promise<void> {
   if (!author.value || !yearValid.value || previewLoading.value || loading.value) return
   const selected = candidates.value.filter((entry) => selection.value.has(entry.key))
@@ -828,6 +861,7 @@ onBeforeUnmount(() => {
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
+            <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
           </div>
           <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
           <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>

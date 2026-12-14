@@ -31,7 +31,46 @@ export interface PlannerTrip {
 }
 
 const STORAGE_KEY = 'tangwz:travel-planner'
+const ITINERARY_STORAGE_KEY = 'tangwz:trip-itinerary'
 const DAY_MS = 86_400_000
+
+export interface TripScheduleItem {
+  id: string
+  day: number
+  title: string
+  cost: number
+}
+
+function parseBudgetAmount(raw: string): number {
+  const cleaned = String(raw || '').replace(/[^\d.]/g, '')
+  const val = Number.parseFloat(cleaned)
+  return Number.isFinite(val) && val >= 0 ? val : 0
+}
+
+function formatTripShareCard(
+  plan: Pick<PlannerTrip, 'title' | 'destination' | 'startDate' | 'endDate' | 'budget'> | null,
+  items: readonly TripScheduleItem[],
+): string {
+  const title = plan?.title?.trim() || '旅行计划'
+  const dest = plan?.destination?.trim() || '待定'
+  const dates = plan ? `${plan.startDate} ~ ${plan.endDate}` : ''
+  const budgetTotal = parseBudgetAmount(plan?.budget ?? '')
+  const scheduledTotal = items.reduce((sum, item) => sum + (Number.isFinite(item.cost) ? item.cost : 0), 0)
+  const remaining = budgetTotal - scheduledTotal
+  const lines = [
+    `【${title}】`,
+    `目的地：${dest}${dates ? ` | 日期：${dates}` : ''}`,
+    `预算总计：¥${budgetTotal.toFixed(0)} | 已排日程：¥${scheduledTotal.toFixed(0)} | 剩余：¥${remaining.toFixed(0)}`,
+  ]
+  if (items.length > 0) {
+    lines.push('日程安排：')
+    const sorted = [...items].sort((a, b) => a.day - b.day)
+    for (const item of sorted) {
+      lines.push(`- 第${item.day}天 ${item.title} (¥${item.cost.toFixed(0)})`)
+    }
+  }
+  return lines.join('\n')
+}
 
 function today(): string {
   const d = new Date()
@@ -74,6 +113,10 @@ const plans = ref<PlannerTrip[]>([])
 const activeId = ref<string | null>(null)
 const statusMsg = ref('')
 const newCheckText = ref('')
+const scheduleItems = ref<TripScheduleItem[]>([])
+const newScheduleDay = ref(1)
+const newScheduleTitle = ref('')
+const newScheduleCost = ref('')
 
 const activePlan = computed(() => plans.value.find((p) => p.id === activeId.value) ?? null)
 
@@ -82,6 +125,63 @@ const checklistProgress = computed(() => {
   const done = list.filter((item) => item.done).length
   return { done, total: list.length }
 })
+
+const budgetTotal = computed(() => parseBudgetAmount(activePlan.value?.budget ?? ''))
+const totalScheduledCost = computed(() =>
+  scheduleItems.value.reduce((sum, item) => sum + (Number.isFinite(item.cost) ? item.cost : 0), 0),
+)
+const remainingBudget = computed(() => budgetTotal.value - totalScheduledCost.value)
+
+function loadScheduleItems(): void {
+  const raw = safeStorage.get(ITINERARY_STORAGE_KEY)
+  if (!raw) {
+    scheduleItems.value = []
+    return
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      scheduleItems.value = parsed.filter(
+        (item): item is TripScheduleItem =>
+          Boolean(item && typeof item.id === 'string' && typeof item.title === 'string'),
+      )
+    }
+  } catch {
+    scheduleItems.value = []
+  }
+}
+
+function persistScheduleItems(): void {
+  safeStorage.set(ITINERARY_STORAGE_KEY, JSON.stringify(scheduleItems.value))
+}
+
+function addScheduleItem(): void {
+  const title = newScheduleTitle.value.trim()
+  if (!title) return
+  const day = Math.max(1, Math.floor(Number(newScheduleDay.value) || 1))
+  const cost = Math.max(0, Number.parseFloat(newScheduleCost.value) || 0)
+  scheduleItems.value.push({ id: newId(), day, title, cost })
+  newScheduleTitle.value = ''
+  newScheduleCost.value = ''
+  persistScheduleItems()
+}
+
+function removeScheduleItem(id: string): void {
+  scheduleItems.value = scheduleItems.value.filter((item) => item.id !== id)
+  persistScheduleItems()
+}
+
+async function exportShareCard(): Promise<void> {
+  const text = formatTripShareCard(activePlan.value, scheduleItems.value)
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    }
+    statusMsg.value = '已复制分享卡'
+  } catch {
+    statusMsg.value = '已生成分享卡'
+  }
+}
 
 function loadPlans(): void {
   const raw = safeStorage.get(STORAGE_KEY)
@@ -221,6 +321,7 @@ watch(
 
 onMounted(() => {
   loadPlans()
+  loadScheduleItems()
 })
 </script>
 
@@ -295,6 +396,14 @@ onMounted(() => {
           </label>
         </div>
 
+        <div class="planner-budget-summary">
+          <span>已排日程：¥{{ totalScheduledCost.toFixed(0) }}</span>
+          <span :class="{ 'is-over': remainingBudget < 0 }">
+            {{ remainingBudget >= 0 ? `剩余预算：¥${remainingBudget.toFixed(0)}` : `超出预算：¥${Math.abs(remainingBudget).toFixed(0)}` }}
+          </span>
+          <button type="button" class="glass-chip planner-btn" @click="exportShareCard">导出分享卡</button>
+        </div>
+
         <label class="planner-field-label">
           <span>总体备忘</span>
           <textarea v-model="activePlan.notes" class="field planner-textarea" rows="2" maxlength="1000" placeholder="交通、住宿或整体节奏想法…" />
@@ -335,6 +444,24 @@ onMounted(() => {
               <input v-model="day.note" class="field" maxlength="240" placeholder="交通或预约提醒" />
             </label>
           </div>
+        </div>
+
+        <div class="planner-section">
+          <div class="planner-section-head">
+            <h4>日程明细与预算 ({{ scheduleItems.length }})</h4>
+          </div>
+          <form class="form-row planner-row" @submit.prevent="addScheduleItem">
+            <input v-model.number="newScheduleDay" type="number" min="1" class="field is-compact" aria-label="第几天" placeholder="天数" />
+            <input v-model="newScheduleTitle" class="field" maxlength="120" aria-label="日程项目" placeholder="日程项目，如：西湖游船" />
+            <input v-model="newScheduleCost" type="number" min="0" step="1" class="field is-compact" aria-label="预估费用" placeholder="费用(¥)" />
+            <button type="submit" class="glass-chip planner-btn">添加日程</button>
+          </form>
+          <ul v-if="scheduleItems.length" class="planner-checklist">
+            <li v-for="item in scheduleItems" :key="item.id" class="planner-check-item">
+              <span>第 {{ item.day }} 天 · {{ item.title }} · ¥{{ item.cost.toFixed(0) }}</span>
+              <button type="button" class="glass-chip planner-btn" @click="removeScheduleItem(item.id)">移除</button>
+            </li>
+          </ul>
         </div>
 
         <div class="planner-section">

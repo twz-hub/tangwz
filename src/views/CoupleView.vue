@@ -32,6 +32,7 @@ import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
+import { safeStorage } from '@/utils'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -84,6 +85,16 @@ const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(ann
 const ymdBreakdown = computed(() => computeYearMonthDayBreakdown(anniversary.value, now.value))
 const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value, now.value))
 const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
+const REMINDER_STORAGE_KEY = 'tangwz:couple-anniversary-reminder'
+const anniversaryReminderEnabled = ref(safeStorage.get(REMINDER_STORAGE_KEY) === '1')
+const anniversaryReminderActive = computed(
+  () => anniversaryReminderEnabled.value && nextAnniversary.value.daysRemaining <= 30,
+)
+
+function toggleAnniversaryReminder(): void {
+  anniversaryReminderEnabled.value = !anniversaryReminderEnabled.value
+  safeStorage.set(REMINDER_STORAGE_KEY, anniversaryReminderEnabled.value ? '1' : '0')
+}
 
 const hundredDayCycle = computed(() => {
   const total = Math.max(1, daysTogether.value)
@@ -456,12 +467,24 @@ function timeAgo(ts: number): string {
             <template v-if="nextAnniversary.daysRemaining === 0">今天是第 {{ nextAnniversary.yearsCount }} 周年！</template>
             <template v-else>距第 {{ nextAnniversary.yearsCount }} 周年还有 {{ nextAnniversary.daysRemaining }} 天</template>
           </span>
+          <button
+            type="button"
+            class="glass-chip couple-reminder-toggle"
+            :aria-pressed="anniversaryReminderEnabled"
+            @click="toggleAnniversaryReminder"
+          >
+            {{ anniversaryReminderEnabled ? '已开启周年提醒' : '开启周年提醒' }}
+          </button>
+          <span v-if="anniversaryReminderActive" class="couple-reminder-badge" role="status">
+            周年倒计时提醒（30天内）
+          </span>
         </p>
 
         <div class="milestone-box enter-blur" style="--d: 0.62s">
           <p class="milestone">
             <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
             <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
+            <RouterLink to="/love/album" class="glass-chip couple-album-link">查看对应相册回忆</RouterLink>
           </p>
           <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
             <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
