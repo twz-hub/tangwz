@@ -81,6 +81,7 @@ function homeHarness({ minimalMode = false } = {}) {
     'vue-router': { useRoute: () => route },
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: `Configured ${key}` }) },
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle() { minimal.value = !minimal.value } }) },
+    '@/lib/home-appearance': {},
     '@/lib/home-widget-market': { loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'] },
     '@/lib/api': { fetchPosts(limit, offset, signal) {
       const pending = Promise.withResolvers()

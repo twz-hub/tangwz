@@ -1,0 +1,479 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import vm from 'node:vm'
+import * as vue from 'vue'
+import {
+  createQueueStore, decodeQueue, encodeQueue, queueKey, queueLimit,
+} from '../src/lib/blog-reading-queue.ts'
+import {
+  BLOG_OFFLINE_STORAGE_KEY, indexBlogOfflineArticles, saveBlogOfflineArticle,
+} from '../src/lib/blog-offline-storage.ts'
+import {
+  BLOG_READING_PREFERENCES_KEY,
+  createBlogReadingPreferencesStore,
+  parseBlogReadingPreferences,
+} from '../src/lib/blog-reading-preferences.ts'
+import {
+  decodeReadingMemoryExport, encodeReadingMemoryExport, importReadingMemoryExport,
+  readReadingMemoryExport, READING_MEMORY_EXPORT_FORMAT, READING_MEMORY_KEY, writeReadingMemory,
+} from '../src/lib/blog-reading-memory.ts'
+import * as searchFilters from '../src/lib/blog-search-filters.ts'
+
+const origin = 'https://www.tangwz.cn'
+const now = Date.now()
+function localStorage(initial = {}) {
+  const values = new Map(Object.entries(initial))
+  return {
+    values,
+    getItem(key) { return values.get(key) ?? null },
+    setItem(key, value) { values.set(key, value) },
+    removeItem(key) { values.delete(key) },
+  }
+}
+
+test('reading queue rejects malformed imports, bounds the list, and detects cross-tab write conflicts', () => {
+  const storage = localStorage()
+  const store = createQueueStore(() => storage)
+  assert.deepEqual(store.read(), { items: [], sessionOnly: false })
+  const first = { slug: 'first-post', title: '第一篇' }
+  const second = { slug: 'second-post', title: '第二篇' }
+  assert.equal(store.write([first, second]).items.length, 2)
+  assert.deepEqual(decodeQueue(encodeQueue([first, second])), [first, second])
+  assert.equal(JSON.parse(storage.getItem(queueKey)).items.length, 2)
+  storage.setItem(queueKey, encodeQueue([{ slug: 'elsewhere', title: '另一个标签页' }]))
+  const conflict = store.write([first])
+  assert.equal(conflict.conflict, true)
+  assert.deepEqual(conflict.items.map(item => item.slug), ['elsewhere'])
+  assert.throws(() => decodeQueue(JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items: [{ slug: '../escape', title: 'bad' }] })))
+  assert.throws(() => decodeQueue('x'.repeat(40_001)))
+  assert.equal(queueLimit, 30)
+  const denied = createQueueStore(() => ({ getItem() { throw Error('private') }, setItem() { throw Error('private') } }))
+  denied.read()
+  assert.equal(denied.write([first]).sessionOnly, true)
+})
+
+test('offline full-text projection includes only valid unexpired Markdown and strips image data', () => {
+  const storage = localStorage()
+  const article = (slug, content) => ({ slug, title: slug, author: 'Tangwz', created_at: now - 100,
+    content_md: content })
+  saveBlogOfflineArticle(storage, origin, article('valid', '# Quiet Harbor\\n\\nneedle word'), now)
+  saveBlogOfflineArticle(storage, origin, article('image', '![private](data:image/png;base64,NOT_SEARCHABLE_SECRET)'), now + 1)
+  saveBlogOfflineArticle(storage, origin, article('expired', 'expired needle'), now + 2)
+  const envelope = JSON.parse(storage.getItem(BLOG_OFFLINE_STORAGE_KEY))
+  const expired = envelope.entries.find(entry => entry.article.slug === 'expired')
+  expired.savedAt = now - 30 * 86_400_000 - 1
+  expired.expiresAt = expired.savedAt + 30 * 86_400_000
+  storage.setItem(BLOG_OFFLINE_STORAGE_KEY, JSON.stringify(envelope))
+  const index = indexBlogOfflineArticles(storage, origin, now + 2)
+  assert.deepEqual(index.map(row => row.slug), ['image', 'valid'])
+  assert.equal(index.find(row => row.slug === 'valid').text.includes('needle'), true)
+  assert.equal(index.find(row => row.slug === 'image').text.includes('not_searchable_secret'), false)
+  assert.equal(storage.getItem(BLOG_OFFLINE_STORAGE_KEY) !== null, true)
+})
+
+test('reading-position exports validate bounded metadata and merge without replacing newer progress', () => {
+  const originalWindow = globalThis.window
+  globalThis.window = { localStorage: localStorage() }
+  try {
+    const imported = [{ slug: 'imported-post', ratio: 0.4, updatedAt: now - 5_000 }]
+    const raw = encodeReadingMemoryExport(imported)
+    assert.deepEqual(decodeReadingMemoryExport(raw), imported)
+    assert.throws(() => decodeReadingMemoryExport(JSON.stringify({ format: READING_MEMORY_EXPORT_FORMAT, version: 1, entries: [{ slug: '.', ratio: 0.2, updatedAt: now }] })))
+    assert.throws(() => decodeReadingMemoryExport('x'.repeat(40_001)))
+    assert.equal(importReadingMemoryExport(raw).recordCount, 1)
+    assert.equal(writeReadingMemory('imported-post', 0.8), false)
+    const newer = readReadingMemoryExport().entries[0]
+    assert.ok(newer.updatedAt > imported[0].updatedAt)
+    const second = encodeReadingMemoryExport([
+      imported[0], { slug: 'another-post', ratio: 0.7, updatedAt: now - 2_000 },
+    ])
+    const result = importReadingMemoryExport(second)
+    assert.equal(result.imported, 2)
+    assert.equal(result.recordCount, 2)
+    const snapshot = readReadingMemoryExport().entries
+    assert.equal(snapshot.find(item => item.slug === 'imported-post').ratio, 0.8)
+    assert.equal(snapshot.find(item => item.slug === 'another-post').ratio, 0.7)
+    assert.deepEqual(Object.keys(JSON.parse(encodeReadingMemoryExport(snapshot))), ['format', 'version', 'entries'])
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('reading-position import merges the latest cross-tab value before writing', async () => {
+  const originalWindow = globalThis.window
+  const key = READING_MEMORY_KEY
+  const original = [['known-post', { ratio: 0.1, updatedAt: now - 5_000 }]]
+  const storage = localStorage({ [key]: JSON.stringify(original) })
+  globalThis.window = { localStorage: storage }
+  try {
+    const isolated = await import('../src/lib/blog-reading-memory.ts?block72-cas')
+    isolated.readReadingMemoryExport()
+    const newer = [['known-post', { ratio: 0.85, updatedAt: now - 1_000 }]]
+    storage.setItem(key, JSON.stringify(newer)) // Simulate a different tab advancing progress.
+    const incoming = encodeReadingMemoryExport([{ slug: 'known-post', ratio: 0.4, updatedAt: now - 2_000 }])
+    const merged = isolated.importReadingMemoryExport(incoming)
+    assert.equal(merged.applied, true)
+    assert.equal(isolated.readReadingMemoryExport().entries[0].ratio, 0.85)
+    assert.equal(JSON.parse(storage.getItem(key))[0][1].ratio, 0.85)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('explicit reading-position refresh follows cross-tab updates and removals without losing data on errors', async () => {
+  const originalWindow = globalThis.window
+  const key = READING_MEMORY_KEY
+  const storage = localStorage({ [key]: JSON.stringify([['known-post', { ratio: 0.2, updatedAt: now - 3000 }]]) })
+  globalThis.window = { localStorage: storage }
+  try {
+    const isolated = await import('../src/lib/blog-reading-memory.ts?block72-refresh')
+    assert.equal(isolated.readReadingMemoryExport().entries[0].ratio, 0.2)
+    storage.setItem(key, JSON.stringify([['known-post', { ratio: 0.75, updatedAt: now - 1000 }]]))
+    assert.equal(isolated.refreshReadingMemoryExport().entries[0].ratio, 0.75)
+    assert.equal(isolated.readReadingMemory('known-post').record.ratio, 0.75)
+    storage.setItem(key, '{invalid')
+    assert.equal(isolated.refreshReadingMemoryExport().entries[0].ratio, 0.75)
+    storage.removeItem(key)
+    assert.deepEqual(isolated.refreshReadingMemoryExport().entries, [])
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('storage-denied reading-position import reports unapplied and preserves current in-memory data', async () => {
+  const originalWindow = globalThis.window
+  const key = READING_MEMORY_KEY
+  const existing = [['known-post', { ratio: 0.3, updatedAt: now - 1_000 }]]
+  let stored = JSON.stringify(existing)
+  globalThis.window = { localStorage: {
+    getItem: () => stored,
+    setItem: () => { throw new Error('quota') },
+  } }
+  try {
+    const isolated = await import('../src/lib/blog-reading-memory.ts?block72-denied')
+    const before = isolated.readReadingMemoryExport().entries
+    const result = isolated.importReadingMemoryExport(encodeReadingMemoryExport([
+      { slug: 'other-post', ratio: 0.8, updatedAt: now },
+    ]))
+    assert.deepEqual(result, { imported: 0, recordCount: 1, sessionOnly: false, applied: false })
+    assert.deepEqual(isolated.readReadingMemoryExport().entries, before)
+    assert.equal(stored, JSON.stringify(existing), 'failed persistence must not partially apply the import')
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('existing reading preference persistence stays allowlisted and independent', () => {
+  const storage = localStorage()
+  const preferences = createBlogReadingPreferencesStore(() => storage)
+  assert.deepEqual(preferences.read().preferences, parseBlogReadingPreferences(null))
+  const result = preferences.write({ fontSize: 'large', lineHeight: 'relaxed', theme: 'warm' })
+  assert.equal(result.sessionOnly, false)
+  assert.deepEqual(JSON.parse(storage.getItem(BLOG_READING_PREFERENCES_KEY)), { fontSize: 'large', lineHeight: 'relaxed', theme: 'warm' })
+  assert.deepEqual([...storage.values.keys()], [BLOG_READING_PREFERENCES_KEY])
+  assert.equal(READING_MEMORY_KEY, 'tangwz:blog-reading-progress')
+})
+
+function compileComponent(path, id, imports, globals = {}) {
+  const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+  const { descriptor, errors } = parse(source)
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id, inlineTemplate: true }).content
+  const output = ts.transpileModule(script, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } }).outputText
+  const module = { exports: {} }
+  vm.runInNewContext(output, { ...globals, module, exports: module.exports, require: name => {
+    assert.ok(Object.hasOwn(imports, name), `Unexpected import: ${name}`)
+    return imports[name]
+  } })
+  return module.exports.default
+}
+
+function testRenderer() {
+  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null,
+    focus() {},
+  })
+  const renderer = vue.createRenderer({
+    createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
+    setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
+    parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    patchProp(node, key, _old, value) { node.props[key] = value },
+    insert(node, parent, anchor = null) {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      parent.children.splice(index < 0 ? parent.children.length : index, 0, node); node.parent = parent
+    },
+    remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null },
+  })
+  return { renderer, make }
+}
+const textOf = node => node.type === '#comment' ? '' : node.text + node.children.map(textOf).join('')
+const walk = node => [node, ...node.children.flatMap(walk)]
+
+test('reading-position migration panel previews, confirms and exports bounded local data', async () => {
+  const originalWindow = globalThis.window
+  const memoryStore = localStorage()
+  globalThis.window = { localStorage: memoryStore, addEventListener() {}, removeEventListener() {} }
+  try {
+    const memory = await import('../src/lib/blog-reading-memory.ts?block72-panel')
+    memoryStore.setItem(READING_MEMORY_KEY, JSON.stringify([['older', { ratio: 0.2, updatedAt: now - 10_000 }]]))
+    const Tools = compileComponent('src/components/BlogReadingMemoryTools.vue', 'block72-memory-panel', {
+      vue, '@/lib/blog-reading-memory': memory,
+    }, { window: globalThis.window })
+    const { renderer, make } = testRenderer()
+    const root = make('root')
+    const app = renderer.createApp({ render: () => vue.h(Tools) })
+    app.mount(root)
+    try {
+      const nodes = () => walk(root)
+      const input = nodes().find(node => node.type === 'input' && node.props.type === 'file')
+      const file = { size: 256, text: async () => memory.encodeReadingMemoryExport([
+        { slug: 'newer', ratio: 0.63, updatedAt: now - 1000 },
+      ]) }
+      await input.props.onChange({ target: { value: 'chosen.json', files: [file] } })
+      await vue.nextTick()
+      assert.match(textOf(root), /预览 1 条/)
+      const confirm = nodes().find(node => node.type === 'button' && textOf(node).includes('确认合并 1 条'))
+      assert.ok(confirm)
+      confirm.props.onClick()
+      await vue.nextTick()
+      assert.match(textOf(root), /已处理 1 条/)
+      const download = nodes().find(node => node.type === 'a')
+      const exported = JSON.parse(decodeURIComponent(download.props.href.split(',')[1]))
+      assert.deepEqual(exported.entries.map(row => row.slug), ['older', 'newer'])
+      assert.deepEqual(JSON.parse(memoryStore.getItem(READING_MEMORY_KEY)).map(([slug]) => slug), ['older', 'newer'])
+    } finally { app.unmount() }
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('reading queue adds and reorders articles, then refreshes imported local progress', async () => {
+  const originalWindow = globalThis.window
+  const storage = localStorage()
+  const listeners = new Map()
+  globalThis.window = { localStorage: storage, addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: name => listeners.delete(name), location: { origin } }
+  try {
+    const queue = await import('../src/lib/blog-reading-queue.ts')
+    const queueStorage = localStorage()
+    const queueStore = queue.createQueueStore(() => queueStorage)
+    const positions = new Map()
+    const readProgress = slug => ({ record: positions.get(slug) ?? null, sessionOnly: false })
+    const articleA = { slug: 'first', title: 'First', author: 'tangwz', created_at: now - 2000, updated_at: now - 1000 }
+    const articleB = { slug: 'second', title: 'Second', author: 'lixq', created_at: now - 1000, updated_at: now - 1000 }
+    const toolStub = { emits: ['updated'], setup(_props, { emit }) {
+      return () => vue.h('button', { onClick: () => emit('updated') }, 'mock progress imported')
+    } }
+    const queueVue = { ...vue, defineAsyncComponent: () => toolStub }
+    const Component = compileComponent('src/components/BlogReadingQueue.vue', 'block72-queue', {
+      vue: queueVue, '@/lib/api': {}, '@/lib/blog-reading-memory': { readReadingMemory: readProgress,
+        refreshReadingMemoryExport() {}, READING_MEMORY_KEY },
+
+      '@/lib/blog-reading-queue': { ...queue, queueStore },
+    }, { window: globalThis.window, Set, clearTimeout() {}, setTimeout() { return 1 } })
+    const { renderer, make } = testRenderer()
+    const root = make('root')
+    const props = vue.reactive({ posts: [articleA, articleB], results: [articleA, articleB], saved: new Set() })
+    const app = renderer.createApp({ render: () => vue.h(Component, props) })
+    app.component('RouterLink', { props: ['to'], setup(route, { slots }) {
+      return () => vue.h('a', { href: route.to.name }, slots.default?.())
+    } })
+    app.mount(root)
+    try {
+      const nodes = () => walk(root)
+      const articleLinks = () => nodes().filter(node => node.type === 'a' && node.props.href === 'blog-post').map(textOf)
+      const addA = nodes().find(node => node.type === 'button' && textOf(node).includes('加入 · First'))
+      const addB = nodes().find(node => node.type === 'button' && textOf(node).includes('加入 · Second'))
+      addA.props.onClick(); await vue.nextTick()
+      addB.props.onClick(); await vue.nextTick()
+      assert.deepEqual(articleLinks(), ['First', 'Second'])
+      nodes().find(node => node.type === 'button' && node.props['aria-label'] === '上移：Second').props.onClick()
+      await vue.nextTick()
+      assert.deepEqual(articleLinks(), ['Second', 'First'])
+      assert.deepEqual(JSON.parse(queueStorage.getItem(queue.queueKey)).items.map(row => row.slug), ['second', 'first'])
+      const disclosure = nodes().find(node => node.type === 'details' && textOf(node).includes('导出 / 导入本机阅读位置'))
+      disclosure.props.onToggle({ currentTarget: { open: true } })
+      await vue.nextTick()
+      const panel = nodes().find(node => node.type === 'button' && textOf(node) === 'mock progress imported')
+      assert.ok(panel)
+      positions.set('second', { ratio: 0.63, updatedAt: now })
+      panel.props.onClick()
+      await vue.nextTick()
+      assert.match(textOf(root), /上次约 63%/)
+      positions.set('second', { ratio: 0.84, updatedAt: now + 1 })
+      listeners.get('storage')({ key: READING_MEMORY_KEY })
+      await vue.nextTick()
+      assert.match(textOf(root), /上次约 84%/)
+      positions.delete('second')
+      listeners.get('storage')({ key: READING_MEMORY_KEY })
+      await vue.nextTick()
+      assert.match(textOf(root), /暂无位置/)
+    } finally { app.unmount() }
+    assert.equal(listeners.size, 0)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('Block73 loaded-title popularity counts unique articles, folds case, and limits both sample and output', () => {
+  const words = searchFilters.popularTitleWords
+  const sample = [
+    { slug: 'a', title: 'Winter winter WINTER Walk the 2026' },
+    { slug: 'a', title: 'Duplicate vote' },
+    { slug: 'b', title: 'ｗｉｎｔｅｒ walk the 2026 duplicate' },
+    { slug: 'c', title: 'Winter' },
+  ]
+  assert.deepEqual(words(sample), [{ word: 'Winter', count: 3 }, { word: 'Walk', count: 2 }])
+  const posts = Array.from({ length: 200 }, (_, i) => ({ slug: `${i}`, title: `unique${i}` }))
+  posts.push({ slug: 'outside', title: 'unique0' })
+  assert.deepEqual(words(posts), [])
+  const title = 'one two three four five six seven eight nine ten'
+  assert.equal(words([{ slug: '1', title }, { slug: '2', title }]).length, 8)
+  assert.deepEqual(words([{ slug: 'a', title: '旅行 旅行' }, { slug: 'b', title: '旅行' }]), [{ word: '旅行', count: 2 }])
+})
+
+test('lazy search options add bounded clauses and persist a saved compound preset', async t => {
+  const originalWindow = globalThis.window
+  const values = new Map()
+  globalThis.window = { localStorage: {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  } }
+  try {
+    const source = readFileSync(new URL('../src/components/BlogSearchOptions.vue', import.meta.url), 'utf8')
+    const { descriptor, errors } = parse(source)
+    assert.deepEqual(errors, [])
+    const compiled = compileScript(descriptor, { id: 'block72-search-options', inlineTemplate: true }).content
+    const output = ts.transpileModule(compiled, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+    } }).outputText
+    const module = { exports: {} }
+    const quietVue = { ...vue, withDirectives(vnode, bindings) {
+      for (const [directive] of bindings) {
+        if (directive === vue.vModelText) {
+          vnode.props.onInput = event => vnode.props['onUpdate:modelValue']?.(event.target.value)
+        } else if (directive === vue.vModelCheckbox) {
+          vnode.props.onChange = event => vnode.props['onUpdate:modelValue']?.(event.target.checked)
+        } else if (directive === vue.vModelSelect) {
+          vnode.props.onChange = event => vnode.props['onUpdate:modelValue']?.(event.target.value)
+        }
+      }
+      return vnode
+    } }
+    vm.runInNewContext(output, { module, exports: module.exports, window: globalThis.window,
+      require: name => name === 'vue' ? quietVue : name === '@/lib/blog-search-filters' ? searchFilters : assert.fail(`Unexpected import: ${name}`) })
+    const component = module.exports.default
+    const { renderer, make } = testRenderer()
+    const root = make('root')
+    const applied = []
+    const removed = []
+    let undos = 0
+    const filters = vue.reactive({ q: 'rain', tag: '', collection: '', saved: false, match: 'phrase', in: 'all', sort: 'loaded', where: [] })
+    const app = renderer.createApp({ render: () => vue.h(component, {
+      filters, tags: [{ name: '秋叶', count: 3 }],
+      posts: [{ slug: 'a', title: 'Winter Walk Cat' }, { slug: 'b', title: 'winter WALK cat' }, { slug: 'c', title: 'Winter day' }],
+      history: ['Alpha', 'Beta', 'Gamma'], canUndo: true,
+      decode: raw => { try { const value = JSON.parse(raw); return Array.isArray(value) && value.length <= 8 ? value : [] } catch { return [] } },
+      onApply: (next, preset) => { applied.push({ next, preset }); Object.assign(filters, next) },
+      onRemove: rows => removed.push([...rows]), onUndo: () => { undos++ },
+    }) })
+    app.mount(root)
+    try {
+      const nodes = () => walk(root)
+      const tag = nodes().find(node => node.type === 'button' && textOf(node).includes('包含 秋叶'))
+      tag.props.onClick()
+      assert.equal(applied.at(-1).next.where[0].value, '秋叶')
+      const name = nodes().find(node => node.type === 'input' && node.props.placeholder === '给筛选组合起名')
+      name.props.onInput({ target: { value: 'Autumn set' } })
+      await vue.nextTick()
+      const save = nodes().find(node => node.type === 'button' && textOf(node).includes('保存当前筛选'))
+      save.props.onClick()
+      await vue.nextTick()
+      assert.equal(JSON.parse(values.get(searchFilters.presetKey))[0].name, 'Autumn set')
+      const button = label => nodes().find(node => node.type === 'button' && textOf(node).trim() === label)
+      const click = async node => { assert.ok(node); node.props.onClick(); await vue.nextTick() }
+      const labelled = label => nodes().find(node => node.props['aria-label'] === label)
+      await t.test('Block73 history selection survives filtering and emits only selected terms', async () => {
+        const input = nodes().find(node => node.props.placeholder === '在最近搜索中查找')
+        const choose = term => labelled(`选择记录：${term}`).props.onChange()
+        choose('Alpha')
+        input.props.onInput({ target: { value: 'ＢＥＴ' } }); await vue.nextTick()
+        assert.equal(labelled('选择记录：Alpha'), undefined)
+        choose('Beta'); await vue.nextTick()
+        assert.match(textOf(root), /将删除 Alpha、Beta/)
+        await click(button('删除所选 2 条'))
+        assert.deepEqual(removed, [['Alpha', 'Beta']])
+        assert.equal(button('删除所选 0 条').props.disabled, true)
+        await click(button('撤销上次删除'))
+        assert.equal(undos, 1)
+      })
+      await click(button('Autumn set'))
+      assert.equal(applied.at(-1).preset, true)
+      assert.equal(applied.at(-1).next.where[0].value, '秋叶')
+      const stored = () => JSON.parse(values.get(searchFilters.presetKey))[0]
+      await t.test('Block73 a popular title term preserves clauses and history and never overwrites the preset', async () => {
+        await click(button('Winter · 3 篇'))
+        assert.equal(filters.q, 'Winter')
+        assert.equal(filters.in, 'title')
+        assert.equal(filters.match, 'phrase')
+        assert.equal(filters.where[0].value, '秋叶')
+        assert.equal(stored().q, 'rain')
+        assert.equal(removed.length, 1)
+        assert.deepEqual([...values.keys()], [searchFilters.presetKey])
+      })
+      await t.test('Block73 editing only renames unless the replacement preview is explicitly selected', async () => {
+        const original = stored()
+        await click(labelled('编辑方案：Autumn set'))
+        const editor = () => walk(labelled('已保存方案')).filter(n => n.type === 'input')
+        editor()[0].props.onInput({ target: { value: 'Renamed' } })
+        await click(button('确认更新方案'))
+        assert.deepEqual(stored(), { ...original, name: 'Renamed' })
+        await click(labelled('编辑方案：Renamed'))
+        editor()[1].props.onChange({ target: { checked: true } }); await vue.nextTick()
+        assert.match(textOf(root), /即将保存的条件.*关键词「Winter」.*包含标签「秋叶」/)
+        assert.equal(stored().q, 'rain')
+        await click(button('确认更新方案'))
+        assert.equal(stored().q, 'Winter')
+        assert.equal(stored().in, 'title')
+        assert.equal(stored().name, 'Renamed')
+      })
+      await t.test('Block73 a competing storage revision invalidates the preset editor without a write', async () => {
+        await click(labelled('编辑方案：Renamed'))
+        const other = JSON.stringify([{ ...stored(), name: 'Other tab' }])
+        values.set(searchFilters.presetKey, other)
+        await click(button('确认更新方案'))
+        assert.equal(values.get(searchFilters.presetKey), other)
+        assert.ok(button('Other tab'))
+        assert.equal(button('确认更新方案'), undefined)
+        assert.match(textOf(root), /其他页面已更新方案/)
+      })
+    } finally { app.unmount() }
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('reading-data migration is an explicitly opened dynamic panel', async () => {
+  const source = readFileSync(new URL('../src/components/BlogReadingMemoryTools.vue', import.meta.url), 'utf8')
+  const parent = readFileSync(new URL('../src/components/BlogReadingQueue.vue', import.meta.url), 'utf8')
+  const { descriptor, errors } = parse(source)
+  assert.deepEqual(errors, [])
+  compileScript(descriptor, { id: 'block72-reading-memory' })
+  assert.match(parent, /defineAsyncComponent\(\(\) => import\('\@\/components\/BlogReadingMemoryTools\.vue'\)\)/)
+  assert.match(parent, /<ReadingMemoryTools v-if="progressToolsOpen" @updated="refreshProgress" \/>/)
+  assert.match(source, /确认合并/)
+  assert.match(source, /文件为明文/)
+  assert.match(source, /download="tangwz-reading-progress\.json"/)
+})

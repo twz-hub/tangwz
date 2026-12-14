@@ -1,8 +1,22 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { brandIcons } from '@/lib/brand-icons'
 
-const siteConfig = useSiteConfig()
+const props = defineProps<{ order?: string[] }>()
+const configured = useSiteConfig()
+// Reorder actual nodes so keyboard focus follows the displayed order. Only the
+// injected profile can supply a tile's URL, icon, disabled state and label.
+const siteConfig = computed(() => {
+  if (!props.order?.length) return configured
+  const remaining = new Map(configured.sites.map(site => [site.name, site]))
+  const sites = []
+  for (const name of props.order) {
+    const site = remaining.get(name)
+    if (site) { sites.push(site); remaining.delete(name) }
+  }
+  return { ...configured, sites: [...sites, ...remaining.values()] }
+})
 
 const ARROW_PATH = 'M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z'
 const EXTERNAL_PATH = 'M14 3h7v7h-2V6.41l-9.3 9.3-1.41-1.42 9.3-9.29H14V3zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z'

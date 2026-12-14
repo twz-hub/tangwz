@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/lib/home-activity-wall.ts', import.meta.url), 'utf8')
@@ -9,8 +10,52 @@ const code = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const module = { exports: {} }
-vm.runInNewContext(code, { module, exports: module.exports })
-const { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallFacets, homeActivityWallDay } = module.exports
+vm.runInNewContext(code, { module, exports: module.exports, TextEncoder, TextDecoder, btoa, atob })
+const {
+  activityViewPath, buildHomeActivityWall, filterHomeActivityWall, homeActivityWallFacets,
+  homeActivityWallDay, readActivityViews, readSharedActivityView,
+} = module.exports
+const view = (patch = {}) => ({ kind: 'all', author: 'all', order: 'newest', month: 'all', day: 'all', query: '', ...patch })
+
+test('Block73 view links round-trip literal reserved sequences through the real Vue Router', () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/tangwz', component: {} }, { path: '/lixq', component: {} },
+  ] })
+  for (const query of ['%', '%20', '%23', '#', '&', '+', '中文 🐈 🌙', '100% # & + %20']) {
+    for (const profile of ['tangwz', 'lixq']) {
+      const controls = view({ query, month: '2026-02', day: '2026-02-04', order: 'oldest' })
+      const path = activityViewPath(profile, controls)
+      assert.match(path, new RegExp(`^/${profile}#wall-v1=[A-Za-z0-9_-]+$`))
+      const resolved = router.resolve(path)
+      assert.equal(JSON.stringify(readSharedActivityView(profile, resolved.hash)), JSON.stringify(controls))
+      assert.equal(readSharedActivityView(profile === 'lixq' ? 'tangwz' : 'lixq', resolved.hash), null)
+    }
+  }
+})
+
+test('Block73 saved and shared views whitelist controls, bound inputs, and reject malformed payloads', () => {
+  const rows = readActivityViews(JSON.stringify([
+    { ...view(), id: 'one', name: 'One', isDefault: true, token: 'excluded' },
+    { ...view(), id: 'two', name: 'Two', isDefault: true },
+    { ...view(), id: 'one', name: 'Duplicate' },
+    { ...view({ month: '2026-02', day: '2026-03-01' }), id: 'bad', name: 'Invalid' },
+  ]))
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].isDefault, true)
+  assert.equal(rows[1].isDefault, undefined)
+  assert.equal(Object.hasOwn(rows[0], 'token'), false)
+  assert.equal(readActivityViews('{broken').length, 0)
+  assert.equal(readActivityViews(' '.repeat(16_001)).length, 0)
+  assert.equal(readActivityViews(JSON.stringify(Array.from({ length: 12 }, (_, i) => ({ ...view(), id: `${i}`, name: `${i}` })))).length, 8)
+  for (const query of ['\ud800', '\u0000', 'a'.repeat(121)]) assert.equal(activityViewPath('tangwz', view({ query })), '')
+  for (const hash of ['#wall-v1=', '#wall-v1=%%%23', '#wall-v1=a', '#wall-v1=_w', '#wall-v1=' + 'a'.repeat(1401),
+    '#wall-v1=' + btoa(JSON.stringify(['tangwz', 'all', 'all', 'newest', '2026-02', '2026-02-30', '']))]) {
+    assert.equal(readSharedActivityView('tangwz', hash), null)
+  }
+  const path = activityViewPath('tangwz', { ...rows[0], query: 'visible filter' })
+  const payload = JSON.parse(Buffer.from(path.split('=')[1], 'base64url').toString('utf8'))
+  assert.deepEqual(payload, ['tangwz', 'all', 'all', 'newest', 'all', 'all', 'visible filter'])
+})
 
 const post = (slug, created_at, extra = {}) => ({
   slug, author: 'tangwz', title: `Title ${slug}`, summary: `Summary ${slug}`,

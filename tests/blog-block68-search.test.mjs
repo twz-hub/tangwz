@@ -112,6 +112,23 @@ test('Block68 delete and clear history can be undone, while new searches merge a
   } finally { h.stop() }
 })
 
+test('Block73 batch history removal restores original order or merges behind newer searches up to the limit', async () => {
+  const h = harness()
+  try {
+    const history = () => JSON.parse(h.storage.get(historyKey))
+    await h.state.removeHistory(['Alpha', 'Gamma'])
+    assert.deepEqual(history(), ['Beta'])
+    h.state.undoHistoryRemoval()
+    assert.deepEqual(history(), ['Alpha', 'Beta', 'Gamma'])
+    await h.state.removeHistory(['Alpha', 'Beta'])
+    for (const term of ['One', 'Two', 'Three', 'Four']) h.state.selectHistory(term)
+    h.state.undoHistoryRemoval()
+    assert.deepEqual(history(), ['Four', 'Three', 'Two', 'One', 'Gamma', 'Alpha'])
+    assert.equal(h.state.search.value, 'Four')
+    assert.deepEqual(h.calls, [])
+  } finally { h.stop() }
+})
+
 test('Block68 selective empty recovery clears only conflicting facets, keeps query and saved scope, and never fetches', async () => {
   const h = harness({ query: { q: 'Alpha' } })
   try {

@@ -20,13 +20,15 @@ const noop = () => {}
 
 function harness(posts, snapshot) {
   let beforeLeave, savedSnapshot
+  const storage = new Map()
+  const query = Object.fromEntries(new URL(snapshot?.listPath ?? '/blog', 'https://example.org').searchParams)
+  const fullPath = snapshot?.listPath ?? '/blog'
   const scope = vue.effectScope()
   const mounted = [], unmounted = []
   const coupleProfile = vue.ref(null)
-  const fullPath = snapshot?.listPath ?? '/blog'
   const resolve = path => ({ query: Object.fromEntries(new URL(path, 'https://example.org').searchParams) })
-  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath, ...resolve(fullPath), hash: '' })
-  const router = { replace: async ({ query }) => { route.query = query }, resolve }
+  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath, query, hash: new URL(fullPath, 'https://example.org').hash })
+  const router = { replace: async ({ query, hash }) => { route.query = query; if (hash !== undefined) route.hash = hash }, resolve }
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: fn => { beforeLeave = fn } },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
@@ -54,7 +56,7 @@ function harness(posts, snapshot) {
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, Date,
     document: { addEventListener: noop, removeEventListener: noop },
-    window: { matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }), localStorage: { getItem: () => null, setItem: noop, removeItem: noop } },
+    window: { matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }), localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } },
     setTimeout: () => 1, clearTimeout: noop,
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) }
@@ -65,7 +67,7 @@ function harness(posts, snapshot) {
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
   return {
-    state, coupleProfile,
+    state, coupleProfile, route, storage,
     leave() { beforeLeave({ name: 'blog-post' }, route); return savedSnapshot },
     close() { unmounted.forEach(fn => fn()); scope.stop() },
   }
@@ -319,6 +321,91 @@ test('returning before URL sync keeps the suggestion and does not revive the pre
     assert.equal(back.state.selectedCollection.value, '')
     assert.equal(back.state.activeTag.value, 'Road')
     assert.equal(back.state.filteredPosts.value[0].slug, 'trip')
+  } finally { back.close() }
+})
+
+test('Block72 match modes tokenize bounded query and compose with every explicit field scope', async () => {
+  const h = harness([
+    { ...row('split', 'lixq', 'Travel'), title: 'Weekend journal', summary: 'quiet seaside trip' },
+    { ...row('title', 'tangwz', 'Notes'), title: 'Seaside travel', summary: 'quiet journal' },
+    { ...row('author', 'lixq', 'Notes'), title: 'Weekend', summary: 'quiet journal' },
+  ])
+  try {
+    const s = h.state
+    const slugs = () => Array.from(s.filteredPosts.value, post => post.slug)
+    s.search.value = 'weekend seaside'
+    assert.deepEqual(slugs(), []) // phrase is the legacy literal-substring default
+    s.searchMode.value = 'all'
+    assert.deepEqual(slugs(), ['split'])
+    s.searchMode.value = 'any'
+    assert.deepEqual(slugs(), ['split', 'title', 'author'])
+    s.searchScope.value = 'title'
+    assert.deepEqual(slugs(), ['split', 'title', 'author'])
+    s.searchScope.value = 'summary'
+    assert.deepEqual(slugs(), ['split'])
+    s.searchScope.value = 'tags'
+    assert.deepEqual(slugs(), [])
+    s.searchScope.value = 'author'
+    s.search.value = 'TANGWZ'
+    assert.deepEqual(slugs(), ['title'])
+    s.searchMode.value = 'phrase'
+    s.searchScope.value = 'all'
+    s.search.value = 'seaside trip'
+    assert.deepEqual(slugs(), ['split'])
+    s.search.value = ''
+    s.searchMode.value = 'advanced'
+    s.searchClauses.value = [{ value: 'seaside', field: 'summary', excluded: false }, { value: 'weekend', field: 'title', excluded: true }]
+    assert.deepEqual(slugs(), []) // the conjunction of positive and exclusion clauses is intentional
+    s.searchClauses.value = [{ value: 'seaside', field: 'summary', excluded: false }]
+    assert.deepEqual(slugs(), ['split'])
+    assert.equal(s.posts.value.length, 3, 'search refinements only inspect currently loaded summaries')
+  } finally { h.close() }
+})
+
+test('Block72 modes and scopes restore from URLs, synchronize while preserving unrelated query/hash and clear to defaults', async () => {
+  const h = harness([row('one', 'lixq')], { listPath: '/blog?q=Alpha&match=all&in=title&keep=yes#saved', search: 'Alpha', activeTag: '', selectedCollection: '' })
+  try {
+    const s = h.state
+    assert.equal(s.searchMode.value, 'all')
+    assert.equal(s.searchScope.value, 'title')
+    s.searchMode.value = 'any'
+    s.searchScope.value = 'author'
+    await s.syncQuery()
+    assert.deepEqual({ ...h.route.query }, { q: 'Alpha', match: 'any', in: 'author', keep: 'yes', tag: undefined, saved: undefined, collection: undefined })
+    assert.equal(h.route.hash, '#saved')
+    s.resetFilters()
+    await s.syncQuery()
+    assert.equal(s.searchMode.value, 'phrase')
+    assert.equal(s.searchScope.value, 'all')
+    assert.equal(s.searchOrder.value, 'loaded')
+    assert.equal(s.searchClauses.value.length, 0)
+    assert.deepEqual({ ...h.route.query }, { q: undefined, keep: 'yes', tag: undefined, saved: undefined, collection: undefined })
+  } finally { h.close() }
+})
+
+test('Block72 advanced clauses and loaded ordering survive a pre-debounce article round trip and shared URL', async () => {
+  const posts = [row('second', 'tangwz', 'Travel'), row('first', 'lixq', 'Notes')]
+  const where = JSON.stringify([{ value: 'Travel', field: 'tags', excluded: true }])
+  const h = harness(posts, { listPath: `/blog?match=advanced&where=${encodeURIComponent(where)}#results` })
+  let snapshot
+  try {
+    assert.equal(h.state.searchMode.value, 'advanced')
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, p => p.slug), ['first'])
+    h.state.searchOrder.value = 'title'
+    snapshot = h.leave()
+    assert.equal(snapshot.refinements.match, 'advanced')
+    assert.equal(snapshot.refinements.sort, 'title')
+    assert.equal(snapshot.refinements.where, where)
+  } finally { h.close() }
+  const back = harness(posts, snapshot)
+  try {
+    assert.equal(back.state.searchMode.value, 'advanced')
+    assert.equal(back.state.searchOrder.value, 'title')
+    assert.deepEqual(Array.from(back.state.filteredPosts.value, p => p.slug), ['first'])
+    await back.state.syncQuery()
+    assert.equal(back.route.query.sort, 'title')
+    assert.equal(back.route.query.where, where)
+    assert.equal(back.route.hash, '#results')
   } finally { back.close() }
 })
 

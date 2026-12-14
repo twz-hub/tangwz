@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
+import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
-import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets, serializeHomeActivityExport } from '@/lib/home-activity-wall'
+import {
+  activityViewPath, buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths,
+  homeActivityWallDay, homeActivityWallFacets, readActivityViews, readSharedActivityView,
+  serializeHomeActivityExport, type ActivityView, type SavedActivityView,
+} from '@/lib/home-activity-wall'
 
 const props = defineProps<{
   posts: PostSummary[]
   moments: { id: number; author: string; content: string; created_at: number }[]
   postsReadAt?: number
   postsStatus: 'loading' | 'ready' | 'empty' | 'error'
+  profileKey: string
+  viewHash?: string
 }>()
 const id = useId()
 const kind = ref<'all' | 'posts' | 'moments'>('all')
@@ -17,6 +24,112 @@ const order = ref<'newest' | 'oldest'>('newest')
 const month = ref('all')
 const day = ref('all')
 const query = ref('')
+const viewName = ref('')
+const activeProfileKey = computed(() => props.profileKey === 'lixq' ? 'lixq' : 'tangwz')
+const savedViewsKey = computed(() => `tangwz:home-activity-views:${activeProfileKey.value}`)
+const savedViews = ref<SavedActivityView[]>([])
+const savedViewsNotice = ref('')
+const defaultView = computed(() => savedViews.value.find(view => view.isDefault))
+const temporaryViews = ref(false)
+const restoredFrom = ref('')
+const share = ref<{ id: string; url: string; status: string; copying: boolean }>()
+let lastRead: string | null = null
+
+function loadSavedViews(): void {
+  share.value = undefined
+  temporaryViews.value = false
+  lastRead = safeStorage.get(savedViewsKey.value)
+  savedViews.value = readActivityViews(lastRead)
+}
+function persistSavedViews(next: SavedActivityView[]): boolean {
+  if (lastRead !== safeStorage.get(savedViewsKey.value)) {
+    loadSavedViews()
+    savedViewsNotice.value = '其他页面已更新视图。已重新读取，请核对后重试。'
+    return false
+  }
+  const raw = JSON.stringify(next)
+  const validated = readActivityViews(raw)
+  if (validated.length !== next.length) {
+    savedViewsNotice.value = '请检查视图名称与筛选文字。'
+    return false
+  }
+  if (safeStorage.set(savedViewsKey.value, raw)) {
+    lastRead = raw
+    temporaryViews.value = false
+    savedViewsNotice.value = '已保存到本机当前主页。'
+  } else {
+    temporaryViews.value = true
+    savedViewsNotice.value = '本机存储不可用，保存视图仅在当前活动墙打开期间有效，不能作为下次默认视图。'
+  }
+  savedViews.value = validated
+  return true
+}
+function toggleDefault(view: SavedActivityView): void {
+  const next = savedViews.value.map(row => {
+    const copy = { ...row }
+    if (row.id === view.id && !view.isDefault) copy.isDefault = true
+    else delete copy.isDefault
+    return copy
+  })
+  persistSavedViews(next)
+}
+function showShare(view: SavedActivityView): void {
+  const path = activityViewPath(activeProfileKey.value, view)
+  if (path) share.value = { id: view.id, url: window.location.origin + path, status: '', copying: false }
+}
+async function copyShare(): Promise<void> {
+  const current = share.value
+  if (!current || current.copying) return
+  current.copying = true
+  current.status = ''
+  try {
+    await navigator.clipboard.writeText(current.url)
+    current.status = '已复制视图链接。'
+  } catch {
+    current.status = '无法自动复制，请从上方地址手动复制。'
+  } finally { current.copying = false }
+}
+function saveCurrentView(): void {
+  const name = viewName.value.trim().slice(0, 32)
+  if (!name || savedViews.value.length >= 8) return
+  const view: SavedActivityView = {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name, kind: kind.value, author: author.value, order: order.value,
+    month: month.value, day: day.value, query: query.value,
+  }
+  if (persistSavedViews([...savedViews.value, view])) viewName.value = ''
+}
+// A restored date or author may only occur in the second response, or no longer
+// be represented at all. Keep the view exact, including when there are zero hits.
+const restoredView = ref<ActivityView>()
+function applySavedView(view: ActivityView, source: string): void {
+  kind.value = view.kind
+  author.value = view.author
+  order.value = view.order
+  month.value = view.month
+  day.value = view.day
+  query.value = view.query
+  restoredView.value = view
+  restoredFrom.value = source
+}
+function deleteSavedView(id: string): void {
+  if (persistSavedViews(savedViews.value.filter(view => view.id !== id)) && share.value?.id === id) share.value = undefined
+}
+watch(activeProfileKey, () => {
+  viewName.value = ''
+  savedViewsNotice.value = ''
+  loadSavedViews()
+}, { immediate: true, flush: 'sync' })
+watch([activeProfileKey, () => props.viewHash], ([profile, hash]) => {
+  share.value = undefined
+  resetFilters()
+  const shared = hash && readSharedActivityView(profile, hash)
+  if (shared) applySavedView(shared, '已从分享链接恢复筛选，未改动本机视图。')
+  else {
+    if (defaultView.value) applySavedView(defaultView.value, `已恢复本机默认视图「${defaultView.value.name}」。`)
+    if (hash) restoredFrom.value = `分享链接无效，已忽略。${restoredFrom.value}`
+  }
+}, { immediate: true })
 const postsReceiptDate = computed(() => {
   if (props.postsStatus === 'loading' || props.postsStatus === 'error' || props.postsReadAt === undefined) return null
   const date = new Date(props.postsReadAt)
@@ -25,7 +138,7 @@ const postsReceiptDate = computed(() => {
 const entries = computed(() => buildHomeActivityWall(props.posts, props.moments))
 const postCount = computed(() => entries.value.filter(entry => entry.kind === 'post').length)
 const authors = computed(() => (['tangwz', 'lixq'] as const)
-  .filter(value => entries.value.some(entry => entry.author === value)))
+  .filter(value => author.value === value || entries.value.some(entry => entry.author === value)))
 const months = computed(() => homeActivityWallMonths(entries.value))
 const sourceChoices = [
   { value: 'all', label: '全部片段', detail: '文章与公开动态合排' },
@@ -87,8 +200,14 @@ function removeFilter(key: string): void {
   if (key === 'query') query.value = ''
 }
 
-// Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
+// Restored filters remain exact across staggered replies. After editing, normal
+// ad hoc filters once again follow replacement data. Never replay a view on fetch.
+watch([kind, author, order, month, day, query], () => {
+  restoredView.value = undefined
+  restoredFrom.value = ''
+}, { flush: 'sync' })
 watch(entries, (items) => {
+  if (restoredView.value) return
   if (!items.length) resetFilters()
   else {
     if (author.value !== 'all' && !items.some(item => item.author === author.value)) author.value = 'all'
@@ -98,6 +217,9 @@ watch(entries, (items) => {
 }, { flush: 'sync' })
 
 function resetFilters(): void {
+  // Switching away from an unfiltered shared view changes no controls.
+  restoredFrom.value = ''
+  restoredView.value = undefined
   kind.value = 'all'
   author.value = 'all'
   order.value = 'newest'
@@ -166,6 +288,34 @@ function dateLabel(timestamp: number): string {
       <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && day === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
       <a v-if="visibleEntries.length" class="activity-export" :href="exportHref" download="tangwz-home-activity.json">下载当前筛选结果（{{ visibleEntries.length }}）</a>
     </div>
+    <section class="activity-saved-views" aria-label="保存的活动墙视图">
+      <form class="activity-view-save" @submit.prevent="saveCurrentView">
+        <label :for="`${id}-view-name`">为当前组合命名
+          <input :id="`${id}-view-name`" :value="viewName" maxlength="32" autocomplete="off" placeholder="例如：只看冬天的文章" @input="viewName = ($event.target as HTMLInputElement).value.slice(0, 32)">
+        </label>
+        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= 8">保存当前筛选</button>
+        <span>{{ savedViews.length }} / 8 个本机视图</span>
+      </form>
+      <ul v-if="savedViews.length" class="activity-view-list" aria-label="已保存视图">
+        <li v-for="view in savedViews" :key="view.id">
+          <button type="button" @click="applySavedView(view, `已恢复视图「${view.name}」。`)">{{ view.name }}</button>
+          <button type="button" :aria-label="`${view.isDefault ? '取消默认' : '设为默认'}视图：${view.name}`"
+            @click="toggleDefault(view)">{{ view.isDefault ? '取消默认' : '设为默认' }}</button>
+          <button type="button" :aria-label="`分享视图：${view.name}`" :aria-expanded="share?.id === view.id"
+            @click="share?.id === view.id ? share = undefined : showShare(view)">分享视图</button>
+          <button type="button" :aria-label="`删除视图：${view.name}`" @click="deleteSavedView(view.id)">删除</button>
+          <div v-if="share && share.id === view.id" class="view-share">
+            <p class="activity-scope">链接包含筛选条件和排序，不含视图名称或片段内容。{{ view.query ? `接收方能看到搜索文字「${view.query}」。` : '' }}打开后需手动加载公开动态，结果可能因时间和时区而异。</p>
+            <label>视图分享链接<input readonly :value="share.url" @focus="($event.target as HTMLInputElement).select()" /></label>
+            <button type="button" :disabled="share.copying" @click="copyShare">{{ share.copying ? '正在复制…' : '复制链接' }}</button>
+            <p v-if="share.status" class="activity-state" role="status">{{ share.status }}</p>
+          </div>
+        </li>
+      </ul>
+      <p class="activity-scope">当前主页最多保存 8 个本机视图。<template v-if="!temporaryViews">下次打开活动墙将{{ defaultView ? `使用默认视图「${defaultView.name}」` : '显示全部片段' }}。</template>分享链接优先，只恢复筛选和排序，不补载历史。</p>
+      <p v-if="restoredFrom" class="activity-state" role="status">{{ restoredFrom }}</p>
+      <p v-if="savedViewsNotice" class="activity-state" role="status">{{ savedViewsNotice }}</p>
+    </section>
     <div class="activity-explorer">
       <nav class="activity-sources" aria-label="按内容类型浏览本次片段">
         <button v-for="source in sourceChoices" :key="source.value" :data-activity-kind="source.value" type="button" :aria-pressed="kind === source.value" :aria-controls="`${id}-results`" @click="kind = source.value">
@@ -234,6 +384,17 @@ function dateLabel(timestamp: number): string {
 select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 select { width: 100%; color-scheme: dark; }
 .activity-export { display: inline-flex; min-height: 44px; align-items: center; color: var(--home-ink-strong); overflow-wrap: anywhere; }
+.activity-saved-views { display: grid; gap: var(--home-space-2); margin-block: var(--home-space-4); padding-block: var(--home-space-3); border-block: 1px solid var(--home-ink-line); }
+.activity-view-save { display: flex; flex-wrap: wrap; align-items: end; gap: var(--home-space-2); }
+.activity-view-save label { display: grid; flex: 1 1 220px; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.activity-view-save > span { align-self: center; color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.activity-view-list { display: flex; flex-wrap: wrap; gap: var(--home-space-2); margin: 0; padding: 0; list-style: none; }
+.activity-view-list li { display: flex; gap: var(--home-space-1); }
+.activity-view-list button { min-height: 44px; }
+.activity-view-list li { flex-wrap: wrap; min-width: 0; }
+.view-share { display: grid; flex: 1 1 100%; gap: var(--home-space-2); min-width: min(100%, 420px); padding: var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; }
+.view-share label { display: grid; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.view-share input { font-family: var(--home-font-mono); font-size: var(--home-size-meta); }
 select option { background: #151824; color: #fff; }
 button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }

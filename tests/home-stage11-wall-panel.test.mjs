@@ -37,6 +37,7 @@ const component = evaluate(componentCode, {
   vue,
   '@/lib/home-activity-wall': helper,
   '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
+  '@/utils': { safeStorage: { get: () => null, set: () => true } },
 }).default
 
 const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null })
