@@ -2602,6 +2602,35 @@ export function computeThreadReplyDepthHistogram(
   }
 }
 
+export function toggleFeaturedMessage(featuredIds: number[], messageId: number): number[] {
+  if (!Number.isInteger(messageId) || messageId <= 0) return featuredIds
+  return featuredIds.includes(messageId)
+    ? featuredIds.filter((id) => id !== messageId)
+    : [...featuredIds, messageId]
+}
+
+export function filterFeaturedMessages(
+  messages: GuestbookMessage[],
+  featuredIds: ReadonlySet<number> | number[],
+): GuestbookMessage[] {
+  const set = featuredIds instanceof Set ? featuredIds : new Set(featuredIds)
+  return messages.filter((item) => set.has(item.id))
+}
+
+export function countUnreadGuestbookReplies(
+  messages: GuestbookMessage[],
+  readReplyIds: ReadonlySet<number> | number[],
+  notifyEnabled = true,
+): number {
+  if (!notifyEnabled) return 0
+  const readSet = readReplyIds instanceof Set ? readReplyIds : new Set(readReplyIds)
+  return messages.filter((item) => item.parent_id != null && !readSet.has(item.id)).length
+}
+
+export function markAllGuestbookRepliesRead(messages: GuestbookMessage[]): number[] {
+  return messages.filter((item) => item.parent_id != null).map((item) => item.id)
+}
+
 
 
 

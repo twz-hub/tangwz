@@ -11,7 +11,55 @@ const AboutSkillGraph = defineAsyncComponent(() => import('@/components/about/as
 const AboutGuestbookHighlights = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutGuestbookHighlights))
 const AboutTimelineSection = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutTimelineSection))
 
+const quickEntries = [
+  { label: 'Hub 主页', to: '/', desc: '回到双人主站入口' },
+  { label: 'Couple 空间', to: '/love', desc: '纪念日、心愿与动态' },
+  { label: 'Guestbook 留言板', to: '/guestbook', desc: '留下路过的足迹' },
+  { label: 'Blog 博客', to: '/blog', desc: '阅读随笔与技术记录' },
+]
+
+const recentUpdates = [
+  { title: '情侣空间百日周期与纪念日联动', tag: 'Couple', to: '/love', date: '近期更新' },
+  { title: '博客文章与慢图排版优化', tag: 'Blog', to: '/blog', date: '近期更新' },
+  { title: '我们的小窝 3D 庭院互动', tag: 'Nest', to: '/nest', date: '持续打磨' },
+]
+
 const stack = ['Vue 3', 'Vite', 'TypeScript', 'Three.js', 'Cloudflare Workers', 'Cloudflare D1', 'markdown-it']
+
+const skillHighlights = [
+  { name: 'Vue 3 & TypeScript', level: 92, group: '前端工程' },
+  { name: 'Cloudflare Workers & D1', level: 88, group: '边缘全栈' },
+  { name: 'Three.js & 交互动效', level: 82, group: '创意图形' },
+  { name: '自动化测试 & 性能预算', level: 85, group: '工程质量' },
+]
+
+const contactCards = [
+  { key: 'email', label: '联系邮箱', value: 'hello@tangwz.com', actionLabel: '复制邮箱' },
+  { key: 'github', label: 'GitHub 主页', value: 'https://github.com/twz-hub', actionLabel: '复制链接' },
+  { key: 'blog', label: '博客 RSS / 归档', value: 'https://tangwz.com/blog', actionLabel: '复制地址' },
+]
+
+const copiedContactKey = ref<string | null>(null)
+const contactFeedback = ref('')
+
+async function copyContact(key: string, value: string): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+    }
+    copiedContactKey.value = key
+    contactFeedback.value = `已复制：${value}`
+  } catch {
+    copiedContactKey.value = key
+    contactFeedback.value = `请手动复制：${value}`
+  }
+}
+
+function exportPrintableResume(): void {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
+  }
+}
 
 const principles = [
   { title: '隐私与克制', desc: '零第三方追踪与广告，照片与头像经本地压缩后直接存入自有数据库。' },
@@ -116,8 +164,24 @@ onMounted(() => {
         </div>
       </header>
 
+      <!-- 快捷入口 -->
+      <section class="card glass liquid-glass enter" style="--d: 0.14s" aria-label="快捷入口">
+        <h2 class="card-title">快捷入口</h2>
+        <nav class="quick-entry-grid" aria-label="快捷导航">
+          <RouterLink
+            v-for="entry in quickEntries"
+            :key="entry.to"
+            class="quick-entry-link liquid-glass spotlight"
+            :to="entry.to"
+          >
+            <span class="quick-entry-label">{{ entry.label }}</span>
+            <span class="quick-entry-desc">{{ entry.desc }}</span>
+          </RouterLink>
+        </nav>
+      </section>
+
       <!-- 我们 -->
-      <section class="card glass enter" style="--d: 0.16s">
+      <section class="card glass liquid-glass enter" style="--d: 0.16s">
         <h2 class="card-title">我们</h2>
         <div class="us-grid">
           <RouterLink
@@ -204,14 +268,67 @@ onMounted(() => {
       <!-- 技能图谱 -->
       <AboutSkillGraph />
 
+      <!-- 技能可视化与联系卡片 -->
+      <section class="card glass enter profile-resume-card" style="--d: 0.31s" aria-label="个人档案与联系">
+        <div class="resume-head">
+          <h2 class="card-title">能力档案与联系</h2>
+          <button type="button" class="print-resume-btn" @click="exportPrintableResume">
+            导出打印版简历
+          </button>
+        </div>
+
+        <div class="skill-bars" aria-label="技能熟练度">
+          <div v-for="skill in skillHighlights" :key="skill.name" class="skill-bar-item">
+            <div class="skill-bar-meta">
+              <span class="skill-bar-name">{{ skill.name }}</span>
+              <span class="skill-bar-group">{{ skill.group }} · {{ skill.level }}%</span>
+            </div>
+            <div class="skill-bar-track" role="progressbar" :aria-valuenow="skill.level" aria-valuemin="0" aria-valuemax="100">
+              <div class="skill-bar-fill" :style="{ width: `${skill.level}%` }" />
+            </div>
+          </div>
+        </div>
+
+        <div class="contact-cards" aria-label="联系卡片">
+          <div v-for="item in contactCards" :key="item.key" class="contact-card glass-chip">
+            <div class="contact-card-info">
+              <span class="contact-card-label">{{ item.label }}</span>
+              <span class="contact-card-value">{{ item.value }}</span>
+            </div>
+            <button
+              type="button"
+              class="contact-copy-btn"
+              @click="copyContact(item.key, item.value)"
+            >
+              {{ copiedContactKey === item.key ? '已复制' : item.actionLabel }}
+            </button>
+          </div>
+        </div>
+        <p v-if="contactFeedback" class="contact-feedback" role="status">{{ contactFeedback }}</p>
+      </section>
+
       <!-- 留言精选墙 -->
       <AboutGuestbookHighlights />
 
       <!-- 站点时间线 -->
       <AboutTimelineSection />
 
+      <!-- 近期更新联动 -->
+      <section class="card glass liquid-glass enter" style="--d: 0.305s" aria-label="近期更新联动">
+        <h2 class="card-title">近期更新联动</h2>
+        <ul class="recent-updates-list">
+          <li v-for="upd in recentUpdates" :key="upd.title" class="recent-update-item glass-chip">
+            <RouterLink :to="upd.to" class="recent-update-link">
+              <span class="recent-update-tag">{{ upd.tag }}</span>
+              <span class="recent-update-title">{{ upd.title }}</span>
+              <span class="recent-update-date">{{ upd.date }} →</span>
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
+
       <!-- 设计原则 -->
-      <section class="card glass enter" style="--d: 0.31s">
+      <section class="card glass liquid-glass enter" style="--d: 0.31s">
         <h2 class="card-title">设计原则</h2>
         <div class="principles-grid">
           <div v-for="p in principles" :key="p.title" class="principle-item glass-chip">
@@ -244,6 +361,18 @@ onMounted(() => {
 .status-pill,.stack-chip{border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);font-size:12px;padding:4px 10px;color:var(--text-normal);display:inline-flex;align-items:center;gap:6px}
 .status-dot{width:7px;height:7px;border-radius:50%;background:var(--success)}
 .card{padding:22px 24px;gap:14px}
+.liquid-glass{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:20px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,36,.52)}
+.quick-entry-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.quick-entry-link{display:grid;gap:3px;padding:12px 14px;border-radius:14px;text-decoration:none;transition:border-color .2s,transform .2s var(--ease-spring)}
+.quick-entry-link:hover,.quick-entry-link:focus-visible{border-color:rgba(255,255,255,.26);transform:translateY(-2px)}
+.quick-entry-label{font-size:13.5px;font-weight:600;color:var(--text-strong)}
+.quick-entry-desc{font-size:12px;color:var(--text-dim)}
+.recent-updates-list{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.recent-update-item{border-radius:12px}
+.recent-update-link{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;text-decoration:none;color:var(--text-normal)}
+.recent-update-tag{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(129,140,248,.18);color:var(--accent-soft);font-weight:600}
+.recent-update-title{flex:1;font-size:13px;color:var(--text-strong)}
+.recent-update-date{font-size:12px;color:var(--text-muted)}
 .card-title{font-size:14px;font-weight:600;color:var(--text-muted);letter-spacing:.06em}
 .us-card,.dir-item{transition:border-color .2s,transform .2s var(--ease-spring)}
 .us-card{justify-items:center;gap:8px;padding:18px 14px;text-align:center}
@@ -259,4 +388,106 @@ onMounted(() => {
 .dir-arrow,.visit-label{font-size:12px;color:var(--text-muted)}
 @media (max-width:640px){.principles-grid,.us-grid,.dir-grid{grid-template-columns:1fr}.card{padding:18px}}
 @media (prefers-reduced-motion:reduce){.us-card,.dir-item{transform:none;transition:none}}
+.resume-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.print-resume-btn,
+.contact-copy-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(165, 180, 252, 0.36);
+  background: rgba(129, 140, 248, 0.16);
+  color: var(--text-strong);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.skill-bars {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.skill-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+
+.skill-bar-group {
+  opacity: 0.72;
+  font-size: 12px;
+}
+
+.skill-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.skill-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #818cf8, #e879f9);
+}
+
+.contact-cards {
+  margin-top: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.contact-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+
+.contact-card-info {
+  display: grid;
+  gap: 2px;
+}
+
+.contact-card-label {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.contact-card-value {
+  font-size: 13.5px;
+  word-break: break-all;
+}
+
+.contact-feedback {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: #a5b4fc;
+}
+
+@media print {
+  .about-page {
+    background: #fff !important;
+    color: #111827 !important;
+  }
+  .print-resume-btn,
+  .contact-copy-btn {
+    display: none !important;
+  }
+  .card {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    background: #fff !important;
+  }
+}
 </style>

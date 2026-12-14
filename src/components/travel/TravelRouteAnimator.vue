@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import type { PlaceSummary, Trip } from '@/lib/couple-travel'
 import {
   buildRouteStopNodes,
+  buildRouteStoryCards,
   buildRouteSvgPath,
   interpolateRoutePoint,
   type RouteAnimationMode,
@@ -56,6 +57,7 @@ const normalizedProgress = computed(() => Math.min(1, Math.max(0, progressPct.va
 const interpolated = computed(() => interpolateRoutePoint(stops.value, normalizedProgress.value))
 const activeStop = computed(() => interpolated.value.currentStop)
 const activeIndex = computed(() => interpolated.value.activeIndex)
+const storyCards = computed(() => buildRouteStoryCards(stops.value, props.places, props.trip))
 const dashOffset = computed(() => Number((100 - Math.min(100, Math.max(0, progressPct.value))).toFixed(2)))
 
 const stars = [
@@ -271,6 +273,27 @@ onBeforeUnmount(() => {
     </div>
 
     <p v-else class="tra-empty">记录足迹或行程安排后，可在此回放你们的路线轨迹。</p>
+
+    <div v-if="storyCards.length" class="tra-story-cards" aria-label="城市故事线">
+      <button
+        v-for="card in storyCards"
+        :key="card.index"
+        type="button"
+        class="tra-story-card"
+        :class="{ active: card.index === activeIndex }"
+        :aria-expanded="card.index === activeIndex"
+        @click="jumpToStop(card.index)"
+      >
+        <div class="tra-story-head">
+          <strong>{{ card.index + 1 }}. {{ card.title }}</strong>
+          <span>{{ card.date }}</span>
+        </div>
+        <div v-if="card.index === activeIndex" class="tra-story-body">
+          <p>{{ card.highlight }}</p>
+          <p class="tra-story-meta">照片 {{ card.photoCount }} 张 · {{ card.budgetSummary }}</p>
+        </div>
+      </button>
+    </div>
 
     <div v-if="stops.length" class="tra-controls">
       <div class="tra-btn-row">

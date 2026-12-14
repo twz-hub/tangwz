@@ -61,6 +61,22 @@ const config = ref<YearbookPrintConfig>({ ...DEFAULT_YEARBOOK_PRINT_CONFIG })
 const copyHint = ref('')
 const selectedThemeId = ref<YearbookPrintThemePresetId>('classic-warm')
 const showBookletSummary = ref(false)
+const printReadyOnly = ref(false)
+
+const storylineDigest = computed(() => {
+  const quarters = [
+    { key: 'Q1', label: 'Q1 · 春季篇 (1-3月)', records: [] as YearbookRecord[] },
+    { key: 'Q2', label: 'Q2 · 夏季篇 (4-6月)', records: [] as YearbookRecord[] },
+    { key: 'Q3', label: 'Q3 · 秋季篇 (7-9月)', records: [] as YearbookRecord[] },
+    { key: 'Q4', label: 'Q4 · 冬季篇 (10-12月)', records: [] as YearbookRecord[] },
+  ]
+  for (const record of props.records) {
+    const month = Number.parseInt(String(record.date || '').slice(5, 7), 10)
+    const idx = Number.isFinite(month) && month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : 0
+    quarters[idx]!.records.push(record)
+  }
+  return quarters.filter((q) => q.records.length > 0)
+})
 
 const readiness = computed(() =>
   auditYearbookPrintReadiness(props.records, config.value),
@@ -666,6 +682,22 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       </span>
     </div>
 
+    <section v-if="storylineDigest.length" class="ybp-digest" :class="{ 'is-print-ready': printReadyOnly }">
+      <div class="ybp-digest-head">
+        <strong>季度故事线摘要</strong>
+        <label class="ybp-print-toggle">
+          <input v-model="printReadyOnly" type="checkbox" />
+          <span>打印优化视图</span>
+        </label>
+      </div>
+      <div class="ybp-digest-grid">
+        <div v-for="q in storylineDigest" :key="q.key" class="ybp-digest-quarter">
+          <span class="ybp-digest-label">{{ q.label }} ({{ q.records.length }})</span>
+          <p class="ybp-digest-titles">{{ q.records.slice(0, 3).map((r) => r.title || r.date).join(' · ') }}</p>
+        </div>
+      </div>
+    </section>
+
     <footer class="ybp-foot">
       <ul class="ybp-audits" aria-label="印前检查结果">
         <li
@@ -953,5 +985,17 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 .ybp-quick-meta {
   margin-left: auto;
   opacity: 0.75;
+}
+@media print {
+  .ybp-actions,
+  .ybp-print-toggle,
+  .ybp-controls,
+  .ybp-theme-row {
+    display: none !important;
+  }
+  .ybp-digest {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
 }
 </style>

@@ -129,7 +129,7 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
   const settingsRequest = Promise.withResolvers(), profileRequest = Promise.withResolvers()
   const imports = {
     vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
-    'vue-router': { useRoute: () => ({ path: '/guestbook' }) },
+    'vue-router': { useRoute: () => ({ path: '/guestbook', query: {} }) },
     '@/router': {}, '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
@@ -176,6 +176,7 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
   const posts = []
   const imports = {
     vue: { ...vue, onMounted() {}, onUnmounted() {} },
+    'vue-router': { useRoute: () => ({ query: {} }) },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
     '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },

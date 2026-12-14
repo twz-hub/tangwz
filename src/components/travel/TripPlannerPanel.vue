@@ -31,7 +31,57 @@ export interface PlannerTrip {
 }
 
 const STORAGE_KEY = 'tangwz:travel-planner'
+const ITINERARY_STORAGE_KEY = 'tangwz:trip-itinerary'
 const DAY_MS = 86_400_000
+
+type ScheduleCategory = 'transport' | 'lodging' | 'food' | 'ticket' | 'other'
+
+const SCHEDULE_CATEGORY_LABELS: Record<ScheduleCategory, string> = {
+  transport: '交通',
+  lodging: '住宿',
+  food: '餐饮',
+  ticket: '门票',
+  other: '其他',
+}
+
+export interface TripScheduleItem {
+  id: string
+  day: number
+  title: string
+  cost: number
+  category?: ScheduleCategory
+}
+
+function parseBudgetAmount(raw: string): number {
+  const cleaned = String(raw || '').replace(/[^\d.]/g, '')
+  const val = Number.parseFloat(cleaned)
+  return Number.isFinite(val) && val >= 0 ? val : 0
+}
+
+function formatTripShareCard(
+  plan: Pick<PlannerTrip, 'title' | 'destination' | 'startDate' | 'endDate' | 'budget'> | null,
+  items: readonly TripScheduleItem[],
+): string {
+  const title = plan?.title?.trim() || '旅行计划'
+  const dest = plan?.destination?.trim() || '待定'
+  const dates = plan ? `${plan.startDate} ~ ${plan.endDate}` : ''
+  const budgetTotal = parseBudgetAmount(plan?.budget ?? '')
+  const scheduledTotal = items.reduce((sum, item) => sum + (Number.isFinite(item.cost) ? item.cost : 0), 0)
+  const remaining = budgetTotal - scheduledTotal
+  const lines = [
+    `【${title}】`,
+    `目的地：${dest}${dates ? ` | 日期：${dates}` : ''}`,
+    `预算总计：¥${budgetTotal.toFixed(0)} | 已排日程：¥${scheduledTotal.toFixed(0)} | 剩余：¥${remaining.toFixed(0)}`,
+  ]
+  if (items.length > 0) {
+    lines.push('日程安排：')
+    const sorted = [...items].sort((a, b) => a.day - b.day)
+    for (const item of sorted) {
+      lines.push(`- 第${item.day}天 ${item.title} (¥${item.cost.toFixed(0)})`)
+    }
+  }
+  return lines.join('\n')
+}
 
 function today(): string {
   const d = new Date()
@@ -74,6 +124,13 @@ const plans = ref<PlannerTrip[]>([])
 const activeId = ref<string | null>(null)
 const statusMsg = ref('')
 const newCheckText = ref('')
+const scheduleItems = ref<TripScheduleItem[]>([])
+const newScheduleDay = ref(1)
+const newScheduleTitle = ref('')
+const newScheduleCost = ref('')
+const newScheduleCategory = ref<ScheduleCategory>('other')
+const draggedScheduleIndex = ref<number | null>(null)
+const dragOverScheduleIndex = ref<number | null>(null)
 
 const activePlan = computed(() => plans.value.find((p) => p.id === activeId.value) ?? null)
 
@@ -82,6 +139,147 @@ const checklistProgress = computed(() => {
   const done = list.filter((item) => item.done).length
   return { done, total: list.length }
 })
+
+const budgetTotal = computed(() => parseBudgetAmount(activePlan.value?.budget ?? ''))
+const totalScheduledCost = computed(() =>
+  scheduleItems.value.reduce((sum, item) => sum + (Number.isFinite(item.cost) ? item.cost : 0), 0),
+)
+const remainingBudget = computed(() => budgetTotal.value - totalScheduledCost.value)
+
+const budgetBreakdown = computed(() => {
+  const totals: Record<ScheduleCategory, number> = {
+    transport: 0,
+    lodging: 0,
+    food: 0,
+    ticket: 0,
+    other: 0,
+  }
+  for (const item of scheduleItems.value) {
+    const cat: ScheduleCategory = item.category && item.category in totals ? item.category : 'other'
+    totals[cat] += Number.isFinite(item.cost) ? item.cost : 0
+  }
+  const grandTotal = totalScheduledCost.value
+  return (Object.keys(SCHEDULE_CATEGORY_LABELS) as ScheduleCategory[]).map((key) => {
+    const amount = totals[key]
+    const percent = grandTotal > 0 ? Math.round((amount / grandTotal) * 100) : 0
+    return {
+      key,
+      label: SCHEDULE_CATEGORY_LABELS[key],
+      amount,
+      percent,
+    }
+  })
+})
+
+function loadScheduleItems(): void {
+  const raw = safeStorage.get(ITINERARY_STORAGE_KEY)
+  if (!raw) {
+    scheduleItems.value = []
+    return
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      scheduleItems.value = parsed.filter(
+        (item): item is TripScheduleItem =>
+          Boolean(item && typeof item.id === 'string' && typeof item.title === 'string'),
+      )
+    }
+  } catch {
+    scheduleItems.value = []
+  }
+}
+
+function persistScheduleItems(): void {
+  safeStorage.set(ITINERARY_STORAGE_KEY, JSON.stringify(scheduleItems.value))
+}
+
+function addScheduleItem(): void {
+  const title = newScheduleTitle.value.trim()
+  if (!title) return
+  const day = Math.max(1, Math.floor(Number(newScheduleDay.value) || 1))
+  const cost = Math.max(0, Number.parseFloat(newScheduleCost.value) || 0)
+  scheduleItems.value.push({ id: newId(), day, title, cost, category: newScheduleCategory.value })
+  newScheduleTitle.value = ''
+  newScheduleCost.value = ''
+  persistScheduleItems()
+}
+
+function moveScheduleItem(fromIndex: number, toIndex: number): void {
+  if (
+    fromIndex < 0
+    || toIndex < 0
+    || fromIndex >= scheduleItems.value.length
+    || toIndex >= scheduleItems.value.length
+    || fromIndex === toIndex
+  ) {
+    return
+  }
+  const next = [...scheduleItems.value]
+  const [moved] = next.splice(fromIndex, 1)
+  if (!moved) return
+  next.splice(toIndex, 0, moved)
+  scheduleItems.value = next
+  persistScheduleItems()
+}
+
+function onScheduleDragStart(index: number): void {
+  draggedScheduleIndex.value = index
+}
+
+function onScheduleDragOver(index: number): void {
+  dragOverScheduleIndex.value = index
+}
+
+function onScheduleDrop(index: number): void {
+  if (draggedScheduleIndex.value !== null) {
+    moveScheduleItem(draggedScheduleIndex.value, index)
+  }
+  draggedScheduleIndex.value = null
+  dragOverScheduleIndex.value = null
+}
+
+function onScheduleDragEnd(): void {
+  draggedScheduleIndex.value = null
+  dragOverScheduleIndex.value = null
+}
+
+function removeScheduleItem(id: string): void {
+  scheduleItems.value = scheduleItems.value.filter((item) => item.id !== id)
+  persistScheduleItems()
+}
+
+function downloadShareCard(format: 'txt' | 'md'): void {
+  const text = formatTripShareCard(activePlan.value, scheduleItems.value)
+  const content = format === 'md'
+    ? text.replace(/^【(.+?)】/m, '# $1').replace(/^日程安排：$/m, '## 日程安排')
+    : text
+  const title = activePlan.value?.title?.trim() || '旅行计划'
+  if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+    const blob = new Blob([content], { type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${title}-行程分享卡.${format}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
+  statusMsg.value = `已导出 .${format} 分享卡`
+}
+
+async function exportShareCard(): Promise<void> {
+  const text = formatTripShareCard(activePlan.value, scheduleItems.value)
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    }
+    statusMsg.value = '已复制分享卡'
+  } catch {
+    statusMsg.value = '已生成分享卡'
+  }
+}
 
 function loadPlans(): void {
   const raw = safeStorage.get(STORAGE_KEY)
@@ -221,6 +419,7 @@ watch(
 
 onMounted(() => {
   loadPlans()
+  loadScheduleItems()
 })
 </script>
 
@@ -295,6 +494,14 @@ onMounted(() => {
           </label>
         </div>
 
+        <div class="planner-budget-summary">
+          <span>已排日程：¥{{ totalScheduledCost.toFixed(0) }}</span>
+          <span :class="{ 'is-over': remainingBudget < 0 }">
+            {{ remainingBudget >= 0 ? `剩余预算：¥${remainingBudget.toFixed(0)}` : `超出预算：¥${Math.abs(remainingBudget).toFixed(0)}` }}
+          </span>
+          <button type="button" class="glass-chip planner-btn" @click="exportShareCard">导出分享卡</button>
+        </div>
+
         <label class="planner-field-label">
           <span>总体备忘</span>
           <textarea v-model="activePlan.notes" class="field planner-textarea" rows="2" maxlength="1000" placeholder="交通、住宿或整体节奏想法…" />
@@ -335,6 +542,55 @@ onMounted(() => {
               <input v-model="day.note" class="field" maxlength="240" placeholder="交通或预约提醒" />
             </label>
           </div>
+        </div>
+
+        <div class="planner-section">
+          <div class="planner-section-head">
+            <h4>日程明细与预算 ({{ scheduleItems.length }})</h4>
+            <div class="planner-share-actions">
+              <button type="button" class="glass-chip planner-btn" @click="exportShareCard">复制分享卡</button>
+              <button type="button" class="glass-chip planner-btn" @click="downloadShareCard('txt')">下载 .txt</button>
+              <button type="button" class="glass-chip planner-btn" @click="downloadShareCard('md')">下载 .md</button>
+            </div>
+          </div>
+          <form class="form-row planner-row" @submit.prevent="addScheduleItem">
+            <input v-model.number="newScheduleDay" type="number" min="1" class="field is-compact" aria-label="第几天" placeholder="天数" />
+            <select v-model="newScheduleCategory" class="field is-compact" aria-label="费用分类">
+              <option v-for="(label, key) in SCHEDULE_CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
+            </select>
+            <input v-model="newScheduleTitle" class="field" maxlength="120" aria-label="日程项目" placeholder="日程项目，如：西湖游船" />
+            <input v-model="newScheduleCost" type="number" min="0" step="1" class="field is-compact" aria-label="预估费用" placeholder="费用(¥)" />
+            <button type="submit" class="glass-chip planner-btn">添加日程</button>
+          </form>
+          <div v-if="scheduleItems.length" class="planner-budget-chart" aria-label="预算分配图表">
+            <div v-for="row in budgetBreakdown" :key="row.key" class="planner-budget-bar-row">
+              <span class="planner-budget-bar-label">{{ row.label }}</span>
+              <div class="planner-budget-bar-track">
+                <div class="planner-budget-bar-fill" :class="`is-${row.key}`" :style="{ width: `${row.percent}%` }" />
+              </div>
+              <span class="planner-budget-bar-value">¥{{ row.amount.toFixed(0) }} ({{ row.percent }}%)</span>
+            </div>
+          </div>
+          <ul v-if="scheduleItems.length" class="planner-checklist">
+            <li
+              v-for="(item, index) in scheduleItems"
+              :key="item.id"
+              class="planner-check-item planner-schedule-item"
+              :class="{ 'is-dragging': draggedScheduleIndex === index, 'is-drag-over': dragOverScheduleIndex === index }"
+              draggable="true"
+              @dragstart="onScheduleDragStart(index)"
+              @dragover.prevent="onScheduleDragOver(index)"
+              @drop.prevent="onScheduleDrop(index)"
+              @dragend="onScheduleDragEnd"
+            >
+              <span>第 {{ item.day }} 天 · [{{ SCHEDULE_CATEGORY_LABELS[item.category || 'other'] }}] {{ item.title }} · ¥{{ item.cost.toFixed(0) }}</span>
+              <div class="planner-schedule-actions">
+                <button type="button" class="glass-chip planner-btn" :disabled="index === 0" :aria-label="`上移 ${item.title}`" @click="moveScheduleItem(index, index - 1)">↑</button>
+                <button type="button" class="glass-chip planner-btn" :disabled="index === scheduleItems.length - 1" :aria-label="`下移 ${item.title}`" @click="moveScheduleItem(index, index + 1)">↓</button>
+                <button type="button" class="glass-chip planner-btn" @click="removeScheduleItem(item.id)">移除</button>
+              </div>
+            </li>
+          </ul>
         </div>
 
         <div class="planner-section">
@@ -577,6 +833,71 @@ onMounted(() => {
   margin: 0;
   font-size: 0.88rem;
   opacity: 0.72;
+}
+
+.planner-share-actions,
+.planner-schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.planner-schedule-item {
+  cursor: grab;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.planner-schedule-item.is-dragging {
+  opacity: 0.55;
+}
+
+.planner-schedule-item.is-drag-over {
+  border-color: var(--accent, #6366f1);
+}
+
+.planner-budget-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.planner-budget-bar-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 92px;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.planner-budget-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.planner-budget-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #6366f1;
+  transition: width 0.2s ease;
+}
+
+.planner-budget-bar-fill.is-transport { background: #38bdf8; }
+.planner-budget-bar-fill.is-lodging { background: #a855f7; }
+.planner-budget-bar-fill.is-food { background: #f59e0b; }
+.planner-budget-bar-fill.is-ticket { background: #10b981; }
+.planner-budget-bar-fill.is-other { background: #64748b; }
+
+.planner-budget-bar-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
 @media (max-width: 768px) {
