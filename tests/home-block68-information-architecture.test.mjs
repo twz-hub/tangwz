@@ -29,16 +29,19 @@ function component(path, imports) {
   return evaluate(compileScript(descriptor, { id: 'block68', inlineTemplate: true }).content, imports).default
 }
 const helper = evaluate(read('src/lib/home-activity-wall.ts'))
+const appearance = evaluate(read('src/lib/home-appearance.ts'))
 const profile = { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) }
+const storage = new Map()
 const Wall = component('src/components/HomeActivityWall.vue', {
   vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+  '@/utils': { safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true } } },
 })
-const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {},
+const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {}, listeners: {},
   focus(options) { this.focused = options }, scrollIntoView(options) { this.scrolled = options },
-  matches() { return false }, addEventListener() {}, removeEventListener() {},
+  matches() { return false }, addEventListener(name, handler) { this.listeners[name] = handler }, removeEventListener(name) { delete this.listeners[name] }, getRootNode() { return { activeElement: null } },
   get options() { return this.children.filter(child => child.tag === 'option') },
   get tagName() { return this.tag.toUpperCase() },
-  get value() { return this.props.value },
+  get value() { return this.props.value }, set value(next) { this.props.value = next },
 })
 const renderer = vue.createRenderer({
   createElement: tag => node(tag), createText: text => node('text', text), createComment: text => node('comment', text),
@@ -65,8 +68,9 @@ function mount(Component, initial = {}) {
   const root = node('root')
   const app = renderer.createApp({ render: () => vue.h(Component, props) })
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => vue.h('a', { href: p.to }, slots.default?.()) })
+  app.directive('reveal', {})
   app.mount(root)
-  return { props, root, nodes: () => walk(root), unmount: () => app.unmount() }
+  return { props, root, app, nodes: () => walk(root), unmount: () => app.unmount() }
 }
 const date = month => new Date(2026, month - 1, 15, 12).getTime()
 const post = (slug, month, author = 'tangwz') => ({ slug, author, title: slug, summary: 'walking', created_at: date(month) })
@@ -74,10 +78,11 @@ const moment = (id, month, author = 'lixq') => ({ id, author, content: 'walking 
 const wallProps = () => ({ posts: [post('feb', 2), post('jan', 1, 'lixq')], moments: [moment(1, 1)], postsStatus: 'ready' })
 const select = (h, index) => h.nodes().filter(n => n.tag === 'select')[index]
 const button = (h, label) => h.nodes().find(n => n.tag === 'button' && text(n).startsWith(label))
+const click = async item => { assert.ok(item); item.props.onClick(); await vue.nextTick() }
 const links = h => h.nodes().filter(n => n.tag === 'a' && n.props.download !== 'tangwz-home-activity.json').map(n => n.props.href)
 
 test('Block70 empty-result recovery previews each single relaxation and preserves other selected conditions', async () => {
-  const h = mount(Wall, wallProps())
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
   try {
     button(h, '只看动态').props.onClick(); await vue.nextTick()
     button(h, '2026-02').props.onClick(); await vue.nextTick()
@@ -98,7 +103,7 @@ test('Block70 empty-result recovery previews each single relaxation and preserve
 })
 
 test('activity export downloads only the currently filtered public projection without request side effects', async () => {
-  const h = mount(Wall, wallProps())
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
   try {
     const getExport = () => h.nodes().find(n => n.tag === 'a' && n.props.download === 'tangwz-home-activity.json')
     let link = getExport()
@@ -116,8 +121,34 @@ test('activity export downloads only the currently filtered public projection wi
   } finally { h.unmount() }
 })
 
+test('activity-wall views persist bounded filter combinations per profile and can be applied or deleted', async () => {
+  storage.clear()
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    button(h, '只看动态').props.onClick(); await vue.nextTick()
+    const name = h.nodes().find(n => n.tag === 'input' && n.props.id.endsWith('-view-name'))
+    assert.ok(name)
+    name.props.onInput({ target: { value: 'Only moments' } }); await vue.nextTick()
+    const form = h.nodes().find(n => n.tag === 'form')
+    form.props.onSubmit({ preventDefault() {} }); await vue.nextTick()
+    const saved = JSON.parse(storage.get('tangwz:home-activity-views:tangwz'))
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].name, 'Only moments')
+    assert.equal(saved[0].kind, 'moments')
+    assert.deepEqual(links(h), ['/love'])
+    await click(button(h, '清除搜索、筛选与排序'))
+    assert.equal(links(h).length, 3)
+    await click(button(h, 'Only moments'))
+    assert.equal(links(h).length, 1)
+    assert.deepEqual(links(h), ['/love'])
+    await click(h.nodes().find(n => n.props['aria-label'] === '删除视图：Only moments'))
+    assert.deepEqual(JSON.parse(storage.get('tangwz:home-activity-views:tangwz')), [])
+    assert.equal(h.nodes().some(n => text(n) === 'Only moments'), false)
+  } finally { h.unmount(); storage.clear() }
+})
+
 test('real wall type cards, native controls, month index and month-grouped results cross-filter together', async () => {
-  const h = mount(Wall, wallProps())
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
   try {
     assert.deepEqual(links(h), ['/blog/feb', '/blog/jan', '/love'])
     assert.deepEqual(h.nodes().filter(n => n.props.class === 'activity-month-heading').map(text), ['2026-02 发布片段', '2026-01 发布片段'])
@@ -149,7 +180,7 @@ test('real wall type cards, native controls, month index and month-grouped resul
 })
 
 test('month matching respects author and text, keeps empty selections, and clears stale indexes on supplied data changes', async () => {
-  const h = mount(Wall, wallProps())
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
   try {
     select(h, 1).props.onChange({ target: { value: 'tangwz' } })
     await vue.nextTick()
@@ -176,7 +207,7 @@ test('month matching respects author and text, keeps empty selections, and clear
 })
 
 test('month group order follows publication sorting and separate explorers keep independent controls and result IDs', async () => {
-  const Pair = { render: () => vue.h('div', [vue.h(Wall, wallProps()), vue.h(Wall, wallProps())]) }
+  const Pair = { render: () => vue.h('div', [vue.h(Wall, { ...wallProps(), profileKey: 'tangwz' }), vue.h(Wall, { ...wallProps(), profileKey: 'lixq' })]) }
   const h = mount(Pair)
   try {
     const walls = h.nodes().filter(n => n.props.class === 'activity-wall')
@@ -203,8 +234,9 @@ function homeHarness() {
   const passthrough = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
   const deps = {
     vue: { ...vue, Transition: passthrough }, 'vue-router': { useRoute: () => route },
-    '@/composables/useSiteConfig': profile,
+    '@/composables/useSiteConfig': { ...profile, resolveProfile: key => ({ ...profile.resolveProfile(key), sites: [{ name: 'Blog' }, { name: 'Love' }, { name: 'Todos' }] }) },
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
+    '@/lib/home-appearance': appearance,
     '@/lib/api': { fetchPosts: (limit, offset, signal) => {
       requests.push({ limit, offset, signal })
       return Promise.resolve({ posts: [post('loaded', 2)] })

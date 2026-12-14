@@ -411,7 +411,7 @@ test('clearing result filters returns focus to search without dropping saved sco
     const s = h.state
     s.archiveFilter.value = { year: 2025, month: 2 }
     s.onSearchKeydown(keyEvent('ArrowDown'))
-    const clearAction = descriptor.template.content.match(/v-if="activeTag \|\| search \|\| selectedCollection \|\| archiveFiltering"[\s\S]*?@click="([^"]+)"/)[1]
+    const clearAction = descriptor.template.content.match(/v-if="activeTag \|\| search \|\| selectedCollection \|\| archiveFiltering \|\| refined"[\s\S]*?@click="([^"]+)"/)[1]
     const handler = vm.runInNewContext(clearAction, vue.proxyRefs(s))
     if (typeof handler === 'function') handler()
     await settle()

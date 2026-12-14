@@ -4,6 +4,17 @@ Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block72 — 搜索索引、阅读清单、主页视图与离线管理（2026-12-14，本地全绿，交付核验见外部 STATUS）
+
+- [x] 搜索：已加载公开摘要支持完整词句／全部词／任一词、字段范围、包含／排除条件（最多 8 条）和排序；关键词、标签、合集、收藏开关与组合条件同步 URL，可分享且保留其他查询参数和 hash，收藏仍取接收方本机记录。已有搜索历史继续可用，热门标签只统计已加载篇数；最多 5 个本机命名方案，跨标签页变化先重读再重试。快速打开文章再返回也保留尚未写入 URL 的组合条件，不额外拉取正文或扩大摘要请求范围。
+- [x] 阅读：按需打开本机阅读清单，最多 30 篇，可按结果加入、置顶、上／下移、移除及预览后导入／导出；显示已有阅读比例并复用文章页显式继续阅读。阅读位置迁移只含 slug／比例／更新时间，沿用原键及最多 60 条／20,000 字符格式，确认时保留较新记录，写失败不报告已应用；跨标签页进度更新／删除刷新面板。已有字号／行距／主题偏好保持，不新增第二套阅读设置。
+- [x] 离线与更新：显式建立有效 Markdown 副本的本地全文索引，忽略内嵌图片数据，无网络请求，收起清单释放索引；订阅更新提醒只比较已加载公开文章时间，手动设定／标记／清除本机检查点，无后台轮询或推送。离线库新增所选有效副本批量 JSON 导出及同来源 v1 包导入，先验证／选择／容量预览，再独立确认并重读基线；重复保留本机副本、不续期、不隐式驱逐。保持 10 篇／UTF-16 估算 4 MB／30 天边界，估算不等于真实磁盘或浏览器配额。
+- [x] 主页：两个 profile 各自最多 8 个活动墙命名视图，只应用到已加载公开片段；快捷入口按配置白名单调整真实 DOM 顺序，URL／图标仍来自当前 profile 配置。原样／春樱／夏海／秋枫／冬雪／节日灯火均手动选择并按 profile 本机保存，不按日历或天气自动切换、不改 Backdrop；存储失败提示本次停留有效。
+- [x] 已按要求 fetch 并合入 `origin/main` 的 `ca559ea`，合并后基线 `1b64fe2`；alt CI 提交 `ffa951f` 已包含，未将 B 合入 main。本轮已有两个实现子代理，续验不新增代理。最终聚焦 **222/222**；fresh 完整 `npm run check` 退出 **0**：Node **2594 项／2587 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo**，API／Functions／Vue 类型、生产构建、**191 项资源引用／106 文件／缺失孤儿 0** 和原性能预算通过。新构建上 Stage4/5/6/10 与 Home 严格门控 **24/24、0 skip**，覆盖全部 7 项。
+- [x] 最终 BlogList 冷静态闭包 gzip JS／CSS **74,242／7,056 B**，JS ≤74,500 B、余量 **258 B**，既有 76,500 B 上限及其他预算均未改；Home **74,532／10,645 B**、文章 **69,138／6,396 B**。26 个实现／测试路径（连同本文和设计记录共 28 路径），源文件净增 **1,326 行**（≥300），**136 项保护指纹不变**、实现冻结哈希、Pages **100/100** 与 diff 检查通过。
+- 中断／取消轮不计通过；一次完成的失败轮为 2594 项／2577 pass／10 fail／7 skip，十项均为两个旧 Home VM 夹具漏登记 `home-appearance`，只补 import mock、不删或弱化断言，受影响套件独立 15/15 后全量重跑退出 0。较早 74,233 B 及重叠构建门控仅作中间记录，最终以上述同一 fresh build 的 74,242 B 为准；保留既存 `INEFFECTIVE_DYNAMIC_IMPORT` 与 `PLUGIN_TIMINGS` 提示。证据 `output/home-redesign-20261214/{check-block72-final2.log,block72-focused-frozen2.log,block72-build-gates-final.log,block72-budget-final.json,block72-postdocs-scope.log}`。
+- 未做 Ego／浏览器／真机／Axe、真实下载／文件导入视觉或第三方服务验收，Node 与 gzip 不代替这些结论。仅 B 边界实现，不改 Nest／Worker／Functions／Admin／Travel 等保护实现、依赖、路由、预算或两条保护 TODO；错误迁移不动且不执行。不部署、不操作生产／D1／Cloudflare，仓库文档推前完成；全绿后一个提交、origin／alt 各推一次，远端完整 SHA 及最终工作区状态只写外部 STATUS，停止等评审。
+
 ## B lane Block71 — 四轨可执行行为深化（2026-12-14，本地全绿，交付核验见外部 STATUS）
 
 - [x] 订阅：明确选择 Feedly／Inoreader 后可复制对应阅读器链接，并提供只读、聚焦全选的手动复制入口。沿用全局剪贴板互斥和面板代际守卫；复制期间锁定格式／阅读器选择，关闭后的旧回包不更新新面板；复制不自动打开第三方、不等于已订阅。严格只用一个订阅实现子代理，无新增代理。

@@ -46,7 +46,7 @@ function isArticle(value: unknown): value is BlogOfflineArticle {
 function snapshot(a: BlogOfflineArticle): BlogOfflineArticle {
   return { slug: a.slug, title: a.title, author: a.author, content_md: a.content_md, created_at: a.created_at }
 }
-function read(storage: StoragePort, origin: string, now: number): { data: Envelope; bytes: number } {
+function read(storage: Pick<Storage, 'getItem'>, origin: string, now: number): { data: Envelope; bytes: number } {
   checkContext(origin, now)
   let raw: string | null
   try { raw = storage.getItem(BLOG_OFFLINE_STORAGE_KEY) } catch { return fail('unavailable') }
@@ -72,6 +72,18 @@ function inventory(data: Envelope, bytes: number, now: number): BlogOfflineInven
   return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
     author: e.article.author, createdAt: e.article.created_at, savedAt: e.savedAt, expiresAt: e.expiresAt,
     revision: e.revision, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+}
+/** Build an in-memory search projection from one validated read. Leave the envelope and TTL untouched. */
+export function indexBlogOfflineArticles(storage: Pick<Storage, 'getItem'>, origin: string, now = Date.now()) {
+  const { data } = read(storage, origin, now)
+  return data.entries.filter(entry => entry.expiresAt > now).map(({ article, expiresAt }) => ({
+    slug: article.slug, title: article.title, expiresAt,
+    // A pasted data URL can account for most of a snapshot. Do not expose its bytes as text matches.
+    text: foldOfflineText(article.content_md.replace(/data:image\/[^\s)]+/giu, ' ')),
+  }))
+}
+export function foldOfflineText(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ').replace(/\s+/gu, ' ')
 }
 export function listBlogOfflineArticles(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineInventory {
   const { data, bytes } = read(storage, origin, now)

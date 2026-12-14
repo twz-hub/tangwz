@@ -15,19 +15,23 @@ const validRecord = (value: unknown): value is ReadingRecord => {
     Number.isSafeInteger(item.updatedAt) && item.updatedAt >= 0 && item.updatedAt <= Date.now() + 60_000
 }
 
+function storedRecords(raw: string | null): [string, ReadingRecord][] {
+  if (!raw) return []
+  if (raw.length > MAX_READING_CHARACTERS) throw new Error('Oversized reading memory')
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error('Invalid reading memory')
+  return parsed.filter((entry): entry is [string, ReadingRecord] =>
+    Array.isArray(entry) && entry.length === 2 && validSlug(entry[0]) && validRecord(entry[1]))
+    .sort((a, b) => a[1].updatedAt - b[1].updatedAt).slice(-MAX_READING_RECORDS)
+}
+
 function load(): void {
   if (loaded) return
   loaded = true
   try {
-    const raw = window.localStorage.getItem(READING_MEMORY_KEY)
-    if (!raw) return
-    if (raw.length > MAX_READING_CHARACTERS) throw new Error('Oversized reading memory')
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) throw new Error('Invalid reading memory')
-    const valid = parsed.filter((entry): entry is [string, ReadingRecord] =>
-      Array.isArray(entry) && entry.length === 2 && validSlug(entry[0]) && validRecord(entry[1]))
-    valid.sort((a, b) => a[1].updatedAt - b[1].updatedAt)
-    for (const [slug, value] of valid.slice(-MAX_READING_RECORDS)) records.set(slug, { ratio: value.ratio, updatedAt: value.updatedAt })
+    for (const [slug, value] of storedRecords(window.localStorage.getItem(READING_MEMORY_KEY))) {
+      records.set(slug, { ratio: value.ratio, updatedAt: value.updatedAt })
+    }
   } catch { sessionOnly = true }
 }
 
@@ -41,6 +45,89 @@ export function readReadingMemory(slug: string): { record: ReadingRecord | null;
 export function readReadingMemorySnapshot(): { records: ReadingRecord[]; sessionOnly: boolean } {
   load()
   return { records: Array.from(records.values(), value => ({ ...value })), sessionOnly }
+}
+
+export interface ReadingMemoryExport { slug: string; ratio: number; updatedAt: number }
+export const READING_MEMORY_EXPORT_FORMAT = 'tangwz-reading-progress'
+export function readReadingMemoryExport(): { entries: ReadingMemoryExport[]; sessionOnly: boolean } {
+  load()
+  return { entries: Array.from(records, ([slug, record]) => ({ slug, ...record })), sessionOnly }
+}
+
+/** Explicit storage-event refresh; invalid/unavailable storage must not erase session data. */
+export function refreshReadingMemoryExport(): { entries: ReadingMemoryExport[]; sessionOnly: boolean } {
+  load()
+  if (!sessionOnly) {
+    try {
+      const latest = storedRecords(window.localStorage.getItem(READING_MEMORY_KEY))
+      records.clear()
+      for (const [slug, record] of latest) records.set(slug, { ratio: record.ratio, updatedAt: record.updatedAt })
+    } catch { /* keep the last usable snapshot */ }
+  }
+  return readReadingMemoryExport()
+}
+
+export function decodeReadingMemoryExport(raw: string, now = Date.now()): ReadingMemoryExport[] {
+  if (raw.length > MAX_READING_CHARACTERS * 2) throw new Error('size')
+  let value: unknown
+  try { value = JSON.parse(raw) } catch { throw new Error('format') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('format')
+  const bundle = value as Record<string, unknown>
+  if (bundle.format !== READING_MEMORY_EXPORT_FORMAT || bundle.version !== 1 || !Array.isArray(bundle.entries)
+    || bundle.entries.length > MAX_READING_RECORDS) throw new Error('format')
+  const seen = new Set<string>()
+  const entries: ReadingMemoryExport[] = []
+  for (const entry of bundle.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('entry')
+    const item = entry as Record<string, unknown>
+    if (!validSlug(item.slug) || item.slug === '.' || item.slug === '..' || seen.has(item.slug)
+      || !Number.isFinite(item.ratio) || (item.ratio as number) < 0
+      || (item.ratio as number) > 1 || !Number.isSafeInteger(item.updatedAt) || (item.updatedAt as number) < 0
+      || (item.updatedAt as number) > now + 60_000) throw new Error('entry')
+    seen.add(item.slug)
+    entries.push({ slug: item.slug, ratio: item.ratio as number, updatedAt: item.updatedAt as number })
+  }
+  return entries.sort((a, b) => a.updatedAt - b.updatedAt)
+}
+
+export function encodeReadingMemoryExport(entries: readonly ReadingMemoryExport[]): string {
+  return JSON.stringify({ format: READING_MEMORY_EXPORT_FORMAT, version: 1, entries: entries.slice(-MAX_READING_RECORDS) })
+}
+
+/** Explicit import merges by slug, preferring the newer progress and retaining only the bounded latest records. */
+export function importReadingMemoryExport(raw: string, now = Date.now()): { imported: number; recordCount: number; sessionOnly: boolean; applied: boolean } {
+  load()
+  const incoming = decodeReadingMemoryExport(raw, now)
+  if (sessionOnly) return { imported: 0, recordCount: records.size, sessionOnly: true, applied: false }
+  const merged = new Map(records)
+  // A different tab may have advanced a position since this module first loaded.
+  // Re-read immediately before merging, without replacing current memory on failure.
+  let storage: Storage
+  try {
+    storage = window.localStorage
+    for (const [slug, item] of storedRecords(storage.getItem(READING_MEMORY_KEY))) {
+      const current = merged.get(slug)
+      if (!current || item.updatedAt > current.updatedAt) merged.set(slug, { ...item })
+    }
+  } catch { return { imported: 0, recordCount: records.size, sessionOnly, applied: false } }
+  for (const item of incoming) {
+    const current = merged.get(item.slug)
+    if (!current || item.updatedAt > current.updatedAt) merged.set(item.slug, { ratio: item.ratio, updatedAt: item.updatedAt })
+  }
+  const retained = [...merged.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt).slice(-MAX_READING_RECORDS)
+  let serialized = JSON.stringify(retained)
+  while (serialized.length > MAX_READING_CHARACTERS && retained.length > 1) {
+    retained.shift()
+    serialized = JSON.stringify(retained)
+  }
+  try { storage.setItem(READING_MEMORY_KEY, serialized) }
+  catch {
+    // A failed merge leaves the existing progress usable and unchanged.
+    return { imported: 0, recordCount: records.size, sessionOnly, applied: false }
+  }
+  records.clear()
+  for (const [slug, record] of retained) records.set(slug, record)
+  return { imported: incoming.length, recordCount: records.size, sessionOnly, applied: true }
 }
 
 export function writeReadingMemory(slug: string, ratio: number): boolean {

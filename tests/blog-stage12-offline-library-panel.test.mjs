@@ -44,7 +44,7 @@ test('library is loaded only after explicit user activation and storage is not t
   assert.doesNotMatch(html, /<iframe/)
 })
 
-function mountLibrary(initial = undefined) {
+function mountLibrary(initial = undefined, allowDownload = false) {
   const origin = 'https://www.tangwz.cn', now = 1_700_000_000_000
   const values = new Map(initial === undefined ? [] : [[offline.BLOG_OFFLINE_STORAGE_KEY, initial]])
   const calls = [], storageCalls = [], listeners = new Map()
@@ -58,15 +58,21 @@ function mountLibrary(initial = undefined) {
   for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle', 'inspectBlogOfflineSave', 'planBlogOfflineRemoval', 'applyBlogOfflineRemoval']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
-  const document = { activeElement: null, createElement() { throw new Error('cleanup must not download') } }
+  const downloads = [], revoked = [], blobs = []
+  const document = { activeElement: null, body: { appendChild() {} }, createElement(type) {
+    if (!allowDownload) throw new Error('cleanup must not download')
+    assert.equal(type, 'a')
+    return { click() { downloads.push({ href: this.href, name: this.download, blob: blobs.at(-1) }) }, remove() {} }
+  } }
   const module = { exports: {} }
   vm.runInNewContext(code, { module, exports: module.exports,
     require: name => { if (name === 'vue') return vue; if (name === '@/lib/blog-offline-storage') return helpers; throw new Error(name) },
     window: { localStorage: storage, location: { origin },
       addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type) },
-    URL: { revokeObjectURL() { throw new Error('no download URL should exist') } },
-    document,
-    setTimeout() { throw new Error('cleanup must not schedule work') }, clearTimeout() {},
+    URL: allowDownload ? { createObjectURL(blob) { blobs.push(blob); return `blob:${blobs.length}` }, revokeObjectURL(url) { revoked.push(url) } }
+      : { revokeObjectURL() { throw new Error('no download URL should exist') } },
+    document, Blob, crypto, Date: class extends Date { static now() { return clock } },
+    setTimeout() { if (!allowDownload) throw new Error('cleanup must not schedule work'); return 1 }, clearTimeout() {},
   })
   const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0,
     focus() { this.focused++; document.activeElement = this },
@@ -92,7 +98,14 @@ function mountLibrary(initial = undefined) {
   const all = node => [node, ...node.children.flatMap(all)]
   const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
   const button = label => all(root).find(node => node.type === 'button' && text(node) === label)
-  return { origin, now, storage, calls, storageCalls, listeners, text: () => text(root), button,
+  return { origin, now, storage, calls, storageCalls, listeners, downloads, revoked, text: () => text(root), button,
+    async loadFile(data, options = {}) {
+      const raw = typeof data === 'string' ? data : JSON.stringify(data)
+      const target = { value: 'chosen', files: [{ name: 'snapshots.json', size: Buffer.byteLength(raw), text: async () => raw, ...options }] }
+      await all(root).find(node => node.type === 'input' && node.props.type === 'file').props.onChange({ target })
+      await vue.nextTick()
+      assert.equal(target.value, '', 'same file can be chosen again')
+    },
     click(label) { const node = button(label); assert.ok(node, `Missing button: ${label}`); return node.props.onClick({ currentTarget: node }) },
     nodes: type => all(root).filter(node => node.type === type),
     set clock(value) { clock = value }, set failWrite(value) { failWrite = value },
@@ -849,6 +862,197 @@ test('Block70 validity filters bulk-select only visible copies while preserving 
     h.click('清除全部清理选择'); await vue.nextTick()
     assert.match(h.text(), /预览移除所选副本（0）/)
     assert.equal(offline.listBlogOfflineArticles(h.storage, h.origin, h.now + offline.BLOG_OFFLINE_STORAGE_TTL).entries.length, 3)
+  } finally { h.stop() }
+})
+
+const key = offline.BLOG_OFFLINE_STORAGE_KEY, ttl = offline.BLOG_OFFLINE_STORAGE_TTL
+const transfer = (h, ...slugs) => ({
+  format: 'tangwz-blog-offline-library', version: 1, origin: h.origin, exportedAt: h.now,
+  entries: slugs.map(slug => ({ article: fixtureArticle(slug, h.now), savedAt: h.now, expiresAt: h.now + ttl })),
+})
+
+test('Block72 selected JSON export skips expired and hidden unselected copies, round trips and revokes its URL', async () => {
+  const h = mountLibrary(undefined, true), target = mountLibrary()
+  try {
+    for (const slug of ['one', 'two', 'keep']) offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle(slug, h.now), h.now)
+    const local = JSON.parse(h.storage.getItem(key))
+    local.entries.find(entry => entry.article.slug === 'one').article.privateField = 'not for export'
+    local.entries.push({ article: fixtureArticle('expired', h.now), savedAt: h.now - ttl, expiresAt: h.now })
+    const before = JSON.stringify(local)
+    h.storage.setItem(key, before)
+    h.click('刷新本机列表'); await vue.nextTick()
+    for (const slug of ['one', 'two', 'expired']) h.nodes('input').find(node => node.props['aria-label'] === `选择清理副本：副本 ${slug}`).props.onChange({ target: { checked: true } })
+    await vue.nextTick()
+    h.storageCalls.length = 0
+    h.click('导出所选副本 JSON（3）'); await vue.nextTick()
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.equal(h.storage.getItem(key), before)
+    assert.equal(h.downloads.length, 1)
+    const [download] = h.downloads
+    assert.match(download.name, /\.json$/)
+    assert.match(download.blob.type, /^application\/json/)
+    const raw = await download.blob.text(), bundle = JSON.parse(raw)
+    assert.deepEqual(bundle.entries.map(item => item.article.slug).sort(), ['one', 'two'])
+    assert.doesNotMatch(raw, /expired|keep|privateField|revision/)
+    await target.loadFile(raw)
+    target.click('预览新增合并（2）'); await vue.nextTick()
+    assert.equal(target.storage.getItem(key), null)
+    target.click('确认导入新增副本'); await vue.nextTick()
+    assert.match(target.text(), /已合并 2 篇/)
+    assert.match(offline.retrieveBlogOfflineArticle(target.storage, target.origin, 'one', target.now).html, /正文 one/)
+    h.stop(); assert.deepEqual(h.revoked, [download.href])
+  } finally { h.stop(); target.stop() }
+})
+
+test('Block72 UTF-8 file bytes can exceed the UTF-16 library budget without increasing stored capacity', async () => {
+  const h = mountLibrary(undefined, true), target = mountLibrary()
+  try {
+    for (const slug of ['one', 'two', 'three']) {
+      offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle(slug, h.now), content_md: '文'.repeat(450000) }, h.now)
+    }
+    h.click('刷新本机列表'); await vue.nextTick()
+    h.click('选择当前显示副本'); await vue.nextTick()
+    h.click('导出所选副本 JSON（3）'); await vue.nextTick()
+    const [{ blob }] = h.downloads
+    assert.ok(blob.size > offline.BLOG_OFFLINE_STORAGE_LIMIT)
+    await target.loadFile(await blob.text())
+    target.click('预览新增合并（3）'); await vue.nextTick()
+    target.click('确认导入新增副本'); await vue.nextTick()
+    const inventory = offline.listBlogOfflineArticles(target.storage, target.origin, target.now)
+    assert.equal(inventory.entries.length, 3)
+    assert.ok(inventory.estimatedBytes <= offline.BLOG_OFFLINE_STORAGE_LIMIT)
+  } finally { h.stop(); target.stop() }
+})
+
+test('Block72 previews only selected valid new snapshots; existing and expired local entries survive the single write', async () => {
+  const h = mountLibrary()
+  try {
+    const data = transfer(h, 'one', 'two', 'duplicate', 'expired')
+    Object.assign(data.entries[3], { savedAt: h.now - ttl, expiresAt: h.now })
+    data.entries[0].article.html = '<iframe>untrusted display</iframe>'
+    data.entries[0].article.content_md = '<script>alert(1)</script>'
+    const prior = transfer(h, 'duplicate', 'local-old').entries
+    prior[0].article.title = '保留本机版本'
+    Object.assign(prior[1], { savedAt: h.now - ttl, expiresAt: h.now })
+    h.storage.setItem(key, JSON.stringify({ version: 1, origin: h.origin, entries: prior }))
+    h.storage.setItem('other', 'keep')
+    h.storageCalls.length = 0
+    await h.loadFile(data)
+    assert.match(h.text(), /已选择 2 篇/)
+    const input = slug => h.nodes('input').find(node => node.props['aria-label'] === `选择导入副本：副本 ${slug}`)
+    assert.equal(input('duplicate').props.disabled, true)
+    assert.equal(input('expired').props.disabled, true)
+    input('two').props.onChange({ target: { checked: false } }); await vue.nextTick()
+    h.click('预览新增合并（1）'); await vue.nextTick()
+    assert.match(h.text(), /将新增 1 篇，文件中重复项跳过 1 篇，过期项跳过 1 篇/)
+    assert.ok(h.storageCalls.every(call => call === 'getItem'))
+    const stale = h.button('确认导入新增副本').props.onClick
+    stale(); await vue.nextTick(); stale()
+    assert.equal(h.storageCalls.filter(call => call === 'setItem').length, 1)
+    const stored = JSON.parse(h.storage.getItem(key)).entries
+    assert.deepEqual(stored.slice(0, 2), prior)
+    assert.equal(stored.length, 3)
+    assert.equal(stored[2].article.slug, 'one')
+    assert.equal(stored[2].expiresAt, data.entries[0].expiresAt)
+    assert.ok(Number.isSafeInteger(stored[2].revision))
+    assert.equal(Object.hasOwn(stored[2].article, 'html'), false)
+    assert.doesNotMatch(offline.retrieveBlogOfflineArticle(h.storage, h.origin, 'one', h.now).html, /<script>/)
+    assert.equal(h.storage.getItem('other'), 'keep')
+  } finally { h.stop() }
+})
+
+test('Block72 invalid origin, version, schema, count, timestamps, duplicates, UTF-8 and HTML expansion are rejected before writes', async () => {
+  const h = mountLibrary()
+  try {
+    const valid = transfer(h, 'one'), record = valid.entries[0]
+    const withRecord = changes => ({ ...valid, entries: [{ ...record, ...changes }] })
+    const withArticle = changes => withRecord({ article: { ...record.article, ...changes } })
+    for (const data of ['{', { ...valid, origin: 'https://other.example' }, { ...valid, version: 2 }, { ...valid, format: 'other' },
+      { ...valid, entries: [] }, transfer(h, 'dup', 'dup'), transfer(h, ...Array.from({ length: 11 }, (_, i) => `copy-${i}`)),
+      { ...valid, exportedAt: h.now + 1 }, { ...valid, exportedAt: h.now - 1 }, withRecord({ expiresAt: h.now + ttl + 1 }),
+      withArticle({ slug: 'invalid/slug' }), withArticle({ title: '' }), withArticle({ content_md: '汉'.repeat(500001) }),
+      withArticle({ content_md: '&'.repeat(920000) })]) {
+      await h.loadFile(data)
+      assert.match(h.text(), /校验失败/)
+      assert.equal(h.button('确认导入新增副本'), undefined)
+    }
+    let reads = 0
+    await h.loadFile(valid, { size: 9_000_000, text: async () => { reads++; return '{}' } })
+    assert.equal(reads, 0)
+    assert.equal(h.storage.getItem(key), null)
+    assert.ok(h.storageCalls.every(call => call === 'getItem'))
+  } finally { h.stop() }
+})
+
+test('Block72 count and byte limits block even a stale forced confirmation; smaller selection can be re-previewed', async () => {
+  for (const mode of ['bytes', 'count']) {
+    const h = mountLibrary()
+    try {
+      const data = transfer(h, 'one', 'two')
+      if (mode === 'bytes') {
+        offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle('big', h.now), content_md: 'x'.repeat(1100000) }, h.now)
+        data.entries[1].article.content_md = 'x'.repeat(1000000)
+      } else for (let i = 0; i < 9; i++) offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle(`old-${i}`, h.now), h.now)
+      const before = h.storage.getItem(key)
+      await h.loadFile(data)
+      h.click('预览新增合并（2）'); await vue.nextTick()
+      assert.equal(h.button('确认导入新增副本').props.disabled, true)
+      h.click('确认导入新增副本'); await vue.nextTick()
+      assert.equal(h.storage.getItem(key), before)
+      h.nodes('input').find(node => node.props['aria-label'] === '选择导入副本：副本 two').props.onChange({ target: { checked: false } })
+      await vue.nextTick(); h.click('预览新增合并（1）'); await vue.nextTick()
+      assert.equal(h.button('确认导入新增副本').props.disabled, false)
+    } finally { h.stop() }
+  }
+})
+
+test('Block72 import confirmations are bound to one file, selection, inventory, expiry and mounted instance', async () => {
+  for (const action of ['cancel', 'select', 'replace', 'focus', 'clear', 'external', 'expire', 'stop']) {
+    const h = mountLibrary()
+    try {
+      await h.loadFile(transfer(h, 'one'))
+      h.click('预览新增合并（1）'); await vue.nextTick()
+      const stale = h.button('确认导入新增副本').props.onClick
+      if (action === 'cancel') h.click('取消导入预览')
+      if (action === 'select') h.click('清除导入选择')
+      if (action === 'replace') await h.loadFile(transfer(h, 'two'))
+      if (action === 'focus') h.listeners.get('focus')()
+      if (action === 'clear') h.click('清空本机阅读库')
+      if (action === 'external') offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('other', h.now), h.now)
+      if (action === 'expire') h.clock = h.now + ttl
+      if (action === 'stop') h.stop()
+      const before = h.storage.getItem(key); h.storageCalls.length = 0
+      stale(); await vue.nextTick()
+      assert.ok(h.storageCalls.every(call => call === 'getItem'), action)
+      assert.equal(h.storage.getItem(key), before, action)
+      if (action === 'external' || action === 'expire') assert.match(h.text(), /已变化，未导入/)
+    } finally { h.stop() }
+  }
+})
+
+test('Block72 a rejected write leaves original bytes and preview for retry; cancelled or late reads cannot repopulate', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    const before = h.storage.getItem(key)
+    await h.loadFile(transfer(h, 'one'))
+    h.click('预览新增合并（1）'); await vue.nextTick()
+    h.failWrite = true; h.click('确认导入新增副本'); await vue.nextTick()
+    assert.equal(h.storage.getItem(key), before)
+    assert.match(h.text(), /操作未完成/)
+    h.failWrite = false; h.click('确认导入新增副本'); await vue.nextTick()
+    assert.match(h.text(), /已合并 1 篇/)
+    for (const action of ['cancel', 'stop']) {
+      const { promise, resolve } = Promise.withResolvers()
+      const pending = h.loadFile(transfer(h, 'late'), { text: () => promise })
+      await vue.nextTick()
+      if (action === 'cancel') h.click('取消当前导入')
+      else h.stop()
+      h.storageCalls.length = 0
+      resolve(JSON.stringify(transfer(h, 'late'))); await pending
+      assert.deepEqual(h.storageCalls, [])
+      assert.doesNotMatch(h.text(), /副本 late/)
+    }
   } finally { h.stop() }
 })
 

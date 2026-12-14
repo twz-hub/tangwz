@@ -80,6 +80,7 @@ test('month options follow loaded-item changes without retaining an unavailable 
     vue,
     '@/lib/home-activity-wall': helper,
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key }) },
+    '@/utils': { safeStorage: { get: () => null, set: () => true } },
   }).default
   const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null })
   const renderer = vue.createRenderer({
@@ -102,7 +103,7 @@ test('month options follow loaded-item changes without retaining an unavailable 
   const root = node('root')
   const props = vue.reactive({
     posts: [post('feb', localDate(2026, 2)), post('jan', localDate(2026, 1))],
-    moments: [moment(1, localDate(2025, 12))], postsStatus: 'ready',
+    moments: [moment(1, localDate(2025, 12))], postsStatus: 'ready', profileKey: 'tangwz',
   })
   const app = renderer.createApp({ render: () => vue.h(component, props) })
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => vue.h('a', { href: p.to }, slots.default?.()) })

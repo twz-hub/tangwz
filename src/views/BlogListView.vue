@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue } from 'vue-router'
 
 const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
 const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
@@ -12,7 +12,7 @@ import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
-import { usePausableInterval } from '@/composables/usePausableInterval'
+import type { BlogFilters, SearchClause, SearchScope } from '@/lib/blog-search-filters'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
 import {
   clearBlogBrowseSnapshot,
@@ -26,6 +26,7 @@ import { browseBlogCollections, loadedBlogCollectionDirectory } from '@/lib/blog
 import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
+const navigation = { '/tangwz': 'Tangwz 主页', '/love': '情侣空间', '/guestbook': '留言板', '/about': '关于' }
 const siteConfig = useSiteConfig()
 const { homePath } = useProfileHome()
 const siteSettings = useSiteSettings()
@@ -39,8 +40,8 @@ function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined)
   return (Array.isArray(value) ? value[0] : value) ?? ''
 }
 
-const restoreFilters = restored && (route.fullPath === restored.listPath
-  || (!('q' in route.query) && !('tag' in route.query) && !('saved' in route.query) && !('collection' in route.query)))
+const filterKeys = ['q', 'tag', 'saved', 'collection', 'match', 'in', 'sort', 'where'] as const
+const restoreFilters = restored && (route.fullPath === restored.listPath || !filterKeys.some(key => key in route.query))
 const posts = shallowRef<PostSummary[]>(restored?.posts ?? [])
 const loading = ref(!restored)
 const loadingMore = ref(false)
@@ -49,11 +50,77 @@ const loadMoreError = ref(restored?.loadMoreError ?? '')
 const errorText = ref('')
 const search = ref(restoreFilters ? restored?.search ?? '' : queryText(route.query.q))
 const activeTag = ref(restoreFilters ? restored?.activeTag ?? '' : queryText(route.query.tag))
-const savedOnly = ref(queryText(restoreFilters && restored.listPath ? router.resolve(restored.listPath).query.saved : route.query.saved) === '1')
-const collectionQuery = restoreFilters && restored.listPath
-  ? restored.selectedCollection ?? router.resolve(restored.listPath).query.collection
-  : route.query.collection
+const savedQuery = restoreFilters && restored.listPath ? router.resolve(restored.listPath).query : route.query
+const collectionQuery = restoreFilters ? restored.selectedCollection ?? savedQuery.collection : savedQuery.collection
 const selectedCollection = ref(parseBlogCollectionTag(queryText(collectionQuery))?.tag ?? '')
+const filterQuery = (restoreFilters && restored.refinements) || savedQuery
+const savedOnly = ref(queryText(filterQuery.saved) === '1')
+const scopes = ['all', 'title', 'summary', 'tags', 'author'] as const
+function choice<T extends string>(values: readonly T[], value: string): T {
+  return values.find(item => item === value) ?? values[0]!
+}
+function decodeClauses(value: string): SearchClause[] {
+  if (!value || value.length > 1200) return []
+  try {
+    const rows: unknown = JSON.parse(value)
+    if (!Array.isArray(rows) || rows.length > 8) return []
+    const result: SearchClause[] = []
+    for (const row of rows) {
+      if (!row || typeof row.value !== 'string' || !row.value.trim() || row.value.length > 80
+        || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(row.value)
+        || !scopes.includes(row.field) || typeof row.excluded !== 'boolean') return []
+      result.push({ value: row.value.trim(), field: row.field, excluded: row.excluded })
+    }
+    return result
+  } catch { return [] }
+}
+function refinements(query: typeof filterQuery) {
+  return {
+    match: choice(['phrase', 'all', 'any', 'advanced'] as const, queryText(query.match)),
+    // `advanced` is an explicit shareable label for the compound-clause workflow;
+    // its matching terms keep the legacy all-token semantics.
+    in: choice(scopes, queryText(query.in)),
+    sort: choice(['loaded', 'newest', 'oldest', 'title', 'relevance'] as const, queryText(query.sort)),
+    where: decodeClauses(queryText(query.where)),
+  }
+}
+const initialOptions = refinements(filterQuery)
+const searchMode = ref(initialOptions.match)
+const searchScope = ref(initialOptions.in)
+const searchOrder = ref(initialOptions.sort)
+const searchClauses = ref(initialOptions.where)
+const refined = computed(() => searchMode.value !== 'phrase' || searchScope.value !== 'all'
+  || searchOrder.value !== 'loaded' || searchClauses.value.length > 0)
+const currentFilters = computed<BlogFilters>(() => ({
+  q: search.value, tag: activeTag.value, collection: selectedCollection.value, saved: savedOnly.value,
+  match: searchMode.value, in: searchScope.value, sort: searchOrder.value, where: searchClauses.value,
+}))
+const optionsOpen = ref(false)
+const queueOpen = ref(false)
+const infoOpen = ref(false)
+function optionalPanel(loader: () => Promise<{ default: Component }>) {
+  return defineAsyncComponent({ loader, errorComponent: () => h('p', { role: 'alert' }, '工具未加载，请收起后重新打开。') })
+}
+const BlogSearchOptions = optionalPanel(() => import('@/components/BlogSearchOptions.vue'))
+const BlogReadingQueue = optionalPanel(() => import('@/components/BlogReadingQueue.vue'))
+const BlogListInfo = optionalPanel(() => import('@/components/BlogListInfo.vue'))
+let applyingPreset = false
+function applyFilters(filters: BlogFilters, preset = false): void {
+  if (preset) {
+    applyingPreset = true
+    clearArchiveFilter()
+    search.value = filters.q
+    activeTag.value = filters.tag
+    selectedCollection.value = filters.collection
+    savedOnly.value = filters.saved
+  }
+  searchMode.value = filters.match
+  searchScope.value = filters.in
+  searchOrder.value = filters.sort
+  searchClauses.value = filters.where
+  if (preset) void nextTick(() => { applyingPreset = false })
+}
+
 // Local-only drilldown deliberately never occupies query keys or the browse
 // snapshot: returning from an article starts with the existing URL filters.
 const reportPanel = shallowRef<Component>()
@@ -130,7 +197,7 @@ const LazyHighlight = defineAsyncComponent<Component>({
   loadingComponent: BlogSearchTextFallback,
   delay: 0,
 })
-const BlogSearchHighlight = computed(() => search.value.trim() ? LazyHighlight : BlogSearchTextFallback)
+const BlogSearchHighlight = computed(() => search.value.trim() && searchMode.value === 'phrase' ? LazyHighlight : BlogSearchTextFallback)
 const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
   search.value,
   filteredPosts.value.length > 0,
@@ -280,12 +347,8 @@ function submitSearch(event: KeyboardEvent): void {
 }
 
 function resetFilters(): void {
-  clearArchiveFilter()
-  search.value = ''
-  activeTag.value = ''
-  selectedCollection.value = ''
   savedOnly.value = false
-  searchInput.value?.focus()
+  clearResultFilters()
 }
 
 const filterToggle = ref<HTMLButtonElement>()
@@ -295,7 +358,7 @@ const resultsHeader = ref<HTMLElement>()
 const collectionSection = ref<HTMLElement>()
 const mobileLayout = ref(false)
 let mobileQuery: MediaQueryList | undefined
-const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value))
+const filtering = computed(() => Boolean(searchTooLong.value || search.value.trim() || activeTag.value || selectedCollection.value || refined.value))
 const listFiltering = computed(() => filtering.value || archiveFiltering.value)
 const missingSavedSlugs = computed(() => {
   if (!savedOnly.value || !savedSlugs.value.size) return []
@@ -314,42 +377,38 @@ const discoveryScope = computed(() => loading.value || errorText.value ? '' : `$
 const nextOffset = ref(restored?.nextOffset ?? 0)
 let disposed = false
 let queryTimer: ReturnType<typeof setTimeout> | undefined
-let syncingQuery: { q: string; tag: string; saved: string; collection: string } | undefined
+let syncingQuery: ReturnType<typeof urlFilters> | undefined
 const requests = new AbortController()
-const feedLinksComponent = shallowRef<Component>()
-const feedLinksLoading = ref(false)
-const feedLinksError = ref(false)
-async function loadFeedLinks(): Promise<void> {
-  if (disposed || feedLinksLoading.value || feedLinksComponent.value) return
-  feedLinksLoading.value = true
-  feedLinksError.value = false
-  try {
-    const panel = await import('@/components/BlogFeedLinks.vue')
-    if (!disposed) feedLinksComponent.value = panel.default
-  } catch {
-    if (!disposed) feedLinksError.value = true
-  } finally {
-    if (!disposed) feedLinksLoading.value = false
-  }
-}
+const feedLinksComponent = optionalPanel(() => import('@/components/BlogFeedLinks.vue'))
+const feedOpen = ref(false)
 
 function cancelQueryTimer(): void {
   clearTimeout(queryTimer)
   queryTimer = undefined
 }
 
+function urlFilters() {
+  const { q, tag, collection, saved, match, in: scope, sort, where } = currentFilters.value
+  return { q, tag, collection, saved: saved ? '1' : '', match: match === 'phrase' ? '' : match,
+    in: scope === 'all' ? '' : scope, sort: sort === 'loaded' ? '' : sort, where: where.length ? JSON.stringify(where) : '' }
+}
+function matchesUrl(next: ReturnType<typeof urlFilters>): boolean {
+  return filterKeys.every(key => queryText(route.query[key]) === next[key])
+}
 async function syncQuery(): Promise<void> {
   cancelQueryTimer()
   if (disposed || route.name !== 'blog') return
-  const next = { q: search.value, tag: activeTag.value, saved: savedOnly.value ? '1' : '', collection: selectedCollection.value }
-  if (next.q === queryText(route.query.q) && next.tag === queryText(route.query.tag) && next.saved === queryText(route.query.saved)
-      && next.collection === queryText(route.query.collection)) return
+  const next = urlFilters()
+  if (matchesUrl(next)) return
   syncingQuery = next
   try {
-    await router.replace({
-      query: { ...route.query, q: next.q || undefined, tag: next.tag || undefined, saved: next.saved || undefined, collection: next.collection || undefined },
-      hash: route.hash,
-    })
+    const query: LocationQueryRaw = { ...route.query, q: next.q || undefined, tag: next.tag || undefined,
+      saved: next.saved || undefined, collection: next.collection || undefined }
+    for (const key of ['match', 'in', 'sort', 'where'] as const) {
+      if (next[key]) query[key] = next[key]
+      else delete query[key]
+    }
+    await router.replace({ query, hash: route.hash })
   } catch {
     // 地址同步失败不影响当前筛选或清空用户输入。
   } finally {
@@ -362,19 +421,15 @@ function scheduleQuery(): void {
   queryTimer = setTimeout(() => void syncQuery(), 180)
 }
 
-watch(() => [route.query.q, route.query.tag, route.query.saved, route.query.collection], () => {
-  if (route.name !== 'blog') return
-  const q = queryText(route.query.q)
-  const tag = queryText(route.query.tag)
-  const saved = queryText(route.query.saved)
-  const collection = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
-  if (syncingQuery?.q === q && syncingQuery.tag === tag && syncingQuery.saved === saved && syncingQuery.collection === collection) return
+watch(filterKeys.map(key => () => route.query[key]), () => {
+  if (route.name !== 'blog' || (syncingQuery && matchesUrl(syncingQuery))) return
   cancelQueryTimer()
   clearArchiveFilter()
-  search.value = q
-  activeTag.value = tag
-  savedOnly.value = saved === '1'
-  selectedCollection.value = collection
+  search.value = queryText(route.query.q)
+  activeTag.value = queryText(route.query.tag)
+  savedOnly.value = queryText(route.query.saved) === '1'
+  selectedCollection.value = parseBlogCollectionTag(queryText(route.query.collection))?.tag ?? ''
+  applyFilters({ ...currentFilters.value, ...refinements(route.query) })
 })
 
 function clearSearch(): void {
@@ -386,6 +441,10 @@ function clearSearch(): void {
 function clearResultFilters(): void {
   activeTag.value = ''
   selectedCollection.value = ''
+  searchMode.value = 'phrase'
+  searchScope.value = 'all'
+  searchOrder.value = 'loaded'
+  searchClauses.value = []
   clearArchiveFilter()
   // The clear button disappears; keep focus on a stable search control.
   clearSearch()
@@ -440,11 +499,6 @@ function closeOutside(event: Event): void {
   }
 }
 
-const now = ref(new Date())
-usePausableInterval(() => {
-  now.value = new Date()
-}, 60_000)
-
 async function loadInitial(): Promise<void> {
   loading.value = true
   errorText.value = ''
@@ -484,6 +538,7 @@ onBeforeRouteLeave((to, from) => {
       search: search.value,
       activeTag: activeTag.value,
       selectedCollection: selectedCollection.value,
+      refinements: urlFilters(),
       filtersOpen: filtersOpen.value,
       loadMoreError: loadMoreError.value,
     })
@@ -530,19 +585,19 @@ async function loadMore(): Promise<void> {
 }
 
 // 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
-watch(search, scheduleQuery)
+watch([search, searchMode, searchScope, searchOrder, searchClauses], scheduleQuery, { deep: true })
 watch([search, activeTag, selectedCollection, savedOnly], clearArchiveFilter)
 watch(activeTag, () => {
   scheduleQuery()
-  if (activeTag.value) void loadMore()
+  if (!applyingPreset && activeTag.value) void loadMore()
 })
 watch(selectedCollection, () => {
   scheduleQuery()
-  if (selectedCollection.value) void loadMore()
+  if (!applyingPreset && selectedCollection.value) void loadMore()
 })
 watch(savedOnly, () => {
   void syncQuery()
-  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
+  if (!applyingPreset && savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
 watch(savedSlugs, () => {
   if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
@@ -606,12 +661,14 @@ const collectionDirectoryLimit = ref(12)
 watch(selectedCollection, () => { collectionDirectoryLimit.value = 12 })
 const visibleCollectionDirectory = computed(() => collectionDirectory.value.slice(0, collectionDirectoryLimit.value))
 
-const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
+interface SearchEntry { tags: string[]; author: string; fields: Record<SearchScope, string[]> }
+const searchIndex = new WeakMap<PostSummary, SearchEntry>()
 function foldSearchText(value: string): string {
   // Unicode lowercase is context-sensitive: Greek final sigma should match sigma anywhere.
   return value.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
 }
 const filteredPosts = computed(() => {
+  // Use only the loaded summaries. Never fetch bodies to build the search index.
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
   const keyword = foldSearchText(search.value.trim())
@@ -623,19 +680,46 @@ const filteredPosts = computed(() => {
   let source = savedOnly.value ? savedPosts.value : posts.value
   const matchDate = matchArchive.value
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
-  if (!keyword && !tag && !collection) return source
-  return source.filter((post) => {
+  const order = searchOrder.value
+  const mode = searchMode.value
+  const scope = searchScope.value
+  const clauses = searchClauses.value.map(c => ({ ...c, value: foldSearchText(c.value) }))
+  if (!keyword && !tag && !collection && !clauses.length && order === 'loaded') return source
+  const terms = mode === 'phrase' ? [keyword] : keyword.split(/\s+/u)
+  const scores = new Map<PostSummary, number>()
+  const matches = source.filter(post => {
     const author = foldSearchText(authorName(post.author))
     let entry = searchIndex.get(post)
     if (!entry || entry.author !== author) {
-      const tags = post.tags.split(',').map((item) => item.trim())
-      entry = { tags, fields: [post.title, post.summary, ...tags].map(foldSearchText).concat(author), author }
+      const tags = post.tags.split(',').map(item => item.trim())
+      const title = foldSearchText(post.title)
+      const summary = foldSearchText(post.summary)
+      const labels = tags.map(foldSearchText)
+      entry = { tags, author, fields: { title: [title], summary: [summary], tags: labels, author: [author],
+        all: [title, summary, ...labels, author] } }
       searchIndex.set(post, entry)
     }
-    const matchesCollection = !collection || entry.tags.includes(collection) || Boolean(alternateCollection) && entry.tags.includes(alternateCollection)
-    return (!tag || entry.tags.includes(tag)) && matchesCollection
-      && (!keyword || entry.fields.some((field) => field.includes(keyword)))
+    const { tags, fields } = entry
+    if (tag && !tags.includes(tag)) return false
+    if (collection && !tags.includes(collection) && !(alternateCollection && tags.includes(alternateCollection))) return false
+    const hits = (term: string) => fields[scope].some(field => field.includes(term))
+    if (keyword && !(mode === 'any' ? terms.some(hits) : terms.every(hits))) return false
+    if (clauses.some(c => fields[c.field].some(field => field.includes(c.value)) === c.excluded)) return false
+    if (order === 'relevance' && keyword) {
+      let score = 0
+      for (const term of terms) {
+        if (hits(term)) score += 4
+        if ((scope === 'all' || scope === 'title') && fields.title[0]!.includes(term)) score += 2
+      }
+      scores.set(post, score)
+    }
+    return true
   })
+  // Stable ties retain the server's order. Only sort a new array, never the cached page.
+  if (order === 'loaded') return matches
+  return matches.sort((a, b) => order === 'title' ? a.title.localeCompare(b.title)
+    : order === 'relevance' ? (scores.get(b) ?? 0) - (scores.get(a) ?? 0)
+      : (order === 'oldest' ? 1 : -1) * (a.created_at - b.created_at))
 })
 
 // Walk the marks actually rendered by the lazy literal highlighter. No second
@@ -656,7 +740,7 @@ function resetSearchLocation(): void {
 }
 function refreshSearchLocations(): void {
   if (disposed) return
-  searchLocations = search.value.trim() && !searchTooLong.value
+  searchLocations = searchMode.value === 'phrase' && search.value.trim() && !searchTooLong.value
     ? Array.from(postList.value?.querySelectorAll<HTMLElement>('[data-search-hit]') ?? []) : []
   searchLocationCount.value = searchLocations.length
   if (currentSearchLocation && !searchLocations.includes(currentSearchLocation)) resetSearchLocation()
@@ -713,17 +797,17 @@ function onSearchLocationKeydown(event: KeyboardEvent): void {
     searchInput.value?.focus()
   }
 }
-watch([search, activeTag, selectedCollection, savedOnly, archiveFilter], resetSearchLocation, { flush: 'sync' })
+watch([search, activeTag, selectedCollection, savedOnly, archiveFilter, searchMode, searchScope, searchOrder, searchClauses], resetSearchLocation, { flush: 'sync', deep: true })
 watch(filteredPosts, scheduleSearchLocations, { flush: 'post' })
 watch(search, scheduleSearchLocations, { flush: 'post' })
 
 function matchingSearchTags(tags: string): string[] {
-  if (!search.value.trim() || searchTooLong.value || /[\ud800-\udfff]/u.test(search.value)) return []
+  if (searchMode.value !== 'phrase' || !search.value.trim() || searchTooLong.value || /[\ud800-\udfff]/u.test(search.value)) return []
   const needle = foldSearchText(search.value.trim())
   return [...new Set(tags.split(',').map(tag => tag.trim()))].filter(tag => tag && foldSearchText(tag).includes(needle))
 }
 function searchArticleTarget(slug: string): string | { path: string; query: { find: string } } {
-  const find = search.value.trim()
+  const find = searchMode.value === 'phrase' ? search.value.trim() : ''
   return find && !searchTooLong.value && !/[\ud800-\udfff]/u.test(find)
     ? { path: `/blog/${slug}`, query: { find } } : `/blog/${slug}`
 }
@@ -791,18 +875,6 @@ function authorName(key: string): string {
     ? coupleProfile.value?.name2 || coupleConfig.names[1] || 'Lixq'
     : coupleProfile.value?.name1 || coupleConfig.names[0] || 'Tangwz'
 }
-
-const runDays = computed(() => {
-  const [y = 2026, m = 1, d = 1] = blogConfig.since.split('-').map(Number)
-  const today = Date.UTC(now.value.getFullYear(), now.value.getMonth(), now.value.getDate())
-  return Math.max(1, Math.floor((today - Date.UTC(y, m - 1, d)) / 86_400_000) + 1)
-})
-
-const latestUpdate = computed(() => {
-  if (posts.value.length === 0) return '—'
-  const latest = Math.max(...posts.value.map((p) => p.updated_at || p.created_at || 0))
-  return formatDate(latest) || '—'
-})
 
 /** 系统设置里保存过的覆盖 config 默认值，再兜底情侣空间槽位 */
 const brandAvatar = computed(() => siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || siteConfig.avatar)
@@ -957,26 +1029,13 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <button v-if="collectionGroupsTruncated" type="button" class="tag-chip" @click="collectionVisibleLimit += COLLECTION_DISPLAY_LIMIT">展开更多已加载合集</button>
           </section>
           <nav class="side-nav" aria-label="博客导航">
-            <RouterLink class="side-link" to="/tangwz">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
-              Tangwz 主页
-            </RouterLink>
-            <RouterLink class="side-link" to="/love">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z" /></svg>
-              情侣空间
-            </RouterLink>
-            <RouterLink class="side-link" to="/guestbook">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" /></svg>
-              留言板
-            </RouterLink>
-            <RouterLink class="side-link" to="/about">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" /></svg>
-              关于
-            </RouterLink>
+            <RouterLink v-for="(label, path) in navigation" :key="path" class="side-link" :to="path">{{ label }}</RouterLink>
           </nav>
 
-          <component :is="feedLinksComponent" v-if="feedLinksComponent" />
-          <button v-else type="button" class="tag-chip" :aria-disabled="feedLinksLoading" @click="loadFeedLinks">{{ feedLinksLoading ? '正在打开订阅…' : feedLinksError ? '重试打开订阅' : '打开博客订阅' }}</button>
+          <details class="archive-disclosure" @toggle="feedOpen = ($event.currentTarget as HTMLDetailsElement).open">
+            <summary>打开博客订阅</summary>
+            <component :is="feedLinksComponent" v-if="feedOpen" />
+          </details>
 
           <!-- 公告 -->
           <div class="side-notice enter" style="--d: 0.08s">
@@ -1002,6 +1061,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </div>
             <SocialLinks class="profile-socials" />
           </section>
+
+          <details class="archive-disclosure" @toggle="optionsOpen = ($event.currentTarget as HTMLDetailsElement).open">
+            <summary>组合筛选与本机方案{{ refined ? ' · 已启用' : '' }}</summary>
+            <BlogSearchOptions v-if="optionsOpen" :filters="currentFilters" :decode="decodeClauses" :tags="allTags" @apply="applyFilters" />
+          </details>
+          <details class="archive-disclosure" @toggle="queueOpen = ($event.currentTarget as HTMLDetailsElement).open">
+            <summary>本机阅读清单 · 离线全文搜索 · 订阅提醒</summary>
+            <BlogReadingQueue v-if="queueOpen" :posts="posts" :results="filteredPosts" :saved="savedSlugs" />
+          </details>
 
           <details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive">
             <summary>年度归档</summary>
@@ -1031,7 +1099,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
               <div class="posts-heading">
-                <p class="section-kicker">文字存档 · 从新到旧</p>
+                <p class="section-kicker">文字存档</p>
                 <h2 class="section-title">{{ selectedCollectionInfo ? `${selectedCollectionInfo.kindLabel}：${selectedCollectionInfo.name}` : savedOnly ? '我的收藏' : listFiltering ? '筛选结果' : '文章与随笔' }}</h2>
               </div>
               <button v-if="selectedCollection" class="saved-filter collection-back" type="button" @click="returnToCollectionIndex">返回专栏与系列</button>
@@ -1050,7 +1118,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 <span v-if="search" class="query-label">· “{{ search }}”</span>
                 <span v-if="archiveFiltering">· {{ archiveLabel }}（本次列表）</span>
                 <button
-                  v-if="activeTag || search || selectedCollection || archiveFiltering"
+                  v-if="activeTag || search || selectedCollection || archiveFiltering || refined"
                   class="clear-btn"
                   type="button"
                   @click="clearResultFilters"
@@ -1062,7 +1130,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
             <p v-if="searchTooLong" class="discovery-note" role="status">关键词最多 80 字，请缩短后再搜索；超长关键词不会匹配或高亮。</p>
             <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
-            <div v-if="search.trim() && filteredPosts.length && !loading && !errorText" class="search-location-bar" aria-label="搜索高亮位置导航">
+            <div v-if="searchMode === 'phrase' && search.trim() && filteredPosts.length && !loading && !errorText" class="search-location-bar" aria-label="搜索高亮位置导航">
               <span role="status" aria-live="polite">{{ activeSearchLocation < 0 ? `已加载结果中 ${searchLocationCount} 处高亮` : `第 ${activeSearchLocation + 1} / ${searchLocationCount} 处 · ${searchLocationLabel}` }}</span>
               <div class="search-location-actions">
                 <button class="tag-chip" type="button" :disabled="!searchLocationCount" @click="navigateSearchLocation(-1)">上一处</button>
@@ -1138,42 +1206,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </div>
           </section>
 
-          <!-- 统计 -->
-          <section class="stats glass enter" style="--d: 0.28s">
-            <div class="stats-grid">
-              <div class="stat-cell">
-                <span class="stat-num">{{ posts.length }}{{ hasMore ? '+' : '' }}</span>
-                <span class="stat-label">文章</span>
-              </div>
-              <div class="stat-cell">
-                <span class="stat-num">{{ allTags.length }}{{ hasMore ? '+' : '' }}</span>
-                <span class="stat-label">标签</span>
-              </div>
-              <div class="stat-cell">
-                <span class="stat-num">{{ runDays }}</span>
-                <span class="stat-label">运行天数</span>
-              </div>
-            </div>
-          </section>
-
-          <!-- 站点信息 -->
-          <section class="info glass enter" style="--d: 0.34s">
-            <h2 class="section-title">站点信息</h2>
-            <div class="info-grid">
-              <div class="info-cell">
-                <span class="info-label">建站日期</span>
-                <span class="info-value">{{ blogConfig.since }}</span>
-              </div>
-              <div class="info-cell">
-                <span class="info-label">最近更新</span>
-                <span class="info-value">{{ latestUpdate }}</span>
-              </div>
-              <div class="info-cell">
-                <span class="info-label">运行时间</span>
-                <span class="info-value">{{ runDays }} 天</span>
-              </div>
-            </div>
-          </section>
+          <details class="archive-disclosure" @toggle="infoOpen = ($event.currentTarget as HTMLDetailsElement).open">
+            <summary>站点信息与已加载文章统计</summary>
+            <BlogListInfo v-if="infoOpen" :posts="posts" :has-more="hasMore" :tag-count="allTags.length" :format-date="formatDate" />
+          </details>
         </div>
       </div>
     </main>
@@ -1432,8 +1468,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .side-title,
-.side-empty,
-.stat-label {
+.side-empty {
   font-size: 12.5px;
   color: var(--text-dim);
 }
@@ -1550,41 +1585,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 10px;
 }
 
+.archive-disclosure { min-width: 0; }
+.archive-disclosure summary:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 .archive-disclosure summary { min-height: 44px; padding: 10px 12px; line-height: 24px; cursor: pointer; }
 
-/* ---------- 统计 ---------- */
-.stats,
-.info {
-  display: grid;
-  gap: 14px;
-}
-.stats { padding: 20px 22px; }
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-.stat-cell,
-.info-cell {
-  display: grid;
-  gap: 4px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-.stat-cell { justify-items: center; padding: 18px 14px; }
-.info-cell { padding: 14px 18px; }
-
-.stat-num {
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- 站点信息 / 历程 ---------- */
 .section-title {
   font-size: 14px;
   font-weight: 600;
@@ -1593,26 +1597,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .profile,
-.info,
 .posts { padding: 22px 26px; }
-
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-.info-label {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.info-value {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--blog-ink-strong);
-  font-variant-numeric: tabular-nums;
-}
 
 /* ---------- 文章列表 ---------- */
 .posts { display: grid; gap: 16px; }
@@ -1942,7 +1927,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
     line-height: 1.65;
   }
 
-  .stats-grid { gap: 10px; }
 }
 
 @media (max-width: 520px) {
@@ -1955,30 +1939,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   }
 
   .profile,
-  .stats,
-  .info,
   .posts {
     padding-left: 18px;
     padding-right: 18px;
   }
 
   .profile-socials { width: 100%; }
-
-  .stats-grid {
-    gap: 7px;
-  }
-
-  .stat-cell {
-    padding: 13px 6px;
-  }
-
-  .stat-num {
-    font-size: 23px;
-  }
-
-  .info-grid {
-    grid-template-columns: 1fr;
-  }
 
   .post-meta { row-gap: 3px; }
 

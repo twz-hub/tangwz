@@ -111,7 +111,7 @@ function excerpt(value: string, limit: number): string {
     <div v-if="status === 'loading'" class="timeline-skeleton" aria-hidden="true"><span v-for="n in 2" :key="n"></span></div>
     <p v-if="momentsReadAt" class="timeline-state">动态接收于 <time :datetime="new Date(momentsReadAt).toISOString()">{{ new Date(momentsReadAt).toLocaleString() }}</time>（本机时间）；非实时快照，停留期间可能已有更新，不表示服务器已重新验证。</p>
     <template v-if="status !== 'idle'">
-      <HomeActivityWall :posts="posts" :moments="moments" :posts-status="postsStatus" :posts-read-at="postsReadAt" />
+      <HomeActivityWall :profile-key="profileKey" :posts="posts" :moments="moments" :posts-status="postsStatus" :posts-read-at="postsReadAt" />
     </template>
   </div>
 </template>

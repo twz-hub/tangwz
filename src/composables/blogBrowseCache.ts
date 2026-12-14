@@ -10,6 +10,8 @@ export interface BlogBrowseSnapshot {
   search: string
   activeTag: string
   selectedCollection?: string
+  // A card can open before the 180 ms URL debounce has completed.
+  refinements?: { match: string; in: string; sort: string; where: string; saved: string }
   filtersOpen: boolean
   loadMoreError: string
 }
@@ -37,7 +39,10 @@ export function trackBlogBrowseNavigation(router: Router): void {
 }
 
 export function saveBlogBrowseSnapshot(value: BlogBrowseSnapshot): void {
-  snapshot = { ...value, posts: value.posts.map((post) => ({ ...post })), savedAt: Date.now() }
+  snapshot = {
+    ...value, posts: value.posts.map(post => ({ ...post })), savedAt: Date.now(),
+    refinements: value.refinements && { ...value.refinements },
+  }
 }
 
 /** 只在文章阅读链返回时使用，不把后台发布前的旧列表带回来。 */
@@ -46,5 +51,8 @@ export function takeBlogBrowseSnapshot(): BlogBrowseSnapshot | undefined {
     ? snapshot
     : undefined
   clearBlogBrowseSnapshot()
-  return cached && { ...cached, posts: cached.posts.map((post) => ({ ...post })) }
+  return cached && {
+    ...cached, posts: cached.posts.map(post => ({ ...post })),
+    refinements: cached.refinements && { ...cached.refinements },
+  }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
+import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets, serializeHomeActivityExport } from '@/lib/home-activity-wall'
@@ -9,6 +10,7 @@ const props = defineProps<{
   moments: { id: number; author: string; content: string; created_at: number }[]
   postsReadAt?: number
   postsStatus: 'loading' | 'ready' | 'empty' | 'error'
+  profileKey: string
 }>()
 const id = useId()
 const kind = ref<'all' | 'posts' | 'moments'>('all')
@@ -17,6 +19,66 @@ const order = ref<'newest' | 'oldest'>('newest')
 const month = ref('all')
 const day = ref('all')
 const query = ref('')
+const viewName = ref('')
+interface SavedActivityView {
+  id: string
+  name: string
+  kind: 'all' | 'posts' | 'moments'
+  author: 'all' | 'tangwz' | 'lixq'
+  order: 'newest' | 'oldest'
+  month: string
+  day: string
+  query: string
+}
+const activeProfileKey = computed(() => props.profileKey === 'lixq' ? 'lixq' : 'tangwz')
+const savedViews = ref<SavedActivityView[]>(loadSavedViews(activeProfileKey.value))
+const savedViewsKey = computed(() => `tangwz:home-activity-views:${activeProfileKey.value}`)
+const savedViewsNotice = ref('')
+function loadSavedViews(profile: string): SavedActivityView[] {
+  try {
+    const value: unknown = JSON.parse(safeStorage.get(`tangwz:home-activity-views:${profile}`) ?? '[]')
+    if (!Array.isArray(value)) return []
+    return value.filter((item): item is SavedActivityView => Boolean(item) && typeof item === 'object'
+      && typeof item.id === 'string' && typeof item.name === 'string'
+      && ['all', 'posts', 'moments'].includes(item.kind)
+      && ['all', 'tangwz', 'lixq'].includes(item.author)
+      && ['newest', 'oldest'].includes(item.order)
+      && typeof item.month === 'string' && typeof item.day === 'string'
+      && typeof item.query === 'string' && item.name.length <= 32 && item.query.length <= 120).slice(0, 8)
+  } catch { return [] }
+}
+function persistSavedViews(next: SavedActivityView[]): void {
+  const bounded = next.slice(0, 8)
+  if (!safeStorage.set(savedViewsKey.value, JSON.stringify(bounded))) {
+    savedViewsNotice.value = '本机存储不可用，视图仅保留到本次页面离开。'
+  } else {
+    savedViewsNotice.value = ''
+  }
+  savedViews.value = bounded
+}
+function saveCurrentView(): void {
+  const name = viewName.value.trim().slice(0, 32)
+  if (!name || savedViews.value.length >= 8) return
+  const view: SavedActivityView = {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name, kind: kind.value, author: author.value, order: order.value,
+    month: month.value, day: day.value, query: query.value,
+  }
+  persistSavedViews([...savedViews.value, view])
+  viewName.value = ''
+}
+function applySavedView(view: SavedActivityView): void {
+  kind.value = view.kind
+  author.value = view.author
+  order.value = view.order
+  month.value = months.value.includes(view.month) ? view.month : 'all'
+  day.value = entries.value.some(item => homeActivityWallDay(item.createdAt) === view.day) ? view.day : 'all'
+  query.value = view.query
+}
+function deleteSavedView(id: string): void {
+  persistSavedViews(savedViews.value.filter(view => view.id !== id))
+}
+watch(activeProfileKey, profile => { savedViews.value = loadSavedViews(profile) }, { flush: 'sync' })
 const postsReceiptDate = computed(() => {
   if (props.postsStatus === 'loading' || props.postsStatus === 'error' || props.postsReadAt === undefined) return null
   const date = new Date(props.postsReadAt)
@@ -166,6 +228,23 @@ function dateLabel(timestamp: number): string {
       <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && day === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
       <a v-if="visibleEntries.length" class="activity-export" :href="exportHref" download="tangwz-home-activity.json">下载当前筛选结果（{{ visibleEntries.length }}）</a>
     </div>
+    <section class="activity-saved-views" aria-label="保存的活动墙视图">
+      <form class="activity-view-save" @submit.prevent="saveCurrentView">
+        <label :for="`${id}-view-name`">为当前组合命名
+          <input :id="`${id}-view-name`" :value="viewName" maxlength="32" autocomplete="off" placeholder="例如：只看冬天的文章" @input="viewName = ($event.target as HTMLInputElement).value.slice(0, 32)">
+        </label>
+        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= 8">保存当前筛选</button>
+        <span>{{ savedViews.length }} / 8 个本机视图</span>
+      </form>
+      <ul v-if="savedViews.length" class="activity-view-list" aria-label="已保存视图">
+        <li v-for="view in savedViews" :key="view.id">
+          <button type="button" @click="applySavedView(view)">{{ view.name }}</button>
+          <button type="button" :aria-label="`删除视图：${view.name}`" @click="deleteSavedView(view.id)">删除</button>
+        </li>
+      </ul>
+      <p class="activity-scope">视图保存在本机当前主页身份下，最多 8 个；应用时只恢复筛选条件，不刷新或扩展公开数据。</p>
+      <p v-if="savedViewsNotice" class="activity-state" role="status">{{ savedViewsNotice }}</p>
+    </section>
     <div class="activity-explorer">
       <nav class="activity-sources" aria-label="按内容类型浏览本次片段">
         <button v-for="source in sourceChoices" :key="source.value" :data-activity-kind="source.value" type="button" :aria-pressed="kind === source.value" :aria-controls="`${id}-results`" @click="kind = source.value">
@@ -234,6 +313,13 @@ function dateLabel(timestamp: number): string {
 select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 select { width: 100%; color-scheme: dark; }
 .activity-export { display: inline-flex; min-height: 44px; align-items: center; color: var(--home-ink-strong); overflow-wrap: anywhere; }
+.activity-saved-views { display: grid; gap: var(--home-space-2); margin-block: var(--home-space-4); padding-block: var(--home-space-3); border-block: 1px solid var(--home-ink-line); }
+.activity-view-save { display: flex; flex-wrap: wrap; align-items: end; gap: var(--home-space-2); }
+.activity-view-save label { display: grid; flex: 1 1 220px; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.activity-view-save > span { align-self: center; color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.activity-view-list { display: flex; flex-wrap: wrap; gap: var(--home-space-2); margin: 0; padding: 0; list-style: none; }
+.activity-view-list li { display: flex; gap: var(--home-space-1); }
+.activity-view-list button { min-height: 44px; }
 select option { background: #151824; color: #fff; }
 button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }

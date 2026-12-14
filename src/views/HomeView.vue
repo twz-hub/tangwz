@@ -11,12 +11,43 @@ import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
+import { encodeHomeAppearance, homeAtmospheres, isHomeAtmosphere, moveHomeShortcut, readHomeAppearance, type HomeAtmosphere } from '@/lib/home-appearance'
 import { useMinimal } from '@/composables/useMinimal'
 
 const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
+const atmosphere = ref<HomeAtmosphere>('original')
+const siteOrder = ref<string[]>([])
+const appearanceKey = computed(() => `tangwz:home-appearance:${profileKey.value}`)
+const defaultSites = computed(() => resolveProfile(profileKey.value).sites?.map(site => site.name) ?? [])
+const appearanceNotice = ref('')
+watch([appearanceKey, defaultSites], ([key, names]) => {
+  siteOrder.value = [...names]
+  atmosphere.value = 'original'
+  appearanceNotice.value = ''
+  if (typeof window === 'undefined') return
+  try {
+    const loaded = readHomeAppearance(window.localStorage.getItem(key), names)
+    siteOrder.value = loaded.order
+    atmosphere.value = loaded.theme
+  } catch { appearanceNotice.value = '无法读取本机设置，已使用默认顺序和氛围。' }
+}, { immediate: true, flush: 'sync' })
+function saveAppearance(order: string[], theme: HomeAtmosphere): void {
+  if (!isHomeAtmosphere(theme)) return
+  const names = [...defaultSites.value]
+  const safeOrder = readHomeAppearance(encodeHomeAppearance({ order, theme }, names), names).order
+  siteOrder.value = safeOrder
+  atmosphere.value = theme
+  try {
+    window.localStorage.setItem(appearanceKey.value, encodeHomeAppearance({ order: safeOrder, theme }, names))
+    appearanceNotice.value = '已保存到本机当前主页。'
+  } catch { appearanceNotice.value = '本机存储不可用，修改仅在本次主页停留期间有效。' }
+}
+function moveSite(index: number, offset: -1 | 1): void {
+  saveAppearance(moveHomeShortcut(siteOrder.value, index, offset), atmosphere.value)
+}
 const optionalId = useId()
 const optionalOpen = ref(false)
 const optionalLoading = ref(false)
@@ -279,7 +310,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
+  <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-atmosphere="atmosphere" :data-page-loading="changingProfile">
     <header class="home-toolbar">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
@@ -300,6 +331,18 @@ onUnmounted(() => {
           {{ profile.name }}
         </RouterLink>
       </nav>
+      <details class="appearance-menu glass-chip">
+        <summary>本机外观</summary>
+        <div class="appearance-panel" aria-label="本机主页外观">
+          <label>氛围<select :value="atmosphere" @change="saveAppearance(siteOrder, ($event.target as HTMLSelectElement).value as HomeAtmosphere)">
+            <option v-for="(label, key) in homeAtmospheres" :key="key" :value="key">{{ label }}</option>
+          </select></label>
+          <p>仅改变本机主页装饰色调，不代表实时季节或天气。</p>
+          <div class="appearance-sites"><span>快捷入口顺序</span><ol><li v-for="(name, index) in siteOrder" :key="name">{{ name }}<button type="button" :disabled="index === 0" @click="moveSite(index, -1)">上移</button><button type="button" :disabled="index === siteOrder.length - 1" @click="moveSite(index, 1)">下移</button></li></ol></div>
+          <button type="button" @click="saveAppearance([...defaultSites], 'original')">恢复默认顺序与氛围</button>
+          <p role="status">{{ appearanceNotice }}</p>
+        </div>
+      </details>
       <button
         class="toolbar-button minimal-toggle glass-chip"
         type="button"
@@ -337,7 +380,7 @@ onUnmounted(() => {
               <TimePanel class="enter" style="--d: 0.06s" />
             </div>
             <div v-show="!minimal" ref="sites" class="m-sites">
-              <SiteList />
+              <SiteList :order="siteOrder" />
             </div>
           </div>
           <nav v-if="!minimal" class="home-directory" aria-label="本页内容导航">
@@ -487,6 +530,28 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Manual, static atmosphere: no calendar, animation, request or Backdrop mutation. */
+.home-page[data-atmosphere='spring'] { --home-accent-soft: #f8c3dc; --home-mood: #b35281; --home-mood-end: #6f8662; }
+.home-page[data-atmosphere='summer'] { --home-accent-soft: #afe9f2; --home-mood: #278baf; --home-mood-end: #397d79; }
+.home-page[data-atmosphere='autumn'] { --home-accent-soft: #f7d2a6; --home-mood: #b16a38; --home-mood-end: #97666a; }
+.home-page[data-atmosphere='winter'] { --home-accent-soft: #d4e5ff; --home-mood: #627db7; --home-mood-end: #5b9da8; }
+.home-page[data-atmosphere='festive'] { --home-accent-soft: #ffe0b0; --home-mood: #ae4860; --home-mood-end: #b78d49; }
+.home-page:not([data-atmosphere='original']) {
+  background-image: radial-gradient(ellipse at 10% 15%, color-mix(in srgb, var(--home-mood) 22%, transparent), transparent 65%), radial-gradient(ellipse at 90% 85%, color-mix(in srgb, var(--home-mood-end) 18%, transparent), transparent 60%);
+  background-attachment: fixed;
+}
+.home-page:not([data-atmosphere='original']) :deep(.site-tile) { border-top-color: var(--home-accent-soft); }
+.home-toolbar .appearance-menu { position: static; min-width: 0; color: var(--home-ink); }
+.appearance-menu > summary { min-height: 44px; padding: 10px 12px; cursor: pointer; }
+.appearance-panel { position: absolute; right: 0; top: calc(100% + 8px); display: grid; gap: 10px; width: min(320px, calc(100vw - 32px)); max-height: min(560px, 70dvh); overflow: auto; padding: 14px; border: 1px solid var(--home-ink-line); border-radius: 12px; background: #101827; box-shadow: 0 12px 32px #0006; }
+.appearance-panel label { display: grid; gap: 5px; }
+.appearance-panel select, .appearance-panel button { min-height: 44px; padding: 8px; border: 1px solid var(--home-ink-line); border-radius: 8px; background: #182339; color: inherit; font: inherit; }
+.appearance-panel button:disabled { opacity: .5; }
+.appearance-sites ol { display: grid; gap: 6px; margin: 6px 0 0; padding-inline-start: 22px; }
+.appearance-sites li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; overflow-wrap: anywhere; }
+.appearance-panel :focus-visible, .appearance-menu > summary:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 3px; }
+.appearance-panel p { margin: 0; color: var(--home-ink-muted); overflow-wrap: anywhere; }
+
 /* 身份与内容入口并列成版；信息按自然高度排布，不把文字拉进玻璃大壳。 */
 .page {
   min-height: 100vh;
@@ -829,6 +894,7 @@ onUnmounted(() => {
   gap: 12px;
   width: max-content;
   max-width: calc(100% - 24px);
+  flex-wrap: wrap;
   margin: max(20px, env(safe-area-inset-top, 0px)) auto 0;
   position: relative;
   z-index: 10;
